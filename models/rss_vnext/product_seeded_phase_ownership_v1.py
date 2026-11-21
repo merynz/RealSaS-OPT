@@ -40,6 +40,10 @@ PREFIXES_MECHANICS=(
     "axis.","mira.","mesh_face_to_control.",
     "control_cross.","control_norm.","surface_mechanics_context.",
     "anchor_face_correspondence.","open_pin_vertex.","articulation_prior.",
+    # Humanoid TailorRig-derived learnable owners. These are AXIS/MIRA
+    # binding-phase parameters, NOT arbitrary frozen classifier readouts.
+    "humanoid_body_aligner.","body_aligned_xyz_to_control.",
+    "humanoid_semantic_auxiliary.","humanoid_auxiliary_joint_owner.",
 )
 PREFIXES_POSED=("dynamic_refine.",)
 # POINT_QUERY_CROSS_ATTENTION deploys MIRA's spatial decoder after the

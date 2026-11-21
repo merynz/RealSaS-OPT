@@ -54,17 +54,22 @@ def _teacher(**kwargs):
     return SimpleNamespace(**d)
 
 
-def test_sparse_asset_with_axis_only_teaches_axis_not_fabricated_skin():
-    resolved=sparse_qualified_humanoid_axis_weights_v1(
-        _weights(),batch=_batch(),teacher=_teacher(),
+def test_humanoid_axis_skin_codes_cannot_be_taught_without_native_skin():
+    with pytest.raises(ValueError,match="SKIN_CODE_NATIVE_TRUTH_MISSING"):
+        sparse_qualified_humanoid_axis_weights_v1(
+            _weights(),batch=_batch(),teacher=_teacher(),
+        )
+
+
+def test_no_axis_sequence_can_use_geometry_only_sparse_batch():
+    weights=sparse_qualified_humanoid_axis_weights_v1(
+        _weights(),
+        batch=_batch(
+            axis_teacher_sequence=None,axis_teacher_admission_key="",
+        ),
+        teacher=_teacher(),
     )
-    assert resolved.axis_program==1.
-    assert all(v==0. for v in (
-        resolved.source_skin,resolved.source_skin_kl,
-        resolved.chain_skin,resolved.humanoid_aux_semantic,
-        resolved.humanoid_aux_joint_owner,resolved.humanoid_body_alignment,
-        resolved.posed_surface,resolved.dynamic_surface,
-    ))
+    assert not weights.enabled
 
 
 def test_skin_only_asset_keeps_real_skin_and_masks_missing_pose_and_labels():
@@ -122,7 +127,7 @@ def test_owned_aux_joint_truth_without_semantic_chain_is_rejected():
                 source_humanoid_aux_joint_label_ids=torch.zeros(1,2,dtype=torch.long),
                 source_humanoid_aux_joint_mask=torch.ones(1,2,dtype=torch.bool),
                 source_humanoid_aux_joint_admission_key="receipt",
-            ),teacher=_teacher(),
+            ),teacher=_teacher(native_skin_transport=object()),
         )
 
 

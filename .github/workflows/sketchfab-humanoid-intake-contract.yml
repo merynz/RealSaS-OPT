@@ -1,0 +1,23 @@
+name: sketchfab-humanoid-intake-contract
+
+on:
+  pull_request:
+    paths:
+      - 'docs/corpus/SKETCHFAB_HUMANOID_INTAKE_20261122_v1.json'
+      - 'tests/corpus/test_sketchfab_humanoid_intake_20261122_v1.py'
+      - '.github/workflows/sketchfab-humanoid-intake-contract.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  candidate-intake-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate all selected UUIDs and fail-closed states
+        run: python -m unittest discover -s tests/corpus -p 'test_sketchfab_humanoid_intake_20261122_v1.py' -v

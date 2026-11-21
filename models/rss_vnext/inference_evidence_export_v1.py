@@ -19,6 +19,11 @@ from compiler.realsas_compiler_core.rss_vnext_inference_evidence_v1 import (
     RSSvNextInferenceEvidenceIRV1,
     seal_inference_evidence_v1,
 )
+from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
+    SCHEMA as HUMANOID_RIG_SCHEMA,
+    AUTHORITY as HUMANOID_RIG_AUTHORITY,
+    validate_humanoid_rig_proposal_v1,
+)
 from .animation_ready_mesh import RSSvNextStructuralMeshCandidate
 
 
@@ -162,6 +167,52 @@ def export_inference_evidence_v1(
                 "soft_to_discrete_mean_abs_difference": float(error.mean().item()),
                 "soft_to_discrete_parity_qualified": False,
             })
+    metadata={
+        "source_input_format":"FLOAT_RGBA_0_TO_1",
+        "camera_feature_contract":"ORTHOGRAPHIC_13D",
+        "source_pixels_attached":False,
+        "per_vertex_evidence_preserved":mesh is not None,
+        "product_qualification_minted":False,
+    }
+    body=result.get("body_alignment_proposal")
+    owner=result.get("auxiliary_joint_category_proposal")
+    if owner is not None and body is None:
+        raise ValueError("RSS_VNEXT_EXPORT_AUXILIARY_OWNER_WITHOUT_BODY")
+    if body is not None:
+        if not events or mesh is None:
+            raise ValueError("RSS_VNEXT_EXPORT_BODY_WITHOUT_CAUSAL_RIG")
+        joint_count=sum(
+            int(row["kind"]==2) for row in serialized_events
+        )
+        taxonomy=result.get("auxiliary_joint_category_taxonomy_sha256","")
+        logits=None
+        if owner is not None:
+            logits=_list(owner.category_logits[0])
+            if (
+                owner.category_logits.shape[0]!=1
+                or owner.category_logits.shape[1]!=joint_count
+            ):
+                raise ValueError("RSS_VNEXT_EXPORT_AUXILIARY_OWNER_JOINT_ORDER")
+        request=result.get("requested_auxiliary_labels")
+        proposal={
+            "schema":HUMANOID_RIG_SCHEMA,
+            "authority":HUMANOID_RIG_AUTHORITY,
+            "body_template_sha256":body.template_sha256,
+            "body_joint_count":len(body.parents),
+            "body_template_parents":list(body.parents),
+            "joint_count":joint_count,
+            "taxonomy_sha256":taxonomy if owner is not None else "",
+            "joint_category_logits":logits,
+            "artist_requested_categories":(
+                None if request is None else list(request)
+            ),
+            "source_semantic_authority":False,
+            "attachment_physics_authority":False,
+        }
+        validate_humanoid_rig_proposal_v1(
+            proposal,control_events=serialized_events,
+        )
+        metadata["humanoid_rig_proposal"]=proposal
     value = RSSvNextInferenceEvidenceIRV1(
         checkpoint_sha256=checkpoint_sha256,
         observed_front_sha256=_source_tensor_digest(original_rgba[0, 0]),
@@ -194,13 +245,7 @@ def export_inference_evidence_v1(
             "authority": "PREDICTED_FROM_TWO_ORIGINAL_VIEWS",
         },
         reason=str(result.get("mesh_failure") or "INFERENCE_TOPOLOGY_ABSTAIN") if mesh is None else "",
-        metadata={
-            "source_input_format": "FLOAT_RGBA_0_TO_1",
-            "camera_feature_contract": "ORTHOGRAPHIC_13D",
-            "source_pixels_attached": False,
-            "per_vertex_evidence_preserved": mesh is not None,
-            "product_qualification_minted": False,
-        },
+        metadata=metadata,
     )
     return seal_inference_evidence_v1(value)
 

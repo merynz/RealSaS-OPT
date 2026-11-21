@@ -109,6 +109,7 @@ from .product_semantic_supervision_v1 import (
 from .product_axis_mira_seeded_training_v1 import (
     ProductSeededAXISMIRAWeightsV1,
     product_seeded_axis_mira_objective_v1,
+    sparse_qualified_humanoid_axis_weights_v1,
 )
 from .product_multitask_gradient_control_v1 import (
     ProductMultitaskGradientPolicyV1,
@@ -3369,8 +3370,9 @@ class RSSvNextStructuralTrainer:
             and not batch.axis_teacher_admission_key
         )
         axis_weights=(
-            ProductSeededAXISMIRAWeightsV1()
-            if self.allow_sparse_qualified_source_batches and axis_fields_absent
+            sparse_qualified_humanoid_axis_weights_v1(
+                self.product_axis_mira_weights,batch=batch,teacher=teacher,
+            ) if self.allow_sparse_qualified_source_batches
             else self.product_axis_mira_weights
         )
         axis_mira=product_seeded_axis_mira_objective_v1(

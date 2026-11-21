@@ -227,6 +227,21 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
     )
 
 
+def select_humanoid_mode_from_checkpoint_v1(config,requested:bool|None)->bool:
+    """Production trainer family comes from checkpoint shape, never a bool default."""
+    from .contracts import RSSvNextConfig
+    if not isinstance(config,RSSvNextConfig):
+        raise TypeError("BUSTED_HUMANOID_CHECKPOINT_CONFIG_REQUIRED")
+    if requested is not None and type(requested) is not bool:
+        raise TypeError("BUSTED_HUMANOID_PILOT_SWITCH_TYPE_INVALID")
+    pinned=bool(config.humanoid_body_template_joint_names)
+    if pinned and requested is False:
+        raise ValueError("BUSTED_HUMANOID_V1_GENERIC_TRAINER_FALLBACK_FORBIDDEN")
+    if not pinned and requested is True:
+        raise ValueError("BUSTED_HUMANOID_V1_CHECKPOINT_TEMPLATE_REQUIRED")
+    return pinned
+
+
 def required_humanoid_cohort_truth_families_v1(stage:str)->frozenset[str]:
     """Minimum *nonzero* eligible TRAIN coverage before allocating the GPU.
 
@@ -347,6 +362,7 @@ __all__=[
     "SCHEMA","PROFILES","HumanoidTailorRigCalibrationV1",
     "humanoid_calibration_profiles_v1",
     "PRODUCTION_E_PROFILE","select_humanoid_production_e_profile_v1",
+    "select_humanoid_mode_from_checkpoint_v1",
     "required_humanoid_cohort_truth_families_v1",
     "qualify_humanoid_production_e_launch_v1",
 ]

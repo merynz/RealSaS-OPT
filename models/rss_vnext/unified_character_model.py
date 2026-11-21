@@ -200,6 +200,7 @@ from .hierarchical_skin_field_v1 import (
 )
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
 from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
+from .humanoid_label_aware_grounding_v1 import HumanoidLabelAwareAuxiliaryGrounderV1
 from .humanoid_body_template_alignment_v1 import (
     HumanoidBodyTemplateAlignerV1, HumanoidBodyTemplateV1,
 )
@@ -595,6 +596,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 kinds=cfg.humanoid_auxiliary_class_kinds,
                 taxonomy_sha256=cfg.humanoid_auxiliary_taxonomy_sha256,
             ) if cfg.humanoid_auxiliary_class_labels else None
+        )
+        self.humanoid_label_aware_grounding = (
+            HumanoidLabelAwareAuxiliaryGrounderV1(
+                hidden_width=h,heads=cfg.control_heads,
+            ) if self.humanoid_body_aligner is not None
+            and self.humanoid_semantic_auxiliary is not None else None
         )
         self.anchor_face_correspondence = RSSvNextSocketFaceCorrespondenceHeadV1(
             field_width=h, axis_width=cfg.control_hidden_dim,
@@ -1074,8 +1081,22 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     mesh.local_features,
                     requested_auxiliary_labels=requested_auxiliary_labels,
                 )
+                category_context=aux_prediction.category_context
+                if self.humanoid_label_aware_grounding is not None:
+                    if self.humanoid_body_aligner is None:
+                        raise RuntimeError("RSS_VNEXT_AUX_GROUND_BODY_ALIGNER_MISSING")
+                    if aux_prediction.category_control_mask is None:
+                        raise RuntimeError("RSS_VNEXT_AUX_CONTROL_MASK_MISSING")
+                    grounded=self.humanoid_label_aware_grounding(
+                        mesh_h=mesh.local_features,
+                        aligned_body_h=alignment.body_joint_tokens,
+                        predicted_category_h=category_context,
+                        category_mass=aux_prediction.category_mass,
+                        category_control_mask=aux_prediction.category_control_mask,
+                    )
+                    category_context=grounded.category_tokens
                 context = torch.cat((
-                    context, aux_prediction.category_context,
+                    context, category_context,
                 ), dim=1)
         fused, _ = self.control_cross(
             structural, context, context, need_weights=False,
@@ -1370,9 +1391,27 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # coordinates/parent; source-free AUX ownership must match k-1.
         if bool((joint_positions==0).any()):
             raise ValueError("RSS_VNEXT_HUMANOID_OWNER_PREVIOUS_CAUSAL_STATE_REQUIRED")
+        category_context=semantic.category_context
+        if self.humanoid_label_aware_grounding is not None:
+            if self.humanoid_body_aligner is None:
+                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_BODY_REQUIRED")
+            aligned=self.humanoid_body_aligner(
+                vertex_xyz=mesh.rest_vertices_iris,
+                vertex_features=mesh.local_features,
+            )
+            if semantic.category_control_mask is None:
+                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_CONTROL_MASK_REQUIRED")
+            grounded=self.humanoid_label_aware_grounding(
+                mesh_h=mesh.local_features,
+                aligned_body_h=aligned.body_joint_tokens,
+                predicted_category_h=semantic.category_context,
+                category_mass=semantic.category_mass,
+                category_control_mask=semantic.category_control_mask,
+            )
+            category_context=grounded.category_tokens
         prediction=self.humanoid_auxiliary_joint_owner(
             joint_hidden=axis_hidden[:,joint_positions-1],
-            predicted_category_context=semantic.category_context,
+            predicted_category_context=category_context,
         )
         return prediction
 

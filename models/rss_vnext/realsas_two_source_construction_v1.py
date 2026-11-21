@@ -77,6 +77,7 @@ def run_two_source_neural_construction_v1(
     flexicubes_layers: tuple[RSSvNextSemanticLayerSpec,...] | None = None,
     hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
     hybrid_signed_layer: RSSvNextSemanticLayerSpec | None = None,
+    requested_auxiliary_labels: tuple[str,...] | None = None,
 ) -> RSSvNextTwoSourceConstructionV1:
     """Runs actual pinned stage samplers, never substitutes static test views.
 
@@ -195,6 +196,7 @@ def run_two_source_neural_construction_v1(
         ),
         flexicubes_layers=flexicubes_layers,
         hybrid_open_policy=hybrid_open_policy,
+        requested_auxiliary_labels=requested_auxiliary_labels,
     )
     if (
         prediction["state"].scene_conditioning_authority

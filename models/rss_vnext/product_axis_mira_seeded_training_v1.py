@@ -49,6 +49,7 @@ class ProductSeededAXISMIRAWeightsV1:
     dynamic_surface: float = 0.
     hard_skin: float = 0.
     chain_skin: float = 0.  # source-qualified joint->chain partition; no named ontology
+    humanoid_aux_semantic: float = 0.  # final M* vertex labels, taxonomy-pinned
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -56,7 +57,8 @@ class ProductSeededAXISMIRAWeightsV1:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
         if (
             (self.source_skin>0 or self.posed_surface>0
-             or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0)
+             or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
+             or self.humanoid_aux_semantic>0)
             and self.axis_program<=0
         ) or (self.dynamic_surface>0 and self.posed_surface<=0):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
@@ -80,6 +82,8 @@ class ProductSeededAXISMIRAResultV1:
     authority: str = "SOURCE_NATIVE_RIG_POSE_LOSS_ONLY_NOT_MODEL_RELEASE"
     # Actual predicted SAME-M* posed vertices, never source/teacher XYZ.
     predicted_posed_vertices: Tensor | None = None
+    humanoid_aux_semantic: Tensor | None = None
+    eligible_humanoid_semantic_vertices: int = 0
 
 
 def product_seeded_axis_mira_objective_v1(
@@ -95,6 +99,7 @@ def product_seeded_axis_mira_objective_v1(
     tensor_digest,
     axis_sequence_digest,
     frozen_codec_digest,
+    trusted_humanoid_semantic_registry: Mapping[str,Mapping[str,object]] | None = None,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -103,6 +108,16 @@ def product_seeded_axis_mira_objective_v1(
     )
     if weights.chain_skin<=0 and any(x is not None and x!='' if isinstance(x,str) else x is not None for x in chain_fields):
         raise ValueError("RSS_VNEXT_CHAIN_TEACHER_DISABLED_BUT_PRESENT")
+    humanoid_fields = (
+        getattr(batch, "source_humanoid_vertex_label_ids", None),
+        getattr(batch, "source_humanoid_vertex_label_mask", None),
+        getattr(batch, "source_humanoid_semantic_admission_key", ""),
+    )
+    if weights.humanoid_aux_semantic <= 0 and any(
+        x is not None and x != "" if isinstance(x,str) else x is not None
+        for x in humanoid_fields
+    ):
+        raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_TEACHER_DISABLED_BUT_PRESENT")
     if not weights.enabled:
         if batch.axis_teacher_sequence is not None or batch.axis_teacher_admission_key:
             raise ValueError("RSS_VNEXT_SEEDED_AXIS_UNCONSUMED_SOURCE_TRUTH")
@@ -201,6 +216,41 @@ def product_seeded_axis_mira_objective_v1(
         ),
     )
     total=weights.axis_program*axis_loss
+    humanoid_semantic_loss = None
+    eligible_humanoid_vertices = 0
+    if weights.humanoid_aux_semantic > 0:
+        labels,mask,key = humanoid_fields
+        head = getattr(model, "humanoid_semantic_auxiliary", None)
+        if (
+            head is None or not isinstance(labels, Tensor)
+            or not isinstance(mask, Tensor) or not isinstance(key,str)
+            or not key or not isinstance(trusted_humanoid_semantic_registry,Mapping)
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_SOURCE_OR_HEAD_MISSING")
+        row = trusted_humanoid_semantic_registry.get(key)
+        expected = {
+            "admission_status": "QUALIFIED_SOURCE_NATIVE_VERTEX_SEMANTIC_MSTAR",
+            "dataset_manifest_sha256": dataset_manifest_sha256,
+            "source_qualification_key": batch.source_qualification_key,
+            "source_asset_sha256": teacher.source_asset_sha256,
+            "mstar_topology_address_sha256":
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "taxonomy_sha256": head.taxonomy_sha256,
+            "vertex_label_sha256": tensor_digest(labels),
+            "vertex_mask_sha256": tensor_digest(mask),
+            "source_teacher_is_loss_only": True,
+            "semantic_label_authority": "INDEPENDENT_REVIEWED_NATIVE_VERTEX",
+        }
+        if not isinstance(row,Mapping) or any(
+            row.get(name) != value for name,value in expected.items()
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_RECEIPT_DRIFT")
+        prediction = head(mesh.local_features)
+        humanoid_semantic_loss = head.source_qualified_loss(
+            prediction, labels, mask,
+        )
+        eligible_humanoid_vertices = int(mask.sum().item())
+        total = total + weights.humanoid_aux_semantic * humanoid_semantic_loss
     skin_loss=pose_loss=dynamic_loss=hard_loss=chain_loss=None
     pose_count=0
     predicted_posed_vertices=None
@@ -391,6 +441,8 @@ def product_seeded_axis_mira_objective_v1(
         eligible_pose_faces=pose_count,
         chain_skin=chain_loss,eligible_chain_vertices=chain_count,
         predicted_posed_vertices=predicted_posed_vertices,
+        humanoid_aux_semantic=humanoid_semantic_loss,
+        eligible_humanoid_semantic_vertices=eligible_humanoid_vertices,
     )
 
 

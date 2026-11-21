@@ -39,6 +39,9 @@ from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
 from .axis_mechanical_chain_partition_v1 import assert_qualified_chain_partition_matches_axis_v1
 from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+from .humanoid_body_template_alignment_v1 import (
+    qualified_body_alignment_losses_v1,
+)
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,7 @@ class ProductSeededAXISMIRAWeightsV1:
     hard_skin: float = 0.
     chain_skin: float = 0.  # source-qualified joint->chain partition; no named ontology
     humanoid_aux_semantic: float = 0.  # final M* vertex labels, taxonomy-pinned
+    humanoid_body_alignment: float = 0.  # source-aligned template positions/projection
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -58,7 +62,7 @@ class ProductSeededAXISMIRAWeightsV1:
         if (
             (self.source_skin>0 or self.posed_surface>0
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
-             or self.humanoid_aux_semantic>0)
+             or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0)
             and self.axis_program<=0
         ) or (self.dynamic_surface>0 and self.posed_surface<=0):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
@@ -84,6 +88,8 @@ class ProductSeededAXISMIRAResultV1:
     predicted_posed_vertices: Tensor | None = None
     humanoid_aux_semantic: Tensor | None = None
     eligible_humanoid_semantic_vertices: int = 0
+    humanoid_body_alignment: Tensor | None = None
+    eligible_body_joints: int = 0
 
 
 def product_seeded_axis_mira_objective_v1(
@@ -100,6 +106,7 @@ def product_seeded_axis_mira_objective_v1(
     axis_sequence_digest,
     frozen_codec_digest,
     trusted_humanoid_semantic_registry: Mapping[str,Mapping[str,object]] | None = None,
+    trusted_humanoid_body_registry: Mapping[str,Mapping[str,object]] | None = None,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -118,6 +125,16 @@ def product_seeded_axis_mira_objective_v1(
         for x in humanoid_fields
     ):
         raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_TEACHER_DISABLED_BUT_PRESENT")
+    body_fields = (
+        getattr(batch, "source_humanoid_body_joint_xyz", None),
+        getattr(batch, "source_humanoid_body_joint_mask", None),
+        getattr(batch, "source_humanoid_body_admission_key", ""),
+    )
+    if weights.humanoid_body_alignment <= 0 and any(
+        x is not None and x != "" if isinstance(x,str) else x is not None
+        for x in body_fields
+    ):
+        raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEACHER_DISABLED_BUT_PRESENT")
     if not weights.enabled:
         if batch.axis_teacher_sequence is not None or batch.axis_teacher_admission_key:
             raise ValueError("RSS_VNEXT_SEEDED_AXIS_UNCONSUMED_SOURCE_TRUTH")
@@ -216,6 +233,58 @@ def product_seeded_axis_mira_objective_v1(
         ),
     )
     total=weights.axis_program*axis_loss
+    body_alignment_loss = None
+    eligible_body_joints = 0
+    if weights.humanoid_body_alignment>0:
+        xyz,mask,key=body_fields
+        aligner=getattr(model,"humanoid_body_aligner",None)
+        if (
+            aligner is None or not isinstance(xyz,Tensor)
+            or not isinstance(mask,Tensor) or not isinstance(key,str)
+            or not key or not isinstance(trusted_humanoid_body_registry,Mapping)
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_SOURCE_OR_ALIGNER_MISSING")
+        template=aligner.template
+        joint_positions=torch.where(
+            seq.kind_ids[0]==int(RigTokenKindV6.JOINT)
+        )[0]
+        if (
+            joint_positions.numel()<template.joint_count
+            or tuple(int(i) for i in seq.pointer_a[
+                0,joint_positions[:template.joint_count]
+            ].tolist())!=template.parents
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_SOURCE_TEMPLATE_TOPOLOGY")
+        binding=trusted_humanoid_body_registry.get(key)
+        expected={
+            "admission_status":"QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_MSTAR",
+            "dataset_manifest_sha256":dataset_manifest_sha256,
+            "source_qualification_key":batch.source_qualification_key,
+            "source_asset_sha256":teacher.source_asset_sha256,
+            "mstar_topology_address_sha256":
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "template_sha256":template.template_sha256,
+            "axis_teacher_sequence_sha256":axis_sequence_digest(seq),
+            "source_body_joint_xyz_sha256":tensor_digest(xyz),
+            "source_body_joint_mask_sha256":tensor_digest(mask),
+            "source_teacher_is_loss_only":True,
+            "body_teacher_source":"INDEPENDENT_REVIEWED_NATIVE_JOINTS",
+        }
+        if not isinstance(binding,Mapping) or any(
+            binding.get(name)!=value for name,value in expected.items()
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_RECEIPT_DRIFT")
+        body_prediction=aligner(
+            vertex_xyz=mesh.rest_vertices_iris,
+            vertex_features=mesh.local_features,
+        )
+        body_losses=qualified_body_alignment_losses_v1(
+            body_prediction, source_body_joint_xyz=xyz,
+            source_joint_mask=mask,template=template,
+        )
+        body_alignment_loss=body_losses["total"]
+        eligible_body_joints=int(mask.sum().item())
+        total=total+weights.humanoid_body_alignment*body_alignment_loss
     humanoid_semantic_loss = None
     eligible_humanoid_vertices = 0
     if weights.humanoid_aux_semantic > 0:
@@ -443,6 +512,8 @@ def product_seeded_axis_mira_objective_v1(
         predicted_posed_vertices=predicted_posed_vertices,
         humanoid_aux_semantic=humanoid_semantic_loss,
         eligible_humanoid_semantic_vertices=eligible_humanoid_vertices,
+        humanoid_body_alignment=body_alignment_loss,
+        eligible_body_joints=eligible_body_joints,
     )
 
 

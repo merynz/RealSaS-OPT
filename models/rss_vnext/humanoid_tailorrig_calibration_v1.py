@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+"""Humanoid v1 TailorRig++ training weights and *admission requirements*.
+
+These are EXPLICIT INITIAL calibration candidates, not reported optimal
+TailorRig/StdGEN paper weights. The published papers do not prescribe
+a validated single set for BUSTED's normalized native objectives.
+Unverified source teachers, empty taxonomy or source rights must never
+be bypassed by selecting this profile.
+
+The macro training order remains A canonical -> B multiview -> C SLRM ->
+D embedded FSQ codec -> E seeded joint reconstruction. These profiles
+select only nested product-seeded E phases; they do not redefine A-D.
+"""
+
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+import json
+
+from .product_axis_mira_seeded_training_v1 import (
+    ProductSeededAXISMIRAWeightsV1,
+)
+from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
+
+
+SCHEMA="BUSTED.HumanoidTailorRigProductionCalibration.v1"
+PROFILES=(
+    "BODY_AND_SEMANTICS_WARMUP",
+    "AUXILIARY_CHAIN_SKIN",
+    "POSED_HUMANOID_GARMENT",
+    "JOINT_STDGEN_TAILORRIG_FINETUNE",
+)
+
+
+@dataclass(frozen=True)
+class HumanoidTailorRigCalibrationV1:
+    stage_name: str
+    curriculum_stage: str
+    axis_mira: ProductSeededAXISMIRAWeightsV1
+    optimizer: str = "ADAMW"
+    learning_rate: float = 1.e-5
+    weight_decay: float = 0.01
+    clip_gradient_norm: float = 1.0
+    batch_source_authority: str = "INDEPENDENT_VERIFIED_NATIVE_MSTAR"
+    initialization_status: str = "UNVERIFIED_CALIBRATION_CANDIDATE_NOT_SCIENTIFIC_OPTIMUM"
+    training_admission: bool = False
+    checkpoint_release_admission: bool = False
+
+    def validate(self)->None:
+        import math
+        if (
+            self.stage_name not in PROFILES
+            or self.curriculum_stage not in (
+                "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE",
+                "FULL_SHARED_H_FINETUNE",
+            )
+            or self.optimizer!="ADAMW"
+            or not all(type(v) in (float,int) and math.isfinite(v) and v>0
+                for v in (
+                    self.learning_rate,self.weight_decay,
+                    self.clip_gradient_norm,
+                ))
+            or self.batch_source_authority!="INDEPENDENT_VERIFIED_NATIVE_MSTAR"
+            or self.initialization_status != (
+                "UNVERIFIED_CALIBRATION_CANDIDATE_NOT_SCIENTIFIC_OPTIMUM"
+            )
+            or self.training_admission or self.checkpoint_release_admission
+        ):
+            raise ValueError("BUSTED_HUMANOID_CALIBRATION_ADMISSION_INVALID")
+        self.axis_mira.validate()
+        if (
+            self.axis_mira.axis_program<=0
+            or self.axis_mira.source_skin<=0
+            or self.axis_mira.humanoid_body_alignment<=0
+            or self.axis_mira.humanoid_aux_semantic<=0
+            or self.axis_mira.source_skin_kl<=0
+        ):
+            raise ValueError("BUSTED_HUMANOID_CORE_LOSS_FAMILY_MISSING")
+        if self.stage_name=="BODY_AND_SEMANTICS_WARMUP":
+            if (
+                self.curriculum_stage!="AXIS_MIRA_MSTAR_BINDING"
+                or self.axis_mira.chain_skin>0
+                or self.axis_mira.humanoid_aux_joint_owner>0
+                or self.axis_mira.posed_surface>0
+            ):
+                raise ValueError("BUSTED_HUMANOID_BODY_WARMUP_STAGE_DRIFT")
+        elif self.stage_name=="AUXILIARY_CHAIN_SKIN":
+            if (
+                self.curriculum_stage!="AXIS_MIRA_MSTAR_BINDING"
+                or self.axis_mira.chain_skin<=0
+                or self.axis_mira.humanoid_aux_joint_owner<=0
+                or self.axis_mira.posed_surface>0
+            ):
+                raise ValueError("BUSTED_HUMANOID_AUX_STAGE_DRIFT")
+        elif self.stage_name=="POSED_HUMANOID_GARMENT":
+            if (
+                self.curriculum_stage!="SOURCE_POSED_CONSEQUENCE"
+                or self.axis_mira.chain_skin<=0
+                or self.axis_mira.posed_surface<=0
+            ):
+                raise ValueError("BUSTED_HUMANOID_POSE_STAGE_DRIFT")
+        elif self.stage_name=="JOINT_STDGEN_TAILORRIG_FINETUNE":
+            if (
+                self.curriculum_stage!="FULL_SHARED_H_FINETUNE"
+                or self.axis_mira.posed_surface<=0
+                or self.axis_mira.hard_skin<=0
+                or self.axis_mira.humanoid_aux_joint_owner<=0
+            ):
+                raise ValueError("BUSTED_HUMANOID_JOINT_STAGE_DRIFT")
+
+    @property
+    def policy_sha256(self)->str:
+        self.validate()
+        return sha256(json.dumps({
+            "schema":SCHEMA,**asdict(self),
+        },sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+    def source_contract(self):
+        """Source requirements only, NOT an auto-generated admission grant."""
+        from types import SimpleNamespace
+        return ProductSeededCurriculumV1(
+            stage=self.curriculum_stage,
+        ).required_source_teacher_families(
+            semantic_weights=SimpleNamespace(
+                patch_axes=1.,patch_risk=0.,surface_roles=1.,
+                region_pairs=0.,typed_relations=0.,
+            ),
+            axis_mira_weights=self.axis_mira,
+            graphics_rgb_weight=1.,graphics_joint_ray_weight=1.,
+            component_udf_weight=1.,anchor_face_weight=1.,
+        )
+
+
+def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...]:
+    def weights(**updates):
+        base={
+            "axis_program":1.,
+            "source_skin":1.,
+            "source_skin_kl":0.25,
+            "posed_surface":0.,
+            "dynamic_surface":0.,
+            "hard_skin":0.,
+            "chain_skin":0.,
+            "humanoid_aux_semantic":0.5,
+            "humanoid_body_alignment":1.,
+            "humanoid_aux_joint_owner":0.,
+        }
+        base.update(updates)
+        return ProductSeededAXISMIRAWeightsV1(**base)
+    result=(
+        HumanoidTailorRigCalibrationV1(
+            "BODY_AND_SEMANTICS_WARMUP","AXIS_MIRA_MSTAR_BINDING",
+            weights(),
+        ),
+        HumanoidTailorRigCalibrationV1(
+            "AUXILIARY_CHAIN_SKIN","AXIS_MIRA_MSTAR_BINDING",
+            weights(chain_skin=1.,humanoid_aux_joint_owner=0.5),
+        ),
+        HumanoidTailorRigCalibrationV1(
+            "POSED_HUMANOID_GARMENT","SOURCE_POSED_CONSEQUENCE",
+            weights(
+                chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                posed_surface=1.,hard_skin=0.25,
+            ),
+        ),
+        HumanoidTailorRigCalibrationV1(
+            "JOINT_STDGEN_TAILORRIG_FINETUNE","FULL_SHARED_H_FINETUNE",
+            weights(
+                chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                posed_surface=1.,hard_skin=0.5,dynamic_surface=0.25,
+            ),
+        ),
+    )
+    for profile in result:
+        profile.validate()
+    return result
+
+
+__all__=[
+    "SCHEMA","PROFILES","HumanoidTailorRigCalibrationV1",
+    "humanoid_calibration_profiles_v1",
+]

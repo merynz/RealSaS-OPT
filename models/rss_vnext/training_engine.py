@@ -211,6 +211,11 @@ class RSSvNextStructuralTrainingBatch:
     source_humanoid_vertex_label_ids: Tensor | None = None  # [1,V] long
     source_humanoid_vertex_label_mask: Tensor | None = None  # [1,V] bool
     source_humanoid_semantic_admission_key: str = ""
+    # Independently reviewed source-native humanoid BODY joint positions
+    # aligned to EXACT final student M* and frozen template joint order.
+    source_humanoid_body_joint_xyz: Tensor | None = None  # [1,J,3]
+    source_humanoid_body_joint_mask: Tensor | None = None # [1,J] bool
+    source_humanoid_body_admission_key: str = ""
     # Independent source-native, LBS-qualified pose surface samples in the
     # exact matched TESSA mesh/AXIS joint domain; never generated-view truth.
     axis_pose_joint_skin_matrices: Tensor | None = None  # [1,P,J,4,4]
@@ -536,6 +541,7 @@ class RSSvNextStructuralTrainer:
         trusted_axis_teacher_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_chain_teacher_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_humanoid_semantic_registry: Mapping[str, Mapping[str, object]] | None = None,
+        trusted_humanoid_body_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_native_skin_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_axis_pose_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_anchor_face_registry: Mapping[str, Mapping[str, object]] | None = None,
@@ -751,6 +757,25 @@ class RSSvNextStructuralTrainer:
                 raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_TRAINING_REGISTRY_REQUIRED")
         elif trusted_humanoid_semantic_registry:
             raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_UNUSED_SOURCE_REGISTRY")
+        if product_axis_mira_weights.humanoid_body_alignment>0:
+            if (
+                not seeded_mode
+                or not trusted_humanoid_body_registry
+                or getattr(model, "humanoid_body_aligner", None) is None
+                or not model.cfg.humanoid_body_template_sha256
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_TRAINING_REGISTRY_REQUIRED")
+        elif trusted_humanoid_body_registry:
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_UNUSED_SOURCE_REGISTRY")
+        # Never emit a locked humanoid body program using untrained
+        # alignment parameters. The source must teach this representation
+        # before AXIS may learn its causal continuation in this profile.
+        if (
+            product_axis_mira_weights.axis_program>0
+            and getattr(model,"humanoid_body_aligner",None) is not None
+            and product_axis_mira_weights.humanoid_body_alignment<=0
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_ALIGNMENT_REQUIRED_WITH_AXIS")
         if product_axis_mira_weights.enabled and (
             not seeded_mode or not trusted_axis_teacher_registry
             or axis_training_policy!="PRODUCT_MESH_MATCHED_REQUIRED"
@@ -962,6 +987,19 @@ class RSSvNextStructuralTrainer:
         self.product_semantic_weights = product_semantic_weights
         self.product_semantic_active = semantic_active
         self.product_axis_mira_weights = product_axis_mira_weights
+        body_snapshot = {
+            str(key): dict(value)
+            for key,value in (trusted_humanoid_body_registry or {}).items()
+        }
+        self.trusted_humanoid_body_registry = MappingProxyType({
+            key: MappingProxyType(value) for key,value in body_snapshot.items()
+        })
+        self.humanoid_body_registry_sha256=(
+            hashlib.sha256(json.dumps(
+                body_snapshot,sort_keys=True,separators=(",",":"),allow_nan=False
+            ).encode("utf8")).hexdigest()
+            if product_axis_mira_weights.humanoid_body_alignment>0 else ""
+        )
         humanoid_semantic_snapshot = {
             str(key): dict(value)
             for key,value in (trusted_humanoid_semantic_registry or {}).items()
@@ -1061,6 +1099,13 @@ class RSSvNextStructuralTrainer:
                         self.humanoid_semantic_registry_sha256,
                     "source_vertex_labels_loss_only": True,
                 } if self.product_axis_mira_weights.humanoid_aux_semantic>0 else {}),
+                **({
+                    "humanoid_body_template_sha256":
+                        self.model.cfg.humanoid_body_template_sha256,
+                    "humanoid_body_registry_sha256":
+                        self.humanoid_body_registry_sha256,
+                    "body_joint_source_is_loss_only":True,
+                } if self.product_axis_mira_weights.humanoid_body_alignment>0 else {}),
             } if self.product_axis_mira_weights.enabled else {}),
             **({
                 "product_hybrid_open_policy":asdict(self.product_hybrid_open_policy),
@@ -2839,6 +2884,11 @@ class RSSvNextStructuralTrainer:
                 "source_humanoid_semantic_admission_key",
             } if self.product_axis_mira_weights.humanoid_aux_semantic>0 else set()),
             *({
+                "source_humanoid_body_joint_xyz",
+                "source_humanoid_body_joint_mask",
+                "source_humanoid_body_admission_key",
+            } if self.product_axis_mira_weights.humanoid_body_alignment>0 else set()),
+            *({
                 "semantic_patch_target","semantic_patch_mask",
                 "semantic_qualification_key",
             } if self.product_semantic_weights.patch_axes>0
@@ -3259,6 +3309,7 @@ class RSSvNextStructuralTrainer:
             trusted_native_skin_registry=self.trusted_native_skin_registry,
             trusted_chain_teacher_registry=self.trusted_chain_teacher_registry,
             trusted_humanoid_semantic_registry=self.trusted_humanoid_semantic_registry,
+            trusted_humanoid_body_registry=self.trusted_humanoid_body_registry,
             tensor_digest=source_surface_tensor_sha256,
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
@@ -3590,6 +3641,7 @@ class RSSvNextStructuralTrainer:
                     ("hard_skin",axis_mira.hard_skin),
                     ("chain_skin",axis_mira.chain_skin),
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
+                    ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                 ) if v is not None
             },
             axis_rig_skin_loss=axis_mira.axis,

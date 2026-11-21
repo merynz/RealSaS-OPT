@@ -73,3 +73,19 @@ def test_unknown_request_retains_unqualified_auto_proposal():
     got=_bind(events,proposal)
     assert got["requested_categories_supported"] is None
     assert got["part_proposals"][0]["predicted_category"]=="wing"
+
+
+def test_unrequested_auxiliary_joints_still_need_causal_part_group():
+    events,proposal=_case(requested=None)
+    events=events[:-1]
+    with pytest.raises(QualificationError,match="UNASSIGNED_AUXILIARY_JOINT_ABSTAIN"):
+        _bind(events,proposal)
+
+
+def test_body_only_humanoid_is_allowed_without_any_chain():
+    events,proposal=_case(requested=())
+    events=events[:2]
+    proposal["joint_category_logits"]=proposal["joint_category_logits"][:2]
+    result=_bind(events,proposal)
+    assert result["part_proposals"]==[]
+    assert result["requested_categories_supported"] is True

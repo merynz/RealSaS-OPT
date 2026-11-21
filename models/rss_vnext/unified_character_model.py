@@ -202,6 +202,7 @@ from .humanoid_tailorrig_geodesic_skin_v1 import (
     HumanoidReciprocalChainBoneSkinV1,
     axis_joint_geometry_v1,
     surface_bone_segment_geodesic_v1,
+    axis_joint_rest_from_sequence_v1,
 )
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
 from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
@@ -387,15 +388,10 @@ class RSSvNextSkinCoupler(nn.Module):
             source_joint_xyz=None
             source_joint_parents=None
             if self.tailorrig_hierarchical is not None:
-                positions=torch.where(
-                    sequence.kind_ids[bi]==int(RigTokenKindV6.JOINT)
-                )[0]
-                source_joint_xyz,source_joint_parents=axis_joint_geometry_v1(
-                    coord_indices=sequence.coord_indices[bi,positions],
-                    parents=sequence.pointer_a[bi,positions],
-                    coord_min=self.cfg.axis_config().coord_min,
-                    coord_max=self.cfg.axis_config().coord_max,
-                    coord_bins=self.cfg.axis_config().coord_bins,
+                source_joint_xyz,source_joint_parents=(
+                    axis_joint_rest_from_sequence_v1(
+                        sequence,self.cfg.axis_config(),batch_index=bi,
+                    )
                 )
             weights=self._skin_group_weights_v1(
                 joint_logits=logits,
@@ -1586,7 +1582,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             weights, joint_valid, joints = self.mira(
                 mechanics_h, mesh.rest_vertices_iris,
                 control["hidden"], control["skin_code_logits"], rig_sequence,
-                vertex_normals=mesh.normals,
+                vertex_normals=mesh.normals,faces=mesh.faces,
             )
             result["skin_weight_proposal"] = weights
             result["skin_joint_valid_mask"] = joint_valid
@@ -1613,6 +1609,20 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 joints[:, :n_joints], hard_token_ids,
                 vertex_normals=mesh.normals,
                 joint_group_ids=axis_joint_group_ids_v1(rig_sequence)[None],
+                faces=mesh.faces,
+                joint_xyz=(
+                    axis_joint_rest_from_sequence_v1(
+                        rig_sequence,self.cfg.axis_config(),
+                    )[0][None]
+                    if self.tailorrig_hierarchical is not None else None
+                ),
+                joint_parents=(
+                    torch.tensor(
+                        axis_joint_rest_from_sequence_v1(
+                            rig_sequence,self.cfg.axis_config(),
+                        )[1],dtype=torch.long,device=mechanics_h.device,
+                    )[None] if self.tailorrig_hierarchical is not None else None
+                ),
             )
             result["discrete_skin_weight_proposal"] = decoded
             if decoded.shape != weights.shape:
@@ -1983,7 +1993,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 weights, joint_valid, joints = self.mira(
                     mechanics_h, mesh.rest_vertices_iris,
                     control_out["hidden"], control_out["skin_code_logits"], seq,
-                    vertex_normals=mesh.normals,
+                    vertex_normals=mesh.normals,faces=mesh.faces,
                 )
                 result["dynamic_mesh_candidate"] = self.dynamic_refine(mesh, weights, joints)
                 result["joint_valid_mask"] = joint_valid

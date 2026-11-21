@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from models.axis.rig_program_model_v6 import (
     AXISSequenceV6, AXIS_V6_PRODUCT_ARCHITECTURE_ID,
     qualified_axis_rig_skin_sequence_loss_v6, RigTokenKindV6,
+    conditioned_axis_body_prefix_v1,
 )
 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import (
     RIG_CONSTRAINT_OPERATOR_IDS_V1,
@@ -222,6 +223,25 @@ def product_seeded_axis_mira_objective_v1(
         or not bool(torch.isfinite(structural_memory).all())
     ):
         raise ValueError("RSS_VNEXT_SEEDED_AXIS_STRUCTURAL_MEMORY_INVALID")
+    # The loss-only native source JOINT coordinates must not be fed back
+    # into the causal teacher-forced model as "known" body positions.
+    # Predict body positions on final M*, quantize them exactly as in
+    # free-running generate_events(), then use that prefix for EVERY
+    # AXIS/MIRA/auxiliary forward in this training batch.
+    learned_body_prediction = None
+    if getattr(model,"humanoid_body_aligner",None) is not None:
+        learned_body_prediction=model.humanoid_body_aligner(
+            vertex_xyz=mesh.rest_vertices_iris,
+            vertex_features=mesh.local_features,
+        )
+        model_sequence=conditioned_axis_body_prefix_v1(
+            seq,
+            aligned_body_joint_xyz=learned_body_prediction.aligned_joint_xyz,
+            template_parents=learned_body_prediction.parents,
+            config=model.axis.config,
+        )
+    else:
+        model_sequence=seq
     memory=model._control_memory(state,structural_memory,mesh)
     axis_loss,axis_parts=qualified_axis_rig_skin_sequence_loss_v6(
         model.axis,memory,seq,
@@ -251,8 +271,11 @@ def product_seeded_axis_mira_objective_v1(
         ),
         locked_body_template_parents=(
             model.humanoid_body_aligner.template.parents
-            if weights.humanoid_body_alignment>0
-            and model.humanoid_body_aligner is not None else None
+            if model.humanoid_body_aligner is not None else None
+        ),
+        body_conditioning_sequence=(
+            model_sequence
+            if model.humanoid_body_aligner is not None else None
         ),
     )
     total=weights.axis_program*axis_loss
@@ -297,10 +320,9 @@ def product_seeded_axis_mira_objective_v1(
             binding.get(name)!=value for name,value in expected.items()
         ):
             raise ValueError("RSS_VNEXT_HUMANOID_BODY_RECEIPT_DRIFT")
-        body_prediction=aligner(
-            vertex_xyz=mesh.rest_vertices_iris,
-            vertex_features=mesh.local_features,
-        )
+        if learned_body_prediction is None:
+            raise RuntimeError("RSS_VNEXT_HUMANOID_BODY_MODEL_PREDICTION_MISSING")
+        body_prediction=learned_body_prediction
         body_losses=qualified_body_alignment_losses_v1(
             body_prediction, source_body_joint_xyz=xyz,
             source_joint_mask=mask,template=template,
@@ -344,8 +366,8 @@ def product_seeded_axis_mira_objective_v1(
             raise ValueError("RSS_VNEXT_AUX_OWNER_SOURCE_RECEIPT_DRIFT")
         owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
             mesh=mesh,axis_hidden=model.axis(
-                memory,seq
-            )["hidden"],rig_sequence=seq,
+                memory,model_sequence
+            )["hidden"],rig_sequence=model_sequence,
         )
         if owner_pred is None:
             raise ValueError("RSS_VNEXT_AUX_OWNER_PREDICTION_MISSING")
@@ -465,7 +487,7 @@ def product_seeded_axis_mira_objective_v1(
             source_skin=teacher.source_candidate_skin
         else:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_SKIN_SUPPORT_REQUIRED")
-        controls=model.axis(memory,seq)
+        controls=model.axis(memory,model_sequence)
         skin,valid,joint_state=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
             controls["hidden"],controls["skin_code_logits"],seq,

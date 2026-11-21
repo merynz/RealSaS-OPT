@@ -40,6 +40,10 @@ from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
 from .axis_mechanical_chain_partition_v1 import assert_qualified_chain_partition_matches_axis_v1
 from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
+from .humanoid_auxiliary_chain_owner_v1 import (
+    qualified_humanoid_part_category_loss_v1,
+)
 from .humanoid_body_template_alignment_v1 import (
     qualified_body_alignment_losses_v1,
 )
@@ -60,6 +64,7 @@ class ProductSeededAXISMIRAWeightsV1:
     humanoid_aux_semantic: float = 0.  # final M* vertex labels, taxonomy-pinned
     humanoid_body_alignment: float = 0.  # source-aligned template positions/projection
     humanoid_aux_joint_owner: float = 0.  # native category->aux joint proof
+    humanoid_aux_part_category: float = 0.  # native class -> causal CHAIN/PART
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -76,6 +81,10 @@ class ProductSeededAXISMIRAWeightsV1:
         ) or (
             self.humanoid_aux_joint_owner>0 and (
                 self.humanoid_aux_semantic<=0 or self.chain_skin<=0
+            )
+        ) or (
+            self.humanoid_aux_part_category>0 and (
+                self.humanoid_aux_joint_owner<=0 or self.chain_skin<=0
             )
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
@@ -107,6 +116,8 @@ class ProductSeededAXISMIRAResultV1:
     source_skin_kl: Tensor | None = None
     eligible_source_skin_kl_vertices: int = 0
     eligible_auxiliary_owner_joints: int = 0
+    humanoid_aux_part_category: Tensor | None = None
+    eligible_auxiliary_owner_parts: int = 0
 
 
 def sparse_qualified_humanoid_axis_weights_v1(
@@ -199,6 +210,10 @@ def sparse_qualified_humanoid_axis_weights_v1(
         ),
         humanoid_aux_joint_owner=(
             weights.humanoid_aux_joint_owner
+            if aux_owner and chain and semantic and skin else 0.
+        ),
+        humanoid_aux_part_category=(
+            weights.humanoid_aux_part_category
             if aux_owner and chain and semantic and skin else 0.
         ),
     )
@@ -437,6 +452,8 @@ def product_seeded_axis_mira_objective_v1(
         eligible_body_joints=int(mask.sum().item())
         total=total+weights.humanoid_body_alignment*body_alignment_loss
     aux_joint_owner_loss=None
+    aux_part_category_loss=None
+    eligible_aux_part_categories=0
     eligible_aux_joint_owners=0
     if weights.humanoid_aux_joint_owner>0:
         joint_ids,joint_mask,joint_key=aux_joint_owner_fields
@@ -484,6 +501,20 @@ def product_seeded_axis_mira_objective_v1(
         )
         eligible_aux_joint_owners=int(joint_mask.sum().item())
         total=total+weights.humanoid_aux_joint_owner*aux_joint_owner_loss
+        if weights.humanoid_aux_part_category>0:
+            qualified_part=qualified_humanoid_part_category_loss_v1(
+                category_logits=owner_pred.category_logits,
+                source_joint_category_ids=joint_ids,
+                source_joint_category_mask=joint_mask,
+                part_graph=decode_axis_mechanical_part_graph_v1(seq),
+                body_joint_count=model.humanoid_body_aligner.template.joint_count,
+                category_count=ownership_head.category_count,
+            )
+            aux_part_category_loss=qualified_part.loss
+            eligible_aux_part_categories=qualified_part.qualified_part_count
+            total=total+(
+                weights.humanoid_aux_part_category*aux_part_category_loss
+            )
     humanoid_semantic_loss = None
     eligible_humanoid_vertices = 0
     if weights.humanoid_aux_semantic > 0:
@@ -759,6 +790,8 @@ def product_seeded_axis_mira_objective_v1(
         eligible_body_joints=eligible_body_joints,
         humanoid_aux_joint_owner=aux_joint_owner_loss,
         eligible_auxiliary_owner_joints=eligible_aux_joint_owners,
+        humanoid_aux_part_category=aux_part_category_loss,
+        eligible_auxiliary_owner_parts=eligible_aux_part_categories,
         source_skin_kl=source_skin_kl_loss,
         eligible_source_skin_kl_vertices=source_skin_kl_vertices,
     )

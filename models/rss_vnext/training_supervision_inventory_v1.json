@@ -1144,6 +1144,13 @@
       "losses": "product_axis_mira_weights.humanoid_aux_joint_owner -> native joint category classification with independently qualified mechanical PART graph",
       "state": "OPTIONAL_SOURCE_QUALIFIED_ROUTE_NO_REAL_CORPUS_VERIFIED",
       "connection": "Joint ordinal from exact AXIS causal sequence, class order from taxonomy sha, predicted-only M* semantic context; no inferred XPBD or socket controls"
+    },
+    {
+      "module": "humanoid_label_aware_grounding",
+      "output": "Reciprocal mesh/body conditioned label-specific AXIS auxiliary causal memory",
+      "losses": "native AXIS auxiliary kind/coord/parent next-token, chain/part and source-qualified native aux joint owner labels",
+      "state": "INDIRECT_QUALIFIED_GRADIENT_UNVERIFIED_ON_REAL_CORPUS",
+      "connection": "Same predicted final Mstar H and template-aligned body; artist mask is a control, not source classification; no source GT enters forward"
     }
   ],
   "model_head_catalog_scope": "Covers named expert outputs and internal context bridges in RSSvNextUnifiedCharacterModel.__init__; output existence does NOT prove source training. Static AST tests keep all assigned trainable module roots inventoried.",

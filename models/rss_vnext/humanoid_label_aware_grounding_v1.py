@@ -103,9 +103,12 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         updated=predicted_category_h+self.fusion(
             torch.cat((predicted_category_h,mesh_c,body_c),dim=-1)
         )
-        # A requested category absent from model predictions is a hypothesis,
-        # never forced as a positive label by virtue of an artist request.
-        updated=updated*category_mass.unsqueeze(-1)*(
+        # The classifier's category_context was ALREADY weighted by the
+        # predicted class mass. Multiplying that mass a second time would
+        # suppress rare but valid auxiliary surfaces (small wings/collars).
+        # Preserve the model's own posterior, apply only the artist's
+        # explicit requested-category selection here.
+        updated=updated*(
             category_control_mask.to(updated.dtype)[None,:,None]
         )
         return HumanoidGroundedAuxiliaryCategoriesV1(

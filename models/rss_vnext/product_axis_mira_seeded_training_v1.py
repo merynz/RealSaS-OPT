@@ -231,6 +231,11 @@ def product_seeded_axis_mira_objective_v1(
             row.get("source_joint_dof_qualification_status")
                 == "QUALIFIED_SOURCE_JOINT_DOF_LIMITS"
         ),
+        locked_body_template_parents=(
+            model.humanoid_body_aligner.template.parents
+            if weights.humanoid_body_alignment>0
+            and model.humanoid_body_aligner is not None else None
+        ),
     )
     total=weights.axis_program*axis_loss
     body_alignment_loss = None

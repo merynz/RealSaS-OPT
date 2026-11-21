@@ -14,6 +14,7 @@ from models.iris.vnext.contracts_v1 import IRISVNextConfigV1
 from models.tessa.v3.config_v3 import TESSAStructuralizerConfigV3
 from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
 from .semantic_geometry_prior import RSSvNextSemanticRoleSchema
+from .humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,12 @@ class RSSvNextConfig:
     # qualified mechanical-part membership receipt. Until then each chain
     # remains distinct; no claim that a shared root implies a whole wing.
     axis_mechanical_part_policy: str = "DEFER_UNTIL_SOURCE_QUALIFIED_V1"
+    # V1 humanoid core plus *arbitrary auxiliary attachments/anatomy*.
+    # Labels are only populated after real independent source review.
+    # Absent taxonomy leaves older checkpoints/functional behavior untouched.
+    humanoid_auxiliary_class_labels: tuple[str, ...] = ()
+    humanoid_auxiliary_class_kinds: tuple[str, ...] = ()
+    humanoid_auxiliary_taxonomy_sha256: str = ""
     # 128 tokens cap encoded only a handful of triangles and was a
     # proof-of-wiring configuration, not a generic product mesh capacity.
     # Incremental V3.1 decoding permits a bounded larger hypothesis; this is
@@ -98,6 +105,17 @@ class RSSvNextConfig:
         ):
             raise ValueError("RSS_VNEXT_TESSA_SURFACE_POLICY_INVALID")
         self.semantic_role_schema().validate()
+        if (
+            self.humanoid_auxiliary_class_labels
+            or self.humanoid_auxiliary_class_kinds
+            or self.humanoid_auxiliary_taxonomy_sha256
+        ):
+            digest = humanoid_taxonomy_sha256_v1(
+                self.humanoid_auxiliary_class_labels,
+                self.humanoid_auxiliary_class_kinds,
+            )
+            if self.humanoid_auxiliary_taxonomy_sha256 != digest:
+                raise ValueError("RSS_VNEXT_HUMANOID_AUX_TAXONOMY_HASH_DRIFT")
         if self.graphics_channels != 5:
             raise ValueError("RSS_VNEXT_GRAPHICS_FIELD_REQUIRES_FIVE_TYPED_CHANNELS")
         if self.semantic_evidence_channels != len(self.semantic_role_names):

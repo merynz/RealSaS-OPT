@@ -49,9 +49,12 @@ provenance. No raw source assets or licensed meshes are checked into Git.
 - A page rights check can be stored in optional file
   `BUSTED.First328RightsObservations.v1` containing a `by_source_uuid`
   mapping. Per source provide `source_page_checked`, `evidence_url`,
-  `evidence_sha256` (snapshot bytes), `declared_license`,
+  `evidence_sha256` (verified original snapshot bytes), `evidence_file`
+  (relative path under MyDrive), `declared_license`,
   `explicit_noai` and `explicit_incompatible_condition`. Explicit
-  exclusion needs source evidence. Missing check means not proven absent.
+  exclusion needs source evidence. A page-checked entry requires a
+  readable, hash-matching local snapshot; NoAI metadata detected in that
+  snapshot cannot be declared absent. Missing check means not proven absent.
 
 This is an operational source-selection rule, not a legal opinion or a
 guarantee of third-party intellectual-property title.

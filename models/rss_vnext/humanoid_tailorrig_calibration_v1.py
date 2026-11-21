@@ -176,7 +176,54 @@ def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...
     return result
 
 
+# One E phase per cohort-ledger transition. The BODY-only profile is an
+# optional within-E3 ablation, NOT a hidden fourth production phase that the
+# pilot ledger cannot ever execute.
+PRODUCTION_E_PROFILE={
+    "AXIS_MIRA_MSTAR_BINDING":"AUXILIARY_CHAIN_SKIN",
+    "SOURCE_POSED_CONSEQUENCE":"POSED_HUMANOID_GARMENT",
+    "FULL_SHARED_H_FINETUNE":"JOINT_STDGEN_TAILORRIG_FINETUNE",
+}
+
+
+def select_humanoid_production_e_profile_v1(config,stage:str):
+    """Fail closed if the *actual* D->E runner is not TailorRig++.
+
+    An inert calibration dataclass plus green unit tests cannot launch the
+    intended system. The complete pretrained C/D network must have the
+    checkpoint-pinned class vocabulary, locked body template and explicit
+    one-MIRA 4+8 hierarchical skin path BEFORE enabling source-native E.
+    """
+    from .contracts import RSSvNextConfig
+    if not isinstance(config,RSSvNextConfig) or stage not in PRODUCTION_E_PROFILE:
+        raise ValueError("BUSTED_HUMANOID_V1_UNSUPPORTED_PRODUCTION_STAGE")
+    config.validate()
+    if (
+        not config.humanoid_body_template_sha256
+        or not config.humanoid_auxiliary_taxonomy_sha256
+        or not any(
+            kind=="BODY" for kind in config.humanoid_auxiliary_class_kinds
+        )
+        or not any(
+            kind=="AUXILIARY" for kind in config.humanoid_auxiliary_class_kinds
+        )
+        or config.axis_mechanical_part_policy!=(
+            "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+        )
+        or config.skin_group_mixture_policy!=(
+            "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+        )
+        or config.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
+    ):
+        raise ValueError("BUSTED_HUMANOID_V1_TAILORRIG_ARCHITECTURE_UNSELECTED")
+    return next(
+        p for p in humanoid_calibration_profiles_v1()
+        if p.stage_name==PRODUCTION_E_PROFILE[stage]
+    )
+
+
 __all__=[
     "SCHEMA","PROFILES","HumanoidTailorRigCalibrationV1",
     "humanoid_calibration_profiles_v1",
+    "PRODUCTION_E_PROFILE","select_humanoid_production_e_profile_v1",
 ]

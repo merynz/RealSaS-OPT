@@ -65,6 +65,59 @@ def axis_joint_geometry_v1(
     return xyz,parent_tuple
 
 
+def axis_joint_rest_from_sequence_v1(
+    sequence, config, *, batch_index: int = 0,
+) -> tuple[Tensor, tuple[int,...]]:
+    """Same causal JOINT coordinates for teacher forcing and free-running."""
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,RigTokenKindV6,
+    )
+    if (
+        not isinstance(sequence,AXISSequenceV6)
+        or type(batch_index) is not int
+        or not 0<=batch_index<sequence.kind_ids.shape[0]
+    ):
+        raise ValueError("HUMANOID_MIRA_CAUSAL_JOINT_SEQUENCE_REQUIRED")
+    kind=sequence.kind_ids[batch_index]
+    valid=sequence.attention_mask[batch_index].bool()
+    index=torch.where(valid & (kind==int(RigTokenKindV6.JOINT)))[0]
+    if index.numel()<1:
+        raise ValueError("HUMANOID_MIRA_CAUSAL_JOINT_ORDER_EMPTY")
+    return axis_joint_geometry_v1(
+        coord_indices=sequence.coord_indices[batch_index,index],
+        parents=sequence.pointer_a[batch_index,index],
+        coord_min=config.coord_min,coord_max=config.coord_max,
+        coord_bins=config.coord_bins,
+    )
+
+
+def axis_joint_rest_from_cas_events_v1(
+    events: Sequence[dict], config,
+) -> tuple[Tensor, tuple[int,...]]:
+    """Independent Compiler replay uses immutable persisted AXIS JOINT events."""
+    from models.axis.rig_program_model_v6 import RigTokenKindV6
+    if not isinstance(events,(list,tuple)) or not events:
+        raise ValueError("HUMANOID_MIRA_CAUSAL_CAS_EVENT_LIST_REQUIRED")
+    rows=[e for e in events if isinstance(e,dict) and
+          e.get("kind")==int(RigTokenKindV6.JOINT)]
+    if not rows or any(
+        type(e.get("pointer_a")) is not int or
+        type(e.get("coord_indices")) not in (list,tuple)
+        or len(e["coord_indices"])!=3
+        or any(type(c) is not int for c in e["coord_indices"])
+        for e in rows
+    ):
+        raise ValueError("HUMANOID_MIRA_CAUSAL_CAS_JOINT_INVALID")
+    return axis_joint_geometry_v1(
+        coord_indices=torch.tensor(
+            [e["coord_indices"] for e in rows],dtype=torch.long,
+        ),
+        parents=tuple(e["pointer_a"] for e in rows),
+        coord_min=config.coord_min,coord_max=config.coord_max,
+        coord_bins=config.coord_bins,
+    )
+
+
 @torch.no_grad()
 def surface_bone_segment_geodesic_v1(
     *, vertex_xyz: Tensor, faces: Tensor, joint_xyz: Tensor,
@@ -319,4 +372,6 @@ __all__=[
     "GEO_SCHEMA","SKIN_SCHEMA","axis_joint_geometry_v1",
     "surface_bone_segment_geodesic_v1",
     "HumanoidReciprocalChainBoneSkinV1",
+    "axis_joint_rest_from_sequence_v1",
+    "axis_joint_rest_from_cas_events_v1",
 ]

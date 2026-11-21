@@ -306,7 +306,10 @@ class RSSvNextSkinCoupler(nn.Module):
         *,
         vertex_normals: Tensor | None = None,
         faces: Tensor | None = None,
-    ) -> tuple[Tensor, Tensor, Tensor]:
+        return_dense_weights: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
+        if type(return_dense_weights) is not bool:
+            raise ValueError("RSS_VNEXT_MIRA_DENSE_LOSS_POLICY_INVALID")
         if local_features.shape[:2] != vertex_xyz.shape[:2]:
             raise ValueError("RSS_VNEXT_SKIN_VERTEX_DOMAIN_DRIFT")
         if axis_hidden.shape[:2] != sequence.kind_ids.shape:
@@ -333,6 +336,7 @@ class RSSvNextSkinCoupler(nn.Module):
 
         max_j = max(x.shape[0] for x in joint_rows)
         weight_rows = []
+        dense_rows = []
         mask_rows = []
         vfeat = torch.cat((local_features, vertex_xyz), dim=-1)
         vertex_state = (
@@ -403,6 +407,13 @@ class RSSvNextSkinCoupler(nn.Module):
                 joint_xyz=source_joint_xyz,
                 joint_parents=source_joint_parents,
             )
+            # Source KL is measured on the continuous distribution before
+            # sparse hard export. Never calculate KL on a hard zero-influence
+            # row and silently remove source-positive gradient support.
+            if return_dense_weights:
+                dense_rows.append(F.pad(
+                    weights,(0,max_j-jstate.shape[0]),
+                ))
             # Training forward is sparse EXACTLY as the product hard decoder.
             # Surrogate backward keeps missing source-positive joints trainable.
             weights=sparse_skin_support_v1(
@@ -415,7 +426,14 @@ class RSSvNextSkinCoupler(nn.Module):
         joint_rows_padded = [
             F.pad(x, (0, 0, 0, max_j - x.shape[0])) for x in joint_rows
         ]
-        return torch.stack(weight_rows), torch.stack(mask_rows), torch.stack(joint_rows_padded)
+        output=(
+            torch.stack(weight_rows),
+            torch.stack(mask_rows),
+            torch.stack(joint_rows_padded),
+        )
+        if return_dense_weights:
+            return (*output,torch.stack(dense_rows))
+        return output
 
     def decode_discrete_skin_v1(
         self,

@@ -98,6 +98,15 @@ def qualify_humanoid_auxiliary_part_bindings_v1(
             _reject("CHAIN_NONANCESTRAL")
         if part>=0:
             by_part.setdefault(part,set()).update(path)
+    # An auxiliary joint emitted without ANY non-UNKNOWN PART cannot be
+    # called a working humanoid attachment/appendage. A body-only humanoid
+    # is valid with zero CHAIN events; a body+extra-joint rig is not.
+    aux_joint_ids=set(range(body_count,len(joint_events)))
+    supported=set()
+    for members in by_part.values():
+        supported.update(i for i in members if i>=body_count)
+    if aux_joint_ids and not aux_joint_ids.issubset(supported):
+        _reject("UNASSIGNED_AUXILIARY_JOINT_ABSTAIN")
     aux_indices=tuple(i for i,k in enumerate(taxonomy_kinds) if k=="AUXILIARY")
     accepted=[]
     for part,members in sorted(by_part.items()):

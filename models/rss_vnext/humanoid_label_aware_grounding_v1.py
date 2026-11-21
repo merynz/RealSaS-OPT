@@ -59,6 +59,7 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         self, *, mesh_h: Tensor, aligned_body_h: Tensor,
         predicted_category_h: Tensor,
         category_mass: Tensor,
+        category_control_mask: Tensor,
     ) -> HumanoidGroundedAuxiliaryCategoriesV1:
         if (
             not all(isinstance(x,Tensor) and x.ndim==3 for x in (
@@ -72,8 +73,11 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
             or min(mesh_h.shape[1],aligned_body_h.shape[1],
                    predicted_category_h.shape[1])<1
             or category_mass.shape!=predicted_category_h.shape[:2]
+            or category_control_mask.shape!=(predicted_category_h.shape[1],)
+            or category_control_mask.dtype!=torch.bool
             or any(t.device!=mesh_h.device for t in (
                 aligned_body_h,predicted_category_h,category_mass,
+                category_control_mask,
             ))
             or not all(bool(torch.isfinite(t).all()) for t in (
                 mesh_h,aligned_body_h,predicted_category_h,category_mass,
@@ -101,7 +105,9 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         )
         # A requested category absent from model predictions is a hypothesis,
         # never forced as a positive label by virtue of an artist request.
-        updated=updated*category_mass.unsqueeze(-1)
+        updated=updated*category_mass.unsqueeze(-1)*(
+            category_control_mask.to(updated.dtype)[None,:,None]
+        )
         return HumanoidGroundedAuxiliaryCategoriesV1(
             category_tokens=updated,
             body_tokens=aligned_body,

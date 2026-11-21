@@ -581,6 +581,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
             if cfg.humanoid_body_template_joint_names else None
         )
+        self.body_aligned_xyz_to_control = (
+            nn.Linear(3,h,bias=False)
+            if cfg.humanoid_body_template_joint_names else None
+        )
+        if self.body_aligned_xyz_to_control is not None:
+            nn.init.zeros_(self.body_aligned_xyz_to_control.weight)
         self.humanoid_semantic_auxiliary = (
             HumanoidAuxiliarySemanticFieldV1(
                 vertex_width=h, hidden_width=h,
@@ -1043,8 +1049,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     vertex_xyz=mesh.rest_vertices_iris,
                     vertex_features=mesh.local_features,
                 )
+                if self.body_aligned_xyz_to_control is None:
+                    raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
                 context=torch.cat((
-                    context,alignment.body_joint_tokens,
+                    context,alignment.body_joint_tokens
+                    +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz),
                 ),dim=1)
             if self.humanoid_semantic_auxiliary is not None:
                 # EXACT final TESSA vertex H, not the teacher's native mesh.

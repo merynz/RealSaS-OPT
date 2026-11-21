@@ -3715,6 +3715,7 @@ class RSSvNextStructuralTrainer:
                     ("posed",axis_mira.posed),("dynamic",axis_mira.dynamic),
                     ("hard_skin",axis_mira.hard_skin),
                     ("chain_skin",axis_mira.chain_skin),
+                    ("source_skin_kl",axis_mira.source_skin_kl),
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
                     ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
@@ -3869,6 +3870,10 @@ class RSSvNextStructuralTrainer:
                 "dynamic":self.product_axis_mira_weights.dynamic_surface,
                 "hard_skin":self.product_axis_mira_weights.hard_skin,
                 "chain_skin":self.product_axis_mira_weights.chain_skin,
+                "source_skin_kl":self.product_axis_mira_weights.source_skin_kl,
+                "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
+                "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
+                "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,
             }, frozenset()),
             ("semantic.", result.product_semantic_loss_parts or {}, {
                 "patch":self.product_semantic_weights.patch_axes,
@@ -4049,10 +4054,22 @@ class RSSvNextStructuralTrainer:
                 required.append(("AXIS_FACE_CONTEXT",self.model.mesh_face_to_control))
                 if (
                     result.product_axis_mira_parts
-                    and any(v is not None for k,v in result.product_axis_mira_parts.items()
-                            if k!="axis")
+                    and any(
+                        v is not None for k,v in result.product_axis_mira_parts.items()
+                        if k in ("skin","chain_skin","source_skin_kl","hard_skin","posed","dynamic")
+                    )
                 ):
                     required.append(("MIRA",self.model.mira))
+                for loss_key,attribute,label in (
+                    ("humanoid_body_alignment","humanoid_body_aligner","AXIS_BODY_ALIGNER"),
+                    ("humanoid_aux_semantic","humanoid_semantic_auxiliary","AXIS_SEMANTIC"),
+                    ("humanoid_aux_joint_owner","humanoid_auxiliary_joint_owner","AXIS_AUX_OWNER"),
+                ):
+                    if (
+                        (result.product_axis_mira_parts or {}).get(loss_key) is not None
+                        and getattr(self.model,attribute,None) is not None
+                    ):
+                        required.append((label,getattr(self.model,attribute)))
             if result.product_semantic_loss is not None:
                 parts=result.product_semantic_loss_parts or {}
                 if parts.get("patch") is not None or parts.get("patch_risk") is not None:

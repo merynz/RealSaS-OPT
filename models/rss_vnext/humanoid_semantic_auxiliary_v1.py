@@ -94,6 +94,7 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
     def forward(
         self, vertex_h: Tensor, *,
         vertex_valid: Tensor | None = None,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> HumanoidAuxiliarySemanticPredictionV1:
         if (
             not isinstance(vertex_h, Tensor) or vertex_h.ndim != 3
@@ -124,6 +125,24 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
         pooled = pooled / weights.sum(dim=1).unsqueeze(-1).clamp_min(1.e-8)
         tokens = self.token_map(pooled + self.label_embedding[None])
         tokens = tokens * mass.unsqueeze(-1)
+        if requested_auxiliary_labels is not None:
+            if (
+                type(requested_auxiliary_labels) is not tuple
+                or len(set(requested_auxiliary_labels)) != len(requested_auxiliary_labels)
+                or any(
+                    label not in self.labels
+                    or self.kinds[self.labels.index(label)] != "AUXILIARY"
+                    for label in requested_auxiliary_labels
+                )
+            ):
+                raise ValueError("HUMANOID_AUXILIARY_ARTIST_REQUEST_INVALID")
+            # Selection is an ARTIST CONTROL, not a truth label. Retain
+            # BODY tokens; hide unrequested auxiliary category tokens.
+            active = torch.tensor([
+                kind == "BODY" or label in requested_auxiliary_labels
+                for label,kind in zip(self.labels,self.kinds)
+            ],dtype=tokens.dtype,device=tokens.device)
+            tokens=tokens*active[None,:,None]
         return HumanoidAuxiliarySemanticPredictionV1(logits, tokens, mass)
 
     def source_qualified_loss(

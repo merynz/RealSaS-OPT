@@ -22,8 +22,6 @@ import math
 from typing import Sequence
 
 import numpy as np
-import scipy.sparse as sp
-from scipy.sparse.csgraph import connected_components, dijkstra
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
@@ -150,6 +148,14 @@ def surface_bone_segment_geodesic_v1(
             for i,p in enumerate(joint_parents))
     ):
         raise ValueError("HUMANOID_GEODESIC_MSTAR_OR_BONE_INVALID")
+    # SciPy is required only by the explicitly selected TailorRig geodesic
+    # checkpoint. Older SkinTokens/chain-mixture releases must remain
+    # importable without an optional geodesic runtime dependency.
+    try:
+        import scipy.sparse as sp
+        from scipy.sparse.csgraph import connected_components,dijkstra
+    except ImportError as exc:
+        raise RuntimeError("HUMANOID_GEODESIC_SCIPY_REQUIRED_FOR_MODE") from exc
     v_np=vertex_xyz.detach().double().cpu().numpy()
     f_np=faces.detach().cpu().numpy().astype(np.int64)
     j_np=joint_xyz.detach().double().cpu().numpy()

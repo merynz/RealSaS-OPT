@@ -52,6 +52,7 @@ from .humanoid_tailorrig_geodesic_skin_v1 import (
 class ProductSeededAXISMIRAWeightsV1:
     axis_program: float = 0.
     source_skin: float = 0.
+    source_skin_kl: float = 0. # source KL on PRE-topK distribution, not hard zeroes
     posed_surface: float = 0.
     dynamic_surface: float = 0.
     hard_skin: float = 0.
@@ -65,12 +66,14 @@ class ProductSeededAXISMIRAWeightsV1:
                for v in asdict(self).values()):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
         if (
-            (self.source_skin>0 or self.posed_surface>0
+            (self.source_skin>0 or self.source_skin_kl>0 or self.posed_surface>0
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
              or self.humanoid_aux_joint_owner>0)
             and self.axis_program<=0
         ) or (self.dynamic_surface>0 and self.posed_surface<=0) or (
+            self.source_skin_kl>0 and self.source_skin<=0
+        ) or (
             self.humanoid_aux_joint_owner>0 and (
                 self.humanoid_aux_semantic<=0 or self.chain_skin<=0
             )
@@ -101,6 +104,8 @@ class ProductSeededAXISMIRAResultV1:
     humanoid_body_alignment: Tensor | None = None
     eligible_body_joints: int = 0
     humanoid_aux_joint_owner: Tensor | None = None
+    source_skin_kl: Tensor | None = None
+    eligible_source_skin_kl_vertices: int = 0
     eligible_auxiliary_owner_joints: int = 0
 
 
@@ -418,11 +423,13 @@ def product_seeded_axis_mira_objective_v1(
         eligible_humanoid_vertices = int(mask.sum().item())
         total = total + weights.humanoid_aux_semantic * humanoid_semantic_loss
     skin_loss=pose_loss=dynamic_loss=hard_loss=chain_loss=None
+    source_skin_kl_loss=None
+    source_skin_kl_vertices=0
     pose_count=0
     predicted_posed_vertices=None
     chain_count=0
     needs_skin=any(v>0 for v in (
-        weights.source_skin,weights.posed_surface,
+        weights.source_skin,weights.source_skin_kl,weights.posed_surface,
         weights.dynamic_surface,weights.hard_skin,weights.chain_skin,
     ))
     if needs_skin:
@@ -492,11 +499,17 @@ def product_seeded_axis_mira_objective_v1(
         else:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_SKIN_SUPPORT_REQUIRED")
         controls=model.axis(memory,model_sequence)
-        skin,valid,joint_state=model.mira(
+        skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
             controls["hidden"],controls["skin_code_logits"],model_sequence,
             vertex_normals=mesh.normals,faces=mesh.faces,
+            return_dense_weights=weights.source_skin_kl>0,
         )
+        if weights.source_skin_kl>0:
+            skin,valid,joint_state,dense_skin=skin_output
+        else:
+            skin,valid,joint_state=skin_output
+            dense_skin=None
         if (
             skin.shape!=source_skin.shape
             or valid.shape[0]!=1
@@ -540,6 +553,31 @@ def product_seeded_axis_mira_objective_v1(
         if weights.source_skin>0:
             skin_loss=F.smooth_l1_loss(skin,source_skin)
             total=total+weights.source_skin*skin_loss
+        if weights.source_skin_kl>0:
+            if dense_skin is None or dense_skin.shape!=source_skin.shape:
+                raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_DENSE_DOMAIN_REQUIRED")
+            if (
+                bool((source_skin<0).any())
+                or not bool(torch.allclose(
+                    source_skin.sum(dim=-1),
+                    torch.ones_like(source_skin[...,0]),atol=1.e-4,rtol=0.,
+                ))
+            ):
+                raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_SOURCE_SIMPLEX")
+            eps=1.e-8
+            source_prob=source_skin.clamp_min(0.)
+            pred_prob=dense_skin.clamp_min(eps)
+            # KL(W_source || W_student), averaged per true final-M* vertex.
+            # UNKNOWN unlabeled semantic classes do not supply zero weights:
+            # this objective uses only independent source-native skin truth.
+            kl=(source_prob*(
+                source_prob.clamp_min(eps).log()-pred_prob.log()
+            )).sum(dim=-1).mean()
+            if not bool(torch.isfinite(kl)):
+                raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_NONFINITE")
+            source_skin_kl_loss=kl
+            source_skin_kl_vertices=int(source_skin.shape[1])
+            total=total+weights.source_skin_kl*source_skin_kl_loss
         if weights.posed_surface>0:
             posed=posed_lbs_from_joint_matrices(
                 mesh.rest_vertices_iris,skin,teacher.source_pose_matrices,
@@ -624,6 +662,8 @@ def product_seeded_axis_mira_objective_v1(
         eligible_body_joints=eligible_body_joints,
         humanoid_aux_joint_owner=aux_joint_owner_loss,
         eligible_auxiliary_owner_joints=eligible_aux_joint_owners,
+        source_skin_kl=source_skin_kl_loss,
+        eligible_source_skin_kl_vertices=source_skin_kl_vertices,
     )
 
 

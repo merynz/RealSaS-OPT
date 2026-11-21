@@ -1030,6 +1030,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
     def _control_memory(
         self, state: RSSvNextSceneState, structural: Tensor,
         mesh: RSSvNextStructuralMeshCandidate | None = None,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> Tensor:
         # Same teacher-forced and free-running AXIS pathway: original H(x),
         # region relation identities, exact indexed mesh vertex H(x), and
@@ -1060,6 +1061,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 # No ground-truth vertex label leaks into AXIS generation.
                 aux_prediction = self.humanoid_semantic_auxiliary(
                     mesh.local_features,
+                    requested_auxiliary_labels=requested_auxiliary_labels,
                 )
                 context = torch.cat((
                     context, aux_prediction.category_context,
@@ -1457,6 +1459,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes_sparse_resolution: tuple[int,int,int] | None = None,
         hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         emit_unqualified_open_pin_research_candidate: bool = False,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> dict:
         """Free-running constrained topology and mechanical proposal.
 
@@ -1466,6 +1469,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         """
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
+        if requested_auxiliary_labels is not None and (
+            type(requested_auxiliary_labels) is not tuple
+            or self.humanoid_body_aligner is None
+            or self.humanoid_semantic_auxiliary is None
+            or not generate_controls
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_AUX_REQUEST_REQUIRES_BODY_AND_AXISMIRA")
         # Default OFF: newly initialized/open-pin-untrained weights must not
         # silently become product-facing candidate evidence. Explicit opt-in
         # below is RESEARCH ONLY, never release or solver admission.
@@ -1709,6 +1719,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 if (layered is not None or hybrid_proposal is not None)
                 else out.structural_memory,
                 mesh,
+                requested_auxiliary_labels=requested_auxiliary_labels,
             )
             body_alignment = (
                 self.humanoid_body_aligner(
@@ -1734,8 +1745,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     body_alignment.parents
                     if body_alignment is not None else None
                 ),
+                allow_additional_joints=(
+                    requested_auxiliary_labels is None
+                    or len(requested_auxiliary_labels)>0
+                ),
             )
             result["control_event_proposal"] = events
+            if requested_auxiliary_labels is not None:
+                result["requested_auxiliary_labels"] = requested_auxiliary_labels
+                result["requested_auxiliary_authority"] = (
+                    "ARTIST_CONTROL_NOT_SOURCE_SEMANTIC_TRUTH"
+                )
             result["control_status"] = "UNQUALIFIED_AXISMIRA_CONTROL_CANDIDATE"
             seq = AXISSequenceV6.from_events(
                 events, device=memory.device,

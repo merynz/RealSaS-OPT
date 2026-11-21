@@ -168,6 +168,15 @@ def sparse_qualified_humanoid_axis_weights_v1(
         ))
     )
     skin=(teacher.native_skin_transport is not None or pose)
+    # A source AXIS sequence that includes pinned FSQ skin code IDs cannot
+    # certify itself as an independent native-skin teacher. E3-E5 requires
+    # native skin truth for these IDs; "rig-only" remains a separate older
+    # research profile where the global skin coefficients are zero.
+    if not skin and any(x>0 for x in (
+        weights.source_skin,weights.source_skin_kl,weights.hard_skin,
+        weights.chain_skin,weights.posed_surface,
+    )):
+        raise ValueError("RSS_VNEXT_SPARSE_AXIS_SKIN_CODE_NATIVE_TRUTH_MISSING")
     if chain and not skin:
         raise ValueError("RSS_VNEXT_SPARSE_CHAIN_WITHOUT_NATIVE_SKIN")
     if aux_owner and not (chain and semantic):

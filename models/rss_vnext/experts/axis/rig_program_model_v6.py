@@ -478,6 +478,7 @@ class AXISRigProgramModelV6(nn.Module):
         emit_mechanical_parts: bool = False,
         aligned_body_joint_xyz: Tensor | None = None,
         body_template_parents: tuple[int,...] | None = None,
+        allow_additional_joints: bool = True,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
@@ -497,7 +498,11 @@ class AXISRigProgramModelV6(nn.Module):
         # Every emitted prefix joint retains its exact parent topology; the
         # learned aligner chooses positions. Extra auxiliary joints may
         # still be generated after this immutable body prefix.
+        if type(allow_additional_joints) is not bool:
+            raise ValueError("AXIS_V6_AUXILIARY_GENERATION_POLICY_INVALID")
         has_template=aligned_body_joint_xyz is not None
+        if not has_template and not allow_additional_joints:
+            raise ValueError("AXIS_V6_NO_AUX_REQUIRES_BODY_TEMPLATE")
         if has_template != (body_template_parents is not None):
             raise ValueError("AXIS_V6_BODY_TEMPLATE_PARTIAL_INPUT")
         required_body_joints=0
@@ -566,6 +571,15 @@ class AXISRigProgramModelV6(nn.Module):
                 # Never leave JOINTS before placing every template bone.
                 # Grammar still controls all later auxiliary events.
                 kind_logits[int(RigTokenKindV6.FRAMES_START)]=float("-inf")
+            if (
+                required_body_joints
+                and not allow_additional_joints
+                and state.section==RigSectionV6.JOINTS
+                and state.joint_count>=required_body_joints
+            ):
+                # Explicit artist request "no auxiliary rig" must not be
+                # defeated by AXIS's learned generic JOINT logits.
+                kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
             kind = RigTokenKindV6(int(torch.argmax(kind_logits).item()))
             last = {key: value[0, -1] for key, value in out.items() if key != "hidden"}
 

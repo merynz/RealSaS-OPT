@@ -68,6 +68,10 @@ def test_actual_pilot_e_stage_selects_nonzero_humanoid_source_skin_and_aux_loss(
     assert kw["product_axis_mira_weights"].humanoid_aux_joint_owner>0.
     assert kw["product_axis_mira_weights"].chain_skin>0.
     assert kw["product_graphics_rgb_weight"]==1.
+    if stage=="FULL_SHARED_H_FINETUNE":
+        assert kw["product_semantic_weights"].patch_axes>0.
+        assert kw["product_semantic_weights"].surface_roles>0.
+        assert kw["product_joint_ray_weight"]>0.
     assert not profile.training_admission
 
 
@@ -114,6 +118,16 @@ def test_reject_override_that_silently_disables_humanoid_supervision():
             source_trainer_kwargs={
                 "product_axis_mira_weights":ProductSeededAXISMIRAWeightsV1()
             },
+            train_teacher_coverage=_coverage(stage),
+        )
+
+
+def test_full_stage_cannot_silently_disable_stdgen_slr_or_joint_rays():
+    stage="FULL_SHARED_H_FINETUNE"
+    with pytest.raises(ValueError,match="JOINT_PROFILE_DRIFT"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=_config(),stage=stage,
+            source_trainer_kwargs={"product_joint_ray_weight":0.},
             train_teacher_coverage=_coverage(stage),
         )
 

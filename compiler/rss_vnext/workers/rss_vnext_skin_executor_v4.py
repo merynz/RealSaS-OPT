@@ -274,6 +274,14 @@ def execute_rss_vnext_skin_capability_v4(
         "rest_xyz": scene["tessa_candidate_rest_vertices"][0].tolist(),
         "normals_xyz": scene["tessa_candidate_normals"][0].tolist(),
     }
+    if cfg.skin_group_mixture_policy==(
+        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    ):
+        # The original raw encoder kept faces in the SCENE CAS but did not
+        # pass them into the independent skin replay. For the geodesic
+        # decoder, dropping face incidence would silently change MIRA's
+        # conditional distribution; use exact original TESSA triangle IDs.
+        proposal_mesh["faces"]=scene["tessa_candidate_faces"].tolist()
     replay = replay_rss_vnext_discrete_skin_candidate_v1(
         mesh=proposal_mesh, dynamic=dynamic,
         control_events=tuple(receipt["axis_mira_control_events"]),

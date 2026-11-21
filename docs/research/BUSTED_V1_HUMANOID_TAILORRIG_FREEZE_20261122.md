@@ -105,10 +105,32 @@ rigger or untracked rebind:
    A wing strut with membrane may have separate kinematic/XPBD
    ownership, with independent source/editor approval.
 
-We **must not** describe this stage order as production-implemented
-until steps 3–6 are actually linked in both inference and trainer.
-Current code supports selected pieces but the joint execution is
-still incomplete.
+Implementation status of #651 (no model-release claim):
+- BODY: source/template-hash-bound mesh/bone cross-attention and
+  topology-aware parent/child graph refinement now generate aligned
+  BODY proposal positions on final M*. AXIS free decoder locks the
+  aligned prefix and preserves parent pointers; sparse source-verified
+  native body-joint positions and transverse projection supervise it.
+  Locked body JOINT kind/xyz/parent logits are removed from generic
+  AXIS CE so the trainer does not optimize a second conflicting source
+  for those forced decisions.
+- AUXILIARY: model-predicted taxonomy tokens now condition the AXIS
+  causal context. An optional artist selection masks unrequested
+  auxiliary tokens; selecting ZERO auxiliaries prevents auxiliary
+  JOINT generation after the locked body prefix.
+- CHAIN/PART: existing source-qualified causal chain/part emission
+  and MIRA chain mixture remain intact. Selecting a category does
+  NOT YET prove that generated auxiliary joints/chains correspond to
+  that exact category: category-per-chain teacher supervision and
+  held-out intervention tests are still outstanding.
+- Runtime: product uses a template frozen into the checkpoint config.
+  TailorRig's arbitrary user-specified body template at run time
+  is not yet equivalent; it needs explicit template editing + source-free
+  authoring checks. The normal two-source route is unchanged.
+
+We **must not** describe this as a TailorRig-equivalent production
+model until the remaining auxiliary category-to-chain binding and
+real-source benchmark gates pass.
 
 ## Release gates (must be independently evidenced)
 

@@ -346,6 +346,47 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         row["kind"] = int(event.kind)
         rows.append(row)
     _validate_neural_control_events(tuple(rows))
+    # Raw two-image inference and calibrated inference must deliver the
+    # SAME checkpoint-bound humanoid rig proposal. Do not silently strip
+    # TailorRig auxiliary label evidence on the raw intake path.
+    body=proposal.get("body_alignment_proposal")
+    ownership=proposal.get("auxiliary_joint_category_proposal")
+    humanoid_receipt={}
+    if ownership is not None and body is None:
+        raise RuntimeError("RSS_VNEXT_SHAPE_V4_HUMANOID_OWNER_WITHOUT_BODY")
+    if body is not None:
+        from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
+            SCHEMA as _H_SCHEMA,
+            AUTHORITY as _H_AUTHORITY,
+            validate_humanoid_rig_proposal_v1,
+        )
+        joint_count=sum(int(e["kind"]==2) for e in rows)
+        req=proposal.get("requested_auxiliary_labels")
+        humanoid_proposal={
+            "schema":_H_SCHEMA,
+            "authority":_H_AUTHORITY,
+            "body_template_sha256":body.template_sha256,
+            "body_joint_count":len(body.parents),
+            "body_template_parents":list(body.parents),
+            "joint_count":joint_count,
+            "taxonomy_sha256":(
+                proposal.get("auxiliary_joint_category_taxonomy_sha256","")
+                if ownership is not None else ""
+            ),
+            "joint_category_logits":(
+                None if ownership is None
+                else ownership.category_logits[0].detach().cpu().tolist()
+            ),
+            "artist_requested_categories":(
+                None if req is None else list(req)
+            ),
+            "source_semantic_authority":False,
+            "attachment_physics_authority":False,
+        }
+        validate_humanoid_rig_proposal_v1(
+            humanoid_proposal,control_events=rows,
+        )
+        humanoid_receipt["raw_humanoid_rig_proposal"]=humanoid_proposal
     event_bytes = json.dumps(
         rows, sort_keys=True, separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
@@ -381,6 +422,7 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         "axis_mira_control_events_sha256": sha256(event_bytes).hexdigest(),
         "axis_mira_discrete_skin_candidate_present": hard is not None,
         "axis_mira_control_authority": "LEARNED_CAUSAL_CONTROL_NOT_CANONICAL_RIG_SKIN",
+        **humanoid_receipt,
     }
 
 

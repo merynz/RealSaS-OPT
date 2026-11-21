@@ -38,8 +38,7 @@ from .product_seeded_phase_ownership_v1 import (
 )
 from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
 from .humanoid_tailorrig_calibration_v1 import (
-    select_humanoid_production_e_profile_v1,
-    required_humanoid_cohort_truth_families_v1,
+    qualify_humanoid_production_e_launch_v1,
 )
 from .product_multitask_gradient_control_v1 import (
     ProductMultitaskGradientPolicyV1, MODES,
@@ -178,25 +177,11 @@ def build_real_pilot_structural_e_phase_v1(
     configured=dict(source_trainer_kwargs)
     humanoid_profile=None
     if humanoid_v1:
-        humanoid_profile=select_humanoid_production_e_profile_v1(
-            model.cfg,plan.stage,
+        humanoid_profile,configured=qualify_humanoid_production_e_launch_v1(
+            model_config=model.cfg,stage=plan.stage,
+            source_trainer_kwargs=configured,
+            train_teacher_coverage=cohort.teacher_family_coverage_train,
         )
-        missing=sorted(
-            family for family in required_humanoid_cohort_truth_families_v1(
-                plan.stage
-            ) if cohort.teacher_family_coverage_train.get(family,0)<=0
-        )
-        if missing:
-            raise ValueError(
-                "BUSTED_HUMANOID_V1_COHORT_NATIVE_TRUTH_MISSING:"
-                +",".join(missing)
-            )
-        existing=configured.get("product_axis_mira_weights")
-        if existing is not None and existing!=humanoid_profile.axis_mira:
-            raise ValueError(
-                "BUSTED_HUMANOID_V1_SOURCE_OBJECTIVE_PROFILE_DRIFT"
-            )
-        configured["product_axis_mira_weights"]=humanoid_profile.axis_mira
     owner=ProductSeededPhaseOwnerPolicyV1.standard(plan.stage)
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)

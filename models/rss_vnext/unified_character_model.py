@@ -199,6 +199,9 @@ from .hierarchical_skin_field_v1 import (
     RSSvNextLearnedChainMixtureV1, axis_joint_group_ids_v1,
 )
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
+from .humanoid_body_template_alignment_v1 import (
+    HumanoidBodyTemplateAlignerV1, HumanoidBodyTemplateV1,
+)
 
 
 class RSSvNextSkinCoupler(nn.Module):
@@ -565,6 +568,19 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # final M*. Predicted probabilities (not source targets) condition AXIS
         # identically in teacher-forced training and free-running inference.
         # The taxonomy is absent until source-reviewed class truth exists.
+        self.humanoid_body_aligner = (
+            HumanoidBodyTemplateAlignerV1(
+                template=HumanoidBodyTemplateV1(
+                    joint_names=cfg.humanoid_body_template_joint_names,
+                    parents=cfg.humanoid_body_template_parents,
+                    reference_xyz=cfg.humanoid_body_template_reference_xyz,
+                    template_sha256=cfg.humanoid_body_template_sha256,
+                ),
+                vertex_width=h,hidden_width=h,
+                heads=cfg.control_heads,
+            )
+            if cfg.humanoid_body_template_joint_names else None
+        )
         self.humanoid_semantic_auxiliary = (
             HumanoidAuxiliarySemanticFieldV1(
                 vertex_width=h, hidden_width=h,
@@ -1022,6 +1038,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 state.local_features, state.region_relation_tokens,
                 mesh.local_features, face_tokens,
             ), dim=1)
+            if self.humanoid_body_aligner is not None:
+                alignment=self.humanoid_body_aligner(
+                    vertex_xyz=mesh.rest_vertices_iris,
+                    vertex_features=mesh.local_features,
+                )
+                context=torch.cat((
+                    context,alignment.body_joint_tokens,
+                ),dim=1)
             if self.humanoid_semantic_auxiliary is not None:
                 # EXACT final TESSA vertex H, not the teacher's native mesh.
                 # No ground-truth vertex label leaks into AXIS generation.
@@ -1677,6 +1701,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 else out.structural_memory,
                 mesh,
             )
+            body_alignment = (
+                self.humanoid_body_aligner(
+                    vertex_xyz=mesh.rest_vertices_iris,
+                    vertex_features=mesh.local_features,
+                ) if self.humanoid_body_aligner is not None else None
+            )
+            if body_alignment is not None:
+                result["body_alignment_proposal"] = body_alignment
             events = self.axis.generate_events(
                 memory, tokens_per_joint=self.cfg.skin_tokens_per_joint,
                 max_steps=self.cfg.control_max_seq,
@@ -1684,6 +1716,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 emit_mechanical_parts=(
                     self.cfg.axis_mechanical_part_policy
                     == "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+                ),
+                aligned_body_joint_xyz=(
+                    body_alignment.aligned_joint_xyz
+                    if body_alignment is not None else None
+                ),
+                body_template_parents=(
+                    body_alignment.parents
+                    if body_alignment is not None else None
                 ),
             )
             result["control_event_proposal"] = events

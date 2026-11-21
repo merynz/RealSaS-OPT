@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+"""One-M* humanoid hierarchical chain -> bone skinning.
+
+A cleanroom TailorRig-inspired mechanism, adapted to BUSTED's existing
+hard FSQ SkinTokens and causal AXIS rig identity. Its geometry cue is
+deterministic **surface graph shortest path from a bone-segment seed** on
+each connected component, NOT a fabricated source semantic label.
+
+Reciprocal 4x chain / 8x bone attention runs on actual final M* and the
+same ordered AXIS joints for both differentiable training and hard replay.
+This module does not decode a second skeleton, infer attachment/XPBD
+authority, or pretend to be an exact upstream TailorRig reimplementation.
+
+Surface-geodesic seed approximation (one closest seed per bone and mesh
+component) is explicit and MUST be benchmarked against richer multi-seed
+geodesic and source pose results before product quality admission.
+"""
+
+from dataclasses import dataclass
+import math
+from typing import Sequence
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components, dijkstra
+import torch
+from torch import Tensor, nn
+import torch.nn.functional as F
+
+GEO_SCHEMA="BUSTED.HumanoidBoneSeedSurfaceGeodesic.v1"
+SKIN_SCHEMA="BUSTED.HumanoidChainBoneReciprocalSkin.v1"
+
+
+def axis_joint_geometry_v1(
+    *, coord_indices: Tensor, parents: Tensor | Sequence[int],
+    coord_min: float, coord_max: float, coord_bins: int,
+) -> tuple[Tensor, tuple[int,...]]:
+    if (
+        not isinstance(coord_indices,Tensor)
+        or coord_indices.ndim!=2 or coord_indices.shape[-1]!=3
+        or coord_indices.dtype!=torch.long or coord_indices.shape[0]<1
+        or coord_bins<2 or not math.isfinite(coord_min)
+        or not math.isfinite(coord_max) or coord_min>=coord_max
+        or bool(((coord_indices<0)|(coord_indices>=coord_bins)).any())
+    ):
+        raise ValueError("HUMANOID_GEODESIC_JOINT_COORD_DOMAIN")
+    if isinstance(parents,Tensor):
+        if parents.ndim!=1 or parents.dtype!=torch.long:
+            raise ValueError("HUMANOID_GEODESIC_PARENT_VECTOR_TYPE")
+        parent_tuple=tuple(int(x) for x in parents.tolist())
+    else:
+        parent_tuple=tuple(parents)
+    if (
+        len(parent_tuple)!=coord_indices.shape[0]
+        or any(type(p) is not int or p< -1 or p>=i or (
+            i==0 and p!=-1
+        ) or (i>0 and p<0)
+            for i,p in enumerate(parent_tuple))
+    ):
+        raise ValueError("HUMANOID_GEODESIC_PARENT_GRAPH_INVALID")
+    xyz=coord_min+coord_indices.to(torch.float32)/(
+        coord_bins-1
+    )*(coord_max-coord_min)
+    return xyz,parent_tuple
+
+
+@torch.no_grad()
+def surface_bone_segment_geodesic_v1(
+    *, vertex_xyz: Tensor, faces: Tensor, joint_xyz: Tensor,
+    joint_parents: Sequence[int], maximum_pairs: int = 4_000_000,
+) -> Tensor:
+    """Shortest mesh-edge paths, not Euclidean shortcut across garments.
+
+    For every connected M* shell and bone segment, a virtual bone node
+    connects to the nearest native vertex on that shell with the physical
+    Euclidean offset. Dijkstra then follows only real mesh edges.
+    The directed virtual edges prevent artificial shortcuts via joints or
+    other disconnected layers. The single-seed approximation is explicit.
+    """
+    if (
+        vertex_xyz.ndim!=2 or vertex_xyz.shape[-1]!=3
+        or faces.ndim!=2 or faces.shape[-1]!=3
+        or faces.dtype!=torch.long
+        or joint_xyz.ndim!=2 or joint_xyz.shape[-1]!=3
+        or joint_xyz.device!=vertex_xyz.device or faces.device!=vertex_xyz.device
+        or vertex_xyz.shape[0]<3 or faces.shape[0]<1 or joint_xyz.shape[0]<1
+        or len(joint_parents)!=joint_xyz.shape[0]
+        or vertex_xyz.shape[0]*joint_xyz.shape[0]>maximum_pairs
+        or max(vertex_xyz.shape[0],faces.shape[0],joint_xyz.shape[0])>1_000_000
+        or bool((faces<0).any()) or bool((faces>=vertex_xyz.shape[0]).any())
+        or not bool(torch.isfinite(vertex_xyz).all())
+        or not bool(torch.isfinite(joint_xyz).all())
+        or any(type(p) is not int or p< -1 or p>=i or (
+            i==0 and p!=-1
+        ) or (i>0 and p<0)
+            for i,p in enumerate(joint_parents))
+    ):
+        raise ValueError("HUMANOID_GEODESIC_MSTAR_OR_BONE_INVALID")
+    v_np=vertex_xyz.detach().double().cpu().numpy()
+    f_np=faces.detach().cpu().numpy().astype(np.int64)
+    j_np=joint_xyz.detach().double().cpu().numpy()
+    v=len(v_np)
+    j=len(j_np)
+    edges=np.concatenate((
+        f_np[:,[0,1]],f_np[:,[1,2]],f_np[:,[2,0]],
+    ),axis=0)
+    edges=np.unique(np.sort(edges,axis=1),axis=0)
+    if bool((edges[:,0]==edges[:,1]).any()):
+        raise ValueError("HUMANOID_GEODESIC_DEGENERATE_EDGE")
+    length=np.linalg.norm(
+        v_np[edges[:,0]]-v_np[edges[:,1]],axis=-1
+    )
+    if not np.isfinite(length).all() or (length<1.e-10).any():
+        raise ValueError("HUMANOID_GEODESIC_ZERO_LENGTH_EDGE")
+    source=np.concatenate((edges[:,0],edges[:,1]))
+    target=np.concatenate((edges[:,1],edges[:,0]))
+    weights=np.concatenate((length,length))
+    edge_graph=sp.csr_matrix(
+        (weights,(source,target)),shape=(v,v),
+    )
+    nc,labels=connected_components(edge_graph,directed=False)
+    comps=[np.where(labels==k)[0] for k in range(nc)]
+    virtual_rows=[]
+    virtual_cols=[]
+    virtual_weights=[]
+    for bone in range(j):
+        parent=joint_parents[bone]
+        start=j_np[parent if parent>=0 else bone]
+        end=j_np[bone]
+        vec=end-start
+        sq=float(vec@vec)
+        for subset in comps:
+            coords=v_np[subset]
+            t=(
+                np.clip(((coords-start)@vec)/sq,0.,1.)
+                if sq>1.e-14 else np.zeros(len(subset))
+            )
+            projected=start+t[:,None]*vec
+            dist=np.linalg.norm(coords-projected,axis=-1)
+            nearest=int(np.argmin(dist))
+            virtual_rows.append(v+bone)
+            virtual_cols.append(int(subset[nearest]))
+            virtual_weights.append(max(float(dist[nearest]),1.e-9))
+    graph=sp.csr_matrix(
+        (np.concatenate((
+            weights,np.asarray(virtual_weights,dtype=np.float64),
+        )),(
+            np.concatenate((
+                source,np.asarray(virtual_rows,dtype=np.int64),
+            )),
+            np.concatenate((
+                target,np.asarray(virtual_cols,dtype=np.int64),
+            )),
+        )),shape=(v+j,v+j),
+    )
+    distances=dijkstra(
+        graph,directed=True,indices=np.arange(v,v+j),
+        return_predecessors=False,
+    )[:,:v].T.copy()
+    if distances.shape!=(v,j) or not np.isfinite(distances).all():
+        raise ValueError("HUMANOID_GEODESIC_UNREACHABLE_MSTAR_COMPONENT")
+    result=torch.from_numpy(distances.astype(np.float32)).to(
+        device=vertex_xyz.device,dtype=vertex_xyz.dtype,
+    )
+    return result
+
+
+class _ReciprocalLayer(nn.Module):
+    """Memory-bounded vertex-to-structure and structure-to-vertex mixing."""
+
+    def __init__(self, width: int, chunk: int) -> None:
+        super().__init__()
+        self.chunk=chunk
+        self.vertex_norm=nn.LayerNorm(width)
+        self.structure_norm=nn.LayerNorm(width)
+        self.vertex_delta=nn.Linear(width,width)
+        self.structure_delta=nn.Linear(width,width)
+
+    def forward(
+        self, vertices: Tensor, structural: Tensor, distances: Tensor,
+        distance_temperature: Tensor, *, group_prior: Tensor | None = None,
+    ) -> tuple[Tensor,Tensor]:
+        vs=self.vertex_norm(vertices)
+        st=self.structure_norm(structural)
+        n,d=vs.shape
+        increments=[]
+        attention_rows=[]
+        for start in range(0,n,self.chunk):
+            query=vs[start:start+self.chunk]
+            scores=query@st.transpose(0,1)/math.sqrt(d)
+            scores=scores-F.softplus(distance_temperature)*distances[
+                start:start+self.chunk
+            ]
+            if group_prior is not None:
+                scores=scores+group_prior[start:start+self.chunk]
+            probabilities=torch.softmax(scores,dim=-1)
+            increments.append(probabilities@st)
+            attention_rows.append(probabilities)
+        attention=torch.cat(attention_rows,dim=0)
+        updated_v=vertices+self.vertex_delta(torch.cat(increments,dim=0))
+        denom=attention.sum(dim=0).clamp_min(1.e-8).unsqueeze(-1)
+        structure_from_vertices=attention.transpose(0,1)@vs/denom
+        updated_structure=structural+self.structure_delta(structure_from_vertices)
+        return updated_v,updated_structure
+
+
+class HumanoidReciprocalChainBoneSkinV1(nn.Module):
+    """Trainable 4+8 co-/fine reciprocal attention inside ONE MIRA skinner."""
+
+    def __init__(
+        self, *, vertex_feature_dim: int, joint_feature_dim: int,
+        hidden_dim: int, coarse_rounds: int = 4, fine_rounds: int = 8,
+        chunk: int = 512,
+    ) -> None:
+        super().__init__()
+        if (min(vertex_feature_dim,joint_feature_dim,hidden_dim,chunk)<1
+            or not 1<=coarse_rounds<=8 or not 1<=fine_rounds<=12):
+            raise ValueError("HUMANOID_HIERARCHICAL_SKIN_CONFIG_INVALID")
+        self.coarse_rounds=coarse_rounds
+        self.fine_rounds=fine_rounds
+        self.vertex_in=nn.Sequential(
+            nn.LayerNorm(vertex_feature_dim),
+            nn.Linear(vertex_feature_dim,hidden_dim),nn.GELU(),
+        )
+        self.joint_in=nn.Sequential(
+            nn.LayerNorm(joint_feature_dim),
+            nn.Linear(joint_feature_dim,hidden_dim),nn.GELU(),
+        )
+        self.coarse=nn.ModuleList(
+            _ReciprocalLayer(hidden_dim,chunk) for _ in range(coarse_rounds)
+        )
+        self.fine=nn.ModuleList(
+            _ReciprocalLayer(hidden_dim,chunk) for _ in range(fine_rounds)
+        )
+        self.coarse_scale=nn.Parameter(torch.tensor(0.0))
+        self.fine_scale=nn.Parameter(torch.tensor(0.0))
+        self.chain_scorer=nn.Linear(hidden_dim,hidden_dim,bias=False)
+        self.bone_scorer=nn.Linear(hidden_dim,hidden_dim,bias=False)
+        # The native FSQ/cross-query per-bone score remains a trainable
+        # *continuous* prior; this does not produce a second skin owner.
+        self.base_logit_scale=nn.Parameter(torch.tensor(0.0))
+
+    def forward(
+        self, *, joint_logits: Tensor, vertex_features: Tensor,
+        joint_features: Tensor, joint_group_ids: Tensor,
+        bone_geodesic: Tensor,
+    ) -> Tensor:
+        if (
+            joint_logits.ndim!=2 or not joint_logits.numel()
+            or vertex_features.ndim!=2 or joint_features.ndim!=2
+            or vertex_features.shape[0]!=joint_logits.shape[0]
+            or joint_features.shape[0]!=joint_logits.shape[1]
+            or vertex_features.shape[1]!=self.vertex_in[0].normalized_shape[0]
+            or joint_features.shape[1]!=self.joint_in[0].normalized_shape[0]
+            or bone_geodesic.shape!=joint_logits.shape
+            or joint_group_ids.shape!=(joint_logits.shape[1],)
+            or joint_group_ids.dtype!=torch.long
+            or bool((joint_group_ids<-1).any())
+            or any(x.device!=joint_logits.device for x in (
+                vertex_features,joint_features,joint_group_ids,bone_geodesic,
+            ))
+            or not all(bool(torch.isfinite(t).all()) for t in (
+                joint_logits,vertex_features,joint_features,bone_geodesic,
+            ))
+            or bool((bone_geodesic<0).any())
+        ):
+            raise ValueError("HUMANOID_HIERARCHICAL_SKIN_MSTAR_DOMAIN_INVALID")
+        _,inverse=torch.unique(
+            joint_group_ids,sorted=True,return_inverse=True,
+        )
+        k=int(inverse.max().item())+1
+        vh=self.vertex_in(vertex_features)
+        jh=self.joint_in(joint_features)
+        indices=[torch.where(inverse==idx)[0] for idx in range(k)]
+        ch=torch.stack([jh.index_select(0,group).mean(0) for group in indices])
+        gd=torch.stack([
+            bone_geodesic.index_select(1,group).amin(dim=1)
+            for group in indices
+        ],dim=1)
+        for layer in self.coarse:
+            vh,ch=layer(vh,ch,gd,self.coarse_scale)
+        scores=(self.chain_scorer(vh)@ch.T)/math.sqrt(vh.shape[-1])
+        chain_prob=torch.softmax(
+            scores-F.softplus(self.coarse_scale)*gd,dim=-1,
+        )
+        # Continuous coarse chain mass is explicitly passed to the
+        # bone refinement stages as log(P(chain|vertex)).
+        prior=torch.log(chain_prob.clamp_min(1.e-9)).index_select(1,inverse)
+        for layer in self.fine:
+            vh,jh=layer(
+                vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
+            )
+        full_logits=(
+            self.base_logit_scale.exp()*joint_logits
+            +(self.bone_scorer(vh)@jh.T)/math.sqrt(vh.shape[-1])
+            -F.softplus(self.fine_scale)*bone_geodesic
+        )
+        # Explicit P(chain|v) times P(bone|chain,v); no flat global bone
+        # competition that could blur nearby layers across a seam.
+        out=torch.zeros_like(joint_logits)
+        for group,ix in enumerate(indices):
+            conditional=torch.softmax(
+                full_logits.index_select(1,ix),dim=-1,
+            )
+            out[:,ix]=chain_prob[:,group,None]*conditional
+        if (
+            not bool(torch.isfinite(out).all())
+            or not bool(torch.allclose(
+                out.sum(dim=1),torch.ones_like(out[:,0]),
+                atol=1.e-5,rtol=0.,
+            ))
+        ):
+            raise RuntimeError("HUMANOID_HIERARCHICAL_SKIN_SIMPLEX_DRIFT")
+        return out
+
+
+__all__=[
+    "GEO_SCHEMA","SKIN_SCHEMA","axis_joint_geometry_v1",
+    "surface_bone_segment_geodesic_v1",
+    "HumanoidReciprocalChainBoneSkinV1",
+]

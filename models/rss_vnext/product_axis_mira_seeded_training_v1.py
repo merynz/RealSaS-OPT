@@ -43,6 +43,9 @@ from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
 from .humanoid_body_template_alignment_v1 import (
     qualified_body_alignment_losses_v1,
 )
+from .humanoid_tailorrig_geodesic_skin_v1 import (
+    axis_joint_rest_from_sequence_v1,
+)
 
 
 @dataclass(frozen=True)
@@ -491,8 +494,8 @@ def product_seeded_axis_mira_objective_v1(
         controls=model.axis(memory,model_sequence)
         skin,valid,joint_state=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
-            controls["hidden"],controls["skin_code_logits"],seq,
-            vertex_normals=mesh.normals,
+            controls["hidden"],controls["skin_code_logits"],model_sequence,
+            vertex_normals=mesh.normals,faces=mesh.faces,
         )
         if (
             skin.shape!=source_skin.shape
@@ -587,10 +590,21 @@ def product_seeded_axis_mira_objective_v1(
             ids=controls["skin_code_logits"][0,pos-1].argmax(dim=-1).reshape(
                 1,joints,model.cfg.skin_tokens_per_joint,
             )
+            geo_xyz=None
+            geo_parents=None
+            if model.mira.tailorrig_hierarchical is not None:
+                position,parents=axis_joint_rest_from_sequence_v1(
+                    model_sequence,model.cfg.axis_config(),
+                )
+                geo_xyz=position[None]
+                geo_parents=torch.tensor(
+                    parents,dtype=torch.long,device=position.device,
+                )[None]
             hard=model.mira.decode_discrete_skin_v1(
                 mesh.mechanics_local_features,mesh.rest_vertices_iris,
                 joint_state[:,:joints],ids,vertex_normals=mesh.normals,
-                joint_group_ids=axis_joint_group_ids_v1(seq)[None],
+                joint_group_ids=axis_joint_group_ids_v1(model_sequence)[None],
+                faces=mesh.faces,joint_xyz=geo_xyz,joint_parents=geo_parents,
             )
             if hard.shape!=source_skin.shape:
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_MIRA_HARD_SKIN_SHAPE")

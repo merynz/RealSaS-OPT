@@ -267,10 +267,17 @@ def source_native_component_udf_objective_v1(
     # Cost matrix [C,R] from source matched query locations. Even when
     # two components overlap in XYZ their independently measured UDF targets
     # remain distinct; no nearest-body label leaks into cape UDF.
-    delta=F.smooth_l1_loss(
+    # The two inputs intentionally form a [C,R,Q] candidate-vs-source
+    # pairwise cost, not a target batch shape. Broadcast explicitly so
+    # PyTorch never interprets this as an accidental mismatched target.
+    predicted_pair,teacher_pair=torch.broadcast_tensors(
         predicted_distances[0].transpose(0,1).unsqueeze(0),
         teacher.source_component_udf.unsqueeze(1),
-        reduction="none",
+    )
+    if predicted_pair.shape!=(c,r,q) or teacher_pair.shape!=(c,r,q):
+        raise ValueError("RSS_VNEXT_COMPONENT_UDF_PAIRWISE_COST_SHAPE")
+    delta=F.smooth_l1_loss(
+        predicted_pair,teacher_pair,reduction="none",
     )  # [C,R,Q]
     valid=teacher.source_component_mask[:,None].to(delta.dtype)
     geometric=(delta*valid).sum(-1)/valid.sum(-1).clamp_min(1)

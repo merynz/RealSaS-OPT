@@ -25,13 +25,20 @@ class HumanoidAuxiliaryJointOwnershipV1:
 
 
 class HumanoidAuxiliaryJointOwnerHeadV1(nn.Module):
-    def __init__(self, *, joint_width: int, category_width: int, category_count: int):
+    def __init__(self, *, joint_width: int, category_width: int,
+                 auxiliary_category_mask: tuple[bool,...]):
         super().__init__()
-        if min(joint_width,category_width,category_count)<1 or category_count>64:
+        category_count=len(auxiliary_category_mask)
+        if (min(joint_width,category_width,category_count)<1 or category_count>64
+            or not all(type(x) is bool for x in auxiliary_category_mask)
+            or not any(auxiliary_category_mask)):
             raise ValueError("HUMANOID_AUX_OWNER_CONFIG_INVALID")
         self.joint_width=joint_width
         self.category_width=category_width
         self.category_count=category_count
+        self.register_buffer("auxiliary_category_mask",torch.tensor(
+            auxiliary_category_mask,dtype=torch.bool
+        ),persistent=False)
         self.joint_query=nn.Sequential(
             nn.LayerNorm(joint_width),
             nn.Linear(joint_width,category_width),
@@ -68,6 +75,10 @@ class HumanoidAuxiliaryJointOwnerHeadV1(nn.Module):
         k=self.category_key(predicted_category_context)
         score=torch.bmm(q,k.transpose(1,2))/(self.category_width**0.5)
         score=score+self.category_bias[None,None,:]
+        # BODY is a different stage of rigging, not an auxiliary owner.
+        score=score.masked_fill(
+            ~self.auxiliary_category_mask[None,None,:],-1.e4,
+        )
         unknown=self.unknown_head(joint_hidden)
         return HumanoidAuxiliaryJointOwnershipV1(
             category_logits=torch.cat((score,unknown),dim=-1)
@@ -92,7 +103,8 @@ class HumanoidAuxiliaryJointOwnerHeadV1(nn.Module):
         ):
             raise ValueError("HUMANOID_AUX_OWNER_SOURCE_MASK_INVALID")
         known=labels[mask]
-        if bool(((known<0)|(known>=self.category_count)).any()):
+        if (bool(((known<0)|(known>=self.category_count)).any())
+            or not bool(self.auxiliary_category_mask[known].all())):
             raise ValueError("HUMANOID_AUX_OWNER_SOURCE_CATEGORY_UNKNOWN")
         return F.cross_entropy(logits[mask],known)
 

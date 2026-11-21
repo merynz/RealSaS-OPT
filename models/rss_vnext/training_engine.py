@@ -672,6 +672,35 @@ class RSSvNextStructuralTrainer:
         if not isinstance(product_axis_mira_weights,ProductSeededAXISMIRAWeightsV1):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_POLICY")
         product_axis_mira_weights.validate()
+        # An enabled loss without an optimizer-owned, unfrozen module is NOT
+        # training. Verify at construction, before accepting a source batch.
+        # A fresh E-phase optimizer must be constructed after phase activation.
+        optimizer_ids={
+            id(parameter) for group in optimizer.param_groups
+            for parameter in group["params"]
+        }
+        for coefficient,module_name in (
+            (product_axis_mira_weights.humanoid_body_alignment,"humanoid_body_aligner"),
+            (product_axis_mira_weights.humanoid_aux_semantic,"humanoid_semantic_auxiliary"),
+            (product_axis_mira_weights.humanoid_aux_joint_owner,"humanoid_auxiliary_joint_owner"),
+        ):
+            if coefficient>0:
+                owner=getattr(model,module_name,None)
+                if owner is None or not any(
+                    parameter.requires_grad and id(parameter) in optimizer_ids
+                    for parameter in owner.parameters()
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_HUMANOID_SUPERVISION_OPTIMIZER_OWNER_MISSING:"
+                        +module_name
+                    )
+        if product_axis_mira_weights.humanoid_body_alignment>0:
+            bridge=getattr(model,"body_aligned_xyz_to_control",None)
+            if bridge is None or not any(
+                p.requires_grad and id(p) in optimizer_ids
+                for p in bridge.parameters()
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_CONTROL_BRIDGE_FROZEN")
         product_mstar_pose_raster_loss_weights.validate()
         if (
             type(product_open_pin_vertex_weight) not in (int,float)

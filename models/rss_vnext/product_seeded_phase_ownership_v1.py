@@ -173,6 +173,42 @@ class ProductSeededPhaseOwnerPolicyV1:
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_OPTIMIZER_MOMENTS_NOT_FRESH")
         return binding.binding_sha256
 
+    def expected_gradient_prefixes_for_product_result_v1(
+        self,result,*,sparse:bool,
+    )->tuple[str,...]:
+        """Loss-only sparse gradient obligations, never a parameter freeze."""
+        self.validate()
+        if type(sparse) is not bool:
+            raise TypeError("RSS_VNEXT_PRODUCT_PHASE_SPARSE_FLAG_INVALID")
+        if not sparse:
+            return self.required_gradient_prefixes
+        parts=getattr(result,"product_axis_mira_parts",None) or {}
+        axis=getattr(result,"product_axis_mira_loss",None) is not None
+        mira=any(parts.get(key) is not None for key in (
+            "skin","source_skin_kl","chain_skin","hard_skin","posed","dynamic",
+        ))
+        graphics=any(
+            getattr(result,key,None) is not None for key in (
+                "graphics_source_rgb_loss",
+                "realsas_joint_slrm_loss",
+                "product_mstar_pose_raster_loss",
+            )
+        )
+        exclusions=set()
+        if not axis:
+            exclusions.add("axis.")
+        if not mira:
+            exclusions.add("mira.")
+        if not graphics:
+            exclusions.add("graphics.")
+        expected=tuple(
+            p for p in self.required_gradient_prefixes if p not in exclusions
+        )
+        if not expected:
+            raise RuntimeError("RSS_VNEXT_PRODUCT_PHASE_SPARSE_NO_GEOMETRY_OWNER")
+        return expected
+
+
     def assert_gradient_owners_after_backward(
         self,model:nn.Module,*,
         expected_prefixes:tuple[str,...]|None=None,

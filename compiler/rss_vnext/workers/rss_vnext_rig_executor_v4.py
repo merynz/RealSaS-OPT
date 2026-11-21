@@ -209,6 +209,7 @@ def execute_rss_vnext_rig_capability_v4(
         expected_config_sha256=config_claim["unified_model_config_sha256"],
     )
     humanoid=receipt.get("raw_humanoid_rig_proposal")
+    humanoid_part_bindings=None
     if cfg.humanoid_body_template_sha256:
         if humanoid is None:
             raise RuntimeError(
@@ -229,6 +230,16 @@ def execute_rss_vnext_rig_capability_v4(
                 ) if kind=="AUXILIARY"
             ),
         )
+        if humanoid.get("joint_category_logits") is not None:
+            from compiler.rss_vnext.core.rss_vnext_humanoid_auxiliary_part_binding_v1 import (
+                qualify_humanoid_auxiliary_part_bindings_v1,
+            )
+            humanoid_part_bindings=qualify_humanoid_auxiliary_part_bindings_v1(
+                proposal=humanoid,
+                control_events=receipt["axis_mira_control_events"],
+                taxonomy_labels=cfg.humanoid_auxiliary_class_labels,
+                taxonomy_kinds=cfg.humanoid_auxiliary_class_kinds,
+            )
     elif humanoid is not None:
         raise RuntimeError(
             "RSS_VNEXT_RIG_V4_UNEXPECTED_HUMANOID_TEMPLATE_PROPOSAL"
@@ -287,6 +298,7 @@ def execute_rss_vnext_rig_capability_v4(
         "source_camera_observed": False,
         "source_3d_joint_teacher_claimed": False,
         "product_revision_minted": False,
+        "humanoid_auxiliary_part_bindings":humanoid_part_bindings,
     }
     provenance["receipt_hash"] = content_sha256(provenance)
     outputs = [

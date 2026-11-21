@@ -1,0 +1,44 @@
+name: first328-evidence-preparation
+
+on:
+  pull_request:
+    paths:
+      - 'canonical/corpora/BUSTED_FIRST328_SELECTION_ROSTER_v1.json'
+      - 'tools/corpus/prepare_first328_evidence_v1.py'
+      - 'tests/corpus/test_first328_evidence_preparation_v1.py'
+      - 'docs/corpus/FIRST328_SOURCE_TRUTH_PREPARATION_V1_20261122.md'
+      - 'notebooks/BUSTED_FIRST328_EVIDENCE_RUN_ALL_v1.ipynb'
+      - '.github/workflows/first328-evidence-preparation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  first328-evidence-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Python source syntax
+        run: python -m py_compile tools/corpus/prepare_first328_evidence_v1.py
+      - name: Notebook sources are exactly mainline code and roster
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          nb = json.loads(Path('notebooks/BUSTED_FIRST328_EVIDENCE_RUN_ALL_v1.ipynb').read_text())
+          assert len(nb['cells']) == 6
+          for index, file in [
+              (2,'tools/corpus/prepare_first328_evidence_v1.py'),
+              (3,'canonical/corpora/BUSTED_FIRST328_SELECTION_ROSTER_v1.json'),
+          ]:
+              cell = ''.join(nb['cells'][index]['source'])
+              assert cell.startswith('%%writefile /content/')
+              assert cell.split('\n',1)[1] == Path(file).read_text(), file
+          print('Notebook parity: PASS')
+          PY
+      - name: All 328 source identity and evidence policy tests
+        run: python -m unittest discover -s tests/corpus -p 'test_first328_evidence_preparation_v1.py' -v

@@ -11,6 +11,7 @@ evidence; stale NoAI-court labels become REVIEW, not automatic exclusion.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 from collections import Counter
@@ -326,6 +327,7 @@ def run(*, roster_path: Path, drive_root: Path, output: Path,
     output.mkdir(parents=True, exist_ok=True)
     count = Counter()
     selected = roster["sources"][:max_sources or None]
+    queue = []
     for source in selected:
         sid = source["source_id"]
         if not sid.replace("_","").replace("-","").isalnum():
@@ -344,10 +346,39 @@ def run(*, roster_path: Path, drive_root: Path, output: Path,
         for k, v in report["source_family_states"].items():
             if v["state"] != UNKNOWN:
                 count["evidence_family_" + k] += 1
+            # Explicit, machine-readable workload from the actual source
+            # status; never call these work orders completed teacher data.
+            if not v["teacher_admitted"]:
+                queue.append({
+                    "source_id": sid, "source_uuid": source["source_uuid"],
+                    "morphology_lane": source["morphology_lane"],
+                    "family": k, "observed_evidence_state": v["state"],
+                    "next_gate": v["next_gate"],
+                    "rights_intake_state": report["rights"]["decision"],
+                    "source_entity_count": report["source_entity_candidates"],
+                    "priority": (
+                        "RIGHTS_EVIDENCE_RECHECK" if k == "rights"
+                            and not report["rights"]["declaration_accepted_as_intake"]
+                        else "SOURCE_RECOVERY" if not report["source_reports_available"]
+                        else "NATIVE_EVIDENCE_OR_PARITY"
+                    ),
+                    "teacher_admitted": False,
+                })
+    queue_path = output / "EVIDENCE_TASK_QUEUE.csv"
+    with queue_path.open("w",newline="",encoding="utf-8") as stream:
+        fields = (
+            "source_id","source_uuid","morphology_lane","family",
+            "observed_evidence_state","next_gate","rights_intake_state",
+            "source_entity_count","priority","teacher_admitted",
+        )
+        writer = csv.DictWriter(stream,fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(queue)
     summary = {
         "schema": "BUSTED.First328EvidencePreparationSummary.v1",
         "roster_sha256": digest(roster_path),
         "roster_count": 328, "source_ids_processed": len(selected),
+        "evidence_task_queue_size": len(queue),
         "counts": dict(sorted(count.items())),
         "training_admitted_count": 0,
         "source_to_mstar_qualified_count": 0,

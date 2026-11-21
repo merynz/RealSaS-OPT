@@ -44,6 +44,7 @@ PREFIXES_MECHANICS=(
     # binding-phase parameters, NOT arbitrary frozen classifier readouts.
     "humanoid_body_aligner.","body_aligned_xyz_to_control.",
     "humanoid_semantic_auxiliary.","humanoid_auxiliary_joint_owner.",
+    "humanoid_label_aware_grounding.",
 )
 PREFIXES_POSED=("dynamic_refine.",)
 # POINT_QUERY_CROSS_ATTENTION deploys MIRA's spatial decoder after the

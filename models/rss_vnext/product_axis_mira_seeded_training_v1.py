@@ -64,7 +64,8 @@ class ProductSeededAXISMIRAWeightsV1:
         if (
             (self.source_skin>0 or self.posed_surface>0
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
-             or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0)
+             or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
+             or self.humanoid_aux_joint_owner>0)
             and self.axis_program<=0
         ) or (self.dynamic_surface>0 and self.posed_surface<=0) or (
             self.humanoid_aux_joint_owner>0 and (

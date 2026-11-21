@@ -31,7 +31,10 @@ from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
 )
 
 SCHEMA = "RealSaS.RSSvNext.DiscreteSkinReplayReceipt.v1"
-_MAX_REPLAY_WEIGHTS = 2_000_000
+from models.rss_vnext.humanoid_skin_capacity_v1 import (
+    MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS as _MAX_REPLAY_WEIGHTS,
+    qualify_humanoid_skin_capacity_v1,
+)
 _REPLAY_ATOL = 5.e-5
 
 
@@ -99,6 +102,17 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     j = len(dynamic["weights"][0])
     if not 1 <= j <= model_config.control_max_seq or n * j > _MAX_REPLAY_WEIGHTS:
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_WEIGHT_BUDGET")
+    if model_config.skin_group_mixture_policy == (
+        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    ):
+        try:
+            qualify_humanoid_skin_capacity_v1(
+                vertex_count=n,joint_count=j,
+            )
+        except ValueError as exc:
+            raise QualificationError(
+                "RSS_VNEXT_SKIN_REPLAY_HUMANOID_CAPACITY_DRIFT"
+            ) from exc
     if not isinstance(control_events, (tuple, list)):
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_CAUSAL_EVENTS_REQUIRED")
     if sum(e.get("kind") == int(RigTokenKindV6.JOINT) for e in control_events) != j:

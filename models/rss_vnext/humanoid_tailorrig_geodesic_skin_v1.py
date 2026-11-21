@@ -126,7 +126,8 @@ def surface_bone_segment_geodesic_v1(
     *, vertex_xyz: Tensor, faces: Tensor, joint_xyz: Tensor,
     joint_parents: Sequence[int],
     maximum_pairs: int = MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS,
-) -> Tensor:
+    return_component_ids: bool = False,
+) -> Tensor | tuple[Tensor,Tensor]:
     """Shortest mesh-edge paths, not Euclidean shortcut across garments.
 
     For every connected M* shell and bone segment, a virtual bone node
@@ -144,6 +145,7 @@ def surface_bone_segment_geodesic_v1(
         or vertex_xyz.shape[0]<3 or faces.shape[0]<1 or joint_xyz.shape[0]<1
         or len(joint_parents)!=joint_xyz.shape[0]
         or maximum_pairs != MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
+        or type(return_component_ids) is not bool
         or vertex_xyz.shape[0]*joint_xyz.shape[0]>maximum_pairs
         or max(vertex_xyz.shape[0],faces.shape[0],joint_xyz.shape[0])>1_000_000
         or bool((faces<0).any()) or bool((faces>=vertex_xyz.shape[0]).any())
@@ -233,6 +235,11 @@ def surface_bone_segment_geodesic_v1(
     result=torch.from_numpy(distances.astype(np.float32)).to(
         device=vertex_xyz.device,dtype=vertex_xyz.dtype,
     )
+    if return_component_ids:
+        components=torch.as_tensor(
+            labels,dtype=torch.long,device=vertex_xyz.device,
+        )
+        return result,components
     return result
 
 
@@ -310,11 +317,19 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         # The native FSQ/cross-query per-bone score remains a trainable
         # *continuous* prior; this does not produce a second skin owner.
         self.base_logit_scale=nn.Parameter(torch.tensor(0.0))
+        # Each disconnected final-M* shell gets its own learned permission
+        # distribution over the SAME AXIS joints. Source native skin
+        # supplies supervision through pre-topK KL; surface role names
+        # NEVER assign physical category or automatic host ownership.
+        self.component_query=nn.Linear(hidden_dim,hidden_dim,bias=False)
+        self.component_joint_key=nn.Linear(hidden_dim,hidden_dim,bias=False)
+        self.component_gain=nn.Parameter(torch.tensor(0.0))
 
     def forward(
         self, *, joint_logits: Tensor, vertex_features: Tensor,
         joint_features: Tensor, joint_group_ids: Tensor,
         bone_geodesic: Tensor,
+        vertex_component_ids: Tensor | None = None,
     ) -> Tensor:
         if (
             joint_logits.ndim!=2 or not joint_logits.numel()
@@ -334,6 +349,13 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 joint_logits,vertex_features,joint_features,bone_geodesic,
             ))
             or bool((bone_geodesic<0).any())
+            or (
+                vertex_component_ids is not None
+                and (vertex_component_ids.shape!=(joint_logits.shape[0],)
+                     or vertex_component_ids.dtype!=torch.long
+                     or vertex_component_ids.device!=joint_logits.device
+                     or bool((vertex_component_ids<0).any()))
+            )
         ):
             raise ValueError("HUMANOID_HIERARCHICAL_SKIN_MSTAR_DOMAIN_INVALID")
         _,inverse=torch.unique(
@@ -343,6 +365,38 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         vh=self.vertex_in(vertex_features)
         jh=self.joint_in(joint_features)
         indices=[torch.where(inverse==idx)[0] for idx in range(k)]
+        component_bone_prior=None
+        component_chain_prior=None
+        if vertex_component_ids is not None:
+            _,owners=torch.unique(
+                vertex_component_ids,sorted=True,return_inverse=True,
+            )
+            component_count=int(owners.max().item())+1
+            # Pooled H remains differentiable and is reconstructed from the
+            # exact mesh-face incidence on both soft and Compiler hard replay.
+            if component_count>1:
+                pooled=torch.zeros(
+                    (component_count,vh.shape[-1]),
+                    device=vh.device,dtype=vh.dtype,
+                ).index_add_(0,owners,vh)
+                mass=torch.bincount(
+                    owners,minlength=component_count,
+                ).to(vh.dtype).clamp_min(1)
+                pooled=pooled/mass[:,None]
+                support=(
+                    self.component_query(pooled)
+                    @self.component_joint_key(jh).transpose(0,1)
+                )/math.sqrt(vh.shape[-1])
+                support=F.logsigmoid(
+                    self.component_gain.exp()*support,
+                ).index_select(0,owners)
+                component_bone_prior=support
+                component_chain_prior=torch.stack([
+                    torch.logsumexp(
+                        support.index_select(1,group),dim=1,
+                    )-math.log(len(group))
+                    for group in indices
+                ],dim=1)
         ch=torch.stack([jh.index_select(0,group).mean(0) for group in indices])
         gd=torch.stack([
             bone_geodesic.index_select(1,group).amin(dim=1)
@@ -351,6 +405,8 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         for layer in self.coarse:
             vh,ch=layer(vh,ch,gd,self.coarse_scale)
         scores=(self.chain_scorer(vh)@ch.T)/math.sqrt(vh.shape[-1])
+        if component_chain_prior is not None:
+            scores=scores+component_chain_prior
         chain_prob=torch.softmax(
             scores-F.softplus(self.coarse_scale)*gd,dim=-1,
         )
@@ -366,6 +422,8 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
             +(self.bone_scorer(vh)@jh.T)/math.sqrt(vh.shape[-1])
             -F.softplus(self.fine_scale)*bone_geodesic
         )
+        if component_bone_prior is not None:
+            full_logits=full_logits+component_bone_prior
         # Explicit P(chain|v) times P(bone|chain,v); no flat global bone
         # competition that could blur nearby layers across a seam.
         out=torch.zeros_like(joint_logits)

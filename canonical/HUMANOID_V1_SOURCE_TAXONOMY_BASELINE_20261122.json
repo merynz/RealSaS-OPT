@@ -1,0 +1,94 @@
+{
+  "schema": "BUSTED.HumanoidV1SourceCensusSnapshot.v1",
+  "snapshot_date": "2026-11-22",
+  "scope": "SOURCE_POOL_UNFILTERED_NOT_A_VERIFIED_HUMANOID_COHORT",
+  "provenance": {
+    "forensics_csv": "BUSTED_NATIVE_SCENE_FORENSICS_v5/SOURCE_SCENE_FORENSICS.csv",
+    "forensics_drive_url": "https://drive.google.com/file/d/1sOwcLKRdbye-Zroyb8KpjTy_HqHOy5CW/view?usp=drivesdk",
+    "attachment_csv": "BUSTED_NATIVE_SCENE_FORENSICS_v5/ATTACHMENT_EVIDENCE.csv",
+    "attachment_drive_url": "https://drive.google.com/file/d/1oFp6xT2MEX0vxk4KuvOpveOPHl_jsoBf/view?usp=drivesdk"
+  },
+  "forensics": {
+    "source_records": 465,
+    "source_graph_parsed": 314,
+    "pending_missing_source": 135,
+    "review_parse_or_resource_limit": 9,
+    "non_gltf_needs_native_auditor": 6,
+    "pending_unverified_source": 1,
+    "source_records_with_any_joints": 304,
+    "source_records_with_explicit_joint_parented_meshes": 42,
+    "training_ready_sources": 0
+  },
+  "attachment_evidence": {
+    "rows": 1059,
+    "distinct_source_ids": 137,
+    "node_parent_to_joint": 556,
+    "rigid_skinned_component_candidate": 483,
+    "unverified_attachment_hypothesis": 20,
+    "author_constraint_semantic_or_physical_truth_claim": false
+  },
+  "name_stem_stats": {
+    "authority": "UNQUALIFIED_NATIVE_NAMES_NOT_SEMANTIC_CLASSES",
+    "selected_examples": [
+      {
+        "stem": "head",
+        "distinct_sources": 68,
+        "mentions": 164
+      },
+      {
+        "stem": "eye",
+        "distinct_sources": 31,
+        "mentions": 93
+      },
+      {
+        "stem": "hand",
+        "distinct_sources": 19,
+        "mentions": 31
+      },
+      {
+        "stem": "weapon",
+        "distinct_sources": 14,
+        "mentions": 29
+      },
+      {
+        "stem": "body",
+        "distinct_sources": 14,
+        "mentions": 68
+      },
+      {
+        "stem": "sword",
+        "distinct_sources": 9,
+        "mentions": 11
+      },
+      {
+        "stem": "spine",
+        "distinct_sources": 9,
+        "mentions": 11
+      },
+      {
+        "stem": "hair",
+        "distinct_sources": 8,
+        "mentions": 16
+      },
+      {
+        "stem": "helmet",
+        "distinct_sources": 7,
+        "mentions": 9
+      },
+      {
+        "stem": "armor",
+        "distinct_sources": 5,
+        "mentions": 6
+      }
+    ]
+  },
+  "taxonomy_class_count_from_verified_labels": 0,
+  "training_admission": false,
+  "notes": [
+    "Source forensics includes generic/nonhumanoid examples: no humanoid prevalence inferred from raw counts.",
+    "Named components and bone names may identify candidate review queues but never semantic vertex labels.",
+    "21 is a maximum target, not a minimum. Unseen appendages remain UNKNOWN rather than an invented label.",
+    "No real source semantic review receipt bytes were inspected by this snapshot.",
+    "Teacher admission requires rights, full source rig/skin, split, exact M* address and signed review records."
+  ]
+}

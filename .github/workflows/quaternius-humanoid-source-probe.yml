@@ -1,0 +1,29 @@
+name: quaternius-humanoid-source-probe
+
+on:
+  pull_request:
+    paths:
+      - 'tools/corpus/quaternius_humanoid_foundry_v1.py'
+      - 'tools/corpus/quaternius_blender_probe_v1.py'
+      - 'tests/corpus/test_quaternius_humanoid_foundry_v1.py'
+      - '.github/workflows/quaternius-humanoid-source-probe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  source-probe-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Syntax check operator and Blender worker without optional dependencies
+        run: |
+          python -m py_compile tools/corpus/quaternius_humanoid_foundry_v1.py
+          python -m py_compile tools/corpus/quaternius_blender_probe_v1.py
+      - name: Fail-closed source identity and classification tests
+        run: |
+          python -m unittest discover -s tests/corpus -p 'test_quaternius_humanoid_foundry_v1.py' -v

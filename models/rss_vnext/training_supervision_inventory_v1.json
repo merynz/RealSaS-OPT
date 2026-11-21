@@ -1116,6 +1116,34 @@
       "losses": "indirect MIRA source skin / AXIS pose through build_seeded_mechanics_candidate_v1; source motion teacher coverage NOT verified in new seeded-phase trainer",
       "state": "INDIRECT_SEEDED_PATH_NOT_YET_ACTIVE_IN_UNIFIED_TRAINER",
       "connection": "Same canonical candidate vertex order and no learned second mesh; tensor is serialized for exact compiler embedded hard-FSQ replay"
+    },
+    {
+      "module": "humanoid_body_aligner",
+      "output": "Template-preserving humanoid body aligned joint coordinates and joint query tokens on final M*",
+      "losses": "product_axis_mira_weights.humanoid_body_alignment -> source-reviewed native body joint position plus transverse bone-axis projection; AXIS control downstream",
+      "state": "OPTIONAL_SOURCE_QUALIFIED_ROUTE_NO_REAL_CORPUS_VERIFIED",
+      "connection": "Template hash, exact M*, asset and source joint identity pinned; teacher xyz only in loss, predictions in AXIS causal memory"
+    },
+    {
+      "module": "body_aligned_xyz_to_control",
+      "output": "Differentiable projection of predicted aligned body joint xyz into AXIS cross-memory tokens",
+      "losses": "indirect AXIS rig objective and source humanoid body alignment; no separate direct loss",
+      "state": "INDIRECT_GRADIENT_NO_REAL_CORPUS_VERIFIED",
+      "connection": "Zero-initialized bridge ensures the same predicted joint geometry reaches teacher-forced and free-running control H"
+    },
+    {
+      "module": "humanoid_semantic_auxiliary",
+      "output": "Final-M* per-vertex BODY/AUX class logits with UNKNOWN and predicted category feature memory",
+      "losses": "product_axis_mira_weights.humanoid_aux_semantic -> per-vertex source-reviewed semantic cross entropy",
+      "state": "OPTIONAL_SOURCE_QUALIFIED_ROUTE_NO_REAL_CORPUS_VERIFIED",
+      "connection": "Output classes pinned to taxonomy sha; source labels loss-only; separate from IRIS presentation roles and physics"
+    },
+    {
+      "module": "humanoid_auxiliary_joint_owner",
+      "output": "Predicted per-AXIS-joint category logits for auxiliary category ownership, not attachment authority",
+      "losses": "product_axis_mira_weights.humanoid_aux_joint_owner -> native joint category classification with independently qualified mechanical PART graph",
+      "state": "OPTIONAL_SOURCE_QUALIFIED_ROUTE_NO_REAL_CORPUS_VERIFIED",
+      "connection": "Joint ordinal from exact AXIS causal sequence, class order from taxonomy sha, predicted-only M* semantic context; no inferred XPBD or socket controls"
     }
   ],
   "model_head_catalog_scope": "Covers named expert outputs and internal context bridges in RSSvNextUnifiedCharacterModel.__init__; output existence does NOT prove source training. Static AST tests keep all assigned trainable module roots inventoried.",

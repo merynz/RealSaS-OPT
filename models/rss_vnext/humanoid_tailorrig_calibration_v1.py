@@ -300,6 +300,46 @@ def qualify_humanoid_production_e_launch_v1(
                     "BUSTED_STDGEN_TAILORRIG_JOINT_PROFILE_DRIFT:"+name
                 )
             configured[name]=expected
+        # Optional source-native mechanics/graphics work is CONDITALLY
+        # enabled from independent cohort coverage (never by garment names
+        # or role labels). The real trainer still validates EACH full source
+        # receipt; sparse examples without that family remain UNKNOWN.
+        conditional={
+            "SOURCE_ANCHOR":("product_anchor_face_weight",0.5),
+            "SOURCE_LAYER_CLEARANCE":(
+                "product_native_layer_clearance_weight",0.5,
+            ),
+            "SOURCE_CONTROL_INTERVENTION":(
+                "product_native_control_intervention_weight",0.5,
+            ),
+            "SOURCE_MSTAR_POSED_RASTER":(
+                "product_mstar_pose_raster_weight",0.5,
+            ),
+        }
+        for family,(name,enabled_weight) in conditional.items():
+            count=train_teacher_coverage.get(family,0)
+            if type(count) is not int or count<0:
+                raise ValueError(
+                    "BUSTED_HUMANOID_OPTIONAL_SOURCE_COVERAGE_INVALID:"+family
+                )
+            expected=enabled_weight if count>0 else 0.
+            existing=configured.get(name,expected)
+            if existing!=expected:
+                raise ValueError(
+                    "BUSTED_HUMANOID_CONDITIONAL_OBJECTIVE_DRIFT:"+name
+                )
+            configured[name]=expected
+        pin_support=all(
+            train_teacher_coverage.get(family,0)>0
+            for family in ("SOURCE_OPEN_HEM","SOURCE_PIN_SUPPORT","SOURCE_ANCHOR")
+        )
+        expected_pin=0.5 if pin_support else 0.
+        name="product_open_pin_vertex_weight"
+        if configured.get(name,expected_pin)!=expected_pin:
+            raise ValueError(
+                "BUSTED_HUMANOID_CONDITIONAL_OBJECTIVE_DRIFT:"+name
+            )
+        configured[name]=expected_pin
     return profile,configured
 
 

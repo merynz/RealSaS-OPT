@@ -67,7 +67,9 @@ class HumanoidTailorRigCalibrationV1:
             or self.training_admission or self.checkpoint_release_admission
         ):
             raise ValueError("BUSTED_HUMANOID_CALIBRATION_ADMISSION_INVALID")
-        self.axis_mira.validate()
+        # Stage-specific drift is an admission-level error; report it
+        # before generic field-dependency failures, while still validating
+        # every individual nonnegative loss coefficient below.
         if (
             self.axis_mira.axis_program<=0
             or self.axis_mira.source_skin<=0
@@ -89,6 +91,7 @@ class HumanoidTailorRigCalibrationV1:
                 self.curriculum_stage!="AXIS_MIRA_MSTAR_BINDING"
                 or self.axis_mira.chain_skin<=0
                 or self.axis_mira.humanoid_aux_joint_owner<=0
+                or self.axis_mira.humanoid_aux_part_category<=0
                 or self.axis_mira.posed_surface>0
             ):
                 raise ValueError("BUSTED_HUMANOID_AUX_STAGE_DRIFT")
@@ -105,9 +108,10 @@ class HumanoidTailorRigCalibrationV1:
                 or self.axis_mira.posed_surface<=0
                 or self.axis_mira.hard_skin<=0
                 or self.axis_mira.humanoid_aux_joint_owner<=0
-            or self.axis_mira.humanoid_aux_part_category<=0
+                or self.axis_mira.humanoid_aux_part_category<=0
             ):
                 raise ValueError("BUSTED_HUMANOID_JOINT_STAGE_DRIFT")
+        self.axis_mira.validate()
 
     @property
     def policy_sha256(self)->str:

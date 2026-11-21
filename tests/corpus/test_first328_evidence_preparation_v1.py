@@ -88,6 +88,59 @@ class RightsPolicyTests(unittest.TestCase):
                 read_rights_observations(path)
 
 
+
+    def test_saved_page_noai_metadata_cannot_be_declared_absent(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            page = root / "source.html"
+            page.write_text(
+                '<html><head><meta name="robots" content="index,noai"></head>'
+                '<body>Declared CC-BY</body></html>',encoding="utf-8")
+            snapshot = {
+                "schema": RIGHTS_SCHEMA, "by_source_uuid": {
+                    "a" * 32: {
+                        "source_page_checked": True,
+                        "evidence_url": "https://sketchfab.com/3d-models/a",
+                        "evidence_file": "source.html",
+                        "evidence_sha256": hashlib.sha256(
+                            page.read_bytes()).hexdigest(),
+                        "declared_license": "CC-BY",
+                        "explicit_noai": False,
+                    }
+                },
+            }
+            path = root / "rights.json"
+            path.write_text(json.dumps(snapshot))
+            with self.assertRaisesRegex(ValueError, "UNDISCLOSED_NOAI"):
+                read_rights_observations(path, root)
+            snapshot["by_source_uuid"]["a" * 32]["explicit_noai"] = True
+            path.write_text(json.dumps(snapshot))
+            permitted = read_rights_observations(path, root)
+            self.assertTrue(permitted["a" * 32]["explicit_noai"])
+
+    def test_rights_snapshot_content_hash_mandatory(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            page = root / "source.html"
+            page.write_text("<html><head></head></html>", encoding="utf-8")
+            path = root / "rights.json"
+            path.write_text(json.dumps({
+                "schema": RIGHTS_SCHEMA, "by_source_uuid": {
+                    "a" * 32: {
+                        "source_page_checked": True,
+                        "evidence_url": "https://sketchfab.com/3d-models/a",
+                        "evidence_file": "source.html",
+                        "evidence_sha256": "0" * 64,
+                        "declared_license": "CC-BY",
+                        "explicit_noai": False,
+                    }
+                }
+            }))
+            with self.assertRaisesRegex(ValueError, "SNAPSHOT_MISSING_OR_DRIFT"):
+                read_rights_observations(path, root)
+
 class SourceEvidenceTests(unittest.TestCase):
     def test_source_structural_evidence_not_teacher(self):
         court = {"source_id": "SK190", "family_status": {

@@ -37,6 +37,9 @@ from .product_seeded_phase_ownership_v1 import (
     ProductSeededPhaseOwnerPolicyV1, PHASES,
 )
 from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
+from .humanoid_tailorrig_calibration_v1 import (
+    select_humanoid_production_e_profile_v1,
+)
 from .product_multitask_gradient_control_v1 import (
     ProductMultitaskGradientPolicyV1, MODES,
 )
@@ -87,6 +90,7 @@ class PreparedPilotStructuralPhaseV1:
     source_cohort_sha256:str
     verified_resume_step:int|None=None
     verified_resume_cursor:int=0
+    humanoid_calibration_sha256:str|None=None
 
 
 def activate_real_pilot_e_training_mode_v1(model:RSSvNextUnifiedCharacterModel)->None:
@@ -119,6 +123,7 @@ def build_real_pilot_structural_e_phase_v1(
     plan:PilotStructuralEPhasePlanV1,
     prior_handoff_file:str|Path,
     source_trainer_kwargs:Mapping[str,Any],
+    humanoid_v1:bool=False,
 )->PreparedPilotStructuralPhaseV1:
     """Construct a REAL seeded structural trainer after exact phase handoff.
 
@@ -163,6 +168,24 @@ def build_real_pilot_structural_e_phase_v1(
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
+    if type(humanoid_v1) is not bool:
+        raise TypeError("BUSTED_HUMANOID_PILOT_SWITCH_TYPE_INVALID")
+    # In the humanoid product launch, merely declaring E3/E4/E5 does not
+    # activate any TailorRig body/aux/skin loss. Pin the actual source
+    # objective and checkpoint ABI HERE, before constructing the optimizer.
+    # Preserve the original generic/legacy runner when explicitly unselected.
+    configured=dict(source_trainer_kwargs)
+    humanoid_profile=None
+    if humanoid_v1:
+        humanoid_profile=select_humanoid_production_e_profile_v1(
+            model.cfg,plan.stage,
+        )
+        existing=configured.get("product_axis_mira_weights")
+        if existing is not None and existing!=humanoid_profile.axis_mira:
+            raise ValueError(
+                "BUSTED_HUMANOID_V1_SOURCE_OBJECTIVE_PROFILE_DRIFT"
+            )
+        configured["product_axis_mira_weights"]=humanoid_profile.axis_mira
     owner=ProductSeededPhaseOwnerPolicyV1.standard(plan.stage)
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)
@@ -187,7 +210,7 @@ def build_real_pilot_structural_e_phase_v1(
         product_seeded_owner_policy=owner,
         product_curriculum=ProductSeededCurriculumV1(plan.stage),
         product_gradient_route_policy=grad_policy,
-        **dict(source_trainer_kwargs),
+        **configured,
     )
     imported=trainer.import_phase_handoff(
         source,
@@ -208,6 +231,10 @@ def build_real_pilot_structural_e_phase_v1(
         initial_optimizer_binding_sha256=binding,
         incoming_handoff_model_sha256=imported.model_state_sha256,
         source_cohort_sha256=cohort.cohort_sha256,
+        humanoid_calibration_sha256=(
+            None if humanoid_profile is None
+            else humanoid_profile.policy_sha256
+        ),
     )
 
 

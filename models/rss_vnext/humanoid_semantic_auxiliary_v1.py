@@ -49,6 +49,7 @@ class HumanoidAuxiliarySemanticPredictionV1:
     vertex_logits: Tensor       # [B,V,K+1] last: UNKNOWN
     category_context: Tensor    # [B,K,C] predicted-only, no source teacher
     category_mass: Tensor       # [B,K] mean predicted surface mass
+    category_control_mask: Tensor | None = None  # [K] artist mask, not truth
     authority: str = "PREDICTED_HUMANOID_CLASS_HYPOTHESES_NOT_SOURCE_TRUTH"
 
 
@@ -125,6 +126,9 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
         pooled = pooled / weights.sum(dim=1).unsqueeze(-1).clamp_min(1.e-8)
         tokens = self.token_map(pooled + self.label_embedding[None])
         tokens = tokens * mass.unsqueeze(-1)
+        active=torch.ones(
+            self.category_count,dtype=torch.bool,device=tokens.device,
+        )
         if requested_auxiliary_labels is not None:
             if (
                 type(requested_auxiliary_labels) is not tuple
@@ -141,9 +145,11 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
             active = torch.tensor([
                 kind == "BODY" or label in requested_auxiliary_labels
                 for label,kind in zip(self.labels,self.kinds)
-            ],dtype=tokens.dtype,device=tokens.device)
-            tokens=tokens*active[None,:,None]
-        return HumanoidAuxiliarySemanticPredictionV1(logits, tokens, mass)
+            ],dtype=torch.bool,device=tokens.device)
+            tokens=tokens*active.to(tokens.dtype)[None,:,None]
+        return HumanoidAuxiliarySemanticPredictionV1(
+            logits, tokens, mass, category_control_mask=active,
+        )
 
     def source_qualified_loss(
         self, prediction: HumanoidAuxiliarySemanticPredictionV1,

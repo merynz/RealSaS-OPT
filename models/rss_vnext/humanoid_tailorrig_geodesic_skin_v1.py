@@ -26,6 +26,11 @@ import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
 
+from .humanoid_skin_capacity_v1 import (
+    MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS,
+    qualify_humanoid_skin_capacity_v1,
+)
+
 GEO_SCHEMA="BUSTED.HumanoidBoneSeedSurfaceGeodesic.v1"
 SKIN_SCHEMA="BUSTED.HumanoidChainBoneReciprocalSkin.v1"
 
@@ -119,7 +124,8 @@ def axis_joint_rest_from_cas_events_v1(
 @torch.no_grad()
 def surface_bone_segment_geodesic_v1(
     *, vertex_xyz: Tensor, faces: Tensor, joint_xyz: Tensor,
-    joint_parents: Sequence[int], maximum_pairs: int = 8_000_000,
+    joint_parents: Sequence[int],
+    maximum_pairs: int = MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS,
 ) -> Tensor:
     """Shortest mesh-edge paths, not Euclidean shortcut across garments.
 
@@ -137,6 +143,7 @@ def surface_bone_segment_geodesic_v1(
         or joint_xyz.device!=vertex_xyz.device or faces.device!=vertex_xyz.device
         or vertex_xyz.shape[0]<3 or faces.shape[0]<1 or joint_xyz.shape[0]<1
         or len(joint_parents)!=joint_xyz.shape[0]
+        or maximum_pairs != MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
         or vertex_xyz.shape[0]*joint_xyz.shape[0]>maximum_pairs
         or max(vertex_xyz.shape[0],faces.shape[0],joint_xyz.shape[0])>1_000_000
         or bool((faces<0).any()) or bool((faces>=vertex_xyz.shape[0]).any())
@@ -148,6 +155,10 @@ def surface_bone_segment_geodesic_v1(
             for i,p in enumerate(joint_parents))
     ):
         raise ValueError("HUMANOID_GEODESIC_MSTAR_OR_BONE_INVALID")
+    qualify_humanoid_skin_capacity_v1(
+        vertex_count=int(vertex_xyz.shape[0]),
+        joint_count=int(joint_xyz.shape[0]),
+    )
     # SciPy is required only by the explicitly selected TailorRig geodesic
     # checkpoint. Older SkinTokens/chain-mixture releases must remain
     # importable without an optional geodesic runtime dependency.

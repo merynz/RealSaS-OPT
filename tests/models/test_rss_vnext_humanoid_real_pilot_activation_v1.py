@@ -14,6 +14,7 @@ from models.rss_vnext.humanoid_tailorrig_calibration_v1 import (
     PRODUCTION_E_PROFILE,
     qualify_humanoid_production_e_launch_v1,
     required_humanoid_cohort_truth_families_v1,
+    select_humanoid_mode_from_checkpoint_v1,
 )
 from models.rss_vnext.product_axis_mira_seeded_training_v1 import (
     ProductSeededAXISMIRAWeightsV1,
@@ -129,6 +130,50 @@ def test_full_stage_cannot_silently_disable_stdgen_slr_or_joint_rays():
             model_config=_config(),stage=stage,
             source_trainer_kwargs={"product_joint_ray_weight":0.},
             train_teacher_coverage=_coverage(stage),
+        )
+
+
+def test_checkpoint_automatically_selects_humanoid_and_rejects_generic_fallback():
+    assert select_humanoid_mode_from_checkpoint_v1(_config(),None) is True
+    assert select_humanoid_mode_from_checkpoint_v1(_config(),True) is True
+    with pytest.raises(ValueError,match="GENERIC_TRAINER_FALLBACK_FORBIDDEN"):
+        select_humanoid_mode_from_checkpoint_v1(_config(),False)
+    cfg=RSSvNextConfig.tiny_for_test()
+    assert select_humanoid_mode_from_checkpoint_v1(cfg,None) is False
+    with pytest.raises(ValueError,match="CHECKPOINT_TEMPLATE_REQUIRED"):
+        select_humanoid_mode_from_checkpoint_v1(cfg,True)
+
+
+def test_optional_source_qualified_physics_graphics_terms_are_never_silent():
+    stage="FULL_SHARED_H_FINETUNE"
+    coverage=_coverage(stage)
+    for family in ("SOURCE_ANCHOR","SOURCE_LAYER_CLEARANCE",
+                   "SOURCE_CONTROL_INTERVENTION",
+                   "SOURCE_MSTAR_POSED_RASTER",
+                   "SOURCE_OPEN_HEM","SOURCE_PIN_SUPPORT"):
+        coverage[family]=3
+    profile,kwargs=qualify_humanoid_production_e_launch_v1(
+        model_config=_config(),stage=stage,
+        source_trainer_kwargs={},train_teacher_coverage=coverage,
+    )
+    assert profile.stage_name=="JOINT_STDGEN_TAILORRIG_FINETUNE"
+    for name in ("product_anchor_face_weight",
+                 "product_native_layer_clearance_weight",
+                 "product_native_control_intervention_weight",
+                 "product_mstar_pose_raster_weight",
+                 "product_open_pin_vertex_weight"):
+        assert kwargs[name]==0.5
+    coverage["SOURCE_PIN_SUPPORT"]=0
+    _,kwargs=qualify_humanoid_production_e_launch_v1(
+        model_config=_config(),stage=stage,
+        source_trainer_kwargs={},train_teacher_coverage=coverage,
+    )
+    assert kwargs["product_open_pin_vertex_weight"]==0.
+    with pytest.raises(ValueError,match="CONDITIONAL_OBJECTIVE_DRIFT"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=_config(),stage=stage,
+            source_trainer_kwargs={"product_anchor_face_weight":0.},
+            train_teacher_coverage=coverage,
         )
 
 

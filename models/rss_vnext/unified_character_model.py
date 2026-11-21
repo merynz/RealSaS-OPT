@@ -284,9 +284,9 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
             raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
-        geodesic=surface_bone_segment_geodesic_v1(
+        geodesic,components=surface_bone_segment_geodesic_v1(
             vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-            joint_parents=joint_parents,
+            joint_parents=joint_parents,return_component_ids=True,
         )
         return self.tailorrig_hierarchical(
             joint_logits=joint_logits,
@@ -294,6 +294,7 @@ class RSSvNextSkinCoupler(nn.Module):
             joint_features=joint_features,
             joint_group_ids=joint_group_ids,
             bone_geodesic=geodesic,
+            vertex_component_ids=components,
         )
 
     def forward(

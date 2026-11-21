@@ -78,6 +78,10 @@ class RSSvNextConfig:
     # Unknown/unclaimed joints form an explicit fallback group; never infer a
     # semantic class from source bone names or arbitrary chain IDs.
     skin_group_mixture_policy: str = "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1"
+    # Humanoid-only optional MIRA production candidate: 4 rounds reciprocal
+    # vertex-chain, 8 rounds reciprocal vertex-bone, plus a deterministic
+    # mesh-edge surface geodesic derived from the SAME final Mstar and AXIS.
+    # No feature-ready/product-release claim; needs source-qualified fitting.
     # Explicitly enable only in a checkpoint trained with a separately
     # qualified mechanical-part membership receipt. Until then each chain
     # remains distinct; no claim that a shared root implies a whole wing.
@@ -168,7 +172,10 @@ class RSSvNextConfig:
             type(self.skin_max_influences) is not int
             or not 1 <= self.skin_max_influences <= 41
             or self.skin_support_policy != "STABLE_CAUSAL_TOPK_STRAIGHT_THROUGH_V1"
-            or self.skin_group_mixture_policy != "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1"
+            or self.skin_group_mixture_policy not in (
+                "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1",
+                "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+            )
             or self.axis_mechanical_part_policy not in (
                 "DEFER_UNTIL_SOURCE_QUALIFIED_V1",
                 "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",

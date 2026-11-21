@@ -199,6 +199,7 @@ from .hierarchical_skin_field_v1 import (
     RSSvNextLearnedChainMixtureV1, axis_joint_group_ids_v1,
 )
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
+from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
 from .humanoid_body_template_alignment_v1 import (
     HumanoidBodyTemplateAlignerV1, HumanoidBodyTemplateV1,
 )
@@ -604,6 +605,16 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             hidden_width=cfg.relation_width,
         )
         self.mira = RSSvNextSkinCoupler(cfg)
+        self.humanoid_auxiliary_joint_owner = (
+            HumanoidAuxiliaryJointOwnerHeadV1(
+                joint_width=cfg.control_hidden_dim,category_width=h,
+                auxiliary_category_mask=tuple(
+                    kind=="AUXILIARY"
+                    for kind in cfg.humanoid_auxiliary_class_kinds
+                ),
+            ) if "AUXILIARY" in cfg.humanoid_auxiliary_class_kinds
+            else None
+        )
         self.mesh_bridge = RSSvNextAnimationReadyMesh(self.iris, cfg.tessa)
         # TESSA learns per-vertex local density and a bounded continuous
         # correction, not an unrelated independent full-mesh token stream.
@@ -1335,6 +1346,31 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         mesh.validate()
         return mesh
 
+    def _humanoid_auxiliary_joint_semantics_v1(
+        self, *, mesh: RSSvNextStructuralMeshCandidate,
+        axis_hidden: Tensor, rig_sequence: AXISSequenceV6,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
+    ):
+        """Joint-indexed, model-only category proposal; never a socket proof."""
+        if self.humanoid_auxiliary_joint_owner is None:
+            return None
+        if self.humanoid_semantic_auxiliary is None:
+            raise RuntimeError("RSS_VNEXT_HUMANOID_CATEGORY_DECODER_MISSING")
+        joint_positions=torch.where(
+            rig_sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+        )[0]
+        if joint_positions.numel()==0:
+            raise ValueError("RSS_VNEXT_HUMANOID_JOINT_OWNER_NO_JOINTS")
+        semantic=self.humanoid_semantic_auxiliary(
+            mesh.local_features,
+            requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        prediction=self.humanoid_auxiliary_joint_owner(
+            joint_hidden=axis_hidden[:,joint_positions],
+            predicted_category_context=semantic.category_context,
+        )
+        return prediction
+
     def build_seeded_mechanics_candidate_v1(
         self, state: RSSvNextSceneState, seeded: TESSASeededSurfaceV1,
         *, rig_sequence: AXISSequenceV6 | None = None,
@@ -1401,6 +1437,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             self._control_memory(state, structural, mesh), rig_sequence,
         )
         result["control_logits"] = control
+        aux_ownership=self._humanoid_auxiliary_joint_semantics_v1(
+            mesh=mesh,axis_hidden=control["hidden"],rig_sequence=rig_sequence,
+        )
+        if aux_ownership is not None:
+            result["auxiliary_joint_category_proposal"]=aux_ownership
+            result["auxiliary_joint_category_authority"]=(
+                "PREDICTED_ONLY_NOT_ATTACHMENT_OR_PHYSICS_AUTHORITY"
+            )
         result["axis_control_conditioning"] = "FULL_RAW_H_PLUS_ALL_INDEXED_FACE_CONTEXT"
         if bool((rig_sequence.kind_ids == int(RigTokenKindV6.SKIN_CODE)).any()):
             weights, joint_valid, joints = self.mira(
@@ -1761,6 +1805,19 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 events, device=memory.device,
             )
             control_out = self.axis(memory, seq)
+            ownership=self._humanoid_auxiliary_joint_semantics_v1(
+                mesh=mesh,axis_hidden=control_out["hidden"],
+                rig_sequence=seq,
+                requested_auxiliary_labels=requested_auxiliary_labels,
+            )
+            if ownership is not None:
+                result["auxiliary_joint_category_proposal"]=ownership
+                result["auxiliary_joint_category_authority"]=(
+                    "PREDICTED_ONLY_NOT_ATTACHMENT_OR_PHYSICS_AUTHORITY"
+                )
+                result["auxiliary_joint_category_taxonomy_sha256"]=(
+                    self.cfg.humanoid_auxiliary_taxonomy_sha256
+                )
             # Addresses are selected by the same trained network, never a
             # Compiler nearest-face heuristic. NO_FACE remains a valid result.
             result["anchor_face_candidate"] = self.anchor_face_correspondence(

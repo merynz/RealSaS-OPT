@@ -68,7 +68,7 @@ def axis_joint_geometry_v1(
 @torch.no_grad()
 def surface_bone_segment_geodesic_v1(
     *, vertex_xyz: Tensor, faces: Tensor, joint_xyz: Tensor,
-    joint_parents: Sequence[int], maximum_pairs: int = 4_000_000,
+    joint_parents: Sequence[int], maximum_pairs: int = 8_000_000,
 ) -> Tensor:
     """Shortest mesh-edge paths, not Euclidean shortcut across garments.
 

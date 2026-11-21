@@ -476,6 +476,8 @@ class AXISRigProgramModelV6(nn.Module):
         max_steps: int | None = None,
         allowed_constraint_operators: Sequence[str] | None = None,
         emit_mechanical_parts: bool = False,
+        aligned_body_joint_xyz: Tensor | None = None,
+        body_template_parents: tuple[int,...] | None = None,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
@@ -491,6 +493,38 @@ class AXISRigProgramModelV6(nn.Module):
                 torch.zeros(len(CONSTRAINT_OPERATORS_V6), device=scene_memory.device),
                 allowed_constraint_operators=allowed_constraint_operators,
             )
+        # Product body template is an explicit artist/production choice.
+        # Every emitted prefix joint retains its exact parent topology; the
+        # learned aligner chooses positions. Extra auxiliary joints may
+        # still be generated after this immutable body prefix.
+        has_template=aligned_body_joint_xyz is not None
+        if has_template != (body_template_parents is not None):
+            raise ValueError("AXIS_V6_BODY_TEMPLATE_PARTIAL_INPUT")
+        required_body_joints=0
+        if has_template:
+            assert aligned_body_joint_xyz is not None
+            assert body_template_parents is not None
+            if (
+                aligned_body_joint_xyz.ndim!=3
+                or aligned_body_joint_xyz.shape[0]!=1
+                or aligned_body_joint_xyz.shape[-1]!=3
+                or aligned_body_joint_xyz.shape[1]<1
+                or aligned_body_joint_xyz.device!=scene_memory.device
+                or len(body_template_parents)!=aligned_body_joint_xyz.shape[1]
+                or not bool(torch.isfinite(aligned_body_joint_xyz).all())
+                or bool((
+                    aligned_body_joint_xyz < self.config.coord_min
+                ).any() or (
+                    aligned_body_joint_xyz > self.config.coord_max
+                ).any())
+                or any(
+                    type(p) is not int or p < -1 or p >= i
+                    or (i==0 and p!=-1) or (i>0 and p<0)
+                    for i,p in enumerate(body_template_parents)
+                )
+            ):
+                raise ValueError("AXIS_V6_BODY_TEMPLATE_DOMAIN_INVALID")
+            required_body_joints=aligned_body_joint_xyz.shape[1]
         limit = min(int(max_steps or self.config.max_sequence_length), self.config.max_sequence_length)
         if limit < 2:
             raise ValueError("AXIS_V6_GENERATION_LIMIT_INVALID")
@@ -524,6 +558,14 @@ class AXISRigProgramModelV6(nn.Module):
                 kind_logits,events=events,state=state,
                 executable_operators=admitted_operators,
             )
+            if (
+                required_body_joints
+                and state.section==RigSectionV6.JOINTS
+                and state.joint_count<required_body_joints
+            ):
+                # Never leave JOINTS before placing every template bone.
+                # Grammar still controls all later auxiliary events.
+                kind_logits[int(RigTokenKindV6.FRAMES_START)]=float("-inf")
             kind = RigTokenKindV6(int(torch.argmax(kind_logits).item()))
             last = {key: value[0, -1] for key, value in out.items() if key != "hidden"}
 
@@ -536,7 +578,24 @@ class AXISRigProgramModelV6(nn.Module):
             if kind in (RigTokenKindV6.JOINT, RigTokenKindV6.CONTROL, RigTokenKindV6.ANCHOR):
                 coord = tuple(int(v) for v in torch.argmax(last["coord_logits"], dim=-1).tolist())  # type: ignore[assignment]
             if kind == RigTokenKindV6.JOINT:
-                pa = -1 if state.joint_count == 0 else self._pointer(last["pointer_a_logits"], state.joint_count, allow_null=True)
+                if required_body_joints and state.joint_count<required_body_joints:
+                    assert aligned_body_joint_xyz is not None
+                    assert body_template_parents is not None
+                    target=aligned_body_joint_xyz[0,state.joint_count]
+                    normalized=(target-self.config.coord_min)/(
+                        self.config.coord_max-self.config.coord_min
+                    )
+                    quantized=torch.round(
+                        normalized*(self.config.coord_bins-1)
+                    ).to(dtype=torch.long)
+                    if bool(((quantized<0)|(quantized>=self.config.coord_bins)).any()):
+                        raise ValueError("AXIS_V6_BODY_ALIGN_QUANTIZATION_DOMAIN")
+                    coord=tuple(int(x) for x in quantized.tolist())
+                    pa=body_template_parents[state.joint_count]
+                else:
+                    pa = -1 if state.joint_count == 0 else self._pointer(
+                        last["pointer_a_logits"],state.joint_count,allow_null=True,
+                    )
             elif kind == RigTokenKindV6.FRAME:
                 # Exactly one frame for each of the emitted deform joints.
                 # Do not let a generic pointer head choose the same joint

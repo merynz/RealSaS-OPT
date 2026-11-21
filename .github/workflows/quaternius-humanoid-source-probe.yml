@@ -6,6 +6,7 @@ on:
       - 'tools/corpus/quaternius_humanoid_foundry_v1.py'
       - 'tools/corpus/quaternius_blender_probe_v1.py'
       - 'tests/corpus/test_quaternius_humanoid_foundry_v1.py'
+      - 'notebooks/BUSTED_QUATERNIUS_HUMANOID_FOUNDRY_V1_RUNALL.ipynb'
       - '.github/workflows/quaternius-humanoid-source-probe.yml'
 
 permissions:
@@ -24,6 +25,23 @@ jobs:
         run: |
           python -m py_compile tools/corpus/quaternius_humanoid_foundry_v1.py
           python -m py_compile tools/corpus/quaternius_blender_probe_v1.py
+      - name: Verify self-contained Colab notebook embeds exact source
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          nb = json.loads(Path('notebooks/BUSTED_QUATERNIUS_HUMANOID_FOUNDRY_V1_RUNALL.ipynb').read_text())
+          assert nb['nbformat'] == 4
+          for path, index in [
+              ('tools/corpus/quaternius_humanoid_foundry_v1.py', 3),
+              ('tools/corpus/quaternius_blender_probe_v1.py', 4),
+          ]:
+              c = ''.join(nb['cells'][index]['source'])
+              assert c.startswith('%%writefile /content/')
+              assert c.split('\n', 1)[1] == Path(path).read_text(), path
+          assert len(nb['cells']) == 8
+          print('Notebook source parity: PASS')
+          PY
       - name: Fail-closed source identity and classification tests
         run: |
           python -m unittest discover -s tests/corpus -p 'test_quaternius_humanoid_foundry_v1.py' -v

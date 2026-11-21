@@ -3735,6 +3735,7 @@ class RSSvNextStructuralTrainer:
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
                     ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
+                    ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
             axis_rig_skin_loss=axis_mira.axis,
@@ -3890,6 +3891,7 @@ class RSSvNextStructuralTrainer:
                 "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
                 "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
                 "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,
+                "humanoid_aux_part_category":self.product_axis_mira_weights.humanoid_aux_part_category,
             }, frozenset()),
             ("semantic.", result.product_semantic_loss_parts or {}, {
                 "patch":self.product_semantic_weights.patch_axes,
@@ -4080,6 +4082,7 @@ class RSSvNextStructuralTrainer:
                     ("humanoid_body_alignment","humanoid_body_aligner","AXIS_BODY_ALIGNER"),
                     ("humanoid_aux_semantic","humanoid_semantic_auxiliary","AXIS_SEMANTIC"),
                     ("humanoid_aux_joint_owner","humanoid_auxiliary_joint_owner","AXIS_AUX_OWNER"),
+                    ("humanoid_aux_part_category","humanoid_auxiliary_joint_owner","AXIS_AUX_PART_CATEGORY"),
                 ):
                     if (
                         (result.product_axis_mira_parts or {}).get(loss_key) is not None

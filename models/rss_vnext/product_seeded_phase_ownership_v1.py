@@ -222,7 +222,6 @@ class ProductSeededPhaseOwnerPolicyV1:
         Requested prefixes must be a strict source-qualified subset of the
         stage's immutable policy, not arbitrary names supplied by callers.
         """
-        self.assert_active_trainable_owners(model)
         expected=(
             self.required_gradient_prefixes
             if expected_prefixes is None else expected_prefixes
@@ -233,6 +232,7 @@ class ProductSeededPhaseOwnerPolicyV1:
             or not set(expected).issubset(self.required_gradient_prefixes)
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_SPARSE_GRADIENT_DOMAIN")
+        self.assert_active_trainable_owners(model)
         for prefix in expected:
             live=[p.grad for n,p in model.named_parameters()
                   if n.startswith(prefix) and p.requires_grad]

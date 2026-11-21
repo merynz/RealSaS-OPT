@@ -54,6 +54,7 @@ class ProductSeededAXISMIRAWeightsV1:
     chain_skin: float = 0.  # source-qualified joint->chain partition; no named ontology
     humanoid_aux_semantic: float = 0.  # final M* vertex labels, taxonomy-pinned
     humanoid_body_alignment: float = 0.  # source-aligned template positions/projection
+    humanoid_aux_joint_owner: float = 0.  # native category->aux joint proof
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -64,7 +65,11 @@ class ProductSeededAXISMIRAWeightsV1:
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0)
             and self.axis_program<=0
-        ) or (self.dynamic_surface>0 and self.posed_surface<=0):
+        ) or (self.dynamic_surface>0 and self.posed_surface<=0) or (
+            self.humanoid_aux_joint_owner>0 and (
+                self.humanoid_aux_semantic<=0 or self.chain_skin<=0
+            )
+        ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
 
     @property
@@ -90,6 +95,8 @@ class ProductSeededAXISMIRAResultV1:
     eligible_humanoid_semantic_vertices: int = 0
     humanoid_body_alignment: Tensor | None = None
     eligible_body_joints: int = 0
+    humanoid_aux_joint_owner: Tensor | None = None
+    eligible_auxiliary_owner_joints: int = 0
 
 
 def product_seeded_axis_mira_objective_v1(
@@ -107,6 +114,7 @@ def product_seeded_axis_mira_objective_v1(
     frozen_codec_digest,
     trusted_humanoid_semantic_registry: Mapping[str,Mapping[str,object]] | None = None,
     trusted_humanoid_body_registry: Mapping[str,Mapping[str,object]] | None = None,
+    trusted_humanoid_joint_owner_registry: Mapping[str,Mapping[str,object]] | None = None,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -135,6 +143,16 @@ def product_seeded_axis_mira_objective_v1(
         for x in body_fields
     ):
         raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEACHER_DISABLED_BUT_PRESENT")
+    aux_joint_owner_fields = (
+        getattr(batch,"source_humanoid_aux_joint_label_ids",None),
+        getattr(batch,"source_humanoid_aux_joint_mask",None),
+        getattr(batch,"source_humanoid_aux_joint_admission_key",""),
+    )
+    if weights.humanoid_aux_joint_owner<=0 and any(
+        x is not None and x!="" if isinstance(x,str) else x is not None
+        for x in aux_joint_owner_fields
+    ):
+        raise ValueError("RSS_VNEXT_AUX_JOINT_OWNER_TEACHER_DISABLED_BUT_PRESENT")
     if not weights.enabled:
         if batch.axis_teacher_sequence is not None or batch.axis_teacher_admission_key:
             raise ValueError("RSS_VNEXT_SEEDED_AXIS_UNCONSUMED_SOURCE_TRUTH")
@@ -290,6 +308,54 @@ def product_seeded_axis_mira_objective_v1(
         body_alignment_loss=body_losses["total"]
         eligible_body_joints=int(mask.sum().item())
         total=total+weights.humanoid_body_alignment*body_alignment_loss
+    aux_joint_owner_loss=None
+    eligible_aux_joint_owners=0
+    if weights.humanoid_aux_joint_owner>0:
+        joint_ids,joint_mask,joint_key=aux_joint_owner_fields
+        ownership_head=getattr(model,"humanoid_auxiliary_joint_owner",None)
+        if (
+            ownership_head is None
+            or not isinstance(joint_ids,Tensor)
+            or not isinstance(joint_mask,Tensor)
+            or not isinstance(joint_key,str) or not joint_key
+            or not isinstance(trusted_humanoid_joint_owner_registry,Mapping)
+            or not part_qualified
+        ):
+            raise ValueError("RSS_VNEXT_AUX_OWNER_SOURCE_OR_PART_GRAPH_MISSING")
+        owner_receipt=trusted_humanoid_joint_owner_registry.get(joint_key)
+        expected_owner={
+            "admission_status":"QUALIFIED_SOURCE_NATIVE_AUX_JOINT_SEMANTIC",
+            "dataset_manifest_sha256":dataset_manifest_sha256,
+            "source_qualification_key":batch.source_qualification_key,
+            "source_asset_sha256":teacher.source_asset_sha256,
+            "mstar_topology_address_sha256":
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "taxonomy_sha256":model.cfg.humanoid_auxiliary_taxonomy_sha256,
+            "axis_teacher_sequence_sha256":axis_sequence_digest(seq),
+            "native_joint_labels_sha256":tensor_digest(joint_ids),
+            "native_joint_mask_sha256":tensor_digest(joint_mask),
+            "source_teacher_is_loss_only":True,
+            "semantic_label_authority":"REVIEWED_NATIVE_AUXILIARY_JOINT",
+            "mechanical_part_graph_qualified":True,
+        }
+        if not isinstance(owner_receipt,Mapping) or any(
+            owner_receipt.get(k)!=v for k,v in expected_owner.items()
+        ):
+            raise ValueError("RSS_VNEXT_AUX_OWNER_SOURCE_RECEIPT_DRIFT")
+        owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
+            mesh=mesh,axis_hidden=model.axis(
+                memory,seq
+            )["hidden"],rig_sequence=seq,
+        )
+        if owner_pred is None:
+            raise ValueError("RSS_VNEXT_AUX_OWNER_PREDICTION_MISSING")
+        aux_joint_owner_loss=ownership_head.qualified_joint_label_loss(
+            owner_pred,
+            source_auxiliary_joint_category_ids=joint_ids,
+            source_auxiliary_joint_mask=joint_mask,
+        )
+        eligible_aux_joint_owners=int(joint_mask.sum().item())
+        total=total+weights.humanoid_aux_joint_owner*aux_joint_owner_loss
     humanoid_semantic_loss = None
     eligible_humanoid_vertices = 0
     if weights.humanoid_aux_semantic > 0:
@@ -519,6 +585,8 @@ def product_seeded_axis_mira_objective_v1(
         eligible_humanoid_semantic_vertices=eligible_humanoid_vertices,
         humanoid_body_alignment=body_alignment_loss,
         eligible_body_joints=eligible_body_joints,
+        humanoid_aux_joint_owner=aux_joint_owner_loss,
+        eligible_auxiliary_owner_joints=eligible_aux_joint_owners,
     )
 
 

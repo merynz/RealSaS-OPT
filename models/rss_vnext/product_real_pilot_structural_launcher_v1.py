@@ -39,6 +39,7 @@ from .product_seeded_phase_ownership_v1 import (
 from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
 from .humanoid_tailorrig_calibration_v1 import (
     qualify_humanoid_production_e_launch_v1,
+    select_humanoid_mode_from_checkpoint_v1,
 )
 from .product_multitask_gradient_control_v1 import (
     ProductMultitaskGradientPolicyV1, MODES,
@@ -168,20 +169,9 @@ def build_real_pilot_structural_e_phase_v1(
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
-    if humanoid_v1 is not None and type(humanoid_v1) is not bool:
-        raise TypeError("BUSTED_HUMANOID_PILOT_SWITCH_TYPE_INVALID")
-    # The checkpoint, NOT a caller's forgotten optional bool, chooses the
-    # commercial product family. A humanoid checkpoint cannot run generic
-    # E objectives; this is an architecture admission gate, not UX preference.
-    checkpoint_humanoid=bool(model.cfg.humanoid_body_template_joint_names)
-    if checkpoint_humanoid:
-        if humanoid_v1 is False:
-            raise ValueError("BUSTED_HUMANOID_V1_GENERIC_TRAINER_FALLBACK_FORBIDDEN")
-        humanoid_v1=True
-    elif humanoid_v1 is True:
-        raise ValueError("BUSTED_HUMANOID_V1_CHECKPOINT_TEMPLATE_REQUIRED")
-    else:
-        humanoid_v1=False
+    humanoid_v1=select_humanoid_mode_from_checkpoint_v1(
+        model.cfg,humanoid_v1,
+    )
     # In the humanoid product launch, merely declaring E3/E4/E5 does not
     # activate any TailorRig body/aux/skin loss. Pin the actual source
     # objective and checkpoint ABI HERE, before constructing the optimizer.
@@ -197,6 +187,8 @@ def build_real_pilot_structural_e_phase_v1(
         if configured.get("allow_sparse_qualified_source_batches",True) is not True:
             raise ValueError("BUSTED_HUMANOID_V1_SPARSE_SOURCE_POLICY_DRIFT")
         configured["allow_sparse_qualified_source_batches"]=True
+        if plan.learning_rate!=humanoid_profile.learning_rate:
+            raise ValueError("BUSTED_HUMANOID_V1_LEARNING_RATE_PROFILE_DRIFT")
     owner=ProductSeededPhaseOwnerPolicyV1.standard(plan.stage)
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)

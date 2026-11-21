@@ -1365,8 +1365,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             mesh.local_features,
             requested_auxiliary_labels=requested_auxiliary_labels,
         )
+        # AXIS predicts JOINT at token k using causal hidden[k-1].
+        # hidden[k] already consumed the JOINT label and leaks teacher
+        # coordinates/parent; source-free AUX ownership must match k-1.
+        if bool((joint_positions==0).any()):
+            raise ValueError("RSS_VNEXT_HUMANOID_OWNER_PREVIOUS_CAUSAL_STATE_REQUIRED")
         prediction=self.humanoid_auxiliary_joint_owner(
-            joint_hidden=axis_hidden[:,joint_positions],
+            joint_hidden=axis_hidden[:,joint_positions-1],
             predicted_category_context=semantic.category_context,
         )
         return prediction

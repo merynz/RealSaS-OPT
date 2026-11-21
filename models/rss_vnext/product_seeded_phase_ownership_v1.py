@@ -173,10 +173,31 @@ class ProductSeededPhaseOwnerPolicyV1:
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_OPTIMIZER_MOMENTS_NOT_FRESH")
         return binding.binding_sha256
 
-    def assert_gradient_owners_after_backward(self,model:nn.Module)->None:
-        """No missing graph edge for explicitly required stage families."""
+    def assert_gradient_owners_after_backward(
+        self,model:nn.Module,*,
+        expected_prefixes:tuple[str,...]|None=None,
+    )->None:
+        """Expect gradients only for independently admitted batch objectives.
+
+        The optimizer/stage-owned parameter SET remains unchanged: E3-E5
+        still train the single carrier. A sparse asset with no qualified
+        source skin cannot be required to produce MIRA gradient; otherwise
+        UNKNOWN teacher fields silently force false training failures.
+        Requested prefixes must be a strict source-qualified subset of the
+        stage's immutable policy, not arbitrary names supplied by callers.
+        """
         self.assert_active_trainable_owners(model)
-        for prefix in self.required_gradient_prefixes:
+        expected=(
+            self.required_gradient_prefixes
+            if expected_prefixes is None else expected_prefixes
+        )
+        if (
+            type(expected) is not tuple or not expected
+            or len(set(expected))!=len(expected)
+            or not set(expected).issubset(self.required_gradient_prefixes)
+        ):
+            raise ValueError("RSS_VNEXT_PRODUCT_PHASE_SPARSE_GRADIENT_DOMAIN")
+        for prefix in expected:
             live=[p.grad for n,p in model.named_parameters()
                   if n.startswith(prefix) and p.requires_grad]
             if not any(grad is not None for grad in live):

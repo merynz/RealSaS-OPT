@@ -11,7 +11,7 @@
     "gc_tests": "4634e567aa8779e69899961e328d97d10d389613"
   },
   "lanes": {
-    "cpu_contract": "github-hosted ubuntu-latest; public only; never interpret as physical install",
+    "cpu_contract": "GitHub-hosted ubuntu-latest; private Free included quota with same-repository PR firewall; never interpret as physical install",
     "physical_wsl": "explicit workflow_dispatch, exact deployed main SHA, self-hosted/linux/x64/realsas; no PR execution",
     "learned_gpu": "Notebook/Colab compute worker, verified import into Go Platform",
     "research_and_product": "Go Platform owns Attempt, ProductRevision, artifacts, EngineRelease and durable scheduling"

@@ -78,7 +78,10 @@ class CurrentContinuityAuthorityV2(unittest.TestCase):
         ):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("runs-on: ubuntu-latest", text)
-            self.assertIn("github.event.repository.private == false", text)
+            if rel.endswith(("current_mainline_self_hosted_ci.yml", "model_mainline_source_gate.yml")):
+                self.assertIn("github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository", text)
+            else:
+                self.assertIn("github.event.repository.private == false", text)
             self.assertIn("main", text)
 
     def test_active_experiment_records_satisfy_live_map_contract(self) -> None:

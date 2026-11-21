@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: (github.event.repository.private == false || vars.BUSTED_PRIVATE_CI_ENABLED == 'true')
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

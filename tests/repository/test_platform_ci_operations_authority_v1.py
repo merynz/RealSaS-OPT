@@ -36,7 +36,7 @@ def test_exact_main_deployment_and_hosted_contract_remain_separate():
     hosted = (WF / "platform_developer_contracts_hosted.yml").read_text(encoding="utf-8")
     assert "name: platform-developer-contracts-hosted" in hosted
     assert "runs-on: ubuntu-latest" in hosted
-    assert "github.event.repository.private == false" in hosted
+    assert "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" in hosted
     assert "self-hosted" not in hosted
 
 

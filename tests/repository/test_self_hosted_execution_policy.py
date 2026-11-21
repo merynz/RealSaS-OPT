@@ -89,14 +89,27 @@ def test_explicit_hosted_runner_pins_are_deliberate_and_used():
     assert all(re.fullmatch(r"ubuntu-\d{2}\.\d{2}", value) for value in EXPLICIT_HOSTED_RUNNER_PINS)
 
 
-def test_host_independent_current_workflows_are_hosted_and_public_only():
+PRIVATE_READY_HOSTED = {
+    "current_mainline_self_hosted_ci.yml",
+    "model_mainline_source_gate.yml",
+    "platform_go_contract_v1.yml",
+    "platform_developer_contracts_hosted.yml",
+    "architecture_v4_contract.yml",
+    "proof_service_promotion_gate.yml",
+}
+
+
+def test_host_independent_workflows_preserve_public_or_private_policy():
     for name in sorted(HOSTED_FIRST):
         path = ROOT / ".github/workflows" / name
         text = path.read_text(encoding="utf-8")
         values = _runner_values(text)
         assert values, name
         assert all(value == "ubuntu-latest" for value in values), name
-        assert "github.event.repository.private == false" in text, name
+        if name in PRIVATE_READY_HOSTED:
+            assert "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" in text, name
+        else:
+            assert "github.event.repository.private == false" in text, name
 
 
 def test_automatic_self_hosted_pr_checks_reject_public_fork_code():
@@ -169,7 +182,7 @@ def test_deployment_signal_is_manual_and_hosted_ci_is_separate():
     assert "  pull_request:" in hosted and "  push:" in hosted
     assert "runs-on: ubuntu-latest" in hosted
     assert "self-hosted" not in hosted
-    assert "github.event.repository.private == false" in hosted
+    assert "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" in hosted
 
 
 def test_subject_free_v2_orchestration_replays_on_hosted_cpu():

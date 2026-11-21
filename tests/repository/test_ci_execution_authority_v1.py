@@ -91,8 +91,8 @@ def test_gc_and_hosted_first_historical_owners_exist():
     assert POLICY["historical_provenance"]["hosted_and_gc"].startswith("1888d9")
     assert POLICY["historical_provenance"]["physical_deploy_manual"].startswith("9f9f53")
 
-def test_private_hosted_courts_require_explicit_budget_admission():
-    """Private hosted CI stays off unless the owner opts in after billing controls."""
+def test_private_hosted_courts_reject_untrusted_pr_repositories():
+    """Private hosted CI works on Free; no hosted PR may accept external forks."""
     guarded = (
         "proof_service_promotion_gate.yml",
         "architecture_v4_contract.yml",
@@ -106,10 +106,10 @@ def test_private_hosted_courts_require_explicit_budget_admission():
         "vf23_production_policy_e2e_bank.yml",
         "platform_architecture_map.yml",
     )
-    marker = "github.event.repository.private == false || vars.BUSTED_PRIVATE_CI_ENABLED == 'true'"
+    marker = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
     for name in guarded:
         content = _source(name)
-        assert marker in content, f"Private cost gate missing: {name}"
+        assert marker in content, f"Same-repository PR gate missing: {name}"
         assert "runs-on: ubuntu-" in content, name
 
 

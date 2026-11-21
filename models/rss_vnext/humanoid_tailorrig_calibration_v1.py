@@ -222,8 +222,33 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
     )
 
 
+def required_humanoid_cohort_truth_families_v1(stage:str)->frozenset[str]:
+    """Minimum *nonzero* eligible TRAIN coverage before allocating the GPU.
+
+    Eligibility per sample is still verified against exact source-native
+    teacher registries inside the structural trainer. A corpus count does not
+    grant source rights, manufacture an UNKNOWN label, or replace a loss mask.
+    """
+    if stage not in PRODUCTION_E_PROFILE:
+        raise ValueError("BUSTED_HUMANOID_COHORT_STAGE_INVALID")
+    source={
+        "SOURCE_AXIS_SEQUENCE","SOURCE_SKIN",
+        "HUMANOID_BODY_TEMPLATE","HUMANOID_BODY_JOINTS",
+        "HUMANOID_VERTEX_SEMANTICS",
+        "HUMANOID_AUX_JOINT_LABELS",
+        "HUMANOID_MECHANICAL_PART_GRAPH",
+        "SOURCE_CHAIN_PARTITION",
+    }
+    if stage in ("SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE"):
+        source.update(("NATIVE_POSE","SOURCE_POSED_SURFACE"))
+    if stage=="FULL_SHARED_H_FINETUNE":
+        source.update(("SOURCE_SLR","SOURCE_GRAPHICS"))
+    return frozenset(source)
+
+
 __all__=[
     "SCHEMA","PROFILES","HumanoidTailorRigCalibrationV1",
     "humanoid_calibration_profiles_v1",
     "PRODUCTION_E_PROFILE","select_humanoid_production_e_profile_v1",
+    "required_humanoid_cohort_truth_families_v1",
 ]

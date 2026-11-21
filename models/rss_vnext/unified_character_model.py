@@ -1614,14 +1614,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     axis_joint_rest_from_sequence_v1(
                         rig_sequence,self.cfg.axis_config(),
                     )[0][None]
-                    if self.tailorrig_hierarchical is not None else None
+                    if self.mira.tailorrig_hierarchical is not None else None
                 ),
                 joint_parents=(
                     torch.tensor(
                         axis_joint_rest_from_sequence_v1(
                             rig_sequence,self.cfg.axis_config(),
                         )[1],dtype=torch.long,device=mechanics_h.device,
-                    )[None] if self.tailorrig_hierarchical is not None else None
+                    )[None] if self.mira.tailorrig_hierarchical is not None else None
                 ),
             )
             result["discrete_skin_weight_proposal"] = decoded
@@ -2007,9 +2007,26 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     1, n_joints, self.cfg.skin_tokens_per_joint,
                 )
                 hidden_joints = joints[:, :n_joints]
+                geodesic_xyz=None
+                geodesic_parents=None
+                if self.mira.tailorrig_hierarchical is not None:
+                    geodesic_xyz,causal_parents=(
+                        axis_joint_rest_from_sequence_v1(
+                            seq,self.cfg.axis_config(),
+                        )
+                    )
+                    geodesic_xyz=geodesic_xyz[None]
+                    geodesic_parents=torch.tensor(
+                        causal_parents,device=seq.kind_ids.device,
+                        dtype=torch.long,
+                    )[None]
                 hard_weights = self.mira.decode_discrete_skin_v1(
                     mechanics_h, mesh.rest_vertices_iris,
                     hidden_joints, token_ids, vertex_normals=mesh.normals,
+                    joint_group_ids=axis_joint_group_ids_v1(seq)[None],
+                    faces=mesh.faces,
+                    joint_xyz=geodesic_xyz,
+                    joint_parents=geodesic_parents,
                 )
                 if hard_weights.shape != weights.shape:
                     raise RuntimeError("RSS_VNEXT_SKIN_SOFT_DISCRETE_JOINT_DRIFT")

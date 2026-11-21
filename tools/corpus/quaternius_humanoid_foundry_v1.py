@@ -225,6 +225,20 @@ def selections(files: list[dict]) -> list[dict]:
     return chosen
 
 
+def cached_bytes_match(path: Path, entry: dict) -> bool:
+    if not path.is_file() or path.stat().st_size != entry["bytes"]:
+        return False
+    expected_md5 = entry.get("provider_md5")
+    if not expected_md5:
+        # Unknown provider digest must be downloaded again before reuse.
+        return False
+    digest = hashlib.md5()
+    with path.open("rb") as fp:
+        for chunk in iter(lambda: fp.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower() == expected_md5.lower()
+
+
 def download(client, entry: dict, path: Path) -> None:
     from googleapiclient.http import MediaIoBaseDownload
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -236,9 +250,13 @@ def download(client, entry: dict, path: Path) -> None:
         while not done:
             _, done = downloader.next_chunk()
     expected = entry["bytes"]
-    if expected and temp.stat().st_size != expected:
+    if (expected and temp.stat().st_size != expected) or (
+        entry.get("provider_md5") and not cached_bytes_match(
+            temp, entry
+        )
+    ):
         temp.unlink(missing_ok=True)
-        raise ValueError("SOURCE_SIZE_MISMATCH")
+        raise ValueError("SOURCE_PROVIDER_BYTE_MISMATCH")
     temp.replace(path)
 
 
@@ -264,7 +282,7 @@ def prepare_gltf_dependencies(client, entry: dict, index: dict, path: Path) -> N
         if match is None:
             raise ValueError("MISSING_GLTF_DEPENDENCY: " + dependency)
         dep_path = path.parent / Path(*rel.parts)
-        if not dep_path.is_file() or dep_path.stat().st_size != match["bytes"]:
+        if not cached_bytes_match(dep_path, match):
             download(client, match, dep_path)
 
 
@@ -297,18 +315,21 @@ def audit(client, out: Path, files: list[dict], assets: list[dict],
         entry = file_by_key[asset["preferred"]]
         if entry["extension"] not in MESH_TYPES:
             continue
-        attempts += 1
         audit_file = out / "source_audits" / (asset["asset_key"] + ".json")
+        cache = out / "source_cache" / asset["asset_key"]
+        source = cache / Path(entry["relative_path"]).name
         if audit_file.exists():
             previous = json.loads(audit_file.read_text())
             if (previous.get("source_file_id") == entry["file_id"] and
-                    previous.get("source_size") == entry["bytes"]):
+                    previous.get("source_size") == entry["bytes"] and
+                    previous.get("source_provider_md5") == entry.get("provider_md5") and
+                    cached_bytes_match(source, entry) and
+                    previous.get("source_sha256") == sha256(source)):
                 status["EXISTING"] += 1
                 continue
-        cache = out / "source_cache" / asset["asset_key"]
-        source = cache / Path(entry["relative_path"]).name
+        attempts += 1
         try:
-            if not source.is_file() or source.stat().st_size != entry["bytes"]:
+            if not cached_bytes_match(source, entry):
                 download(client, entry, source)
             prepare_gltf_dependencies(client, entry, index, source)
             digest = sha256(source)
@@ -330,7 +351,9 @@ def audit(client, out: Path, files: list[dict], assets: list[dict],
             result.update({
                 "source_asset_key": asset["asset_key"],
                 "source_file_id": entry["file_id"],
-                "source_size": entry["bytes"], "source_sha256": digest,
+                "source_size": entry["bytes"],
+                "source_provider_md5": entry.get("provider_md5"),
+                "source_sha256": digest,
                 "source_path": entry["relative_path"], "pack": entry["pack"],
                 "source_rights_qualified": False, "training_admission": False,
             })

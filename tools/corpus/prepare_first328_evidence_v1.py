@@ -15,6 +15,7 @@ import csv
 import hashlib
 import json
 from collections import Counter
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROSTER_SCHEMA = "BUSTED.First328SelectionRoster.v1"
@@ -78,7 +79,35 @@ def json_file(path: Path, source_id: str) -> tuple[dict | None, dict]:
         return None, {"state": "INVALID_JSON"}
 
 
-def read_rights_observations(path: Path | None) -> dict:
+class _NoAIMetaParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.explicit_noai = False
+
+    def handle_starttag(self, tag, attrs):
+        values = {str(k).lower(): str(v or "").lower() for k, v in attrs}
+        name = values.get("name", "") or values.get("property", "")
+        content = values.get("content", "")
+        # Check actual NoAI metadata, not site-wide terms or a user
+        # description merely discussing AI. Account protection may not
+        # appear among user-visible model tags.
+        if tag.lower() == "meta":
+            tokens = {s.strip() for s in content.replace(";",",").split(",")}
+            if (name in {"noai", "ai-usage", "ai-usage-policy"}
+                    and (not content or "noai" in tokens or "disallow" in tokens
+                         or content == "true")):
+                self.explicit_noai = True
+            elif name in {"robots", "googlebot"} and "noai" in tokens:
+                self.explicit_noai = True
+        # A model tag URL may be rendered even without a visible label.
+        if tag.lower() == "a":
+            href = values.get("href", "").rstrip("/")
+            if href.endswith("/tags/noai") or href.endswith("/tags/NoAI"):
+                self.explicit_noai = True
+
+
+def read_rights_observations(path: Path | None,
+                             snapshot_root: Path | None = None) -> dict:
     if path is None:
         return {}
     document = json.loads(path.read_text(encoding="utf-8"))
@@ -97,6 +126,8 @@ def read_rights_observations(path: Path | None) -> dict:
             or not isinstance(value.get("evidence_sha256"), str)
             or len(value["evidence_sha256"]) != 64
             or any(c not in "0123456789abcdef" for c in value["evidence_sha256"])
+            or not isinstance(value.get("evidence_file"), str)
+            or not value["evidence_file"]
         ):
             raise ValueError("FIRST328_RIGHTS_OBSERVATIONS_PROVENANCE")
         for key in ("explicit_noai", "explicit_incompatible_condition"):
@@ -105,6 +136,21 @@ def read_rights_observations(path: Path | None) -> dict:
         if value.get("explicit_noai") or value.get("explicit_incompatible_condition"):
             if not value.get("source_page_checked"):
                 raise ValueError("FIRST328_RIGHTS_NEGATIVE_WITHOUT_SOURCE_EVIDENCE")
+        if value.get("source_page_checked"):
+            if snapshot_root is None:
+                raise ValueError("FIRST328_RIGHTS_SNAPSHOT_ROOT_REQUIRED")
+            base = snapshot_root.resolve()
+            snap = (base / value["evidence_file"]).resolve()
+            if (Path(value["evidence_file"]).is_absolute()
+                    or not snap.is_relative_to(base)
+                    or not snap.is_file() or snap.is_symlink()
+                    or digest(snap) != value["evidence_sha256"]):
+                raise ValueError("FIRST328_RIGHTS_SNAPSHOT_MISSING_OR_DRIFT")
+            if snap.suffix.lower() in {".html", ".htm"}:
+                probe = _NoAIMetaParser()
+                probe.feed(snap.read_text(encoding="utf-8"))
+                if probe.explicit_noai and value.get("explicit_noai") is False:
+                    raise ValueError("FIRST328_RIGHTS_UNDISCLOSED_NOAI_META")
     return rows
 
 
@@ -323,7 +369,7 @@ def run(*, roster_path: Path, drive_root: Path, output: Path,
     ids = [x["source_id"] for x in roster["sources"]]
     if len(set(uuids)) != 328 or len(set(ids)) != 328:
         raise ValueError("FIRST328_ROSTER_DUPLICATE_IDENTITY")
-    observations = read_rights_observations(rights_evidence)
+    observations = read_rights_observations(rights_evidence, drive_root)
     output.mkdir(parents=True, exist_ok=True)
     count = Counter()
     selected = roster["sources"][:max_sources or None]

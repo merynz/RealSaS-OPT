@@ -246,9 +246,41 @@ def required_humanoid_cohort_truth_families_v1(stage:str)->frozenset[str]:
     return frozenset(source)
 
 
+def qualify_humanoid_production_e_launch_v1(
+    *,model_config,stage:str,source_trainer_kwargs,
+    train_teacher_coverage,
+):
+    """Called by the real source-backed runner, not just offline tests."""
+    from collections.abc import Mapping
+    if (not isinstance(source_trainer_kwargs,Mapping)
+        or not isinstance(train_teacher_coverage,Mapping)):
+        raise TypeError("BUSTED_HUMANOID_V1_LAUNCH_REGISTRY_DOMAIN")
+    profile=select_humanoid_production_e_profile_v1(model_config,stage)
+    missing=sorted(
+        family for family in required_humanoid_cohort_truth_families_v1(
+            stage
+        ) if type(train_teacher_coverage.get(family,0)) is not int
+        or train_teacher_coverage.get(family,0)<=0
+    )
+    if missing:
+        raise ValueError(
+            "BUSTED_HUMANOID_V1_COHORT_NATIVE_TRUTH_MISSING:"
+            +",".join(missing)
+        )
+    configured=dict(source_trainer_kwargs)
+    existing=configured.get("product_axis_mira_weights")
+    if existing is not None and existing!=profile.axis_mira:
+        raise ValueError(
+            "BUSTED_HUMANOID_V1_SOURCE_OBJECTIVE_PROFILE_DRIFT"
+        )
+    configured["product_axis_mira_weights"]=profile.axis_mira
+    return profile,configured
+
+
 __all__=[
     "SCHEMA","PROFILES","HumanoidTailorRigCalibrationV1",
     "humanoid_calibration_profiles_v1",
     "PRODUCTION_E_PROFILE","select_humanoid_production_e_profile_v1",
     "required_humanoid_cohort_truth_families_v1",
+    "qualify_humanoid_production_e_launch_v1",
 ]

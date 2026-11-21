@@ -4106,7 +4106,12 @@ class RSSvNextStructuralTrainer:
         if self.phase_contract is not None:
             self.phase_contract.assert_required_gradients(self.model)
         if self.product_seeded_owner_policy is not None:
-            self.product_seeded_owner_policy.assert_gradient_owners_after_backward(self.model)
+            expected=self.product_seeded_owner_policy.expected_gradient_prefixes_for_product_result_v1(
+                result,sparse=self.allow_sparse_qualified_source_batches,
+            )
+            self.product_seeded_owner_policy.assert_gradient_owners_after_backward(
+                self.model,expected_prefixes=expected,
+            )
         grad_norm = nn.utils.clip_grad_norm_(
             (p for p in self.model.parameters() if p.requires_grad),
             (

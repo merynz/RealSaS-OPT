@@ -109,6 +109,94 @@ class ProductSeededAXISMIRAResultV1:
     eligible_auxiliary_owner_joints: int = 0
 
 
+def sparse_qualified_humanoid_axis_weights_v1(
+    weights: ProductSeededAXISMIRAWeightsV1, *, batch, teacher,
+) -> ProductSeededAXISMIRAWeightsV1:
+    """Mask only ABSENT native teacher families on a sparse real cohort.
+
+    A partially populated family, invalid receipt, or source that claims
+    independent evidence without the matching loss is never downgraded.
+    Per-asset omission means UNKNOWN, not zero/negative supervision.
+    Global objective/optimizer identity remains fixed across steps.
+    """
+    from dataclasses import replace
+
+    weights.validate()
+    if batch.axis_teacher_sequence is None:
+        if batch.axis_teacher_admission_key:
+            raise ValueError("RSS_VNEXT_SPARSE_AXIS_PARTIAL_SEQUENCE")
+        return ProductSeededAXISMIRAWeightsV1()
+
+    def present(*fields) -> bool:
+        values=[getattr(batch,field,None) for field in fields]
+        flags=[v is not None and v!="" if isinstance(v,str) else v is not None
+               for v in values]
+        if any(flags) and not all(flags):
+            raise ValueError(
+                "RSS_VNEXT_SPARSE_SOURCE_PARTIAL_FAMILY:"+",".join(fields)
+            )
+        return all(flags)
+
+    body=present(
+        "source_humanoid_body_joint_xyz",
+        "source_humanoid_body_joint_mask",
+        "source_humanoid_body_admission_key",
+    )
+    semantic=present(
+        "source_humanoid_vertex_label_ids",
+        "source_humanoid_vertex_label_mask",
+        "source_humanoid_semantic_admission_key",
+    )
+    aux_owner=present(
+        "source_humanoid_aux_joint_label_ids",
+        "source_humanoid_aux_joint_mask",
+        "source_humanoid_aux_joint_admission_key",
+    )
+    chain=present(
+        "axis_chain_joint_ids","axis_chain_vertex_mask",
+        "axis_chain_teacher_admission_key",
+    )
+    # Qualified-source receipt validation still occurs in the real objective.
+    # Presence here is only an efficiency/sparsity policy, never an admission.
+    pose=(
+        teacher.native_pose_transport is not None
+        and teacher.native_dynamic_importance is not None
+        and teacher.native_dynamic_importance.source_absolute_g3_within_limits
+        and all(getattr(teacher,name,None) is not None for name in (
+            "source_candidate_skin","source_candidate_posed",
+            "source_pose_matrices","source_pose_mask",
+        ))
+    )
+    skin=(teacher.native_skin_transport is not None or pose)
+    if chain and not skin:
+        raise ValueError("RSS_VNEXT_SPARSE_CHAIN_WITHOUT_NATIVE_SKIN")
+    if aux_owner and not (chain and semantic):
+        raise ValueError("RSS_VNEXT_SPARSE_AUX_OWNER_NEEDS_CHAIN_AND_SEMANTIC")
+    if weights.humanoid_aux_joint_owner<=0 and aux_owner:
+        raise ValueError("RSS_VNEXT_SPARSE_AUX_OWNER_SOURCE_UNCONSUMED")
+    local=replace(
+        weights,
+        source_skin=weights.source_skin if skin else 0.,
+        source_skin_kl=weights.source_skin_kl if skin else 0.,
+        hard_skin=weights.hard_skin if skin else 0.,
+        chain_skin=weights.chain_skin if chain and skin else 0.,
+        posed_surface=weights.posed_surface if pose else 0.,
+        dynamic_surface=weights.dynamic_surface if pose else 0.,
+        humanoid_body_alignment=(
+            weights.humanoid_body_alignment if body else 0.
+        ),
+        humanoid_aux_semantic=(
+            weights.humanoid_aux_semantic if semantic else 0.
+        ),
+        humanoid_aux_joint_owner=(
+            weights.humanoid_aux_joint_owner
+            if aux_owner and chain and semantic and skin else 0.
+        ),
+    )
+    local.validate()
+    return local
+
+
 def product_seeded_axis_mira_objective_v1(
     *,model,state,mesh,teacher: SeededTESSASourceTeacherV1,
     structural_memory: Tensor,
@@ -670,5 +758,6 @@ def product_seeded_axis_mira_objective_v1(
 __all__=[
     "ProductSeededAXISMIRAWeightsV1",
     "ProductSeededAXISMIRAResultV1",
+    "sparse_qualified_humanoid_axis_weights_v1",
     "product_seeded_axis_mira_objective_v1",
 ]

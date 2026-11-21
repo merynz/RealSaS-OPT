@@ -287,7 +287,7 @@ def prepare_gltf_dependencies(client, entry: dict, index: dict, path: Path) -> N
 
 
 def audit(client, out: Path, files: list[dict], assets: list[dict],
-          blender: str, limit: int) -> dict:
+          blender: str, limit: int, retry_abstained: bool = False) -> dict:
     index = {(f["pack"], f["relative_path"]): f for f in files}
     file_by_key = {f["file_key"]: f for f in files}
     worker = Path(__file__).with_name("quaternius_blender_probe_v1.py").resolve()
@@ -320,6 +320,12 @@ def audit(client, out: Path, files: list[dict], assets: list[dict],
         source = cache / Path(entry["relative_path"]).name
         if audit_file.exists():
             previous = json.loads(audit_file.read_text())
+            if (not retry_abstained and previous.get("status") == "ABSTAIN" and
+                    previous.get("source_file_id") == entry["file_id"] and
+                    previous.get("source_size") == entry["bytes"] and
+                    previous.get("source_provider_md5") == entry.get("provider_md5")):
+                status["PRIOR_ABSTAIN_SKIPPED"] += 1
+                continue
             if (previous.get("source_file_id") == entry["file_id"] and
                     previous.get("source_size") == entry["bytes"] and
                     previous.get("source_provider_md5") == entry.get("provider_md5") and
@@ -364,6 +370,7 @@ def audit(client, out: Path, files: list[dict], assets: list[dict],
                 "source_asset_key": asset["asset_key"],
                 "source_file_id": entry["file_id"],
                 "source_size": entry["bytes"],
+                "source_provider_md5": entry.get("provider_md5"),
                 "pack": entry["pack"], "source_path": entry["relative_path"],
                 "status": "ABSTAIN", "reason": str(exc)[:1500],
                 "training_admission": False,
@@ -378,6 +385,8 @@ def main() -> None:
     p.add_argument("mode", choices=["inventory", "audit"])
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--blender", default="blender")
+    p.add_argument("--retry-abstained", action="store_true",
+                   help="Retry previously ABSTAINed source imports")
     p.add_argument("--max-assets", type=int, default=25,
                    help="Max asset probes for this run; 0 audits all")
     args = p.parse_args()
@@ -426,7 +435,7 @@ def main() -> None:
             raise ValueError("SOURCE_INDEX_SCHEMA_MISMATCH")
         client = drive_client()
         summary = audit(client, args.out, source["files"], selected["assets"],
-                        args.blender, args.max_assets)
+                        args.blender, args.max_assets, args.retry_abstained)
         summary.update(schema="BUSTED.QuaterniusStructuralAuditSummary.v1",
                        training_admission=False)
     write_json(args.out / ("inventory_summary.json" if args.mode == "inventory"

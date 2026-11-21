@@ -608,7 +608,12 @@ class AXISRigProgramModelV6(nn.Module):
                     pa=body_template_parents[state.joint_count]
                 else:
                     pa = -1 if state.joint_count == 0 else self._pointer(
-                        last["pointer_a_logits"],state.joint_count,allow_null=True,
+                        last["pointer_a_logits"],state.joint_count,
+                        # A humanoid-with-auxiliaries has ONE connected rig
+                        # root. Detached props use typed ATTACHMENT/ANCHOR
+                        # evidence; a second deform root is not an implied
+                        # socket and would break single-humanoid MIRA geodesics.
+                        allow_null=not bool(required_body_joints),
                     )
             elif kind == RigTokenKindV6.FRAME:
                 # Exactly one frame for each of the emitted deform joints.
@@ -981,6 +986,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
                    !=locked_body_template_parents
             ):
                 raise ValueError("AXIS_V6_BODY_TEMPLATE_TRAIN_SOURCE_MISMATCH")
+            if bool((teacher.pointer_a[bi,joints[count:]]<0).any()):
+                raise ValueError("AXIS_V6_HUMANOID_AUXILIARY_SECOND_ROOT_FORBIDDEN")
             body_forced_mask[bi,joints[:count]-1]=True
         known_kind_mask &= ~body_forced_mask
     if body_conditioning_sequence is not None:

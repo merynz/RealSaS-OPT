@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   production-policy-bank:
-    if: github.event.repository.private == false
+    if: (github.event.repository.private == false || vars.BUSTED_PRIVATE_CI_ENABLED == 'true')
     # ubuntu-latest rolled to 26.04 on 2026-10-23 with a preinstalled
     # packages.microsoft.com source returning 403 during apt-get update.
     # This bank only needs stable libpng/zlib native build dependencies; pin the

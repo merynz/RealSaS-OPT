@@ -90,3 +90,53 @@ def test_gc_and_hosted_first_historical_owners_exist():
     assert (ROOT / "docs/platform/CI_EXECUTION_AUTHORITY.md").is_file()
     assert POLICY["historical_provenance"]["hosted_and_gc"].startswith("1888d9")
     assert POLICY["historical_provenance"]["physical_deploy_manual"].startswith("9f9f53")
+
+def test_private_hosted_courts_require_explicit_budget_admission():
+    """Private hosted CI stays off unless the owner opts in after billing controls."""
+    guarded = (
+        "proof_service_promotion_gate.yml",
+        "architecture_v4_contract.yml",
+        "current_mainline_self_hosted_ci.yml",
+        "platform_go_contract_v1.yml",
+        "model_mainline_source_gate.yml",
+        "platform_developer_contracts_hosted.yml",
+        "graphics_v1_behavioral_closure_v1.yml",
+        "iris_tessa_scene_memory_v1.yml",
+        "single_m_caa_canonical_gate.yml",
+        "vf23_production_policy_e2e_bank.yml",
+        "platform_architecture_map.yml",
+    )
+    marker = "github.event.repository.private == false || vars.BUSTED_PRIVATE_CI_ENABLED == 'true'"
+    for name in guarded:
+        content = _source(name)
+        assert marker in content, f"Private cost gate missing: {name}"
+        assert "runs-on: ubuntu-" in content, name
+
+
+def test_full_admission_counts_dispatch_but_never_skipped_green():
+    content = _source("ci_pr_full_admission_v1.yml")
+    assert "head_sha: head.sha" in content
+    assert "run.head_branch !== head.ref" in content
+    assert "run.event === 'pull_request'" in content
+    assert "run.event === 'workflow_dispatch'" in content
+    assert "run.pull_requests?.some(p => p.number === pull_number)" in content
+    assert "github.rest.actions.listJobsForWorkflowRun" in content
+    assert "job.conclusion === 'success'" in content
+    assert "executedSuccessJobs > 0" in content
+    assert "CI_PR_HEAD_DRIFT_DURING_ADMISSION" in content
+
+
+def test_universal_full_courts_keep_change_scoped_automatic_triggers():
+    # Explicit dispatch can still run all 26 courts on the exact PR branch.
+    for name in ("iris_tessa_scene_memory_v1.yml", "platform_architecture_map.yml"):
+        content = _source(name)
+        assert "  workflow_dispatch:" in content, name
+        assert "    paths:\n" in content, name
+        assert f".github/workflows/{name}" in content, name
+
+def test_fast_courts_can_be_dispatched_on_exact_pr_head():
+    # Path-limited auto checks cannot otherwise satisfy the 26-court review
+    # when an unrelated PR needs an explicit, SHA-exact full admission.
+    for name in POLICY["pr_policy"]["fast_on_synchronize"]:
+        source = _source(name)
+        assert "  workflow_dispatch:" in source, name

@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   regression:
-    if: github.event.repository.private == false
+    if: (github.event.repository.private == false || vars.BUSTED_PRIVATE_CI_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

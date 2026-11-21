@@ -47,12 +47,14 @@ concurrency:
   group: platform-developer-contracts-hosted-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+  workflow_dispatch:
+
 permissions:
   contents: read
 
 jobs:
   developer-contract:
-    if: github.event.repository.private == false
+    if: (github.event.repository.private == false || vars.BUSTED_PRIVATE_CI_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

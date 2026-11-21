@@ -280,7 +280,18 @@ def audit(client, out: Path, files: list[dict], assets: list[dict],
         raise RuntimeError("Blender executable not found; inventory is still usable")
     attempts = 0
     status = Counter()
-    for asset in assets:
+    # Prioritize actual humanoid/garment work over animal/archive review.
+    priority = {
+        "HUMANOID_STRUCTURE_REVIEW": 0,
+        "GARMENT_PART_CANDIDATE": 1,
+        "AUXILIARY_PART_CANDIDATE": 2,
+        "MORPHOLOGY_REVIEW": 3,
+        "OUT_OF_SCOPE_MAIN_MORPHOLOGY_REVIEW": 4,
+    }
+    queue = sorted(assets, key=lambda a: (
+        priority.get(a["role_hint"], 9), a["pack"],
+        a["preferred_path"].casefold()))
+    for asset in queue:
         if limit > 0 and attempts >= limit:
             break
         entry = file_by_key[asset["preferred"]]

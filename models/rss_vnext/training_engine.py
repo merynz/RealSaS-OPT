@@ -76,6 +76,7 @@ from models.iris.vnext.flexicubes_v1 import symmetric_surface_chamfer_v1
 from models.axis.rig_program_model_v6 import (
     AXISSequenceV6, AXIS_V6_PRODUCT_ARCHITECTURE_ID,
     qualified_axis_rig_skin_sequence_loss_v6, RigTokenKindV6,
+    conditioned_axis_body_prefix_v1,
 )
 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
 from .training_seeded_tessa_v1 import (
@@ -3540,7 +3541,20 @@ class RSSvNextStructuralTrainer:
             causal_memory = self.model._control_memory(
                 state, structural_memory, mesh,
             )
-            axis_hidden = self.model.axis(causal_memory, seq)["hidden"]
+            anchor_context_sequence=seq
+            if self.model.humanoid_body_aligner is not None:
+                aligned=self.model.humanoid_body_aligner(
+                    vertex_xyz=mesh.rest_vertices_iris,
+                    vertex_features=mesh.local_features,
+                )
+                anchor_context_sequence=conditioned_axis_body_prefix_v1(
+                    seq,aligned_body_joint_xyz=aligned.aligned_joint_xyz,
+                    template_parents=aligned.parents,
+                    config=self.model.axis.config,
+                )
+            axis_hidden = self.model.axis(
+                causal_memory,anchor_context_sequence,
+            )["hidden"]
             prediction = self.model.anchor_face_correspondence(
                 mesh=mesh, axis_hidden=axis_hidden,
                 axis_sequence=seq,

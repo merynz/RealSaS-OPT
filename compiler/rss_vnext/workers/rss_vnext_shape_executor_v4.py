@@ -539,6 +539,29 @@ def execute_rss_vnext_shape_capability_v4(
     hybrid_open_policy,hybrid_signed_layer=(
         _raw_shape_hybrid_open_policy_v1(metadata,model)
     )
+    # Studio's selected categories are author controls, not truth labels.
+    # Bind them to the exact source/ModelRelease CAS receipt. An empty list
+    # means explicitly NO auxiliary joints, not UNKNOWN/default auto mode.
+    goal=request.get("goal_parameters") or {}
+    if type(goal) is not dict:
+        raise ValueError("BUSTED_HUMANOID_STUDIO_GOAL_DOMAIN")
+    requested=goal.get("requested_auxiliary_labels")
+    if requested is not None:
+        allowed={
+            label for label,kind in zip(
+                model.cfg.humanoid_auxiliary_class_labels,
+                model.cfg.humanoid_auxiliary_class_kinds,
+            ) if kind=="AUXILIARY"
+        }
+        if (
+            type(requested) not in (list,tuple)
+            or len(set(requested))!=len(requested)
+            or any(type(label) is not str or label not in allowed
+                   for label in requested)
+            or not model.cfg.humanoid_body_template_sha256
+        ):
+            raise ValueError("BUSTED_HUMANOID_STUDIO_AUXILIARY_CONTROL_INVALID")
+        requested=tuple(requested)
     construction = run_uncalibrated_two_image_neural_scene_v1(
         raw_cas_bytes=raw,
         expected_raw_cas_sha256=source["content_sha256"],
@@ -546,6 +569,8 @@ def execute_rss_vnext_shape_capability_v4(
         max_topology_tokens=metadata.get("maximum_new_tokens"),
         hybrid_open_policy=hybrid_open_policy,
         hybrid_signed_layer=hybrid_signed_layer,
+        **({"requested_auxiliary_labels":requested}
+           if requested is not None else {}),
     )
     if (
         construction.source.source_binding_sha256

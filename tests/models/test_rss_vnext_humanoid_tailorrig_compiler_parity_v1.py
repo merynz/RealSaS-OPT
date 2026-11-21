@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+import torch
+
+from models.rss_vnext import (
+    RSSvNextConfig,RSSvNextPatchEncoderForTests,RSSvNextUnifiedCharacterModel,
+)
+from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+    axis_joint_rest_from_cas_events_v1,
+)
+from compiler.realsas_compiler_core.rss_vnext_discrete_skin_replay_v1 import (
+    replay_rss_vnext_discrete_skin_candidate_v1,
+)
+from compiler.realsas_compiler_core.types import QualificationError
+from models.axis.rig_program_model_v6 import RigTokenKindV6 as K
+
+
+@pytest.fixture(autouse=True)
+def deterministic_cpu():
+    torch.manual_seed(651)
+    torch.set_num_threads(1)
+
+
+def _fixture():
+    cfg=replace(
+        RSSvNextConfig.tiny_for_test(),
+        skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+        skin_max_influences=2,
+    )
+    net=RSSvNextUnifiedCharacterModel(
+        cfg,vision_encoder=RSSvNextPatchEncoderForTests(
+            cfg.iris.image_token_dim,
+        )
+    ).eval()
+    net.requires_grad_(False)
+    mesh_xyz=torch.tensor([
+        [-.4,-.2,0.],[.4,-.2,0.],[.4,.4,0.],[-.4,.4,0.],
+    ],dtype=torch.float32)
+    faces=torch.tensor([[0,1,2],[0,2,3]],dtype=torch.long)
+    feat=torch.randn(1,4,cfg.iris.local_feature_dim)
+    normals=torch.tensor([[0.,0.,1.]]*4)[None]
+    joint_h=torch.randn(1,2,cfg.control_hidden_dim)
+    token_ids=torch.tensor([
+        [[1]*cfg.skin_tokens_per_joint,
+         [cfg.axis_config().skin_vocab_size-2]*cfg.skin_tokens_per_joint],
+    ])
+    events=[
+        {"kind":int(K.JOINT),"coord_indices":(128,120,128),"pointer_a":-1},
+        {"kind":int(K.JOINT),"coord_indices":(150,160,128),"pointer_a":0},
+    ]+[
+        {"kind":int(K.SKIN_CODE),"skin_code_id":int(x)}
+        for x in token_ids.reshape(-1).tolist()
+    ]
+    geo_xyz,geo_parent=axis_joint_rest_from_cas_events_v1(
+        events,cfg.axis_config(),
+    )
+    with torch.no_grad():
+        hard=net.mira.decode_discrete_skin_v1(
+            feat,mesh_xyz[None],joint_h,token_ids,
+            vertex_normals=normals,
+            joint_group_ids=torch.full((1,2),-1,dtype=torch.long),
+            faces=faces,joint_xyz=geo_xyz[None],
+            joint_parents=torch.tensor(geo_parent)[None],
+        )[0]
+    mesh={
+        "local_features":feat[0].tolist(),
+        "rest_xyz":mesh_xyz.tolist(),
+        "normals_xyz":normals[0].tolist(),
+        "faces":faces.tolist(),
+    }
+    dynamic={
+        "vertices":mesh_xyz.tolist(),
+        "weights":hard.tolist(),
+        "displacement":torch.zeros(4,3).tolist(),
+        "readiness_logits":torch.zeros(4,4).tolist(),
+        "authority":"UNQUALIFIED_DYNAMIC_MESH_PROPOSAL",
+        "discrete_skin_weights":hard.tolist(),
+        "skin_joint_hidden_states":joint_h[0].tolist(),
+        "soft_to_discrete_max_abs_difference":0.,
+        "soft_to_discrete_mean_abs_difference":0.,
+        "soft_to_discrete_parity_qualified":False,
+    }
+    return cfg,net,mesh,dynamic,events
+
+
+def test_model_geodesic_hard_fsq_matches_independent_compiler_from_cas():
+    cfg,net,mesh,dynamic,events=_fixture()
+    receipt=replay_rss_vnext_discrete_skin_candidate_v1(
+        mesh=mesh,dynamic=dynamic,control_events=events,
+        model_config=cfg,decoder=net.mira,
+        checkpoint_sha256="a"*64,inference_evidence_hash="b"*64,
+        embedded_decoder_sha256="c"*64,
+    )
+    assert receipt.vertex_count==4 and receipt.joint_count==2
+    assert receipt.dense_weight_max_abs_replay_error<1.e-6
+    assert receipt.canonical_skin_authority is False
+
+
+def test_geodesic_replay_rejects_tampered_joint_location():
+    cfg,net,mesh,dynamic,events=_fixture()
+    changed=[dict(x) for x in events]
+    changed[1]["coord_indices"]=(200,200,128)
+    with pytest.raises(QualificationError,match="DISCRETE_WEIGHT_MISMATCH"):
+        replay_rss_vnext_discrete_skin_candidate_v1(
+            mesh=mesh,dynamic=dynamic,control_events=changed,
+            model_config=cfg,decoder=net.mira,
+            checkpoint_sha256="a"*64,inference_evidence_hash="b"*64,
+            embedded_decoder_sha256="c"*64,
+        )

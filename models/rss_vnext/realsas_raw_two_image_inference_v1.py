@@ -62,6 +62,7 @@ def run_uncalibrated_two_image_neural_scene_v1(
     flexicubes_extractor=None,
     hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
     hybrid_signed_layer: RSSvNextSemanticLayerSpec | None = None,
+    requested_auxiliary_labels: tuple[str,...] | None = None,
 ) -> RSSvNextUncalibratedNeuralSceneCandidateV1:
     """Decode two raw image files and actually run both learned stages.
 
@@ -151,6 +152,7 @@ def run_uncalibrated_two_image_neural_scene_v1(
         flexicubes_extractor=flexicubes_extractor,
         hybrid_open_policy=hybrid_open_policy,
         hybrid_signed_layer=hybrid_signed_layer,
+        requested_auxiliary_labels=requested_auxiliary_labels,
     )
     state = construction.proposal["state"]
     mesh = construction.proposal.get("mesh_candidate")

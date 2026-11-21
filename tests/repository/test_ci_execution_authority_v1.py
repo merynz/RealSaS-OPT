@@ -139,4 +139,25 @@ def test_fast_courts_can_be_dispatched_on_exact_pr_head():
     # when an unrelated PR needs an explicit, SHA-exact full admission.
     for name in POLICY["pr_policy"]["fast_on_synchronize"]:
         source = _source(name)
-        assert "  workflow_dispatch:" in source, name
+        # Must be a child of top-level on:, not nested under concurrency/jobs.
+        trigger = re.search(
+            r"(?ms)^on:\n(.*?)(?=^(?:permissions|concurrency|jobs):|\Z)",
+            source,
+        )
+        assert trigger is not None, name
+        assert re.search(r"(?m)^  workflow_dispatch:\s*$", trigger.group(1)), name
+
+def test_private_budget_cuts_noop_workflow_run_followups():
+    # PR checks should not spawn platform/truth activation jobs that only
+    # have authority to act on main. Manual dispatch remains available.
+    for name in ("platform_cohort_operator.yml", "truth_calibration_measurement_retirement.yml"):
+        source = _source(name)
+        assert "github.event.workflow_run.head_branch == 'main'" in source
+        assert "github.event.workflow_run.conclusion == 'success'" in source
+        assert "github.event_name == 'workflow_dispatch'" in source
+
+
+def test_pages_publish_waits_until_public_artifacts_are_deliberately_enabled():
+    # GitHub Free Pages cannot publish this private source repository.
+    source = _source("busted_public_site_publish_from_main.yml")
+    assert "github.event.repository.private == false" in source

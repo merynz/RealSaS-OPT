@@ -782,6 +782,41 @@ class RSSvNextStructuralTrainer:
             native_control_intervention_weight=product_native_control_intervention_weight,
             open_pin_vertex_weight=product_open_pin_vertex_weight,
         )
+        if (
+            product_seeded_owner_policy is not None
+            and model.cfg.humanoid_body_template_sha256
+            and product_curriculum.stage in (
+                "AXIS_MIRA_MSTAR_BINDING",
+                "SOURCE_POSED_CONSEQUENCE",
+                "FULL_SHARED_H_FINETUNE",
+            )
+        ):
+            # Prevent bypassing the *live* pilot launcher by constructing
+            # RSSvNextStructuralTrainer directly with generic weights.
+            # Research/no-owner experiments remain separately testable.
+            from .humanoid_tailorrig_calibration_v1 import (
+                select_humanoid_production_e_profile_v1,
+            )
+            pinned_profile=select_humanoid_production_e_profile_v1(
+                model.cfg,product_curriculum.stage,
+            )
+            if (
+                product_axis_mira_weights!=pinned_profile.axis_mira
+                or not allow_sparse_qualified_source_batches
+            ):
+                raise ValueError(
+                    "BUSTED_HUMANOID_V1_DIRECT_TRAINER_PROFILE_BYPASS"
+                )
+            if product_curriculum.stage=="FULL_SHARED_H_FINETUNE" and (
+                product_semantic_weights!=ProductSemanticWeightsV1(
+                    patch_axes=0.5,surface_roles=1.,
+                )
+                or product_graphics_rgb_weight!=1.
+                or product_joint_ray_weight!=1.
+            ):
+                raise ValueError(
+                    "BUSTED_HUMANOID_V1_DIRECT_E5_STDGEN_BYPASS"
+                )
         if product_axis_mira_weights.chain_skin>0 and not trusted_chain_teacher_registry:
             raise ValueError("RSS_VNEXT_CHAIN_SKIN_REQUIRES_SOURCE_NATIVE_REGISTRY")
         if product_axis_mira_weights.humanoid_aux_semantic>0:

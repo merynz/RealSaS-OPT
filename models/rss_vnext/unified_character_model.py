@@ -198,6 +198,7 @@ from .sparse_skin_support_v1 import sparse_skin_support_v1
 from .hierarchical_skin_field_v1 import (
     RSSvNextLearnedChainMixtureV1, axis_joint_group_ids_v1,
 )
+from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
 
 
 class RSSvNextSkinCoupler(nn.Module):
@@ -560,6 +561,18 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             nn.Linear(h, h),
         )
         self.axis = AXISRigProgramModelV6(cfg.axis_config())
+        # One independent, checkpoint-bound humanoid BODY/AUX classifier on
+        # final M*. Predicted probabilities (not source targets) condition AXIS
+        # identically in teacher-forced training and free-running inference.
+        # The taxonomy is absent until source-reviewed class truth exists.
+        self.humanoid_semantic_auxiliary = (
+            HumanoidAuxiliarySemanticFieldV1(
+                vertex_width=h, hidden_width=h,
+                labels=cfg.humanoid_auxiliary_class_labels,
+                kinds=cfg.humanoid_auxiliary_class_kinds,
+                taxonomy_sha256=cfg.humanoid_auxiliary_taxonomy_sha256,
+            ) if cfg.humanoid_auxiliary_class_labels else None
+        )
         self.anchor_face_correspondence = RSSvNextSocketFaceCorrespondenceHeadV1(
             field_width=h, axis_width=cfg.control_hidden_dim,
             region_slots=cfg.region_slots, hidden_width=cfg.relation_width,
@@ -1009,6 +1022,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 state.local_features, state.region_relation_tokens,
                 mesh.local_features, face_tokens,
             ), dim=1)
+            if self.humanoid_semantic_auxiliary is not None:
+                # EXACT final TESSA vertex H, not the teacher's native mesh.
+                # No ground-truth vertex label leaks into AXIS generation.
+                aux_prediction = self.humanoid_semantic_auxiliary(
+                    mesh.local_features,
+                )
+                context = torch.cat((
+                    context, aux_prediction.category_context,
+                ), dim=1)
         fused, _ = self.control_cross(
             structural, context, context, need_weights=False,
         )

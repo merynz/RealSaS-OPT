@@ -274,6 +274,27 @@ def qualify_humanoid_production_e_launch_v1(
             "BUSTED_HUMANOID_V1_SOURCE_OBJECTIVE_PROFILE_DRIFT"
         )
     configured["product_axis_mira_weights"]=profile.axis_mira
+    if stage=="FULL_SHARED_H_FINETUNE":
+        # StdGEN-style SLR/Graphics objectives must be active in the SAME
+        # E5 optimizer as AXIS/MIRA. A nominal "FULL" stage with only
+        # geometry/rig losses is NOT a completed joint architecture.
+        # Source-specific weights can later be re-calibrated by a *versioned*
+        # product recipe, never silently overridden through runtime kwargs.
+        from .product_semantic_supervision_v1 import ProductSemanticWeightsV1
+        full_stage={
+            "product_semantic_weights":ProductSemanticWeightsV1(
+                patch_axes=0.5,surface_roles=1.,
+            ),
+            "product_graphics_rgb_weight":1.,
+            "product_joint_ray_weight":1.,
+        }
+        for name,expected in full_stage.items():
+            existing=configured.get(name,expected)
+            if existing!=expected:
+                raise ValueError(
+                    "BUSTED_STDGEN_TAILORRIG_JOINT_PROFILE_DRIFT:"+name
+                )
+            configured[name]=expected
     return profile,configured
 
 

@@ -15,6 +15,7 @@ from models.tessa.v3.config_v3 import TESSAStructuralizerConfigV3
 from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
 from .semantic_geometry_prior import RSSvNextSemanticRoleSchema
 from .humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
+from .humanoid_body_template_alignment_v1 import template_identity_v1
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,14 @@ class RSSvNextConfig:
     humanoid_auxiliary_class_labels: tuple[str, ...] = ()
     humanoid_auxiliary_class_kinds: tuple[str, ...] = ()
     humanoid_auxiliary_taxonomy_sha256: str = ""
+    # Template may be an artist-approved standard preset or an authored
+    # humanoid body skeleton, versioned with the immutable model release.
+    # Empty = older token-only AXIS behavior. Non-empty preserves body
+    # parent topology while permitting arbitrary auxiliary joint growth.
+    humanoid_body_template_joint_names: tuple[str,...] = ()
+    humanoid_body_template_parents: tuple[int,...] = ()
+    humanoid_body_template_reference_xyz: tuple[tuple[float,float,float],...] = ()
+    humanoid_body_template_sha256: str = ""
     # 128 tokens cap encoded only a handful of triangles and was a
     # proof-of-wiring configuration, not a generic product mesh capacity.
     # Incremental V3.1 decoding permits a bounded larger hypothesis; this is
@@ -116,6 +125,19 @@ class RSSvNextConfig:
             )
             if self.humanoid_auxiliary_taxonomy_sha256 != digest:
                 raise ValueError("RSS_VNEXT_HUMANOID_AUX_TAXONOMY_HASH_DRIFT")
+        if (
+            self.humanoid_body_template_joint_names
+            or self.humanoid_body_template_parents
+            or self.humanoid_body_template_reference_xyz
+            or self.humanoid_body_template_sha256
+        ):
+            digest=template_identity_v1(
+                self.humanoid_body_template_joint_names,
+                self.humanoid_body_template_parents,
+                self.humanoid_body_template_reference_xyz,
+            )
+            if digest != self.humanoid_body_template_sha256:
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEMPLATE_HASH_DRIFT")
         if self.graphics_channels != 5:
             raise ValueError("RSS_VNEXT_GRAPHICS_FIELD_REQUIRES_FIVE_TYPED_CHANNELS")
         if self.semantic_evidence_channels != len(self.semantic_role_names):

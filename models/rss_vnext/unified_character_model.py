@@ -198,6 +198,11 @@ from .sparse_skin_support_v1 import sparse_skin_support_v1
 from .hierarchical_skin_field_v1 import (
     RSSvNextLearnedChainMixtureV1, axis_joint_group_ids_v1,
 )
+from .humanoid_tailorrig_geodesic_skin_v1 import (
+    HumanoidReciprocalChainBoneSkinV1,
+    axis_joint_geometry_v1,
+    surface_bone_segment_geodesic_v1,
+)
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
 from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
 from .humanoid_label_aware_grounding_v1 import HumanoidLabelAwareAuxiliaryGrounderV1
@@ -237,10 +242,57 @@ class RSSvNextSkinCoupler(nn.Module):
             heads=cfg.skin_query_heads,
             max_query_chunk=cfg.skin_query_chunk,
         )
-        self.chain_mixture = RSSvNextLearnedChainMixtureV1(
-            vertex_feature_dim=cfg.iris.local_feature_dim+3,
-            joint_feature_dim=cfg.control_hidden_dim,
-            hidden_dim=cfg.skin_hidden_dim,
+        self.chain_mixture = (
+            RSSvNextLearnedChainMixtureV1(
+                vertex_feature_dim=cfg.iris.local_feature_dim+3,
+                joint_feature_dim=cfg.control_hidden_dim,
+                hidden_dim=cfg.skin_hidden_dim,
+            ) if cfg.skin_group_mixture_policy
+            == "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1" else None
+        )
+        self.tailorrig_hierarchical = (
+            HumanoidReciprocalChainBoneSkinV1(
+                vertex_feature_dim=cfg.iris.local_feature_dim+3,
+                joint_feature_dim=cfg.control_hidden_dim,
+                hidden_dim=cfg.skin_hidden_dim,
+                coarse_rounds=4,fine_rounds=8,
+                chunk=cfg.skin_query_chunk,
+            ) if cfg.skin_group_mixture_policy
+            == "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1" else None
+        )
+
+    def _skin_group_weights_v1(
+        self, *, joint_logits: Tensor,
+        vertex_features: Tensor, joint_features: Tensor,
+        joint_group_ids: Tensor, vertex_xyz: Tensor,
+        faces: Tensor | None, joint_xyz: Tensor | None,
+        joint_parents: tuple[int,...] | None,
+    ) -> Tensor:
+        if self.cfg.skin_group_mixture_policy=="AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1":
+            if self.chain_mixture is None:
+                raise RuntimeError("RSS_VNEXT_MIRA_CHAIN_MIXTURE_MISSING")
+            return self.chain_mixture(
+                joint_logits=joint_logits,
+                vertex_features=vertex_features,
+                joint_features=joint_features,
+                joint_group_ids=joint_group_ids,
+            )
+        if (
+            self.tailorrig_hierarchical is None or faces is None
+            or joint_xyz is None or joint_parents is None
+            or joint_xyz.shape!=(joint_logits.shape[1],3)
+        ):
+            raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
+        geodesic=surface_bone_segment_geodesic_v1(
+            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+            joint_parents=joint_parents,
+        )
+        return self.tailorrig_hierarchical(
+            joint_logits=joint_logits,
+            vertex_features=vertex_features,
+            joint_features=joint_features,
+            joint_group_ids=joint_group_ids,
+            bone_geodesic=geodesic,
         )
 
     def forward(
@@ -252,6 +304,7 @@ class RSSvNextSkinCoupler(nn.Module):
         sequence: AXISSequenceV6,
         *,
         vertex_normals: Tensor | None = None,
+        faces: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         if local_features.shape[:2] != vertex_xyz.shape[:2]:
             raise ValueError("RSS_VNEXT_SKIN_VERTEX_DOMAIN_DRIFT")
@@ -331,11 +384,28 @@ class RSSvNextSkinCoupler(nn.Module):
             # existing flat skin. Source-only chain teacher is not a feature;
             # the exact AXIS causal CHAIN events are the sole group address.
             joint_group_ids=axis_joint_group_ids_v1(sequence,batch_index=bi)
-            weights=self.chain_mixture(
+            source_joint_xyz=None
+            source_joint_parents=None
+            if self.tailorrig_hierarchical is not None:
+                positions=torch.where(
+                    sequence.kind_ids[bi]==int(RigTokenKindV6.JOINT)
+                )[0]
+                source_joint_xyz,source_joint_parents=axis_joint_geometry_v1(
+                    coord_indices=sequence.coord_indices[bi,positions],
+                    parents=sequence.pointer_a[bi,positions],
+                    coord_min=self.cfg.axis_config().coord_min,
+                    coord_max=self.cfg.axis_config().coord_max,
+                    coord_bins=self.cfg.axis_config().coord_bins,
+                )
+            weights=self._skin_group_weights_v1(
                 joint_logits=logits,
                 vertex_features=vfeat[bi],
                 joint_features=jstate,
                 joint_group_ids=joint_group_ids,
+                vertex_xyz=vertex_xyz[bi],
+                faces=faces,
+                joint_xyz=source_joint_xyz,
+                joint_parents=source_joint_parents,
             )
             # Training forward is sparse EXACTLY as the product hard decoder.
             # Surrogate backward keeps missing source-positive joints trainable.
@@ -360,6 +430,9 @@ class RSSvNextSkinCoupler(nn.Module):
         *,
         vertex_normals: Tensor | None = None,
         joint_group_ids: Tensor | None = None,
+        faces: Tensor | None = None,
+        joint_xyz: Tensor | None = None,
+        joint_parents: Tensor | None = None,
     ) -> Tensor:
         """Replay the EXACT generated FSQ IDs with the embedded MIRA decoder.
 
@@ -430,14 +503,33 @@ class RSSvNextSkinCoupler(nn.Module):
                 torch.cat((local_features, vertex_xyz), dim=-1),
                 joint_hidden,
             )
+        if self.tailorrig_hierarchical is not None and (
+            faces is None or joint_xyz is None or joint_parents is None
+            or faces.ndim!=2 or faces.shape[-1]!=3
+            or faces.dtype!=torch.long
+            or joint_xyz.shape!=(b,j,3)
+            or joint_parents.shape!=(b,j)
+            or joint_parents.dtype!=torch.long
+        ):
+            raise ValueError("RSS_VNEXT_TAILORRIG_REPLAY_JOINT_FACE_ABI")
         weights=torch.stack([
-            self.chain_mixture(
+            self._skin_group_weights_v1(
                 joint_logits=logits[bi],
                 vertex_features=torch.cat(
                     (local_features[bi],vertex_xyz[bi]),dim=-1,
                 ),
                 joint_features=joint_hidden[bi],
                 joint_group_ids=joint_group_ids[bi],
+                vertex_xyz=vertex_xyz[bi],
+                faces=faces,
+                joint_xyz=(
+                    None if joint_xyz is None else joint_xyz[bi]
+                ),
+                joint_parents=(
+                    None if joint_parents is None else tuple(
+                        int(x) for x in joint_parents[bi].tolist()
+                    )
+                ),
             ) for bi in range(b)
         ])
         # No dense softmax escapes into Compiler: same deterministic support

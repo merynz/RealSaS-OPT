@@ -105,6 +105,7 @@ class HumanoidTailorRigCalibrationV1:
                 or self.axis_mira.posed_surface<=0
                 or self.axis_mira.hard_skin<=0
                 or self.axis_mira.humanoid_aux_joint_owner<=0
+            or self.axis_mira.humanoid_aux_part_category<=0
             ):
                 raise ValueError("BUSTED_HUMANOID_JOINT_STAGE_DRIFT")
 
@@ -144,6 +145,7 @@ def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...
             "humanoid_aux_semantic":0.5,
             "humanoid_body_alignment":1.,
             "humanoid_aux_joint_owner":0.,
+            "humanoid_aux_part_category":0.,
         }
         base.update(updates)
         return ProductSeededAXISMIRAWeightsV1(**base)
@@ -154,12 +156,14 @@ def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...
         ),
         HumanoidTailorRigCalibrationV1(
             "AUXILIARY_CHAIN_SKIN","AXIS_MIRA_MSTAR_BINDING",
-            weights(chain_skin=1.,humanoid_aux_joint_owner=0.5),
+            weights(chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                humanoid_aux_part_category=0.5),
         ),
         HumanoidTailorRigCalibrationV1(
             "POSED_HUMANOID_GARMENT","SOURCE_POSED_CONSEQUENCE",
             weights(
                 chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                humanoid_aux_part_category=0.5,
                 posed_surface=1.,hard_skin=0.25,
             ),
         ),
@@ -167,6 +171,7 @@ def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...
             "JOINT_STDGEN_TAILORRIG_FINETUNE","FULL_SHARED_H_FINETUNE",
             weights(
                 chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                humanoid_aux_part_category=0.5,
                 posed_surface=1.,hard_skin=0.5,dynamic_surface=0.25,
             ),
         ),

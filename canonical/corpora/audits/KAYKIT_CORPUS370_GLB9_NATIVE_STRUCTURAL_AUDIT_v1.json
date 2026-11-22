@@ -1,0 +1,196 @@
+{
+  "schema": "BUSTED.KayKitCorpus370ExactNativeGLB9Audit.v1",
+  "date": "2026-11-22",
+  "authority": "SOURCE_BYTES_AND_GLB_JSON_INSPECTED_NOT_SLR_TEACHER",
+  "bundle_sha256": "5c92e77ae07b215fa4234d221faf27659bc0c47a54d2711d6e49db3d820b8fa9",
+  "manifest_sha256": "99a3c98ea314ef4e4cb2b1fa62ac298128cc4d8d3c16b8c5c6da89449e57b61b",
+  "glb_bytes_match_manifest": true,
+  "records": [
+    {
+      "pack": "kaykit-adventurers",
+      "name": "Barbarian",
+      "subject_id": "corpus_02508ce87047ef2396a8",
+      "sha256": "cefc311a0e10c7858b6141f5ada7e33268727564fb8ac1347aab97d000669cc6",
+      "mesh_count": 13,
+      "skin_joints": 41,
+      "animations": 76,
+      "mesh_names": [
+        "Barbarian_Cape",
+        "Barbarian_Hat",
+        "Barbarian_ArmLeft",
+        "Barbarian_ArmRight",
+        "Barbarian_Body",
+        "Barbarian_Head",
+        "Barbarian_LegLeft",
+        "Barbarian_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-adventurers",
+      "name": "Knight",
+      "subject_id": "corpus_4f9583fc817a546b378e",
+      "sha256": "60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168",
+      "mesh_count": 15,
+      "skin_joints": 41,
+      "animations": 76,
+      "mesh_names": [
+        "Knight_Helmet",
+        "Knight_Cape",
+        "Knight_ArmLeft",
+        "Knight_ArmRight",
+        "Knight_Body",
+        "Knight_Head",
+        "Knight_LegLeft",
+        "Knight_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-adventurers",
+      "name": "Mage",
+      "subject_id": "corpus_8bee8687ac15fc2fc1f9",
+      "sha256": "cf898585da33fab50c724d31605fb931eb2912e6d2280092141e98ca81ad507d",
+      "mesh_count": 12,
+      "skin_joints": 41,
+      "animations": 76,
+      "mesh_names": [
+        "Mage_Hat",
+        "Mage_Cape",
+        "Mage_ArmLeft",
+        "Mage_ArmRight",
+        "Mage_Body",
+        "Mage_Head",
+        "Mage_LegLeft",
+        "Mage_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-adventurers",
+      "name": "Rogue_Hooded",
+      "subject_id": "corpus_a71b458ece5b03d7d365",
+      "sha256": "93e6e25213009952276d9cf34f5d96a243767334c66f280db0433ddfabb91545",
+      "mesh_count": 12,
+      "skin_joints": 41,
+      "animations": 76,
+      "mesh_names": [
+        "Rogue_Cape",
+        "Rogue_Head_Hooded",
+        "Rogue_ArmLeft",
+        "Rogue_ArmRight",
+        "Rogue_Body",
+        "Rogue_LegLeft",
+        "Rogue_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-adventurers",
+      "name": "Rogue",
+      "subject_id": "corpus_c1363bcad248f5314fe4",
+      "sha256": "e825437cd4d2ee9c1960b517a74a69101e33eb409ae7fa8cedc7134a998fbb7d",
+      "mesh_count": 12,
+      "skin_joints": 41,
+      "animations": 76,
+      "mesh_names": [
+        "Rogue_Cape",
+        "Rogue_Head",
+        "Rogue_ArmLeft",
+        "Rogue_ArmRight",
+        "Rogue_Body",
+        "Rogue_LegLeft",
+        "Rogue_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-skeletons",
+      "name": "Skeleton_Warrior",
+      "subject_id": "corpus_3df92d818c5e5ef01a81",
+      "sha256": "178b6fda810b814c250d8a2010c24dfd9b458b9006dd323353e620b7ff118bbe",
+      "mesh_count": 10,
+      "skin_joints": 41,
+      "animations": 95,
+      "source_relative_path": "assets/publishers/kaykit-skeletons/raw/KayKit-Character-Pack-Skeletons-1.0-main/addons/kaykit_character_pack_skeletons/Characters/gltf/Skeleton_Warrior.glb",
+      "mesh_names": [
+        "Skeleton_Warrior_Helmet",
+        "Skeleton_Warrior_Cloak",
+        "Skeleton_Warrior_ArmLeft",
+        "Skeleton_Warrior_ArmRight",
+        "Skeleton_Warrior_Body",
+        "Skeleton_Warrior_Eyes",
+        "Skeleton_Warrior_Head",
+        "Skeleton_Warrior_Jaw",
+        "Skeleton_Warrior_LegLeft",
+        "Skeleton_Warrior_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-skeletons",
+      "name": "Skeleton_Minion",
+      "subject_id": "corpus_a47abc7fb5af4e103e25",
+      "sha256": "6ffc003f895bed0b074791e0e490846210a2e2f8fc7da300aba53cc185f95968",
+      "mesh_count": 9,
+      "skin_joints": 41,
+      "animations": 95,
+      "source_relative_path": "assets/publishers/kaykit-skeletons/raw/KayKit-Character-Pack-Skeletons-1.0-main/addons/kaykit_character_pack_skeletons/Characters/gltf/Skeleton_Minion.glb",
+      "mesh_names": [
+        "Skeleton_Minion_Cloak",
+        "Skeleton_Minion_ArmLeft",
+        "Skeleton_Minion_ArmRight",
+        "Skeleton_Minion_Body",
+        "Skeleton_Minion_Eyes",
+        "Skeleton_Minion_Head",
+        "Skeleton_Minion_Jaw",
+        "Skeleton_Minion_LegLeft",
+        "Skeleton_Minion_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-skeletons",
+      "name": "Skeleton_Rogue",
+      "subject_id": "corpus_d8a6e2f203cd3a3304a0",
+      "sha256": "4003f2b77891bb56f7e0de7d555abcb497aebbcaee35b614211f16275f9ccae3",
+      "mesh_count": 10,
+      "skin_joints": 41,
+      "animations": 95,
+      "source_relative_path": "assets/publishers/kaykit-skeletons/raw/KayKit-Character-Pack-Skeletons-1.0-main/addons/kaykit_character_pack_skeletons/Characters/gltf/Skeleton_Rogue.glb",
+      "mesh_names": [
+        "Skeleton_Rogue_Cape",
+        "Skeleton_Rogue_Hood",
+        "Skeleton_Rogue_ArmLeft",
+        "Skeleton_Rogue_ArmRight",
+        "Skeleton_Rogue_Body",
+        "Skeleton_Rogue_Eyes",
+        "Skeleton_Rogue_Head",
+        "Skeleton_Rogue_Jaw",
+        "Skeleton_Rogue_LegLeft",
+        "Skeleton_Rogue_LegRight"
+      ]
+    },
+    {
+      "pack": "kaykit-skeletons",
+      "name": "Skeleton_Mage",
+      "subject_id": "corpus_f3068d48fc7ee2584cd7",
+      "sha256": "e05b0f5cfa395271c9f75fd07c0a0613c56f401ece4ab644e080001a79971075",
+      "mesh_count": 9,
+      "skin_joints": 41,
+      "animations": 95,
+      "source_relative_path": "assets/publishers/kaykit-skeletons/raw/KayKit-Character-Pack-Skeletons-1.0-main/addons/kaykit_character_pack_skeletons/Characters/gltf/Skeleton_Mage.glb",
+      "mesh_names": [
+        "Skeleton_Mage_Hat",
+        "Skeleton_Mage_ArmLeft",
+        "Skeleton_Mage_ArmRight",
+        "Skeleton_Mage_Body",
+        "Skeleton_Mage_Eyes",
+        "Skeleton_Mage_Jaw",
+        "Skeleton_Mage_Skull",
+        "Skeleton_Mage_LegLeft",
+        "Skeleton_Mage_LegRight"
+      ]
+    }
+  ],
+  "notes": [
+    "Native GLB source mesh node counts exclude Blender-imported Icosphere entries visible in old source_structure.json.",
+    "GLB skin joint entries and animation clip counts establish source structural presence, not verified constraints or XPBD.",
+    "Adventurers original GLB source SHA256 values exactly match the 5 previously admitted KayKit raw files in older corpus; do not reacquire or count as separate family.",
+    "Rogue_Hooded and Rogue share canonical subject family but are distinct GLB source variants.",
+    "No SLR pixel role masks, hidden surface completion or source-authored mechanical constraints have been generated by this audit."
+  ]
+}

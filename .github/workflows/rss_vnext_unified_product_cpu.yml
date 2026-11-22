@@ -17,6 +17,7 @@ on:
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
       - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
       - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
+      - "tests/compiler/test_rss_vnext_uv_page_plan_v1.py"
       - "tests/compiler/test_rss_vnext_native_v2_product_shape_bridge_v1.py"
       - "tests/compiler/test_canonical_component_surface_topology_v1.py"
       - "tests/compiler/test_busted_component_attachment_contract_v1.py"
@@ -62,6 +63,7 @@ on:
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
       - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
       - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
+      - "tests/compiler/test_rss_vnext_uv_page_plan_v1.py"
       - "tests/compiler/test_rss_vnext_native_v2_product_shape_bridge_v1.py"
       - "tests/compiler/test_canonical_component_surface_topology_v1.py"
       - "tests/compiler/test_busted_component_attachment_contract_v1.py"
@@ -141,6 +143,7 @@ jobs:
             tests/compiler/test_rss_vnext_raw_graphics_consumer_v1.py \
             tests/compiler/test_rss_vnext_source_rgb_projection_candidate_v1.py \
             tests/compiler/test_rss_vnext_uv_texture_atlas_v1.py \
+            tests/compiler/test_rss_vnext_uv_page_plan_v1.py \
             tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py \
             tests/compiler/test_canonical_component_surface_topology_v1.py \
             tests/compiler/test_busted_component_attachment_contract_v1.py \

@@ -39,7 +39,7 @@ def test_page_identity_is_not_mesh_component_identity():
 @pytest.mark.parametrize("kwargs", [
     {"face_count": 0}, {"face_count": 262_145},
     {"face_count": 100, "tile_px": 4},
-    {"face_count": 100, "gutter_px": 10},
+    {"face_count": 100, "gutter_px": 16},
     {"face_count": 100, "page_dimension_px": 3000},
     {"face_count": 10, "face_component_ids": ["armor"] * 9},
 ])

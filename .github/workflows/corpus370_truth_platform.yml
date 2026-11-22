@@ -160,7 +160,9 @@ jobs:
         if: always()
         with:
           name: corpus370-truth-observation-receipt-${{ github.run_id }}
-          path: ${{ env.OBSERVATION }}/**/*.json
+          path: |
+            ${{ env.OBSERVATION }}/*.json
+            ${{ env.OBSERVATION }}/**/*.json
           if-no-files-found: warn
           retention-days: 1
 

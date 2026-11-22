@@ -1,0 +1,62 @@
+{
+  "schema": "BUSTED.First328KayKitExpansionCandidates.v1",
+  "as_of": "2026-11-22",
+  "status": "EXPANSION_CANDIDATES_ONLY_NOT_SOURCE_TRUTH_OR_TRAINING_ADMISSION",
+  "base_cohort": {
+    "id": "BUSTED_FIRST328_SELECTION_ROSTER_v1",
+    "count": 328,
+    "manifest": "canonical/corpora/BUSTED_FIRST328_SELECTION_ROSTER_v1.json",
+    "immutable": true
+  },
+  "source_family": "kaykit_cc0",
+  "publisher": "KayKit / Kay Lousberg",
+  "license_declaration": "CC0-1.0",
+  "license_source_registry": "canonical/KAYKIT_FREE_SOURCE_REGISTRY_V1.json",
+  "source_pack_provenance": "canonical/CORPUS370_SOURCE_PACK_PROVENANCE_V1.json",
+  "prior_corpus": {
+    "provider_entry_count": 37,
+    "corpus_evidence": "experiments/post_corpus_audit/GATE0_GATE1_LIVE_DRIVE_RESULT_V1.json",
+    "drive_originals_folder_url": "https://drive.google.com/drive/folders/1n5KQ5bkbLgm6eA2eROlkn0v9hosKLNu0",
+    "entry_count_semantics": "HISTORICAL_PROVIDER_ENTRIES_NOT_ADMITTED_INDEPENDENT_CHARACTER_COUNT"
+  },
+  "actor_candidates": [
+    {
+      "source_pack_id": "kaykit-adventurers",
+      "expected_distinct_actors": 5,
+      "role": "FULL_TRUTH_ACTOR_CANDIDATE",
+      "official_url": "https://kaylousberg.itch.io/kaykit-adventurers",
+      "rights": "CC0_DECLARED",
+      "geometry": "SOURCE_NATIVE_EXTRACTION_PENDING",
+      "slr": "SOURCE_LAYER_AUDIT_PENDING",
+      "mechanics": "SOURCE_NATIVE_AUDIT_PENDING"
+    },
+    {
+      "source_pack_id": "kaykit-skeletons",
+      "expected_distinct_actors": 4,
+      "role": "FULL_TRUTH_ACTOR_CANDIDATE",
+      "official_url": "https://kaylousberg.itch.io/kaykit-skeletons",
+      "rights": "CC0_DECLARED",
+      "geometry": "SOURCE_NATIVE_EXTRACTION_PENDING",
+      "slr": "SOURCE_LAYER_AUDIT_PENDING",
+      "mechanics": "SOURCE_NATIVE_AUDIT_PENDING"
+    }
+  ],
+  "actor_candidate_count": 9,
+  "remaining_provider_entries": {
+    "count_by_difference": 28,
+    "classification": "PENDING_INDIVIDUAL_IDENTITY_AND_UTILITY_AUDIT",
+    "not_automatically_character_counted": true
+  },
+  "rules": {
+    "no_duplicate_subject_inflation": true,
+    "no_material_variants_as_independent_subjects": true,
+    "no_motion_library_as_independent_subjects": true,
+    "static_asset_may_supervise_geometry_but_not_native_skin_or_pose": true,
+    "truth_family_masks_required": true,
+    "same_slr_dataset_contract_as_vroid_and_first328": true,
+    "no_training_split_assigned": true,
+    "source_sha256_pending": true
+  },
+  "extension_kind": "APPEND_ONLY_KAYKIT_PROVIDER_CANDIDATES_NOT_MUTATION_OF_FIRST328",
+  "next_action": "SOURCE_ASSET_LEVEL_DEDUP_AND_IDENTITY_MAPPING_THEN_NATIVE_AND_SLR_FOUNDRY"
+}

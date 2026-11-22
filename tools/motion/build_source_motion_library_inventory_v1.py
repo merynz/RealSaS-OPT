@@ -196,7 +196,7 @@ def build_motion_library_inventory_v1(
             noai = license_evidence.get("noai_explicit") if license_evidence else None
             commercial_eligible = (
                 declared_license in {"CC0", "CC-BY", "MIT"}
-                and noai is False
+                and noai is not True
             )
             if not source_rows:
                 source_rows = [{

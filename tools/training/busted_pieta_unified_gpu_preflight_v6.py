@@ -139,12 +139,24 @@ def _source_joint_program(source, v3_joint_npz: Path, truth_zip: Path,
         world_xyz=j3["source_joint_world_xyz_7x495x3_f32"]
     with zipfile.ZipFile(truth_zip) as z:
         with np.load(BytesIO(z.read("motion/clip_0000.npz")),allow_pickle=False) as p:
-            world_matrices=p["world_matrices_canonical_z_up"][0].copy()
+            all_world_matrices=p["world_matrices_canonical_z_up"].copy()
     if (not np.array_equal(nodes,source.joint_node_ids)
         or len(nodes)!=495 or world_xyz.shape!=(7,495,3)
+        or all_world_matrices.ndim!=4
+        or all_world_matrices.shape[0]!=7
+        or all_world_matrices.shape[-2:]!=(4,4)
         or not np.isfinite(world_xyz).all()
-        or max(nodes)>=len(world_matrices)):
+        or not np.isfinite(all_world_matrices).all()
+        or max(nodes)>=all_world_matrices.shape[1]):
         raise RuntimeError("PIETA_GPU_AXIS_NATIVE_SOURCE_JOINT_BIND_DRIFT")
+    # Independently extracted V3 temporal positions MUST equal the original
+    # seven native glTF world matrix translations; no pose-label approximation.
+    if not np.array_equal(
+        np.take(all_world_matrices,nodes,axis=1)[:,:,:3,3],
+        world_xyz,
+    ):
+        raise RuntimeError("PIETA_GPU_AXIS_NATIVE_SEVEN_POSE_MATRIX_PARITY_DRIFT")
+    world_matrices=all_world_matrices[0]
     slot={int(node):k for k,node in enumerate(nodes)}
     parent=[slot.get(int(p),-1) for p in parents]
     if any(not -1<=p<i for i,p in enumerate(parent)):

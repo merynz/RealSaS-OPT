@@ -18,7 +18,7 @@ PR_NUMBER = 664
 ALLOWED_NAMES = frozenset({"single-m-caa-main-evidence"})
 KEEP_NEWEST_PER_NAME = 5
 MIN_AGE_DAYS = 1.0
-MAX_DELETIONS_PER_RUN = 250
+MAX_DELETIONS_PER_RUN = 400
 
 def api(method: str, path: str, token: str, data=None):
     request = urllib.request.Request(

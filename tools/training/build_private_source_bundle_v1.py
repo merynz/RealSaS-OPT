@@ -128,6 +128,9 @@ def build(repo: Path, output_dir: Path) -> dict:
         "contains_pretrained_backbone":False,
         "contains_credentials":False,
         "colab_github_token_required":False,
+        "a100_40gb_gpu_trial_enabled":True,
+        "minimum_gpu_vram_guard_gib":38.0,
+        "runtime_gpu_peak_must_be_measured":True,
     }
     (output_dir/RECEIPT).write_text(json.dumps(receipt,indent=2,sort_keys=True)+"\n",encoding="utf-8")
     print("BUSTED_PRIVATE_SOURCE_SNAPSHOT_READY",json.dumps(receipt,sort_keys=True))

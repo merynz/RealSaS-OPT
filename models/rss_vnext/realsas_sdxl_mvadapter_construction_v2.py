@@ -142,6 +142,11 @@ def construct_two_source_sdxl_mv_puppet_v2(
     raw_tokens,_xy,_early=model._observed_pixel_tokens_without_camera(
         observed_rgba,
     )
+    # The shared H(x)/DINO vision carrier is normally FP32, while real SDXL
+    # LoRA + paired conditioner may run in BF16/FP16. Only learned TOKEN
+    # features cross this dtype boundary; source RGBA remains byte-derived.
+    conditioner_dtype=next(stage_a_conditioner.parameters()).dtype
+    raw_tokens=raw_tokens.to(dtype=conditioner_dtype)
     original_valid=torch.ones(
         raw_tokens.shape[:3],dtype=torch.bool,
         device=observed_rgba.device,

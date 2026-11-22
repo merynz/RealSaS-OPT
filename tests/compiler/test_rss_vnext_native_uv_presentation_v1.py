@@ -210,7 +210,8 @@ def test_real_canonical_mesh_uv_texture_renders_two_poses_in_cpp(
     color_authority = np.fromfile(tmp_path / "authority.u8", dtype=np.uint8).reshape(64, 64)
     assert set(np.unique(owners)).issubset({-1, 0})
     assert 1 in set(np.unique(color_authority))
-    assert color_authority.max() <= 2
+    assert color_authority.max() <= 3
+    assert 3 in set(np.unique(color_authority))  # Stage B inferred, never source
 
 
 def test_native_rejects_texture_from_another_canonical_mesh_and_bad_pose(

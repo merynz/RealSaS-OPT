@@ -182,7 +182,7 @@ def sparse_qualified_humanoid_axis_weights_v1(
         ))
     )
     skin=(teacher.native_skin_transport is not None
-          or teacher.native_sparse_skin_transport is not None or pose)
+          or getattr(teacher, "native_sparse_skin_transport", None) is not None or pose)
     # A source AXIS sequence that includes pinned FSQ skin code IDs cannot
     # certify itself as an independent native-skin teacher. E3-E5 requires
     # native skin truth for these IDs; "rig-only" remains a separate older

@@ -67,9 +67,7 @@ def test_gltf_absolute_trs_to_exact_source_rest_frames_and_canonical_retarget(tm
     assert len(a["tracks"]) == 2
     assert all(len(t["keyframes"]) == 31 for t in a["tracks"])
     assert a["metadata"]["source_body_scale"] == 1.0
-    assert a["metadata"]["source_motion_rights_qualified"] is False if (
-        "source_motion_rights_qualified" in a["metadata"]
-    ) else a["metadata"]["original_source_motion_rights_qualified"] is False
+    assert a["metadata"]["original_source_motion_rights_qualified"] is False
     assert a["metadata"]["source_mesh_used_as_product_authority"] is False
     assert a["metadata"]["source_physics_qualified"] is False
     root = a["tracks"][0]["keyframes"]

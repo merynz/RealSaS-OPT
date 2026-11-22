@@ -298,3 +298,132 @@ __all__ = [
     "source_native_features_v1", "sparse_teacher_cross_entropy_v1",
     "run_pieta_source_mira_decoder_court_v1",
 ]
+
+
+def run_pieta_source_mira_sparse_fsq_court_v1(
+    source: PietaSparseSourceV4,
+    *, joint_world_temporal_npz: str | Path,
+    device: str = "cpu", chunk_vertices: int = 1024,
+    hidden_dim: int = 64, seed: int = 190,
+    rank_window: int = 32,
+) -> dict:
+    """One real MIRA FSQ encoder+decoder source-native optimization step.
+
+    Source M* transport and causal AXIS features are still absent. This proves
+    that original 4-sparse source data can update the actual codec parameters
+    without the legacy [J,V,H] encoder allocation. An untrained source-native
+    diagnostic does not qualify a production checkpoint or a FIT admission.
+    """
+    from .mira_sparse_source_fsq_v1 import sparse_source_ste_fsq_tokens_v1
+
+    if (
+        type(chunk_vertices) is not int or not 1 <= chunk_vertices <= 4096
+        or type(hidden_dim) is not int or not 8 <= hidden_dim <= 384
+        or type(seed) is not int or type(rank_window) is not int
+        or not 1 <= rank_window <= 512
+    ):
+        raise ValueError("PIETA_V4_MIRA_SPARSE_FSQ_COURT_POLICY_INVALID")
+    torch.manual_seed(seed)
+    d=torch.device(device)
+    vf_np,jf_np=source_native_features_v1(
+        source,joint_world_temporal_npz=joint_world_temporal_npz,
+    )
+    codec=MIRASkinFSQCodecV6(MIRASkinFSQCodecConfig(
+        vertex_feature_dim=7,joint_feature_dim=25,hidden_dim=hidden_dim,
+    )).to(d)
+    codec.train()
+    optim=torch.optim.AdamW(codec.parameters(),lr=1e-4)
+    v,j=len(vf_np),len(jf_np)
+    vf=torch.as_tensor(vf_np,device=d,dtype=torch.float32)[None]
+    jf=torch.as_tensor(jf_np,device=d,dtype=torch.float32)[None]
+    idx=torch.as_tensor(source.joint_indices,device=d,dtype=torch.long)[None]
+    w=torch.as_tensor(source.weights,device=d,dtype=torch.float32)[None]
+    faces=source.faces.astype(np.int64,copy=False)
+    xyz=source.rest.astype(np.float64)
+    areas=np.linalg.norm(np.cross(
+        xyz[faces[:,1]]-xyz[faces[:,0]],
+        xyz[faces[:,2]]-xyz[faces[:,0]],
+    ),axis=-1)*0.5/3.
+    mass_np=np.zeros(v,dtype=np.float64)
+    for c in range(3):
+        np.add.at(mass_np,faces[:,c],areas)
+    if (not np.isfinite(mass_np).all() or mass_np.sum()<=0):
+        raise ValueError("PIETA_V4_MIRA_SPARSE_FSQ_SURFACE_MASS_INVALID")
+    mass=torch.as_tensor(mass_np,device=d,dtype=torch.float32)[None]
+    optim.zero_grad(set_to_none=True)
+    tokens,codes,commitment=sparse_source_ste_fsq_tokens_v1(
+        codec,idx,w,vf,jf,surface_vertex_mass=mass,
+        rank_window=rank_window,
+    )
+    total=commitment*0.05
+    ce_total=0.0
+    max_hard_replay_difference=0.0
+    chunks=0
+    for start in range(0,v,chunk_vertices):
+        stop=min(v,start+chunk_vertices)
+        logits=codec.decode_code_logits_v1(codes,vf[:,start:stop],jf)[0]
+        ce=sparse_teacher_cross_entropy_v1(
+            logits,idx[0,start:stop],w[0,start:stop],
+        )
+        fraction=(stop-start)/v
+        total=total+ce*fraction
+        ce_total+=float(ce.detach())*fraction
+        if chunks==0:
+            with torch.no_grad():
+                hard=codec.decode_tokens(tokens,vf[:,start:stop],jf)[0]
+                soft=torch.softmax(logits,dim=-1)
+                max_hard_replay_difference=float((hard-soft).abs().max())
+        chunks+=1
+    if max_hard_replay_difference>1e-5:
+        raise RuntimeError("PIETA_V4_MIRA_SPARSE_FSQ_HARD_TOKEN_REPLAY_DRIFT")
+    if not bool(torch.isfinite(total)):
+        raise RuntimeError("PIETA_V4_MIRA_SPARSE_FSQ_LOSS_NONFINITE")
+    total.backward()
+    names=["vertex_encode.","joint_encode.","latent_head.",
+           "vertex_decode.","joint_decode.","code_decode.","bias_head."]
+    grads={name:p.grad for name,p in codec.named_parameters()
+           if any(name.startswith(prefix) for prefix in names)}
+    if (
+        not grads
+        or any(g is None for g in grads.values())
+        or any(not bool(torch.isfinite(g).all()) for g in grads.values())
+        or any(not any(bool((g != 0).any()) for n,g in grads.items()
+                    if n.startswith(prefix)) for prefix in
+               ("vertex_encode.","joint_encode.","latent_head.",
+                "vertex_decode.","joint_decode.","code_decode."))
+    ):
+        raise RuntimeError("PIETA_V4_MIRA_SPARSE_FSQ_GRADIENT_MISSING")
+    before={name:p.detach().clone() for name,p in codec.named_parameters()}
+    optim.step()
+    mutated=[name for name,p in codec.named_parameters()
+             if not torch.equal(p.detach(),before[name])]
+    if not any(name.startswith("vertex_encode.") for name in mutated) or not any(
+        name.startswith("vertex_decode.") for name in mutated
+    ):
+        raise RuntimeError("PIETA_V4_MIRA_SPARSE_FSQ_OPTIMIZER_STEP_MISSING")
+    return {
+        "schema":"BUSTED.PietaRealMIRASparseFSQGradientCourt.v1",
+        "source_teacher_sha256":source.teacher_file_sha256,
+        "source_sha256":source.source_sha256,
+        "source_vertices":v,"source_joint_slots":j,
+        "source_positive_influences":int(np.count_nonzero(source.weights>0)),
+        "vertex_chunks":chunks,"surface_nonzero_mass_vertices":int(np.count_nonzero(mass_np>0)),
+        "source_surface_area":float(mass_np.sum()),
+        "codec_architecture_id":codec.architecture_id,
+        "hard_token_replay_max_abs_error":max_hard_replay_difference,
+        "loss_sparse_exact_cross_entropy":ce_total,
+        "loss_fsq_commitment":float(commitment.detach()),
+        "real_mira_fsq_encoder_gradient":True,
+        "real_mira_fsq_decoder_gradient":True,
+        "real_mira_encoder_decoder_optimizer_step":True,
+        "source_dense_ground_truth_materialized":False,
+        "source_dense_jvh_encoder_activation_materialized":False,
+        "source_native_features_only_not_product_H":True,
+        "trained_model_checkpoint_admitted":False,
+        "canonical_mstar_correspondence_qualified":False,
+        "causal_axis_joint_memory_qualified":False,
+        "gpu_model_fit_qualified":False,
+        "full_productproof_qualified":False,
+    }
+
+__all__.append("run_pieta_source_mira_sparse_fsq_court_v1")

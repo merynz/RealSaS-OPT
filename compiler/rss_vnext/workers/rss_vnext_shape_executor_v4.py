@@ -128,9 +128,10 @@ def _raw_shape_hybrid_open_policy_v1(
         if (
             model.cfg.tessa_surface_requirement!="REQUIRE_SIGNED_IRIS_SURFACE"
             or not set(open_policy.open_presentation_roles).issubset(schema.roles)
-            or set(signed.keep_roles).intersection(
-                open_policy.open_presentation_roles,
-            )
+            or (open_policy.max_open_components == 1
+                and set(signed.keep_roles).intersection(
+                    open_policy.open_presentation_roles,
+                ))
             or signed.name==open_policy.open_layer_name
         ):
             raise ValueError("RSS_VNEXT_SHAPE_HYBRID_POLICY_ROLE_OR_SURFACE")

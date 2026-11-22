@@ -1913,6 +1913,22 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 hybrid_proposal.predicted_open_slot_index
                 if hybrid_proposal is not None and mesh is not None else None
             ),
+            "hybrid_open_selected_slot_indices": (
+                hybrid_proposal.predicted_open_slot_indices
+                if hybrid_proposal is not None and mesh is not None else ()
+            ),
+            "hybrid_open_slot_component_counts": (
+                hybrid_proposal.hybrid.open_component_counts
+                if hybrid_proposal is not None and mesh is not None
+                   and hasattr(hybrid_proposal.hybrid, "open_component_counts")
+                else ()
+            ),
+            "hybrid_open_candidate_sample_sha256s": (
+                hybrid_proposal.hybrid.open_candidate_sample_sha256s
+                if hybrid_proposal is not None and mesh is not None
+                   and hasattr(hybrid_proposal.hybrid, "open_candidate_sample_sha256s")
+                else ()
+            ),
             "hybrid_open_candidate_product_qualified": False,
         }
         if generate_controls:

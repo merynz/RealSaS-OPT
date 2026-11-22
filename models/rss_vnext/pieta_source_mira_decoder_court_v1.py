@@ -23,7 +23,7 @@ import torch
 from torch import Tensor
 import torch.nn.functional as F
 
-from .experts.mira.skin_fsq_codec_v6 import (
+from models.mira.skin_fsq_codec_v6 import (
     MIRASkinFSQCodecConfig, MIRASkinFSQCodecV6,
 )
 

@@ -13,14 +13,14 @@ on:
       - .github/workflows/actions_storage_housekeeping_v1.yml
 permissions:
   contents: read
-  actions: read
-  issues: write
+  actions: write
 jobs:
   audit:
     if: github.repository == 'merynz/RealSaS-OPT'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - name: Inspect account repository artifact and run retention (no changes)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,16 +91,7 @@ jobs:
               ],
               "sampled_completed_runs": len(runs),
           }
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-              import subprocess
-              event=json.load(open(os.environ["GITHUB_EVENT_PATH"],encoding="utf-8"))
-              number=event["pull_request"]["number"]
-              comment=json.dumps({"body":"BUSTED storage inventory — **read-only, no deletions**:\n\n" +
-                   "```json\n" + json.dumps(summary, indent=2) + "\n```"}).encode("utf-8")
-              request=urllib.request.Request(
-                  "https://api.github.com/repos/"+repo+"/issues/"+str(number)+"/comments",
-                  data=comment,headers=headers,method="POST"
-              )
-              with urllib.request.urlopen(request,timeout=45) as response:
-                  print("AUDIT_POSTED_TO_PR",number,response.status)
-          PY
+      - name: Delete only redundant single-m-caa-main-evidence CI bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/ci/actions_storage_prune_v1.py

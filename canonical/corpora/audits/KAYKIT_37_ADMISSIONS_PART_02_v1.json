@@ -1,0 +1,99 @@
+{
+  "schema": "BUSTED.KayKitAdmissionAuditPart.v1",
+  "part": 2,
+  "records": [
+    {
+      "source_record_id": "4a773f074695c6c089cc6f05",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Characters/fbx/RogueHooded.fbx",
+      "source_sha256": "4a773f074695c6c089cc6f059eed85da080928a4a4137af4e38b177139d4cc27",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT",
+      "rig_bones": 41,
+      "rig_pass": "PASS",
+      "skin_pass": "PASS",
+      "source_drive_folder_id": "1LLUm9Z7moykbFZUdAgpzSunMq5au1WDx",
+      "legacy_split": "FIT"
+    },
+    {
+      "source_record_id": "93a9ee0a67ae69b2d8150502",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Characters/fbx/Rogue.fbx",
+      "source_sha256": "93a9ee0a67ae69b2d815050234acad2004c3b8af7d294b916e52609c8195eb71",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT",
+      "rig_bones": 41,
+      "rig_pass": "PASS",
+      "skin_pass": "PASS",
+      "source_drive_folder_id": "1ZfH2S6_qiI-gloXWx_kxHEPwNukQsap1",
+      "legacy_split": "FIT"
+    },
+    {
+      "source_record_id": "93b401d56e2547316f8841a4",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Characters/fbx/Mage.fbx",
+      "source_sha256": "93b401d56e2547316f8841a4ac0086011c64d79185c9cb7623567c2dbf125c7d",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT",
+      "rig_bones": 41,
+      "rig_pass": "PASS",
+      "skin_pass": "PASS",
+      "source_drive_folder_id": "1Sfd3x8S4pJ263WRObJEA0f33Btupf6Xl",
+      "legacy_split": "FIT"
+    },
+    {
+      "source_record_id": "b25e35cc7eaaa3c7c103f10a",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Characters/fbx/Knight.fbx",
+      "source_sha256": "b25e35cc7eaaa3c7c103f10a4f41fde1cbd81936fede9aa9ae4efbd29d40ba1b",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT",
+      "rig_bones": 41,
+      "rig_pass": "PASS",
+      "skin_pass": "PASS",
+      "source_drive_folder_id": "1J_aE0hJv0KFVqDOZU4Iqk0AAg4K_tecx",
+      "legacy_split": "TUNE"
+    },
+    {
+      "source_record_id": "902a7c0092714c21f148b42c",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Characters/fbx/Barbarian.fbx",
+      "source_sha256": "902a7c0092714c21f148b42ca8921ba7ac66e74f16c8af5088a3d224663ed597",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT",
+      "rig_bones": 41,
+      "rig_pass": "PASS",
+      "skin_pass": "PASS",
+      "source_drive_folder_id": "1UI1tDvOFqBg5F3fgR7pRNICzYtHC0DAI",
+      "legacy_split": "FIT"
+    },
+    {
+      "source_record_id": "f4c563572a1ed37ef88521cd",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Assets/fbx/wand.fbx",
+      "source_sha256": "f4c563572a1ed37ef88521cd904c5634632642eb3c4e0d80b7db1e5362ab7b38",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT_GEOMETRY_ONLY",
+      "rig_pass": "NOT_APPLICABLE",
+      "skin_pass": "NOT_APPLICABLE",
+      "source_drive_folder_id": "195eQVy0ARRtt24mBJoWJdhAd0an9p6pT",
+      "legacy_split": "CAL"
+    },
+    {
+      "source_record_id": "b9dd813160bdca65320dde02",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Assets/fbx/sword_2handed_color.fbx",
+      "source_sha256": "b9dd813160bdca65320dde0209a5d091b5896bbafd85b0414954e895029fc0dd",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT_GEOMETRY_ONLY",
+      "rig_pass": "NOT_APPLICABLE",
+      "skin_pass": "NOT_APPLICABLE",
+      "source_drive_folder_id": "1WgPKCeCw1xzYmypCJ-KbNzWyXXV4i9gv",
+      "legacy_split": "FIT"
+    },
+    {
+      "source_record_id": "ae552491836027756bf32287",
+      "original_path": "/content/drive/MyDrive/RealSaS_MASTER_CORPUS_1024_V3/sources/gold/kaykit_adventurers/addons/kaykit_character_pack_adventures/Assets/fbx/sword_2handed.fbx",
+      "source_sha256": "ae552491836027756bf322873e98056c8bd28e749d5c97f35a6ba940841a415d",
+      "source_url": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+      "decision": "ADMIT_GEOMETRY_ONLY",
+      "rig_pass": "NOT_APPLICABLE",
+      "skin_pass": "NOT_APPLICABLE",
+      "source_drive_folder_id": "17MMz2RUlkqHK2XvcBTuhGSCYIXrH8Qv0",
+      "legacy_split": "FIT"
+    }
+  ]
+}

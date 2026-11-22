@@ -156,3 +156,74 @@ producer must preserve original bytes, label foreground as `DERIVED_UNCERTAIN`,
 record artist/segmentation provenance, and avoid promoted source-observed
 visibility without independent qualification. Until then nontransparent
 artwork may fail closed at `product.mesh` despite upload acceptance.
+
+## 2026-11-22 — Clip-first retarget priority and TailorRig++ quality gates
+
+**Revised product decision**: Existing real animation library before procedural
+wing motion. Do not make `humanoid_explicit_wing_descent_motion_v1.py` the
+default flying source; retain it as opt-in authored fallback/diagnostic only.
+
+### Verified clip-first source-to-product route
+
+- Source inventory and license → actual FBX/glTF/Blender action curves →
+  `RealSaS.MotionSourceClip.v2` (no source mesh/rig/skin becomes puppet).
+- `source_motion_clip_v2_bridge_v1.py` → `SourceRigMotion.v1` (source
+  skeleton kept solely for correspondence and source motion).
+- **New** `motion_library_retarget_preflight_v1.py`: batch all materialized
+  catalog entries, classify unmapped/unsupported/retargetable with the EXACT
+  product retargeter, optionally check every requested AXIS auxiliary joint has
+  an explicit source clip track and target FK control. No name-only guesses,
+  implicit fallback or fabricated success. This is a report, NOT product.motion.
+- `product.motion` v2: consume selected source clip plus explicit
+  `ControlMotionRetargetBinding.v1` and optional `humanoid_auxiliary_motion_coverage`
+  via the actual `source_motion_to_controls_v1.py` and canonical Motion gate.
+- `source_clip_vertical_descent_layer_v1.py`: preserve imported/retargeted
+  wing curves and apply only optional artist-approved root travel; no generated
+  wing flap. `rss_vnext_motion_xpbd_native_playback_v1.py` drives the same
+  Rig/Skin/XPBD/Graphics M*.
+- **Still OPEN_P0**: materialize the actual 380+ *cataloged* KayKit/Quaternius
+  animation files on a trusted licensed runner and produce exact source hashes,
+  compatible clip semantic tags, rest-frame source→target correspondence and
+  target wing/garment/weapon controls. A source manifest count alone is not
+  an imported retargeted clip count. Most library clips are ordinary human
+  movement and cannot furnish flying/wing bones absent from their source rigs.
+
+### TailorRig research parity vs BUSTED v1 requirements
+
+The 2026 TailorRig paper's key method components are
+**template mesh↔body alignment**, category-specific semantic grounding,
+causal auxiliary chain generation and hierarchical chain→bone skinning.
+BUSTED #651 implements candidate equivalents (learned template alignment,
+label-aware grounding, causal AXIS PART/CHAIN, MIRA reciprocal 4/8 attention
+and graph-geodesic source masked losses). This is NOT evidence of identical
+pretrained performance or an automatically rigged, retargetable wing/cape.
+
+**No-behavioral-PASS-without these exact gates**:
+
+1. Actual source-qualified anatomy labels, BODY template + correct wings/cape
+   spatial labels and source-native joint/chain/part hierarchy, with UNKNOWN
+   masking and source train/unseen disjointness.
+2. Generated auxiliary joint **count**, rest positions, parent/body attachment
+   roots, category/part/chain ownership and source-motion controllable FK
+   coverage; missing or invented joints ABSTAIN.
+3. Same indexed M* hard-FSQ and hierarchical chain/bone weights with source
+   held-out LBS pose errors, boundary weight bleed, unattached cloth support,
+   and transformed shape on both CLOSED and OPEN surfaces.
+4. Held/holder **addressed** grip/pin/host witnesses for sword, wing shoulder
+   and cape/garment mounting. A semantic label or graph geodesic alone never
+   qualifies an attachment.
+5. A real imported flying/wing source clip actually retargets to all required
+   wing joints, with exact control lineage and root-motion policy, plus
+   Mechanics/XPBD and posed eight-view 2D appearance. No procedural flap is
+   allowed to mask a failed retarget experiment.
+6. Independent genuine source-trained checkpoint, optimizer gradient flow,
+   C→D→E checkpoint carry, final hard codec Compiler replay, renderer parity
+   and edit/save/reopen ProductProof. The zero genuinely TRAINING_READY
+   labeled category census at the earlier PR baseline is a DATA blocker,
+   not proof that loss functions are connected with real supervision.
+
+**BUSTED++ differentiation beyond TailorRig**: multi-OPEN and CLOSED source
+reconstruction from two images and shared StdGEN-style H(x), persistent
+semantic/geometric instance ownership, typed rigid equipment attachment,
+IK + secondary XPBD and editable 2D-presentation puppet under motion.
+TailorRig-style skinning does NOT, by itself, solve these additional tasks.

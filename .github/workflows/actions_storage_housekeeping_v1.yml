@@ -1,0 +1,78 @@
+name: BUSTED Actions Storage Audit (one-shot)
+on:
+  push:
+    branches:
+      - ops/actions-storage-housekeeping-20261122
+    paths:
+      - .github/workflows/actions_storage_housekeeping_v1.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+jobs:
+  audit:
+    if: github.repository == 'merynz/RealSaS-OPT'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect account repository artifact and run retention (no changes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          
+          repo=os.environ["GITHUB_REPOSITORY"]
+          token=os.environ["GH_TOKEN"]
+          headers={
+              "Accept":"application/vnd.github+json",
+              "Authorization":"Bearer "+token,
+              "X-GitHub-Api-Version":"2022-11-28",
+              "User-Agent":"BUSTED-Actions-Storage-Audit-v1"
+          }
+          
+          def get(path):
+              url="https://api.github.com/repos/"+repo+path
+              with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=45) as response:
+                  return json.load(response)
+          
+          def pages(path,field,max_pages=20):
+              rows=[]
+              for page in range(1,max_pages+1):
+                  separator="&" if "?" in path else "?"
+                  doc=get(path+separator+"per_page=100&page="+str(page))
+                  part=doc.get(field,[])
+                  rows.extend(part)
+                  if len(part)<100:
+                      break
+              return rows
+          
+          artifacts=pages("/actions/artifacts","artifacts")
+          runs=pages("/actions/runs?status=completed","workflow_runs")
+          now=dt.datetime.now(dt.timezone.utc)
+          def age(created):
+              return (now-dt.datetime.fromisoformat(created.replace("Z","+00:00"))).total_seconds()/86400
+          def size_text(n):
+              return str(round(n/1024**2,2))+" MiB"
+          print("BUSTED_STORAGE_AUDIT_V1")
+          print("repo",repo)
+          print("artifacts",len(artifacts),"total",size_text(sum(a.get("size_in_bytes",0) for a in artifacts)))
+          for a in sorted(artifacts,key=lambda a:a.get("size_in_bytes",0),reverse=True)[:35]:
+              print("ARTIFACT",a["id"],"age_days",round(age(a["created_at"]),1),"bytes",a.get("size_in_bytes",0),"expired",a.get("expired"),"name",a["name"])
+          print("completed_runs_sample",len(runs))
+          for cutoff in (7,14,30,60):
+              subset=[r for r in runs if age(r["created_at"])>=cutoff]
+              print("RUNS_OLDER_THAN",cutoff,"days",len(subset))
+          try:
+              caches=get("/actions/caches?per_page=100")
+              print("cache_total_count",caches.get("total_count"),"cache_total",size_text(caches.get("total_size_in_bytes",0)))
+              for c in sorted(caches.get("actions_caches",[]),key=lambda a:a.get("size_in_bytes",0),reverse=True)[:10]:
+                  print("CACHE",c["id"],size_text(c.get("size_in_bytes",0)),c.get("key"))
+          except urllib.error.HTTPError as exc:
+              print("cache_audit_unavailable_http",exc.code)
+          print("AUDIT_ONLY_NO_DELETION")
+          PY

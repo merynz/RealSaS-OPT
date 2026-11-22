@@ -270,7 +270,7 @@ def emit_motion(source_path,out,geometry):
     return summaries
 
 
-def emit_gbuffer(out, geometry, cams, *, resolution=1024, views=VIEWS):
+def emit_gbuffer(out, geometry, cams, *, resolution=1024, views=VIEWS, destination=None):
     if not cams:return {'status':'MISSING_SOURCE_CAMERA_LEDGER'}
     render=_numba_kernel()
     pts=geometry['positions'];tri=geometry['triangles'];uv=geometry['uv']
@@ -314,7 +314,7 @@ def emit_gbuffer(out, geometry, cams, *, resolution=1024, views=VIEWS):
             mag=np.linalg.norm(n,axis=-1)
             n=n/np.maximum(mag[:,None],1e-12)
             normals[valid]=n.astype(np.float32)
-        dst=out/'graphics'/'geometry_rays_1024'/(name+'.npz')
+        dst=(Path(destination) if destination is not None else out/'graphics'/'geometry_rays_1024')/(name+'.npz')
         atomic_npz(dst,valid=valid,depth_source_units=depth,source_part_index=part,
                    source_face_index=face,barycentric=bc,source_uv=tex,
                    geometry_world_normal=normals)
@@ -325,10 +325,52 @@ def emit_gbuffer(out, geometry, cams, *, resolution=1024, views=VIEWS):
     return views_out
 
 
-def scene_authority(scene, sid):
+def emit_posed_geometry_rays(source_path,out,geometry,cams,*,resolution=1024,max_frames=2):
+    """Actual source clip samples in screen space, never imagined in-betweens.
+
+    Keeps exact source part and triangle identities under source-native pose.
+    Image values remain geometric ray evidence, not authored alpha/material.
+    """
+    results=[]
+    clips_dir=source_path/'clips'
+    for path in sorted(clips_dir.glob('clip_*.npz')) if clips_dir.is_dir() else []:
+        with np.load(path,allow_pickle=False) as clip:
+            t=np.asarray(clip['sample_times_seconds'],np.float64) if 'sample_times_seconds' in clip else np.array([])
+            if not len(t):continue
+            selected=np.unique(np.linspace(0,len(t)-1,num=min(max_frames,len(t))).round().astype(np.int64))
+            for index in selected:
+                positions=[]
+                for part in geometry['parts']:
+                    key=part+'_world_vertices_canonical_z_up'
+                    if key not in clip or clip[key].shape[0]<=index:
+                        positions=[];break
+                    v=np.asarray(clip[key][index],np.float64)
+                    if v.ndim!=2 or v.shape[1]!=3 or not np.isfinite(v).all():
+                        positions=[];break
+                    positions.append(v)
+                if not positions:
+                    results.append({'clip':path.name,'sample_index':int(index),'status':'INCOMPLETE_SOURCE_POSED_VERTICES'})
+                    continue
+                pose_xyz=np.concatenate(positions,axis=0)
+                if pose_xyz.shape!=geometry['positions'].shape:
+                    results.append({'clip':path.name,'sample_index':int(index),'status':'POSED_VERTEX_IDENTITY_DRIFT'})
+                    continue
+                posed=dict(geometry)
+                posed['positions']=pose_xyz
+                dst=out/'graphics'/'source_pose_geometry_rays_1024'/path.stem/f'sample_{index:04d}'
+                render=emit_gbuffer(out,posed,cams,resolution=resolution,views=('front','right'),destination=dst)
+                results.append({'clip':path.name,'sample_index':int(index),'sample_time_seconds':float(t[index]),
+                                'status':'SOURCE_NATIVE_POSED_GEOMETRIC_RAYS', 'views':render,
+                                'source_clip_sha256':sha(path), 'material_rgb_alpha_parity':False})
+    return results
+
+
+def scene_authority(scene, sid, expected_archive_sha256=None):
     if scene is None:return {'source_scene':'UNKNOWN','scene_graph':None}
     native=scene.get('source_scene') or {}
-    verified=native.get('verified_archive') is True
+    verified=(native.get('verified_archive') is True and
+              isinstance(expected_archive_sha256,str) and
+              scene.get('source_archive_sha256')==expected_archive_sha256)
     return {'source_id':sid,'scene_report_hash':None,
             'original_scene_verified':verified,'source_scene':native if verified else None,
             'scene_candidate_structure':None if verified else scene.get('entity_candidates'),
@@ -434,8 +476,9 @@ def source_one(root, output_root, sid, *, resolution=1024, render_rgba=True, sou
     cam_list=receipt.get('cams') or []
     rays=emit_gbuffer(out,ge,cam_list,resolution=resolution)
     motion=emit_motion(source,out,ge)
+    posed_rays=emit_posed_geometry_rays(source,out,ge,cam_list,resolution=resolution)
     fields=emit_field_truth(out,ge,rng_seed=int(hashlib.sha256(sid.encode()).hexdigest()[:8],16))
-    scene_record=scene_authority(scene,sid)
+    scene_record=scene_authority(scene,sid,receipt.get('source_archive_sha256'))
     atomic_json(out/'scene'/'SCENE_SOURCE.json',scene_record)
     archive,archive_state=find_source_archive(root,sid,receipt,scene)
     authored_gltf=emit_original_gltf_authority(archive,out)
@@ -450,7 +493,7 @@ def source_one(root, output_root, sid, *, resolution=1024, render_rgba=True, sou
             'indexed_parts':len(ge['parts']), 'indexed_vertices':int(len(ge['positions'])),
             'indexed_faces':int(len(ge['triangles'])),
             'geometry_rays':rays, 'geometry_distance_fields':fields,
-            'source_motion':motion,'native_blender_render':rgb,
+            'source_motion':motion,'source_posed_geometry_rays':posed_rays,'native_blender_render':rgb,
             'SDF_policy':'SIGNED_ONLY_FOR_WATERTIGHT_ORIENTED_POSITIVE_VOLUME',
             'barycentric_policy':'SOURCE_FACE_BARYCENTRIC_ONLY_NOT_MSTAR',
             'graphics_rgb_ray_parity':'NOT_CLAIMED_UNTIL_INDEPENDENT_CAMERA_SURFACE_PIXEL_PARITY',

@@ -106,7 +106,7 @@ def test_colab_uses_hash_sealed_private_drive_snapshot_without_github_token():
     assert "userdata.get('GITHUB_TOKEN')" not in runner
     assert "getpass.getpass" not in runner
     assert "GIT_ASKPASS" not in runner
-    assert "BUSTED_PIETA_V6_SOURCE_HANDOFF_294e20d57e89_A10040.zip" in runner
+    assert "BUSTED_PIETA_V6_SOURCE_HANDOFF_648aa1bb275d_MIRA_FIX.zip" in runner
     assert "compiler/vendor/realsas_v05_current_execution_closure.b64/" in runner
     assert "historical/model_sources/" in runner
     assert "GIT_ASKPASS" not in runner

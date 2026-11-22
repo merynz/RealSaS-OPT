@@ -896,25 +896,42 @@ def execute_motion_capability_v2(
         if type(row) is dict
         and row.get("artifact_type") == "RealSaS.SourceRigMotion"
     ]
+    # Native Blender extractor and older source-rig manifests are alternate
+    # typed SOURCE candidates, never implicit extra clips in one product role.
+    native_v2_refs=[
+        row for row in request.get("input_artifacts") or ()
+        if type(row) is dict
+        and row.get("artifact_type") == "RealSaS.MotionSourceClip"
+    ]
     binding_refs=[
         row for row in request.get("input_artifacts") or ()
         if type(row) is dict
         and row.get("artifact_type") == "RealSaS.ControlMotionRetargetBinding"
     ]
-    if (len(proposed)>1 or len(source_refs)>1 or len(binding_refs)>1
-        or bool(source_refs)!=bool(binding_refs)
-        or (proposed and (source_refs or binding_refs))
+    count_sources=len(source_refs)+len(native_v2_refs)
+    if (len(proposed)>1 or count_sources>1 or len(binding_refs)>1
+        or bool(count_sources)!=bool(binding_refs)
+        or (proposed and (count_sources or binding_refs))
     ):
         raise RuntimeError("PRODUCT_MOTION_SOURCE_AMBIGUOUS_OR_ABSENT")
     if len(proposed)==1:
         proposal = control_motion_proposal_from_dict_v1(
             _read(request,read_object,"RealSaS.ControlMotionClipProposalIR","v1"))
         motion_source = "EXTERNAL_CONTROL_MOTION_PROPOSAL"
-    elif len(source_refs)==1 and len(binding_refs)==1:
+    elif count_sources==1 and len(binding_refs)==1:
         from compiler.realsas_compiler_core.source_motion_to_controls_v1 import (
             retarget_source_motion_to_canonical_controls_v1,
         )
-        source=_read(request,read_object,"RealSaS.SourceRigMotion","v1")
+        if native_v2_refs:
+            from compiler.realsas_compiler_core.source_motion_clip_v2_bridge_v1 import (
+                bridge_motion_source_clip_v2_to_source_rig_motion_v1,
+            )
+            native=_read(request,read_object,"RealSaS.MotionSourceClip","v2")
+            source=bridge_motion_source_clip_v2_to_source_rig_motion_v1(native)
+            motion_source="EXTRACTED_CLIP_V2_EXPLICIT_RETARGET_CANDIDATE"
+        else:
+            source=_read(request,read_object,"RealSaS.SourceRigMotion","v1")
+            motion_source="EXPLICIT_SOURCE_RIG_RETARGET_CANDIDATE_NOT_SOURCE_TRUTH"
         binding=_read(request,read_object,"RealSaS.ControlMotionRetargetBinding","v1")
         if (
             source.get("schema_version")!="RealSaS.SourceRigMotion.v1"
@@ -932,8 +949,7 @@ def execute_motion_capability_v2(
             clip_id=binding["clip_id"],display_name=binding["display_name"],
             intent=binding["intent"],loop=binding["loop"],
         )
-        motion_source="EXPLICIT_SOURCE_RIG_RETARGET_CANDIDATE_NOT_SOURCE_TRUTH"
-    elif not proposed and not source_refs and not binding_refs and (
+    elif not proposed and not count_sources and not binding_refs and (
         (request.get("capability_metadata") or {}).get("default_rest_hold_policy")
         == "DETERMINISTIC_ZERO_TRACK_REST_HOLD_V1"
     ):

@@ -168,8 +168,7 @@ class RSSvNextConfig:
         if self.control_hidden_dim % self.control_heads:
             raise ValueError("RSS_VNEXT_CONTROL_HEAD_DIVISIBILITY")
         if (self.control_max_seq > 16384
-                or self.control_max_pointer_entities > 4096
-                or self.control_max_seq < 3 * self.control_max_pointer_entities):
+                or self.control_max_pointer_entities > 4096):
             raise ValueError("RSS_VNEXT_AXIS_CAUSAL_CAPACITY_POLICY")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",

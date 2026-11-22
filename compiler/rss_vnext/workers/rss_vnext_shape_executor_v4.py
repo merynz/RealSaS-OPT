@@ -239,9 +239,11 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
             "tessa_seed_component_surface_kinds": list(hybrid_kinds),
             "tessa_seed_hybrid_open_source_authority": hybrid_authority,
             "tessa_seed_hybrid_open_selected_slot": hybrid_slot,
-            "tessa_seed_hybrid_open_selected_slots": list(hybrid_slots),
-            "tessa_seed_hybrid_open_component_counts": list(hybrid_counts),
-            "tessa_seed_hybrid_open_sample_sha256s": list(hybrid_hashes),
+            **({
+                "tessa_seed_hybrid_open_selected_slots": list(hybrid_slots),
+                "tessa_seed_hybrid_open_component_counts": list(hybrid_counts),
+                "tessa_seed_hybrid_open_sample_sha256s": list(hybrid_hashes),
+            } if len(hybrid_slots) > 1 else {}),
             "tessa_seed_hybrid_open_model_only": True,
             "tessa_seed_hybrid_product_qualified": False,
         })

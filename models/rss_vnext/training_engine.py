@@ -3366,11 +3366,49 @@ class RSSvNextStructuralTrainer:
                 signed_presentation_roles=tuple(layers[0].keep_roles),
             )
             seed=hybrid_proposal.hybrid.seed
-            if (
-                seed.layer_names!=tuple(x.name for x in layers)
-                or seed.layer_namespace_sha256!=namespace
-            ):
-                raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_MSTAR_NAMESPACE_DRIFT")
+            if multi_hybrid:
+                # The source-layer namespace is native and independently
+                # sealed; model slot labels are EXCHANGEABLE, never named
+                # after the source's cape/skirt IDs. Match in LOSS only.
+                if (
+                    len(hybrid_proposal.predicted_open_slot_indices)
+                        != len(layers)-1
+                    or len(seed.layer_names) != len(layers)
+                    or seed.layer_roles
+                        != tuple(tuple(x.keep_roles) for x in layers)
+                    or seed.layer_names[0] != layers[0].name
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN"
+                    )
+                from .source_multi_open_permutation_v1 import (
+                    match_multi_open_layers_v1,
+                )
+                component_for_hybrid = self._component_udf_objective_v1(
+                    batch,state,
+                )
+                student_to_source_layers = match_multi_open_layers_v1(
+                    source_component_teacher=batch.component_udf_source_teacher,
+                    source_vertex_components=teacher.source_component_ids,
+                    source_vertex_layers=teacher.source_layer_ids,
+                    source_layer_count=len(layers),
+                    model_open_slot_indices=(
+                        hybrid_proposal.predicted_open_slot_indices
+                    ),
+                    matched_predicted_slots=component_for_hybrid[
+                        "matched_predicted_slots"
+                    ],
+                )
+            else:
+                student_to_source_layers = None
+                component_for_hybrid = None
+                if (
+                    seed.layer_names!=tuple(x.name for x in layers)
+                    or seed.layer_namespace_sha256!=namespace
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_PRODUCT_HYBRID_OPEN_MSTAR_NAMESPACE_DRIFT"
+                    )
         elif layered:
             from .layered_iris_seed_v1 import make_layered_iris_seed_v1
             evidence=[(layers[0],surface)]
@@ -3416,6 +3454,10 @@ class RSSvNextStructuralTrainer:
             mesh, teacher,
             source_face_budget=batch.seeded_tessa_source_face_budget,
             sampler_step=self.global_step,
+            **({
+                "student_to_source_layer_ids":student_to_source_layers,
+                "source_layer_namespace_sha256":namespace,
+            } if multi_hybrid else {}),
         )
         axis_fields_absent=(
             batch.axis_teacher_sequence is None
@@ -3671,12 +3713,14 @@ class RSSvNextStructuralTrainer:
             and not self.allow_sparse_qualified_source_batches):
             raise ValueError("RSS_VNEXT_OPEN_PIN_VERTEX_ENABLED_NO_SOURCE")
         component = (
-            self._component_udf_objective_v1(batch,state)
-            if self.component_udf_enabled
-            and (
-                not self.allow_sparse_qualified_source_batches
-                or batch.component_udf_source_teacher is not None
-            ) else None
+            component_for_hybrid if multi_hybrid else (
+                self._component_udf_objective_v1(batch,state)
+                if self.component_udf_enabled
+                and (
+                    not self.allow_sparse_qualified_source_batches
+                    or batch.component_udf_source_teacher is not None
+                ) else None
+            )
         )
         rgb_loss,n_rgb=product_source_graphics_loss_v1(
             model=self.model,state=state,

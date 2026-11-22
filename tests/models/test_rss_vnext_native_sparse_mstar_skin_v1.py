@@ -17,7 +17,7 @@ from models.rss_vnext.tessa_seeded_surface_v1 import build_tessa_seeded_surface_
 from models.rss_vnext.mira_sparse_source_fsq_v1 import (
     sparse_source_ste_fsq_tokens_v1,
 )
-from models.rss_vnext.experts.mira.skin_fsq_codec_v6 import (
+from models.mira.skin_fsq_codec_v6 import (
     MIRASkinFSQCodecConfig, MIRASkinFSQCodecV6,
 )
 

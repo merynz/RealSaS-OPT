@@ -47,6 +47,34 @@ def main():
         part=record.get("artifacts",[])
         artifacts.extend(part)
         if len(part)<100: break
+    # Read-only accounting across all pages; never infer deletion authority from a name prefix.
+    totals=collections.defaultdict(lambda: [0,0])
+    prefix_totals=collections.defaultdict(lambda: [0,0])
+    for a in artifacts:
+        sz=a.get("size_in_bytes",0)
+        name=a.get("name","")
+        totals[name][0]+=1
+        totals[name][1]+=sz
+        prefix="-".join(name.split("-")[:3])
+        prefix_totals[prefix][0]+=1
+        prefix_totals[prefix][1]+=sz
+    print("ARTIFACT_INVENTORY_V2",json.dumps({
+        "count":len(artifacts),
+        "total_mib":round(sum(x.get("size_in_bytes",0) for x in artifacts)/1048576,2),
+        "top_exact_names":[[n,q,round(b/1048576,2)] for n,(q,b) in sorted(totals.items(),key=lambda t:t[1][1],reverse=True)[:35]],
+        "top_three_part_prefixes":[[n,q,round(b/1048576,2)] for n,(q,b) in sorted(prefix_totals.items(),key=lambda t:t[1][1],reverse=True)[:50]]
+    },sort_keys=True))
+    try:
+        caches=api("GET","/actions/caches?per_page=100",token)
+        entries=caches.get("actions_caches",[])
+        print("CACHE_INVENTORY_V2",json.dumps({
+            "count":caches.get("total_count"),
+            "returned":len(entries),
+            "returned_total_mib":round(sum(x.get("size_in_bytes",0) for x in entries)/1048576,2),
+            "top_cache_prefixes":collections.Counter(x.get("key","").split("-")[0] for x in entries).most_common(10)
+        },sort_keys=True))
+    except urllib.error.HTTPError as err:
+        print("CACHE_INVENTORY_UNAVAILABLE_HTTP",err.code)
     by_name=collections.defaultdict(list)
     for a in artifacts:
         if a.get("name") in ALLOWED_NAMES:

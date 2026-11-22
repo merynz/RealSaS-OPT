@@ -164,6 +164,8 @@ def propose_product_hybrid_open_m0_v1(
             eligible.append(index)
     if not eligible:
         raise ValueError("RSS_VNEXT_HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN")
+    if policy.max_open_components == 1:
+        eligible = eligible[:1]  # Exact legacy top-slot behavior.
     if len(eligible) > policy.max_open_components:
         # Never silently drop a confident cape/hem due to a capacity cap.
         raise ValueError("RSS_VNEXT_HYBRID_OPEN_COMPONENT_CAPACITY_ABSTAIN")

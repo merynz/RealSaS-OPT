@@ -914,6 +914,7 @@ def execute_motion_capability_v2(
         or (proposed and (count_sources or binding_refs))
     ):
         raise RuntimeError("PRODUCT_MOTION_SOURCE_AMBIGUOUS_OR_ABSENT")
+    auxiliary_motion_coverage=None
     if len(proposed)==1:
         proposal = control_motion_proposal_from_dict_v1(
             _read(request,read_object,"RealSaS.ControlMotionClipProposalIR","v1"))
@@ -952,7 +953,7 @@ def execute_motion_capability_v2(
             from compiler.realsas_compiler_core.humanoid_auxiliary_motion_coverage_v1 import (
                 qualify_humanoid_auxiliary_retarget_coverage_v1,
             )
-            qualify_humanoid_auxiliary_retarget_coverage_v1(
+            auxiliary_motion_coverage=qualify_humanoid_auxiliary_retarget_coverage_v1(
                 rig=rig, source_payload=source,
                 target_joint_to_source=binding["target_joint_to_source"],
                 target_joint_to_control=binding["target_joint_to_control"],
@@ -1015,6 +1016,15 @@ def execute_motion_capability_v2(
             "motion_lineage_hash":motion.motion_lineage_hash,
             "clip_count":1,
             "motion_source_kind":motion_source,
+            "auxiliary_retarget_coverage_checked":auxiliary_motion_coverage is not None,
+            "auxiliary_retarget_coverage_status":(
+                auxiliary_motion_coverage["status"]
+                if auxiliary_motion_coverage is not None else "NOT_REQUESTED"
+            ),
+            "auxiliary_mapped_joint_count":(
+                auxiliary_motion_coverage["mapped_auxiliary_joint_count"]
+                if auxiliary_motion_coverage is not None else 0
+            ),
             "source_motion_independently_verified":False,
             "product_revision_minted":False,
         }

@@ -87,3 +87,32 @@ historical evidence, not a persistent automatic source-pruning system.
 - GitHub's repository-level artifact/log retention default can additionally
   be set to **1 day** under Settings > Actions > General. Per-workflow
   `retention-days` overrides still need auditing.
+
+
+## Final verified cleanup addendum — 2026-11-22
+
+The full archive-backed one-shot cleanup removed **38 exact artifact IDs** in
+four successful batches: **3,259.32 + 1,007.44 + 98.47 + 87.78 = 4,453.01 MiB**
+(~4.35 GiB) of GitHub-hosted artifact content. Earlier failed one-shot attempts
+did not delete any files; every completed batch recorded zero deletion errors.
+
+After the first 34 removals, the independent audit run
+https://github.com/merynz/RealSaS-OPT/actions/runs/45071820185
+recorded **4,638 remaining artifact records, 459.48 MiB current storage**.
+The additional four archived/historical proof artifacts removed by
+https://github.com/merynz/RealSaS-OPT/actions/runs/45072123758
+freed **87.78 MiB**, with an estimated new current footprint of
+**371.70 MiB**, subject to any concurrent new artifact uploads.
+
+The four additional Drive-archived ZIPs (each independently SHA-256 checked
+after upload and download) are:
+- 12154260641 — IRIS relation teacher evidence — `933e92d056451f4632d8969b79cdba825df4c2bf4056ca519dcc56dfaf632f58`
+- 13105614487 — Corpus370 glTF2 rig/skin — `29dfa67d257c71a56aea042fb8c7500ae10f70d58070cfe14839bccefcc57137`
+- 13227071646 — Corpus370 thin transport — `24fc86aef43ee3754219b092c2c005ace37fbcf1eb6d789292b29af17cf5eabf`
+- 13226387715 — Corpus370 thin transport — `11b07cbe7df115d3e0b61e6cbdc7bbd738a54775ffb1360eb7604b2a446809e7`
+
+**Safety boundary:** Current Pieta V6 source bundles (30 items, ~116 MiB)
+were deliberately NOT included in the cleanup. The recurring GC does not
+automatically delete any unique source or teacher evidence. The 0.5 GB-month
+account billing value already accrued cannot be reset retroactively by this
+cleanup; GitHub indicated the next period starts 2026-12-01.

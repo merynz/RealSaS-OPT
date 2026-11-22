@@ -170,3 +170,22 @@ def test_compiler_qualified_socket_necessary_but_not_sufficient():
                    evidence_sha256=SHA)
     with pytest.raises(ComponentGraphError, match="COMPONENT_GRAPH_UNQUALIFIED_SOCKET"):
         replace(g, attachments=(g.attachments[0],link)).validate()
+
+
+def test_sword_can_move_between_sockets_over_non_overlapping_time():
+    g = graph()
+    # The sword can be re-equipped without creating a second component ID.
+    new_socket = SocketV1("back_mount", "pieta:body", "JOINT",
+                          "J:spine", (0., 0., 0.), QUAT,
+                          canonical_rig_lineage_hash=RIG)
+    new_link = AttachmentV1("sword_back", "pieta:sword",
+                            "pieta:body", "back_mount", "RIGID_SOCKET",
+                            active_interval_seconds=(2.5, 5.))
+    replace(g, sockets=g.sockets + (new_socket,),
+            attachments=g.attachments + (new_link,)).validate()
+    with pytest.raises(ComponentGraphError,
+                       match="COMPONENT_GRAPH_MULTIPLE_HOLDERS_UNSUPPORTED"):
+        replace(g, sockets=g.sockets + (new_socket,),
+                attachments=g.attachments + (
+                    replace(new_link,active_interval_seconds=(2.,5.)),)
+                ).validate()

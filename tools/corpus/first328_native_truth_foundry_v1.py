@@ -15,6 +15,8 @@ import math
 import os
 import re
 import shutil
+import sys
+import time
 import subprocess
 import tempfile
 import traceback
@@ -382,23 +384,38 @@ def scene_authority(scene, sid, expected_archive_sha256=None):
 
 
 def find_source_archive(root,sid,receipt,scene):
-    expected=receipt.get('source_archive_sha256')
-    if not isinstance(expected,str) or len(expected)!=64:return None,'SOURCE_HASH_MISSING'
-    paths=[]
-    if scene:
-        old=(scene.get('source_scene') or {}).get('archive_path')
-        if isinstance(old,str):
-            candidate=Path(old)
-            if candidate.is_relative_to(root):paths.append(candidate)
-    inbox=root/'BUSTED_HAND_PICKED_NATIVE_INBOX'
-    paths.extend(sorted(inbox.glob(sid+'__*.zip')) if inbox.exists() else [])
-    paths.extend(sorted((root/'BUSTED_SOURCE_TRUTH_v9'/'batch9_acquisition').glob('**/'+sid+'__*.zip')) if (root/'BUSTED_SOURCE_TRUTH_v9'/'batch9_acquisition').exists() else [])
-    for path in paths:
-        try:
-            if path.is_file() and sha(path)==expected:return path,'SOURCE_HASH_VERIFIED'
-        except OSError:pass
-    return None,'NATIVE_ARCHIVE_NOT_FOUND_OR_SHA_MISMATCH'
+    """Bounded source-address lookup; never recursively walk a Drive mount.
 
+    An original source-scene report already gives the authoritative archive
+    address. Recursive glob on the entire batch9 acquisition tree previously
+    ran for every source, potentially hanging for hours on Google Drive FUSE.
+    """
+    expected=receipt.get('source_archive_sha256')
+    if not isinstance(expected,str) or len(expected)!=64:
+        return None,'SOURCE_HASH_MISSING'
+    root=root.resolve()
+    candidates=[]
+    if scene:
+        src=scene.get('source_scene')
+        src=src if isinstance(src,dict) else {}
+        original=src.get('archive_path')
+        if isinstance(original,str):candidates.append(Path(original))
+    # Exact source filenames, bounded per-source directories. No ** recursion.
+    candidates.append(root/'BUSTED_HAND_PICKED_NATIVE_INBOX'/f'{sid}__sketchfab_gltf.zip')
+    batch=root/'BUSTED_SOURCE_TRUTH_v9'/'batch9_acquisition'
+    candidates.extend((batch/f'{sid}__sketchfab_gltf.zip',
+                       batch/'per_asset'/sid/f'{sid}__sketchfab_gltf.zip'))
+    inspected=set()
+    for candidate in candidates:
+        try:
+            path=candidate.resolve()
+            if path in inspected or not path.is_relative_to(root) or not path.is_file():
+                continue
+            inspected.add(path)
+            if sha(path)==expected:return path,'SOURCE_HASH_VERIFIED'
+        except (OSError,ValueError):
+            continue
+    return None,'NATIVE_ARCHIVE_NOT_FOUND_OR_SHA_MISMATCH'
 
 def emit_original_gltf_authority(archive, out):
     """Preserve actual glTF scene graph and authored animation/skin pointers.
@@ -505,32 +522,155 @@ def source_one(root, output_root, sid, *, resolution=1024, render_rgba=True, sou
     return report
 
 
-def run(root,output,roster,*,resolution=1024,render_rgba=True,limit=0):
-    assert resolution>=64 and resolution<=2048
+def completed_receipt(root, output, sid, *, resolution, source_record):
+    """Resume only fully reported, source-bound products, never partial folders.
+
+    Existing legacy v1 reports are accepted because the numeric/render contract
+    is unchanged; an orchestrator-only patch must not regenerate 20 expensive
+    source products. Source bytes and mandatory materialized output existence
+    are checked. Missing or changed outputs trigger regeneration.
+    """
+    out=output/'per_source'/sid
+    report=json_or_none(out/'TRUTH_REPORT.json')
+    if not report or report.get('schema')!=SCHEMA or report.get('source_id')!=sid:
+        return None
+    if report.get('source_record')!=source_record:
+        return None
+    source=paths_for(root,sid)
+    if report.get('state')=='SOURCE_NATIVE_NUMERIC_MISSING':
+        return report if source is None else None
+    if report.get('state')!='SOURCE_NUMERIC_TRUTH_MATERIALIZED' or source is None:
+        return None
+    if report.get('render_resolution')!=resolution:
+        return None
+    for name,key in [('SOURCE_SURFACE.npz','source_surface_sha256'),
+                     ('SOURCE_REST_POSE.npz','source_rest_sha256')]:
+        if sha(source/name)!=report.get(key):
+            return None
+    def valid_file(rel):
+        dest=(out/rel).resolve()
+        if not dest.is_relative_to(out.resolve()) or not dest.is_file() or dest.stat().st_size<=0:
+            return False
+        if dest.suffix=='.npz' and not zipfile.is_zipfile(dest):
+            return False
+        return True
+    mandatory=['geometry/PART_INDEX.json','geometry/coordinates.npz']
+    part_manifest=json_or_none(out/'geometry/PART_INDEX.json')
+    if not part_manifest:return None
+    for row in part_manifest.get('parts',[]):
+        mandatory.append('geometry/indexed/'+row['source_part']+'.npz')
+    if len(mandatory)!=2+report.get('indexed_parts',-1):return None
+    rays=report.get('geometry_rays',[])
+    if isinstance(rays,dict):rays=[]
+    for r in rays:
+        if r.get('state')=='GEOMETRIC_FIRST_HIT_DERIVED_EQUIVALENT':
+            mandatory.append('graphics/geometry_rays_1024/'+r['view']+'.npz')
+    for r in report.get('source_motion',[]):
+        if r.get('status')=='SOURCE_SAMPLED_POSE_AND_DERIVED_MOTION':
+            mandatory.append('mechanics/clips/'+r['clip'])
+    for r in report.get('geometry_distance_fields',[]):
+        if r.get('status','').startswith('UDF_'):
+            mandatory.append('geometry/distance_fields/'+r['part']+'.npz')
+    for r in report.get('source_posed_geometry_rays',[]):
+        if r.get('status')=='SOURCE_NATIVE_POSED_GEOMETRIC_RAYS':
+            for v in r.get('views',[]):
+                if v.get('state')=='GEOMETRIC_FIRST_HIT_DERIVED_EQUIVALENT':
+                    mandatory.append('graphics/source_pose_geometry_rays_1024/'+
+                        Path(r['clip']).stem+'/sample_%04d/'%r['sample_index']+v['view']+'.npz')
+    authored=report.get('original_gltf_authored_structure') or {}
+    if authored.get('status')=='SOURCE_GLTF_AUTHORING_PRESERVED':
+        mandatory.append('scene/NATIVE_GLTF_AUTHORING.json')
+    if not all(valid_file(name) for name in mandatory):return None
+    if report.get('native_blender_render',{}).get('status')=='SOURCE_NATIVE_RGBA_RENDERED_NOT_INDEXED_PARITY':
+        if not valid_file('graphics/blender_rgba_1024/RENDER_RECEIPT.json'):
+            return None
+    return report
+
+
+def source_record_for(rec):
+    return {k:rec.get(k) for k in
+            ('source_uuid','source_url','morphology_lane','rights_source_state')}
+
+
+def run(root,output,roster,*,resolution=1024,render_rgba=True,limit=0,
+        source_timeout_seconds=1800,time_budget_minutes=100):
+    """Supervise sources in isolated OS processes to survive one bad asset.
+
+    Clean completed receipts are skipped, including outputs from previous
+    compatible worker revisions. Partial R809 is rerun, not promoted.
+    """
+    assert 64<=resolution<=2048
     manifest=json.loads(Path(roster).read_text('utf-8'))
     sources=manifest.get('sources',[])
     if len(sources)!=328:raise ValueError('FIRST328_SELECTION_ROSTER_REQUIRED')
+    selected=sources[:limit or None]
     output.mkdir(parents=True,exist_ok=True)
-    counts=Counter();rows=[]
-    for n,record in enumerate(sources[:limit or None],1):
+    started=time.monotonic()
+    counts=Counter();rows=[];attempted=0;reused=0;paused=False
+    for n,record in enumerate(selected,1):
         sid=record['source_id']
-        try:
-            report=source_one(root,output,sid,resolution=resolution,render_rgba=render_rgba,source_record={
-                k:record.get(k) for k in ('source_uuid','source_url','morphology_lane','rights_source_state')})
-            state=report['state'];counts[state]+=1
-            print(f'[{n}/{len(sources[:limit or None])}] {sid} {state}',flush=True)
-        except Exception as exc:
-            state='SOURCE_PROCESS_ERROR';counts[state]+=1
-            err={'schema':SCHEMA,'source_id':sid,'state':state,'type':type(exc).__name__,
-                 'message':str(exc),'traceback':traceback.format_exc(),'teacher_admitted':False}
-            atomic_json(output/'per_source'/sid/'ERROR.json',err)
-            print(f'[{n}] {sid} {state}: {type(exc).__name__}: {exc}',flush=True)
+        prior=completed_receipt(root,output,sid,resolution=resolution,
+                                source_record=source_record_for(record))
+        if prior:
+            state=prior['state'];reused+=1
+            print(f'[{n}/{len(selected)}] {sid} {state} REUSED_VERIFIED_OUTPUT',flush=True)
+        else:
+            if time_budget_minutes>0 and attempted>0 and \
+                (time.monotonic()-started)/60>=time_budget_minutes:
+                paused=True
+                print(f'PAUSED_TIME_BUDGET before source {sid}; rerun Run All to resume',flush=True)
+                break
+            attempted+=1
+            atomic_json(output/'ACTIVE_SOURCE.json',{
+                'source_id':sid,'index':n,'state':'PROCESSING_ISOLATED',
+                'resolution':resolution,'source_timeout_seconds':source_timeout_seconds})
+            cmd=[sys.executable,'-u',str(Path(__file__).resolve()),
+                 '--drive-root',str(root),'--output',str(output),
+                 '--roster',str(roster),'--single-source',sid,
+                 '--resolution',str(resolution)]
+            if not render_rgba:cmd.append('--no-blender')
+            proc=None
+            try:
+                proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                    text=True,timeout=source_timeout_seconds)
+                if proc.returncode:
+                    raise RuntimeError('CHILD_EXIT_CODE_'+str(proc.returncode)+
+                                       '; STDERR='+proc.stderr[-2500:])
+                report=json_or_none(output/'per_source'/sid/'TRUTH_REPORT.json')
+                if not report or report.get('source_id')!=sid:
+                    raise RuntimeError('CHILD_MISSING_COMPLETE_TRUTH_REPORT')
+                state=report['state']
+            except Exception as exc:
+                state='SOURCE_PROCESS_ERROR'
+                err={'schema':SCHEMA,'source_id':sid,'state':state,
+                     'type':type(exc).__name__,'message':str(exc),
+                     'traceback':traceback.format_exc(),
+                     'process_stdout_tail':proc.stdout[-6000:] if proc is not None else '',
+                     'process_stderr_tail':proc.stderr[-6000:] if proc is not None else '',
+                     'teacher_admitted':False}
+                error_path=output/'per_source'/sid/'ERROR.json'
+                try:atomic_json(error_path,err)
+                except OSError as write_exc:
+                    print('COULD_NOT_SAVE_SOURCE_ERROR:',sid,str(write_exc),flush=True)
+                print(f'[{n}/{len(selected)}] {sid} {state}: '
+                      f'{err["type"]}: {err["message"][:1000]}',flush=True)
+            else:
+                print(f'[{n}/{len(selected)}] {sid} {state}',flush=True)
+        counts[state]+=1
         rows.append({'source_id':sid,'state':state})
-        if n%5==0 or n==len(sources[:limit or None]):
-            atomic_json(output/'PROGRESS.json',{'completed':n,'total':len(sources[:limit or None]),'counts':dict(counts)})
+        atomic_json(output/'PROGRESS.json',{
+            'completed':len(rows),'total':len(selected),'counts':dict(counts),
+            'attempted_this_run':attempted,'reused_this_run':reused,
+            'next_source':selected[n]['source_id'] if n<len(selected) else None})
+    atomic_json(output/'ACTIVE_SOURCE.json',{
+        'state':'PAUSED_RESUMABLE' if paused else 'RUN_FINISHED',
+        'completed':len(rows),'total':len(selected)})
     with (output/'SOURCE_STATUS.csv').open('w',newline='',encoding='utf-8') as f:
-        w=csv.DictWriter(f,['source_id','state']);w.writeheader();w.writerows(rows)
-    summary={'schema':SCHEMA,'resolution':resolution,'processed':len(rows),'counts':dict(counts),
+        writer=csv.DictWriter(f,['source_id','state']);writer.writeheader();writer.writerows(rows)
+    summary={'schema':SCHEMA,'resolution':resolution,'processed':len(rows),
+             'total':len(selected),'complete':not paused and len(rows)==len(selected),
+             'resumable':paused,'attempted_this_run':attempted,
+             'reused_this_run':reused,'counts':dict(counts),
              'source_rights_not_overridden':True,'full_teacher_admission':False,
              'graphics_rays_are_geometry_not_aligned_rgb_authority':True,
              'SLR_is_separate':True}
@@ -546,9 +686,24 @@ def main():
     p.add_argument('--resolution',type=int,default=1024)
     p.add_argument('--limit',type=int,default=0)
     p.add_argument('--no-blender',action='store_true')
+    p.add_argument('--single-source',type=str,default=None)
+    p.add_argument('--source-timeout-seconds',type=int,default=1800)
+    p.add_argument('--time-budget-minutes',type=float,default=100)
     a=p.parse_args()
-    print(json.dumps(run(a.drive_root,a.output,a.roster,resolution=a.resolution,limit=a.limit,
-                         render_rgba=not a.no_blender),indent=2))
+    if a.single_source:
+        records=json.loads(a.roster.read_text('utf-8')).get('sources',[])
+        rec=next((x for x in records if x['source_id']==a.single_source),None)
+        if not rec:raise ValueError('SINGLE_SOURCE_NOT_IN_ROSTER')
+        result=source_one(a.drive_root,a.output,a.single_source,resolution=a.resolution,
+                          render_rgba=not a.no_blender,
+                          source_record=source_record_for(rec))
+        print('SOURCE_RESULT:',result['source_id'],result['state'],flush=True)
+    else:
+        print(json.dumps(run(a.drive_root,a.output,a.roster,
+            resolution=a.resolution,limit=a.limit,
+            render_rgba=not a.no_blender,
+            source_timeout_seconds=a.source_timeout_seconds,
+            time_budget_minutes=a.time_budget_minutes),indent=2))
 
 
 if __name__=='__main__':main()

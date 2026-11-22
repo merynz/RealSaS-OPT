@@ -6,6 +6,10 @@ on:
       - tools/training/build_private_source_bundle_v1.py
       - .github/workflows/pieta_private_source_bundle_v1.yml
   workflow_dispatch:
+  pull_request:
+    paths:
+      - tools/training/build_private_source_bundle_v1.py
+      - .github/workflows/pieta_private_source_bundle_v1.yml
 permissions:
   contents: read
 jobs:

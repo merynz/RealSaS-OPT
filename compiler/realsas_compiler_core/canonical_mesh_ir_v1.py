@@ -90,16 +90,31 @@ def validate_canonical_mesh_domain_v1(value: CanonicalMeshIR) -> None:
         if len(vertex.P) != 3 or not all(math.isfinite(float(v)) for v in vertex.P):
             raise QualificationError("CANONICAL_MESH_VERTEX_POSITION_INVALID")
     known = set(ids)
+    component_by_vertex = {
+        vertex.canonical_mesh_vertex_id: vertex.component_id
+        for vertex in value.vertices
+    }
+    component_faces = {c: 0 for c in component_by_vertex.values()}
     for face in value.faces:
         if len(face) != 3 or len(set(face)) != 3:
             raise QualificationError("CANONICAL_MESH_FACE_INVALID")
         if any(vertex_id not in known for vertex_id in face):
             raise QualificationError("CANONICAL_MESH_FACE_VERTEX_UNKNOWN")
+        face_components = {component_by_vertex[vid] for vid in face}
+        if len(face_components) != 1:
+            # A cape, sword or wing may have its OWN support/joint group.
+            # Indexed triangles cannot silently weld those identities.
+            raise QualificationError("CANONICAL_MESH_FACE_CROSS_COMPONENT_WELD")
+        component_faces[next(iter(face_components))] += 1
+    if any(count == 0 for count in component_faces.values()):
+        raise QualificationError("CANONICAL_MESH_VERTEX_COMPONENT_HAS_NO_FACES")
     for edge in value.edges:
         if len(edge) != 2 or edge[0] == edge[1]:
             raise QualificationError("CANONICAL_MESH_EDGE_INVALID")
         if any(vertex_id not in known for vertex_id in edge):
             raise QualificationError("CANONICAL_MESH_EDGE_VERTEX_UNKNOWN")
+        if component_by_vertex[edge[0]] != component_by_vertex[edge[1]]:
+            raise QualificationError("CANONICAL_MESH_EDGE_CROSS_COMPONENT_WELD")
 
 
 def _stable_vertex_id(candidate: CanonicalMeshCandidateIR, candidate_vertex_id: str) -> str:

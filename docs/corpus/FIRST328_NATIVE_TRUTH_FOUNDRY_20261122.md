@@ -29,3 +29,7 @@ First328 contains **328 selected sources**, not 328 fully qualified humanoid tea
 ## Validation
 
 Real source proof outside CI: `SK190` Pieta source NPZ contained **55,794 vertices and 72,781 faces**, and its 96px newly regenerated front ray buffer matched legacy source ray truth at **every one of 1,468 valid pixels** for source face, part and depth. The same geometry produced six native 1024 ray buffers; this test is source-specific and not a claim of full 328 success. CI covers synthetic exact barycentric/UV/depth raster, source part topology preservation and scene graph SHA gating, plus notebook-worker code parity.
+
+## 2026-11-22 total time-budget correction
+
+The original notebook invocation used a **100-minute total time budget** and intentionally wrote `PAUSED_TIME_BUDGET` after the current source. This paused at 126/328 before `SK253` in the user's Drive run, with `PAUSED_RESUMABLE=true`. The canonical notebook and worker now use `--time-budget-minutes 0` (disable intentional total budget). The independent `--source-timeout-seconds 1800` (per-source 30-minute hung-worker protection) remains enabled. The `--time-budget-minutes` option remains available for explicit non-zero schedules. Colab runtime expiration and Drive disconnects remain possible, so restarting Run All will verify/reuse completed receipts; this change cannot extend Colab's provider-enforced session lifecycle. Already-open Colab notebooks are NOT hot-updated by a GitHub merge: edit the local invocation from `100` to `0` or reload the updated notebook.

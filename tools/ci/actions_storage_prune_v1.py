@@ -34,6 +34,13 @@ MAX_DELETIONS_PER_RUN = 400
 # round-trip verified in Drive as four chunks each, and all 20 KayKit ZIPs
 # were separately uploaded to Drive and independently SHA-256 readback verified.
 # Full receipts in Drive folder, KAYKIT_ACTIONS_ARCHIVE_HASHES_20261122.json.
+# 2026-11-22 additional four historical proof artifacts (>19 days old):
+# all transferred individually to Drive archive folder, independently downloaded
+# and byte-for-byte SHA-256 readback verified.
+# 12154260641 933e92d056451f4632d8969b79cdba825df4c2bf4056ca519dcc56dfaf632f58
+# 13105614487 29dfa67d257c71a56aea042fb8c7500ae10f70d58070cfe14839bccefcc57137
+# 13227071646 24fc86aef43ee3754219b092c2c005ace37fbcf1eb6d789292b29af17cf5eabf
+# 13226387715 11b07cbe7df115d3e0b61e6cbdc7bbd738a54775ffb1360eb7604b2a446809e7
 # This exact allowlist is not a prefix, pattern, or automatic source deletion.
 VERIFIED_ARCHIVED_ARTIFACTS = {
     13141124436: ("corpus370-platform-family-input-v2-41437904708", 1639177896),
@@ -43,6 +50,10 @@ VERIFIED_ARCHIVED_ARTIFACTS = {
     13052066052: ("post139-recovered-source-quaternius-universal-base-characters-a56d3b48831b79574e246afefabbfe1215e210b5", 258214924),
     13047244741: ("post139-recovered-source-quaternius-universal-base-characters-24e977da7b3bfe23e6af890d5951d5fb473748ac", 258214924),
     13047224159: ("post139-recovered-source-quaternius-universal-base-characters-8413c64c270460cd008aad702615c6c9eb450ecb", 258214924),
+    12154260641: ("iris-vnext-relation-teacher-evidence-39173687686", 61870602),
+    13105614487: ("corpus370-gltf2-rig-skin-v2-41363585966", 15298445),
+    13227071646: ("corpus370-thin-transport-41628057826", 7437448),
+    13226387715: ("corpus370-thin-transport-41627179582", 7437400),
     14713111831: ("single-m-caa-main-evidence", 20652023),
     14659999841: ("single-m-caa-main-evidence", 20650307),
     14652920170: ("single-m-caa-main-evidence", 20650199),

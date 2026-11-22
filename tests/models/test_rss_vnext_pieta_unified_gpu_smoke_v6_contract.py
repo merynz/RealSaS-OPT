@@ -64,6 +64,17 @@ def test_real_gpu_runner_has_no_cpu_fallback(monkeypatch):
         court.run(None)
 
 
+def test_a100_40gb_exploratory_guard_never_requires_80gb(monkeypatch):
+    # This checks admission of a hardware trial, NOT 40GB runtime success.
+    assert court.MIN_GPU_TOTAL_GIB == 38.0
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    class Props:
+        total_memory = int(37 * (2**30))
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: Props())
+    with pytest.raises(RuntimeError,match="REQUIRES_38_GIB"):
+        court.run(None)
+
+
 def test_observed_front_back_only_is_tensorized_without_teacher(tmp_path):
     observed,cameras=court._inputs(_observations(tmp_path),torch.device("cpu"))
     assert observed.shape==(1,2,4,384,384)
@@ -108,3 +119,5 @@ def test_colab_uses_hash_sealed_private_drive_snapshot_without_github_token():
     assert "'--teacher-npz'" in runner and "'--truth-zip'" in runner
     assert "'--inference-zip'" in runner and "'--v3-joint-npz'" in runner
     assert "torch.cuda.is_available()" in runner
+    assert "if available_gib < 38:" in runner
+    assert "if available_gib < 60:" not in runner

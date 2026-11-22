@@ -185,8 +185,12 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     hybrid_kinds = proposal.get("hybrid_open_component_surface_kinds") or ()
     hybrid_authority = proposal.get("hybrid_open_surface_authority")
     hybrid_slot = proposal.get("hybrid_open_selected_slot_index")
+    hybrid_slots = proposal.get("hybrid_open_selected_slot_indices") or ()
+    hybrid_counts = proposal.get("hybrid_open_slot_component_counts") or ()
+    hybrid_hashes = proposal.get("hybrid_open_candidate_sample_sha256s") or ()
     if mesh is None:
-        if hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None:
+        if (hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None
+            or hybrid_slots or hybrid_counts or hybrid_hashes):
             raise RuntimeError("RSS_VNEXT_SHAPE_V4_ABSTAIN_HYBRID_AUTHORITY")
         return tensors, receipt
     if hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None:
@@ -204,12 +208,35 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
             or hybrid_authority != OPEN_AUTH
             or type(hybrid_slot) is not int or not 0 <= hybrid_slot < 256
             or proposal.get("hybrid_open_candidate_product_qualified") is not False
+            or type(hybrid_slots) is not tuple
+            or (hybrid_slots and (
+                any(type(i) is not int or not 0 <= i < 256 for i in hybrid_slots)
+                or len(set(hybrid_slots)) != len(hybrid_slots)
+                or hybrid_slots[0] != hybrid_slot
+            ))
+            or type(hybrid_counts) is not tuple
+            or type(hybrid_hashes) is not tuple
+            or (hybrid_counts and (
+                len(hybrid_counts) != len(hybrid_slots)
+                or len(hybrid_hashes) != len(hybrid_slots)
+                or sum(hybrid_counts) != hybrid_kinds.count(OPEN_KIND)
+                or any(type(c) is not int or c < 1 for c in hybrid_counts)
+                or any(type(h) is not str or len(h) != 64 for h in hybrid_hashes)
+                or len(mesh.seeded_surface.layer_names) < len(hybrid_slots) + 1
+                or mesh.seeded_surface.layer_names[-len(hybrid_slots):] != tuple(
+                    "open_component_slot_" + f"{i:03d}" for i in hybrid_slots
+                )
+            ))
+            or (len(hybrid_slots) > 1 and not hybrid_counts)
         ):
             raise RuntimeError("RSS_VNEXT_SHAPE_V4_HYBRID_EVIDENCE_INVALID")
         receipt.update({
             "tessa_seed_component_surface_kinds": list(hybrid_kinds),
             "tessa_seed_hybrid_open_source_authority": hybrid_authority,
             "tessa_seed_hybrid_open_selected_slot": hybrid_slot,
+            "tessa_seed_hybrid_open_selected_slots": list(hybrid_slots),
+            "tessa_seed_hybrid_open_component_counts": list(hybrid_counts),
+            "tessa_seed_hybrid_open_sample_sha256s": list(hybrid_hashes),
             "tessa_seed_hybrid_open_model_only": True,
             "tessa_seed_hybrid_product_qualified": False,
         })

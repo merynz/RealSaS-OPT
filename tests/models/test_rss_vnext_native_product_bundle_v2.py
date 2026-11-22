@@ -249,3 +249,35 @@ def test_product_shape_required_native_abi_cannot_run_legacy_v1_release(
             request,read_object=cas.read_object,
             put_bytes=cas.put_bytes,test_vision_encoder_factory=lambda:object(),
         )
+
+
+def test_native_single_release_atomically_populates_exact_immutable_task_cache(tmp_path):
+    from models.rss_vnext.realsas_product_neural_bundle_v2 import (
+        materialize_native_task_cache_v2,
+    )
+    package=_manifest()
+    inspect_native_bundle_manifest_v2(package,outer_digest="8"*64)
+    paths=materialize_native_task_cache_v2(package,cache_directory=tmp_path)
+    assert set(paths)=={"stage_a","stage_b"}
+    for stage,filename in paths.items():
+        assert filename.name==package["component_sha256"][stage]+".pt"
+        assert filename.read_bytes()==package["component_bytes"][stage]
+    assert paths==materialize_native_task_cache_v2(
+        package,cache_directory=tmp_path,
+    )
+    paths["stage_a"].write_bytes(b"CORRUPTED_CACHE_SHOULD_NEVER_BE_OVERWRITTEN")
+    with pytest.raises(RuntimeError,match="TASK_CACHE_SHA_DRIFT"):
+        materialize_native_task_cache_v2(package,cache_directory=tmp_path)
+
+
+def test_native_task_cache_rejects_untrusted_symlink_paths(tmp_path):
+    from models.rss_vnext.realsas_product_neural_bundle_v2 import (
+        materialize_native_task_cache_v2,
+    )
+    package=_manifest()
+    other=tmp_path/"bad_target"
+    other.write_bytes(b"wrong")
+    entry=tmp_path/(package["component_sha256"]["stage_a"]+".pt")
+    entry.symlink_to(other)
+    with pytest.raises(RuntimeError,match="TASK_CACHE_SYMLINK"):
+        materialize_native_task_cache_v2(package,cache_directory=tmp_path)

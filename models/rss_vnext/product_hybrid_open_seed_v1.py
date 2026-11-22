@@ -126,9 +126,10 @@ def propose_product_hybrid_open_m0_v1(
         or not signed_presentation_roles
         or any(type(role) is not str or role not in valid_roles
                for role in signed_presentation_roles)
-        or set(signed_presentation_roles).intersection(
-            policy.open_presentation_roles,
-        )
+        or (policy.max_open_components == 1 and
+            set(signed_presentation_roles).intersection(
+                policy.open_presentation_roles,
+            ))
     ):
         raise ValueError("RSS_VNEXT_HYBRID_SIGNED_LAYER_ROLE_POLICY")
     if not set(policy.open_presentation_roles).issubset(valid_roles):

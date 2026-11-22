@@ -98,6 +98,7 @@ def replay_native_sparse_skin_on_mstar_v1(
     *,
     source: NativeSparseSkinMStarTeacherV1,
     mstar: TESSASeededSurfaceV1,
+    candidate_rest: Tensor,  # final model M* rest [1,V,3], not just M0 seed
     active_mstar_topology_address_sha256: str,
     trusted_source_registry: Mapping[str, Mapping[str, object]],
     dataset_manifest_sha256: str,
@@ -185,20 +186,38 @@ def replay_native_sparse_skin_on_mstar_v1(
             _face_multiset(native_source_faces) != _face_multiset(source.native_faces)):
         raise ValueError("RSS_MSTAR_SPARSE_NATIVE_FACE_GRAPH_MISMATCH")
 
-    # Geometry only checks the already-certified permutation; this cannot
-    # invent a vertex matching. The source bbox is a fixed source unit scale.
+    # Geometry only checks the already-certified topology/permutation. It
+    # cannot invent a vertex matching. The source bbox is a source-unit scale.
     source_span = torch.linalg.vector_norm(
         source.native_rest_vertices.amax(dim=0) -
         source.native_rest_vertices.amin(dim=0),
     )
     if not bool(torch.isfinite(source_span)) or float(source_span) <= 1.e-9:
         raise ValueError("RSS_MSTAR_SPARSE_SOURCE_SCALE_INVALID")
-    rest_error = torch.linalg.vector_norm(
-        mstar.xyz[0, :m0].detach() -
-        source.native_rest_vertices[source.m0_to_native_vertex], dim=-1,
+    parent = torch.as_tensor(
+        mstar.parent_seed_edges, device=dev, dtype=torch.long,
     )
-    if not bool((rest_error <= source_span * rest_tolerance_ratio).all()):
-        raise ValueError("RSS_MSTAR_SPARSE_REST_SUPPORT_DRIFT")
+    native_ends = source.m0_to_native_vertex[parent]
+    parent_weights = torch.as_tensor(
+        mstar.parent_seed_weights, device=dev, dtype=mstar.xyz.dtype,
+    )
+    expected_xyz = (
+        source.native_rest_vertices[native_ends] * parent_weights[:, :, None]
+    ).sum(dim=1)
+    if (
+        not isinstance(candidate_rest, Tensor)
+        or candidate_rest.shape != mstar.xyz.shape
+        or candidate_rest.device != dev
+        or candidate_rest.dtype != mstar.xyz.dtype
+        or not bool(torch.isfinite(candidate_rest).all())
+    ):
+        raise ValueError("RSS_MSTAR_SPARSE_FINAL_REST_DOMAIN")
+    for predicted in (mstar.xyz, candidate_rest):
+        rest_error = torch.linalg.vector_norm(
+            predicted[0].detach() - expected_xyz, dim=-1,
+        )
+        if not bool((rest_error <= source_span * rest_tolerance_ratio).all()):
+            raise ValueError("RSS_MSTAR_SPARSE_REST_SUPPORT_DRIFT")
 
     # Verify every independently witnessed source skin row is <=4-sparse in
     # source joint space; no duplicate *positive* native joint ID.
@@ -232,15 +251,8 @@ def replay_native_sparse_skin_on_mstar_v1(
 
     # Every approved TESSA vertex is exactly a source M0 vertex or an M0 edge
     # midpoint; preserve ALL original skin joint support. No arbitrary top-K.
-    parent = torch.as_tensor(
-        mstar.parent_seed_edges, device=dev, dtype=torch.long,
-    )
-    native_ends = source.m0_to_native_vertex[parent]
     source_indices = source.native_skin_indices_4[native_ends]    # [V,2,4]
     source_weights = source.native_skin_weights_4[native_ends]    # [V,2,4]
-    parent_weights = torch.as_tensor(
-        mstar.parent_seed_weights, device=dev, dtype=source_weights.dtype,
-    )
     candidate_weights = (
         source_weights * parent_weights[:, :, None]
     ).reshape(1, -1, MAX_SOURCE_SPARSE_SLOTS)

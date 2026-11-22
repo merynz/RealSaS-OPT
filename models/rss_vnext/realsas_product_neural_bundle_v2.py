@@ -210,6 +210,33 @@ def save_native_product_bundle_v2(
         or not 4<=denoise_steps<=80
     ):
         raise RuntimeError("RSS_VNEXT_NATIVE_V2_RELEASE_TRAINING_OR_ARCHITECTURE_ABI")
+    # An arbitrary reconstruction byte string is not a real one-carrier
+    # ModelRelease. Verify complete model state equality BEFORE packaging,
+    # including the source-vision adapter and every shared-expert parameter.
+    try:
+        decoded=torch.load(
+            io.BytesIO(structural_checkpoint_bytes),
+            map_location="cpu",weights_only=True,
+        )
+        expected=checkpoint_payload_v2(model)
+    except (ValueError,TypeError,RuntimeError) as exc:
+        raise RuntimeError("RSS_VNEXT_NATIVE_V2_RECONSTRUCTION_CHECKPOINT_INVALID") from exc
+    if (
+        type(decoded) is not dict
+        or set(decoded)!=set(expected)
+        or any(decoded.get(k)!=expected[k] for k in expected if k!="model_state_dict")
+        or type(decoded.get("model_state_dict")) is not dict
+        or set(decoded["model_state_dict"])!=set(expected["model_state_dict"])
+        or any(
+            not isinstance(decoded["model_state_dict"][key],Tensor)
+            or not torch.equal(
+                decoded["model_state_dict"][key],
+                expected["model_state_dict"][key],
+            )
+            for key in expected["model_state_dict"]
+        )
+    ):
+        raise RuntimeError("RSS_VNEXT_NATIVE_V2_RECONSTRUCTION_CARRIER_STATE_DRIFT")
     components={
         "reconstruction":structural_checkpoint_bytes,
         "stage_a":Path(stage_a_receipt.checkpoint_path).read_bytes(),

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-"""Memory-bounded exact-forward 4-sparse source FSQ teacher for MIRA V6.
+"""Memory-bounded exact-forward K-sparse (4/8/12) source FSQ teacher for MIRA V6.
 
 The legacy MIRA encoder expands [B,J,V,H] activations; Pieta SK190 requires
-55,794 x 495 x H. This preserves the identical vertex_encode, joint_encode,
+55,794 x 495 x H. TESSA refinement can merge two 4-sparse vertex teachers into up to 8\nsource-positive influences; never silently prune these to four.\n\nThis preserves the identical vertex_encode, joint_encode,
 latent_head, FSQ codebook and hard-token decoder. The source loss remains
 train-only. It does NOT invent an M* correspondence or source joint labels.
 
@@ -35,8 +35,10 @@ def _check(codec: MIRASkinFSQCodecV6, indices: Tensor, weights: Tensor,
     b, n, j = codec._check_inputs(vertex_features, joint_features)
     qualify_humanoid_skin_capacity_v1(vertex_count=n, joint_count=j)
     if (
-        indices.shape != (b, n, 4) or indices.dtype != torch.long
-        or weights.shape != (b, n, 4) or not weights.is_floating_point()
+        indices.ndim != 3 or indices.shape[:2] != (b, n)
+        or not 1 <= indices.shape[-1] <= 12
+        or indices.dtype != torch.long
+        or weights.shape != indices.shape or not weights.is_floating_point()
         or not torch.is_floating_point(vertex_features)
         or weights.device != vertex_features.device
         or joint_features.device != vertex_features.device

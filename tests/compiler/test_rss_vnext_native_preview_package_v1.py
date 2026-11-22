@@ -458,7 +458,7 @@ def test_native_semantic_candidate_pass_filters_2d_faces_without_recoloring_sour
     assert manifest["semantic_role_sublayer_model_only"]=="1"
     assert manifest["semantic_role_sublayer_source_qualified"]=="0"
     raw=read_rss_v2(archive)
-    assert raw["texture.bin"][:8]==b"RSUVT002"
+    assert raw["texture.bin"][:8]==b"RSUVT003"
     exe=_build_player(tmp_path)
     original,_=_render(exe,archive,tmp_path,0,source_view=-1)
     assert (original[...,3]>0).any()

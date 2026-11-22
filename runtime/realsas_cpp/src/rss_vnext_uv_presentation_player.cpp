@@ -728,6 +728,17 @@ int main(int argc,char** argv){
             // explicit non-source role authority with no silent fallback.
             const auto candidate=manifest.find("semantic_role_sublayer_model_only");
             const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
+            const bool generated=!texture.generated_mask.empty();
+            const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
+            const auto generated_source=manifest.find("generated_rgb_original_source_authority");
+            if(generated) {
+                if(generated_flag==manifest.end()||generated_flag->second!="1"||
+                   generated_source==manifest.end()||generated_source->second!="0")
+                    throw std::runtime_error("RSS_UV_NATIVE_GENERATED_FALSE_SOURCE_AUTHORITY");
+            } else if(
+                (generated_flag!=manifest.end()&&generated_flag->second!="0")||
+                (generated_source!=manifest.end()&&generated_source->second!="0")
+            )throw std::runtime_error("RSS_UV_NATIVE_GENERATED_MANIFEST_DRIFT");
             if(
                 (semantic && (
                     candidate==manifest.end()||candidate->second!="1"||
@@ -771,10 +782,11 @@ int main(int argc,char** argv){
             // transparent background. The explicit sidecar preserves that.
             write_file(unknown_mask_path,output.unknown_occlusion);
         }
-        std::uint64_t source_pixels=0,predicted_pixels=0;
+        std::uint64_t source_pixels=0,predicted_pixels=0,generated_pixels=0;
         for(const auto authority:output.color_authority){
             if(authority==1)++source_pixels;
             if(authority==2)++predicted_pixels;
+            if(authority==3)++generated_pixels;
         }
         std::cout<<"RSS_UV_NATIVE_POSED_2D_RENDER_PASS"
                  <<" frame="<<frame<<" view="<<view
@@ -786,6 +798,7 @@ int main(int argc,char** argv){
                  <<" graphics_order_overrides="<<output.explicit_order_overrides
                  <<" source_candidate_pixels="<<source_pixels
                  <<" inferred_pixels="<<predicted_pixels
+                 <<" generated_prior_pixels="<<generated_pixels
                  <<" unknown_pixels="<<output.uncolored_pixels
                  <<" unknown_occlusion_pixels="<<output.unknown_occlusion_pixels
                  <<"\n";

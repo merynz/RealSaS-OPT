@@ -183,3 +183,69 @@ def test_native_v2_model_release_requires_exact_file_sha_before_any_gpu(monkeypa
             path,expected_sha256=digest,vision_encoder=None,
             snapshot_directories={},
         )
+
+
+def test_checkpoint_loader_dispatches_native_v2_instead_of_legacy_latent_row(
+    monkeypatch,tmp_path,
+):
+    from types import SimpleNamespace
+    import models.rss_vnext.realsas_product_neural_bundle_v2 as native
+    from models.rss_vnext.inference_checkpoint_v1 import (
+        load_inference_checkpoint_v1,
+    )
+    from tests.models.test_rss_vnext_uncalibrated_neural_scene_v1 import _bundle
+    model=_bundle(tmp_path).model
+    assert not model.training
+    called=[]
+    def exact_native_loader(path,**kwargs):
+        called.append((str(path),kwargs["expected_sha256"]))
+        return SimpleNamespace(model=model,checkpoint_sha256=kwargs["expected_sha256"])
+    monkeypatch.setattr(native,"load_native_product_bundle_v2",exact_native_loader)
+    path=tmp_path/"native-release.pt"
+    torch.save({"schema":SCHEMA},path)
+    digest=sha256(path.read_bytes()).hexdigest()
+    got=load_inference_checkpoint_v1(
+        path,expected_sha256=digest,vision_encoder=None,product_mode=True,
+    )
+    assert got is model
+    assert called==[(str(path),digest)]
+    assert got._pinned_neural_bundle.checkpoint_sha256==digest
+
+
+def test_product_shape_required_native_abi_cannot_run_legacy_v1_release(
+    monkeypatch,tmp_path,
+):
+    from tests.compiler.test_rss_vnext_raw_product_input_shape_v4 import (
+        MemoryCAS,_source,_shape_req,
+    )
+    from tests.models.test_rss_vnext_uncalibrated_neural_scene_v1 import _bundle
+    from compiler.rss_vnext.workers.rss_vnext_shape_executor_v4 import (
+        execute_rss_vnext_shape_capability_v4,
+    )
+    import compiler.rss_vnext.workers.rss_vnext_shape_executor_v4 as executor
+    import models.rss_vnext.inference_checkpoint_v1 as loader
+    cas=MemoryCAS()
+    src,_=_source(cas)
+    bundle=_bundle(tmp_path)
+    bundle.model._pinned_neural_bundle=bundle
+    checkpoint=tmp_path/"legacy-bundle.pt"
+    checkpoint.write_bytes(b"test-injected-legacy")
+    release=[{
+        "family":"RSSVNEXT",
+        "architecture_id":"RSS.vNext.UnifiedCharacterCompiler.v1",
+        "behavior_identity_sha256":"c"*64,
+        "checkpoint":{
+            "artifact_type":"RealSaS.RSSvNextUnifiedInferenceCheckpoint",
+            "schema_version":"v2",
+            "path":str(checkpoint),"content_sha256":"b"*64,
+        },
+    }]
+    monkeypatch.setattr(executor,"materialize_model_releases",lambda **kw:release)
+    monkeypatch.setattr(loader,"load_inference_checkpoint_v1",lambda *a,**k:bundle.model)
+    request=_shape_req(src)
+    request["goal_parameters"]["required_generation_backend"]=CONSTRUCTION_ABI
+    with pytest.raises(RuntimeError,match="GENERATION_BACKEND_RELEASE_MISMATCH"):
+        execute_rss_vnext_shape_capability_v4(
+            request,read_object=cas.read_object,
+            put_bytes=cas.put_bytes,test_vision_encoder_factory=lambda:object(),
+        )

@@ -2,8 +2,8 @@
 """Delete ONLY old repeated disposable CAA CI report bundles.
 
 Never touches data/source/corpus/teacher/model/checkpoints/releases, even if
-duplicate-looking. Idempotent, bounded, auditable. A private same-repo PR is
-needed to authorize the one-shot job; not a scheduled production workflow.
+duplicate-looking. Idempotent, bounded, auditable. Execute only on the dedicated private
+housekeeping branch with an explicit apply gate; never on PRs or main.
 """
 from __future__ import annotations
 import collections
@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 
 REPO = "merynz/RealSaS-OPT"
-PR_NUMBER = 664
+PRUNE_BRANCH = "ops/actions-storage-housekeeping-20261122"
 ALLOWED_NAMES = frozenset({"single-m-caa-main-evidence"})
 KEEP_NEWEST_PER_NAME = 5
 MIN_AGE_DAYS = 1.0
@@ -35,14 +35,10 @@ def api(method: str, path: str, token: str, data=None):
         return json.load(response) if response.status != 204 else {}
 
 def main():
-    if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
-        raise RuntimeError("STORAGE_PRUNE_WRONG_REPOSITORY_OR_EVENT")
-    event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
-    pr = event.get("pull_request", {})
-    if (pr.get("number") != PR_NUMBER
-        or pr.get("head",{}).get("repo",{}).get("full_name") != REPO
-        or pr.get("base",{}).get("repo",{}).get("full_name") != REPO
-        or pr.get("head",{}).get("ref") != "ops/actions-storage-housekeeping-20261122"):
+    if (os.environ.get("GITHUB_REPOSITORY") != REPO
+        or os.environ.get("GITHUB_EVENT_NAME") != "push"
+        or os.environ.get("GITHUB_REF") != "refs/heads/" + PRUNE_BRANCH
+        or os.environ.get("BUSTED_PRUNE_APPLY") != "YES"):
         raise RuntimeError("STORAGE_PRUNE_SCOPE_GUARD")
     token=os.environ["GH_TOKEN"]
     artifacts=[]

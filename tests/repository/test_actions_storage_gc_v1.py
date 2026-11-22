@@ -78,3 +78,26 @@ def test_manual_dispatch_defaults_to_read_only():
           mock.patch.object(gc, "api") as api):
         gc.main()
     api.assert_not_called()
+
+
+def test_large_source_workflows_use_drive_and_tiny_actions_receipts():
+    root = Path(__file__).resolve().parents[2] / ".github/workflows"
+    corpus = (root / "corpus370-platform-family-input-v2.yml").read_text()
+    assert "Upload immutable bundle to Drive transport" in corpus
+    receipt = corpus.split("Preserve compact Drive transport receipt only", 1)[1]
+    assert "path: ${{ env.SUMMARY }}" in receipt
+    assert "path: |" not in receipt
+    assert "retention-days: 1" in receipt
+
+    kaykit = (root / "kaykit-free-acquire-audit-v1.yml").read_text()
+    assert "path: ${{ env.KAYKIT_PACK_ROOT }}/KAYKIT_FREE_SOURCE_AUDIT_V1.json" in kaykit
+    assert "path: ${{ env.KAYKIT_PACK_ROOT }}/**" not in kaykit
+
+    gltf = (root / "corpus370-gltf2-source-rig-animation-v1.yml").read_text()
+    assert "Archive source rig and animation tensors to Drive" in gltf
+    assert "path: ${{ env.OUTPUT_ROOT }}/CORPUS370_GLTF2_SOURCE_RIG_ANIMATION_SWEEP_V1.json" in gltf
+    assert "rig_skin_source/*.npz" not in gltf
+
+    observation = (root / "corpus370_truth_platform.yml").read_text()
+    assert "Persist complete original observation to Drive" in observation
+    assert "name: corpus370-truth-observation-receipt-" in observation

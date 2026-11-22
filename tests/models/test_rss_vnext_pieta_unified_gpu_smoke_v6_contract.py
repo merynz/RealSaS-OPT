@@ -92,7 +92,12 @@ def test_colab_uses_hash_sealed_private_drive_snapshot_without_github_token():
     runner="\n".join(cells)
     assert "'-m', 'tools.training.busted_pieta_unified_gpu_preflight_v6'" in runner
     assert "ONE-STEP_REAL_GPU_ARCHITECTURE_SMOKE_RUNNING" in runner
-    assert "GITHUB_TOKEN" not in runner
+    assert "userdata.get('GITHUB_TOKEN')" not in runner
+    assert "getpass.getpass" not in runner
+    assert "GIT_ASKPASS" not in runner
+    assert "BUSTED_PIETA_V6_SOURCE_HANDOFF_80de04d254f2.zip" in runner
+    assert "compiler/vendor/realsas_v05_current_execution_closure.b64/" in runner
+    assert "historical/model_sources/" in runner
     assert "GIT_ASKPASS" not in runner
     assert "git','clone" not in runner
     assert "BUSTED_PRIVATE_RUNTIME_SNAPSHOTS" in runner

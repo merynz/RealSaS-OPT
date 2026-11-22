@@ -1,7 +1,7 @@
 {
   "schema": "BUSTED.First328KayKitExpansionCandidates.v1",
   "as_of": "2026-11-22",
-  "status": "EXPANSION_CANDIDATES_ONLY_NOT_SOURCE_TRUTH_OR_TRAINING_ADMISSION",
+  "status": "SUPERSEDED_BY_SHA_PINNED_V2",
   "base_cohort": {
     "id": "BUSTED_FIRST328_SELECTION_ROSTER_v1",
     "count": 328,
@@ -17,18 +17,26 @@
     "provider_entry_count": 37,
     "corpus_evidence": "experiments/post_corpus_audit/GATE0_GATE1_LIVE_DRIVE_RESULT_V1.json",
     "drive_originals_folder_url": "https://drive.google.com/drive/folders/1n5KQ5bkbLgm6eA2eROlkn0v9hosKLNu0",
-    "entry_count_semantics": "HISTORICAL_PROVIDER_ENTRIES_NOT_ADMITTED_INDEPENDENT_CHARACTER_COUNT"
+    "entry_count_semantics": "FIVE_ADVENTURERS_GLB_PLUS_FIVE_DUPLICATE_FBX_TRANSPORTS_PLUS_TWENTYSEVEN_PROPS",
+    "audited_breakdown": {
+      "adventurers_glb_source_variants": 5,
+      "fbx_transports_of_same_actors": 5,
+      "props_geometric_only": 27,
+      "skeletons_from_this_legacy_pool": 0
+    }
   },
   "actor_candidates": [
     {
       "source_pack_id": "kaykit-adventurers",
-      "expected_distinct_actors": 5,
+      "expected_distinct_actors": 4,
       "role": "FULL_TRUTH_ACTOR_CANDIDATE",
       "official_url": "https://kaylousberg.itch.io/kaykit-adventurers",
       "rights": "CC0_DECLARED",
       "geometry": "SOURCE_NATIVE_EXTRACTION_PENDING",
       "slr": "SOURCE_LAYER_AUDIT_PENDING",
-      "mechanics": "SOURCE_NATIVE_AUDIT_PENDING"
+      "mechanics": "SOURCE_NATIVE_AUDIT_PENDING",
+      "verified_glb_source_variant_count": 5,
+      "native_glb_source_sha256_verified": true
     },
     {
       "source_pack_id": "kaykit-skeletons",
@@ -38,13 +46,15 @@
       "rights": "CC0_DECLARED",
       "geometry": "SOURCE_NATIVE_EXTRACTION_PENDING",
       "slr": "SOURCE_LAYER_AUDIT_PENDING",
-      "mechanics": "SOURCE_NATIVE_AUDIT_PENDING"
+      "mechanics": "SOURCE_NATIVE_AUDIT_PENDING",
+      "verified_glb_source_variant_count": 4,
+      "native_glb_source_sha256_verified": true
     }
   ],
   "actor_candidate_count": 9,
   "remaining_provider_entries": {
-    "count_by_difference": 28,
-    "classification": "PENDING_INDIVIDUAL_IDENTITY_AND_UTILITY_AUDIT",
+    "count_by_difference": 27,
+    "classification": "SOURCE_AUDITED_ACCESSORY_OR_PROP",
     "not_automatically_character_counted": true
   },
   "rules": {
@@ -55,8 +65,13 @@
     "truth_family_masks_required": true,
     "same_slr_dataset_contract_as_vroid_and_first328": true,
     "no_training_split_assigned": true,
-    "source_sha256_pending": true
+    "source_sha256_pending": true,
+    "exact_corps370_native_glb_shas_verified": 9,
+    "deduplication_verified_with_old_adventurers_glb_sha": true
   },
   "extension_kind": "APPEND_ONLY_KAYKIT_PROVIDER_CANDIDATES_NOT_MUTATION_OF_FIRST328",
-  "next_action": "SOURCE_ASSET_LEVEL_DEDUP_AND_IDENTITY_MAPPING_THEN_NATIVE_AND_SLR_FOUNDRY"
+  "next_action": "SEE_CANONICAL_V2_ROSTER_AND_SLR_FOUNDRY_ADAPTER",
+  "superseded_by": "canonical/corpora/BUSTED_FIRST328_EXPANDED_SLR_ROSTER_v2.json",
+  "actor_candidate_count_semantics": "NINE_DISTINCT_GLB_SOURCE_VARIANTS_NOT_NINE_INDEPENDENT_ACTOR_FAMILIES",
+  "canonical_actor_family_count": 8
 }

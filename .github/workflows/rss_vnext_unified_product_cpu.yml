@@ -20,6 +20,7 @@ on:
       - "tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py"
       - "tests/compiler/test_gltf_motion_source_retarget_v1.py"
       - "tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py"
+      - "tests/compiler/test_source_clip_vertical_descent_layer_v1.py"
       - "tools/motion/materialize_gltf_control_retarget_source_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
       - "tests/compiler/test_controllable_puppet_runtime_v1.py"
@@ -41,6 +42,7 @@ on:
       - "tools/research/rss_vnext_training_gradient_microcourt_v1.py"
       - "tools/research/rss_vnext_gradient_routing_ablation_v1.py"
       - "docs/rss_vnext/BUSTED_V1_END_TO_END_P0_AUDIT_20261122.md"
+      - "docs/rss_vnext/BUSTED_TAILORRIGPP_CLIP_FIRST_ADMISSION_20261122.md"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   pull_request:
     paths:
@@ -55,9 +57,11 @@ on:
       - "tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py"
       - "tests/compiler/test_gltf_motion_source_retarget_v1.py"
       - "tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py"
+      - "tests/compiler/test_source_clip_vertical_descent_layer_v1.py"
       - "tools/motion/materialize_gltf_control_retarget_source_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
       - "docs/rss_vnext/BUSTED_V1_END_TO_END_P0_AUDIT_20261122.md"
+      - "docs/rss_vnext/BUSTED_TAILORRIGPP_CLIP_FIRST_ADMISSION_20261122.md"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   workflow_dispatch:
 
@@ -104,6 +108,7 @@ jobs:
             tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py \
             tests/compiler/test_gltf_motion_source_retarget_v1.py \
             tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py \
+            tests/compiler/test_source_clip_vertical_descent_layer_v1.py \
             tests/compiler/test_mechanics_intervention_court_v1.py \
             tests/compiler/test_canonical_socket_runtime_v1.py \
             tests/compiler/test_pose_depth_raster_v1.py \

@@ -482,8 +482,11 @@ def load_native_product_bundle_v2(
     b.validate()
     a_unet.to(device=device,dtype=param_dtype).eval()
     conditioner.to(device=device,dtype=param_dtype).eval()
-    alpha_head.to(device=device,dtype=param_dtype).eval()
-    task_heads.to(device=device,dtype=param_dtype).eval()
+    # Both alpha heads explicitly cast latent inputs to FP32 in their
+    # forward passes. Keeping the alpha-head convolutions FP32 is therefore
+    # REQUIRED for dtype parity with source training even on FP16 GPU.
+    alpha_head.to(device=device,dtype=torch.float32).eval()
+    task_heads.to(device=device,dtype=torch.float32).eval()
     return RSSvNextPinnedNativeSDXLMVBundleV2(
         model=model,
         checkpoint_sha256=expected_sha256,

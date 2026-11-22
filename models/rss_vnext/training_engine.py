@@ -3111,11 +3111,19 @@ class RSSvNextStructuralTrainer:
         layered = batch.flexicubes_layers is not None
         hybrid_mode = self.product_hybrid_open_policy is not None
         schema = self.model.cfg.semantic_role_schema()
+        multi_hybrid = hybrid_mode and layered and len(layers) > 2
         if hybrid_mode and (
-            not layered or len(layers)!=2
-            or layers[-1].name!=self.product_hybrid_open_policy.open_layer_name
-            or tuple(layers[-1].keep_roles)
-                !=self.product_hybrid_open_policy.open_presentation_roles
+            not layered or not 2 <= len(layers) <= 16
+            or any(
+                tuple(spec.keep_roles)
+                != self.product_hybrid_open_policy.open_presentation_roles
+                for spec in layers[1:]
+            )
+            or (multi_hybrid and (
+                self.product_hybrid_open_policy.max_open_components
+                    < len(layers) - 1
+                or self.component_udf_weight <= 0
+            ))
             or teacher.native_face_layer_samples is None
             or teacher.native_open_boundary is None
             or not isinstance(
@@ -3123,13 +3131,14 @@ class RSSvNextStructuralTrainer:
             )
             or not batch.component_udf_source_teacher.independently_complete_inventory
             or batch.component_udf_source_teacher.source_asset_sha256
-                !=teacher.source_asset_sha256
-            or not bool((
+                != teacher.source_asset_sha256
+            or int((
                 batch.component_udf_source_teacher.source_component_open_kind
-                == KIND_OPEN
-            ).any())
+                    == KIND_OPEN
+            ).sum()) < len(layers) - 1
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+
         if (
             not isinstance(layers,tuple)
             or not all(isinstance(v,RSSvNextSemanticLayerSpec) for v in layers)

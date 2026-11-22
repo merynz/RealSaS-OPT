@@ -45,7 +45,7 @@ are rendering implementation details, not independent editable object IDs.
 | Attachments | Canonical anchors, held/holder face candidate model, socket transforms, controlled grip operators; **no proximity-only source truth** | **OPEN_P0:** learn/prove sword-to-hand grip, wing root/body host and cloth shoulder pin from addressed source and/or explicit artist-approved policy; preserve instance & host ownership through editor and .rss |
 | Mechanics | Canonical Rig/Skin rest/control solver, runtime FK/IK and optional joint/surface XPBD can execute on the same M*; native pose bridge exists | **OPEN_P0:** explicit policy/admission for automatic/artist-authored garment & wing domains, collision/contact source authority, moving body/cloth tests. PR #561 is optional swept-BVH/edge CCD enhancement, NOT the basic missing XPBD solver |
 | Motion | `product.motion` v2 accepts imported control clip or explicit joint retarget mapping, else REST_HOLD. No learned motion release | **OPEN_P0:** learned/artist-semantic auxiliary control ownership and believable clip blending remain. NEW `humanoid_explicit_wing_descent_motion_v1.py` authors explicit ROOT vertical descent and two FK wing flaps as existing `ControlMotionClipProposalIR` input, and `rss_vnext_motion_xpbd_native_playback_v1.py` plays canonical motion through live XPBD to native 8-view pose. This is *mechanical integration only*, not trained flap/anatomical source contact |
-| Graphics | `product.graphics` compiles same H(x) graphics candidates, source RGB/UV atlas, canonical mesh/skin and 8 virtual render views; C++ native pose/texture/graphics consumer | **OPEN_P0:** source appearance, occlusion/hidden-reveal, layer penetration, UV/render parity on moving character with cloth/wing; no editable-drawable-learning dependency |
+| Graphics | `product.graphics` compiles same H(x) graphics candidates, **two original-source RGB/UV atlas layers**, neural H(x) vertex RGB fallback, canonical mesh/skin and 8 virtual render views; C++ native pose/texture/graphics consumer | **OPEN_P0:** Stage B six generated RGB views are **NOT projected into the final UV atlas as texture donors**. A distinct generated-only donor path with virtual camera depth, multi-view confidence, source-vs-generated provenance and no overwrite of original pixels is needed; also source appearance/occlusion/hidden-reveal, clothing penetration and moving native UV/render parity. No editable-drawable-learning dependency |
 | ProductProof | Role checks and exact CAS/lineage replay; FAIL-closed criteria for source pose, pixel, contact, native parity, edit consequences and model release | **OPEN_P0:** real unseen full-pipeline subject, GPU trained checkpoints, independently verified edits and persistent .rss roundtrip |
 | Studio/site | Source/editor exists in branch/PR #445, platform gateway and motion controls tested separately | **OPEN_P0:** reconcile candidate site branch with current private `main`, no mock compile; persist component/instance selection (not transient graphical fragments) |
 
@@ -124,3 +124,21 @@ category/component ownership and auxiliary host/skin; (3) canonical
 wing flap/root descent controller + cloth XPBD motion/Graphics consequence;
 (4) real multi-layer 2D appearance and native 8-view parity;
 (5) source-native, trained and unseen ProductProof/Studio.
+
+## Newly detected missing producer-consumer edge: Stage B RGB → Graphics UV
+
+`product.shape` persists Stage B six generated RGBA and normal maps as typed
+`RealSaS.RSSvNextGeneratedConditioningViews`. The current active
+`product.graphics` invokes `compile_rss_vnext_uv_texture_atlas_v1`
+with **only** two original source image-plane candidates plus same-H vertex
+RGB logits. The atlas documentation and code explicitly leave uncovered
+source texels UNKNOWN; no Stage B generated-view camera donor is consumed.
+
+This is a genuine **OPEN_P0** for source-faithful animated unseen sides, not
+a reason to mislabel Stage B pixels as truth. Required closure: generated
+view RGB/alpha and normal → source-independent virtual-camera projection onto
+M* with z-buffer/tie handling, per-face confidence and explicit provenance →
+separate generated-inferred texture candidate, original pixel priority and
+multi-view consistency → canonical UV and native 8-view replay. If Stage B
+pretrained task weights are not yet trained, test only the typed transport and
+negative cases; no unearned appearance accuracy claims.

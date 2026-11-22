@@ -117,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           command -v rclone >/dev/null
-          rclone listremotes | grep -Fx 'gdrive:'
+          rclone listremotes | grep -Fx "${RCLONE_REMOTE}:"
           INDEX="$OUTPUT_ROOT/CORPUS370_GLTF2_SOURCE_RIG_ANIMATION_SWEEP_V1.json"
           SHA="$(sha256sum "$INDEX" | awk '{print $1}')"
           rclone copyto "$INDEX" "$RCLONE_REMOTE:corpus370_authority_v2/CORPUS370_GLTF2_SOURCE_RIG_ANIMATION_SWEEP_V1_${SHA}.json" --checksum --progress

@@ -1,0 +1,34 @@
+name: Pieta V6 Private Source Bundle (one-shot)
+on:
+  push:
+    branches: [feat/pieta-capacity-truth-v1-20261122]
+    paths:
+      - tools/training/build_private_source_bundle_v1.py
+      - .github/workflows/pieta_private_source_bundle_v1.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source_snapshot:
+    if: github.repository == 'merynz/RealSaS-OPT'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: false
+          submodules: false
+          fetch-depth: 1
+      - name: Build pinned source-only archive; no secrets
+        run: python tools/training/build_private_source_bundle_v1.py . /tmp/busted-source-package
+      - name: Upload short-retention ZIP for private Drive handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: busted-pieta-v6-private-source-bundle
+          path: |
+            /tmp/busted-source-package/BUSTED_PIETA_PRIVATE_RUNTIME_SOURCE_V6.zip
+            /tmp/busted-source-package/BUSTED_PIETA_PRIVATE_RUNTIME_SOURCE_V6.receipt.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

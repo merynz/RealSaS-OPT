@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 import numpy as np
 
-TOOL=Path(__file__).resolve().parent/'first328_native_truth_foundry_v1.py'
+TOOL=Path(__file__).resolve().parents[2]/'tools'/'corpus'/'first328_native_truth_foundry_v1.py'
 _spec=importlib.util.spec_from_file_location('first328_native_truth_foundry_v1',TOOL)
 module=importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(module)
@@ -32,6 +32,17 @@ class First328NativeTests(unittest.TestCase):
         self.assertAlmostEqual(float(np.sum(bary[0,0])),1.0,places=6)
         np.testing.assert_allclose(tex[0,0],bary[0,0,1:3],atol=1e-6)
         self.assertTrue(np.isinf(depth[3,3]))
+
+
+    def test_scene_graph_never_promoted_without_bound_original_hash(self):
+        scene={'source_id':'SK190','source_archive_sha256':'a'*64,
+               'source_scene':{'verified_archive':True,'graph':{'nodes':[{'name':'Bone'}]}}}
+        mismatch=module.scene_authority(scene,'SK190','b'*64)
+        self.assertFalse(mismatch['original_scene_verified'])
+        self.assertIsNone(mismatch['source_scene'])
+        matching=module.scene_authority(scene,'SK190','a'*64)
+        self.assertTrue(matching['original_scene_verified'])
+        self.assertEqual(matching['source_scene']['graph']['nodes'][0]['name'],'Bone')
 
     def test_exact_source_triangle_part_domain_and_skin(self):
         with tempfile.TemporaryDirectory() as tmp:

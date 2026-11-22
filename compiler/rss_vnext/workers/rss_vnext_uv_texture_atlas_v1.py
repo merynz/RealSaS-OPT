@@ -30,6 +30,7 @@ from .rss_vnext_source_rgb_projection_candidate_v1 import (
 
 SCHEMA = "RealSaS.RSSvNext.MeshUVTextureAtlasCandidate.v1"
 SEMANTIC_SCHEMA = "RealSaS.RSSvNext.MeshUVTextureAtlasCandidate.v2"
+GENERATED_SCHEMA = "RealSaS.RSSvNext.MeshUVTextureAtlasCandidate.v3"
 ROLE_MIN_WIN_PROB = 0.5
 ROLE_MIN_MARGIN = 0.1
 ARTIFACT_TYPE = "RealSaS.RSSvNextMeshUVTextureAtlasCandidate"
@@ -49,6 +50,12 @@ _KEYS = frozenset({
     "neural_rgb_candidate_rgba_u8",
     "neural_rgb_candidate_mask_u8",
     "neural_rgb_log_uncertainty_f16",
+})
+_GENERATED_KEYS = frozenset({
+    "generated_rgb_candidate_rgba_u8",
+    "generated_rgb_candidate_mask_u8",
+    "generated_rgb_candidate_confidence_u8",
+    "generated_rgb_candidate_view_u8",
 })
 _ROLE_KEYS = frozenset({
     "face_presentation_role_probabilities_f32",
@@ -79,7 +86,11 @@ def _packing(number_of_faces: int, max_face_samples: int):
 def _archive(arrays: dict[str, np.ndarray]) -> bytes:
     out = io.BytesIO()
     with ZipFile(out, "w") as archive:
-        if set(arrays) not in (_KEYS, _KEYS | _ROLE_KEYS):
+        if set(arrays) not in (
+            _KEYS, _KEYS | _ROLE_KEYS,
+            _KEYS | _GENERATED_KEYS,
+            _KEYS | _ROLE_KEYS | _GENERATED_KEYS,
+        ):
             raise RuntimeError("TEXTURE_ATLAS_ARRAY_SCHEMA")
         for name, array in sorted(arrays.items()):
             if array.dtype.hasobject:
@@ -101,6 +112,10 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     graphics_scene_content_sha256: str | None = None,
     presentation_role_vertex_logits: np.ndarray | None = None,
     presentation_role_schema_id: str | None = None,
+    generated_view_rgba: np.ndarray | None = None,
+    generated_virtual_cameras: np.ndarray | None = None,
+    generated_views_content_sha256: str | None = None,
+    generated_source_binding_sha256: str | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     validate_canonical_mesh_domain_v1(mesh)
     if mesh.mesh_lineage_hash != canonical_mesh_lineage_hash_v1(mesh):
@@ -114,6 +129,22 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         or original["mesh_face_count"] != face_count
     ):
         raise RuntimeError("TEXTURE_ATLAS_SOURCE_SAMPLE_MESH_DRIFT")
+    has_generated_rgb = generated_view_rgba is not None
+    if has_generated_rgb:
+        if (
+            generated_virtual_cameras is None
+            or type(generated_views_content_sha256) is not str
+            or len(generated_views_content_sha256) != 64
+            or any(c not in "0123456789abcdef"
+                   for c in generated_views_content_sha256)
+            or generated_source_binding_sha256 != original["source_binding_sha256"]
+        ):
+            raise RuntimeError("TEXTURE_ATLAS_GENERATED_CAS_OR_SOURCE_BINDING")
+    elif any(value is not None for value in (
+        generated_virtual_cameras, generated_views_content_sha256,
+        generated_source_binding_sha256,
+    )):
+        raise RuntimeError("TEXTURE_ATLAS_GENERATED_INPUT_PAIR_REQUIRED")
     has_neural_field = graphics_vertex_logits is not None
     if has_neural_field:
         graphics_vertex_logits = np.asarray(graphics_vertex_logits)
@@ -270,10 +301,38 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         np.add.at(counts, (sample_faces, sample_views.astype(np.int32)), 1)
         both = (has_color[0] == 1) & (has_color[1] == 1)
         conflicts[both] = np.any(texture[0, both] != texture[1, both], axis=-1)
+    generated_candidate = {}
+    generated_metrics = {}
+    if has_generated_rgb:
+        from .rss_vnext_generated_rgb_uv_donor_v1 import (
+            project_generated_views_to_canonical_uv_v1,
+        )
+        generated_candidate, generated_metrics = (
+            project_generated_views_to_canonical_uv_v1(
+                vertex_xyz=np.asarray([row.P for row in mesh.vertices],
+                                      dtype=np.float64),
+                face_indices=face_indices,
+                charts=charts,
+                source_mask=has_color,
+                generated_rgba=generated_view_rgba,
+                generated_cameras=generated_virtual_cameras,
+            )
+        )
     n_known = [int(has_color[i].sum()) for i in range(2)]
     n_conflicts = int(conflicts.sum())
     manifest = {
-        "schema": SEMANTIC_SCHEMA if has_presentation_roles else SCHEMA,
+        "schema": (
+            GENERATED_SCHEMA if has_generated_rgb
+            else SEMANTIC_SCHEMA if has_presentation_roles else SCHEMA
+        ),
+        "generated_rgb_uv_donor_present": bool(has_generated_rgb),
+        "generated_views_content_sha256": (
+            generated_views_content_sha256 if has_generated_rgb else None
+        ),
+        "generated_views_are_original_observations": False,
+        "generated_rgb_never_overwrites_original_texels": True,
+        "generated_rgb_cannot_mint_source_visibility": True,
+        **generated_metrics,
         "semantic_role_sublayer_is_model_candidate_not_source_truth": bool(has_presentation_roles),
         "semantic_role_sublayer_never_overrides_original_rgba": True,
         "semantic_role_sublayer_does_not_assert_visibility_or_draw_order": True,
@@ -361,6 +420,8 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         "neural_rgb_candidate_mask_u8": neural_mask,
         "neural_rgb_log_uncertainty_f16": neural_log_uncertainty,
     }
+    if has_generated_rgb:
+        arrays.update(generated_candidate)
     if has_presentation_roles:
         arrays["face_presentation_role_probabilities_f32"] = np.ascontiguousarray(
             face_role_probs, dtype="<f4",
@@ -380,10 +441,18 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
         with ZipFile(io.BytesIO(blob)) as archive:
             records = archive.infolist()
             if (
-                len(records) not in (len(_KEYS), len(_KEYS | _ROLE_KEYS))
+                len(records) not in (
+                    len(_KEYS), len(_KEYS | _ROLE_KEYS),
+                    len(_KEYS | _GENERATED_KEYS),
+                    len(_KEYS | _ROLE_KEYS | _GENERATED_KEYS),
+                )
                 or {r.filename for r in records} not in (
-                    {key + ".npy" for key in _KEYS},
-                    {key + ".npy" for key in (_KEYS | _ROLE_KEYS)},
+                    {key + ".npy" for key in keys}
+                    for keys in (
+                        _KEYS, _KEYS | _ROLE_KEYS,
+                        _KEYS | _GENERATED_KEYS,
+                        _KEYS | _ROLE_KEYS | _GENERATED_KEYS,
+                    )
                 )
                 or any(r.file_size > 96 * 1024 * 1024 or r.compress_type != ZIP_DEFLATED
                        for r in records)
@@ -391,16 +460,30 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
             ):
                 raise RuntimeError("TEXTURE_ATLAS_REOPEN_ARCHIVE_DOMAIN")
         with np.load(io.BytesIO(blob), allow_pickle=False) as archive:
-            if set(archive.files) not in (_KEYS, _KEYS | _ROLE_KEYS):
+            if set(archive.files) not in (
+                _KEYS, _KEYS | _ROLE_KEYS,
+                _KEYS | _GENERATED_KEYS,
+                _KEYS | _ROLE_KEYS | _GENERATED_KEYS,
+            ):
                 raise RuntimeError("TEXTURE_ATLAS_REOPEN_ARCHIVE_KEYS")
             arrays = {k: archive[k] for k in sorted(archive.files)}
         meta = json.loads(arrays["manifest_utf8"].tobytes().decode("utf-8"))
     except (UnicodeDecodeError, KeyError, ValueError, OSError) as exc:
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_PARSE_ERROR") from exc
-    if type(meta) is not dict or meta.get("schema") not in (SCHEMA, SEMANTIC_SCHEMA):
+    if type(meta) is not dict or meta.get("schema") not in (
+        SCHEMA, SEMANTIC_SCHEMA, GENERATED_SCHEMA,
+    ):
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_MANIFEST_SCHEMA")
-    has_roles = meta["schema"] == SEMANTIC_SCHEMA
-    if set(arrays) != (_KEYS | _ROLE_KEYS if has_roles else _KEYS):
+    has_generated = meta["schema"] == GENERATED_SCHEMA
+    has_roles = (
+        meta["schema"] == SEMANTIC_SCHEMA
+        or (has_generated and meta.get(
+            "semantic_role_sublayer_is_model_candidate_not_source_truth"
+        ) is True)
+    )
+    expected = (_KEYS | (_ROLE_KEYS if has_roles else frozenset())
+                | (_GENERATED_KEYS if has_generated else frozenset()))
+    if set(arrays) != expected:
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_SEMANTIC_ARRAY_SCHEMA")
     n = meta.get("face_count")
     shape = meta.get("atlas_size")
@@ -458,6 +541,42 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
         ) is not has_roles
     ):
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_DTYPE_OR_FALSE_AUTHORITY")
+    if has_generated:
+        from_generated = arrays["generated_rgb_candidate_rgba_u8"]
+        known_generated = arrays["generated_rgb_candidate_mask_u8"]
+        confidence = arrays["generated_rgb_candidate_confidence_u8"]
+        source_view = arrays["generated_rgb_candidate_view_u8"]
+        if (
+            from_generated.shape != (h, w, 4)
+            or from_generated.dtype != np.uint8
+            or known_generated.shape != (h, w)
+            or known_generated.dtype != np.uint8
+            or confidence.shape != (h, w)
+            or confidence.dtype != np.uint8
+            or source_view.shape != (h, w)
+            or source_view.dtype != np.uint8
+            or not np.isin(known_generated, (0, 1)).all()
+            or np.any(from_generated[known_generated == 0] != 0)
+            or np.any(confidence[known_generated == 0] != 0)
+            or np.any(source_view[known_generated == 0] != 255)
+            or np.any(source_view[known_generated == 1] > 5)
+            or np.any(confidence[known_generated == 1] < 1)
+            or np.any(known_generated &
+                      (m[0].astype(bool) | m[1].astype(bool)))
+            or meta.get("generated_rgb_uv_donor_present") is not True
+            or meta.get("generated_views_are_original_observations") is not False
+            or meta.get("generated_rgb_never_overwrites_original_texels") is not True
+            or meta.get("generated_rgb_cannot_mint_source_visibility") is not True
+            or meta.get("generated_texels_are_predicted_not_observed") is not True
+            or meta.get("generated_rgb_texture_surface_ownership_qualified") is not False
+            or meta.get("generated_rgb_source_presentation_parity_qualified") is not False
+            or meta.get("generated_view_candidate_texels") != int(known_generated.sum())
+            or type(meta.get("generated_views_content_sha256")) is not str
+            or len(meta["generated_views_content_sha256"]) != 64
+        ):
+            raise RuntimeError("TEXTURE_ATLAS_REOPEN_GENERATED_FALSE_AUTHORITY_OR_ABI")
+    elif meta.get("generated_rgb_uv_donor_present") not in (None, False):
+        raise RuntimeError("TEXTURE_ATLAS_REOPEN_GENERATED_SCHEMA_REQUIRED")
     if has_roles:
         probs = arrays["face_presentation_role_probabilities_f32"]
         roles = arrays["face_presentation_role_primary_u8"]

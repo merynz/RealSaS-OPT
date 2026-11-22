@@ -1,4 +1,4 @@
-name: BUSTED Actions Storage Audit (one-shot)
+name: BUSTED Actions Selective Artifact GC (one-shot)
 on:
   push:
     branches:
@@ -16,9 +16,9 @@ permissions:
   actions: write
 jobs:
   audit:
-    if: github.repository == 'merynz/RealSaS-OPT'
+    if: github.repository == 'merynz/RealSaS-OPT' && github.event_name == 'push' && github.ref == 'refs/heads/ops/actions-storage-housekeeping-20261122'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Inspect account repository artifact and run retention (no changes)
@@ -94,4 +94,5 @@ jobs:
       - name: Delete only redundant single-m-caa-main-evidence CI bundles
         env:
           GH_TOKEN: ${{ github.token }}
+          BUSTED_PRUNE_APPLY: 'YES'
         run: python tools/ci/actions_storage_prune_v1.py

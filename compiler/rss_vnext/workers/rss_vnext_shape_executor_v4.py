@@ -570,6 +570,27 @@ def execute_rss_vnext_shape_capability_v4(
     bundle = getattr(model, "_pinned_neural_bundle", None)
     if bundle is None or bundle.checkpoint_sha256 != checkpoint["content_sha256"]:
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_SINGLE_NEURAL_BUNDLE_REQUIRED")
+    from models.rss_vnext.realsas_product_neural_bundle_v1 import (
+        RSSvNextPinnedNeuralBundleV1,
+    )
+    from models.rss_vnext.realsas_product_neural_bundle_v2 import (
+        RSSvNextPinnedNativeSDXLMVBundleV2,
+    )
+    if type(bundle) not in (
+        RSSvNextPinnedNeuralBundleV1,RSSvNextPinnedNativeSDXLMVBundleV2,
+    ):
+        raise RuntimeError("RSS_VNEXT_SHAPE_V4_UNKNOWN_GENERATOR_ABI")
+    required_backend=(request.get("goal_parameters") or {}).get(
+        "required_generation_backend",
+    )
+    native_requested="RealSaS.RSSvNext.SDXLMVAdapterPairedConstruction.v2"
+    old_backend="RealSaS.RSSvNext.PairedTwoStageConstruction.v1"
+    if required_backend is not None and (
+        required_backend not in (native_requested,old_backend)
+        or (required_backend==native_requested)
+            !=isinstance(bundle,RSSvNextPinnedNativeSDXLMVBundleV2)
+    ):
+        raise RuntimeError("RSS_VNEXT_SHAPE_V4_GENERATION_BACKEND_RELEASE_MISMATCH")
     hybrid_open_policy,hybrid_signed_layer=(
         _raw_shape_hybrid_open_policy_v1(metadata,model)
     )
@@ -693,6 +714,12 @@ def execute_rss_vnext_shape_capability_v4(
         "two_stage_checkpoint_binding_sha256": (
             construction.construction.construction_checkpoint_binding_sha256
         ),
+        "generation_backend_abi": construction.generation_backend_abi,
+        "native_stage_ab_checkpoint_pair": (
+            construction.generation_backend_abi
+            == "RealSaS.RSSvNext.SDXLMVAdapterPairedConstruction.v2"
+        ),
+        "generated_texture_cameras_are_original": False,
         "derived_conditioning_sha256": construction.derived_conditioning_sha256,
         "scene_content_sha256": scene_ref["content_sha256"],
         "unified_model_config_content_sha256": config_ref["content_sha256"],
@@ -728,6 +755,8 @@ def execute_rss_vnext_shape_capability_v4(
             "mode": "TWO_UNCALIBRATED_ORIGINAL_IMAGES_TO_GENERATED_H",
             "source_binding_sha256": source_object.source_binding_sha256,
             "unified_checkpoint_sha256": checkpoint["content_sha256"],
+            "generation_backend_abi": construction.generation_backend_abi,
+            "native_generation_pretrained_quality_qualified": False,
             "original_camera_calibrated": False,
             "source_visibility_qualified": False,
             "native_parity_qualified": False,

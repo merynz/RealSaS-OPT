@@ -17,6 +17,7 @@ on:
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
       - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
       - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
+      - "tests/compiler/test_canonical_component_surface_topology_v1.py"
       - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp"
       - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
       - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
@@ -59,6 +60,7 @@ on:
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
       - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
       - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
+      - "tests/compiler/test_canonical_component_surface_topology_v1.py"
       - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp"
       - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
       - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
@@ -135,6 +137,7 @@ jobs:
             tests/compiler/test_rss_vnext_source_rgb_projection_candidate_v1.py \
             tests/compiler/test_rss_vnext_uv_texture_atlas_v1.py \
             tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py \
+            tests/compiler/test_canonical_component_surface_topology_v1.py \
             tests/compiler/test_rss_vnext_same_h_neural_texture_v1.py \
             tests/compiler/test_rss_vnext_native_uv_presentation_v1.py \
             tests/compiler/test_rss_vnext_native_preview_package_v1.py \

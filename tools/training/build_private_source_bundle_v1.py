@@ -131,6 +131,7 @@ def build(repo: Path, output_dir: Path) -> dict:
         "a100_40gb_gpu_trial_enabled":True,
         "minimum_gpu_vram_guard_gib":38.0,
         "runtime_gpu_peak_must_be_measured":True,
+        "pieta_sparse_mira_product_codec_identity_import": "models.mira.skin_fsq_codec_v6",
     }
     (output_dir/RECEIPT).write_text(json.dumps(receipt,indent=2,sort_keys=True)+"\n",encoding="utf-8")
     print("BUSTED_PRIVATE_SOURCE_SNAPSHOT_READY",json.dumps(receipt,sort_keys=True))

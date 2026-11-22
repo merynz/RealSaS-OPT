@@ -71,3 +71,4 @@ jobs:
         with:
           name: single-m-caa-main-evidence
           path: evidence/
+          retention-days: 3

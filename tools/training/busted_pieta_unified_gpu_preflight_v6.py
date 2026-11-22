@@ -71,8 +71,13 @@ def _inputs(inference_zip: Path, device: torch.device):
             or obs.get("observed_views")!=["front","back"]
             or obs.get("teacher_fields_allowed_in_model_forward")!=[]):
             raise RuntimeError("PIETA_GPU_2VIEW_CONTRACT_DRIFT")
+        views=obs.get("views")
+        if (not isinstance(views,list) or len(views)!=2
+            or [row.get("name") if isinstance(row,dict) else None for row in views]
+               != ["front","back"]):
+            raise RuntimeError("PIETA_GPU_EXACT_TWO_OBSERVED_VIEW_ROWS_REQUIRED")
         images=[];cameras=[]
-        for row in obs["views"]:
+        for row in views:
             name=row["name"]
             if name not in ("front","back") or row["filename"]!=name+".png":
                 raise RuntimeError("PIETA_GPU_VIEW_ADDRESS_DRIFT")

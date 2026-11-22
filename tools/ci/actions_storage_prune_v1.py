@@ -28,12 +28,14 @@ MAX_DELETIONS_PER_RUN = 400
 #    fingerprint 4646f5d0c48aba06e70ba2b30e144a29d0bfd62f05d9e326fdcdca93ec9a9a36.
 #    GitHub artifact 13052066052 is backed up in four verified Drive chunks.
 #    Archive folder ID: 1jqSKmJo6izlCncxZ8Si-pM6oQW-M85NS.
+# Additional 5 CAA bundles: all full ZIPs independently SHA-256 readback verified
+# in Drive; CAA_ACTIONS_ARCHIVE_HASHES_20261122.json records exact hashes.
 # Additional 22 artifacts: the two Corpus370 raw-output ZIPs are SHA-256
 # round-trip verified in Drive as four chunks each, and all 20 KayKit ZIPs
 # were separately uploaded to Drive and independently SHA-256 readback verified.
 # Full receipts in Drive folder, KAYKIT_ACTIONS_ARCHIVE_HASHES_20261122.json.
 # This exact allowlist is not a prefix, pattern, or automatic source deletion.
-VERIFIED_ARCHIVED_SOURCE_ARTIFACTS = {
+VERIFIED_ARCHIVED_ARTIFACTS = {
     13141124436: ("corpus370-platform-family-input-v2-41437904708", 1639177896),
     13051242197: ("post139-recovered-source-quaternius-sci-fi-essentials-a56d3b48831b79574e246afefabbfe1215e210b5", 334607952),
     13047439261: ("post139-recovered-source-quaternius-sci-fi-essentials-24e977da7b3bfe23e6af890d5951d5fb473748ac", 334607952),
@@ -41,6 +43,11 @@ VERIFIED_ARCHIVED_SOURCE_ARTIFACTS = {
     13052066052: ("post139-recovered-source-quaternius-universal-base-characters-a56d3b48831b79574e246afefabbfe1215e210b5", 258214924),
     13047244741: ("post139-recovered-source-quaternius-universal-base-characters-24e977da7b3bfe23e6af890d5951d5fb473748ac", 258214924),
     13047224159: ("post139-recovered-source-quaternius-universal-base-characters-8413c64c270460cd008aad702615c6c9eb450ecb", 258214924),
+    14713111831: ("single-m-caa-main-evidence", 20652023),
+    14659999841: ("single-m-caa-main-evidence", 20650307),
+    14652920170: ("single-m-caa-main-evidence", 20650199),
+    14652514958: ("single-m-caa-main-evidence", 20650196),
+    14624916562: ("single-m-caa-main-evidence", 20649244),
     13105573199: ("corpus370-gltf2-source-rig-animation-v1-41361264319", 315600067),
     13150010487: ("corpus370-truth-observation-41455683161", 256477924),
     13056970064: ("kaykit-free-kaykit-resource-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 17197902),
@@ -150,7 +157,7 @@ def main():
         if a.get("name") != expected[0] or a.get("size_in_bytes") != expected[1]:
             raise RuntimeError("STORAGE_ARCHIVE_ATTESTATION_MISMATCH:" + str(a.get("id")))
         age=(now-dt.datetime.fromisoformat(a["created_at"].replace("Z","+00:00"))).total_seconds()/86400
-        if not a.get("expired",False) and age>=7:
+        if not a.get("expired",False) and age >= (1 if a.get("name") == "single-m-caa-main-evidence" else 7):
             candidates.append(a)
     print("VERIFIED_ARCHIVED_SOURCE_IDS",len(VERIFIED_ARCHIVED_SOURCE_ARTIFACTS))
     candidates.sort(key=lambda a:a["created_at"])

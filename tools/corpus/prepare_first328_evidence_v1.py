@@ -219,17 +219,35 @@ def derive_families(source: dict, court: dict | None, scene: dict | None,
         set_family("rights", CANDIDATE, rights["decision"],
                    "RECHECK_EXPLICIT_FLAG_OR_FETCH_PUBLISHER_LICENSE")
     if scene:
-        source_graph = scene.get("source_scene", {}).get("graph", {})
-        archive = scene.get("source_scene", {}).get("archive_address", {})
-        if archive.get("archive_sha256") == scene.get("source_archive_sha256"):
+        # A scene report can be structurally valid even when original ZIP
+        # verification failed. SK195, U710, U716 legitimately store JSON
+        # null for source_scene.graph and source_scene.archive_address.
+        # Their numeric evidence is useful, but no verified-source claim
+        # may be derived from these absent original-archive fields.
+        source_scene = scene.get("source_scene")
+        source_scene = source_scene if isinstance(source_scene, dict) else {}
+        source_graph = source_scene.get("graph")
+        source_graph = source_graph if isinstance(source_graph, dict) else {}
+        archive = source_scene.get("archive_address")
+        archive = archive if isinstance(archive, dict) else {}
+        archive_sha = archive.get("archive_sha256")
+        verified_archive = source_scene.get("verified_archive") is True
+        if (verified_archive and isinstance(archive_sha, str)
+                and len(archive_sha) == 64
+                and archive_sha == scene.get("source_archive_sha256")):
             set_family("source_bytes", OBSERVED, "SOURCE_ARCHIVE_SHA256_BOUND",
                        "PRESERVE_ORIGINAL_SOURCE_ARCHIVE")
-        if scene.get("status", "").startswith("SOURCE_SCENE_GRAPH_PARTITION_CANDIDATE"):
+        if (verified_archive and
+                str(scene.get("status") or "").startswith(
+                    "SOURCE_SCENE_GRAPH_PARTITION_CANDIDATE")):
             set_family("scene_entities", CANDIDATE,
                        "SCENE_GRAPH_PARTITION_AND_RIG_GROUPS",
                        "INDEPENDENT_ENTITY_MEMBERSHIP_AND_INDEXED_REPLAY")
-        canonical = scene.get("canonical_transform", {})
-        if canonical.get("canonical_zup_to_source") and canonical.get("source_to_canonical_zup"):
+        canonical = scene.get("canonical_transform")
+        canonical = canonical if isinstance(canonical, dict) else {}
+        if (verified_archive and canonical.get("reversible") is True
+                and canonical.get("canonical_zup_to_source")
+                and canonical.get("source_to_canonical_zup")):
             set_family("local_world_coordinate_frame", OBSERVED,
                        "INVERTIBLE_SOURCE_ZUP_FRAME", "VERIFY_SOURCE_CAMERA_FRAME")
         elif canonical:
@@ -253,23 +271,26 @@ def derive_families(source: dict, court: dict | None, scene: dict | None,
             set_family("closed_component_signed_sdf", CANDIDATE,
                        "SOURCE_COMPONENT_TOPOLOGY_CANDIDATES",
                        "PROVE_WATERTIGHT_OUTWARD_CLOSED_COMPONENT_AND_SIGN")
-            if any(p.get("declared_skin_index") is not None for p in parts):
+            if (verified_archive and any(
+                    isinstance(p, dict) and p.get("declared_skin_index") is not None
+                    for p in parts)):
                 set_family("inverse_bind_matrices", CANDIDATE,
                            "SOURCE_SKIN_LINKS_DECLARED",
                            "VERIFY_EXACT_IBMS_SOURCE_JOINT_ORDER")
                 set_family("vertex_skin_weights", CANDIDATE,
                            "SOURCE_SKIN_ARRAY_PRESENCE",
                            "VERIFY_NATIVE_DENSE_WEIGHTS_AND_ZERO_SUM_MASKS")
-        if scene.get("entity_candidates"):
+        if verified_archive and scene.get("entity_candidates"):
             set_family("rig_hierarchy_joint_order", CANDIDATE,
                        "NATIVE_SKIN_GROUPS_WITH_NODE_INDICES",
                        "SOURCE_JOINT_IDENTITY_AND_PARENT_ORDER_VERIFICATION")
-        if source_graph.get("animation_count", 0):
+        if verified_archive and source_graph.get("animation_count", 0):
             set_family("native_animation_clips", CANDIDATE,
                        "SOURCE_CLIP_INVENTORY",
                        "SOURCE_TIMEBASE_AND_POSE_REPLAY")
     if court:
-        fs = court.get("family_status", {})
+        fs = court.get("family_status")
+        fs = fs if isinstance(fs, dict) else {}
         if fs.get("geometry_source_indexed") == "SOURCE_INDEXED_VERIFIED":
             set_family("topology_indexed", OBSERVED,
                        "SOURCE_FACE_INDEX_WITNESS_VERIFIED",

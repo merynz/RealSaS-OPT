@@ -4,7 +4,7 @@ from __future__ import annotations
 
 All experts read the SAME live scene state. This is not a serial set of
 independent scene interpreters. The bounded Compiler, not this model, alone
-qualifies canonical mesh, rig, drawable and runtime-control authority.
+qualifies canonical mesh and component identities, rig, skin and runtime-control authority. Editable drawables are NOT a learned or released product unit.
 
 FRONT/BACK are the ONLY source observations. Auxiliary 6/8 latent hypotheses
 are explicitly predicted and are never appended to the observed image bank.

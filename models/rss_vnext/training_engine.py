@@ -3206,7 +3206,7 @@ class RSSvNextStructuralTrainer:
         if any(not isinstance(k,str) or not k for k in keys):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SIGNED_KEYS_INVALID")
         for layer_index,(layer,key) in enumerate(zip(layers,keys)):
-            is_open=hybrid_mode and layer_index==len(layers)-1
+            is_open=hybrid_mode and layer_index>=1
             signed=(
                 self.trusted_hybrid_open_source_registry.get(key)
                 if is_open else self.trusted_signed_source_registry.get(key)
@@ -3260,8 +3260,8 @@ class RSSvNextStructuralTrainer:
                     receipt=dict(native_receipt),
                 )
                 if (
-                    open_layers.numel()!=1
-                    or int(open_layers[0])!=layer_index
+                    not bool((open_layers == layer_index).any())
+                    or (multi_hybrid and open_layers.numel()!=len(layers)-1)
                 ):
                     raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_LAYER_HEM_SCOPE")
             elif (

@@ -151,7 +151,7 @@ def main():
             if not a.get("expired",False) and age>=MIN_AGE_DAYS:
                 candidates.append(a)
     for a in artifacts:
-        expected = VERIFIED_ARCHIVED_SOURCE_ARTIFACTS.get(a.get("id"))
+        expected = VERIFIED_ARCHIVED_ARTIFACTS.get(a.get("id"))
         if expected is None:
             continue
         if a.get("name") != expected[0] or a.get("size_in_bytes") != expected[1]:
@@ -159,7 +159,7 @@ def main():
         age=(now-dt.datetime.fromisoformat(a["created_at"].replace("Z","+00:00"))).total_seconds()/86400
         if not a.get("expired",False) and age >= (1 if a.get("name") == "single-m-caa-main-evidence" else 7):
             candidates.append(a)
-    print("VERIFIED_ARCHIVED_SOURCE_IDS",len(VERIFIED_ARCHIVED_SOURCE_ARTIFACTS))
+    print("VERIFIED_ARCHIVED_SOURCE_IDS",len(VERIFIED_ARCHIVED_ARTIFACTS))
     candidates.sort(key=lambda a:a["created_at"])
     print("BUSTED_STORAGE_PRUNE_ELIGIBLE",len(candidates))
     print("PRESERVED_ARTIFACTS",len(artifacts)-len(candidates))

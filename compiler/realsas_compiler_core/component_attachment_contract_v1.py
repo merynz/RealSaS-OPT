@@ -276,7 +276,7 @@ class ComponentAttachmentGraphV1:
             _require(socket.host_component_id in ids,
                      "COMPONENT_GRAPH_SOCKET_OWNER")
         _unique(self.attachments, "attachment_id", "COMPONENT_GRAPH_DUP_ATTACHMENT")
-        parent_of: dict[str, str] = {}
+        links_by_held: dict[str, list[AttachmentV1]] = {}
         for link in self.attachments:
             link.validate()
             _require(link.held_component_id in ids and
@@ -286,22 +286,46 @@ class ComponentAttachmentGraphV1:
             _require(socket_map[link.holder_socket_id].host_component_id
                      == link.holder_component_id,
                      "COMPONENT_GRAPH_SOCKET_HOST_MISMATCH")
-            # One active holder at a time in this v1 graph. Multi-anchor cloth
-            # uses pins within an edge, not two contradictory parent edges.
-            _require(link.held_component_id not in parent_of,
-                     "COMPONENT_GRAPH_MULTIPLE_HOLDERS_UNSUPPORTED")
-            parent_of[link.held_component_id] = link.holder_component_id
+            links_by_held.setdefault(link.held_component_id, []).append(link)
             if link.state == "COMPILER_QUALIFIED":
                 _require(socket_map[link.holder_socket_id].authority
                          in ("COMPILER_QUALIFIED", "ARTIST_DECLARED"),
                          "COMPONENT_GRAPH_UNQUALIFIED_SOCKET")
-        for held in parent_of:
-            seen: set[str] = set()
-            cursor = held
-            while cursor in parent_of:
-                _require(cursor not in seen, "COMPONENT_GRAPH_ATTACHMENT_CYCLE")
-                seen.add(cursor)
-                cursor = parent_of[cursor]
+        # One active holder at any given time. A sword may be moved from
+        # hand to back if its old and new bindings carry disjoint intervals.
+        # A timeless/unknown interval cannot be combined with another
+        # potential parent. Multi-anchor cloth uses pins within one edge.
+        for held, links in links_by_held.items():
+            if len(links) <= 1:
+                continue
+            _require(all(x.active_interval_seconds is not None for x in links),
+                     "COMPONENT_GRAPH_MULTIPLE_HOLDERS_UNSUPPORTED")
+            periods = sorted(x.active_interval_seconds for x in links)
+            _require(all(previous[1] <= current[0] for previous,current
+                         in zip(periods, periods[1:])),
+                     "COMPONENT_GRAPH_MULTIPLE_HOLDERS_UNSUPPORTED")
+        # Acyclic under the union of possible bindings is conservative:
+        # it prevents invalid control parent loops even if intervals differ.
+        links_by_parent = {k: {x.holder_component_id for x in values}
+                           for k,values in links_by_held.items()}
+        for held in links_by_parent:
+            stack = [(held, False)]
+            active: set[str] = set()
+            completed: set[str] = set()
+            while stack:
+                node, leaving = stack.pop()
+                if leaving:
+                    active.remove(node)
+                    completed.add(node)
+                    continue
+                _require(node not in active,
+                         "COMPONENT_GRAPH_ATTACHMENT_CYCLE")
+                if node in completed:
+                    continue
+                active.add(node)
+                stack.append((node, True))
+                for parent in links_by_parent.get(node, ()):
+                    stack.append((parent, False))
         # A structural validator cannot certify the real-world authority of
         # arbitrary caller-supplied digests. External Compiler/Foundry judges
         # must separately grant admissions; this proposal must never self-grant.

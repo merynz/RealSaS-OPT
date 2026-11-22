@@ -38,7 +38,7 @@ from models.axis.rig_program_model_v6 import (
 SCHEMA = "BUSTED.PietaUnifiedGPUArchitectureSmoke.v6"
 SOURCE_ID = "SK190"
 ONE_COMPONENT = 3  # 3242 authentic vertices / 3949 authentic source faces
-MIN_GPU_TOTAL_GIB = 60.0
+MIN_GPU_TOTAL_GIB = 38.0  # A100-40GB *candidate*; true peak is measured by the smoke
 
 
 def _sha_file(path: Path) -> str:
@@ -237,7 +237,7 @@ def run(args):
     gpu=torch.device("cuda:0")
     total_gib=torch.cuda.get_device_properties(gpu).total_memory/1024**3
     if total_gib<MIN_GPU_TOTAL_GIB:
-        raise RuntimeError("PIETA_GPU_SMOKE_REQUIRES_60_GIB_OR_MORE_FOR_FULL_495_CAUSAL_AXIS")
+        raise RuntimeError("PIETA_GPU_SMOKE_REQUIRES_38_GIB_OR_MORE_FOR_FULL_495_CAUSAL_AXIS")
     torch.manual_seed(20261122)
     source=load_pieta_v4_sparse_source(args.teacher_npz,args.manifest,args.capacity_receipt)
     xyz,faces,idx,w,v0,v1=_source_teacher_arrays(source,ONE_COMPONENT,args.teacher_npz)
@@ -341,6 +341,9 @@ def run(args):
         "schema":SCHEMA,"source_id":SOURCE_ID,
         "kind":"REAL_SOURCE_TEACHER_FORCED_SINGLE_STEP_GPU_SMOKE_NOT_OVERFIT",
         "gpu":torch.cuda.get_device_name(gpu),"gpu_total_gib":round(total_gib,2),
+        "gpu_minimum_gib_trial_guard":MIN_GPU_TOTAL_GIB,
+        "gpu_40gb_support_known_prior_to_this_run":False,
+        "source_full_495_joint_axis_40gb_trial_without_architecture_downscale":True,
         "gpu_peak_allocated_mib":round(torch.cuda.max_memory_allocated()/2**20,2),
         "gpu_peak_reserved_mib":round(torch.cuda.max_memory_reserved()/2**20,2),
         "wall_seconds":round(elapsed,3),"optimizer_steps":1,"fit_epochs":0,

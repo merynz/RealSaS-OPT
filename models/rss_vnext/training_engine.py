@@ -3150,44 +3150,47 @@ class RSSvNextStructuralTrainer:
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_TARGET_OR_LAYER_DRIFT")
         if layered:
+            signed_count = 1 if hybrid_mode else len(layers)
+            open_keys = (
+                batch.product_hybrid_open_source_admission_keys
+                if multi_hybrid else
+                ((batch.product_hybrid_open_source_admission_key,)
+                 if hybrid_mode else ())
+            )
             if (
-                not 2 <= len(layers) <= schema.count
-                or not isinstance(batch.flexicubes_signed_layer_admission_keys,tuple)
-                or len(batch.flexicubes_signed_layer_admission_keys)!=(
-                    len(layers)-(1 if hybrid_mode else 0)
-                )
-                or len(set(batch.flexicubes_signed_layer_admission_keys))!=(
-                    len(layers)-(1 if hybrid_mode else 0)
-                )
-                or (hybrid_mode and
-                    not batch.product_hybrid_open_source_admission_key)
-                or (not hybrid_mode and
-                    batch.product_hybrid_open_source_admission_key)
+                not 2 <= len(layers) <= (16 if hybrid_mode else schema.count)
+                or not isinstance(batch.flexicubes_signed_layer_admission_keys, tuple)
+                or len(batch.flexicubes_signed_layer_admission_keys) != signed_count
+                or len(set(batch.flexicubes_signed_layer_admission_keys)) != signed_count
+                or (hybrid_mode and len(open_keys) != len(layers) - 1)
+                or (multi_hybrid and batch.product_hybrid_open_source_admission_key)
+                or (not multi_hybrid
+                    and batch.product_hybrid_open_source_admission_keys)
+                or (not hybrid_mode and batch.product_hybrid_open_source_admission_key)
                 or batch.flexicubes_signed_layer_admission_keys[0]
                     != batch.flexicubes_signed_source_admission_key
                 or teacher.source_layer_ids is None
                 or teacher.source_component_ids is None
-                or teacher.source_layer_ids.shape!=(teacher.source_xyz.shape[0],)
-                or teacher.source_layer_ids.dtype!=torch.long
-                or bool((teacher.source_layer_ids<0).any())
+                or teacher.source_layer_ids.shape != (teacher.source_xyz.shape[0],)
+                or teacher.source_layer_ids.dtype != torch.long
+                or bool((teacher.source_layer_ids < 0).any())
                 or int(teacher.source_layer_ids.max()) >= len(layers)
+                or len(teacher.source_layer_ids.unique()) != len(layers)
             ):
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SOURCE_ADMISSION_REQUIRED")
-            claimed=set()
+            claimed = set()
             for spec in layers:
                 spec.validate(schema)
-                if claimed.intersection(spec.keep_roles):
+                # Repetition is legal only in the explicitly source-qualified
+                # MULTI-OPEN path. One role may contain multiple cape/hem sheets.
+                if not multi_hybrid and claimed.intersection(spec.keep_roles):
                     raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_ROLE_OVERLAP")
                 claimed.update(spec.keep_roles)
-            namespace=layer_namespace_digest_v1(
+            namespace = layer_namespace_digest_v1(
                 tuple(layer.name for layer in layers),
                 tuple(layer.keep_roles for layer in layers),
             )
-            keys=(
-                batch.flexicubes_signed_layer_admission_keys
-                + ((batch.product_hybrid_open_source_admission_key,)
-                   if hybrid_mode else ())
-            )
+            keys = batch.flexicubes_signed_layer_admission_keys + open_keys
             if len(set(keys)) != len(keys):
                 raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_SOURCE_KEY_COLLISION")
         else:

@@ -122,16 +122,21 @@ jobs:
           SHA="$(sha256sum "$INDEX" | awk '{print $1}')"
           rclone copyto "$INDEX" "$RCLONE_REMOTE:corpus370_authority_v2/CORPUS370_GLTF2_SOURCE_RIG_ANIMATION_SWEEP_V1_${SHA}.json" --checksum --progress
 
-      - uses: actions/upload-artifact@v4
+      # Persist source tensors in Drive, where exact source archives belong.
+      # Actions artifacts are only short-lived receipts, never 300 MiB tensor copies.
+      - name: Archive source rig and animation tensors to Drive
+        if: success()
+        run: |
+          set -euo pipefail
+          command -v rclone
+          rclone listremotes | grep -Fx 'gdrive:'
+          rclone copy "$OUTPUT_ROOT" "$RCLONE_REMOTE:corpus370_gltf2_source_rig_animation_v1/${{ github.run_id }}" --checksum --transfers 4
+      - name: Preserve compact source-court index
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: corpus370-gltf2-source-rig-animation-v1-${{ github.run_id }}
-          path: |
-            ${{ env.OUTPUT_ROOT }}/CORPUS370_GLTF2_SOURCE_RIG_ANIMATION_SWEEP_V1.json
-            ${{ env.OUTPUT_ROOT }}/subjects/*/rig_skin_source/*.json
-            ${{ env.OUTPUT_ROOT }}/subjects/*/rig_skin_source/*.npz
-            ${{ env.OUTPUT_ROOT }}/subjects/*/animation_source/*.json
-            ${{ env.OUTPUT_ROOT }}/subjects/*/animation_source/*.npz
+          name: corpus370-gltf2-source-rig-animation-receipt-${{ github.run_id }}
+          path: ${{ env.OUTPUT_ROOT }}/CORPUS370_GLTF2_SOURCE_RIG_ANIMATION_SWEEP_V1.json
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 30
+          compression-level: 6
+          retention-days: 1

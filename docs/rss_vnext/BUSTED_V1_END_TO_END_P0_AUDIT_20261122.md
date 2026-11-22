@@ -44,7 +44,7 @@ are rendering implementation details, not independent editable object IDs.
 | Skin | `product.skin` v4 replays pinned embedded MIRA FSQ hard weights on the exact M*/joint order, with hierarchical/geodesic head in PR #651 | **PASS_NEEDS_EXTERNAL:** native posed deformation and no cross-surface weight bleed on cloth/wing/body, real A100 throughput |
 | Attachments | Canonical anchors, held/holder face candidate model, socket transforms, controlled grip operators; **no proximity-only source truth** | **OPEN_P0:** learn/prove sword-to-hand grip, wing root/body host and cloth shoulder pin from addressed source and/or explicit artist-approved policy; preserve instance & host ownership through editor and .rss |
 | Mechanics | Canonical Rig/Skin rest/control solver, runtime FK/IK and optional joint/surface XPBD can execute on the same M*; native pose bridge exists | **OPEN_P0:** explicit policy/admission for automatic/artist-authored garment & wing domains, collision/contact source authority, moving body/cloth tests. PR #561 is optional swept-BVH/edge CCD enhancement, NOT the basic missing XPBD solver |
-| Motion | `product.motion` v2 accepts imported control clip or explicit joint retarget mapping, else REST_HOLD. No learned motion release | **OPEN_P0:** learned/artist-semantic auxiliary control ownership and believable clip blending remain. NEW `humanoid_explicit_wing_descent_motion_v1.py` authors explicit ROOT vertical descent and two FK wing flaps as existing `ControlMotionClipProposalIR` input, and `rss_vnext_motion_xpbd_native_playback_v1.py` plays canonical motion through live XPBD to native 8-view pose. This is *mechanical integration only*, not trained flap/anatomical source contact |
+| Motion | CLIP-FIRST: `product.motion` v2 now accepts native extracted `MotionSourceClip.v2` and prior `SourceRigMotion.v1` with exact source-joint→canonical FK binding; glTF/GLB source animation materializer handles absolute glTF TRS. Added auxiliary motion-readiness court, source-preserving ROOT descent layer and live XPBD→native 8-view bridge. Old procedural wing flaps are explicit fallback, NOT default | **OPEN_P0:** source-validated rig↔source wing mapping, arbitrary user-defined body template, true AXIS FK control coverage on learned wing joint paths, large-library selection/rights, temporal clip blending, native source-pose/2D proof and XPBD cloth/wind |
 | Graphics | `product.graphics` compiles same H(x) graphics candidates, **two original-source RGB/UV atlas layers**, neural H(x) vertex RGB fallback, canonical mesh/skin and 8 virtual render views; C++ native pose/texture/graphics consumer | **OPEN_P0:** Stage B six generated RGB views are **NOT projected into the final UV atlas as texture donors**. A distinct generated-only donor path with virtual camera depth, multi-view confidence, source-vs-generated provenance and no overwrite of original pixels is needed; also source appearance/occlusion/hidden-reveal, clothing penetration and moving native UV/render parity. No editable-drawable-learning dependency |
 | ProductProof | Role checks and exact CAS/lineage replay; FAIL-closed criteria for source pose, pixel, contact, native parity, edit consequences and model release | **OPEN_P0:** real unseen full-pipeline subject, GPU trained checkpoints, independently verified edits and persistent .rss roundtrip |
 | Studio/site | Source/editor exists in branch/PR #445, platform gateway and motion controls tested separately | **OPEN_P0:** reconcile candidate site branch with current private `main`, no mock compile; persist component/instance selection (not transient graphical fragments) |
@@ -77,7 +77,8 @@ A *previously unseen* 2D-art warrior with two original inputs must produce:
 5. Garment or cape offset from body with nonpenetrating, properly pinned
    freely moving parts; visible regions keep source-faithful artwork.
 6. Time-based simultaneous **vertical body descent + wing flapping** supplied
-   by admitted control motion/procedural source, coupled to XPBD response of
+   primarily by a REAL admitted and retargeted flying clip with only an
+   artist-authored ROOT descent overlay; coupled to XPBD response of
    garment with gravity, wind/body acceleration as explicitly specified
    runtime policy. No fake aerodynamics implied by category label.
 7. For each posed instant, same M*/rig/skin and source-bound appearance
@@ -118,12 +119,13 @@ required teacher, model, licence or GPU environment, record a named
 **BLOCKED** result instead of fabricating success. A test that only imports
 a research module cannot close a production P0.
 
-Next integration order: (1) finish real pretrained/GPU Large evidence and adapt
-new native SDXL/MV-Adapter A/B bundle; (2) qualification of humanoid
-category/component ownership and auxiliary host/skin; (3) canonical
-wing flap/root descent controller + cloth XPBD motion/Graphics consequence;
-(4) real multi-layer 2D appearance and native 8-view parity;
-(5) source-native, trained and unseen ProductProof/Studio.
+Next integration order: (1) real CLIP-FIRST source library + a source-bound
+winged Quaternius/GLTF motion retarget onto canonical AXIS; test all auxiliary
+FK controls and original-source pose. (2) TailorRig++ source-trained humanoid
+part/category, body template, wing host, MIRA weights and motion compatibility.
+(3) pretrained/GPU Large and SDXL/MV-Adapter A/B bundle integration.
+(4) moving multi-layer 2D appearance, Stage B RGB→UV, native 8-view parity.
+(5) independently admitted source-trained unseen ProductProof/Studio.
 
 ## Newly detected missing producer-consumer edge: Stage B RGB → Graphics UV
 

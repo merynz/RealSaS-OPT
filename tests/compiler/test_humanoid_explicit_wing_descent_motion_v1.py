@@ -103,5 +103,5 @@ def test_artist_wing_intent_rejects_implicit_or_invalid_ownership():
         make(duration_seconds=8., sample_rate_hz=120)
     with pytest.raises(QualificationError, match="INTENT_NUMERIC_DOMAIN"):
         make(flap_amplitude_radians=math.nan)
-    with pytest.raises(QualificationError, match="CANONICAL_CONTROL_OR_PARENT_DRIFT"):
+    with pytest.raises(QualificationError, match="REQUIRES_TWO_DISTINCT_FK_AND_ROOT"):
         make(left_wing_control_id="no-learned-wing-joint")

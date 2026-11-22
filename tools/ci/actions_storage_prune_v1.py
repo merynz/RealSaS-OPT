@@ -67,6 +67,16 @@ def main():
         part=record.get("artifacts",[])
         artifacts.extend(part)
         if len(part)<100: break
+    # Inventory only: these names are NOT a delete allowlist.
+    source_candidates=[
+        {"id":a["id"],"name":a["name"],"size":a.get("size_in_bytes",0),"created_at":a.get("created_at")}
+        for a in artifacts if
+            a.get("name","").startswith("kaykit-free-") or
+            a.get("name","").startswith("corpus370-gltf2-source-rig-animation-") or
+            a.get("name","").startswith("corpus370-truth-observation-") or
+            a.get("name","").startswith("busted-pieta-v6-private-source-bundle")
+    ]
+    print("SOURCE_ARCHIVE_CANDIDATE_INDEX",json.dumps(source_candidates,sort_keys=True))
     # Read-only accounting across all pages; never infer deletion authority from a name prefix.
     totals=collections.defaultdict(lambda: [0,0])
     prefix_totals=collections.defaultdict(lambda: [0,0])

@@ -70,7 +70,7 @@ struct Reader {
 };
 struct Color {
     std::array<double,4> rgba{};
-    std::uint8_t authority{0}; // 0=unfilled, 1=original image, 2=same H predicted
+    std::uint8_t authority{0}; // 0=unknown, 1=original, 2=same H inferred, 3=Stage B generated only
 };
 struct Texture {
     std::uint32_t width{}, height{}, faces{};
@@ -82,6 +82,10 @@ struct Texture {
     std::vector<std::uint8_t> inferred_mask; // [H,W]
     std::vector<std::uint8_t> conflict; // [H,W] (never merged silently)
     std::vector<std::uint16_t> inferred_log_uncertainty_half;
+    std::vector<std::uint8_t> generated_rgba;      // [H,W,4], NEVER original RGB
+    std::vector<std::uint8_t> generated_mask;      // [H,W], virtual-depth admissible
+    std::vector<std::uint8_t> generated_confidence;// [H,W], generated alpha/angle score
+    std::vector<std::uint8_t> generated_view;      // [H,W], six view IDs or 255 UNKNOWN
     // Version-2 optional *predicted* 2D presentation strata, one K-way
     // distribution per canonical indexed triangle. These are not original
     // source roles, contact, alpha or draw-order authority.
@@ -94,13 +98,17 @@ struct Texture {
 inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
     static const char legacy[8]={'R','S','U','V','T','0','0','1'};
     static const char semantic[8]={'R','S','U','V','T','0','0','2'};
+    static const char generated[8]={'R','S','U','V','T','0','0','3'};
     const bool semantic_roles=blob.size()>=28 &&
         std::memcmp(blob.data(),semantic,8)==0;
+    const bool generated_donor=blob.size()>=28 &&
+        std::memcmp(blob.data(),generated,8)==0;
     if(blob.size()<28||blob.size()>128u*1024u*1024u||
-       (!semantic_roles && std::memcmp(blob.data(),legacy,8)!=0))
+       (!semantic_roles && !generated_donor
+        && std::memcmp(blob.data(),legacy,8)!=0))
         throw std::runtime_error("RSS_UV_NATIVE_MAGIC_OR_SIZE");
     Reader r{blob,8};
-    if(r.u32()!=(semantic_roles?2u:1u))
+    if(r.u32()!=(generated_donor?3u:semantic_roles?2u:1u))
         throw std::runtime_error("RSS_UV_NATIVE_VERSION");
     Texture t;
     t.width=r.u32();t.height=r.u32();t.faces=r.u32();
@@ -155,10 +163,12 @@ inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
             if(t.inferred_rgba[4*i+channel]!=0)
                 throw std::runtime_error("RSS_UV_NATIVE_UNKNOWN_INFERRED_COLOR_FORGED");
     }
-    if(semantic_roles) {
+    if(semantic_roles||generated_donor) {
         t.role_count=r.u32();
-        if(t.role_count<2||t.role_count>16)
+        if(t.role_count>16 || (semantic_roles && t.role_count<2)
+           || (generated_donor && t.role_count==1))
             throw std::runtime_error("RSS_UV_NATIVE_SEMANTIC_ROLE_COUNT");
+        if(t.role_count>0) {
         t.role_schema_digest=r.digest();
         t.face_role_probability.resize(
             static_cast<std::size_t>(t.faces)*t.role_count
@@ -185,6 +195,30 @@ inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
             if(std::abs(sum-1.)>1e-6||
                t.face_role_candidate[f]!=expected)
                 throw std::runtime_error("RSS_UV_NATIVE_SEMANTIC_CHOICE_DRIFT");
+        }
+        }
+    }
+    if(generated_donor) {
+        t.generated_rgba=r.bytes(pixels*4);
+        t.generated_mask=r.bytes(pixels);
+        t.generated_confidence=r.bytes(pixels);
+        t.generated_view=r.bytes(pixels);
+        for(std::size_t i=0;i<pixels;++i) {
+            if(t.generated_mask[i]>1)
+                throw std::runtime_error("RSS_UV_NATIVE_GENERATED_MASK_DOMAIN");
+            const bool unknown=!t.generated_mask[i];
+            if(unknown) {
+                if(t.generated_confidence[i]!=0 || t.generated_view[i]!=255)
+                    throw std::runtime_error("RSS_UV_NATIVE_GENERATED_UNKNOWN_PROVENANCE");
+                for(std::size_t c=0;c<4;++c)
+                    if(t.generated_rgba[4*i+c]!=0)
+                        throw std::runtime_error("RSS_UV_NATIVE_GENERATED_UNKNOWN_COLOR");
+            } else if (
+                t.generated_view[i]>5 || !t.generated_confidence[i]
+                || t.source_mask[i] || t.source_mask[pixels+i]
+            ) {
+                throw std::runtime_error("RSS_UV_NATIVE_GENERATED_FALSE_SOURCE_OR_VIEW");
+            }
         }
     }
     if(r.pos!=blob.size())
@@ -300,6 +334,33 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
     if(original_view_hint>=0) {
         const auto original=try_layer(original_view_hint);
         if(original.authority)return original;
+    }
+    // Generated view pixels have a THIRD, distinct provenance. They may
+    // complete unknown original texels, never override a source observation.
+    // Inference may renormalize partial candidate support inside this face,
+    // unlike exact original sample qualification.
+    if(!tex.generated_mask.empty()) {
+        Color generated;
+        double mass=0.;
+        for(std::size_t i=0;i<4;++i){
+            if(weights[i]<=1.e-12)continue;
+            const int x=taps[i][0],y=taps[i][1];
+            if(x<0||y<0||x>=static_cast<int>(tex.width)||
+               y>=static_cast<int>(tex.height))continue;
+            const double tu=(x+.5)/tex.width,tv=(y+.5)/tex.height;
+            if(!inside_current_chart(tu,tv))continue;
+            const auto p=static_cast<std::size_t>(y)*tex.width+x;
+            if(!tex.generated_mask[p])continue;
+            for(int ch=0;ch<4;++ch)
+                generated.rgba[ch]+=
+                    weights[i]*tex.generated_rgba[4*p+ch]/255.;
+            mass+=weights[i];
+        }
+        if(mass>1.e-12) {
+            for(auto& channel:generated.rgba)channel/=mass;
+            generated.authority=3; // generated-only, never source color
+            return generated;
+        }
     }
     return try_layer(-1);
 }

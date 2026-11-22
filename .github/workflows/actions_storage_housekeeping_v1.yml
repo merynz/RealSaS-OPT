@@ -1,3 +1,4 @@
+# Re-audit all remaining artifact names and cache without expanding deletion whitelist.
 name: BUSTED Actions Selective Artifact GC (one-shot)
 on:
   push:

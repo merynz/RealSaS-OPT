@@ -24,7 +24,7 @@ class First328NativeTests(unittest.TestCase):
         driver=''.join(cells[5]['source'])
         self.assertIn("'--time-budget-minutes','300'",driver)
         self.assertIn("'--source-timeout-seconds','1800'",driver)
-        embedded=''.join(cells[2]['source']).split('\\n',1)[1]
+        embedded=''.join(''.join(cells[2]['source']).splitlines(keepends=True)[1:])
         worker=TOOL.read_text(encoding='utf-8')
         self.assertEqual(embedded,worker)
 

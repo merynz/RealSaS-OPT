@@ -26,7 +26,7 @@ from torch import Tensor
 import torch.nn.functional as F
 
 from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
-from .experts.mira.skin_fsq_codec_v6 import MIRASkinFSQCodecV6
+from models.mira.skin_fsq_codec_v6 import MIRASkinFSQCodecV6
 
 SPARSE_ENCODER_SCHEMA = "BUSTED.MIRASourceSparseFSQEncoder.v1"
 

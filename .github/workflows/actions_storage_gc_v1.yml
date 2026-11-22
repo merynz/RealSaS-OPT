@@ -1,0 +1,28 @@
+name: BUSTED Actions Storage GC
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Execute the exact disposable-only cleanup; false means read-only audit'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: busted-actions-storage-gc
+  cancel-in-progress: false
+jobs:
+  housekeeping:
+    if: github.repository == 'merynz/RealSaS-OPT' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bounded artifact and pip cache garbage collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUSTED_GC_APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: python tools/ci/actions_storage_gc_v1.py

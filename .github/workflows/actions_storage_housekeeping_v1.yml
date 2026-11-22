@@ -6,9 +6,15 @@ on:
     paths:
       - .github/workflows/actions_storage_housekeeping_v1.yml
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/actions_storage_housekeeping_v1.yml
 permissions:
   contents: read
-  actions: write
+  actions: read
+  issues: write
 jobs:
   audit:
     if: github.repository == 'merynz/RealSaS-OPT'
@@ -75,4 +81,26 @@ jobs:
           except urllib.error.HTTPError as exc:
               print("cache_audit_unavailable_http",exc.code)
           print("AUDIT_ONLY_NO_DELETION")
+          summary = {
+              "total_artifacts": len(artifacts),
+              "total_artifact_mib": round(sum(a.get("size_in_bytes", 0) for a in artifacts)/1048576, 3),
+              "oldest_and_largest": [
+                  {"id": a["id"], "name": a["name"], "age_days": round(age(a["created_at"]), 1),
+                   "size_mib": round(a.get("size_in_bytes", 0)/1048576, 2)}
+                  for a in sorted(artifacts, key=lambda a: a.get("size_in_bytes", 0), reverse=True)[:25]
+              ],
+              "sampled_completed_runs": len(runs),
+          }
+          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+              import subprocess
+              event=json.load(open(os.environ["GITHUB_EVENT_PATH"],encoding="utf-8"))
+              number=event["pull_request"]["number"]
+              comment=json.dumps({"body":"BUSTED storage inventory — **read-only, no deletions**:\n\n" +
+                   "```json\n" + json.dumps(summary, indent=2) + "\n```"}).encode("utf-8")
+              request=urllib.request.Request(
+                  "https://api.github.com/repos/"+repo+"/issues/"+str(number)+"/comments",
+                  data=comment,headers=headers,method="POST"
+              )
+              with urllib.request.urlopen(request,timeout=45) as response:
+                  print("AUDIT_POSTED_TO_PR",number,response.status)
           PY

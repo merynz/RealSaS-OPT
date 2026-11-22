@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-"""Artist-declared wing descent: executable control-space clip proposal.
+"""DIAGNOSTIC/OPT-IN FALLBACK ONLY: synthetic wing descent control clip.
 
-This is *not* a wing classifier, semantic-to-socket guess, motion diffusion,
+CLIP-FIRST PRODUCT RULE: prefer imported licensed flying/wing animation via\nMotionSourceClip.v2 + explicit retarget and authored root descent overlay.\nNever select this synthetic flap as a product.motion default or as evidence\nthat the generated wing rig is controllable by a real source clip.\n\nThis is *not* a wing classifier, semantic-to-socket guess, motion diffusion,
 aerodynamics or independently observed physics. It provides a deterministic
 native control-space source for the already active product.motion v2 input
 `RealSaS.ControlMotionClipProposalIR`. No new motion authority or control

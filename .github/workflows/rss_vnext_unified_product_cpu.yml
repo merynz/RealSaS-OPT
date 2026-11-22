@@ -36,6 +36,7 @@ on:
       - "tools/product_producer_consumer_audit_v1.py"
       - "tools/research/rss_vnext_training_gradient_microcourt_v1.py"
       - "tools/research/rss_vnext_gradient_routing_ablation_v1.py"
+      - "docs/rss_vnext/BUSTED_V1_END_TO_END_P0_AUDIT_20261122.md"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   pull_request:
     paths:
@@ -48,6 +49,7 @@ on:
       - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
       - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
+      - "docs/rss_vnext/BUSTED_V1_END_TO_END_P0_AUDIT_20261122.md"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   workflow_dispatch:
 

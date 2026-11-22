@@ -291,6 +291,9 @@ class RSSvNextStructuralTrainingBatch:
     # A genuinely OPEN last layer cannot be assigned a signed-solid key.
     # Present only when the final seeded M* is joint signed/open.
     product_hybrid_open_source_admission_key: str = ""
+    # v2 only: one native-authoritative OPEN receipt per independently
+    # audited source layer. Keys are teacher-side; model slots stay exchangeable.
+    product_hybrid_open_source_admission_keys: tuple[str, ...] = ()
     source_qualification_key: str = ""
     admission_status: str = ""
 
@@ -2968,8 +2971,10 @@ class RSSvNextStructuralTrainer:
             "product_generation_abi","product_pose_program_sha256",
             "flexicubes_extractor", "flexicubes_layer",
             "flexicubes_layers", "flexicubes_signed_layer_admission_keys",
-            *({"product_hybrid_open_source_admission_key"}
-                if self.product_hybrid_open_policy is not None else set()),
+            *({
+                "product_hybrid_open_source_admission_key",
+                "product_hybrid_open_source_admission_keys",
+            } if self.product_hybrid_open_policy is not None else set()),
             "flexicubes_high_resolution_training",
             "flexicubes_reference_surface_xyz",
             "flexicubes_signed_source_admission_key",

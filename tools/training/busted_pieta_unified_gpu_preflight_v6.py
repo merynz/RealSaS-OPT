@@ -15,6 +15,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import time
+import tempfile
 import zipfile
 
 import numpy as np
@@ -297,6 +298,26 @@ def run(args):
         raise RuntimeError("PIETA_GPU_UNIFIED_GRAPH_GRADIENT_DISCONNECTED:"+json.dumps(norms))
     torch.nn.utils.clip_grad_norm_((p for p in model.parameters() if p.requires_grad),1.,error_if_nonfinite=True)
     optimizer.step()
+    # Bounded checkpoint *serialization* probe of real updated parameters.
+    # This does NOT claim a whole-model/optimizer production resume gate.
+    with tempfile.TemporaryDirectory(prefix="pieta-v6-smoke-") as tmpdir:
+        path=Path(tmpdir)/"probe.pt"
+        probe={
+            "completed_optimizer_steps":1,
+            "source_v4_teacher_sha256":_sha_file(args.teacher_npz),
+            "axis_kind_head_weight":model.axis.kind_head.weight.detach().cpu(),
+            "mira_fsq_latent_head_weight":model.mira.codec.latent_head.weight.detach().cpu(),
+        }
+        torch.save(probe,path)
+        restored=torch.load(path,map_location="cpu",weights_only=True)
+        checkpoint_probe_verified=(
+            restored["completed_optimizer_steps"]==1
+            and restored["source_v4_teacher_sha256"]==probe["source_v4_teacher_sha256"]
+            and torch.equal(restored["axis_kind_head_weight"],probe["axis_kind_head_weight"])
+            and torch.equal(restored["mira_fsq_latent_head_weight"],probe["mira_fsq_latent_head_weight"])
+        )
+    if not checkpoint_probe_verified:
+        raise RuntimeError("PIETA_GPU_CHECKPOINT_PARAMETER_SERIALIZATION_DRIFT")
     torch.cuda.synchronize()
     elapsed=time.perf_counter()-start
     output={
@@ -332,6 +353,8 @@ def run(args):
         "dino_model_path":str(args.dino_local_path),
         "source_numeric_teacher_sha256":_sha_file(args.teacher_npz),
         "native_truth_source_crosswalk_exact":True,
+        "partial_updated_parameter_checkpoint_roundtrip":checkpoint_probe_verified,
+        "full_optimizer_checkpoint_resume_qualified":False,
         "native_global_scene_scale":scene_scale,
         "native_global_center_xyz":scene_center.tolist(),
         "source_component_local_to_global_affine_applied":True,

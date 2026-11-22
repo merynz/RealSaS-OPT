@@ -99,13 +99,15 @@ jobs:
             --out "$KAYKIT_PACK_ROOT/KAYKIT_FREE_SOURCE_AUDIT_V1.json"
           cat "$KAYKIT_PACK_ROOT/KAYKIT_FREE_SOURCE_AUDIT_V1.json" | python -m json.tool >/dev/null
 
-      - name: Upload immutable free-tier source workspace
+      # Pack binaries are acquisition inputs, not durable CI outputs.
+      # The summarizer consumes only the audited JSON; keep Actions transport tiny.
+      - name: Upload compact free-tier source audit
         uses: actions/upload-artifact@v4
         with:
           name: kaykit-free-${{ matrix.pack_id }}-${{ github.sha }}
-          path: ${{ env.KAYKIT_PACK_ROOT }}/**
+          path: ${{ env.KAYKIT_PACK_ROOT }}/KAYKIT_FREE_SOURCE_AUDIT_V1.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
           compression-level: 6
 
       - name: Upload acquisition failure evidence
@@ -113,9 +115,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kaykit-free-debug-${{ matrix.pack_id }}-${{ github.sha }}
-          path: ${{ runner.temp }}/kaykit/${{ matrix.pack_id }}/**
+          path: ${{ runner.temp }}/kaykit/${{ matrix.pack_id }}/KAYKIT_FREE_SOURCE_AUDIT_V1.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 1
 
   summarize:
     needs: acquire-audit
@@ -171,4 +173,4 @@ jobs:
           name: kaykit-free-catalog-census-${{ github.sha }}
           path: ${{ runner.temp }}/KAYKIT_FREE_CATALOG_CENSUS_V1.json
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 3

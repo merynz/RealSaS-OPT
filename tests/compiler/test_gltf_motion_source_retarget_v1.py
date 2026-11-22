@@ -25,6 +25,7 @@ from compiler.realsas_compiler_core.source_motion_to_controls_v1 import (
 from compiler.realsas_compiler_core.types import QualificationError
 from tests.corpus.test_gltf_animation_authority_v1 import write_source
 from tests.compiler.test_control_motion_v2 import _rig, _mechanics
+from compiler.realsas_compiler_core.joint_frames_v1 import derive_joint_frames_from_rows
 from tools.motion.materialize_gltf_control_retarget_source_v1 import (
     materialize_gltf_source_rig_motion_v1,
 )
@@ -73,8 +74,19 @@ def test_gltf_absolute_trs_to_exact_source_rest_frames_and_canonical_retarget(tm
     root = a["tracks"][0]["keyframes"]
     assert root[0]["time_seconds"] == 0.
     assert root[-1]["time_seconds"] == 1.
-    # Original authored +Y root travel is preserved, NOT folded into rest.
-    np.testing.assert_allclose(root[-1]["local_translation_xyz"], [0., 1., 0.], atol=1e-6)
+    # Source +Y becomes derived-joint-frame +Z. Require EXACT reversible
+    # object-frame movement, NOT a silent axis rename.
+    root_frames = derive_joint_frames_from_rows(
+        a["source_skeleton"], joint_id_key="source_joint_id",
+        parent_id_key="parent_source_joint_id",
+        position_key="rest_position",
+    )
+    restored = (
+        np.asarray(root_frames["GLTF:0000:Root"].rotation_matrix)
+        @ np.asarray(root[-1]["local_translation_xyz"])
+        * a["metadata"]["source_body_scale"]
+    )
+    np.testing.assert_allclose(restored, [0., 1., 0.], atol=1e-6)
     # Both root and child carry the same skin transform; child has no
     # independent movement and must not inherit duplicate translation.
     child = a["tracks"][1]["keyframes"]
@@ -114,7 +126,7 @@ def test_gltf_motion_materializer_refuses_unknown_animation_and_unmeasured_body(
     doc = json.loads(source.read_text())
     doc["nodes"][2]["translation"] = [0., 0., 0.]
     source.write_text(json.dumps(doc) + "\n")
-    with pytest.raises(QualificationError, match="SOURCE_BODY_SCALE_UNDETERMINED"):
+    with pytest.raises(QualificationError, match="JOINT_FRAME_BONE_DEGENERATE"):
         materialize_gltf_source_rig_motion_v1(
             source, animation_name="MoveAndTurn",
         )

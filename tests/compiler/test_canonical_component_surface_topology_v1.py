@@ -44,18 +44,21 @@ def test_canonical_mesh_refuses_cross_component_triangle_and_edge_weld():
     altered=replace(mesh,vertices=tuple(verts))
     with pytest.raises(QualificationError,match="FACE_CROSS_COMPONENT_WELD"):
         validate_canonical_mesh_domain_v1(altered)
-    # Same-identity endpoints with a forged bridge edge also cannot slip by.
-    verts=list(mesh.vertices)
-    for v in verts:
-        assert v.component_id
-    clone=replace(
-        verts[0],canonical_mesh_vertex_id="ISLAND_ONLY",
-        source_candidate_vertex_id="ISLAND_SOURCE",
-        component_id="SEPARATE_CAPE",
-    )
+    # A separate valid triangle instance cannot be joined by an edge.
+    cloned=tuple(replace(
+        v,canonical_mesh_vertex_id=v.canonical_mesh_vertex_id+":WING",
+        source_candidate_vertex_id=v.source_candidate_vertex_id+":WING",
+        component_id="SEPARATE_WING",
+        P=(v.P[0]+2.,v.P[1],v.P[2]),
+    ) for v in mesh.vertices)
     bridged=replace(
-        mesh,vertices=mesh.vertices+(clone,),
-        edges=mesh.edges+((mesh.vertices[0].canonical_mesh_vertex_id,"ISLAND_ONLY"),),
+        mesh,vertices=mesh.vertices+cloned,
+        faces=mesh.faces+tuple(tuple(k+":WING" for k in face)
+                              for face in mesh.faces),
+        edges=mesh.edges+tuple(tuple(k+":WING" for k in edge)
+                               for edge in mesh.edges)
+              +((mesh.vertices[0].canonical_mesh_vertex_id,
+                 cloned[0].canonical_mesh_vertex_id),),
     )
     with pytest.raises(QualificationError,match="EDGE_CROSS_COMPONENT_WELD"):
         validate_canonical_mesh_domain_v1(bridged)

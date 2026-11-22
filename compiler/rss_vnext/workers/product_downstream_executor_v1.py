@@ -289,6 +289,66 @@ def _raw_same_h_graphics_vertex_logits_v1(
     )
 
 
+def _raw_stage_b_generated_rgb_from_cas_v1(
+    request: dict, read_object: Callable, *, require: bool = False,
+):
+    """Consume the exact Shape v4 generated-image CAS, never six source views.
+
+    Source/scene/receipt hashes must join. The optional absence is kept only
+    for older explicit calibrated/test routes; an actual Shape v4 raw carrier
+    with a published generated-views receipt MUST have its corresponding CAS.
+    """
+    from compiler.realsas_compiler_services.platform_worker.rss_vnext_cas_parent_v1 import (
+        read_rss_vnext_parent_cas_v1,
+    )
+    from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import (
+        RAW_VIEWS, RAW_RECEIPT, VIEWS_REQUIRED, _archive,
+        _validate_generated_views,
+    )
+    rows=request.get("input_artifacts") or ()
+    view_refs=[r for r in rows if type(r) is dict
+               and r.get("artifact_type")==RAW_VIEWS]
+    receipt_refs=[r for r in rows if type(r) is dict
+                  and r.get("artifact_type")==RAW_RECEIPT]
+    if not view_refs and not require:
+        return None
+    if (
+        len(view_refs)!=1 or len(receipt_refs)!=1
+        or view_refs[0].get("schema_version")!="v1"
+        or receipt_refs[0].get("schema_version")!="v1"
+    ):
+        raise RuntimeError("PRODUCT_GRAPHICS_GENERATED_VIEW_CAS_CARDINALITY")
+    try:
+        receipt=json.loads(read_rss_vnext_parent_cas_v1(
+            receipt_refs[0],read_object,limit=2*1024*1024,
+        ))
+    except (UnicodeError,ValueError,KeyError,TypeError) as exc:
+        raise RuntimeError("PRODUCT_GRAPHICS_GENERATED_RECEIPT_INVALID") from exc
+    if (
+        type(receipt) is not dict
+        or receipt.get("generated_views_content_sha256")!=view_refs[0].get("content_sha256")
+        or receipt.get("generated_view_count")!=6
+        or receipt.get("original_camera_calibrated") is not False
+        or receipt.get("generated_views_as_original_source") is not False
+        or receipt.get("product_revision_minted") is not False
+        or type(receipt.get("source_binding_sha256")) is not str
+        or len(receipt["source_binding_sha256"])!=64
+    ):
+        raise RuntimeError("PRODUCT_GRAPHICS_GENERATED_SOURCE_RECEIPT_DRIFT")
+    views=_archive(
+        read_rss_vnext_parent_cas_v1(
+            view_refs[0], read_object, limit=256*1024*1024,
+        ), required=VIEWS_REQUIRED,allowed=VIEWS_REQUIRED,
+    )
+    _validate_generated_views(views)
+    return {
+        "generated_view_rgba":views["generated_rgba"],
+        "generated_virtual_cameras":views["generated_virtual_cameras"],
+        "generated_views_content_sha256":view_refs[0]["content_sha256"],
+        "generated_source_binding_sha256":receipt["source_binding_sha256"],
+    }
+
+
 def _seal_binary_candidate_v1(
     body: bytes, *, role: str, kind: str, put_bytes: Callable,
 ) -> dict[str, Any]:
@@ -510,12 +570,16 @@ def _replay_raw_source_graphics_proof_v1(
             request, read_object, mesh,
         )
     )
+    generated_stage_b = _raw_stage_b_generated_rgb_from_cas_v1(
+        request, read_object, require=True,
+    )
     uv_expected, uv_receipt = compile_rss_vnext_uv_texture_atlas_v1(
         source_rgb_candidates=expected_rgb, mesh=mesh,
         graphics_vertex_logits=graphics_logits,
         graphics_scene_content_sha256=graphics_scene_digest,
         presentation_role_vertex_logits=role_logits,
         presentation_role_schema_id=role_schema,
+        **generated_stage_b,
     )
     if (
         uv_bytes != uv_expected
@@ -727,12 +791,16 @@ def execute_graphics_capability_v1(
                 request, read_object, mesh,
             )
         )
+        stage_b_generated = _raw_stage_b_generated_rgb_from_cas_v1(
+            request, read_object, require=True,
+        )
         raw_texture_atlas, raw_texture_manifest = compile_rss_vnext_uv_texture_atlas_v1(
             source_rgb_candidates=raw_source_rgb, mesh=mesh,
             graphics_vertex_logits=graphics_logits,
             graphics_scene_content_sha256=graphics_scene_digest,
             presentation_role_vertex_logits=role_logits,
             presentation_role_schema_id=role_schema,
+            **stage_b_generated,
         )
     rendered = build_runtime_graphics_v1(compiled,face_count=len(mesh.faces))
     native_preview_bytes = None
@@ -849,6 +917,15 @@ def execute_graphics_capability_v1(
                 if raw_texture_manifest is not None else 0
             ),
             "mesh_uv_neural_graphics_is_generated": True,
+            "mesh_uv_stage_b_generated_rgb_candidate_present": (
+                raw_texture_manifest is not None and
+                raw_texture_manifest.get("generated_rgb_uv_donor_present") is True
+            ),
+            "mesh_uv_stage_b_generated_rgb_texels": (
+                raw_texture_manifest.get("generated_view_candidate_texels",0)
+                if raw_texture_manifest is not None else 0
+            ),
+            "mesh_uv_stage_b_generated_rgb_original_truth": False,
             "mesh_uv_neural_graphics_source_scene_digest": (
                 raw_texture_manifest["neural_graphics_scene_content_sha256"]
                 if raw_texture_manifest is not None else None

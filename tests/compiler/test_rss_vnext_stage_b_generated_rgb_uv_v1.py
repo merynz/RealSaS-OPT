@@ -139,7 +139,7 @@ def test_projector_source_texels_never_overwritten_even_if_generated_is_full_alp
     out,metrics=project_generated_views_to_canonical_uv_v1(
         vertex_xyz=np.asarray([v.P for v in mesh.vertices]),
         face_indices=np.asarray([
-            [faceidx[j] for j in face] for face in mesh.faces,
+            [faceidx[j] for j in face] for face in mesh.faces
         ],dtype=np.int64),
         charts=arrays["face_chart_xywh_i32"],
         source_mask=arrays["texture_source_sample_mask_u8"],

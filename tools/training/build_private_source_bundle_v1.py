@@ -18,7 +18,7 @@ SCHEMA = "BUSTED.PrivatePietaSourceSnapshot.v1"
 ARCHIVE = "BUSTED_PIETA_PRIVATE_RUNTIME_SOURCE_V6.zip"
 RECEIPT = "BUSTED_PIETA_PRIVATE_RUNTIME_SOURCE_V6.receipt.json"
 INTERNAL = "__BUSTED_PRIVATE_SOURCE_MANIFEST.json"
-INCLUDE_ROOTS = ("models/", "compiler/", "tools/", "canonical/", "rendering/", "runtime/", "physics/", "mechanics/")
+INCLUDE_ROOTS = ("models/", "compiler/", "tools/", "canonical/", "rendering/", "runtime/", "physics/", "mechanics/", "historical/model_sources/")
 COMPILER_VENDOR = "compiler/vendor/realsas_v05_current_execution_closure.b64/"
 MAX_FILE_BYTES = 12 * 1024 * 1024
 MAX_TOTAL_BYTES = 180 * 1024 * 1024
@@ -44,7 +44,7 @@ def _tracked_sources(repo: Path) -> list[str]:
         path=PurePosixPath(rel)
         if path.is_absolute() or ".." in path.parts or rel.startswith("."):
             raise RuntimeError("BUSTED_PRIVATE_SOURCE_INVALID_RELATIVE_PATH")
-        if (path.parts[0] in ("tests", "historical", "experiments")
+        if (path.parts[0] in ("tests", "experiments")
                 or any(p.startswith(".") for p in path.parts)):
             continue
         result.append(rel)
@@ -57,6 +57,7 @@ def _tracked_sources(repo: Path) -> list[str]:
         "models/rss_vnext/mira_sparse_source_fsq_v1.py",
         "models/rss_vnext/pieta_source_mira_decoder_court_v1.py",
         "tools/training/busted_pieta_unified_gpu_preflight_v6.py",
+        "historical/model_sources/geppetto/reference_strength_v1/geppetto_reference_strength_no_learned_slot_v1.py",
     }
     if not required.issubset(result):
         raise RuntimeError("BUSTED_PRIVATE_SOURCE_RUNTIME_MODULE_MISSING:"+str(sorted(required-set(result))))

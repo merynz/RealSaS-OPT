@@ -12,6 +12,22 @@ from models.rss_vnext.mira_sparse_source_fsq_v1 import (
 )
 
 
+def test_pieta_sparse_codec_type_identity_is_exact_product_codec_not_alias():
+    """Regression: real V6 failed at MIRA_SPARSE_SOURCE_CODEC_TYPE on Colab.
+
+    The product model, source FSQ bridge and source-native diagnostic must use
+    the same Python class object, not duplicate module namespaces.
+    """
+    from models.rss_vnext.unified_character_model import (
+        MIRASkinFSQCodecV6 as ProductCodec,
+    )
+    from models.rss_vnext import mira_sparse_source_fsq_v1 as sparse
+    from models.rss_vnext import pieta_source_mira_decoder_court_v1 as pieta
+    assert ProductCodec is MIRASkinFSQCodecV6
+    assert sparse.MIRASkinFSQCodecV6 is ProductCodec
+    assert pieta.MIRASkinFSQCodecV6 is ProductCodec
+
+
 def _case(seed: int = 233, all_positive_joint_zero: bool = False):
     torch.manual_seed(seed)
     b, v, j = 2, 13, 9

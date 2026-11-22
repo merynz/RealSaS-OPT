@@ -192,12 +192,20 @@ def _rebind_uv_candidate(
     original: bytes, *, old_mesh_hash: str, new_mesh_hash: str,
     face_count: int,
 ) -> bytes:
-    """Retain face-local UV and inferred H(x); erase both SOURCE color layers."""
-    if len(original) < 232 or original[:8] not in (b"RSUVT001", b"RSUVT002"):
+    """Retain face-local UV and inferred H(x), erase source AND generated colors.
+
+    A mesh edit invalidates the Stage B camera-to-surface correspondence
+    alongside both original-source face associations. Generated priors may be
+    reprojected only by a fresh qualified donor/mesh replay.
+    """
+    if len(original) < 232 or original[:8] not in (
+        b"RSUVT001", b"RSUVT002", b"RSUVT003",
+    ):
         raise RuntimeError("RSS_EDIT_UV_ABI_INVALID")
     version,width,height,faces,channels = struct.unpack_from("<IIIII", original, 8)
     if (
-        version != (2 if original[:8] == b"RSUVT002" else 1)
+        version != (3 if original[:8] == b"RSUVT003" else
+                    2 if original[:8] == b"RSUVT002" else 1)
         or channels != 3 or faces != face_count or faces > 4096
         or not 1 <= width <= 2048 or not 1 <= height <= 2048
         or len(new_mesh_hash) != 64
@@ -223,8 +231,29 @@ def _rebind_uv_candidate(
         source_mask_end-source_rgba_start
     )
     rebound[inferred_mask_end:conflict_end] = bytes(pixels)
-    # A source-view hint now produces only authority=2 inferred color,
-    # never authority=1 observed source color on moved geometry.
+    if version == 3:
+        # Skip V3 semantic role-count + its optional existing V2 payload.
+        # This is a strictly binary ABI address, not an arbitrary buffer scan.
+        if len(original) < minimum_end+4:
+            raise RuntimeError("RSS_EDIT_UV_GENERATED_HEADER_TRUNCATED")
+        role_count=struct.unpack_from("<I",original,minimum_end)[0]
+        if role_count not in (0, *range(2,17)):
+            raise RuntimeError("RSS_EDIT_UV_GENERATED_ROLE_COUNT")
+        donor_start=minimum_end+4
+        if role_count:
+            if len(original)<donor_start+68:
+                raise RuntimeError("RSS_EDIT_UV_GENERATED_ROLE_ABI")
+            if struct.unpack_from("<I",original,donor_start)[0]!=64:
+                raise RuntimeError("RSS_EDIT_UV_GENERATED_ROLE_DIGEST_ABI")
+            donor_start+=68+faces*role_count*4+faces
+        donor_end=donor_start+7*pixels
+        if donor_end!=len(original):
+            raise RuntimeError("RSS_EDIT_UV_GENERATED_BINARY_TRAILING_OR_TRUNCATED")
+        # RGBA, mask and confidence -> UNKNOWN. View 255 marks no donor.
+        rebound[donor_start:donor_start+6*pixels]=bytes(6*pixels)
+        rebound[donor_start+6*pixels:donor_end]=bytes([255])*pixels
+    # An edited mesh has NO original RGB or generated donor face color
+    # authority. Same-H neural fallback remains explicitly candidate-only.
     return bytes(rebound)
 
 

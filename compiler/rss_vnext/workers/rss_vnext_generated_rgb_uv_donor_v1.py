@@ -121,7 +121,7 @@ def project_generated_views_to_canonical_uv_v1(
 
     # Batch face samples, avoiding a full F*texels*6 memory allocation.
     # Two camera passes: first nearest depth and face ownership, then RGB.
-    def samples_in_face_chunk(start: int, end: int):
+    def samples_in_face_chunk(start: int, end: int, *, all_surfaces: bool = False):
         keys = []
         positions = []
         owners = []
@@ -141,12 +141,15 @@ def project_generated_views_to_canonical_uv_v1(
             uv_y = oy + _TILE_GUTTER + yy
             atlas_flat = (uv_y * tex_w + uv_x).astype(np.int64)
             assert len(np.unique(atlas_flat)) == len(atlas_flat)
-            unknown = available[atlas_flat]
-            if not unknown.any() or not normal_ok[f]:
+            selected = (
+                np.ones(len(atlas_flat), dtype=bool)
+                if all_surfaces else available[atlas_flat]
+            )
+            if not selected.any() or not normal_ok[f]:
                 continue
-            keys.append(atlas_flat[unknown])
-            positions.append(bary[unknown] @ triangles[f])
-            owners.append(np.full(unknown.sum(), f, dtype=np.int32))
+            keys.append(atlas_flat[selected])
+            positions.append(bary[selected] @ triangles[f])
+            owners.append(np.full(selected.sum(), f, dtype=np.int32))
         if not keys:
             return (np.empty(0, dtype=np.int64),
                     np.empty((0, 3), dtype=np.float64),
@@ -178,7 +181,7 @@ def project_generated_views_to_canonical_uv_v1(
         zmin = np.full(image_w * image_h, np.inf, dtype=np.float64)
         for begin in range(0, len(faces), 48):
             atlas, pos, owner = samples_in_face_chunk(
-                begin, min(begin + 48, len(faces))
+                begin, min(begin + 48, len(faces)), all_surfaces=True
             )
             if len(atlas) == 0:
                 continue
@@ -190,7 +193,7 @@ def project_generated_views_to_canonical_uv_v1(
         tolerance = max(1.e-5, float(camera[12]) * 1.e-4)
         for begin in range(0, len(faces), 48):
             _, pos, owner = samples_in_face_chunk(
-                begin, min(begin + 48, len(faces))
+                begin, min(begin + 48, len(faces)), all_surfaces=True
             )
             if len(owner) == 0:
                 continue

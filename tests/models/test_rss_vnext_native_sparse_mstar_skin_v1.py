@@ -122,7 +122,7 @@ def test_exact_mstar_transport_8_sparse_feeds_actual_mira_fsq_encoder():
     )
     expected_codes = codec._encode_latent(dense, vf, jf,
                                           surface_vertex_mass=mass)
-    actual_ids, _, _ = codec.quantizer(expected_codes)
+    _, actual_ids, _ = codec.quantizer(expected_codes)
     assert torch.equal(token_ids, actual_ids)
     loss = (codec.decode_code_logits_v1(codes, vf, jf).square().mean()
             + commitment)
@@ -157,7 +157,7 @@ def test_source_skin_and_topology_forgery_fail_closed():
         replay(source, changed, receipt)
     with pytest.raises(ValueError, match="MSTAR_TEACHER_TOPOLOGY_ADDRESS_DRIFT"):
         replay_native_sparse_skin_on_mstar_v1(
-            source=source, mstar=seed,
+            source=source, mstar=seed, candidate_rest=seed.xyz,
             active_mstar_topology_address_sha256="0" * 64,
             trusted_source_registry={source.source_qualification_key: receipt},
             dataset_manifest_sha256=DATASET,

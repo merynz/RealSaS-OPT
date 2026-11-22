@@ -370,6 +370,7 @@ def run(args):
         "dino_model_path":str(args.dino_local_path),
         "source_numeric_teacher_sha256":_sha_file(args.teacher_npz),
         "native_truth_source_crosswalk_exact":True,
+        "native_seven_pose_joint_translation_matrix_parity_exact":True,
         "partial_updated_parameter_checkpoint_roundtrip":checkpoint_probe_verified,
         "full_optimizer_checkpoint_resume_qualified":False,
         "native_global_scene_scale":scene_scale,

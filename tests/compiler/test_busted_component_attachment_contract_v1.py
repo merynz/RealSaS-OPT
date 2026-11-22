@@ -20,7 +20,7 @@ def graph():
         character_id="Pieta",
         components=(
             ComponentV1("pieta:body", "BODY_CORE", "humanoid",
-                        source_part_ids=("n00007_p000",)),
+                        source_part_ids=()),
             ComponentV1("pieta:wing", "ANATOMICAL_APPENDAGE", "wing",
                         source_part_ids=("n00013_p000", "n00015_p000",
                                          "n00019_p000", "n00021_p000")),

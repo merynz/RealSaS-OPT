@@ -141,10 +141,35 @@ def test_compiler_serializes_model_only_multi_open_evidence(monkeypatch):
             source.hybrid.open_candidate_sample_sha256s,
         "hybrid_open_candidate_product_qualified": False,
     }
-    _, receipt = _tessa_candidate_tensors_v1(proposal)
+    arrays, receipt = _tessa_candidate_tensors_v1(proposal)
     assert receipt["tessa_seed_hybrid_open_selected_slots"] == [0, 3]
     assert len(receipt["tessa_seed_hybrid_open_component_counts"]) == 2
     assert receipt["tessa_seed_hybrid_product_qualified"] is False
+    import io
+    import numpy as np
+    from compiler.rss_vnext.workers.rss_vnext_shape_executor_v4 import (
+        _tensor_archive,
+    )
+    from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import (
+        _validate_candidate,
+    )
+    blob = _tensor_archive(
+        **arrays, scene_triplanes=state.scene_triplanes,
+    )
+    with np.load(io.BytesIO(blob), allow_pickle=False) as archive:
+        named = {k: archive[k] for k in archive.files}
+    audited = _validate_candidate(
+        named, {**receipt, "mesh_status":"UNQUALIFIED_MESH_CANDIDATE"},
+    )
+    assert audited["hybrid_m0_topology_court"]["open"] >= 2
+    assert audited["hybrid_m0_topology_court"]["closed"] >= 1
+    forged = {
+        **receipt,
+        "tessa_seed_hybrid_open_component_counts":[1,999],
+        "mesh_status":"UNQUALIFIED_MESH_CANDIDATE",
+    }
+    with pytest.raises(RuntimeError,match="MULTI_OPEN_RECEIPT_COUNT"):
+        _validate_candidate(named, forged)
     corrupted = dict(proposal)
     corrupted["hybrid_open_slot_component_counts"] = (500, 500)
     with pytest.raises(RuntimeError, match="HYBRID_EVIDENCE_INVALID"):

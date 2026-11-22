@@ -938,6 +938,27 @@ def execute_motion_capability_v2(
             or binding.get("schema_version")!="RealSaS.ControlMotionRetargetBinding.v1"
         ):
             raise RuntimeError("PRODUCT_MOTION_SOURCE_RETARGET_INPUT_SCHEMA_DRIFT")
+        # When caller requests a TailorRig++ auxiliary motion guarantee,
+        # require exact source clips, AXIS PART chain ownership and ALL
+        # selected auxiliary joints to have pre-existing FK controls.
+        # No source bone/wing name or contact is discovered here.
+        coverage_request=binding.get("humanoid_auxiliary_motion_coverage")
+        if coverage_request is not None:
+            if (type(coverage_request) is not dict
+                or set(coverage_request)!={"part_bindings","required_categories"}):
+                raise RuntimeError(
+                    "PRODUCT_MOTION_AUXILIARY_COVERAGE_REQUEST_INVALID"
+                )
+            from compiler.realsas_compiler_core.humanoid_auxiliary_motion_coverage_v1 import (
+                qualify_humanoid_auxiliary_retarget_coverage_v1,
+            )
+            qualify_humanoid_auxiliary_retarget_coverage_v1(
+                rig=rig, source_payload=source,
+                target_joint_to_source=binding["target_joint_to_source"],
+                target_joint_to_control=binding["target_joint_to_control"],
+                part_bindings=coverage_request["part_bindings"],
+                required_categories=coverage_request["required_categories"],
+            )
         # Explicit correspondences are required; no nearest joint mapping
         # and no hidden animation library source enters Compiler.
         proposal=retarget_source_motion_to_canonical_controls_v1(

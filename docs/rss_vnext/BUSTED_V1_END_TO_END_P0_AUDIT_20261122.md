@@ -1,0 +1,126 @@
+# BUSTED v1 — end-to-end humanoid + auxiliary product admission audit (2026-11-22)
+
+> Scope: the nine-role `platform/internal/capability/contracts/product_capabilities_v1.json`
+> product graph, `main` plus explicit unmerged PR branches, runtime and Trainer.
+> Audited baseline: PR #651 head `4eaaac4ceb7ef8458deedb509434fb76a099f18e`.
+> This is a source/connectivity audit, NOT a complete scientific, GPU, licensing
+> or source-native character ProductProof. Nothing below grants release authority.
+
+## Frozen product promise
+
+Two original uncalibrated character images → shared H(x) with independent
+source and generated-view provenance → **one** indexed M* with CLOSED and OPEN
+surface components → StdGEN-style layered surface/color/visibility evidence and
+TailorRig-style humanoid-body template / auxiliary semantics / causal chains /
+hierarchical skin → **one** rig, skin, Mechanics and Graphics authority →
+controllable/retargeted motion + optional declared XPBD cloth/secondary
+simulation → same posed geometry to eight 2D cameras → editable persistent
+component/instance ownership, edit/save/reopen, independently admitted .rss.
+
+Semantic component/instance editing is required. Learned **editable drawables**
+are NOT a product requirement. Internal runtime fragment IDs and drawing order
+are rendering implementation details, not independent editable object IDs.
+
+## Audit classification
+
+- **ACTIVE_CONNECTED**: actually entered by a catalog executor, imported or
+  exercised by its runtime consumer. This does not mean trained or qualified.
+- **OPEN_P0**: needed to make the frozen v1 promise, and absent/incomplete or
+  not joined into the active product path.
+- **RESEARCH_OR_DEFERRED**: intentionally alternative, source-restricted,
+  abandoned by a later decision, diagnostic or not required for v1.
+- **PASS_NEEDS_EXTERNAL**: executable contract/source test exists; real GPU
+  checkpoint, source-native teacher or unseen certification still missing.
+
+| Boundary | What is connected today | Admission gap / priority |
+| --- | --- | --- |
+| Input | `product.input` v3 retains exact two original image CAS; conditioned RGBA uses letterbox, not source-camera invention | **PASS_NEEDS_EXTERNAL:** original upload/view integrity, source license, real art/alpha handling |
+| Diffusion A/B | `product.shape` v4 executes old pinned `RSSvNextPinnedDiffusionStageV1` in `realsas_product_neural_bundle_v1.py`; paired SDXL/MV-Adapter V2 implementations exist | **OPEN_P0:** qualified pretrained snapshots, true A/B task training and a *new versioned bundle/inference adapter*. PR #644 adds a GPU launcher only, not this active bundle |
+| Vision | `RSSvNextFrozenDINOv2` product loader remains the Small/384-contract path | **OPEN_P0:** integrate Large Reg4 adapter (#649), preserve 1024 diffuse vs 448 encoder grids, verify real 1024-wide checkpoint and GPU. #649 changes `shape_executor_v3.py`, while active catalog selects **v4**: reconcile this mismatch explicitly |
+| Shared H(x) | Two source tokens conditioned directly with six generated RGB/normal cameras on ONE scene; IRIS/TESSA/AXIS/MIRA proposal fanout | **PASS_NEEDS_EXTERNAL:** actual fitted weights, source-only C→D→E training and teacher/inference parity |
+| Layered geometry | Signed/CLOSED FlexiCubes + optional model-selected multi-OPEN UDF candidates, all one TESSA M*. Different connected islands preserved | **OPEN_P0:** multi-OPEN defaults to max=1 without validated task checkpoint; overlapping independent CLOSED garment/armor shells and source-truth-driven multi-instance ownership are not solved |
+| Humanoid semantics | PR #651 adds body template, predicted body/aux vertex categories, AXIS category conditioning and joint/CHAIN/PART owner proposal | **OPEN_P0:** approved final taxonomy & real supervised fit. Default auxiliary label vocabulary can be empty; model-predicted `wing` / `cape` cannot be claimed from code alone |
+| Rig | `product.rig` v4 replays the same AXIS causal proposal, canonical indexed mesh, humanoid part witnesses and strict Compiler gates | **PASS_NEEDS_EXTERNAL:** source rig, auxiliary roots, skeleton topology and body-template placement; subject-level wing/cape acceptance |
+| Skin | `product.skin` v4 replays pinned embedded MIRA FSQ hard weights on the exact M*/joint order, with hierarchical/geodesic head in PR #651 | **PASS_NEEDS_EXTERNAL:** native posed deformation and no cross-surface weight bleed on cloth/wing/body, real A100 throughput |
+| Attachments | Canonical anchors, held/holder face candidate model, socket transforms, controlled grip operators; **no proximity-only source truth** | **OPEN_P0:** learn/prove sword-to-hand grip, wing root/body host and cloth shoulder pin from addressed source and/or explicit artist-approved policy; preserve instance & host ownership through editor and .rss |
+| Mechanics | Canonical Rig/Skin rest/control solver, runtime FK/IK and optional joint/surface XPBD can execute on the same M*; native pose bridge exists | **OPEN_P0:** explicit policy/admission for automatic/artist-authored garment & wing domains, collision/contact source authority, moving body/cloth tests. PR #561 is optional swept-BVH/edge CCD enhancement, NOT the basic missing XPBD solver |
+| Motion | `product.motion` v2 accepts imported control clip or explicit joint retarget mapping, else REST_HOLD. No learned motion release | **OPEN_P0:** selectable motion/controller for wing flap + vertical root descent; nontrivial auxiliary control-space authoring / coherent blending. New `rss_vnext_motion_xpbd_native_playback_v1.py` connects already canonical motion to actual live XPBD + native 8-view pose. This is *mechanical integration only*, not trained or source-proven flap |
+| Graphics | `product.graphics` compiles same H(x) graphics candidates, source RGB/UV atlas, canonical mesh/skin and 8 virtual render views; C++ native pose/texture/graphics consumer | **OPEN_P0:** source appearance, occlusion/hidden-reveal, layer penetration, UV/render parity on moving character with cloth/wing; no editable-drawable-learning dependency |
+| ProductProof | Role checks and exact CAS/lineage replay; FAIL-closed criteria for source pose, pixel, contact, native parity, edit consequences and model release | **OPEN_P0:** real unseen full-pipeline subject, GPU trained checkpoints, independently verified edits and persistent .rss roundtrip |
+| Studio/site | Source/editor exists in branch/PR #445, platform gateway and motion controls tested separately | **OPEN_P0:** reconcile candidate site branch with current private `main`, no mock compile; persist component/instance selection (not transient graphical fragments) |
+
+## Why every unmerged PR is NOT a P0
+
+- **#649 Large DINO**: v1 model-choice requirement. **OPEN_P0 integration**; do not blindly cherry-pick its v3 worker into current v4.
+- **#644 SDXL A/B GPU pilot**: trained native A/B target dependency. **OPEN_P0 integration and source/GPU gate**; launcher by itself does not bind product ModelRelease.
+- **#651 Humanoid TailorRig++/multi-OPEN**: active intended v1 reconstruction scope, still **draft** until exact checkpoint/source train.
+- **#561 swept BVH / edge CCD**: **DEFERRED/OPT-IN optimization** unless character collision proves mandatory; current XPBD is already callable from live runtime.
+- **#484 StdGEN InstantNeRF / nvdiffrast alternatives**: **RESEARCH HOLD**, notably NVIDIA nvdiffrast license restrictions; do not silently switch commercially intended renderer or 80→96 triplane width.
+- **#573 sparse MIRA regularizer**: optional training ablation; only promote after controlled source-valid comparison.
+- **#572 corpus coverage**: important data preparation, **not** an independent product model.
+- **#445 BUSTED site**: product frontend requirement, not a second inference pipeline. Requires gateway/canonical editor migration audit.
+- Old generic morphology, Cat UV/drawable ownership, old calibrated eight-observation paths and Truth Foundry drafts remain **HISTORICAL/DIAGNOSTIC** unless a specific, still-needed independent capability can be safely reintroduced into the current contracts. Do not bulk-merge old branches.
+
+## Behavioral ProductProof scenario: winged armored swordsman descending
+
+A *previously unseen* 2D-art warrior with two original inputs must produce:
+
+1. Body-template-compatible humanoid core, correct component OPEN/CLOSED
+   assignments for body, cloak, armor, two wings and sword.
+2. Independently addressable semantic/geometric component or instance IDs,
+   preserved across mesh refinement, rig/skin and edit/save/reopen.
+3. AXIS articulated wing auxiliary chains attached at *correct* body hosts,
+   and MIRA weights confined to their rightful surfaces. No false wing/body
+   weight diffusion or frozen wing sheet.
+4. Sword's orientation + 6D grip frame attached at the correct hand socket;
+   tracked accurately under a moving body.
+5. Garment or cape offset from body with nonpenetrating, properly pinned
+   freely moving parts; visible regions keep source-faithful artwork.
+6. Time-based simultaneous **vertical body descent + wing flapping** supplied
+   by admitted control motion/procedural source, coupled to XPBD response of
+   garment with gravity, wind/body acceleration as explicitly specified
+   runtime policy. No fake aerodynamics implied by category label.
+7. For each posed instant, same M*/rig/skin and source-bound appearance
+   projected to eight virtual yaw directions. Test mid-animation occlusion,
+   raised/hidden cloth and weapon grip; not just rest silhouette.
+8. Exact backend CAS, native C++ graphics, editor save/reopen,
+   source permissions and independent ProductProof.
+
+Passing a synthetic triangle/chain CPU regression, one selected pose, a
+source silhouette court, a six-view diffusion sample or only a static
+renderer does **not** satisfy this scenario.
+
+## Research reference integrity
+
+- **StdGEN**: https://github.com/hyz317/StdGEN
+  (`slrm/models/lrm_mesh.py`, `slrm/models/encoder/dino_wrapper.py`,
+  `refine/mesh_refine.py`). Strong reference for joint geometry/color/3D
+  semantics and staged body→clothing→hair surface refinement, not an
+  editable rig/attachment/physics implementation. Repo code Apache-2.0;
+  published checkpoint/distribution rights must be reviewed separately.
+- **TailorRig**: https://arxiv.org/abs/2611.02902 and
+  https://huggingface.co/datasets/tencent/TailorRig . Research reference
+  for user-selected body template, category-conditioned auxiliary chains
+  and chain→bone skin weights, **not** a proven production drop-in.
+  Official `Tencent/TailorRig` GitHub repository was not publicly
+  retrievable during this audit. The released dataset states
+  **academic-research-only**, so do not train the commercial BUSTED product
+  on it without appropriate permission. Use independently rights-approved
+  source material to implement clean-room principles.
+
+## Development / integration admission policy
+
+New work is accepted only after proving all applicable transitions:
+`source → teacher → training optimizer → serialized checkpoint →
+product.shape → Compiler evidence fanout → canonical identity →
+runtime Mechanics/Graphics → ProductProof/Studio`. If a step lacks a
+required teacher, model, licence or GPU environment, record a named
+**BLOCKED** result instead of fabricating success. A test that only imports
+a research module cannot close a production P0.
+
+Next integration order: (1) reconcile #649 Large onto **v4** and adapt
+new native SDXL/MV-Adapter A/B bundle; (2) qualification of humanoid
+category/component ownership and auxiliary host/skin; (3) canonical
+wing flap/root descent controller + cloth XPBD motion/Graphics consequence;
+(4) real multi-layer 2D appearance and native 8-view parity;
+(5) source-native, trained and unseen ProductProof/Studio.

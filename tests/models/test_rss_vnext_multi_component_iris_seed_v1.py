@@ -28,7 +28,7 @@ def _pair(monkeypatch, *, identical=False, count=2, max_open=3):
         device=state.scene_triplanes.device,
     )
     logits[..., 2] = 12.  # UNKNOWN, not a negative/absent garment.
-    selected = (0, 3, 4)[:count]
+    selected = (0, 3, 2)[:count]
     for index in selected:
         logits[0, index] = torch.tensor([-9., 12., -9.])
     monkeypatch.setattr(

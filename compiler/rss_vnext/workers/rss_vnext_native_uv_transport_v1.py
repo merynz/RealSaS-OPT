@@ -81,6 +81,9 @@ def encode_native_rss_vnext_uv_v1(
     for key, dtype in raw_fields:
         field = np.ascontiguousarray(arrays[key], dtype=np.dtype(dtype))
         output.extend(field.tobytes(order="C"))
+    if has_roles or has_generated:
+        output.extend(struct.pack("<I", receipt["semantic_role_count"]
+                                  if has_roles else 0))
     if has_roles:
         role_probs = np.ascontiguousarray(
             arrays["face_presentation_role_probabilities_f32"], dtype="<f4",
@@ -93,19 +96,12 @@ def encode_native_rss_vnext_uv_v1(
             or chosen.shape != (faces,)
         ):
             raise RuntimeError("RSS_NATIVE_UV_SEMANTIC_FACE_ADDRESS_DRIFT")
-        output.extend(struct.pack("<I", receipt["semantic_role_count"]))
         output.extend(_text(sha256(
             receipt["semantic_role_schema_id"].encode("ascii"),
         ).hexdigest()))
         output.extend(role_probs.tobytes(order="C"))
         output.extend(chosen.tobytes(order="C"))
     if has_generated:
-        output.extend(struct.pack("<I", receipt["semantic_role_count"]
-                                  if has_roles else 0))
-        if has_roles:
-            # Roles already emitted by V2 code above. The V3 declaration is
-            # an explicit duplicate-free existence flag only.
-            pass
         for key, dtype in (
             ("generated_rgb_candidate_rgba_u8", "u1"),
             ("generated_rgb_candidate_mask_u8", "u1"),

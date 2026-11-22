@@ -71,7 +71,7 @@ def case(*, refine=True):
 
 def replay(source, seed, receipt):
     return replay_native_sparse_skin_on_mstar_v1(
-        source=source, mstar=seed,
+        source=source, mstar=seed, candidate_rest=seed.xyz,
         active_mstar_topology_address_sha256=(
             seeded_mstar_teacher_address_sha256_v1(seed)
         ),

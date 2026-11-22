@@ -1,0 +1,611 @@
+{
+  "schema": "BUSTED.KayKitAdventurersSourceStructureAudit.v1",
+  "as_of": "2026-11-22",
+  "records": [
+    {
+      "name": "Rogue_Hooded",
+      "source_drive_folder_id": "124uVarh2vknuvDyGrFisORfTNoKcgcws",
+      "mesh_objects": [
+        {
+          "name": "Rogue_ArmLeft",
+          "vertices": 440,
+          "faces": 580
+        },
+        {
+          "name": "Rogue_ArmRight",
+          "vertices": 440,
+          "faces": 580
+        },
+        {
+          "name": "Rogue_Body",
+          "vertices": 1124,
+          "faces": 1172
+        },
+        {
+          "name": "Rogue_Head_Hooded",
+          "vertices": 592,
+          "faces": 773
+        },
+        {
+          "name": "Rogue_LegLeft",
+          "vertices": 300,
+          "faces": 408
+        },
+        {
+          "name": "Rogue_LegRight",
+          "vertices": 300,
+          "faces": 408
+        },
+        {
+          "name": "Knife_Offhand",
+          "vertices": 207,
+          "faces": 172
+        },
+        {
+          "name": "1H_Crossbow",
+          "vertices": 678,
+          "faces": 584
+        },
+        {
+          "name": "2H_Crossbow",
+          "vertices": 942,
+          "faces": 792
+        },
+        {
+          "name": "Knife",
+          "vertices": 207,
+          "faces": 172
+        },
+        {
+          "name": "Throwable",
+          "vertices": 300,
+          "faces": 310
+        },
+        {
+          "name": "Rogue_Cape",
+          "vertices": 56,
+          "faces": 84
+        },
+        {
+          "name": "Icosphere",
+          "vertices": 42,
+          "faces": 80
+        }
+      ],
+      "armature": "Rig",
+      "bone_count": 41,
+      "bones": [
+        "root",
+        "hips",
+        "spine",
+        "chest",
+        "upperarm.l",
+        "lowerarm.l",
+        "wrist.l",
+        "hand.l",
+        "handslot.l",
+        "upperarm.r",
+        "lowerarm.r",
+        "wrist.r",
+        "hand.r",
+        "handslot.r",
+        "head",
+        "upperleg.l",
+        "lowerleg.l",
+        "foot.l",
+        "toes.l",
+        "upperleg.r",
+        "lowerleg.r",
+        "foot.r",
+        "toes.r",
+        "kneeIK.l",
+        "control-toe-roll.l",
+        "control-heel-roll.l",
+        "control-foot-roll.l",
+        "heelIK.l",
+        "IK-foot.l",
+        "IK-toe.l",
+        "kneeIK.r",
+        "control-toe-roll.r",
+        "control-heel-roll.r",
+        "control-foot-roll.r",
+        "heelIK.r",
+        "IK-foot.r",
+        "IK-toe.r",
+        "elbowIK.l",
+        "handIK.l",
+        "elbowIK.r",
+        "handIK.r"
+      ],
+      "has_anatomical_biped": true
+    },
+    {
+      "name": "Rogue",
+      "source_drive_folder_id": "1xeSBwhb0GqZ8rFNWWD8_ng71-Kmc3V4n",
+      "mesh_objects": [
+        {
+          "name": "Rogue_ArmLeft",
+          "vertices": 440,
+          "faces": 580
+        },
+        {
+          "name": "Rogue_ArmRight",
+          "vertices": 440,
+          "faces": 580
+        },
+        {
+          "name": "Rogue_Body",
+          "vertices": 1124,
+          "faces": 1172
+        },
+        {
+          "name": "Rogue_Head",
+          "vertices": 907,
+          "faces": 1115
+        },
+        {
+          "name": "Rogue_LegLeft",
+          "vertices": 300,
+          "faces": 408
+        },
+        {
+          "name": "Rogue_LegRight",
+          "vertices": 300,
+          "faces": 408
+        },
+        {
+          "name": "Knife_Offhand",
+          "vertices": 207,
+          "faces": 172
+        },
+        {
+          "name": "1H_Crossbow",
+          "vertices": 678,
+          "faces": 584
+        },
+        {
+          "name": "2H_Crossbow",
+          "vertices": 942,
+          "faces": 792
+        },
+        {
+          "name": "Knife",
+          "vertices": 207,
+          "faces": 172
+        },
+        {
+          "name": "Throwable",
+          "vertices": 300,
+          "faces": 310
+        },
+        {
+          "name": "Rogue_Cape",
+          "vertices": 56,
+          "faces": 84
+        },
+        {
+          "name": "Icosphere",
+          "vertices": 42,
+          "faces": 80
+        }
+      ],
+      "armature": "Rig",
+      "bone_count": 41,
+      "bones": [
+        "root",
+        "hips",
+        "spine",
+        "chest",
+        "upperarm.l",
+        "lowerarm.l",
+        "wrist.l",
+        "hand.l",
+        "handslot.l",
+        "upperarm.r",
+        "lowerarm.r",
+        "wrist.r",
+        "hand.r",
+        "handslot.r",
+        "head",
+        "upperleg.l",
+        "lowerleg.l",
+        "foot.l",
+        "toes.l",
+        "upperleg.r",
+        "lowerleg.r",
+        "foot.r",
+        "toes.r",
+        "kneeIK.l",
+        "control-toe-roll.l",
+        "control-heel-roll.l",
+        "control-foot-roll.l",
+        "heelIK.l",
+        "IK-foot.l",
+        "IK-toe.l",
+        "kneeIK.r",
+        "control-toe-roll.r",
+        "control-heel-roll.r",
+        "control-foot-roll.r",
+        "heelIK.r",
+        "IK-foot.r",
+        "IK-toe.r",
+        "elbowIK.l",
+        "handIK.l",
+        "elbowIK.r",
+        "handIK.r"
+      ],
+      "has_anatomical_biped": true
+    },
+    {
+      "name": "Mage",
+      "source_drive_folder_id": "1qpWDicVZMHz534iVCSgCN9oQCZK8zwtF",
+      "mesh_objects": [
+        {
+          "name": "Mage_ArmLeft",
+          "vertices": 330,
+          "faces": 468
+        },
+        {
+          "name": "Mage_ArmRight",
+          "vertices": 330,
+          "faces": 468
+        },
+        {
+          "name": "Mage_Body",
+          "vertices": 1275,
+          "faces": 1230
+        },
+        {
+          "name": "Mage_Head",
+          "vertices": 761,
+          "faces": 1027
+        },
+        {
+          "name": "Mage_LegLeft",
+          "vertices": 326,
+          "faces": 418
+        },
+        {
+          "name": "Mage_LegRight",
+          "vertices": 326,
+          "faces": 418
+        },
+        {
+          "name": "Spellbook",
+          "vertices": 399,
+          "faces": 292
+        },
+        {
+          "name": "Spellbook_open",
+          "vertices": 418,
+          "faces": 292
+        },
+        {
+          "name": "1H_Wand",
+          "vertices": 158,
+          "faces": 150
+        },
+        {
+          "name": "2H_Staff",
+          "vertices": 498,
+          "faces": 440
+        },
+        {
+          "name": "Mage_Hat",
+          "vertices": 402,
+          "faces": 396
+        },
+        {
+          "name": "Mage_Cape",
+          "vertices": 56,
+          "faces": 84
+        },
+        {
+          "name": "Icosphere",
+          "vertices": 42,
+          "faces": 80
+        }
+      ],
+      "armature": "Rig",
+      "bone_count": 41,
+      "bones": [
+        "root",
+        "hips",
+        "spine",
+        "chest",
+        "upperarm.l",
+        "lowerarm.l",
+        "wrist.l",
+        "hand.l",
+        "handslot.l",
+        "upperarm.r",
+        "lowerarm.r",
+        "wrist.r",
+        "hand.r",
+        "handslot.r",
+        "head",
+        "upperleg.l",
+        "lowerleg.l",
+        "foot.l",
+        "toes.l",
+        "upperleg.r",
+        "lowerleg.r",
+        "foot.r",
+        "toes.r",
+        "kneeIK.l",
+        "control-toe-roll.l",
+        "control-heel-roll.l",
+        "control-foot-roll.l",
+        "heelIK.l",
+        "IK-foot.l",
+        "IK-toe.l",
+        "kneeIK.r",
+        "control-toe-roll.r",
+        "control-heel-roll.r",
+        "control-foot-roll.r",
+        "heelIK.r",
+        "IK-foot.r",
+        "IK-toe.r",
+        "elbowIK.l",
+        "handIK.l",
+        "elbowIK.r",
+        "handIK.r"
+      ],
+      "has_anatomical_biped": true
+    },
+    {
+      "name": "Knight",
+      "source_drive_folder_id": "1AbwkcT06rRDAP18nL-tA60pqhBcOJufw",
+      "mesh_objects": [
+        {
+          "name": "Knight_ArmLeft",
+          "vertices": 486,
+          "faces": 594
+        },
+        {
+          "name": "Knight_ArmRight",
+          "vertices": 486,
+          "faces": 594
+        },
+        {
+          "name": "Knight_Body",
+          "vertices": 1141,
+          "faces": 1052
+        },
+        {
+          "name": "Knight_Head",
+          "vertices": 727,
+          "faces": 956
+        },
+        {
+          "name": "Knight_LegLeft",
+          "vertices": 438,
+          "faces": 476
+        },
+        {
+          "name": "Knight_LegRight",
+          "vertices": 438,
+          "faces": 476
+        },
+        {
+          "name": "1H_Sword_Offhand",
+          "vertices": 359,
+          "faces": 300
+        },
+        {
+          "name": "Badge_Shield",
+          "vertices": 285,
+          "faces": 262
+        },
+        {
+          "name": "Rectangle_Shield",
+          "vertices": 286,
+          "faces": 262
+        },
+        {
+          "name": "Round_Shield",
+          "vertices": 322,
+          "faces": 284
+        },
+        {
+          "name": "Spike_Shield",
+          "vertices": 592,
+          "faces": 420
+        },
+        {
+          "name": "1H_Sword",
+          "vertices": 359,
+          "faces": 300
+        },
+        {
+          "name": "2H_Sword",
+          "vertices": 545,
+          "faces": 412
+        },
+        {
+          "name": "Knight_Helmet",
+          "vertices": 504,
+          "faces": 480
+        },
+        {
+          "name": "Knight_Cape",
+          "vertices": 56,
+          "faces": 84
+        },
+        {
+          "name": "Icosphere",
+          "vertices": 42,
+          "faces": 80
+        }
+      ],
+      "armature": "Rig",
+      "bone_count": 41,
+      "bones": [
+        "root",
+        "hips",
+        "spine",
+        "chest",
+        "upperarm.l",
+        "lowerarm.l",
+        "wrist.l",
+        "hand.l",
+        "handslot.l",
+        "upperarm.r",
+        "lowerarm.r",
+        "wrist.r",
+        "hand.r",
+        "handslot.r",
+        "head",
+        "upperleg.l",
+        "lowerleg.l",
+        "foot.l",
+        "toes.l",
+        "upperleg.r",
+        "lowerleg.r",
+        "foot.r",
+        "toes.r",
+        "kneeIK.l",
+        "control-toe-roll.l",
+        "control-heel-roll.l",
+        "control-foot-roll.l",
+        "heelIK.l",
+        "IK-foot.l",
+        "IK-toe.l",
+        "kneeIK.r",
+        "control-toe-roll.r",
+        "control-heel-roll.r",
+        "control-foot-roll.r",
+        "heelIK.r",
+        "IK-foot.r",
+        "IK-toe.r",
+        "elbowIK.l",
+        "handIK.l",
+        "elbowIK.r",
+        "handIK.r"
+      ],
+      "has_anatomical_biped": true
+    },
+    {
+      "name": "Barbarian",
+      "source_drive_folder_id": "1aYIQAqyos2NpmiITIp47mMaUS-TZiv27",
+      "mesh_objects": [
+        {
+          "name": "Barbarian_ArmLeft",
+          "vertices": 445,
+          "faces": 594
+        },
+        {
+          "name": "Barbarian_ArmRight",
+          "vertices": 393,
+          "faces": 534
+        },
+        {
+          "name": "Barbarian_Body",
+          "vertices": 1012,
+          "faces": 1004
+        },
+        {
+          "name": "Barbarian_Head",
+          "vertices": 746,
+          "faces": 1033
+        },
+        {
+          "name": "Barbarian_LegLeft",
+          "vertices": 335,
+          "faces": 418
+        },
+        {
+          "name": "Barbarian_LegRight",
+          "vertices": 411,
+          "faces": 462
+        },
+        {
+          "name": "1H_Axe_Offhand",
+          "vertices": 340,
+          "faces": 274
+        },
+        {
+          "name": "Barbarian_Round_Shield",
+          "vertices": 314,
+          "faces": 284
+        },
+        {
+          "name": "1H_Axe",
+          "vertices": 340,
+          "faces": 274
+        },
+        {
+          "name": "2H_Axe",
+          "vertices": 591,
+          "faces": 508
+        },
+        {
+          "name": "Mug",
+          "vertices": 413,
+          "faces": 426
+        },
+        {
+          "name": "Barbarian_Hat",
+          "vertices": 529,
+          "faces": 654
+        },
+        {
+          "name": "Barbarian_Cape",
+          "vertices": 53,
+          "faces": 78
+        },
+        {
+          "name": "Icosphere",
+          "vertices": 42,
+          "faces": 80
+        }
+      ],
+      "armature": "Rig",
+      "bone_count": 41,
+      "bones": [
+        "root",
+        "hips",
+        "spine",
+        "chest",
+        "upperarm.l",
+        "lowerarm.l",
+        "wrist.l",
+        "hand.l",
+        "handslot.l",
+        "upperarm.r",
+        "lowerarm.r",
+        "wrist.r",
+        "hand.r",
+        "handslot.r",
+        "head",
+        "upperleg.l",
+        "lowerleg.l",
+        "foot.l",
+        "toes.l",
+        "upperleg.r",
+        "lowerleg.r",
+        "foot.r",
+        "toes.r",
+        "kneeIK.l",
+        "control-toe-roll.l",
+        "control-heel-roll.l",
+        "control-foot-roll.l",
+        "heelIK.l",
+        "IK-foot.l",
+        "IK-toe.l",
+        "kneeIK.r",
+        "control-toe-roll.r",
+        "control-heel-roll.r",
+        "control-foot-roll.r",
+        "heelIK.r",
+        "IK-foot.r",
+        "IK-toe.r",
+        "elbowIK.l",
+        "handIK.l",
+        "elbowIK.r",
+        "handIK.r"
+      ],
+      "has_anatomical_biped": true
+    }
+  ]
+}

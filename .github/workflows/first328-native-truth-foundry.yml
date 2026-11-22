@@ -1,0 +1,43 @@
+name: first328-native-truth-foundry
+on:
+  pull_request:
+    paths:
+      - tools/corpus/first328_native_truth_foundry_v1.py
+      - tools/corpus/first328_blender_source_render_v1.py
+      - notebooks/BUSTED_FIRST328_NATIVE_TRUTH_FOUNDRY_RUNALL_v1.ipynb
+      - tests/corpus/test_first328_native_truth_foundry_v1.py
+      - .github/workflows/first328-native-truth-foundry.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/corpus/first328_native_truth_foundry_v1.py
+      - tools/corpus/first328_blender_source_render_v1.py
+      - notebooks/BUSTED_FIRST328_NATIVE_TRUTH_FOUNDRY_RUNALL_v1.ipynb
+      - tests/corpus/test_first328_native_truth_foundry_v1.py
+
+jobs:
+  source-native-truth-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install source-numeric/test dependencies
+        run: python -m pip install --disable-pip-version-check 'numpy>=1.26,<3' 'numba>=0.60' 'trimesh>=4'
+      - name: Exact native geometry, camera, barycentric and scene source regressions
+        run: python -m unittest discover -s tests/corpus -p 'test_first328_native_truth_foundry_v1.py' -v
+      - name: Self-contained notebook embeds exact tracked code
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          n=json.loads(Path('notebooks/BUSTED_FIRST328_NATIVE_TRUTH_FOUNDRY_RUNALL_v1.ipynb').read_text())
+          assert n['nbformat']==4 and len(n['cells'])==7
+          for i,path in ((2,'tools/corpus/first328_native_truth_foundry_v1.py'),
+                         (3,'tools/corpus/first328_blender_source_render_v1.py')):
+              joined=''.join(n['cells'][i]['source'])
+              assert joined==f'%%writefile /content/{Path(path).name}\n'+Path(path).read_text(), path
+          print('NOTEBOOK_SOURCE_PARITY_PASS')
+          PY

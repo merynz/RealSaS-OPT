@@ -34,7 +34,7 @@ are rendering implementation details, not independent editable object IDs.
 
 | Boundary | What is connected today | Admission gap / priority |
 | --- | --- | --- |
-| Input | `product.input` v3 retains exact two original image CAS; conditioned RGBA uses letterbox, not source-camera invention | **PASS_NEEDS_EXTERNAL:** original upload/view integrity, source license, real art/alpha handling |
+| Input | `product.input` v3 accepts PNG/JPEG/WEBP and retains exact original CAS; conditioned RGBA uses letterbox, not source-camera invention | **OPEN_P0 for opaque uploads:** downstream raw Mesh static court requires **observed nonempty/nonfull source alpha**, so currently JPEG/opaque background can be valid Input but cannot qualify a mesh. Need source-bound foreground extraction or explicit artist mask with uncertainty and authority checks; NEVER treat opaque source background as character silhouette. Also license/view integrity |
 | Diffusion A/B | `product.shape` v4 executes old pinned `RSSvNextPinnedDiffusionStageV1` in `realsas_product_neural_bundle_v1.py`; paired SDXL/MV-Adapter V2 implementations exist | **OPEN_P0:** qualified pretrained snapshots, true A/B task training and a *new versioned bundle/inference adapter*. PR #644 adds a GPU launcher only, not this active bundle |
 | Vision | **INTEGRATED ON THIS BRANCH:** transplanted #649 DINOv2-L/14 Reg4 to the #651 unified humanoid H(x), 1024-D IRIS, 1024 diffusion / 448 ViT, exact backend checkpoint version; active v4 imports the patched v3 vision factory | **PASS_NEEDS_EXTERNAL:** real locally pinned pretrained Large, model checkpoint migration/retraining, measured GPU. Source/static and mock unit tests do not qualify unseen vision quality |
 | Shared H(x) | Two source tokens conditioned directly with six generated RGB/normal cameras on ONE scene; IRIS/TESSA/AXIS/MIRA proposal fanout | **PASS_NEEDS_EXTERNAL:** actual fitted weights, source-only C→D→E training and teacher/inference parity |
@@ -142,3 +142,15 @@ separate generated-inferred texture candidate, original pixel priority and
 multi-view consistency → canonical UV and native 8-view replay. If Stage B
 pretrained task weights are not yet trained, test only the typed transport and
 negative cases; no unearned appearance accuracy claims.
+
+## Additional product intake boundary: opaque 2D artwork
+
+`rss_vnext_uncalibrated_upload_v1.py` explicitly accepts JPEG/WebP/PNG,
+including no alpha. The raw mesh court `_observed_alpha` in
+`rss_vnext_raw_mesh_admission_v1.py` rejects sources without observed alpha
+or with full/empty foreground. This is a real product conversion gap for
+arbitrary artist artwork, not evidence of missing 3D teacher. A product mask
+producer must preserve original bytes, label foreground as `DERIVED_UNCERTAIN`,
+record artist/segmentation provenance, and avoid promoted source-observed
+visibility without independent qualification. Until then nontransparent
+artwork may fail closed at `product.mesh` despite upload acceptance.

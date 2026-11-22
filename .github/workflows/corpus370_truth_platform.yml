@@ -118,10 +118,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: corpus370-truth-preparation-${{ github.run_id }}
-          path: ${{ env.OUTPUT }}/
-          if-no-files-found: error
-          retention-days: 30
+          name: corpus370-truth-preparation-receipt-${{ github.run_id }}
+          path: ${{ env.OUTPUT }}/PREPARATION.json
+          if-no-files-found: warn
+          retention-days: 1
 
   observe_initial:
     needs: [activation, decision_receipt, coordinate]
@@ -133,6 +133,7 @@ jobs:
       AUTHORITY_ROOT: /home/monster/realsas_authority
       PREPARATION: /home/monster/realsas_authority/corpus370_truth_preparation/${{ needs.activation.outputs.expected_sha }}/PREPARATION.json
       OBSERVATION: /home/monster/realsas_authority/corpus370_truth_observation/${{ github.run_id }}-${{ github.run_attempt }}
+      RCLONE_REMOTE: ${{ vars.REALSAS_RCLONE_DRIVE_REMOTE || 'gdrive' }}
       PYTHONPATH: ${{ github.workspace }}
       PYTHONUNBUFFERED: '1'
     steps:
@@ -145,13 +146,25 @@ jobs:
           "$PLATFORM_ROOT/current/bin/realsas-python" tools/truth_foundry/observe_corpus370_truth_v1.py \
             --preparation "$PREPARATION" --artifact-root "$PLATFORM_ROOT/artifacts" \
             --output "$OBSERVATION" --maximum-seconds 30 --interval-seconds 5 --metadata-only
-      - uses: actions/upload-artifact@v4
+      # Copy the complete original observation out of ephemeral Actions storage.
+      # Retain the local self-hosted original even if the Drive transport is down.
+      - name: Persist complete original observation to Drive
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -d "$OBSERVATION" ]; then echo 'NO_OBSERVATION_DIR'; exit 0; fi
+          command -v rclone
+          rclone copy "$OBSERVATION" "$RCLONE_REMOTE:corpus370_truth_observation/${{ github.run_id }}-${{ github.run_attempt }}" --checksum --transfers 4
+      - name: Preserve compact observation JSON diagnostics
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: corpus370-truth-observation-${{ github.run_id }}
-          path: ${{ env.OBSERVATION }}/
+          name: corpus370-truth-observation-receipt-${{ github.run_id }}
+          path: |
+            ${{ env.OBSERVATION }}/*.json
+            ${{ env.OBSERVATION }}/**/*.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 1
 
   finalize:
     needs: [activation, decision_receipt, coordinate, observe_initial]

@@ -135,13 +135,14 @@ jobs:
             cat "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/upload-artifact@v4
+      # The canonical ZIP is already SHA-named in Google Drive transport.
+      # Do not create a second 1.6 GiB Actions artifact on every execution.
+      - name: Preserve compact Drive transport receipt only
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: corpus370-platform-family-input-v2-${{ github.run_id }}
-          path: |
-            ${{ env.SUMMARY }}
-            ${{ env.OUTPUT }}
+          name: corpus370-platform-family-input-receipt-${{ github.run_id }}
+          path: ${{ env.SUMMARY }}
           if-no-files-found: warn
-          compression-level: 0
-          retention-days: 30
+          compression-level: 6
+          retention-days: 1

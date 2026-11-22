@@ -23,7 +23,10 @@ jobs:
       - name: Verify and reuse existing immutable package; do not repeat measurement
         run: |
           /home/monster/realsas_platform/current/bin/realsas-python -m tools.corpus.publish_corpus370_compute_capsule_v1 prepare --config canonical/CORPUS370_COMPUTE_EXPORT_V1.json --output "$OUTPUT"
+      # An emergency opt-in only: large binary transport normally belongs on Drive,
+      # not in the 0.5 GB/month Actions artifacts billing pool.
       - name: Preserve complete compute package as alternate authenticated transport
+        if: vars.BUSTED_ALLOW_LARGE_ACTIONS_SOURCE_BACKUP == 'true'
         uses: actions/upload-artifact@v4
         timeout-minutes: 10
         continue-on-error: true
@@ -35,7 +38,7 @@ jobs:
             ${{ env.OUTPUT }}/COMPUTE_CAPSULE.json
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
       - name: Publish with visible progress and bounded network waits; readiness receipt last
         run: |
           /home/monster/realsas_platform/current/bin/realsas-python -m tools.corpus.publish_corpus370_compute_capsule_v1 publish --output "$OUTPUT"
@@ -49,4 +52,4 @@ jobs:
             ${{ env.OUTPUT }}/Corpus370_Compute_Worker_Run_All_v1.ipynb
             ${{ env.OUTPUT }}/PUBLISH_PROGRESS.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1

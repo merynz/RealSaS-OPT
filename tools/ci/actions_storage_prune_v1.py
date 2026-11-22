@@ -28,6 +28,10 @@ MAX_DELETIONS_PER_RUN = 400
 #    fingerprint 4646f5d0c48aba06e70ba2b30e144a29d0bfd62f05d9e326fdcdca93ec9a9a36.
 #    GitHub artifact 13052066052 is backed up in four verified Drive chunks.
 #    Archive folder ID: 1jqSKmJo6izlCncxZ8Si-pM6oQW-M85NS.
+# Additional 22 artifacts: the two Corpus370 raw-output ZIPs are SHA-256
+# round-trip verified in Drive as four chunks each, and all 20 KayKit ZIPs
+# were separately uploaded to Drive and independently SHA-256 readback verified.
+# Full receipts in Drive folder, KAYKIT_ACTIONS_ARCHIVE_HASHES_20261122.json.
 # This exact allowlist is not a prefix, pattern, or automatic source deletion.
 VERIFIED_ARCHIVED_SOURCE_ARTIFACTS = {
     13141124436: ("corpus370-platform-family-input-v2-41437904708", 1639177896),
@@ -37,6 +41,28 @@ VERIFIED_ARCHIVED_SOURCE_ARTIFACTS = {
     13052066052: ("post139-recovered-source-quaternius-universal-base-characters-a56d3b48831b79574e246afefabbfe1215e210b5", 258214924),
     13047244741: ("post139-recovered-source-quaternius-universal-base-characters-24e977da7b3bfe23e6af890d5951d5fb473748ac", 258214924),
     13047224159: ("post139-recovered-source-quaternius-universal-base-characters-8413c64c270460cd008aad702615c6c9eb450ecb", 258214924),
+    13105573199: ("corpus370-gltf2-source-rig-animation-v1-41361264319", 315600067),
+    13150010487: ("corpus370-truth-observation-41455683161", 256477924),
+    13056970064: ("kaykit-free-kaykit-resource-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 17197902),
+    13056895189: ("kaykit-free-kaykit-character-animations-986fa4cfda73e869b8f8fdeabaac870917a504e9", 29768169),
+    13056870558: ("kaykit-free-kaykit-block-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 11165827),
+    13056800782: ("kaykit-free-kaykit-city-builder-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 9778056),
+    13056600971: ("kaykit-free-kaykit-skeletons-986fa4cfda73e869b8f8fdeabaac870917a504e9", 16364665),
+    13056556285: ("kaykit-free-kaykit-board-game-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 73543323),
+    13056521725: ("kaykit-free-kaykit-rpg-tools-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 7707601),
+    13056478494: ("kaykit-free-kaykit-space-base-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 11001251),
+    13056473466: ("kaykit-free-kaykit-holiday-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 26629224),
+    13056283025: ("kaykit-free-kaykit-forest-nature-986fa4cfda73e869b8f8fdeabaac870917a504e9", 12846807),
+    13056168195: ("kaykit-free-kaykit-medieval-hexagon-986fa4cfda73e869b8f8fdeabaac870917a504e9", 70797244),
+    13056128519: ("kaykit-free-kaykit-furniture-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 7548676),
+    13056094966: ("kaykit-free-kaykit-dungeon-986fa4cfda73e869b8f8fdeabaac870917a504e9", 65841024),
+    13055928674: ("kaykit-free-kaykit-platformer-986fa4cfda73e869b8f8fdeabaac870917a504e9", 47390152),
+    13055703881: ("kaykit-free-kaykit-prototype-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 9968307),
+    13055678971: ("kaykit-free-catalog-census-986fa4cfda73e869b8f8fdeabaac870917a504e9", 875),
+    13055658758: ("kaykit-free-kaykit-fantasy-weapons-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 6731577),
+    13055589066: ("kaykit-free-kaykit-halloween-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 11285744),
+    13055583924: ("kaykit-free-kaykit-adventurers-986fa4cfda73e869b8f8fdeabaac870917a504e9", 26060947),
+    13055329445: ("kaykit-free-kaykit-restaurant-bits-986fa4cfda73e869b8f8fdeabaac870917a504e9", 22669540),
 }
 
 

@@ -834,6 +834,18 @@ def execute_rss_vnext_mesh_capability_v3(
         if witness is not None:
             diagnostics["real_source_static_witness"] = witness
         if canonical is not None and static is not None:
+            from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import (
+                qualify_canonical_component_surface_topology_v1,
+            )
+            try:
+                component_topology = (
+                    qualify_canonical_component_surface_topology_v1(canonical)
+                )
+            except QualificationError as exc:
+                diagnostics["canonical_component_topology_blocker"] = str(exc)
+                canonical = None
+        if canonical is not None and static is not None:
+            diagnostics["canonical_component_topology"] = component_topology
             outputs = [
                 _store_json(
                     static.to_dict(),

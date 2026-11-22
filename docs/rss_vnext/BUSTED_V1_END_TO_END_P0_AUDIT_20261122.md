@@ -38,14 +38,14 @@ are rendering implementation details, not independent editable object IDs.
 | Diffusion A/B | `product.shape` v4 executes old pinned `RSSvNextPinnedDiffusionStageV1` in `realsas_product_neural_bundle_v1.py`; paired SDXL/MV-Adapter V2 implementations exist | **OPEN_P0:** qualified pretrained snapshots, true A/B task training and a *new versioned bundle/inference adapter*. PR #644 adds a GPU launcher only, not this active bundle |
 | Vision | **INTEGRATED ON THIS BRANCH:** transplanted #649 DINOv2-L/14 Reg4 to the #651 unified humanoid H(x), 1024-D IRIS, 1024 diffusion / 448 ViT, exact backend checkpoint version; active v4 imports the patched v3 vision factory | **PASS_NEEDS_EXTERNAL:** real locally pinned pretrained Large, model checkpoint migration/retraining, measured GPU. Source/static and mock unit tests do not qualify unseen vision quality |
 | Shared H(x) | Two source tokens conditioned directly with six generated RGB/normal cameras on ONE scene; IRIS/TESSA/AXIS/MIRA proposal fanout | **PASS_NEEDS_EXTERNAL:** actual fitted weights, source-only C→D→E training and teacher/inference parity |
-| Layered geometry | Signed/CLOSED FlexiCubes + optional model-selected multi-OPEN UDF candidates, all one TESSA M*. Different connected islands preserved | **OPEN_P0:** multi-OPEN defaults to max=1 without validated task checkpoint; overlapping independent CLOSED garment/armor shells and source-truth-driven multi-instance ownership are not solved |
+| Layered geometry | **INTEGRATED ON #661 (CPU):** signed/CLOSED and multi-UDF OPEN TESSA components in one M*, with new `CanonicalComponentSurfaceTopology` court requiring indexed boundaries and continuous face-island ownership; canonical triangles/edges cannot weld different component IDs | **OPEN_P0:** multi-OPEN still defaults one without validated weights; multiple independent CLOSED garment/armor shells, persistent source-semantic component *instance* identity and edit-save-reopen mapping are unproven; topology court does not learn semantics |
 | Humanoid semantics | PR #651 adds body template, predicted body/aux vertex categories, AXIS category conditioning and joint/CHAIN/PART owner proposal | **OPEN_P0:** approved final taxonomy & real supervised fit. Default auxiliary label vocabulary can be empty; model-predicted `wing` / `cape` cannot be claimed from code alone |
 | Rig | `product.rig` v4 replays the same AXIS causal proposal, canonical indexed mesh, humanoid part witnesses and strict Compiler gates | **PASS_NEEDS_EXTERNAL:** source rig, auxiliary roots, skeleton topology and body-template placement; subject-level wing/cape acceptance |
 | Skin | `product.skin` v4 replays pinned embedded MIRA FSQ hard weights on the exact M*/joint order, with hierarchical/geodesic head in PR #651 | **PASS_NEEDS_EXTERNAL:** native posed deformation and no cross-surface weight bleed on cloth/wing/body, real A100 throughput |
 | Attachments | Canonical anchors, held/holder face candidate model, socket transforms, controlled grip operators; **no proximity-only source truth** | **OPEN_P0:** learn/prove sword-to-hand grip, wing root/body host and cloth shoulder pin from addressed source and/or explicit artist-approved policy; preserve instance & host ownership through editor and .rss |
 | Mechanics | Canonical Rig/Skin rest/control solver, runtime FK/IK and optional joint/surface XPBD can execute on the same M*; native pose bridge exists | **OPEN_P0:** explicit policy/admission for automatic/artist-authored garment & wing domains, collision/contact source authority, moving body/cloth tests. PR #561 is optional swept-BVH/edge CCD enhancement, NOT the basic missing XPBD solver |
 | Motion | CLIP-FIRST: `product.motion` v2 now accepts native extracted `MotionSourceClip.v2` and prior `SourceRigMotion.v1` with exact source-joint→canonical FK binding; glTF/GLB source animation materializer handles absolute glTF TRS. Added auxiliary motion-readiness court, source-preserving ROOT descent layer and live XPBD→native 8-view bridge. Old procedural wing flaps are explicit fallback, NOT default | **OPEN_P0:** source-validated rig↔source wing mapping, arbitrary user-defined body template, true AXIS FK control coverage on learned wing joint paths, large-library selection/rights, temporal clip blending, native source-pose/2D proof and XPBD cloth/wind |
-| Graphics | `product.graphics` compiles same H(x) graphics candidates, **two original-source RGB/UV atlas layers**, neural H(x) vertex RGB fallback, canonical mesh/skin and 8 virtual render views; C++ native pose/texture/graphics consumer | **OPEN_P0:** Stage B six generated RGB views are **NOT projected into the final UV atlas as texture donors**. A distinct generated-only donor path with virtual camera depth, multi-view confidence, source-vs-generated provenance and no overwrite of original pixels is needed; also source appearance/occlusion/hidden-reveal, clothing penetration and moving native UV/render parity. No editable-drawable-learning dependency |
+| Graphics | **INTEGRATED ON #661 (CPU):** `product.graphics` now joins exact Shape v4 generated six-RGB virtual-camera CAS with two independent original source RGB layers + same-H inference. Virtual z-buffer projects Stage B colors only into uncovered canonical UV texels. `RSUVT003` C++ native/edited-preview and independent `product.proof` replay preserve 4-way pixel provenance (UNKNOWN=0, SOURCE=1, H-INFERRED=2, GENERATED-ONLY=3) | **PASS_NEEDS_EXTERNAL / OPEN_P0:** real task-trained Stage B 2-view multi-view RGB/normal weights, high-resolution multi-atlas, appearance and pose-dependent occlusion on real unseen wing/cloth/motion. Generated RGB remains inference not source or certified material truth |
 | ProductProof | Role checks and exact CAS/lineage replay; FAIL-closed criteria for source pose, pixel, contact, native parity, edit consequences and model release | **OPEN_P0:** real unseen full-pipeline subject, GPU trained checkpoints, independently verified edits and persistent .rss roundtrip |
 | Studio/site | Source/editor exists in branch/PR #445, platform gateway and motion controls tested separately | **OPEN_P0:** reconcile candidate site branch with current private `main`, no mock compile; persist component/instance selection (not transient graphical fragments) |
 
@@ -136,14 +136,15 @@ with **only** two original source image-plane candidates plus same-H vertex
 RGB logits. The atlas documentation and code explicitly leave uncovered
 source texels UNKNOWN; no Stage B generated-view camera donor is consumed.
 
-This is a genuine **OPEN_P0** for source-faithful animated unseen sides, not
-a reason to mislabel Stage B pixels as truth. Required closure: generated
-view RGB/alpha and normal → source-independent virtual-camera projection onto
-M* with z-buffer/tie handling, per-face confidence and explicit provenance →
-separate generated-inferred texture candidate, original pixel priority and
-multi-view consistency → canonical UV and native 8-view replay. If Stage B
-pretrained task weights are not yet trained, test only the typed transport and
-negative cases; no unearned appearance accuracy claims.
+**CODE-CLOSED ON PR #661 (CPU, current exact-head CI required):** six generated
+RGB/alpha/camera CAS views project to M* unknown UV texels through native virtual
+z-buffer. Original source color remains highest authority. Generated-only
+inferred color is distinct from neural inferred or source color, with C++
+versioned RSUVT003 and independently rebuilt ProductProof UV CAS.
+**STILL OPEN P0:** trained task checkpoint; generated predicted normal
+consistency/camera depth hard cross-view evaluation, 4K+ canonical face
+multi-atlas paging, real-art style retention, 8-way native moving pose pixel
+parity and truly source/artist qualified semantic component ownership.
 
 ## Additional product intake boundary: opaque 2D artwork
 
@@ -227,3 +228,27 @@ reconstruction from two images and shared StdGEN-style H(x), persistent
 semantic/geometric instance ownership, typed rigid equipment attachment,
 IK + secondary XPBD and editable 2D-presentation puppet under motion.
 TailorRig-style skinning does NOT, by itself, solve these additional tasks.
+
+## Compiler/trainer/runtime capacity vs SK190 Pieta source stress target
+
+The retrieved Pieta source preparation reports 55,794 native vertices,
+72,781 source triangles, 10 parts and 495 source skin joints. These figures
+are **source truth**, not an automatically accepted canonical M* budget.
+
+- `models/rss_vnext/humanoid_skin_capacity_v1.py` caps dense geodesic
+  vertex×joint pairs at 8,000,000. Feeding all Pieta's SOURCE joints as
+  output deform joints would mean 55,794 × 495 = 27,618,030 pairs, and
+  **must fail closed**. Source armature controller vs deform-joint reduction,
+  sparse part-aware palette selection, chunked evaluation and GPU memory
+  parity are future P0s. Do not fake an 8M PASS by truncating tail joints.
+- `compiler/rss_vnext/workers/rss_vnext_uv_texture_atlas_v1.py` currently
+  caps 4,096 canonical faces and one ≤2,048² texture atlas. Source Pieta's
+  72,781 triangles cannot be imported unchanged as one atlas. An explicit
+  canonical LOD/face-parent witness, per-page UV addresses, multi-atlas
+  C++ renderer transport and component identity edit roundtrip are needed.
+  Simply increasing a capacity constant is NOT a quality-preserving fix.
+- The current connected-component OPEN/CLOSED court checks canonical indexed
+  surface ownership, not model-learned wing or garment identity. A synthetically
+  closed tetrahedron and two separate OPEN components pass; cross-component
+  weld, nonmanifold hem and disconnected-instance aliases abstain. This
+  **does not** certify multi-component real character geometry.

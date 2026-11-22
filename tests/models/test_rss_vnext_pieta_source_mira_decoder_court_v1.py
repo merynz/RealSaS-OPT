@@ -127,3 +127,18 @@ def test_toy_sparse_full_fsq_encoder_decoder_gradient(tmp_path):
     assert report["hard_token_replay_max_abs_error"] < 1e-5
     assert report["vertex_chunks"] == 3
     assert report["canonical_mstar_correspondence_qualified"] is False
+
+
+def test_pieta_gpu_v5_notebook_all_code_cells_compile():
+    from pathlib import Path
+    nb_path = (Path(__file__).resolve().parents[2] /
+               "notebooks/BUSTED_PIETA_REAL_MIRA_SPARSE_FSQ_GPU_V5.ipynb")
+    notebook = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert notebook["nbformat"] == 4
+    code_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "code"]
+    assert len(code_cells) == 4
+    for i, cell in enumerate(code_cells):
+        script = "".join(cell["source"])
+        compile(script, str(nb_path) + f":cell_{i}", "exec")
+    assert "google.colab" in "".join(code_cells[0]["source"])
+    assert "sparse_fsq_court" in "".join(code_cells[2]["source"])

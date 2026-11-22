@@ -8,7 +8,7 @@ from pathlib import Path
 
 from tools.corpus.prepare_first328_evidence_v1 import (
     RIGHTS_SCHEMA, UNKNOWN, CANDIDATE, OBSERVED,
-    derive_families, policy_rights, read_rights_observations, run,
+    derive_families, policy_rights, read_rights_observations, run, source_report,
 )
 
 ROSTER = Path(__file__).resolve().parents[2] / (
@@ -173,6 +173,72 @@ class SourceEvidenceTests(unittest.TestCase):
             self.assertEqual(families[forbidden]["state"], UNKNOWN)
         self.assertTrue(all(not x["teacher_admitted"]
                             for x in families.values()))
+
+    def test_source_sk195_null_original_graph_is_not_an_exception(self):
+        # Real 310-source scene-court observed shape for SK195. Some
+        # archives cannot be independently verified; original-source
+        # nodes and metadata are intentionally JSON null.
+        scene = {
+            "source_id": "SK195",
+            "status": "SOURCE_SCENE_GRAPH_NOT_VERIFIED_WITH_BLOCKERS",
+            "source_archive_sha256": "a" * 64,
+            "source_scene": {
+                "archive_address": None, "graph": None,
+                "verified_archive": False,
+            },
+            "canonical_transform": {
+                "canonical_zup_to_source": [[1.0, 0, 0, 0]],
+                "source_to_canonical_zup": [[1.0, 0, 0, 0]],
+                "reversible": True,
+                "metric_unit_scale": "UNKNOWN",
+            },
+            "source_parts": [
+                {"declared_skin_index": 0},
+            ],
+            "entity_candidates": [{"id": "unverified_rig"}],
+        }
+        rights = policy_rights(source("SK195"), None, None)
+        family_states = derive_families(source("SK195"), None, scene, rights)
+        for rejected in (
+            "source_bytes", "scene_entities", "rig_hierarchy_joint_order",
+            "native_animation_clips", "inverse_bind_matrices",
+            "vertex_skin_weights",
+        ):
+            self.assertEqual(family_states[rejected]["state"], UNKNOWN, rejected)
+        self.assertEqual(family_states[
+            "local_world_coordinate_frame"]["state"], CANDIDATE)
+        self.assertTrue(all(not row["teacher_admitted"]
+                            for row in family_states.values()))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = (root / "BUSTED_SOURCE_SCENE_ENTITY_v1" /
+                    "per_asset" / "SK195" / "SCENE_ENTITY_REPORT.json")
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(scene))
+            report = source_report(root, source("SK195"), {})
+            self.assertTrue(report["source_reports_available"])
+            self.assertFalse(report["mstar_teacher_qualified"])
+            self.assertFalse(report["training_admitted"])
+            self.assertEqual(report["source_family_states"][
+                "source_bytes"]["state"], UNKNOWN)
+
+    def test_missing_archive_fields_cannot_accidentally_pass_hash_court(self):
+        scene = {
+            "source_scene": {
+                "archive_address": {"archive_sha256": None},
+                "graph": {"animation_count": 1},
+                "verified_archive": False,
+            },
+            "source_archive_sha256": None,
+            "status": "SOURCE_SCENE_GRAPH_PARTITION_CANDIDATE",
+            "source_parts": [],
+        }
+        rights = policy_rights(source("SK195"), None, None)
+        families = derive_families(source("SK195"), None, scene, rights)
+        self.assertEqual(families["source_bytes"]["state"], UNKNOWN)
+        self.assertEqual(families["scene_entities"]["state"], UNKNOWN)
+        self.assertEqual(families["native_animation_clips"]["state"], UNKNOWN)
 
     def test_full_roster_and_unique_subject_source_ids(self):
         doc = json.loads(ROSTER.read_text())

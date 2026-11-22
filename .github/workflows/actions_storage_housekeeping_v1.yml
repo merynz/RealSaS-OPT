@@ -1,3 +1,4 @@
+# Retry final verified CAA cleanup after mapping-name fix.
 # Final exact five CAA witnesses archived and verified in Drive.
 # Exact 22 additional SHA256 readback verified source archive removals.
 # 2026-11-22 read-only source archive candidate inventory.

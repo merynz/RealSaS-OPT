@@ -14,6 +14,20 @@ _spec.loader.exec_module(module)
 
 
 class First328NativeTests(unittest.TestCase):
+    def test_source_budget_default_matches_colab_and_keeps_30m_asset_timeout(self):
+        import inspect
+        sig = inspect.signature(module.run)
+        self.assertEqual(sig.parameters['time_budget_minutes'].default,300)
+        self.assertEqual(sig.parameters['source_timeout_seconds'].default,1800)
+        notebook=Path(__file__).resolve().parents[2]/'notebooks'/'BUSTED_FIRST328_NATIVE_TRUTH_FOUNDRY_RUNALL_v1.ipynb'
+        cells=json.loads(notebook.read_text(encoding='utf-8'))['cells']
+        driver=''.join(cells[5]['source'])
+        self.assertIn("'--time-budget-minutes','300'",driver)
+        self.assertIn("'--source-timeout-seconds','1800'",driver)
+        embedded=''.join(cells[2]['source']).split('\\n',1)[1]
+        worker=TOOL.read_text(encoding='utf-8')
+        self.assertEqual(embedded,worker)
+
     def test_orthographic_triangle_id_barycentric(self):
         # Minimal front-facing 3D triangle with exact native vertex identity.
         tri=np.array([[0,1,2]],dtype=np.int64)

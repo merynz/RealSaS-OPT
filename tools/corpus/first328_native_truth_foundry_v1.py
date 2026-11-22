@@ -15,6 +15,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import subprocess
@@ -609,8 +610,14 @@ def run(root,output,roster,*,resolution=1024,render_rgba=True,limit=0,
     counts=Counter();rows=[];attempted=0;reused=0;paused=False
     for n,record in enumerate(selected,1):
         sid=record['source_id']
-        prior=completed_receipt(root,output,sid,resolution=resolution,
-                                source_record=source_record_for(record))
+        try:
+            prior=completed_receipt(root,output,sid,resolution=resolution,
+                                    source_record=source_record_for(record))
+        except (OSError,ValueError,zipfile.BadZipFile) as exc:
+            # Drive mount can vanish between listing and hashing. Preserve
+            # explicit uncertainty; the isolated child will retry the asset.
+            prior=None
+            print(f'RESUME_PROBE_UNAVAILABLE {sid}: {type(exc).__name__}: {exc}',flush=True)
         if prior:
             state=prior['state'];reused+=1
             print(f'[{n}/{len(selected)}] {sid} {state} REUSED_VERIFIED_OUTPUT',flush=True)
@@ -629,13 +636,27 @@ def run(root,output,roster,*,resolution=1024,render_rgba=True,limit=0,
                  '--roster',str(roster),'--single-source',sid,
                  '--resolution',str(resolution)]
             if not render_rgba:cmd.append('--no-blender')
-            proc=None
+            proc=None;stdout_tail='';stderr_tail=''
             try:
-                proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                                    text=True,timeout=source_timeout_seconds)
+                # Launch entire asset in an independent process group: a
+                # timed-out worker may itself be running Blender. Killing
+                # only its direct PID leaves an orphan rendering indefinitely.
+                proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE,text=True,
+                                      start_new_session=True)
+                try:
+                    stdout_tail,stderr_tail=proc.communicate(
+                        timeout=source_timeout_seconds)
+                except subprocess.TimeoutExpired as exc:
+                    try:os.killpg(proc.pid,signal.SIGKILL)
+                    except ProcessLookupError:pass
+                    stdout_tail,stderr_tail=proc.communicate()
+                    raise TimeoutError(
+                        'SOURCE_TIMEOUT_KILLED_WORKER_AND_BLENDER_GROUP:'
+                        +str(source_timeout_seconds)) from exc
                 if proc.returncode:
                     raise RuntimeError('CHILD_EXIT_CODE_'+str(proc.returncode)+
-                                       '; STDERR='+proc.stderr[-2500:])
+                                       '; STDERR='+stderr_tail[-2500:])
                 report=json_or_none(output/'per_source'/sid/'TRUTH_REPORT.json')
                 if not report or report.get('source_id')!=sid:
                     raise RuntimeError('CHILD_MISSING_COMPLETE_TRUTH_REPORT')
@@ -645,8 +666,8 @@ def run(root,output,roster,*,resolution=1024,render_rgba=True,limit=0,
                 err={'schema':SCHEMA,'source_id':sid,'state':state,
                      'type':type(exc).__name__,'message':str(exc),
                      'traceback':traceback.format_exc(),
-                     'process_stdout_tail':proc.stdout[-6000:] if proc is not None else '',
-                     'process_stderr_tail':proc.stderr[-6000:] if proc is not None else '',
+                     'process_stdout_tail':stdout_tail[-6000:],
+                     'process_stderr_tail':stderr_tail[-6000:],
                      'teacher_admitted':False}
                 error_path=output/'per_source'/sid/'ERROR.json'
                 try:atomic_json(error_path,err)

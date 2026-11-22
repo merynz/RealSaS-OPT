@@ -19,6 +19,7 @@ ARCHIVE = "BUSTED_PIETA_PRIVATE_RUNTIME_SOURCE_V6.zip"
 RECEIPT = "BUSTED_PIETA_PRIVATE_RUNTIME_SOURCE_V6.receipt.json"
 INTERNAL = "__BUSTED_PRIVATE_SOURCE_MANIFEST.json"
 INCLUDE_ROOTS = ("models/", "compiler/", "tools/", "canonical/", "rendering/", "runtime/", "physics/", "mechanics/")
+COMPILER_VENDOR = "compiler/vendor/realsas_v05_current_execution_closure.b64/"
 MAX_FILE_BYTES = 12 * 1024 * 1024
 MAX_TOTAL_BYTES = 180 * 1024 * 1024
 MAX_FILES = 20000
@@ -32,7 +33,11 @@ def _tracked_sources(repo: Path) -> list[str]:
     candidates=subprocess.check_output(["git", "ls-files", "-z"], cwd=repo).decode("utf-8").split("\0")
     result=[]
     for rel in candidates:
-        if not rel or not rel.endswith(".py"):
+        if not rel:
+            continue
+        is_python=rel.endswith(".py") and rel.startswith(INCLUDE_ROOTS)
+        is_vendor=rel.startswith(COMPILER_VENDOR) and (rel.endswith(".b64") or rel==COMPILER_VENDOR+"manifest.json")
+        if not (is_python or is_vendor):
             continue
         if not rel.startswith(INCLUDE_ROOTS):
             continue
@@ -55,6 +60,23 @@ def _tracked_sources(repo: Path) -> list[str]:
     }
     if not required.issubset(result):
         raise RuntimeError("BUSTED_PRIVATE_SOURCE_RUNTIME_MODULE_MISSING:"+str(sorted(required-set(result))))
+    vendor_manifest=repo/(COMPILER_VENDOR+"manifest.json")
+    if not vendor_manifest.is_file():
+        raise RuntimeError("BUSTED_PRIVATE_SOURCE_COMPILER_VENDOR_MANIFEST_MISSING")
+    vendor=json.loads(vendor_manifest.read_text(encoding="utf-8"))
+    if vendor.get("scope")!="CURRENT_IRIS_TO_COMPILER_EXECUTION_CLOSURE":
+        raise RuntimeError("BUSTED_PRIVATE_SOURCE_COMPILER_VENDOR_SCOPE_MISMATCH")
+    vendor_names={COMPILER_VENDOR+"manifest.json"}
+    for part in vendor.get("part_records",[]):
+        name=part.get("name","")
+        if not name.startswith("part_") or not name.endswith(".b64") or "/" in name:
+            raise RuntimeError("BUSTED_PRIVATE_SOURCE_COMPILER_VENDOR_PART_UNSAFE")
+        payload=(repo/(COMPILER_VENDOR+name)).read_bytes()
+        if len(payload)!=part["chars"] or sha(payload)!=part["sha256"]:
+            raise RuntimeError("BUSTED_PRIVATE_SOURCE_COMPILER_VENDOR_PART_MISMATCH")
+        vendor_names.add(COMPILER_VENDOR+name)
+    if not vendor_names.issubset(result):
+        raise RuntimeError("BUSTED_PRIVATE_SOURCE_COMPILER_VENDOR_PART_MISSING")
     return result
 
 

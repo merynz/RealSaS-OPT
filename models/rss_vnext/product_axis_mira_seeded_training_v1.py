@@ -628,6 +628,7 @@ def product_seeded_axis_mira_objective_v1(
             support=replay_native_sparse_skin_on_mstar_v1(
                 source=sparse_source,
                 mstar=mesh.seeded_surface,
+                candidate_rest=mesh.rest_vertices_iris,
                 active_mstar_topology_address_sha256=active_mstar_topology_address_sha256,
                 trusted_source_registry=trusted_native_skin_registry,
                 dataset_manifest_sha256=dataset_manifest_sha256,

@@ -107,3 +107,23 @@ def test_source_receipt_tamper_and_actual_codec_optimizer(tmp_path):
         f.write(b"tamper")
     with pytest.raises(ValueError,match="SOURCE_BINDING"):
         load_pieta_v4_sparse_source(teacher,manifest,capacity)
+
+
+def test_toy_sparse_full_fsq_encoder_decoder_gradient(tmp_path):
+    from models.rss_vnext.pieta_source_mira_decoder_court_v1 import (
+        run_pieta_source_mira_sparse_fsq_court_v1,
+    )
+    path,joints=_toy(tmp_path)
+    source=load_pieta_v4_sparse_source(
+        path,tmp_path/"teacher_file_manifest_v4.json",
+        tmp_path/"teacher_capacity_stress_receipt_v4.json",
+    )
+    report=run_pieta_source_mira_sparse_fsq_court_v1(
+        source,joint_world_temporal_npz=joints,hidden_dim=16,
+        chunk_vertices=3,rank_window=2,
+    )
+    assert report["real_mira_fsq_encoder_gradient"]
+    assert report["real_mira_fsq_decoder_gradient"]
+    assert report["hard_token_replay_max_abs_error"] < 1e-5
+    assert report["vertex_chunks"] == 3
+    assert report["canonical_mstar_correspondence_qualified"] is False

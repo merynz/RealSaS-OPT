@@ -95,7 +95,7 @@ def test_missing_prediction_or_source_component_layer_collision_abstains():
             model_open_slot_indices=(3,4),
             matched_predicted_slots=(7,3,0),
         )
-    with pytest.raises(ValueError,match="NATIVE_NOT_ONE_PER_LAYER"):
+    with pytest.raises(ValueError,match="MATCH_DOMAIN"):
         match_multi_open_layers_v1(
             source_component_teacher=teacher,
             source_vertex_components=components,

@@ -316,6 +316,9 @@ def compile_rss_vnext_native_preview_package_v1(
     )
     if len(graphics.views)!=8 or len(control_frames)>512:
         raise RuntimeError("RSS_PREVIEW_GRAPHICS_VIEW_DOMAIN")
+    from .rss_vnext_uv_texture_atlas_v1 import (
+        reopen_rss_vnext_uv_texture_atlas_v1,
+    )
     texture_bytes = encode_native_rss_vnext_uv_v1(
         uv_atlas_cas=uv_atlas_cas,
         canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
@@ -395,8 +398,18 @@ def compile_rss_vnext_native_preview_package_v1(
         # pass; it never qualifies source drawable/visibility or modifies
         # original RGB. Role IDs are native texture-bound per canonical face.
         "semantic_role_sublayer_model_only": (
-            "1" if texture_bytes.startswith(b"RSUVT002") else "0"
+            "1" if (
+                texture_bytes.startswith(b"RSUVT002")
+                or (texture_bytes.startswith(b"RSUVT003")
+                    and reopen_rss_vnext_uv_texture_atlas_v1(
+                        uv_atlas_cas,
+                    )[1]["semantic_role_count"] > 0)
+            ) else "0"
         ),
+        "generated_rgb_uv_candidate_present": (
+            "1" if texture_bytes.startswith(b"RSUVT003") else "0"
+        ),
+        "generated_rgb_original_source_authority": "0",
         "semantic_role_sublayer_source_qualified": "0",
         "texture_layer_draw_order_authority": "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA",
     }

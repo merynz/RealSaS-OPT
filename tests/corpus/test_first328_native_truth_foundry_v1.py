@@ -82,4 +82,70 @@ class First328NativeTests(unittest.TestCase):
             self.assertEqual(r['geometry_rays']['status'],'MISSING_SOURCE_CAMERA_LEDGER')
 
 
+    def test_resumes_completed_source_without_rewriting_and_detects_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            origin=root/'BUSTED_NATIVE_SOURCE_TRUTH_v7'/'per_asset'/'Q001'
+            origin.mkdir(parents=True)
+            v=np.array([[0,0,0],[1,0,0],[0,0,1]],np.float32)
+            np.savez_compressed(origin/'SOURCE_SURFACE.npz',
+                n00000_p000_positions_local=v,
+                n00000_p000_triangles=np.array([[0,1,2]],np.int32),
+                n00000_p000_texcoord_0=np.zeros((3,2),np.float32),
+                n00000_p000_normal_local=np.zeros((3,3),np.float32))
+            np.savez_compressed(origin/'SOURCE_REST_POSE.npz',
+                glTF_to_canonical_zup=np.eye(4),
+                n00000_p000_rest_world_canonical_zup=v)
+            (origin/'SOURCE_RECEIPT.json').write_text(json.dumps({
+                'source_id':'Q001','source_archive_sha256':'a'*64,
+                'source_pointer':{'parts':[]},'cams':[]}))
+            output=root/'truth'
+            roster=root/'roster.json'
+            sources=[{'source_id':'Q001','source_uuid':'0'*32,
+                      'source_url':'https://example.org/model',
+                      'morphology_lane':'HUMANOID_CORE_RIG_CANDIDATE',
+                      'rights_source_state':'EXAMPLE_LICENSE_UNKNOWN'}]
+            for i in range(327):
+                sources.append({'source_id':f'Q{i+2:03d}',
+                                'source_uuid':f'{i+1:032x}',
+                                'source_url':'https://example.org/model',
+                                'morphology_lane':'UNKNOWN',
+                                'rights_source_state':'UNKNOWN'})
+            roster.write_text(json.dumps({'sources':sources}))
+            first=module.run(root,output,roster,resolution=64,render_rgba=False,
+                             limit=1,source_timeout_seconds=60)
+            self.assertTrue(first['complete'])
+            self.assertEqual(first['attempted_this_run'],1)
+            report=output/'per_source'/'Q001'/'TRUTH_REPORT.json'
+            original=report.read_bytes()
+            second=module.run(root,output,roster,resolution=64,render_rgba=False,
+                              limit=1,source_timeout_seconds=60)
+            self.assertEqual(second['attempted_this_run'],0)
+            self.assertEqual(second['reused_this_run'],1)
+            self.assertEqual(report.read_bytes(),original)
+            self.assertIsNone(module.completed_receipt(root,output,'Q001',
+                resolution=1024,source_record=module.source_record_for(sources[0])))
+            report.unlink()
+            self.assertIsNone(module.completed_receipt(root,output,'Q001',
+                resolution=64,source_record=module.source_record_for(sources[0])))
+
+    def test_source_archive_lookup_is_direct_and_sha_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            inbox=root/'BUSTED_HAND_PICKED_NATIVE_INBOX'
+            inbox.mkdir()
+            archive=inbox/'R809__sketchfab_gltf.zip'
+            archive.write_bytes(b'R809 expected immutable native source bytes')
+            expected=module.sha(archive)
+            scene={'source_scene':{'archive_path':str(archive)}}
+            path,status=module.find_source_archive(root,'R809',
+                {'source_archive_sha256':expected},scene)
+            self.assertEqual(path,archive.resolve())
+            self.assertEqual(status,'SOURCE_HASH_VERIFIED')
+            path,status=module.find_source_archive(root,'R809',
+                {'source_archive_sha256':'0'*64},scene)
+            self.assertIsNone(path)
+            self.assertEqual(status,'NATIVE_ARCHIVE_NOT_FOUND_OR_SHA_MISMATCH')
+
+
 if __name__=='__main__':unittest.main()

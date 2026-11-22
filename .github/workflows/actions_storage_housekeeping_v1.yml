@@ -1,3 +1,4 @@
+# Readback inventory after verified 34-record cleanup; all prune targets already absent.
 # Retry final verified CAA cleanup after mapping-name fix.
 # Final exact five CAA witnesses archived and verified in Drive.
 # Exact 22 additional SHA256 readback verified source archive removals.

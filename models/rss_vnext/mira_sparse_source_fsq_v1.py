@@ -3,7 +3,10 @@ from __future__ import annotations
 """Memory-bounded exact-forward K-sparse (4/8/12) source FSQ teacher for MIRA V6.
 
 The legacy MIRA encoder expands [B,J,V,H] activations; Pieta SK190 requires
-55,794 x 495 x H. TESSA refinement can merge two 4-sparse vertex teachers into up to 8\nsource-positive influences; never silently prune these to four.\n\nThis preserves the identical vertex_encode, joint_encode,
+55,794 x 495 x H. TESSA refinement can merge two 4-sparse vertex teachers into up to 8
+source-positive influences; never silently prune these to four.
+
+This preserves the identical vertex_encode, joint_encode,
 latent_head, FSQ codebook and hard-token decoder. The source loss remains
 train-only. It does NOT invent an M* correspondence or source joint labels.
 

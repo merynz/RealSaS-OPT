@@ -120,6 +120,10 @@ class SourceNativeComponentUDFFitV1:
     source_component_open_kind: Tensor     # [C] int CLOSED / OPEN (no unknown)
     native_component_inventory_sha256: str
     independently_complete_inventory: bool = False
+    # Optional independently indexed native component IDs for mapping
+    # unordered UDF teacher rows back to audited source face components.
+    # Required for multi-OPEN layered TESSA supervision, never model input.
+    source_component_native_ids: Tensor | None = None
 
     def validate(self) -> None:
         x,d,m,k=self.original_query_xyz,self.source_component_udf,self.source_component_mask,self.source_component_open_kind
@@ -144,6 +148,14 @@ class SourceNativeComponentUDFFitV1:
             or type(self.source_qualification_key) is not str
             or not self.source_qualification_key
             or type(self.independently_complete_inventory) is not bool
+            or (self.source_component_native_ids is not None and (
+                not isinstance(self.source_component_native_ids, Tensor)
+                or self.source_component_native_ids.shape != (len(d),)
+                or self.source_component_native_ids.dtype != torch.long
+                or self.source_component_native_ids.device != x.device
+                or bool((self.source_component_native_ids < 0).any())
+                or self.source_component_native_ids.unique().numel() != len(d)
+            ))
         ):
             raise ValueError("RSS_VNEXT_COMPONENT_UDF_NATIVE_TEACHER_DOMAIN")
 
@@ -254,6 +266,10 @@ def source_native_component_udf_objective_v1(
         "source_component_mask_sha256":tensor_sha256_v1(teacher.source_component_mask),
         "source_component_open_kind_sha256":tensor_sha256_v1(teacher.source_component_open_kind),
         "independently_complete_inventory":teacher.independently_complete_inventory,
+        **({
+            "source_component_native_ids_sha256":
+                tensor_sha256_v1(teacher.source_component_native_ids),
+        } if teacher.source_component_native_ids is not None else {}),
         "source_rights_independently_verified":True,
         "generated_views_as_geometry_teacher":False,
         "student_slot_ids_as_source_truth":False,

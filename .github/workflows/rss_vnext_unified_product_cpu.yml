@@ -105,6 +105,7 @@ jobs:
             tests/compiler/test_mechanics_semantic_garment_v1.py \
             tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py \
             tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py \
+            tests/compiler/test_motion_library_retarget_preflight_v1.py \
             tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py \
             tests/compiler/test_gltf_motion_source_retarget_v1.py \
             tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py \

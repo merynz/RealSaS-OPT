@@ -223,8 +223,12 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
                 or any(type(c) is not int or c < 1 for c in hybrid_counts)
                 or any(type(h) is not str or len(h) != 64 for h in hybrid_hashes)
                 or len(mesh.seeded_surface.layer_names) < len(hybrid_slots) + 1
-                or mesh.seeded_surface.layer_names[-len(hybrid_slots):] != tuple(
-                    "open_component_slot_" + f"{i:03d}" for i in hybrid_slots
+                or not all(
+                    name.endswith(f"_slot_{slot:03d}")
+                    for name,slot in zip(
+                        mesh.seeded_surface.layer_names[-len(hybrid_slots):],
+                        hybrid_slots,
+                    )
                 )
             ))
             or (len(hybrid_slots) > 1 and not hybrid_counts)

@@ -594,7 +594,7 @@ def source_record_for(rec):
 
 
 def run(root,output,roster,*,resolution=1024,render_rgba=True,limit=0,
-        source_timeout_seconds=1800,time_budget_minutes=100):
+        source_timeout_seconds=1800,time_budget_minutes=0):
     """Supervise sources in isolated OS processes to survive one bad asset.
 
     Clean completed receipts are skipped, including outputs from previous
@@ -709,7 +709,7 @@ def main():
     p.add_argument('--no-blender',action='store_true')
     p.add_argument('--single-source',type=str,default=None)
     p.add_argument('--source-timeout-seconds',type=int,default=1800)
-    p.add_argument('--time-budget-minutes',type=float,default=100)
+    p.add_argument('--time-budget-minutes',type=float,default=0)
     a=p.parse_args()
     if a.single_source:
         records=json.loads(a.roster.read_text('utf-8')).get('sources',[])

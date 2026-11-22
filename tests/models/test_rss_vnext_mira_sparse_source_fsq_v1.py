@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from models.rss_vnext.experts.mira.skin_fsq_codec_v6 import (
+from models.mira.skin_fsq_codec_v6 import (
     MIRASkinFSQCodecConfig, MIRASkinFSQCodecV6,
 )
 from models.rss_vnext.mira_sparse_source_fsq_v1 import (

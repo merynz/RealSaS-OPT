@@ -57,8 +57,9 @@ body-template alignment, per-vertex semantics, category-conditioned
 auxiliary chains and chain-to-bone hierarchical skinning. BUSTED adopts
 the *structure*, not a falsely claimed copied list of their exact labels.
 
-BUSTED proposed checkpoint class-index baseline, limited rather than a
-huge cross-product:
+BUSTED v1 checkpoint **class-index vocabulary freeze**, limited rather
+than a huge cross-product (model code: busted_v1_semantic_taxonomy.py;
+SHA-256 acf8ef6c25ce870562b0e20e214c03693ba3450f7946acd4c62e1665ace65168):
 - BODY (11 proposed groups): root_pelvis, torso, neck_head, left_arm,
   right_arm, left_hand, right_hand, left_leg, right_leg, left_foot,
   right_foot.
@@ -70,9 +71,9 @@ huge cross-product:
 - EQUIPMENT does not automatically produce a deforming auxiliary chain;
   only independently justified articulated equipment can require it.
 - IMPORTANT: These names are OUR adaptation proposal, not a factual
-  transcription of TailorRig's original 21 named categories. Current
-  checkpoint freeze requires source-reviewed per-vertex truth, pinned
-  label/kind index SHA; no untested head resizing is authorized.
+  transcription of TailorRig's original 21 named categories. The frozen index does NOT mean a qualified source label or trained weights.
+  Real source per-vertex evidence and explicit masks remain required before
+  enabling semantic losses; no untested head resizing is authorized.
 
 SLR uses our existing generalized four RealSaS/StdGEN surface roles:
 secondary_form, focal_detail, primary_form, outer_covering. These are

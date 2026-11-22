@@ -84,7 +84,7 @@ def test_untrusted_observation_bundle_never_reaches_model(tmp_path,kind,pattern)
         court._inputs(_observations(tmp_path,**params),torch.device("cpu"))
 
 
-def test_colab_invokes_repo_module_not_path_dependent_script():
+def test_colab_uses_hash_sealed_private_drive_snapshot_without_github_token():
     nb=Path(__file__).resolve().parents[2]/"notebooks/BUSTED_PIETA_UNIFIED_ARCH_GPU_SMOKE_V6.ipynb"
     doc=json.loads(nb.read_text(encoding="utf-8"))
     cells=[str("".join(c.get("source",[]))) for c in doc["cells"]]
@@ -92,7 +92,14 @@ def test_colab_invokes_repo_module_not_path_dependent_script():
     runner="\n".join(cells)
     assert "'-m', 'tools.training.busted_pieta_unified_gpu_preflight_v6'" in runner
     assert "ONE-STEP_REAL_GPU_ARCHITECTURE_SMOKE_RUNNING" in runner
-    assert "GITHUB_TOKEN" in runner
+    assert "GITHUB_TOKEN" not in runner
+    assert "GIT_ASKPASS" not in runner
+    assert "git','clone" not in runner
+    assert "BUSTED_PRIVATE_RUNTIME_SNAPSHOTS" in runner
+    assert "EXPECTED_OUTER_SHA256" in runner
+    assert "EXPECTED_INNER_SHA256" in runner
+    assert "__BUSTED_PRIVATE_SOURCE_MANIFEST.json" in runner
+    assert "PRIVATE_GITHUB_TOKENLESS_SOURCE_READY" in runner
     assert "'--teacher-npz'" in runner and "'--truth-zip'" in runner
     assert "'--inference-zip'" in runner and "'--v3-joint-npz'" in runner
     assert "torch.cuda.is_available()" in runner

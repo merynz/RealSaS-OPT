@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Delete ONLY old repeated disposable CAA CI report bundles.
+"""Delete duplicate CAA outputs and only seven explicitly archive-attested source transports.
 
-Never touches data/source/corpus/teacher/model/checkpoints/releases, even if
-duplicate-looking. Idempotent, bounded, auditable. Execute only on the dedicated private
-housekeeping branch with an explicit apply gate; never on PRs or main.
+No wildcard source deletion. Protect all unlisted data/source/corpus/teacher/model/
+checkpoint/release outputs. One-shot guarded housekeeping branch only.
 """
 from __future__ import annotations
 import collections
@@ -19,6 +18,27 @@ ALLOWED_NAMES = frozenset({"single-m-caa-main-evidence"})
 KEEP_NEWEST_PER_NAME = 5
 MIN_AGE_DAYS = 1.0
 MAX_DELETIONS_PER_RUN = 400
+# Operator-verified archive receipts (2026-11-22).
+# 1) Corpus370 original archive exists in Drive, named by SHA-256
+#    (Drive file 1FIT0exXqrVA3jImURFmS0YLGW1Nwfd2Q, size 1,639,176,870).
+# 2) Three Sci-Fi Essentials artifacts contain identical 521-member SHA-256
+#    fingerprint 2530411f635654830eed5e5ec67d8d9afaefe08b75f4a88a9de1c5177f245b6c.
+#    GitHub artifact 13051242197 is backed up in four verified Drive chunks.
+# 3) Three Universal Base Characters artifacts contain identical 251-member
+#    fingerprint 4646f5d0c48aba06e70ba2b30e144a29d0bfd62f05d9e326fdcdca93ec9a9a36.
+#    GitHub artifact 13052066052 is backed up in four verified Drive chunks.
+#    Archive folder ID: 1jqSKmJo6izlCncxZ8Si-pM6oQW-M85NS.
+# This exact allowlist is not a prefix, pattern, or automatic source deletion.
+VERIFIED_ARCHIVED_SOURCE_ARTIFACTS = {
+    13141124436: ("corpus370-platform-family-input-v2-41437904708", 1639177896),
+    13051242197: ("post139-recovered-source-quaternius-sci-fi-essentials-a56d3b48831b79574e246afefabbfe1215e210b5", 334607952),
+    13047439261: ("post139-recovered-source-quaternius-sci-fi-essentials-24e977da7b3bfe23e6af890d5951d5fb473748ac", 334607952),
+    13046933610: ("post139-recovered-source-quaternius-sci-fi-essentials-8413c64c270460cd008aad702615c6c9eb450ecb", 334607952),
+    13052066052: ("post139-recovered-source-quaternius-universal-base-characters-a56d3b48831b79574e246afefabbfe1215e210b5", 258214924),
+    13047244741: ("post139-recovered-source-quaternius-universal-base-characters-24e977da7b3bfe23e6af890d5951d5fb473748ac", 258214924),
+    13047224159: ("post139-recovered-source-quaternius-universal-base-characters-8413c64c270460cd008aad702615c6c9eb450ecb", 258214924),
+}
+
 
 def api(method: str, path: str, token: str, data=None):
     request = urllib.request.Request(
@@ -87,6 +107,16 @@ def main():
             age=(now-dt.datetime.fromisoformat(a["created_at"].replace("Z","+00:00"))).total_seconds()/86400
             if not a.get("expired",False) and age>=MIN_AGE_DAYS:
                 candidates.append(a)
+    for a in artifacts:
+        expected = VERIFIED_ARCHIVED_SOURCE_ARTIFACTS.get(a.get("id"))
+        if expected is None:
+            continue
+        if a.get("name") != expected[0] or a.get("size_in_bytes") != expected[1]:
+            raise RuntimeError("STORAGE_ARCHIVE_ATTESTATION_MISMATCH:" + str(a.get("id")))
+        age=(now-dt.datetime.fromisoformat(a["created_at"].replace("Z","+00:00"))).total_seconds()/86400
+        if not a.get("expired",False) and age>=7:
+            candidates.append(a)
+    print("VERIFIED_ARCHIVED_SOURCE_IDS",len(VERIFIED_ARCHIVED_SOURCE_ARTIFACTS))
     candidates.sort(key=lambda a:a["created_at"])
     print("BUSTED_STORAGE_PRUNE_ELIGIBLE",len(candidates))
     print("PRESERVED_ARTIFACTS",len(artifacts)-len(candidates))

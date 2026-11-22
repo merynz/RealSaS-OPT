@@ -15,6 +15,8 @@ on:
       - "tests/models/test_rss_vnext_*.py"
       - "tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py"
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
+      - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
+      - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
       - "tests/compiler/test_controllable_puppet_runtime_v1.py"
       - "tests/compiler/test_mechanics_control_solver_v1.py"
@@ -43,6 +45,8 @@ on:
       - "tests/models/test_rss_vnext_*.py"
       - "tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py"
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
+      - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
+      - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   workflow_dispatch:
@@ -85,6 +89,8 @@ jobs:
             tests/compiler/test_controllable_puppet_runtime_v1.py \
             tests/compiler/test_mechanics_control_solver_v1.py \
             tests/compiler/test_mechanics_semantic_garment_v1.py \
+            tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py \
+            tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py \
             tests/compiler/test_mechanics_intervention_court_v1.py \
             tests/compiler/test_canonical_socket_runtime_v1.py \
             tests/compiler/test_pose_depth_raster_v1.py \

@@ -21,6 +21,7 @@ from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import (
     derive_uncalibrated_pair_conditioning_v1,
 )
 from .realsas_product_neural_bundle_v1 import RSSvNextPinnedNeuralBundleV1
+from .realsas_product_neural_bundle_v2 import RSSvNextPinnedNativeSDXLMVBundleV2
 from .realsas_two_source_construction_v1 import (
     RSSvNextTwoSourceConstructionV1,
     run_two_source_neural_construction_v1,
@@ -42,6 +43,7 @@ class RSSvNextUncalibratedNeuralSceneCandidateV1:
     derived_conditioning_sha256: str
     neural_bundle_sha256: str
     construction: RSSvNextTwoSourceConstructionV1
+    generation_backend_abi: str = "RealSaS.RSSvNext.PairedTwoStageConstruction.v1"
     original_camera_features: None = None
     original_camera_observed: bool = False
     virtual_cameras_are_original: bool = False
@@ -55,7 +57,7 @@ class RSSvNextUncalibratedNeuralSceneCandidateV1:
 def run_uncalibrated_two_image_neural_scene_v1(
     *, raw_cas_bytes: bytes,
     expected_raw_cas_sha256: str,
-    neural_bundle: RSSvNextPinnedNeuralBundleV1,
+    neural_bundle: RSSvNextPinnedNeuralBundleV1 | RSSvNextPinnedNativeSDXLMVBundleV2,
     canonical_seed: int | None = None,
     multiview_seed: int | None = None,
     max_topology_tokens: int | None = None,
@@ -76,14 +78,30 @@ def run_uncalibrated_two_image_neural_scene_v1(
     ):
         raise RuntimeError("RSS_VNEXT_RAW_NEURAL_SOURCE_CAS_PIN_DRIFT")
     if (
-        type(neural_bundle) is not RSSvNextPinnedNeuralBundleV1
+        type(neural_bundle) not in (
+            RSSvNextPinnedNeuralBundleV1,RSSvNextPinnedNativeSDXLMVBundleV2,
+        )
         or neural_bundle.model.training
         or not getattr(neural_bundle.model, "construction_requires_generated_multiview", False)
         or type(neural_bundle.checkpoint_sha256) is not str
         or len(neural_bundle.checkpoint_sha256) != 64
         or any(ch not in "0123456789abcdef" for ch in neural_bundle.checkpoint_sha256)
-        or neural_bundle.canonical.checkpoint_sha256 is None
-        or neural_bundle.multiview.checkpoint_sha256 is None
+        or (
+            isinstance(neural_bundle,RSSvNextPinnedNeuralBundleV1)
+            and (
+                neural_bundle.canonical.checkpoint_sha256 is None
+                or neural_bundle.multiview.checkpoint_sha256 is None
+            )
+        )
+        or (
+            isinstance(neural_bundle,RSSvNextPinnedNativeSDXLMVBundleV2)
+            and (
+                neural_bundle.stage_a_receipt.checkpoint_sha256 is None
+                or neural_bundle.stage_b_receipt.checkpoint_sha256 is None
+                or neural_bundle.stage_a_receipt.checkpoint_sha256
+                    == neural_bundle.stage_b_receipt.checkpoint_sha256
+            )
+        )
     ):
         raise RuntimeError("RSS_VNEXT_RAW_NEURAL_BUNDLE_NOT_PINNED_OR_PREPARED")
     source = decode_uncalibrated_two_image_source_v1(raw_cas_bytes)
@@ -134,26 +152,95 @@ def run_uncalibrated_two_image_neural_scene_v1(
         flexicubes_extractor = PinnedFlexiCubesV1(
             source_root, device=device,
         )
-    construction = run_two_source_neural_construction_v1(
-        model=neural_bundle.model,
-        observed_rgba=pixels,
-        original_camera_features=None,
-        source_binding_sha256=source.source_binding_sha256,
-        canonical_cameras=canonical_cameras,
-        six_view_cameras=six_cameras,
-        canonical_sampler=neural_bundle.canonical,
-        multiview_sampler=neural_bundle.multiview,
-        image_size=neural_bundle.image_size,
-        denoise_steps=neural_bundle.denoise_steps,
-        canonical_seed=canonical_seed,
-        multiview_seed=multiview_seed,
-        max_topology_tokens=max_topology_tokens,
-        generate_controls=True,
-        flexicubes_extractor=flexicubes_extractor,
-        hybrid_open_policy=hybrid_open_policy,
-        hybrid_signed_layer=hybrid_signed_layer,
-        requested_auxiliary_labels=requested_auxiliary_labels,
-    )
+    if isinstance(neural_bundle,RSSvNextPinnedNativeSDXLMVBundleV2):
+        # The production ModelRelease loader has ALREADY verified exact
+        # trained A LoRA, native B _ref/_mv + normal/alpha, pinned VAE and
+        # upstream pretrained source. No stage-v1 sampler is constructed.
+        from .realsas_sdxl_mvadapter_construction_v2 import (
+            construct_two_source_sdxl_mv_puppet_v2,
+        )
+        from .semantic_geometry_prior import RSSvNextSemanticLayerSpec
+        text,pooled,time_ids,empty_text,empty_pooled=(
+            neural_bundle.prompt_conditioning()
+        )
+        native = construct_two_source_sdxl_mv_puppet_v2(
+            model=neural_bundle.model,
+            observed_rgba=pixels,
+            source_binding_sha256=source.source_binding_sha256,
+            pose_program_sha256=neural_bundle.pose_program_sha256,
+            stage_a_unet=neural_bundle.stage_a_unet,
+            stage_a_vae=neural_bundle.stage_a_vae,
+            stage_a_scheduler=neural_bundle.stage_a_scheduler,
+            stage_a_conditioner=neural_bundle.stage_a_conditioner,
+            stage_a_alpha_head=neural_bundle.stage_a_alpha_head,
+            stage_a_receipt=neural_bundle.stage_a_receipt,
+            stage_b_pipeline=neural_bundle.stage_b_pipeline,
+            stage_b_task_heads=neural_bundle.stage_b_task_heads,
+            stage_b_receipt=neural_bundle.stage_b_receipt,
+            canonical_pose_queries=neural_bundle.canonical_pose_queries,
+            prompt_embeds=text,pooled_text_embeds=pooled,time_ids=time_ids,
+            empty_prompt_embeds=empty_text,
+            empty_pooled_text_embeds=empty_pooled,
+            image_size=neural_bundle.image_size,
+            stage_a_steps=neural_bundle.denoise_steps,
+            stage_b_steps=neural_bundle.denoise_steps,
+            stage_a_seed=canonical_seed,stage_b_seed=multiview_seed,
+            flexicubes_extractor=flexicubes_extractor,
+            flexicubes_layer=(
+                hybrid_signed_layer if hybrid_open_policy is not None
+                else RSSvNextSemanticLayerSpec(
+                    "all",neural_bundle.model.cfg.semantic_role_schema().roles,
+                ) if flexicubes_extractor is not None else None
+            ),
+            hybrid_open_policy=hybrid_open_policy,
+            max_topology_tokens=max_topology_tokens,
+            requested_auxiliary_labels=requested_auxiliary_labels,
+            generate_controls=True,
+        )
+        if (
+            native.stage_a_task_checkpoint_sha256!=neural_bundle.stage_a_receipt.checkpoint_sha256
+            or native.stage_b_task_checkpoint_sha256!=neural_bundle.stage_b_receipt.checkpoint_sha256
+            or native.generated_is_source_truth
+            or native.inferred_source_camera
+            or native.product_pass
+        ):
+            raise RuntimeError("RSS_VNEXT_NATIVE_V2_GENERATION_AUTHORITY_DRIFT")
+        # Internal common image/proposal transport; the true generator ABI
+        # remains explicitly tagged V2 and its unique pose-bound SHA remains
+        # unchanged. Downstream still sees exactly the same 6-view CAS.
+        construction=RSSvNextTwoSourceConstructionV1(
+            proposal=native.proposal,
+            canonical_rgba=native.canonical_rgba,
+            generated_rgba=native.generated_rgba,
+            generated_normals=native.generated_normals,
+            generated_cameras=native.generated_cameras,
+            canonical_checkpoint_sha256=native.stage_a_task_checkpoint_sha256,
+            multiview_checkpoint_sha256=native.stage_b_task_checkpoint_sha256,
+            construction_checkpoint_binding_sha256=native.generation_checkpoint_sha256,
+        )
+        construction_abi="RealSaS.RSSvNext.SDXLMVAdapterPairedConstruction.v2"
+    else:
+        construction = run_two_source_neural_construction_v1(
+            model=neural_bundle.model,
+            observed_rgba=pixels,
+            original_camera_features=None,
+            source_binding_sha256=source.source_binding_sha256,
+            canonical_cameras=canonical_cameras,
+            six_view_cameras=six_cameras,
+            canonical_sampler=neural_bundle.canonical,
+            multiview_sampler=neural_bundle.multiview,
+            image_size=neural_bundle.image_size,
+            denoise_steps=neural_bundle.denoise_steps,
+            canonical_seed=canonical_seed,
+            multiview_seed=multiview_seed,
+            max_topology_tokens=max_topology_tokens,
+            generate_controls=True,
+            flexicubes_extractor=flexicubes_extractor,
+            hybrid_open_policy=hybrid_open_policy,
+            hybrid_signed_layer=hybrid_signed_layer,
+            requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        construction_abi="RealSaS.RSSvNext.PairedTwoStageConstruction.v1"
     state = construction.proposal["state"]
     mesh = construction.proposal.get("mesh_candidate")
     if (
@@ -180,6 +267,7 @@ def run_uncalibrated_two_image_neural_scene_v1(
         derived_conditioning_sha256=derived.conditioning_sha256,
         neural_bundle_sha256=neural_bundle.checkpoint_sha256,
         construction=construction,
+        generation_backend_abi=construction_abi,
     )
 
 

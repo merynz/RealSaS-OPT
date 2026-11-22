@@ -30,6 +30,15 @@ class LayerCorrespondenceV1:
     source_layer_ids: Tensor         # [M] independent native-source evidence
     layer_count: int
     namespace_sha256: str
+    student_to_source_layer_ids: tuple[int, ...] | None = None
+    native_namespace_sha256: str | None = None
+
+    def source_layer_for_student(self, layer: int) -> int:
+        self.validate()
+        if not 0 <= layer < self.layer_count:
+            raise ValueError("RSS_VNEXT_LAYER_SOURCE_LOOKUP_RANGE")
+        return (self.student_to_source_layer_ids[layer]
+                if self.student_to_source_layer_ids is not None else layer)
 
     def validate(self) -> None:
         a,b=self.student_layer_ids,self.source_layer_ids
@@ -48,6 +57,21 @@ class LayerCorrespondenceV1:
             or len(self.namespace_sha256)!=64
             or any(c not in "0123456789abcdef"
                    for c in self.namespace_sha256)
+            or (self.native_namespace_sha256 is not None and (
+                type(self.native_namespace_sha256) is not str
+                or len(self.native_namespace_sha256) != 64
+                or any(c not in "0123456789abcdef"
+                       for c in self.native_namespace_sha256)
+            ))
+            or (self.student_to_source_layer_ids is not None and (
+                type(self.student_to_source_layer_ids) is not tuple
+                or len(self.student_to_source_layer_ids) != self.layer_count
+                or any(type(i) is not int for i in self.student_to_source_layer_ids)
+                or set(self.student_to_source_layer_ids)
+                   != set(range(self.layer_count))
+                or self.student_to_source_layer_ids[0] != 0
+                or self.native_namespace_sha256 is None
+            ))
         ):
             raise ValueError("RSS_VNEXT_SEEDED_LAYER_SOURCE_DOMAIN")
 
@@ -73,7 +97,10 @@ class LayerCorrespondenceV1:
                 self.student_layer_ids[student_indices]==layer
             ]
             ti=source_indices[
-                self.source_layer_ids[source_indices]==layer
+                self.source_layer_ids[source_indices]==(
+                    self.student_to_source_layer_ids[layer]
+                    if self.student_to_source_layer_ids is not None else layer
+                )
             ]
             if not si.numel() or not ti.numel():
                 raise ValueError("RSS_VNEXT_SEEDED_LAYER_SOURCE_COVERAGE_ABSTAIN")
@@ -91,11 +118,22 @@ def qualify_layer_source_court_v1(
     tensor_digest: Callable[[Tensor],str],
     source_component_ids: Tensor | None = None,
     native_face_layer_samples: NativeFaceLayerSamplesV1 | None = None,
+    student_to_source_layer_ids: tuple[int, ...] | None = None,
+    source_layer_namespace_sha256: str | None = None,
 ) -> LayerCorrespondenceV1 | None:
     if mesh.seeded_surface is None:
         raise ValueError("RSS_VNEXT_SEEDED_LAYER_MESH_REQUIRED")
     seed=mesh.seeded_surface
     student=seed.vertex_layer_ids
+    source_namespace = (
+        source_layer_namespace_sha256
+        if source_layer_namespace_sha256 is not None
+        else seed.layer_namespace_sha256
+    )
+    if (student_to_source_layer_ids is None) != (
+        source_layer_namespace_sha256 is None
+    ):
+        raise ValueError("RSS_VNEXT_MULTI_LAYER_MATCH_AND_NATIVE_NAMESPACE_REQUIRED")
     if student is None:
         if source_layer_ids is not None or any(k in receipt for k in (
             "source_layer_partition_authority",
@@ -118,7 +156,7 @@ def qualify_layer_source_court_v1(
         or receipt.get("source_layer_partition_derivation")
             != SOURCE_LAYER_DERIVATION
         or receipt.get("source_layer_namespace_sha256")
-            != seed.layer_namespace_sha256
+            != source_namespace
         or receipt.get("source_layer_native_asset_sha256")
             != source_asset_sha256
         or receipt.get("native_source_layer_partition_sha256")
@@ -145,7 +183,7 @@ def qualify_layer_source_court_v1(
         source_layer_ids=source_layer_ids,
         source_component_ids=source_component_ids,
         source_asset_sha256=source_asset_sha256,
-        layer_namespace_sha256=seed.layer_namespace_sha256,
+        layer_namespace_sha256=source_namespace,
         receipt=receipt,
     )
     # Source component IDs are native face-connected components, not student
@@ -166,6 +204,8 @@ def qualify_layer_source_court_v1(
         source_layer_ids=source_layer_ids,
         layer_count=len(seed.layer_names),
         namespace_sha256=seed.layer_namespace_sha256,
+        student_to_source_layer_ids=student_to_source_layer_ids,
+        native_namespace_sha256=source_layer_namespace_sha256,
     )
     court.validate()
     return court

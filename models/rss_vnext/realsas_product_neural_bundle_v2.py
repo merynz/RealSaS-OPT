@@ -401,6 +401,56 @@ def inspect_native_bundle_manifest_v2(package:dict,*,outer_digest:str)->dict:
     }
 
 
+def materialize_native_task_cache_v2(
+    package:dict,*,cache_directory:str|Path,
+)->dict[str,Path]:
+    """Populate immutable SHA-named A/B weights from exact bundle bytes.
+
+    The caller must have passed inspect_native_bundle_manifest_v2 first.
+    Files are written with no-follow, private staging and atomic hard links,
+    so another worker cannot replace a validated task checkpoint. Corrupt
+    or symlinked existing entries ABSTAIN rather than being overwritten.
+    """
+    root=Path(cache_directory).expanduser()
+    if root.is_symlink() or not root.is_dir():
+        raise RuntimeError("RSS_VNEXT_NATIVE_V2_TASK_CACHE_INVALID")
+    result={}
+    for key in ("stage_a","stage_b"):
+        expected=package["component_sha256"][key]
+        if not _hex64(expected):
+            raise RuntimeError("RSS_VNEXT_NATIVE_V2_TASK_CACHE_DIGEST_DOMAIN")
+        target=root/(expected+".pt")
+        if target.is_symlink():
+            raise RuntimeError("RSS_VNEXT_NATIVE_V2_TASK_CACHE_SYMLINK")
+        if not target.exists():
+            with tempfile.NamedTemporaryFile(
+                dir=root,prefix=".rss-native-task-",suffix=".pt",
+                delete=False,
+            ) as temp:
+                scratch=Path(temp.name)
+                temp.write(package["component_bytes"][key])
+                temp.flush()
+                os.fsync(temp.fileno())
+            try:
+                try:
+                    # O_EXCL-like publication: concurrent writers cannot
+                    # replace a canonical SHA-addressed object.
+                    os.link(scratch,target,follow_symlinks=False)
+                except FileExistsError:
+                    pass
+            finally:
+                scratch.unlink(missing_ok=True)
+        if (
+            not target.is_file() or target.is_symlink()
+            or _digest(target)!=expected
+        ):
+            raise RuntimeError(
+                "RSS_VNEXT_NATIVE_V2_TASK_CACHE_SHA_DRIFT:"+key,
+            )
+        result[key]=target
+    return result
+
+
 def load_native_product_bundle_v2(
     path:str|Path,*,expected_sha256:str,vision_encoder:nn.Module,
     device:str|torch.device="cpu",product_mode:bool=True,
@@ -428,6 +478,12 @@ def load_native_product_bundle_v2(
     )
     verify_strong_pretrained_snapshots_v1(pin)
     vae_pin.verify()
+    cache_root=os.environ.get("REALSAS_NATIVE_V2_TASK_CACHE","")
+    if not cache_root:
+        raise RuntimeError("RSS_VNEXT_NATIVE_V2_IMMUTABLE_TASK_CACHE_REQUIRED")
+    exact_task_files=materialize_native_task_cache_v2(
+        payload,cache_directory=cache_root,
+    )
     from .realsas_sdxl_stage_a_source_training_v2 import SDXLCanonicalAlphaHeadV2
     from .paired_sdxl_lora_prior_v1 import RSSvNextTwoImageConditionerV1
     from .realsas_mvadapter_dual_reference_v2 import MVAdapterRGBNormalTaskHeadsV2
@@ -436,9 +492,14 @@ def load_native_product_bundle_v2(
     param_dtype=torch.float16 if str(device).startswith("cuda") else torch.float32
     with tempfile.TemporaryDirectory(prefix="rss-native-v2-read-") as directory:
         root=Path(directory)
-        files={k:root/(k+".pt") for k in _COMPONENTS}
-        for key in _COMPONENTS:
-            files[key].write_bytes(payload["component_bytes"][key])
+        files={
+            "reconstruction":root/"reconstruction.pt",
+            "stage_a":exact_task_files["stage_a"],
+            "stage_b":exact_task_files["stage_b"],
+        }
+        files["reconstruction"].write_bytes(
+            payload["component_bytes"]["reconstruction"],
+        )
         model=load_inference_checkpoint_v1(
             files["reconstruction"],
             expected_sha256=payload["component_sha256"]["reconstruction"],
@@ -486,25 +547,8 @@ def load_native_product_bundle_v2(
         load_exact_stage_b_task_checkpoint_v2(
             pipe=pipe,task_heads=task_heads,receipt=b,
         )
-    from dataclasses import replace
-    # Release stores IMMUTABLE task bytes, not ephemeral temp paths. The
-    # in-memory samplers call receipt.validate(), so they need persistent,
-    # explicitly SHA-pinned originals whose lifetimes outlive the session.
-    # Do not escape the temp checkpoint paths from above. Materialize task
-    # bytes under a SHA-keyed deployment cache only after verifying ancestry.
-    import os
-    cache_root=os.environ.get("REALSAS_NATIVE_V2_TASK_CACHE","")
-    if not cache_root:
-        raise RuntimeError("RSS_VNEXT_NATIVE_V2_IMMUTABLE_TASK_CACHE_REQUIRED")
-    cache=Path(cache_root).expanduser()
-    if cache.is_symlink() or not cache.is_dir():
-        raise RuntimeError("RSS_VNEXT_NATIVE_V2_TASK_CACHE_INVALID")
-    for key in ("stage_a","stage_b"):
-        file=cache/(payload["component_sha256"][key]+".pt")
-        if not file.is_file() or file.is_symlink() or _digest(file)!=payload["component_sha256"][key]:
-            raise RuntimeError("RSS_VNEXT_NATIVE_V2_TASK_CACHE_SHA_REQUIRED:"+key)
-    a=replace(a,checkpoint_path=str(cache/(a.checkpoint_sha256+".pt")))
-    b=replace(b,checkpoint_file=str(cache/(b.checkpoint_sha256+".pt")))
+    # Receipts already point at persistent, exact-SHA immutable task files.
+    # No temporary path may escape the loaded bundle lifetime.
     a.validate()
     b.validate()
     a_unet.to(device=device,dtype=param_dtype).eval()
@@ -535,4 +579,5 @@ __all__=[
     "RSSvNextPinnedNativeSDXLMVBundleV2",
     "save_native_product_bundle_v2","inspect_native_bundle_manifest_v2",
     "load_native_product_bundle_v2",
+    "materialize_native_task_cache_v2",
 ]

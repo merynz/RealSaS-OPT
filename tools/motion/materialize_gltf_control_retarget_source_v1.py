@@ -171,7 +171,7 @@ def materialize_gltf_source_rig_motion_v1(
         if b is not None and (
             not np.isfinite(b["translation"]).all()
             or not np.isfinite(b["rotation"]).all()
-            or not np.allclose(b["scale"], 1., atol=1.e-6, rtol=0.)
+            or not np.allclose(b["scale"], 1., atol=5.e-5, rtol=0.)
         ):
             # Static source uniform/nonuniform scale needs separate frame
             # normalization and cannot be erased by an animation adapter.
@@ -191,7 +191,7 @@ def materialize_gltf_source_rig_motion_v1(
         for (node, path_name), (t, values, mode) in track_channels.items():
             val = sample(t, values, mode, path_name, float(time))
             if path_name == "scale" and not np.allclose(
-                val, 1., atol=1.e-7, rtol=0.,
+                val, 1., atol=5.e-5, rtol=0.,
             ):
                 _fail("SOURCE_ANIMATED_SCALE_UNSUPPORTED")
             sampled[node][path_name] = val
@@ -261,6 +261,7 @@ def materialize_gltf_source_rig_motion_v1(
             "skin_index": skin_index,
             "original_animation_name": animation_name,
             "sample_rate_hz": sample_rate_hz,
+            "gltf_export_unit_scale_noise_tolerance": 5.e-5,
             "sampling_policy": "UNIFORM_SOURCE_INTERPOLATION_REPLAY_V1",
             "sampled_track_count": len(joint_nodes),
             "retarget_coordinate_semantics": (

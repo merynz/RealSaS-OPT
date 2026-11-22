@@ -1,0 +1,36 @@
+name: BUSTED Actions Storage Policy Contract
+on:
+  pull_request:
+    paths:
+      - 'tools/ci/actions_storage_gc_v1.py'
+      - 'tests/repository/test_actions_storage_gc_v1.py'
+      - '.github/workflows/actions_storage_gc_v1.yml'
+      - '.github/workflows/corpus370-platform-family-input-v2.yml'
+      - '.github/workflows/corpus370-gltf2-source-rig-animation-v1.yml'
+      - '.github/workflows/corpus370_truth_platform.yml'
+      - '.github/workflows/kaykit-free-acquire-audit-v1.yml'
+      - '.github/workflows/corpus370_compute_capsule_v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/ci/actions_storage_gc_v1.py'
+      - 'tests/repository/test_actions_storage_gc_v1.py'
+permissions:
+  contents: read
+concurrency:
+  group: busted-actions-storage-policy-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  policy-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate storage policy and exact guarded cleanup behavior
+        run: |
+          python -m pip install pytest
+          python -m py_compile tools/ci/actions_storage_gc_v1.py
+          python -m pytest -q tests/repository/test_actions_storage_gc_v1.py

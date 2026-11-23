@@ -74,3 +74,23 @@ def test_busted_v2_is_not_claimed_as_exact_published_tailorrig_labels():
     assert "wing" in AUX_V2
     # Versioned BUSTED ontology, not invented exact source label rights.
     assert not validate_broad_humanoid_v2().tailorrig_exact_21_mapping_qualified
+
+def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decoder():
+    from models.rss_vnext import (
+        RSSvNextUnifiedCharacterModel, RSSvNextPatchEncoderForTests,
+    )
+    cfg=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    net=RSSvNextUnifiedCharacterModel(
+        cfg,vision_encoder=RSSvNextPatchEncoderForTests(
+            cfg.iris.image_token_dim,
+        ),
+    )
+    assert net.humanoid_body_aligner is not None
+    assert net.humanoid_semantic_auxiliary is not None
+    assert net.humanoid_label_aware_grounding is not None
+    assert net.humanoid_auxiliary_joint_owner is not None
+    assert net.mira.tailorrig_hierarchical is not None
+    assert net.mira.chain_mixture is None
+    assert net.axis.config.max_pointer_entities>=1024
+    assert net.humanoid_body_aligner.template.joint_count==len(ROLE_NAMES_V2)
+

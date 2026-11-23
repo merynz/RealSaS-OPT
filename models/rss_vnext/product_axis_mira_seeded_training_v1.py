@@ -38,6 +38,9 @@ from .seeded_pose_consequence_objective_v1 import (
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
 from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
+from .native_sparse_mstar_skin_v1 import (
+    NativeSparseSkinMStarTeacherV1, replay_native_sparse_skin_on_mstar_v1,
+)
 from .axis_mechanical_chain_partition_v1 import assert_qualified_chain_partition_matches_axis_v1
 from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
 from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
@@ -178,7 +181,8 @@ def sparse_qualified_humanoid_axis_weights_v1(
             "source_pose_matrices","source_pose_mask",
         ))
     )
-    skin=(teacher.native_skin_transport is not None or pose)
+    skin=(teacher.native_skin_transport is not None
+          or getattr(teacher, "native_sparse_skin_transport", None) is not None or pose)
     # A source AXIS sequence that includes pinned FSQ skin code IDs cannot
     # certify itself as an independent native-skin teacher. E3-E5 requires
     # native skin truth for these IDs; "rig-only" remains a separate older
@@ -582,7 +586,11 @@ def product_seeded_axis_mira_objective_v1(
         )
         if requires_pose and not pose_support:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_POSE_REQUIRED")
-        if teacher.native_skin_transport is not None and teacher.native_pose_transport is not None:
+        if sum(t is not None for t in (
+            teacher.native_skin_transport,
+            teacher.native_sparse_skin_transport,
+            teacher.native_pose_transport,
+        ))>1:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_COMPETING_NATIVE_SKIN_TEACHERS")
         if teacher.native_skin_transport is not None:
             if not isinstance(teacher.native_skin_transport,SourceNativeCandidateSkinTransportV1):
@@ -601,6 +609,40 @@ def product_seeded_axis_mira_objective_v1(
                 expected_axis_teacher_sequence_sha256=axis_sequence_digest(seq),
                 active_mstar_topology_address_sha256=active_mstar_topology_address_sha256,
             )
+        elif teacher.native_sparse_skin_transport is not None:
+            # Native M0 identity is independently registered, not inferred
+            # from IRIS/TESSA rest position or semantic component labels.
+            sparse_source=teacher.native_sparse_skin_transport
+            witness=teacher.native_face_layer_samples
+            if not isinstance(sparse_source,NativeSparseSkinMStarTeacherV1):
+                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_SPARSE_SKIN_TYPE")
+            if requires_pose:
+                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_SKIN_CANNOT_SUBSTITUTE_FOR_POSE")
+            if (
+                sparse_source.source_asset_sha256!=teacher.source_asset_sha256
+                or sparse_source.source_qualification_key!=teacher.source_qualification_key
+                or not torch.equal(sparse_source.native_faces,witness.faces)
+                or not torch.equal(sparse_source.native_rest_vertices,witness.vertices)
+            ):
+                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_SPARSE_FACE_WITNESS")
+            support=replay_native_sparse_skin_on_mstar_v1(
+                source=sparse_source,
+                mstar=mesh.seeded_surface,
+                candidate_rest=mesh.rest_vertices_iris,
+                active_mstar_topology_address_sha256=active_mstar_topology_address_sha256,
+                trusted_source_registry=trusted_native_skin_registry,
+                dataset_manifest_sha256=dataset_manifest_sha256,
+                expected_axis_teacher_sequence_sha256=axis_sequence_digest(seq),
+            )
+            # The model's current loss family expects a [1,V,J] target.
+            # Materialize that SMALL target only here AFTER an independently
+            # qualified source->M* transport. The 4/8-sparse source itself
+            # never becomes a dense FSQ encoder input or student H(x).
+            source_skin=torch.zeros(
+                (1,len(support.indices[0]),sparse_source.native_joint_count),
+                device=mesh.rest_vertices_iris.device,
+                dtype=mesh.rest_vertices_iris.dtype,
+            ).scatter_add_(2,support.indices,support.weights)
         elif pose_support:
             # Pose-qualified legacy path remains unchanged for source-animated
             # assets and is mandatory for posed/dynamic deformation objectives.

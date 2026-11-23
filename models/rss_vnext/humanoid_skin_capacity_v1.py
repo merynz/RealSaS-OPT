@@ -1,16 +1,42 @@
 from __future__ import annotations
 
-"""BUSTED v1 single mesh/joint budget for MIRA, CAS and Compiler replay.
+"""BUSTED humanoid+auxiliary skin workload admission.
 
-This is a memory admission contract, NOT a measured throughput claim. Real
-CUDA/CAS stress measurements can change it only in a versioned release.
+The legacy V1 import path is kept for checkpoint/backward compatibility; the
+capacity POLICY is V2. This is a bounded workload declaration, NOT evidence of
+GPU throughput, source semantic truth, or a trained MIRA checkpoint.
+
+A source skin joint count is not automatically the deployed deform palette.
+The caller must preserve source joint indices and explicitly document any
+reduction; this guard never silently removes bones or drops influences.
 """
 
-HUMANOID_SKIN_CAPACITY_ABI = "BUSTED.HumanoidSkinCapacity.v1"
-MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS = 8_000_000
+from dataclasses import dataclass
+
+HUMANOID_SKIN_CAPACITY_ABI = "BUSTED.HumanoidSkinCapacity.v2"
+MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS = 32_000_000
+MAX_HUMANOID_SKIN_DENSE_BYTES_FP32 = 128_000_000
+MAX_HUMANOID_SKIN_GEODESIC_BYTES_FP64 = 256_000_000
+DEFAULT_VERTEX_CHUNK = 1024
+
+
+@dataclass(frozen=True)
+class HumanoidSkinCapacityPlanV2:
+    vertex_count: int
+    joint_count: int
+    dense_pairs: int
+    dense_fp32_bytes: int
+    geodesic_fp64_bytes: int
+    vertex_chunk: int
+    chunk_count: int
+    chunk_dense_fp32_bytes: int
+    schema: str = HUMANOID_SKIN_CAPACITY_ABI
+    gpu_throughput_qualified: bool = False
+    sparse_influence_counts_observed: bool = False
 
 
 def qualify_humanoid_skin_capacity_v1(*, vertex_count: int, joint_count: int) -> int:
+    """Backward-compatible function, used by actual MIRA and Compiler replay."""
     if (
         type(vertex_count) is not int or type(joint_count) is not int
         or vertex_count < 3 or joint_count < 1
@@ -20,8 +46,46 @@ def qualify_humanoid_skin_capacity_v1(*, vertex_count: int, joint_count: int) ->
     return vertex_count * joint_count
 
 
+def plan_humanoid_skin_capacity_v2(
+    *, vertex_count: int, joint_count: int, vertex_chunk: int = DEFAULT_VERTEX_CHUNK,
+) -> HumanoidSkinCapacityPlanV2:
+    """Return explicit memory bounds; never masquerade as a measured GPU PASS.
+
+    The geodesic matrix is currently dense in the selected implementation.
+    This plan bounds it, and records a chunk size for subsequent kernel work.
+    It does NOT claim the current product MIRA kernels are fully streamed.
+    """
+    pairs = qualify_humanoid_skin_capacity_v1(
+        vertex_count=vertex_count, joint_count=joint_count,
+    )
+    if type(vertex_chunk) is not int or not 1 <= vertex_chunk <= 8192:
+        raise ValueError("BUSTED_HUMANOID_SKIN_CHUNK_POLICY_INVALID")
+    dense_bytes = pairs * 4
+    geo_bytes = pairs * 8
+    if (
+        dense_bytes > MAX_HUMANOID_SKIN_DENSE_BYTES_FP32
+        or geo_bytes > MAX_HUMANOID_SKIN_GEODESIC_BYTES_FP64
+    ):
+        raise ValueError("BUSTED_HUMANOID_SKIN_MEMORY_BUDGET_EXCEEDED")
+    chunk = min(vertex_chunk, vertex_count)
+    return HumanoidSkinCapacityPlanV2(
+        vertex_count=vertex_count,
+        joint_count=joint_count,
+        dense_pairs=pairs,
+        dense_fp32_bytes=dense_bytes,
+        geodesic_fp64_bytes=geo_bytes,
+        vertex_chunk=chunk,
+        chunk_count=(vertex_count + chunk - 1)//chunk,
+        chunk_dense_fp32_bytes=chunk*joint_count*4,
+    )
+
+
 __all__ = [
     "HUMANOID_SKIN_CAPACITY_ABI",
     "MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS",
+    "MAX_HUMANOID_SKIN_DENSE_BYTES_FP32",
+    "MAX_HUMANOID_SKIN_GEODESIC_BYTES_FP64",
+    "HumanoidSkinCapacityPlanV2",
+    "plan_humanoid_skin_capacity_v2",
     "qualify_humanoid_skin_capacity_v1",
 ]

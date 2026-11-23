@@ -1,0 +1,53 @@
+name: Pieta V6 Tokenless Colab Notebook Export
+on:
+  push:
+    branches: [feat/pieta-capacity-truth-v1-20261122]
+    paths:
+      - notebooks/BUSTED_PIETA_UNIFIED_ARCH_GPU_SMOKE_V6.ipynb
+      - .github/workflows/pieta_v6_tokenless_notebook_export.yml
+  pull_request:
+    paths:
+      - notebooks/BUSTED_PIETA_UNIFIED_ARCH_GPU_SMOKE_V6.ipynb
+      - .github/workflows/pieta_v6_tokenless_notebook_export.yml
+permissions:
+  contents: read
+jobs:
+  notebook_export:
+    if: github.repository == 'merynz/RealSaS-OPT'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: false
+          submodules: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Parse and compile every notebook code cell; reject PAT prompts and clone
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          path=Path('notebooks/BUSTED_PIETA_UNIFIED_ARCH_GPU_SMOKE_V6.ipynb')
+          doc=json.loads(path.read_text(encoding='utf8'))
+          n=0
+          for cell in doc['cells']:
+              if cell['cell_type']!='code':continue
+              code=''.join(cell['source'])
+              compile(code, str(path)+':cell:'+str(n), 'exec')
+              n+=1
+          full='\n'.join(''.join(cell.get('source',[])) for cell in doc['cells'])
+          for forbidden in ("getpass.getpass", "userdata.get('GITHUB_TOKEN')", "GIT_ASKPASS", "git','clone"):
+              if forbidden in full:raise RuntimeError("BUSTED_TOKENLESS_NOTEBOOK_FORBIDDEN_CREDENTIAL_ROUTE:"+forbidden)
+          for required in ("EXPECTED_OUTER_SHA256", "EXPECTED_INNER_SHA256", "BUSTED_PRIVATE_RUNTIME_SNAPSHOTS"):
+              if required not in full:raise RuntimeError("BUSTED_TOKENLESS_NOTEBOOK_MISSING_SOURCE_SEAL:"+required)
+          print("BUSTED_TOKENLESS_NOTEBOOK_SYNTAX_AND_AUTH_PASS",n)
+          PY
+      - name: One-day private Colab notebook export
+        uses: actions/upload-artifact@v4
+        with:
+          name: busted-pieta-v6-tokenless-notebook
+          path: notebooks/BUSTED_PIETA_UNIFIED_ARCH_GPU_SMOKE_V6.ipynb
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

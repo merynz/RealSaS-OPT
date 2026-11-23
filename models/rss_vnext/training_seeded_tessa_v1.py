@@ -43,6 +43,7 @@ from .native_pose_transport_v1 import (
     validate_source_native_pose_candidate_teacher_v1,
 )
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
+from .native_sparse_mstar_skin_v1 import NativeSparseSkinMStarTeacherV1
 from .seeded_pose_consequence_objective_v1 import (
     exact_m_qualified_pose_strain_v1,
 )
@@ -115,6 +116,9 @@ class SeededTESSASourceTeacherV1:
     # qualify per-vertex transport for deformation and posed face losses.
     native_pose_transport: SourceNativeCandidatePoseTransportV1 | None = None
     native_skin_transport: SourceNativeCandidateSkinTransportV1 | None = None  # independent rig+skin, NO pose claim
+    # Exact source native 4-sparse skin with independently admitted M0 vertex
+    # permutation; never infer a teacher by matching predicted M* XYZ.
+    native_sparse_skin_transport: NativeSparseSkinMStarTeacherV1 | None = None
     source_boundary_xyz: Tensor | None = None  # [K,3], exact known open seams
     source_boundary_mask: Tensor | None = None # [K] bool
     # Only if a trusted source→candidate barycentric/skin joint reindex exists.

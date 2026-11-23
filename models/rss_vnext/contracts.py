@@ -54,11 +54,14 @@ class RSSvNextConfig:
     control_hidden_dim: int = 384
     control_layers: int = 8
     control_heads: int = 8
-    # 190 deform joints + 190 source frames + 4*190 FSQ codes already
-    # require 1148 typed events before auxiliary chains/controls. The prior
-    # 1024 product cap could not even express this reference morphology.
-    # 2048 is capacity, NOT throughput proof; cache-aware decoding remains P0.
-    control_max_seq: int = 2048
+    # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
+    # tokens plus grammar sections require at least 2978 event slots. 2048
+    # silently blocked that real-source architecture before training.
+    # This is representational headroom, NOT validated full-sequence GPU fit.
+    control_max_seq: int = 4096
+    # AXIS parent/chain pointers must address any admitted native joint slot.
+    # Previous AXIS default 256 would CLAMP source pointer 494 to 256.
+    control_max_pointer_entities: int = 1024
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -158,12 +161,15 @@ class RSSvNextConfig:
             self.region_slots, self.semantic_evidence_channels,
             self.affordance_classes, self.graphics_channels,
             self.relation_width, self.control_hidden_dim, self.control_layers,
-            self.control_heads, self.control_max_seq, self.max_pair_queries,
+            self.control_heads, self.control_max_seq, self.control_max_pointer_entities, self.max_pair_queries,
             self.skin_tokens_per_joint, self.skin_hidden_dim, self.topology_decode_cap,
         ) <= 0:
             raise ValueError("RSS_VNEXT_DIMENSION_INVALID")
         if self.control_hidden_dim % self.control_heads:
             raise ValueError("RSS_VNEXT_CONTROL_HEAD_DIVISIBILITY")
+        if (self.control_max_seq > 16384
+                or self.control_max_pointer_entities > 4096):
+            raise ValueError("RSS_VNEXT_AXIS_CAUSAL_CAPACITY_POLICY")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):
@@ -210,6 +216,7 @@ class RSSvNextConfig:
             layers=self.control_layers,
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,
+            max_pointer_entities=self.control_max_pointer_entities,
             skin_vocab_size=vocab,
         )
 
@@ -245,7 +252,7 @@ class RSSvNextConfig:
             query_grid_side=2, region_slots=4, semantic_evidence_channels=4, affordance_classes=5,
             graphics_channels=5, relation_width=32,
             control_hidden_dim=32, control_layers=2,
-            control_heads=4, control_max_seq=64, skin_hidden_dim=32,
+            control_heads=4, control_max_seq=64, control_max_pointer_entities=16, skin_hidden_dim=32,
             topology_decode_cap=16,
         )
 

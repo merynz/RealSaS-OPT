@@ -382,6 +382,10 @@ class AXISRigProgramModelV6(nn.Module):
         x = self.kind_embedding(seq.kind_ids) + self.position_embedding(pos)
         x = x + self.coord_embedding(self._shift(seq.coord_indices, cfg.coord_bins)).sum(dim=2)
         for ptr in (seq.pointer_a, seq.pointer_b, seq.pointer_c):
+            # Never clamp distinct source parent/chain pointers onto one slot.
+            # Pieta's native joint 494 must remain distinguishable from 256.
+            if bool(((ptr < -1) | (ptr >= cfg.max_pointer_entities)).any()):
+                raise ValueError("AXIS_V6_POINTER_ADDRESS_OUT_OF_RANGE")
             x = x + self.pointer_embedding(self._shift(ptr, cfg.max_pointer_entities))
         x = x + self.aux_embedding(self._shift(seq.aux_type_ids, self.aux_embedding.num_embeddings - 1))
         x = x + self.skin_embedding(self._shift(seq.skin_code_ids, cfg.skin_vocab_size))

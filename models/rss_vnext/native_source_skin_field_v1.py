@@ -166,6 +166,40 @@ def native_r3_mira_skin_loss_v1(
         dataset_manifest_sha256=dataset_manifest_sha256,
         expected_axis_sequence_sha256=axis_sequence_sha256,
     )
+    # R3 is not an identity-bearing manifold. Two independent SLR surfaces
+    # can coincide in XYZ while demanding DIFFERENT skin. A plain H(x)
+    # query has no surface-instance address, so reject contradictory targets
+    # rather than leaking source component IDs into student conditioning.
+    # Different nearby but not coincident surfaces remain independently
+    # testable; the indexed same-M* SLR-aware path is the preferred owner
+    # for overlapping surface identity.
+    eligible = torch.nonzero(mask[0], as_tuple=False).flatten()
+    points = xyz[0, eligible]
+    strata = torch.stack((
+        teacher.source_face_witness.face_layer_ids[
+            teacher.source_face_witness.sample_face_ids[eligible]
+        ],
+        teacher.source_face_witness.face_component_ids[
+            teacher.source_face_witness.sample_face_ids[eligible]
+        ],
+    ), dim=-1)
+    span = (
+        teacher.source_face_witness.vertices.max(0).values
+        - teacher.source_face_witness.vertices.min(0).values
+    ).norm().clamp_min(1.e-6)
+    quant = torch.round((points-points.min(0).values) / (span*1.e-7))
+    _, inverse = torch.unique(quant, dim=0, return_inverse=True)
+    for slot in torch.unique(inverse):
+        members = (inverse == slot).nonzero(as_tuple=False).flatten()
+        if len(members) > 1 and (
+            not bool((strata[members] == strata[members[0]]).all())
+            and not bool(torch.allclose(
+                gt[0, eligible[members]],
+                gt[0, eligible[members[0]]].expand(len(members), -1),
+                atol=1.e-5, rtol=0.,
+            ))
+        ):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_OVERLAPPING_SLR_IDENTITY_REQUIRED")
     if xyz.device != state.scene_triplanes.device:
         raise ValueError("RSS_VNEXT_SOURCE_R3_DEVICE_MISMATCH")
     if gt.shape[-1] != int(
@@ -182,7 +216,6 @@ def native_r3_mira_skin_loss_v1(
         ).round().long()
         idx = idx[picks]
     sample_xyz = xyz[:, idx].detach()
-    sample_normals = normals[:, idx].detach()
     source_skin = gt[:, idx].detach()
     local_h = model.iris.query(state.scene_triplanes, sample_xyz)["H"]
     if (
@@ -195,7 +228,11 @@ def native_r3_mira_skin_loss_v1(
     student_skin, valid, _ = model.mira(
         local_h, sample_xyz, axis_hidden,
         axis_skin_code_logits, axis_teacher_sequence,
-        vertex_normals=sample_normals,
+        # GT native normals are teacher evidence, not student features.
+        # MIRA receives only the same H(x)/XYZ inputs it can compute at
+        # inference. An independently learned predicted-normal sampler may
+        # be added later, never the source-authoritative GT normals.
+        vertex_normals=None,
     )
     if (
         student_skin.shape != source_skin.shape

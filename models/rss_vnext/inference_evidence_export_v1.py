@@ -24,6 +24,12 @@ from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
     AUTHORITY as HUMANOID_RIG_AUTHORITY,
     validate_humanoid_rig_proposal_v1,
 )
+from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import (
+    SCHEMA as HUMANOID_ROLE_SCHEMA,
+    AUTHORITY as HUMANOID_ROLE_AUTHORITY,
+    derive_body_role_coverage_v2,
+    validate_humanoid_rig_proposal_v2,
+)
 from .animation_ready_mesh import RSSvNextStructuralMeshCandidate
 
 
@@ -209,9 +215,29 @@ def export_inference_evidence_v1(
             "source_semantic_authority":False,
             "attachment_physics_authority":False,
         }
-        validate_humanoid_rig_proposal_v1(
-            proposal,control_events=serialized_events,
-        )
+        if result.get("body_role_policy")=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            roles, body_ids=derive_body_role_coverage_v2(
+                serialized_events,body.parents,
+            )
+            # This replaces, rather than supplements, the locked-prefix
+            # evidence. No dummy parent edges or implied role==joint index.
+            proposal={
+                **proposal,
+                "schema":HUMANOID_ROLE_SCHEMA,
+                "authority":HUMANOID_ROLE_AUTHORITY,
+                "body_role_joint_indices":list(roles),
+                "body_role_template_parents":list(body.parents),
+                "body_joint_indices":list(body_ids),
+                "body_joint_count":len(body_ids),
+            }
+            del proposal["body_template_parents"]
+            validate_humanoid_rig_proposal_v2(
+                proposal,control_events=serialized_events,
+            )
+        else:
+            validate_humanoid_rig_proposal_v1(
+                proposal,control_events=serialized_events,
+            )
         metadata["humanoid_rig_proposal"]=proposal
     value = RSSvNextInferenceEvidenceIRV1(
         checkpoint_sha256=checkpoint_sha256,

@@ -1130,11 +1130,11 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             )
 
     if source_body_roles_qualified:
-        # Only source-reviewed JOINT->anatomical role indices are positive
-        # labels. Missing/ambiguous roles (-1) are never false negatives.
-        role_mask=positions(RigTokenKindV6.JOINT) & (
-            teacher.pointer_b[:,1:]>=0
-        )
+        # The source receipt independently reviews ALL joint/role addresses.
+        # -1 is an explicit confirmed non-role joint (twist, wing, helper),
+        # NOT an unobserved/unknown annotation. Unknown-only sources must
+        # never assert source_body_roles_qualified.
+        role_mask=positions(RigTokenKindV6.JOINT)
         if not bool(role_mask.any()):
             raise ValueError("AXIS_V6_NO_QUALIFIED_BODY_ROLE_TARGET")
         logits_roles=logits_by_target["pointer_b_logits"][role_mask]

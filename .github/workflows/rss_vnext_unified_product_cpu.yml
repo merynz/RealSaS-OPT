@@ -1,7 +1,7 @@
 name: RSS vNext unified product and compiler integration court
 on:
   push:
-    branches: [main, feat/rss-vnext-unified-product-ci-main-20261111, feat/rss-vnext-eight-way-source-receipt-court-20261111]
+    branches: [main, feat/rss-vnext-unified-product-ci-main-20261111, feat/rss-vnext-eight-way-source-receipt-court-20261111, integration/rss-vnext-humanoid-axis-mira-20261124]
     paths:
       - "models/rss_vnext/**"
       - "models/iris/vnext/**"
@@ -14,7 +14,9 @@ on:
       - "compiler/rss_vnext/workers/product_downstream_executor_v1.py"
       - "tests/models/test_rss_vnext_*.py"
       - "tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py"
+      - "tests/models/test_busted_humanoid_taxonomy_v2.py"
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
+      - "tests/compiler/test_rss_vnext_humanoid_rig_proposal_v2.py"
       - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
       - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
       - "tests/compiler/test_rss_vnext_uv_page_plan_v1.py"
@@ -116,6 +118,7 @@ jobs:
           python -m pytest -q -rs \
             tests/models/test_rss_vnext_*.py \
             tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py \
+            tests/models/test_busted_humanoid_taxonomy_v2.py \
             tests/truth_foundry/test_humanoid_taxonomy_census_v1.py \
             tests/compiler/test_rss_vnext_humanoid_*.py \
             tests/compiler/test_controllable_puppet_runtime_v1.py \

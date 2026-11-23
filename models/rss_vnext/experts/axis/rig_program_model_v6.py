@@ -851,6 +851,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     mechanical_part_graph_qualified: bool = False,
     locked_body_template_parents: tuple[int,...] | None = None,
     body_conditioning_sequence: AXISSequenceV6 | None = None,
+    dense_joint_structure_boost: float = 0.,
+    dense_joint_threshold: int = 64,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -860,6 +862,14 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    if (
+        type(dense_joint_structure_boost) not in (float,int)
+        or not math.isfinite(float(dense_joint_structure_boost))
+        or not 0 <= dense_joint_structure_boost <= 3.
+        or type(dense_joint_threshold) is not int
+        or not 2 <= dense_joint_threshold <= 4096
+    ):
+        raise ValueError("AXIS_V6_DENSE_TEACHER_BOOST_POLICY_INVALID")
     if type(mechanical_part_graph_qualified) is not bool:
         raise ValueError("AXIS_V6_TRAIN_PART_AUTHORITY_INVALID")
     chain_members=teacher.kind_ids==int(RigTokenKindV6.CHAIN)
@@ -1034,6 +1044,38 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         for kind in types:
             out |= kinds == int(kind)
         return out
+
+    # Dense joint evidence is source-authoritative only. Do not train on
+    # body-template indices already fixed by conditioned_axis_body_prefix.
+    dense_boost_enabled = (
+        dense_joint_structure_boost > 0
+        and bool(((teacher.kind_ids == int(RigTokenKindV6.JOINT))
+                  .sum(dim=1) >= dense_joint_threshold).all())
+    )
+    if dense_boost_enabled:
+        continue_mask = known_kind_mask & (
+            (kinds == int(RigTokenKindV6.JOINT)) |
+            (kinds == int(RigTokenKindV6.FRAMES_START))
+        )
+        parent_mask = positions(RigTokenKindV6.JOINT) & ~body_forced_mask
+        if not bool(continue_mask.any()):
+            raise ValueError("AXIS_V6_DENSE_TEACHER_STRUCTURE_MISSING")
+        losses["dense_joint_continuation"] = (
+            dense_joint_structure_boost * F.cross_entropy(
+                logits_by_target["kind_logits"][continue_mask],
+                kinds[continue_mask],
+            )
+        )
+        if bool(parent_mask.any()):
+            parents = teacher.pointer_a[:, 1:][parent_mask].long() + 1
+            logits_parents = logits_by_target["pointer_a_logits"][parent_mask]
+            if bool(((parents < 0) | (parents >= logits_parents.shape[-1])).any()):
+                raise ValueError("AXIS_V6_DENSE_PARENT_POINTER_EXCEEDS_CAPACITY")
+            losses["dense_joint_parent"] = (
+                dense_joint_structure_boost * F.cross_entropy(
+                    logits_parents, parents,
+                )
+            )
 
     def supervised_ce(name: str, targets: Tensor, mask: Tensor, *, offset: int = 0) -> None:
         if not bool(mask.any()):

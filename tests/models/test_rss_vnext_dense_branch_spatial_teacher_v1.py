@@ -93,14 +93,14 @@ def test_joint_reorder_preserves_source_skin_and_lbs_exactly():
 
 def test_dense_profile_is_opt_in_and_checkpoint_breaking_explicitly():
     base = RSSvNextConfig()
-    assert base.axis_config().max_pointer_entities == 256
-    assert base.axis_config().max_sequence_length == 2048
+    assert base.axis_config().max_pointer_entities == 1024
+    assert base.axis_config().max_sequence_length == 4096
     dense = base.with_dense_auxiliary_capacity(
         joint_count=512, auxiliary_event_reserve=2048,
     )
     assert dense.axis_config().max_pointer_entities >= 512
     assert dense.axis_config().max_sequence_length >= 512 * 6 + 2048
-    assert base.axis_config().max_sequence_length == 2048
+    assert base.axis_config().max_sequence_length == 4096
     with pytest.raises(ValueError):
         base.with_dense_auxiliary_capacity(joint_count=4097)
     with pytest.raises(ValueError):

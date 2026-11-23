@@ -151,6 +151,7 @@ def make_broad_humanoid_config_v2(
         control_max_pointer_entities=max(base.control_max_pointer_entities,1024),
         axis_dense_joint_structure_boost=0.5,
         axis_dense_joint_threshold=64,
+        axis_body_role_policy="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
     )
     cfg.validate()
     return cfg

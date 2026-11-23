@@ -183,9 +183,144 @@ def dense_rig_curriculum_bucket_v1(
     raise AssertionError("unreachable")
 
 
+
+def branch_ordered_axis_teacher_events_v1(
+    *, events, order: AXISBranchCentricJointOrderV1,
+    tokens_per_joint: int,
+):
+    """Permute an authored AXIS teacher program WITHOUT changing its meaning.
+
+    JOINT and FRAME addresses, all joint-target pointers, and the positional
+    SKIN_CODE blocks change together. CONTROL/CONSTRAINT/CHAIN ordinal IDs do
+    not change; every joint reference within these events does.
+    Fail closed on incomplete or non-causal source programs. Apply BEFORE
+    hashing/qualifying the source teacher and before training the checkpoint.
+    """
+    from dataclasses import replace
+    from models.axis.rig_program_model_v6 import (
+        AXISRigProgramGrammarV6Product as Grammar,
+        RigGrammarStateV6, RigTokenKindV6 as K,
+    )
+    ev = tuple(events)
+    n = len(order.order)
+    if (
+        type(tokens_per_joint) is not int or not 1 <= tokens_per_joint <= 32
+        or not ev or len(order.inverse) != n
+        or sorted(order.order) != list(range(n))
+        or sorted(order.inverse) != list(range(n))
+    ):
+        raise ValueError("RSS_VNEXT_BCT_AXIS_TEACHER_DOMAIN")
+    state = RigGrammarStateV6()
+    for item in ev:
+        state = Grammar.advance(
+            state, item.kind, tokens_per_joint=tokens_per_joint,
+        )
+    if state.section.name != "DONE" or state.joint_count != n:
+        raise ValueError("RSS_VNEXT_BCT_AXIS_INCOMPLETE_TEACHER")
+    joints = [e for e in ev if e.kind == K.JOINT]
+    frames = [e for e in ev if e.kind == K.FRAME]
+    codes = [e for e in ev if e.kind == K.SKIN_CODE]
+    if len(frames) != n or len(codes) != n * tokens_per_joint:
+        raise ValueError("RSS_VNEXT_BCT_AXIS_FRAME_OR_CODE_COVERAGE")
+    source_parents = tuple(int(e.pointer_a) for e in joints)
+    # Original source sequence is causally ordered. Branch order is built
+    # using the SAME native indexed joint table and source 3D coordinates.
+    if any(p >= i or p < -1 for i, p in enumerate(source_parents)):
+        raise ValueError("RSS_VNEXT_BCT_AXIS_SOURCE_PARENT_NONCAUSAL")
+    if tuple(
+        -1 if source_parents[old] < 0
+        else order.inverse[source_parents[old]]
+        for old in order.order
+    ) != order.remapped_parents:
+        raise ValueError("RSS_VNEXT_BCT_AXIS_PARENT_PERMUTATION_DRIFT")
+    frame_by_joint = {}
+    for frame in frames:
+        if frame.pointer_a in frame_by_joint or not 0 <= frame.pointer_a < n:
+            raise ValueError("RSS_VNEXT_BCT_AXIS_FRAME_OWNER_INVALID")
+        frame_by_joint[frame.pointer_a] = frame
+    if len(frame_by_joint) != n:
+        raise ValueError("RSS_VNEXT_BCT_AXIS_FRAME_COVERAGE")
+    inverse = order.inverse
+    def translate(v):
+        return -1 if v == -1 else inverse[v]
+    # Reconstruct individual typed sections while retaining their order.
+    output = []
+    sections = {
+        K.JOINT: [replace(joints[old], pointer_a=translate(
+            joints[old].pointer_a
+        )) for old in order.order],
+        K.FRAME: [replace(
+            frame_by_joint[old], pointer_a=inverse[old],
+        ) for old in order.order],
+        K.SKIN_CODE: [
+            e for old in order.order
+            for e in codes[old*tokens_per_joint:(old+1)*tokens_per_joint]
+        ],
+    }
+    counters = {key: 0 for key in sections}
+    for item in ev:
+        if item.kind in sections:
+            k = item.kind
+            output.append(sections[k][counters[k]])
+            counters[k] += 1
+        elif item.kind in (
+            K.CONTROL_TARGET, K.CONSTRAINT_OUTPUT,
+        ):
+            if not 0 <= item.pointer_a < n:
+                raise ValueError("RSS_VNEXT_BCT_AXIS_JOINT_TARGET_INVALID")
+            output.append(replace(item, pointer_a=translate(item.pointer_a)))
+        elif item.kind == K.CHAIN:
+            if not 0 <= item.pointer_a < n or not 0 <= item.pointer_b < n:
+                raise ValueError("RSS_VNEXT_BCT_AXIS_CHAIN_ENDPOINT_INVALID")
+            output.append(replace(
+                item, pointer_a=translate(item.pointer_a),
+                pointer_b=translate(item.pointer_b),
+            ))
+        elif item.kind == K.ANCHOR and item.anchor_parent_kind == 0:
+            if not 0 <= item.pointer_a < n:
+                raise ValueError("RSS_VNEXT_BCT_AXIS_ANCHOR_JOINT_INVALID")
+            output.append(replace(item, pointer_a=translate(item.pointer_a)))
+        else:
+            output.append(item)
+    # Strictly validate entire output and CHAIN ancestry after reindexing.
+    state = RigGrammarStateV6()
+    for item in output:
+        state = Grammar.advance(
+            state,item.kind,tokens_per_joint=tokens_per_joint,
+        )
+    if state.section.name != "DONE":
+        raise ValueError("RSS_VNEXT_BCT_AXIS_OUTPUT_GRAMMAR")
+    for item in output:
+        if item.kind == K.CHAIN:
+            cursor = item.pointer_b
+            while cursor >= 0 and cursor != item.pointer_a:
+                cursor = order.remapped_parents[cursor]
+            if cursor != item.pointer_a:
+                raise ValueError("RSS_VNEXT_BCT_AXIS_CHAIN_NO_LONGER_ANCESTRAL")
+    return tuple(output)
+
+
+def validate_branch_ordered_axis_teacher_v1(
+    *, original_events, branch_events,
+    source_parents: Sequence[int], source_joint_xyz: Tensor,
+    tokens_per_joint: int,
+) -> AXISBranchCentricJointOrderV1:
+    """Truth Foundry admission gate for the exact branch-reordered sequence."""
+    order=branch_contiguous_joint_order_v1(source_parents,source_joint_xyz)
+    expected=branch_ordered_axis_teacher_events_v1(
+        events=original_events,order=order,
+        tokens_per_joint=tokens_per_joint,
+    )
+    if tuple(branch_events) != expected:
+        raise ValueError("RSS_VNEXT_BCT_AXIS_TEACHER_REPLAY_DRIFT")
+    return order
+
+
 __all__ = [
     "AXISBranchCentricJointOrderV1",
     "branch_contiguous_joint_order_v1",
     "reorder_native_joint_columns_v1",
     "dense_rig_curriculum_bucket_v1",
+    "branch_ordered_axis_teacher_events_v1",
+    "validate_branch_ordered_axis_teacher_v1",
 ]

@@ -60,6 +60,10 @@ class RSSvNextConfig:
     # AXIS pointer heads are width-dependent. Opt-in, checkpoint-breaking for
     # dense native rigs (Pieta has 495 joints), never silently enlarge weights.
     control_max_pointer_entities: int = 256
+    # Source-qualified dense native rig ablation, opt-in. The ordinary product
+    # objective and all existing checkpoints remain unchanged at 0.0.
+    axis_dense_joint_structure_boost: float = 0.
+    axis_dense_joint_threshold: int = 64
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -129,6 +133,13 @@ class RSSvNextConfig:
             or not 1 <= self.control_max_pointer_entities <= 4096
         ):
             raise ValueError("RSS_VNEXT_AXIS_RESOURCE_BUDGET_INVALID")
+        if (
+            type(self.axis_dense_joint_structure_boost) not in (float, int)
+            or not 0 <= self.axis_dense_joint_structure_boost <= 3.
+            or type(self.axis_dense_joint_threshold) is not int
+            or not 2 <= self.axis_dense_joint_threshold <= 4096
+        ):
+            raise ValueError("RSS_VNEXT_AXIS_DENSE_TEACHER_POLICY_INVALID")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):

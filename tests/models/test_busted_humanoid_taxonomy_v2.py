@@ -133,3 +133,41 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
     with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
         _load_config({**legacy,"forged_future_policy":1})
 
+
+def test_real_product_config_and_unified_model_constructor_do_not_fall_back_to_skintokens():
+    from models.rss_vnext import (
+        RSSvNextUnifiedCharacterModel, RSSvNextPatchEncoderForTests,
+    )
+    product=RSSvNextConfig.for_busted_product_v2()
+    assert product.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+    assert product.skin_group_mixture_policy=="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    tiny=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    model=RSSvNextUnifiedCharacterModel.new_busted_product_v2(
+        vision_encoder=RSSvNextPatchEncoderForTests(
+            tiny.iris.image_token_dim,
+        ),config=tiny,
+    )
+    assert model.mira.tailorrig_hierarchical is not None
+    assert model.humanoid_body_aligner is not None
+    assert model.humanoid_label_aware_grounding is not None
+    with pytest.raises(ValueError,match="BUSTED_PRODUCT_V2_UNIFIED_ARCHITECTURE_REQUIRED"):
+        RSSvNextUnifiedCharacterModel.new_busted_product_v2(
+            vision_encoder=RSSvNextPatchEncoderForTests(
+                tiny.iris.image_token_dim,
+            ),config=RSSvNextConfig.tiny_for_test(),
+        )
+
+
+def test_actual_pilot_e_default_is_v2_and_old_skin_tokens_requires_explicit_opt_out():
+    from models.rss_vnext.product_real_pilot_structural_launcher_v1 import (
+        select_busted_product_e_mode_v2,
+    )
+    legacy=RSSvNextConfig.tiny_for_test()
+    product=make_broad_humanoid_config_v2(legacy)
+    assert select_busted_product_e_mode_v2(product,None) is True
+    assert select_busted_product_e_mode_v2(product,True) is True
+    with pytest.raises(ValueError,match="GENERIC_TRAINER_FALLBACK_FORBIDDEN"):
+        select_busted_product_e_mode_v2(product,False)
+    with pytest.raises(ValueError,match="DEFAULT_REQUIRES_HUMANOID_V2"):
+        select_busted_product_e_mode_v2(legacy,None)
+    assert select_busted_product_e_mode_v2(legacy,False) is False

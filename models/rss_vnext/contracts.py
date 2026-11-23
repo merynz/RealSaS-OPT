@@ -6,7 +6,7 @@ One model, specialized trainable experts. Two observed views only.
 This code creates *proposals*. Canonical geometry, controller and drawable
 authority remain with the bounded, source-grounded Compiler.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import torch
 
@@ -57,6 +57,9 @@ class RSSvNextConfig:
     # 1024 product cap could not even express this reference morphology.
     # 2048 is capacity, NOT throughput proof; cache-aware decoding remains P0.
     control_max_seq: int = 2048
+    # AXIS pointer heads are width-dependent. Opt-in, checkpoint-breaking for
+    # dense native rigs (Pieta has 495 joints), never silently enlarge weights.
+    control_max_pointer_entities: int = 256
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -120,6 +123,12 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_DIMENSION_INVALID")
         if self.control_hidden_dim % self.control_heads:
             raise ValueError("RSS_VNEXT_CONTROL_HEAD_DIVISIBILITY")
+        if (
+            type(self.control_max_seq) is not int or self.control_max_seq > 32768
+            or type(self.control_max_pointer_entities) is not int
+            or not 1 <= self.control_max_pointer_entities <= 4096
+        ):
+            raise ValueError("RSS_VNEXT_AXIS_RESOURCE_BUDGET_INVALID")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):
@@ -163,8 +172,41 @@ class RSSvNextConfig:
             layers=self.control_layers,
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,
+            max_pointer_entities=self.control_max_pointer_entities,
             skin_vocab_size=vocab,
         )
+
+    def with_dense_auxiliary_capacity(
+        self, *, joint_count: int = 512, auxiliary_event_reserve: int = 2048,
+    ) -> "RSSvNextConfig":
+        """Explicit new-checkpoint profile for large source rig/auxiliary trees.
+
+        A joint consumes JOINT + FRAME + skin_tokens_per_joint events; section
+        markers, CHAIN, control and constraint events consume additional budget.
+        Capacity does not establish autoregressive learning, skin or CPU/GPU
+        runtime performance. The original checkpoint configuration is unchanged.
+        """
+        if (
+            type(joint_count) is not int or not 1 <= joint_count <= 4096
+            or type(auxiliary_event_reserve) is not int
+            or not 8 <= auxiliary_event_reserve <= 32768
+        ):
+            raise ValueError("RSS_VNEXT_DENSE_AXIS_CAPACITY_REQUEST_INVALID")
+        required = (
+            joint_count * (2 + self.skin_tokens_per_joint)
+            + auxiliary_event_reserve
+        )
+        if required > 32768:
+            raise ValueError("RSS_VNEXT_DENSE_AXIS_SEQUENCE_CAPACITY_EXCEEDED")
+        enlarged = replace(
+            self,
+            control_max_seq=max(self.control_max_seq, required),
+            control_max_pointer_entities=max(
+                self.control_max_pointer_entities, joint_count,
+            ),
+        )
+        enlarged.validate()
+        return enlarged
 
     @classmethod
     def tiny_for_test(cls) -> "RSSvNextConfig":

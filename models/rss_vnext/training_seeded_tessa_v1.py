@@ -43,6 +43,8 @@ from .native_pose_transport_v1 import (
     validate_source_native_pose_candidate_teacher_v1,
 )
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
+from .native_spatial_skin_transport_v1 import SourceNativeSpatialSkinTransportV1
+from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
 from .seeded_pose_consequence_objective_v1 import (
     exact_m_qualified_pose_strain_v1,
 )
@@ -115,6 +117,8 @@ class SeededTESSASourceTeacherV1:
     # qualify per-vertex transport for deformation and posed face losses.
     native_pose_transport: SourceNativeCandidatePoseTransportV1 | None = None
     native_skin_transport: SourceNativeCandidateSkinTransportV1 | None = None  # independent rig+skin, NO pose claim
+    native_spatial_skin_transport: SourceNativeSpatialSkinTransportV1 | None = None  # BVH-proposed, externally qualified, masked loss only
+    native_r3_skin_field_teacher: SourceNativeR3SkinFieldTeacherV1 | None = None  # topology-independent native surface samples, teacher-only
     source_boundary_xyz: Tensor | None = None  # [K,3], exact known open seams
     source_boundary_mask: Tensor | None = None # [K] bool
     # Only if a trusted source→candidate barycentric/skin joint reindex exists.

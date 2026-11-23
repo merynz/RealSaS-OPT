@@ -67,8 +67,10 @@ def qualified_source_chain_skin_loss_v1(
         raise ValueError("RSS_VNEXT_CHAIN_SKIN_SOURCE_DOMAIN_INVALID")
     if not bool((qualified_vertex_mask).any()):
         raise ValueError("RSS_VNEXT_CHAIN_SKIN_NO_QUALIFIED_VERTICES")
+    # Unknown rows have no source weight. Only source-qualified rows obey simplex.
+    eligible_skin_sum = source_skin.sum(dim=-1)[qualified_vertex_mask]
     if not bool(torch.allclose(
-        source_skin.sum(dim=-1), torch.ones_like(source_skin[..., 0]),
+        eligible_skin_sum, torch.ones_like(eligible_skin_sum),
         atol=1.e-4, rtol=0.,
     )):
         raise ValueError("RSS_VNEXT_CHAIN_SKIN_SOURCE_NOT_NORMALIZED")

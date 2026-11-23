@@ -38,6 +38,9 @@ from .animation_ready_mesh import posed_lbs_from_joint_matrices
 from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
 from .native_spatial_skin_transport_v1 import SourceNativeSpatialSkinTransportV1
+from .native_source_skin_field_v1 import (
+    SourceNativeR3SkinFieldTeacherV1, native_r3_mira_skin_loss_v1,
+)
 from .axis_mechanical_chain_partition_v1 import assert_qualified_chain_partition_matches_axis_v1
 from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
 
@@ -50,6 +53,7 @@ class ProductSeededAXISMIRAWeightsV1:
     dynamic_surface: float = 0.
     hard_skin: float = 0.
     chain_skin: float = 0.  # source-qualified joint->chain partition; no named ontology
+    source_r3_skin: float = 0.  # topology-independent source surface H(x)->MIRA query supervision
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -57,7 +61,8 @@ class ProductSeededAXISMIRAWeightsV1:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
         if (
             (self.source_skin>0 or self.posed_surface>0
-             or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0)
+             or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
+             or self.source_r3_skin>0)
             and self.axis_program<=0
         ) or (self.dynamic_surface>0 and self.posed_surface<=0):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
@@ -78,6 +83,8 @@ class ProductSeededAXISMIRAResultV1:
     eligible_pose_faces: int
     chain_skin: Tensor | None = None
     eligible_chain_vertices: int = 0
+    source_r3_skin: Tensor | None = None
+    eligible_r3_skin_points: int = 0
     authority: str = "SOURCE_NATIVE_RIG_POSE_LOSS_ONLY_NOT_MODEL_RELEASE"
     # Actual predicted SAME-M* posed vertices, never source/teacher XYZ.
     predicted_posed_vertices: Tensor | None = None
@@ -206,6 +213,8 @@ def product_seeded_axis_mira_objective_v1(
     total=weights.axis_program*axis_loss
     skin_loss=pose_loss=dynamic_loss=hard_loss=chain_loss=None
     pose_count=0
+    source_r3_loss=None
+    source_r3_count=0
     predicted_posed_vertices=None
     chain_count=0
     needs_skin=any(v>0 for v in (
@@ -422,6 +431,29 @@ def product_seeded_axis_mira_objective_v1(
                 else F.smooth_l1_loss(hard,source_skin)
             )
             total=total+weights.hard_skin*hard_loss
+    if weights.source_r3_skin > 0:
+        field_teacher=teacher.native_r3_skin_field_teacher
+        if (
+            not isinstance(field_teacher,SourceNativeR3SkinFieldTeacherV1)
+            or field_teacher.source_face_witness.source_asset_sha256
+                !=teacher.source_asset_sha256
+            or teacher.native_face_layer_samples is None
+            or field_teacher.source_face_witness.receipt_sha256()
+                !=teacher.native_face_layer_samples.receipt_sha256()
+        ):
+            raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_R3_SOURCE_IDENTITY_REQUIRED")
+        source_r3_loss,r3_terms=native_r3_mira_skin_loss_v1(
+            model=model,state=state,
+            axis_hidden=controls["hidden"],
+            axis_skin_code_logits=controls["skin_code_logits"],
+            axis_teacher_sequence=seq,
+            teacher=field_teacher,
+            registry=trusted_native_skin_registry,
+            dataset_manifest_sha256=dataset_manifest_sha256,
+            axis_sequence_sha256=axis_sequence_digest(seq),
+        )
+        source_r3_count=int(r3_terms["qualified_point_count"])
+        total=total+weights.source_r3_skin*source_r3_loss
     if not bool(torch.isfinite(total).all()):
         raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_LOSS_NONFINITE")
     return ProductSeededAXISMIRAResultV1(
@@ -429,6 +461,7 @@ def product_seeded_axis_mira_objective_v1(
         posed=pose_loss,dynamic=dynamic_loss,hard_skin=hard_loss,
         eligible_pose_faces=pose_count,
         chain_skin=chain_loss,eligible_chain_vertices=chain_count,
+        source_r3_skin=source_r3_loss,eligible_r3_skin_points=source_r3_count,
         predicted_posed_vertices=predicted_posed_vertices,
     )
 

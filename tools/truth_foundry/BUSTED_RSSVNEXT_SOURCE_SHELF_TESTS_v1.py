@@ -20,8 +20,9 @@ def tiny_glb():
                                                      'colliderGroups':[{'node':0,'colliders':[{'radius':0.1}]}]}}}
     }
     b=json.dumps(payload,separators=(',',':')).encode();b+=b' ' * ((-len(b))%4)
-    head=b'glTF'+struct.pack('<II',2,12+8+len(b))
-    return head+struct.pack('<I4s',len(b),b'JSON')+b
+    bin_part=b'\x00'*4
+    head=b'glTF'+struct.pack('<II',2,12+8+len(b)+8+len(bin_part))
+    return head+struct.pack('<I4s',len(b),b'JSON')+b+struct.pack('<I4s',len(bin_part),b'BIN\x00')+bin_part
 
 class TestNativeSourceShelves(unittest.TestCase):
     def test_shelves_and_no_teacher(self):
@@ -35,6 +36,8 @@ class TestNativeSourceShelves(unittest.TestCase):
             self.assertEqual(out['shelves']['MEC.spring_bone']['status'],'NATIVE_PRESENT')
             self.assertEqual(out['shelves']['MEC.xpbd_constraints']['status'],'UNOBSERVED')
             self.assertFalse(out['evidence_gates']['training_admission'])
+            self.assertTrue(out['evidence_gates']['source_structural_indexed'])
+            self.assertFalse(out['evidence_gates']['native_asset_normalized'])
             self.assertFalse(any(s['teacher_qualified'] for s in out['shelves'].values()))
             self.assertEqual(f.read_bytes(),original)
     def test_source_digest_mismatch_does_not_admit(self):

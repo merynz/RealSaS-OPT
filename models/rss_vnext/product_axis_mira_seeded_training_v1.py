@@ -185,6 +185,8 @@ def product_seeded_axis_mira_objective_v1(
         # this objective may return to the optimizer.
         structural_chains_qualified=weights.chain_skin>0,
         mechanical_part_graph_qualified=part_qualified,
+        dense_joint_structure_boost=model.cfg.axis_dense_joint_structure_boost,
+        dense_joint_threshold=model.cfg.axis_dense_joint_threshold,
         # Native rig/skin alone never proves the *absence* of authored
         # controls, constraints, or auxiliary chains.
         control_absence_qualified=(

@@ -117,6 +117,26 @@ def activate_real_pilot_e_training_mode_v1(model:RSSvNextUnifiedCharacterModel)-
         raise RuntimeError("RSS_VNEXT_PILOT_E_FROZEN_EVAL_MODE_DRIFT")
 
 
+def select_busted_product_e_mode_v2(config, requested:bool|None)->bool:
+    """Production E uses V2 by default; old model only via explicit opt-out.
+
+    This is invoked by the actual E launcher before the optimizer exists,
+    not by an offline architecture-proposal module.
+    """
+    if requested is None:
+        if config.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            raise ValueError(
+                "BUSTED_PRODUCT_E_DEFAULT_REQUIRES_HUMANOID_V2_CHECKPOINT"
+            )
+        requested=True
+    enabled=select_humanoid_mode_from_checkpoint_v1(config,requested)
+    if enabled and config.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+        from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
+        if config!=make_broad_humanoid_config_v2(config):
+            raise ValueError("BUSTED_PRODUCT_E_V2_CHECKPOINT_ARCHITECTURE_DRIFT")
+    return enabled
+
+
 def build_real_pilot_structural_e_phase_v1(
     *,model:RSSvNextUnifiedCharacterModel,
     cohort:RealPilotCohortReceiptV1,
@@ -169,20 +189,7 @@ def build_real_pilot_structural_e_phase_v1(
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
-    # The real product E-stage launcher must not accept the old SkinTokens
-    # network merely because the caller omitted a humanoid configuration.
-    # Legacy experiment continuation is explicit (humanoid_v1=False).
-    if humanoid_v1 is None:
-        if model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
-            raise ValueError("BUSTED_PRODUCT_E_DEFAULT_REQUIRES_HUMANOID_V2_CHECKPOINT")
-        humanoid_v1=True
-    humanoid_v1=select_humanoid_mode_from_checkpoint_v1(
-        model.cfg,humanoid_v1,
-    )
-    if humanoid_v1 and model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
-        from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
-        if model.cfg!=make_broad_humanoid_config_v2(model.cfg):
-            raise ValueError("BUSTED_PRODUCT_E_V2_CHECKPOINT_ARCHITECTURE_DRIFT")
+    humanoid_v1=select_busted_product_e_mode_v2(model.cfg,humanoid_v1)
     # In the humanoid product launch, merely declaring E3/E4/E5 does not
     # activate any TailorRig body/aux/skin loss. Pin the actual source
     # objective and checkpoint ABI HERE, before constructing the optimizer.

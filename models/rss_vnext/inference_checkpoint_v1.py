@@ -71,10 +71,27 @@ def _exact_config(cls: type, payload: Any, code: str):
         raise RuntimeError(code) from exc
 
 
+# These defaults match the exact pre-v2 #663 architecture. This narrow
+# migration preserves archived checkpoints and does not change their bytes,
+# evidence digests, or non-default source properties. Any other missing or
+# unknown key remains a hard error.
+_V2_ADDED_CONFIG_DEFAULTS = {
+    "axis_dense_joint_structure_boost": 0.,
+    "axis_dense_joint_threshold": 64,
+    "axis_body_role_policy": "LOCKED_PREFIX_V1",
+}
+
+
 def _load_config(value: Any) -> RSSvNextConfig:
-    if not isinstance(value, Mapping) or set(value) != {f.name for f in fields(RSSvNextConfig)}:
+    if not isinstance(value, Mapping):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
     payload = dict(value)
+    expected={f.name for f in fields(RSSvNextConfig)}
+    keys=set(payload)
+    if keys==expected-set(_V2_ADDED_CONFIG_DEFAULTS):
+        payload.update(_V2_ADDED_CONFIG_DEFAULTS)
+    elif keys!=expected:
+        raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
     # JSON sidecars serialize tuple axes as arrays. Normalize only this
     # explicitly typed spatial ABI, preserving every other exact field key.
     if not isinstance(payload["iris"], Mapping):

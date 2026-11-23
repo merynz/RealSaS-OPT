@@ -615,6 +615,25 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
 
     architecture_id = "RSS.vNext.UnifiedCharacterCompiler.v1"
 
+    @classmethod
+    def new_busted_product_v2(
+        cls, *, vision_encoder: nn.Module,
+        config: RSSvNextConfig | None = None,
+    ) -> "RSSvNextUnifiedCharacterModel":
+        """Instantiate the actual unified TAMB/AXIS/MIRA product model.
+
+        Historical checkpoints still load by their exact recorded config.
+        A new product cannot silently select a generic SkinTokens model.
+        """
+        from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
+        chosen = (
+            RSSvNextConfig.for_busted_product_v2()
+            if config is None else config
+        )
+        if chosen != make_broad_humanoid_config_v2(chosen):
+            raise ValueError("BUSTED_PRODUCT_V2_UNIFIED_ARCHITECTURE_REQUIRED")
+        return cls(chosen, vision_encoder=vision_encoder)
+
     def __init__(self, cfg: RSSvNextConfig, *, vision_encoder: nn.Module):
         super().__init__()
         cfg.validate()

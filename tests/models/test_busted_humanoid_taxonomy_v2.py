@@ -94,3 +94,42 @@ def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decode
     assert net.axis.config.max_pointer_entities>=1024
     assert net.humanoid_body_aligner.template.joint_count==len(ROLE_NAMES_V2)
 
+
+def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
+    from dataclasses import asdict
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+    from models.rss_vnext.model_config_archive_v1 import (
+        decode_rss_vnext_unified_model_config_v1,
+    )
+    import hashlib
+    import json
+
+    cfg=RSSvNextConfig.tiny_for_test()
+    legacy=asdict(cfg)
+    for key in (
+        "axis_dense_joint_structure_boost",
+        "axis_dense_joint_threshold",
+        "axis_body_role_policy",
+    ):
+        legacy.pop(key)
+    replayed=_load_config(legacy)
+    assert replayed==cfg
+    sha=hashlib.sha256(json.dumps(
+        legacy,sort_keys=True,separators=(",",":"),ensure_ascii=True,
+    ).encode("utf8")).hexdigest()
+    blob=json.dumps({
+        "schema":"RealSaS.RSSvNext.UnifiedModelConfigArtifact.v1",
+        "checkpoint_sha256":"a"*64,
+        "unified_model_config_sha256":sha,
+        "config":legacy,
+        "product_authority":False,
+    },sort_keys=True,separators=(",",":")).encode("utf8")
+    assert decode_rss_vnext_unified_model_config_v1(
+        blob,expected_checkpoint_sha256="a"*64,
+        expected_config_sha256=sha,
+    )==cfg
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config({k:v for k,v in legacy.items() if k!="control_max_seq"})
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config({**legacy,"forged_future_policy":1})
+

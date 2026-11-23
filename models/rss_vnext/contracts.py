@@ -65,6 +65,10 @@ class RSSvNextConfig:
     # Disabled by default until source-qualified dense-rig curriculum is selected.
     axis_dense_joint_structure_boost: float = 0.
     axis_dense_joint_threshold: int = 64
+    # Old checkpoints force a body-joint prefix. V2 provides predicted
+    # anatomical role addresses on JOINT.pointer_b; intermediary joints
+    # remain free to vary in number and never need Compiler reparenting.
+    axis_body_role_policy: str = "LOCKED_PREFIX_V1"
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -180,6 +184,10 @@ class RSSvNextConfig:
             or not 2 <= self.axis_dense_joint_threshold <= 4096
         ):
             raise ValueError("RSS_VNEXT_AXIS_DENSE_CURRICULUM_POLICY_INVALID")
+        if self.axis_body_role_policy not in (
+            "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
+        ):
+            raise ValueError("RSS_VNEXT_BODY_ROLE_PRODUCTION_POLICY_INVALID")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):

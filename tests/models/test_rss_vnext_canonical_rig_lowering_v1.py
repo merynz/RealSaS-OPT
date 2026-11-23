@@ -184,3 +184,12 @@ def test_predicted_anatomical_role_is_retained_after_canonical_lowering():
     )
     validate_canonical_rig_domain_v2(rig)
     assert rig.deform_structure_hash==_hash_deform_structure(rig)
+    with pytest.raises(QualificationError,match="ANATOMICAL_ROLE_REPLAY_DRIFT"):
+        validate_canonical_rig_domain_v2(replace(
+            rig,metadata={
+                **rig.metadata,
+                "predicted_anatomical_role_joint_ids_unqualified":{
+                    "0":"J:FORGED_UNKNOWN"
+                },
+            },
+        ))

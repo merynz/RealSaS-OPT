@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   activation:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.resolve.outputs.should_run }}
@@ -220,7 +221,9 @@ jobs:
   research-activation:
     if: >
       github.event_name == 'workflow_run' &&
-      github.event.workflow_run.name == 'current-mainline-ci'
+      github.event.workflow_run.name == 'current-mainline-ci' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.resolve.outputs.should_run }}

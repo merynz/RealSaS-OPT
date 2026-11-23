@@ -113,13 +113,15 @@ on:
       - '.github/workflows/live_authority_map.yml'
       - '.github/workflows/model_mainline_source_gate.yml'
 
+  workflow_dispatch:
+
 concurrency:
   group: model-mainline-source-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   source-ownership:
-    if: github.event.repository.private == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: .

@@ -23,13 +23,15 @@ on:
       - '.github/workflows/proof_service_promotion_gate.yml'
 
 
+  workflow_dispatch:
+
 concurrency:
   group: proof-service-promotion-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   proof-service-promotion:
-    if: github.event.repository.private == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

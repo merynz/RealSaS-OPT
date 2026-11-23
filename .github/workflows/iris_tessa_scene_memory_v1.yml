@@ -5,6 +5,14 @@ on:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     branches: [main]
+    paths:
+      - 'models/iris/**'
+      - 'models/tessa/**'
+      - 'models/rss_vnext/**'
+      - 'compiler/rss_vnext/**'
+      - 'tests/models/**'
+      - 'canonical/**'
+      - '.github/workflows/iris_tessa_scene_memory_v1.yml'
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +21,7 @@ concurrency:
 
 jobs:
   scene-memory-contract:
-    if: github.event.repository.private == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

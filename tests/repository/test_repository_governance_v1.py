@@ -28,7 +28,8 @@ REQUIRED = (
 )
 
 # Host-independent current authority/contract workflows execute on standard
-# GitHub-hosted Linux while the repository is public. Local WSL is reserved for
+# GitHub-hosted Linux. Private enabled gates run only for same-repository PRs.
+# Local WSL is reserved for
 # explicit native/product-host witnesses or selected local inference.
 CURRENT_HOSTED_WORKFLOWS = (
     ".github/workflows/current_mainline_self_hosted_ci.yml",
@@ -77,7 +78,10 @@ def test_current_host_independent_workflows_use_hosted_linux() -> None:
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert "runs-on: ubuntu-latest" in text, rel
         assert "runs-on: [self-hosted, linux, x64, realsas]" not in text, rel
-        assert "github.event.repository.private == false" in text, rel
+        if rel.endswith(("current_mainline_self_hosted_ci.yml", "model_mainline_source_gate.yml", "platform_go_contract_v1.yml")):
+            assert "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository" in text, rel
+        else:
+            assert "github.event.repository.private == false" in text, rel
 
 
 def test_current_model_ci_consumes_pinned_profiles() -> None:

@@ -3,10 +3,34 @@ name: canonical-architecture-map
 on:
   push:
     branches: [main]
+    paths:
+      - 'canonical/**'
+      - 'platform/**'
+      - 'models/**'
+      - 'compiler/**'
+      - 'runtime/**'
+      - 'tests/repository/**'
+      - 'docs/platform/**'
+      - 'tools/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/platform_architecture_map.yml'
   pull_request:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     branches: [main]
+    paths:
+      - 'canonical/**'
+      - 'platform/**'
+      - 'models/**'
+      - 'compiler/**'
+      - 'runtime/**'
+      - 'tests/repository/**'
+      - 'docs/platform/**'
+      - 'tools/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/platform_architecture_map.yml'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +42,7 @@ concurrency:
 
 jobs:
   map:
-    if: github.event.repository.private == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

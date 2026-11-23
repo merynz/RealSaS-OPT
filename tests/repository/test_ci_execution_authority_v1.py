@@ -90,3 +90,74 @@ def test_gc_and_hosted_first_historical_owners_exist():
     assert (ROOT / "docs/platform/CI_EXECUTION_AUTHORITY.md").is_file()
     assert POLICY["historical_provenance"]["hosted_and_gc"].startswith("1888d9")
     assert POLICY["historical_provenance"]["physical_deploy_manual"].startswith("9f9f53")
+
+def test_private_hosted_courts_reject_untrusted_pr_repositories():
+    """Private hosted CI works on Free; no hosted PR may accept external forks."""
+    guarded = (
+        "proof_service_promotion_gate.yml",
+        "architecture_v4_contract.yml",
+        "current_mainline_self_hosted_ci.yml",
+        "platform_go_contract_v1.yml",
+        "model_mainline_source_gate.yml",
+        "platform_developer_contracts_hosted.yml",
+        "graphics_v1_behavioral_closure_v1.yml",
+        "iris_tessa_scene_memory_v1.yml",
+        "single_m_caa_canonical_gate.yml",
+        "vf23_production_policy_e2e_bank.yml",
+        "platform_architecture_map.yml",
+    )
+    marker = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+    for name in guarded:
+        content = _source(name)
+        assert marker in content, f"Same-repository PR gate missing: {name}"
+        assert "runs-on: ubuntu-" in content, name
+
+
+def test_full_admission_counts_dispatch_but_never_skipped_green():
+    content = _source("ci_pr_full_admission_v1.yml")
+    assert "head_sha: head.sha" in content
+    assert "run.head_branch !== head.ref" in content
+    assert "run.event === 'pull_request'" in content
+    assert "run.event === 'workflow_dispatch'" in content
+    assert "run.pull_requests?.some(p => p.number === pull_number)" in content
+    assert "github.rest.actions.listJobsForWorkflowRun" in content
+    assert "job.conclusion === 'success'" in content
+    assert "executedSuccessJobs > 0" in content
+    assert "CI_PR_HEAD_DRIFT_DURING_ADMISSION" in content
+
+
+def test_universal_full_courts_keep_change_scoped_automatic_triggers():
+    # Explicit dispatch can still run all 26 courts on the exact PR branch.
+    for name in ("iris_tessa_scene_memory_v1.yml", "platform_architecture_map.yml"):
+        content = _source(name)
+        assert "  workflow_dispatch:" in content, name
+        assert "    paths:\n" in content, name
+        assert f".github/workflows/{name}" in content, name
+
+def test_fast_courts_can_be_dispatched_on_exact_pr_head():
+    # Path-limited auto checks cannot otherwise satisfy the 26-court review
+    # when an unrelated PR needs an explicit, SHA-exact full admission.
+    for name in POLICY["pr_policy"]["fast_on_synchronize"]:
+        source = _source(name)
+        # Must be a child of top-level on:, not nested under concurrency/jobs.
+        trigger = re.search(
+            r"(?ms)^on:\n(.*?)(?=^(?:permissions|concurrency|jobs):|\Z)",
+            source,
+        )
+        assert trigger is not None, name
+        assert re.search(r"(?m)^  workflow_dispatch:\s*$", trigger.group(1)), name
+
+def test_private_budget_cuts_noop_workflow_run_followups():
+    # PR checks should not spawn platform/truth activation jobs that only
+    # have authority to act on main. Manual dispatch remains available.
+    for name in ("platform_cohort_operator.yml", "truth_calibration_measurement_retirement.yml"):
+        source = _source(name)
+        assert "github.event.workflow_run.head_branch == 'main'" in source
+        assert "github.event.workflow_run.conclusion == 'success'" in source
+        assert "github.event_name == 'workflow_dispatch'" in source
+
+
+def test_pages_publish_waits_until_public_artifacts_are_deliberately_enabled():
+    # GitHub Free Pages cannot publish this private source repository.
+    source = _source("busted_public_site_publish_from_main.yml")
+    assert "github.event.repository.private == false" in source

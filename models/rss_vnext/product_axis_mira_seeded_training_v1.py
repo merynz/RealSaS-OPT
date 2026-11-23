@@ -394,6 +394,7 @@ def product_seeded_axis_mira_objective_v1(
                 or receipt.get("source_joint_role_address_sha256")
                     !=tensor_digest(source_joint_roles)
                 or receipt.get("joint_role_bindings_source_reviewed") is not True
+                or receipt.get("nonrole_joint_addresses_reviewed") is not True
                 or receipt.get("template_sha256")
                     !=model.cfg.humanoid_body_template_sha256
             ):
@@ -505,6 +506,7 @@ def product_seeded_axis_mira_objective_v1(
                 seq.pointer_b[seq.kind_ids==int(RigTokenKindV6.JOINT)]
             )
             expected["joint_role_bindings_source_reviewed"]=True
+            expected["nonrole_joint_addresses_reviewed"]=True
         if not isinstance(binding,Mapping) or any(
             binding.get(name)!=value for name,value in expected.items()
         ):

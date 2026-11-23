@@ -114,12 +114,33 @@ def _positive_fixture(tmp_path, *, with_discrete_skin=False):
             "axis_mira_joint_valid_mask": np.ones((1, 1), np.uint8),
         })
     scene_ref = ref(_npz(**scene), RAW_SCENE)
-    view_ref = ref(b"generated-view-non-authoritative-fixture", RAW_VIEWS)
+    # The actual Shape v4 always serializes a *typed* six-view CAS.
+    # This mock fixture must honor the same ABI; an arbitrary opaque byte
+    # string hides the real Stage B -> Graphics producer-consumer boundary.
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import (
+        target_canonical_and_six_cameras_v1,
+    )
+    _, virtual_cameras = target_canonical_and_six_cameras_v1(
+        1,device="cpu",radius=3.,orthographic_half_extent=2.,
+    )
+    generated_rgba=np.zeros((1,6,4,64,64),dtype=np.float32)
+    generated_rgba[:,:,0]=.07
+    generated_rgba[:,:,1]=.21
+    generated_rgba[:,:,2]=.74
+    generated_rgba[:,:,3]=1.
+    view_ref = ref(_npz(
+        canonical_rgba=np.ones((1,2,4,64,64),dtype=np.float32),
+        generated_rgba=generated_rgba,
+        generated_normals=np.zeros((1,6,3,64,64),dtype=np.float32),
+        generated_virtual_cameras=virtual_cameras.detach().cpu().numpy(),
+    ), RAW_VIEWS)
     receipt.update({
         "schema": "RealSaS.RSSvNext.UncalibratedConstructionReceipt.v1",
         "source_content_sha256": source_ref["content_sha256"],
         "scene_content_sha256": scene_ref["content_sha256"],
         "generated_views_content_sha256": view_ref["content_sha256"],
+        "generated_view_count": 6,
+        "generated_views_as_original_source": False,
         "unified_model_config_content_sha256": config_ref["content_sha256"],
         "embedded_mira_decoder_content_sha256": decoder_ref["content_sha256"],
         "original_camera_calibrated": False,

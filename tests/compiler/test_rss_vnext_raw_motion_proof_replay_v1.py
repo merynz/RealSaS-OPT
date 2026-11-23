@@ -383,7 +383,7 @@ def test_graphics_is_only_active_two_image_appearance_owner_and_semantic_is_cons
     ))
     from compiler.realsas_compiler_core.runtime_package_v2 import read_rss_v2_bytes_v1
     native=read_rss_v2_bytes_v1(preview)
-    assert native["texture.bin"].startswith(b"RSUVT002")
+    assert native["texture.bin"].startswith(b"RSUVT003")
     assert b"semantic_role_sublayer_model_only=1" in native["manifest.txt"]
     assert b"semantic_role_sublayer_source_qualified=0" in native["manifest.txt"]
     result=_proof(cas,request)

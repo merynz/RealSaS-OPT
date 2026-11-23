@@ -155,7 +155,7 @@ def reopen_native_cpp_candidate_capture_v1(
         or owner.shape != (h,h) or owner.dtype != np.int32
         or authority.shape != (h,h) or authority.dtype != np.uint8
         or unknown.shape != (h,h) or unknown.dtype != np.uint8
-        or not np.isin(authority,[0,1,2]).all()
+        or not np.isin(authority,[0,1,2,3]).all()
         or not np.isin(unknown,[0,1]).all()
         or np.any(owner < -1) or np.any(owner >= claim.native_face_count)
         or _array_sha(rgba) != claim.native_rgba_sha256

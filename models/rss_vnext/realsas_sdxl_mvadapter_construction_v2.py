@@ -93,6 +93,8 @@ def construct_two_source_sdxl_mv_puppet_v2(
     image_size:int,stage_a_steps:int,stage_b_steps:int,
     stage_a_seed:int,stage_b_seed:int,
     flexicubes_extractor:Any,
+    max_topology_tokens:int|None=None,
+    requested_auxiliary_labels:tuple[str,...]|None=None,
     flexicubes_layer:Any=None,
     flexicubes_layers:tuple|None=None,
     hybrid_open_policy:Any=None,
@@ -115,6 +117,15 @@ def construct_two_source_sdxl_mv_puppet_v2(
         or flexicubes_extractor is None
         or not _sha(source_binding_sha256)
         or not _sha(pose_program_sha256)
+        or (max_topology_tokens is not None and (
+            type(max_topology_tokens) is not int
+            or not 1<=max_topology_tokens<=131072
+        ))
+        or (requested_auxiliary_labels is not None and (
+            type(requested_auxiliary_labels) is not tuple
+            or any(type(v) is not str or not v for v in requested_auxiliary_labels)
+            or len(set(requested_auxiliary_labels))!=len(requested_auxiliary_labels)
+        ))
     ):
         raise RuntimeError("RSS_VNEXT_SDXL_MV_V2_TWO_SOURCE_STUDENT_POLICY")
     b=observed_rgba.shape[0]
@@ -131,6 +142,11 @@ def construct_two_source_sdxl_mv_puppet_v2(
     raw_tokens,_xy,_early=model._observed_pixel_tokens_without_camera(
         observed_rgba,
     )
+    # The shared H(x)/DINO vision carrier is normally FP32, while real SDXL
+    # LoRA + paired conditioner may run in BF16/FP16. Only learned TOKEN
+    # features cross this dtype boundary; source RGBA remains byte-derived.
+    conditioner_dtype=next(stage_a_conditioner.parameters()).dtype
+    raw_tokens=raw_tokens.to(dtype=conditioner_dtype)
     original_valid=torch.ones(
         raw_tokens.shape[:3],dtype=torch.bool,
         device=observed_rgba.device,
@@ -183,6 +199,8 @@ def construct_two_source_sdxl_mv_puppet_v2(
         "source_binding_sha256":source_binding_sha256,
         "flexicubes_extractor":flexicubes_extractor,
         "generate_controls":generate_controls,
+        "max_topology_tokens":max_topology_tokens,
+        "requested_auxiliary_labels":requested_auxiliary_labels,
     }
     if flexicubes_layer is not None:
         generated_kwargs["flexicubes_layer"]=flexicubes_layer

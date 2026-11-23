@@ -15,6 +15,21 @@ on:
       - "tests/models/test_rss_vnext_*.py"
       - "tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py"
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
+      - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
+      - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
+      - "tests/compiler/test_rss_vnext_native_v2_product_shape_bridge_v1.py"
+      - "tests/compiler/test_canonical_component_surface_topology_v1.py"
+      - "tests/compiler/test_busted_component_attachment_contract_v1.py"
+      - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp"
+      - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
+      - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
+      - "tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py"
+      - "tests/compiler/test_gltf_motion_source_retarget_v1.py"
+      - "tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py"
+      - "tests/compiler/test_source_clip_vertical_descent_layer_v1.py"
+      - "tests/compiler/test_source_motion_library_inventory_v1.py"
+      - "tools/motion/build_source_motion_library_inventory_v1.py"
+      - "tools/motion/materialize_gltf_control_retarget_source_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
       - "tests/compiler/test_controllable_puppet_runtime_v1.py"
       - "tests/compiler/test_mechanics_control_solver_v1.py"
@@ -34,6 +49,8 @@ on:
       - "tools/product_producer_consumer_audit_v1.py"
       - "tools/research/rss_vnext_training_gradient_microcourt_v1.py"
       - "tools/research/rss_vnext_gradient_routing_ablation_v1.py"
+      - "docs/rss_vnext/BUSTED_V1_END_TO_END_P0_AUDIT_20261122.md"
+      - "docs/rss_vnext/BUSTED_TAILORRIGPP_CLIP_FIRST_ADMISSION_20261122.md"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   pull_request:
     paths:
@@ -43,7 +60,24 @@ on:
       - "tests/models/test_rss_vnext_*.py"
       - "tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py"
       - "tests/compiler/test_rss_vnext_humanoid_*.py"
+      - "tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py"
+      - "tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py"
+      - "tests/compiler/test_rss_vnext_native_v2_product_shape_bridge_v1.py"
+      - "tests/compiler/test_canonical_component_surface_topology_v1.py"
+      - "tests/compiler/test_busted_component_attachment_contract_v1.py"
+      - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp"
+      - "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
+      - "tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py"
+      - "tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py"
+      - "tests/compiler/test_gltf_motion_source_retarget_v1.py"
+      - "tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py"
+      - "tests/compiler/test_source_clip_vertical_descent_layer_v1.py"
+      - "tests/compiler/test_source_motion_library_inventory_v1.py"
+      - "tools/motion/build_source_motion_library_inventory_v1.py"
+      - "tools/motion/materialize_gltf_control_retarget_source_v1.py"
       - "tests/truth_foundry/test_humanoid_taxonomy_census_v1.py"
+      - "docs/rss_vnext/BUSTED_V1_END_TO_END_P0_AUDIT_20261122.md"
+      - "docs/rss_vnext/BUSTED_TAILORRIGPP_CLIP_FIRST_ADMISSION_20261122.md"
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   workflow_dispatch:
 
@@ -85,11 +119,20 @@ jobs:
             tests/compiler/test_controllable_puppet_runtime_v1.py \
             tests/compiler/test_mechanics_control_solver_v1.py \
             tests/compiler/test_mechanics_semantic_garment_v1.py \
+            tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py \
+            tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py \
+            tests/compiler/test_motion_library_retarget_preflight_v1.py \
+            tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py \
+            tests/compiler/test_gltf_motion_source_retarget_v1.py \
+            tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py \
+            tests/compiler/test_source_clip_vertical_descent_layer_v1.py \
+            tests/compiler/test_source_motion_library_inventory_v1.py \
             tests/compiler/test_mechanics_intervention_court_v1.py \
             tests/compiler/test_canonical_socket_runtime_v1.py \
             tests/compiler/test_pose_depth_raster_v1.py \
             tests/compiler/test_rss_vnext_go_cas_double_bind_v1.py \
             tests/compiler/test_rss_vnext_raw_product_input_shape_v4.py \
+            tests/compiler/test_rss_vnext_native_v2_product_shape_bridge_v1.py \
             tests/compiler/test_rss_vnext_raw_mesh_executor_v3.py \
             tests/compiler/test_rss_vnext_raw_mesh_admission_v1.py \
             tests/compiler/test_rss_vnext_raw_anchor_face_evidence_v1.py \
@@ -98,6 +141,9 @@ jobs:
             tests/compiler/test_rss_vnext_raw_graphics_consumer_v1.py \
             tests/compiler/test_rss_vnext_source_rgb_projection_candidate_v1.py \
             tests/compiler/test_rss_vnext_uv_texture_atlas_v1.py \
+            tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py \
+            tests/compiler/test_canonical_component_surface_topology_v1.py \
+            tests/compiler/test_busted_component_attachment_contract_v1.py \
             tests/compiler/test_rss_vnext_same_h_neural_texture_v1.py \
             tests/compiler/test_rss_vnext_native_uv_presentation_v1.py \
             tests/compiler/test_rss_vnext_native_preview_package_v1.py \

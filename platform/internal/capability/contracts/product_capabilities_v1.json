@@ -507,7 +507,12 @@
         "input_control_retarget_binding_artifact_type": "RealSaS.ControlMotionRetargetBinding",
         "input_control_retarget_binding_schema_version": "v1",
         "source_motion_mapping_requires_exact_existing_controls": true,
-        "source_motion_retarget_does_not_claim_rights_or_visual_parity": true
+        "source_motion_retarget_does_not_claim_rights_or_visual_parity": true,
+        "input_native_motion_source_clip_artifact_type": "RealSaS.MotionSourceClip",
+        "input_native_motion_source_clip_schema_version": "v2",
+        "input_native_motion_clip_requires_exact_existing_controls": true,
+        "native_motion_clip_source_rights_not_implied_by_schema": true,
+        "humanoid_auxiliary_motion_coverage_opt_in_contract": "BUSTED.HumanoidAuxiliaryRetargetCoverage.v1"
       }
     },
     "product.proof": {

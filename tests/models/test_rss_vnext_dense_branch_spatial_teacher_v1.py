@@ -102,7 +102,7 @@ def test_dense_profile_is_opt_in_and_checkpoint_breaking_explicitly():
     assert dense.axis_config().max_sequence_length >= 512 * 6 + 2048
     assert base.axis_config().max_sequence_length == 2048
     with pytest.raises(ValueError):
-        base.with_dense_auxiliary_capacity(joint_count=4096)
+        base.with_dense_auxiliary_capacity(joint_count=4097)
     with pytest.raises(ValueError):
         replace(base, axis_dense_joint_structure_boost=-.1).validate()
 

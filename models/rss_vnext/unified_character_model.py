@@ -1997,6 +1997,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
             if body_alignment is not None:
                 result["body_alignment_proposal"] = body_alignment
+                result["body_role_policy"] = self.cfg.axis_body_role_policy
             events = self.axis.generate_events(
                 memory, tokens_per_joint=self.cfg.skin_tokens_per_joint,
                 max_steps=self.cfg.control_max_seq,
@@ -2005,16 +2006,29 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     self.cfg.axis_mechanical_part_policy
                     == "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
                 ),
+                # Legacy models lock the template's JOINT prefix. The V2
+                # product conditions on predicted anatomical role tokens,
+                # then emits a variable-depth deform rig with JOINT.pointer_b
+                # carrying an optional stable role address. No reparenting.
                 aligned_body_joint_xyz=(
                     body_alignment.aligned_joint_xyz
-                    if body_alignment is not None else None
+                    if body_alignment is not None and
+                    self.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else None
                 ),
                 body_template_parents=(
                     body_alignment.parents
-                    if body_alignment is not None else None
+                    if body_alignment is not None and
+                    self.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else None
+                ),
+                body_role_count=(
+                    len(body_alignment.parents)
+                    if body_alignment is not None and
+                    self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                    else 0
                 ),
                 allow_additional_joints=(
-                    requested_auxiliary_labels is None
+                    self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                    or requested_auxiliary_labels is None
                     or len(requested_auxiliary_labels)>0
                 ),
             )

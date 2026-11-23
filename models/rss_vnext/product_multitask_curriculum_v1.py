@@ -56,6 +56,16 @@ class ProductSeededCurriculumV1:
             or anchor_face_weight <= 0
         ):
             raise ValueError("RSS_VNEXT_CURRICULUM_OPEN_PIN_NEEDS_SOURCE_ANCHOR")
+        humanoid_training_active=any((
+            axis_mira_weights.humanoid_aux_semantic>0,
+            axis_mira_weights.humanoid_body_alignment>0,
+            axis_mira_weights.humanoid_aux_joint_owner>0,
+        ))
+        if humanoid_training_active and self.stage not in (
+            "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE",
+            "FULL_SHARED_H_FINETUNE",
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_TAILORRIG_UNSCHEDULED_STAGE_FORBIDDEN")
         if self.stage == "COMPATIBILITY_UNSCHEDULED":
             return
         if not seeded_mode:
@@ -200,6 +210,21 @@ class ProductSeededCurriculumV1:
                 "authority": "SOURCE_FACE_BARYCENTRIC_JOINT_ORDER_MATCHED",
                 "purpose": "Source skin weights on final M*; no nearest relabel",
             }
+        if axis_mira_weights.humanoid_body_alignment > 0:
+            result["native_humanoid_body_template_alignment"]={
+                "authority":"SOURCE_REVIEWED_NATIVE_JOINT_LOCATIONS_TEMPLATE_ID_MSTAR",
+                "purpose":"Teach body joint positions and bone-axis projection without changing parent topology; source xyz only in loss",
+            }
+        if axis_mira_weights.humanoid_aux_semantic > 0:
+            result["native_humanoid_vertex_semantics"]={
+                "authority":"LICENSED_REVIEWED_NATIVE_VERTEX_LABELS_ON_FINAL_MSTAR",
+                "purpose":"BODY/AUX vocabulary pin, UNKNOWN masks, model-predicted semantic conditioning only",
+            }
+        if axis_mira_weights.humanoid_aux_joint_owner > 0:
+            result["native_auxiliary_joint_owner"]={
+                "authority":"REVIEWED_NATIVE_AUX_JOINT_LABEL_AND_QUALIFIED_MECHANICAL_PART_GRAPH",
+                "purpose":"Assign proposed auxiliary joint class without inventing host attachment/socket or XPBD",
+            }
         if axis_mira_weights.chain_skin > 0:
             result["native_joint_chain_partition"] = {
                 "authority": "SOURCE_NATIVE_ANCESTRAL_CHAIN_AND_VERTEX_MASK",
@@ -238,6 +263,8 @@ class ProductSeededCurriculumV1:
              if native_layer_clearance_weight>0 else
              "GARMENT_BODY_CLEARANCE_AND_POST_PHYSICS_RASTER_NOT_QUALIFIED"),
             "XPBD_MATERIAL_PINS_CONTACT_REQUIRE_AUTHORED_SOURCE_OR_POLICY",
+            "HUMANOID_BODY_TEMPLATE_SOURCE_FREE_ALIGNMENT_AND_AUX_OWNERSHIP_UNSEEN_PROOF_OPEN",
+            "WING_CAPE_GARMENT_SECONDARY_PHYSICS_ONLY_AFTER_QUALIFIED_HOST_AND_CONTACT_PROOF",
             "FINAL_PRODUCTPROOF_SOURCE_AND_RUNTIME_ADMISSION_OPEN",
         )
 

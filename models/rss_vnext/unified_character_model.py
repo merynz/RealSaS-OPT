@@ -198,6 +198,18 @@ from .sparse_skin_support_v1 import sparse_skin_support_v1
 from .hierarchical_skin_field_v1 import (
     RSSvNextLearnedChainMixtureV1, axis_joint_group_ids_v1,
 )
+from .humanoid_tailorrig_geodesic_skin_v1 import (
+    HumanoidReciprocalChainBoneSkinV1,
+    axis_joint_geometry_v1,
+    surface_bone_segment_geodesic_v1,
+    axis_joint_rest_from_sequence_v1,
+)
+from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
+from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
+from .humanoid_label_aware_grounding_v1 import HumanoidLabelAwareAuxiliaryGrounderV1
+from .humanoid_body_template_alignment_v1 import (
+    HumanoidBodyTemplateAlignerV1, HumanoidBodyTemplateV1,
+)
 
 
 class RSSvNextSkinCoupler(nn.Module):
@@ -231,10 +243,58 @@ class RSSvNextSkinCoupler(nn.Module):
             heads=cfg.skin_query_heads,
             max_query_chunk=cfg.skin_query_chunk,
         )
-        self.chain_mixture = RSSvNextLearnedChainMixtureV1(
-            vertex_feature_dim=cfg.iris.local_feature_dim+3,
-            joint_feature_dim=cfg.control_hidden_dim,
-            hidden_dim=cfg.skin_hidden_dim,
+        self.chain_mixture = (
+            RSSvNextLearnedChainMixtureV1(
+                vertex_feature_dim=cfg.iris.local_feature_dim+3,
+                joint_feature_dim=cfg.control_hidden_dim,
+                hidden_dim=cfg.skin_hidden_dim,
+            ) if cfg.skin_group_mixture_policy
+            == "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1" else None
+        )
+        self.tailorrig_hierarchical = (
+            HumanoidReciprocalChainBoneSkinV1(
+                vertex_feature_dim=cfg.iris.local_feature_dim+3,
+                joint_feature_dim=cfg.control_hidden_dim,
+                hidden_dim=cfg.skin_hidden_dim,
+                coarse_rounds=4,fine_rounds=8,
+                chunk=cfg.skin_query_chunk,
+            ) if cfg.skin_group_mixture_policy
+            == "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1" else None
+        )
+
+    def _skin_group_weights_v1(
+        self, *, joint_logits: Tensor,
+        vertex_features: Tensor, joint_features: Tensor,
+        joint_group_ids: Tensor, vertex_xyz: Tensor,
+        faces: Tensor | None, joint_xyz: Tensor | None,
+        joint_parents: tuple[int,...] | None,
+    ) -> Tensor:
+        if self.cfg.skin_group_mixture_policy=="AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1":
+            if self.chain_mixture is None:
+                raise RuntimeError("RSS_VNEXT_MIRA_CHAIN_MIXTURE_MISSING")
+            return self.chain_mixture(
+                joint_logits=joint_logits,
+                vertex_features=vertex_features,
+                joint_features=joint_features,
+                joint_group_ids=joint_group_ids,
+            )
+        if (
+            self.tailorrig_hierarchical is None or faces is None
+            or joint_xyz is None or joint_parents is None
+            or joint_xyz.shape!=(joint_logits.shape[1],3)
+        ):
+            raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
+        geodesic,components=surface_bone_segment_geodesic_v1(
+            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+            joint_parents=joint_parents,return_component_ids=True,
+        )
+        return self.tailorrig_hierarchical(
+            joint_logits=joint_logits,
+            vertex_features=vertex_features,
+            joint_features=joint_features,
+            joint_group_ids=joint_group_ids,
+            bone_geodesic=geodesic,
+            vertex_component_ids=components,
         )
 
     def forward(
@@ -246,7 +306,11 @@ class RSSvNextSkinCoupler(nn.Module):
         sequence: AXISSequenceV6,
         *,
         vertex_normals: Tensor | None = None,
-    ) -> tuple[Tensor, Tensor, Tensor]:
+        faces: Tensor | None = None,
+        return_dense_weights: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
+        if type(return_dense_weights) is not bool:
+            raise ValueError("RSS_VNEXT_MIRA_DENSE_LOSS_POLICY_INVALID")
         if local_features.shape[:2] != vertex_xyz.shape[:2]:
             raise ValueError("RSS_VNEXT_SKIN_VERTEX_DOMAIN_DRIFT")
         if axis_hidden.shape[:2] != sequence.kind_ids.shape:
@@ -273,6 +337,7 @@ class RSSvNextSkinCoupler(nn.Module):
 
         max_j = max(x.shape[0] for x in joint_rows)
         weight_rows = []
+        dense_rows = []
         mask_rows = []
         vfeat = torch.cat((local_features, vertex_xyz), dim=-1)
         vertex_state = (
@@ -325,12 +390,31 @@ class RSSvNextSkinCoupler(nn.Module):
             # existing flat skin. Source-only chain teacher is not a feature;
             # the exact AXIS causal CHAIN events are the sole group address.
             joint_group_ids=axis_joint_group_ids_v1(sequence,batch_index=bi)
-            weights=self.chain_mixture(
+            source_joint_xyz=None
+            source_joint_parents=None
+            if self.tailorrig_hierarchical is not None:
+                source_joint_xyz,source_joint_parents=(
+                    axis_joint_rest_from_sequence_v1(
+                        sequence,self.cfg.axis_config(),batch_index=bi,
+                    )
+                )
+            weights=self._skin_group_weights_v1(
                 joint_logits=logits,
                 vertex_features=vfeat[bi],
                 joint_features=jstate,
                 joint_group_ids=joint_group_ids,
+                vertex_xyz=vertex_xyz[bi],
+                faces=faces,
+                joint_xyz=source_joint_xyz,
+                joint_parents=source_joint_parents,
             )
+            # Source KL is measured on the continuous distribution before
+            # sparse hard export. Never calculate KL on a hard zero-influence
+            # row and silently remove source-positive gradient support.
+            if return_dense_weights:
+                dense_rows.append(F.pad(
+                    weights,(0,max_j-jstate.shape[0]),
+                ))
             # Training forward is sparse EXACTLY as the product hard decoder.
             # Surrogate backward keeps missing source-positive joints trainable.
             weights=sparse_skin_support_v1(
@@ -343,7 +427,14 @@ class RSSvNextSkinCoupler(nn.Module):
         joint_rows_padded = [
             F.pad(x, (0, 0, 0, max_j - x.shape[0])) for x in joint_rows
         ]
-        return torch.stack(weight_rows), torch.stack(mask_rows), torch.stack(joint_rows_padded)
+        output=(
+            torch.stack(weight_rows),
+            torch.stack(mask_rows),
+            torch.stack(joint_rows_padded),
+        )
+        if return_dense_weights:
+            return (*output,torch.stack(dense_rows))
+        return output
 
     def decode_discrete_skin_v1(
         self,
@@ -354,6 +445,9 @@ class RSSvNextSkinCoupler(nn.Module):
         *,
         vertex_normals: Tensor | None = None,
         joint_group_ids: Tensor | None = None,
+        faces: Tensor | None = None,
+        joint_xyz: Tensor | None = None,
+        joint_parents: Tensor | None = None,
     ) -> Tensor:
         """Replay the EXACT generated FSQ IDs with the embedded MIRA decoder.
 
@@ -424,14 +518,33 @@ class RSSvNextSkinCoupler(nn.Module):
                 torch.cat((local_features, vertex_xyz), dim=-1),
                 joint_hidden,
             )
+        if self.tailorrig_hierarchical is not None and (
+            faces is None or joint_xyz is None or joint_parents is None
+            or faces.ndim!=2 or faces.shape[-1]!=3
+            or faces.dtype!=torch.long
+            or joint_xyz.shape!=(b,j,3)
+            or joint_parents.shape!=(b,j)
+            or joint_parents.dtype!=torch.long
+        ):
+            raise ValueError("RSS_VNEXT_TAILORRIG_REPLAY_JOINT_FACE_ABI")
         weights=torch.stack([
-            self.chain_mixture(
+            self._skin_group_weights_v1(
                 joint_logits=logits[bi],
                 vertex_features=torch.cat(
                     (local_features[bi],vertex_xyz[bi]),dim=-1,
                 ),
                 joint_features=joint_hidden[bi],
                 joint_group_ids=joint_group_ids[bi],
+                vertex_xyz=vertex_xyz[bi],
+                faces=faces,
+                joint_xyz=(
+                    None if joint_xyz is None else joint_xyz[bi]
+                ),
+                joint_parents=(
+                    None if joint_parents is None else tuple(
+                        int(x) for x in joint_parents[bi].tolist()
+                    )
+                ),
             ) for bi in range(b)
         ])
         # No dense softmax escapes into Compiler: same deterministic support
@@ -560,6 +673,43 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             nn.Linear(h, h),
         )
         self.axis = AXISRigProgramModelV6(cfg.axis_config())
+        # One independent, checkpoint-bound humanoid BODY/AUX classifier on
+        # final M*. Predicted probabilities (not source targets) condition AXIS
+        # identically in teacher-forced training and free-running inference.
+        # The taxonomy is absent until source-reviewed class truth exists.
+        self.humanoid_body_aligner = (
+            HumanoidBodyTemplateAlignerV1(
+                template=HumanoidBodyTemplateV1(
+                    joint_names=cfg.humanoid_body_template_joint_names,
+                    parents=cfg.humanoid_body_template_parents,
+                    reference_xyz=cfg.humanoid_body_template_reference_xyz,
+                    template_sha256=cfg.humanoid_body_template_sha256,
+                ),
+                vertex_width=h,hidden_width=h,
+                heads=cfg.control_heads,
+            )
+            if cfg.humanoid_body_template_joint_names else None
+        )
+        self.body_aligned_xyz_to_control = (
+            nn.Linear(3,h,bias=False)
+            if cfg.humanoid_body_template_joint_names else None
+        )
+        if self.body_aligned_xyz_to_control is not None:
+            nn.init.zeros_(self.body_aligned_xyz_to_control.weight)
+        self.humanoid_semantic_auxiliary = (
+            HumanoidAuxiliarySemanticFieldV1(
+                vertex_width=h, hidden_width=h,
+                labels=cfg.humanoid_auxiliary_class_labels,
+                kinds=cfg.humanoid_auxiliary_class_kinds,
+                taxonomy_sha256=cfg.humanoid_auxiliary_taxonomy_sha256,
+            ) if cfg.humanoid_auxiliary_class_labels else None
+        )
+        self.humanoid_label_aware_grounding = (
+            HumanoidLabelAwareAuxiliaryGrounderV1(
+                hidden_width=h,heads=cfg.control_heads,
+            ) if self.humanoid_body_aligner is not None
+            and self.humanoid_semantic_auxiliary is not None else None
+        )
         self.anchor_face_correspondence = RSSvNextSocketFaceCorrespondenceHeadV1(
             field_width=h, axis_width=cfg.control_hidden_dim,
             region_slots=cfg.region_slots, hidden_width=cfg.relation_width,
@@ -569,6 +719,16 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             hidden_width=cfg.relation_width,
         )
         self.mira = RSSvNextSkinCoupler(cfg)
+        self.humanoid_auxiliary_joint_owner = (
+            HumanoidAuxiliaryJointOwnerHeadV1(
+                joint_width=cfg.control_hidden_dim,category_width=h,
+                auxiliary_category_mask=tuple(
+                    kind=="AUXILIARY"
+                    for kind in cfg.humanoid_auxiliary_class_kinds
+                ),
+            ) if "AUXILIARY" in cfg.humanoid_auxiliary_class_kinds
+            else None
+        )
         self.mesh_bridge = RSSvNextAnimationReadyMesh(self.iris, cfg.tessa)
         # TESSA learns per-vertex local density and a bounded continuous
         # correction, not an unrelated independent full-mesh token stream.
@@ -995,6 +1155,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
     def _control_memory(
         self, state: RSSvNextSceneState, structural: Tensor,
         mesh: RSSvNextStructuralMeshCandidate | None = None,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> Tensor:
         # Same teacher-forced and free-running AXIS pathway: original H(x),
         # region relation identities, exact indexed mesh vertex H(x), and
@@ -1009,6 +1170,41 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 state.local_features, state.region_relation_tokens,
                 mesh.local_features, face_tokens,
             ), dim=1)
+            if self.humanoid_body_aligner is not None:
+                alignment=self.humanoid_body_aligner(
+                    vertex_xyz=mesh.rest_vertices_iris,
+                    vertex_features=mesh.local_features,
+                )
+                if self.body_aligned_xyz_to_control is None:
+                    raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
+                context=torch.cat((
+                    context,alignment.body_joint_tokens
+                    +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz),
+                ),dim=1)
+            if self.humanoid_semantic_auxiliary is not None:
+                # EXACT final TESSA vertex H, not the teacher's native mesh.
+                # No ground-truth vertex label leaks into AXIS generation.
+                aux_prediction = self.humanoid_semantic_auxiliary(
+                    mesh.local_features,
+                    requested_auxiliary_labels=requested_auxiliary_labels,
+                )
+                category_context=aux_prediction.category_context
+                if self.humanoid_label_aware_grounding is not None:
+                    if self.humanoid_body_aligner is None:
+                        raise RuntimeError("RSS_VNEXT_AUX_GROUND_BODY_ALIGNER_MISSING")
+                    if aux_prediction.category_control_mask is None:
+                        raise RuntimeError("RSS_VNEXT_AUX_CONTROL_MASK_MISSING")
+                    grounded=self.humanoid_label_aware_grounding(
+                        mesh_h=mesh.local_features,
+                        aligned_body_h=alignment.body_joint_tokens,
+                        predicted_category_h=category_context,
+                        category_mass=aux_prediction.category_mass,
+                        category_control_mask=aux_prediction.category_control_mask,
+                    )
+                    category_context=grounded.category_tokens
+                context = torch.cat((
+                    context, category_context,
+                ), dim=1)
         fused, _ = self.control_cross(
             structural, context, context, need_weights=False,
         )
@@ -1278,6 +1474,54 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         mesh.validate()
         return mesh
 
+    def _humanoid_auxiliary_joint_semantics_v1(
+        self, *, mesh: RSSvNextStructuralMeshCandidate,
+        axis_hidden: Tensor, rig_sequence: AXISSequenceV6,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
+    ):
+        """Joint-indexed, model-only category proposal; never a socket proof."""
+        if self.humanoid_auxiliary_joint_owner is None:
+            return None
+        if self.humanoid_semantic_auxiliary is None:
+            raise RuntimeError("RSS_VNEXT_HUMANOID_CATEGORY_DECODER_MISSING")
+        joint_positions=torch.where(
+            rig_sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+        )[0]
+        if joint_positions.numel()==0:
+            raise ValueError("RSS_VNEXT_HUMANOID_JOINT_OWNER_NO_JOINTS")
+        semantic=self.humanoid_semantic_auxiliary(
+            mesh.local_features,
+            requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        # AXIS predicts JOINT at token k using causal hidden[k-1].
+        # hidden[k] already consumed the JOINT label and leaks teacher
+        # coordinates/parent; source-free AUX ownership must match k-1.
+        if bool((joint_positions==0).any()):
+            raise ValueError("RSS_VNEXT_HUMANOID_OWNER_PREVIOUS_CAUSAL_STATE_REQUIRED")
+        category_context=semantic.category_context
+        if self.humanoid_label_aware_grounding is not None:
+            if self.humanoid_body_aligner is None:
+                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_BODY_REQUIRED")
+            aligned=self.humanoid_body_aligner(
+                vertex_xyz=mesh.rest_vertices_iris,
+                vertex_features=mesh.local_features,
+            )
+            if semantic.category_control_mask is None:
+                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_CONTROL_MASK_REQUIRED")
+            grounded=self.humanoid_label_aware_grounding(
+                mesh_h=mesh.local_features,
+                aligned_body_h=aligned.body_joint_tokens,
+                predicted_category_h=semantic.category_context,
+                category_mass=semantic.category_mass,
+                category_control_mask=semantic.category_control_mask,
+            )
+            category_context=grounded.category_tokens
+        prediction=self.humanoid_auxiliary_joint_owner(
+            joint_hidden=axis_hidden[:,joint_positions-1],
+            predicted_category_context=category_context,
+        )
+        return prediction
+
     def build_seeded_mechanics_candidate_v1(
         self, state: RSSvNextSceneState, seeded: TESSASeededSurfaceV1,
         *, rig_sequence: AXISSequenceV6 | None = None,
@@ -1344,12 +1588,20 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             self._control_memory(state, structural, mesh), rig_sequence,
         )
         result["control_logits"] = control
+        aux_ownership=self._humanoid_auxiliary_joint_semantics_v1(
+            mesh=mesh,axis_hidden=control["hidden"],rig_sequence=rig_sequence,
+        )
+        if aux_ownership is not None:
+            result["auxiliary_joint_category_proposal"]=aux_ownership
+            result["auxiliary_joint_category_authority"]=(
+                "PREDICTED_ONLY_NOT_ATTACHMENT_OR_PHYSICS_AUTHORITY"
+            )
         result["axis_control_conditioning"] = "FULL_RAW_H_PLUS_ALL_INDEXED_FACE_CONTEXT"
         if bool((rig_sequence.kind_ids == int(RigTokenKindV6.SKIN_CODE)).any()):
             weights, joint_valid, joints = self.mira(
                 mechanics_h, mesh.rest_vertices_iris,
                 control["hidden"], control["skin_code_logits"], rig_sequence,
-                vertex_normals=mesh.normals,
+                vertex_normals=mesh.normals,faces=mesh.faces,
             )
             result["skin_weight_proposal"] = weights
             result["skin_joint_valid_mask"] = joint_valid
@@ -1376,6 +1628,20 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 joints[:, :n_joints], hard_token_ids,
                 vertex_normals=mesh.normals,
                 joint_group_ids=axis_joint_group_ids_v1(rig_sequence)[None],
+                faces=mesh.faces,
+                joint_xyz=(
+                    axis_joint_rest_from_sequence_v1(
+                        rig_sequence,self.cfg.axis_config(),
+                    )[0][None]
+                    if self.mira.tailorrig_hierarchical is not None else None
+                ),
+                joint_parents=(
+                    torch.tensor(
+                        axis_joint_rest_from_sequence_v1(
+                            rig_sequence,self.cfg.axis_config(),
+                        )[1],dtype=torch.long,device=mechanics_h.device,
+                    )[None] if self.mira.tailorrig_hierarchical is not None else None
+                ),
             )
             result["discrete_skin_weight_proposal"] = decoded
             if decoded.shape != weights.shape:
@@ -1402,6 +1668,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes_sparse_resolution: tuple[int,int,int] | None = None,
         hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         emit_unqualified_open_pin_research_candidate: bool = False,
+        requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> dict:
         """Free-running constrained topology and mechanical proposal.
 
@@ -1411,6 +1678,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         """
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
+        if requested_auxiliary_labels is not None and (
+            type(requested_auxiliary_labels) is not tuple
+            or self.humanoid_body_aligner is None
+            or self.humanoid_semantic_auxiliary is None
+            or not generate_controls
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_AUX_REQUEST_REQUIRES_BODY_AND_AXISMIRA")
         # Default OFF: newly initialized/open-pin-untrained weights must not
         # silently become product-facing candidate evidence. Explicit opt-in
         # below is RESEARCH ONLY, never release or solver admission.
@@ -1639,6 +1913,22 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 hybrid_proposal.predicted_open_slot_index
                 if hybrid_proposal is not None and mesh is not None else None
             ),
+            "hybrid_open_selected_slot_indices": (
+                hybrid_proposal.predicted_open_slot_indices
+                if hybrid_proposal is not None and mesh is not None else ()
+            ),
+            "hybrid_open_slot_component_counts": (
+                hybrid_proposal.hybrid.open_component_counts
+                if hybrid_proposal is not None and mesh is not None
+                   and hasattr(hybrid_proposal.hybrid, "open_component_counts")
+                else ()
+            ),
+            "hybrid_open_candidate_sample_sha256s": (
+                hybrid_proposal.hybrid.open_candidate_sample_sha256s
+                if hybrid_proposal is not None and mesh is not None
+                   and hasattr(hybrid_proposal.hybrid, "open_candidate_sample_sha256s")
+                else ()
+            ),
             "hybrid_open_candidate_product_qualified": False,
         }
         if generate_controls:
@@ -1654,7 +1944,16 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 if (layered is not None or hybrid_proposal is not None)
                 else out.structural_memory,
                 mesh,
+                requested_auxiliary_labels=requested_auxiliary_labels,
             )
+            body_alignment = (
+                self.humanoid_body_aligner(
+                    vertex_xyz=mesh.rest_vertices_iris,
+                    vertex_features=mesh.local_features,
+                ) if self.humanoid_body_aligner is not None else None
+            )
+            if body_alignment is not None:
+                result["body_alignment_proposal"] = body_alignment
             events = self.axis.generate_events(
                 memory, tokens_per_joint=self.cfg.skin_tokens_per_joint,
                 max_steps=self.cfg.control_max_seq,
@@ -1663,13 +1962,43 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     self.cfg.axis_mechanical_part_policy
                     == "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
                 ),
+                aligned_body_joint_xyz=(
+                    body_alignment.aligned_joint_xyz
+                    if body_alignment is not None else None
+                ),
+                body_template_parents=(
+                    body_alignment.parents
+                    if body_alignment is not None else None
+                ),
+                allow_additional_joints=(
+                    requested_auxiliary_labels is None
+                    or len(requested_auxiliary_labels)>0
+                ),
             )
             result["control_event_proposal"] = events
+            if requested_auxiliary_labels is not None:
+                result["requested_auxiliary_labels"] = requested_auxiliary_labels
+                result["requested_auxiliary_authority"] = (
+                    "ARTIST_CONTROL_NOT_SOURCE_SEMANTIC_TRUTH"
+                )
             result["control_status"] = "UNQUALIFIED_AXISMIRA_CONTROL_CANDIDATE"
             seq = AXISSequenceV6.from_events(
                 events, device=memory.device,
             )
             control_out = self.axis(memory, seq)
+            ownership=self._humanoid_auxiliary_joint_semantics_v1(
+                mesh=mesh,axis_hidden=control_out["hidden"],
+                rig_sequence=seq,
+                requested_auxiliary_labels=requested_auxiliary_labels,
+            )
+            if ownership is not None:
+                result["auxiliary_joint_category_proposal"]=ownership
+                result["auxiliary_joint_category_authority"]=(
+                    "PREDICTED_ONLY_NOT_ATTACHMENT_OR_PHYSICS_AUTHORITY"
+                )
+                result["auxiliary_joint_category_taxonomy_sha256"]=(
+                    self.cfg.humanoid_auxiliary_taxonomy_sha256
+                )
             # Addresses are selected by the same trained network, never a
             # Compiler nearest-face heuristic. NO_FACE remains a valid result.
             result["anchor_face_candidate"] = self.anchor_face_correspondence(
@@ -1699,7 +2028,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 weights, joint_valid, joints = self.mira(
                     mechanics_h, mesh.rest_vertices_iris,
                     control_out["hidden"], control_out["skin_code_logits"], seq,
-                    vertex_normals=mesh.normals,
+                    vertex_normals=mesh.normals,faces=mesh.faces,
                 )
                 result["dynamic_mesh_candidate"] = self.dynamic_refine(mesh, weights, joints)
                 result["joint_valid_mask"] = joint_valid
@@ -1713,9 +2042,26 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     1, n_joints, self.cfg.skin_tokens_per_joint,
                 )
                 hidden_joints = joints[:, :n_joints]
+                geodesic_xyz=None
+                geodesic_parents=None
+                if self.mira.tailorrig_hierarchical is not None:
+                    geodesic_xyz,causal_parents=(
+                        axis_joint_rest_from_sequence_v1(
+                            seq,self.cfg.axis_config(),
+                        )
+                    )
+                    geodesic_xyz=geodesic_xyz[None]
+                    geodesic_parents=torch.tensor(
+                        causal_parents,device=seq.kind_ids.device,
+                        dtype=torch.long,
+                    )[None]
                 hard_weights = self.mira.decode_discrete_skin_v1(
                     mechanics_h, mesh.rest_vertices_iris,
                     hidden_joints, token_ids, vertex_normals=mesh.normals,
+                    joint_group_ids=axis_joint_group_ids_v1(seq)[None],
+                    faces=mesh.faces,
+                    joint_xyz=geodesic_xyz,
+                    joint_parents=geodesic_parents,
                 )
                 if hard_weights.shape != weights.shape:
                     raise RuntimeError("RSS_VNEXT_SKIN_SOFT_DISCRETE_JOINT_DRIFT")

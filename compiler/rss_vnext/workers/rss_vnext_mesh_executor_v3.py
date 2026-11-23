@@ -147,6 +147,7 @@ def _validate_model_hybrid_m0_boundary_v1(
     original_vertex_layers: np.ndarray,
     layer_count: int,
     component_kinds: list[str],
+    open_layer_indices: tuple[int, ...] | None = None,
 ) -> dict[str, int]:
     """Topology-only court; not a source garment or material certificate.
 
@@ -167,6 +168,18 @@ def _validate_model_hybrid_m0_boundary_v1(
         or layer_count<2
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_COMPONENT_KIND_DOMAIN")
+    if open_layer_indices is None:
+        open_layers = {layer_count - 1}
+    else:
+        if (
+            not isinstance(open_layer_indices,tuple)
+            or not open_layer_indices
+            or any(type(i) is not int or not 1 <= i < layer_count
+                   for i in open_layer_indices)
+            or len(set(open_layer_indices)) != len(open_layer_indices)
+        ):
+            raise RuntimeError("RSS_VNEXT_RAW_MESH_MULTI_OPEN_LAYER_POLICY")
+        open_layers = set(open_layer_indices)
     names=np.unique(original_vertex_components)
     if not np.array_equal(names,np.arange(len(component_kinds))):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_COMPONENT_INDEX_GAP")
@@ -186,8 +199,8 @@ def _validate_model_hybrid_m0_boundary_v1(
         layer=np.unique(original_vertex_layers[owned])
         if (
             len(layer)!=1
-            or (kind==opened and int(layer[0])!=layer_count-1)
-            or (kind==closed and int(layer[0])==layer_count-1)
+            or (kind==opened and int(layer[0]) not in open_layers)
+            or (kind==closed and int(layer[0]) in open_layers)
         ):
             raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_LAYER_KIND_DRIFT")
         edges=np.sort(np.concatenate(
@@ -380,9 +393,12 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
                 or any(type(row) is not list or not row for row in roles)
                 or any(type(role) is not str or not role
                        for row in roles for role in row)
-                or len(set(role for row in roles for role in row)) != sum(
+                or (len(set(role for row in roles for role in row)) != sum(
                     len(row) for row in roles
-                )
+                ) and not (
+                    type(receipt.get("tessa_seed_hybrid_open_selected_slots")) is list
+                    and len(receipt["tessa_seed_hybrid_open_selected_slots"]) > 1
+                ))
                 or layers.shape!=(n,) or layers.dtype.kind not in "iu"
                 or np.any(layers<0) or np.any(layers>=len(names))
                 or any(not np.any(layers[:original_n]==k)
@@ -431,12 +447,79 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
                 or receipt.get("tessa_seed_hybrid_product_qualified") is not False
             ):
                 raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_MODEL_ONLY_AUTHORITY")
+            slots = receipt.get("tessa_seed_hybrid_open_selected_slots")
+            counts = receipt.get("tessa_seed_hybrid_open_component_counts")
+            hashes = receipt.get("tessa_seed_hybrid_open_sample_sha256s")
+            extra_present = any(k in receipt for k in (
+                "tessa_seed_hybrid_open_selected_slots",
+                "tessa_seed_hybrid_open_component_counts",
+                "tessa_seed_hybrid_open_sample_sha256s",
+            ))
+            open_layer_indices = None
+            if extra_present:
+                if (
+                    type(slots) is not list
+                    or type(counts) is not list
+                    or type(hashes) is not list
+                    or not 1 <= len(slots) <= 15
+                    or any(type(i) is not int or not 0 <= i < 256
+                           for i in slots)
+                    or len(set(slots)) != len(slots)
+                    or slots[0] != receipt["tessa_seed_hybrid_open_selected_slot"]
+                ):
+                    raise RuntimeError(
+                        "RSS_VNEXT_RAW_MESH_MULTI_OPEN_RECEIPT_DOMAIN"
+                    )
+                if len(slots) > 1:
+                    if (
+                        len(slots) > len(names) - 1
+                        or len(counts) != len(slots)
+                        or len(hashes) != len(slots)
+                        or any(type(c) is not int or c < 1 for c in counts)
+                        or any(type(h) is not str or len(h) != 64
+                               for h in hashes)
+                        or sum(counts) != receipt[
+                            "tessa_seed_component_surface_kinds"
+                        ].count("UDF_IRIS_H_OPEN")
+                    ):
+                        raise RuntimeError(
+                            "RSS_VNEXT_RAW_MESH_MULTI_OPEN_RECEIPT_COUNT"
+                        )
+                    open_layer_indices = tuple(
+                        range(len(names) - len(slots), len(names))
+                    )
+                    for layer_id,slot,expected in zip(
+                        open_layer_indices,slots,counts,
+                    ):
+                        owned = np.unique(original_components[
+                            layers[:original_n] == layer_id
+                        ])
+                        if (
+                            len(owned) != expected
+                            or not names[layer_id].endswith(
+                                f"_slot_{slot:03d}"
+                            )
+                            or any(
+                                receipt["tessa_seed_component_surface_kinds"][
+                                    int(component)
+                                ] != "UDF_IRIS_H_OPEN"
+                                for component in owned
+                            )
+                        ):
+                            raise RuntimeError(
+                                "RSS_VNEXT_RAW_MESH_MULTI_OPEN_LAYER_COMPONENT_DRIFT"
+                            )
+                elif counts or hashes:
+                    raise RuntimeError(
+                        "RSS_VNEXT_RAW_MESH_MULTI_OPEN_SINGLE_RECEIPT_DRIFT"
+                    )
             hybrid_topology=_validate_model_hybrid_m0_boundary_v1(
                 original_faces=src_faces,
                 original_vertex_components=original_components,
                 original_vertex_layers=layers[:original_n],
                 layer_count=len(names),
                 component_kinds=receipt["tessa_seed_component_surface_kinds"],
+                open_layer_indices=open_layer_indices,
             )
         for idx in range(original_n,n):
             a,b=map(int,p[idx])

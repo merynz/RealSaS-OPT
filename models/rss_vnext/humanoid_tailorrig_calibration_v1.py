@@ -1,0 +1,372 @@
+from __future__ import annotations
+
+"""Humanoid v1 TailorRig++ training weights and *admission requirements*.
+
+These are EXPLICIT INITIAL calibration candidates, not reported optimal
+TailorRig/StdGEN paper weights. The published papers do not prescribe
+a validated single set for BUSTED's normalized native objectives.
+Unverified source teachers, empty taxonomy or source rights must never
+be bypassed by selecting this profile.
+
+The macro training order remains A canonical -> B multiview -> C SLRM ->
+D embedded FSQ codec -> E seeded joint reconstruction. These profiles
+select only nested product-seeded E phases; they do not redefine A-D.
+"""
+
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+import json
+
+from .product_axis_mira_seeded_training_v1 import (
+    ProductSeededAXISMIRAWeightsV1,
+)
+from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
+
+
+SCHEMA="BUSTED.HumanoidTailorRigProductionCalibration.v1"
+PROFILES=(
+    "BODY_AND_SEMANTICS_WARMUP",
+    "AUXILIARY_CHAIN_SKIN",
+    "POSED_HUMANOID_GARMENT",
+    "JOINT_STDGEN_TAILORRIG_FINETUNE",
+)
+
+
+@dataclass(frozen=True)
+class HumanoidTailorRigCalibrationV1:
+    stage_name: str
+    curriculum_stage: str
+    axis_mira: ProductSeededAXISMIRAWeightsV1
+    optimizer: str = "ADAMW"
+    learning_rate: float = 1.e-5
+    weight_decay: float = 0.01
+    clip_gradient_norm: float = 1.0
+    batch_source_authority: str = "INDEPENDENT_VERIFIED_NATIVE_MSTAR"
+    initialization_status: str = "UNVERIFIED_CALIBRATION_CANDIDATE_NOT_SCIENTIFIC_OPTIMUM"
+    training_admission: bool = False
+    checkpoint_release_admission: bool = False
+
+    def validate(self)->None:
+        import math
+        if (
+            self.stage_name not in PROFILES
+            or self.curriculum_stage not in (
+                "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE",
+                "FULL_SHARED_H_FINETUNE",
+            )
+            or self.optimizer!="ADAMW"
+            or not all(type(v) in (float,int) and math.isfinite(v) and v>0
+                for v in (
+                    self.learning_rate,self.weight_decay,
+                    self.clip_gradient_norm,
+                ))
+            or self.batch_source_authority!="INDEPENDENT_VERIFIED_NATIVE_MSTAR"
+            or self.initialization_status != (
+                "UNVERIFIED_CALIBRATION_CANDIDATE_NOT_SCIENTIFIC_OPTIMUM"
+            )
+            or self.training_admission or self.checkpoint_release_admission
+        ):
+            raise ValueError("BUSTED_HUMANOID_CALIBRATION_ADMISSION_INVALID")
+        # Stage-specific drift is an admission-level error; report it
+        # before generic field-dependency failures, while still validating
+        # every individual nonnegative loss coefficient below.
+        if (
+            self.axis_mira.axis_program<=0
+            or self.axis_mira.source_skin<=0
+            or self.axis_mira.humanoid_body_alignment<=0
+            or self.axis_mira.humanoid_aux_semantic<=0
+            or self.axis_mira.source_skin_kl<=0
+        ):
+            raise ValueError("BUSTED_HUMANOID_CORE_LOSS_FAMILY_MISSING")
+        if self.stage_name=="BODY_AND_SEMANTICS_WARMUP":
+            if (
+                self.curriculum_stage!="AXIS_MIRA_MSTAR_BINDING"
+                or self.axis_mira.chain_skin>0
+                or self.axis_mira.humanoid_aux_joint_owner>0
+                or self.axis_mira.posed_surface>0
+            ):
+                raise ValueError("BUSTED_HUMANOID_BODY_WARMUP_STAGE_DRIFT")
+        elif self.stage_name=="AUXILIARY_CHAIN_SKIN":
+            if (
+                self.curriculum_stage!="AXIS_MIRA_MSTAR_BINDING"
+                or self.axis_mira.chain_skin<=0
+                or self.axis_mira.humanoid_aux_joint_owner<=0
+                or self.axis_mira.humanoid_aux_part_category<=0
+                or self.axis_mira.posed_surface>0
+            ):
+                raise ValueError("BUSTED_HUMANOID_AUX_STAGE_DRIFT")
+        elif self.stage_name=="POSED_HUMANOID_GARMENT":
+            if (
+                self.curriculum_stage!="SOURCE_POSED_CONSEQUENCE"
+                or self.axis_mira.chain_skin<=0
+                or self.axis_mira.posed_surface<=0
+            ):
+                raise ValueError("BUSTED_HUMANOID_POSE_STAGE_DRIFT")
+        elif self.stage_name=="JOINT_STDGEN_TAILORRIG_FINETUNE":
+            if (
+                self.curriculum_stage!="FULL_SHARED_H_FINETUNE"
+                or self.axis_mira.posed_surface<=0
+                or self.axis_mira.hard_skin<=0
+                or self.axis_mira.humanoid_aux_joint_owner<=0
+                or self.axis_mira.humanoid_aux_part_category<=0
+            ):
+                raise ValueError("BUSTED_HUMANOID_JOINT_STAGE_DRIFT")
+        self.axis_mira.validate()
+
+    @property
+    def policy_sha256(self)->str:
+        self.validate()
+        return sha256(json.dumps({
+            "schema":SCHEMA,**asdict(self),
+        },sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+    def source_contract(self):
+        """Source requirements only, NOT an auto-generated admission grant."""
+        from types import SimpleNamespace
+        return ProductSeededCurriculumV1(
+            stage=self.curriculum_stage,
+        ).required_source_teacher_families(
+            semantic_weights=SimpleNamespace(
+                patch_axes=1.,patch_risk=0.,surface_roles=1.,
+                region_pairs=0.,typed_relations=0.,
+            ),
+            axis_mira_weights=self.axis_mira,
+            graphics_rgb_weight=1.,graphics_joint_ray_weight=1.,
+            component_udf_weight=1.,anchor_face_weight=1.,
+        )
+
+
+def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...]:
+    def weights(**updates):
+        base={
+            "axis_program":1.,
+            "source_skin":1.,
+            "source_skin_kl":0.25,
+            "posed_surface":0.,
+            "dynamic_surface":0.,
+            "hard_skin":0.,
+            "chain_skin":0.,
+            "humanoid_aux_semantic":0.5,
+            "humanoid_body_alignment":1.,
+            "humanoid_aux_joint_owner":0.,
+            "humanoid_aux_part_category":0.,
+        }
+        base.update(updates)
+        return ProductSeededAXISMIRAWeightsV1(**base)
+    result=(
+        HumanoidTailorRigCalibrationV1(
+            "BODY_AND_SEMANTICS_WARMUP","AXIS_MIRA_MSTAR_BINDING",
+            weights(),
+        ),
+        HumanoidTailorRigCalibrationV1(
+            "AUXILIARY_CHAIN_SKIN","AXIS_MIRA_MSTAR_BINDING",
+            weights(chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                humanoid_aux_part_category=0.5),
+        ),
+        HumanoidTailorRigCalibrationV1(
+            "POSED_HUMANOID_GARMENT","SOURCE_POSED_CONSEQUENCE",
+            weights(
+                chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                humanoid_aux_part_category=0.5,
+                posed_surface=1.,hard_skin=0.25,
+            ),
+        ),
+        HumanoidTailorRigCalibrationV1(
+            "JOINT_STDGEN_TAILORRIG_FINETUNE","FULL_SHARED_H_FINETUNE",
+            weights(
+                chain_skin=1.,humanoid_aux_joint_owner=0.5,
+                humanoid_aux_part_category=0.5,
+                posed_surface=1.,hard_skin=0.5,dynamic_surface=0.25,
+            ),
+        ),
+    )
+    for profile in result:
+        profile.validate()
+    return result
+
+
+# One E phase per cohort-ledger transition. The BODY-only profile is an
+# optional within-E3 ablation, NOT a hidden fourth production phase that the
+# pilot ledger cannot ever execute.
+PRODUCTION_E_PROFILE={
+    "AXIS_MIRA_MSTAR_BINDING":"AUXILIARY_CHAIN_SKIN",
+    "SOURCE_POSED_CONSEQUENCE":"POSED_HUMANOID_GARMENT",
+    "FULL_SHARED_H_FINETUNE":"JOINT_STDGEN_TAILORRIG_FINETUNE",
+}
+
+
+def select_humanoid_production_e_profile_v1(config,stage:str):
+    """Fail closed if the *actual* D->E runner is not TailorRig++.
+
+    An inert calibration dataclass plus green unit tests cannot launch the
+    intended system. The complete pretrained C/D network must have the
+    checkpoint-pinned class vocabulary, locked body template and explicit
+    one-MIRA 4+8 hierarchical skin path BEFORE enabling source-native E.
+    """
+    from .contracts import RSSvNextConfig
+    if not isinstance(config,RSSvNextConfig) or stage not in PRODUCTION_E_PROFILE:
+        raise ValueError("BUSTED_HUMANOID_V1_UNSUPPORTED_PRODUCTION_STAGE")
+    config.validate()
+    if (
+        not config.humanoid_body_template_sha256
+        or not config.humanoid_auxiliary_taxonomy_sha256
+        or not any(
+            kind=="BODY" for kind in config.humanoid_auxiliary_class_kinds
+        )
+        or not any(
+            kind=="AUXILIARY" for kind in config.humanoid_auxiliary_class_kinds
+        )
+        or config.axis_mechanical_part_policy!=(
+            "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+        )
+        or config.skin_group_mixture_policy!=(
+            "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+        )
+        or config.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
+    ):
+        raise ValueError("BUSTED_HUMANOID_V1_TAILORRIG_ARCHITECTURE_UNSELECTED")
+    return next(
+        p for p in humanoid_calibration_profiles_v1()
+        if p.stage_name==PRODUCTION_E_PROFILE[stage]
+    )
+
+
+def select_humanoid_mode_from_checkpoint_v1(config,requested:bool|None)->bool:
+    """Production trainer family comes from checkpoint shape, never a bool default."""
+    from .contracts import RSSvNextConfig
+    if not isinstance(config,RSSvNextConfig):
+        raise TypeError("BUSTED_HUMANOID_CHECKPOINT_CONFIG_REQUIRED")
+    if requested is not None and type(requested) is not bool:
+        raise TypeError("BUSTED_HUMANOID_PILOT_SWITCH_TYPE_INVALID")
+    pinned=bool(config.humanoid_body_template_joint_names)
+    if pinned and requested is False:
+        raise ValueError("BUSTED_HUMANOID_V1_GENERIC_TRAINER_FALLBACK_FORBIDDEN")
+    if not pinned and requested is True:
+        raise ValueError("BUSTED_HUMANOID_V1_CHECKPOINT_TEMPLATE_REQUIRED")
+    return pinned
+
+
+def required_humanoid_cohort_truth_families_v1(stage:str)->frozenset[str]:
+    """Minimum *nonzero* eligible TRAIN coverage before allocating the GPU.
+
+    Eligibility per sample is still verified against exact source-native
+    teacher registries inside the structural trainer. A corpus count does not
+    grant source rights, manufacture an UNKNOWN label, or replace a loss mask.
+    """
+    if stage not in PRODUCTION_E_PROFILE:
+        raise ValueError("BUSTED_HUMANOID_COHORT_STAGE_INVALID")
+    source={
+        "SOURCE_AXIS_SEQUENCE","SOURCE_SKIN",
+        "HUMANOID_BODY_TEMPLATE","HUMANOID_BODY_JOINTS",
+        "HUMANOID_VERTEX_SEMANTICS",
+        "HUMANOID_AUX_JOINT_LABELS",
+        "HUMANOID_MECHANICAL_PART_GRAPH",
+        "SOURCE_CHAIN_PARTITION",
+    }
+    if stage in ("SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE"):
+        source.update(("NATIVE_POSE","SOURCE_POSED_SURFACE"))
+    if stage=="FULL_SHARED_H_FINETUNE":
+        source.update(("SOURCE_SLR","SOURCE_GRAPHICS"))
+    return frozenset(source)
+
+
+def qualify_humanoid_production_e_launch_v1(
+    *,model_config,stage:str,source_trainer_kwargs,
+    train_teacher_coverage,
+):
+    """Called by the real source-backed runner, not just offline tests."""
+    from collections.abc import Mapping
+    if (not isinstance(source_trainer_kwargs,Mapping)
+        or not isinstance(train_teacher_coverage,Mapping)):
+        raise TypeError("BUSTED_HUMANOID_V1_LAUNCH_REGISTRY_DOMAIN")
+    profile=select_humanoid_production_e_profile_v1(model_config,stage)
+    missing=sorted(
+        family for family in required_humanoid_cohort_truth_families_v1(
+            stage
+        ) if type(train_teacher_coverage.get(family,0)) is not int
+        or train_teacher_coverage.get(family,0)<=0
+    )
+    if missing:
+        raise ValueError(
+            "BUSTED_HUMANOID_V1_COHORT_NATIVE_TRUTH_MISSING:"
+            +",".join(missing)
+        )
+    configured=dict(source_trainer_kwargs)
+    existing=configured.get("product_axis_mira_weights")
+    if existing is not None and existing!=profile.axis_mira:
+        raise ValueError(
+            "BUSTED_HUMANOID_V1_SOURCE_OBJECTIVE_PROFILE_DRIFT"
+        )
+    configured["product_axis_mira_weights"]=profile.axis_mira
+    if stage=="FULL_SHARED_H_FINETUNE":
+        # StdGEN-style SLR/Graphics objectives must be active in the SAME
+        # E5 optimizer as AXIS/MIRA. A nominal "FULL" stage with only
+        # geometry/rig losses is NOT a completed joint architecture.
+        # Source-specific weights can later be re-calibrated by a *versioned*
+        # product recipe, never silently overridden through runtime kwargs.
+        from .product_semantic_supervision_v1 import ProductSemanticWeightsV1
+        full_stage={
+            "product_semantic_weights":ProductSemanticWeightsV1(
+                patch_axes=0.5,surface_roles=1.,
+            ),
+            "product_graphics_rgb_weight":1.,
+            "product_joint_ray_weight":1.,
+        }
+        for name,expected in full_stage.items():
+            existing=configured.get(name,expected)
+            if existing!=expected:
+                raise ValueError(
+                    "BUSTED_STDGEN_TAILORRIG_JOINT_PROFILE_DRIFT:"+name
+                )
+            configured[name]=expected
+        # Optional source-native mechanics/graphics work is CONDITALLY
+        # enabled from independent cohort coverage (never by garment names
+        # or role labels). The real trainer still validates EACH full source
+        # receipt; sparse examples without that family remain UNKNOWN.
+        conditional={
+            "SOURCE_ANCHOR":("product_anchor_face_weight",0.5),
+            "SOURCE_LAYER_CLEARANCE":(
+                "product_native_layer_clearance_weight",0.5,
+            ),
+            "SOURCE_CONTROL_INTERVENTION":(
+                "product_native_control_intervention_weight",0.5,
+            ),
+            "SOURCE_MSTAR_POSED_RASTER":(
+                "product_mstar_pose_raster_weight",0.5,
+            ),
+        }
+        for family,(name,enabled_weight) in conditional.items():
+            count=train_teacher_coverage.get(family,0)
+            if type(count) is not int or count<0:
+                raise ValueError(
+                    "BUSTED_HUMANOID_OPTIONAL_SOURCE_COVERAGE_INVALID:"+family
+                )
+            expected=enabled_weight if count>0 else 0.
+            existing=configured.get(name,expected)
+            if existing!=expected:
+                raise ValueError(
+                    "BUSTED_HUMANOID_CONDITIONAL_OBJECTIVE_DRIFT:"+name
+                )
+            configured[name]=expected
+        pin_support=all(
+            train_teacher_coverage.get(family,0)>0
+            for family in ("SOURCE_OPEN_HEM","SOURCE_PIN_SUPPORT","SOURCE_ANCHOR")
+        )
+        expected_pin=0.5 if pin_support else 0.
+        name="product_open_pin_vertex_weight"
+        if configured.get(name,expected_pin)!=expected_pin:
+            raise ValueError(
+                "BUSTED_HUMANOID_CONDITIONAL_OBJECTIVE_DRIFT:"+name
+            )
+        configured[name]=expected_pin
+    return profile,configured
+
+
+__all__=[
+    "SCHEMA","PROFILES","HumanoidTailorRigCalibrationV1",
+    "humanoid_calibration_profiles_v1",
+    "PRODUCTION_E_PROFILE","select_humanoid_production_e_profile_v1",
+    "select_humanoid_mode_from_checkpoint_v1",
+    "required_humanoid_cohort_truth_families_v1",
+    "qualify_humanoid_production_e_launch_v1",
+]

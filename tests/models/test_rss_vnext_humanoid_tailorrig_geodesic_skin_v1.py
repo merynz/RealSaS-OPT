@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import pytest
+import torch
+
+from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+    axis_joint_geometry_v1,surface_bone_segment_geodesic_v1,
+    HumanoidReciprocalChainBoneSkinV1,
+)
+
+
+def test_geodesic_sees_surface_fold_and_disconnected_components():
+    # A folded but connected strip: v0/v3 are geometrically close despite
+    # a length-3 surface walk; geodesic must not jump the fold.
+    xyz=torch.tensor([
+        [0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.],
+        [.0,.0,.02],[1.,.0,.02],[.0,1.,.02],
+    ],dtype=torch.float32)
+    faces=torch.tensor([
+        [0,1,2],[0,2,3],[4,5,6],
+    ],dtype=torch.long)
+    joint=torch.tensor([
+        [0.,0.,0.],[0.,0.,.01],
+    ],dtype=torch.float32)
+    gd=surface_bone_segment_geodesic_v1(
+        vertex_xyz=xyz,faces=faces,joint_xyz=joint,
+        joint_parents=(-1,0),
+    )
+    assert gd.shape==(7,2)
+    assert torch.isfinite(gd).all()
+    # Disconnected cloth surface is reachable only via its own bone seed:
+    # shortest path cannot jump directly between the two cloth components.
+    assert gd[6,0]>gd[4,0]
+    assert gd[3,0]>gd[0,0]
+    with pytest.raises(ValueError,match="PARENT_GRAPH_INVALID"):
+        axis_joint_geometry_v1(
+            coord_indices=torch.ones(2,3,dtype=torch.long),
+            parents=(-1,-1),coord_min=-1.,coord_max=1.,coord_bins=256,
+        )
+
+
+def test_train_and_hard_replay_same_geodesic_inputs_and_gradients():
+    torch.manual_seed(416)
+    module=HumanoidReciprocalChainBoneSkinV1(
+        vertex_feature_dim=7,joint_feature_dim=6,
+        hidden_dim=12,coarse_rounds=4,fine_rounds=8,chunk=3,
+    )
+    vertices=torch.randn(9,7,requires_grad=True)
+    bones=torch.randn(5,6,requires_grad=True)
+    logits=torch.randn(9,5,requires_grad=True)
+    dist=torch.rand(9,5)
+    groups=torch.tensor([-1,0,0,1,1],dtype=torch.long)
+    output=module(
+        joint_logits=logits,vertex_features=vertices,
+        joint_features=bones,joint_group_ids=groups,
+        bone_geodesic=dist,
+    )
+    assert output.shape==(9,5)
+    assert torch.allclose(output.sum(dim=1),torch.ones(9),atol=1e-5)
+    loss=(output**2).sum()
+    loss.backward()
+    assert logits.grad is not None and logits.grad.abs().sum()>0
+    assert vertices.grad is not None and vertices.grad.abs().sum()>0
+    assert bones.grad is not None and bones.grad.abs().sum()>0
+    with torch.no_grad():
+        replay=module(
+            joint_logits=logits,vertex_features=vertices,
+            joint_features=bones,joint_group_ids=groups,
+            bone_geodesic=dist,
+        )
+    assert torch.allclose(output,replay,rtol=0.,atol=1e-6)
+
+
+def test_no_source_geodesic_can_use_unqualified_seams():
+    verts=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    faces=torch.tensor([[0,1,2]],dtype=torch.long)
+    joints=torch.tensor([[0.,0.,0.]])
+    with pytest.raises(ValueError,match="MSTAR_OR_BONE_INVALID"):
+        surface_bone_segment_geodesic_v1(
+            vertex_xyz=verts,faces=faces.float(),
+            joint_xyz=joints,joint_parents=(-1,),
+        )

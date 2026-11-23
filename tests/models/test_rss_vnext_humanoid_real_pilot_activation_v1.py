@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+from dataclasses import replace
+import pytest
+
+from models.rss_vnext import RSSvNextConfig
+from models.rss_vnext.humanoid_body_template_alignment_v1 import (
+    template_identity_v1,
+)
+from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
+    humanoid_taxonomy_sha256_v1,
+)
+from models.rss_vnext.humanoid_tailorrig_calibration_v1 import (
+    PRODUCTION_E_PROFILE,
+    qualify_humanoid_production_e_launch_v1,
+    required_humanoid_cohort_truth_families_v1,
+    select_humanoid_mode_from_checkpoint_v1,
+)
+from models.rss_vnext.product_axis_mira_seeded_training_v1 import (
+    ProductSeededAXISMIRAWeightsV1,
+)
+
+
+def _config():
+    names=("pelvis","spine","head")
+    parents=(-1,0,1)
+    ref=((0.,-.3,0.),(0.,0.,0.),(0.,.6,0.))
+    labels=("torso","wing","cape")
+    kinds=("BODY","AUXILIARY","AUXILIARY")
+    return replace(
+        RSSvNextConfig.tiny_for_test(),
+        humanoid_body_template_joint_names=names,
+        humanoid_body_template_parents=parents,
+        humanoid_body_template_reference_xyz=ref,
+        humanoid_body_template_sha256=template_identity_v1(
+            names,parents,ref,
+        ),
+        humanoid_auxiliary_class_labels=labels,
+        humanoid_auxiliary_class_kinds=kinds,
+        humanoid_auxiliary_taxonomy_sha256=humanoid_taxonomy_sha256_v1(
+            labels,kinds,
+        ),
+        skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION",
+        skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+        axis_mechanical_part_policy="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
+    )
+
+
+def _coverage(stage):
+    return {k:1 for k in required_humanoid_cohort_truth_families_v1(stage)}
+
+
+@pytest.mark.parametrize("stage,expected",tuple(PRODUCTION_E_PROFILE.items()))
+def test_actual_pilot_e_stage_selects_nonzero_humanoid_source_skin_and_aux_loss(
+    stage,expected,
+):
+    cfg=_config()
+    cfg.validate()
+    profile,kw=qualify_humanoid_production_e_launch_v1(
+        model_config=cfg,stage=stage,
+        source_trainer_kwargs={"product_graphics_rgb_weight":1.},
+        train_teacher_coverage=_coverage(stage),
+    )
+    assert profile.stage_name==expected
+    assert kw["product_axis_mira_weights"]==profile.axis_mira
+    assert kw["product_axis_mira_weights"].source_skin_kl>0.
+    assert kw["product_axis_mira_weights"].humanoid_body_alignment>0.
+    assert kw["product_axis_mira_weights"].humanoid_aux_semantic>0.
+    assert kw["product_axis_mira_weights"].humanoid_aux_joint_owner>0.
+    assert kw["product_axis_mira_weights"].chain_skin>0.
+    assert kw["product_graphics_rgb_weight"]==1.
+    if stage=="FULL_SHARED_H_FINETUNE":
+        assert kw["product_semantic_weights"].patch_axes>0.
+        assert kw["product_semantic_weights"].surface_roles>0.
+        assert kw["product_joint_ray_weight"]>0.
+    assert not profile.training_admission
+
+
+def test_default_chain_mixture_does_not_pass_as_tailorrig_production():
+    stage="AXIS_MIRA_MSTAR_BINDING"
+    with pytest.raises(ValueError,match="ARCHITECTURE_UNSELECTED"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=replace(
+                _config(),skin_group_mixture_policy=(
+                    "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1"
+                ),
+            ),
+            stage=stage,source_trainer_kwargs={},
+            train_teacher_coverage=_coverage(stage),
+        )
+
+
+@pytest.mark.parametrize("missing",[
+    "HUMANOID_BODY_JOINTS",
+    "HUMANOID_VERTEX_SEMANTICS",
+    "HUMANOID_AUX_JOINT_LABELS",
+    "HUMANOID_MECHANICAL_PART_GRAPH",
+    "SOURCE_CHAIN_PARTITION",
+    "SOURCE_AXIS_SEQUENCE",
+    "SOURCE_SKIN",
+])
+def test_no_source_authority_is_minted_for_absent_humanoid_teacher(missing):
+    stage="AXIS_MIRA_MSTAR_BINDING"
+    coverage=_coverage(stage)
+    coverage[missing]=0
+    with pytest.raises(ValueError,match=missing):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=_config(),stage=stage,
+            source_trainer_kwargs={},
+            train_teacher_coverage=coverage,
+        )
+
+
+def test_reject_override_that_silently_disables_humanoid_supervision():
+    stage="FULL_SHARED_H_FINETUNE"
+    with pytest.raises(ValueError,match="PROFILE_DRIFT"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=_config(),stage=stage,
+            source_trainer_kwargs={
+                "product_axis_mira_weights":ProductSeededAXISMIRAWeightsV1()
+            },
+            train_teacher_coverage=_coverage(stage),
+        )
+
+
+def test_full_stage_cannot_silently_disable_stdgen_slr_or_joint_rays():
+    stage="FULL_SHARED_H_FINETUNE"
+    with pytest.raises(ValueError,match="JOINT_PROFILE_DRIFT"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=_config(),stage=stage,
+            source_trainer_kwargs={"product_joint_ray_weight":0.},
+            train_teacher_coverage=_coverage(stage),
+        )
+
+
+def test_checkpoint_automatically_selects_humanoid_and_rejects_generic_fallback():
+    assert select_humanoid_mode_from_checkpoint_v1(_config(),None) is True
+    assert select_humanoid_mode_from_checkpoint_v1(_config(),True) is True
+    with pytest.raises(ValueError,match="GENERIC_TRAINER_FALLBACK_FORBIDDEN"):
+        select_humanoid_mode_from_checkpoint_v1(_config(),False)
+    cfg=RSSvNextConfig.tiny_for_test()
+    assert select_humanoid_mode_from_checkpoint_v1(cfg,None) is False
+    with pytest.raises(ValueError,match="CHECKPOINT_TEMPLATE_REQUIRED"):
+        select_humanoid_mode_from_checkpoint_v1(cfg,True)
+
+
+def test_optional_source_qualified_physics_graphics_terms_are_never_silent():
+    stage="FULL_SHARED_H_FINETUNE"
+    coverage=_coverage(stage)
+    for family in ("SOURCE_ANCHOR","SOURCE_LAYER_CLEARANCE",
+                   "SOURCE_CONTROL_INTERVENTION",
+                   "SOURCE_MSTAR_POSED_RASTER",
+                   "SOURCE_OPEN_HEM","SOURCE_PIN_SUPPORT"):
+        coverage[family]=3
+    profile,kwargs=qualify_humanoid_production_e_launch_v1(
+        model_config=_config(),stage=stage,
+        source_trainer_kwargs={},train_teacher_coverage=coverage,
+    )
+    assert profile.stage_name=="JOINT_STDGEN_TAILORRIG_FINETUNE"
+    for name in ("product_anchor_face_weight",
+                 "product_native_layer_clearance_weight",
+                 "product_native_control_intervention_weight",
+                 "product_mstar_pose_raster_weight",
+                 "product_open_pin_vertex_weight"):
+        assert kwargs[name]==0.5
+    coverage["SOURCE_PIN_SUPPORT"]=0
+    _,kwargs=qualify_humanoid_production_e_launch_v1(
+        model_config=_config(),stage=stage,
+        source_trainer_kwargs={},train_teacher_coverage=coverage,
+    )
+    assert kwargs["product_open_pin_vertex_weight"]==0.
+    with pytest.raises(ValueError,match="CONDITIONAL_OBJECTIVE_DRIFT"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=_config(),stage=stage,
+            source_trainer_kwargs={"product_anchor_face_weight":0.},
+            train_teacher_coverage=coverage,
+        )
+
+
+def test_pose_and_slr_coverage_are_stage_scoped_not_invented():
+    a=required_humanoid_cohort_truth_families_v1(
+        "AXIS_MIRA_MSTAR_BINDING"
+    )
+    b=required_humanoid_cohort_truth_families_v1(
+        "SOURCE_POSED_CONSEQUENCE"
+    )
+    c=required_humanoid_cohort_truth_families_v1(
+        "FULL_SHARED_H_FINETUNE"
+    )
+    assert "NATIVE_POSE" not in a
+    assert "NATIVE_POSE" in b
+    assert "SOURCE_GRAPHICS" not in b
+    assert "SOURCE_GRAPHICS" in c and "SOURCE_SLR" in c

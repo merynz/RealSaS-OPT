@@ -340,6 +340,8 @@ class RSSvNextSeededTESSATrainerV1:
         *,
         source_face_budget: int,
         sampler_step: int = 0,
+        student_to_source_layer_ids: tuple[int, ...] | None = None,
+        source_layer_namespace_sha256: str | None = None,
     ) -> dict[str,Tensor]:
         if (not isinstance(mesh,RSSvNextStructuralMeshCandidate)
                 or mesh.seeded_surface is None
@@ -389,6 +391,8 @@ class RSSvNextSeededTESSATrainerV1:
             receipt=receipt,source_asset_sha256=teacher.source_asset_sha256,
             tensor_digest=_digest,
             native_face_layer_samples=teacher.native_face_layer_samples,
+            student_to_source_layer_ids=student_to_source_layer_ids,
+            source_layer_namespace_sha256=source_layer_namespace_sha256,
         )
         # Open hems require independently qualified per-layer seam target.
         # Legacy single-set boundary chamfer could bridge a body/cape edge.
@@ -588,7 +592,10 @@ class RSSvNextSeededTESSATrainerV1:
                         source_boundary_xyz=teacher.source_boundary_xyz,
                         source_boundary_mask=teacher.source_boundary_mask,
                         source_asset_sha256=teacher.source_asset_sha256,
-                        layer_namespace_sha256=layer_court.namespace_sha256,
+                        layer_namespace_sha256=(
+                            layer_court.native_namespace_sha256
+                            or layer_court.namespace_sha256
+                        ),
                         receipt=receipt,
                     )
                 )
@@ -604,8 +611,9 @@ class RSSvNextSeededTESSATrainerV1:
                 parts=[]
                 for layer_id in range(layer_court.layer_count):
                     pred=xyz[0,predicted_ids[predicted_roles==layer_id]]
-                    src=native_boundary[source_boundary_roles==layer_id]
-                    if layer_id not in allowed:
+                    source_layer=layer_court.source_layer_for_student(layer_id)
+                    src=native_boundary[source_boundary_roles==source_layer]
+                    if source_layer not in allowed:
                         if len(pred):
                             raise ValueError(
                                 "RSS_VNEXT_TESSA_UNQUALIFIED_CLOSED_LAYER_HOLE"

@@ -438,8 +438,9 @@ def test_sparse_source_batches_train_geometry_without_inventing_axis_semantic_or
     assert sparse.global_step==1
     with pytest.raises(ValueError,match="AXIS_SOURCE_REQUIRED"):
         make().objective(unlabelled)
-    # An incomplete provided AXIS program is not an absent teacher.
-    with pytest.raises(ValueError,match="AXIS_SOURCE_REQUIRED"):
+    # Incomplete provided AXIS teacher must fail with its specific
+    # sparse-source ABI code, not be mistaken for a missing/UNKNOWN family.
+    with pytest.raises(ValueError,match="SPARSE_AXIS_PARTIAL_SEQUENCE"):
         sparse.objective(replace(
             unlabelled,axis_teacher_admission_key="native-axis-product-mstar",
         ))

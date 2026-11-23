@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+"""Source-qualified auxiliary category -> causal PART/CHAIN supervision.
+
+The AXIS chain graph and its source-approved joint class labels are different
+truth families. Category logits without a matching causal mechanical PART
+are insufficient for an editable humanoid auxiliary. This loss couples them
+on the exact M* AXIS joint order. It does not infer an attachment socket,
+physical material, cloth pin, or independent source classification.
+"""
+
+from dataclasses import dataclass
+import torch
+from torch import Tensor
+import torch.nn.functional as F
+
+from .axis_mechanical_part_graph_v1 import AXISMechanicalPartGraphV1
+
+
+@dataclass(frozen=True)
+class HumanoidPartCategoryLossV1:
+    loss: Tensor
+    qualified_part_count: int
+    qualified_joint_count: int
+    authority: str = "SOURCE_NATIVE_PART_AND_AUX_JOINT_CATEGORY_LOSS_ONLY"
+
+
+def qualified_humanoid_part_category_loss_v1(
+    *, category_logits: Tensor, source_joint_category_ids: Tensor,
+    source_joint_category_mask: Tensor, part_graph: AXISMechanicalPartGraphV1,
+    body_joint_count: int, category_count: int,
+) -> HumanoidPartCategoryLossV1:
+    if (
+        not isinstance(category_logits,Tensor)
+        or category_logits.ndim!=3 or category_logits.shape[0]!=1
+        or category_logits.shape[2]!=category_count+1
+        or source_joint_category_ids.shape!=category_logits.shape[:2]
+        or source_joint_category_mask.shape!=source_joint_category_ids.shape
+        or source_joint_category_ids.dtype!=torch.long
+        or source_joint_category_mask.dtype!=torch.bool
+        or category_logits.device!=source_joint_category_ids.device
+        or category_logits.device!=source_joint_category_mask.device
+        or not isinstance(part_graph,AXISMechanicalPartGraphV1)
+        or part_graph.joint_group_ids.shape!=(category_logits.shape[1],)
+        or part_graph.joint_group_ids.device!=category_logits.device
+        or type(body_joint_count) is not int
+        or not 1<=body_joint_count<category_logits.shape[1]
+        or type(category_count) is not int or category_count<2
+    ):
+        raise ValueError("BUSTED_HUMANOID_PART_CATEGORY_INPUT_DRIFT")
+    if not bool(torch.isfinite(category_logits).all()):
+        raise ValueError("BUSTED_HUMANOID_PART_CATEGORY_LOGITS_NONFINITE")
+    groups=part_graph.joint_group_ids
+    positions=torch.arange(groups.shape[0],device=groups.device)
+    # BODY ancestry may be in a chain's root; only true AUX joints carry
+    # mechanical category labels. A shared/unowned AUX is not a negative.
+    qualified=source_joint_category_mask[0] & (positions>=body_joint_count)
+    if not bool(qualified.any()):
+        raise ValueError("BUSTED_HUMANOID_PART_CATEGORY_SOURCE_EMPTY")
+    if bool((groups[qualified]<0).any()):
+        raise ValueError("BUSTED_HUMANOID_PART_CATEGORY_UNOWNED_AUX_JOINT")
+    terms=[]
+    counted=0
+    for group in torch.unique(groups[qualified]).tolist():
+        local=qualified & (groups==group)
+        targets=source_joint_category_ids[0,local]
+        if bool(((targets<0)|(targets>=category_count)).any()):
+            raise ValueError("BUSTED_HUMANOID_PART_CATEGORY_SOURCE_INDEX")
+        if int(torch.unique(targets).numel())!=1:
+            raise ValueError("BUSTED_HUMANOID_PART_MULTI_CATEGORY_SOURCE_CONFLICT")
+        # All members of a mechanical PART should explain the SAME
+        # independently reviewed class; not just classify each joint alone.
+        # Keep the graph address fixed; gradients reach the joint owner head,
+        # shared mesh category context and preceding causal AXIS state.
+        group_logits=category_logits[0,local].mean(dim=0,keepdim=True)
+        terms.append(F.cross_entropy(group_logits,targets[:1]))
+        counted+=int(local.sum().item())
+    if not terms:
+        raise ValueError("BUSTED_HUMANOID_PART_CATEGORY_NO_NATIVE_PART")
+    return HumanoidPartCategoryLossV1(
+        loss=torch.stack(terms).mean(),
+        qualified_part_count=len(terms),
+        qualified_joint_count=counted,
+    )
+
+
+__all__=[
+    "HumanoidPartCategoryLossV1",
+    "qualified_humanoid_part_category_loss_v1",
+]

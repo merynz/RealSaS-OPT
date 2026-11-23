@@ -128,9 +128,10 @@ def _raw_shape_hybrid_open_policy_v1(
         if (
             model.cfg.tessa_surface_requirement!="REQUIRE_SIGNED_IRIS_SURFACE"
             or not set(open_policy.open_presentation_roles).issubset(schema.roles)
-            or set(signed.keep_roles).intersection(
-                open_policy.open_presentation_roles,
-            )
+            or (open_policy.max_open_components == 1
+                and set(signed.keep_roles).intersection(
+                    open_policy.open_presentation_roles,
+                ))
             or signed.name==open_policy.open_layer_name
         ):
             raise ValueError("RSS_VNEXT_SHAPE_HYBRID_POLICY_ROLE_OR_SURFACE")
@@ -185,8 +186,12 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     hybrid_kinds = proposal.get("hybrid_open_component_surface_kinds") or ()
     hybrid_authority = proposal.get("hybrid_open_surface_authority")
     hybrid_slot = proposal.get("hybrid_open_selected_slot_index")
+    hybrid_slots = proposal.get("hybrid_open_selected_slot_indices") or ()
+    hybrid_counts = proposal.get("hybrid_open_slot_component_counts") or ()
+    hybrid_hashes = proposal.get("hybrid_open_candidate_sample_sha256s") or ()
     if mesh is None:
-        if hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None:
+        if (hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None
+            or hybrid_slots or hybrid_counts or hybrid_hashes):
             raise RuntimeError("RSS_VNEXT_SHAPE_V4_ABSTAIN_HYBRID_AUTHORITY")
         return tensors, receipt
     if hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None:
@@ -204,12 +209,41 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
             or hybrid_authority != OPEN_AUTH
             or type(hybrid_slot) is not int or not 0 <= hybrid_slot < 256
             or proposal.get("hybrid_open_candidate_product_qualified") is not False
+            or type(hybrid_slots) is not tuple
+            or (hybrid_slots and (
+                any(type(i) is not int or not 0 <= i < 256 for i in hybrid_slots)
+                or len(set(hybrid_slots)) != len(hybrid_slots)
+                or hybrid_slots[0] != hybrid_slot
+            ))
+            or type(hybrid_counts) is not tuple
+            or type(hybrid_hashes) is not tuple
+            or (hybrid_counts and (
+                len(hybrid_counts) != len(hybrid_slots)
+                or len(hybrid_hashes) != len(hybrid_slots)
+                or sum(hybrid_counts) != hybrid_kinds.count(OPEN_KIND)
+                or any(type(c) is not int or c < 1 for c in hybrid_counts)
+                or any(type(h) is not str or len(h) != 64 for h in hybrid_hashes)
+                or len(mesh.seeded_surface.layer_names) < len(hybrid_slots) + 1
+                or not all(
+                    name.endswith(f"_slot_{slot:03d}")
+                    for name,slot in zip(
+                        mesh.seeded_surface.layer_names[-len(hybrid_slots):],
+                        hybrid_slots,
+                    )
+                )
+            ))
+            or (len(hybrid_slots) > 1 and not hybrid_counts)
         ):
             raise RuntimeError("RSS_VNEXT_SHAPE_V4_HYBRID_EVIDENCE_INVALID")
         receipt.update({
             "tessa_seed_component_surface_kinds": list(hybrid_kinds),
             "tessa_seed_hybrid_open_source_authority": hybrid_authority,
             "tessa_seed_hybrid_open_selected_slot": hybrid_slot,
+            **({
+                "tessa_seed_hybrid_open_selected_slots": list(hybrid_slots),
+                "tessa_seed_hybrid_open_component_counts": list(hybrid_counts),
+                "tessa_seed_hybrid_open_sample_sha256s": list(hybrid_hashes),
+            } if len(hybrid_slots) > 1 else {}),
             "tessa_seed_hybrid_open_model_only": True,
             "tessa_seed_hybrid_product_qualified": False,
         })
@@ -346,6 +380,47 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         row["kind"] = int(event.kind)
         rows.append(row)
     _validate_neural_control_events(tuple(rows))
+    # Raw two-image inference and calibrated inference must deliver the
+    # SAME checkpoint-bound humanoid rig proposal. Do not silently strip
+    # TailorRig auxiliary label evidence on the raw intake path.
+    body=proposal.get("body_alignment_proposal")
+    ownership=proposal.get("auxiliary_joint_category_proposal")
+    humanoid_receipt={}
+    if ownership is not None and body is None:
+        raise RuntimeError("RSS_VNEXT_SHAPE_V4_HUMANOID_OWNER_WITHOUT_BODY")
+    if body is not None:
+        from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
+            SCHEMA as _H_SCHEMA,
+            AUTHORITY as _H_AUTHORITY,
+            validate_humanoid_rig_proposal_v1,
+        )
+        joint_count=sum(int(e["kind"]==2) for e in rows)
+        req=proposal.get("requested_auxiliary_labels")
+        humanoid_proposal={
+            "schema":_H_SCHEMA,
+            "authority":_H_AUTHORITY,
+            "body_template_sha256":body.template_sha256,
+            "body_joint_count":len(body.parents),
+            "body_template_parents":list(body.parents),
+            "joint_count":joint_count,
+            "taxonomy_sha256":(
+                proposal.get("auxiliary_joint_category_taxonomy_sha256","")
+                if ownership is not None else ""
+            ),
+            "joint_category_logits":(
+                None if ownership is None
+                else ownership.category_logits[0].detach().cpu().tolist()
+            ),
+            "artist_requested_categories":(
+                None if req is None else list(req)
+            ),
+            "source_semantic_authority":False,
+            "attachment_physics_authority":False,
+        }
+        validate_humanoid_rig_proposal_v1(
+            humanoid_proposal,control_events=rows,
+        )
+        humanoid_receipt["raw_humanoid_rig_proposal"]=humanoid_proposal
     event_bytes = json.dumps(
         rows, sort_keys=True, separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
@@ -381,6 +456,7 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         "axis_mira_control_events_sha256": sha256(event_bytes).hexdigest(),
         "axis_mira_discrete_skin_candidate_present": hard is not None,
         "axis_mira_control_authority": "LEARNED_CAUSAL_CONTROL_NOT_CANONICAL_RIG_SKIN",
+        **humanoid_receipt,
     }
 
 
@@ -497,6 +573,29 @@ def execute_rss_vnext_shape_capability_v4(
     hybrid_open_policy,hybrid_signed_layer=(
         _raw_shape_hybrid_open_policy_v1(metadata,model)
     )
+    # Studio's selected categories are author controls, not truth labels.
+    # Bind them to the exact source/ModelRelease CAS receipt. An empty list
+    # means explicitly NO auxiliary joints, not UNKNOWN/default auto mode.
+    goal=request.get("goal_parameters") or {}
+    if type(goal) is not dict:
+        raise ValueError("BUSTED_HUMANOID_STUDIO_GOAL_DOMAIN")
+    requested=goal.get("requested_auxiliary_labels")
+    if requested is not None:
+        allowed={
+            label for label,kind in zip(
+                model.cfg.humanoid_auxiliary_class_labels,
+                model.cfg.humanoid_auxiliary_class_kinds,
+            ) if kind=="AUXILIARY"
+        }
+        if (
+            type(requested) not in (list,tuple)
+            or len(set(requested))!=len(requested)
+            or any(type(label) is not str or label not in allowed
+                   for label in requested)
+            or not model.cfg.humanoid_body_template_sha256
+        ):
+            raise ValueError("BUSTED_HUMANOID_STUDIO_AUXILIARY_CONTROL_INVALID")
+        requested=tuple(requested)
     construction = run_uncalibrated_two_image_neural_scene_v1(
         raw_cas_bytes=raw,
         expected_raw_cas_sha256=source["content_sha256"],
@@ -504,6 +603,8 @@ def execute_rss_vnext_shape_capability_v4(
         max_topology_tokens=metadata.get("maximum_new_tokens"),
         hybrid_open_policy=hybrid_open_policy,
         hybrid_signed_layer=hybrid_signed_layer,
+        **({"requested_auxiliary_labels":requested}
+           if requested is not None else {}),
     )
     if (
         construction.source.source_binding_sha256

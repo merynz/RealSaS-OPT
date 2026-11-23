@@ -90,10 +90,25 @@ def _load_config(value: Any) -> RSSvNextConfig:
     payload["tessa"] = _exact_config(
         TESSAStructuralizerConfigV3, payload["tessa"], "RSS_VNEXT_CHECKPOINT_TESSA_CONFIG"
     )
-    for key in ("semantic_role_names", "skin_fsq_levels"):
+    for key in (
+        "semantic_role_names", "skin_fsq_levels",
+        "humanoid_auxiliary_class_labels",
+        "humanoid_auxiliary_class_kinds",
+        "humanoid_body_template_joint_names",
+        "humanoid_body_template_parents",
+    ):
         if not isinstance(payload[key], (list, tuple)):
             raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_SEQUENCE_INVALID")
         payload[key] = tuple(payload[key])
+    template_xyz=payload["humanoid_body_template_reference_xyz"]
+    if not isinstance(template_xyz,(list,tuple)) or any(
+        not isinstance(row,(list,tuple)) or len(row)!=3
+        for row in template_xyz
+    ):
+        raise RuntimeError("RSS_VNEXT_CHECKPOINT_BODY_TEMPLATE_XYZ_SEQUENCE")
+    payload["humanoid_body_template_reference_xyz"]=tuple(
+        tuple(row) for row in template_xyz
+    )
     cfg = RSSvNextConfig(**payload)
     try:
         cfg.validate()

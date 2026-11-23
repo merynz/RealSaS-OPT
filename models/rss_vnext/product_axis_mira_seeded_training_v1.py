@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from models.axis.rig_program_model_v6 import (
     AXISSequenceV6, AXIS_V6_PRODUCT_ARCHITECTURE_ID,
     qualified_axis_rig_skin_sequence_loss_v6, RigTokenKindV6,
+    conditioned_axis_body_prefix_v1,
 )
 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import (
     RIG_CONSTRAINT_OPERATOR_IDS_V1,
@@ -39,26 +40,53 @@ from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
 from .axis_mechanical_chain_partition_v1 import assert_qualified_chain_partition_matches_axis_v1
 from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
+from .humanoid_auxiliary_chain_owner_v1 import (
+    qualified_humanoid_part_category_loss_v1,
+)
+from .humanoid_body_template_alignment_v1 import (
+    qualified_body_alignment_losses_v1,
+)
+from .humanoid_tailorrig_geodesic_skin_v1 import (
+    axis_joint_rest_from_sequence_v1,
+)
 
 
 @dataclass(frozen=True)
 class ProductSeededAXISMIRAWeightsV1:
     axis_program: float = 0.
     source_skin: float = 0.
+    source_skin_kl: float = 0. # source KL on PRE-topK distribution, not hard zeroes
     posed_surface: float = 0.
     dynamic_surface: float = 0.
     hard_skin: float = 0.
     chain_skin: float = 0.  # source-qualified joint->chain partition; no named ontology
+    humanoid_aux_semantic: float = 0.  # final M* vertex labels, taxonomy-pinned
+    humanoid_body_alignment: float = 0.  # source-aligned template positions/projection
+    humanoid_aux_joint_owner: float = 0.  # native category->aux joint proof
+    humanoid_aux_part_category: float = 0.  # native class -> causal CHAIN/PART
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
                for v in asdict(self).values()):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
         if (
-            (self.source_skin>0 or self.posed_surface>0
-             or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0)
+            (self.source_skin>0 or self.source_skin_kl>0 or self.posed_surface>0
+             or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
+             or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
+             or self.humanoid_aux_joint_owner>0)
             and self.axis_program<=0
-        ) or (self.dynamic_surface>0 and self.posed_surface<=0):
+        ) or (self.dynamic_surface>0 and self.posed_surface<=0) or (
+            self.source_skin_kl>0 and self.source_skin<=0
+        ) or (
+            self.humanoid_aux_joint_owner>0 and (
+                self.humanoid_aux_semantic<=0 or self.chain_skin<=0
+            )
+        ) or (
+            self.humanoid_aux_part_category>0 and (
+                self.humanoid_aux_joint_owner<=0 or self.chain_skin<=0
+            )
+        ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
 
     @property
@@ -80,6 +108,117 @@ class ProductSeededAXISMIRAResultV1:
     authority: str = "SOURCE_NATIVE_RIG_POSE_LOSS_ONLY_NOT_MODEL_RELEASE"
     # Actual predicted SAME-M* posed vertices, never source/teacher XYZ.
     predicted_posed_vertices: Tensor | None = None
+    humanoid_aux_semantic: Tensor | None = None
+    eligible_humanoid_semantic_vertices: int = 0
+    humanoid_body_alignment: Tensor | None = None
+    eligible_body_joints: int = 0
+    humanoid_aux_joint_owner: Tensor | None = None
+    source_skin_kl: Tensor | None = None
+    eligible_source_skin_kl_vertices: int = 0
+    eligible_auxiliary_owner_joints: int = 0
+    humanoid_aux_part_category: Tensor | None = None
+    eligible_auxiliary_owner_parts: int = 0
+
+
+def sparse_qualified_humanoid_axis_weights_v1(
+    weights: ProductSeededAXISMIRAWeightsV1, *, batch, teacher,
+) -> ProductSeededAXISMIRAWeightsV1:
+    """Mask only ABSENT native teacher families on a sparse real cohort.
+
+    A partially populated family, invalid receipt, or source that claims
+    independent evidence without the matching loss is never downgraded.
+    Per-asset omission means UNKNOWN, not zero/negative supervision.
+    Global objective/optimizer identity remains fixed across steps.
+    """
+    from dataclasses import replace
+
+    weights.validate()
+    if batch.axis_teacher_sequence is None:
+        if batch.axis_teacher_admission_key:
+            raise ValueError("RSS_VNEXT_SPARSE_AXIS_PARTIAL_SEQUENCE")
+        return ProductSeededAXISMIRAWeightsV1()
+
+    def present(*fields) -> bool:
+        values=[getattr(batch,field,None) for field in fields]
+        flags=[v is not None and v!="" if isinstance(v,str) else v is not None
+               for v in values]
+        if any(flags) and not all(flags):
+            raise ValueError(
+                "RSS_VNEXT_SPARSE_SOURCE_PARTIAL_FAMILY:"+",".join(fields)
+            )
+        return all(flags)
+
+    body=present(
+        "source_humanoid_body_joint_xyz",
+        "source_humanoid_body_joint_mask",
+        "source_humanoid_body_admission_key",
+    )
+    semantic=present(
+        "source_humanoid_vertex_label_ids",
+        "source_humanoid_vertex_label_mask",
+        "source_humanoid_semantic_admission_key",
+    )
+    aux_owner=present(
+        "source_humanoid_aux_joint_label_ids",
+        "source_humanoid_aux_joint_mask",
+        "source_humanoid_aux_joint_admission_key",
+    )
+    chain=present(
+        "axis_chain_joint_ids","axis_chain_vertex_mask",
+        "axis_chain_teacher_admission_key",
+    )
+    # Qualified-source receipt validation still occurs in the real objective.
+    # Presence here is only an efficiency/sparsity policy, never an admission.
+    pose=(
+        teacher.native_pose_transport is not None
+        and teacher.native_dynamic_importance is not None
+        and teacher.native_dynamic_importance.source_absolute_g3_within_limits
+        and all(getattr(teacher,name,None) is not None for name in (
+            "source_candidate_skin","source_candidate_posed",
+            "source_pose_matrices","source_pose_mask",
+        ))
+    )
+    skin=(teacher.native_skin_transport is not None or pose)
+    # A source AXIS sequence that includes pinned FSQ skin code IDs cannot
+    # certify itself as an independent native-skin teacher. E3-E5 requires
+    # native skin truth for these IDs; "rig-only" remains a separate older
+    # research profile where the global skin coefficients are zero.
+    if not skin and any(x>0 for x in (
+        weights.source_skin,weights.source_skin_kl,weights.hard_skin,
+        weights.chain_skin,weights.posed_surface,
+    )):
+        raise ValueError("RSS_VNEXT_SPARSE_AXIS_SKIN_CODE_NATIVE_TRUTH_MISSING")
+    if chain and not skin:
+        raise ValueError("RSS_VNEXT_SPARSE_CHAIN_WITHOUT_NATIVE_SKIN")
+    if aux_owner and not (chain and semantic):
+        raise ValueError("RSS_VNEXT_SPARSE_AUX_OWNER_NEEDS_CHAIN_AND_SEMANTIC")
+    if weights.humanoid_aux_joint_owner<=0 and aux_owner:
+        raise ValueError("RSS_VNEXT_SPARSE_AUX_OWNER_SOURCE_UNCONSUMED")
+    local=replace(
+        weights,
+        source_skin=weights.source_skin if skin else 0.,
+        source_skin_kl=weights.source_skin_kl if skin else 0.,
+        hard_skin=weights.hard_skin if skin else 0.,
+        chain_skin=weights.chain_skin if chain and skin else 0.,
+        posed_surface=weights.posed_surface if pose else 0.,
+        dynamic_surface=weights.dynamic_surface if pose else 0.,
+        humanoid_body_alignment=(
+            weights.humanoid_body_alignment if body else 0.
+        ),
+        humanoid_aux_semantic=(
+            weights.humanoid_aux_semantic if semantic else 0.
+        ),
+        humanoid_aux_joint_owner=(
+            weights.humanoid_aux_joint_owner
+            if aux_owner and chain and semantic and skin else 0.
+        ),
+        humanoid_aux_part_category=(
+            weights.humanoid_aux_part_category
+            if aux_owner and chain and semantic and skin else 0.
+        ),
+    )
+    local.validate()
+    return local
 
 
 def product_seeded_axis_mira_objective_v1(
@@ -95,6 +234,9 @@ def product_seeded_axis_mira_objective_v1(
     tensor_digest,
     axis_sequence_digest,
     frozen_codec_digest,
+    trusted_humanoid_semantic_registry: Mapping[str,Mapping[str,object]] | None = None,
+    trusted_humanoid_body_registry: Mapping[str,Mapping[str,object]] | None = None,
+    trusted_humanoid_joint_owner_registry: Mapping[str,Mapping[str,object]] | None = None,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -103,6 +245,36 @@ def product_seeded_axis_mira_objective_v1(
     )
     if weights.chain_skin<=0 and any(x is not None and x!='' if isinstance(x,str) else x is not None for x in chain_fields):
         raise ValueError("RSS_VNEXT_CHAIN_TEACHER_DISABLED_BUT_PRESENT")
+    humanoid_fields = (
+        getattr(batch, "source_humanoid_vertex_label_ids", None),
+        getattr(batch, "source_humanoid_vertex_label_mask", None),
+        getattr(batch, "source_humanoid_semantic_admission_key", ""),
+    )
+    if weights.humanoid_aux_semantic <= 0 and any(
+        x is not None and x != "" if isinstance(x,str) else x is not None
+        for x in humanoid_fields
+    ):
+        raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_TEACHER_DISABLED_BUT_PRESENT")
+    body_fields = (
+        getattr(batch, "source_humanoid_body_joint_xyz", None),
+        getattr(batch, "source_humanoid_body_joint_mask", None),
+        getattr(batch, "source_humanoid_body_admission_key", ""),
+    )
+    if weights.humanoid_body_alignment <= 0 and any(
+        x is not None and x != "" if isinstance(x,str) else x is not None
+        for x in body_fields
+    ):
+        raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEACHER_DISABLED_BUT_PRESENT")
+    aux_joint_owner_fields = (
+        getattr(batch,"source_humanoid_aux_joint_label_ids",None),
+        getattr(batch,"source_humanoid_aux_joint_mask",None),
+        getattr(batch,"source_humanoid_aux_joint_admission_key",""),
+    )
+    if weights.humanoid_aux_joint_owner<=0 and any(
+        x is not None and x!="" if isinstance(x,str) else x is not None
+        for x in aux_joint_owner_fields
+    ):
+        raise ValueError("RSS_VNEXT_AUX_JOINT_OWNER_TEACHER_DISABLED_BUT_PRESENT")
     if not weights.enabled:
         if batch.axis_teacher_sequence is not None or batch.axis_teacher_admission_key:
             raise ValueError("RSS_VNEXT_SEEDED_AXIS_UNCONSUMED_SOURCE_TRUTH")
@@ -172,6 +344,25 @@ def product_seeded_axis_mira_objective_v1(
         or not bool(torch.isfinite(structural_memory).all())
     ):
         raise ValueError("RSS_VNEXT_SEEDED_AXIS_STRUCTURAL_MEMORY_INVALID")
+    # The loss-only native source JOINT coordinates must not be fed back
+    # into the causal teacher-forced model as "known" body positions.
+    # Predict body positions on final M*, quantize them exactly as in
+    # free-running generate_events(), then use that prefix for EVERY
+    # AXIS/MIRA/auxiliary forward in this training batch.
+    learned_body_prediction = None
+    if getattr(model,"humanoid_body_aligner",None) is not None:
+        learned_body_prediction=model.humanoid_body_aligner(
+            vertex_xyz=mesh.rest_vertices_iris,
+            vertex_features=mesh.local_features,
+        )
+        model_sequence=conditioned_axis_body_prefix_v1(
+            seq,
+            aligned_body_joint_xyz=learned_body_prediction.aligned_joint_xyz,
+            template_parents=learned_body_prediction.parents,
+            config=model.axis.config,
+        )
+    else:
+        model_sequence=seq
     memory=model._control_memory(state,structural_memory,mesh)
     axis_loss,axis_parts=qualified_axis_rig_skin_sequence_loss_v6(
         model.axis,memory,seq,
@@ -199,14 +390,174 @@ def product_seeded_axis_mira_objective_v1(
             row.get("source_joint_dof_qualification_status")
                 == "QUALIFIED_SOURCE_JOINT_DOF_LIMITS"
         ),
+        locked_body_template_parents=(
+            model.humanoid_body_aligner.template.parents
+            if model.humanoid_body_aligner is not None else None
+        ),
+        body_conditioning_sequence=(
+            model_sequence
+            if model.humanoid_body_aligner is not None else None
+        ),
     )
     total=weights.axis_program*axis_loss
+    body_alignment_loss = None
+    eligible_body_joints = 0
+    if weights.humanoid_body_alignment>0:
+        xyz,mask,key=body_fields
+        aligner=getattr(model,"humanoid_body_aligner",None)
+        if (
+            aligner is None or not isinstance(xyz,Tensor)
+            or not isinstance(mask,Tensor) or not isinstance(key,str)
+            or not key or not isinstance(trusted_humanoid_body_registry,Mapping)
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_SOURCE_OR_ALIGNER_MISSING")
+        template=aligner.template
+        joint_positions=torch.where(
+            seq.kind_ids[0]==int(RigTokenKindV6.JOINT)
+        )[0]
+        if (
+            joint_positions.numel()<template.joint_count
+            or tuple(int(i) for i in seq.pointer_a[
+                0,joint_positions[:template.joint_count]
+            ].tolist())!=template.parents
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_SOURCE_TEMPLATE_TOPOLOGY")
+        binding=trusted_humanoid_body_registry.get(key)
+        expected={
+            "admission_status":"QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_MSTAR",
+            "dataset_manifest_sha256":dataset_manifest_sha256,
+            "source_qualification_key":batch.source_qualification_key,
+            "source_asset_sha256":teacher.source_asset_sha256,
+            "mstar_topology_address_sha256":
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "template_sha256":template.template_sha256,
+            "axis_teacher_sequence_sha256":axis_sequence_digest(seq),
+            "source_body_joint_xyz_sha256":tensor_digest(xyz),
+            "source_body_joint_mask_sha256":tensor_digest(mask),
+            "source_teacher_is_loss_only":True,
+            "body_teacher_source":"INDEPENDENT_REVIEWED_NATIVE_JOINTS",
+        }
+        if not isinstance(binding,Mapping) or any(
+            binding.get(name)!=value for name,value in expected.items()
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_RECEIPT_DRIFT")
+        if learned_body_prediction is None:
+            raise RuntimeError("RSS_VNEXT_HUMANOID_BODY_MODEL_PREDICTION_MISSING")
+        body_prediction=learned_body_prediction
+        body_losses=qualified_body_alignment_losses_v1(
+            body_prediction, source_body_joint_xyz=xyz,
+            source_joint_mask=mask,template=template,
+        )
+        body_alignment_loss=body_losses["total"]
+        eligible_body_joints=int(mask.sum().item())
+        total=total+weights.humanoid_body_alignment*body_alignment_loss
+    aux_joint_owner_loss=None
+    aux_part_category_loss=None
+    eligible_aux_part_categories=0
+    eligible_aux_joint_owners=0
+    if weights.humanoid_aux_joint_owner>0:
+        joint_ids,joint_mask,joint_key=aux_joint_owner_fields
+        ownership_head=getattr(model,"humanoid_auxiliary_joint_owner",None)
+        if (
+            ownership_head is None
+            or not isinstance(joint_ids,Tensor)
+            or not isinstance(joint_mask,Tensor)
+            or not isinstance(joint_key,str) or not joint_key
+            or not isinstance(trusted_humanoid_joint_owner_registry,Mapping)
+            or not part_qualified
+        ):
+            raise ValueError("RSS_VNEXT_AUX_OWNER_SOURCE_OR_PART_GRAPH_MISSING")
+        owner_receipt=trusted_humanoid_joint_owner_registry.get(joint_key)
+        expected_owner={
+            "admission_status":"QUALIFIED_SOURCE_NATIVE_AUX_JOINT_SEMANTIC",
+            "dataset_manifest_sha256":dataset_manifest_sha256,
+            "source_qualification_key":batch.source_qualification_key,
+            "source_asset_sha256":teacher.source_asset_sha256,
+            "mstar_topology_address_sha256":
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "taxonomy_sha256":model.cfg.humanoid_auxiliary_taxonomy_sha256,
+            "axis_teacher_sequence_sha256":axis_sequence_digest(seq),
+            "native_joint_labels_sha256":tensor_digest(joint_ids),
+            "native_joint_mask_sha256":tensor_digest(joint_mask),
+            "source_teacher_is_loss_only":True,
+            "semantic_label_authority":"REVIEWED_NATIVE_AUXILIARY_JOINT",
+            "mechanical_part_graph_qualified":True,
+        }
+        if not isinstance(owner_receipt,Mapping) or any(
+            owner_receipt.get(k)!=v for k,v in expected_owner.items()
+        ):
+            raise ValueError("RSS_VNEXT_AUX_OWNER_SOURCE_RECEIPT_DRIFT")
+        owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
+            mesh=mesh,axis_hidden=model.axis(
+                memory,model_sequence
+            )["hidden"],rig_sequence=model_sequence,
+        )
+        if owner_pred is None:
+            raise ValueError("RSS_VNEXT_AUX_OWNER_PREDICTION_MISSING")
+        aux_joint_owner_loss=ownership_head.qualified_joint_label_loss(
+            owner_pred,
+            source_auxiliary_joint_category_ids=joint_ids,
+            source_auxiliary_joint_mask=joint_mask,
+        )
+        eligible_aux_joint_owners=int(joint_mask.sum().item())
+        total=total+weights.humanoid_aux_joint_owner*aux_joint_owner_loss
+        if weights.humanoid_aux_part_category>0:
+            qualified_part=qualified_humanoid_part_category_loss_v1(
+                category_logits=owner_pred.category_logits,
+                source_joint_category_ids=joint_ids,
+                source_joint_category_mask=joint_mask,
+                part_graph=decode_axis_mechanical_part_graph_v1(seq),
+                body_joint_count=model.humanoid_body_aligner.template.joint_count,
+                category_count=ownership_head.category_count,
+            )
+            aux_part_category_loss=qualified_part.loss
+            eligible_aux_part_categories=qualified_part.qualified_part_count
+            total=total+(
+                weights.humanoid_aux_part_category*aux_part_category_loss
+            )
+    humanoid_semantic_loss = None
+    eligible_humanoid_vertices = 0
+    if weights.humanoid_aux_semantic > 0:
+        labels,mask,key = humanoid_fields
+        head = getattr(model, "humanoid_semantic_auxiliary", None)
+        if (
+            head is None or not isinstance(labels, Tensor)
+            or not isinstance(mask, Tensor) or not isinstance(key,str)
+            or not key or not isinstance(trusted_humanoid_semantic_registry,Mapping)
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_SOURCE_OR_HEAD_MISSING")
+        row = trusted_humanoid_semantic_registry.get(key)
+        expected = {
+            "admission_status": "QUALIFIED_SOURCE_NATIVE_VERTEX_SEMANTIC_MSTAR",
+            "dataset_manifest_sha256": dataset_manifest_sha256,
+            "source_qualification_key": batch.source_qualification_key,
+            "source_asset_sha256": teacher.source_asset_sha256,
+            "mstar_topology_address_sha256":
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "taxonomy_sha256": head.taxonomy_sha256,
+            "vertex_label_sha256": tensor_digest(labels),
+            "vertex_mask_sha256": tensor_digest(mask),
+            "source_teacher_is_loss_only": True,
+            "semantic_label_authority": "INDEPENDENT_REVIEWED_NATIVE_VERTEX",
+        }
+        if not isinstance(row,Mapping) or any(
+            row.get(name) != value for name,value in expected.items()
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_RECEIPT_DRIFT")
+        prediction = head(mesh.local_features)
+        humanoid_semantic_loss = head.source_qualified_loss(
+            prediction, labels, mask,
+        )
+        eligible_humanoid_vertices = int(mask.sum().item())
+        total = total + weights.humanoid_aux_semantic * humanoid_semantic_loss
     skin_loss=pose_loss=dynamic_loss=hard_loss=chain_loss=None
+    source_skin_kl_loss=None
+    source_skin_kl_vertices=0
     pose_count=0
     predicted_posed_vertices=None
     chain_count=0
     needs_skin=any(v>0 for v in (
-        weights.source_skin,weights.posed_surface,
+        weights.source_skin,weights.source_skin_kl,weights.posed_surface,
         weights.dynamic_surface,weights.hard_skin,weights.chain_skin,
     ))
     if needs_skin:
@@ -275,12 +626,18 @@ def product_seeded_axis_mira_objective_v1(
             source_skin=teacher.source_candidate_skin
         else:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_SKIN_SUPPORT_REQUIRED")
-        controls=model.axis(memory,seq)
-        skin,valid,joint_state=model.mira(
+        controls=model.axis(memory,model_sequence)
+        skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
-            controls["hidden"],controls["skin_code_logits"],seq,
-            vertex_normals=mesh.normals,
+            controls["hidden"],controls["skin_code_logits"],model_sequence,
+            vertex_normals=mesh.normals,faces=mesh.faces,
+            return_dense_weights=weights.source_skin_kl>0,
         )
+        if weights.source_skin_kl>0:
+            skin,valid,joint_state,dense_skin=skin_output
+        else:
+            skin,valid,joint_state=skin_output
+            dense_skin=None
         if (
             skin.shape!=source_skin.shape
             or valid.shape[0]!=1
@@ -324,6 +681,31 @@ def product_seeded_axis_mira_objective_v1(
         if weights.source_skin>0:
             skin_loss=F.smooth_l1_loss(skin,source_skin)
             total=total+weights.source_skin*skin_loss
+        if weights.source_skin_kl>0:
+            if dense_skin is None or dense_skin.shape!=source_skin.shape:
+                raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_DENSE_DOMAIN_REQUIRED")
+            if (
+                bool((source_skin<0).any())
+                or not bool(torch.allclose(
+                    source_skin.sum(dim=-1),
+                    torch.ones_like(source_skin[...,0]),atol=1.e-4,rtol=0.,
+                ))
+            ):
+                raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_SOURCE_SIMPLEX")
+            eps=1.e-8
+            source_prob=source_skin.clamp_min(0.)
+            pred_prob=dense_skin.clamp_min(eps)
+            # KL(W_source || W_student), averaged per true final-M* vertex.
+            # UNKNOWN unlabeled semantic classes do not supply zero weights:
+            # this objective uses only independent source-native skin truth.
+            kl=(source_prob*(
+                source_prob.clamp_min(eps).log()-pred_prob.log()
+            )).sum(dim=-1).mean()
+            if not bool(torch.isfinite(kl)):
+                raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_NONFINITE")
+            source_skin_kl_loss=kl
+            source_skin_kl_vertices=int(source_skin.shape[1])
+            total=total+weights.source_skin_kl*source_skin_kl_loss
         if weights.posed_surface>0:
             posed=posed_lbs_from_joint_matrices(
                 mesh.rest_vertices_iris,skin,teacher.source_pose_matrices,
@@ -374,10 +756,21 @@ def product_seeded_axis_mira_objective_v1(
             ids=controls["skin_code_logits"][0,pos-1].argmax(dim=-1).reshape(
                 1,joints,model.cfg.skin_tokens_per_joint,
             )
+            geo_xyz=None
+            geo_parents=None
+            if model.mira.tailorrig_hierarchical is not None:
+                position,parents=axis_joint_rest_from_sequence_v1(
+                    model_sequence,model.cfg.axis_config(),
+                )
+                geo_xyz=position[None]
+                geo_parents=torch.tensor(
+                    parents,dtype=torch.long,device=position.device,
+                )[None]
             hard=model.mira.decode_discrete_skin_v1(
                 mesh.mechanics_local_features,mesh.rest_vertices_iris,
                 joint_state[:,:joints],ids,vertex_normals=mesh.normals,
-                joint_group_ids=axis_joint_group_ids_v1(seq)[None],
+                joint_group_ids=axis_joint_group_ids_v1(model_sequence)[None],
+                faces=mesh.faces,joint_xyz=geo_xyz,joint_parents=geo_parents,
             )
             if hard.shape!=source_skin.shape:
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_MIRA_HARD_SKIN_SHAPE")
@@ -391,11 +784,22 @@ def product_seeded_axis_mira_objective_v1(
         eligible_pose_faces=pose_count,
         chain_skin=chain_loss,eligible_chain_vertices=chain_count,
         predicted_posed_vertices=predicted_posed_vertices,
+        humanoid_aux_semantic=humanoid_semantic_loss,
+        eligible_humanoid_semantic_vertices=eligible_humanoid_vertices,
+        humanoid_body_alignment=body_alignment_loss,
+        eligible_body_joints=eligible_body_joints,
+        humanoid_aux_joint_owner=aux_joint_owner_loss,
+        eligible_auxiliary_owner_joints=eligible_aux_joint_owners,
+        humanoid_aux_part_category=aux_part_category_loss,
+        eligible_auxiliary_owner_parts=eligible_aux_part_categories,
+        source_skin_kl=source_skin_kl_loss,
+        eligible_source_skin_kl_vertices=source_skin_kl_vertices,
     )
 
 
 __all__=[
     "ProductSeededAXISMIRAWeightsV1",
     "ProductSeededAXISMIRAResultV1",
+    "sparse_qualified_humanoid_axis_weights_v1",
     "product_seeded_axis_mira_objective_v1",
 ]

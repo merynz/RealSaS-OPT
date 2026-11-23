@@ -76,6 +76,7 @@ from models.iris.vnext.flexicubes_v1 import symmetric_surface_chamfer_v1
 from models.axis.rig_program_model_v6 import (
     AXISSequenceV6, AXIS_V6_PRODUCT_ARCHITECTURE_ID,
     qualified_axis_rig_skin_sequence_loss_v6, RigTokenKindV6,
+    conditioned_axis_body_prefix_v1,
 )
 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
 from .training_seeded_tessa_v1 import (
@@ -108,6 +109,7 @@ from .product_semantic_supervision_v1 import (
 from .product_axis_mira_seeded_training_v1 import (
     ProductSeededAXISMIRAWeightsV1,
     product_seeded_axis_mira_objective_v1,
+    sparse_qualified_humanoid_axis_weights_v1,
 )
 from .product_multitask_gradient_control_v1 import (
     ProductMultitaskGradientPolicyV1,
@@ -206,6 +208,21 @@ class RSSvNextStructuralTrainingBatch:
     axis_chain_joint_ids: Tensor | None = None  # [J] aligned to native AXIS order
     axis_chain_vertex_mask: Tensor | None = None  # [1,V] exact final M* vertex order
     axis_chain_teacher_admission_key: str = ""
+    # Source-qualified, exact final TESSA M* anatomical/auxiliary vertex IDs.
+    # -1 means UNKNOWN, never supervised as a negative/real class.
+    source_humanoid_vertex_label_ids: Tensor | None = None  # [1,V] long
+    source_humanoid_vertex_label_mask: Tensor | None = None  # [1,V] bool
+    source_humanoid_semantic_admission_key: str = ""
+    # Independently reviewed source-native humanoid BODY joint positions
+    # aligned to EXACT final student M* and frozen template joint order.
+    source_humanoid_body_joint_xyz: Tensor | None = None  # [1,J,3]
+    source_humanoid_body_joint_mask: Tensor | None = None # [1,J] bool
+    source_humanoid_body_admission_key: str = ""
+    # Reviewed auxiliary joint semantic labels in exact AXIS joint order,
+    # with independent real mechanical PART and M* identity receipts.
+    source_humanoid_aux_joint_label_ids: Tensor | None = None  # [1,J] long
+    source_humanoid_aux_joint_mask: Tensor | None = None   # [1,J] bool
+    source_humanoid_aux_joint_admission_key: str = ""
     # Independent source-native, LBS-qualified pose surface samples in the
     # exact matched TESSA mesh/AXIS joint domain; never generated-view truth.
     axis_pose_joint_skin_matrices: Tensor | None = None  # [1,P,J,4,4]
@@ -274,6 +291,9 @@ class RSSvNextStructuralTrainingBatch:
     # A genuinely OPEN last layer cannot be assigned a signed-solid key.
     # Present only when the final seeded M* is joint signed/open.
     product_hybrid_open_source_admission_key: str = ""
+    # v2 only: one native-authoritative OPEN receipt per independently
+    # audited source layer. Keys are teacher-side; model slots stay exchangeable.
+    product_hybrid_open_source_admission_keys: tuple[str, ...] = ()
     source_qualification_key: str = ""
     admission_status: str = ""
 
@@ -530,6 +550,9 @@ class RSSvNextStructuralTrainer:
         trusted_typed_relation_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_axis_teacher_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_chain_teacher_registry: Mapping[str, Mapping[str, object]] | None = None,
+        trusted_humanoid_semantic_registry: Mapping[str, Mapping[str, object]] | None = None,
+        trusted_humanoid_body_registry: Mapping[str, Mapping[str, object]] | None = None,
+        trusted_humanoid_joint_owner_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_native_skin_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_axis_pose_registry: Mapping[str, Mapping[str, object]] | None = None,
         trusted_anchor_face_registry: Mapping[str, Mapping[str, object]] | None = None,
@@ -654,6 +677,35 @@ class RSSvNextStructuralTrainer:
         if not isinstance(product_axis_mira_weights,ProductSeededAXISMIRAWeightsV1):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_POLICY")
         product_axis_mira_weights.validate()
+        # An enabled loss without an optimizer-owned, unfrozen module is NOT
+        # training. Verify at construction, before accepting a source batch.
+        # A fresh E-phase optimizer must be constructed after phase activation.
+        optimizer_ids={
+            id(parameter) for group in optimizer.param_groups
+            for parameter in group["params"]
+        }
+        for coefficient,module_name in (
+            (product_axis_mira_weights.humanoid_body_alignment,"humanoid_body_aligner"),
+            (product_axis_mira_weights.humanoid_aux_semantic,"humanoid_semantic_auxiliary"),
+            (product_axis_mira_weights.humanoid_aux_joint_owner,"humanoid_auxiliary_joint_owner"),
+        ):
+            if coefficient>0:
+                owner=getattr(model,module_name,None)
+                if owner is None or not any(
+                    parameter.requires_grad and id(parameter) in optimizer_ids
+                    for parameter in owner.parameters()
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_HUMANOID_SUPERVISION_OPTIMIZER_OWNER_MISSING:"
+                        +module_name
+                    )
+        if product_axis_mira_weights.humanoid_body_alignment>0:
+            bridge=getattr(model,"body_aligned_xyz_to_control",None)
+            if bridge is None or not any(
+                p.requires_grad and id(p) in optimizer_ids
+                for p in bridge.parameters()
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_CONTROL_BRIDGE_FROZEN")
         product_mstar_pose_raster_loss_weights.validate()
         if (
             type(product_open_pin_vertex_weight) not in (int,float)
@@ -733,8 +785,85 @@ class RSSvNextStructuralTrainer:
             native_control_intervention_weight=product_native_control_intervention_weight,
             open_pin_vertex_weight=product_open_pin_vertex_weight,
         )
+        if (
+            product_seeded_owner_policy is not None
+            and model.cfg.humanoid_body_template_sha256
+            and product_curriculum.stage in (
+                "AXIS_MIRA_MSTAR_BINDING",
+                "SOURCE_POSED_CONSEQUENCE",
+                "FULL_SHARED_H_FINETUNE",
+            )
+        ):
+            # Prevent bypassing the *live* pilot launcher by constructing
+            # RSSvNextStructuralTrainer directly with generic weights.
+            # Research/no-owner experiments remain separately testable.
+            from .humanoid_tailorrig_calibration_v1 import (
+                select_humanoid_production_e_profile_v1,
+            )
+            pinned_profile=select_humanoid_production_e_profile_v1(
+                model.cfg,product_curriculum.stage,
+            )
+            if (
+                product_axis_mira_weights!=pinned_profile.axis_mira
+                or not allow_sparse_qualified_source_batches
+            ):
+                raise ValueError(
+                    "BUSTED_HUMANOID_V1_DIRECT_TRAINER_PROFILE_BYPASS"
+                )
+            if product_curriculum.stage=="FULL_SHARED_H_FINETUNE" and (
+                product_semantic_weights!=ProductSemanticWeightsV1(
+                    patch_axes=0.5,surface_roles=1.,
+                )
+                or product_graphics_rgb_weight!=1.
+                or product_joint_ray_weight!=1.
+            ):
+                raise ValueError(
+                    "BUSTED_HUMANOID_V1_DIRECT_E5_STDGEN_BYPASS"
+                )
         if product_axis_mira_weights.chain_skin>0 and not trusted_chain_teacher_registry:
             raise ValueError("RSS_VNEXT_CHAIN_SKIN_REQUIRES_SOURCE_NATIVE_REGISTRY")
+        if product_axis_mira_weights.humanoid_aux_semantic>0:
+            if (
+                not seeded_mode
+                or not trusted_humanoid_semantic_registry
+                or getattr(model, "humanoid_semantic_auxiliary", None) is None
+                or not model.cfg.humanoid_auxiliary_taxonomy_sha256
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_TRAINING_REGISTRY_REQUIRED")
+        elif trusted_humanoid_semantic_registry:
+            raise ValueError("RSS_VNEXT_HUMANOID_SEMANTIC_UNUSED_SOURCE_REGISTRY")
+        if product_axis_mira_weights.humanoid_body_alignment>0:
+            if (
+                not seeded_mode
+                or not trusted_humanoid_body_registry
+                or getattr(model, "humanoid_body_aligner", None) is None
+                or not model.cfg.humanoid_body_template_sha256
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_TRAINING_REGISTRY_REQUIRED")
+        elif trusted_humanoid_body_registry:
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_UNUSED_SOURCE_REGISTRY")
+        if product_axis_mira_weights.humanoid_aux_joint_owner>0:
+            if (
+                not seeded_mode
+                or not trusted_humanoid_joint_owner_registry
+                or getattr(model,"humanoid_auxiliary_joint_owner",None) is None
+                or product_axis_mira_weights.chain_skin<=0
+                or not trusted_chain_teacher_registry
+                or model.cfg.axis_mechanical_part_policy
+                   !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_AUX_OWNER_TRAINING_REQUIREMENTS")
+        elif trusted_humanoid_joint_owner_registry:
+            raise ValueError("RSS_VNEXT_HUMANOID_AUX_OWNER_UNUSED_REGISTRY")
+        # Never emit a locked humanoid body program using untrained
+        # alignment parameters. The source must teach this representation
+        # before AXIS may learn its causal continuation in this profile.
+        if (
+            product_axis_mira_weights.axis_program>0
+            and getattr(model,"humanoid_body_aligner",None) is not None
+            and product_axis_mira_weights.humanoid_body_alignment<=0
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_BODY_ALIGNMENT_REQUIRED_WITH_AXIS")
         if product_axis_mira_weights.enabled and (
             not seeded_mode or not trusted_axis_teacher_registry
             or axis_training_policy!="PRODUCT_MESH_MATCHED_REQUIRED"
@@ -946,6 +1075,48 @@ class RSSvNextStructuralTrainer:
         self.product_semantic_weights = product_semantic_weights
         self.product_semantic_active = semantic_active
         self.product_axis_mira_weights = product_axis_mira_weights
+        joint_owner_snapshot={
+            str(k):dict(v) for k,v in
+            (trusted_humanoid_joint_owner_registry or {}).items()
+        }
+        self.trusted_humanoid_joint_owner_registry=MappingProxyType({
+            k:MappingProxyType(v) for k,v in joint_owner_snapshot.items()
+        })
+        self.humanoid_joint_owner_registry_sha256=(
+            hashlib.sha256(json.dumps(
+                joint_owner_snapshot,sort_keys=True,
+                separators=(",",":"),allow_nan=False,
+            ).encode("utf8")).hexdigest()
+            if product_axis_mira_weights.humanoid_aux_joint_owner>0 else ""
+        )
+        body_snapshot = {
+            str(key): dict(value)
+            for key,value in (trusted_humanoid_body_registry or {}).items()
+        }
+        self.trusted_humanoid_body_registry = MappingProxyType({
+            key: MappingProxyType(value) for key,value in body_snapshot.items()
+        })
+        self.humanoid_body_registry_sha256=(
+            hashlib.sha256(json.dumps(
+                body_snapshot,sort_keys=True,separators=(",",":"),allow_nan=False
+            ).encode("utf8")).hexdigest()
+            if product_axis_mira_weights.humanoid_body_alignment>0 else ""
+        )
+        humanoid_semantic_snapshot = {
+            str(key): dict(value)
+            for key,value in (trusted_humanoid_semantic_registry or {}).items()
+        }
+        self.trusted_humanoid_semantic_registry = MappingProxyType({
+            key: MappingProxyType(value)
+            for key,value in humanoid_semantic_snapshot.items()
+        })
+        self.humanoid_semantic_registry_sha256 = (
+            hashlib.sha256(json.dumps(
+                humanoid_semantic_snapshot, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf8")).hexdigest()
+            if product_axis_mira_weights.humanoid_aux_semantic>0 else ""
+        )
         self.product_anchor_face_weight = float(product_anchor_face_weight)
         self.allow_sparse_qualified_source_batches = allow_sparse_qualified_source_batches
         component_snapshot = {
@@ -1023,6 +1194,27 @@ class RSSvNextStructuralTrainer:
             **({
                 "product_axis_mira_weights":asdict(self.product_axis_mira_weights),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
+                **({
+                    "humanoid_aux_semantic_taxonomy_sha256":
+                        self.model.cfg.humanoid_auxiliary_taxonomy_sha256,
+                    "humanoid_aux_semantic_registry_sha256":
+                        self.humanoid_semantic_registry_sha256,
+                    "source_vertex_labels_loss_only": True,
+                } if self.product_axis_mira_weights.humanoid_aux_semantic>0 else {}),
+                **({
+                    "humanoid_body_template_sha256":
+                        self.model.cfg.humanoid_body_template_sha256,
+                    "humanoid_body_registry_sha256":
+                        self.humanoid_body_registry_sha256,
+                    "body_joint_source_is_loss_only":True,
+                } if self.product_axis_mira_weights.humanoid_body_alignment>0 else {}),
+                **({
+                    "humanoid_aux_joint_owner_registry_sha256":
+                        self.humanoid_joint_owner_registry_sha256,
+                    "humanoid_aux_joint_owner_taxonomy_sha256":
+                        self.model.cfg.humanoid_auxiliary_taxonomy_sha256,
+                    "aux_category_receipt_requires_native_part_graph":True,
+                } if self.product_axis_mira_weights.humanoid_aux_joint_owner>0 else {}),
             } if self.product_axis_mira_weights.enabled else {}),
             **({
                 "product_hybrid_open_policy":asdict(self.product_hybrid_open_policy),
@@ -2779,8 +2971,10 @@ class RSSvNextStructuralTrainer:
             "product_generation_abi","product_pose_program_sha256",
             "flexicubes_extractor", "flexicubes_layer",
             "flexicubes_layers", "flexicubes_signed_layer_admission_keys",
-            *({"product_hybrid_open_source_admission_key"}
-                if self.product_hybrid_open_policy is not None else set()),
+            *({
+                "product_hybrid_open_source_admission_key",
+                "product_hybrid_open_source_admission_keys",
+            } if self.product_hybrid_open_policy is not None else set()),
             "flexicubes_high_resolution_training",
             "flexicubes_reference_surface_xyz",
             "flexicubes_signed_source_admission_key",
@@ -2795,6 +2989,21 @@ class RSSvNextStructuralTrainer:
                 "axis_chain_joint_ids","axis_chain_vertex_mask",
                 "axis_chain_teacher_admission_key",
             } if self.product_axis_mira_weights.chain_skin>0 else set()),
+            *({
+                "source_humanoid_vertex_label_ids",
+                "source_humanoid_vertex_label_mask",
+                "source_humanoid_semantic_admission_key",
+            } if self.product_axis_mira_weights.humanoid_aux_semantic>0 else set()),
+            *({
+                "source_humanoid_body_joint_xyz",
+                "source_humanoid_body_joint_mask",
+                "source_humanoid_body_admission_key",
+            } if self.product_axis_mira_weights.humanoid_body_alignment>0 else set()),
+            *({
+                "source_humanoid_aux_joint_label_ids",
+                "source_humanoid_aux_joint_mask",
+                "source_humanoid_aux_joint_admission_key",
+            } if self.product_axis_mira_weights.humanoid_aux_joint_owner>0 else set()),
             *({
                 "semantic_patch_target","semantic_patch_mask",
                 "semantic_qualification_key",
@@ -2902,11 +3111,19 @@ class RSSvNextStructuralTrainer:
         layered = batch.flexicubes_layers is not None
         hybrid_mode = self.product_hybrid_open_policy is not None
         schema = self.model.cfg.semantic_role_schema()
+        multi_hybrid = hybrid_mode and layered and len(layers) > 2
         if hybrid_mode and (
-            not layered or len(layers)!=2
-            or layers[-1].name!=self.product_hybrid_open_policy.open_layer_name
-            or tuple(layers[-1].keep_roles)
-                !=self.product_hybrid_open_policy.open_presentation_roles
+            not layered or not 2 <= len(layers) <= 16
+            or any(
+                tuple(spec.keep_roles)
+                != self.product_hybrid_open_policy.open_presentation_roles
+                for spec in layers[1:]
+            )
+            or (multi_hybrid and (
+                self.product_hybrid_open_policy.max_open_components
+                    < len(layers) - 1
+                or self.component_udf_weight <= 0
+            ))
             or teacher.native_face_layer_samples is None
             or teacher.native_open_boundary is None
             or not isinstance(
@@ -2914,13 +3131,14 @@ class RSSvNextStructuralTrainer:
             )
             or not batch.component_udf_source_teacher.independently_complete_inventory
             or batch.component_udf_source_teacher.source_asset_sha256
-                !=teacher.source_asset_sha256
-            or not bool((
+                != teacher.source_asset_sha256
+            or int((
                 batch.component_udf_source_teacher.source_component_open_kind
-                == KIND_OPEN
-            ).any())
+                    == KIND_OPEN
+            ).sum()) < len(layers) - 1
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+
         if (
             not isinstance(layers,tuple)
             or not all(isinstance(v,RSSvNextSemanticLayerSpec) for v in layers)
@@ -2932,44 +3150,47 @@ class RSSvNextStructuralTrainer:
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_TARGET_OR_LAYER_DRIFT")
         if layered:
+            signed_count = 1 if hybrid_mode else len(layers)
+            open_keys = (
+                batch.product_hybrid_open_source_admission_keys
+                if multi_hybrid else
+                ((batch.product_hybrid_open_source_admission_key,)
+                 if hybrid_mode else ())
+            )
             if (
-                not 2 <= len(layers) <= schema.count
-                or not isinstance(batch.flexicubes_signed_layer_admission_keys,tuple)
-                or len(batch.flexicubes_signed_layer_admission_keys)!=(
-                    len(layers)-(1 if hybrid_mode else 0)
-                )
-                or len(set(batch.flexicubes_signed_layer_admission_keys))!=(
-                    len(layers)-(1 if hybrid_mode else 0)
-                )
-                or (hybrid_mode and
-                    not batch.product_hybrid_open_source_admission_key)
-                or (not hybrid_mode and
-                    batch.product_hybrid_open_source_admission_key)
+                not 2 <= len(layers) <= (16 if hybrid_mode else schema.count)
+                or not isinstance(batch.flexicubes_signed_layer_admission_keys, tuple)
+                or len(batch.flexicubes_signed_layer_admission_keys) != signed_count
+                or len(set(batch.flexicubes_signed_layer_admission_keys)) != signed_count
+                or (hybrid_mode and len(open_keys) != len(layers) - 1)
+                or (multi_hybrid and batch.product_hybrid_open_source_admission_key)
+                or (not multi_hybrid
+                    and batch.product_hybrid_open_source_admission_keys)
+                or (not hybrid_mode and batch.product_hybrid_open_source_admission_key)
                 or batch.flexicubes_signed_layer_admission_keys[0]
                     != batch.flexicubes_signed_source_admission_key
                 or teacher.source_layer_ids is None
                 or teacher.source_component_ids is None
-                or teacher.source_layer_ids.shape!=(teacher.source_xyz.shape[0],)
-                or teacher.source_layer_ids.dtype!=torch.long
-                or bool((teacher.source_layer_ids<0).any())
+                or teacher.source_layer_ids.shape != (teacher.source_xyz.shape[0],)
+                or teacher.source_layer_ids.dtype != torch.long
+                or bool((teacher.source_layer_ids < 0).any())
                 or int(teacher.source_layer_ids.max()) >= len(layers)
+                or len(teacher.source_layer_ids.unique()) != len(layers)
             ):
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SOURCE_ADMISSION_REQUIRED")
-            claimed=set()
+            claimed = set()
             for spec in layers:
                 spec.validate(schema)
-                if claimed.intersection(spec.keep_roles):
+                # Repetition is legal only in the explicitly source-qualified
+                # MULTI-OPEN path. One role may contain multiple cape/hem sheets.
+                if not multi_hybrid and claimed.intersection(spec.keep_roles):
                     raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_ROLE_OVERLAP")
                 claimed.update(spec.keep_roles)
-            namespace=layer_namespace_digest_v1(
+            namespace = layer_namespace_digest_v1(
                 tuple(layer.name for layer in layers),
                 tuple(layer.keep_roles for layer in layers),
             )
-            keys=(
-                batch.flexicubes_signed_layer_admission_keys
-                + ((batch.product_hybrid_open_source_admission_key,)
-                   if hybrid_mode else ())
-            )
+            keys = batch.flexicubes_signed_layer_admission_keys + open_keys
             if len(set(keys)) != len(keys):
                 raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_SOURCE_KEY_COLLISION")
         else:
@@ -2985,7 +3206,7 @@ class RSSvNextStructuralTrainer:
         if any(not isinstance(k,str) or not k for k in keys):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SIGNED_KEYS_INVALID")
         for layer_index,(layer,key) in enumerate(zip(layers,keys)):
-            is_open=hybrid_mode and layer_index==len(layers)-1
+            is_open=hybrid_mode and layer_index>=1
             signed=(
                 self.trusted_hybrid_open_source_registry.get(key)
                 if is_open else self.trusted_signed_source_registry.get(key)
@@ -3039,8 +3260,8 @@ class RSSvNextStructuralTrainer:
                     receipt=dict(native_receipt),
                 )
                 if (
-                    open_layers.numel()!=1
-                    or int(open_layers[0])!=layer_index
+                    not bool((open_layers == layer_index).any())
+                    or (multi_hybrid and open_layers.numel()!=len(layers)-1)
                 ):
                     raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_LAYER_HEM_SCOPE")
             elif (
@@ -3145,11 +3366,49 @@ class RSSvNextStructuralTrainer:
                 signed_presentation_roles=tuple(layers[0].keep_roles),
             )
             seed=hybrid_proposal.hybrid.seed
-            if (
-                seed.layer_names!=tuple(x.name for x in layers)
-                or seed.layer_namespace_sha256!=namespace
-            ):
-                raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_MSTAR_NAMESPACE_DRIFT")
+            if multi_hybrid:
+                # The source-layer namespace is native and independently
+                # sealed; model slot labels are EXCHANGEABLE, never named
+                # after the source's cape/skirt IDs. Match in LOSS only.
+                if (
+                    len(hybrid_proposal.predicted_open_slot_indices)
+                        != len(layers)-1
+                    or len(seed.layer_names) != len(layers)
+                    or seed.layer_roles
+                        != tuple(tuple(x.keep_roles) for x in layers)
+                    or seed.layer_names[0] != layers[0].name
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN"
+                    )
+                from .source_multi_open_permutation_v1 import (
+                    match_multi_open_layers_v1,
+                )
+                component_for_hybrid = self._component_udf_objective_v1(
+                    batch,state,
+                )
+                student_to_source_layers = match_multi_open_layers_v1(
+                    source_component_teacher=batch.component_udf_source_teacher,
+                    source_vertex_components=teacher.source_component_ids,
+                    source_vertex_layers=teacher.source_layer_ids,
+                    source_layer_count=len(layers),
+                    model_open_slot_indices=(
+                        hybrid_proposal.predicted_open_slot_indices
+                    ),
+                    matched_predicted_slots=component_for_hybrid[
+                        "matched_predicted_slots"
+                    ],
+                )
+            else:
+                student_to_source_layers = None
+                component_for_hybrid = None
+                if (
+                    seed.layer_names!=tuple(x.name for x in layers)
+                    or seed.layer_namespace_sha256!=namespace
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_PRODUCT_HYBRID_OPEN_MSTAR_NAMESPACE_DRIFT"
+                    )
         elif layered:
             from .layered_iris_seed_v1 import make_layered_iris_seed_v1
             evidence=[(layers[0],surface)]
@@ -3195,14 +3454,19 @@ class RSSvNextStructuralTrainer:
             mesh, teacher,
             source_face_budget=batch.seeded_tessa_source_face_budget,
             sampler_step=self.global_step,
+            **({
+                "student_to_source_layer_ids":student_to_source_layers,
+                "source_layer_namespace_sha256":namespace,
+            } if multi_hybrid else {}),
         )
         axis_fields_absent=(
             batch.axis_teacher_sequence is None
             and not batch.axis_teacher_admission_key
         )
         axis_weights=(
-            ProductSeededAXISMIRAWeightsV1()
-            if self.allow_sparse_qualified_source_batches and axis_fields_absent
+            sparse_qualified_humanoid_axis_weights_v1(
+                self.product_axis_mira_weights,batch=batch,teacher=teacher,
+            ) if self.allow_sparse_qualified_source_batches
             else self.product_axis_mira_weights
         )
         axis_mira=product_seeded_axis_mira_objective_v1(
@@ -3215,6 +3479,9 @@ class RSSvNextStructuralTrainer:
             trusted_native_pose_registry=driver.trusted_registry,
             trusted_native_skin_registry=self.trusted_native_skin_registry,
             trusted_chain_teacher_registry=self.trusted_chain_teacher_registry,
+            trusted_humanoid_semantic_registry=self.trusted_humanoid_semantic_registry,
+            trusted_humanoid_body_registry=self.trusted_humanoid_body_registry,
+            trusted_humanoid_joint_owner_registry=self.trusted_humanoid_joint_owner_registry,
             tensor_digest=source_surface_tensor_sha256,
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
@@ -3370,7 +3637,20 @@ class RSSvNextStructuralTrainer:
             causal_memory = self.model._control_memory(
                 state, structural_memory, mesh,
             )
-            axis_hidden = self.model.axis(causal_memory, seq)["hidden"]
+            anchor_context_sequence=seq
+            if self.model.humanoid_body_aligner is not None:
+                aligned=self.model.humanoid_body_aligner(
+                    vertex_xyz=mesh.rest_vertices_iris,
+                    vertex_features=mesh.local_features,
+                )
+                anchor_context_sequence=conditioned_axis_body_prefix_v1(
+                    seq,aligned_body_joint_xyz=aligned.aligned_joint_xyz,
+                    template_parents=aligned.parents,
+                    config=self.model.axis.config,
+                )
+            axis_hidden = self.model.axis(
+                causal_memory,anchor_context_sequence,
+            )["hidden"]
             prediction = self.model.anchor_face_correspondence(
                 mesh=mesh, axis_hidden=axis_hidden,
                 axis_sequence=seq,
@@ -3433,12 +3713,14 @@ class RSSvNextStructuralTrainer:
             and not self.allow_sparse_qualified_source_batches):
             raise ValueError("RSS_VNEXT_OPEN_PIN_VERTEX_ENABLED_NO_SOURCE")
         component = (
-            self._component_udf_objective_v1(batch,state)
-            if self.component_udf_enabled
-            and (
-                not self.allow_sparse_qualified_source_batches
-                or batch.component_udf_source_teacher is not None
-            ) else None
+            component_for_hybrid if multi_hybrid else (
+                self._component_udf_objective_v1(batch,state)
+                if self.component_udf_enabled
+                and (
+                    not self.allow_sparse_qualified_source_batches
+                    or batch.component_udf_source_teacher is not None
+                ) else None
+            )
         )
         rgb_loss,n_rgb=product_source_graphics_loss_v1(
             model=self.model,state=state,
@@ -3545,6 +3827,11 @@ class RSSvNextStructuralTrainer:
                     ("posed",axis_mira.posed),("dynamic",axis_mira.dynamic),
                     ("hard_skin",axis_mira.hard_skin),
                     ("chain_skin",axis_mira.chain_skin),
+                    ("source_skin_kl",axis_mira.source_skin_kl),
+                    ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
+                    ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
+                    ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
+                    ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
             axis_rig_skin_loss=axis_mira.axis,
@@ -3696,6 +3983,11 @@ class RSSvNextStructuralTrainer:
                 "dynamic":self.product_axis_mira_weights.dynamic_surface,
                 "hard_skin":self.product_axis_mira_weights.hard_skin,
                 "chain_skin":self.product_axis_mira_weights.chain_skin,
+                "source_skin_kl":self.product_axis_mira_weights.source_skin_kl,
+                "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
+                "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
+                "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,
+                "humanoid_aux_part_category":self.product_axis_mira_weights.humanoid_aux_part_category,
             }, frozenset()),
             ("semantic.", result.product_semantic_loss_parts or {}, {
                 "patch":self.product_semantic_weights.patch_axes,
@@ -3876,10 +4168,23 @@ class RSSvNextStructuralTrainer:
                 required.append(("AXIS_FACE_CONTEXT",self.model.mesh_face_to_control))
                 if (
                     result.product_axis_mira_parts
-                    and any(v is not None for k,v in result.product_axis_mira_parts.items()
-                            if k!="axis")
+                    and any(
+                        v is not None for k,v in result.product_axis_mira_parts.items()
+                        if k in ("skin","chain_skin","source_skin_kl","hard_skin","posed","dynamic")
+                    )
                 ):
                     required.append(("MIRA",self.model.mira))
+                for loss_key,attribute,label in (
+                    ("humanoid_body_alignment","humanoid_body_aligner","AXIS_BODY_ALIGNER"),
+                    ("humanoid_aux_semantic","humanoid_semantic_auxiliary","AXIS_SEMANTIC"),
+                    ("humanoid_aux_joint_owner","humanoid_auxiliary_joint_owner","AXIS_AUX_OWNER"),
+                    ("humanoid_aux_part_category","humanoid_auxiliary_joint_owner","AXIS_AUX_PART_CATEGORY"),
+                ):
+                    if (
+                        (result.product_axis_mira_parts or {}).get(loss_key) is not None
+                        and getattr(self.model,attribute,None) is not None
+                    ):
+                        required.append((label,getattr(self.model,attribute)))
             if result.product_semantic_loss is not None:
                 parts=result.product_semantic_loss_parts or {}
                 if parts.get("patch") is not None or parts.get("patch_risk") is not None:
@@ -3900,7 +4205,12 @@ class RSSvNextStructuralTrainer:
         if self.phase_contract is not None:
             self.phase_contract.assert_required_gradients(self.model)
         if self.product_seeded_owner_policy is not None:
-            self.product_seeded_owner_policy.assert_gradient_owners_after_backward(self.model)
+            expected=self.product_seeded_owner_policy.expected_gradient_prefixes_for_product_result_v1(
+                result,sparse=self.allow_sparse_qualified_source_batches,
+            )
+            self.product_seeded_owner_policy.assert_gradient_owners_after_backward(
+                self.model,expected_prefixes=expected,
+            )
         grad_norm = nn.utils.clip_grad_norm_(
             (p for p in self.model.parameters() if p.requires_grad),
             (

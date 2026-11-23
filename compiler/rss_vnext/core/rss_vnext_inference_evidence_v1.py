@@ -408,6 +408,18 @@ def validate_inference_evidence_v1(
         _validate_neural_control_events(value.control_events)
     else:
         _reject("RSS_VNEXT_EVIDENCE_MESH_STATUS_INVALID")
+    if not isinstance(value.metadata,Mapping):
+        _reject("RSS_VNEXT_EVIDENCE_METADATA_OBJECT_REQUIRED")
+    if "humanoid_rig_proposal" in value.metadata:
+        from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
+            validate_humanoid_rig_proposal_v1,
+        )
+        if value.mesh_status!="UNQUALIFIED_MESH_CANDIDATE":
+            _reject("RSS_VNEXT_HUMANOID_RIG_REQUIRES_MESH")
+        validate_humanoid_rig_proposal_v1(
+            value.metadata["humanoid_rig_proposal"],
+            control_events=value.control_events,
+        )
     if value.evidence_hash != inference_evidence_hash_v1(value):
         _reject("RSS_VNEXT_EVIDENCE_HASH_DRIFT")
 

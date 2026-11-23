@@ -14,6 +14,8 @@ from models.iris.vnext.contracts_v1 import IRISVNextConfigV1
 from models.tessa.v3.config_v3 import TESSAStructuralizerConfigV3
 from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
 from .semantic_geometry_prior import RSSvNextSemanticRoleSchema
+from .humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
+from .humanoid_body_template_alignment_v1 import template_identity_v1
 
 
 @dataclass(frozen=True)
@@ -76,10 +78,28 @@ class RSSvNextConfig:
     # Unknown/unclaimed joints form an explicit fallback group; never infer a
     # semantic class from source bone names or arbitrary chain IDs.
     skin_group_mixture_policy: str = "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1"
+    # Humanoid-only optional MIRA production candidate: 4 rounds reciprocal
+    # vertex-chain, 8 rounds reciprocal vertex-bone, plus a deterministic
+    # mesh-edge surface geodesic derived from the SAME final Mstar and AXIS.
+    # No feature-ready/product-release claim; needs source-qualified fitting.
     # Explicitly enable only in a checkpoint trained with a separately
     # qualified mechanical-part membership receipt. Until then each chain
     # remains distinct; no claim that a shared root implies a whole wing.
     axis_mechanical_part_policy: str = "DEFER_UNTIL_SOURCE_QUALIFIED_V1"
+    # V1 humanoid core plus *arbitrary auxiliary attachments/anatomy*.
+    # Labels are only populated after real independent source review.
+    # Absent taxonomy leaves older checkpoints/functional behavior untouched.
+    humanoid_auxiliary_class_labels: tuple[str, ...] = ()
+    humanoid_auxiliary_class_kinds: tuple[str, ...] = ()
+    humanoid_auxiliary_taxonomy_sha256: str = ""
+    # Template may be an artist-approved standard preset or an authored
+    # humanoid body skeleton, versioned with the immutable model release.
+    # Empty = older token-only AXIS behavior. Non-empty preserves body
+    # parent topology while permitting arbitrary auxiliary joint growth.
+    humanoid_body_template_joint_names: tuple[str,...] = ()
+    humanoid_body_template_parents: tuple[int,...] = ()
+    humanoid_body_template_reference_xyz: tuple[tuple[float,float,float],...] = ()
+    humanoid_body_template_sha256: str = ""
     # 128 tokens cap encoded only a handful of triangles and was a
     # proof-of-wiring configuration, not a generic product mesh capacity.
     # Incremental V3.1 decoding permits a bounded larger hypothesis; this is
@@ -98,6 +118,30 @@ class RSSvNextConfig:
         ):
             raise ValueError("RSS_VNEXT_TESSA_SURFACE_POLICY_INVALID")
         self.semantic_role_schema().validate()
+        if (
+            self.humanoid_auxiliary_class_labels
+            or self.humanoid_auxiliary_class_kinds
+            or self.humanoid_auxiliary_taxonomy_sha256
+        ):
+            digest = humanoid_taxonomy_sha256_v1(
+                self.humanoid_auxiliary_class_labels,
+                self.humanoid_auxiliary_class_kinds,
+            )
+            if self.humanoid_auxiliary_taxonomy_sha256 != digest:
+                raise ValueError("RSS_VNEXT_HUMANOID_AUX_TAXONOMY_HASH_DRIFT")
+        if (
+            self.humanoid_body_template_joint_names
+            or self.humanoid_body_template_parents
+            or self.humanoid_body_template_reference_xyz
+            or self.humanoid_body_template_sha256
+        ):
+            digest=template_identity_v1(
+                self.humanoid_body_template_joint_names,
+                self.humanoid_body_template_parents,
+                self.humanoid_body_template_reference_xyz,
+            )
+            if digest != self.humanoid_body_template_sha256:
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEMPLATE_HASH_DRIFT")
         if self.graphics_channels != 5:
             raise ValueError("RSS_VNEXT_GRAPHICS_FIELD_REQUIRES_FIVE_TYPED_CHANNELS")
         if self.semantic_evidence_channels != len(self.semantic_role_names):
@@ -128,7 +172,10 @@ class RSSvNextConfig:
             type(self.skin_max_influences) is not int
             or not 1 <= self.skin_max_influences <= 41
             or self.skin_support_policy != "STABLE_CAUSAL_TOPK_STRAIGHT_THROUGH_V1"
-            or self.skin_group_mixture_policy != "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1"
+            or self.skin_group_mixture_policy not in (
+                "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1",
+                "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+            )
             or self.axis_mechanical_part_policy not in (
                 "DEFER_UNTIL_SOURCE_QUALIFIED_V1",
                 "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",

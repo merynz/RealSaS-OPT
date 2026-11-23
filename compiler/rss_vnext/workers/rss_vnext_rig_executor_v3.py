@@ -42,6 +42,9 @@ from compiler.realsas_compiler_services.platform_worker.rss_vnext_source_codec_v
     validate_rss_vnext_source_ref_v1,
 )
 from compiler.realsas_compiler_core.hashing import content_sha256
+from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
+    validate_humanoid_rig_proposal_v1,
+)
 
 EXECUTOR_CONTRACT = "RealSaS.ProductRigInference.v3"
 
@@ -151,6 +154,35 @@ def execute_rss_vnext_rig_capability_v3(
         source=source, evidence=evidence,
         expected_source_binding_sha256=index["source_binding_sha256"],
     )
+    humanoid_part_bindings=None
+    if cfg.humanoid_body_template_sha256:
+        proposal=evidence.metadata.get("humanoid_rig_proposal")
+        if proposal is None:
+            raise RuntimeError(
+                "RSS_VNEXT_RIG_HUMANOID_MODEL_CATEGORY_EVIDENCE_MISSING"
+            )
+        validate_humanoid_rig_proposal_v1(
+            proposal,control_events=evidence.control_events,
+            expected_template_sha256=cfg.humanoid_body_template_sha256,
+            expected_taxonomy_sha256=cfg.humanoid_auxiliary_taxonomy_sha256,
+            allowed_auxiliary_labels=tuple(
+                label for label,kind in zip(
+                    cfg.humanoid_auxiliary_class_labels,
+                    cfg.humanoid_auxiliary_class_kinds,
+                ) if kind=="AUXILIARY"
+            ),
+        )
+        if proposal.get("joint_category_logits") is not None:
+            from compiler.rss_vnext.core.rss_vnext_humanoid_auxiliary_part_binding_v1 import (
+                qualify_humanoid_auxiliary_part_bindings_v1,
+            )
+            humanoid_part_bindings=qualify_humanoid_auxiliary_part_bindings_v1(
+                proposal=proposal,control_events=evidence.control_events,
+                taxonomy_labels=cfg.humanoid_auxiliary_class_labels,
+                taxonomy_kinds=cfg.humanoid_auxiliary_class_kinds,
+            )
+    elif "humanoid_rig_proposal" in evidence.metadata:
+        raise RuntimeError("RSS_VNEXT_RIG_UNEXPECTED_HUMANOID_TEMPLATE_PROPOSAL")
     if evidence.mesh_status != "UNQUALIFIED_MESH_CANDIDATE":
         raise RuntimeError("RSS_VNEXT_RIG_NEURAL_TOPOLOGY_ABSTAIN")
 
@@ -209,6 +241,7 @@ def execute_rss_vnext_rig_capability_v3(
         "mechanics_graphics_skin_motion_qualified":False,
         "source_rig_truth_claimed":False,
         "product_revision_minted":False,
+        "humanoid_auxiliary_part_bindings":humanoid_part_bindings,
     }
     receipt["receipt_hash"] = content_sha256(receipt)
     outputs = [

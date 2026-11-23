@@ -11,7 +11,7 @@ Grammar enforcement belongs here at generation time. Compiler never completes,
 reparents, repairs, searches, or executes the generated program.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 import math
 from typing import Sequence
@@ -476,6 +476,9 @@ class AXISRigProgramModelV6(nn.Module):
         max_steps: int | None = None,
         allowed_constraint_operators: Sequence[str] | None = None,
         emit_mechanical_parts: bool = False,
+        aligned_body_joint_xyz: Tensor | None = None,
+        body_template_parents: tuple[int,...] | None = None,
+        allow_additional_joints: bool = True,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
@@ -491,6 +494,42 @@ class AXISRigProgramModelV6(nn.Module):
                 torch.zeros(len(CONSTRAINT_OPERATORS_V6), device=scene_memory.device),
                 allowed_constraint_operators=allowed_constraint_operators,
             )
+        # Product body template is an explicit artist/production choice.
+        # Every emitted prefix joint retains its exact parent topology; the
+        # learned aligner chooses positions. Extra auxiliary joints may
+        # still be generated after this immutable body prefix.
+        if type(allow_additional_joints) is not bool:
+            raise ValueError("AXIS_V6_AUXILIARY_GENERATION_POLICY_INVALID")
+        has_template=aligned_body_joint_xyz is not None
+        if not has_template and not allow_additional_joints:
+            raise ValueError("AXIS_V6_NO_AUX_REQUIRES_BODY_TEMPLATE")
+        if has_template != (body_template_parents is not None):
+            raise ValueError("AXIS_V6_BODY_TEMPLATE_PARTIAL_INPUT")
+        required_body_joints=0
+        if has_template:
+            assert aligned_body_joint_xyz is not None
+            assert body_template_parents is not None
+            if (
+                aligned_body_joint_xyz.ndim!=3
+                or aligned_body_joint_xyz.shape[0]!=1
+                or aligned_body_joint_xyz.shape[-1]!=3
+                or aligned_body_joint_xyz.shape[1]<1
+                or aligned_body_joint_xyz.device!=scene_memory.device
+                or len(body_template_parents)!=aligned_body_joint_xyz.shape[1]
+                or not bool(torch.isfinite(aligned_body_joint_xyz).all())
+                or bool((
+                    aligned_body_joint_xyz < self.config.coord_min
+                ).any() or (
+                    aligned_body_joint_xyz > self.config.coord_max
+                ).any())
+                or any(
+                    type(p) is not int or p < -1 or p >= i
+                    or (i==0 and p!=-1) or (i>0 and p<0)
+                    for i,p in enumerate(body_template_parents)
+                )
+            ):
+                raise ValueError("AXIS_V6_BODY_TEMPLATE_DOMAIN_INVALID")
+            required_body_joints=aligned_body_joint_xyz.shape[1]
         limit = min(int(max_steps or self.config.max_sequence_length), self.config.max_sequence_length)
         if limit < 2:
             raise ValueError("AXIS_V6_GENERATION_LIMIT_INVALID")
@@ -524,6 +563,23 @@ class AXISRigProgramModelV6(nn.Module):
                 kind_logits,events=events,state=state,
                 executable_operators=admitted_operators,
             )
+            if (
+                required_body_joints
+                and state.section==RigSectionV6.JOINTS
+                and state.joint_count<required_body_joints
+            ):
+                # Never leave JOINTS before placing every template bone.
+                # Grammar still controls all later auxiliary events.
+                kind_logits[int(RigTokenKindV6.FRAMES_START)]=float("-inf")
+            if (
+                required_body_joints
+                and not allow_additional_joints
+                and state.section==RigSectionV6.JOINTS
+                and state.joint_count>=required_body_joints
+            ):
+                # Explicit artist request "no auxiliary rig" must not be
+                # defeated by AXIS's learned generic JOINT logits.
+                kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
             kind = RigTokenKindV6(int(torch.argmax(kind_logits).item()))
             last = {key: value[0, -1] for key, value in out.items() if key != "hidden"}
 
@@ -536,7 +592,29 @@ class AXISRigProgramModelV6(nn.Module):
             if kind in (RigTokenKindV6.JOINT, RigTokenKindV6.CONTROL, RigTokenKindV6.ANCHOR):
                 coord = tuple(int(v) for v in torch.argmax(last["coord_logits"], dim=-1).tolist())  # type: ignore[assignment]
             if kind == RigTokenKindV6.JOINT:
-                pa = -1 if state.joint_count == 0 else self._pointer(last["pointer_a_logits"], state.joint_count, allow_null=True)
+                if required_body_joints and state.joint_count<required_body_joints:
+                    assert aligned_body_joint_xyz is not None
+                    assert body_template_parents is not None
+                    target=aligned_body_joint_xyz[0,state.joint_count]
+                    normalized=(target-self.config.coord_min)/(
+                        self.config.coord_max-self.config.coord_min
+                    )
+                    quantized=torch.round(
+                        normalized*(self.config.coord_bins-1)
+                    ).to(dtype=torch.long)
+                    if bool(((quantized<0)|(quantized>=self.config.coord_bins)).any()):
+                        raise ValueError("AXIS_V6_BODY_ALIGN_QUANTIZATION_DOMAIN")
+                    coord=tuple(int(x) for x in quantized.tolist())
+                    pa=body_template_parents[state.joint_count]
+                else:
+                    pa = -1 if state.joint_count == 0 else self._pointer(
+                        last["pointer_a_logits"],state.joint_count,
+                        # A humanoid-with-auxiliaries has ONE connected rig
+                        # root. Detached props use typed ATTACHMENT/ANCHOR
+                        # evidence; a second deform root is not an implied
+                        # socket and would break single-humanoid MIRA geodesics.
+                        allow_null=not bool(required_body_joints),
+                    )
             elif kind == RigTokenKindV6.FRAME:
                 # Exactly one frame for each of the emitted deform joints.
                 # Do not let a generic pointer head choose the same joint
@@ -695,6 +773,65 @@ def qualified_axis_v6_kind_mask_v1(
     return eligible
 
 
+def conditioned_axis_body_prefix_v1(
+    teacher: AXISSequenceV6, *, aligned_body_joint_xyz: Tensor,
+    template_parents: tuple[int,...], config: AXISRigProgramConfigV6,
+) -> AXISSequenceV6:
+    """Replace only teacher-forced BODY JOINT input coords with predictions.
+
+    Source/native joint coordinates remain targets for the separate source-
+    verified body-alignment loss, but must NEVER be autoregressive teacher
+    inputs for auxiliary continuation. Inference likewise emits the aligned
+    prefix. This prevents source-body coordinate leakage and checkpoint
+    train/free-run mismatch in the *same* AXIS causal decoder.
+
+    The typed parent graph/order is controlled by the checkpoint template.
+    """
+    if (
+        not isinstance(teacher,AXISSequenceV6)
+        or not isinstance(aligned_body_joint_xyz,Tensor)
+        or aligned_body_joint_xyz.ndim!=3
+        or aligned_body_joint_xyz.shape[0]!=teacher.kind_ids.shape[0]
+        or aligned_body_joint_xyz.shape[-1]!=3
+        or aligned_body_joint_xyz.shape[1]!=len(template_parents)
+        or aligned_body_joint_xyz.shape[1]<1
+        or aligned_body_joint_xyz.device!=teacher.kind_ids.device
+        or not bool(torch.isfinite(aligned_body_joint_xyz).all())
+        or bool((aligned_body_joint_xyz<config.coord_min).any())
+        or bool((aligned_body_joint_xyz>config.coord_max).any())
+        or any(
+            type(p) is not int or p< -1 or p>=i or (
+                i==0 and p!=-1
+            ) or (i>0 and p<0)
+            for i,p in enumerate(template_parents)
+        )
+    ):
+        raise ValueError("AXIS_V6_BODY_CONTEXT_SOURCE_OR_TEMPLATE_INVALID")
+    updated=teacher.coord_indices.clone()
+    for bi in range(teacher.kind_ids.shape[0]):
+        joint_positions=torch.where(
+            teacher.kind_ids[bi]==int(RigTokenKindV6.JOINT)
+        )[0]
+        if (
+            joint_positions.numel()<len(template_parents)
+            or tuple(
+                int(x) for x in teacher.pointer_a[
+                    bi,joint_positions[:len(template_parents)]
+                ].tolist()
+            )!=template_parents
+        ):
+            raise ValueError("AXIS_V6_BODY_CONTEXT_PARENT_ORDER_DRIFT")
+        predicted=aligned_body_joint_xyz[bi]
+        bins=torch.round(
+            (predicted-config.coord_min)/
+            (config.coord_max-config.coord_min) * (config.coord_bins-1)
+        ).to(torch.long)
+        if bool(((bins<0)|(bins>=config.coord_bins)).any()):
+            raise ValueError("AXIS_V6_BODY_CONTEXT_QUANTIZATION_DRIFT")
+        updated[bi,joint_positions[:len(template_parents)]]=bins
+    return replace(teacher,coord_indices=updated)
+
+
 def qualified_axis_rig_skin_sequence_loss_v6(
     model: AXISRigProgramModelV6,
     scene_memory: Tensor,
@@ -708,6 +845,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     chain_absence_qualified: bool = False,
     frame_dof_qualified: bool = True,
     mechanical_part_graph_qualified: bool = False,
+    locked_body_template_parents: tuple[int,...] | None = None,
+    body_conditioning_sequence: AXISSequenceV6 | None = None,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -820,7 +959,62 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             executable_operators=executable_constraint_operators,
         )
 
-    logits = model(scene_memory, teacher)
+    # A locked body template is generated by the TAMB-style aligner, not
+    # by AXIS JOINT kind/coord/parent logits. Mask those forced token targets
+    # rather than pretending that a never-used coordinate head is the
+    # source of body placement. Native joints still supply source truth to
+    # the independently qualified body aligner objective.
+    body_forced_mask=torch.zeros(
+        teacher.kind_ids.shape[0],teacher.kind_ids.shape[1]-1,
+        dtype=torch.bool,device=teacher.kind_ids.device,
+    )
+    if locked_body_template_parents is not None:
+        count=len(locked_body_template_parents)
+        if count < 1 or any(
+            type(p) is not int or p < -1 or p >= i
+            or (i==0 and p!=-1) or (i>0 and p<0)
+            for i,p in enumerate(locked_body_template_parents)
+        ):
+            raise ValueError("AXIS_V6_BODY_TEMPLATE_TRAIN_GRAPH_INVALID")
+        for bi in range(teacher.kind_ids.shape[0]):
+            joints=torch.where(
+                teacher.kind_ids[bi]==int(RigTokenKindV6.JOINT)
+            )[0]
+            if (
+                joints.numel()<count
+                or tuple(teacher.pointer_a[bi,joints[:count]].tolist())
+                   !=locked_body_template_parents
+            ):
+                raise ValueError("AXIS_V6_BODY_TEMPLATE_TRAIN_SOURCE_MISMATCH")
+            if bool((teacher.pointer_a[bi,joints[count:]]<0).any()):
+                raise ValueError("AXIS_V6_HUMANOID_AUXILIARY_SECOND_ROOT_FORBIDDEN")
+            body_forced_mask[bi,joints[:count]-1]=True
+        known_kind_mask &= ~body_forced_mask
+    if body_conditioning_sequence is not None:
+        if locked_body_template_parents is None:
+            raise ValueError("AXIS_V6_BODY_CONDITIONING_TEMPLATE_REQUIRED")
+        body_conditioning_sequence.validate(model.config)
+        for field in (
+            "kind_ids","pointer_a","pointer_b","pointer_c",
+            "aux_type_ids","dof_masks","frame_6d","scalar_params",
+            "skin_code_ids","anchor_parent_kind","attention_mask",
+        ):
+            if not torch.equal(
+                getattr(teacher,field),getattr(body_conditioning_sequence,field)
+            ):
+                raise ValueError("AXIS_V6_BODY_CONDITIONING_NONCOORD_DRIFT")
+        offset=(teacher.coord_indices!=body_conditioning_sequence.coord_indices).any(dim=-1)
+        allowed=torch.zeros_like(offset)
+        for bi in range(teacher.kind_ids.shape[0]):
+            positions=torch.where(
+                teacher.kind_ids[bi]==int(RigTokenKindV6.JOINT)
+            )[0][:len(locked_body_template_parents)]
+            allowed[bi,positions]=True
+        if bool((offset & ~allowed).any()):
+            raise ValueError("AXIS_V6_BODY_CONDITIONING_NONBODY_COORD_DRIFT")
+    logits = model(scene_memory,
+                   body_conditioning_sequence
+                   if body_conditioning_sequence is not None else teacher)
     kinds = teacher.kind_ids[:, 1:]
     logits_by_target = {key: value[:, :-1] for key, value in logits.items() if key != "hidden"}
     losses: dict[str, Tensor] = {}
@@ -847,6 +1041,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         losses[name] = F.cross_entropy(distribution, selected)
 
     coord_mask = positions(RigTokenKindV6.JOINT, RigTokenKindV6.CONTROL, RigTokenKindV6.ANCHOR)
+    coord_mask &= ~body_forced_mask
     if bool(coord_mask.any()):
         coords = teacher.coord_indices[:, 1:][coord_mask]
         if bool(((coords < 0) | (coords >= model.config.coord_bins)).any()):
@@ -862,6 +1057,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         RigTokenKindV6.CHAIN, RigTokenKindV6.CONSTRAINT,
         RigTokenKindV6.CONSTRAINT_INPUT, RigTokenKindV6.CONSTRAINT_OUTPUT,
     )
+    pointer_a &= ~body_forced_mask
     anchor_joint = positions(RigTokenKindV6.ANCHOR) & (
         teacher.anchor_parent_kind[:, 1:] == 0
     )
@@ -947,4 +1143,5 @@ __all__ = [
     "qualified_axis_rig_skin_sequence_loss_v6",
     "qualified_axis_v6_kind_mask_v1",
     "causal_chain_descendants_v6",
+    "conditioned_axis_body_prefix_v1",
 ]

@@ -188,6 +188,16 @@ class RSSvNextConfig:
             "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
         ):
             raise ValueError("RSS_VNEXT_BODY_ROLE_PRODUCTION_POLICY_INVALID")
+        if self.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" and (
+            not self.humanoid_body_template_joint_names
+            or not self.humanoid_auxiliary_class_labels
+            or self.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
+            or self.skin_group_mixture_policy
+                !="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+            or self.axis_mechanical_part_policy
+                !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_V2_ARCHITECTURE_INCOMPLETE")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):

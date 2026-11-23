@@ -89,14 +89,14 @@ def test_cycle_and_disconnected_source_are_rejected():
 
 def test_large_capacity_is_explicit_and_baseline_is_preserved():
     cfg=RSSvNextConfig()
-    assert cfg.axis_config().max_sequence_length==2048
-    assert cfg.axis_config().max_pointer_entities==256
+    assert cfg.axis_config().max_sequence_length==4096
+    assert cfg.axis_config().max_pointer_entities==1024
     dense=cfg.with_dense_auxiliary_capacity(
         joint_count=512,auxiliary_event_reserve=2048,
     )
     assert dense.axis_config().max_sequence_length>=512*6+2048
     assert dense.axis_config().max_pointer_entities>=512
-    assert cfg.axis_config().max_sequence_length==2048
+    assert cfg.axis_config().max_sequence_length==4096
     with pytest.raises(ValueError):
         cfg.with_dense_auxiliary_capacity(
             joint_count=5000,auxiliary_event_reserve=2048,

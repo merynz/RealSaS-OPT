@@ -248,6 +248,38 @@ class RSSvNextConfig:
             skin_vocab_size=vocab,
         )
 
+    def with_dense_auxiliary_capacity(
+        self, *, joint_count: int, auxiliary_event_reserve: int = 512,
+    ) -> "RSSvNextConfig":
+        """Enlarge only the causal encoding budget, not learned quality.
+
+        Every joint consumes JOINT + FRAME + pinned FSQ events. No silent
+        bone truncation, checkpoint compatibility or GPU throughput claim.
+        Bound by the #663 product maximum of 16384 events/4096 pointers.
+        """
+        from dataclasses import replace
+        if (
+            type(joint_count) is not int or not 1 <= joint_count <= 4096
+            or type(auxiliary_event_reserve) is not int
+            or not 8 <= auxiliary_event_reserve <= 16384
+        ):
+            raise ValueError("RSS_VNEXT_DENSE_AXIS_CAPACITY_REQUEST_INVALID")
+        required=(
+            joint_count*(2+self.skin_tokens_per_joint)
+            +auxiliary_event_reserve
+        )
+        if required>16384:
+            raise ValueError("RSS_VNEXT_DENSE_AXIS_SEQUENCE_CAPACITY_EXCEEDED")
+        cfg=replace(
+            self,
+            control_max_seq=max(self.control_max_seq,required),
+            control_max_pointer_entities=max(
+                self.control_max_pointer_entities,joint_count,
+            ),
+        )
+        cfg.validate()
+        return cfg
+
     @classmethod
     def tiny_for_test(cls) -> "RSSvNextConfig":
         return cls(

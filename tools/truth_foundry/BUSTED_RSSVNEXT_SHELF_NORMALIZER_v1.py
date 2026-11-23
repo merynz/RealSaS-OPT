@@ -16,7 +16,7 @@ import re
 import struct
 import traceback
 
-SCHEMA = 'BUSTED.RSSvNext.SourceShelfNormalization.v1'
+SCHEMA = 'BUSTED.RSSvNext.SourceShelfInspection.v1_1'
 SOURCE_FRAME = {'up': '+Y', 'gltf_handedness': 'right', 'unit': 'meter_if_source_conformant'}
 # Canonical coordinate convention BUSTED source-foundry: +Z vertical, +Y nominal forward.
 # These are *proposals* based on VRM spec and require orientation QA before teacher admission.
@@ -450,7 +450,7 @@ def inspect(path, model_id=None, original=None, expected_sha=None, expected_righ
             'morph_target_primitive_count':sum(bool(x['morph_target_accessor_sets']) for x in comp)},
         'shelves':sp,
         'evidence_gates':{'source_file_opened':True,'source_structural_integrity':not hard_bad,
-            'native_primitive_index_preserved':True,'native_asset_normalized':not hard_bad,
+            'native_primitive_index_preserved':True,'source_structural_indexed':not hard_bad,'native_asset_normalized':False,
             'source_anatomy_verified':False,'semantic_face_truth_verified':False,'source_pose_replay_verified':False,
             'source_rgba_render_verified':False,'source_to_mstar_reindex_verified':False,
             'training_admission':False},
@@ -463,7 +463,7 @@ def empty_shelf(model_id, provider, reason, record=None):
     x={'schema':SCHEMA,'source_identity':{'provider':provider,'model_id':model_id},
        'status':'SOURCE_MISSING','reason':reason,'existing_source_record':record,
        'shelves':{k:shelf('SOURCE_MISSING',note=reason) for k,_,_,_ in SHELVES},
-       'evidence_gates':{'source_file_opened':False,'native_asset_normalized':False,'training_admission':False}}
+       'evidence_gates':{'source_file_opened':False,'source_structural_indexed':False,'native_asset_normalized':False,'training_admission':False}}
     return x
 
 def write_json(path,x):

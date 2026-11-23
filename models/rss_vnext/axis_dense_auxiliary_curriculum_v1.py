@@ -79,7 +79,14 @@ def branch_contiguous_joint_order_v1(
     seen = {root}
     depth = [0] * n
 
-    def emit_children(parent: int) -> None:
+    # BCT: breadth-first traversal over the REDUCED junction/leaf tree.
+    # Each reduced edge is expanded as one consecutive unbranched joint path.
+    # This differs from a naive DFS, which can over-prioritize an entire wing
+    # subgraph before introducing other sibling auxiliary branches.
+    from collections import deque
+    frontier = deque([root])
+    while frontier:
+        parent = frontier.popleft()
         for c in children[parent]:
             if c in seen:
                 raise ValueError("RSS_VNEXT_DENSE_BRANCH_CYCLE")
@@ -96,8 +103,7 @@ def branch_contiguous_joint_order_v1(
                     break
                 node = children[node][0]
             paths.append(tuple(path))
-            emit_children(path[-1])
-    emit_children(root)
+            frontier.append(path[-1])
     if len(order) != n:
         raise ValueError("RSS_VNEXT_DENSE_BRANCH_DISCONNECTED_OR_CYCLE")
     inverse = [0] * n

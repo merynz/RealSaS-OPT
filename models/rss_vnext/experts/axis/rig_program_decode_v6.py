@@ -267,6 +267,9 @@ def decode_axis_v6_events(
                     "generation_index_internal_only": len(joint_ids),
                     "tree_serialization": "CAUSAL_PARENT_BEFORE_CHILD",
                     "discrete_xyz_bins": config.coord_bins,
+                    **({
+                        "predicted_anatomical_role_ordinal":event.pointer_b,
+                    } if event.pointer_b>=0 else {}),
                 },
             ))
             joint_ids.append(jid)

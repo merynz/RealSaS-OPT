@@ -281,6 +281,17 @@ class RSSvNextConfig:
         return cfg
 
     @classmethod
+    def for_busted_product_v2(cls) -> "RSSvNextConfig":
+        """Current broad-humanoid product architecture.
+
+        Generic cls() remains an explicit legacy/checkpoint-compatible
+        configuration. New product cohorts use this factory; it does
+        NOT imply trained weights, source truth, or GPU qualification.
+        """
+        from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
+        return make_broad_humanoid_config_v2(cls())
+
+    @classmethod
     def tiny_for_test(cls) -> "RSSvNextConfig":
         return cls(
             tessa_surface_requirement="OPTIONAL_RESEARCH",

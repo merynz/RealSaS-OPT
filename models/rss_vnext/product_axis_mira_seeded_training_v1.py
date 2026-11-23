@@ -211,7 +211,7 @@ def sparse_qualified_humanoid_axis_weights_v1(
         source_skin=weights.source_skin if skin else 0.,
         source_skin_kl=weights.source_skin_kl if skin else 0.,
         source_r3_skin=(weights.source_r3_skin
-                        if teacher.native_r3_skin_field_teacher is not None else 0.),
+                        if getattr(teacher,"native_r3_skin_field_teacher",None) is not None else 0.),
         hard_skin=weights.hard_skin if skin else 0.,
         chain_skin=weights.chain_skin if chain and skin else 0.,
         posed_surface=weights.posed_surface if pose else 0.,

@@ -62,6 +62,9 @@ class RSSvNextConfig:
     # AXIS parent/chain pointers must address any admitted native joint slot.
     # Previous AXIS default 256 would CLAMP source pointer 494 to 256.
     control_max_pointer_entities: int = 1024
+    # Disabled by default until source-qualified dense-rig curriculum is selected.
+    axis_dense_joint_structure_boost: float = 0.
+    axis_dense_joint_threshold: int = 64
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -170,6 +173,13 @@ class RSSvNextConfig:
         if (self.control_max_seq > 16384
                 or self.control_max_pointer_entities > 4096):
             raise ValueError("RSS_VNEXT_AXIS_CAUSAL_CAPACITY_POLICY")
+        if (
+            type(self.axis_dense_joint_structure_boost) not in (int,float)
+            or not 0 <= self.axis_dense_joint_structure_boost <= 3.
+            or type(self.axis_dense_joint_threshold) is not int
+            or not 2 <= self.axis_dense_joint_threshold <= 4096
+        ):
+            raise ValueError("RSS_VNEXT_AXIS_DENSE_CURRICULUM_POLICY_INVALID")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):

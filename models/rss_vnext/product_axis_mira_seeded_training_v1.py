@@ -38,6 +38,10 @@ from .seeded_pose_consequence_objective_v1 import (
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
 from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
+from .native_spatial_skin_transport_v1 import SourceNativeSpatialSkinTransportV1
+from .native_source_skin_field_v1 import (
+    SourceNativeR3SkinFieldTeacherV1,native_r3_mira_skin_loss_v1,
+)
 from .native_sparse_mstar_skin_v1 import (
     NativeSparseSkinMStarTeacherV1, replay_native_sparse_skin_on_mstar_v1,
 )
@@ -60,6 +64,7 @@ class ProductSeededAXISMIRAWeightsV1:
     axis_program: float = 0.
     source_skin: float = 0.
     source_skin_kl: float = 0. # source KL on PRE-topK distribution, not hard zeroes
+    source_r3_skin: float = 0. # native surface point teacher; baseline MIRA path only
     posed_surface: float = 0.
     dynamic_surface: float = 0.
     hard_skin: float = 0.
@@ -77,7 +82,7 @@ class ProductSeededAXISMIRAWeightsV1:
             (self.source_skin>0 or self.source_skin_kl>0 or self.posed_surface>0
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
-             or self.humanoid_aux_joint_owner>0)
+             or self.humanoid_aux_joint_owner>0 or self.source_r3_skin>0)
             and self.axis_program<=0
         ) or (self.dynamic_surface>0 and self.posed_surface<=0) or (
             self.source_skin_kl>0 and self.source_skin<=0
@@ -118,6 +123,8 @@ class ProductSeededAXISMIRAResultV1:
     humanoid_aux_joint_owner: Tensor | None = None
     source_skin_kl: Tensor | None = None
     eligible_source_skin_kl_vertices: int = 0
+    source_r3_skin: Tensor | None = None
+    eligible_r3_skin_points: int = 0
     eligible_auxiliary_owner_joints: int = 0
     humanoid_aux_part_category: Tensor | None = None
     eligible_auxiliary_owner_parts: int = 0
@@ -182,6 +189,7 @@ def sparse_qualified_humanoid_axis_weights_v1(
         ))
     )
     skin=(teacher.native_skin_transport is not None
+          or getattr(teacher, "native_spatial_skin_transport", None) is not None
           or getattr(teacher, "native_sparse_skin_transport", None) is not None or pose)
     # A source AXIS sequence that includes pinned FSQ skin code IDs cannot
     # certify itself as an independent native-skin teacher. E3-E5 requires
@@ -202,6 +210,8 @@ def sparse_qualified_humanoid_axis_weights_v1(
         weights,
         source_skin=weights.source_skin if skin else 0.,
         source_skin_kl=weights.source_skin_kl if skin else 0.,
+        source_r3_skin=(weights.source_r3_skin
+                        if teacher.native_r3_skin_field_teacher is not None else 0.),
         hard_skin=weights.hard_skin if skin else 0.,
         chain_skin=weights.chain_skin if chain and skin else 0.,
         posed_surface=weights.posed_surface if pose else 0.,
@@ -379,6 +389,8 @@ def product_seeded_axis_mira_objective_v1(
         # this objective may return to the optimizer.
         structural_chains_qualified=weights.chain_skin>0,
         mechanical_part_graph_qualified=part_qualified,
+        dense_joint_structure_boost=model.cfg.axis_dense_joint_structure_boost,
+        dense_joint_threshold=model.cfg.axis_dense_joint_threshold,
         # Native rig/skin alone never proves the *absence* of authored
         # controls, constraints, or auxiliary chains.
         control_absence_qualified=(
@@ -586,8 +598,10 @@ def product_seeded_axis_mira_objective_v1(
         )
         if requires_pose and not pose_support:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_POSE_REQUIRED")
+        spatial_skin_mask = None
         if sum(t is not None for t in (
             teacher.native_skin_transport,
+            teacher.native_spatial_skin_transport,
             teacher.native_sparse_skin_transport,
             teacher.native_pose_transport,
         ))>1:
@@ -608,6 +622,22 @@ def product_seeded_axis_mira_objective_v1(
                 dataset_manifest_sha256=dataset_manifest_sha256,
                 expected_axis_teacher_sequence_sha256=axis_sequence_digest(seq),
                 active_mstar_topology_address_sha256=active_mstar_topology_address_sha256,
+            )
+        elif teacher.native_spatial_skin_transport is not None:
+            if requires_pose:
+                raise ValueError("RSS_VNEXT_SPATIAL_SKIN_CANNOT_SUBSTITUTE_FOR_POSE")
+            if not isinstance(
+                teacher.native_spatial_skin_transport,SourceNativeSpatialSkinTransportV1
+            ):
+                raise ValueError("RSS_VNEXT_SPATIAL_SKIN_TEACHER_TYPE")
+            source_skin, spatial_skin_mask = teacher.native_spatial_skin_transport.replay(
+                witness=teacher.native_face_layer_samples,
+                candidate_faces=mesh.faces,
+                candidate_rest=mesh.rest_vertices_iris,
+                active_mstar_topology_address_sha256=active_mstar_topology_address_sha256,
+                trusted_source_registry=trusted_native_skin_registry,
+                dataset_manifest_sha256=dataset_manifest_sha256,
+                expected_axis_teacher_sequence_sha256=axis_sequence_digest(seq),
             )
         elif teacher.native_sparse_skin_transport is not None:
             # Native M0 identity is independently registered, not inferred
@@ -715,13 +745,19 @@ def product_seeded_axis_mira_objective_v1(
             assert_qualified_chain_partition_matches_axis_v1(seq,cids)
             chain=qualified_source_chain_skin_loss_v1(
                 predicted_skin=skin,source_skin=source_skin,
-                joint_chain_ids=cids,qualified_vertex_mask=vmask,
+                joint_chain_ids=cids,qualified_vertex_mask=(
+                    vmask if spatial_skin_mask is None else
+                    vmask & spatial_skin_mask[None]
+                ),
             )
             chain_loss=chain.total
             chain_count=chain.eligible_vertex_count
             total=total+weights.chain_skin*chain_loss
         if weights.source_skin>0:
-            skin_loss=F.smooth_l1_loss(skin,source_skin)
+            skin_loss=F.smooth_l1_loss(
+                skin if spatial_skin_mask is None else skin[:,spatial_skin_mask],
+                source_skin if spatial_skin_mask is None else source_skin[:,spatial_skin_mask],
+            )
             total=total+weights.source_skin*skin_loss
         if weights.source_skin_kl>0:
             if dense_skin is None or dense_skin.shape!=source_skin.shape:
@@ -729,8 +765,11 @@ def product_seeded_axis_mira_objective_v1(
             if (
                 bool((source_skin<0).any())
                 or not bool(torch.allclose(
-                    source_skin.sum(dim=-1),
-                    torch.ones_like(source_skin[...,0]),atol=1.e-4,rtol=0.,
+                    source_skin.sum(dim=-1) if spatial_skin_mask is None
+                    else source_skin[:,spatial_skin_mask].sum(dim=-1),
+                    torch.ones_like(source_skin[...,0]) if spatial_skin_mask is None
+                    else torch.ones_like(source_skin[:,spatial_skin_mask,0]),
+                    atol=1.e-4,rtol=0.,
                 ))
             ):
                 raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_SOURCE_SIMPLEX")
@@ -742,11 +781,13 @@ def product_seeded_axis_mira_objective_v1(
             # this objective uses only independent source-native skin truth.
             kl=(source_prob*(
                 source_prob.clamp_min(eps).log()-pred_prob.log()
-            )).sum(dim=-1).mean()
+            )).sum(dim=-1)
+            kl=(kl if spatial_skin_mask is None else kl[:,spatial_skin_mask]).mean()
             if not bool(torch.isfinite(kl)):
                 raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_NONFINITE")
             source_skin_kl_loss=kl
-            source_skin_kl_vertices=int(source_skin.shape[1])
+            source_skin_kl_vertices=(int(source_skin.shape[1]) if spatial_skin_mask is None
+                                     else int(spatial_skin_mask.sum().item()))
             total=total+weights.source_skin_kl*source_skin_kl_loss
         if weights.posed_surface>0:
             posed=posed_lbs_from_joint_matrices(
@@ -816,8 +857,41 @@ def product_seeded_axis_mira_objective_v1(
             )
             if hard.shape!=source_skin.shape:
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_MIRA_HARD_SKIN_SHAPE")
-            hard_loss=F.smooth_l1_loss(hard,source_skin)
+            hard_loss=F.smooth_l1_loss(
+                hard if spatial_skin_mask is None else hard[:,spatial_skin_mask],
+                source_skin if spatial_skin_mask is None else source_skin[:,spatial_skin_mask],
+            )
             total=total+weights.hard_skin*hard_loss
+    source_r3_loss=None
+    source_r3_count=0
+    if weights.source_r3_skin>0:
+        field_teacher=teacher.native_r3_skin_field_teacher
+        if (
+            not isinstance(field_teacher,SourceNativeR3SkinFieldTeacherV1)
+            or teacher.native_face_layer_samples is None
+            or field_teacher.source_face_witness.receipt_sha256()
+                !=teacher.native_face_layer_samples.receipt_sha256()
+            or field_teacher.source_face_witness.source_asset_sha256
+                !=teacher.source_asset_sha256
+        ):
+            raise ValueError("RSS_VNEXT_PRODUCT_R3_NATIVE_SOURCE_IDENTITY_REQUIRED")
+        # The source-only H(x) point query has no face graph on which
+        # hierarchical geodesics can be computed; never invent one.
+        if model.mira.tailorrig_hierarchical is not None:
+            raise ValueError("RSS_VNEXT_R3_REQUIRES_GEOMETRY_BACKED_MIRA_QUERY")
+        r3_controls=model.axis(memory,model_sequence)
+        source_r3_loss,r3_terms=native_r3_mira_skin_loss_v1(
+            model=model,state=state,
+            axis_hidden=r3_controls["hidden"],
+            axis_skin_code_logits=r3_controls["skin_code_logits"],
+            axis_teacher_sequence=model_sequence,
+            teacher=field_teacher,
+            registry=trusted_native_skin_registry,
+            dataset_manifest_sha256=dataset_manifest_sha256,
+            axis_sequence_sha256=axis_sequence_digest(seq),
+        )
+        source_r3_count=int(r3_terms["qualified_point_count"])
+        total=total+weights.source_r3_skin*source_r3_loss
     if not bool(torch.isfinite(total).all()):
         raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_LOSS_NONFINITE")
     return ProductSeededAXISMIRAResultV1(
@@ -836,6 +910,7 @@ def product_seeded_axis_mira_objective_v1(
         eligible_auxiliary_owner_parts=eligible_aux_part_categories,
         source_skin_kl=source_skin_kl_loss,
         eligible_source_skin_kl_vertices=source_skin_kl_vertices,
+        source_r3_skin=source_r3_loss,eligible_r3_skin_points=source_r3_count,
     )
 
 

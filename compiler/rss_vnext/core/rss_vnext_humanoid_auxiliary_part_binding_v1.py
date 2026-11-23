@@ -74,6 +74,19 @@ def qualify_humanoid_auxiliary_part_bindings_v1(
                  for x in asked)))
     ):
         _reject("PROPOSAL_JOINT_CATEGORY_ABI")
+    if proposal.get("schema")=="BUSTED.HumanoidRigCandidateEvidence.v2":
+        body_ids=proposal.get("body_joint_indices")
+        if (
+            type(body_ids) not in (tuple,list)
+            or len(body_ids)!=body_count
+            or any(type(i) is not int or i<0 or i>=len(joint_events)
+                   for i in body_ids)
+            or len(set(body_ids))!=len(body_ids)
+        ):
+            _reject("DYNAMIC_BODY_JOINT_ADDRESS_INVALID")
+        body_joint_set=set(body_ids)
+    else:
+        body_joint_set=set(range(body_count))
     parents=[x.get("pointer_a") for x in joint_events]
     if any(type(p) is not int or p>=i or (i and p<0)
            or (not i and p!=-1) for i,p in enumerate(parents)):
@@ -101,16 +114,16 @@ def qualify_humanoid_auxiliary_part_bindings_v1(
     # An auxiliary joint emitted without ANY non-UNKNOWN PART cannot be
     # called a working humanoid attachment/appendage. A body-only humanoid
     # is valid with zero CHAIN events; a body+extra-joint rig is not.
-    aux_joint_ids=set(range(body_count,len(joint_events)))
+    aux_joint_ids=set(range(len(joint_events)))-body_joint_set
     supported=set()
     for members in by_part.values():
-        supported.update(i for i in members if i>=body_count)
+        supported.update(i for i in members if i not in body_joint_set)
     if aux_joint_ids and not aux_joint_ids.issubset(supported):
         _reject("UNASSIGNED_AUXILIARY_JOINT_ABSTAIN")
     aux_indices=tuple(i for i,k in enumerate(taxonomy_kinds) if k=="AUXILIARY")
     accepted=[]
     for part,members in sorted(by_part.items()):
-        aux_members=sorted(i for i in members if i>=body_count)
+        aux_members=sorted(i for i in members if i not in body_joint_set)
         if not aux_members:
             continue
         probs=[_softmax(logits[i]) for i in aux_members]

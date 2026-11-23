@@ -63,7 +63,7 @@ def test_role_template_does_not_force_helper_bone_count():
 def test_bad_source_or_checkpoint_taxonomy_detected():
     cfg=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     with pytest.raises(ValueError,match="HUMANOID_AUX_TAXONOMY_HASH_DRIFT"):
-        replace(cfg,humanoid_auxiliary_class_labels=BODY_V2).validate()
+        replace(cfg,humanoid_auxiliary_class_labels=("changed_role",)+cfg.humanoid_auxiliary_class_labels[1:]).validate()
     with pytest.raises(ValueError,match="BODY_ROLE_PRODUCTION_POLICY_INVALID"):
         replace(cfg,axis_body_role_policy="UNREVIEWED_THIRD_DECODER").validate()
 

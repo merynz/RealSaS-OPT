@@ -62,6 +62,13 @@ class RSSvNextConfig:
     # AXIS parent/chain pointers must address any admitted native joint slot.
     # Previous AXIS default 256 would CLAMP source pointer 494 to 256.
     control_max_pointer_entities: int = 1024
+    # Disabled by default until source-qualified dense-rig curriculum is selected.
+    axis_dense_joint_structure_boost: float = 0.
+    axis_dense_joint_threshold: int = 64
+    # Old checkpoints force a body-joint prefix. V2 provides predicted
+    # anatomical role addresses on JOINT.pointer_b; intermediary joints
+    # remain free to vary in number and never need Compiler reparenting.
+    axis_body_role_policy: str = "LOCKED_PREFIX_V1"
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -170,6 +177,27 @@ class RSSvNextConfig:
         if (self.control_max_seq > 16384
                 or self.control_max_pointer_entities > 4096):
             raise ValueError("RSS_VNEXT_AXIS_CAUSAL_CAPACITY_POLICY")
+        if (
+            type(self.axis_dense_joint_structure_boost) not in (int,float)
+            or not 0 <= self.axis_dense_joint_structure_boost <= 3.
+            or type(self.axis_dense_joint_threshold) is not int
+            or not 2 <= self.axis_dense_joint_threshold <= 4096
+        ):
+            raise ValueError("RSS_VNEXT_AXIS_DENSE_CURRICULUM_POLICY_INVALID")
+        if self.axis_body_role_policy not in (
+            "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
+        ):
+            raise ValueError("RSS_VNEXT_BODY_ROLE_PRODUCTION_POLICY_INVALID")
+        if self.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" and (
+            not self.humanoid_body_template_joint_names
+            or not self.humanoid_auxiliary_class_labels
+            or self.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
+            or self.skin_group_mixture_policy
+                !="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+            or self.axis_mechanical_part_policy
+                !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+        ):
+            raise ValueError("RSS_VNEXT_HUMANOID_V2_ARCHITECTURE_INCOMPLETE")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):
@@ -219,6 +247,49 @@ class RSSvNextConfig:
             max_pointer_entities=self.control_max_pointer_entities,
             skin_vocab_size=vocab,
         )
+
+    def with_dense_auxiliary_capacity(
+        self, *, joint_count: int, auxiliary_event_reserve: int = 512,
+    ) -> "RSSvNextConfig":
+        """Enlarge only the causal encoding budget, not learned quality.
+
+        Every joint consumes JOINT + FRAME + pinned FSQ events. No silent
+        bone truncation, checkpoint compatibility or GPU throughput claim.
+        Bound by the #663 product maximum of 16384 events/4096 pointers.
+        """
+        from dataclasses import replace
+        if (
+            type(joint_count) is not int or not 1 <= joint_count <= 4096
+            or type(auxiliary_event_reserve) is not int
+            or not 8 <= auxiliary_event_reserve <= 16384
+        ):
+            raise ValueError("RSS_VNEXT_DENSE_AXIS_CAPACITY_REQUEST_INVALID")
+        required=(
+            joint_count*(2+self.skin_tokens_per_joint)
+            +auxiliary_event_reserve
+        )
+        if required>16384:
+            raise ValueError("RSS_VNEXT_DENSE_AXIS_SEQUENCE_CAPACITY_EXCEEDED")
+        cfg=replace(
+            self,
+            control_max_seq=max(self.control_max_seq,required),
+            control_max_pointer_entities=max(
+                self.control_max_pointer_entities,joint_count,
+            ),
+        )
+        cfg.validate()
+        return cfg
+
+    @classmethod
+    def for_busted_product_v2(cls) -> "RSSvNextConfig":
+        """Current broad-humanoid product architecture.
+
+        Generic cls() remains an explicit legacy/checkpoint-compatible
+        configuration. New product cohorts use this factory; it does
+        NOT imply trained weights, source truth, or GPU qualification.
+        """
+        from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
+        return make_broad_humanoid_config_v2(cls())
 
     @classmethod
     def tiny_for_test(cls) -> "RSSvNextConfig":

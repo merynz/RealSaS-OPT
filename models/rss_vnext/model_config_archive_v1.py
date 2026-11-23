@@ -15,7 +15,7 @@ import json
 from typing import Any
 
 from .contracts import RSSvNextConfig
-from .inference_checkpoint_v1 import _load_config
+from .inference_checkpoint_v1 import _load_config, _V2_ADDED_CONFIG_DEFAULTS
 
 SCHEMA = "RealSaS.RSSvNext.UnifiedModelConfigArtifact.v1"
 MAX_BYTES = 64 * 1024
@@ -85,7 +85,21 @@ def decode_rss_vnext_unified_model_config_v1(
         cfg = _load_config(payload["config"])
     except (TypeError, ValueError, RuntimeError) as exc:
         raise RuntimeError("RSS_VNEXT_CONFIG_ARCHIVE_CONFIG_INVALID") from exc
-    if _digest(cfg) != expected_config_sha256:
+    # A historical sidecar's SHA-256 covers its original JSON config
+    # before the exact 3-key ABI migration. Recompute over those original
+    # bytes rather than mutating its checksum and falsely reporting drift.
+    raw_cfg=payload["config"]
+    legacy=(
+        type(raw_cfg) is dict
+        and set(raw_cfg)==set(asdict(cfg))-set(_V2_ADDED_CONFIG_DEFAULTS)
+    )
+    if legacy:
+        effective_digest=sha256(json.dumps(
+            raw_cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("utf8")).hexdigest()
+    else:
+        effective_digest=_digest(cfg)
+    if effective_digest != expected_config_sha256:
         raise RuntimeError("RSS_VNEXT_CONFIG_ARCHIVE_CONFIG_DIGEST_DRIFT")
     return cfg
 

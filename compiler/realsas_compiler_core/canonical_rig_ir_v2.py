@@ -255,6 +255,24 @@ def mint_canonical_rig_v2(
     )
     roots = tuple(sorted(j.canonical_joint_id for j in joints if j.parent_canonical_joint_id is None))
 
+    # Anatomical references are learned semantic addresses, not changes to
+    # the deform skeleton. Store only a checked role -> canonical joint map
+    # in top-level rig metadata. It changes whole-rig provenance but must
+    # NEVER change the deform_structure_hash that MIRA skin binds to.
+    anatomical_roles = {}
+    for proposed in p.joints:
+        role = (proposed.metadata or {}).get(
+            "predicted_anatomical_role_ordinal",
+        )
+        if role is None:
+            continue
+        if type(role) is not int or not 0 <= role < 256:
+            raise QualificationError("CANONICAL_RIG_V2_ANATOMICAL_ROLE_DOMAIN")
+        label = str(role)
+        if label in anatomical_roles:
+            raise QualificationError("CANONICAL_RIG_V2_DUPLICATE_ANATOMICAL_ROLE")
+        anatomical_roles[label] = joint_map[proposed.proposal_joint_id]
+
     value = CanonicalRigIRV2(
         joints=joints,
         local_frames=frames,
@@ -283,6 +301,9 @@ def mint_canonical_rig_v2(
             "motion_editing_target": "CONTROL_PROGRAM",
             "entity_id_policy": "MESH_LINEAGE_AND_PROPOSAL_LOCAL_ID_V1",
             "control_only_edit_keeps_deform_identity": True,
+            **({
+                "predicted_anatomical_role_joint_ids_unqualified": anatomical_roles,
+            } if anatomical_roles else {}),
         },
     )
     value = replace(value, deform_structure_hash=_hash_deform_structure(value))
@@ -328,6 +349,22 @@ def validate_canonical_rig_domain_v2(value: CanonicalRigIRV2) -> None:
     roots = tuple(sorted(jid for jid, parent in parents.items() if parent is None))
     if value.deform_root_joint_ids != roots:
         raise QualificationError("CANONICAL_RIG_V2_ROOT_SET_DRIFT")
+
+    # Recheck source-free role→joint references on every persisted read.
+    # A changed metadata digest alone is not authority for an unknown joint.
+    role_map=value.metadata.get("predicted_anatomical_role_joint_ids_unqualified")
+    if role_map is not None and (
+        type(role_map) is not dict
+        or len(role_map)>256
+        or any(
+            type(k) is not str or not k.isdecimal()
+            or k!=str(int(k)) or not 0<=int(k)<256
+            or type(v) is not str or v not in joints
+            for k,v in role_map.items()
+        )
+        or len(set(role_map.values()))!=len(role_map)
+    ):
+        raise QualificationError("CANONICAL_RIG_V2_ANATOMICAL_ROLE_REPLAY_DRIFT")
 
     frames = ids(value.local_frames, "canonical_joint_id", "CANONICAL_RIG_V2_FRAME_IDS_INVALID")
     if frames != joints:

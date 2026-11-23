@@ -32,7 +32,7 @@ from tests.models.test_rss_vnext_inference_checkpoint_bridge_v1 import (
 )
 
 
-def _fixture():
+def _fixture(*, anatomical_role_ordinal: int | None = None):
     model_cfg = RSSvNextConfig.tiny_for_test()
     kinds = (
         RigTokenKindV6.BOS,
@@ -54,6 +54,8 @@ def _fixture():
         options = {}
         if kind == RigTokenKindV6.JOINT:
             options = {"coord_indices": (128, 128, 128), "pointer_a": -1}
+            if anatomical_role_ordinal is not None:
+                options["pointer_b"] = anatomical_role_ordinal
         elif kind == RigTokenKindV6.FRAME:
             options = {"pointer_a": 0, "frame_6d": (1., 0., 0., 0., 1., 0.)}
         elif kind == RigTokenKindV6.CONTROL:
@@ -160,3 +162,34 @@ def test_rss_vnext_canonical_lowering_rejects_other_mesh_identity_and_reordered_
             canonical_mesh=ordered, neural_mesh_candidate=candidate,
             evidence=evidence, model_config=config, codec_binding=codec,
         )
+
+
+def test_predicted_anatomical_role_is_retained_after_canonical_lowering():
+    """Role evidence survives a full Compiler lowering, not merely validation."""
+    mesh,candidate,evidence,cfg,codec=_fixture(anatomical_role_ordinal=0)
+    lowered=lower_rss_vnext_rig_program_to_canonical_v1(
+        canonical_mesh=mesh,neural_mesh_candidate=candidate,
+        evidence=evidence,model_config=cfg,codec_binding=codec,
+    )
+    rig=lowered.canonical_rig
+    assert rig.metadata["predicted_anatomical_role_joint_ids_unqualified"]=={
+        "0":rig.joints[0].canonical_joint_id,
+    }
+    # Anatomical identity remains a predicted semantic reference. The
+    # deform-structure hash remains a verifier of the actual geometry/frames,
+    # not source semantic qualification or a skin retarget authority.
+    assert "predicted_anatomical_role_ordinal" not in rig.joints[0].metadata
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import (
+        validate_canonical_rig_domain_v2, _hash_deform_structure,
+    )
+    validate_canonical_rig_domain_v2(rig)
+    assert rig.deform_structure_hash==_hash_deform_structure(rig)
+    with pytest.raises(QualificationError,match="ANATOMICAL_ROLE_REPLAY_DRIFT"):
+        validate_canonical_rig_domain_v2(replace(
+            rig,metadata={
+                **rig.metadata,
+                "predicted_anatomical_role_joint_ids_unqualified":{
+                    "0":"J:FORGED_UNKNOWN"
+                },
+            },
+        ))

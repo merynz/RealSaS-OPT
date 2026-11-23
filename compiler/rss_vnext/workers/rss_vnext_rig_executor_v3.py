@@ -161,7 +161,14 @@ def execute_rss_vnext_rig_capability_v3(
             raise RuntimeError(
                 "RSS_VNEXT_RIG_HUMANOID_MODEL_CATEGORY_EVIDENCE_MISSING"
             )
-        validate_humanoid_rig_proposal_v1(
+        if cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import (
+                validate_humanoid_rig_proposal_v2,
+            )
+            validator=validate_humanoid_rig_proposal_v2
+        else:
+            validator=validate_humanoid_rig_proposal_v1
+        validator(
             proposal,control_events=evidence.control_events,
             expected_template_sha256=cfg.humanoid_body_template_sha256,
             expected_taxonomy_sha256=cfg.humanoid_auxiliary_taxonomy_sha256,

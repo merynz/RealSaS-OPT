@@ -369,15 +369,40 @@ def product_seeded_axis_mira_objective_v1(
             vertex_xyz=mesh.rest_vertices_iris,
             vertex_features=mesh.local_features,
         )
-        model_sequence=conditioned_axis_body_prefix_v1(
-            seq,
-            aligned_body_joint_xyz=learned_body_prediction.aligned_joint_xyz,
-            template_parents=learned_body_prediction.parents,
-            config=model.axis.config,
+        model_sequence=(
+            conditioned_axis_body_prefix_v1(
+                seq,
+                aligned_body_joint_xyz=learned_body_prediction.aligned_joint_xyz,
+                template_parents=learned_body_prediction.parents,
+                config=model.axis.config,
+            )
+            if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else seq
         )
     else:
         model_sequence=seq
     memory=model._control_memory(state,structural_memory,mesh)
+    source_body_roles_qualified=False
+    if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+        if weights.humanoid_body_alignment>0:
+            body_key=getattr(batch,"source_humanoid_body_admission_key","")
+            receipt=(trusted_humanoid_body_registry or {}).get(body_key)
+            source_joint_roles=seq.pointer_b[
+                seq.kind_ids==int(RigTokenKindV6.JOINT)
+            ]
+            if (
+                not isinstance(receipt,Mapping)
+                or receipt.get("source_joint_role_address_sha256")
+                    !=tensor_digest(source_joint_roles)
+                or receipt.get("joint_role_bindings_source_reviewed") is not True
+                or receipt.get("template_sha256")
+                    !=model.cfg.humanoid_body_template_sha256
+            ):
+                raise ValueError("RSS_VNEXT_DYNAMIC_BODY_ROLE_SOURCE_NOT_QUALIFIED")
+            source_body_roles_qualified=True
+        elif bool((seq.pointer_b[seq.kind_ids==int(RigTokenKindV6.JOINT)]>=0).any()):
+            # The source teacher cannot silently train a new role head
+            # without a separate body-role provenance receipt.
+            raise ValueError("RSS_VNEXT_DYNAMIC_BODY_ROLE_UNCONSUMED_TEACHER")
     axis_loss,axis_parts=qualified_axis_rig_skin_sequence_loss_v6(
         model.axis,memory,seq,
         tokens_per_joint=model.cfg.skin_tokens_per_joint,
@@ -391,6 +416,11 @@ def product_seeded_axis_mira_objective_v1(
         mechanical_part_graph_qualified=part_qualified,
         dense_joint_structure_boost=model.cfg.axis_dense_joint_structure_boost,
         dense_joint_threshold=model.cfg.axis_dense_joint_threshold,
+        source_body_roles_qualified=source_body_roles_qualified,
+        source_body_role_count=(
+            len(model.cfg.humanoid_body_template_joint_names)
+            if source_body_roles_qualified else 0
+        ),
         # Native rig/skin alone never proves the *absence* of authored
         # controls, constraints, or auxiliary chains.
         control_absence_qualified=(
@@ -408,11 +438,13 @@ def product_seeded_axis_mira_objective_v1(
         ),
         locked_body_template_parents=(
             model.humanoid_body_aligner.template.parents
-            if model.humanoid_body_aligner is not None else None
+            if model.humanoid_body_aligner is not None
+            and model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else None
         ),
         body_conditioning_sequence=(
             model_sequence
-            if model.humanoid_body_aligner is not None else None
+            if model.humanoid_body_aligner is not None
+            and model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else None
         ),
     )
     total=weights.axis_program*axis_loss
@@ -431,13 +463,28 @@ def product_seeded_axis_mira_objective_v1(
         joint_positions=torch.where(
             seq.kind_ids[0]==int(RigTokenKindV6.JOINT)
         )[0]
-        if (
-            joint_positions.numel()<template.joint_count
-            or tuple(int(i) for i in seq.pointer_a[
-                0,joint_positions[:template.joint_count]
-            ].tolist())!=template.parents
-        ):
-            raise ValueError("RSS_VNEXT_HUMANOID_BODY_SOURCE_TEMPLATE_TOPOLOGY")
+        if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1":
+            if (
+                joint_positions.numel()<template.joint_count
+                or tuple(int(i) for i in seq.pointer_a[
+                    0,joint_positions[:template.joint_count]
+                ].tolist())!=template.parents
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_SOURCE_TEMPLATE_TOPOLOGY")
+        else:
+            joint_roles=seq.pointer_b[0,joint_positions]
+            known=joint_roles[joint_roles>=0]
+            if (
+                not source_body_roles_qualified
+                or int(joint_roles.numel())<1
+                or torch.unique(known).numel()!=known.numel()
+                or bool(((known<0)|(known>=template.joint_count)).any())
+                or not bool(torch.isin(
+                    torch.nonzero(mask[0],as_tuple=False).flatten(),
+                    known,
+                ).all())
+            ):
+                raise ValueError("RSS_VNEXT_HUMANOID_BODY_ROLE_BINDING_DRIFT")
         binding=trusted_humanoid_body_registry.get(key)
         expected={
             "admission_status":"QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_MSTAR",
@@ -453,6 +500,11 @@ def product_seeded_axis_mira_objective_v1(
             "source_teacher_is_loss_only":True,
             "body_teacher_source":"INDEPENDENT_REVIEWED_NATIVE_JOINTS",
         }
+        if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            expected["source_joint_role_address_sha256"]=tensor_digest(
+                seq.pointer_b[seq.kind_ids==int(RigTokenKindV6.JOINT)]
+            )
+            expected["joint_role_bindings_source_reviewed"]=True
         if not isinstance(binding,Mapping) or any(
             binding.get(name)!=value for name,value in expected.items()
         ):

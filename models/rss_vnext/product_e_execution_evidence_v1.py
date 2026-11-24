@@ -66,12 +66,31 @@ def measured_e_objectives_v1(result):
         ("product_semantic_loss_parts","semantic."),
     ):
         for name,value in (getattr(result,attr,None) or {}).items():
+            if attr=="product_axis_mira_parts" and name in (
+                "chain_skin","source_skin_kl","source_r3_skin","humanoid_aux_semantic",
+                "humanoid_body_alignment","humanoid_aux_joint_owner","humanoid_aux_part_category",
+            ) and value is not None:
+                count=(getattr(result,"product_axis_mira_support",None) or {}).get(name)
+                if type(count) is not int or count<=0:
+                    raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NO_QUALIFIED_SUPPORT:"+prefix+name)
             supported(prefix+name,value)
     native=getattr(result,"product_native_r3_parts",None) or {}
     for key in ("native_authored_pose","native_semantic","native_component_part",
                 "chain_kl","probe_deformation","live_mstar_observation_coverage",
                 "live_mstar_skin_observation"):
         if key in native:
+            counters={
+                "native_authored_pose":("native_authored_pose_count","native_authored_pose_samples"),
+                "native_semantic":("native_semantic_vertices",),
+                "native_component_part":("native_component_count",),
+                "chain_kl":("qualified_point_count",),
+                "probe_deformation":("qualified_point_count",),
+                "live_mstar_skin_observation":("qualified_point_count",),
+            }.get(key,())
+            if native[key] is not None and any(
+                type(native.get(c)) is not int or native[c]<=0 for c in counters
+            ):
+                raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NO_QUALIFIED_SUPPORT:mechanics."+key)
             add("mechanics."+key,native[key])
     return values
 

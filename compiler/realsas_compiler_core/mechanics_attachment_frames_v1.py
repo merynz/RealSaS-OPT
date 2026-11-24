@@ -19,7 +19,8 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from .canonical_rig_ir_v2 import CanonicalRigIRV2
-from .mechanics_control_solver_v1 import MechanicsPoseIRV1
+from .mechanics_control_solver_v1 import MechanicsPoseIRV1,ControlTransformIRV1
+from .mechanics_attachment_socket_runtime_v1 import resolve_attachment_socket_parent_transforms_v1
 from .types import QualificationError
 
 Mat3 = tuple[tuple[float,float,float], ...]
@@ -29,12 +30,13 @@ Vec3 = tuple[float,float,float]
 @dataclass(frozen=True)
 class AttachmentWorldFrameV1:
     canonical_anchor_id: str
-    parent_canonical_joint_id: str
+    parent_canonical_joint_id: str | None
     world_P: Vec3
     world_basis: Mat3
     orientation_authority: str
     angular_target_residual_rad: float | None = None
     position_target_residual_world: float | None = None
+    parent_canonical_control_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ def evaluate_attachment_world_frames_v1(
     rig: CanonicalRigIRV2,
     primary_pose: MechanicsPoseIRV1,
     *,
+    control_state: Sequence[ControlTransformIRV1] | None=None,
     required_world_orientations: Mapping[str, Sequence[Sequence[float]]] | None=None,
     required_world_positions: Mapping[str, Sequence[float]] | None=None,
     angular_tolerance_rad: float=1e-3,
@@ -91,23 +94,13 @@ def evaluate_attachment_world_frames_v1(
     frames=[]
     largest=0.0
     largest_position=0.0
+    transforms=resolve_attachment_socket_parent_transforms_v1(rig,primary_pose,control_state)
     for anchor in rig.attachment_anchors:
-        if (anchor.parent_canonical_joint_id is None
-                or anchor.parent_canonical_control_id is not None):
-            raise QualificationError("ATTACHMENT_CONTROL_PARENT_NOT_EXECUTABLE_V1")
-        if anchor.parent_canonical_joint_id not in by_joint:
-            raise QualificationError("ATTACHMENT_PARENT_JOINT_MISSING")
-        joint=by_joint[anchor.parent_canonical_joint_id]
-        R=_matrix(joint.rotation_basis,"ATTACHMENT_JOINT_BASIS_INVALID")
-        try:
-            local=np.asarray(anchor.local_P,dtype=np.float64)
-            world_origin=np.asarray(joint.solved_P,dtype=np.float64)
-        except (ValueError,TypeError) as exc:
-            raise QualificationError("ATTACHMENT_POINT_NUMERIC_INVALID") from exc
-        if (local.shape!=(3,) or world_origin.shape!=(3,) or
-                not np.isfinite(local).all() or not np.isfinite(world_origin).all()):
+        world_origin,R,scale=transforms[anchor.canonical_anchor_id]
+        local=np.asarray(anchor.local_P,dtype=np.float64)
+        p=world_origin+R@(scale*local)
+        if not np.isfinite(p).all():
             raise QualificationError("ATTACHMENT_POINT_NUMERIC_INVALID")
-        p=world_origin+R@local
         authored_basis=anchor.metadata.get("local_basis")
         if authored_basis is None:
             if anchor.canonical_anchor_id in required:
@@ -115,6 +108,10 @@ def evaluate_attachment_world_frames_v1(
             basis=R
             authority="PARENT_ORIENTATION_ONLY_NOT_AUTHORED_GRIP"
         else:
+            # A nonuniform affine scale can shear a rotated grip frame.
+            # Do not claim a proper rigid orientation in that domain.
+            if not np.allclose(scale,scale[0],atol=1.e-6,rtol=0):
+                raise QualificationError("ATTACHMENT_DECLARED_GRIP_NONUNIFORM_SCALE")
             local_basis=_matrix(
                 authored_basis,"ATTACHMENT_LOCAL_GRIP_BASIS_INVALID")
             basis=R@local_basis
@@ -150,6 +147,7 @@ def evaluate_attachment_world_frames_v1(
             orientation_authority=authority,
             angular_target_residual_rad=residual,
             position_target_residual_world=position_residual,
+            parent_canonical_control_id=anchor.parent_canonical_control_id,
         ))
     return AttachmentWorldFrameCourtV1(
         frames=tuple(frames),

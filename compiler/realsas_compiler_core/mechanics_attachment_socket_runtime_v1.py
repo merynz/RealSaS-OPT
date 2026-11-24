@@ -19,11 +19,16 @@ from .mechanics_control_solver_v1 import (
 from .types import QualificationError
 
 
-def solve_attachment_socket_world_v1(
+def resolve_attachment_socket_parent_transforms_v1(
     rig: CanonicalRigIRV2,
     pose: MechanicsPoseIRV1,
-    state: Sequence[ControlTransformIRV1] = (),
-) -> dict[str, tuple[float, float, float]]:
+    state: Sequence[ControlTransformIRV1] | None = None,
+) -> dict[str, tuple[np.ndarray,np.ndarray,np.ndarray]]:
+    """World parent position, proper rotation and scale, in solver convention.
+
+    Control-parent evaluation requires the explicitly supplied control state.
+    An omitted state must never masquerade as a measured posed control.
+    """
     if (
         type(rig) is not CanonicalRigIRV2
         or type(pose) is not MechanicsPoseIRV1
@@ -35,8 +40,9 @@ def solve_attachment_socket_world_v1(
     expected_joint_ids = {joint.canonical_joint_id for joint in rig.joints}
     if len(joint_pose) != len(pose.joints) or set(joint_pose) != expected_joint_ids:
         raise QualificationError("MECHANICS_SOCKET_JOINT_COVERAGE_DRIFT")
-    control_poses = control_world_transforms_v1(rig, tuple(state))
-    out: dict[str, tuple[float, float, float]] = {}
+    control_poses = (control_world_transforms_v1(rig, tuple(state))
+                     if state is not None else {})
+    out: dict[str, tuple[np.ndarray,np.ndarray,np.ndarray]] = {}
     for anchor in rig.attachment_anchors:
         if anchor.canonical_anchor_id in out:
             raise QualificationError("MECHANICS_SOCKET_ID_DUPLICATE")
@@ -55,6 +61,8 @@ def solve_attachment_socket_world_v1(
             rotation = np.asarray(joint.rotation_basis, dtype=np.float64)
             scale = np.asarray(joint.scale, dtype=np.float64)
         else:
+            if state is None:
+                raise QualificationError("ATTACHMENT_CONTROL_PARENT_NOT_EXECUTABLE_V1:CONTROL_STATE_REQUIRED")
             row = control_poses.get(control_parent)
             if row is None:
                 raise QualificationError("MECHANICS_SOCKET_CONTROL_PARENT_UNKNOWN")
@@ -64,13 +72,29 @@ def solve_attachment_socket_world_v1(
             or scale.shape != (3,) or not np.isfinite(position).all()
             or not np.isfinite(rotation).all() or not np.isfinite(scale).all()
             or np.any(scale <= 0)
+            or not np.allclose(rotation.T@rotation,np.eye(3),atol=1.e-6,rtol=0)
+            or abs(float(np.linalg.det(rotation))-1.)>1.e-6
         ):
             raise QualificationError("MECHANICS_SOCKET_PARENT_TRANSFORM_INVALID")
-        world = position + rotation @ (scale * local)
-        if not np.isfinite(world).all():
-            raise QualificationError("MECHANICS_SOCKET_WORLD_NONFINITE")
-        out[anchor.canonical_anchor_id] = tuple(float(x) for x in world)
+        out[anchor.canonical_anchor_id]=(position,rotation,scale)
     return out
 
 
-__all__ = ["solve_attachment_socket_world_v1"]
+def solve_attachment_socket_world_v1(
+    rig: CanonicalRigIRV2,
+    pose: MechanicsPoseIRV1,
+    state: Sequence[ControlTransformIRV1] = (),
+) -> dict[str, tuple[float, float, float]]:
+    parents=resolve_attachment_socket_parent_transforms_v1(rig,pose,state)
+    out={}
+    for anchor in rig.attachment_anchors:
+        position,rotation,scale=parents[anchor.canonical_anchor_id]
+        local=np.asarray(anchor.local_P,dtype=np.float64)
+        world=position+rotation@(scale*local)
+        if not np.isfinite(world).all():
+            raise QualificationError("MECHANICS_SOCKET_WORLD_NONFINITE")
+        out[anchor.canonical_anchor_id]=tuple(float(x) for x in world)
+    return out
+
+
+__all__ = ["solve_attachment_socket_world_v1","resolve_attachment_socket_parent_transforms_v1"]

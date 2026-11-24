@@ -141,3 +141,30 @@ def test_runtime_orientation_requirement_is_real_fail_not_automatically_rotated_
     assert frame.attachment_frames.max_target_angular_residual_rad>1.5
     # This is an evaluator, never a disguised IK orientation optimizer:
     assert frame.attachment_frames.metadata["orientation_ik_solver_executed"] is False
+
+
+def test_control_parent_socket_frame_agrees_with_studio_position():
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import solve_attachment_socket_world_v1
+    _,rig,_,_=_case()
+    anchor=replace(rig.attachment_anchors[0],parent_canonical_joint_id=None,
+                   parent_canonical_control_id="A_HANDLE",metadata={})
+    rig=replace(rig,attachment_anchors=(anchor,))
+    state=(ControlTransformIRV1("A_HANDLE",translation=(.2,.3,0.),
+                               scale=(2.,1.,1.)),)
+    pose=solve_control_pose_v1(rig,state)
+    result=evaluate_attachment_world_frames_v1(rig,pose,control_state=state)
+    studio=solve_attachment_socket_world_v1(rig,pose,state)
+    assert result.frames[0].parent_canonical_control_id=="A_HANDLE"
+    assert np.allclose(result.frames[0].world_P,studio["GRIP:0"])
+    assert result.frames[0].orientation_authority=="PARENT_ORIENTATION_ONLY_NOT_AUTHORED_GRIP"
+
+
+def test_scaled_joint_parent_socket_frame_agrees_with_studio_position():
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import solve_attachment_socket_world_v1
+    _,rig,_,_=_case()
+    rig=replace(rig,attachment_anchors=(replace(rig.attachment_anchors[0],metadata={}),))
+    pose=solve_control_pose_v1(rig,())
+    pose=replace(pose,joints=tuple(replace(j,scale=(2.,1.,1.))
+        if j.canonical_joint_id=="BASE" else j for j in pose.joints))
+    result=evaluate_attachment_world_frames_v1(rig,pose)
+    assert np.allclose(result.frames[0].world_P,solve_attachment_socket_world_v1(rig,pose)["GRIP:0"])

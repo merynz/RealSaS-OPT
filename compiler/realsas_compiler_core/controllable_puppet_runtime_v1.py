@@ -223,6 +223,7 @@ class PuppetRuntimeFrameV1:
     xpbd_surface_state: XPBDSurfaceStateV1 | None = None
     rigid_socket_residuals: Mapping[str,float] = field(default_factory=dict)
     articulated_root_residuals: Mapping[str,float] = field(default_factory=dict)
+    candidate_pin_residuals: Mapping[str,float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,7 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_policy: XPBDSurfacePolicyV1 | None = None
         self._xpbd_surface_state: XPBDSurfaceStateV1 | None = None
         self._source_pin_activation=None
+        self._candidate_pin_activation=None
         self._rigid_socket_activations={}
         self._articulated_root_activations={}
         self._attachment_program=None
@@ -294,6 +296,10 @@ class ControllablePuppetSessionV1:
         for p in articulated:
             protected.update(p.held_vertex_ids)
             protected.update(self.bundle.mesh.faces[p.declaration.holder_face_index])
+        if self._candidate_pin_activation is not None:
+            p=self._candidate_pin_activation
+            protected.update(p.domain.pinned_vertex_ids)
+            protected.update(self.bundle.mesh.faces[p.holder_face_index])
         return protected
 
     def _check_attachment_physics_overlap(self,*,prepared=None,surface=None,secondary=None):
@@ -308,6 +314,8 @@ class ControllablePuppetSessionV1:
     def _validate_attachment_activation_edge(self,declaration):
         edges=[p.declaration for p in (*self._rigid_socket_activations.values(),
                                       *self._articulated_root_activations.values())]
+        if self._candidate_pin_activation is not None:
+            edges.append(self._candidate_pin_activation.declaration)
         if any(x.attachment_id==declaration.attachment_id or
                x.held_component_id==declaration.held_component_id for x in edges):
             raise QualificationError("PUPPET_ATTACHMENT_MULTIPLE_HOLDERS_OR_ID")
@@ -448,6 +456,33 @@ class ControllablePuppetSessionV1:
         self._attachment_program=None
         return activation
 
+    @property
+    def candidate_pin_activation(self):
+        return self._candidate_pin_activation
+
+    def enable_candidate_open_surface(self,*,declaration,rig_receipt,skin_receipt,host_probe,policy):
+        from .mechanics_candidate_open_pin_v1 import prepare_candidate_open_pin_v1
+        if self.bundle.mechanics is None or self._xpbd_surface_domain is not None:
+            raise QualificationError("PUPPET_CANDIDATE_PIN_CLEAN_SURFACE_REQUIRED")
+        prepared=prepare_candidate_open_pin_v1(self.bundle.mesh,self.bundle.rig,self.bundle.skin,
+            self.bundle.mechanics,declaration=declaration,rig_receipt=rig_receipt,
+            skin_receipt=skin_receipt,host_probe=host_probe)
+        self._validate_attachment_activation_edge(declaration)
+        if not isinstance(policy,XPBDSurfacePolicyV1) or policy.domain_hash!=prepared.domain.domain_hash:
+            raise QualificationError("PUPPET_CANDIDATE_PIN_POLICY_DOMAIN")
+        from copy import copy
+        stage=copy(self)
+        stage.enable_declared_xpbd_surface(prepared.domain,policy)
+        stage._candidate_pin_activation=prepared
+        stage._check_attachment_physics_overlap(secondary=stage._xpbd_domain)
+        stage.frame()
+        self._xpbd_surface_domain=stage._xpbd_surface_domain
+        self._xpbd_surface_policy=stage._xpbd_surface_policy
+        self._xpbd_surface_state=stage._xpbd_surface_state
+        self._candidate_pin_activation=prepared
+        self._attachment_program=None
+        return prepared
+
     def enable_declared_xpbd_surface(
         self, domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1,
     ) -> None:
@@ -489,6 +524,7 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_policy=policy
         self._xpbd_surface_state=None
         self._source_pin_activation=None
+        self._candidate_pin_activation=None
         self._attachment_program=None
 
     def disable_declared_xpbd_surface(self) -> None:
@@ -496,6 +532,7 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_policy=None
         self._xpbd_surface_state=None
         self._source_pin_activation=None
+        self._candidate_pin_activation=None
         self._attachment_program=None
 
     def reset_declared_xpbd_surface(self) -> None:
@@ -843,6 +880,13 @@ class ControllablePuppetSessionV1:
                 articulated_root_residuals[key]=verify_articulated_root_frame_v1(
                     self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared,
                     control_state=tuple(self.control_states.values()))
+        candidate_pin_residuals={}
+        if self._candidate_pin_activation is not None:
+            from .mechanics_candidate_open_pin_v1 import verify_candidate_open_pin_frame_v1
+            p=self._candidate_pin_activation
+            candidate_pin_residuals[p.declaration.attachment_id]=verify_candidate_open_pin_frame_v1(
+                self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,p,
+                control_state=tuple(self.control_states.values()))
         frame = RuntimeV3FrameComposition(
             view_id=self.view_id,
             draw_order_slot_ids=tuple(
@@ -957,6 +1001,7 @@ class ControllablePuppetSessionV1:
             xpbd_surface_state=surface_next_state,
             rigid_socket_residuals=rigid_socket_residuals,
             articulated_root_residuals=articulated_root_residuals,
+            candidate_pin_residuals=candidate_pin_residuals,
         )
         # Only commit temporal state after all canonical Graphics/Playback
         # projection and composition checks have succeeded.

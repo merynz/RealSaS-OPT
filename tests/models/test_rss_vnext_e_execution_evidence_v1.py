@@ -54,3 +54,14 @@ def test_later_e_requires_actual_family_exposure_on_both_splits():
     train[0]["gradient_owners"].remove("COMPONENT_SIGNED_FIELD")
     with pytest.raises(ValueError,match="GRADIENT_OWNER_MISSING:COMPONENT_SIGNED_FIELD"):
         run()
+
+
+def test_accumulation_trace_distinguishes_microbatch_and_optimizer_steps():
+    from models.rss_vnext.product_e_execution_evidence_v1 import measured_accumulation_size_v1
+    rows=[dict(step=1,microbatch_index=i,accumulation_steps=2,optimizer_gradient_norm=.3)
+          for i in (1,2)]
+    assert measured_accumulation_size_v1(rows,1)==2
+    with pytest.raises(ValueError,match="INCOMPLETE"):
+        measured_accumulation_size_v1(rows[:1],1)
+    with pytest.raises(ValueError,match="ORDER"):
+        measured_accumulation_size_v1(rows[::-1],1)

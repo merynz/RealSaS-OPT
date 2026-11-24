@@ -51,9 +51,33 @@ def measured_e_objectives_v1(result):
             add("mechanics."+key,native[key])
     return values
 
+def measured_accumulation_size_v1(rows,trained_steps):
+    if not rows or type(trained_steps) is not int or trained_steps<1:
+        raise ValueError("RSS_VNEXT_E_ACCUMULATION_TRACE_INCOMPLETE")
+    k=rows[0].get("accumulation_steps",1)
+    if type(k) is not int or not 1<=k<=32 or len(rows)!=trained_steps*k:
+        raise ValueError("RSS_VNEXT_E_ACCUMULATION_TRACE_INCOMPLETE")
+    for i,row in enumerate(rows):
+        if (row.get("step")!=i//k+1 or row.get("accumulation_steps",1)!=k
+            or row.get("microbatch_index",1)!=i%k+1
+            or (k>1 and (not _finite(row.get("optimizer_gradient_norm"))
+                or row["optimizer_gradient_norm"]<0
+                or row["optimizer_gradient_norm"]!=rows[i-i%k].get("optimizer_gradient_norm")))):
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_TRACE_ORDER")
+    return k
+
+def measured_gradient_trace_v1(rows,*,later):
+    if rows and rows[0].get("accumulation_steps",1)>1:
+        return [(x["source_id"],x["step"],x["microbatch_index"],x["accumulation_steps"],
+                 x["gradient_norm"],x["optimizer_gradient_norm"],x["gradient_owners"]) for x in rows]
+    if later:
+        return [(x["source_id"],x["step"],x["gradient_norm"],x["gradient_owners"]) for x in rows]
+    return [(x["source_id"],x["step"],x["gradient_norm"]) for x in rows]
+
 def qualify_e1_measured_rows_v1(*,source_index,train_rows,val_rows,trained_steps):
-    if type(trained_steps) is not int or trained_steps<1 or len(train_rows)!=trained_steps:
+    if type(trained_steps) is not int or trained_steps<1 or not train_rows:
         raise ValueError("RSS_VNEXT_E1_TRAIN_TRACE_INCOMPLETE")
+    k=measured_accumulation_size_v1(train_rows,trained_steps)
     train_ids={k for k,v in source_index.items() if v.split=="TRAIN"}
     val_ids={k for k,v in source_index.items() if v.split=="VAL"}
     if not train_ids or not val_ids:
@@ -76,9 +100,9 @@ def qualify_e1_measured_rows_v1(*,source_index,train_rows,val_rows,trained_steps
             or row["indexed_mstar_loss_available"]==bool(row["component_recovery_reason"])):
             raise ValueError("RSS_VNEXT_E1_ROW_SOURCE_OR_OBJECTIVE_DRIFT")
         return asset
-    for step,row in enumerate(train_rows,1):
+    for row in train_rows:
         asset=check(row,"TRAIN")
-        if row.get("step")!=step or not _finite(row.get("gradient_norm")) or row["gradient_norm"]<0:
+        if not _finite(row.get("gradient_norm")) or row["gradient_norm"]<0:
             raise ValueError("RSS_VNEXT_E1_TRAIN_STEP_OR_GRADIENT_DRIFT")
         visited.add(asset.source_id)
         if row["indexed_mstar_loss_available"]:
@@ -107,6 +131,8 @@ def qualify_e1_measured_rows_v1(*,source_index,train_rows,val_rows,trained_steps
     if seen!=val_ids:
         raise ValueError("RSS_VNEXT_E1_VAL_SOURCE_COVERAGE_INCOMPLETE")
     return {
+        **({"accumulation_steps":k,"train_microbatch_count":len(train_rows)}
+           if k>1 else {}),
         "train_unique_sources":len(visited),
         "train_indexed_unique_sources":len(indexed),
         "train_recovery_steps":recoveries,
@@ -125,7 +151,7 @@ def requalify_e1_measured_validation_v1(validation,*,receipt,cohort):
         or ev.get("output_checkpoint_sha256")!=receipt.output_checkpoint_sha256
         or ev.get("objective_policy_sha256")!=receipt.objective_policy_sha256
         or ev.get("trained_steps")!=receipt.trained_steps
-        or receipt.trained_examples!=receipt.trained_steps
+        or receipt.trained_examples!=len(ev.get("train_rows",()))
         or receipt.val_examples!=cohort.val_assets):
         raise ValueError("RSS_VNEXT_E1_MEASURED_VALIDATION_REQUIRED")
     try:
@@ -147,7 +173,7 @@ def requalify_e1_measured_validation_v1(validation,*,receipt,cohort):
     if ev.get("statistics")!=stats:
         raise ValueError("RSS_VNEXT_E1_MEASURED_AGGREGATE_DRIFT")
     from .product_real_pilot_execution_v1 import _digest_json
-    gradients=[(x["source_id"],x["step"],x["gradient_norm"]) for x in ev["train_rows"]]
+    gradients=measured_gradient_trace_v1(ev["train_rows"],later=False)
     if _digest_json(gradients)!=receipt.audited_gradient_report_sha256:
         raise ValueError("RSS_VNEXT_E1_MEASURED_GRADIENT_TRACE_DRIFT")
     return stats
@@ -257,7 +283,7 @@ def requalify_later_e_measured_validation_v1(validation,*,receipt,cohort):
         or ev.get("output_checkpoint_sha256")!=receipt.output_checkpoint_sha256
         or ev.get("objective_policy_sha256")!=receipt.objective_policy_sha256
         or ev.get("trained_steps")!=receipt.trained_steps
-        or receipt.trained_examples!=receipt.trained_steps
+        or receipt.trained_examples!=len(ev.get("train_rows",()))
         or receipt.val_examples!=cohort.val_assets):
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_VALIDATION_REQUIRED")
     try:
@@ -276,8 +302,7 @@ def requalify_later_e_measured_validation_v1(validation,*,receipt,cohort):
         trained_steps=receipt.trained_steps)
     if ev.get("statistics")!=stats:
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_AGGREGATE_DRIFT")
-    gradients=[(x["source_id"],x["step"],x["gradient_norm"],x["gradient_owners"])
-               for x in ev["train_rows"]]
+    gradients=measured_gradient_trace_v1(ev["train_rows"],later=True)
     if _digest_json(gradients)!=receipt.audited_gradient_report_sha256:
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_GRADIENT_TRACE_DRIFT")
     return stats

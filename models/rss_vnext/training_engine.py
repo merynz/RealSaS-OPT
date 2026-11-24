@@ -593,6 +593,7 @@ class RSSvNextStructuralTrainer:
         product_anchor_face_weight: float = 0.0,
         allow_sparse_qualified_source_batches: bool = False,
         structural_precision_mode: str = "FP32",
+        gradient_accumulation_steps: int = 1,
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -615,6 +616,16 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_STRUCTURAL_PRECISION_SEEDED_ONLY")
         validate_structural_precision_v1(structural_precision_mode,model)
         self.structural_precision_mode=structural_precision_mode
+        if (type(gradient_accumulation_steps) is not int
+            or not 1<=gradient_accumulation_steps<=32
+            or (gradient_accumulation_steps>1 and (
+                not seeded_mode or product_gradient_route_policy.enabled
+                or not model.cfg.component_signed_field_enabled
+            ))):
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_POLICY")
+        self.gradient_accumulation_steps=gradient_accumulation_steps
+        self._accumulation_in_progress=False
+        self._accumulation_failed=False
         if not isinstance(product_curriculum, ProductSeededCurriculumV1):
             raise ValueError("RSS_VNEXT_CURRICULUM_POLICY_INVALID")
         product_gradient_route_policy.validate()
@@ -1189,6 +1200,9 @@ class RSSvNextStructuralTrainer:
             "training_profile": self.training_profile,
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
+            **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
+                "accumulation_contract":"EQUAL_ASSET_WEIGHTED_SUM_MICRO_OWNER_V1"}
+               if self.gradient_accumulation_steps>1 else {}),
             **({
                 "seeded_tessa_policy_sha256":
                     self.seeded_tessa_driver.policy_sha256,
@@ -4321,7 +4335,7 @@ class RSSvNextStructuralTrainer:
         ):
             raise RuntimeError("RSS_VNEXT_PILOT_E_BATCH_ASSET_IDENTITY_DRIFT")
 
-    def train_step(self, batch: RSSvNextStructuralTrainingBatch) -> RSSvNextTrainingResult:
+    def _backward_microbatch_v1(self, batch: RSSvNextStructuralTrainingBatch) -> RSSvNextTrainingResult:
         self._assert_optimizer_ownership()
         # Phase changes may leave stale frozen tensors from a former
         # optimizer. Never let old .grad affect the new stage's clipping.
@@ -4454,6 +4468,9 @@ class RSSvNextStructuralTrainer:
             result.measured_gradient_owners=tuple(sorted(set(
                 result.measured_gradient_owners+tuple("PREFIX:"+p for p in expected)
             )))
+        return result
+
+    def _finish_optimizer_step_v1(self):
         grad_norm = nn.utils.clip_grad_norm_(
             (p for p in self.model.parameters() if p.requires_grad),
             (
@@ -4465,8 +4482,71 @@ class RSSvNextStructuralTrainer:
         )
         self.optimizer.step()
         self.global_step += 1
-        result.gradient_norm = grad_norm
+        return grad_norm
+
+    def _assert_accumulation_boundary_v1(self):
+        if self._accumulation_in_progress or self._accumulation_failed:
+            raise RuntimeError("RSS_VNEXT_E_ACCUMULATION_RESTORE_REQUIRED")
+
+    def train_step(self,batch:RSSvNextStructuralTrainingBatch)->RSSvNextTrainingResult:
+        self._assert_accumulation_boundary_v1()
+        if self.gradient_accumulation_steps!=1:
+            raise ValueError("RSS_VNEXT_E_ACCUMULATED_STEP_REQUIRED")
+        result=self._backward_microbatch_v1(batch)
+        result.gradient_norm=self._finish_optimizer_step_v1()
         return result
+
+    def train_accumulated_step_v1(self, batches, *, observe):
+        """Consume exactly K lazy batches; one optimizer update, no partial save.
+
+        Per-micro gradients are isolated so another asset cannot satisfy a
+        missing owner. Equal asset weighting, not equal pixel/vertex weighting.
+        Nonlinear multitask routing is explicitly disallowed by the plan.
+        """
+        self._assert_accumulation_boundary_v1()
+        k=self.gradient_accumulation_steps
+        if k<=1 or not callable(observe):
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_POLICY")
+        params=tuple(p for p in self.model.parameters() if p.requires_grad)
+        acc={}
+        reports=[]
+        self._accumulation_in_progress=True
+        try:
+            iterator=iter(batches)
+            for index in range(k):
+                try:
+                    batch=next(iterator)
+                except StopIteration as exc:
+                    raise RuntimeError("RSS_VNEXT_E_ACCUMULATION_INCOMPLETE_WINDOW") from exc
+                result=self._backward_microbatch_v1(batch)
+                # Report individual pre-clip norms. Only the final averaged
+                # gradient is clipped, once, before AdamW.
+                result.gradient_norm=nn.utils.clip_grad_norm_(
+                    params,float("inf"),error_if_nonfinite=True)
+                with torch.no_grad():
+                    for p in params:
+                        if p.grad is None:
+                            continue
+                        if p not in acc:
+                            acc[p]=p.grad.detach().clone().div_(k)
+                        else:
+                            acc[p].add_(p.grad,alpha=1./k)
+                reports.append(observe(result,index+1))
+                del result,batch
+                self.optimizer.zero_grad(set_to_none=True)
+            for p,g in acc.items():
+                p.grad=g
+            norm=self._finish_optimizer_step_v1()
+            self.optimizer.zero_grad(set_to_none=True)
+            return reports,float(norm.detach().item())
+        except BaseException:
+            # RNG/buffers may have advanced; forbid further updates/export
+            # until the caller reconstructs from the last coherent checkpoint.
+            self._accumulation_failed=True
+            self.optimizer.zero_grad(set_to_none=True)
+            raise
+        finally:
+            self._accumulation_in_progress=False
 
     def source_supervision_requirements_v1(self) -> dict:
         """Loss-specific Foundry handoff, not a corpus admission receipt."""
@@ -4548,6 +4628,9 @@ class RSSvNextStructuralTrainer:
         return receipt
 
     def save_checkpoint(self, path: str | Path, *, sampler_cursor: int) -> None:
+        self._assert_accumulation_boundary_v1()
+        if self.gradient_accumulation_steps>1 and sampler_cursor!=self.global_step*self.gradient_accumulation_steps:
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_CURSOR_DRIFT")
         if sampler_cursor < 0:
             raise ValueError("RSS_VNEXT_TRAIN_SAMPLER_CURSOR_INVALID")
         self._assert_optimizer_ownership()
@@ -4710,6 +4793,8 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_SOURCE_FIELD_REGISTRY_DRIFT")
         if int(data.get("global_step", -1)) < 0 or int(data.get("sampler_cursor", -1)) < 0:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_PROGRESS_INVALID")
+        if self.gradient_accumulation_steps>1 and data["sampler_cursor"]!=data["global_step"]*self.gradient_accumulation_steps:
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_CURSOR_DRIFT")
         self.model.load_state_dict(data["model"], strict=True)
         self.optimizer.load_state_dict(data["optimizer"])
         self.global_step = int(data["global_step"])

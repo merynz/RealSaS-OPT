@@ -61,8 +61,13 @@ class PilotStructuralEPhasePlanV1:
     gradient_projection_strength:float=0.5
     cagrad_conflict_aversion:float=0.5
     structural_precision_mode:str="FP32"
+    gradient_accumulation_steps:int=1
 
     def validate(self)->None:
+        if (type(self.gradient_accumulation_steps) is not int
+            or not 1<=self.gradient_accumulation_steps<=32
+            or (self.gradient_accumulation_steps>1 and self.gradient_mode!="WEIGHTED_SUM")):
+            raise ValueError("RSS_VNEXT_PILOT_E_ACCUMULATION_POLICY")
         from .structural_precision_policy_v1 import MODES as PRECISION_MODES
         if (
             type(self.structural_precision_mode) is not str
@@ -197,7 +202,7 @@ def build_real_pilot_structural_e_phase_v1(
         "dataset_manifest_sha256","training_profile",
         "scene_conditioning_policy","axis_training_policy",
         "product_seeded_owner_policy","product_curriculum",
-        "product_gradient_route_policy","structural_precision_mode",
+        "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps",
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
@@ -272,6 +277,7 @@ def build_real_pilot_structural_e_phase_v1(
         product_curriculum=ProductSeededCurriculumV1(plan.stage),
         product_gradient_route_policy=grad_policy,
         structural_precision_mode=plan.structural_precision_mode,
+        gradient_accumulation_steps=plan.gradient_accumulation_steps,
         **configured,
     )
     imported=trainer.import_phase_handoff(
@@ -355,6 +361,7 @@ def export_real_pilot_structural_e_handoff_v1(
     """No partial E1..E5 checkpoint may seed the next E stage."""
     if phase.trainer.global_step!=phase.plan.planned_optimizer_steps:
         raise RuntimeError("RSS_VNEXT_PILOT_E_UNFINISHED_PHASE_HANDOFF")
+    phase.trainer._assert_accumulation_boundary_v1()
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
 
 
@@ -375,6 +382,7 @@ def evaluate_real_pilot_structural_validation_v1(
     from .product_e_execution_evidence_v1 import (
         SCHEMA,LATER_SCHEMA,measured_e_objectives_v1,
         qualify_e1_measured_rows_v1,qualify_later_e_measured_rows_v1,
+        measured_gradient_trace_v1,measured_accumulation_size_v1,
     )
     t=phase.trainer
     if (phase.stage not in PHASES
@@ -433,13 +441,14 @@ def evaluate_real_pilot_structural_validation_v1(
     kwargs=dict(source_index=source_index,train_rows=train_rows,val_rows=rows,
                 trained_steps=t.global_step)
     early=phase.stage=="MSTAR_GEOMETRY_BOOTSTRAP"
+    if measured_accumulation_size_v1(train_rows,t.global_step)!=phase.plan.gradient_accumulation_steps:
+        raise ValueError("RSS_VNEXT_E_VALIDATION_ACCUMULATION_PLAN_DRIFT")
     if early:
         stats=qualify_e1_measured_rows_v1(**kwargs)
-        gradients=[(x["source_id"],x["step"],x["gradient_norm"]) for x in train_rows]
+        gradients=measured_gradient_trace_v1(train_rows,later=False)
     else:
         stats=qualify_later_e_measured_rows_v1(stage=phase.stage,**kwargs)
-        gradients=[(x["source_id"],x["step"],x["gradient_norm"],x["gradient_owners"])
-                   for x in train_rows]
+        gradients=measured_gradient_trace_v1(train_rows,later=True)
     evidence=dict(schema=SCHEMA if early else LATER_SCHEMA,output_checkpoint_sha256=digest,
         objective_policy_sha256=t.objective_policy_sha256,trained_steps=t.global_step,
         source_manifest=[asdict(x) for x in sorted(source_index.values(),key=lambda x:x.source_id)],

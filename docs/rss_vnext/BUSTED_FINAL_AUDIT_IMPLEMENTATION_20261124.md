@@ -212,3 +212,20 @@ after scope exit), not executed. Local runtime is CPU-only. BF16 tolerance
 is an initial engineering test, not a quality certificate; no production
 default promotion until real GPU measurements. Gradient accumulation,
 whole-character preflight and persistent training traces remain open.
+
+## Batch 6f — optimizer-window gradient accumulation
+E plan and objective digest bind explicit K=1..32 (default 1). K>1 is
+automatic-component seeded E only, weighted-sum only; no claim that
+microbatch PCGrad/CAGrad equals batch-level routing. Each lazy asset performs
+its own zeroed backward/owner checks, then gradients are accumulated at
+equal asset weight. Clip and AdamW once per complete window. One detached
+report per microbatch, with optimizer step, micro index, K, individual
+pre-clip norm and shared optimizer gradient norm. Ledger exposure counts
+actual examples, not optimizer steps, and validates contiguous windows.
+Incomplete/failed windows refuse further update or save/export; reconstruct
+from last coherent checkpoint. Resume cursor for K>1 counts consumed
+microbatches from phase start. No change to default single-asset path.
+Adds toy optimizer equivalence and malformed window regression; full
+repository/GPU tests not executed. Extra gradient buffer costs memory;
+no claim of lower peak for single large asset. Persistent complete trace,
+Python/NumPy RNG and external sampler state still open.

@@ -559,6 +559,19 @@ def product_seeded_axis_mira_objective_v1(
             owner_receipt.get(k)!=v for k,v in expected_owner.items()
         ):
             raise ValueError("RSS_VNEXT_AUX_OWNER_SOURCE_RECEIPT_DRIFT")
+        body_path_mask=None
+        if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+            if not source_body_roles_qualified:
+                raise ValueError("RSS_VNEXT_AUX_OWNER_REQUIRES_REVIEWED_BODY_ROLE_ADDRESSES")
+            joint_pos=seq.kind_ids[0]==int(RigTokenKindV6.JOINT)
+            body_path_mask=source_body_path_mask_v2(
+                joint_parents=seq.pointer_a[0,joint_pos],
+                joint_roles=seq.pointer_b[0,joint_pos],
+                role_parents=model.cfg.humanoid_body_template_parents,
+            )[None]
+            if joint_mask.shape!=body_path_mask.shape or bool((joint_mask & body_path_mask).any()):
+                raise ValueError("RSS_VNEXT_AUX_OWNER_BODY_PATH_SOURCE_CONFLICT")
         owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
             mesh=mesh,axis_hidden=model.axis(
                 memory,model_sequence
@@ -585,7 +598,7 @@ def product_seeded_axis_mira_objective_v1(
                 ),
                 category_count=ownership_head.category_count,
                 body_role_joint_mask=(
-                    (seq.pointer_b[seq.kind_ids==int(RigTokenKindV6.JOINT)]>=0)[None]
+                    body_path_mask
                     if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
                     else None
                 ),

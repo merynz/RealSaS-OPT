@@ -2069,6 +2069,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
                     else 0
                 ),
+                dynamic_body_role_parents=(
+                    body_alignment.parents if body_alignment is not None and
+                    self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                    else None
+                ),
                 allow_additional_joints=(
                     self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
                     or requested_auxiliary_labels is None

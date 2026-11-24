@@ -111,6 +111,7 @@ def validate_humanoid_rig_proposal_v2(
     expected_template_sha256: str | None = None,
     expected_taxonomy_sha256: str | None = None,
     allowed_auxiliary_labels: Sequence[str] | None = None,
+    expected_role_parents: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     if (
         not isinstance(proposal, Mapping)
@@ -134,6 +135,10 @@ def validate_humanoid_rig_proposal_v2(
     ):
         _deny("CHECKPOINT_TAXONOMY_DRIFT")
     roles=proposal["body_role_template_parents"]
+    if expected_role_parents is not None and (
+        not isinstance(roles,(list,tuple)) or tuple(roles)!=tuple(expected_role_parents)
+    ):
+        _deny("CHECKPOINT_ROLE_PARENT_GRAPH_DRIFT")
     expected_roles,expected_body=derive_body_role_coverage_v2(
         control_events,roles,
     )

@@ -491,6 +491,7 @@ class AXISRigProgramModelV6(nn.Module):
         body_template_parents: tuple[int,...] | None = None,
         allow_additional_joints: bool = True,
         body_role_count: int = 0,
+        dynamic_body_role_parents: tuple[int,...] | None = None,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
@@ -520,6 +521,13 @@ class AXISRigProgramModelV6(nn.Module):
             or (body_role_count > 0 and not allow_additional_joints)
         ):
             raise ValueError("AXIS_V6_DYNAMIC_BODY_ROLE_POLICY_INVALID")
+        if dynamic_body_role_parents is not None:
+            from models.rss_vnext.axis_dynamic_body_role_grammar_v2 import (
+                validate_body_role_template_v2,
+            )
+            validate_body_role_template_v2(dynamic_body_role_parents)
+            if len(dynamic_body_role_parents)!=body_role_count:
+                raise ValueError("AXIS_V6_DYNAMIC_BODY_ROLE_TEMPLATE_COUNT")
         has_template=aligned_body_joint_xyz is not None
         if not has_template and not allow_additional_joints:
             raise ValueError("AXIS_V6_NO_AUX_REQUIRES_BODY_TEMPLATE")
@@ -600,6 +608,14 @@ class AXISRigProgramModelV6(nn.Module):
                 # Explicit artist request "no auxiliary rig" must not be
                 # defeated by AXIS's learned generic JOINT logits.
                 kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
+            if dynamic_body_role_parents is not None and state.section==RigSectionV6.JOINTS:
+                # The independent Compiler requires pelvis grounding, but
+                # other role anchors may remain absent. Do not force a
+                # fixed nineteen-joint topology or template coordinates.
+                if not any(e.kind==RigTokenKindV6.JOINT and e.pointer_b==0 for e in events):
+                    kind_logits[int(RigTokenKindV6.FRAMES_START)]=float("-inf")
+            if not bool(torch.isfinite(kind_logits).any()):
+                raise RuntimeError("AXIS_V6_NO_LEGAL_CAUSAL_KIND_ABSTAIN")
             kind = RigTokenKindV6(int(torch.argmax(kind_logits).item()))
             last = {key: value[0, -1] for key, value in out.items() if key != "hidden"}
 
@@ -647,8 +663,22 @@ class AXISRigProgramModelV6(nn.Module):
                         last["pointer_b_logits"],float("-inf"),
                     )
                     permitted[0]=0.
-                    for role in range(body_role_count):
-                        if role not in existing_roles:
+                    if dynamic_body_role_parents is not None:
+                        from models.rss_vnext.axis_dynamic_body_role_grammar_v2 import (
+                            candidate_dynamic_body_roles_v2,
+                        )
+                        prior=[e for e in events if e.kind==RigTokenKindV6.JOINT]
+                        roles=candidate_dynamic_body_roles_v2(
+                            role_parents=dynamic_body_role_parents,
+                            joint_parents=tuple(e.pointer_a for e in prior),
+                            joint_roles=tuple(e.pointer_b for e in prior),
+                            new_parent=pa,
+                        )
+                    else:
+                        roles=tuple(role for role in range(body_role_count)
+                                    if role not in existing_roles)
+                    for role in roles:
+                        if role>=0:
                             permitted[role+1]=0.
                     pb=self._pointer(
                         last["pointer_b_logits"]+permitted,

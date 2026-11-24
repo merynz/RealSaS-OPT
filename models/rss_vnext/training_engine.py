@@ -432,6 +432,7 @@ class RSSvNextTrainingResult:
     product_semantic_loss_parts: dict[str, Tensor] | None = None
     product_axis_mira_loss: Tensor | None = None
     product_axis_mira_parts: dict[str, Tensor] | None = None
+    product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -1193,7 +1194,12 @@ class RSSvNextStructuralTrainer:
                 "product_semantic_requires_source_native":True,
             } if self.product_semantic_active else {}),
             **({
-                "product_axis_mira_weights":asdict(self.product_axis_mira_weights),
+                "product_axis_mira_weights":{
+                    k:v for k,v in asdict(self.product_axis_mira_weights).items()
+                    if k!="profiled_skin" or v!=0.
+                },
+                **({"profiled_skin_contract":"RSSvNext.ConditionalNativeMatrixSkinProfile.v1"}
+                   if self.product_axis_mira_weights.profiled_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({
                     "humanoid_aux_semantic_taxonomy_sha256":
@@ -3876,12 +3882,19 @@ class RSSvNextStructuralTrainer:
                     ("chain_skin",axis_mira.chain_skin),
                     ("source_skin_kl",axis_mira.source_skin_kl),
                     ("source_r3_skin",axis_mira.source_r3_skin),
+                    ("profiled_skin",axis_mira.profiled_skin),
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
                     ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
                     ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
+            product_profiled_skin_bounds=(
+                None if axis_mira.profiled_skin_bounds is None else {
+                    k:(v.detach() if isinstance(v,Tensor) else v)
+                    for k,v in vars(axis_mira.profiled_skin_bounds).items()
+                }
+            ),
             axis_rig_skin_loss=axis_mira.axis,
             axis_posed_surface_loss=axis_mira.posed,
             axis_dynamic_posed_surface_loss=axis_mira.dynamic,
@@ -4052,6 +4065,7 @@ class RSSvNextStructuralTrainer:
                 "chain_skin":self.product_axis_mira_weights.chain_skin,
                 "source_skin_kl":self.product_axis_mira_weights.source_skin_kl,
                 "source_r3_skin":self.product_axis_mira_weights.source_r3_skin,
+                "profiled_skin":self.product_axis_mira_weights.profiled_skin,
                 "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
                 "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
                 "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,

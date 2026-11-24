@@ -36,6 +36,9 @@ from .seeded_pose_consequence_objective_v1 import (
     exact_m_qualified_pose_strain_v1,
 )
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
+from .conditional_native_matrix_skin_profile_v1 import (
+    ConditionalSkinProfileV1, conditional_native_matrix_skin_profile_v1,
+)
 from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .component_part_influence_loss_v1 import component_part_influence_loss_v1
 from .axis_component_part_attention_v1 import qualified_axis_component_part_attention_loss_v1
@@ -75,6 +78,7 @@ class ProductSeededAXISMIRAWeightsV1:
     humanoid_body_alignment: float = 0.  # source-aligned template positions/projection
     humanoid_aux_joint_owner: float = 0.  # native category->aux joint proof
     humanoid_aux_part_category: float = 0.  # native class -> causal CHAIN/PART
+    profiled_skin: float = 0.  # opt-in fixed-native-matrix convex profile
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -86,7 +90,9 @@ class ProductSeededAXISMIRAWeightsV1:
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
              or self.humanoid_aux_joint_owner>0 or self.source_r3_skin>0)
             and self.axis_program<=0
-        ) or (self.dynamic_surface>0 and self.posed_surface<=0) or (
+        ) or (self.profiled_skin>0 and (self.posed_surface<=0 or self.source_skin<=0)) or (
+            self.dynamic_surface>0 and self.posed_surface<=0
+        ) or (
             self.source_skin_kl>0 and self.source_skin<=0
         ) or (
             self.humanoid_aux_joint_owner>0 and (
@@ -130,6 +136,8 @@ class ProductSeededAXISMIRAResultV1:
     eligible_auxiliary_owner_joints: int = 0
     humanoid_aux_part_category: Tensor | None = None
     eligible_auxiliary_owner_parts: int = 0
+    profiled_skin: Tensor | None = None
+    profiled_skin_bounds: ConditionalSkinProfileV1 | None = None
 
 
 def sparse_qualified_humanoid_axis_weights_v1(
@@ -220,6 +228,7 @@ def sparse_qualified_humanoid_axis_weights_v1(
         chain_skin=weights.chain_skin if chain and skin else 0.,
         posed_surface=weights.posed_surface if pose else 0.,
         dynamic_surface=weights.dynamic_surface if pose else 0.,
+        profiled_skin=weights.profiled_skin if pose else 0.,
         humanoid_body_alignment=(
             weights.humanoid_body_alignment if body else 0.
         ),
@@ -656,6 +665,7 @@ def product_seeded_axis_mira_objective_v1(
         total = total + weights.humanoid_aux_semantic * humanoid_semantic_loss
     skin_loss=pose_loss=dynamic_loss=hard_loss=chain_loss=None
     source_skin_kl_loss=None
+    profile=None
     source_skin_kl_vertices=0
     pose_count=0
     predicted_posed_vertices=None
@@ -943,6 +953,14 @@ def product_seeded_axis_mira_objective_v1(
             pose_loss=position+strain["total"]
             pose_count=int(strain["qualified_face_pose_count"].item())
             total=total+weights.posed_surface*pose_loss
+            if weights.profiled_skin>0:
+                profile=conditional_native_matrix_skin_profile_v1(
+                    rest=mesh.rest_vertices_iris,faces=mesh.faces,
+                    predicted_skin=skin,native_skin=source_skin,
+                    matrices=teacher.source_pose_matrices,
+                    target=source_pose,mask=mask,
+                )
+                total=total+weights.profiled_skin*profile.prediction_gap_loss
         if weights.dynamic_surface>0:
             dynamic=model.dynamic_refine(mesh,skin,joint_state)
             posed=posed_lbs_from_joint_matrices(
@@ -1042,6 +1060,8 @@ def product_seeded_axis_mira_objective_v1(
         source_skin_kl=source_skin_kl_loss,
         eligible_source_skin_kl_vertices=source_skin_kl_vertices,
         source_r3_skin=source_r3_loss,eligible_r3_skin_points=source_r3_count,
+        profiled_skin=None if profile is None else profile.prediction_gap_loss,
+        profiled_skin_bounds=profile,
     )
 
 

@@ -552,7 +552,9 @@ def _native_indexed_mira_skin_loss_v1(
     )
     extra={}
     if student_rollout is not None:
-        from .axis_rollout_skin_correspondence_v1 import rollout_skin_column_view_v1
+        from .axis_rollout_skin_correspondence_v1 import (
+            rollout_skin_column_view_v1,partial_rollout_skin_loss_v1,
+        )
         generated,court,hidden,code_logits,coord_logits=student_rollout
         rs,rv,_,rd=model.mira(
             context,xyz,hidden,code_logits,generated,
@@ -562,14 +564,24 @@ def _native_indexed_mira_skin_loss_v1(
             or rd.shape!=rs.shape or rv.shape!=(1,court.student_joint_count)
             or not bool(rv.all())):
             raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_DOMAIN")
-        rp=observe(rollout_skin_column_view_v1(rd,court))
-        rq=observe(rollout_skin_column_view_v1(rs,court))
-        rkl=(mass*(gt*(gt.clamp_min(1.e-8).log()-rp.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
-        rl1=surface_skin_smooth_l1_v1(rq,gt,mass[None])
-        rollout_loss=kl_weight*rkl+l1_weight*rl1
-        total=total+student_rollout_weight*rollout_loss
-        extra["native_rollout_skin"]=rollout_loss
-        if student_rollout_pose_weight>0:
+        if court.source_to_student is not None:
+            # Gather sampled points before reordering: avoid extra V x J copies.
+            rp=rollout_skin_column_view_v1(observe(rd),court)
+            rq=rollout_skin_column_view_v1(observe(rs),court)
+            rkl=(mass*(gt*(gt.clamp_min(1.e-8).log()-rp.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
+            rl1=surface_skin_smooth_l1_v1(rq,gt,mass[None])
+            rollout_loss=kl_weight*rkl+l1_weight*rl1
+        else:
+            rollout_loss,covered,influence=partial_rollout_skin_loss_v1(
+                target=gt,dense=observe(rd),sparse=observe(rs),mass=mass,
+                court=court,kl_weight=kl_weight,l1_weight=l1_weight,
+            )
+            extra.update(native_rollout_partial_area_fraction=covered,
+                         native_rollout_matched_influence=influence)
+        if rollout_loss is not None:
+            total=total+student_rollout_weight*rollout_loss
+            extra["native_rollout_skin"]=rollout_loss
+        if student_rollout_pose_weight>0 and court.source_to_student is not None:
             from .axis_rollout_pose_fk_v1 import rollout_pivots_source_order_v1
             cfg=model.axis.config
             locked=(len(model.cfg.humanoid_body_template_joint_names)

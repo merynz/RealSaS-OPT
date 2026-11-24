@@ -2,8 +2,9 @@ from __future__ import annotations
 
 """Conservative loss-only correspondence for an independently emitted AXIS rig.
 
-A complete parent-preserving joint bijection is required for column-wise
-skin supervision. No source joint is fed into the free-running generator.
+Complete parent-preserving joint bijections support full skin/pose loss.
+Partial matches support only measured matched-column observations on
+source-covered samples. No source joint is fed into the generator.
 A failed correspondence is not evidence that a source joint is absent.
 """
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ class RolloutJointCourtV1:
     source_joint_count: int
     student_joint_count: int
     matched_joint_count: int
+    matched_pairs: tuple[tuple[int, int], ...] = ()  # source, student
 
 
 @torch.no_grad()
@@ -69,7 +71,8 @@ def match_rollout_joint_graph_v1(
             queue.append((i,k))
     full = (n>0 and n==m==len(mapping) and len(set(mapping.values()))==m)
     return RolloutJointCourtV1(
-        tuple(mapping[i] for i in range(n)) if full else None,n,m,len(mapping))
+        tuple(mapping[i] for i in range(n)) if full else None,n,m,len(mapping),
+        tuple(sorted(mapping.items())))
 
 
 def match_rollout_sequences_v1(source, student, config):
@@ -120,3 +123,63 @@ def rollout_skin_column_view_v1(values: Tensor, court: RolloutJointCourtV1) -> T
         raise ValueError("RSS_VNEXT_ROLLOUT_SKIN_UNQUALIFIED_JOINT_ADDRESS")
     order=torch.tensor(court.source_to_student,device=values.device,dtype=torch.long)
     return values.index_select(-1,order)
+
+
+def rollout_matched_columns_v1(source: Tensor, student: Tensor, court: RolloutJointCourtV1):
+    """Gather only independently associated columns; never normalize them."""
+    if (source.shape[:-1]!=student.shape[:-1]
+        or source.shape[-1]!=court.source_joint_count
+        or student.shape[-1]!=court.student_joint_count
+        or source.device!=student.device
+        or len(court.matched_pairs)!=court.matched_joint_count
+        or not court.matched_pairs):
+        raise ValueError("RSS_VNEXT_ROLLOUT_PARTIAL_COLUMN_DOMAIN")
+    pairs=court.matched_pairs
+    if (len({s for s,_ in pairs})!=len(pairs) or len({t for _,t in pairs})!=len(pairs)
+        or any(not 0<=s<court.source_joint_count or not 0<=t<court.student_joint_count
+               for s,t in pairs)):
+        raise ValueError("RSS_VNEXT_ROLLOUT_PARTIAL_COLUMN_ADDRESS")
+    si,ti=zip(*pairs)
+    return (source.index_select(-1,torch.tensor(si,device=source.device)),
+            student.index_select(-1,torch.tensor(ti,device=student.device)))
+
+
+def partial_rollout_skin_loss_v1(*, target: Tensor, dense: Tensor, sparse: Tensor,
+                                 mass: Tensor, court: RolloutJointCourtV1,
+                                 kl_weight: float, l1_weight: float):
+    """Matched absolute masses, not a fabricated complete distribution.
+
+    Ignore samples whose native influence lies materially outside the
+    matched palette. Integrate over the ORIGINAL sampled area measure:
+    low coverage cannot magnify the objective. Unmatched joint columns
+    receive no direct targets. Generalized KL on non-normalized masses
+    is nonnegative and is zero for identical matched columns.
+    """
+    if (target.ndim!=3 or target.shape[0]!=1 or dense.shape!=sparse.shape
+        or dense.ndim!=3 or mass.shape!=(target.shape[1],)
+        or mass.device!=target.device
+        or not bool(torch.isfinite(mass).all()) or bool((mass<0).any())
+        or not bool(mass.sum()>0)):
+        raise ValueError("RSS_VNEXT_ROLLOUT_PARTIAL_MEASURE")
+    gt,p=rollout_matched_columns_v1(target.detach().float(),dense.float(),court)
+    _,q=rollout_matched_columns_v1(target.detach().float(),sparse.float(),court)
+    if any(not bool(torch.isfinite(v).all()) or bool((v < -1.e-7).any())
+           for v in (gt,p,q)):
+        raise ValueError("RSS_VNEXT_ROLLOUT_PARTIAL_NUMERIC")
+    with torch.no_grad():
+        influence=gt.sum(-1)[0]
+        eligible=influence>=.95
+        weights=mass.detach().float()/mass.detach().float().sum()
+        covered=(weights*eligible).sum()
+        matched_mass=(weights*influence).sum()
+    if not bool(covered>0):
+        return None,covered,matched_mass
+    # No residual bucket requiring mass in a nonexistent student joint.
+    # I-divergence retains absolute weights and stays well-defined when
+    # the two restricted distributions have different total mass.
+    kl=(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())+p-gt).sum(-1)[0]
+    l1=torch.nn.functional.smooth_l1_loss(q,gt,reduction="none").sum(-1)[0]
+    loss=(weights*eligible*(kl_weight*kl+l1_weight*l1)).sum()
+    if not bool(torch.isfinite(loss)):
+        raise ValueError("RSS_VNEXT_ROLLOUT_PARTIAL_NONFINITE")
+    return loss,covered,matched_mass

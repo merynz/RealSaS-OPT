@@ -1134,10 +1134,15 @@ def product_seeded_axis_mira_objective_v1(
                         rollout_student_joints=court.student_joint_count,
                         rollout_matched_joints=court.matched_joint_count,
                     )
-                    if court.source_to_student is not None:
-                        predicted=model.axis(memory,generated)
-                        rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"],predicted["coord_logits"])
-                        rollout_report["rollout_complete_match"]=1
+                    rollout_report["rollout_complete_match"]=int(court.source_to_student is not None)
+                    if court.matched_joint_count>0:
+                        from .humanoid_skin_capacity_v1 import MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
+                        if len(field_teacher.source_face_witness.vertices)*court.student_joint_count > MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS:
+                            rollout_report["rollout_skin_capacity_abstain"]=1
+                        else:
+                            predicted=model.axis(memory,generated)
+                            rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"],predicted["coord_logits"])
+                            rollout_report["rollout_partial_match"]=int(court.source_to_student is None)
                 else:
                     rollout_report["rollout_resource_exhausted"]=1
             else:

@@ -106,7 +106,7 @@ jobs:
       - name: Install CPU dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy scipy pillow safetensors==0.8.0
+          python -m pip install pytest numpy scipy pillow safetensors==0.8.0 trimesh==4.11.1 rtree==1.4.1
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Compile unified graph and compiler boundary
         run: |
@@ -117,6 +117,19 @@ jobs:
         run: |
           python -m pytest -q -rs \
             tests/models/test_rss_vnext_*.py \
+            tests/models/test_axis_rollout_pose_fk_v1.py \
+            tests/models/test_axis_rollout_skin_correspondence_v1.py \
+            tests/models/test_axis_v6_product_conditioned_training.py \
+            tests/models/test_native_live_attachment_face_v1.py \
+            tests/models/test_native_live_open_pin_v1.py \
+            tests/compiler/test_mechanics_articulated_root_authority_v1.py \
+            tests/compiler/test_mechanics_attachment_frames_v1.py \
+            tests/compiler/test_mechanics_attachment_program_v1.py \
+            tests/compiler/test_mechanics_cas_worker_main_v1.py \
+            tests/compiler/test_mechanics_neural_attachment_candidates_v1.py \
+            tests/compiler/test_mechanics_rigid_socket_authority_v1.py \
+            tests/compiler/test_mechanics_source_qualified_surface_pin_v1.py \
+            tests/compiler/test_mechanics_xpbd_surface_editor_v1.py \
             tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py \
             tests/models/test_busted_humanoid_taxonomy_v2.py \
             tests/truth_foundry/test_humanoid_taxonomy_census_v1.py \

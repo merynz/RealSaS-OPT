@@ -118,7 +118,9 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
         "heldout_host_and_auxiliary_motion_confirmed":True,
         "active_attachment_independently_declared":True,
         "generated_views_as_contact_truth":False}
-    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+    if not isinstance(row,Mapping) or any(
+        (row.get(k) is not v if type(v) is bool else row.get(k)!=v)
+        for k,v in expected.items()):
         raise QualificationError("ARTICULATED_ROOT_CONTACT_RECEIPT_REQUIRED")
     if (d.held_component_id==d.holder_component_id
         or any(type(i) is not int or not 0<=i<len(mesh.faces)

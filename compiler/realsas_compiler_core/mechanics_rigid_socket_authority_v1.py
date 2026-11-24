@@ -88,7 +88,9 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
         "heldout_relative_transport_confirmed":True,
         "active_attachment_independently_declared":True,
         "generated_views_as_contact_truth":False}
-    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+    if not isinstance(row,Mapping) or any(
+        (row.get(k) is not v if type(v) is bool else row.get(k)!=v)
+        for k,v in expected.items()):
         raise QualificationError("RIGID_SOCKET_CONTACT_RECEIPT_REQUIRED")
     if (d.held_component_id==d.holder_component_id
         or any(type(i) is not int or not 0<=i<len(mesh.faces)
@@ -117,6 +119,18 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
             raise QualificationError("RIGID_SOCKET_COMMON_JOINT_OWNERSHIP_REQUIRED")
     prepared=PreparedRigidSocketV1(d,checked)
     pose=solve_control_pose_v1(rig,())
+    span=float(np.linalg.norm(np.ptp(np.asarray([v.P for v in mesh.vertices]),axis=0)))
+    tolerance=prepared.relative_tolerance*max(span,1.e-8)
+    socket_bind=verify_attachment_host_transport_v1(rig,pose,anchor_id=d.anchor_id,
+        host_joint_id=d.host_joint_id,control_state=(),length_tolerance=tolerance)
+    # Common joint ownership preserves arbitrary separation. It does not
+    # establish contact. Replay both declared barycentric points against
+    # the same socket bind position, without moving any geometry.
+    points=[_bary(b)@np.asarray([vertices[i].P for i in f],dtype=np.float64)
+            for f,b in ((held_face,d.held_barycentric),(holder_face,d.holder_barycentric))]
+    if max(float(np.linalg.norm(points[0]-points[1])),
+           *(float(np.linalg.norm(p-socket_bind)) for p in points))>tolerance:
+        raise QualificationError("RIGID_SOCKET_REST_CONTACT_DRIFT")
     verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform_mesh_lbs_v1(mesh,rig,skin,pose),prepared,control_state=())
     return prepared
 
@@ -145,6 +159,12 @@ def verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform,prepared,*,control_st
     if actual.shape!=rest.shape or not np.isfinite(actual).all():
         raise QualificationError("RIGID_SOCKET_FINAL_VERTEX_DOMAIN")
     ids={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    expected_ids=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices
+        if v.component_id==d.held_component_id or
+        v.canonical_mesh_vertex_id in mesh.faces[d.holder_face_index])
+    if (not expected_ids or prepared.checked_vertex_ids!=expected_ids
+        or prepared.relative_tolerance!=1.e-6):
+        raise QualificationError("RIGID_SOCKET_PREPARED_DOMAIN_DRIFT")
     indices=[ids[v] for v in prepared.checked_vertex_ids]
     expected=(rest[indices]-np.asarray(rest_joint.P))@R.T+np.asarray(joint.solved_P)
     residual=float(np.max(np.linalg.norm(actual[indices]-expected,axis=-1)))

@@ -58,3 +58,18 @@ def test_profile_requires_pose_and_skin_policy():
     args["mask"].zero_()
     with pytest.raises(ValueError,match="NO_QUALIFIED_AREA"):
         conditional_native_matrix_skin_profile_v1(**args)
+
+
+def test_profile_optimizes_a_nontrivial_anchored_target():
+    args=_case()
+    # Teacher weight anchor prefers joint 1=.8; target translation .4.
+    # With x-span sqrt(2), objective = .5*(w-.4)^2 + 2*ANCHOR*(w-.8)^2.
+    args["target"][0,0,:,0]-=.4
+    args["target"][0,1,:,1]-=.4
+    result=conditional_native_matrix_skin_profile_v1(**args)
+    optimum=(.5*.4+2*ANCHOR*.8)/(.5+2*ANCHOR)
+    expected=.5*(optimum-.4)**2+2*ANCHOR*(optimum-.8)**2
+    assert float(result.optimum_lower)<=expected+1.e-8
+    assert float(result.optimum_upper)==pytest.approx(expected,abs=1.e-8)
+    assert result.solver_gap<1.e-8
+    assert result.optimum_upper<result.prediction_value

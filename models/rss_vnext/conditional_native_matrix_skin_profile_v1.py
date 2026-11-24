@@ -116,7 +116,12 @@ def conditional_native_matrix_skin_profile_v1(
                 upper=value(w)
             # A and the source target are constants. Backpropagation reaches
             # the SAME production skin tensor, not the iterative solver.
-            pv=value(pred[ix])
+            # Contract joints BEFORE point evaluation, so autograd does not
+            # retain the full [vertex,pose,coordinate,joint] oracle design.
+            blended=torch.einsum("vj,pjdc->vpdc",pred[ix],m)
+            posed=torch.einsum("vpdc,vc->vpd",blended,h)
+            pv=((posed-y[:,ix].transpose(0,1))*factor[:,:,None]).square().sum((1,2))
+            pv=pv+ANCHOR*(pred[ix]-nn).square().sum(-1)
             values.append(pv)
             uppers.append(upper)
             gaps.append(dual)

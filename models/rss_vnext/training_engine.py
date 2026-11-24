@@ -132,6 +132,7 @@ from .product_native_control_intervention_v1 import (
 from .product_open_pin_vertex_head_v1 import (
     SourceNativeOpenPinVertexTargetV1,source_native_open_pin_vertex_loss_v1,
 )
+from .native_live_open_pin_v1 import NativeOpenPinBoundaryTeacherV1
 from .realsas_flexicubes_mesh_render_v1 import (
     stage3_default_raster_backend_v1, RASTER_ID as CPU_MSTAR_RASTER_ID,
     PYTORCH3D_RASTER_ID as CUDA_MSTAR_RASTER_ID,
@@ -263,7 +264,7 @@ class RSSvNextStructuralTrainingBatch:
     product_native_layer_clearance_admission_key: str = ""
     product_native_control_intervention_teacher: SourceNativeControlInterventionTeacherV1 | None = None
     product_native_control_intervention_admission_key: str = ""
-    product_open_pin_vertex_target: SourceNativeOpenPinVertexTargetV1 | None = None
+    product_open_pin_vertex_target: SourceNativeOpenPinVertexTargetV1 | NativeOpenPinBoundaryTeacherV1 | None = None
     product_open_pin_vertex_admission_key: str = ""
 
     # Interim signed-surface training witness; not final foundry supervision.
@@ -3943,7 +3944,7 @@ class RSSvNextStructuralTrainer:
                        or bool(batch.product_open_pin_vertex_admission_key))
         if pin_requested and (
             self.product_open_pin_vertex_weight<=0 or not requested_anchor
-            or native_socket  # exact legacy pin addresses cannot consume native face IDs
+            or (native_socket != isinstance(batch.product_open_pin_vertex_target,NativeOpenPinBoundaryTeacherV1))
             or batch.axis_teacher_sequence is None
             or batch.product_open_pin_vertex_target is None
             or not batch.product_open_pin_vertex_admission_key
@@ -3957,25 +3958,46 @@ class RSSvNextStructuralTrainer:
                 mesh=mesh,axis_hidden=axis_hidden,
                 axis_sequence=batch.axis_teacher_sequence,
             )
-        pin_loss,n_pin_labels=source_native_open_pin_vertex_loss_v1(
-            output=pin_out,teacher=batch.product_open_pin_vertex_target,
-            source_anchor_face_targets=batch.source_anchor_face_targets,
-            source_anchor_face_mask=batch.source_anchor_face_mask,
-            admission_key=batch.product_open_pin_vertex_admission_key,
-            trusted_registry=self.trusted_product_open_pin_vertex_registry,
-            dataset_manifest_sha256=self.dataset_manifest_sha256,
-            candidate_mstar_topology_address_sha256=(
-                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface)
-            ),
-            source_asset_sha256=teacher.source_asset_sha256,
-            source_qualification_key=batch.source_qualification_key,
-            original_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
-            original_camera_sha256=source_surface_tensor_sha256(
-                batch.camera_features
-            ),
-            combined_generation_checkpoint_sha256=
-                batch.product_generation_checkpoint_sha256,
-        )
+        if pin_requested and native_socket:
+            from .native_live_open_pin_v1 import native_live_open_pin_loss_v1
+            pin_row=self.trusted_product_open_pin_vertex_registry.get(
+                batch.product_open_pin_vertex_admission_key)
+            pin_loss,n_pin_labels=native_live_open_pin_loss_v1(
+                output=pin_out,mesh=mesh,sequence=seq,
+                teacher=batch.product_open_pin_vertex_target,
+                witness=teacher.native_face_layer_samples,boundary=teacher.native_open_boundary,
+                source_anchor_face_targets=batch.source_anchor_face_targets,
+                source_anchor_face_mask=batch.source_anchor_face_mask,
+                socket_accepted_mask=qualified.accepted_mask,
+                student_to_native=(None if live_component_court is None
+                                   else live_component_court.student_to_native),
+                receipt=pin_row,dataset_manifest_sha256=self.dataset_manifest_sha256,
+                source_asset_sha256=teacher.source_asset_sha256,
+                source_qualification_key=batch.source_qualification_key,
+                original_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
+                original_camera_sha256=source_surface_tensor_sha256(batch.camera_features),
+                combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+            )
+        else:
+            pin_loss,n_pin_labels=source_native_open_pin_vertex_loss_v1(
+                output=pin_out,teacher=batch.product_open_pin_vertex_target,
+                source_anchor_face_targets=batch.source_anchor_face_targets,
+                source_anchor_face_mask=batch.source_anchor_face_mask,
+                admission_key=batch.product_open_pin_vertex_admission_key,
+                trusted_registry=self.trusted_product_open_pin_vertex_registry,
+                dataset_manifest_sha256=self.dataset_manifest_sha256,
+                candidate_mstar_topology_address_sha256=(
+                    seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface)
+                ),
+                source_asset_sha256=teacher.source_asset_sha256,
+                source_qualification_key=batch.source_qualification_key,
+                original_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
+                original_camera_sha256=source_surface_tensor_sha256(
+                    batch.camera_features
+                ),
+                combined_generation_checkpoint_sha256=
+                    batch.product_generation_checkpoint_sha256,
+            )
         if (self.product_open_pin_vertex_weight>0 and pin_loss is None
             and not self.allow_sparse_qualified_source_batches):
             raise ValueError("RSS_VNEXT_OPEN_PIN_VERTEX_ENABLED_NO_SOURCE")

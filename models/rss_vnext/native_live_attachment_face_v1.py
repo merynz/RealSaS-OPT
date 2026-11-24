@@ -29,6 +29,7 @@ class LiveNativeSocketLossV1:
     eligible_holder: int
     eligible_negative: int
     known_count: int
+    accepted_mask: Tensor
 
 
 def live_native_socket_loss_v1(*,output,mesh,sequence,witness,source_face_targets,
@@ -109,4 +110,4 @@ def live_native_socket_loss_v1(*,output,mesh,sequence,witness,source_face_target
             losses.append(F.cross_entropy(logits[keep].float(),mapped[keep,i],reduction="sum"))
     loss=sum(losses)/known if losses else None
     return LiveNativeSocketLossV1(loss,int(accepted[:,0].sum()),
-        int(accepted[:,1].sum()),int((accepted&(targets==nf)).sum()),known)
+        int(accepted[:,1].sum()),int((accepted&(targets==nf)).sum()),known,accepted)

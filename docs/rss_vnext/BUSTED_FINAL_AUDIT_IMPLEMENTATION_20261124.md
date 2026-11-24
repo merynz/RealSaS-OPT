@@ -350,3 +350,19 @@ registry merging. Extractor placement remains caller-owned. No archive
 reader or teacher-generation pipeline is invented, no objective changes.
 Added device/registry regression tests; repository tests not executed.
 Training admission remains FALSE.
+
+
+## Batch 9d — measured eligible supervision and E5 dependency audit
+The actual E report builder now refuses a returned loss scalar without a
+positive admitted support counter for geometry, component, RGB/ray,
+semantic patch/role, AXIS sequence/pose, anchor, pin and optional moving
+raster/clearance/intervention objectives. A real exact-zero loss is legal.
+E5 preflight also requires OPEN_HEM on the same asset as PIN_SUPPORT and
+rejects VAL-only optional families whose coefficients are TRAIN-activated.
+No new labels, changed objective weights or split assignment. Direct
+source OPEN hem is consumed by geometry.boundary; source geodesic data is
+not a separately proven loss, and secondary motion / XPBD material-contact
+are not independently learned E objectives. Do not report these as learned.
+Native R3 nested support, detailed per-family eligibility trace and full
+corpus loader audit still open. Added regression tests; not executed.
+Training admission remains FALSE.

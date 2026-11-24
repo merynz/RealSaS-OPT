@@ -240,3 +240,36 @@ def test_native_sparse_loader_does_not_need_candidate_and_namespaced_receipt():
     assert loaded.receipt_sha256()==teacher.receipt_sha256()
     with pytest.raises(ValueError,match="NOT_ADMITTED"):
         load_native_r3_sparse_teacher_v1(**kwargs,trusted_registry={"qualified":both["qualified"]})
+
+
+def test_actual_seeded_trainer_accepts_native_only_skin_without_candidate_transport(monkeypatch):
+    from dataclasses import replace
+    from tests.models.test_rss_vnext_product_seeded_axis_mira_training_v1 import _rig_case
+    from models.rss_vnext.product_axis_mira_seeded_training_v1 import ProductSeededAXISMIRAWeightsV1
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    net,batch,make,*_=_rig_case(monkeypatch)
+    source=batch.seeded_tessa_source_teacher
+    native,registry=_source()
+    witness=replace(native.source_face_witness,source_asset_sha256=source.source_asset_sha256)
+    seq_digest=axis_teacher_sequence_sha256_v6(batch.axis_teacher_sequence)
+    native=replace(native,source_face_witness=witness,
+                   native_skin=torch.ones(len(witness.vertices),1),
+                   source_qualification_key=source.source_qualification_key,
+                   axis_teacher_sequence_sha256=seq_digest)
+    receipt=dict(registry["qualified"],dataset_manifest_sha256="f"*64,
+        source_asset_sha256=source.source_asset_sha256,
+        source_face_witness_sha256=witness.receipt_sha256(),
+        teacher_receipt_sha256=native.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(native.native_skin),
+        axis_teacher_sequence_sha256=seq_digest)
+    batch=replace(batch,seeded_tessa_source_teacher=replace(
+        source,native_face_layer_samples=witness,native_r3_skin_field_teacher=native))
+    trainer=make(weights=ProductSeededAXISMIRAWeightsV1(
+        axis_program=1.,source_skin=1.,source_skin_kl=.25,source_r3_skin=1.),
+        native_skin_registry={source.source_qualification_key+":native_r3":receipt},
+        sparse=True)
+    result=trainer.objective(batch)
+    assert result.product_axis_mira_parts["source_r3_skin"] is not None
+    assert "skin" not in result.product_axis_mira_parts
+    assert result.axis_posed_surface_loss is None
+    assert torch.isfinite(result.total_loss)

@@ -359,11 +359,24 @@ class ControllablePuppetSessionV1:
         prepared=prepare_rigid_socket_v1(
             self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
             declaration=declaration,trusted_contact_registry=trusted_contact_registry)
+        return self._activate_prepared_rigid_socket_v1(prepared)
+
+    def enable_candidate_rigid_socket(self,*,declaration,rig_receipt,skin_receipt):
+        """Explicit editor/compiler choice; never claims source contact."""
+        from .mechanics_rigid_socket_authority_v1 import prepare_candidate_rigid_socket_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_RIGID_SOCKET_MECHANICS_REQUIRED")
+        prepared=prepare_candidate_rigid_socket_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,rig_receipt=rig_receipt,skin_receipt=skin_receipt)
+        return self._activate_prepared_rigid_socket_v1(prepared)
+
+    def _activate_prepared_rigid_socket_v1(self,prepared):
+        declaration=prepared.declaration
         self._validate_attachment_activation_edge(declaration)
         self._check_attachment_physics_overlap(prepared=prepared,
             surface=self._xpbd_surface_domain,secondary=self._xpbd_domain)
-        # Recheck the CURRENT solved pose on a shallow session fork; frame()
-        # only commits immutable temporal states to that fork on success.
+        # Recheck the CURRENT solved pose before committing activation.
         from copy import copy
         staged=copy(self)
         staged._rigid_socket_activations={**self._rigid_socket_activations,

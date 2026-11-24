@@ -275,6 +275,7 @@ class _ReciprocalLayer(nn.Module):
     def forward(
         self, vertices: Tensor, structural: Tensor, distances: Tensor,
         distance_temperature: Tensor, *, group_prior: Tensor | None = None,
+        vertex_mass: Tensor | None = None,
     ) -> tuple[Tensor,Tensor]:
         vs=self.vertex_norm(vertices)
         st=self.structure_norm(structural)
@@ -283,7 +284,17 @@ class _ReciprocalLayer(nn.Module):
         numerator=None
         mass=None
 
-        def reduce_chunk(query, structure, distance, temperature, prior):
+        # Uniform mass is retained only for standalone diagnostic callers.
+        # Production supplies detached canonical triangle-area quadrature.
+        if vertex_mass is None:
+            vertex_mass=vs.new_ones(n)
+        if (vertex_mass.shape!=(n,) or vertex_mass.device!=vs.device
+            or not bool(torch.isfinite(vertex_mass).all())
+            or bool((vertex_mass<0).any()) or not bool((vertex_mass>0).any())):
+            raise ValueError("HUMANOID_RECIPROCAL_SURFACE_MASS_INVALID")
+        vertex_mass=vertex_mass.detach().to(vs.dtype)
+
+        def reduce_chunk(query, structure, distance, temperature, prior, measure):
             scores=query@structure.transpose(0,1)/math.sqrt(d)
             scores=scores-F.softplus(temperature)*distance
             if prior is not None:
@@ -292,10 +303,11 @@ class _ReciprocalLayer(nn.Module):
             # Only sufficient statistics cross chunk boundaries. In
             # training recompute attention on backward instead of keeping
             # every vertex-by-joint probability matrix alive.
+            weighted=probabilities*measure[:,None]
             return (
                 probabilities@structure,
-                probabilities.transpose(0,1)@query,
-                probabilities.sum(dim=0),
+                weighted.transpose(0,1)@query,
+                weighted.sum(dim=0),
             )
 
         for start in range(0,n,self.chunk):
@@ -304,6 +316,7 @@ class _ReciprocalLayer(nn.Module):
                 vs[start:stop],st,distances[start:stop],
                 distance_temperature,
                 None if group_prior is None else group_prior[start:stop],
+                vertex_mass[start:stop],
             )
             if torch.is_grad_enabled() and n>self.chunk:
                 from torch.utils.checkpoint import checkpoint
@@ -316,7 +329,7 @@ class _ReciprocalLayer(nn.Module):
             numerator=partial if numerator is None else numerator+partial
             mass=mass_chunk if mass is None else mass+mass_chunk
         updated_v=vertices+self.vertex_delta(torch.cat(increments,dim=0))
-        structure_from_vertices=numerator/mass.clamp_min(1.e-8).unsqueeze(-1)
+        structure_from_vertices=numerator/mass.clamp_min(torch.finfo(mass.dtype).tiny).unsqueeze(-1)
         updated_structure=structural+self.structure_delta(structure_from_vertices)
         return updated_v,updated_structure
 
@@ -369,6 +382,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         joint_features: Tensor, joint_group_ids: Tensor,
         bone_geodesic: Tensor,
         vertex_component_ids: Tensor | None = None,
+        vertex_mass: Tensor | None = None,
     ) -> Tensor:
         # The reciprocal mass denominators, log-chain prior and final
         # simplex are probability arithmetic. In FP16, 1e-8 and 1e-9
@@ -391,6 +405,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 joint_group_ids=joint_group_ids,
                 bone_geodesic=bone_geodesic.to(dtype),
                 vertex_component_ids=vertex_component_ids,
+                vertex_mass=vertex_mass,
             )
 
     def _forward_probability_v1(
@@ -398,6 +413,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         joint_features: Tensor, joint_group_ids: Tensor,
         bone_geodesic: Tensor,
         vertex_component_ids: Tensor | None = None,
+        vertex_mass: Tensor | None = None,
     ) -> Tensor:
         if (
             joint_logits.ndim!=2 or not joint_logits.numel()
@@ -426,6 +442,16 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
             )
         ):
             raise ValueError("HUMANOID_HIERARCHICAL_SKIN_MSTAR_DOMAIN_INVALID")
+        n=joint_logits.shape[0]
+        if vertex_mass is None:
+            vertex_mass=joint_logits.new_ones(n)
+        if (not isinstance(vertex_mass,Tensor) or vertex_mass.shape!=(n,)
+            or vertex_mass.device!=joint_logits.device
+            or not vertex_mass.is_floating_point()
+            or not bool(torch.isfinite(vertex_mass).all())
+            or bool((vertex_mass<0).any()) or not bool((vertex_mass>0).any())):
+            raise ValueError("HUMANOID_HIERARCHICAL_SURFACE_MASS_INVALID")
+        vertex_mass=vertex_mass.detach().to(joint_logits.dtype)
         _,inverse=torch.unique(
             joint_group_ids,sorted=True,return_inverse=True,
         )
@@ -446,11 +472,10 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 pooled=torch.zeros(
                     (component_count,vh.shape[-1]),
                     device=vh.device,dtype=vh.dtype,
-                ).index_add_(0,owners,vh)
-                mass=torch.bincount(
-                    owners,minlength=component_count,
-                ).to(vh.dtype).clamp_min(1)
-                pooled=pooled/mass[:,None]
+                ).index_add_(0,owners,vh*vertex_mass[:,None])
+                mass=vh.new_zeros(component_count).index_add_(0,owners,vertex_mass)
+                # Zero-area shells supply no evidence to the component gate.
+                pooled=pooled/mass.clamp_min(torch.finfo(vh.dtype).tiny)[:,None]
                 support=(
                     self.component_query(pooled)
                     @self.component_joint_key(jh).transpose(0,1)
@@ -471,7 +496,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
             for group in indices
         ],dim=1)
         for layer in self.coarse:
-            vh,ch=layer(vh,ch,gd,self.coarse_scale)
+            vh,ch=layer(vh,ch,gd,self.coarse_scale,vertex_mass=vertex_mass)
         scores=(self.chain_scorer(vh)@ch.T)/math.sqrt(vh.shape[-1])
         if component_chain_prior is not None:
             scores=scores+component_chain_prior
@@ -484,6 +509,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         for layer in self.fine:
             vh,jh=layer(
                 vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
+                vertex_mass=vertex_mass,
             )
         full_logits=(
             self.base_logit_scale.exp()*joint_logits

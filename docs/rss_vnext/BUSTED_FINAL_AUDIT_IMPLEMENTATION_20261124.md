@@ -244,3 +244,20 @@ External loader must implement deterministic load_batch(asset, seed);
 worker state, NumPy Generator instances, CUDA kernel determinism and
 bitwise replay across hardware are not certified. Managed mode is opt-in,
 default legacy stream remains. Added RNG/sampler tests, not executed.
+
+## Batch 7a — Foundry common component field producer and E adapter (AUD-003 partial)
+First328 existing per-part near-surface samples do not share query addresses.
+New offline CPU producer measures all independently admitted native indexed
+components on one bounded canonical query set (512 global + 128 per
+component), exact triangle UDF, closed negative-inside SDF and mask,
+OPEN kind without sign. Uses actual native face IDs, validates winding,
+connected shell and hem; invalid solids abstain. No welding or invented
+semantic/physics authority. Independent complete inventory and rights
+receipt is mandatory, and is not produced by this adapter.
+Typed E batch binder joins measurement, existing native seeded receipt
+and actual pinned generation receipt, returns component teacher plus
+registry rows for the real trainer. Still needs source archive->complete
+inventory approval, canonical frame/role mapping, persisted numeric
+package/loader and full A/B/C/D/E assembly. Existing upstream signed/layer
+and generation gates retained. Added mixed closed/open regression; no
+repository tests or actual First328 assets processed.

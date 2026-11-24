@@ -1,4 +1,5 @@
 name: CI PR full-court exact-head admission
+run-name: ${{ inputs.private_ci_head != '' && format('Private court PR {0} @ {1}', inputs.pr_number, inputs.private_ci_head) || format('CI admission PR {0}', inputs.pr_number) }}
 on:
   workflow_dispatch:
     inputs:
@@ -6,6 +7,16 @@ on:
         description: PR number to validate against exact current head SHA
         required: true
         type: number
+      private_ci_head:
+        description: Exact reviewed PR head SHA; private runner batch only
+        required: false
+        type: string
+        default: ''
+      private_ci_run_id:
+        description: Completed private batch run ID; independent main admission only
+        required: false
+        type: string
+        default: ''
 
 permissions:
   actions: read
@@ -13,12 +24,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-exact-pr-admission-${{ inputs.pr_number }}
+  group: ci-exact-pr-admission-${{ inputs.pr_number }}-${{ inputs.private_ci_head || 'verify' }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    if: github.event.repository.private == false && github.ref == 'refs/heads/main'
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main' && inputs.private_ci_head == '' && inputs.private_ci_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -64,3 +75,48 @@ jobs:
             await core.summary.addHeading('PR exact-head full-court admission')
               .addCodeBlock(JSON.stringify(report,null,2),'json').write();
             if (rows.some(r=>!r.passed)) throw new Error('CI_FULL_COURT_NOT_VERIFIED_ON_EXACT_HEAD');
+
+  private-preflight:
+    name: private-preflight
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify reviewed PR and generated private court
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci/private_court_jobs_v1.py --check
+          python3 tools/ci/private_court_admission_v1.py preflight
+
+  private-verify:
+    name: private-verify
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.private_ci_head == '' && inputs.private_ci_run_id != ''
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Independently verify all private exact-head court jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/private_court_admission_v1.py verify
+
+# BEGIN GENERATED PRIVATE COURT JOBS — tools/ci/private_court_jobs_v1.py

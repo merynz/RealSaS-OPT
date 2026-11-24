@@ -11,7 +11,7 @@
     "gc_tests": "4634e567aa8779e69899961e328d97d10d389613"
   },
   "lanes": {
-    "cpu_contract": "github-hosted ubuntu-latest; public only; never interpret as physical install",
+    "cpu_contract": "Public: GitHub-hosted Linux; private: explicitly reviewed exact-head batch on separate isolated realsas-private-ci runner; no physical install.",
     "physical_wsl": "explicit workflow_dispatch, exact deployed main SHA, self-hosted/linux/x64/realsas; no PR execution",
     "learned_gpu": "Notebook/Colab compute worker, verified import into Go Platform",
     "research_and_product": "Go Platform owns Attempt, ProductRevision, artifacts, EngineRelease and durable scheduling"
@@ -47,13 +47,105 @@
       "product_producer_consumer_audit_v1.yml",
       "rss_vnext_runtime_v4_clipping_native.yml"
     ],
-    "full_suite_verification": "workflow_dispatch .github/workflows/ci_pr_full_admission_v1.yml; verify all 26 successful runs on the exact latest PR head SHA before merge",
+    "full_suite_verification": "Public: existing 26 exact-head pull_request workflow successes and independent main admission. Private: manual exact-head private batch with all 26 corresponding groups (27 actual test jobs), independent main verification of actual successful jobs; skipped groups never pass.",
     "no_stale_run_acceptance": true,
     "max_automatic_sync_workflows_in_rss_vnext_court": 10,
     "per_workflow_pr_concurrency_cancel": true,
     "do_not_start_full_court_per_intermediate_commit": true,
     "explicit_full_court_request_path": "canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json",
-    "explicit_full_court_request_semantics": "Intentional changed request file triggers all path-filtered governed PR checks on their existing event types; no new synchronize triggers. Request carries intent only, not admission. Reopen or ready event required for full court."
+    "explicit_full_court_request_semantics": "Intentional changed request file triggers all path-filtered governed PR checks on their existing event types; no new synchronize triggers. Request carries intent only, not admission. Reopen or ready event required for full court.",
+    "private_ci": {
+      "workflow": "ci_pr_full_admission_v1.yml",
+      "runner_label": "realsas-private-ci",
+      "generated_section_marker": "# BEGIN GENERATED PRIVATE COURT JOBS — tools/ci/private_court_jobs_v1.py",
+      "job_groups": {
+        "proof_service_promotion_gate.yml": [
+          "proof-service-promotion"
+        ],
+        "architecture_v4_contract.yml": [
+          "contract"
+        ],
+        "current_mainline_self_hosted_ci.yml": [
+          "fast-current-mainline"
+        ],
+        "busted_public_site_publish_from_main.yml": [
+          "test-site-source"
+        ],
+        "platform_go_contract_v1.yml": [
+          "contract"
+        ],
+        "model_mainline_source_gate.yml": [
+          "source-ownership"
+        ],
+        "rss_vnext_controllable_native_product_e2e.yml": [
+          "controllable-native"
+        ],
+        "platform_developer_contracts_hosted.yml": [
+          "developer-contract"
+        ],
+        "rss_vnext_unified_product_cpu.yml": [
+          "unified-experts-runtime-court"
+        ],
+        "graphics_v1_behavioral_closure_v1.yml": [
+          "behavioral-closure"
+        ],
+        "platform_foundation_cache_v1.yml": [
+          "contract"
+        ],
+        "axis_mira_v6_main_worker_producer_consumer_v1.yml": [
+          "producer-consumer"
+        ],
+        "rss_vnext_flexicubes_pinned_cpu.yml": [
+          "flexicubes"
+        ],
+        "iris_tessa_scene_memory_v1.yml": [
+          "scene-memory-contract"
+        ],
+        "v6_main_contract_integration_v1.yml": [
+          "typed-canonical-contract-courts",
+          "platform-catalog-v6-contract"
+        ],
+        "mechanics_main_cas_rest_worker_integration_v1.yml": [
+          "mechanics-cas-rest-courts"
+        ],
+        "single_m_caa_canonical_gate.yml": [
+          "regression"
+        ],
+        "vf23_production_policy_e2e_bank.yml": [
+          "production-policy-bank"
+        ],
+        "platform_architecture_map.yml": [
+          "map"
+        ],
+        "axis_mira_v6_main_runtime_sources_v1.yml": [
+          "runtime-sources"
+        ],
+        "v6_main_mechanics_baseline_integration_v1.yml": [
+          "mechanics-baseline-contract-courts"
+        ],
+        "rss_vnext_eight_way_training_cpu.yml": [
+          "eight-way-training-and-regression"
+        ],
+        "rss_vnext_busted_main_product_gateway_cpu.yml": [
+          "website-and-product-api"
+        ],
+        "mechanics_main_subtree_runtime_v1.yml": [
+          "subtree-control-runtime"
+        ],
+        "product_producer_consumer_audit_v1.yml": [
+          "producer-consumer"
+        ],
+        "rss_vnext_runtime_v4_clipping_native.yml": [
+          "canonical-mesh-clip-e2e"
+        ]
+      },
+      "guard": "github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''",
+      "authority": "EXACT_HEAD_CODE_REGRESSION_ONLY",
+      "manual_owner_only": true,
+      "private_automatic_governed_checks": false,
+      "independent_main_verification_required": true,
+      "physical_runner_allowed": false
+    }
   },
   "gc": {
     "owner": "tools/platform_cache_gc.py",

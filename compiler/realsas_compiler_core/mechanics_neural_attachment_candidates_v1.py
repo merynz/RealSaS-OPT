@@ -225,6 +225,10 @@ def measure_neural_attachment_candidates_v1(*,mesh,rig,skin,rig_receipt):
             "rig_lineage_hash":rig.rig_lineage_hash,"skin_lineage_hash":skin.skin_lineage_hash,
             "rig_receipt_hash":rig_receipt["receipt_hash"],"rows":out,
             "attachment_qualified":False,"product_release_admission":False}
+    if "model_open_pin_replay" in rig_receipt:
+        from .mechanics_open_pin_evidence_v1 import replay_canonical_open_pin_v1
+        result["open_pin_candidates"]=replay_canonical_open_pin_v1(
+            rig_receipt["model_open_pin_replay"],mesh=mesh,rig=rig,socket_rows=out)
     result["candidate_hash"]=content_sha256(result)
     return result
 

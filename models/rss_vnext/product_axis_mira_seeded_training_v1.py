@@ -290,6 +290,7 @@ def product_seeded_axis_mira_objective_v1(
     trusted_humanoid_body_registry: Mapping[str,Mapping[str,object]] | None = None,
     trusted_humanoid_joint_owner_registry: Mapping[str,Mapping[str,object]] | None = None,
     native_probe_seed:int=0,
+    live_component_court=None,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -1110,6 +1111,8 @@ def product_seeded_axis_mira_objective_v1(
             native_probe_seed=native_probe_seed,native_probe_sequence=seq,
             native_part_graph=decode_axis_mechanical_part_graph_v1(seq) if part_qualified else None,
             native_authored_pose_weight=weights.native_authored_pose,
+            live_mstar_mesh=mesh if live_component_court is not None else None,
+            live_component_court=live_component_court,
         )
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss

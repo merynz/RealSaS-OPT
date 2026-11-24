@@ -295,3 +295,18 @@ E join pins the correct domain. This is base codec bootstrap, not final
 hierarchical Mstar parity; E must adapt spatial decoding and learn AXIS.
 No new native data production, full batch loader, GPU proof or repository
 tests performed. Native D end-to-end regression still needed.
+
+## Batch 8b — live current-Mstar observation auxiliary (AUD-031 partial)
+Automatic component E native R3 additionally observes the current Mstar
+at admitted native sample positions through a detached, component-restricted
+nearest triangle proposal. Uses current faces, barycentric coordinates,
+distance <=2% of source span and oriented normal cosine >=.5; no cross
+component search or stale transport. Native source targets remain in loss
+only; current MIRA receives product mesh and predicted AXIS features.
+Coverage-weighted skin distribution loss at weight .25 is an initial
+uncalibrated derived auxiliary, not independent candidate GT. No support
+means no derived loss and native R3 continues; expose coverage separately.
+Does not qualify exact transport, poses, pins, attachment, or raster.
+Adds regression for wrong-component proximity, opposing normal rejection,
+gradient isolation, and changed geometry. Not executed. Additional MIRA
+forward and CPU nearest query increase compute; actual GPU fit open.

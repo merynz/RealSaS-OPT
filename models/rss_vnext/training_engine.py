@@ -1231,7 +1231,7 @@ class RSSvNextStructuralTrainer:
                 "component_udf_teacher_schema":
                     "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1",
                 **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1",
-                    "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V2_NO_LEGACY_SOLID"}
+                    "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V3_LIVE_NATIVE_OBSERVATION"}
                    if model.cfg.component_signed_field_enabled else {}),
             } if component_enabled else {}),
             **({
@@ -3703,6 +3703,15 @@ class RSSvNextStructuralTrainer:
             ) if self.allow_sparse_qualified_source_batches
             else self.product_axis_mira_weights
         )
+        live_component_court=None
+        if automatic_proposal is not None and axis_weights.source_r3_skin>0:
+            from .native_component_source_court_v1 import bind_native_component_slots_v1
+            live_component_court=bind_native_component_slots_v1(
+                mesh=mesh,proposal=automatic_proposal,teacher=teacher,
+                inventory=batch.component_udf_source_teacher,
+                matched_predicted_slots=automatic_component["matched_predicted_slots"],
+                receipt=receipt,
+            )
         axis_mira=product_seeded_axis_mira_objective_v1(
             model=self.model,state=state,mesh=mesh,
             structural_memory=structural_memory,
@@ -3720,6 +3729,7 @@ class RSSvNextStructuralTrainer:
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
             native_probe_seed=self.global_step,
+            live_component_court=live_component_court,
         )
         # The independently source-rendered 2D target is applied to the
         # STUDENT'S AXIS/MIRA-deformed SAME M*, not a second FC cosmetic mesh.

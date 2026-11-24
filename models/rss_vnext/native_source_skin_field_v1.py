@@ -230,6 +230,7 @@ def native_r3_mira_skin_loss_v1(
     kl_weight: float = 1., l1_weight: float = 1.,
     native_probe_seed: int = 0, native_probe_sequence=None,
     native_part_graph=None, native_authored_pose_weight:float=0.,
+    live_mstar_mesh=None,live_component_court=None,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -245,6 +246,8 @@ def native_r3_mira_skin_loss_v1(
         (teacher.native_authored_pose is not None)!=(native_authored_pose_weight>0)
     ):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_WEIGHT_OR_TRUTH")
+    if (live_mstar_mesh is None)!=(live_component_court is None):
+        raise ValueError("RSS_VNEXT_LIVE_MSTAR_OBSERVATION_INCOMPLETE")
     if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
@@ -256,7 +259,10 @@ def native_r3_mira_skin_loss_v1(
             native_probe_seed=native_probe_seed,
             native_probe_sequence=native_probe_sequence,native_part_graph=native_part_graph,
             native_authored_pose_weight=native_authored_pose_weight,
+            live_mstar_mesh=live_mstar_mesh,live_component_court=live_component_court,
         )
+    if live_mstar_mesh is not None:
+        raise ValueError("RSS_VNEXT_LIVE_MSTAR_REQUIRES_INDEXED_HIERARCHY")
     if (teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None
         or native_part_graph is not None or teacher.native_authored_pose is not None):
         raise ValueError("RSS_VNEXT_NATIVE_INDEXED_AUX_REQUIRES_INDEXED_HIERARCHY")
@@ -430,6 +436,7 @@ def _native_indexed_mira_skin_loss_v1(
     axis_sequence_sha256:str,kl_weight:float,l1_weight:float,
     native_probe_seed:int=0,native_probe_sequence=None,native_part_graph=None,
     native_authored_pose_weight:float=0.,
+    live_mstar_mesh=None,live_component_court=None,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -534,6 +541,44 @@ def _native_indexed_mira_skin_loss_v1(
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
     extra={}
+    if live_mstar_mesh is not None:
+        from .live_mstar_native_observation_v1 import (
+            propose_live_mstar_observation_v1,live_mstar_skin_observation_loss_v1,
+        )
+        m=live_mstar_mesh
+        # Only loss association sees source component identities. MIRA
+        # receives the exact live product mesh and predicted AXIS features.
+        source_points=(w.vertices[tri]*bary[:,:,None]).sum(dim=1)
+        source_normals=torch.nn.functional.normalize(
+            torch.cross(w.vertices[tri[:,1]]-w.vertices[tri[:,0]],
+                        w.vertices[tri[:,2]]-w.vertices[tri[:,0]],dim=-1),dim=-1)
+        support=propose_live_mstar_observation_v1(
+            candidate_xyz=m.rest_vertices_iris[0],candidate_faces=m.faces,
+            candidate_face_components=m.face_component_ids,
+            source_xyz=source_points,source_normals=source_normals,
+            source_components=w.face_component_ids[face_ids],
+            student_to_native=live_component_court.student_to_native,
+            source_span=float((w.vertices.max(0).values-w.vertices.min(0).values).norm().item()),
+        )
+        coverage=mass[support.accepted].sum()/mass.sum()
+        extra["live_mstar_observation_coverage"]=coverage
+        if bool(coverage>0):
+            current,valid,_=model.mira(
+                m.mechanics_local_features,m.rest_vertices_iris,
+                axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
+                vertex_normals=m.normals,faces=m.faces,
+            )
+            if current.shape!=(1,m.rest_vertices_iris.shape[1],j) or not bool(valid.all()):
+                raise ValueError("RSS_VNEXT_LIVE_MSTAR_SKIN_ADDRESS_DRIFT")
+            derived,coverage=live_mstar_skin_observation_loss_v1(
+                support=support,candidate_faces=m.faces,candidate_skin=current,
+                target_skin=gt,source_mass=mass,
+            )
+            if derived is not None:
+                # Conservative auxiliary objective, never native evidence
+                # replacement or exact candidate transport certification.
+                total=total+.25*derived
+                extra["live_mstar_skin_observation"]=derived
     if native_authored_pose_weight>0:
         authored,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
             pose=teacher.native_authored_pose,witness=w,

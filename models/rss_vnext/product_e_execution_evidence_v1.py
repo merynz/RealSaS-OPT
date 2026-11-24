@@ -46,7 +46,8 @@ def measured_e_objectives_v1(result):
             add(prefix+name,value)
     native=getattr(result,"product_native_r3_parts",None) or {}
     for key in ("native_authored_pose","native_semantic","native_component_part",
-                "chain_kl","probe_deformation"):
+                "chain_kl","probe_deformation","live_mstar_observation_coverage",
+                "live_mstar_skin_observation"):
         if key in native:
             add("mechanics."+key,native[key])
     return values

@@ -1229,6 +1229,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # Same teacher-forced and free-running AXIS pathway: original H(x),
         # region relation identities, exact indexed mesh vertex H(x), and
         # complete component-aware face tokens from TESSA's actual output.
+        component_tokens=None
         if mesh is None:
             context = torch.cat((
                 state.local_features, state.region_relation_tokens,
@@ -1287,7 +1288,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         fused, _ = self.control_cross(
             structural, context, context, need_weights=False,
         )
-        return self.control_norm(structural + fused)
+        memory=self.control_norm(structural + fused)
+        # Preserve actual component/category keys at AXIS cross-attention.
+        # Structural pooling alone erases the instance address domain.
+        # Both teacher-forced and KV/free-running paths use this same tail.
+        if component_tokens is not None and component_tokens.shape[1]:
+            memory=torch.cat((memory,component_tokens),dim=1)
+        return memory
 
     def forward(
         self,

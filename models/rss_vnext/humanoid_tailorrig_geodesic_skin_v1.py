@@ -261,6 +261,37 @@ def surface_bone_segment_geodesic_v1(
     return result
 
 
+class ExactGeodesicReplayWorkspaceV1:
+    """One objective-local detached geometry cache, never a model attribute.
+
+    Reuse requires exact input values, dtype, device, ordered faces and
+    causal parents. A changed coordinate (even on the same topology)
+    invalidates reuse. No state_dict entries or cross-step lifetime.
+    """
+    def __init__(self):
+        self._entry=None
+
+    @torch.no_grad()
+    def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents):
+        inputs=(vertex_xyz,faces,joint_xyz)
+        if self._entry is not None:
+            old,parents,result=self._entry
+            if (parents==tuple(joint_parents)
+                and all(a.shape==b.shape and a.dtype==b.dtype and a.device==b.device
+                        and torch.equal(a,b) for a,b in zip(old,inputs))):
+                return result
+        result=surface_bone_segment_geodesic_v1(
+            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+            joint_parents=joint_parents,return_component_ids=True,
+        )
+        self._entry=(tuple(t.detach().clone() for t in inputs),
+                     tuple(joint_parents),result)
+        return result
+
+    def clear(self):
+        self._entry=None
+
+
 def chunked_bone_distribution_v1(*,vertex_queries,joint_features,joint_logits,
         bone_geodesic,chain_prob,group_ids,base_scale,distance_scale,
         component_prior=None,component_ids=None,chunk=512):

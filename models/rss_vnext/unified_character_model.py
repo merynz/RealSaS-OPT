@@ -246,6 +246,7 @@ from .humanoid_tailorrig_geodesic_skin_v1 import (
     axis_joint_geometry_v1,
     surface_bone_segment_geodesic_v1,
     axis_joint_rest_from_sequence_v1,
+    ExactGeodesicReplayWorkspaceV1,
 )
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
 from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
@@ -311,6 +312,7 @@ class RSSvNextSkinCoupler(nn.Module):
         joint_group_ids: Tensor, vertex_xyz: Tensor,
         faces: Tensor | None, joint_xyz: Tensor | None,
         joint_parents: tuple[int,...] | None,
+        geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
     ) -> Tensor:
         if self.cfg.skin_group_mixture_policy=="AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1":
             if self.chain_mixture is None:
@@ -327,10 +329,18 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
             raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
-        geodesic,components=surface_bone_segment_geodesic_v1(
-            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-            joint_parents=joint_parents,return_component_ids=True,
-        )
+        if geodesic_workspace is None:
+            geodesic,components=surface_bone_segment_geodesic_v1(
+                vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+                joint_parents=joint_parents,return_component_ids=True,
+            )
+        else:
+            if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
+                raise TypeError("RSS_VNEXT_MIRA_GEODESIC_WORKSPACE_TYPE")
+            geodesic,components=geodesic_workspace.evaluate(
+                vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+                joint_parents=joint_parents,
+            )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]
         return self.tailorrig_hierarchical(
@@ -353,6 +363,7 @@ class RSSvNextSkinCoupler(nn.Module):
         vertex_normals: Tensor | None = None,
         faces: Tensor | None = None,
         return_dense_weights: bool = False,
+        geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
         if type(return_dense_weights) is not bool:
             raise ValueError("RSS_VNEXT_MIRA_DENSE_LOSS_POLICY_INVALID")
@@ -427,6 +438,7 @@ class RSSvNextSkinCoupler(nn.Module):
                         None if vertex_normals is None
                         else vertex_normals[bi:bi+1]
                     ),
+                    return_weights=False,
                 )
                 logits = queried.unnormalized_logits[0]
             else:
@@ -460,6 +472,7 @@ class RSSvNextSkinCoupler(nn.Module):
                 faces=faces,
                 joint_xyz=source_joint_xyz,
                 joint_parents=source_joint_parents,
+                geodesic_workspace=geodesic_workspace,
             )
             # Source KL is measured on the continuous distribution before
             # sparse hard export. Never calculate KL on a hard zero-influence
@@ -501,6 +514,7 @@ class RSSvNextSkinCoupler(nn.Module):
         faces: Tensor | None = None,
         joint_xyz: Tensor | None = None,
         joint_parents: Tensor | None = None,
+        geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
     ) -> Tensor:
         """Replay the EXACT generated FSQ IDs with the embedded MIRA decoder.
 
@@ -566,7 +580,7 @@ class RSSvNextSkinCoupler(nn.Module):
             mask = torch.ones((b, j), dtype=torch.bool, device=joint_hidden.device)
             logits = self.spatial_decoder(
                 local_features, vertex_xyz, joint_hidden, codes, mask,
-                vertex_normals=vertex_normals,
+                vertex_normals=vertex_normals,return_weights=False,
             ).unnormalized_logits
         else:
             logits = self.codec.decode_code_logits_v1(
@@ -601,6 +615,7 @@ class RSSvNextSkinCoupler(nn.Module):
                         int(x) for x in joint_parents[bi].tolist()
                     )
                 ),
+                geodesic_workspace=geodesic_workspace,
             ) for bi in range(b)
         ])
         # No dense softmax escapes into Compiler: same deterministic support

@@ -183,3 +183,16 @@ No changed pair cap, no full streaming claim: final probability, base logits
 and geodesic still dense, native and Mstar paths may coexist during backward.
 GPU memory/throughput, mixed precision policy, accumulation, checkpoint
 resume trace and whole-character preflight remain open.
+
+## Batch 6d — logits-only spatial query and exact local geodesic reuse
+Existing spatial pair/attention chunk checkpointing is retained. MIRA's
+logits-only callers bypass unused global softmax and mask copy; D codec
+continues to request normal weights. Explicit objective-local workspace
+reuses detached geodesic distances between differentiable hard-STE skin and
+hard replay only when ordered mesh coordinates/faces, joint positions,
+parents, dtype and device exactly match. Changed inputs recompute; no model
+cache, persistent state or cross-step reuse. Both actual MIRA calls remain,
+preserving separate gradient semantics. Added regression for logits and
+gradient equivalence and mutation-sensitive cache invalidation. No change
+to AMP, pair limit or dense output ABI. Tests in repository not yet run;
+GPU fit remains unverified.

@@ -39,7 +39,7 @@ def skin_query_vertex_chunk_v1(*,batch:int,joints:int,hidden:int,
 
 @dataclass
 class RSSvNextSkinQueryOutput:
-    weights: Tensor             # [B,V,J], exact structural mesh vertex indexing
+    weights: Tensor | None      # [B,V,J], None only for explicit logits-only caller
     unnormalized_logits: Tensor # [B,V,J]
     valid_joint_mask: Tensor    # [B,J]
     authority: str = "UNQUALIFIED_INDEXED_SKIN_PROPOSAL"
@@ -115,7 +115,10 @@ class RSSvNextJointSkinQueryField(nn.Module):
         joint_mask: Tensor,
         *,
         vertex_normals: Tensor | None = None,
+        return_weights: bool = True,
     ) -> RSSvNextSkinQueryOutput:
+        if type(return_weights) is not bool:
+            raise ValueError("RSS_VNEXT_SKIN_QUERY_OUTPUT_POLICY")
         if vertex_h.ndim != 3:
             raise ValueError("RSS_VNEXT_SKIN_QUERY_VERTEX_RANK")
         b, v, features = vertex_h.shape
@@ -199,12 +202,18 @@ class RSSvNextJointSkinQueryField(nn.Module):
                 logits=score_chunk(*args)
             out.append(logits)
         logits = torch.cat(out, dim=1)
-        weights = F.softmax(logits, dim=-1)
-        weights = torch.where(
-            joint_mask[:, None], weights, torch.zeros_like(weights),
-        )
-        if not bool(torch.isfinite(weights).all()):
+        # The hierarchical MIRA caller applies its own conditional simplex.
+        # Avoid allocating an unused global softmax and masked copy there.
+        if not bool(torch.isfinite(logits).all()):
             raise RuntimeError("RSS_VNEXT_SKIN_QUERY_NONFINITE_RESULT")
+        weights = None
+        if return_weights:
+            weights = F.softmax(logits, dim=-1)
+            weights = torch.where(
+                joint_mask[:, None], weights, torch.zeros_like(weights),
+            )
+            if not bool(torch.isfinite(weights).all()):
+                raise RuntimeError("RSS_VNEXT_SKIN_QUERY_NONFINITE_RESULT")
         return RSSvNextSkinQueryOutput(
             weights=weights, unnormalized_logits=logits,
             valid_joint_mask=joint_mask,

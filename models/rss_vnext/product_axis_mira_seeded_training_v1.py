@@ -853,11 +853,16 @@ def product_seeded_axis_mira_objective_v1(
             memory,model_sequence,
             **({"return_causal_hidden":True} if supervise_component_attention else {}),
         )
+        geodesic_workspace=None
+        if weights.hard_skin>0 and model.mira.tailorrig_hierarchical is not None:
+            from .humanoid_tailorrig_geodesic_skin_v1 import ExactGeodesicReplayWorkspaceV1
+            geodesic_workspace=ExactGeodesicReplayWorkspaceV1()
         skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
             controls["hidden"],controls["skin_code_logits"],model_sequence,
             vertex_normals=mesh.normals,faces=mesh.faces,
             return_dense_weights=weights.source_skin_kl>0,
+            **({"geodesic_workspace":geodesic_workspace} if geodesic_workspace is not None else {}),
         )
         if weights.source_skin_kl>0:
             skin,valid,joint_state,dense_skin=skin_output
@@ -1063,7 +1068,10 @@ def product_seeded_axis_mira_objective_v1(
                 joint_state[:,:joints],ids,vertex_normals=mesh.normals,
                 joint_group_ids=axis_joint_group_ids_v1(model_sequence)[None],
                 faces=mesh.faces,joint_xyz=geo_xyz,joint_parents=geo_parents,
+                **({"geodesic_workspace":geodesic_workspace} if geodesic_workspace is not None else {}),
             )
+            if geodesic_workspace is not None:
+                geodesic_workspace.clear()
             if hard.shape!=source_skin.shape:
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_MIRA_HARD_SKIN_SHAPE")
             hard_loss=surface_skin_smooth_l1_v1(

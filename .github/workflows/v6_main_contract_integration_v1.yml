@@ -75,6 +75,7 @@ concurrency:
 
 jobs:
   typed-canonical-contract-courts:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -130,6 +131,7 @@ jobs:
           PY
 
   platform-catalog-v6-contract:
+    if: github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:

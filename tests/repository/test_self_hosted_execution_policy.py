@@ -72,7 +72,9 @@ def test_workflow_runner_kinds_are_explicit():
         text = path.read_text(encoding="utf-8")
         for value in _runner_values(text):
             checked += 1
-            assert _is_approved_hosted_runner(value) or _is_explicit_self_hosted(value), (
+            private_ci = (path.name == "ci_pr_full_admission_v1.yml"
+                          and value == "[realsas-private-ci]")
+            assert private_ci or _is_approved_hosted_runner(value) or _is_explicit_self_hosted(value), (
                 f"Implicit or unsupported runner expression: {path.name}: {value}"
             )
     assert checked > 0

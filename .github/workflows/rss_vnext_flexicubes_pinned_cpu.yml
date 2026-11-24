@@ -29,6 +29,7 @@ concurrency:
 
 jobs:
   flexicubes:
+    if: github.event.repository.private == false
     name: Actual pinned NVIDIA FlexiCubes gradients and TESSA witness
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   test-site-source:
+    if: github.event.repository.private == false || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -44,7 +45,7 @@ jobs:
           test -f product/busted_site/static/js/api_gateway_v1.js
           test -f product/busted_site/runtime-config.js
   publish:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event.repository.private == false || github.event_name == 'workflow_dispatch')
     needs: test-site-source
     runs-on: ubuntu-latest
     timeout-minutes: 15

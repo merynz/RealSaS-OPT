@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   runtime-sources:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

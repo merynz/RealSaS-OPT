@@ -10,10 +10,11 @@
     "gc_tests": "4634e567aa8779e69899961e328d97d10d389613"
   },
   "lanes": {
-    "cpu_pr_checks": "GitHub-hosted Linux on public repo only; use per-PR concurrency and cancel superseded runs",
+    "cpu_pr_checks": "Public hosted Linux; private owner-reviewed exact-head manual batch on isolated realsas-private-ci, independent main verification. No automatic private governed checks.",
     "native_and_deployment": "self-hosted linux x64 realsas, explicitly dispatched, exact canonical main SHA; never an automatic PR deployment",
     "learned_gpu": "Colab or Notebook compute worker with strict subject/release/checkpoint evidence; importer is not proof",
-    "workflow_state": "Go Platform/Temporal and immutable CAS; Actions only code and reproducibility checks"
+    "workflow_state": "Go Platform/Temporal and immutable CAS; Actions only code and reproducibility checks",
+    "private_ci_runner": "Dedicated disposable Linux VM, no default labels, custom realsas-private-ci only, no production mounts or credentials. Never reuse physical realsas deployment runner. Destroy candidate VM before independent verification."
   },
   "workflow_budget": {
     "max_workflow_files": 231,

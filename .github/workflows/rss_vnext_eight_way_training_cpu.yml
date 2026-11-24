@@ -39,6 +39,7 @@ concurrency:
 
 jobs:
   eight-way-training-and-regression:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

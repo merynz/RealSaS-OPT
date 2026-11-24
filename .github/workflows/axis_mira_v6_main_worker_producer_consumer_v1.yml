@@ -5,6 +5,7 @@ on:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'models/axis/rig_program_decode_v6.py'
       - 'models/axis/rig_program_model_v6.py'
       - 'models/axis/runtime_checkpoint_v2.py'

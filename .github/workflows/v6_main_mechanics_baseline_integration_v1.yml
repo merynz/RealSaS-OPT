@@ -5,6 +5,7 @@ on:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'compiler/realsas_compiler_core/canonical_mechanics_ir_v1.py'
       - 'compiler/realsas_compiler_core/mechanics_control_solver_v1.py'
       - 'tests/compiler/test_mechanics_control_solver_v1.py'

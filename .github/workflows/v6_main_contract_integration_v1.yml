@@ -5,6 +5,7 @@ on:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'compiler/realsas_compiler_core/rig_program_ir_v1.py'
       - 'compiler/realsas_compiler_core/rig_constraint_schema_v1.py'
       - 'compiler/realsas_compiler_core/skin_code_ir_v1.py'

@@ -5,6 +5,7 @@ on:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'compiler/**'
       - 'runtime/**'
       - 'canonical/MAINLINE_EXECUTION_PLAN_V2.json'

@@ -5,6 +5,7 @@ on:
     # The repository's CI authority policy prohibits per-commit heavy courts.
     types: [opened, reopened, ready_for_review]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - "models/rss_vnext/**"
       - "tests/models/test_rss_vnext_flexicubes_bridge.py"
       - "tests/models/test_rss_vnext_flexicubes_animation.py"

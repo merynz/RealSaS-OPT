@@ -148,3 +148,21 @@ rows and aggregate/gradient trace digest for the new cohort family.
 No external attestation, per-objective gradient certification or true
 E2-E5 quality gates yet. D-derived VAL labels and registry assembly remain
 to be designed separately from TRAIN-only labels. CPU/GPU tests not run.
+
+## Batch 6b — E2-E5 execution exposure and gradient ownership (partial)
+The same real held-out E evaluator now supports E2-E5. The ledger requires
+stage-specific measured reports on automatic-component cohorts. Every
+declared applicable teacher family must be observed on its eligible assets
+in TRAIN and VAL; mandatory families cannot have an empty split. This is
+an explicit pilot policy and does not reassign the user's splits. Geometry
+gate retained; later stages forbid recovery. Native R3 authored pose,
+semantic, component-part and probe losses are individually visible.
+Named module and phase-prefix gradient checks are recorded before optimizer
+step; signed component head, native semantic and open-pin owners explicitly
+checked when those losses run. Trace checks presence/finite global norm,
+not nonzero per-objective gradients or successful convergence.
+Existing E1 report format remains compatible. Later report scope is execution
+exposure plus geometry, NOT calibrated rig/skin/pose quality or free-running
+inference. VAL fixed-code export and registry assembly, optional-family
+mapping calibration (including per-asset pin dependencies), persisted
+resume traces, GPU capacity and real test execution remain open.

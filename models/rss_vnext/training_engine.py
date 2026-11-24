@@ -411,6 +411,7 @@ class RSSvNextTrainingResult:
     product_open_pin_vertex_loss: Tensor | None = None
     eligible_open_pin_vertex_labels: int = 0
     gradient_norm: Tensor | None = None
+    measured_gradient_owners: tuple[str,...] = ()
     gradient_interference_report: dict | None = None
     # Opt-in full shared-owner gradient route; never a scientific ProductPASS.
     product_gradient_route_report: dict | None = None
@@ -4363,6 +4364,12 @@ class RSSvNextStructuralTrainer:
                     ("COMPONENT_UDF",self.model.component_udf),
                     ("REGION_STRUCTURE",self.model.semantic_structure),
                 ))
+            if (result.component_udf_loss_parts or {}).get("signed_field") is not None:
+                required.append(("COMPONENT_SIGNED_FIELD",self.model.component_udf.signed_distance))
+            if (result.product_native_r3_parts or {}).get("native_semantic") is not None:
+                required.append(("NATIVE_R3_SEMANTIC",self.model.humanoid_semantic_auxiliary))
+            if result.product_open_pin_vertex_loss is not None:
+                required.append(("OPEN_PIN_VERTEX",self.model.open_pin_vertex))
             if (
                 result.graphics_source_rgb_loss is not None
                 or result.realsas_joint_slrm_loss is not None
@@ -4424,6 +4431,7 @@ class RSSvNextStructuralTrainer:
                     raise RuntimeError(
                         "RSS_VNEXT_PRODUCT_SEEDED_GRADIENT_OWNER_MISSING:"+label
                     )
+            result.measured_gradient_owners=tuple(sorted({label for label,_ in required}))
         if self.phase_contract is not None:
             self.phase_contract.assert_required_gradients(self.model)
         if self.product_seeded_owner_policy is not None:
@@ -4433,6 +4441,9 @@ class RSSvNextStructuralTrainer:
             self.product_seeded_owner_policy.assert_gradient_owners_after_backward(
                 self.model,expected_prefixes=expected,
             )
+            result.measured_gradient_owners=tuple(sorted(set(
+                result.measured_gradient_owners+tuple("PREFIX:"+p for p in expected)
+            )))
         grad_norm = nn.utils.clip_grad_norm_(
             (p for p in self.model.parameters() if p.requires_grad),
             (

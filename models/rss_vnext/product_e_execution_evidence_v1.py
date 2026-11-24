@@ -45,8 +45,10 @@ def measured_e_objectives_v1(result):
         for name,value in (getattr(result,attr,None) or {}).items():
             add(prefix+name,value)
     native=getattr(result,"product_native_r3_parts",None) or {}
-    if "native_authored_pose" in native:
-        add("mechanics.native_authored_pose",native["native_authored_pose"])
+    for key in ("native_authored_pose","native_semantic","native_component_part",
+                "chain_kl","probe_deformation"):
+        if key in native:
+            add("mechanics."+key,native[key])
     return values
 
 def qualify_e1_measured_rows_v1(*,source_index,train_rows,val_rows,trained_steps):
@@ -148,4 +150,134 @@ def requalify_e1_measured_validation_v1(validation,*,receipt,cohort):
     gradients=[(x["source_id"],x["step"],x["gradient_norm"]) for x in ev["train_rows"]]
     if _digest_json(gradients)!=receipt.audited_gradient_report_sha256:
         raise ValueError("RSS_VNEXT_E1_MEASURED_GRADIENT_TRACE_DRIFT")
+    return stats
+
+
+# Stage-specific mappings. An inferred maximal chain probe is NOT independent
+# SOURCE_CHAIN_PARTITION evidence. Keep these two objectives distinct.
+LATER_SCHEMA="RealSaS.RSSvNext.ELaterMeasuredExecutionEvidence.v1"
+VISUAL={
+    "SOURCE_SLR":(("semantic.roles",),("semantic.patch",)),
+    "SOURCE_GRAPHICS":(("graphics_source_rgb_loss",),("realsas_joint_slrm_loss",)),
+}
+MECHANICS={
+    "SOURCE_AXIS_SEQUENCE":(("mechanics.axis",),),
+    "SOURCE_SKIN":(("mechanics.skin",),),
+    "SOURCE_NATIVE_R3_SKIN":(("mechanics.source_r3_skin",),),
+    "SOURCE_NATIVE_R3_HUMANOID_SEMANTIC":(("mechanics.native_semantic",),),
+    "HUMANOID_BODY_TEMPLATE":(("mechanics.humanoid_body_alignment",),),
+    "HUMANOID_BODY_JOINTS":(("mechanics.humanoid_body_alignment",),),
+    "HUMANOID_VERTEX_SEMANTICS":(("mechanics.humanoid_aux_semantic","mechanics.native_semantic"),),
+    "HUMANOID_AUX_JOINT_LABELS":(("mechanics.humanoid_aux_joint_owner",),),
+    "HUMANOID_MECHANICAL_PART_GRAPH":(("mechanics.humanoid_aux_part_category","mechanics.native_component_part"),),
+    "SOURCE_CHAIN_PARTITION":(("mechanics.chain_skin",),),
+}
+POSE={
+    "NATIVE_POSE":(("mechanics.posed","mechanics.native_authored_pose"),),
+    "SOURCE_POSED_SURFACE":(("mechanics.posed",),),
+    "SOURCE_NATIVE_AUTHORED_POSE":(("mechanics.native_authored_pose",),),
+}
+OPTIONAL_FINAL={
+    "SOURCE_ANCHOR":(("anchor_face_correspondence_loss",),),
+    "SOURCE_LAYER_CLEARANCE":(("product_native_layer_clearance_loss",),),
+    "SOURCE_CONTROL_INTERVENTION":(("product_native_control_intervention_loss",),),
+    "SOURCE_MSTAR_POSED_RASTER":(("product_mstar_pose_raster_loss",),),
+    "SOURCE_PIN_SUPPORT":(("product_open_pin_vertex_loss",),),
+}
+
+def stage_exposure_requirements_v1(stage):
+    if stage=="IRIS_GEOMETRY_SLR_GRAPHICS":
+        return dict(VISUAL)
+    if stage=="AXIS_MIRA_MSTAR_BINDING":
+        return dict(MECHANICS)
+    if stage=="SOURCE_POSED_CONSEQUENCE":
+        return {**MECHANICS,**POSE}
+    if stage=="FULL_SHARED_H_FINETUNE":
+        return {**MECHANICS,**POSE,**VISUAL,**OPTIONAL_FINAL}
+    raise ValueError("RSS_VNEXT_E_LATER_STAGE_INVALID")
+
+def qualify_later_e_measured_rows_v1(*,stage,source_index,train_rows,val_rows,trained_steps):
+    # Reuse split/identity, finite objective, full TRAIN/VAL and normalized
+    # geometry checks. Unlike E1, later stages forbid recovery completely.
+    stats=qualify_e1_measured_rows_v1(source_index=source_index,
+        train_rows=train_rows,val_rows=val_rows,trained_steps=trained_steps)
+    if stats["train_recovery_steps"] or stats["train_indexed_unique_sources"]!=stats["train_unique_sources"]:
+        raise ValueError("RSS_VNEXT_E_LATER_RECOVERY_FORBIDDEN")
+    from .humanoid_tailorrig_calibration_v1 import required_humanoid_cohort_truth_families_v1
+    mandatory=required_humanoid_cohort_truth_families_v1(stage)
+    req=stage_exposure_requirements_v1(stage)
+    exposed={}
+    for split,rows in (("TRAIN",train_rows),("VAL",val_rows)):
+        for family,groups in req.items():
+            eligible={k for k,v in source_index.items()
+                      if v.split==split and family in v.teacher_families}
+            if not eligible:
+                if family in mandatory:
+                    raise ValueError("RSS_VNEXT_E_LATER_REQUIRED_FAMILY_SPLIT_EMPTY:"+split+":"+family)
+                continue
+            # Each independent target family declared for an asset must
+            # actually appear in the objective, in at least one real step.
+            observed={row["source_id"] for row in rows if row["source_id"] in eligible
+                      and all(any(key in row["objectives"] for key in group) for group in groups)}
+            if observed!=eligible:
+                raise ValueError("RSS_VNEXT_E_LATER_FAMILY_EXPOSURE_INCOMPLETE:"+split+":"+family)
+            exposed[split+":"+family]=len(observed)
+    owners=set()
+    for row in train_rows:
+        labels=row.get("gradient_owners")
+        if (type(labels) is not list or not labels
+            or any(type(x) is not str or not x for x in labels)
+            or len(set(labels))!=len(labels)
+            or not {"IRIS","TESSA","COMPONENT_UDF"}.issubset(labels)):
+            raise ValueError("RSS_VNEXT_E_LATER_GRADIENT_OWNER_TRACE")
+        objectives=row["objectives"]
+        for key,label in (
+            ("component.signed_field","COMPONENT_SIGNED_FIELD"),
+            ("mechanics.native_semantic","NATIVE_R3_SEMANTIC"),
+            ("product_open_pin_vertex_loss","OPEN_PIN_VERTEX"),
+            ("mechanics.axis","AXIS"),
+            ("mechanics.source_r3_skin","MIRA"),
+            ("mechanics.skin","MIRA"),
+            ("graphics_source_rgb_loss","GRAPHICS"),
+        ):
+            if key in objectives and label not in labels:
+                raise ValueError("RSS_VNEXT_E_LATER_GRADIENT_OWNER_MISSING:"+label)
+        owners.update(labels)
+    stats.update(family_unique_source_counts=exposed,gradient_owners=sorted(owners),
+                 mechanics_quality_calibrated=False,
+                 gate_scope="MEASURED_EXECUTION_EXPOSURE_AND_GEOMETRY_NOT_PRODUCT_QUALITY")
+    return stats
+
+def requalify_later_e_measured_validation_v1(validation,*,receipt,cohort):
+    from .product_real_pilot_cohort_v1 import RealPilotAssetV1,qualify_real_pilot_cohort_v1
+    from .product_real_pilot_execution_v1 import _digest_json
+    ev=validation.get("measured_later_e_execution")
+    if (not isinstance(ev,dict) or ev.get("schema")!=LATER_SCHEMA
+        or ev.get("stage")!=receipt.stage[2:]
+        or ev.get("output_checkpoint_sha256")!=receipt.output_checkpoint_sha256
+        or ev.get("objective_policy_sha256")!=receipt.objective_policy_sha256
+        or ev.get("trained_steps")!=receipt.trained_steps
+        or receipt.trained_examples!=receipt.trained_steps
+        or receipt.val_examples!=cohort.val_assets):
+        raise ValueError("RSS_VNEXT_E_LATER_MEASURED_VALIDATION_REQUIRED")
+    try:
+        assets=tuple(RealPilotAssetV1(**{**x,"teacher_families":tuple(x["teacher_families"])})
+                     for x in ev["source_manifest"])
+    except (KeyError,TypeError,ValueError) as exc:
+        raise ValueError("RSS_VNEXT_E_LATER_MEASURED_MANIFEST_INVALID") from exc
+    if qualify_real_pilot_cohort_v1(assets).cohort_sha256!=cohort.cohort_sha256:
+        raise ValueError("RSS_VNEXT_E_LATER_MEASURED_MANIFEST_DRIFT")
+    if any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
+           for x in assets if x.split in ("TRAIN","VAL")):
+        raise ValueError("RSS_VNEXT_E_LATER_COMPONENT_INVENTORY_COHORT_INCOMPLETE")
+    stats=qualify_later_e_measured_rows_v1(stage=ev["stage"],
+        source_index={x.source_id:x for x in assets},
+        train_rows=ev.get("train_rows",()),val_rows=ev.get("val_rows",()),
+        trained_steps=receipt.trained_steps)
+    if ev.get("statistics")!=stats:
+        raise ValueError("RSS_VNEXT_E_LATER_MEASURED_AGGREGATE_DRIFT")
+    gradients=[(x["source_id"],x["step"],x["gradient_norm"],x["gradient_owners"])
+               for x in ev["train_rows"]]
+    if _digest_json(gradients)!=receipt.audited_gradient_report_sha256:
+        raise ValueError("RSS_VNEXT_E_LATER_MEASURED_GRADIENT_TRACE_DRIFT")
     return stats

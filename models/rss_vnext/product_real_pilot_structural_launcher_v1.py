@@ -345,26 +345,26 @@ def export_real_pilot_structural_e_handoff_v1(
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
 
 
-def evaluate_real_pilot_e1_validation_v1(
+def evaluate_real_pilot_structural_validation_v1(
     phase:PreparedPilotStructuralPhaseV1,*,examples:Iterable[RealPilotTrainingEnvelopeV1],
     source_index:Mapping[str,RealPilotAssetV1],cohort:RealPilotCohortReceiptV1,
     train_rows:list[dict],handoff_path:str|Path,
 )->dict:
-    """Evaluate the final E1 weights on every sealed VAL asset, no optimizer.
+    """Evaluate final E weights on every sealed VAL asset, no optimizer.
 
-    Returns a JSON-serializable report for the existing ledger byte gate.
-    Caller retains full actual TRAIN trace across resumes; truncated traces
-    are rejected. Only E1 is covered by this measured quality gate.
+    Teacher-conditioned objective evidence is not free-running inference
+    quality. Caller retains the full TRAIN trace across resumes.
     """
     from dataclasses import asdict
     from .product_real_pilot_cohort_v1 import qualify_real_pilot_cohort_v1
     from .product_real_pilot_execution_v1 import _digest_json
     from .training_phase_handoff_v1 import _model_state_digest
     from .product_e_execution_evidence_v1 import (
-        SCHEMA,measured_e_objectives_v1,qualify_e1_measured_rows_v1,
+        SCHEMA,LATER_SCHEMA,measured_e_objectives_v1,
+        qualify_e1_measured_rows_v1,qualify_later_e_measured_rows_v1,
     )
     t=phase.trainer
-    if (phase.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
+    if (phase.stage not in PHASES
         or not t.model.cfg.component_signed_field_enabled
         or t.global_step!=phase.plan.planned_optimizer_steps
         or not cohort.source_evidence_bytes_verified
@@ -417,16 +417,32 @@ def evaluate_real_pilot_e1_validation_v1(
     if (_model_state_digest(dict(t.model.state_dict()))!=state_sha
         or _file_digest(handoff_path)!=digest or t.global_step!=phase.plan.planned_optimizer_steps):
         raise RuntimeError("RSS_VNEXT_E1_VALIDATION_MUTATED_TRAINING_STATE")
-    stats=qualify_e1_measured_rows_v1(
-        source_index=source_index,train_rows=train_rows,val_rows=rows,trained_steps=t.global_step)
-    gradients=[(x["source_id"],x["step"],x["gradient_norm"]) for x in train_rows]
+    kwargs=dict(source_index=source_index,train_rows=train_rows,val_rows=rows,
+                trained_steps=t.global_step)
+    early=phase.stage=="MSTAR_GEOMETRY_BOOTSTRAP"
+    if early:
+        stats=qualify_e1_measured_rows_v1(**kwargs)
+        gradients=[(x["source_id"],x["step"],x["gradient_norm"]) for x in train_rows]
+    else:
+        stats=qualify_later_e_measured_rows_v1(stage=phase.stage,**kwargs)
+        gradients=[(x["source_id"],x["step"],x["gradient_norm"],x["gradient_owners"])
+                   for x in train_rows]
+    evidence=dict(schema=SCHEMA if early else LATER_SCHEMA,output_checkpoint_sha256=digest,
+        objective_policy_sha256=t.objective_policy_sha256,trained_steps=t.global_step,
+        source_manifest=[asdict(x) for x in sorted(source_index.values(),key=lambda x:x.source_id)],
+        train_rows=train_rows,val_rows=rows,statistics=stats)
+    if not early:
+        evidence["stage"]=phase.stage
     return dict(stage="E_"+phase.stage,cohort_sha256=cohort.cohort_sha256,
         status="PASS",evaluation_split="VAL",val_examples=len(rows),
         gradient_audit_sha256=_digest_json(gradients),
-        measured_e1_execution=dict(schema=SCHEMA,output_checkpoint_sha256=digest,
-            objective_policy_sha256=t.objective_policy_sha256,trained_steps=t.global_step,
-            source_manifest=[asdict(x) for x in sorted(source_index.values(),key=lambda x:x.source_id)],
-            train_rows=train_rows,val_rows=rows,statistics=stats))
+        **{"measured_e1_execution" if early else "measured_later_e_execution":evidence})
+
+
+def evaluate_real_pilot_e1_validation_v1(phase,**kwargs):
+    if phase.stage!="MSTAR_GEOMETRY_BOOTSTRAP":
+        raise ValueError("RSS_VNEXT_E1_VALIDATION_WRONG_STAGE")
+    return evaluate_real_pilot_structural_validation_v1(phase,**kwargs)
 
 
 def execute_real_pilot_structural_e_phase_v1(
@@ -467,6 +483,7 @@ __all__=[
     "build_real_pilot_structural_e_phase_v1",
     "execute_real_pilot_structural_e_phase_v1",
     "evaluate_real_pilot_e1_validation_v1",
+    "evaluate_real_pilot_structural_validation_v1",
     "save_real_pilot_structural_e_resume_v1",
     "load_real_pilot_structural_e_resume_v1",
     "export_real_pilot_structural_e_handoff_v1",

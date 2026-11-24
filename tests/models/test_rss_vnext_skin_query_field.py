@@ -206,3 +206,36 @@ def test_first_skin_token_label_cannot_leak_to_its_prediction():
     assert a.state.source_view_authority == (
         "SOURCE_OBSERVED_FRONT", "SOURCE_OBSERVED_BACK",
     )
+
+
+def test_skin_query_checkpoint_chunk_matches_unstreamed_values_and_gradients():
+    from models.rss_vnext.skin_query_field import RSSvNextJointSkinQueryField
+    torch.manual_seed(29)
+    model=RSSvNextJointSkinQueryField(
+        6,5,3,tokens_per_joint=2,hidden_dim=8,heads=2,max_query_chunk=3,
+    ).double()
+    h=torch.randn(1,11,6,dtype=torch.double,requires_grad=True)
+    xyz=torch.randn(1,11,3,dtype=torch.double,requires_grad=True)
+    joints=torch.randn(1,5,5,dtype=torch.double,requires_grad=True)
+    codes=torch.randn(1,5,2,3,dtype=torch.double,requires_grad=True)
+    mask=torch.tensor([[True,True,True,False,True]])
+    inputs=(h,xyz,joints,codes,*model.parameters())
+    streamed=model(h,xyz,joints,codes,mask)
+    grad=torch.autograd.grad(streamed.weights.square().sum(),inputs)
+    model.max_query_chunk=11
+    dense=model(h,xyz,joints,codes,mask)
+    expected=torch.autograd.grad(dense.weights.square().sum(),inputs)
+    torch.testing.assert_close(streamed.weights,dense.weights,atol=1.e-10,rtol=1.e-9)
+    for a,b in zip(grad,expected):
+        torch.testing.assert_close(a,b,atol=1.e-10,rtol=1.e-9)
+
+
+def test_pieta_pair_feature_workspace_is_bounded():
+    from models.rss_vnext.skin_query_field import (
+        skin_query_vertex_chunk_v1,MAX_SKIN_QUERY_PAIR_FEATURE_BYTES,
+    )
+    chunk=skin_query_vertex_chunk_v1(
+        batch=1,joints=495,hidden=256,element_size=4,max_chunk=1024,
+    )
+    assert 0<chunk<1024
+    assert chunk*495*2*256*4<=MAX_SKIN_QUERY_PAIR_FEATURE_BYTES

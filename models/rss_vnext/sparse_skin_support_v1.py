@@ -50,16 +50,31 @@ def sparse_skin_support_v1(
         return dense
     # Stable argsort orders equal scores by native causal AXIS joint index.
     # No nondeterministic topk ties and no source-bone-name sorting.
-    indices = torch.argsort(dense.detach(), dim=-1, descending=True, stable=True)
-    selected = indices[..., :max_influences]
-    support = torch.zeros_like(dense, dtype=torch.bool).scatter_(
-        dim=-1, index=selected, value=True,
-    )
-    selected_weights = dense.masked_fill(~support, 0.)
-    denominator = selected_weights.sum(dim=-1, keepdim=True)
-    if not bool((denominator > 0).all()):
-        raise ValueError("RSS_VNEXT_SKIN_SPARSE_SUPPORT_ZERO_ROW")
-    sparse = selected_weights / denominator
+    # Bound the temporary full-width INT64 sort indices. Retain only K
+    # indices per row, not a view backed by the entire argsort allocation.
+    rows=dense.reshape(-1,joints)
+    chunk=max(1,min(1024,(16*1024*1024)//(8*joints)))
+    out=[]
+    def normalized(row,selected):
+        support=torch.zeros_like(row,dtype=torch.bool).scatter_(
+            dim=-1,index=selected,value=True,
+        )
+        selected_weights=row.masked_fill(~support,0.)
+        denominator=selected_weights.sum(dim=-1,keepdim=True)
+        if not bool((denominator>0).all()):
+            raise ValueError("RSS_VNEXT_SKIN_SPARSE_SUPPORT_ZERO_ROW")
+        return selected_weights/denominator
+    for start in range(0,len(rows),chunk):
+        row=rows[start:start+chunk]
+        selected=torch.argsort(
+            row.detach(),dim=-1,descending=True,stable=True,
+        )[:,:max_influences].contiguous()
+        if torch.is_grad_enabled() and len(rows)>chunk:
+            from torch.utils.checkpoint import checkpoint
+            out.append(checkpoint(normalized,row,selected,use_reentrant=False))
+        else:
+            out.append(normalized(row,selected))
+    sparse=torch.cat(out,dim=0).reshape_as(dense)
     if straight_through:
         # Exactly sparse forward; dense surrogate derivative reaches joints
         # that are currently outside the selected K (important for teachers

@@ -25,6 +25,18 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 
 
+# Explicit limit on the largest 2H pair-score input, not total VRAM.
+MAX_SKIN_QUERY_PAIR_FEATURE_BYTES=32*1024*1024
+
+
+def skin_query_vertex_chunk_v1(*,batch:int,joints:int,hidden:int,
+                              element_size:int,max_chunk:int)->int:
+    row=batch*joints*2*hidden*element_size
+    if row<1 or max_chunk<1 or row>MAX_SKIN_QUERY_PAIR_FEATURE_BYTES:
+        raise ValueError("RSS_VNEXT_SKIN_QUERY_PAIR_WORKSPACE")
+    return min(max_chunk,MAX_SKIN_QUERY_PAIR_FEATURE_BYTES//row)
+
+
 @dataclass
 class RSSvNextSkinQueryOutput:
     weights: Tensor             # [B,V,J], exact structural mesh vertex indexing
@@ -152,8 +164,12 @@ class RSSvNextJointSkinQueryField(nn.Module):
         ).reshape(b, -1)
         per_joint = self.joint_norm(jbase + ctokens.mean(dim=2))
         out = []
-        for start in range(0, v, self.max_query_chunk):
-            q = vertex_queries[:, start : start + self.max_query_chunk]
+        chunk=skin_query_vertex_chunk_v1(
+            batch=b,joints=j,hidden=h,element_size=vertex_queries.element_size(),
+            max_chunk=self.max_query_chunk,
+        )
+
+        def score_chunk(q,kv,per_joint,key_mask,joint_mask):
             attended, _ = self.cross_attention(
                 q, kv, kv, key_padding_mask=key_mask,
                 need_weights=False,
@@ -170,6 +186,17 @@ class RSSvNextJointSkinQueryField(nn.Module):
             logits = logits.masked_fill(
                 ~joint_mask[:, None, :], torch.finfo(logits.dtype).min,
             )
+            return logits
+
+        for start in range(0,v,chunk):
+            args=(vertex_queries[:,start:start+chunk],kv,per_joint,key_mask,joint_mask)
+            if torch.is_grad_enabled() and v>chunk:
+                # Recompute pair and attention activations on backward;
+                # retain no V×J×H feature bank across all vertex chunks.
+                from torch.utils.checkpoint import checkpoint
+                logits=checkpoint(score_chunk,*args,use_reentrant=False)
+            else:
+                logits=score_chunk(*args)
             out.append(logits)
         logits = torch.cat(out, dim=1)
         weights = F.softmax(logits, dim=-1)

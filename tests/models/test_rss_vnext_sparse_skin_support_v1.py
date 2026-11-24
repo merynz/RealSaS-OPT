@@ -127,3 +127,19 @@ def test_sparse_decoded_proposal_serializes_only_real_support():
         carrier_skin_proposal_from_decoded_v6(
             dense,conditioning,model_provenance="test",max_influences=8,
         )
+
+
+def test_streamed_sparse_support_matches_dense_reference_and_surrogate_gradient():
+    dense=torch.randn(1,1031,55,dtype=torch.double).softmax(-1).requires_grad_()
+    # Deliberate ties and uneven final chunk.
+    x=dense.clone()
+    x[:,0]=1./55
+    indices=torch.argsort(x.detach(),dim=-1,descending=True,stable=True)[...,:8]
+    support=torch.zeros_like(x,dtype=torch.bool).scatter_(-1,indices,True)
+    selected=x.masked_fill(~support,0.)
+    reference=selected/selected.sum(-1,keepdim=True)+(x-x.detach())
+    actual=sparse_skin_support_v1(x,max_influences=8,straight_through=True)
+    torch.testing.assert_close(actual,reference,atol=0,rtol=0)
+    a=torch.autograd.grad(actual.square().sum(),dense)[0]
+    b=torch.autograd.grad(reference.square().sum(),dense)[0]
+    torch.testing.assert_close(a,b,atol=0,rtol=0)

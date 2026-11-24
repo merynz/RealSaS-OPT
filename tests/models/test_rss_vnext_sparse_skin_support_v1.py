@@ -140,6 +140,6 @@ def test_streamed_sparse_support_matches_dense_reference_and_surrogate_gradient(
     reference=selected/selected.sum(-1,keepdim=True)+(x-x.detach())
     actual=sparse_skin_support_v1(x,max_influences=8,straight_through=True)
     torch.testing.assert_close(actual,reference,atol=0,rtol=0)
-    a=torch.autograd.grad(actual.square().sum(),dense)[0]
+    a=torch.autograd.grad(actual.square().sum(),dense,retain_graph=True)[0]
     b=torch.autograd.grad(reference.square().sum(),dense)[0]
     torch.testing.assert_close(a,b,atol=0,rtol=0)

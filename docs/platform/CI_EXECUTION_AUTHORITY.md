@@ -37,3 +37,7 @@ Local persistent cache GC lives in `tools/platform_cache_gc.py`, enforced by `te
 3. If there are actual self-hosted jobs, inspect online/idle labels, systemd user service, host RAM/swap, disk and OOM logs before a controlled restart.
 4. For abnormal zero-job records, use read-only sentinel and GitHub Support escalation; retain current-head checks.
 5. Before any merge, obtain fresh full-court PASS receipts and exact-head admission; never treat previous head/legacy experiments as authorization.
+
+
+### Explicit full court request
+An intentional diff to `canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json` selects all 26 governed PR checks even when their normal path filters would exclude unrelated source changes. Fast and full event types remain unchanged. Use a single reviewed batch, then reopen or mark ready to run the full court. The request is intent only; exact latest-head successful executions and the independent admission workflow remain mandatory. It does not authorize a physical runner, deployment, or private hosted budget consumption.

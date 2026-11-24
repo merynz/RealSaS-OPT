@@ -3,6 +3,7 @@ name: model-mainline-source-gate
 on:
   pull_request:
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'AGENTS.md'
       - 'CURRENT_STATE.md'
       - 'README.md'

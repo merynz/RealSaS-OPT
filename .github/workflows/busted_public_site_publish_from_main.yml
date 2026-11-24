@@ -9,6 +9,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - "product/busted_site/**"
       - ".github/workflows/busted_public_site_publish_from_main.yml"
   workflow_dispatch:

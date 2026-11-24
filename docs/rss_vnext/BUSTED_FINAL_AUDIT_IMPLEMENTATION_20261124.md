@@ -493,3 +493,11 @@ Exact head 6b7d75c4c1a45f60036b2c42ec4c7719ac073db5: latest per-workflow outcome
 - Native edit replay accepts Stage B generated-only (3) color authority for baseline only; edited preview still accepts only unknown/inferred (0,2), neither source (1) nor donor (3). Add adversarial decoder and V3 donor-erasure assertions.
 - Seven recent workflow definitions now use per-PR concurrency and cancellation; storage audit permission becomes read-only. Existing inventory is 231; bounded root policy updated explicitly (230 to 231), archive proof retains exact historical blobs and checks live count against current cap. No new workflows.
 - 18 remediation commits batched with skip markers. This checkpoint intentionally enables CI. Changes are unverified until exact new-head runs complete. No teacher files/splits, physical runner, deployment, or product admission touched. Full 26-workflow exact-head verification and private CI lane still outstanding.
+
+
+## Batch 14 — second remediation and exact-head trigger coverage
+At 688e9bbc01afadac2d4c606a6eb2802e7db4ed15, latest Unified Product court 1601 pass, 1 fail, 20 skip. 21 workflows success, 4 failure, Single-M still running at observation. No stale result used for admission.
+- Reuse real E accumulation boundary in resume fixture and test poisoned handoff refusal.
+- Legacy Fit8 IRIS consumer is DINO-S/384, separate from unified DINO-L/1024. Correct legacy fixture explicitly, reject incompatible checkpoint in legacy worker, and retain current unified default.
+- Add pinned trimesh/rtree to mainline CPU profile. Retire the stale one-shot artifact deletion step from the read-only audit workflow.
+- Provide explicit full-court request path to all path-filtered governed workflows. No new workflows or broader event types. Keep all 26 exact-head checks required; the marker is not admission. Changes need new-head CI.

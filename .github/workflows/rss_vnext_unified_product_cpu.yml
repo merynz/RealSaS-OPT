@@ -57,6 +57,7 @@ on:
       - ".github/workflows/rss_vnext_unified_product_cpu.yml"
   pull_request:
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - "models/rss_vnext/**"
       - "compiler/realsas_compiler_core/**"
       - "compiler/rss_vnext/**"

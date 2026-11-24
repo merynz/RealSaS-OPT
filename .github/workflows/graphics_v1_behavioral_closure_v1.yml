@@ -4,6 +4,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'compiler/realsas_compiler_core/graphics_v1.py'
       - 'compiler/realsas_compiler_core/graphics_runtime_v1.py'
       - 'compiler/realsas_compiler_core/runtime_graphics_binary_v1.py'

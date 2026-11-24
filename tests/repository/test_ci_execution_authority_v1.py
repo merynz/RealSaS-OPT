@@ -90,3 +90,17 @@ def test_gc_and_hosted_first_historical_owners_exist():
     assert (ROOT / "docs/platform/CI_EXECUTION_AUTHORITY.md").is_file()
     assert POLICY["historical_provenance"]["hosted_and_gc"].startswith("1888d9")
     assert POLICY["historical_provenance"]["physical_deploy_manual"].startswith("9f9f53")
+
+
+def test_explicit_full_court_request_reaches_all_governed_pr_path_filters():
+    p = POLICY["pr_policy"]
+    request_path = p["explicit_full_court_request_path"]
+    assert request_path == "canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json"
+    request = json.loads((ROOT / request_path).read_text(encoding="utf-8"))
+    assert request["schema"] == "RealSaS.CIExactHeadCourtRequest.v1"
+    assert request["admission_granted"] is False
+    for name in p["fast_on_synchronize"] + p["full_on_open_reopen_ready_or_explicit_dispatch"]:
+        block = _pr_block(_source(name))
+        assert "paths-ignore:" not in block, name
+        if re.search(r"(?m)^    paths:", block):
+            assert re.search(r"(?m)^      - ['\"]?" + re.escape(request_path) + r"['\"]?$", block), name

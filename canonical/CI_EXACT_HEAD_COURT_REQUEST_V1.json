@@ -1,0 +1,7 @@
+{
+  "schema": "RealSaS.CIExactHeadCourtRequest.v1",
+  "request_id": "rss-vnext-pr693-regression-3",
+  "pr_number": 693,
+  "purpose": "Full exact-head regression after second remediation; no deployment or product authority.",
+  "admission_granted": false
+}

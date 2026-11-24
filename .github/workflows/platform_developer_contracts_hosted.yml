@@ -26,6 +26,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'platform/**'
       - 'compiler/realsas_compiler_services/platform_worker/**'
       - 'tools/platform_deploy.py'

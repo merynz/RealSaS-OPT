@@ -412,14 +412,26 @@ def validate_inference_evidence_v1(
         _reject("RSS_VNEXT_EVIDENCE_METADATA_OBJECT_REQUIRED")
     if "humanoid_rig_proposal" in value.metadata:
         from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v1 import (
-            validate_humanoid_rig_proposal_v1,
+            SCHEMA as HUMANOID_V1_SCHEMA,validate_humanoid_rig_proposal_v1,
+        )
+        from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import (
+            SCHEMA as HUMANOID_V2_SCHEMA,validate_humanoid_rig_proposal_v2,
         )
         if value.mesh_status!="UNQUALIFIED_MESH_CANDIDATE":
             _reject("RSS_VNEXT_HUMANOID_RIG_REQUIRES_MESH")
-        validate_humanoid_rig_proposal_v1(
-            value.metadata["humanoid_rig_proposal"],
-            control_events=value.control_events,
-        )
+        proposal=value.metadata["humanoid_rig_proposal"]
+        if not isinstance(proposal,Mapping):
+            _reject("RSS_VNEXT_HUMANOID_RIG_SCHEMA")
+        validators={
+            HUMANOID_V1_SCHEMA:validate_humanoid_rig_proposal_v1,
+            HUMANOID_V2_SCHEMA:validate_humanoid_rig_proposal_v2,
+        }
+        schema=proposal.get("schema")
+        if type(schema) is not str or schema not in validators:
+            _reject("RSS_VNEXT_HUMANOID_RIG_SCHEMA")
+        # Envelope V1 is independent of the enclosed rig proposal version.
+        # The Rig worker later checks the schema against pinned model config.
+        validators[schema](proposal,control_events=value.control_events)
     if value.evidence_hash != inference_evidence_hash_v1(value):
         _reject("RSS_VNEXT_EVIDENCE_HASH_DRIFT")
 

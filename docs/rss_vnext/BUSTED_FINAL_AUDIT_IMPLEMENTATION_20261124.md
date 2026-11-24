@@ -385,3 +385,19 @@ time. Failures reject before policy mutation. No learned material claim,
 implicit physics activation, new weights, or dataset changes. Added tests
 for solver dispatch, failed admission and evidence categorization; not run.
 Training admission remains FALSE.
+
+
+## Batch 10b — explicit candidate-derived rigid runtime authority
+Two-view inference cannot supply independent source contact ground truth.
+Added a separate CandidateRigidSocketDeclarationV1, which never mints a
+source-contact registry. An explicit selected candidate must replay from
+the original Rig/Skin receipts, match exact direction, face, barycentric
+coordinates, anchor event and host joint, have unambiguous rigid support,
+and pass the SAME canonical geometric/skin/rest/frame court as source
+qualified rigid contact. Runtime and attachment-program staging/reopen
+dispatch this separate declaration, with explicit hypothesis authority
+on the wire and external receipts in the trust context. No automatic mode
+choice, no source contact claim and no topology/skin repair. Conservative
+exact contact only; articulated and deformable candidate authority remains
+open. The added test isolates the real geometry court with mocked candidate
+replay; full worker-to-editor path not executed. No hosted CI run.

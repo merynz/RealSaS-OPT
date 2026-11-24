@@ -63,6 +63,29 @@ def qualify_humanoid_auxiliary_retarget_coverage_v1(
     body_count = part_bindings.get("body_joint_count")
     if type(body_count) is not int or not 1 <= body_count < len(ids):
         _reject("BODY_AUX_JOINT_PARTITION")
+    # New binding receipts preserve actual V2 body addresses. A legacy
+    # V1 locked-prefix receipt may omit the field; never collapse an
+    # explicitly addressed V2 rig to its body count.
+    raw_body = part_bindings.get("body_joint_indices")
+    if "body_joint_indices" not in part_bindings:
+        body_indices = set(range(body_count))
+    else:
+        if (
+            not isinstance(raw_body,(list,tuple))
+            or len(raw_body)!=body_count
+            or any(type(i) is not int or not 0<=i<len(ids) for i in raw_body)
+            or len(set(raw_body))!=body_count
+        ):
+            _reject("BODY_JOINT_ADDRESS_INVALID")
+        body_indices=set(raw_body)
+        # A body role path includes its ancestor helpers; an AUX cannot
+        # masquerade as a missing body ancestor in an explicit receipt.
+        if any(
+            ordered[i].parent_canonical_joint_id is not None
+            and index.get(ordered[i].parent_canonical_joint_id) not in body_indices
+            for i in body_indices
+        ):
+            _reject("BODY_JOINT_ANCESTRY_INVALID")
     parts = part_bindings.get("part_proposals")
     if not isinstance(parts, (list, tuple)) or not parts:
         _reject("NO_AUXILIARY_PARTS")
@@ -81,8 +104,8 @@ def qualify_humanoid_auxiliary_retarget_coverage_v1(
         if (
             not isinstance(indices, (list, tuple))
             or not indices
-            or any(type(i) is not int or not body_count <= i < len(ids)
-                   for i in indices)
+            or any(type(i) is not int or not 0 <= i < len(ids)
+                   or i in body_indices for i in indices)
             or len(set(indices)) != len(indices)
             or candidate_members.intersection(indices)
         ):
@@ -129,7 +152,7 @@ def qualify_humanoid_auxiliary_retarget_coverage_v1(
             ctl.target_canonical_joint_ids != (jid,)
         ):
             _reject("TARGET_CONTROL_NOT_EXACT_ROOT_OR_FK")
-    mapped_body = {jid for jid in source_map if index[jid] < body_count}
+    mapped_body = {jid for jid in source_map if index[jid] in body_indices}
     if not mapped_body:
         _reject("NO_MAPPED_BODY_ROOT_OR_PARENT")
     if not candidate_members.issubset(

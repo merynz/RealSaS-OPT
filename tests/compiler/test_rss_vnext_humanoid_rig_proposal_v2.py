@@ -74,6 +74,7 @@ def test_dynamic_body_helper_bones_not_labeled_auxiliary_by_compiler():
         taxonomy_labels=("torso","wing","cape"),
         taxonomy_kinds=("BODY","AUXILIARY","AUXILIARY"),
     )
+    assert output["body_joint_indices"]==[0,1,2,3,4,5]
     assert output["part_proposals"][0]["auxiliary_joint_indices"]==[6,7]
     assert output["part_proposals"][0]["predicted_category"]=="wing"
 

@@ -138,3 +138,38 @@ def test_product_motion_abstains_when_claimed_auxiliary_wing_cannot_move():
         execute_motion_capability_v2(
             request, read_object=cas.read_object, put_bytes=cas.put_bytes,
         )
+
+
+def test_dynamic_body_addresses_allow_interleaved_auxiliary_and_reject_body_collision():
+    rig,source,source_map,control_map=_inputs()
+    # J0 is the common root, J1 is a wing, J2 a body branch. The
+    # arbitrary causal order must not force J1 into the BODY prefix.
+    rig=replace(rig,joints=(
+        rig.joints[0],rig.joints[1],
+        replace(rig.joints[2],parent_canonical_joint_id="J0"),
+    ))
+    binding=_part()
+    binding["body_joint_count"]=2
+    binding["body_joint_indices"]=[0,2]
+    binding["part_proposals"][0]["auxiliary_joint_indices"]=[1]
+    result=court(
+        rig=rig,source_payload=source,
+        target_joint_to_source=source_map,target_joint_to_control=control_map,
+        part_bindings=binding,required_categories=["wing"],
+    )
+    assert result["mapped_auxiliary_joint_count"]==1
+    assert result["retarget_controls"][0]["canonical_joint_id"]=="J1"
+    binding["part_proposals"][0]["auxiliary_joint_indices"]=[2]
+    with pytest.raises(QualificationError,match="PART_JOINT_OWNER_COLLISION"):
+        court(
+            rig=rig,source_payload=source,
+            target_joint_to_source=source_map,target_joint_to_control=control_map,
+            part_bindings=binding,required_categories=["wing"],
+        )
+    binding["body_joint_indices"]=[0,0]
+    with pytest.raises(QualificationError,match="BODY_JOINT_ADDRESS_INVALID"):
+        court(
+            rig=rig,source_payload=source,
+            target_joint_to_source=source_map,target_joint_to_control=control_map,
+            part_bindings=binding,required_categories=["wing"],
+        )

@@ -190,3 +190,34 @@ def test_rss_overlay_rejects_unrepresented_unsimulated_surface_policy():
     with pytest.raises(QualificationError,match="UNREPRESENTED_PHYSICS_POLICY"):
         _edit_state(session,"a"*64)
     assert session._xpbd_surface_state is None
+
+
+def test_surface_activation_and_restore_use_same_primary_solver_as_frame(monkeypatch):
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    original=session._solve_primary_v1
+    calls=[]
+    def traced():
+        calls.append("primary")
+        return original()
+    monkeypatch.setattr(session,"_solve_primary_v1",traced)
+    session.enable_declared_xpbd_surface(domain,policy)
+    assert calls==["primary"]
+    frame=session.frame()
+    assert calls==["primary","primary"]
+    session.restore_xpbd_surface_runtime_state(frame.xpbd_surface_state.to_dict())
+    assert calls==["primary","primary","primary"]
+    assert session.frame().xpbd_surface_state==frame.xpbd_surface_state
+
+
+def test_physics_admission_respects_selected_primary_failure(monkeypatch):
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    def rejected():
+        raise QualificationError("SELECTED_PRIMARY_REJECTED")
+    monkeypatch.setattr(session,"_solve_primary_v1",rejected)
+    with pytest.raises(QualificationError,match="SELECTED_PRIMARY_REJECTED"):
+        session.enable_declared_xpbd_surface(domain,policy)
+    assert session._xpbd_surface_domain is None
+    assert session._xpbd_surface_policy is None
+    assert session._xpbd_surface_state is None

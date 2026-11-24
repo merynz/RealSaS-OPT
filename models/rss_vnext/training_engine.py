@@ -1208,7 +1208,10 @@ class RSSvNextStructuralTrainer:
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
                 **({"student_pivot_fk_contract":"RSSvNext.TeacherAddressedStudentPivotFK.v1"}
                    if self.product_axis_mira_weights.student_pivot_fk>0 else {}),
-                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v2"}
+                **({"skin_surface_loss_measure":"RSSvNext.SkinSurfaceDistributionMeasure.v1"}
+                   if self.product_axis_mira_weights.source_skin>0
+                   or self.product_axis_mira_weights.source_r3_skin>0 else {}),
+                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v3"}
                    if self.product_axis_mira_weights.source_r3_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({

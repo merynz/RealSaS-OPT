@@ -30,6 +30,9 @@ from .native_face_layer_truth_v1 import (
     NativeFaceLayerSamplesV1, tensor_sha256_v1,
 )
 
+from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
+from .seeded_surface_sampling_v1 import component_spatial_sample_indices_v1
+
 SCHEMA = "RealSaS.RSSvNext.SourceNativeR3SurfaceSkinField.v1"
 ADMISSION = "QUALIFIED_NATIVE_R3_SKIN_FIELD_TEACHER"
 
@@ -332,7 +335,9 @@ def native_r3_mira_skin_loss_v1(
     target = source_skin.float().clamp_min(0)
     predicted = student_skin.float().clamp_min(1.e-8)
     kl = (target*(target.clamp_min(1.e-8).log()-predicted.log())).sum(-1).mean()
-    l1 = F.smooth_l1_loss(student_skin, source_skin)
+    l1 = surface_skin_smooth_l1_v1(
+        student_skin,source_skin,student_skin.new_ones(student_skin.shape[:2]),
+    )
     total = kl_weight * kl + l1_weight * l1
     if not bool(torch.isfinite(total)):
         raise ValueError("RSS_VNEXT_SOURCE_R3_LOSS_NONFINITE")
@@ -437,7 +442,18 @@ def _native_indexed_mira_skin_loss_v1(
     idx=torch.where(mask)[0]
     cap=min(teacher.max_samples_per_step,max(1,4_000_000//j))
     if len(idx)>cap:
-        idx=idx[torch.linspace(0,len(idx)-1,cap,device=idx.device).round().long()]
+        # Sample admitted native addresses, not M* or source vertex ordinals.
+        # Keep at least one sample per represented component and rotate
+        # spatial coverage with the same checkpointed step as pose probes.
+        with torch.no_grad():
+            fids=w.sample_face_ids[idx]
+            points=(w.vertices[w.faces[fids]]*
+                    w.sample_barycentric[idx,:,None]).sum(dim=1)
+            chosen=component_spatial_sample_indices_v1(
+                points,w.face_component_ids[fids],budget=cap,
+                step=native_probe_seed,minimum=1,
+            )
+            idx=idx[chosen]
     _,_,target,qualified=teacher.replay(
         trusted_registry=registry,dataset_manifest_sha256=dataset_manifest_sha256,
         expected_axis_sequence_sha256=axis_sequence_sha256,sample_indices=idx,
@@ -493,7 +509,7 @@ def _native_indexed_mira_skin_loss_v1(
             raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_AREA_DOMAIN")
         mass=mass/mass.sum()
     kl=(mass*(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
-    l1=(mass*F.smooth_l1_loss(q,gt,reduction="none").sum(-1)[0]).sum()
+    l1=surface_skin_smooth_l1_v1(q,gt,mass[None])
     from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
     from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
     probe_seq=axis_teacher_sequence if native_probe_sequence is None else native_probe_sequence

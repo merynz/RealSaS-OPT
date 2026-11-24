@@ -36,6 +36,10 @@ from .seeded_pose_consequence_objective_v1 import (
     exact_m_qualified_pose_strain_v1,
 )
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
+from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
+from .skin_surface_measure_loss_v1 import (
+    surface_distribution_reduce_v1, surface_skin_smooth_l1_v1,
+)
 from .teacher_addressed_student_pivot_fk_v1 import (
     StudentPivotFKResultV1, teacher_addressed_student_pivot_fk_v1,
 )
@@ -931,10 +935,10 @@ def product_seeded_axis_mira_objective_v1(
                 chain_loss=chain_loss+grounding
             chain_count=chain.eligible_vertex_count
             total=total+weights.chain_skin*chain_loss
+        surface_mass=tessa_vertex_surface_mass_v1(mesh.rest_vertices_iris,mesh.faces)
         if weights.source_skin>0:
-            skin_loss=F.smooth_l1_loss(
-                skin if spatial_skin_mask is None else skin[:,spatial_skin_mask],
-                source_skin if spatial_skin_mask is None else source_skin[:,spatial_skin_mask],
+            skin_loss=surface_skin_smooth_l1_v1(
+                skin,source_skin,surface_mass,spatial_skin_mask,
             )
             total=total+weights.source_skin*skin_loss
         if weights.source_skin_kl>0:
@@ -966,7 +970,7 @@ def product_seeded_axis_mira_objective_v1(
             kl=(source_prob*(
                 source_prob.clamp_min(eps).log()-pred_prob.log()
             )).sum(dim=-1)
-            kl=(kl if spatial_skin_mask is None else kl[:,spatial_skin_mask]).mean()
+            kl=surface_distribution_reduce_v1(kl,surface_mass,spatial_skin_mask)
             if not bool(torch.isfinite(kl)):
                 raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_NONFINITE")
             source_skin_kl_loss=kl
@@ -1059,9 +1063,8 @@ def product_seeded_axis_mira_objective_v1(
             )
             if hard.shape!=source_skin.shape:
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_MIRA_HARD_SKIN_SHAPE")
-            hard_loss=F.smooth_l1_loss(
-                hard if spatial_skin_mask is None else hard[:,spatial_skin_mask],
-                source_skin if spatial_skin_mask is None else source_skin[:,spatial_skin_mask],
+            hard_loss=surface_skin_smooth_l1_v1(
+                hard,source_skin,surface_mass,spatial_skin_mask,
             )
             total=total+weights.hard_skin*hard_loss
     source_r3_loss=None

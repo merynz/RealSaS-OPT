@@ -211,6 +211,10 @@ class PilotLedgerV1:
             or gpu.get("status")!="PASS"
         ):
             raise RuntimeError("RSS_VNEXT_PILOT_STAGE_REAL_GPU_OR_VALIDATION_MISSING")
+        if (receipt.stage=="E_MSTAR_GEOMETRY_BOOTSTRAP"
+            and cohort.teacher_family_coverage_train.get("SOURCE_COMPONENT_INVENTORY",0)>0):
+            from .product_e_execution_evidence_v1 import requalify_e1_measured_validation_v1
+            requalify_e1_measured_validation_v1(validation,receipt=receipt,cohort=cohort)
         new=PilotLedgerV1(
             schema=SCHEMA,cohort_sha256=self.cohort_sha256,
             completed=(*self.completed,receipt),
@@ -375,6 +379,18 @@ def run_source_qualified_pilot_updates_v1(
         if recovery:
             report["component_recovery_reason"]=recovery
             report["indexed_mstar_loss_available"]=False
+        if getattr(getattr(trainer,"model",None),"cfg",None) is not None and (
+            getattr(trainer.model.cfg,"component_signed_field_enabled",False)
+            and getattr(trainer,"training_profile",None)=="PRODUCT_SEEDED_IRIS_TESSA_V1"
+        ):
+            from .product_e_execution_evidence_v1 import measured_e_objectives_v1
+            report.update(source_asset_sha256=item.source_asset_sha256,
+                objectives=measured_e_objectives_v1(result),
+                component_recovery_reason=recovery,
+                indexed_mstar_loss_available=getattr(result,"seeded_tessa_loss",None) is not None,
+                gradient_norm=float(result.gradient_norm.detach().item()))
+            if not math.isfinite(report["gradient_norm"]):
+                raise RuntimeError("RSS_VNEXT_E_MEASURED_GRADIENT_NONFINITE")
         reports.append(report)
     if len(reports)!=max_steps:
         raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_STREAM_EARLY_END")

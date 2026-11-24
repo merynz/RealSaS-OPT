@@ -192,6 +192,10 @@ def build_real_pilot_structural_e_phase_v1(
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
     humanoid_v1=select_busted_product_e_mode_v2(model.cfg,humanoid_v1)
+    if model.cfg.component_signed_field_enabled and (
+        cohort.teacher_family_coverage_train.get("SOURCE_COMPONENT_INVENTORY",0)!=cohort.train_assets
+    ):
+        raise ValueError("RSS_VNEXT_PILOT_E_COMPLETE_COMPONENT_INVENTORY_REQUIRED")
     # In the humanoid product launch, merely declaring E3/E4/E5 does not
     # activate any TailorRig body/aux/skin loss. Pin the actual source
     # objective and checkpoint ABI HERE, before constructing the optimizer.
@@ -341,6 +345,90 @@ def export_real_pilot_structural_e_handoff_v1(
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
 
 
+def evaluate_real_pilot_e1_validation_v1(
+    phase:PreparedPilotStructuralPhaseV1,*,examples:Iterable[RealPilotTrainingEnvelopeV1],
+    source_index:Mapping[str,RealPilotAssetV1],cohort:RealPilotCohortReceiptV1,
+    train_rows:list[dict],handoff_path:str|Path,
+)->dict:
+    """Evaluate the final E1 weights on every sealed VAL asset, no optimizer.
+
+    Returns a JSON-serializable report for the existing ledger byte gate.
+    Caller retains full actual TRAIN trace across resumes; truncated traces
+    are rejected. Only E1 is covered by this measured quality gate.
+    """
+    from dataclasses import asdict
+    from .product_real_pilot_cohort_v1 import qualify_real_pilot_cohort_v1
+    from .product_real_pilot_execution_v1 import _digest_json
+    from .training_phase_handoff_v1 import _model_state_digest
+    from .product_e_execution_evidence_v1 import (
+        SCHEMA,measured_e_objectives_v1,qualify_e1_measured_rows_v1,
+    )
+    t=phase.trainer
+    if (phase.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
+        or not t.model.cfg.component_signed_field_enabled
+        or t.global_step!=phase.plan.planned_optimizer_steps
+        or not cohort.source_evidence_bytes_verified
+        or phase.source_cohort_sha256!=cohort.cohort_sha256
+        or any(type(x) is not RealPilotAssetV1 or k!=x.source_id for k,x in source_index.items())
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256!=cohort.cohort_sha256
+        or any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
+               for x in source_index.values() if x.split in ("TRAIN","VAL"))):
+        raise ValueError("RSS_VNEXT_E1_VALIDATION_NOT_ADMITTED")
+    digest=_file_digest(handoff_path)
+    state_sha=_model_state_digest(dict(t.model.state_dict()))
+    payload=torch.load(handoff_path,map_location="cpu",weights_only=True)
+    rec=payload["receipt"]
+    if (rec.get("model_state_sha256")!=state_sha
+        or _model_state_digest(payload["model"])!=state_sha
+        or rec.get("source_kind")!="STRUCTURAL"
+        or rec.get("source_global_step")!=t.global_step
+        or rec.get("dataset_manifest_sha256")!=cohort.cohort_sha256
+        or rec.get("source_objective_policy_sha256")!=t.objective_policy_sha256):
+        raise ValueError("RSS_VNEXT_E1_VALIDATION_HANDOFF_DRIFT")
+    del payload
+    modes=[(m,m.training) for m in t.model.modules()]
+    devices=sorted({p.device.index for p in t.model.parameters() if p.is_cuda})
+    rows=[]
+    seen=set()
+    try:
+        t.model.eval()
+        with torch.random.fork_rng(devices=devices),torch.no_grad():
+            for env in examples:
+                if type(env) is not RealPilotTrainingEnvelopeV1:
+                    raise ValueError("RSS_VNEXT_E1_VALIDATION_ENVELOPE")
+                item=source_index.get(env.source_id)
+                if (item is None or item.split!="VAL" or item.source_id in seen
+                    or item.source_asset_sha256!=env.source_asset_sha256
+                    or env.batch.flexicubes_high_resolution_training):
+                    raise ValueError("RSS_VNEXT_E1_VALIDATION_SOURCE_OR_RESOLUTION")
+                t.assert_pilot_batch_source_asset_v1(env.batch,item.source_asset_sha256)
+                # Any extraction failure aborts evaluation; never count
+                # field-only recovery as a successful indexed VAL mesh.
+                result=t.objective(env.batch)
+                seen.add(item.source_id)
+                rows.append(dict(source_id=item.source_id,source_asset_sha256=item.source_asset_sha256,
+                    total_loss=float(result.total_loss.detach().item()),
+                    objectives=measured_e_objectives_v1(result),
+                    indexed_mstar_loss_available=result.seeded_tessa_loss is not None,
+                    component_recovery_reason=result.component_recovery_reason))
+    finally:
+        for module,mode in modes:
+            module.training=mode
+    if (_model_state_digest(dict(t.model.state_dict()))!=state_sha
+        or _file_digest(handoff_path)!=digest or t.global_step!=phase.plan.planned_optimizer_steps):
+        raise RuntimeError("RSS_VNEXT_E1_VALIDATION_MUTATED_TRAINING_STATE")
+    stats=qualify_e1_measured_rows_v1(
+        source_index=source_index,train_rows=train_rows,val_rows=rows,trained_steps=t.global_step)
+    gradients=[(x["source_id"],x["step"],x["gradient_norm"]) for x in train_rows]
+    return dict(stage="E_"+phase.stage,cohort_sha256=cohort.cohort_sha256,
+        status="PASS",evaluation_split="VAL",val_examples=len(rows),
+        gradient_audit_sha256=_digest_json(gradients),
+        measured_e1_execution=dict(schema=SCHEMA,output_checkpoint_sha256=digest,
+            objective_policy_sha256=t.objective_policy_sha256,trained_steps=t.global_step,
+            source_manifest=[asdict(x) for x in sorted(source_index.values(),key=lambda x:x.source_id)],
+            train_rows=train_rows,val_rows=rows,statistics=stats))
+
+
 def execute_real_pilot_structural_e_phase_v1(
     phase:PreparedPilotStructuralPhaseV1,*,
     examples:Iterable[RealPilotTrainingEnvelopeV1],
@@ -378,6 +466,7 @@ __all__=[
     "PreparedPilotStructuralPhaseV1",
     "build_real_pilot_structural_e_phase_v1",
     "execute_real_pilot_structural_e_phase_v1",
+    "evaluate_real_pilot_e1_validation_v1",
     "save_real_pilot_structural_e_resume_v1",
     "load_real_pilot_structural_e_resume_v1",
     "export_real_pilot_structural_e_handoff_v1",

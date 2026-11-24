@@ -130,3 +130,21 @@ FC resolution may differ by training policy; same extractor algorithm,
 not proven numeric training/inference equivalence. Exact candidate pose/
 attachment/raster receipts remain required if supplied; no live transport
 producer added. Actual mixed real training and CPU regressions not run.
+
+## Batch 6a — measured E execution and E1 curriculum gate (AUD-033/034 partial)
+Actual production E updates return per-step asset ID/hash, finite objective
+scalars, indexed Mstar availability, recovery reason and global gradient norm.
+New cohort teacher families SOURCE_COMPONENT_INVENTORY and
+SOURCE_NATIVE_AUTHORED_POSE describe the new independent truth requirements.
+New automatic component E launcher requires complete inventory on all TRAIN.
+E1 VAL evaluator runs actual final trainer objective in eval/no_grad, all
+sealed VAL identities exactly once, no optimizer, same model state as handoff.
+Full TRAIN trace is required across resume. Initial gate: every TRAIN asset
+visited, >=90% distinct TRAIN assets have an indexed step, signed field used,
+all VAL indexed and component-balanced normalized rest surface error <=.05.
+These are conservative uncalibrated pilot thresholds, not release guarantees.
+Ledger replays the E1 report against embedded exact cohort manifest, measured
+rows and aggregate/gradient trace digest for the new cohort family.
+No external attestation, per-objective gradient certification or true
+E2-E5 quality gates yet. D-derived VAL labels and registry assembly remain
+to be designed separately from TRAIN-only labels. CPU/GPU tests not run.

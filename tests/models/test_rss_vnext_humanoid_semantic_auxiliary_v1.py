@@ -44,6 +44,39 @@ class HumanoidSemanticAuxiliaryV1Tests(unittest.TestCase):
         )
         self.assertGreater(float(model.label_embedding.grad.abs().sum()), 0)
 
+    def test_same_class_components_keep_separate_predicted_context_and_gradients(self):
+        torch.manual_seed(732)
+        head=self._head()
+        # Four separate component instances, all with a predicted WING
+        # posterior, should never be averaged into one category token.
+        with torch.no_grad():
+            head.classifier[-1].weight.zero_()
+            head.classifier[-1].bias.fill_(-2.)
+            head.classifier[-1].bias[2]=2.
+        vertices=torch.randn(1,12,8,requires_grad=True)
+        ids=torch.tensor([11,11,11,4,4,4,9,9,9,2,2,2])
+        prediction=head(vertices,requested_auxiliary_labels=("wing",))
+        tokens,components,categories=head.component_auxiliary_context_v1(
+            prediction,vertices,ids,
+        )
+        self.assertEqual(tokens.shape,(1,4,8))
+        self.assertEqual(components.tolist(),[2,4,9,11])
+        self.assertEqual(categories.tolist(),[2,2,2,2])
+        self.assertEqual(torch.unique(tokens[0],dim=0).shape[0],4)
+        # Relabeling numeric component IDs can only permute tokens.
+        renamed=torch.tensor([0,0,0,7,7,7,5,5,5,3,3,3])
+        other,_,_=head.component_auxiliary_context_v1(
+            prediction,vertices,renamed,
+        )
+        torch.testing.assert_close(other,tokens[:,[3,0,2,1]])
+        tokens.square().sum().backward()
+        self.assertGreater(float(vertices.grad.abs().sum()),0)
+        self.assertGreater(float(head.classifier[-1].weight.grad.abs().sum()),0)
+        self.assertGreater(float(head.label_embedding.grad.abs().sum()),0)
+        excluded=head(vertices,requested_auxiliary_labels=())
+        empty,_,_=head.component_auxiliary_context_v1(excluded,vertices,ids)
+        self.assertEqual(empty.shape,(1,0,8))
+
     def test_missing_class_labels_are_unknown_not_false_negative(self):
         model = self._head()
         vertices = torch.randn(1, 4, 8)

@@ -208,7 +208,7 @@ def test_student_coordinate_prefix_preserves_source_addresses_and_trains():
         axis.coord_head.bias.view(3, axis.config.coord_bins)[:, 3] = 5.
     seen = []
     handle = axis.register_forward_pre_hook(lambda _, args: seen.append(args[1]))
-    kwargs = dict(tokens_per_joint=4, executable_constraint_operators=(),
+    kwargs = dict(tokens_per_joint=4, executable_constraint_operators=("IK",),
                   control_intervention_qualified=False)
     try:
         loss, parts = qualified_axis_rig_skin_sequence_loss_v6(
@@ -240,7 +240,7 @@ def test_student_coordinate_prefix_zero_is_single_forward():
     try:
         qualified_axis_rig_skin_sequence_loss_v6(
             axis, torch.randn(1, 2, axis.config.scene_dim), seq,
-            tokens_per_joint=4, executable_constraint_operators=(),
+            tokens_per_joint=4, executable_constraint_operators=("IK",),
             control_intervention_qualified=False, student_coordinate_prefix_mix=0.)
     finally:
         handle.remove()

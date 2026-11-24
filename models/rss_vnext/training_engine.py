@@ -805,10 +805,11 @@ class RSSvNextStructuralTrainer:
             # RSSvNextStructuralTrainer directly with generic weights.
             # Research/no-owner experiments remain separately testable.
             from .humanoid_tailorrig_calibration_v1 import (
-                select_humanoid_production_e_profile_v1,
+                select_humanoid_registered_e_profile_v1,
             )
-            pinned_profile=select_humanoid_production_e_profile_v1(
+            pinned_profile=select_humanoid_registered_e_profile_v1(
                 model.cfg,product_curriculum.stage,
+                native_skin_registry=trusted_native_skin_registry,
             )
             if (
                 product_axis_mira_weights!=pinned_profile.axis_mira

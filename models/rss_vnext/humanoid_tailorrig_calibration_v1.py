@@ -263,6 +263,27 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
     )
 
 
+def select_humanoid_registered_e_profile_v1(config,stage:str,*,native_skin_registry):
+    """Identical objective identity at launcher and direct trainer gate.
+
+    Registry presence permits the native extension; external cohort coverage
+    is checked independently by the launcher and individual receipts by the
+    actual objective. Neither this helper nor its caller mints source truth.
+    """
+    from collections.abc import Mapping
+    from dataclasses import replace
+    from .native_source_skin_field_v1 import SCHEMA as R3_SCHEMA, ADMISSION as R3_ADMISSION
+    profile=select_humanoid_production_e_profile_v1(config,stage)
+    if stage in PRODUCTION_E_PROFILE and isinstance(native_skin_registry,Mapping) and any(
+        isinstance(row,Mapping) and row.get("schema")==R3_SCHEMA
+        and row.get("admission_status")==R3_ADMISSION
+        for row in native_skin_registry.values()
+    ):
+        profile=replace(profile,axis_mira=replace(profile.axis_mira,source_r3_skin=1.))
+        profile.validate()
+    return profile
+
+
 def select_humanoid_mode_from_checkpoint_v1(config,requested:bool|None)->bool:
     """Production trainer family comes from checkpoint shape, never a bool default."""
     from .contracts import RSSvNextConfig
@@ -315,25 +336,16 @@ def qualify_humanoid_production_e_launch_v1(
     if (not isinstance(source_trainer_kwargs,Mapping)
         or not isinstance(train_teacher_coverage,Mapping)):
         raise TypeError("BUSTED_HUMANOID_V1_LAUNCH_REGISTRY_DOMAIN")
-    profile=select_humanoid_production_e_profile_v1(model_config,stage)
-    # Hybrid production curriculum: use native field whenever independently
-    # admitted; candidate-specific losses still require their own receipts.
-    # No native source labels are manufactured by selecting this profile.
+    profile=select_humanoid_registered_e_profile_v1(
+        model_config,stage,native_skin_registry=source_trainer_kwargs.get("trusted_native_skin_registry"))
     native_count=train_teacher_coverage.get("SOURCE_NATIVE_R3_SKIN",0)
     if type(native_count) is not int or native_count<0:
         raise ValueError("BUSTED_HUMANOID_NATIVE_R3_COVERAGE_DOMAIN")
-    if stage in PRODUCTION_E_PROFILE and native_count>0:
-        from dataclasses import replace
-        profile=replace(profile,axis_mira=replace(profile.axis_mira,source_r3_skin=1.))
-        profile.validate()
-        from .native_source_skin_field_v1 import SCHEMA as R3_SCHEMA, ADMISSION as R3_ADMISSION
-        registry=source_trainer_kwargs.get("trusted_native_skin_registry")
-        if not isinstance(registry,Mapping) or not any(
-            isinstance(row,Mapping) and row.get("schema")==R3_SCHEMA
-            and row.get("admission_status")==R3_ADMISSION
-            for row in registry.values()
-        ):
+    if stage in PRODUCTION_E_PROFILE:
+        if native_count>0 and profile.axis_mira.source_r3_skin<=0:
             raise ValueError("BUSTED_HUMANOID_NATIVE_R3_REGISTRY_REQUIRED")
+        if native_count==0 and profile.axis_mira.source_r3_skin>0:
+            raise ValueError("BUSTED_HUMANOID_NATIVE_R3_COHORT_COVERAGE_REQUIRED")
     sem_count=train_teacher_coverage.get("SOURCE_NATIVE_R3_HUMANOID_SEMANTIC",0)
     if type(sem_count) is not int or sem_count<0 or sem_count>native_count:
         raise ValueError("BUSTED_HUMANOID_NATIVE_R3_SEMANTIC_COVERAGE_DOMAIN")
@@ -450,6 +462,7 @@ __all__=[
     "humanoid_calibration_profiles_v1",
     "PRODUCTION_E_PROFILE","select_humanoid_production_e_profile_v1",
     "select_humanoid_mode_from_checkpoint_v1",
+    "select_humanoid_registered_e_profile_v1",
     "required_humanoid_cohort_truth_families_v1",
     "qualify_humanoid_production_e_launch_v1",
 ]

@@ -30,6 +30,12 @@ from .native_face_layer_truth_v1 import (
     NativeFaceLayerSamplesV1, tensor_sha256_v1,
 )
 
+from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
+from .native_indexed_authored_pose_v1 import (
+    NativeIndexedAuthoredPoseV1,native_indexed_authored_pose_loss_v1,
+)
+from .seeded_surface_sampling_v1 import component_spatial_sample_indices_v1
+
 SCHEMA = "RealSaS.RSSvNext.SourceNativeR3SurfaceSkinField.v1"
 ADMISSION = "QUALIFIED_NATIVE_R3_SKIN_FIELD_TEACHER"
 
@@ -53,6 +59,7 @@ class SourceNativeR3SkinFieldTeacherV1:
     max_samples_per_step: int = 4096
     native_humanoid_labels: Tensor | None = None
     native_humanoid_mask: Tensor | None = None
+    native_authored_pose: NativeIndexedAuthoredPoseV1 | None = None
 
     def receipt_sha256(self) -> str:
         payload = {
@@ -222,7 +229,10 @@ def native_r3_mira_skin_loss_v1(
     dataset_manifest_sha256: str, axis_sequence_sha256: str,
     kl_weight: float = 1., l1_weight: float = 1.,
     native_probe_seed: int = 0, native_probe_sequence=None,
-    native_part_graph=None,
+    native_part_graph=None, native_authored_pose_weight:float=0.,
+    live_mstar_mesh=None,live_component_court=None,
+    student_rollout=None,student_rollout_weight:float=0.,
+    student_rollout_pose_weight:float=0.,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -234,6 +244,16 @@ def native_r3_mira_skin_loss_v1(
         kl_weight == 0 and l1_weight == 0
     ):
         raise ValueError("RSS_VNEXT_SOURCE_R3_LOSS_POLICY")
+    if not 0<=native_authored_pose_weight<=8 or (
+        (teacher.native_authored_pose is not None)!=(native_authored_pose_weight>0)
+    ):
+        raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_WEIGHT_OR_TRUTH")
+    if (live_mstar_mesh is None)!=(live_component_court is None):
+        raise ValueError("RSS_VNEXT_LIVE_MSTAR_OBSERVATION_INCOMPLETE")
+    if not 0<=student_rollout_pose_weight<=1 or (student_rollout_pose_weight>0 and (student_rollout_weight<=0 or native_authored_pose_weight<=0)):
+        raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_POSE_POLICY")
+    if not 0<=student_rollout_weight<=1 or (student_rollout is not None and student_rollout_weight<=0):
+        raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_LOSS_POLICY")
     if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
@@ -244,8 +264,15 @@ def native_r3_mira_skin_loss_v1(
             kl_weight=kl_weight,l1_weight=l1_weight,
             native_probe_seed=native_probe_seed,
             native_probe_sequence=native_probe_sequence,native_part_graph=native_part_graph,
+            native_authored_pose_weight=native_authored_pose_weight,
+            live_mstar_mesh=live_mstar_mesh,live_component_court=live_component_court,
+            student_rollout=student_rollout,student_rollout_weight=student_rollout_weight,
+            student_rollout_pose_weight=student_rollout_pose_weight,
         )
-    if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None or native_part_graph is not None:
+    if live_mstar_mesh is not None or student_rollout is not None:
+        raise ValueError("RSS_VNEXT_LIVE_MSTAR_REQUIRES_INDEXED_HIERARCHY")
+    if (teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None
+        or native_part_graph is not None or teacher.native_authored_pose is not None):
         raise ValueError("RSS_VNEXT_NATIVE_INDEXED_AUX_REQUIRES_INDEXED_HIERARCHY")
     xyz, normals, gt, mask = teacher.replay(
         trusted_registry=registry,
@@ -332,7 +359,9 @@ def native_r3_mira_skin_loss_v1(
     target = source_skin.float().clamp_min(0)
     predicted = student_skin.float().clamp_min(1.e-8)
     kl = (target*(target.clamp_min(1.e-8).log()-predicted.log())).sum(-1).mean()
-    l1 = F.smooth_l1_loss(student_skin, source_skin)
+    l1 = surface_skin_smooth_l1_v1(
+        student_skin,source_skin,student_skin.new_ones(student_skin.shape[:2]),
+    )
     total = kl_weight * kl + l1_weight * l1
     if not bool(torch.isfinite(total)):
         raise ValueError("RSS_VNEXT_SOURCE_R3_LOSS_NONFINITE")
@@ -414,6 +443,10 @@ def _native_indexed_mira_skin_loss_v1(
     registry:Mapping[str,Mapping[str,object]],dataset_manifest_sha256:str,
     axis_sequence_sha256:str,kl_weight:float,l1_weight:float,
     native_probe_seed:int=0,native_probe_sequence=None,native_part_graph=None,
+    native_authored_pose_weight:float=0.,
+    live_mstar_mesh=None,live_component_court=None,
+    student_rollout=None,student_rollout_weight:float=0.,
+    student_rollout_pose_weight:float=0.,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -437,7 +470,18 @@ def _native_indexed_mira_skin_loss_v1(
     idx=torch.where(mask)[0]
     cap=min(teacher.max_samples_per_step,max(1,4_000_000//j))
     if len(idx)>cap:
-        idx=idx[torch.linspace(0,len(idx)-1,cap,device=idx.device).round().long()]
+        # Sample admitted native addresses, not M* or source vertex ordinals.
+        # Keep at least one sample per represented component and rotate
+        # spatial coverage with the same checkpointed step as pose probes.
+        with torch.no_grad():
+            fids=w.sample_face_ids[idx]
+            points=(w.vertices[w.faces[fids]]*
+                    w.sample_barycentric[idx,:,None]).sum(dim=1)
+            chosen=component_spatial_sample_indices_v1(
+                points,w.face_component_ids[fids],budget=cap,
+                step=native_probe_seed,minimum=1,
+            )
+            idx=idx[chosen]
     _,_,target,qualified=teacher.replay(
         trusted_registry=registry,dataset_manifest_sha256=dataset_manifest_sha256,
         expected_axis_sequence_sha256=axis_sequence_sha256,sample_indices=idx,
@@ -493,7 +537,7 @@ def _native_indexed_mira_skin_loss_v1(
             raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_AREA_DOMAIN")
         mass=mass/mass.sum()
     kl=(mass*(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
-    l1=(mass*F.smooth_l1_loss(q,gt,reduction="none").sum(-1)[0]).sum()
+    l1=surface_skin_smooth_l1_v1(q,gt,mass[None])
     from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
     from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
     probe_seq=axis_teacher_sequence if native_probe_sequence is None else native_probe_sequence
@@ -503,10 +547,117 @@ def _native_indexed_mira_skin_loss_v1(
         native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
     )
     total=kl_weight*kl+l1_weight*l1+chain+deform
+    # The base is a real graph node, not a detached or reconstructed scalar.
+    base_skin=total
     from .native_indexed_semantic_part_v1 import (
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
-    extra={}
+    extra={"native_base_skin":base_skin}
+    if student_rollout is not None:
+        from .axis_rollout_skin_correspondence_v1 import (
+            rollout_skin_column_view_v1,partial_rollout_skin_loss_v1,
+        )
+        generated,court,hidden,code_logits,coord_logits=student_rollout
+        rs,rv,_,rd=model.mira(
+            context,xyz,hidden,code_logits,generated,
+            vertex_normals=normals,faces=faces,return_dense_weights=True,
+            use_emitted_skin_codes=True,
+        )
+        if (rs.shape!=(1,len(w.vertices),court.student_joint_count)
+            or rd.shape!=rs.shape or rv.shape!=(1,court.student_joint_count)
+            or not bool(rv.all())):
+            raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_DOMAIN")
+        if court.source_to_student is not None:
+            # Gather sampled points before reordering: avoid extra V x J copies.
+            rp=rollout_skin_column_view_v1(observe(rd),court)
+            rq=rollout_skin_column_view_v1(observe(rs),court)
+            rkl=(mass*(gt*(gt.clamp_min(1.e-8).log()-rp.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
+            rl1=surface_skin_smooth_l1_v1(rq,gt,mass[None])
+            rollout_loss=kl_weight*rkl+l1_weight*rl1
+        else:
+            rollout_loss,covered,influence=partial_rollout_skin_loss_v1(
+                target=gt,dense=observe(rd),sparse=observe(rs),mass=mass,
+                court=court,kl_weight=kl_weight,l1_weight=l1_weight,
+            )
+            extra.update(native_rollout_partial_area_fraction=covered,
+                         native_rollout_matched_influence=influence)
+        if rollout_loss is not None:
+            total=total+student_rollout_weight*rollout_loss
+            extra["native_rollout_skin"]=rollout_loss
+        if student_rollout_pose_weight>0 and court.source_to_student is not None:
+            from .axis_rollout_pose_fk_v1 import rollout_pivots_source_order_v1
+            cfg=model.axis.config
+            locked=(len(model.cfg.humanoid_body_template_joint_names)
+                    if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else 0)
+            student_pivots=rollout_pivots_source_order_v1(
+                generated,cfg,coord_logits,court,locked_count=locked)
+            tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5
+            result,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
+                pose=teacher.native_authored_pose,witness=w,native_skin=teacher.native_skin,
+                student_skin=rollout_skin_column_view_v1(rs,court),
+                tri=tri,bary=bary,mass=mass,registry=registry,
+                manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
+                axis_sequence_sha256=axis_sequence_sha256,
+                native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+                step=native_probe_seed,student_fk=(pivots,student_pivots,parents,tolerance),
+            )
+            extra.update(native_rollout_pose_count=n_poses,
+                         native_rollout_pose_samples=n_samples)
+            if result is not None:
+                total=total+student_rollout_pose_weight*result
+                extra["native_rollout_pose"]=result
+    if live_mstar_mesh is not None:
+        from .live_mstar_native_observation_v1 import (
+            propose_live_mstar_observation_v1,live_mstar_skin_observation_loss_v1,
+        )
+        m=live_mstar_mesh
+        # Only loss association sees source component identities. MIRA
+        # receives the exact live product mesh and predicted AXIS features.
+        source_points=(w.vertices[tri]*bary[:,:,None]).sum(dim=1)
+        source_normals=torch.nn.functional.normalize(
+            torch.cross(w.vertices[tri[:,1]]-w.vertices[tri[:,0]],
+                        w.vertices[tri[:,2]]-w.vertices[tri[:,0]],dim=-1),dim=-1)
+        support=propose_live_mstar_observation_v1(
+            candidate_xyz=m.rest_vertices_iris[0],candidate_faces=m.faces,
+            candidate_face_components=m.face_component_ids,
+            source_xyz=source_points,source_normals=source_normals,
+            source_components=w.face_component_ids[face_ids],
+            student_to_native=live_component_court.student_to_native,
+            source_span=float((w.vertices.max(0).values-w.vertices.min(0).values).norm().item()),
+        )
+        coverage=mass[support.accepted].sum()/mass.sum()
+        extra["live_mstar_observation_coverage"]=coverage
+        if bool(coverage>0):
+            current,valid,_=model.mira(
+                m.mechanics_local_features,m.rest_vertices_iris,
+                axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
+                vertex_normals=m.normals,faces=m.faces,
+            )
+            if current.shape!=(1,m.rest_vertices_iris.shape[1],j) or not bool(valid.all()):
+                raise ValueError("RSS_VNEXT_LIVE_MSTAR_SKIN_ADDRESS_DRIFT")
+            derived,coverage=live_mstar_skin_observation_loss_v1(
+                support=support,candidate_faces=m.faces,candidate_skin=current,
+                target_skin=gt,source_mass=mass,
+            )
+            if derived is not None:
+                # Conservative auxiliary objective, never native evidence
+                # replacement or exact candidate transport certification.
+                total=total+.25*derived
+                extra["live_mstar_skin_observation"]=derived
+    if native_authored_pose_weight>0:
+        authored,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
+            pose=teacher.native_authored_pose,witness=w,
+            native_skin=teacher.native_skin,student_skin=skin,
+            tri=tri,bary=bary,mass=mass,registry=registry,
+            manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
+            axis_sequence_sha256=axis_sequence_sha256,
+            native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+            step=native_probe_seed,
+        )
+        total=total+native_authored_pose_weight*authored
+        extra.update(native_authored_pose=authored,
+                     native_authored_pose_count=n_poses,
+                     native_authored_pose_samples=n_samples)
     if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
         sem,n,area=native_indexed_semantic_loss_v1(
             head=getattr(model,"humanoid_semantic_auxiliary",None),h=h,witness=w,
@@ -533,3 +684,48 @@ __all__ = [
     "SCHEMA", "ADMISSION", "SourceNativeR3SkinFieldTeacherV1",
     "native_r3_mira_skin_loss_v1", "load_native_r3_sparse_teacher_v1",
 ]
+
+
+def native_r3_gradient_partition_v1(total,parts,weights):
+    """Read-only disjoint R3 gradient tasks with actual per-batch coefficients.
+
+    Keep legacy point-domain R3 aggregate intact. Never treat absent rollout
+    observations as zero targets or count nested terms twice.
+    """
+    if total is None:
+        if parts:
+            raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_ORPHAN_PARTS")
+        return {}
+    if not isinstance(total,Tensor) or total.numel()!=1:
+        raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_TOTAL_DOMAIN")
+    if not parts or "native_base_skin" not in parts:
+        return {"source_r3_skin":(total,float(weights.source_r3_skin))}
+    coefficients={
+        "native_base_skin":1.,
+        "native_rollout_skin":weights.native_rollout_skin,
+        "native_rollout_role_pivot":weights.native_rollout_skin,
+        "native_rollout_pose":weights.native_rollout_pose,
+        "live_mstar_skin_observation":.25,
+        "native_authored_pose":weights.native_authored_pose,
+        "native_semantic":1.,
+        "native_component_part":1.,
+    }
+    output={}
+    for key,c in coefficients.items():
+        if key not in parts:
+            continue
+        value=parts[key]
+        if (not isinstance(value,Tensor) or value.numel()!=1
+            or not bool(torch.isfinite(value.detach()).all()) or c<=0):
+            raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_PART_DOMAIN:"+key)
+        output[key]=(value,float(c)*float(weights.source_r3_skin))
+    if weights.source_r3_skin<=0:
+        raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_WEIGHT_DOMAIN")
+    # Compare weighted sums without creating additional autograd edges.
+    with torch.no_grad():
+        reconstructed=sum((value.detach()*c for value,c in output.values()),
+                          torch.zeros_like(total))
+        if not bool(torch.allclose(reconstructed,total.detach()*weights.source_r3_skin,
+                                   atol=1.e-6,rtol=1.e-5)):
+            raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_PARTITION_DRIFT")
+    return output

@@ -322,6 +322,16 @@ def prepare_source_qualified_open_surface_xpbd_v1(
     pins = program.canonical_pin_vertex_ids
     if not set(pins).issubset(selected_ids) or len(pins) == len(selected_ids):
         raise QualificationError("SOURCE_PIN_NOT_ON_OPEN_COMPONENT_OR_NO_FREE_SURFACE")
+    # Replay the actual final indexed boundary, not merely membership in
+    # the open component. A valid transport hash cannot prove a pin is on it.
+    edge_count={}
+    for a,b,c in selected:
+        for edge in ((a,b),(b,c),(c,a)):
+            key=tuple(sorted(edge))
+            edge_count[key]=edge_count.get(key,0)+1
+    hem={v for edge,n in edge_count.items() if n==1 for v in edge}
+    if not set(pins).issubset(hem):
+        raise QualificationError("SOURCE_PIN_NOT_ON_CANONICAL_HEM")
     chains = {c.canonical_chain_id: c for c in rig.chains}
     chain = chains.get(program.host_canonical_chain_id)
     if chain is None or not chain.canonical_joint_ids:
@@ -332,7 +342,8 @@ def prepare_source_qualified_open_surface_xpbd_v1(
         p not in rows or not any(
             jid in host_joints and weight > 0.
             for jid,weight in rows[p].influences
-        )
+        ) or any(jid not in host_joints and weight>0.
+                 for jid,weight in rows[p].influences)
         for p in pins
     ):
         raise QualificationError("SOURCE_PIN_HOST_SKIN_CONSEQUENCE_UNSUPPORTED")

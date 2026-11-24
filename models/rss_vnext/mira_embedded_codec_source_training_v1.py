@@ -50,7 +50,12 @@ from .training_engine import (
     axis_teacher_sequence_sha256_v6, source_surface_tensor_sha256,
 )
 
+from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
+
 SCHEMA = "RealSaS.RSSvNext.EmbeddedMIRASourceCodecTrainer.v8"
+NATIVE_DOMAIN="D_QUALIFIED_NATIVE_INDEXED_H_ONLY_BASE_CODEC"
+NATIVE_TEACHER="QUALIFIED_SOURCE_NATIVE_INDEXED_DENSE_SKIN_AXIS_JOINT_ORDER"
 _TEACHER = "QUALIFIED_SOURCE_MIRA_DENSE_SKIN_TESSA_AXIS_JOINT_REINDEX"
 
 
@@ -58,7 +63,7 @@ _TEACHER = "QUALIFIED_SOURCE_MIRA_DENSE_SKIN_TESSA_AXIS_JOINT_REINDEX"
 class RSSvNextEmbeddedMIRACodecBatchV1:
     scene: RSSvNextSceneState
     structural_memory: Tensor
-    topology_teacher_tokens: Tensor      # [1,T] source reindexed TESSA
+    topology_teacher_tokens: Tensor | None # legacy only; forbidden in native D
     axis_teacher_sequence: AXISSequenceV6
     source_dense_weights: Tensor          # [1,V,J], full source-observed simplex
     source_binding_sha256: str
@@ -77,6 +82,7 @@ class RSSvNextEmbeddedMIRACodecBatchV1:
     source_area_faces: Tensor | None = None          # [F,3], TESSA reindexed
     source_area_face_mask: Tensor | None = None      # [F] true = observed
     source_area_admission_key: str = ""
+    native_face_witness: NativeFaceLayerSamplesV1 | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +107,7 @@ class RSSvNextEmbeddedMIRACodecResultV1:
     product_skin_qualified: bool = False
     generated_skin_program_qualified: bool = False
     hard_replay_scope: str = "DENSE_FSQ_BASE_DECODER_ONLY_NOT_PRODUCT_HIERARCHICAL_SKIN"
+    source_codec_domain: str = "D_QUALIFIED_TOKEN_MESH_BASE_CODEC"
 
 
 def _hex(v: object) -> bool:
@@ -206,6 +213,9 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
         ):
             raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_CODEC_OPTIMIZER_SCOPE_DRIFT")
         self.skin_decoder_mode = mode
+        self.native_indexed_domain=bool(model.cfg.component_signed_field_enabled)
+        if self.native_indexed_domain and mode!="POINT_QUERY_CROSS_ATTENTION":
+            raise ValueError("RSS_VNEXT_NATIVE_D_POINT_QUERY_REQUIRED")
         self._trainable_mira_names = frozenset(selected)
         self.model = model
         self.optimizer = optimizer
@@ -257,6 +267,8 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
         # decoder mode and frozen upstream identity. It is not a resume SHA.
         self.phase_objective_policy_sha256 = _digest_json({
             "source_phase_schema": SCHEMA,
+            **({"source_codec_domain":NATIVE_DOMAIN}
+               if self.native_indexed_domain else {}),
             "skin_decoder_mode": self.skin_decoder_mode,
             "skin_registry_sha256": self.registry_sha256,
             "source_pose_registry_sha256": self.pose_registry_sha256,
@@ -336,7 +348,14 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             or not batch.admission_key
             or type(batch.scene) is not RSSvNextSceneState
             or type(batch.axis_teacher_sequence) is not AXISSequenceV6
-            or not isinstance(batch.topology_teacher_tokens, Tensor)
+            or (self.native_indexed_domain and (
+                batch.topology_teacher_tokens is not None
+                or type(batch.native_face_witness) is not NativeFaceLayerSamplesV1
+            ))
+            or (not self.native_indexed_domain and (
+                not isinstance(batch.topology_teacher_tokens,Tensor)
+                or batch.native_face_witness is not None
+            ))
             or not isinstance(batch.source_dense_weights, Tensor)
         ):
             raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_BATCH_ABI")
@@ -347,9 +366,11 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             or state.camera_features is not None
             or state.generated_view_count!=6
             or not _hex(state.generating_checkpoint_sha256)
-            or batch.topology_teacher_tokens.ndim!=2
-            or batch.topology_teacher_tokens.shape[0]!=1
-            or batch.topology_teacher_tokens.dtype!=torch.long
+            or (not self.native_indexed_domain and (
+                batch.topology_teacher_tokens.ndim!=2
+                or batch.topology_teacher_tokens.shape[0]!=1
+                or batch.topology_teacher_tokens.dtype!=torch.long
+            ))
             or batch.structural_memory.ndim!=3
             or batch.structural_memory.shape[0]!=1
             or batch.structural_memory.shape[-1]!=model.cfg.tessa.d_model
@@ -369,37 +390,89 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             or (len(skins) and int(skins.min())<=int(joints.max()))
         ):
             raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_CAUSAL_JOINT_SKIN_DOMAIN")
-        # Reject altered topology/AXIS bytes BEFORE student mesh decoding.
-        # A forged batch must not invoke a variable-cost grammar from a
-        # launcher-unadmitted source tensor.
-        pre_receipt=self.trusted_registry.get(batch.admission_key)
-        if (
-            pre_receipt is None
-            or pre_receipt.get("admission_status")!=_TEACHER
-            or pre_receipt.get("dataset_manifest_sha256")!=self.dataset_manifest_sha256
-            or pre_receipt.get("source_binding_sha256")!=batch.source_binding_sha256
-            or pre_receipt.get("source_qualification_key")!=batch.source_qualification_key
-            or pre_receipt.get("scene_generator_binding_sha256")!=state.generating_checkpoint_sha256
-            or pre_receipt.get("mesh_teacher_tokens_sha256")!=source_surface_tensor_sha256(batch.topology_teacher_tokens)
-            or pre_receipt.get("axis_teacher_sequence_sha256")!=axis_teacher_sequence_sha256_v6(sequence)
-            or pre_receipt.get("codec_source_encoder_pooling_abi")!=MIRA_SOURCE_SURFACE_POOLING_ABI
-        ):
-            raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_ADMISSION_DRIFT")
-        # Source rig/skin must be reindexed to the SAME discrete TESSA mesh.
-        # Student rest refinement is a hypothesis; no source-native topology
-        # is smuggled into inference. Detach shared state in codec-first phase.
-        with torch.no_grad():
-            mesh=model.build_mesh_candidate(
-                state,batch.topology_teacher_tokens[0],
-                source_authority="TEACHER_FORCED_TRAINING_ONLY",
-            )
-            memory=model._control_memory(state,batch.structural_memory,mesh)
-            axis_logits=model.axis(memory,sequence)
-            joints_hidden=axis_logits["hidden"][:,joints-1].detach()
-            local=mesh.local_features.detach()
-            rest=mesh.rest_vertices_iris.detach()
-            normals=mesh.normals.detach()
-        digest=axis_mesh_teacher_address_digest_v1(mesh)
+        if self.native_indexed_domain:
+            from .animation_ready_mesh import _normals_indexed
+            from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+            w=batch.native_face_witness
+            pre_receipt=self.trusted_registry.get(batch.admission_key)
+            expected_native={
+                "admission_status":NATIVE_TEACHER,
+                "dataset_manifest_sha256":self.dataset_manifest_sha256,
+                "source_qualification_key":batch.source_qualification_key,
+                "source_binding_sha256":batch.source_binding_sha256,
+                "scene_generator_binding_sha256":state.generating_checkpoint_sha256,
+                "source_asset_sha256":w.source_asset_sha256,
+                "native_face_witness_sha256":w.receipt_sha256(),
+                "axis_teacher_sequence_sha256":axis_teacher_sequence_sha256_v6(sequence),
+                "source_dense_weights_sha256":source_surface_tensor_sha256(batch.source_dense_weights),
+                "source_rig_joint_reindex_proven":True,
+                "full_source_weight_coverage":True,
+                "source_rights_independently_verified":True,
+                "source_codec_domain":NATIVE_DOMAIN,
+                "scene_triplanes_sha256":source_surface_tensor_sha256(state.scene_triplanes),
+                "structural_memory_sha256":source_surface_tensor_sha256(batch.structural_memory),
+                "codec_source_encoder_pooling_abi":MIRA_SOURCE_SURFACE_POOLING_ABI,
+            }
+            if pre_receipt is None or any(pre_receipt.get(k)!=v for k,v in expected_native.items()):
+                raise ValueError("RSS_VNEXT_NATIVE_D_SOURCE_ADMISSION_DRIFT")
+            w.replay()
+            if (w.vertices.device!=state.scene_triplanes.device
+                or w.vertices.dtype!=state.scene_triplanes.dtype
+                or bool((w.vertices.abs()>1.+1.e-5).any())):
+                raise ValueError("RSS_VNEXT_NATIVE_D_CANONICAL_DOMAIN")
+            qualify_humanoid_skin_capacity_v1(vertex_count=len(w.vertices),joint_count=n_joints)
+            with torch.no_grad():
+                rest=w.vertices.detach()[None]
+                faces=w.faces.detach()
+                h=model.iris.query(state.scene_triplanes,rest)["H"]
+                normals=_normals_indexed(rest,faces).to(h.dtype)
+                component=torch.empty(len(w.vertices),dtype=torch.long,device=faces.device)
+                component.scatter_(0,faces.reshape(-1),w.face_component_ids.repeat_interleave(3))
+                local=model.surface_mechanics_context.forward_indexed(
+                    h=h,xyz=rest,faces=faces,normals=normals,
+                    roles=model.presentation_role_head(h),regions=model.semantic(h),
+                    afford=model.affordance(h),vertex_component_ids=component,
+                    face_component_ids=w.face_component_ids,
+                ).detach()
+                structural=model._structural_memory(state,None)
+                if not torch.equal(structural,batch.structural_memory):
+                    raise ValueError("RSS_VNEXT_NATIVE_D_FROZEN_MEMORY_DRIFT")
+                memory=model._control_memory(state,structural,None)
+                joints_hidden=model.axis(memory,sequence)["hidden"][:,joints-1].detach()
+            digest=w.receipt_sha256()
+        else:
+            # Reject altered topology/AXIS bytes BEFORE student mesh decoding.
+            # A forged batch must not invoke a variable-cost grammar from a
+            # launcher-unadmitted source tensor.
+            pre_receipt=self.trusted_registry.get(batch.admission_key)
+            if (
+                pre_receipt is None
+                or pre_receipt.get("admission_status")!=_TEACHER
+                or pre_receipt.get("dataset_manifest_sha256")!=self.dataset_manifest_sha256
+                or pre_receipt.get("source_binding_sha256")!=batch.source_binding_sha256
+                or pre_receipt.get("source_qualification_key")!=batch.source_qualification_key
+                or pre_receipt.get("scene_generator_binding_sha256")!=state.generating_checkpoint_sha256
+                or pre_receipt.get("mesh_teacher_tokens_sha256")!=source_surface_tensor_sha256(batch.topology_teacher_tokens)
+                or pre_receipt.get("axis_teacher_sequence_sha256")!=axis_teacher_sequence_sha256_v6(sequence)
+                or pre_receipt.get("codec_source_encoder_pooling_abi")!=MIRA_SOURCE_SURFACE_POOLING_ABI
+            ):
+                raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_ADMISSION_DRIFT")
+            # Source rig/skin must be reindexed to the SAME discrete TESSA mesh.
+            # Student rest refinement is a hypothesis; no source-native topology
+            # is smuggled into inference. Detach shared state in codec-first phase.
+            with torch.no_grad():
+                mesh=model.build_mesh_candidate(
+                    state,batch.topology_teacher_tokens[0],
+                    source_authority="TEACHER_FORCED_TRAINING_ONLY",
+                )
+                memory=model._control_memory(state,batch.structural_memory,mesh)
+                axis_logits=model.axis(memory,sequence)
+                joints_hidden=axis_logits["hidden"][:,joints-1].detach()
+                local=mesh.local_features.detach()
+                rest=mesh.rest_vertices_iris.detach()
+                normals=mesh.normals.detach()
+            digest=axis_mesh_teacher_address_digest_v1(mesh)
+            faces=mesh.faces
         # Independently observed source skin is a TEACHER, not a parameter
         # to be optimized through the codec's input encoder. Detach before
         # MIRA encode so an autograd-marked input cannot silently learn its
@@ -418,27 +491,28 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             ))
         ):
             raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_WEIGHT_SIMPLEX_DOMAIN")
-        expected={
-            "admission_status":_TEACHER,
-            "dataset_manifest_sha256":self.dataset_manifest_sha256,
-            "source_binding_sha256":batch.source_binding_sha256,
-            "source_qualification_key":batch.source_qualification_key,
-            "scene_generator_binding_sha256":state.generating_checkpoint_sha256,
-            "mesh_teacher_tokens_sha256":source_surface_tensor_sha256(batch.topology_teacher_tokens),
-            "mesh_teacher_address_digest":digest,
-            "axis_teacher_sequence_sha256":axis_teacher_sequence_sha256_v6(sequence),
-            "source_dense_weights_sha256":source_surface_tensor_sha256(weights),
-            "source_mesh_face_reindex_proven":True,
-            "source_rig_joint_reindex_proven":True,
-            "full_source_weight_coverage":True,
-            "teacher_semantics":"SOURCE_NATIVE_DENSE_SKIN_NOT_INFERRED_WEIGHTS",
-            "codec_feature_abi":"IRIS_LOCAL_H_PLUS_REST_XYZ__AXIS_CAUSAL_PRE_JOINT_H",
-            "skin_decoder_mode":self.skin_decoder_mode,
-            "codec_source_encoder_pooling_abi":MIRA_SOURCE_SURFACE_POOLING_ABI,
-        }
-        receipt=self.trusted_registry.get(batch.admission_key)
-        if receipt is None or any(receipt.get(k)!=v for k,v in expected.items()):
-            raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_ADMISSION_DRIFT")
+        if not self.native_indexed_domain:
+            expected={
+                "admission_status":_TEACHER,
+                "dataset_manifest_sha256":self.dataset_manifest_sha256,
+                "source_binding_sha256":batch.source_binding_sha256,
+                "source_qualification_key":batch.source_qualification_key,
+                "scene_generator_binding_sha256":state.generating_checkpoint_sha256,
+                "mesh_teacher_tokens_sha256":source_surface_tensor_sha256(batch.topology_teacher_tokens),
+                "mesh_teacher_address_digest":digest,
+                "axis_teacher_sequence_sha256":axis_teacher_sequence_sha256_v6(sequence),
+                "source_dense_weights_sha256":source_surface_tensor_sha256(weights),
+                "source_mesh_face_reindex_proven":True,
+                "source_rig_joint_reindex_proven":True,
+                "full_source_weight_coverage":True,
+                "teacher_semantics":"SOURCE_NATIVE_DENSE_SKIN_NOT_INFERRED_WEIGHTS",
+                "codec_feature_abi":"IRIS_LOCAL_H_PLUS_REST_XYZ__AXIS_CAUSAL_PRE_JOINT_H",
+                "skin_decoder_mode":self.skin_decoder_mode,
+                "codec_source_encoder_pooling_abi":MIRA_SOURCE_SURFACE_POOLING_ABI,
+            }
+            receipt=self.trusted_registry.get(batch.admission_key)
+            if receipt is None or any(receipt.get(k)!=v for k,v in expected.items()):
+                raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_ADMISSION_DRIFT")
         features=torch.cat((local,rest),dim=-1)
         codec=model.mira.codec
         if (
@@ -449,7 +523,7 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
         # Same frozen TESSA rest-mesh surface quadrature will be used when
         # AXIS regenerates source FSQ labels. Generated geometry affects
         # conditioning only; it does not become independent source truth.
-        mass=tessa_vertex_surface_mass_v1(rest,mesh.faces)
+        mass=tessa_vertex_surface_mass_v1(rest,faces)
         if self.skin_decoder_mode == "POINT_QUERY_CROSS_ATTENTION":
             # Source weights are consumed only by the FSQ teacher encoder.
             # The EXACT product point-query decoder sees hard-valued STE
@@ -467,7 +541,8 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
                 local, rest, joints_hidden, codes_ste, joint_mask,
                 vertex_normals=normals,
             ).weights
-            reconstruction_loss = F.smooth_l1_loss(prediction, weights)
+            reconstruction_loss = (surface_skin_smooth_l1_v1(prediction,weights,mass)
+                                   if self.native_indexed_domain else F.smooth_l1_loss(prediction, weights))
             fit = {
                 "token_ids": ids,
                 "reconstructed_weights": prediction,
@@ -538,9 +613,10 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
                 or area_index.dtype!=torch.long
                 or area_mask.shape!=(area_index.shape[0],)
                 or area_mask.dtype!=torch.bool
-                or area_index.shape!=mesh.faces.shape
-                or area_index.device!=mesh.faces.device
-                or not torch.equal(area_index,mesh.faces)
+                or area_index.shape!=faces.shape
+                or area_index.device!=faces.device
+                or not torch.equal(area_index,faces)
+                or (self.native_indexed_domain and not torch.equal(area_rest,rest))
                 or any(t.device!=weights.device for t in source_area_fields)
             ):
                 raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_SOURCE_AREA_FACE_REINDEX_DRIFT")
@@ -548,7 +624,8 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
                 batch.source_area_admission_key
             )
             expected_area={
-                "admission_status":"QUALIFIED_SOURCE_TESSA_REINDEXED_SKIN_AREA",
+                "admission_status":("QUALIFIED_SOURCE_NATIVE_INDEXED_SKIN_AREA"
+                    if self.native_indexed_domain else "QUALIFIED_SOURCE_TESSA_REINDEXED_SKIN_AREA"),
                 "dataset_manifest_sha256":self.dataset_manifest_sha256,
                 "source_qualification_key":batch.source_qualification_key,
                 "source_binding_sha256":batch.source_binding_sha256,
@@ -558,7 +635,8 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
                 "source_rest_vertices_sha256":source_surface_tensor_sha256(area_rest),
                 "source_faces_sha256":source_surface_tensor_sha256(area_index),
                 "source_face_mask_sha256":source_surface_tensor_sha256(area_mask),
-                "reindexed_tessa_vertices_and_faces_proven":True,
+                ("native_indexed_vertices_and_faces_proven" if self.native_indexed_domain
+                 else "reindexed_tessa_vertices_and_faces_proven"):True,
                 "source_area_authority":"INDEPENDENT_SOURCE_NATIVE_REST_MESH",
                 "generated_view_is_source_area_teacher":False,
             }
@@ -615,6 +693,7 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             if (
                 not all(isinstance(value,Tensor) for value in pose_fields)
                 or rest_gt.shape!=(1,v,3)
+                or (self.native_indexed_domain and not torch.equal(rest_gt,rest))
                 or mats_gt.ndim!=5
                 or mats_gt.shape[0]!=1
                 or mats_gt.shape[2:]!=(n_joints,4,4)
@@ -650,7 +729,8 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
                 "source_joint_skin_matrices_sha256":source_surface_tensor_sha256(mats_gt),
                 "source_posed_vertices_sha256":source_surface_tensor_sha256(posed_gt),
                 "source_pose_vertex_mask_sha256":source_surface_tensor_sha256(valid_gt),
-                "reindexed_tessa_vertices_and_axis_joints":True,
+                ("native_indexed_vertices_and_axis_joints" if self.native_indexed_domain
+                 else "reindexed_tessa_vertices_and_axis_joints"):True,
                 "pose_witness_source":"INDEPENDENT_SOURCE_NATIVE_ANIMATED_MESH",
                 "generated_view_is_motion_teacher":False,
             }
@@ -742,6 +822,7 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             source_area_skin_simplex_kl_loss=source_area_simplex_kl_loss,
             qualified_source_area_faces=area_faces,
             qualified_source_surface_area=area_measure,
+            source_codec_domain=NATIVE_DOMAIN if self.native_indexed_domain else "D_QUALIFIED_TOKEN_MESH_BASE_CODEC",
         )
 
     def _audit_codec_task_gradients(self, result: RSSvNextEmbeddedMIRACodecResultV1) -> dict:

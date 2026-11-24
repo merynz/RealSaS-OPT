@@ -60,8 +60,28 @@ class PilotStructuralEPhasePlanV1:
     gradient_mode:str="WEIGHTED_SUM"
     gradient_projection_strength:float=0.5
     cagrad_conflict_aversion:float=0.5
+    structural_precision_mode:str="FP32"
+    gradient_accumulation_steps:int=1
+    managed_sampler_seed:int|None=None
 
     def validate(self)->None:
+        if (type(self.gradient_accumulation_steps) is not int
+            or not 1<=self.gradient_accumulation_steps<=32
+            or (self.gradient_accumulation_steps>1 and self.gradient_mode!="WEIGHTED_SUM")):
+            raise ValueError("RSS_VNEXT_PILOT_E_ACCUMULATION_POLICY")
+        if self.managed_sampler_seed is not None and (
+            type(self.managed_sampler_seed) is not int or not 0<=self.managed_sampler_seed<2**63
+        ):
+            raise ValueError("RSS_VNEXT_MANAGED_E_SAMPLER_POLICY")
+        from .structural_precision_policy_v1 import MODES as PRECISION_MODES
+        if (
+            type(self.structural_precision_mode) is not str
+            or self.structural_precision_mode not in PRECISION_MODES
+            or (self.structural_precision_mode!="FP32" and self.stage not in (
+                "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE",
+            ))
+        ):
+            raise ValueError("RSS_VNEXT_PILOT_E_PRECISION_POLICY")
         if (
             self.stage not in PHASES
             or type(self.planned_optimizer_steps) is not int
@@ -97,9 +117,10 @@ class PreparedPilotStructuralPhaseV1:
 def activate_real_pilot_e_training_mode_v1(model:RSSvNextUnifiedCharacterModel)->None:
     """D's codec-first trainer uses model.eval; E MUST reactivate shared H.
 
-    Frozen vision, FSQ codec and point-query skin decoder stay in eval mode
-    to prevent dropout/batch-stat mutation. AXIS/MIRA active heads, Graphics,
-    IRIS and seeded TESSA are allowed to train in their selected E phase.
+    Vision and FSQ codec remain frozen/eval. The spatial decoder stays in
+    deterministic eval mode even when its weights are explicitly trainable
+    under the humanoid E3-E5 owner policy (eval does not disable autograd).
+    Other active heads train in their selected E phase.
     """
     if not isinstance(model,torch.nn.Module):
         raise TypeError("RSS_VNEXT_PILOT_E_TRAIN_MODE_MODEL_REQUIRED")
@@ -145,6 +166,7 @@ def build_real_pilot_structural_e_phase_v1(
     prior_handoff_file:str|Path,
     source_trainer_kwargs:Mapping[str,Any],
     humanoid_v1:bool|None=None,
+    stationary_d_fsq_registry:Mapping[str,Mapping[str,object]]|None=None,
 )->PreparedPilotStructuralPhaseV1:
     """Construct a REAL seeded structural trainer after exact phase handoff.
 
@@ -185,11 +207,15 @@ def build_real_pilot_structural_e_phase_v1(
         "dataset_manifest_sha256","training_profile",
         "scene_conditioning_policy","axis_training_policy",
         "product_seeded_owner_policy","product_curriculum",
-        "product_gradient_route_policy",
+        "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps","managed_sampler_seed",
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
     humanoid_v1=select_busted_product_e_mode_v2(model.cfg,humanoid_v1)
+    if model.cfg.component_signed_field_enabled and (
+        cohort.teacher_family_coverage_train.get("SOURCE_COMPONENT_INVENTORY",0)!=cohort.train_assets
+    ):
+        raise ValueError("RSS_VNEXT_PILOT_E_COMPLETE_COMPONENT_INVENTORY_REQUIRED")
     # In the humanoid product launch, merely declaring E3/E4/E5 does not
     # activate any TailorRig body/aux/skin loss. Pin the actual source
     # objective and checkpoint ABI HERE, before constructing the optimizer.
@@ -207,7 +233,32 @@ def build_real_pilot_structural_e_phase_v1(
         configured["allow_sparse_qualified_source_batches"]=True
         if plan.learning_rate!=humanoid_profile.learning_rate:
             raise ValueError("BUSTED_HUMANOID_V1_LEARNING_RATE_PROFILE_DRIFT")
-    owner=ProductSeededPhaseOwnerPolicyV1.standard(plan.stage)
+    from .product_seeded_phase_ownership_v1 import ADAPTIVE_SPATIAL_STAGES
+    # D learns a base decoder on the qualified source token mesh. E must
+    # adapt that decoder to the actual seeded mechanics-H and hierarchy;
+    # only the discrete FSQ encoder/codebook remains immutable.
+    adapt_spatial=(
+        humanoid_v1 and plan.stage in ADAPTIVE_SPATIAL_STAGES
+        and model.cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION"
+    )
+    if humanoid_v1 and plan.stage in ADAPTIVE_SPATIAL_STAGES:
+        from .stationary_d_fsq_teacher_export_v1 import bind_stationary_d_fsq_registry_v1
+        d_rows=[row for row in ledger.completed if row.stage=="D_EMBEDDED_MIRA_CODEC"]
+        if len(d_rows)!=1:
+            raise ValueError("RSS_VNEXT_PILOT_E_STATIONARY_D_HANDOFF_REQUIRED")
+        d=d_rows[0]
+        configured["trusted_axis_teacher_registry"]=bind_stationary_d_fsq_registry_v1(
+            axis_registry=configured.get("trusted_axis_teacher_registry"),
+            stationary_registry=stationary_d_fsq_registry,
+            native_indexed_domain=model.cfg.component_signed_field_enabled,
+            d_handoff_sha256=d.output_checkpoint_sha256,
+            dataset_manifest_sha256=cohort.cohort_sha256,d_step=d.trained_steps,
+        )
+    owner=ProductSeededPhaseOwnerPolicyV1.standard(
+        plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
+    )
+    from .structural_precision_policy_v1 import validate_structural_precision_v1
+    validate_structural_precision_v1(plan.structural_precision_mode,model)
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)
     optimizer=torch.optim.AdamW(
@@ -231,6 +282,9 @@ def build_real_pilot_structural_e_phase_v1(
         product_seeded_owner_policy=owner,
         product_curriculum=ProductSeededCurriculumV1(plan.stage),
         product_gradient_route_policy=grad_policy,
+        structural_precision_mode=plan.structural_precision_mode,
+        gradient_accumulation_steps=plan.gradient_accumulation_steps,
+        managed_sampler_seed=plan.managed_sampler_seed,
         **configured,
     )
     imported=trainer.import_phase_handoff(
@@ -314,7 +368,144 @@ def export_real_pilot_structural_e_handoff_v1(
     """No partial E1..E5 checkpoint may seed the next E stage."""
     if phase.trainer.global_step!=phase.plan.planned_optimizer_steps:
         raise RuntimeError("RSS_VNEXT_PILOT_E_UNFINISHED_PHASE_HANDOFF")
+    phase.trainer._assert_accumulation_boundary_v1()
+    if phase.plan.managed_sampler_seed is not None:
+        from .structural_resume_state_v1 import validate_managed_progress_v1
+        validate_managed_progress_v1(phase.trainer.managed_progress,
+            seed=phase.plan.managed_sampler_seed,step=phase.trainer.global_step,
+            k=phase.plan.gradient_accumulation_steps,
+            cursor=phase.trainer.global_step*phase.plan.gradient_accumulation_steps)
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
+
+
+def _preflight_e_input_population_v1(phase,source_index):
+    """Necessary source/registry coverage, without executing a model forward."""
+    if not phase.trainer.model.cfg.component_signed_field_enabled:
+        return
+    from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
+    preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
+        planned_optimizer_steps=phase.plan.planned_optimizer_steps,
+        accumulation_steps=phase.plan.gradient_accumulation_steps)
+    from .product_seeded_phase_ownership_v1 import ADAPTIVE_SPATIAL_STAGES
+    if phase.stage in ADAPTIVE_SPATIAL_STAGES:
+        from .stationary_d_fsq_teacher_export_v1 import preflight_stationary_d_cohort_v1
+        from .training_engine import frozen_mira_codec_state_sha256_v6
+        preflight_stationary_d_cohort_v1(
+            axis_registry=phase.trainer.trusted_axis_teacher_registry,
+            source_index=source_index,
+            codec_state_sha256=frozen_mira_codec_state_sha256_v6(phase.trainer.model),
+        )
+
+
+def evaluate_real_pilot_structural_validation_v1(
+    phase:PreparedPilotStructuralPhaseV1,*,examples:Iterable[RealPilotTrainingEnvelopeV1],
+    source_index:Mapping[str,RealPilotAssetV1],cohort:RealPilotCohortReceiptV1,
+    train_rows:list[dict],handoff_path:str|Path,
+)->dict:
+    """Evaluate final E weights on every sealed VAL asset, no optimizer.
+
+    Teacher-conditioned objective evidence is not free-running inference
+    quality. Caller retains the full TRAIN trace across resumes.
+    """
+    from dataclasses import asdict
+    from .product_real_pilot_cohort_v1 import qualify_real_pilot_cohort_v1
+    from .product_real_pilot_execution_v1 import _digest_json
+    from .training_phase_handoff_v1 import _model_state_digest
+    from .product_e_execution_evidence_v1 import (
+        SCHEMA,LATER_SCHEMA,measured_e_objectives_v1,
+        qualify_e1_measured_rows_v1,qualify_later_e_measured_rows_v1,
+        measured_gradient_trace_v1,measured_accumulation_size_v1,
+    )
+    t=phase.trainer
+    if (phase.stage not in PHASES
+        or not t.model.cfg.component_signed_field_enabled
+        or t.global_step!=phase.plan.planned_optimizer_steps
+        or not cohort.source_evidence_bytes_verified
+        or phase.source_cohort_sha256!=cohort.cohort_sha256
+        or any(type(x) is not RealPilotAssetV1 or k!=x.source_id for k,x in source_index.items())
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256!=cohort.cohort_sha256
+        or any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
+               for x in source_index.values() if x.split in ("TRAIN","VAL"))):
+        raise ValueError("RSS_VNEXT_E1_VALIDATION_NOT_ADMITTED")
+    _preflight_e_input_population_v1(phase,source_index)
+    if phase.plan.managed_sampler_seed is not None:
+        from .structural_resume_state_v1 import validate_managed_progress_v1,verify_managed_source_prefix_v1
+        validate_managed_progress_v1(t.managed_progress,seed=phase.plan.managed_sampler_seed,
+            step=t.global_step,k=phase.plan.gradient_accumulation_steps,
+            cursor=t.global_step*phase.plan.gradient_accumulation_steps)
+        if train_rows!=t.managed_progress["rows"]:
+            raise ValueError("RSS_VNEXT_MANAGED_E_VALIDATION_TRACE_DRIFT")
+        verify_managed_source_prefix_v1(train_rows,source_index,seed=phase.plan.managed_sampler_seed)
+    digest=_file_digest(handoff_path)
+    state_sha=_model_state_digest(dict(t.model.state_dict()))
+    payload=torch.load(handoff_path,map_location="cpu",weights_only=True)
+    rec=payload["receipt"]
+    if (rec.get("model_state_sha256")!=state_sha
+        or _model_state_digest(payload["model"])!=state_sha
+        or rec.get("source_kind")!="STRUCTURAL"
+        or rec.get("source_global_step")!=t.global_step
+        or rec.get("dataset_manifest_sha256")!=cohort.cohort_sha256
+        or rec.get("source_objective_policy_sha256")!=t.objective_policy_sha256):
+        raise ValueError("RSS_VNEXT_E1_VALIDATION_HANDOFF_DRIFT")
+    del payload
+    modes=[(m,m.training) for m in t.model.modules()]
+    devices=sorted({p.device.index for p in t.model.parameters() if p.is_cuda})
+    rows=[]
+    seen=set()
+    try:
+        t.model.eval()
+        with torch.random.fork_rng(devices=devices),torch.no_grad():
+            for env in examples:
+                if type(env) is not RealPilotTrainingEnvelopeV1:
+                    raise ValueError("RSS_VNEXT_E1_VALIDATION_ENVELOPE")
+                item=source_index.get(env.source_id)
+                if (item is None or item.split!="VAL" or item.source_id in seen
+                    or item.source_asset_sha256!=env.source_asset_sha256
+                    or env.batch.flexicubes_high_resolution_training):
+                    raise ValueError("RSS_VNEXT_E1_VALIDATION_SOURCE_OR_RESOLUTION")
+                t.assert_pilot_batch_source_asset_v1(env.batch,item.source_asset_sha256)
+                # Any extraction failure aborts evaluation; never count
+                # field-only recovery as a successful indexed VAL mesh.
+                result=t.validation_objective_v1(env.batch)
+                seen.add(item.source_id)
+                rows.append(dict(source_id=item.source_id,source_asset_sha256=item.source_asset_sha256,
+                    total_loss=float(result.total_loss.detach().item()),
+                    objectives=measured_e_objectives_v1(result),
+                    indexed_mstar_loss_available=result.seeded_tessa_loss is not None,
+                    component_recovery_reason=result.component_recovery_reason))
+    finally:
+        for module,mode in modes:
+            module.training=mode
+    if (_model_state_digest(dict(t.model.state_dict()))!=state_sha
+        or _file_digest(handoff_path)!=digest or t.global_step!=phase.plan.planned_optimizer_steps):
+        raise RuntimeError("RSS_VNEXT_E1_VALIDATION_MUTATED_TRAINING_STATE")
+    kwargs=dict(source_index=source_index,train_rows=train_rows,val_rows=rows,
+                trained_steps=t.global_step)
+    early=phase.stage=="MSTAR_GEOMETRY_BOOTSTRAP"
+    if measured_accumulation_size_v1(train_rows,t.global_step)!=phase.plan.gradient_accumulation_steps:
+        raise ValueError("RSS_VNEXT_E_VALIDATION_ACCUMULATION_PLAN_DRIFT")
+    if early:
+        stats=qualify_e1_measured_rows_v1(**kwargs)
+        gradients=measured_gradient_trace_v1(train_rows,later=False)
+    else:
+        stats=qualify_later_e_measured_rows_v1(stage=phase.stage,**kwargs)
+        gradients=measured_gradient_trace_v1(train_rows,later=True)
+    evidence=dict(schema=SCHEMA if early else LATER_SCHEMA,output_checkpoint_sha256=digest,
+        objective_policy_sha256=t.objective_policy_sha256,trained_steps=t.global_step,
+        source_manifest=[asdict(x) for x in sorted(source_index.values(),key=lambda x:x.source_id)],
+        train_rows=train_rows,val_rows=rows,statistics=stats)
+    if not early:
+        evidence["stage"]=phase.stage
+    return dict(stage="E_"+phase.stage,cohort_sha256=cohort.cohort_sha256,
+        status="PASS",evaluation_split="VAL",val_examples=len(rows),
+        gradient_audit_sha256=_digest_json(gradients),
+        **{"measured_e1_execution" if early else "measured_later_e_execution":evidence})
+
+
+def evaluate_real_pilot_e1_validation_v1(phase,**kwargs):
+    if phase.stage!="MSTAR_GEOMETRY_BOOTSTRAP":
+        raise ValueError("RSS_VNEXT_E1_VALIDATION_WRONG_STAGE")
+    return evaluate_real_pilot_structural_validation_v1(phase,**kwargs)
 
 
 def execute_real_pilot_structural_e_phase_v1(
@@ -325,6 +516,8 @@ def execute_real_pilot_structural_e_phase_v1(
     resume_sampler_cursor:int|None=None,
 )->list[dict[str,object]]:
     """Runs actual PyTorch optimizer steps, but ONLY on user's TRAIN split."""
+    if phase.plan.managed_sampler_seed is not None:
+        raise ValueError("RSS_VNEXT_MANAGED_E_USE_MANAGED_EXECUTOR")
     current=phase.trainer.global_step
     if (
         phase.source_cohort_sha256!=cohort.cohort_sha256
@@ -337,6 +530,7 @@ def execute_real_pilot_structural_e_phase_v1(
         or (current==0 and resume_sampler_cursor not in (None,0))
     ):
         raise ValueError("RSS_VNEXT_PILOT_E_STAGE_RESUME_EXPECTS_CHECKPOINT")
+    _preflight_e_input_population_v1(phase,source_index)
     outcome=run_source_qualified_pilot_updates_v1(
         trainer=phase.trainer,staged_examples=examples,
         source_index=source_index,cohort=cohort,
@@ -347,6 +541,79 @@ def execute_real_pilot_structural_e_phase_v1(
     return outcome
 
 
+def execute_managed_real_pilot_structural_e_v1(
+    phase:PreparedPilotStructuralPhaseV1,*,source_index:Mapping[str,RealPilotAssetV1],
+    cohort:RealPilotCohortReceiptV1,load_batch,checkpoint_directory:str|Path,
+    checkpoint_every_steps:int=100,max_steps:int|None=None,
+)->list[dict]:
+    """Own the source order, resume cursor and measured trace for E.
+
+    load_batch(asset, loader_seed) returns an actual independently admitted
+    batch. No random worker/augmentation state is inferred or certified.
+    Each checkpoint uses a new step-addressed file, leaving earlier pairs
+    intact if a later write is interrupted.
+    """
+    from .structural_resume_state_v1 import (
+        train_epoch_order_v1,loader_seed_v1,validate_managed_progress_v1,
+        verify_managed_source_prefix_v1,
+    )
+    from .product_real_pilot_cohort_v1 import qualify_real_pilot_cohort_v1
+    t=phase.trainer
+    seed=phase.plan.managed_sampler_seed
+    k=phase.plan.gradient_accumulation_steps
+    current=t.global_step
+    if (seed is None or not callable(load_batch)
+        or phase.source_cohort_sha256!=cohort.cohort_sha256
+        or not cohort.source_evidence_bytes_verified
+        or any(type(v) is not RealPilotAssetV1 or i!=v.source_id for i,v in source_index.items())
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256!=cohort.cohort_sha256
+        or type(checkpoint_every_steps) is not int or checkpoint_every_steps<1
+        or not 0<=current<phase.plan.planned_optimizer_steps):
+        raise ValueError("RSS_VNEXT_MANAGED_E_EXECUTION_POLICY")
+    _preflight_e_input_population_v1(phase,source_index)
+    remaining=phase.plan.planned_optimizer_steps-current
+    count=remaining if max_steps is None else max_steps
+    if type(count) is not int or not 1<=count<=remaining:
+        raise ValueError("RSS_VNEXT_MANAGED_E_STEP_BUDGET")
+    cursor=current*k
+    validate_managed_progress_v1(t.managed_progress,seed=seed,step=current,k=k,cursor=cursor)
+    rows=t.managed_progress["rows"]
+    verify_managed_source_prefix_v1(rows,source_index,seed=seed)
+    directory=Path(checkpoint_directory)
+    directory.mkdir(parents=True,exist_ok=True)
+    def examples():
+        order=()
+        for i in range(cursor,cursor+count*k):
+            if not order or i%len(order)==0:
+                n=cohort.train_assets
+                order=train_epoch_order_v1(source_index,seed=seed,epoch=i//n)
+            asset=source_index[order[i%len(order)]]
+            batch=load_batch(asset,loader_seed_v1(seed,i,asset.source_id))
+            yield RealPilotTrainingEnvelopeV1(asset.source_id,asset.source_asset_sha256,batch)
+    def save():
+        path=directory/("E_%s_step_%09d.pt"%(phase.stage,t.global_step))
+        if path.exists() or path.is_symlink() or Path(str(path)+".pilot-resume.json").exists():
+            raise FileExistsError("RSS_VNEXT_MANAGED_E_CHECKPOINT_EXISTS:"+str(path))
+        save_real_pilot_structural_e_resume_v1(phase,checkpoint_path=path,sampler_cursor=len(rows))
+    def record(window):
+        start=len(rows)
+        for i,row in enumerate(window,start):
+            rows.append({**row,"sampler_cursor":i,
+                         "loader_seed":loader_seed_v1(seed,i,row["source_id"])})
+        if len(rows)!=t.global_step*k:
+            raise RuntimeError("RSS_VNEXT_MANAGED_E_TRACE_STEP_DRIFT")
+        if t.global_step%checkpoint_every_steps==0 or t.global_step==current+count:
+            save()
+    try:
+        run_source_qualified_pilot_updates_v1(trainer=t,staged_examples=examples(),
+            source_index=source_index,cohort=cohort,max_steps=count,
+            on_completed_window=record,retain_reports=False)
+    except BaseException:
+        t._accumulation_failed=True
+        raise
+    return list(rows)
+
+
 __all__=[
     "TRAINING_PROFILE","STAGE_KINDS",
     "activate_real_pilot_e_training_mode_v1",
@@ -354,6 +621,9 @@ __all__=[
     "PreparedPilotStructuralPhaseV1",
     "build_real_pilot_structural_e_phase_v1",
     "execute_real_pilot_structural_e_phase_v1",
+    "execute_managed_real_pilot_structural_e_v1",
+    "evaluate_real_pilot_e1_validation_v1",
+    "evaluate_real_pilot_structural_validation_v1",
     "save_real_pilot_structural_e_resume_v1",
     "load_real_pilot_structural_e_resume_v1",
     "export_real_pilot_structural_e_handoff_v1",

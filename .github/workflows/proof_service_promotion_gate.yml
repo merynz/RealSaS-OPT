@@ -3,6 +3,7 @@ name: proof-service-promotion-gate
 on:
   pull_request:
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'compiler/realsas_compiler_core/deformation.py'
       - 'compiler/realsas_compiler_core/proof_engine.py'
       - 'compiler/realsas_compiler_services/**'

@@ -920,6 +920,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     dense_joint_threshold: int = 64,
     source_body_roles_qualified: bool = False,
     source_body_role_count: int = 0,
+    student_coordinate_prefix_mix: float = 0.,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -929,6 +930,10 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    if (type(student_coordinate_prefix_mix) not in (float,int)
+            or not math.isfinite(student_coordinate_prefix_mix)
+            or not 0. <= student_coordinate_prefix_mix <= 1.):
+        raise ValueError("AXIS_V6_STUDENT_COORDINATE_PREFIX_POLICY_INVALID")
     if (
         type(dense_joint_structure_boost) not in (float,int)
         or not math.isfinite(float(dense_joint_structure_boost))
@@ -1115,154 +1120,184 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             allowed[bi,positions]=True
         if bool((offset & ~allowed).any()):
             raise ValueError("AXIS_V6_BODY_CONDITIONING_NONBODY_COORD_DRIFT")
-    logits = model(scene_memory,
-                   body_conditioning_sequence
-                   if body_conditioning_sequence is not None else teacher)
-    kinds = teacher.kind_ids[:, 1:]
-    logits_by_target = {key: value[:, :-1] for key, value in logits.items() if key != "hidden"}
-    losses: dict[str, Tensor] = {}
-    if not bool(known_kind_mask.any()):
-        raise ValueError("AXIS_V6_TRAIN_NO_KNOWN_KIND_SUPERVISION")
-    losses["token_kind"] = F.cross_entropy(
-        logits_by_target["kind_logits"][known_kind_mask],
-        kinds[known_kind_mask],
-    )
+    conditioning = body_conditioning_sequence if body_conditioning_sequence is not None else teacher
+    logits = model(scene_memory, conditioning)
 
-    def positions(*types: RigTokenKindV6) -> Tensor:
-        out = torch.zeros_like(kinds, dtype=torch.bool)
-        for kind in types:
-            out |= kinds == int(kind)
-        return out
-
-    # Dense joint evidence is source-authoritative only. Do not train on
-    # body-template indices already fixed by conditioned_axis_body_prefix.
-    dense_boost_enabled = (
-        dense_joint_structure_boost > 0
-        and bool(((teacher.kind_ids == int(RigTokenKindV6.JOINT))
-                  .sum(dim=1) >= dense_joint_threshold).all())
-    )
-    if dense_boost_enabled:
-        continue_mask = known_kind_mask & (
-            (kinds == int(RigTokenKindV6.JOINT)) |
-            (kinds == int(RigTokenKindV6.FRAMES_START))
+    def loss_from_logits(logits):
+        kinds = teacher.kind_ids[:, 1:]
+        logits_by_target = {key: value[:, :-1] for key, value in logits.items() if key != "hidden"}
+        losses: dict[str, Tensor] = {}
+        if not bool(known_kind_mask.any()):
+            raise ValueError("AXIS_V6_TRAIN_NO_KNOWN_KIND_SUPERVISION")
+        losses["token_kind"] = F.cross_entropy(
+            logits_by_target["kind_logits"][known_kind_mask],
+            kinds[known_kind_mask],
         )
-        parent_mask = positions(RigTokenKindV6.JOINT) & ~body_forced_mask
-        if not bool(continue_mask.any()):
-            raise ValueError("AXIS_V6_DENSE_TEACHER_STRUCTURE_MISSING")
-        losses["dense_joint_continuation"] = (
-            dense_joint_structure_boost * F.cross_entropy(
-                logits_by_target["kind_logits"][continue_mask],
-                kinds[continue_mask],
+
+        def positions(*types: RigTokenKindV6) -> Tensor:
+            out = torch.zeros_like(kinds, dtype=torch.bool)
+            for kind in types:
+                out |= kinds == int(kind)
+            return out
+
+        # Dense joint evidence is source-authoritative only. Do not train on
+        # body-template indices already fixed by conditioned_axis_body_prefix.
+        dense_boost_enabled = (
+            dense_joint_structure_boost > 0
+            and bool(((teacher.kind_ids == int(RigTokenKindV6.JOINT))
+                      .sum(dim=1) >= dense_joint_threshold).all())
+        )
+        if dense_boost_enabled:
+            continue_mask = known_kind_mask & (
+                (kinds == int(RigTokenKindV6.JOINT)) |
+                (kinds == int(RigTokenKindV6.FRAMES_START))
             )
-        )
-        if bool(parent_mask.any()):
-            parents = teacher.pointer_a[:, 1:][parent_mask].long() + 1
-            logits_parents = logits_by_target["pointer_a_logits"][parent_mask]
-            if bool(((parents < 0) | (parents >= logits_parents.shape[-1])).any()):
-                raise ValueError("AXIS_V6_DENSE_PARENT_POINTER_EXCEEDS_CAPACITY")
-            losses["dense_joint_parent"] = (
+            parent_mask = positions(RigTokenKindV6.JOINT) & ~body_forced_mask
+            if not bool(continue_mask.any()):
+                raise ValueError("AXIS_V6_DENSE_TEACHER_STRUCTURE_MISSING")
+            losses["dense_joint_continuation"] = (
                 dense_joint_structure_boost * F.cross_entropy(
-                    logits_parents, parents,
+                    logits_by_target["kind_logits"][continue_mask],
+                    kinds[continue_mask],
                 )
             )
+            if bool(parent_mask.any()):
+                parents = teacher.pointer_a[:, 1:][parent_mask].long() + 1
+                logits_parents = logits_by_target["pointer_a_logits"][parent_mask]
+                if bool(((parents < 0) | (parents >= logits_parents.shape[-1])).any()):
+                    raise ValueError("AXIS_V6_DENSE_PARENT_POINTER_EXCEEDS_CAPACITY")
+                losses["dense_joint_parent"] = (
+                    dense_joint_structure_boost * F.cross_entropy(
+                        logits_parents, parents,
+                    )
+                )
 
-    if source_body_roles_qualified:
-        # The source receipt independently reviews ALL joint/role addresses.
-        # -1 is an explicit confirmed non-role joint (twist, wing, helper),
-        # NOT an unobserved/unknown annotation. Unknown-only sources must
-        # never assert source_body_roles_qualified.
-        role_mask=positions(RigTokenKindV6.JOINT)
-        if not bool(role_mask.any()):
-            raise ValueError("AXIS_V6_NO_QUALIFIED_BODY_ROLE_TARGET")
-        logits_roles=logits_by_target["pointer_b_logits"][role_mask]
-        ids=teacher.pointer_b[:,1:][role_mask].long()+1
-        if bool((ids>=logits_roles.shape[-1]).any()):
-            raise ValueError("AXIS_V6_BODY_ROLE_ADDRESS_OVER_CAPACITY")
-        losses["anatomical_joint_role"] = F.cross_entropy(logits_roles,ids)
+        if source_body_roles_qualified:
+            # The source receipt independently reviews ALL joint/role addresses.
+            # -1 is an explicit confirmed non-role joint (twist, wing, helper),
+            # NOT an unobserved/unknown annotation. Unknown-only sources must
+            # never assert source_body_roles_qualified.
+            role_mask=positions(RigTokenKindV6.JOINT)
+            if not bool(role_mask.any()):
+                raise ValueError("AXIS_V6_NO_QUALIFIED_BODY_ROLE_TARGET")
+            logits_roles=logits_by_target["pointer_b_logits"][role_mask]
+            ids=teacher.pointer_b[:,1:][role_mask].long()+1
+            if bool((ids>=logits_roles.shape[-1]).any()):
+                raise ValueError("AXIS_V6_BODY_ROLE_ADDRESS_OVER_CAPACITY")
+            losses["anatomical_joint_role"] = F.cross_entropy(logits_roles,ids)
 
-    def supervised_ce(name: str, targets: Tensor, mask: Tensor, *, offset: int = 0) -> None:
-        if not bool(mask.any()):
-            return
-        selected = targets[:, 1:][mask].long() + offset
-        distribution = logits_by_target[name][mask]
-        if bool(((selected < 0) | (selected >= distribution.shape[-1])).any()):
-            raise ValueError("AXIS_V6_TRAIN_LABEL_OUT_OF_VOCAB:" + name)
-        losses[name] = F.cross_entropy(distribution, selected)
+        def supervised_ce(name: str, targets: Tensor, mask: Tensor, *, offset: int = 0) -> None:
+            if not bool(mask.any()):
+                return
+            selected = targets[:, 1:][mask].long() + offset
+            distribution = logits_by_target[name][mask]
+            if bool(((selected < 0) | (selected >= distribution.shape[-1])).any()):
+                raise ValueError("AXIS_V6_TRAIN_LABEL_OUT_OF_VOCAB:" + name)
+            losses[name] = F.cross_entropy(distribution, selected)
 
-    coord_mask = positions(RigTokenKindV6.JOINT, RigTokenKindV6.CONTROL, RigTokenKindV6.ANCHOR)
-    coord_mask &= ~body_forced_mask
-    if bool(coord_mask.any()):
-        coords = teacher.coord_indices[:, 1:][coord_mask]
-        if bool(((coords < 0) | (coords >= model.config.coord_bins)).any()):
-            raise ValueError("AXIS_V6_TRAIN_COORDINATE_LABEL_INVALID")
-        losses["coordinate"] = F.cross_entropy(
-            logits_by_target["coord_logits"][coord_mask].reshape(-1, model.config.coord_bins),
-            coords.reshape(-1),
-        )
-
-    pointer_a = positions(
-        RigTokenKindV6.JOINT, RigTokenKindV6.FRAME,
-        RigTokenKindV6.CONTROL, RigTokenKindV6.CONTROL_TARGET,
-        RigTokenKindV6.CHAIN, RigTokenKindV6.CONSTRAINT,
-        RigTokenKindV6.CONSTRAINT_INPUT, RigTokenKindV6.CONSTRAINT_OUTPUT,
-    )
-    pointer_a &= ~body_forced_mask
-    anchor_joint = positions(RigTokenKindV6.ANCHOR) & (
-        teacher.anchor_parent_kind[:, 1:] == 0
-    )
-    anchor_control = positions(RigTokenKindV6.ANCHOR) & (
-        teacher.anchor_parent_kind[:, 1:] == 1
-    )
-    supervised_ce("pointer_a_logits", teacher.pointer_a, pointer_a | anchor_joint, offset=1)
-    supervised_ce(
-        "pointer_b_logits", teacher.pointer_b,
-        positions(RigTokenKindV6.CHAIN) | anchor_control, offset=1,
-    )
-    if mechanical_part_graph_qualified:
-        # The pointer-c distribution is the EXISTING trainable AXIS head.
-        # Part ordinals are learned only from independently admitted source
-        # group programs, never inferred from names or missing chain labels.
-        supervised_ce(
-            "pointer_c_logits",teacher.pointer_c,
-            positions(RigTokenKindV6.CHAIN),offset=1,
-        )
-    supervised_ce(
-        "control_kind_logits", teacher.aux_type_ids,
-        positions(RigTokenKindV6.CONTROL),
-    )
-    supervised_ce(
-        "constraint_operator_logits", teacher.aux_type_ids,
-        positions(RigTokenKindV6.CONSTRAINT),
-    )
-    supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
-    supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
-    frame_mask = positions(RigTokenKindV6.FRAME)
-    if bool(frame_mask.any()):
-        truth_frame = teacher.frame_6d[:, 1:][frame_mask]
-        truth_dof = teacher.dof_masks[:, 1:][frame_mask]
-        if (
-            not bool(torch.isfinite(truth_frame).all())
-            or not bool(torch.isfinite(truth_dof).all())
-            or bool(((truth_dof != 0) & (truth_dof != 1)).any())
-        ):
-            raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
-        losses["frame"] = F.smooth_l1_loss(logits_by_target["frame_6d"][frame_mask], truth_frame)
-        if frame_dof_qualified:
-            losses["dof"] = F.binary_cross_entropy_with_logits(
-                logits_by_target["dof_logits"][frame_mask], truth_dof,
+        coord_mask = positions(RigTokenKindV6.JOINT, RigTokenKindV6.CONTROL, RigTokenKindV6.ANCHOR)
+        coord_mask &= ~body_forced_mask
+        if bool(coord_mask.any()):
+            coords = teacher.coord_indices[:, 1:][coord_mask]
+            if bool(((coords < 0) | (coords >= model.config.coord_bins)).any()):
+                raise ValueError("AXIS_V6_TRAIN_COORDINATE_LABEL_INVALID")
+            losses["coordinate"] = F.cross_entropy(
+                logits_by_target["coord_logits"][coord_mask].reshape(-1, model.config.coord_bins),
+                coords.reshape(-1),
             )
-    param_mask = positions(RigTokenKindV6.CONSTRAINT)
-    if bool(param_mask.any()):
-        truth = teacher.scalar_params[:, 1:][param_mask]
-        if not bool(torch.isfinite(truth).all()):
-            raise ValueError("AXIS_V6_TRAIN_CONSTRAINT_SCALAR_NONFINITE")
-        losses["constraint_scalars"] = F.smooth_l1_loss(
-            logits_by_target["scalar_params"][param_mask], truth,
+
+        pointer_a = positions(
+            RigTokenKindV6.JOINT, RigTokenKindV6.FRAME,
+            RigTokenKindV6.CONTROL, RigTokenKindV6.CONTROL_TARGET,
+            RigTokenKindV6.CHAIN, RigTokenKindV6.CONSTRAINT,
+            RigTokenKindV6.CONSTRAINT_INPUT, RigTokenKindV6.CONSTRAINT_OUTPUT,
         )
-    total = sum(losses.values())
-    if not bool(torch.isfinite(total)):
-        raise ValueError("AXIS_V6_TRAIN_NONFINITE_OBJECTIVE")
-    return total, losses
+        pointer_a &= ~body_forced_mask
+        anchor_joint = positions(RigTokenKindV6.ANCHOR) & (
+            teacher.anchor_parent_kind[:, 1:] == 0
+        )
+        anchor_control = positions(RigTokenKindV6.ANCHOR) & (
+            teacher.anchor_parent_kind[:, 1:] == 1
+        )
+        supervised_ce("pointer_a_logits", teacher.pointer_a, pointer_a | anchor_joint, offset=1)
+        supervised_ce(
+            "pointer_b_logits", teacher.pointer_b,
+            positions(RigTokenKindV6.CHAIN) | anchor_control, offset=1,
+        )
+        if mechanical_part_graph_qualified:
+            # The pointer-c distribution is the EXISTING trainable AXIS head.
+            # Part ordinals are learned only from independently admitted source
+            # group programs, never inferred from names or missing chain labels.
+            supervised_ce(
+                "pointer_c_logits",teacher.pointer_c,
+                positions(RigTokenKindV6.CHAIN),offset=1,
+            )
+        supervised_ce(
+            "control_kind_logits", teacher.aux_type_ids,
+            positions(RigTokenKindV6.CONTROL),
+        )
+        supervised_ce(
+            "constraint_operator_logits", teacher.aux_type_ids,
+            positions(RigTokenKindV6.CONSTRAINT),
+        )
+        supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
+        supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
+        frame_mask = positions(RigTokenKindV6.FRAME)
+        if bool(frame_mask.any()):
+            truth_frame = teacher.frame_6d[:, 1:][frame_mask]
+            truth_dof = teacher.dof_masks[:, 1:][frame_mask]
+            if (
+                not bool(torch.isfinite(truth_frame).all())
+                or not bool(torch.isfinite(truth_dof).all())
+                or bool(((truth_dof != 0) & (truth_dof != 1)).any())
+            ):
+                raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
+            losses["frame"] = F.smooth_l1_loss(logits_by_target["frame_6d"][frame_mask], truth_frame)
+            if frame_dof_qualified:
+                losses["dof"] = F.binary_cross_entropy_with_logits(
+                    logits_by_target["dof_logits"][frame_mask], truth_dof,
+                )
+        param_mask = positions(RigTokenKindV6.CONSTRAINT)
+        if bool(param_mask.any()):
+            truth = teacher.scalar_params[:, 1:][param_mask]
+            if not bool(torch.isfinite(truth).all()):
+                raise ValueError("AXIS_V6_TRAIN_CONSTRAINT_SCALAR_NONFINITE")
+            losses["constraint_scalars"] = F.smooth_l1_loss(
+                logits_by_target["scalar_params"][param_mask], truth,
+            )
+        total = sum(losses.values())
+        if not bool(torch.isfinite(total)):
+            raise ValueError("AXIS_V6_TRAIN_NONFINITE_OBJECTIVE")
+        return total, losses
+
+    clean_total, clean_parts = loss_from_logits(logits)
+    if student_coordinate_prefix_mix == 0.:
+        return clean_total, clean_parts
+
+    # Replace only coordinate payloads on already addressed JOINT events.
+    # Predicted kinds, parent/role pointers and PART ordinals cannot be used
+    # with these GT-indexed targets without a separate graph correspondence.
+    # One parallel prediction pass, not a genuine autoregressive rollout.
+    from dataclasses import replace
+    eligible = (
+        (teacher.kind_ids[:, 1:] == int(RigTokenKindV6.JOINT))
+        & teacher.attention_mask[:, 1:].bool()
+        & teacher.attention_mask[:, :-1].bool()
+        & ~body_forced_mask
+    )
+    if not bool(eligible.any()):
+        return clean_total, clean_parts
+    with torch.no_grad():
+        coords = conditioning.coord_indices.clone()
+        predicted = logits["coord_logits"][:, :-1].detach().argmax(dim=-1)
+        coords[:, 1:] = torch.where(eligible[..., None], predicted, coords[:, 1:])
+    student_conditioning = replace(conditioning, coord_indices=coords)
+    robust_total, robust_parts = loss_from_logits(model(scene_memory, student_conditioning))
+    mix = student_coordinate_prefix_mix
+    total = (1. - mix) * clean_total + mix * robust_total
+    parts = {key: (1. - mix) * value + mix * robust_parts[key]
+             for key, value in clean_parts.items()}
+    return total, parts
 
 
 def rotation_6d_to_basis_v6(value: Sequence[float]) -> tuple[tuple[float, float, float], ...]:

@@ -1,0 +1,46 @@
+{
+  "schema": "realsas.compiler_runtime_source_extension_seal.v22",
+  "sealed_on": "2026-11-25",
+  "prior_extension": {
+    "path": "canonical/COMPILER_RUNTIME_SOURCE_EXTENSION_SEAL_V21_20261111.json",
+    "git_blob_sha1": "4096dd63c5550c4e2cfb4088574b5f4bc8d3c0df",
+    "role": "IMMUTABLE_PRIOR_EXTENSION_PROVENANCE"
+  },
+  "authority": {
+    "extension_scope": "RSS_VNEXT_UV_PRESENTATION_AND_RAW_GRAPHICS_CAS_CONSUMER_SOURCE_INVENTORY_CLOSURE",
+    "historical_base_seal_mutated": false,
+    "prior_extension_mutated": false,
+    "product_pass_claimed": false,
+    "scientific_pass_claimed": false,
+    "runtime_role": "subordinate_deployment_consumer",
+    "subtree_closure": "ALL_REPOSITORY_BLOBS_UNDER_RUNTIME_REALSAS_CPP_AT_SEAL_TIME"
+  },
+  "replacements": [],
+  "additions": [
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp",
+      "size_bytes": 37172,
+      "git_blob_sha1": "8ffe0e5c981730c8e64e2ff2f787a1c777e1ce91",
+      "reason": "Seal existing UV presentation consumer bytes; no new runtime behavior or product claim."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp",
+      "size_bytes": 24829,
+      "git_blob_sha1": "2af897486e37784caf23904c13369e26da3ac5c2",
+      "reason": "Seal existing source/inferred/generated color and per-ray presentation implementation."
+    },
+    {
+      "path": "runtime/realsas_cpp/tests/rss_vnext_raw_graphics_cas_probe.cpp",
+      "size_bytes": 6807,
+      "git_blob_sha1": "54043542ec59d85d7f8500a9c8bf7c3a1519c01a",
+      "reason": "Seal existing raw graphics CAS probe bytes; no test result inferred from seal."
+    }
+  ],
+  "closure": {
+    "runtime_realsas_cpp_blob_count": 34,
+    "replacement_count": 0,
+    "addition_count": 3,
+    "resulting_sealed_blob_count": 34,
+    "unsealed_repository_blob_count_under_subtree": 0
+  }
+}

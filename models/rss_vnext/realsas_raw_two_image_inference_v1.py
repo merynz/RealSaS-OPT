@@ -65,6 +65,7 @@ def run_uncalibrated_two_image_neural_scene_v1(
     hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
     hybrid_signed_layer: RSSvNextSemanticLayerSpec | None = None,
     requested_auxiliary_labels: tuple[str,...] | None = None,
+    emit_open_pin_candidate: bool = False,
 ) -> RSSvNextUncalibratedNeuralSceneCandidateV1:
     """Decode two raw image files and actually run both learned stages.
 
@@ -196,6 +197,7 @@ def run_uncalibrated_two_image_neural_scene_v1(
             max_topology_tokens=max_topology_tokens,
             requested_auxiliary_labels=requested_auxiliary_labels,
             generate_controls=True,
+            **({"emit_open_pin_candidate":True} if emit_open_pin_candidate else {}),
         )
         if (
             native.stage_a_task_checkpoint_sha256!=neural_bundle.stage_a_receipt.checkpoint_sha256
@@ -235,6 +237,7 @@ def run_uncalibrated_two_image_neural_scene_v1(
             multiview_seed=multiview_seed,
             max_topology_tokens=max_topology_tokens,
             generate_controls=True,
+            **({"emit_open_pin_candidate":True} if emit_open_pin_candidate else {}),
             flexicubes_extractor=flexicubes_extractor,
             hybrid_open_policy=hybrid_open_policy,
             hybrid_signed_layer=hybrid_signed_layer,

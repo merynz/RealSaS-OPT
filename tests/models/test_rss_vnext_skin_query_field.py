@@ -239,3 +239,17 @@ def test_pieta_pair_feature_workspace_is_bounded():
     )
     assert 0<chunk<1024
     assert chunk*495*2*256*4<=MAX_SKIN_QUERY_PAIR_FEATURE_BYTES
+
+
+def test_logits_only_path_preserves_logits_and_gradients():
+    field=_query()
+    vh,xyz,nrm,joints,code,mask=_source_query_inputs()
+    normal=field(vh,xyz,joints,code,mask,vertex_normals=nrm)
+    logits=field(vh,xyz,joints,code,mask,vertex_normals=nrm,return_weights=False)
+    assert logits.weights is None
+    torch.testing.assert_close(normal.unnormalized_logits,logits.unnormalized_logits)
+    inputs=(vh,xyz,nrm,joints,code,*field.parameters())
+    a=torch.autograd.grad(normal.unnormalized_logits[:,:,0].square().sum(),inputs)
+    b=torch.autograd.grad(logits.unnormalized_logits[:,:,0].square().sum(),inputs)
+    for x,y in zip(a,b):
+        torch.testing.assert_close(x,y,atol=1.e-6,rtol=1.e-5)

@@ -194,3 +194,54 @@ def test_modified_teacher_surface_or_codec_cannot_enter_product_axis_training():
     receipt["surface_tensorization_hash"]="f"*64
     with pytest.raises(ValueError,match="UNADMITTED_TEACHER_OR_CONDITIONING_DRIFT"):
         _objective(model,source,teacher,receipt)
+
+
+def test_student_coordinate_prefix_preserves_source_addresses_and_trains():
+    from models.axis.rig_program_model_v6 import qualified_axis_rig_skin_sequence_loss_v6
+    axis = _product_axis()
+    seq = _teacher()
+    memory = torch.randn(1, 3, axis.config.scene_dim, requires_grad=True)
+    source_coords = seq.coord_indices.clone()
+    with torch.no_grad():
+        axis.coord_head.weight.zero_()
+        axis.coord_head.bias.zero_()
+        axis.coord_head.bias.view(3, axis.config.coord_bins)[:, 3] = 5.
+    seen = []
+    handle = axis.register_forward_pre_hook(lambda _, args: seen.append(args[1]))
+    kwargs = dict(tokens_per_joint=4, executable_constraint_operators=("IK",),
+                  control_intervention_qualified=False)
+    try:
+        loss, parts = qualified_axis_rig_skin_sequence_loss_v6(
+            axis, memory, seq, student_coordinate_prefix_mix=.25, **kwargs)
+    finally:
+        handle.remove()
+    assert len(seen) == 2
+    joint = seq.kind_ids == int(RigTokenKindV6.JOINT)
+    assert torch.equal(seq.coord_indices, source_coords)
+    assert (seen[1].coord_indices[joint] == 3).all()
+    assert torch.equal(seen[1].coord_indices[~joint], source_coords[~joint])
+    for key in vars(seq):
+        if key != "coord_indices":
+            assert torch.equal(getattr(seen[1], key), getattr(seq, key))
+    assert torch.isfinite(loss)
+    torch.testing.assert_close(loss, sum(parts.values()))
+    loss.backward()
+    assert axis.coord_head.bias.grad is not None
+    assert axis.coord_head.bias.grad.abs().sum() > 0
+    assert memory.grad is not None and torch.isfinite(memory.grad).all()
+
+
+def test_student_coordinate_prefix_zero_is_single_forward():
+    from models.axis.rig_program_model_v6 import qualified_axis_rig_skin_sequence_loss_v6
+    axis = _product_axis()
+    seq = _teacher()
+    calls = []
+    handle = axis.register_forward_pre_hook(lambda _, args: calls.append(args[1]))
+    try:
+        qualified_axis_rig_skin_sequence_loss_v6(
+            axis, torch.randn(1, 2, axis.config.scene_dim), seq,
+            tokens_per_joint=4, executable_constraint_operators=("IK",),
+            control_intervention_qualified=False, student_coordinate_prefix_mix=0.)
+    finally:
+        handle.remove()
+    assert len(calls) == 1

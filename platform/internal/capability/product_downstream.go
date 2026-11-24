@@ -61,6 +61,7 @@ func (ProductMechanicsProvider) Capabilities(context.Context) ([]Descriptor, err
 	metadata["auxiliary_outputs"] = []any{
 		map[string]any{"role": "mechanics_intervention_court", "artifact_type": "RealSaS.MechanicsInterventionCourt", "schema_version": "v1"},
 		map[string]any{"role": "mechanics_dynamic_integrity_court", "artifact_type": "RealSaS.MechanicsDynamicIntegrityCourt", "schema_version": "v1"},
+		map[string]any{"role": "mechanics_neural_attachment_replay", "artifact_type": "RealSaS.MechanicsNeuralAttachmentReplay", "schema_version": "v1"},
 	}
 	metadata["dynamic_integrity_policy"] = map[string]any{
 		"enabled":                 true,

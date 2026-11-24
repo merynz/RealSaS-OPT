@@ -173,3 +173,48 @@ def test_training_resume_state_dict_reproduces_outputs():
     clone.load_state_dict(net.state_dict(), strict=True)
     after = clone(img, cam).state.geometry["field"]
     assert torch.allclose(before, after, atol=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["DOT_PRODUCT_BASELINE","POINT_QUERY_CROSS_ATTENTION"])
+def test_free_running_skin_forward_uses_emitted_ids_not_rescore_argmax(mode):
+    cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode=mode)
+    net=model(cfg).eval()
+    seq=sequence_two_joints()
+    skin_pos=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE))[0]
+    joint_pos=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+    vocab=cfg.axis_config().skin_vocab_size
+    # Deliberately differ from re-score logits. No actual teacher input:
+    # this fixture represents an already emitted event stream.
+    ids=torch.tensor([0]*cfg.skin_tokens_per_joint+
+                     [vocab-1]*cfg.skin_tokens_per_joint)
+    seq.skin_code_ids[0,skin_pos]=ids
+    n=6
+    h=torch.randn(1,n,cfg.iris.local_feature_dim)
+    xyz=torch.randn(1,n,3).clamp(-1.,1.)
+    normals=torch.nn.functional.normalize(torch.randn_like(xyz),dim=-1)
+    hidden=torch.randn(1,seq.kind_ids.shape[1],cfg.control_hidden_dim)
+    logits=torch.zeros(1,seq.kind_ids.shape[1],vocab)
+    logits[...,vocab//2]=1.
+    logits.requires_grad_()
+    emitted,_,_,dense=net.mira(h,xyz,hidden,logits,seq,
+        vertex_normals=normals,return_dense_weights=True,use_emitted_skin_codes=True)
+    replay=net.mira.decode_discrete_skin_v1(
+        h,xyz,hidden[:,joint_pos-1],ids.reshape(1,2,cfg.skin_tokens_per_joint),
+        vertex_normals=normals,
+    )
+    torch.testing.assert_close(emitted,replay,atol=1.e-6,rtol=1.e-5)
+    # A nonconstant dense loss tests STE through the re-score logits even
+    # when the hard forward follows a different emitted code.
+    (dense[...,0]-.8).square().mean().backward()
+    assert logits.grad is not None and bool(torch.isfinite(logits.grad).all())
+    assert bool((logits.grad[:,skin_pos-1].abs()>0).any())
+    assert not bool((logits.grad[:,skin_pos[-1]].abs()>0).any())
+    with torch.no_grad():
+        teacher_forced,_,_=net.mira(h,xyz,hidden,logits,seq,vertex_normals=normals)
+        changed=replace(seq,skin_code_ids=seq.skin_code_ids.clone())
+        changed.skin_code_ids[0,skin_pos]=vocab//2
+        other,_,_=net.mira(h,xyz,hidden,logits,changed,vertex_normals=normals)
+        torch.testing.assert_close(teacher_forced,other,atol=0.,rtol=0.)
+    seq.skin_code_ids[0,skin_pos[0]]=-1
+    with pytest.raises(ValueError,match="EMITTED_CODE_ADDRESS"):
+        net.mira(h,xyz,hidden,logits,seq,vertex_normals=normals,use_emitted_skin_codes=True)

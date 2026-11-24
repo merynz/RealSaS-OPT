@@ -61,8 +61,16 @@ class TinyDCodecTrainer:
         return "D_WEIGHTS_EXPORTED"
 
 
+from models.rss_vnext.training_engine import RSSvNextStructuralTrainer
+
+
 class TinyEStructuralTrainer:
+    _assert_accumulation_boundary_v1=RSSvNextStructuralTrainer._assert_accumulation_boundary_v1
     def __init__(self, step=0):
+        # Legacy resume-only fixture, not component-field training admission.
+        self.model=SimpleNamespace(cfg=SimpleNamespace(component_signed_field_enabled=False))
+        self._accumulation_in_progress=False
+        self._accumulation_failed=False
         self.global_step=step
         self.optimizer=SimpleNamespace(state={})
         self.objective_policy_sha256=OBJECTIVE
@@ -292,6 +300,10 @@ def test_structural_resume_remaining_only_and_finished_handoff(monkeypatch,tmp_p
         resume_sampler_cursor=11,
     )
     assert calls==[3] and report[0]["step"]==7
+    restored.trainer._accumulation_failed=True
+    with pytest.raises(RuntimeError,match="ACCUMULATION_RESTORE_REQUIRED"):
+        export_real_pilot_structural_e_handoff_v1(restored,path=tmp_path/"invalid-e.pt")
+    restored.trainer._accumulation_failed=False
     assert export_real_pilot_structural_e_handoff_v1(
         restored,path=tmp_path/"next-e.pt",
     )=="E_WEIGHTS_EXPORTED"

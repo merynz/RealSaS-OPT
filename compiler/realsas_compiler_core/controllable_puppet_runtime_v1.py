@@ -221,6 +221,9 @@ class PuppetRuntimeFrameV1:
     socket_source_contact_qualified: bool = False
     xpbd_secondary_state: XPBDSecondaryStateV1 | None = None
     xpbd_surface_state: XPBDSurfaceStateV1 | None = None
+    rigid_socket_residuals: Mapping[str,float] = field(default_factory=dict)
+    articulated_root_residuals: Mapping[str,float] = field(default_factory=dict)
+    candidate_pin_residuals: Mapping[str,float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -273,6 +276,212 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_domain: XPBDSurfaceDomainV1 | None = None
         self._xpbd_surface_policy: XPBDSurfacePolicyV1 | None = None
         self._xpbd_surface_state: XPBDSurfaceStateV1 | None = None
+        self._source_pin_activation=None
+        self._candidate_pin_activation=None
+        self._rigid_socket_activations={}
+        self._articulated_root_activations={}
+        self._attachment_program=None
+
+    def _attachment_protected_vertices(self,prepared=None):
+        rigid=list(self._rigid_socket_activations.values())
+        articulated=list(self._articulated_root_activations.values())
+        if prepared is not None:
+            if prepared.mode=="RIGID_SOCKET":
+                rigid.append(prepared)
+            elif prepared.mode=="ARTICULATED_ROOT":
+                articulated.append(prepared)
+            else:
+                raise QualificationError("PUPPET_ATTACHMENT_MODE_INVALID")
+        protected={v for p in rigid for v in p.checked_vertex_ids}
+        for p in articulated:
+            protected.update(p.held_vertex_ids)
+            protected.update(self.bundle.mesh.faces[p.declaration.holder_face_index])
+        if self._candidate_pin_activation is not None:
+            p=self._candidate_pin_activation
+            protected.update(p.domain.pinned_vertex_ids)
+            protected.update(self.bundle.mesh.faces[p.holder_face_index])
+        return protected
+
+    def _check_attachment_physics_overlap(self,*,prepared=None,surface=None,secondary=None):
+        protected=self._attachment_protected_vertices(prepared)
+        if surface is not None and protected.intersection(surface.dynamic_vertex_ids):
+            raise QualificationError("PUPPET_ATTACHMENT_SURFACE_DOUBLE_OWNERSHIP")
+        if secondary is not None and protected.intersection(
+            v for region in secondary.regions for v in region.skinned_vertex_ids
+        ):
+            raise QualificationError("PUPPET_ATTACHMENT_SECONDARY_DOUBLE_OWNERSHIP")
+
+    def _validate_attachment_activation_edge(self,declaration):
+        edges=[p.declaration for p in (*self._rigid_socket_activations.values(),
+                                      *self._articulated_root_activations.values())]
+        if self._candidate_pin_activation is not None:
+            edges.append(self._candidate_pin_activation.declaration)
+        if any(x.attachment_id==declaration.attachment_id or
+               x.held_component_id==declaration.held_component_id for x in edges):
+            raise QualificationError("PUPPET_ATTACHMENT_MULTIPLE_HOLDERS_OR_ID")
+        if (self._source_pin_activation is not None and
+            self._source_pin_activation.canonical_component_id==declaration.held_component_id):
+            raise QualificationError("PUPPET_ATTACHMENT_MODE_DOUBLE_OWNERSHIP")
+        graph={x.held_component_id:x.holder_component_id for x in (*edges,declaration)}
+        for start in graph:
+            seen=set()
+            while start in graph:
+                if start in seen:
+                    raise QualificationError("PUPPET_ATTACHMENT_CYCLE")
+                seen.add(start);start=graph[start]
+
+    def enable_source_qualified_articulated_root(self,*,declaration,
+            trusted_contact_registry:Mapping,host_probe,auxiliary_probe):
+        from .mechanics_articulated_root_authority_v1 import prepare_articulated_root_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_ARTICULATED_ROOT_MECHANICS_REQUIRED")
+        prepared=prepare_articulated_root_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,trusted_contact_registry=trusted_contact_registry,
+            host_probe=host_probe,auxiliary_probe=auxiliary_probe)
+        return self._activate_prepared_articulated_root_v1(prepared)
+
+    def enable_candidate_articulated_root(self,*,declaration,rig_receipt,skin_receipt,
+            host_probe,auxiliary_probe):
+        from .mechanics_articulated_root_authority_v1 import prepare_candidate_articulated_root_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_ARTICULATED_ROOT_MECHANICS_REQUIRED")
+        prepared=prepare_candidate_articulated_root_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,rig_receipt=rig_receipt,skin_receipt=skin_receipt,
+            host_probe=host_probe,auxiliary_probe=auxiliary_probe)
+        return self._activate_prepared_articulated_root_v1(prepared)
+
+    def _activate_prepared_articulated_root_v1(self,prepared):
+        declaration=prepared.declaration
+        self._validate_attachment_activation_edge(declaration)
+        self._check_attachment_physics_overlap(prepared=prepared,
+            surface=self._xpbd_surface_domain,secondary=self._xpbd_domain)
+        # Recheck the CURRENT solved pose on a shallow session fork; frame()
+        # only commits immutable temporal states to that fork on success.
+        from copy import copy
+        staged=copy(self)
+        staged._articulated_root_activations={**self._articulated_root_activations,
+                                     declaration.attachment_id:prepared}
+        staged.frame()
+        self._articulated_root_activations[declaration.attachment_id]=prepared
+        self._attachment_program=None
+        return prepared
+
+    def disable_source_qualified_articulated_root(self,attachment_id:str):
+        if attachment_id not in self._articulated_root_activations:
+            raise QualificationError("PUPPET_ARTICULATED_ROOT_NOT_ACTIVE")
+        del self._articulated_root_activations[attachment_id]
+        self._attachment_program=None
+
+    def enable_source_qualified_rigid_socket(self,*,declaration,trusted_contact_registry:Mapping):
+        """Explicit runtime activation; never repair or overwrite MIRA skin."""
+        from .mechanics_rigid_socket_authority_v1 import prepare_rigid_socket_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_RIGID_SOCKET_MECHANICS_REQUIRED")
+        prepared=prepare_rigid_socket_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,trusted_contact_registry=trusted_contact_registry)
+        return self._activate_prepared_rigid_socket_v1(prepared)
+
+    def enable_candidate_rigid_socket(self,*,declaration,rig_receipt,skin_receipt):
+        """Explicit editor/compiler choice; never claims source contact."""
+        from .mechanics_rigid_socket_authority_v1 import prepare_candidate_rigid_socket_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_RIGID_SOCKET_MECHANICS_REQUIRED")
+        prepared=prepare_candidate_rigid_socket_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,rig_receipt=rig_receipt,skin_receipt=skin_receipt)
+        return self._activate_prepared_rigid_socket_v1(prepared)
+
+    def _activate_prepared_rigid_socket_v1(self,prepared):
+        declaration=prepared.declaration
+        self._validate_attachment_activation_edge(declaration)
+        self._check_attachment_physics_overlap(prepared=prepared,
+            surface=self._xpbd_surface_domain,secondary=self._xpbd_domain)
+        # Recheck the CURRENT solved pose before committing activation.
+        from copy import copy
+        staged=copy(self)
+        staged._rigid_socket_activations={**self._rigid_socket_activations,
+                                     declaration.attachment_id:prepared}
+        staged.frame()
+        self._rigid_socket_activations[declaration.attachment_id]=prepared
+        self._attachment_program=None
+        return prepared
+
+    def disable_source_qualified_rigid_socket(self,attachment_id:str):
+        if attachment_id not in self._rigid_socket_activations:
+            raise QualificationError("PUPPET_RIGID_SOCKET_NOT_ACTIVE")
+        del self._rigid_socket_activations[attachment_id]
+        self._attachment_program=None
+
+    @property
+    def source_pin_activation(self):
+        """Current source-qualified activation, distinct from generic XPBD."""
+        return self._source_pin_activation
+
+    def enable_source_qualified_open_surface(
+        self, *, program, trusted_native_pin_registry: Mapping,
+        trusted_compiler_transport_registry: Mapping,
+        policy: XPBDSurfacePolicyV1,
+    ):
+        """Explicitly activate a verified native pin program on this bundle.
+
+        Re-run the source and transport courts here rather than accepting a
+        caller-constructed activation object. Generic XPBD remains a separate
+        artist-declared route, with no source authority. Policy parameters
+        are explicitly supplied by the caller, not inferred from pin truth.
+        """
+        from .mechanics_source_qualified_surface_pin_v1 import (
+            prepare_source_qualified_open_surface_xpbd_v1,
+        )
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_XPBD_SURFACE_MECHANICS_REQUIRED")
+        activation=prepare_source_qualified_open_surface_xpbd_v1(
+            mesh=self.bundle.mesh,rig=self.bundle.rig,skin=self.bundle.skin,
+            mechanics=self.bundle.mechanics,program=program,
+            trusted_native_pin_registry=trusted_native_pin_registry,
+            trusted_compiler_transport_registry=trusted_compiler_transport_registry,
+        )
+        if any(p.declaration.held_component_id==activation.canonical_component_id
+               for p in (*self._rigid_socket_activations.values(),
+                         *self._articulated_root_activations.values())):
+            raise QualificationError("PUPPET_ATTACHMENT_MODE_DOUBLE_OWNERSHIP")
+        if not isinstance(policy,XPBDSurfacePolicyV1) or policy.domain_hash!=activation.domain.domain_hash:
+            raise QualificationError("PUPPET_SOURCE_PIN_POLICY_DOMAIN_DRIFT")
+        # Existing runtime requalifies the domain, enforces disjoint
+        # physics ownership and runs initialization before changing state.
+        self.enable_declared_xpbd_surface(activation.domain,policy)
+        self._source_pin_activation=activation
+        self._attachment_program=None
+        return activation
+
+    @property
+    def candidate_pin_activation(self):
+        return self._candidate_pin_activation
+
+    def enable_candidate_open_surface(self,*,declaration,rig_receipt,skin_receipt,host_probe,policy):
+        from .mechanics_candidate_open_pin_v1 import prepare_candidate_open_pin_v1
+        if self.bundle.mechanics is None or self._xpbd_surface_domain is not None:
+            raise QualificationError("PUPPET_CANDIDATE_PIN_CLEAN_SURFACE_REQUIRED")
+        prepared=prepare_candidate_open_pin_v1(self.bundle.mesh,self.bundle.rig,self.bundle.skin,
+            self.bundle.mechanics,declaration=declaration,rig_receipt=rig_receipt,
+            skin_receipt=skin_receipt,host_probe=host_probe)
+        self._validate_attachment_activation_edge(declaration)
+        if not isinstance(policy,XPBDSurfacePolicyV1) or policy.domain_hash!=prepared.domain.domain_hash:
+            raise QualificationError("PUPPET_CANDIDATE_PIN_POLICY_DOMAIN")
+        from copy import copy
+        stage=copy(self)
+        stage.enable_declared_xpbd_surface(prepared.domain,policy)
+        stage._candidate_pin_activation=prepared
+        stage._check_attachment_physics_overlap(secondary=stage._xpbd_domain)
+        stage.frame()
+        self._xpbd_surface_domain=stage._xpbd_surface_domain
+        self._xpbd_surface_policy=stage._xpbd_surface_policy
+        self._xpbd_surface_state=stage._xpbd_surface_state
+        self._candidate_pin_activation=prepared
+        self._attachment_program=None
+        return prepared
 
     def enable_declared_xpbd_surface(
         self, domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1,
@@ -283,6 +492,7 @@ class ControllablePuppetSessionV1:
             self.bundle.mesh,self.bundle.rig,self.bundle.skin,
             self.bundle.mechanics,domain,
         )
+        self._check_attachment_physics_overlap(surface=domain)
         if self._xpbd_domain is not None:
             active_joint_vertices={
                 vid for region in self._xpbd_domain.regions
@@ -290,12 +500,18 @@ class ControllablePuppetSessionV1:
             }
             if set(domain.dynamic_vertex_ids) & active_joint_vertices:
                 raise QualificationError("PUPPET_XPBD_SURFACE_DOUBLE_OWNERSHIP")
-        primary=solve_control_pose_v1(
-            self.bundle.rig, tuple(self.control_states.values()),
-        )
-        base=deform_mesh_lbs_v1(
-            self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary,
-        )
+        primary,base=self._solve_primary_v1()
+        if self._xpbd_policy is not None:
+            if self._xpbd_domain is None:
+                raise QualificationError("PUPPET_XPBD_DOMAIN_REQUIRED")
+            snapshot=step_declared_xpbd_secondary_v1(
+                self.bundle.rig,primary,self._xpbd_domain,self._xpbd_policy,
+                previous_state=self._xpbd_state)
+            if snapshot.status not in ("INITIALIZED_XPBD_UNSIMULATED","SNAPSHOT_XPBD_NO_STEP"):
+                raise QualificationError("PUPPET_XPBD_SURFACE_JOINT_SNAPSHOT_INVALID")
+            primary=snapshot.pose
+            base=deform_mesh_lbs_v1(
+                self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary)
         initial=step_declared_xpbd_surface_v1(
             self.bundle.mesh,base,domain,policy,
             joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(
@@ -307,11 +523,17 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_domain=domain
         self._xpbd_surface_policy=policy
         self._xpbd_surface_state=None
+        self._source_pin_activation=None
+        self._candidate_pin_activation=None
+        self._attachment_program=None
 
     def disable_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_domain=None
         self._xpbd_surface_policy=None
         self._xpbd_surface_state=None
+        self._source_pin_activation=None
+        self._candidate_pin_activation=None
+        self._attachment_program=None
 
     def reset_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_state=None
@@ -325,25 +547,7 @@ class ControllablePuppetSessionV1:
         if self._xpbd_surface_domain is None or self._xpbd_surface_policy is None:
             raise QualificationError("PUPPET_XPBD_SURFACE_POLICY_REQUIRED_FOR_RESTORE")
         decoded=xpbd_surface_state_from_dict_v1(payload)
-        if self._mechanics_solver_mode=="DECLARED_MULTI_GOAL_V1":
-            if self.bundle.mechanics is None:
-                raise QualificationError("PUPPET_XPBD_SURFACE_MECHANICS_REQUIRED")
-            evaluated=evaluate_mechanics_intervention_frame_v1(
-                self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
-                overrides=tuple(self.control_states.values()),
-                solver_mode="DECLARED_MULTI_GOAL_V1",
-                pinned_contact_control_ids=self._pinned_contact_control_ids,
-                pinned_world_targets=self._pinned_world_targets,
-                multi_goal_jacobian_mode="ANALYTIC_RESEARCH_V1",
-                max_allowed_constraint_residual=1e-3,
-            )
-            if evaluated.status!="PASS_MECHANICS_BEHAVIORAL_COURT":
-                raise QualificationError("PUPPET_XPBD_SURFACE_PRIMARY_UNQUALIFIED")
-            pose=evaluated.pose
-        else:
-            pose=solve_control_pose_v1(
-                self.bundle.rig,tuple(self.control_states.values()),
-            )
+        pose,_=self._solve_primary_v1()
         if self._xpbd_policy is not None:
             if self._xpbd_domain is None or self._xpbd_state is None:
                 raise QualificationError("PUPPET_XPBD_SURFACE_JOINT_STATE_REQUIRED")
@@ -366,6 +570,14 @@ class ControllablePuppetSessionV1:
         )
         if snapshot.status!="SNAPSHOT_XPBD_SURFACE_NO_STEP":
             raise QualificationError("PUPPET_XPBD_SURFACE_RESTORE_UNQUALIFIED")
+        if snapshot.state!=decoded:
+            raise QualificationError("PUPPET_XPBD_SURFACE_RESTORE_REPLAY_DRIFT")
+        # A restored state must also survive the actual attachment and
+        # graphics courts, before the live session is modified.
+        from copy import copy
+        staged=copy(self)
+        staged._xpbd_surface_state=decoded
+        staged.frame()
         self._xpbd_surface_state=decoded
 
     def enable_declared_xpbd_secondary(
@@ -395,6 +607,7 @@ class ControllablePuppetSessionV1:
             self.bundle.mesh, self.bundle.rig, self.bundle.skin,
             self.bundle.mechanics, domain,
         )
+        self._check_attachment_physics_overlap(secondary=domain)
         if self._xpbd_surface_domain is not None:
             selected_joint_vertices={
                 vid for region in domain.regions
@@ -403,9 +616,7 @@ class ControllablePuppetSessionV1:
             if set(self._xpbd_surface_domain.dynamic_vertex_ids) & selected_joint_vertices:
                 raise QualificationError("PUPPET_XPBD_SURFACE_DOUBLE_OWNERSHIP")
         # Do not change selected policy/state unless initial admission passed.
-        primary = solve_control_pose_v1(
-            self.bundle.rig, tuple(self.control_states.values()),
-        )
+        primary,_=self._solve_primary_v1()
         checked = step_declared_xpbd_secondary_v1(
             self.bundle.rig, primary, domain, policy,
         )
@@ -435,15 +646,19 @@ class ControllablePuppetSessionV1:
         # A read-only replay of the CURRENT primary pose is the admission
         # gate. Restoring after changing controls, rig/skin or runtime policy
         # is forbidden; no heuristic velocity/spring state is invented.
-        primary=solve_control_pose_v1(
-            self.bundle.rig, tuple(self.control_states.values()),
-        )
+        primary,_=self._solve_primary_v1()
         snapshot=step_declared_xpbd_secondary_v1(
             self.bundle.rig, primary, self._xpbd_domain, self._xpbd_policy,
             previous_state=state,
         )
         if snapshot.status != "SNAPSHOT_XPBD_NO_STEP":
             raise QualificationError("PUPPET_XPBD_RESTORE_NOT_A_SNAPSHOT")
+        if snapshot.state!=state:
+            raise QualificationError("PUPPET_XPBD_RESTORE_REPLAY_DRIFT")
+        from copy import copy
+        staged=copy(self)
+        staged._xpbd_state=state
+        staged.frame()
         self._xpbd_state=state
 
     def enable_declared_multi_goal(
@@ -581,7 +796,8 @@ class ControllablePuppetSessionV1:
                 raise QualificationError("PUPPET_RUNTIME_ATTACHMENT_NOT_BOUND_IN_ALL_VIEWS")
         self.active_attachments[slot_id] = attachment_id
 
-    def frame(self, *, dt_seconds: float | None = None) -> PuppetRuntimeFrameV1:
+    def _solve_primary_v1(self):
+        """One selected primary solver for frames, admission and restore."""
         if self._mechanics_solver_mode == "DECLARED_MULTI_GOAL_V1":
             if self.bundle.mechanics is None:
                 raise QualificationError("PUPPET_RUNTIME_MULTI_GOAL_MECHANICS_PARENT_REQUIRED")
@@ -608,14 +824,14 @@ class ControllablePuppetSessionV1:
             deform = deform_mesh_lbs_v1(
                 self.bundle.mesh, self.bundle.rig, self.bundle.skin, pose,
             )
+        return pose,deform
+
+    def frame(self, *, dt_seconds: float | None = None) -> PuppetRuntimeFrameV1:
+        pose,deform=self._solve_primary_v1()
         xpbd_next_state = self._xpbd_state
         if self._xpbd_policy is not None:
             if self._xpbd_domain is None:
                 raise QualificationError("PUPPET_XPBD_DOMAIN_REQUIRED")
-            if self._mechanics_solver_mode == "DECLARED_MULTI_GOAL_V1" and (
-                executed.status != "PASS_MECHANICS_BEHAVIORAL_COURT"
-            ):
-                raise QualificationError("PUPPET_XPBD_UNQUALIFIED_PRIMARY")
             xpbd = step_declared_xpbd_secondary_v1(
                 self.bundle.rig, pose, self._xpbd_domain,
                 self._xpbd_policy,
@@ -664,6 +880,27 @@ class ControllablePuppetSessionV1:
             v.canonical_mesh_vertex_id for v in self.bundle.mesh.vertices
         ):
             raise QualificationError("PUPPET_RUNTIME_DEFORM_VERTEX_ID_DRIFT")
+        rigid_socket_residuals={}
+        if self._rigid_socket_activations:
+            from .mechanics_rigid_socket_authority_v1 import verify_rigid_socket_frame_v1
+            for key,prepared in self._rigid_socket_activations.items():
+                rigid_socket_residuals[key]=verify_rigid_socket_frame_v1(
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared,
+                    control_state=tuple(self.control_states.values()))
+        articulated_root_residuals={}
+        if self._articulated_root_activations:
+            from .mechanics_articulated_root_authority_v1 import verify_articulated_root_frame_v1
+            for key,prepared in self._articulated_root_activations.items():
+                articulated_root_residuals[key]=verify_articulated_root_frame_v1(
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared,
+                    control_state=tuple(self.control_states.values()))
+        candidate_pin_residuals={}
+        if self._candidate_pin_activation is not None:
+            from .mechanics_candidate_open_pin_v1 import verify_candidate_open_pin_frame_v1
+            p=self._candidate_pin_activation
+            candidate_pin_residuals[p.declaration.attachment_id]=verify_candidate_open_pin_frame_v1(
+                self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,p,
+                control_state=tuple(self.control_states.values()))
         frame = RuntimeV3FrameComposition(
             view_id=self.view_id,
             draw_order_slot_ids=tuple(
@@ -776,6 +1013,9 @@ class ControllablePuppetSessionV1:
             socket_view_positions=socket_view,
             xpbd_secondary_state=xpbd_next_state,
             xpbd_surface_state=surface_next_state,
+            rigid_socket_residuals=rigid_socket_residuals,
+            articulated_root_residuals=articulated_root_residuals,
+            candidate_pin_residuals=candidate_pin_residuals,
         )
         # Only commit temporal state after all canonical Graphics/Playback
         # projection and composition checks have succeeded.

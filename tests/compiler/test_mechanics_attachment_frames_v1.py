@@ -141,3 +141,63 @@ def test_runtime_orientation_requirement_is_real_fail_not_automatically_rotated_
     assert frame.attachment_frames.max_target_angular_residual_rad>1.5
     # This is an evaluator, never a disguised IK orientation optimizer:
     assert frame.attachment_frames.metadata["orientation_ik_solver_executed"] is False
+
+
+def test_control_parent_socket_frame_agrees_with_studio_position():
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import solve_attachment_socket_world_v1
+    _,rig,_,_=_case()
+    anchor=replace(rig.attachment_anchors[0],parent_canonical_joint_id=None,
+                   parent_canonical_control_id="A_HANDLE",metadata={})
+    rig=replace(rig,attachment_anchors=(anchor,))
+    state=(ControlTransformIRV1("A_HANDLE",translation=(.2,.3,0.),
+                               scale=(2.,1.,1.)),)
+    pose=solve_control_pose_v1(rig,state)
+    result=evaluate_attachment_world_frames_v1(rig,pose,control_state=state)
+    studio=solve_attachment_socket_world_v1(rig,pose,state)
+    assert result.frames[0].parent_canonical_control_id=="A_HANDLE"
+    assert np.allclose(result.frames[0].world_P,studio["GRIP:0"])
+    assert result.frames[0].orientation_authority=="PARENT_ORIENTATION_ONLY_NOT_AUTHORED_GRIP"
+
+
+def test_scaled_joint_parent_socket_frame_agrees_with_studio_position():
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import solve_attachment_socket_world_v1
+    _,rig,_,_=_case()
+    rig=replace(rig,attachment_anchors=(replace(rig.attachment_anchors[0],metadata={}),))
+    pose=solve_control_pose_v1(rig,())
+    pose=replace(pose,joints=tuple(replace(j,scale=(2.,1.,1.))
+        if j.canonical_joint_id=="BASE" else j for j in pose.joints))
+    result=evaluate_attachment_world_frames_v1(rig,pose)
+    assert np.allclose(result.frames[0].world_P,solve_attachment_socket_world_v1(rig,pose)["GRIP:0"])
+
+
+def test_control_joint_transport_compares_bind_to_pose_not_parent_origins():
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import (
+        verify_attachment_host_transport_v1,
+    )
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import CanonicalRigControlIRV2
+    _,rig,_,_=_case()
+    host=next(j for j in rig.joints if j.canonical_joint_id=="BASE")
+    origin=np.asarray(host.P)
+    control=CanonicalRigControlIRV2("SOCKET","SOCKET_CONTROL",("BASE",),None,
+                                   tuple(origin+np.asarray((.5,0.,0.))),"PC")
+    anchor=replace(rig.attachment_anchors[0],parent_canonical_joint_id=None,
+                   parent_canonical_control_id="SOCKET",local_P=(0.,.2,0.),metadata={})
+    rig=replace(rig,controls=(control,),constraints=(),attachment_anchors=(anchor,))
+    state=(ControlTransformIRV1("SOCKET",translation=(.2,.3,0.),
+                               rotation_quat_wxyz=(2**-.5,0.,0.,2**-.5)),)
+    pose=solve_control_pose_v1(rig,state)
+    args=dict(anchor_id="GRIP:0",host_joint_id="BASE",length_tolerance=1.e-6)
+    bind=verify_attachment_host_transport_v1(rig,pose,control_state=state,**args)
+    np.testing.assert_allclose(bind,origin+(.5,.2,0.))
+    with pytest.raises(QualificationError,match="CONTROL_STATE_REQUIRED"):
+        verify_attachment_host_transport_v1(rig,pose,control_state=None,**args)
+    drift=replace(pose,joints=tuple(replace(j,solved_P=tuple(np.asarray(j.solved_P)+(.01,0.,0.)))
+                if j.canonical_joint_id=="BASE" else j for j in pose.joints))
+    with pytest.raises(QualificationError,match="CONTROL_JOINT_DRIFT"):
+        verify_attachment_host_transport_v1(rig,drift,control_state=state,**args)
+    # A joint rotating around the coincident socket point can preserve that
+    # point but not the rigid transport. Basis disagreement still rejects.
+    drift=replace(pose,joints=tuple(replace(j,rotation_basis=I)
+                if j.canonical_joint_id=="BASE" else j for j in pose.joints))
+    with pytest.raises(QualificationError,match="CONTROL_JOINT_DRIFT"):
+        verify_attachment_host_transport_v1(rig,drift,control_state=state,**args)

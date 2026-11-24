@@ -15,6 +15,7 @@ on:
     types: [opened, reopened, ready_for_review]
     branches: [main]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - "runtime/realsas_cpp/**"
       - "compiler/realsas_compiler_core/playback_runtime_v4.py"
       - "tests/compiler/test_playback_runtime_v4_contract_v1.py"

@@ -51,7 +51,9 @@
     "no_stale_run_acceptance": true,
     "max_automatic_sync_workflows_in_rss_vnext_court": 10,
     "per_workflow_pr_concurrency_cancel": true,
-    "do_not_start_full_court_per_intermediate_commit": true
+    "do_not_start_full_court_per_intermediate_commit": true,
+    "explicit_full_court_request_path": "canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json",
+    "explicit_full_court_request_semantics": "Intentional changed request file triggers all path-filtered governed PR checks on their existing event types; no new synchronize triggers. Request carries intent only, not admission. Reopen or ready event required for full court."
   },
   "gc": {
     "owner": "tools/platform_cache_gc.py",

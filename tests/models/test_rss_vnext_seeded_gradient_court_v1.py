@@ -292,3 +292,32 @@ def test_neural_open_pin_editor_preview_uses_exact_compiler_mstar_identity(
 ):
     from tests.models import test_rss_vnext_neural_open_pin_editor_review_v1 as court
     getattr(court,test_name)()
+
+
+def test_native_r3_gradient_partition_measures_nested_terms_once():
+    from types import SimpleNamespace
+    from models.rss_vnext.native_source_skin_field_v1 import native_r3_gradient_partition_v1
+    x=torch.tensor(2.,requires_grad=True)
+    base=x.square()
+    rollout=-x
+    pose=3*x
+    weights=SimpleNamespace(source_r3_skin=2.,native_rollout_skin=.1,
+                            native_rollout_pose=.2,native_authored_pose=0.)
+    total=base+.1*rollout+.2*pose
+    parts={"native_base_skin":base,"native_rollout_skin":rollout,
+           "native_rollout_pose":pose,"rollout_attempted":1}
+    observed=native_r3_gradient_partition_v1(total,parts,weights)
+    assert set(observed)=={"native_base_skin","native_rollout_skin","native_rollout_pose"}
+    grad=sum(torch.autograd.grad(v*c,x,retain_graph=True)[0] for v,c in observed.values())
+    torch.testing.assert_close(grad,torch.autograd.grad(total*2.,x)[0])
+
+
+def test_native_r3_gradient_partition_rejects_unaccounted_objective():
+    from types import SimpleNamespace
+    from models.rss_vnext.native_source_skin_field_v1 import native_r3_gradient_partition_v1
+    x=torch.tensor(2.,requires_grad=True)
+    weights=SimpleNamespace(source_r3_skin=1.,native_rollout_skin=.1,
+                            native_rollout_pose=0.,native_authored_pose=0.)
+    with pytest.raises(ValueError,match="PARTITION_DRIFT"):
+        native_r3_gradient_partition_v1(x+1,{"native_base_skin":x},weights)
+    assert set(native_r3_gradient_partition_v1(x,{"native_base_skin":x},weights))=={"native_base_skin"}

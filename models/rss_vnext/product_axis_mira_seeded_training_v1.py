@@ -36,6 +36,10 @@ from .seeded_pose_consequence_objective_v1 import (
     exact_m_qualified_pose_strain_v1,
 )
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
+from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
+from .skin_surface_measure_loss_v1 import (
+    surface_distribution_reduce_v1, surface_skin_smooth_l1_v1,
+)
 from .teacher_addressed_student_pivot_fk_v1 import (
     StudentPivotFKResultV1, teacher_addressed_student_pivot_fk_v1,
 )
@@ -83,18 +87,30 @@ class ProductSeededAXISMIRAWeightsV1:
     humanoid_aux_part_category: float = 0.  # native class -> causal CHAIN/PART
     profiled_skin: float = 0.  # opt-in fixed-native-matrix convex profile
     student_pivot_fk: float = 0.  # opt-in teacher-addressed student pivot consequence
+    native_authored_pose: float = 0.  # real source pose inside indexed R3 loss
+    axis_student_coordinate_prefix_mix: float = 0.  # convex clean/student-prefix objective
+    native_rollout_skin: float = 0.  # full student graph, matched native columns
+    native_rollout_pose: float = 0.  # authored rotation actions on student FK
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
                for v in asdict(self).values()):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
+        if self.native_rollout_pose>1. or (self.native_rollout_pose>0 and (self.native_rollout_skin<=0 or self.native_authored_pose<=0)):
+            raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_POSE_POLICY")
+        if self.native_rollout_skin > 1. or (self.native_rollout_skin>0 and self.source_r3_skin<=0):
+            raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_POLICY")
+        if self.axis_student_coordinate_prefix_mix > 1. or (
+            self.axis_student_coordinate_prefix_mix > 0. and self.axis_program <= 0.
+        ):
+            raise ValueError("RSS_VNEXT_AXIS_STUDENT_COORDINATE_PREFIX_POLICY")
         if (
             (self.source_skin>0 or self.source_skin_kl>0 or self.posed_surface>0
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
              or self.humanoid_aux_joint_owner>0 or self.source_r3_skin>0)
             and self.axis_program<=0
-        ) or ((self.profiled_skin>0 or self.student_pivot_fk>0) and (
+        ) or (self.native_authored_pose>0 and self.source_r3_skin<=0) or ((self.profiled_skin>0 or self.student_pivot_fk>0) and (
             self.posed_surface<=0 or self.source_skin<=0
         )) or (
             self.dynamic_surface>0 and self.posed_surface<=0
@@ -241,6 +257,11 @@ def sparse_qualified_humanoid_axis_weights_v1(
         source_skin_kl=weights.source_skin_kl if skin else 0.,
         source_r3_skin=(weights.source_r3_skin
                         if getattr(teacher,"native_r3_skin_field_teacher",None) is not None else 0.),
+        native_rollout_skin=weights.native_rollout_skin if r3_present else 0.,
+        native_rollout_pose=(weights.native_rollout_pose
+            if getattr(native_field,"native_authored_pose",None) is not None else 0.),
+        native_authored_pose=(weights.native_authored_pose
+            if getattr(native_field,"native_authored_pose",None) is not None else 0.),
         hard_skin=weights.hard_skin if skin else 0.,
         chain_skin=weights.chain_skin if chain and skin else 0.,
         posed_surface=weights.posed_surface if pose else 0.,
@@ -283,6 +304,7 @@ def product_seeded_axis_mira_objective_v1(
     trusted_humanoid_body_registry: Mapping[str,Mapping[str,object]] | None = None,
     trusted_humanoid_joint_owner_registry: Mapping[str,Mapping[str,object]] | None = None,
     native_probe_seed:int=0,
+    live_component_court=None,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -460,6 +482,7 @@ def product_seeded_axis_mira_objective_v1(
         mechanical_part_graph_qualified=part_qualified,
         dense_joint_structure_boost=model.cfg.axis_dense_joint_structure_boost,
         dense_joint_threshold=model.cfg.axis_dense_joint_threshold,
+        student_coordinate_prefix_mix=weights.axis_student_coordinate_prefix_mix,
         source_body_roles_qualified=source_body_roles_qualified,
         source_body_role_count=(
             len(model.cfg.humanoid_body_template_joint_names)
@@ -846,11 +869,16 @@ def product_seeded_axis_mira_objective_v1(
             memory,model_sequence,
             **({"return_causal_hidden":True} if supervise_component_attention else {}),
         )
+        geodesic_workspace=None
+        if weights.hard_skin>0 and model.mira.tailorrig_hierarchical is not None:
+            from .humanoid_tailorrig_geodesic_skin_v1 import ExactGeodesicReplayWorkspaceV1
+            geodesic_workspace=ExactGeodesicReplayWorkspaceV1()
         skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
             controls["hidden"],controls["skin_code_logits"],model_sequence,
             vertex_normals=mesh.normals,faces=mesh.faces,
             return_dense_weights=weights.source_skin_kl>0,
+            **({"geodesic_workspace":geodesic_workspace} if geodesic_workspace is not None else {}),
         )
         if weights.source_skin_kl>0:
             skin,valid,joint_state,dense_skin=skin_output
@@ -931,10 +959,10 @@ def product_seeded_axis_mira_objective_v1(
                 chain_loss=chain_loss+grounding
             chain_count=chain.eligible_vertex_count
             total=total+weights.chain_skin*chain_loss
+        surface_mass=tessa_vertex_surface_mass_v1(mesh.rest_vertices_iris,mesh.faces)
         if weights.source_skin>0:
-            skin_loss=F.smooth_l1_loss(
-                skin if spatial_skin_mask is None else skin[:,spatial_skin_mask],
-                source_skin if spatial_skin_mask is None else source_skin[:,spatial_skin_mask],
+            skin_loss=surface_skin_smooth_l1_v1(
+                skin,source_skin,surface_mass,spatial_skin_mask,
             )
             total=total+weights.source_skin*skin_loss
         if weights.source_skin_kl>0:
@@ -966,7 +994,7 @@ def product_seeded_axis_mira_objective_v1(
             kl=(source_prob*(
                 source_prob.clamp_min(eps).log()-pred_prob.log()
             )).sum(dim=-1)
-            kl=(kl if spatial_skin_mask is None else kl[:,spatial_skin_mask]).mean()
+            kl=surface_distribution_reduce_v1(kl,surface_mass,spatial_skin_mask)
             if not bool(torch.isfinite(kl)):
                 raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_NONFINITE")
             source_skin_kl_loss=kl
@@ -1056,12 +1084,14 @@ def product_seeded_axis_mira_objective_v1(
                 joint_state[:,:joints],ids,vertex_normals=mesh.normals,
                 joint_group_ids=axis_joint_group_ids_v1(model_sequence)[None],
                 faces=mesh.faces,joint_xyz=geo_xyz,joint_parents=geo_parents,
+                **({"geodesic_workspace":geodesic_workspace} if geodesic_workspace is not None else {}),
             )
+            if geodesic_workspace is not None:
+                geodesic_workspace.clear()
             if hard.shape!=source_skin.shape:
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_MIRA_HARD_SKIN_SHAPE")
-            hard_loss=F.smooth_l1_loss(
-                hard if spatial_skin_mask is None else hard[:,spatial_skin_mask],
-                source_skin if spatial_skin_mask is None else source_skin[:,spatial_skin_mask],
+            hard_loss=surface_skin_smooth_l1_v1(
+                hard,source_skin,surface_mass,spatial_skin_mask,
             )
             total=total+weights.hard_skin*hard_loss
     source_r3_loss=None
@@ -1084,6 +1114,54 @@ def product_seeded_axis_mira_objective_v1(
         # Native indexed queries reuse the same MIRA with source geometry
         # only as an explicitly admitted training evaluation domain.
         r3_controls=model.axis(memory,model_sequence)
+        rollout=None
+        rollout_role_pivot=None
+        rollout_report={}
+        # Global optimizer step is checkpointed. Sparse, late-stage probes
+        # bound the cost of fully autoregressive inference in training.
+        if weights.native_rollout_skin>0 and native_probe_seed%32==0:
+            from .axis_rollout_skin_correspondence_v1 import (
+                generate_training_rollout_v1,match_rollout_sequences_v1,
+            )
+            rollout_report={"rollout_attempted":1,"rollout_complete_match":0}
+            if (model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                or source_body_roles_qualified):
+                generated=generate_training_rollout_v1(
+                    model,memory,learned_body_prediction,RIG_CONSTRAINT_OPERATOR_IDS_V1)
+                if generated is not None:
+                    court=match_rollout_sequences_v1(seq,generated,model.axis.config)
+                    rollout_report.update(
+                        rollout_source_joints=court.source_joint_count,
+                        rollout_student_joints=court.student_joint_count,
+                        rollout_matched_joints=court.matched_joint_count,
+                    )
+                    rollout_report["rollout_complete_match"]=int(court.source_to_student is not None)
+                    predicted=None
+                    # Role coordinates can still learn when a distant root
+                    # blocks ALL geometry-based skin correspondence. Reuse
+                    # the same causal rescore if the skin court also admits.
+                    if (model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                        and source_body_roles_qualified):
+                        from .axis_rollout_pose_fk_v1 import role_addressed_rollout_pivot_loss_v1
+                        predicted=model.axis(memory,generated)
+                        rollout_role_pivot,role_report=role_addressed_rollout_pivot_loss_v1(
+                            seq,generated,model.axis.config,predicted["coord_logits"],
+                            role_parents=model.cfg.humanoid_body_template_parents,
+                        )
+                        rollout_report.update(role_report)
+                    if court.matched_joint_count>0:
+                        from .humanoid_skin_capacity_v1 import MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
+                        if len(field_teacher.source_face_witness.vertices)*court.student_joint_count > MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS:
+                            rollout_report["rollout_skin_capacity_abstain"]=1
+                        else:
+                            if predicted is None:
+                                predicted=model.axis(memory,generated)
+                            rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"],predicted["coord_logits"])
+                            rollout_report["rollout_partial_match"]=int(court.source_to_student is None)
+                else:
+                    rollout_report["rollout_resource_exhausted"]=1
+            else:
+                rollout_report["rollout_source_roles_unqualified"]=1
         source_r3_loss,r3_terms=native_r3_mira_skin_loss_v1(
             model=model,state=state,
             axis_hidden=r3_controls["hidden"],
@@ -1095,7 +1173,18 @@ def product_seeded_axis_mira_objective_v1(
             axis_sequence_sha256=axis_sequence_digest(seq),
             native_probe_seed=native_probe_seed,native_probe_sequence=seq,
             native_part_graph=decode_axis_mechanical_part_graph_v1(seq) if part_qualified else None,
+            native_authored_pose_weight=weights.native_authored_pose,
+            live_mstar_mesh=mesh if live_component_court is not None else None,
+            live_component_court=live_component_court,
+            student_rollout=rollout,student_rollout_weight=weights.native_rollout_skin,
+            student_rollout_pose_weight=weights.native_rollout_pose,
         )
+        if rollout_role_pivot is not None:
+            # Same scheduled rollout policy, explicit separately audited
+            # metric term. It is not a relaxed skin correspondence.
+            source_r3_loss=source_r3_loss+weights.native_rollout_skin*rollout_role_pivot
+            r3_terms["native_rollout_role_pivot"]=rollout_role_pivot
+        r3_terms.update(rollout_report)
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss
     if not bool(torch.isfinite(total).all()):

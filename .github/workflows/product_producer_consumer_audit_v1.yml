@@ -5,6 +5,7 @@ on:
     # Full court runs on opening/ready state, not every intermediate commit.
     types: [opened, reopened, ready_for_review]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'tools/product_producer_consumer_audit_v1.py'
       - 'tests/repository/test_product_producer_consumer_audit_v1.py'
       - 'docs/platform/PRODUCT_PRODUCER_CONSUMER_GAP_MAP_20261107.md'

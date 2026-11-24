@@ -59,6 +59,8 @@ def test_active_ci_roles_and_budget_survive_vf11_archival():
     for file in (*p["fast_on_synchronize"], *p["full_on_open_reopen_ready_or_explicit_dispatch"]):
         assert (WF / file).is_file(), file
     remaining = list(WF.glob("*.yml")) + list(WF.glob("*.yaml"))
-    assert len(remaining) == 222
+    # The historical archive is byte-pinned above. The active inventory
+    # is governed separately by the current explicit budget, not a frozen count.
     budget = json.loads((ROOT / "canonical/PLATFORM_CI_OPERATIONS_AUTHORITY_V1.json").read_text())["workflow_budget"]
-    assert 222 <= budget["max_workflow_files"] <= 230
+    assert len(remaining) <= budget["max_workflow_files"]
+    assert 222 <= budget["max_workflow_files"] <= 231

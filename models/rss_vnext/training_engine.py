@@ -132,6 +132,7 @@ from .product_native_control_intervention_v1 import (
 from .product_open_pin_vertex_head_v1 import (
     SourceNativeOpenPinVertexTargetV1,source_native_open_pin_vertex_loss_v1,
 )
+from .native_live_open_pin_v1 import NativeOpenPinBoundaryTeacherV1
 from .realsas_flexicubes_mesh_render_v1 import (
     stage3_default_raster_backend_v1, RASTER_ID as CPU_MSTAR_RASTER_ID,
     PYTORCH3D_RASTER_ID as CUDA_MSTAR_RASTER_ID,
@@ -263,7 +264,7 @@ class RSSvNextStructuralTrainingBatch:
     product_native_layer_clearance_admission_key: str = ""
     product_native_control_intervention_teacher: SourceNativeControlInterventionTeacherV1 | None = None
     product_native_control_intervention_admission_key: str = ""
-    product_open_pin_vertex_target: SourceNativeOpenPinVertexTargetV1 | None = None
+    product_open_pin_vertex_target: SourceNativeOpenPinVertexTargetV1 | NativeOpenPinBoundaryTeacherV1 | None = None
     product_open_pin_vertex_admission_key: str = ""
 
     # Interim signed-surface training witness; not final foundry supervision.
@@ -411,6 +412,7 @@ class RSSvNextTrainingResult:
     product_open_pin_vertex_loss: Tensor | None = None
     eligible_open_pin_vertex_labels: int = 0
     gradient_norm: Tensor | None = None
+    measured_gradient_owners: tuple[str,...] = ()
     gradient_interference_report: dict | None = None
     # Opt-in full shared-owner gradient route; never a scientific ProductPASS.
     product_gradient_route_report: dict | None = None
@@ -432,9 +434,13 @@ class RSSvNextTrainingResult:
     product_semantic_loss_parts: dict[str, Tensor] | None = None
     product_axis_mira_loss: Tensor | None = None
     product_axis_mira_parts: dict[str, Tensor] | None = None
+    # Source-qualified counts from the SAME objective, not manifest availability.
+    product_axis_mira_support: dict[str, int] | None = None
     product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
     product_student_pivot_fk_report: dict[str, Tensor | int | None] | None = None
     product_native_r3_parts: dict[str, Tensor | int] | None = None
+    # Ephemeral live graph nodes for scheduled read-only gradient audit.
+    product_native_r3_gradient_terms: dict[str, tuple[Tensor,float]] | None = None
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -591,6 +597,9 @@ class RSSvNextStructuralTrainer:
         product_axis_mira_weights: ProductSeededAXISMIRAWeightsV1 = ProductSeededAXISMIRAWeightsV1(),
         product_anchor_face_weight: float = 0.0,
         allow_sparse_qualified_source_batches: bool = False,
+        structural_precision_mode: str = "FP32",
+        gradient_accumulation_steps: int = 1,
+        managed_sampler_seed: int | None = None,
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -608,6 +617,30 @@ class RSSvNextStructuralTrainer:
         ):
             raise ValueError("RSS_VNEXT_TRAIN_UNKNOWN_GEOMETRY_PROFILE")
         seeded_mode = training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1"
+        from .structural_precision_policy_v1 import validate_structural_precision_v1
+        if structural_precision_mode!="FP32" and not seeded_mode:
+            raise ValueError("RSS_VNEXT_STRUCTURAL_PRECISION_SEEDED_ONLY")
+        validate_structural_precision_v1(structural_precision_mode,model)
+        self.structural_precision_mode=structural_precision_mode
+        if (type(gradient_accumulation_steps) is not int
+            or not 1<=gradient_accumulation_steps<=32
+            or (gradient_accumulation_steps>1 and (
+                not seeded_mode or product_gradient_route_policy.enabled
+                or not model.cfg.component_signed_field_enabled
+            ))):
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_POLICY")
+        self.gradient_accumulation_steps=gradient_accumulation_steps
+        self._accumulation_in_progress=False
+        self._accumulation_failed=False
+        if managed_sampler_seed is not None and (
+            type(managed_sampler_seed) is not int or not 0<=managed_sampler_seed<2**63
+            or not seeded_mode or not model.cfg.component_signed_field_enabled
+        ):
+            raise ValueError("RSS_VNEXT_MANAGED_E_SAMPLER_POLICY")
+        self.managed_sampler_seed=managed_sampler_seed
+        from .structural_resume_state_v1 import SCHEMA as MANAGED_SCHEMA
+        self.managed_progress=(None if managed_sampler_seed is None else
+            {"schema":MANAGED_SCHEMA,"seed":managed_sampler_seed,"rows":[]})
         if not isinstance(product_curriculum, ProductSeededCurriculumV1):
             raise ValueError("RSS_VNEXT_CURRICULUM_POLICY_INVALID")
         product_gradient_route_policy.validate()
@@ -706,6 +739,23 @@ class RSSvNextStructuralTrainer:
                         "RSS_VNEXT_HUMANOID_SUPERVISION_OPTIMIZER_OWNER_MISSING:"
                         +module_name
                     )
+        def require_optimizer_owner(coefficient,owner,label):
+            if coefficient>0 and (owner is None or not any(
+                p.requires_grad and id(p) in optimizer_ids for p in owner.parameters()
+            )):
+                raise ValueError("RSS_VNEXT_PRODUCT_ACTIVE_LOSS_OPTIMIZER_OWNER_MISSING:"+label)
+        require_optimizer_owner(product_anchor_face_weight,
+                                getattr(model,"anchor_face_correspondence",None),"SOCKET")
+        require_optimizer_owner(product_open_pin_vertex_weight,
+                                getattr(model,"open_pin_vertex",None),"OPEN_PIN")
+        require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
+                                getattr(model.axis,"skin_code_head",None),"AXIS_SKIN_CODE")
+        require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
+                                getattr(model.mira,"tailorrig_hierarchical",None),"MIRA_HIERARCHICAL")
+        require_optimizer_owner(max(product_axis_mira_weights.native_rollout_pose,
+                                    product_axis_mira_weights.native_rollout_skin
+                                    if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" else 0.),
+                                getattr(model.axis,"coord_head",None),"AXIS_COORD")
         if product_axis_mira_weights.humanoid_body_alignment>0:
             bridge=getattr(model,"body_aligned_xyz_to_control",None)
             if bridge is None or not any(
@@ -1180,6 +1230,14 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"structural_precision_mode":self.structural_precision_mode}
+               if self.structural_precision_mode!="FP32" else {}),
+            **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
+                "accumulation_contract":"EQUAL_ASSET_WEIGHTED_SUM_MICRO_OWNER_V1"}
+               if self.gradient_accumulation_steps>1 else {}),
+            **({"managed_sampler_seed":self.managed_sampler_seed,
+                "managed_sampler_contract":"HASH_EPOCH_ORDER_HOST_RNG_V1"}
+               if self.managed_sampler_seed is not None else {}),
             **({
                 "seeded_tessa_policy_sha256":
                     self.seeded_tessa_driver.policy_sha256,
@@ -1194,6 +1252,9 @@ class RSSvNextStructuralTrainer:
                     self.component_udf_registry_sha256,
                 "component_udf_teacher_schema":
                     "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1",
+                **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1",
+                    "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V3_LIVE_NATIVE_OBSERVATION"}
+                   if model.cfg.component_signed_field_enabled else {}),
             } if component_enabled else {}),
             **({
                 "product_semantic_weights":asdict(self.product_semantic_weights),
@@ -1202,13 +1263,20 @@ class RSSvNextStructuralTrainer:
             **({
                 "product_axis_mira_weights":{
                     k:v for k,v in asdict(self.product_axis_mira_weights).items()
-                    if k not in ("profiled_skin","student_pivot_fk") or v!=0.
+                    if k not in ("profiled_skin","student_pivot_fk","native_authored_pose",
+                                 "axis_student_coordinate_prefix_mix","native_rollout_skin",
+                                 "native_rollout_pose") or v!=0.
                 },
                 **({"profiled_skin_contract":"RSSvNext.ConditionalNativeMatrixSkinProfile.v1"}
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
                 **({"student_pivot_fk_contract":"RSSvNext.TeacherAddressedStudentPivotFK.v1"}
                    if self.product_axis_mira_weights.student_pivot_fk>0 else {}),
-                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v2"}
+                **({"skin_surface_loss_measure":"RSSvNext.SkinSurfaceDistributionMeasure.v1"}
+                   if self.product_axis_mira_weights.source_skin>0
+                   or self.product_axis_mira_weights.source_r3_skin>0 else {}),
+                **({"native_authored_pose_contract":"RealSaS.RSSvNext.NativeIndexedAuthoredPose.v1"}
+                   if self.product_axis_mira_weights.native_authored_pose>0 else {}),
+                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v3"}
                    if self.product_axis_mira_weights.source_r3_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({
@@ -1238,6 +1306,7 @@ class RSSvNextStructuralTrainer:
                 "hybrid_open_source_registry_sha256":
                     self.hybrid_open_registry_sha256,
                 "native_open_hem_truth_required":True,
+                "mixed_closed_open_batch_route":"COMPLETE_SOURCE_INVENTORY_SIGNED_ONLY_OR_QUALIFIED_OPEN_V1",
                 "single_shared_H_and_exact_final_MSTAR":True,
             } if self.product_hybrid_open_policy is not None else {}),
             **({
@@ -1537,12 +1606,23 @@ class RSSvNextStructuralTrainer:
         self.global_step = 0
         self.phase_handoff_source_model_sha256 = ""
 
-    def objective(self, batch: RSSvNextStructuralTrainingBatch) -> RSSvNextTrainingResult:
+    def validation_objective_v1(self,batch:RSSvNextStructuralTrainingBatch)->RSSvNextTrainingResult:
+        """Same qualified product objective, no training-mode or gradient escape."""
+        if (self.training_profile!="PRODUCT_SEEDED_IRIS_TESSA_V1"
+            or torch.is_grad_enabled() or any(m.training for m in self.model.modules())):
+            raise RuntimeError("RSS_VNEXT_VALIDATION_REQUIRES_EVAL_NO_GRAD")
+        return self.objective(batch,_validation=True)
+
+    def objective(self, batch: RSSvNextStructuralTrainingBatch, *, _validation:bool=False) -> RSSvNextTrainingResult:
         if batch.admission_status != "QUALIFIED_FOR_THIS_SUPERVISION_FAMILY":
             raise ValueError("RSS_VNEXT_TRAIN_ADMISSION_NOT_QUALIFIED")
         if not batch.source_qualification_key:
             raise ValueError("RSS_VNEXT_TRAIN_SOURCE_QUALIFICATION_KEY_MISSING")
-        if not self.model.training:
+        if _validation:
+            if (self.training_profile!="PRODUCT_SEEDED_IRIS_TESSA_V1"
+                or torch.is_grad_enabled() or any(m.training for m in self.model.modules())):
+                raise RuntimeError("RSS_VNEXT_VALIDATION_REQUIRES_EVAL_NO_GRAD")
+        elif not self.model.training:
             raise RuntimeError("RSS_VNEXT_TRAIN_REQUIRES_TRAIN_MODE")
         # Production phases must bind source-native topology token bytes to
         # an independently qualified asset, even for TESSA-only training.
@@ -1711,7 +1791,7 @@ class RSSvNextStructuralTrainer:
                 component_udf_loss=out["total"],
                 component_udf_loss_parts={
                     k:v for k,v in out.items() if k in
-                    ("field","kind","unmatched_unknown")
+                    ("field","kind","unmatched_unknown","signed_field")
                 },
                 eligible_component_udf_source_components=int(
                     out["qualified_source_component_count"].item()
@@ -2955,7 +3035,15 @@ class RSSvNextStructuralTrainer:
         topology_kind=self.model.component_udf.topology_kind_logits(
             state.region_slot_features,
         )
+        signed=None
+        if teacher.source_component_sdf is not None:
+            signed=torch.stack([
+                self.model.component_udf.query_signed_slot(
+                    h,state.region_slot_features,slot_index=i,
+                ) for i in range(state.region_slot_features.shape[1])
+            ],dim=-1)
         return source_native_component_udf_objective_v1(
+            predicted_signed_distances=signed,
             predicted_distances=distances,
             predicted_kind_logits=topology_kind,
             teacher=teacher,
@@ -2969,12 +3057,25 @@ class RSSvNextStructuralTrainer:
         allowed={
             "RSS_VNEXT_HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN",
             "RSS_VNEXT_HYBRID_OPEN_DUPLICATE_FIELD_ABSTAIN",
+            "RSS_VNEXT_HYBRID_OPEN_COMPONENT_CAPACITY_ABSTAIN",
             "RSS_VNEXT_UDF_NO_OPEN_SURFACE_CANDIDATE",
             "RSS_VNEXT_UDF_ONLY_DEGENERATE_FACES",
             "RSS_VNEXT_UDF_OUTPUT_RESIDUAL_TOO_HIGH",
             "RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN",
+            "RSS_VNEXT_AUTO_COMPONENT_INVENTORY_UNCERTAIN",
+            "RSS_VNEXT_AUTO_COMPONENT_INVENTORY_EMPTY",
+            "RSS_VNEXT_AUTO_COMPONENT_SOURCE_SLOT_DISAGREEMENT",
+            "RSS_VNEXT_AUTO_COMPONENT_SOURCE_KIND_DISAGREEMENT",
+            "RSS_VNEXT_FC_NO_SIGN_CHANGE_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_BOUNDARY_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_GRID_BOUNDARY_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_MULTI_SHELL_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN",
+            "RSS_VNEXT_AUTO_COMPONENT_OPEN_DUPLICATE",
+            "RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_OR_SCENE",
         }
-        if (self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
+        if (not self.model.training or not torch.is_grad_enabled()
+            or self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
             or not self.component_udf_enabled or reason not in allowed
             or not isinstance(batch.component_udf_source_teacher,SourceNativeComponentUDFFitV1)
             or not batch.component_udf_source_teacher.independently_complete_inventory):
@@ -2992,7 +3093,7 @@ class RSSvNextStructuralTrainer:
             eligible_topology_examples=0,qualified_preference_pairs=0,
             component_udf_loss=component["total"],
             component_udf_loss_parts={k:v for k,v in component.items()
-                if k in ("field","kind","unmatched_unknown")},
+                if k in ("field","kind","unmatched_unknown","signed_field")},
             eligible_component_udf_source_components=int(
                 component["qualified_source_component_count"].item()),
             component_recovery_reason=reason,
@@ -3129,6 +3230,7 @@ class RSSvNextStructuralTrainer:
                 "RSS_VNEXT_PRODUCT_SEEDED_UNCONSUMED_SOURCE_TEACHER:"
                 + ",".join(sorted(unexpected))
             )
+        automatic_mode=self.model.cfg.component_signed_field_enabled
         teacher = batch.seeded_tessa_source_teacher
         driver = self.seeded_tessa_driver
         if driver is None or teacher is None:
@@ -3145,270 +3247,359 @@ class RSSvNextStructuralTrainer:
                 and not self.product_axis_mira_weights.enabled)
             or batch.source_topology_admission_key
             or batch.flexicubes_extractor is None
-            or batch.flexicubes_layer is None
+            or (not automatic_mode and batch.flexicubes_layer is None)
             or batch.flexicubes_animation_teacher is not None
             or type(batch.flexicubes_high_resolution_training) is not bool
             or batch.flexicubes_reference_surface_xyz is None
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_NO_LEGACY_TEACHER_OR_SURFACE")
-        # Source 3D geometry is LOSS-ONLY. Named source layers are native
-        # annotations and signed-domain admissions, NOT model predictions.
-        # The student receives only two original images + six generated
-        # conditioning views in exactly one H(x).
-        target = batch.flexicubes_reference_surface_xyz
-        layers = (
-            batch.flexicubes_layers
-            if batch.flexicubes_layers is not None
-            else (batch.flexicubes_layer,)
-        )
-        layered = batch.flexicubes_layers is not None
-        hybrid_mode = self.product_hybrid_open_policy is not None
-        schema = self.model.cfg.semantic_role_schema()
-        multi_hybrid = hybrid_mode and layered and len(layers) > 2
-        if hybrid_mode and (
-            not layered or not 2 <= len(layers) <= 16
-            or any(
-                tuple(spec.keep_roles)
-                != self.product_hybrid_open_policy.open_presentation_roles
-                for spec in layers[1:]
-            )
-            or (multi_hybrid and (
-                self.product_hybrid_open_policy.max_open_components
-                    < len(layers) - 1
-                or self.component_udf_weight <= 0
-            ))
-            or teacher.native_face_layer_samples is None
-            or teacher.native_open_boundary is None
-            or not isinstance(
-                batch.component_udf_source_teacher, SourceNativeComponentUDFFitV1
-            )
-            or not batch.component_udf_source_teacher.independently_complete_inventory
-            or batch.component_udf_source_teacher.source_asset_sha256
-                != teacher.source_asset_sha256
-            or int((
-                batch.component_udf_source_teacher.source_component_open_kind
-                    == KIND_OPEN
-            ).sum()) < len(layers) - 1
-        ):
-            raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
-
-        if (
-            not isinstance(layers,tuple)
-            or not all(isinstance(v,RSSvNextSemanticLayerSpec) for v in layers)
-            or not len(layers) >= 1
-            or layers[0] != batch.flexicubes_layer
-            or target.shape != (1, teacher.source_xyz.shape[0], 3)
-            or not torch.equal(target[0], teacher.source_xyz)
-            or state.scene_triplanes.shape[0] != 1
-        ):
-            raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_TARGET_OR_LAYER_DRIFT")
-        if layered:
-            signed_count = 1 if hybrid_mode else len(layers)
-            open_keys = (
-                batch.product_hybrid_open_source_admission_keys
-                if multi_hybrid else
-                ((batch.product_hybrid_open_source_admission_key,)
-                 if hybrid_mode else ())
-            )
-            if (
-                not 2 <= len(layers) <= (16 if hybrid_mode else schema.count)
-                or not isinstance(batch.flexicubes_signed_layer_admission_keys, tuple)
-                or len(batch.flexicubes_signed_layer_admission_keys) != signed_count
-                or len(set(batch.flexicubes_signed_layer_admission_keys)) != signed_count
-                or (hybrid_mode and len(open_keys) != len(layers) - 1)
-                or (multi_hybrid and batch.product_hybrid_open_source_admission_key)
-                or (not multi_hybrid
-                    and batch.product_hybrid_open_source_admission_keys)
-                or (not hybrid_mode and batch.product_hybrid_open_source_admission_key)
-                or batch.flexicubes_signed_layer_admission_keys[0]
-                    != batch.flexicubes_signed_source_admission_key
-                or teacher.source_layer_ids is None
-                or teacher.source_component_ids is None
-                or teacher.source_layer_ids.shape != (teacher.source_xyz.shape[0],)
-                or teacher.source_layer_ids.dtype != torch.long
-                or bool((teacher.source_layer_ids < 0).any())
-                or int(teacher.source_layer_ids.max()) >= len(layers)
-                or len(teacher.source_layer_ids.unique()) != len(layers)
-            ):
-                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SOURCE_ADMISSION_REQUIRED")
-            claimed = set()
-            for spec in layers:
-                spec.validate(schema)
-                # Repetition is legal only in the explicitly source-qualified
-                # MULTI-OPEN path. One role may contain multiple cape/hem sheets.
-                if not multi_hybrid and claimed.intersection(spec.keep_roles):
-                    raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_ROLE_OVERLAP")
-                claimed.update(spec.keep_roles)
-            namespace = layer_namespace_digest_v1(
-                tuple(layer.name for layer in layers),
-                tuple(layer.keep_roles for layer in layers),
-            )
-            keys = batch.flexicubes_signed_layer_admission_keys + open_keys
-            if len(set(keys)) != len(keys):
-                raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_SOURCE_KEY_COLLISION")
-        else:
-            if (
-                batch.flexicubes_signed_layer_admission_keys
-                or batch.flexicubes_layer.name!="all"
-                or tuple(batch.flexicubes_layer.keep_roles)!=tuple(schema.roles)
-                or teacher.source_layer_ids is not None
-            ):
-                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SOURCE_TARGET_DRIFT")
-            namespace=""
-            keys=(batch.flexicubes_signed_source_admission_key,)
-        if any(not isinstance(k,str) or not k for k in keys):
-            raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SIGNED_KEYS_INVALID")
-        for layer_index,(layer,key) in enumerate(zip(layers,keys)):
-            is_open=hybrid_mode and layer_index>=1
-            signed=(
-                self.trusted_hybrid_open_source_registry.get(key)
-                if is_open else self.trusted_signed_source_registry.get(key)
-            )
-            native_part=(
-                teacher.source_xyz[
-                    teacher.source_layer_ids==layer_index
-                ][None] if layered else target
-            )
-            if is_open:
-                witness=teacher.native_open_boundary
-                if (
-                    native_part.shape[1]<3
-                    or not isinstance(witness,NativeLayerOpenBoundaryV1)
-                    or signed is None
-                    or signed.get("admission_status")
-                        !="QUALIFIED_SOURCE_NATIVE_OPEN_INDEXED_SHEET"
-                    or signed.get("source_component_domain")
-                        !="QUALIFIED_OPEN_MANIFOLD_SHEET"
-                    or signed.get("source_rights_independently_verified") is not True
-                    or signed.get("generated_views_as_source_truth") is not False
-                    or signed.get("student_slot_ids_as_source_truth") is not False
-                    or signed.get("dataset_manifest_sha256")
-                        !=self.dataset_manifest_sha256
-                    or signed.get("source_qualification_key")
-                        !=batch.source_qualification_key
-                    or signed.get("source_asset_sha256")
-                        !=teacher.source_asset_sha256
-                    or signed.get("role_schema_id")
-                        !=self.model.cfg.semantic_role_schema_id
-                    or signed.get("layer_name")!=layer.name
-                    or signed.get("surface_target_sha256")
-                        !=source_surface_tensor_sha256(native_part)
-                    or signed.get("source_native_open_boundary_sha256")
-                        !=witness.receipt_sha256()
-                    or signed.get("native_face_layer_samples_sha256")
-                        !=teacher.native_face_layer_samples.receipt_sha256()
-                ):
-                    raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_SOURCE_NOT_ADMITTED")
-                native_receipt=driver.trusted_registry.get(
-                    teacher.source_qualification_key,
-                )
-                if native_receipt is None:
-                    raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_RECEIPT")
-                _,_,open_layers=validate_native_open_boundary_v1(
-                    witness,teacher.native_face_layer_samples,
-                    source_boundary_xyz=teacher.source_boundary_xyz,
-                    source_boundary_mask=teacher.source_boundary_mask,
-                    source_asset_sha256=teacher.source_asset_sha256,
-                    layer_namespace_sha256=namespace,
-                    receipt=dict(native_receipt),
-                )
-                if (
-                    not bool((open_layers == layer_index).any())
-                    or (multi_hybrid and open_layers.numel()!=len(layers)-1)
-                ):
-                    raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_LAYER_HEM_SCOPE")
-            elif (
-                native_part.shape[1] < 3
-                or signed is None
-                or signed.get("admission_status")
-                    != "QUALIFIED_SOURCE_SIGNED_SOLID"
-                or signed.get("source_component_domain") not in (
-                    "SINGLE_QUALIFIED_CLOSED_COMPONENT",
-                    "EXPLICIT_QUALIFIED_CLOSED_ASSEMBLY",
-                )
-                or signed.get("dataset_manifest_sha256")
-                    != self.dataset_manifest_sha256
-                or signed.get("source_qualification_key")
-                    != batch.source_qualification_key
-                or signed.get("role_schema_id")
-                    != self.model.cfg.semantic_role_schema_id
-                or signed.get("layer_name")!=layer.name
-                or signed.get("surface_target_sha256")
-                    != source_surface_tensor_sha256(native_part)
-                or (
-                    signed.get("source_component_domain")
-                        == "EXPLICIT_QUALIFIED_CLOSED_ASSEMBLY"
-                    and (
-                        signed.get("assembly_boolean_operations_qualified") is not True
-                        or signed.get("sdf_distance_scope")
-                            != "EXACT_BOUNDARY_OF_THE_SAME_QUALIFIED_SOLID"
-                        or signed.get("sdf_sign_scope")
-                            != "GLOBAL_NEGATIVE_INSIDE_POSITIVE_OUTSIDE"
-                    )
-                )
-            ):
-                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SIGNED_SOURCE_NOT_ADMITTED")
-            if layered and any(
-                signed.get(k)!=v for k,v in {
-                    "source_layer_partition_authority":SOURCE_LAYER_AUTHORITY,
-                    "source_layer_partition_derivation":SOURCE_LAYER_DERIVATION,
-                    "native_source_layer_partition_sha256":
-                        seeded_source_tensor_digest_v1(teacher.source_layer_ids),
-                    "source_layer_namespace_sha256":namespace,
-                    "source_layer_native_asset_sha256":
-                        teacher.source_asset_sha256,
-                    "native_source_layer_index":layer_index,
-                    "source_layer_independently_audited":True,
-                    "source_label_student_checkpoint_dependency":False,
-                }.items()
-            ):
-                raise ValueError(
-                    "RSS_VNEXT_PRODUCT_SEEDED_NATIVE_OPEN_LAYER_RECEIPT_DRIFT"
-                    if is_open else
-                    "RSS_VNEXT_PRODUCT_SEEDED_NATIVE_SIGNED_LAYER_RECEIPT_DRIFT"
-                )
-        receipt = driver.trusted_registry.get(
-            teacher.source_qualification_key,
-        )
-        if receipt is None or any(
-            receipt.get(key) != value for key,value in {
+        # Independent component fields do not require a Boolean union of
+        # all closed meshes or one signed solid per semantic role. Such a
+        # certificate would be false for many valid armored characters.
+        if automatic_mode:
+            if (batch.flexicubes_layer is not None or batch.flexicubes_layers is not None
+                or batch.flexicubes_signed_source_admission_key
+                or batch.flexicubes_signed_layer_admission_keys
+                or batch.product_hybrid_open_source_admission_key
+                or batch.product_hybrid_open_source_admission_keys):
+                raise ValueError("RSS_VNEXT_AUTO_COMPONENT_TRAIN_LEGACY_OVERRIDE_FORBIDDEN")
+            if (batch.flexicubes_reference_surface_xyz.shape!=(1,len(teacher.source_xyz),3)
+                or not torch.equal(batch.flexicubes_reference_surface_xyz[0],teacher.source_xyz)
+                or state.scene_triplanes.shape[0]!=1):
+                raise ValueError("RSS_VNEXT_AUTO_COMPONENT_TRAIN_SOURCE_TARGET_DRIFT")
+            receipt=driver.validate_source_teacher_v1(teacher)
+            expected={
                 "dataset_manifest_sha256":self.dataset_manifest_sha256,
                 "source_qualification_key":batch.source_qualification_key,
-                "observed_rgba_sha256":
-                    source_surface_tensor_sha256(batch.rgba),
-                "observed_camera_sha256":
-                    source_surface_tensor_sha256(batch.camera_features),
-                "source_binding_sha256":
-                    batch.product_source_binding_sha256,
-                "combined_generation_checkpoint_sha256":
-                    batch.product_generation_checkpoint_sha256,
-                "signed_source_admission_key":
-                    batch.flexicubes_signed_source_admission_key,
-                "semantic_layer_name":batch.flexicubes_layer.name,
-                **({
-                    "signed_layer_admission_keys":list(
-                        batch.flexicubes_signed_layer_admission_keys
-                        if hybrid_mode else keys
-                    ),
-                    "source_layer_namespace_sha256":namespace,
+                "observed_rgba_sha256":source_surface_tensor_sha256(batch.rgba),
+                "observed_camera_sha256":source_surface_tensor_sha256(batch.camera_features),
+                "source_binding_sha256":batch.product_source_binding_sha256,
+                "combined_generation_checkpoint_sha256":batch.product_generation_checkpoint_sha256,
+                "source_geometry_contract":"INDEPENDENT_INDEXED_COMPONENT_FIELDS_V1",
+            }
+            if any(receipt.get(key)!=value for key,value in expected.items()):
+                raise ValueError("RSS_VNEXT_AUTO_COMPONENT_TRAIN_SCENE_RECEIPT_DRIFT")
+            layered=hybrid_mode=closed_only=multi_hybrid=False
+            closed_component_objective=None
+        else:
+            # Source 3D geometry is LOSS-ONLY. Named source layers are native
+            # annotations and signed-domain admissions, NOT model predictions.
+            # The student receives only two original images + six generated
+            # conditioning views in exactly one H(x).
+            target = batch.flexicubes_reference_surface_xyz
+            layers = (
+                batch.flexicubes_layers
+                if batch.flexicubes_layers is not None
+                else (batch.flexicubes_layer,)
+            )
+            layered = batch.flexicubes_layers is not None
+            # Hybrid capability is stage-owned, but source truth families are
+            # asset-owned. A complete independently sealed CLOSED inventory may
+            # take the signed-only route in the SAME trainer/optimizer. Missing
+            # OPEN annotations alone never establish absence.
+            hybrid_enabled = self.product_hybrid_open_policy is not None
+            open_requested = bool(batch.product_hybrid_open_source_admission_key
+                                  or batch.product_hybrid_open_source_admission_keys)
+            hybrid_mode = hybrid_enabled and open_requested
+            closed_only = hybrid_enabled and not open_requested
+            closed_component_objective = None
+            if closed_only:
+                inventory=batch.component_udf_source_teacher
+                if (
+                    layered
+                    or not isinstance(inventory,SourceNativeComponentUDFFitV1)
+                    or not inventory.independently_complete_inventory
+                    or inventory.source_asset_sha256!=teacher.source_asset_sha256
+                    or teacher.native_open_boundary is not None
+                    or teacher.source_boundary_xyz is not None
+                    or teacher.source_boundary_mask is not None
+                ):
+                    raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+                inventory.validate()
+                if bool((inventory.source_component_open_kind==KIND_OPEN).any()):
+                    raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+                # Validates the independent inventory, kind bytes and scene
+                # binding. Retain its differentiable UDF/kind loss for this step.
+                closed_component_objective=self._component_udf_objective_v1(batch,state)
+            schema = self.model.cfg.semantic_role_schema()
+            multi_hybrid = hybrid_mode and layered and len(layers) > 2
+            if hybrid_mode and (
+                not layered or not 2 <= len(layers) <= 16
+                or any(
+                    tuple(spec.keep_roles)
+                    != self.product_hybrid_open_policy.open_presentation_roles
+                    for spec in layers[1:]
+                )
+                or (multi_hybrid and (
+                    self.product_hybrid_open_policy.max_open_components
+                        < len(layers) - 1
+                    or self.component_udf_weight <= 0
+                ))
+                or teacher.native_face_layer_samples is None
+                or teacher.native_open_boundary is None
+                or not isinstance(
+                    batch.component_udf_source_teacher, SourceNativeComponentUDFFitV1
+                )
+                or not batch.component_udf_source_teacher.independently_complete_inventory
+                or batch.component_udf_source_teacher.source_asset_sha256
+                    != teacher.source_asset_sha256
+                or int((
+                    batch.component_udf_source_teacher.source_component_open_kind
+                        == KIND_OPEN
+                ).sum()) < len(layers) - 1
+            ):
+                raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+
+            if (
+                not isinstance(layers,tuple)
+                or not all(isinstance(v,RSSvNextSemanticLayerSpec) for v in layers)
+                or not len(layers) >= 1
+                or layers[0] != batch.flexicubes_layer
+                or target.shape != (1, teacher.source_xyz.shape[0], 3)
+                or not torch.equal(target[0], teacher.source_xyz)
+                or state.scene_triplanes.shape[0] != 1
+            ):
+                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_TARGET_OR_LAYER_DRIFT")
+            if layered:
+                signed_count = 1 if hybrid_mode else len(layers)
+                open_keys = (
+                    batch.product_hybrid_open_source_admission_keys
+                    if multi_hybrid else
+                    ((batch.product_hybrid_open_source_admission_key,)
+                     if hybrid_mode else ())
+                )
+                if (
+                    not 2 <= len(layers) <= (16 if hybrid_mode else schema.count)
+                    or not isinstance(batch.flexicubes_signed_layer_admission_keys, tuple)
+                    or len(batch.flexicubes_signed_layer_admission_keys) != signed_count
+                    or len(set(batch.flexicubes_signed_layer_admission_keys)) != signed_count
+                    or (hybrid_mode and len(open_keys) != len(layers) - 1)
+                    or (multi_hybrid and batch.product_hybrid_open_source_admission_key)
+                    or (not multi_hybrid
+                        and batch.product_hybrid_open_source_admission_keys)
+                    or (not hybrid_mode and batch.product_hybrid_open_source_admission_key)
+                    or batch.flexicubes_signed_layer_admission_keys[0]
+                        != batch.flexicubes_signed_source_admission_key
+                    or teacher.source_layer_ids is None
+                    or teacher.source_component_ids is None
+                    or teacher.source_layer_ids.shape != (teacher.source_xyz.shape[0],)
+                    or teacher.source_layer_ids.dtype != torch.long
+                    or bool((teacher.source_layer_ids < 0).any())
+                    or int(teacher.source_layer_ids.max()) >= len(layers)
+                    or len(teacher.source_layer_ids.unique()) != len(layers)
+                ):
+                    raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SOURCE_ADMISSION_REQUIRED")
+                claimed = set()
+                for spec in layers:
+                    spec.validate(schema)
+                    # Repetition is legal only in the explicitly source-qualified
+                    # MULTI-OPEN path. One role may contain multiple cape/hem sheets.
+                    if not multi_hybrid and claimed.intersection(spec.keep_roles):
+                        raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_ROLE_OVERLAP")
+                    claimed.update(spec.keep_roles)
+                namespace = layer_namespace_digest_v1(
+                    tuple(layer.name for layer in layers),
+                    tuple(layer.keep_roles for layer in layers),
+                )
+                keys = batch.flexicubes_signed_layer_admission_keys + open_keys
+                if len(set(keys)) != len(keys):
+                    raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_SOURCE_KEY_COLLISION")
+            else:
+                if (
+                    batch.flexicubes_signed_layer_admission_keys
+                    or batch.flexicubes_layer.name!="all"
+                    or tuple(batch.flexicubes_layer.keep_roles)!=tuple(schema.roles)
+                    or teacher.source_layer_ids is not None
+                ):
+                    raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SOURCE_TARGET_DRIFT")
+                namespace=""
+                keys=(batch.flexicubes_signed_source_admission_key,)
+            if any(not isinstance(k,str) or not k for k in keys):
+                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_LAYER_SIGNED_KEYS_INVALID")
+            for layer_index,(layer,key) in enumerate(zip(layers,keys)):
+                is_open=hybrid_mode and layer_index>=1
+                signed=(
+                    self.trusted_hybrid_open_source_registry.get(key)
+                    if is_open else self.trusted_signed_source_registry.get(key)
+                )
+                native_part=(
+                    teacher.source_xyz[
+                        teacher.source_layer_ids==layer_index
+                    ][None] if layered else target
+                )
+                if is_open:
+                    witness=teacher.native_open_boundary
+                    if (
+                        native_part.shape[1]<3
+                        or not isinstance(witness,NativeLayerOpenBoundaryV1)
+                        or signed is None
+                        or signed.get("admission_status")
+                            !="QUALIFIED_SOURCE_NATIVE_OPEN_INDEXED_SHEET"
+                        or signed.get("source_component_domain")
+                            !="QUALIFIED_OPEN_MANIFOLD_SHEET"
+                        or signed.get("source_rights_independently_verified") is not True
+                        or signed.get("generated_views_as_source_truth") is not False
+                        or signed.get("student_slot_ids_as_source_truth") is not False
+                        or signed.get("dataset_manifest_sha256")
+                            !=self.dataset_manifest_sha256
+                        or signed.get("source_qualification_key")
+                            !=batch.source_qualification_key
+                        or signed.get("source_asset_sha256")
+                            !=teacher.source_asset_sha256
+                        or signed.get("role_schema_id")
+                            !=self.model.cfg.semantic_role_schema_id
+                        or signed.get("layer_name")!=layer.name
+                        or signed.get("surface_target_sha256")
+                            !=source_surface_tensor_sha256(native_part)
+                        or signed.get("source_native_open_boundary_sha256")
+                            !=witness.receipt_sha256()
+                        or signed.get("native_face_layer_samples_sha256")
+                            !=teacher.native_face_layer_samples.receipt_sha256()
+                    ):
+                        raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_SOURCE_NOT_ADMITTED")
+                    native_receipt=driver.trusted_registry.get(
+                        teacher.source_qualification_key,
+                    )
+                    if native_receipt is None:
+                        raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_RECEIPT")
+                    _,_,open_layers=validate_native_open_boundary_v1(
+                        witness,teacher.native_face_layer_samples,
+                        source_boundary_xyz=teacher.source_boundary_xyz,
+                        source_boundary_mask=teacher.source_boundary_mask,
+                        source_asset_sha256=teacher.source_asset_sha256,
+                        layer_namespace_sha256=namespace,
+                        receipt=dict(native_receipt),
+                    )
+                    if (
+                        not bool((open_layers == layer_index).any())
+                        or (multi_hybrid and open_layers.numel()!=len(layers)-1)
+                    ):
+                        raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_LAYER_HEM_SCOPE")
+                elif (
+                    native_part.shape[1] < 3
+                    or signed is None
+                    or signed.get("admission_status")
+                        != "QUALIFIED_SOURCE_SIGNED_SOLID"
+                    or signed.get("source_component_domain") not in (
+                        "SINGLE_QUALIFIED_CLOSED_COMPONENT",
+                        "EXPLICIT_QUALIFIED_CLOSED_ASSEMBLY",
+                    )
+                    or signed.get("dataset_manifest_sha256")
+                        != self.dataset_manifest_sha256
+                    or signed.get("source_qualification_key")
+                        != batch.source_qualification_key
+                    or signed.get("role_schema_id")
+                        != self.model.cfg.semantic_role_schema_id
+                    or signed.get("layer_name")!=layer.name
+                    or signed.get("surface_target_sha256")
+                        != source_surface_tensor_sha256(native_part)
+                    or (
+                        signed.get("source_component_domain")
+                            == "EXPLICIT_QUALIFIED_CLOSED_ASSEMBLY"
+                        and (
+                            signed.get("assembly_boolean_operations_qualified") is not True
+                            or signed.get("sdf_distance_scope")
+                                != "EXACT_BOUNDARY_OF_THE_SAME_QUALIFIED_SOLID"
+                            or signed.get("sdf_sign_scope")
+                                != "GLOBAL_NEGATIVE_INSIDE_POSITIVE_OUTSIDE"
+                        )
+                    )
+                ):
+                    raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SIGNED_SOURCE_NOT_ADMITTED")
+                if layered and any(
+                    signed.get(k)!=v for k,v in {
+                        "source_layer_partition_authority":SOURCE_LAYER_AUTHORITY,
+                        "source_layer_partition_derivation":SOURCE_LAYER_DERIVATION,
+                        "native_source_layer_partition_sha256":
+                            seeded_source_tensor_digest_v1(teacher.source_layer_ids),
+                        "source_layer_namespace_sha256":namespace,
+                        "source_layer_native_asset_sha256":
+                            teacher.source_asset_sha256,
+                        "native_source_layer_index":layer_index,
+                        "source_layer_independently_audited":True,
+                        "source_label_student_checkpoint_dependency":False,
+                    }.items()
+                ):
+                    raise ValueError(
+                        "RSS_VNEXT_PRODUCT_SEEDED_NATIVE_OPEN_LAYER_RECEIPT_DRIFT"
+                        if is_open else
+                        "RSS_VNEXT_PRODUCT_SEEDED_NATIVE_SIGNED_LAYER_RECEIPT_DRIFT"
+                    )
+            receipt = driver.trusted_registry.get(
+                teacher.source_qualification_key,
+            )
+            if receipt is None or any(
+                receipt.get(key) != value for key,value in {
+                    "dataset_manifest_sha256":self.dataset_manifest_sha256,
+                    "source_qualification_key":batch.source_qualification_key,
+                    "observed_rgba_sha256":
+                        source_surface_tensor_sha256(batch.rgba),
+                    "observed_camera_sha256":
+                        source_surface_tensor_sha256(batch.camera_features),
+                    "source_binding_sha256":
+                        batch.product_source_binding_sha256,
+                    "combined_generation_checkpoint_sha256":
+                        batch.product_generation_checkpoint_sha256,
+                    "signed_source_admission_key":
+                        batch.flexicubes_signed_source_admission_key,
+                    "semantic_layer_name":batch.flexicubes_layer.name,
                     **({
-                        "native_open_layer_admission_key":
-                            batch.product_hybrid_open_source_admission_key,
-                    } if hybrid_mode else {}),
-                } if layered else {}),
-            }.items()
-        ):
-            raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_IMAGE_OR_SCENE_BINDING")
-        surface = self.model.fc_surface_bridge(
-            state.scene_triplanes,
-            extractor=batch.flexicubes_extractor,
-            role_head=self.model.presentation_role_head,
-            schema=self.model.cfg.semantic_role_schema(),
-            layer=batch.flexicubes_layer,
-            field_policy="SIGNED_HYPOTHESIS_ONLY",
-            high_resolution_training=batch.flexicubes_high_resolution_training,
-        )
-        if hybrid_mode:
+                        "signed_layer_admission_keys":list(
+                            batch.flexicubes_signed_layer_admission_keys
+                            if hybrid_mode else keys
+                        ),
+                        "source_layer_namespace_sha256":namespace,
+                        **({
+                            "native_open_layer_admission_key":
+                                batch.product_hybrid_open_source_admission_key,
+                        } if hybrid_mode else {}),
+                    } if layered else {}),
+                }.items()
+            ):
+                raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_IMAGE_OR_SCENE_BINDING")
+        automatic_proposal=None
+        automatic_component=None
+        if automatic_mode:
+            from .native_component_source_court_v1 import qualify_native_component_source_v1
+            from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
+            if not self.component_udf_enabled:
+                raise ValueError("RSS_VNEXT_AUTO_COMPONENT_TRAIN_OBJECTIVE_REQUIRED")
+            inventory=batch.component_udf_source_teacher
+            # Validate the entire independent source domain BEFORE any
+            # extraction recovery; malformed truth may never be skipped.
+            driver.validate_source_teacher_v1(teacher)
+            automatic_component=(closed_component_objective if closed_only
+                                 else self._component_udf_objective_v1(batch,state))
+            qualify_native_component_source_v1(teacher=teacher,inventory=inventory,receipt=receipt)
+            try:
+                automatic_proposal=propose_automatic_component_seed_v1(
+                    model=self.model,state=state,extractor=batch.flexicubes_extractor,
+                    high_resolution_training=batch.flexicubes_high_resolution_training,
+                )
+                seed=automatic_proposal.seed
+                if set(automatic_proposal.slots)!=set(automatic_component["matched_predicted_slots"]):
+                    raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_SLOT_DISAGREEMENT")
+                from .automatic_component_seed_v1 import OPEN
+                for slot,kind in zip(automatic_proposal.slots,automatic_proposal.kinds):
+                    row=automatic_component["matched_predicted_slots"].index(slot)
+                    if (kind==OPEN)!=(int(inventory.source_component_open_kind[row])==KIND_OPEN):
+                        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_KIND_DISAGREEMENT")
+            except ValueError as exc:
+                return self._recover_open_component_bootstrap_v1(batch,state,str(exc))
+            surface=None
+        else:
+            surface = self.model.fc_surface_bridge(
+                state.scene_triplanes,
+                extractor=batch.flexicubes_extractor,
+                role_head=self.model.presentation_role_head,
+                schema=self.model.cfg.semantic_role_schema(),
+                layer=batch.flexicubes_layer,
+                field_policy="SIGNED_HYPOTHESIS_ONLY",
+                high_resolution_training=batch.flexicubes_high_resolution_training,
+            )
+        if automatic_proposal is not None:
+            pass
+        elif hybrid_mode:
             signed_seed=tessa_seed_from_flexicubes_v1(
                 witness=surface,scene_triplanes=state.scene_triplanes,
             )
@@ -3493,7 +3684,7 @@ class RSSvNextStructuralTrainer:
         # Otherwise the same image/seed would produce different control H.
         structural_memory=(
             self.model._structural_memory(state,None)
-            if layered
+            if layered or automatic_proposal is not None
             else self.model._structural_memory(
                 state,None,flexicubes=surface,
             )
@@ -3512,10 +3703,19 @@ class RSSvNextStructuralTrainer:
             mesh, teacher,
             source_face_budget=batch.seeded_tessa_source_face_budget,
             sampler_step=self.global_step,
+            # The signed source row and complete CLOSED component receipt
+            # have both been validated above; absence is not an empty mask.
+            **({"qualified_closed_boundary_absence":True}
+               if closed_only and automatic_proposal is None else {}),
             **({
                 "student_to_source_layer_ids":student_to_source_layers,
                 "source_layer_namespace_sha256":namespace,
-            } if multi_hybrid else {}),
+            } if multi_hybrid and automatic_proposal is None else {}),
+            **({
+                "automatic_component_proposal":automatic_proposal,
+                "source_component_inventory":batch.component_udf_source_teacher,
+                "matched_predicted_slots":automatic_component["matched_predicted_slots"],
+            } if automatic_proposal is not None else {}),
         )
         axis_fields_absent=(
             batch.axis_teacher_sequence is None
@@ -3527,6 +3727,26 @@ class RSSvNextStructuralTrainer:
             ) if self.allow_sparse_qualified_source_batches
             else self.product_axis_mira_weights
         )
+        live_component_court=None
+        # Native contact/hem supervision needs the same current-step component
+        # association even on a batch with no R3 skin labels.
+        native_anchor_row=self.trusted_anchor_face_registry.get(batch.source_anchor_face_admission_key)
+        native_anchor_requested=(
+            bool(batch.source_anchor_face_admission_key)
+            and isinstance(native_anchor_row,Mapping)
+            and native_anchor_row.get("admission_status")
+                =="QUALIFIED_SOURCE_NATIVE_DIRECTED_SOCKET_FACE"
+        )
+        if automatic_proposal is not None and (
+            axis_weights.source_r3_skin>0 or native_anchor_requested
+        ):
+            from .native_component_source_court_v1 import bind_native_component_slots_v1
+            live_component_court=bind_native_component_slots_v1(
+                mesh=mesh,proposal=automatic_proposal,teacher=teacher,
+                inventory=batch.component_udf_source_teacher,
+                matched_predicted_slots=automatic_component["matched_predicted_slots"],
+                receipt=receipt,
+            )
         axis_mira=product_seeded_axis_mira_objective_v1(
             model=self.model,state=state,mesh=mesh,
             structural_memory=structural_memory,
@@ -3544,6 +3764,8 @@ class RSSvNextStructuralTrainer:
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
             native_probe_seed=self.global_step,
+            live_component_court=(live_component_court
+                                  if axis_weights.source_r3_skin>0 else None),
         )
         # The independently source-rendered 2D target is applied to the
         # STUDENT'S AXIS/MIRA-deformed SAME M*, not a second FC cosmetic mesh.
@@ -3657,16 +3879,17 @@ class RSSvNextStructuralTrainer:
             row = self.trusted_anchor_face_registry.get(
                 batch.source_anchor_face_admission_key,
             )
+            from .native_live_attachment_face_v1 import ADMISSION as NATIVE_SOCKET_ADMISSION
+            native_socket=(row is not None and row.get("admission_status")==NATIVE_SOCKET_ADMISSION)
             axis_row = self.trusted_axis_teacher_registry.get(
                 batch.axis_teacher_admission_key,
             )
-            mstar_address = seeded_mstar_teacher_address_sha256_v1(
-                mesh.seeded_surface,
-            )
+            mstar_address = (None if native_socket else
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface))
             if (
                 row is None or axis_row is None
-                or row.get("admission_status")
-                    != "QUALIFIED_SOURCE_NATIVE_ATTACHMENT_FACE_REINDEX"
+                or (not native_socket and row.get("admission_status")
+                    != "QUALIFIED_SOURCE_NATIVE_ATTACHMENT_FACE_REINDEX")
                 or row.get("source_qualification_key")
                     != batch.source_qualification_key
                 or row.get("source_asset_sha256")
@@ -3681,8 +3904,8 @@ class RSSvNextStructuralTrainer:
                     != batch.product_source_binding_sha256
                 or row.get("combined_generation_checkpoint_sha256")
                     != batch.product_generation_checkpoint_sha256
-                or row.get("candidate_mstar_topology_address_sha256")
-                    != mstar_address
+                or (not native_socket and row.get("candidate_mstar_topology_address_sha256")
+                    != mstar_address)
                 or row.get("axis_teacher_sequence_sha256")
                     != axis_sequence_digest_v1(seq)
                 or axis_row.get("teacher_sequence_sha256")
@@ -3724,15 +3947,29 @@ class RSSvNextStructuralTrainer:
                        == "RESEARCH_SOURCE_QUALIFIED" else None
                 ),
             )
-            qualified = source_qualified_socket_face_loss_v1(
-                prediction,
-                source_face_targets=batch.source_anchor_face_targets,
-                source_face_mask=batch.source_anchor_face_mask,
-                source_asset_sha256=teacher.source_asset_sha256,
-                dataset_manifest_sha256=self.dataset_manifest_sha256,
-                source_admission_key=batch.source_anchor_face_admission_key,
-                trusted_registry=self.trusted_anchor_face_registry,
-            )
+            if native_socket:
+                from .native_live_attachment_face_v1 import live_native_socket_loss_v1
+                qualified=live_native_socket_loss_v1(
+                    output=prediction,mesh=mesh,sequence=seq,
+                    witness=teacher.native_face_layer_samples,
+                    source_face_targets=batch.source_anchor_face_targets,
+                    source_face_mask=batch.source_anchor_face_mask,receipt=row,
+                    source_asset_sha256=teacher.source_asset_sha256,
+                    dataset_manifest_sha256=self.dataset_manifest_sha256,
+                    source_qualification_key=batch.source_qualification_key,
+                    student_to_native=(None if live_component_court is None
+                                       else live_component_court.student_to_native),
+                )
+            else:
+                qualified = source_qualified_socket_face_loss_v1(
+                    prediction,
+                    source_face_targets=batch.source_anchor_face_targets,
+                    source_face_mask=batch.source_anchor_face_mask,
+                    source_asset_sha256=teacher.source_asset_sha256,
+                    dataset_manifest_sha256=self.dataset_manifest_sha256,
+                    source_admission_key=batch.source_anchor_face_admission_key,
+                    trusted_registry=self.trusted_anchor_face_registry,
+                )
             anchor_loss = qualified.loss
             anchor_held = qualified.eligible_held
             anchor_holder = qualified.eligible_holder
@@ -3741,6 +3978,7 @@ class RSSvNextStructuralTrainer:
                        or bool(batch.product_open_pin_vertex_admission_key))
         if pin_requested and (
             self.product_open_pin_vertex_weight<=0 or not requested_anchor
+            or (native_socket != isinstance(batch.product_open_pin_vertex_target,NativeOpenPinBoundaryTeacherV1))
             or batch.axis_teacher_sequence is None
             or batch.product_open_pin_vertex_target is None
             or not batch.product_open_pin_vertex_admission_key
@@ -3754,29 +3992,52 @@ class RSSvNextStructuralTrainer:
                 mesh=mesh,axis_hidden=axis_hidden,
                 axis_sequence=batch.axis_teacher_sequence,
             )
-        pin_loss,n_pin_labels=source_native_open_pin_vertex_loss_v1(
-            output=pin_out,teacher=batch.product_open_pin_vertex_target,
-            source_anchor_face_targets=batch.source_anchor_face_targets,
-            source_anchor_face_mask=batch.source_anchor_face_mask,
-            admission_key=batch.product_open_pin_vertex_admission_key,
-            trusted_registry=self.trusted_product_open_pin_vertex_registry,
-            dataset_manifest_sha256=self.dataset_manifest_sha256,
-            candidate_mstar_topology_address_sha256=(
-                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface)
-            ),
-            source_asset_sha256=teacher.source_asset_sha256,
-            source_qualification_key=batch.source_qualification_key,
-            original_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
-            original_camera_sha256=source_surface_tensor_sha256(
-                batch.camera_features
-            ),
-            combined_generation_checkpoint_sha256=
-                batch.product_generation_checkpoint_sha256,
-        )
+        if pin_requested and native_socket:
+            from .native_live_open_pin_v1 import native_live_open_pin_loss_v1
+            pin_row=self.trusted_product_open_pin_vertex_registry.get(
+                batch.product_open_pin_vertex_admission_key)
+            pin_loss,n_pin_labels=native_live_open_pin_loss_v1(
+                output=pin_out,mesh=mesh,sequence=seq,
+                teacher=batch.product_open_pin_vertex_target,
+                witness=teacher.native_face_layer_samples,boundary=teacher.native_open_boundary,
+                source_anchor_face_targets=batch.source_anchor_face_targets,
+                source_anchor_face_mask=batch.source_anchor_face_mask,
+                socket_accepted_mask=qualified.accepted_mask,
+                student_to_native=(None if live_component_court is None
+                                   else live_component_court.student_to_native),
+                receipt=pin_row,dataset_manifest_sha256=self.dataset_manifest_sha256,
+                source_asset_sha256=teacher.source_asset_sha256,
+                source_qualification_key=batch.source_qualification_key,
+                original_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
+                original_camera_sha256=source_surface_tensor_sha256(batch.camera_features),
+                combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+            )
+        else:
+            pin_loss,n_pin_labels=source_native_open_pin_vertex_loss_v1(
+                output=pin_out,teacher=batch.product_open_pin_vertex_target,
+                source_anchor_face_targets=batch.source_anchor_face_targets,
+                source_anchor_face_mask=batch.source_anchor_face_mask,
+                admission_key=batch.product_open_pin_vertex_admission_key,
+                trusted_registry=self.trusted_product_open_pin_vertex_registry,
+                dataset_manifest_sha256=self.dataset_manifest_sha256,
+                candidate_mstar_topology_address_sha256=(
+                    seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface)
+                ),
+                source_asset_sha256=teacher.source_asset_sha256,
+                source_qualification_key=batch.source_qualification_key,
+                original_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
+                original_camera_sha256=source_surface_tensor_sha256(
+                    batch.camera_features
+                ),
+                combined_generation_checkpoint_sha256=
+                    batch.product_generation_checkpoint_sha256,
+            )
         if (self.product_open_pin_vertex_weight>0 and pin_loss is None
             and not self.allow_sparse_qualified_source_batches):
             raise ValueError("RSS_VNEXT_OPEN_PIN_VERTEX_ENABLED_NO_SOURCE")
         component = (
+            automatic_component if automatic_proposal is not None else
+            closed_component_objective if closed_only else
             component_for_hybrid if multi_hybrid else (
                 self._component_udf_objective_v1(batch,state)
                 if self.component_udf_enabled
@@ -3873,6 +4134,14 @@ class RSSvNextStructuralTrainer:
                 joint_total
                 +self.product_native_control_intervention_weight*control_loss
             )
+        r3_gradient_terms=None
+        if (axis_mira.source_r3_skin is not None
+            and self.gradient_court_policy.every_n_steps>0
+            and self.global_step%self.gradient_court_policy.every_n_steps==0):
+            from .native_source_skin_field_v1 import native_r3_gradient_partition_v1
+            r3_gradient_terms=native_r3_gradient_partition_v1(
+                axis_mira.source_r3_skin,axis_mira.native_r3_parts,axis_weights,
+            )
         return RSSvNextTrainingResult(
             total_loss=joint_total,
             topology_loss=None,motion_preference_loss=None,
@@ -3901,6 +4170,16 @@ class RSSvNextStructuralTrainer:
                     ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
+            product_axis_mira_support={
+                "chain_skin":axis_mira.eligible_chain_vertices,
+                "source_skin_kl":axis_mira.eligible_source_skin_kl_vertices,
+                "source_r3_skin":axis_mira.eligible_r3_skin_points,
+                "humanoid_aux_semantic":axis_mira.eligible_humanoid_semantic_vertices,
+                "humanoid_body_alignment":axis_mira.eligible_body_joints,
+                "humanoid_aux_joint_owner":axis_mira.eligible_auxiliary_owner_joints,
+                "humanoid_aux_part_category":axis_mira.eligible_auxiliary_owner_parts,
+            },
+            product_native_r3_gradient_terms=r3_gradient_terms,
             product_native_r3_parts=(None if axis_mira.native_r3_parts is None else {
                 k:(v.detach() if isinstance(v,Tensor) else v)
                 for k,v in axis_mira.native_r3_parts.items()
@@ -3966,7 +4245,7 @@ class RSSvNextStructuralTrainer:
             ),
             component_udf_loss_parts=({
                 k:v for k,v in component.items() if
-                k in ("field","kind","unmatched_unknown")
+                k in ("field","kind","unmatched_unknown","signed_field")
             } if component is not None else None),
             eligible_component_udf_source_components=(
                 int(component["qualified_source_component_count"].item())
@@ -3974,7 +4253,7 @@ class RSSvNextStructuralTrainer:
             ),
             hybrid_open_model_slot_index=(
                 hybrid_proposal.predicted_open_slot_index
-                if hybrid_mode else None
+                if hybrid_mode and automatic_proposal is None else None
             ),
             hybrid_open_candidate_product_qualified=False,
             seeded_tessa_loss_parts={
@@ -4134,6 +4413,11 @@ class RSSvNextStructuralTrainer:
             for key, coefficient in coefficients.items():
                 if key in ignored:
                     continue
+                if (namespace=="axis_mira." and key=="source_r3_skin"
+                    and result.product_native_r3_gradient_terms is not None):
+                    for subkey,(value,c) in result.product_native_r3_gradient_terms.items():
+                        add("axis_mira.r3."+subkey,value,c)
+                    continue
                 if (namespace=="axis_mira." and key=="student_pivot_fk"
                     and observed.get(key) is None and coefficient>0
                     and result.product_student_pivot_fk_report is not None
@@ -4212,7 +4496,7 @@ class RSSvNextStructuralTrainer:
         ):
             raise RuntimeError("RSS_VNEXT_PILOT_E_BATCH_ASSET_IDENTITY_DRIFT")
 
-    def train_step(self, batch: RSSvNextStructuralTrainingBatch) -> RSSvNextTrainingResult:
+    def _backward_microbatch_v1(self, batch: RSSvNextStructuralTrainingBatch) -> RSSvNextTrainingResult:
         self._assert_optimizer_ownership()
         # Phase changes may leave stale frozen tensors from a former
         # optimizer. Never let old .grad affect the new stage's clipping.
@@ -4220,7 +4504,9 @@ class RSSvNextStructuralTrainer:
             if not parameter.requires_grad:
                 parameter.grad = None
         self.optimizer.zero_grad(set_to_none=True)
-        result = self.objective(batch)
+        from .structural_precision_policy_v1 import structural_precision_scope_v1
+        with structural_precision_scope_v1(self.structural_precision_mode):
+            result = self.objective(batch)
         if self.phase_contract is not None:
             self.phase_contract.assert_qualified_result(result, weights=self.weights)
         if (
@@ -4228,6 +4514,8 @@ class RSSvNextStructuralTrainer:
             and self.global_step % self.gradient_court_policy.every_n_steps == 0
         ):
             result.gradient_interference_report = self._measure_gradient_conflicts(result)
+        # Never keep an additional graph-bearing report after the probe.
+        result.product_native_r3_gradient_terms=None
         route = None
         if self.product_gradient_route_policy.enabled:
             admitted = admitted_product_task_losses_v1(
@@ -4263,6 +4551,12 @@ class RSSvNextStructuralTrainer:
                     ("COMPONENT_UDF",self.model.component_udf),
                     ("REGION_STRUCTURE",self.model.semantic_structure),
                 ))
+            if (result.component_udf_loss_parts or {}).get("signed_field") is not None:
+                required.append(("COMPONENT_SIGNED_FIELD",self.model.component_udf.signed_distance))
+            if (result.product_native_r3_parts or {}).get("native_semantic") is not None:
+                required.append(("NATIVE_R3_SEMANTIC",self.model.humanoid_semantic_auxiliary))
+            if result.product_open_pin_vertex_loss is not None:
+                required.append(("OPEN_PIN_VERTEX",self.model.open_pin_vertex))
             if (
                 result.graphics_source_rgb_loss is not None
                 or result.realsas_joint_slrm_loss is not None
@@ -4324,6 +4618,7 @@ class RSSvNextStructuralTrainer:
                     raise RuntimeError(
                         "RSS_VNEXT_PRODUCT_SEEDED_GRADIENT_OWNER_MISSING:"+label
                     )
+            result.measured_gradient_owners=tuple(sorted({label for label,_ in required}))
         if self.phase_contract is not None:
             self.phase_contract.assert_required_gradients(self.model)
         if self.product_seeded_owner_policy is not None:
@@ -4333,6 +4628,12 @@ class RSSvNextStructuralTrainer:
             self.product_seeded_owner_policy.assert_gradient_owners_after_backward(
                 self.model,expected_prefixes=expected,
             )
+            result.measured_gradient_owners=tuple(sorted(set(
+                result.measured_gradient_owners+tuple("PREFIX:"+p for p in expected)
+            )))
+        return result
+
+    def _finish_optimizer_step_v1(self):
         grad_norm = nn.utils.clip_grad_norm_(
             (p for p in self.model.parameters() if p.requires_grad),
             (
@@ -4344,8 +4645,71 @@ class RSSvNextStructuralTrainer:
         )
         self.optimizer.step()
         self.global_step += 1
-        result.gradient_norm = grad_norm
+        return grad_norm
+
+    def _assert_accumulation_boundary_v1(self):
+        if self._accumulation_in_progress or self._accumulation_failed:
+            raise RuntimeError("RSS_VNEXT_E_ACCUMULATION_RESTORE_REQUIRED")
+
+    def train_step(self,batch:RSSvNextStructuralTrainingBatch)->RSSvNextTrainingResult:
+        self._assert_accumulation_boundary_v1()
+        if self.gradient_accumulation_steps!=1:
+            raise ValueError("RSS_VNEXT_E_ACCUMULATED_STEP_REQUIRED")
+        result=self._backward_microbatch_v1(batch)
+        result.gradient_norm=self._finish_optimizer_step_v1()
         return result
+
+    def train_accumulated_step_v1(self, batches, *, observe):
+        """Consume exactly K lazy batches; one optimizer update, no partial save.
+
+        Per-micro gradients are isolated so another asset cannot satisfy a
+        missing owner. Equal asset weighting, not equal pixel/vertex weighting.
+        Nonlinear multitask routing is explicitly disallowed by the plan.
+        """
+        self._assert_accumulation_boundary_v1()
+        k=self.gradient_accumulation_steps
+        if k<=1 or not callable(observe):
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_POLICY")
+        params=tuple(p for p in self.model.parameters() if p.requires_grad)
+        acc={}
+        reports=[]
+        self._accumulation_in_progress=True
+        try:
+            iterator=iter(batches)
+            for index in range(k):
+                try:
+                    batch=next(iterator)
+                except StopIteration as exc:
+                    raise RuntimeError("RSS_VNEXT_E_ACCUMULATION_INCOMPLETE_WINDOW") from exc
+                result=self._backward_microbatch_v1(batch)
+                # Report individual pre-clip norms. Only the final averaged
+                # gradient is clipped, once, before AdamW.
+                result.gradient_norm=nn.utils.clip_grad_norm_(
+                    params,float("inf"),error_if_nonfinite=True)
+                with torch.no_grad():
+                    for p in params:
+                        if p.grad is None:
+                            continue
+                        if p not in acc:
+                            acc[p]=p.grad.detach().clone().div_(k)
+                        else:
+                            acc[p].add_(p.grad,alpha=1./k)
+                reports.append(observe(result,index+1))
+                del result,batch
+                self.optimizer.zero_grad(set_to_none=True)
+            for p,g in acc.items():
+                p.grad=g
+            norm=self._finish_optimizer_step_v1()
+            self.optimizer.zero_grad(set_to_none=True)
+            return reports,float(norm.detach().item())
+        except BaseException:
+            # RNG/buffers may have advanced; forbid further updates/export
+            # until the caller reconstructs from the last coherent checkpoint.
+            self._accumulation_failed=True
+            self.optimizer.zero_grad(set_to_none=True)
+            raise
+        finally:
+            self._accumulation_in_progress=False
 
     def source_supervision_requirements_v1(self) -> dict:
         """Loss-specific Foundry handoff, not a corpus admission receipt."""
@@ -4427,8 +4791,15 @@ class RSSvNextStructuralTrainer:
         return receipt
 
     def save_checkpoint(self, path: str | Path, *, sampler_cursor: int) -> None:
+        self._assert_accumulation_boundary_v1()
+        if self.gradient_accumulation_steps>1 and sampler_cursor!=self.global_step*self.gradient_accumulation_steps:
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_CURSOR_DRIFT")
         if sampler_cursor < 0:
             raise ValueError("RSS_VNEXT_TRAIN_SAMPLER_CURSOR_INVALID")
+        from .structural_resume_state_v1 import capture_host_rng_v1,validate_managed_progress_v1
+        if self.managed_sampler_seed is not None:
+            validate_managed_progress_v1(self.managed_progress,seed=self.managed_sampler_seed,
+                step=self.global_step,k=self.gradient_accumulation_steps,cursor=sampler_cursor)
         self._assert_optimizer_ownership()
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -4487,6 +4858,9 @@ class RSSvNextStructuralTrainer:
             "sampler_cursor": int(sampler_cursor),
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
+            "host_rng":capture_host_rng_v1(),
+            **({"managed_progress":self.managed_progress}
+               if self.managed_sampler_seed is not None else {}),
             "torch_cpu_rng": torch.get_rng_state(),
             "torch_cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
         }
@@ -4589,12 +4963,26 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_SOURCE_FIELD_REGISTRY_DRIFT")
         if int(data.get("global_step", -1)) < 0 or int(data.get("sampler_cursor", -1)) < 0:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_PROGRESS_INVALID")
+        if self.gradient_accumulation_steps>1 and data["sampler_cursor"]!=data["global_step"]*self.gradient_accumulation_steps:
+            raise ValueError("RSS_VNEXT_E_ACCUMULATION_CURSOR_DRIFT")
+        from .structural_resume_state_v1 import validate_host_rng_v1,restore_host_rng_v1,validate_managed_progress_v1
+        if self.managed_sampler_seed is not None:
+            validate_managed_progress_v1(data.get("managed_progress"),seed=self.managed_sampler_seed,
+                step=data["global_step"],k=self.gradient_accumulation_steps,cursor=data["sampler_cursor"])
+            if "host_rng" not in data:
+                raise ValueError("RSS_VNEXT_MANAGED_E_HOST_RNG_REQUIRED")
+        if "host_rng" in data:
+            validate_host_rng_v1(data["host_rng"])
         self.model.load_state_dict(data["model"], strict=True)
         self.optimizer.load_state_dict(data["optimizer"])
         self.global_step = int(data["global_step"])
         torch.set_rng_state(data["torch_cpu_rng"])
         if torch.cuda.is_available() and data.get("torch_cuda_rng"):
             torch.cuda.set_rng_state_all(data["torch_cuda_rng"])
+        if "host_rng" in data:
+            restore_host_rng_v1(data["host_rng"])
+        if self.managed_sampler_seed is not None:
+            self.managed_progress=data["managed_progress"]
         return int(data["sampler_cursor"])
 
 

@@ -4,6 +4,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'compiler/realsas_compiler_core/graphics_v1.py'
       - 'compiler/realsas_compiler_core/graphics_runtime_v1.py'
       - 'compiler/realsas_compiler_core/runtime_graphics_binary_v1.py'
@@ -12,7 +13,8 @@ on:
       - 'runtime/realsas_cpp/tests/graphics_v1_contract_test.cpp'
       - 'tests/compiler/test_vnext_single_carrier_graphics_v1.py'
       - 'tests/compiler/test_vnext_graphics_native_e2e.py'
-      - 'canonical/COMPILER_RUNTIME_SOURCE_EXTENSION_SEAL_V19_20261016.json'
+      - 'canonical/COMPILER_RUNTIME_SOURCE_EXTENSION_SEAL_V*.json'
+      - 'tests/repository/test_native_source_seal_lineage.py'
       - 'canonical/LEGACY_RESEARCH_GRAPHICS_V1_RECOVERY_V1.json'
       - 'tools/verify_native_runtime_source_seal_v2.py'
       - '.github/workflows/graphics_v1_behavioral_closure_v1.yml'
@@ -57,7 +59,9 @@ jobs:
             compiler/realsas_compiler_core/graphics_runtime_v1.py \
             compiler/realsas_compiler_core/runtime_graphics_binary_v1.py
       - name: Verify append-only native runtime source seal
-        run: python tools/verify_native_runtime_source_seal_v2.py
+        run: |
+          python tools/verify_native_runtime_source_seal_v2.py
+          python -m pytest -q tests/repository/test_native_source_seal_lineage.py
       - name: Native Graphics parser and ordering contract
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -pedantic \

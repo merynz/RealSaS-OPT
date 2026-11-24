@@ -48,10 +48,14 @@ PREFIXES_MECHANICS=(
     "humanoid_label_aware_grounding.",
 )
 PREFIXES_POSED=("dynamic_refine.",)
-# POINT_QUERY_CROSS_ATTENTION deploys MIRA's spatial decoder after the
-# frozen FSQ encoder. Protect BOTH branches; otherwise E silently
-# fine-tunes D's actual trained skin decoder while claiming codec freeze.
+# Compatibility policy preserves the historical D decoder freeze.
+# Production humanoid E3-E5 deliberately adapts the downstream spatial
+# decoder to live mechanics H while preserving the FSQ encoder/codebook.
 PROTECTED=("vision.","mira.codec.","mira.spatial_decoder.")
+ADAPTIVE_SPATIAL_PROTECTED=("vision.","mira.codec.")
+ADAPTIVE_SPATIAL_STAGES=frozenset({
+    "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE",
+})
 PHASES={
     "MSTAR_GEOMETRY_BOOTSTRAP":PREFIXES_GEOMETRY,
     "IRIS_GEOMETRY_SLR_GRAPHICS":
@@ -91,25 +95,37 @@ class ProductSeededPhaseOwnerPolicyV1:
     schema:str=SCHEMA
 
     @classmethod
-    def standard(cls,stage:str)->"ProductSeededPhaseOwnerPolicyV1":
+    def standard(cls,stage:str,*,adapt_spatial_decoder:bool=False)->"ProductSeededPhaseOwnerPolicyV1":
         if stage not in PHASES:
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_STAGE_UNRECOGNIZED")
+        if type(adapt_spatial_decoder) is not bool or (
+            adapt_spatial_decoder and stage not in ADAPTIVE_SPATIAL_STAGES
+        ):
+            raise ValueError("RSS_VNEXT_PRODUCT_PHASE_SPATIAL_ADAPTATION_STAGE")
+        if adapt_spatial_decoder:
+            return cls(stage,PHASES[stage],
+                       STAGE_REQUIRED_GRADIENTS[stage]+("mira.spatial_decoder.",),
+                       ADAPTIVE_SPATIAL_PROTECTED)
         return cls(stage,PHASES[stage],STAGE_REQUIRED_GRADIENTS[stage])
 
     def validate(self)->None:
+        adaptive=self.protected_prefixes==ADAPTIVE_SPATIAL_PROTECTED
+        expected=STAGE_REQUIRED_GRADIENTS.get(self.stage,())+(
+            ("mira.spatial_decoder.",) if adaptive else ()
+        )
         if (
             self.schema!=SCHEMA or self.stage not in PHASES
             or type(self.allowed_prefixes) is not tuple
             or type(self.required_gradient_prefixes) is not tuple
             or type(self.protected_prefixes) is not tuple
             or not self.allowed_prefixes
-            or self.protected_prefixes!=PROTECTED
+            or self.protected_prefixes not in (PROTECTED,ADAPTIVE_SPATIAL_PROTECTED)
+            or (adaptive and self.stage not in ADAPTIVE_SPATIAL_STAGES)
             or len(set(self.allowed_prefixes))!=len(self.allowed_prefixes)
             or len(set(self.required_gradient_prefixes))
                 !=len(self.required_gradient_prefixes)
             or self.allowed_prefixes!=PHASES[self.stage]
-            or self.required_gradient_prefixes
-                !=STAGE_REQUIRED_GRADIENTS[self.stage]
+            or self.required_gradient_prefixes!=expected
             or any(not isinstance(p,str) or not p.endswith(".")
                    for p in (*self.allowed_prefixes,
                              *self.required_gradient_prefixes))
@@ -203,7 +219,7 @@ class ProductSeededPhaseOwnerPolicyV1:
         if not axis:
             exclusions.add("axis.")
         if not mira:
-            exclusions.add("mira.")
+            exclusions.update(("mira.","mira.spatial_decoder."))
         if not graphics:
             exclusions.add("graphics.")
         expected=tuple(

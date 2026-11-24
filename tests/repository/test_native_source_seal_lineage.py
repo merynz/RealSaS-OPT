@@ -49,3 +49,19 @@ def test_historical_bytes_and_unsealed_native_files_still_fail(monkeypatch):
     monkeypatch.setattr(seal.subprocess, "check_output", with_unsealed_file)
     with pytest.raises(RuntimeError, match="SUBTREE.*DRIFT|UNSEALED"):
         seal.verify()
+
+
+def test_v22_seals_existing_uv_consumers_without_rewriting_prior_authority():
+    base, extensions = chain()
+    ext = extensions[21]
+    assert ext["schema"] == "realsas.compiler_runtime_source_extension_seal.v22"
+    assert ext["replacements"] == []
+    assert {row["path"] for row in ext["additions"]} == {
+        "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp",
+        "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp",
+        "runtime/realsas_cpp/tests/rss_vnext_raw_graphics_cas_probe.cpp",
+    }
+    assert ext["authority"]["product_pass_claimed"] is False
+    assert ext["authority"]["scientific_pass_claimed"] is False
+    assert ext["closure"]["resulting_sealed_blob_count"] == 34
+    seal._verify_chain(base, extensions)

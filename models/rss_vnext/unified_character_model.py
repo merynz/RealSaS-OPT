@@ -246,6 +246,7 @@ from .humanoid_tailorrig_geodesic_skin_v1 import (
     axis_joint_geometry_v1,
     surface_bone_segment_geodesic_v1,
     axis_joint_rest_from_sequence_v1,
+    ExactGeodesicReplayWorkspaceV1,
 )
 from .humanoid_semantic_auxiliary_v1 import HumanoidAuxiliarySemanticFieldV1
 from .humanoid_auxiliary_joint_owner_v1 import HumanoidAuxiliaryJointOwnerHeadV1
@@ -311,6 +312,7 @@ class RSSvNextSkinCoupler(nn.Module):
         joint_group_ids: Tensor, vertex_xyz: Tensor,
         faces: Tensor | None, joint_xyz: Tensor | None,
         joint_parents: tuple[int,...] | None,
+        geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
     ) -> Tensor:
         if self.cfg.skin_group_mixture_policy=="AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1":
             if self.chain_mixture is None:
@@ -327,10 +329,18 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
             raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
-        geodesic,components=surface_bone_segment_geodesic_v1(
-            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-            joint_parents=joint_parents,return_component_ids=True,
-        )
+        if geodesic_workspace is None:
+            geodesic,components=surface_bone_segment_geodesic_v1(
+                vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+                joint_parents=joint_parents,return_component_ids=True,
+            )
+        else:
+            if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
+                raise TypeError("RSS_VNEXT_MIRA_GEODESIC_WORKSPACE_TYPE")
+            geodesic,components=geodesic_workspace.evaluate(
+                vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+                joint_parents=joint_parents,
+            )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]
         return self.tailorrig_hierarchical(
@@ -353,7 +363,13 @@ class RSSvNextSkinCoupler(nn.Module):
         vertex_normals: Tensor | None = None,
         faces: Tensor | None = None,
         return_dense_weights: bool = False,
+        geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
+        use_emitted_skin_codes: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
+        # Teacher forcing must predict code IDs; an independent rollout
+        # must decode the IDs actually emitted by the deployed generator.
+        if type(use_emitted_skin_codes) is not bool:
+            raise ValueError("RSS_VNEXT_SKIN_EMITTED_CODE_POLICY")
         if type(return_dense_weights) is not bool:
             raise ValueError("RSS_VNEXT_MIRA_DENSE_LOSS_POLICY_INVALID")
         if local_features.shape[:2] != vertex_xyz.shape[:2]:
@@ -363,6 +379,7 @@ class RSSvNextSkinCoupler(nn.Module):
         b, n, _ = local_features.shape
         joint_rows = []
         code_rows = []
+        emitted_code_rows = []
         t = self.cfg.skin_tokens_per_joint
         for bi in range(b):
             kinds = sequence.kind_ids[bi]
@@ -379,6 +396,12 @@ class RSSvNextSkinCoupler(nn.Module):
             joint_rows.append(axis_hidden[bi, joint_pos - 1])
             # Prediction at k-1 targets code at k: never use current GT token.
             code_rows.append(skin_code_logits[bi, skin_pos - 1].reshape(j, t, -1))
+            if use_emitted_skin_codes:
+                ids=sequence.skin_code_ids[bi,skin_pos].reshape(j,t)
+                if (ids.dtype!=torch.long or ids.device!=skin_code_logits.device
+                    or bool(((ids<0)|(ids>=self.codebook.shape[0])).any())):
+                    raise ValueError("RSS_VNEXT_SKIN_EMITTED_CODE_ADDRESS")
+                emitted_code_rows.append(ids)
 
         max_j = max(x.shape[0] for x in joint_rows)
         if self.tailorrig_hierarchical is not None:
@@ -399,12 +422,14 @@ class RSSvNextSkinCoupler(nn.Module):
         )
         for bi, (jstate, codes) in enumerate(zip(joint_rows, code_rows)):
             # Soft expected codes are NOT the product's actual discrete IDs.
-            # Use the *same hard argmax IDs* that Compiler will replay.
-            # Straight-through categorical gradients keep AXIS trainable
-            # without changing the forward pose consequence.
+            # In teacher forcing, use the student's causal argmax, never
+            # the GT code payload. In free-running inference/rollout, the
+            # generated event stream is authoritative for candidate IDs:
+            # a full-prefix rescore (dropout/KV rounding) cannot change it.
             probabilities = torch.softmax(codes.float(), dim=-1)
             soft_codes = probabilities @ self.codebook.float()
-            hard_ids = codes.argmax(dim=-1)
+            hard_ids = (emitted_code_rows[bi] if use_emitted_skin_codes
+                        else codes.argmax(dim=-1))
             hard_codes = self.codebook[hard_ids]
             # Forward is exactly hard_codes; d/dlogits flows through
             # soft_codes. This avoids a soft train / hard release gap.
@@ -427,6 +452,7 @@ class RSSvNextSkinCoupler(nn.Module):
                         None if vertex_normals is None
                         else vertex_normals[bi:bi+1]
                     ),
+                    return_weights=False,
                 )
                 logits = queried.unnormalized_logits[0]
             else:
@@ -460,6 +486,7 @@ class RSSvNextSkinCoupler(nn.Module):
                 faces=faces,
                 joint_xyz=source_joint_xyz,
                 joint_parents=source_joint_parents,
+                geodesic_workspace=geodesic_workspace,
             )
             # Source KL is measured on the continuous distribution before
             # sparse hard export. Never calculate KL on a hard zero-influence
@@ -501,6 +528,7 @@ class RSSvNextSkinCoupler(nn.Module):
         faces: Tensor | None = None,
         joint_xyz: Tensor | None = None,
         joint_parents: Tensor | None = None,
+        geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
     ) -> Tensor:
         """Replay the EXACT generated FSQ IDs with the embedded MIRA decoder.
 
@@ -566,7 +594,7 @@ class RSSvNextSkinCoupler(nn.Module):
             mask = torch.ones((b, j), dtype=torch.bool, device=joint_hidden.device)
             logits = self.spatial_decoder(
                 local_features, vertex_xyz, joint_hidden, codes, mask,
-                vertex_normals=vertex_normals,
+                vertex_normals=vertex_normals,return_weights=False,
             ).unnormalized_logits
         else:
             logits = self.codec.decode_code_logits_v1(
@@ -601,6 +629,7 @@ class RSSvNextSkinCoupler(nn.Module):
                         int(x) for x in joint_parents[bi].tolist()
                     )
                 ),
+                geodesic_workspace=geodesic_workspace,
             ) for bi in range(b)
         ])
         # No dense softmax escapes into Compiler: same deterministic support
@@ -679,7 +708,9 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.udf = nn.Linear(h, 1)  # global nearest-surface distance; NOT cloth-specific
         # One H(x), exchangeable native-component hypotheses. Distinct from
         # semantic role: covering/body can contain OPEN and CLOSED components.
-        self.component_udf = RSSvNextComponentConditionedUDFV1(h)
+        self.component_udf = RSSvNextComponentConditionedUDFV1(
+            h,signed_enabled=cfg.component_signed_field_enabled,
+        )
         self.sign_logit = nn.Linear(h, 1)  # a proposal, not global-sign qualification
         self.semantic = nn.Linear(h, cfg.region_slots + 1)  # final = UNKNOWN
         self.semantic_structure = RSSvNextGenericRegionStructure(
@@ -1481,6 +1512,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             slot_index=slot_index,
         )
 
+    def propose_independent_closed_component_seed_v1(self,state,*,extractor,slot_indices):
+        """Source-free explicit candidate extraction from predicted CLOSED slots."""
+        from .component_signed_surface_seed_v1 import propose_independent_closed_component_seed_v1
+        return propose_independent_closed_component_seed_v1(
+            model=self,state=state,extractor=extractor,slot_indices=slot_indices,
+        )
+
     def query_component_topology_kind_logits(
         self,state:RSSvNextSceneState,
     ) -> Tensor:
@@ -1829,6 +1867,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             and (flexicubes_extractor is None or flexicubes_layer is None)
         ):
             raise ValueError("RSS_VNEXT_TESSA_IRIS_SURFACE_REQUIRED")
+        auto_components=self.cfg.component_signed_field_enabled
+        if auto_components and (
+            hybrid_open_policy is not None or flexicubes_layers is not None
+            or flexicubes_sparse_resolution is not None
+            or flexicubes_extractor is None or generated_rgba is None
+        ):
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_LEGACY_OVERRIDE_FORBIDDEN")
         supplied = (
             generated_rgba, generated_cameras, generated_normals,
             generation_checkpoint_sha256, source_binding_sha256,
@@ -1842,8 +1887,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 generated_normals=generated_normals,
                 generation_checkpoint_sha256=generation_checkpoint_sha256,
                 source_binding_sha256=source_binding_sha256,
-                flexicubes_extractor=flexicubes_extractor,
-                flexicubes_layer=flexicubes_layer,
+                # The automatic inventory does not depend on successful
+                # extraction of a global signed shell.
+                flexicubes_extractor=None if auto_components else flexicubes_extractor,
+                flexicubes_layer=None if auto_components else flexicubes_layer,
                 flexicubes_sparse_resolution=flexicubes_sparse_resolution,
             )
         elif camera_features is None:
@@ -1859,22 +1906,29 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
         if (
             self.cfg.tessa_surface_requirement == "REQUIRE_SIGNED_IRIS_SURFACE"
-            and out.flexicubes_surface_evidence is None
+            and out.flexicubes_surface_evidence is None and not auto_components
         ):
             raise RuntimeError("RSS_VNEXT_TESSA_IRIS_SURFACE_NOT_EXTRACTED")
         # v1 product: IRIS is the only geometry source. Never run the legacy
         # independently autoregressive full-mesh TESSA path when the learned
         # FlexiCubes surface is available. A failed seed is an ABSTAIN,
         # not a fallback to a new unrelated triangle mesh.
-        seeded_geometry = out.flexicubes_surface_evidence is not None
+        seeded_geometry = auto_components or out.flexicubes_surface_evidence is not None
         ids = torch.tensor([[self.cfg.tessa.BOS]], device=rgba.device, dtype=torch.long)
         mesh = None
         failure = None
         layered = None
         hybrid_proposal = None
+        automatic_proposal = None
         if seeded_geometry:
             try:
-                if flexicubes_layers is not None:
+                if auto_components:
+                    from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
+                    automatic_proposal=propose_automatic_component_seed_v1(
+                        model=self,state=out.state,extractor=flexicubes_extractor,
+                    )
+                    seed=automatic_proposal.seed
+                elif flexicubes_layers is not None:
                     witnesses = [(
                         flexicubes_layers[0],
                         out.flexicubes_surface_evidence,
@@ -1925,7 +1979,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 # the per-face AXIS/MIRA context.
                 structural_memory = (
                     self._structural_memory(out.state, None)
-                    if (layered is not None or hybrid_proposal is not None)
+                    if (auto_components or layered is not None or hybrid_proposal is not None)
                     else out.structural_memory
                 )
                 candidate = self.build_seeded_mechanics_candidate_v1(
@@ -2030,6 +2084,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             ),
             "hybrid_open_candidate_product_qualified": False,
         }
+        if automatic_proposal is not None and mesh is not None:
+            from .automatic_component_seed_v1 import AUTHORITY
+            result["automatic_component_inventory"]={
+                "authority":AUTHORITY,
+                "slots":automatic_proposal.slots,
+                "kinds":automatic_proposal.kinds,
+                "field_sha256s":automatic_proposal.field_sha256s,
+                "product_admission_claimed":False,
+            }
         if generate_controls:
             if mesh is None:
                 # A legal failure to generate topology is an ABSTAIN receipt,
@@ -2040,7 +2103,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             memory = self._control_memory(
                 out.state,
                 self._structural_memory(out.state, None)
-                if (layered is not None or hybrid_proposal is not None)
+                if (auto_components or layered is not None or hybrid_proposal is not None)
                 else out.structural_memory,
                 mesh,
                 requested_auxiliary_labels=requested_auxiliary_labels,
@@ -2178,6 +2241,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     mechanics_h, mesh.rest_vertices_iris,
                     control_out["hidden"], control_out["skin_code_logits"], seq,
                     vertex_normals=mesh.normals,faces=mesh.faces,
+                    use_emitted_skin_codes=True,
                 )
                 result["dynamic_mesh_candidate"] = self.dynamic_refine(mesh, weights, joints)
                 result["joint_valid_mask"] = joint_valid

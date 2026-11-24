@@ -150,6 +150,9 @@ def test_unknown_reveal_can_coexist_with_known_translucent_foreground():
             "unknown":np.zeros((16,16),dtype=np.uint8),
         }
     original=empty()
+    original["rgba"][4,4]=[30,40,50,255]
+    original["owners"][4,4]=0
+    original["authority"][4,4]=3  # generated donor, not original-source color
     edited=empty()
     edited["rgba"][4,4]=[80,40,70,100]
     edited["owners"][4,4]=0
@@ -161,6 +164,14 @@ def test_unknown_reveal_can_coexist_with_known_translucent_foreground():
     )
     assert opened["edited_unknown_occlusion_u8"][4,4]==1
     assert opened["edited_color_authority_u8"][4,4]==2
+    assert opened["original_color_authority_u8"][4,4]==3
+    edited["authority"][4,4]=3
+    with pytest.raises(QualificationError,match="BUNDLE_FALSE_SOURCE_OR_FACE_OWNER"):
+        reopen_native_edited_puppet_rasters_v1(_pack(original,edited,16),resolution=16,face_count=1)
+    edited["authority"][4,4]=2
+    original["authority"][4,4]=1
+    with pytest.raises(QualificationError,match="BUNDLE_FALSE_SOURCE_OR_FACE_OWNER"):
+        reopen_native_edited_puppet_rasters_v1(_pack(original,edited,16),resolution=16,face_count=1)
 
 
 def test_eight_way_mesh_edit_replays_reselected_virtual_cameras(tmp_path):

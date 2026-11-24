@@ -292,3 +292,28 @@ def test_one_native_face_can_parent_multiple_refined_mstar_children():
     wrong=replace(refined,source_native_face_corner_barycentric=())
     with pytest.raises(QualificationError,match="FACE_BARYCENTRIC_CARDINALITY"):
         _validate_native_face_corners_v1(wrong)
+
+
+def test_source_pin_activation_is_requalified_at_actual_runtime_boundary():
+    bundle,domain,policy,args=_case()
+    editor=ControllablePuppetSessionV1(bundle)
+    kwargs={k:args[k] for k in ("program","trusted_native_pin_registry",
+                               "trusted_compiler_transport_registry")}
+    activation=editor.enable_source_qualified_open_surface(**kwargs,policy=policy)
+    assert activation.domain==domain
+    assert editor.source_pin_activation==activation
+    editor.frame()
+    assert editor.frame(dt_seconds=1./60.).xpbd_surface_state.ticks==2
+    with pytest.raises(QualificationError,match="RECEIPTS_REQUIRED"):
+        editor.enable_source_qualified_open_surface(
+            **{**kwargs,"trusted_native_pin_registry":{}},policy=policy)
+    assert editor.source_pin_activation==activation
+    with pytest.raises(QualificationError,match="POLICY_DOMAIN_DRIFT"):
+        editor.enable_source_qualified_open_surface(
+            **kwargs,policy=replace(policy,domain_hash="wrong"))
+    assert editor.source_pin_activation==activation
+    editor.enable_declared_xpbd_surface(domain,policy)
+    assert editor.source_pin_activation is None
+    editor.enable_source_qualified_open_surface(**kwargs,policy=policy)
+    editor.disable_declared_xpbd_surface()
+    assert editor.source_pin_activation is None

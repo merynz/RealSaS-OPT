@@ -224,6 +224,83 @@ def export_real_pilot_embedded_codec_handoff_v1(
     return phase.trainer.export_phase_handoff(path)
 
 
+def export_real_pilot_stationary_fsq_teachers_v1(
+    phase:PreparedPilotCodecPhaseV1,*,handoff_path:str|Path,
+    examples:Iterable[RealPilotTrainingEnvelopeV1],
+    source_index:Mapping[str,RealPilotAssetV1],
+    cohort:RealPilotCohortReceiptV1,
+    evaluation_split:str="TRAIN",
+):
+    """Export final D once, using only admitted TRAIN or held-out VAL examples.
+
+    Returns final sequences and derived receipts keyed by qualification key.
+    Caller must retain the exact registry with the independent E source
+    receipts. Does not generate source truth or train the model.
+    """
+    from .product_real_pilot_cohort_v1 import (
+        qualify_real_pilot_cohort_v1,assert_train_only_source_v1,
+    )
+    from .training_phase_handoff_v1 import _model_state_digest
+    from .stationary_d_fsq_teacher_export_v1 import derive_stationary_d_fsq_teacher_v1
+    trainer=phase.trainer
+    if (evaluation_split not in ("TRAIN","VAL")
+        or trainer.step!=phase.plan.optimizer_steps
+        or phase.source_cohort_sha256!=cohort.cohort_sha256
+        or trainer.dataset_manifest_sha256!=cohort.cohort_sha256
+        or not cohort.source_evidence_bytes_verified
+        or not isinstance(source_index,Mapping)
+        or any(type(item) is not RealPilotAssetV1 or key!=item.source_id
+               for key,item in source_index.items())
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256
+           !=cohort.cohort_sha256):
+        raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_NOT_ADMITTED")
+    path=Path(handoff_path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_HANDOFF")
+    # Byte identity and actual model state must agree with the exported D.
+    digest=_file_digest(path)
+    payload=torch.load(path,map_location="cpu",weights_only=True)
+    rec=payload["receipt"]
+    state_sha=_model_state_digest(dict(trainer.model.state_dict()))
+    if (rec.get("source_kind")!="MIRA_CODEC"
+        or rec.get("target_kind")!="STRUCTURAL"
+        or rec.get("source_global_step")!=trainer.step
+        or rec.get("dataset_manifest_sha256")!=cohort.cohort_sha256
+        or rec.get("source_objective_policy_sha256")!=trainer.phase_objective_policy_sha256
+        or rec.get("source_optimizer_binding_sha256")!=trainer.optimizer_ownership.binding_sha256
+        or rec.get("model_state_sha256")!=state_sha
+        or _model_state_digest(payload["model"])!=state_sha):
+        raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_HANDOFF_DRIFT")
+    del payload
+    trainer._assert_frozen_state_identity()
+    sequences={}
+    rows={}
+    for envelope in examples:
+        if type(envelope) is not RealPilotTrainingEnvelopeV1:
+            raise TypeError("RSS_VNEXT_PILOT_STATIONARY_D_ENVELOPE")
+        asset=source_index.get(envelope.source_id)
+        if asset is None or asset.source_asset_sha256!=envelope.source_asset_sha256:
+            raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_ASSET")
+        if asset.split!=evaluation_split:
+            raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_SPLIT_DRIFT")
+        if evaluation_split=="TRAIN":
+            assert_train_only_source_v1(asset,cohort)
+        trainer.assert_pilot_batch_source_asset_v1(envelope.batch,asset.source_asset_sha256)
+        seq,row=derive_stationary_d_fsq_teacher_v1(
+            trainer=trainer,batch=envelope.batch,d_handoff_sha256=digest,
+        )
+        row["source_split"]=evaluation_split
+        key=row["source_qualification_key"]
+        if key in rows:
+            raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_DUPLICATE_SOURCE")
+        sequences[key]=seq
+        rows[key]=row
+    if (not rows or _file_digest(path)!=digest
+        or _model_state_digest(dict(trainer.model.state_dict()))!=state_sha):
+        raise RuntimeError("RSS_VNEXT_PILOT_STATIONARY_D_STATE_DRIFT")
+    return sequences,rows
+
+
 def execute_real_pilot_embedded_codec_phase_v1(
     phase:PreparedPilotCodecPhaseV1,*,
     examples:Iterable[RealPilotTrainingEnvelopeV1],
@@ -260,4 +337,5 @@ __all__=[
     "save_real_pilot_embedded_codec_resume_v1",
     "load_real_pilot_embedded_codec_resume_v1",
     "export_real_pilot_embedded_codec_handoff_v1",
+    "export_real_pilot_stationary_fsq_teachers_v1",
 ]

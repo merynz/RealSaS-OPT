@@ -352,7 +352,8 @@ def evaluate_mechanics_intervention_frame_v1(
     else:
         raise QualificationError("LIVE_MECHANICS_SOLVER_MODE_UNSUPPORTED")
     attachment_result = evaluate_attachment_world_frames_v1(
-        rig,pose,required_world_orientations=required_attachment_world_orientations,
+        rig,pose,control_state=controls,
+        required_world_orientations=required_attachment_world_orientations,
         required_world_positions=required_attachment_world_positions,
         angular_tolerance_rad=attachment_orientation_tolerance_rad,
         position_tolerance_world=limit_residual,

@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+"""Source-free topology inventory and independent slot assembly.
+
+No native labels, semantic layer partition, caller component IDs or global
+SDF fallback. The slot list is a prediction, not persistent source identity.
+"""
+from dataclasses import dataclass
+from hashlib import sha256
+import torch
+from .component_conditioned_udf_v1 import KIND_CLOSED,KIND_OPEN,KIND_UNKNOWN
+from .component_signed_surface_seed_v1 import propose_independent_closed_component_seed_v1
+from .open_udf_surface_v1 import extract_open_udf_surface_v1,tensor_bytes_sha256_v1
+from .tessa_seeded_surface_v1 import TESSASeededSurfaceV1,build_tessa_seeded_surface_v1
+
+AUTHORITY="UNQUALIFIED_SAME_H_AUTOMATIC_COMPONENT_INVENTORY_V1"
+CLOSED="SIGNED_IRIS_H_CLOSED"
+OPEN="UDF_IRIS_H_OPEN"
+
+@dataclass(frozen=True)
+class AutomaticComponentSeedV1:
+    seed:TESSASeededSurfaceV1
+    slots:tuple[int,...]
+    kinds:tuple[str,...]
+    field_sha256s:tuple[str,...]
+    product_admission_claimed:bool=False
+
+def select_component_inventory_v1(logits):
+    if (not isinstance(logits,torch.Tensor) or logits.ndim!=3
+        or logits.shape[0]!=1 or not 1<=logits.shape[1]<=256
+        or logits.shape[2]!=3 or not bool(torch.isfinite(logits).all())):
+        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_KIND_DOMAIN")
+    p=logits[0].detach().float().softmax(-1)
+    values,ids=p.topk(2,dim=-1)
+    # UNKNOWN is a learned unused-slot proposal, not a proof of absence.
+    # Ambiguous slots cannot be silently discarded.
+    if bool(((values[:,0]<.75)|((values[:,0]-values[:,1])<.2)).any()):
+        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INVENTORY_UNCERTAIN")
+    closed=tuple(torch.where(ids[:,0]==KIND_CLOSED)[0].tolist())
+    opened=tuple(torch.where(ids[:,0]==KIND_OPEN)[0].tolist())
+    if not closed and not opened:
+        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INVENTORY_EMPTY")
+    if len(closed)+len(opened)>32 or len(opened)>15:
+        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INVENTORY_CAPACITY")
+    return closed,opened
+
+def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_training=False):
+    if (not model.cfg.component_signed_field_enabled or extractor is None
+        or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
+        or state.camera_features is not None):
+        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SCENE_REQUIRED")
+    closed,opened=select_component_inventory_v1(model.query_component_topology_kind_logits(state))
+    scene=state.scene_triplanes
+    scene_hash=tensor_bytes_sha256_v1(scene)
+    xs=[];fs=[];cs=[];slots=[];kinds=[];hashes=[]
+    offset=0;face_count=0
+    def append(x,f,c,ss,kk,hh):
+        nonlocal offset,face_count
+        if offset+x.shape[1]>2_000_000 or face_count+len(f)>2_000_000:
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_ASSEMBLY_CAPACITY")
+        if not torch.equal(c.unique(sorted=True),torch.arange(len(ss),device=c.device)):
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INDEX_DRIFT")
+        xs.append(x);fs.append(f+offset);cs.append(c+len(slots))
+        slots.extend(ss);kinds.extend(kk);hashes.extend(hh)
+        offset+=x.shape[1];face_count+=len(f)
+    if closed:
+        result=propose_independent_closed_component_seed_v1(
+            model=model,state=state,extractor=extractor,slot_indices=closed,
+            high_resolution_training=high_resolution_training,
+        )
+        seed=result.seed
+        if seed.scene_sha256!=scene_hash:
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SCENE_DRIFT")
+        append(seed.xyz,seed.faces,seed.vertex_component_ids,
+               closed,(CLOSED,)*len(closed),result.field_sha256s)
+    probes=torch.cartesian_prod(*[
+        torch.linspace(-.9,.9,6,device=scene.device,dtype=scene.dtype)
+        for _ in range(3)])
+    probe_fields=[]
+    for slot in opened:
+        def query(points,selected=slot):
+            return model.query_component_unsigned_distance(
+                state,points[None],slot_index=selected,
+            )[0]
+        values=query(probes).detach().float()
+        if any(bool(((v-values).abs()<=.001).all()) for v in probe_fields):
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_OPEN_DUPLICATE")
+        probe_fields.append(values)
+        candidate=extract_open_udf_surface_v1(
+            scene_triplanes=scene,query_unsigned_distance=query,
+            resolution=(24,24,24),query_chunk=4096,max_output_vertices=65536,
+        )
+        candidate.validate()
+        if candidate.scene_sha256!=scene_hash or len(candidate.component_ids.unique())!=1:
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_OR_SCENE")
+        append(candidate.xyz,candidate.faces,candidate.component_ids,
+               (slot,),(OPEN,),(candidate.sampled_udf_sha256,))
+    x,f,c=torch.cat(xs,1),torch.cat(fs,0),torch.cat(cs,0)
+    seed=build_tessa_seeded_surface_v1(
+        iris_surface_xyz=x,iris_surface_faces=f,component_ids_by_vertex=c,
+        scene_sha256=scene_hash,original_surface_sha256=sha256((
+            tensor_bytes_sha256_v1(x)+tensor_bytes_sha256_v1(f)+tensor_bytes_sha256_v1(c)
+        ).encode()).hexdigest(),
+    )
+    return AutomaticComponentSeedV1(seed,tuple(slots),tuple(kinds),tuple(hashes))

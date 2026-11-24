@@ -261,6 +261,68 @@ def surface_bone_segment_geodesic_v1(
     return result
 
 
+class ExactGeodesicReplayWorkspaceV1:
+    """One objective-local detached geometry cache, never a model attribute.
+
+    Reuse requires exact input values, dtype, device, ordered faces and
+    causal parents. A changed coordinate (even on the same topology)
+    invalidates reuse. No state_dict entries or cross-step lifetime.
+    """
+    def __init__(self):
+        self._entry=None
+
+    @torch.no_grad()
+    def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents):
+        inputs=(vertex_xyz,faces,joint_xyz)
+        if self._entry is not None:
+            old,parents,result=self._entry
+            if (parents==tuple(joint_parents)
+                and all(a.shape==b.shape and a.dtype==b.dtype and a.device==b.device
+                        and torch.equal(a,b) for a,b in zip(old,inputs))):
+                return result
+        result=surface_bone_segment_geodesic_v1(
+            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+            joint_parents=joint_parents,return_component_ids=True,
+        )
+        self._entry=(tuple(t.detach().clone() for t in inputs),
+                     tuple(joint_parents),result)
+        return result
+
+    def clear(self):
+        self._entry=None
+
+
+def chunked_bone_distribution_v1(*,vertex_queries,joint_features,joint_logits,
+        bone_geodesic,chain_prob,group_ids,base_scale,distance_scale,
+        component_prior=None,component_ids=None,chunk=512):
+    """Same conditional bone simplex, bounded scoring and backward workspace.
+
+    Dense final probabilities are still required by the existing ABI. Keep
+    global joint ordering; neither pruning nor component-local softmax changes
+    the learned distribution. Group indices have already been qualified by
+    the hierarchy.
+    """
+    from torch.utils.checkpoint import checkpoint
+    groups=[torch.where(group_ids==g)[0] for g in range(chain_prob.shape[1])]
+    reorder=torch.argsort(torch.cat(groups))
+    def evaluate(q,keys,base,dist,prob,bs,ds,cp,owner):
+        logits=bs.exp()*base+(q@keys.T)/math.sqrt(q.shape[-1])-torch.nn.functional.softplus(ds)*dist
+        if cp is not None:
+            logits=logits+cp.index_select(0,owner)
+        parts=[prob[:,g,None]*torch.softmax(logits.index_select(1,ix),dim=-1)
+               for g,ix in enumerate(groups)]
+        return torch.cat(parts,dim=1).index_select(1,reorder)
+    rows=[]
+    for start in range(0,len(vertex_queries),chunk):
+        stop=start+chunk
+        args=(vertex_queries[start:stop],joint_features,joint_logits[start:stop],
+              bone_geodesic[start:stop],chain_prob[start:stop],base_scale,distance_scale,
+              component_prior,None if component_ids is None else component_ids[start:stop])
+        rows.append(checkpoint(evaluate,*args,use_reentrant=False)
+                    if torch.is_grad_enabled() and len(vertex_queries)>chunk else evaluate(*args))
+    return torch.cat(rows,dim=0)
+
+
 class _ReciprocalLayer(nn.Module):
     """Memory-bounded vertex-to-structure and structure-to-vertex mixing."""
 
@@ -276,6 +338,7 @@ class _ReciprocalLayer(nn.Module):
         self, vertices: Tensor, structural: Tensor, distances: Tensor,
         distance_temperature: Tensor, *, group_prior: Tensor | None = None,
         vertex_mass: Tensor | None = None,
+        group_prior_joint_ids: Tensor | None = None,
     ) -> tuple[Tensor,Tensor]:
         vs=self.vertex_norm(vertices)
         st=self.structure_norm(structural)
@@ -294,11 +357,21 @@ class _ReciprocalLayer(nn.Module):
             raise ValueError("HUMANOID_RECIPROCAL_SURFACE_MASS_INVALID")
         vertex_mass=vertex_mass.detach().to(vs.dtype)
 
-        def reduce_chunk(query, structure, distance, temperature, prior, measure):
+        if group_prior_joint_ids is not None and (
+            group_prior is None or group_prior_joint_ids.shape!=(st.shape[0],)
+            or group_prior_joint_ids.dtype!=torch.long
+            or group_prior_joint_ids.device!=vs.device
+            or group_prior.shape[0]!=n
+            or bool((group_prior_joint_ids<0).any())
+            or int(group_prior_joint_ids.max())>=group_prior.shape[1]
+        ):
+            raise ValueError("HUMANOID_RECIPROCAL_COMPACT_PRIOR_DOMAIN")
+
+        def reduce_chunk(query, structure, distance, temperature, prior, measure, joint_groups):
             scores=query@structure.transpose(0,1)/math.sqrt(d)
             scores=scores-F.softplus(temperature)*distance
             if prior is not None:
-                scores=scores+prior
+                scores=scores+(prior if joint_groups is None else prior.index_select(1,joint_groups))
             probabilities=torch.softmax(scores,dim=-1)
             # Only sufficient statistics cross chunk boundaries. In
             # training recompute attention on backward instead of keeping
@@ -316,7 +389,7 @@ class _ReciprocalLayer(nn.Module):
                 vs[start:stop],st,distances[start:stop],
                 distance_temperature,
                 None if group_prior is None else group_prior[start:stop],
-                vertex_mass[start:stop],
+                vertex_mass[start:stop],group_prior_joint_ids,
             )
             if torch.is_grad_enabled() and n>self.chunk:
                 from torch.utils.checkpoint import checkpoint
@@ -461,6 +534,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         indices=[torch.where(inverse==idx)[0] for idx in range(k)]
         component_bone_prior=None
         component_chain_prior=None
+        component_owners=None
         if vertex_component_ids is not None:
             _,owners=torch.unique(
                 vertex_component_ids,sorted=True,return_inverse=True,
@@ -480,16 +554,17 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                     self.component_query(pooled)
                     @self.component_joint_key(jh).transpose(0,1)
                 )/math.sqrt(vh.shape[-1])
-                support=F.logsigmoid(
-                    self.component_gain.exp()*support,
-                ).index_select(0,owners)
+                # Keep the permission field on C x J, not V x J.
+                # Logsumexp commutes with the vertex owner lookup.
+                support=F.logsigmoid(self.component_gain.exp()*support)
                 component_bone_prior=support
+                component_owners=owners
                 component_chain_prior=torch.stack([
                     torch.logsumexp(
                         support.index_select(1,group),dim=1,
                     )-math.log(len(group))
                     for group in indices
-                ],dim=1)
+                ],dim=1).index_select(0,owners)
         ch=torch.stack([jh.index_select(0,group).mean(0) for group in indices])
         gd=torch.stack([
             bone_geodesic.index_select(1,group).amin(dim=1)
@@ -505,27 +580,21 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         )
         # Continuous coarse chain mass is explicitly passed to the
         # bone refinement stages as log(P(chain|vertex)).
-        prior=torch.log(chain_prob.clamp_min(1.e-9)).index_select(1,inverse)
+        # Expand the chain prior to joint columns only inside each chunk.
+        prior=torch.log(chain_prob.clamp_min(1.e-9))
         for layer in self.fine:
             vh,jh=layer(
                 vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
-                vertex_mass=vertex_mass,
+                vertex_mass=vertex_mass,group_prior_joint_ids=inverse,
             )
-        full_logits=(
-            self.base_logit_scale.exp()*joint_logits
-            +(self.bone_scorer(vh)@jh.T)/math.sqrt(vh.shape[-1])
-            -F.softplus(self.fine_scale)*bone_geodesic
+        out=chunked_bone_distribution_v1(
+            vertex_queries=self.bone_scorer(vh),joint_features=jh,
+            joint_logits=joint_logits,bone_geodesic=bone_geodesic,
+            chain_prob=chain_prob,group_ids=inverse,
+            base_scale=self.base_logit_scale,distance_scale=self.fine_scale,
+            component_prior=component_bone_prior,component_ids=component_owners,
+            chunk=self.fine[0].chunk,
         )
-        if component_bone_prior is not None:
-            full_logits=full_logits+component_bone_prior
-        # Explicit P(chain|v) times P(bone|chain,v); no flat global bone
-        # competition that could blur nearby layers across a seam.
-        out=torch.zeros_like(joint_logits)
-        for group,ix in enumerate(indices):
-            conditional=torch.softmax(
-                full_logits.index_select(1,ix),dim=-1,
-            )
-            out[:,ix]=chain_prob[:,group,None]*conditional
         if (
             not bool(torch.isfinite(out).all())
             or not bool(torch.allclose(

@@ -304,6 +304,13 @@ def execute_rss_vnext_rig_capability_v4(
         expected_rig_program_proposal_hash=program.proposal_lineage_hash,
     )
     rig = mint_canonical_rig_v2(canonical, qualified_program=qualified)
+    if raw_anchor is not None:
+        from .rss_vnext_socket_rest_frame_replay_v1 import replay_socket_rest_frames_v1
+        socket_face_replay["canonical_rest_frame_replay"]=replay_socket_rest_frames_v1(
+            mesh=canonical,rig=rig,
+            surface_proposal=socket_face_replay["canonical_surface_proposal"],
+            events=_events(tuple(receipt["axis_mira_control_events"])),
+        )
     provenance = {
         "schema": "RealSaS.RSSvNext.RawCanonicalRigCompileReceipt.v1",
         "original_source_content_sha256": source_ref["content_sha256"],
@@ -334,6 +341,11 @@ def execute_rss_vnext_rig_capability_v4(
             canonical_mesh=canonical,
             source_vertex_ids=tuple("RSSV:%08d"%i for i in range(len(canonical.vertices))),
         )
+    if "raw_model_open_pin_candidate" in receipt:
+        from .rss_vnext_raw_open_pin_evidence_v1 import compile_raw_open_pin_v1
+        provenance["model_open_pin_replay"]=compile_raw_open_pin_v1(
+            receipt["raw_model_open_pin_candidate"],scene=scene,receipt=receipt,
+            mesh=canonical,rig=rig,socket_replay=socket_face_replay)
     provenance["receipt_hash"] = content_sha256(provenance)
     outputs = [
         _seal(rig, role="canonical_rig",

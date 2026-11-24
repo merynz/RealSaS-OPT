@@ -19,6 +19,7 @@ This is a research ablation, NOT a copy of SkinTokens' pretrained VAE decoder.
 """
 from dataclasses import dataclass
 import math
+from contextlib import nullcontext
 
 import torch
 from torch import Tensor, nn
@@ -39,7 +40,7 @@ def skin_query_vertex_chunk_v1(*,batch:int,joints:int,hidden:int,
 
 @dataclass
 class RSSvNextSkinQueryOutput:
-    weights: Tensor             # [B,V,J], exact structural mesh vertex indexing
+    weights: Tensor | None      # [B,V,J], None only for explicit logits-only caller
     unnormalized_logits: Tensor # [B,V,J]
     valid_joint_mask: Tensor    # [B,J]
     authority: str = "UNQUALIFIED_INDEXED_SKIN_PROPOSAL"
@@ -115,7 +116,10 @@ class RSSvNextJointSkinQueryField(nn.Module):
         joint_mask: Tensor,
         *,
         vertex_normals: Tensor | None = None,
+        return_weights: bool = True,
     ) -> RSSvNextSkinQueryOutput:
+        if type(return_weights) is not bool:
+            raise ValueError("RSS_VNEXT_SKIN_QUERY_OUTPUT_POLICY")
         if vertex_h.ndim != 3:
             raise ValueError("RSS_VNEXT_SKIN_QUERY_VERTEX_RANK")
         b, v, features = vertex_h.shape
@@ -169,20 +173,38 @@ class RSSvNextJointSkinQueryField(nn.Module):
             max_chunk=self.max_query_chunk,
         )
 
+        from .structural_precision_policy_v1 import spatial_bf16_active_v1
+        # Capture once: checkpoint recomputation happens after the trainer
+        # exits its context. Do not re-read the context inside score_chunk.
+        use_bf16=spatial_bf16_active_v1()
+        if use_bf16 and (
+            vertex_queries.device.type!="cuda" or vertex_queries.dtype!=torch.float32
+            or kv.dtype!=torch.float32 or per_joint.dtype!=torch.float32
+        ):
+            raise ValueError("RSS_VNEXT_SKIN_QUERY_BF16_INPUT_DOMAIN")
+        def precision():
+            return (torch.autocast(device_type="cuda",dtype=torch.bfloat16)
+                    if use_bf16 else nullcontext())
+
         def score_chunk(q,kv,per_joint,key_mask,joint_mask):
-            attended, _ = self.cross_attention(
-                q, kv, kv, key_padding_mask=key_mask,
-                need_weights=False,
-            )
-            q = self.query_norm(q + attended)
+            with precision():
+                attended, _ = self.cross_attention(
+                    q, kv, kv, key_padding_mask=key_mask,
+                    need_weights=False,
+                )
+            q = self.query_norm(q + attended.to(q.dtype) if use_bf16 else q + attended)
             # Pairwise learned compatibility makes each joint independently
             # queryable; masked joints cannot steal skin weight mass.
             n = q.shape[1]
             qp = q[:, :, None, :].expand(b, n, j, h)
             jp = per_joint[:, None].expand(b, n, j, h)
-            logits = self.pair_score(
-                torch.cat((qp * jp, qp - jp), dim=-1),
-            ).squeeze(-1)
+            # Pair construction and its existing workspace bound stay
+            # FP32; autocast only the learned attention/MLP kernels.
+            pair=torch.cat((qp * jp, qp - jp), dim=-1)
+            with precision():
+                logits = self.pair_score(pair).squeeze(-1)
+            if use_bf16:
+                logits=logits.float()
             logits = logits.masked_fill(
                 ~joint_mask[:, None, :], torch.finfo(logits.dtype).min,
             )
@@ -199,12 +221,18 @@ class RSSvNextJointSkinQueryField(nn.Module):
                 logits=score_chunk(*args)
             out.append(logits)
         logits = torch.cat(out, dim=1)
-        weights = F.softmax(logits, dim=-1)
-        weights = torch.where(
-            joint_mask[:, None], weights, torch.zeros_like(weights),
-        )
-        if not bool(torch.isfinite(weights).all()):
+        # The hierarchical MIRA caller applies its own conditional simplex.
+        # Avoid allocating an unused global softmax and masked copy there.
+        if not bool(torch.isfinite(logits).all()):
             raise RuntimeError("RSS_VNEXT_SKIN_QUERY_NONFINITE_RESULT")
+        weights = None
+        if return_weights:
+            weights = F.softmax(logits, dim=-1)
+            weights = torch.where(
+                joint_mask[:, None], weights, torch.zeros_like(weights),
+            )
+            if not bool(torch.isfinite(weights).all()):
+                raise RuntimeError("RSS_VNEXT_SKIN_QUERY_NONFINITE_RESULT")
         return RSSvNextSkinQueryOutput(
             weights=weights, unnormalized_logits=logits,
             valid_joint_mask=joint_mask,

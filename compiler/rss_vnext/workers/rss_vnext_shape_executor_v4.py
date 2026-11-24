@@ -183,6 +183,25 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
             else "LEGACY_INDEPENDENT_TESSA_GRAMMAR"
         ),
     }
+    auto=proposal.get("automatic_component_inventory")
+    if auto is not None:
+        from models.rss_vnext.automatic_component_seed_v1 import AUTHORITY,CLOSED,OPEN
+        if (mesh is None or not seeded_abi or mesh.seeded_surface is None
+            or type(auto) is not dict or set(auto)!={"authority","slots","kinds","field_sha256s","product_admission_claimed"}
+            or auto["authority"]!=AUTHORITY or auto["product_admission_claimed"] is not False
+            or any(type(auto[k]) is not tuple for k in ("slots","kinds","field_sha256s"))
+            or not 1<=len(auto["slots"])<=32
+            or len(auto["slots"])!=len(set(auto["slots"]))
+            or any(type(i) is not int or not 0<=i<256 for i in auto["slots"])
+            or len(auto["kinds"])!=len(auto["slots"])
+            or not set(auto["kinds"]).issubset({CLOSED,OPEN})
+            or len(auto["field_sha256s"])!=len(auto["slots"])
+            or any(type(h) is not str or len(h)!=64 or any(c not in "0123456789abcdef" for c in h) for h in auto["field_sha256s"])
+            or len(auto["slots"])!=int(mesh.seeded_surface.vertex_component_ids.max())+1):
+            raise RuntimeError("RSS_VNEXT_SHAPE_AUTO_COMPONENT_INVENTORY_INVALID")
+        receipt["tessa_seed_automatic_component_inventory"]={
+            **auto,**{k:list(auto[k]) for k in ("slots","kinds","field_sha256s")},
+        }
     hybrid_kinds = proposal.get("hybrid_open_component_surface_kinds") or ()
     hybrid_authority = proposal.get("hybrid_open_surface_authority")
     hybrid_slot = proposal.get("hybrid_open_selected_slot_index")
@@ -633,6 +652,9 @@ def execute_rss_vnext_shape_capability_v4(
     goal=request.get("goal_parameters") or {}
     if type(goal) is not dict:
         raise ValueError("BUSTED_HUMANOID_STUDIO_GOAL_DOMAIN")
+    emit_pin=goal.get("emit_open_pin_candidate",False)
+    if type(emit_pin) is not bool:
+        raise ValueError("RSS_VNEXT_SHAPE_V4_OPEN_PIN_REQUEST_DOMAIN")
     requested=goal.get("requested_auxiliary_labels")
     if requested is not None:
         allowed={
@@ -657,6 +679,7 @@ def execute_rss_vnext_shape_capability_v4(
         max_topology_tokens=metadata.get("maximum_new_tokens"),
         hybrid_open_policy=hybrid_open_policy,
         hybrid_signed_layer=hybrid_signed_layer,
+        **({"emit_open_pin_candidate":True} if emit_pin else {}),
         **({"requested_auxiliary_labels":requested}
            if requested is not None else {}),
     )
@@ -771,6 +794,11 @@ def execute_rss_vnext_shape_capability_v4(
         **axis_receipt,
         "raw_model_socket_face_candidate": anchor_face_candidate,
     }
+    if emit_pin:
+        from .rss_vnext_raw_open_pin_evidence_v1 import encode_raw_open_pin_v1
+        receipt["raw_model_open_pin_candidate"]=encode_raw_open_pin_v1(
+            proposal,scene_content_sha256=scene_ref["content_sha256"],
+            checkpoint_sha256=checkpoint["content_sha256"])
     receipt_ref = _cas_ref(
         (json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
          + "\n").encode(),

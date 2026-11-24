@@ -38,7 +38,8 @@ class RSSvNextComponentConditionedUDFV1(nn.Module):
     exchangeable hypothesis and not automatically a persistent part ID.
     """
 
-    def __init__(self, width: int, *, max_query_slot_pairs: int = 32768):
+    def __init__(self, width: int, *, max_query_slot_pairs: int = 32768,
+                 signed_enabled: bool = False):
         super().__init__()
         if (
             type(width) is not int or width<8
@@ -56,6 +57,12 @@ class RSSvNextComponentConditionedUDFV1(nn.Module):
             nn.Linear(width//2,1),
         )
         self.kind=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,3))
+        if type(signed_enabled) is not bool:
+            raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_FIELD_CONFIG")
+        self.signed_distance=(nn.Sequential(
+            nn.Linear(3*width,width),nn.GELU(),
+            nn.Linear(width,width//2),nn.GELU(),nn.Linear(width//2,1),
+        ) if signed_enabled else None)
 
     def _validate(self, point_h:Tensor, region_slots:Tensor)->tuple[int,int,int,int]:
         if not isinstance(point_h,Tensor) or not isinstance(region_slots,Tensor):
@@ -101,6 +108,20 @@ class RSSvNextComponentConditionedUDFV1(nn.Module):
             pieces.append(F.softplus(values).squeeze(-1))
         return torch.cat(pieces,dim=1)
 
+    def query_signed_slot(self,point_h:Tensor,region_slots:Tensor,*,slot_index:int)->Tensor:
+        """Independent signed field for a CLOSED slot; no global SDF mask."""
+        b,q,r,_=self._validate(point_h,region_slots)
+        if self.signed_distance is None or type(slot_index) is not int or not 0<=slot_index<r:
+            raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_SLOT_UNAVAILABLE")
+        slot=self.slot_norm(region_slots[:,slot_index])
+        pieces=[]
+        step=max(1,self.max_query_slot_pairs//b)
+        for start in range(0,q,step):
+            hn=self.h_norm(point_h[:,start:start+step])
+            st=slot[:,None].expand_as(hn)
+            pieces.append(self.signed_distance(torch.cat((hn,st,hn*st),dim=-1)).squeeze(-1))
+        return torch.cat(pieces,dim=1)
+
     def query_all(self,point_h:Tensor,region_slots:Tensor)->Tensor:
         """[B,Q,R]. Chunked per slot to bound memory; no semantic argmax."""
         _,_,r,_=self._validate(point_h,region_slots)
@@ -124,6 +145,8 @@ class SourceNativeComponentUDFFitV1:
     # unordered UDF teacher rows back to audited source face components.
     # Required for multi-OPEN layered TESSA supervision, never model input.
     source_component_native_ids: Tensor | None = None
+    source_component_sdf: Tensor | None = None # [C,Q], negative inside
+    source_component_sdf_mask: Tensor | None = None # CLOSED rows only
 
     def validate(self) -> None:
         x,d,m,k=self.original_query_xyz,self.source_component_udf,self.source_component_mask,self.source_component_open_kind
@@ -158,6 +181,21 @@ class SourceNativeComponentUDFFitV1:
             ))
         ):
             raise ValueError("RSS_VNEXT_COMPONENT_UDF_NATIVE_TEACHER_DOMAIN")
+        sdf,sm=self.source_component_sdf,self.source_component_sdf_mask
+        if (sdf is None)!=(sm is None):
+            raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_TEACHER_INCOMPLETE")
+        if sdf is not None:
+            if (not isinstance(sdf,Tensor) or not isinstance(sm,Tensor)
+                or sdf.shape!=d.shape or sm.shape!=d.shape or sm.dtype!=torch.bool
+                or sdf.device!=d.device or sm.device!=d.device or sdf.dtype!=d.dtype
+                or not bool(torch.isfinite(sdf).all()) or not bool(sm.any())
+                or bool((sm & ~m).any()) or bool(sm[k==KIND_OPEN].any())
+                or not bool(torch.allclose(sdf[sm].abs(),d[sm],atol=1.e-5,rtol=1.e-4))):
+                raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_TEACHER_DOMAIN")
+            for row in torch.where(sm.any(-1))[0].tolist():
+                v=sdf[row,sm[row]]
+                if not bool((v<0).any() and (v>0).any()):
+                    raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_TEACHER_BOTH_SIGNS_REQUIRED")
 
 
 def _hungarian_min_injective_v1(cost:Tensor)->tuple[int,...]:
@@ -223,6 +261,7 @@ def source_native_component_udf_objective_v1(
     source_query_xyz:Tensor,
     kind_cost_weight:float=.15,
     unmatched_unknown_weight:float=.05,
+    predicted_signed_distances:Tensor|None=None,
 ) -> dict[str,Tensor|tuple[int,...]]:
     """Permutation-invariant source-qualified component distance + kind loss.
 
@@ -270,6 +309,11 @@ def source_native_component_udf_objective_v1(
             "source_component_native_ids_sha256":
                 tensor_sha256_v1(teacher.source_component_native_ids),
         } if teacher.source_component_native_ids is not None else {}),
+        **({
+            "source_component_sdf_sha256":tensor_sha256_v1(teacher.source_component_sdf),
+            "source_component_sdf_mask_sha256":tensor_sha256_v1(teacher.source_component_sdf_mask),
+            "component_signed_distance_scope":"INDEPENDENT_CLOSED_COMPONENT_NEGATIVE_INSIDE",
+        } if teacher.source_component_sdf is not None else {}),
         "source_rights_independently_verified":True,
         "generated_views_as_geometry_teacher":False,
         "student_slot_ids_as_source_truth":False,
@@ -301,6 +345,30 @@ def source_native_component_udf_objective_v1(
     classification= -log_probs[:,teacher.source_component_open_kind].transpose(0,1)
     # [C,R] from source-known OPEN/CLOSED, not student slot labels.
     pair=geometric+kind_cost_weight*classification
+    signed_cost=None
+    if teacher.source_component_sdf is not None:
+        ps=predicted_signed_distances
+        if (not isinstance(ps,Tensor) or ps.shape!=predicted_distances.shape
+            or ps.device!=predicted_distances.device or ps.dtype!=predicted_distances.dtype
+            or not bool(torch.isfinite(ps).all())):
+            raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_PREDICTION_REQUIRED")
+        # Same assignment for UDF, kind AND SDF. No independent permutation
+        # or slot-name supervision. Masked OPEN rows have no sign target.
+        sm=teacher.source_component_sdf_mask
+        signed_rows=[]
+        for i in range(c):
+            if bool(sm[i].any()):
+                target=teacher.source_component_sdf[i,sm[i]].detach()
+                pred=ps[0,sm[i]].transpose(0,1)
+                signed_rows.append(F.smooth_l1_loss(
+                    pred,target[None].expand_as(pred),reduction="none",
+                ).mean(-1))
+            else:
+                signed_rows.append(ps.new_zeros(r))
+        signed_cost=torch.stack(signed_rows)
+        pair=pair+signed_cost
+    elif predicted_signed_distances is not None:
+        raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_UNCONSUMED_PREDICTION")
     slots=_hungarian_min_injective_v1(pair)
     ids=torch.tensor(slots,device=pair.device,dtype=torch.long)
     selected=pair[torch.arange(c,device=pair.device),ids]
@@ -326,6 +394,8 @@ def source_native_component_udf_objective_v1(
         "field":geometric[torch.arange(c,device=pair.device),ids].mean(),
         "kind":classification[torch.arange(c,device=pair.device),ids].mean(),
         "unmatched_unknown":target_unknown,
+        **({"signed_field":signed_cost[torch.arange(c,device=pair.device),ids].mean()}
+           if signed_cost is not None else {}),
         "matched_predicted_slots":slots,
         "qualified_source_component_count":predicted_distances.new_tensor(c),
     }

@@ -303,6 +303,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         field_policy: str,
         high_resolution_training: bool = False,
         sparse_product_resolution: tuple[int,int,int] | None = None,
+        signed_field_from_h=None,
     ) -> RSSvNextFlexiCubesSurfaceEvidence:
         """Surface evidence from existing Z/H, with no teacher geometry inputs.
 
@@ -322,7 +323,11 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             raise ValueError("RSS_VNEXT_FC_SHARED_SCENE_INVALID")
         if not hasattr(extractor, "construct_iris_grid") or not hasattr(extractor, "extract"):
             raise ValueError("RSS_VNEXT_FC_PINNED_ADAPTER_INTERFACE_REQUIRED")
+        if signed_field_from_h is not None and not callable(signed_field_from_h):
+            raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_QUERY")
         if sparse_product_resolution is not None:
+            if signed_field_from_h is not None:
+                raise ValueError("RSS_VNEXT_FC_COMPONENT_SPARSE_NOT_QUALIFIED")
             if high_resolution_training:
                 raise ValueError("RSS_VNEXT_FC_SPARSE_TRAIN_NOT_QUALIFIED")
             return self._forward_sparse_product_v1(
@@ -367,7 +372,9 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             field_chunks, role_chunks, delta_chunks = [], [], []
             def field_and_semantic(points: Tensor):
                 out = self.iris.query(scene_triplanes, points)
-                return out["field"], role_head(out["H"]), out["extraction_delta"]
+                value=(out["field"] if signed_field_from_h is None
+                       else signed_field_from_h(out["H"]))
+                return value, role_head(out["H"]), out["extraction_delta"]
 
             for first in range(0, len(grid), self.field_query_chunk):
                 point_chunk = grid_xyz[:, first:first + self.field_query_chunk]
@@ -385,17 +392,20 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             grid_delta = torch.cat(delta_chunks, dim=1)[0]
         else:
             observations = self.iris.query(scene_triplanes, grid_xyz)
-            field = observations["field"]
             h = observations["H"]
+            field = (observations["field"] if signed_field_from_h is None
+                     else signed_field_from_h(h))
             role_logits = role_head(h)
             grid_delta = observations["extraction_delta"][0]
         if role_logits.shape != (1, grid.shape[0], schema.count):
             raise ValueError("RSS_VNEXT_FC_ROLE_HEAD_WIDTH")
-        field_layer = semantic_equivalent_signed_field(
+        field_layer = (semantic_equivalent_signed_field(
             field, role_logits, schema=schema, layer=layer,
             # Allow hypothesis computation, never SOURCE qualification by fiat:
             qualified_signed_domain=True,
-        )
+        ) if signed_field_from_h is None else field)
+        if field_layer.shape!=grid_xyz.shape[:2]:
+            raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_FIELD_SHAPE")
         if not bool(torch.isfinite(field_layer).all()):
             raise ValueError("RSS_VNEXT_FC_SIGNED_FIELD_NONFINITE")
         # Do NOT force SDF signs or silently draw an arbitrary zero level.

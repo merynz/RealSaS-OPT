@@ -381,6 +381,10 @@ class RSSvNextSeededTESSATrainerV1:
         sampler_step: int = 0,
         student_to_source_layer_ids: tuple[int, ...] | None = None,
         source_layer_namespace_sha256: str | None = None,
+        qualified_closed_boundary_absence: bool = False,
+        automatic_component_proposal=None,
+        source_component_inventory=None,
+        matched_predicted_slots=None,
     ) -> dict[str,Tensor]:
         if (not isinstance(mesh,RSSvNextStructuralMeshCandidate)
                 or mesh.seeded_surface is None
@@ -398,7 +402,20 @@ class RSSvNextSeededTESSATrainerV1:
         source=teacher.source_xyz
         if source.device != xyz.device or source.dtype != xyz.dtype:
             raise ValueError("RSS_VNEXT_TESSA_TRAIN_DEVICE_OR_DTYPE")
-        layer_court=qualify_layer_source_court_v1(
+        component_court=None
+        if automatic_component_proposal is not None:
+            if (student_to_source_layer_ids is not None or source_layer_namespace_sha256 is not None
+                or qualified_closed_boundary_absence):
+                raise ValueError("RSS_VNEXT_NATIVE_COMPONENT_LEGACY_COURT_CONFLICT")
+            from .native_component_source_court_v1 import bind_native_component_slots_v1
+            component_court=bind_native_component_slots_v1(
+                mesh=mesh,proposal=automatic_component_proposal,teacher=teacher,
+                inventory=source_component_inventory,matched_predicted_slots=matched_predicted_slots,
+                receipt=receipt,
+            )
+        elif source_component_inventory is not None or matched_predicted_slots is not None:
+            raise ValueError("RSS_VNEXT_NATIVE_COMPONENT_UNUSED_MATCH")
+        layer_court=component_court if component_court is not None else qualify_layer_source_court_v1(
             mesh,source_layer_ids=teacher.source_layer_ids,
             source_xyz=source,source_component_ids=teacher.source_component_ids,
             receipt=receipt,source_asset_sha256=teacher.source_asset_sha256,
@@ -580,10 +597,43 @@ class RSSvNextSeededTESSATrainerV1:
                             teacher.source_importance[nearest[valid]],
                         ))
                     vals["structural_importance"]=torch.stack(metric_parts).mean()
+        if type(qualified_closed_boundary_absence) is not bool:
+            raise ValueError("RSS_VNEXT_TESSA_CLOSED_BOUNDARY_POLICY")
+        if qualified_closed_boundary_absence and (
+            layer_court is not None or teacher.native_open_boundary is not None
+            or teacher.source_boundary_xyz is not None
+            or teacher.source_boundary_mask is not None
+        ):
+            raise ValueError("RSS_VNEXT_TESSA_CLOSED_BOUNDARY_CONTRADICTION")
         if w.boundary>0:
             if mesh.faces.shape[0]>200000:
                 raise ValueError("RSS_VNEXT_TESSA_BOUNDARY_HIGHRES_RESOURCE_GATE")
-            if layer_court is None:
+            if component_court is not None:
+                # Exact native and student boundary indices, matched by
+                # component identity rather than role or XYZ proximity.
+                from .automatic_component_seed_v1 import OPEN
+                parts=[]
+                for i,kind in enumerate(component_court.kinds):
+                    faces=mesh.faces[mesh.face_component_ids==i]
+                    edges=exact_open_boundary_edges_v1(faces)
+                    src=component_court.native_boundary_by_student[i]
+                    if kind==OPEN:
+                        degree=torch.bincount(edges.flatten(),minlength=xyz.shape[1])
+                        if len(edges)<3 or not bool((degree[degree>0]==2).all()):
+                            raise ValueError("RSS_VNEXT_TESSA_COMPONENT_HEM_INVALID")
+                        pred=xyz[0,edges.unique(sorted=True)]
+                        parts.append(_bounded_bidirectional_dist(pred,src,scale=scale,exact_zero=True))
+                    elif len(edges):
+                        raise ValueError("RSS_VNEXT_TESSA_COMPONENT_CLOSED_HOLE")
+                vals["boundary"]=torch.stack(parts).mean() if parts else xyz.new_zeros(())
+            elif qualified_closed_boundary_absence:
+                # The product caller has independently admitted signed solid
+                # AND complete CLOSED inventory. Do not invent a hem target.
+                # A hole or nonmanifold edge in the student is still rejected.
+                if len(exact_open_boundary_edges_v1(mesh.faces)):
+                    raise ValueError("RSS_VNEXT_TESSA_UNQUALIFIED_CLOSED_LAYER_HOLE")
+                vals["boundary"]=xyz.new_zeros(())
+            elif layer_court is None:
                 if teacher.source_boundary_xyz is None:
                     raise ValueError("RSS_VNEXT_TESSA_TRAIN_BOUNDARY_TRUTH_REQUIRED")
                 predicted=_boundary_vertices(mesh.faces,xyz)

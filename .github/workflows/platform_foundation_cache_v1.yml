@@ -10,6 +10,7 @@ on:
     types: [opened, reopened, ready_for_review]
     branches: [main]
     paths:
+      - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - 'tools/platform_foundation_cache_v1.py'
       - 'compiler/realsas_compiler_services/platform_worker/input_executor_v1.py'
       - 'compiler/realsas_compiler_services/platform_worker/shape_executor_v2.py'

@@ -159,3 +159,79 @@ def test_editor_joint_attached_collider_pose_snapshot_and_reopen():
     reopened_next=reopened.frame(dt_seconds=1./60.)
     assert original_next.deformed==reopened_next.deformed
     assert original_next.xpbd_surface_state==reopened_next.xpbd_surface_state
+
+
+def test_attachment_protected_vertices_block_surface_domain_before_mutation():
+    from types import SimpleNamespace
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    # Test the ownership guard with a previously admitted rigid footprint;
+    # not a substitute for a full rigid source-contact admission test.
+    prepared=SimpleNamespace(mode="RIGID_SOCKET",
+        checked_vertex_ids=(domain.dynamic_vertex_ids[0],))
+    session._rigid_socket_activations["fixture"]=prepared
+    with pytest.raises(QualificationError,match="ATTACHMENT_SURFACE_DOUBLE_OWNERSHIP"):
+        session.enable_declared_xpbd_surface(domain,policy)
+    assert session._xpbd_surface_domain is None
+    session._rigid_socket_activations.clear()
+    session.enable_declared_xpbd_surface(domain,policy)
+    with pytest.raises(QualificationError,match="ATTACHMENT_SURFACE_DOUBLE_OWNERSHIP"):
+        session._check_attachment_physics_overlap(prepared=prepared,
+            surface=session._xpbd_surface_domain)
+    assert session._xpbd_surface_domain==domain
+
+
+def test_rss_overlay_rejects_unrepresented_unsimulated_surface_policy():
+    from compiler.rss_vnext.core.puppet_editor_rss_reopen_v1 import _edit_state
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    session.enable_declared_xpbd_surface(domain,policy)
+    assert session._xpbd_surface_state is None
+    with pytest.raises(QualificationError,match="UNREPRESENTED_PHYSICS_POLICY"):
+        _edit_state(session,"a"*64)
+    assert session._xpbd_surface_state is None
+
+
+def test_surface_activation_and_restore_use_same_primary_solver_as_frame(monkeypatch):
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    original=session._solve_primary_v1
+    calls=[]
+    def traced():
+        calls.append("primary")
+        return original()
+    monkeypatch.setattr(session,"_solve_primary_v1",traced)
+    session.enable_declared_xpbd_surface(domain,policy)
+    assert calls==["primary"]
+    frame=session.frame()
+    assert calls==["primary","primary"]
+    session.restore_xpbd_surface_runtime_state(frame.xpbd_surface_state.to_dict())
+    # Restore independently validates the snapshot, then stages a complete frame.
+    assert calls==["primary","primary","primary","primary"]
+    assert session.frame().xpbd_surface_state==frame.xpbd_surface_state
+
+
+def test_physics_admission_respects_selected_primary_failure(monkeypatch):
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    def rejected():
+        raise QualificationError("SELECTED_PRIMARY_REJECTED")
+    monkeypatch.setattr(session,"_solve_primary_v1",rejected)
+    with pytest.raises(QualificationError,match="SELECTED_PRIMARY_REJECTED"):
+        session.enable_declared_xpbd_surface(domain,policy)
+    assert session._xpbd_surface_domain is None
+    assert session._xpbd_surface_policy is None
+    assert session._xpbd_surface_state is None
+
+
+def test_surface_restore_rejects_rehashed_wrong_kinematic_pin_atomically():
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    session.enable_declared_xpbd_surface(domain,policy)
+    initial=session.frame().xpbd_surface_state
+    wire=json.loads(json.dumps(initial.to_dict()))
+    wire["pinned_positions"][0][1][0]+=0.2
+    wire["state_hash"]=content_sha256({k:v for k,v in wire.items() if k!="state_hash"})
+    with pytest.raises(QualificationError,match="RESTORE_REPLAY_DRIFT"):
+        session.restore_xpbd_surface_runtime_state(wire)
+    assert session.frame().xpbd_surface_state==initial

@@ -107,7 +107,7 @@ class PilotCompletedStageV1:
             or type(self.trained_examples) is not int or self.trained_examples<1
             or type(self.val_examples) is not int or self.val_examples<1
             or type(self.gpu_device_name) is not str or not self.gpu_device_name
-            or self.amp_dtype not in ("BF16","FP16")
+            or self.amp_dtype not in (("BF16","FP16","FP32") if self.stage.startswith("E_") else ("BF16","FP16"))
             or any(type(x) is not str or not x for x in (
                 self.output_checkpoint_path,self.validation_report_path,
                 self.gpu_evidence_path,
@@ -211,6 +211,14 @@ class PilotLedgerV1:
             or gpu.get("status")!="PASS"
         ):
             raise RuntimeError("RSS_VNEXT_PILOT_STAGE_REAL_GPU_OR_VALIDATION_MISSING")
+        if (receipt.stage=="E_MSTAR_GEOMETRY_BOOTSTRAP"
+            and cohort.teacher_family_coverage_train.get("SOURCE_COMPONENT_INVENTORY",0)>0):
+            from .product_e_execution_evidence_v1 import requalify_e1_measured_validation_v1
+            requalify_e1_measured_validation_v1(validation,receipt=receipt,cohort=cohort)
+        elif (receipt.stage.startswith("E_")
+              and cohort.teacher_family_coverage_train.get("SOURCE_COMPONENT_INVENTORY",0)>0):
+            from .product_e_execution_evidence_v1 import requalify_later_e_measured_validation_v1
+            requalify_later_e_measured_validation_v1(validation,receipt=receipt,cohort=cohort)
         new=PilotLedgerV1(
             schema=SCHEMA,cohort_sha256=self.cohort_sha256,
             completed=(*self.completed,receipt),
@@ -296,6 +304,8 @@ def run_source_qualified_pilot_updates_v1(
     source_index:Mapping[str,RealPilotAssetV1],
     cohort:RealPilotCohortReceiptV1,
     max_steps:int,
+    on_completed_window=None,
+    retain_reports:bool=True,
 ) -> list[dict[str,object]]:
     """Execute actual trainer train_step; never train VAL or UNSEEN_TEST.
 
@@ -332,10 +342,12 @@ def run_source_qualified_pilot_updates_v1(
     current_step=getattr(trainer,"global_step",getattr(trainer,"step",None))
     if type(current_step) is not int or current_step<0:
         raise ValueError("RSS_VNEXT_PILOT_TRAINER_PROGRESS_COUNTER_REQUIRED")
-    reports=[]
-    for envelope in staged_examples:
-        if len(reports)>=max_steps:
-            break
+    k=getattr(trainer,"gradient_accumulation_steps",1)
+    if type(k) is not int or not 1<=k<=32:
+        raise ValueError("RSS_VNEXT_PILOT_ACCUMULATION_POLICY")
+    if k>1 and not callable(getattr(trainer,"train_accumulated_step_v1",None)):
+        raise ValueError("RSS_VNEXT_PILOT_ACCUMULATION_TRAINER_REQUIRED")
+    def verify(envelope):
         if type(envelope) is not RealPilotTrainingEnvelopeV1:
             raise TypeError("RSS_VNEXT_PILOT_BATCH_ENVELOPE_INVALID")
         item=source_index.get(envelope.source_id)
@@ -352,13 +364,9 @@ def run_source_qualified_pilot_updates_v1(
         if not callable(verifier):
             raise RuntimeError("RSS_VNEXT_PILOT_BATCH_SOURCE_IDENTITY_VERIFIER_REQUIRED")
         verifier(envelope.batch,item.source_asset_sha256)
-        previous_step=getattr(trainer,"global_step",getattr(trainer,"step",None))
-        if previous_step!=current_step:
-            raise RuntimeError("RSS_VNEXT_PILOT_TRAINER_EXTERNAL_STEP_DRIFT")
-        result=trainer.train_step(envelope.batch)
-        current_step=getattr(trainer,"global_step",getattr(trainer,"step",None))
-        if type(current_step) is not int or current_step!=previous_step+1:
-            raise RuntimeError("RSS_VNEXT_PILOT_TRAINER_OPTIMIZER_STEP_NOT_RECORDED")
+        return item
+
+    def report_row(result,envelope,item,step):
         scalar=(
             result.get("total_loss",result.get("loss",result.get("total")))
             if isinstance(result,dict) else
@@ -370,14 +378,72 @@ def run_source_qualified_pilot_updates_v1(
             raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_LOSS_TENSOR_REQUIRED") from exc
         if not math.isfinite(value):
             raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_NONFINITE_LOSS")
-        report={"source_id":envelope.source_id,"step":current_step,"total_loss":value}
+        report={"source_id":envelope.source_id,"step":step,"total_loss":value}
         recovery=getattr(result,"component_recovery_reason","")
         if recovery:
             report["component_recovery_reason"]=recovery
             report["indexed_mstar_loss_available"]=False
-        reports.append(report)
-    if len(reports)!=max_steps:
-        raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_STREAM_EARLY_END")
+        if getattr(getattr(trainer,"model",None),"cfg",None) is not None and (
+            getattr(trainer.model.cfg,"component_signed_field_enabled",False)
+            and getattr(trainer,"training_profile",None)=="PRODUCT_SEEDED_IRIS_TESSA_V1"
+        ):
+            from .product_e_execution_evidence_v1 import measured_e_objectives_v1
+            report.update(source_asset_sha256=item.source_asset_sha256,
+                objectives=measured_e_objectives_v1(result),
+                component_recovery_reason=recovery,
+                indexed_mstar_loss_available=getattr(result,"seeded_tessa_loss",None) is not None,
+                gradient_norm=float(result.gradient_norm.detach().item()),
+                gradient_owners=list(result.measured_gradient_owners))
+            if not math.isfinite(report["gradient_norm"]):
+                raise RuntimeError("RSS_VNEXT_E_MEASURED_GRADIENT_NONFINITE")
+        return report
+
+    if (on_completed_window is not None and not callable(on_completed_window)) or type(retain_reports) is not bool:
+        raise ValueError("RSS_VNEXT_PILOT_WINDOW_OBSERVER")
+    reports=[]
+    iterator=iter(staged_examples)
+    for _ in range(max_steps):
+        previous_step=getattr(trainer,"global_step",getattr(trainer,"step",None))
+        if previous_step!=current_step:
+            raise RuntimeError("RSS_VNEXT_PILOT_TRAINER_EXTERNAL_STEP_DRIFT")
+        if k==1:
+            try:
+                envelope=next(iterator)
+            except StopIteration as exc:
+                raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_STREAM_EARLY_END") from exc
+            item=verify(envelope)
+            result=trainer.train_step(envelope.batch)
+            window=[report_row(result,envelope,item,previous_step+1)]
+        else:
+            identities=[]
+            def batches():
+                for _micro in range(k):
+                    try:
+                        env=next(iterator)
+                    except StopIteration:
+                        return
+                    asset=verify(env)
+                    identities.append((env.source_id,asset))
+                    yield env.batch
+            def observe(result,index):
+                source_id,asset=identities[index-1]
+                row=report_row(result,RealPilotTrainingEnvelopeV1(source_id,asset.source_asset_sha256,None),
+                               asset,previous_step+1)
+                row["microbatch_index"]=index
+                row["accumulation_steps"]=k
+                return row
+            window,norm=trainer.train_accumulated_step_v1(batches(),observe=observe)
+            if len(window)!=k or not math.isfinite(norm):
+                raise RuntimeError("RSS_VNEXT_PILOT_ACCUMULATION_RESULT_DRIFT")
+            for row in window:
+                row["optimizer_gradient_norm"]=norm
+        current_step=getattr(trainer,"global_step",getattr(trainer,"step",None))
+        if type(current_step) is not int or current_step!=previous_step+1:
+            raise RuntimeError("RSS_VNEXT_PILOT_TRAINER_OPTIMIZER_STEP_NOT_RECORDED")
+        if on_completed_window is not None:
+            on_completed_window(window)
+        if retain_reports:
+            reports.extend(window)
     return reports
 
 

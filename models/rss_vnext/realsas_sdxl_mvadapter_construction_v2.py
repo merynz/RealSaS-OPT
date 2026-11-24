@@ -99,6 +99,7 @@ def construct_two_source_sdxl_mv_puppet_v2(
     flexicubes_layers:tuple|None=None,
     hybrid_open_policy:Any=None,
     generate_controls:bool=False,
+    emit_open_pin_candidate:bool=False,
 )->TwoSourceSDXLMVAdapterConstructionV2:
     """No mesh, rig, skin, camera truth or extra image enters student input.
 
@@ -202,6 +203,8 @@ def construct_two_source_sdxl_mv_puppet_v2(
         "max_topology_tokens":max_topology_tokens,
         "requested_auxiliary_labels":requested_auxiliary_labels,
     }
+    if emit_open_pin_candidate:
+        generated_kwargs["emit_unqualified_open_pin_research_candidate"]=True
     if flexicubes_layer is not None:
         generated_kwargs["flexicubes_layer"]=flexicubes_layer
     if flexicubes_layers is not None:

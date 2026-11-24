@@ -14,6 +14,7 @@ from .types import QualificationError
 from .mechanics_rigid_socket_authority_v1 import RigidSocketDeclarationV1,CandidateRigidSocketDeclarationV1
 from .mechanics_articulated_root_authority_v1 import ArticulatedRootDeclarationV1,CandidateArticulatedRootDeclarationV1
 from .mechanics_source_qualified_surface_pin_v1 import SourceQualifiedOpenSurfacePinProgramV1
+from .mechanics_candidate_open_pin_v1 import CandidateOpenPinDeclarationV1,AUTHORITY as PIN_AUTHORITY
 from .mechanics_xpbd_surface_v1 import XPBDSurfacePolicyV1
 from .mechanics_control_solver_v1 import ControlTransformIRV1
 
@@ -27,7 +28,7 @@ class AttachmentProgramInputV1:
     held_component_id:str
     holder_component_id:str
     mode:str
-    declaration:RigidSocketDeclarationV1 | CandidateRigidSocketDeclarationV1 | ArticulatedRootDeclarationV1 | CandidateArticulatedRootDeclarationV1 | SourceQualifiedOpenSurfacePinProgramV1
+    declaration:RigidSocketDeclarationV1 | CandidateRigidSocketDeclarationV1 | ArticulatedRootDeclarationV1 | CandidateArticulatedRootDeclarationV1 | SourceQualifiedOpenSurfacePinProgramV1 | CandidateOpenPinDeclarationV1
     host_probe:tuple[ControlTransformIRV1,...]=()
     auxiliary_probe:tuple[ControlTransformIRV1,...]=()
     surface_policy:XPBDSurfacePolicyV1 | None=None
@@ -85,6 +86,14 @@ def _resolve(bundle,addresses,context):
                 raise QualificationError("ATTACHMENT_PROGRAM_DECLARATION_DOMAIN")
         elif x.mode=="DEFORMABLE_PIN":
             pin_count+=1
+            if isinstance(d,CandidateOpenPinDeclarationV1):
+                if ((d.attachment_id,d.held_component_id,d.holder_component_id)!=
+                    (x.attachment_id,x.held_component_id,x.holder_component_id)
+                    or not isinstance(x.surface_policy,XPBDSurfacePolicyV1)
+                    or not x.host_probe or x.auxiliary_probe):
+                    raise QualificationError("ATTACHMENT_PROGRAM_CANDIDATE_PIN_DOMAIN")
+                rows.append((address,x))
+                continue
             if (not isinstance(d,SourceQualifiedOpenSurfacePinProgramV1)
                 or d.canonical_component_id!=x.held_component_id
                 or not isinstance(x.surface_policy,XPBDSurfacePolicyV1)
@@ -140,6 +149,10 @@ def _stage(bundle,addresses,context,session=None):
                 stage.enable_source_qualified_articulated_root(declaration=x.declaration,
                     trusted_contact_registry=context.contact_registry,host_probe=x.host_probe,
                     auxiliary_probe=x.auxiliary_probe)
+        elif isinstance(x.declaration,CandidateOpenPinDeclarationV1):
+            stage.enable_candidate_open_surface(declaration=x.declaration,
+                rig_receipt=context.neural_rig_receipt,skin_receipt=context.neural_skin_receipt,
+                host_probe=x.host_probe,policy=x.surface_policy)
         else:
             stage.enable_source_qualified_open_surface(program=x.declaration,
                 trusted_native_pin_registry=context.native_pin_registry,
@@ -151,7 +164,8 @@ def _stage(bundle,addresses,context,session=None):
         "edges":[{"attachment_id":x.attachment_id,"held_component_id":x.held_component_id,
             "holder_component_id":x.holder_component_id,"mode":x.mode,"input_sha256":key,
             **({"authority":"COMPILER_RUNTIME_HYPOTHESIS_NOT_SOURCE_CONTACT"}
-               if isinstance(x.declaration,(CandidateRigidSocketDeclarationV1,CandidateArticulatedRootDeclarationV1)) else {})}
+               if isinstance(x.declaration,(CandidateRigidSocketDeclarationV1,CandidateArticulatedRootDeclarationV1)) else
+               {"authority":PIN_AUTHORITY} if isinstance(x.declaration,CandidateOpenPinDeclarationV1) else {})}
             for key,x in rows],
         "product_release_admission":False,"source_material_truth_claimed":False}
     payload["program_sha256"]=content_sha256(payload)
@@ -182,6 +196,7 @@ def activate_attachment_program_v1(session,program,*,context):
     session._rigid_socket_activations=stage._rigid_socket_activations
     session._articulated_root_activations=stage._articulated_root_activations
     session._source_pin_activation=stage._source_pin_activation
+    session._candidate_pin_activation=stage._candidate_pin_activation
     session._xpbd_surface_domain=stage._xpbd_surface_domain
     session._xpbd_surface_policy=stage._xpbd_surface_policy
     session._xpbd_surface_state=stage._xpbd_surface_state

@@ -99,3 +99,29 @@ def test_abstain_does_not_invent_contact_or_face_zero():
     assert report["state"] == "ABSTAIN_NO_VALID_GENERATED_SOCKET_FACE_CANDIDATE"
     assert report["candidate_count"]==0
     assert candidate["rows"]==[]
+
+
+def test_raw_product_no_typed_relation_socket_pair_is_replayable():
+    from dataclasses import replace
+    proposal, _, _, _ = _actual_student()
+    _, scene, receipt = _fixture()
+    proposal["anchor_face_candidate"]=replace(
+        proposal["anchor_face_candidate"],region_relation_logits=None,
+    )
+    candidate=encode_raw_neural_socket_faces_v1(
+        proposal,scene_content_sha256=receipt["scene_content_sha256"],
+        checkpoint_sha256=receipt["checkpoint_sha256"],
+    )
+    row=candidate["rows"][0]
+    assert row["state"]=="UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION"
+    assert row["predicted_directed_relation"] is None
+    report=validate_raw_neural_socket_faces_v1(candidate,scene=scene,
+                                             construction_receipt=receipt)
+    assert report["candidate_count"]==1 and not report["attachment_qualified"]
+    row["predicted_directed_relation"]=0.5
+    candidate["candidate_hash"]=content_sha256({
+        k:v for k,v in candidate.items() if k!="candidate_hash"
+    })
+    with pytest.raises(RuntimeError,match="RELATION_EVIDENCE_DOMAIN"):
+        validate_raw_neural_socket_faces_v1(candidate,scene=scene,
+                                          construction_receipt=receipt)

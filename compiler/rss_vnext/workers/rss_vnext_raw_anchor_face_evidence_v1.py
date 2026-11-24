@@ -11,6 +11,7 @@ inference is allowed in Compiler consumers.
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import math
 from typing import Any, Mapping
 
 import numpy as np
@@ -217,6 +218,23 @@ def validate_raw_neural_socket_faces_v1(
                 raise RuntimeError("RSS_VNEXT_RAW_ANCHOR_NO_FACE_DRIFT")
             abstain+=1
             continue
+        affinity=row["predicted_directed_relation"]
+        if (
+            any(type(row[key]) not in (int,float) or not math.isfinite(row[key])
+                or not 0. <= row[key] <= 1. + 1.e-6 for key in (
+                    "known_cross_slot_support","held_unknown_probability",
+                    "holder_unknown_probability",
+                ))
+            or type(row["predicted_rank_log_score"]) not in (int,float)
+            or not math.isfinite(row["predicted_rank_log_score"])
+            or (row["state"]=="UNQUALIFIED_PREDICTED_DIRECTIONAL_FACE_PAIR")
+                != (affinity is not None)
+            or (affinity is not None and (
+                type(affinity) not in (int,float) or not math.isfinite(affinity)
+                or not 0. <= affinity <= 1.
+            ))
+        ):
+            raise RuntimeError("RSS_VNEXT_RAW_ANCHOR_RELATION_EVIDENCE_DOMAIN")
         if (
             type(a) is not int or type(b) is not int or a==b
             or not (0<=a<nfaces and 0<=b<nfaces)
@@ -224,6 +242,7 @@ def validate_raw_neural_socket_faces_v1(
             or row["state"] not in (
                 "UNQUALIFIED_PREDICTED_DIRECTIONAL_FACE_PAIR",
                 "UNQUALIFIED_PREDICTED_PAIR_UNKNOWN_REGION",
+                "UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION",
             )
         ):
             raise RuntimeError("RSS_VNEXT_RAW_ANCHOR_FACE_OR_DIRECTION_INVALID")

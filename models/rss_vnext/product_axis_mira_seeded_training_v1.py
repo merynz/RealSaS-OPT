@@ -146,6 +146,7 @@ class ProductSeededAXISMIRAResultV1:
     profiled_skin_bounds: ConditionalSkinProfileV1 | None = None
     student_pivot_fk: Tensor | None = None
     student_pivot_fk_report: StudentPivotFKResultV1 | None = None
+    native_r3_parts: dict[str, Tensor | int] | None = None
 
 
 def sparse_qualified_humanoid_axis_weights_v1(
@@ -1040,6 +1041,7 @@ def product_seeded_axis_mira_objective_v1(
             total=total+weights.hard_skin*hard_loss
     source_r3_loss=None
     source_r3_count=0
+    r3_terms=None
     if weights.source_r3_skin>0:
         field_teacher=teacher.native_r3_skin_field_teacher
         if (
@@ -1067,6 +1069,7 @@ def product_seeded_axis_mira_objective_v1(
             dataset_manifest_sha256=dataset_manifest_sha256,
             axis_sequence_sha256=axis_sequence_digest(seq),
             native_probe_seed=native_probe_seed,native_probe_sequence=seq,
+            native_part_graph=decode_axis_mechanical_part_graph_v1(seq) if part_qualified else None,
         )
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss
@@ -1093,6 +1096,7 @@ def product_seeded_axis_mira_objective_v1(
         profiled_skin_bounds=profile,
         student_pivot_fk=None if pivot_fk is None else pivot_fk.loss,
         student_pivot_fk_report=pivot_fk,
+        native_r3_parts=r3_terms,
     )
 
 

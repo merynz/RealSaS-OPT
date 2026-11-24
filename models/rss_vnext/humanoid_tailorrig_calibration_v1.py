@@ -334,6 +334,15 @@ def qualify_humanoid_production_e_launch_v1(
             for row in registry.values()
         ):
             raise ValueError("BUSTED_HUMANOID_NATIVE_R3_REGISTRY_REQUIRED")
+    sem_count=train_teacher_coverage.get("SOURCE_NATIVE_R3_HUMANOID_SEMANTIC",0)
+    if type(sem_count) is not int or sem_count<0 or sem_count>native_count:
+        raise ValueError("BUSTED_HUMANOID_NATIVE_R3_SEMANTIC_COVERAGE_DOMAIN")
+    if stage in PRODUCTION_E_PROFILE and sem_count>0:
+        from .native_indexed_semantic_part_v1 import SEMANTIC_SCHEMA,SEMANTIC_ADMISSION
+        if not any(isinstance(row,Mapping) and row.get("schema")==SEMANTIC_SCHEMA
+                   and row.get("admission_status")==SEMANTIC_ADMISSION
+                   for row in source_trainer_kwargs["trusted_native_skin_registry"].values()):
+            raise ValueError("BUSTED_HUMANOID_NATIVE_R3_SEMANTIC_REGISTRY_REQUIRED")
     missing=sorted(
         family for family in required_humanoid_cohort_truth_families_v1(
             stage

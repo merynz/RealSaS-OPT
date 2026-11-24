@@ -434,6 +434,7 @@ class RSSvNextTrainingResult:
     product_axis_mira_parts: dict[str, Tensor] | None = None
     product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
     product_student_pivot_fk_report: dict[str, Tensor | int | None] | None = None
+    product_native_r3_parts: dict[str, Tensor | int] | None = None
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -1206,7 +1207,7 @@ class RSSvNextStructuralTrainer:
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
                 **({"student_pivot_fk_contract":"RSSvNext.TeacherAddressedStudentPivotFK.v1"}
                    if self.product_axis_mira_weights.student_pivot_fk>0 else {}),
-                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformation.v1"}
+                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v2"}
                    if self.product_axis_mira_weights.source_r3_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({
@@ -3899,6 +3900,10 @@ class RSSvNextStructuralTrainer:
                     ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
+            product_native_r3_parts=(None if axis_mira.native_r3_parts is None else {
+                k:(v.detach() if isinstance(v,Tensor) else v)
+                for k,v in axis_mira.native_r3_parts.items()
+            }),
             product_profiled_skin_bounds=(
                 None if axis_mira.profiled_skin_bounds is None else {
                     k:(v.detach() if isinstance(v,Tensor) else v)

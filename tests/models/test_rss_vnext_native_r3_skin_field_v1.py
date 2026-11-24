@@ -273,3 +273,45 @@ def test_actual_seeded_trainer_accepts_native_only_skin_without_candidate_transp
     assert "skin" not in result.product_axis_mira_parts
     assert result.axis_posed_surface_loss is None
     assert torch.isfinite(result.total_loss)
+
+
+def test_native_semantics_receipt_and_component_part_without_candidate_map():
+    from models.rss_vnext.native_indexed_semantic_part_v1 import (
+        SEMANTIC_SCHEMA,SEMANTIC_ADMISSION,native_indexed_semantic_loss_v1,
+        native_sampled_component_part_loss_v1)
+    from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
+        HumanoidAuxiliarySemanticFieldV1,humanoid_taxonomy_sha256_v1)
+    from models.rss_vnext.axis_mechanical_part_graph_v1 import AXISMechanicalPartGraphV1
+    teacher,_=_source()
+    w=teacher.source_face_witness
+    names=("torso","wing"); kinds=("BODY","AUXILIARY")
+    head=HumanoidAuxiliarySemanticFieldV1(vertex_width=8,hidden_width=8,
+        labels=names,kinds=kinds,taxonomy_sha256=humanoid_taxonomy_sha256_v1(names,kinds))
+    h=torch.randn(1,6,8,requires_grad=True)
+    labels=torch.tensor([0,0,0,1,1,1]); mask=torch.ones(6,dtype=torch.bool)
+    receipt=dict(schema=SEMANTIC_SCHEMA,admission_status=SEMANTIC_ADMISSION,
+        dataset_manifest_sha256="e"*64,source_qualification_key="qualified",
+        source_asset_sha256=w.source_asset_sha256,source_face_witness_sha256=w.receipt_sha256(),
+        taxonomy_sha256=head.taxonomy_sha256,native_vertex_labels_sha256=tensor_sha256_v1(labels),
+        native_vertex_mask_sha256=tensor_sha256_v1(mask),source_teacher_is_loss_only=True)
+    kw=dict(head=head,h=h,witness=w,labels=labels,mask=mask,
+            receipt=receipt,manifest="e"*64,source_key="qualified")
+    loss,n,area=native_indexed_semantic_loss_v1(**kw)
+    assert n==6 and area>.99
+    loss.backward()
+    assert head.classifier[-1].weight.grad.abs().sum()>0
+    assert h.grad.abs().sum()>0
+    with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
+        native_indexed_semantic_loss_v1(**{**kw,"receipt":{}})
+    graph=AXISMechanicalPartGraphV1(part_by_chain=(0,),chain_paths=((1,),),
+        joint_group_ids=torch.tensor([-1,0]),declared_part_count=1,unknown_joint_count=1)
+    target=torch.tensor([[[1.,0.],[0.,1.]]])
+    pred=torch.full_like(target,.5,requires_grad=True)
+    args=dict(target=target,sample_component_ids=torch.tensor([10,20]),
+              mass=torch.tensor([.9,.1]),part_graph=graph)
+    exact,_=native_sampled_component_part_loss_v1(predicted=target,**args)
+    assert exact==0
+    bad,n=native_sampled_component_part_loss_v1(predicted=pred,**args)
+    assert n==2 and bad==1
+    bad.backward()
+    assert pred.grad.abs().sum()>0

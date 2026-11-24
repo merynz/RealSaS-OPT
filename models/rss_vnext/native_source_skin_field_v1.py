@@ -51,6 +51,8 @@ class SourceNativeR3SkinFieldTeacherV1:
     native_skin_joint_order_sha256: str
     sample_mask: Tensor                        # [M] bool source-qualified
     max_samples_per_step: int = 4096
+    native_humanoid_labels: Tensor | None = None
+    native_humanoid_mask: Tensor | None = None
 
     def receipt_sha256(self) -> str:
         payload = {
@@ -220,6 +222,7 @@ def native_r3_mira_skin_loss_v1(
     dataset_manifest_sha256: str, axis_sequence_sha256: str,
     kl_weight: float = 1., l1_weight: float = 1.,
     native_probe_seed: int = 0, native_probe_sequence=None,
+    native_part_graph=None,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -240,8 +243,10 @@ def native_r3_mira_skin_loss_v1(
             axis_sequence_sha256=axis_sequence_sha256,
             kl_weight=kl_weight,l1_weight=l1_weight,
             native_probe_seed=native_probe_seed,
-            native_probe_sequence=native_probe_sequence,
+            native_probe_sequence=native_probe_sequence,native_part_graph=native_part_graph,
         )
+    if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None or native_part_graph is not None:
+        raise ValueError("RSS_VNEXT_NATIVE_INDEXED_AUX_REQUIRES_INDEXED_HIERARCHY")
     xyz, normals, gt, mask = teacher.replay(
         trusted_registry=registry,
         dataset_manifest_sha256=dataset_manifest_sha256,
@@ -408,7 +413,7 @@ def _native_indexed_mira_skin_loss_v1(
     axis_teacher_sequence,teacher:SourceNativeR3SkinFieldTeacherV1,
     registry:Mapping[str,Mapping[str,object]],dataset_manifest_sha256:str,
     axis_sequence_sha256:str,kl_weight:float,l1_weight:float,
-    native_probe_seed:int=0,native_probe_sequence=None,
+    native_probe_seed:int=0,native_probe_sequence=None,native_part_graph=None,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -498,11 +503,30 @@ def _native_indexed_mira_skin_loss_v1(
         native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
     )
     total=kl_weight*kl+l1_weight*l1+chain+deform
+    from .native_indexed_semantic_part_v1 import (
+        native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
+    )
+    extra={}
+    if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
+        sem,n,area=native_indexed_semantic_loss_v1(
+            head=getattr(model,"humanoid_semantic_auxiliary",None),h=h,witness=w,
+            labels=teacher.native_humanoid_labels,mask=teacher.native_humanoid_mask,
+            receipt=registry.get(teacher.source_qualification_key+":native_semantic"),
+            manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
+        )
+        total=total+sem
+        extra.update(native_semantic=sem,native_semantic_vertices=n,native_semantic_area=area)
+    if native_part_graph is not None:
+        part,n=native_sampled_component_part_loss_v1(
+            predicted=q,target=gt,sample_component_ids=w.face_component_ids[face_ids],
+            mass=mass,part_graph=native_part_graph)
+        total=total+part
+        extra.update(native_component_part=part,native_component_count=n)
     if not bool(torch.isfinite(total)):
         raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_LOSS_NONFINITE")
     return total,{"kl":kl,"l1":l1,"chain_kl":chain,"probe_deformation":deform,
                   "qualified_point_count":len(idx),
-                  "source_sampled_area_fraction":represented/area_total}
+                  "source_sampled_area_fraction":represented/area_total,**extra}
 
 
 __all__ = [

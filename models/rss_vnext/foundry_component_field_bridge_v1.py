@@ -8,7 +8,8 @@ independently admitted complete native face inventory in canonical frame.
 The new field receipt is derived from that authority, not an intake/rights
 decision. Run offline on CPU, not inside an optimizer step.
 """
-from dataclasses import dataclass,replace
+from dataclasses import dataclass,replace,fields,is_dataclass
+from collections.abc import Mapping
 from hashlib import sha256
 import json
 import numpy as np
@@ -160,6 +161,70 @@ def measure_foundry_component_field_v1(witness,*,trusted_complete_inventory_rece
         row["component_signed_distance_scope"]="INDEPENDENT_CLOSED_COMPONENT_NEGATIVE_INSIDE"
     return FoundryComponentFieldV1(teacher,row)
 
+def merge_foundry_e_registry_fragments_v1(*fragments):
+    """Merge qualified rows without last-writer-wins replacement.
+
+    Only identical duplicates may be coalesced. This is not a qualification
+    authority; each returned row still needs its original trainer court.
+    JSON-only values ensure a detached, serializable registry snapshot.
+    """
+    merged={}
+    for fragment in fragments:
+        if not isinstance(fragment,Mapping):
+            raise ValueError("RSS_VNEXT_FOUNDRY_E_REGISTRY_FRAGMENT_DOMAIN")
+        for name,rows in fragment.items():
+            if (type(name) is not str or not name.startswith("trusted_")
+                or not name.endswith("_registry") or not isinstance(rows,Mapping)):
+                raise ValueError("RSS_VNEXT_FOUNDRY_E_REGISTRY_FRAGMENT_DOMAIN")
+            dest=merged.setdefault(name,{})
+            for key,row in rows.items():
+                if type(key) is not str or not key or not isinstance(row,Mapping):
+                    raise ValueError("RSS_VNEXT_FOUNDRY_E_REGISTRY_ROW_DOMAIN")
+                # Canonical serialization also rejects NaN and tensor values.
+                raw=json.dumps(dict(row),sort_keys=True,separators=(",",":"),allow_nan=False)
+                value=json.loads(raw)
+                if key in dest and _digest(dest[key])!=_digest(value):
+                    raise ValueError("RSS_VNEXT_FOUNDRY_E_REGISTRY_COLLISION:"+name+":"+key)
+                dest[key]=value
+    return merged
+
+
+def move_foundry_e_batch_to_device_v1(batch,device):
+    """Move an already assembled typed E batch, preserving receipt bytes.
+
+    Never casts dtypes, reindexes, pads or fills missing labels. Extractor
+    ownership is caller-side and is deliberately not moved. No autograd
+    graph may enter this source-only batch path.
+    """
+    from .training_engine import RSSvNextStructuralTrainingBatch
+    if type(batch) is not RSSvNextStructuralTrainingBatch:
+        raise ValueError("RSS_VNEXT_FOUNDRY_E_BATCH_DOMAIN")
+    target=torch.device(device)
+    if target.type not in ("cpu","cuda"):
+        raise ValueError("RSS_VNEXT_FOUNDRY_E_BATCH_DEVICE")
+    memo={}
+    def walk(value,path):
+        if isinstance(value,torch.Tensor):
+            if value.requires_grad or value.layout!=torch.strided:
+                raise ValueError("RSS_VNEXT_FOUNDRY_E_BATCH_TENSOR_DOMAIN:"+path)
+            if id(value) not in memo:
+                memo[id(value)]=value.to(device=target)
+            return memo[id(value)]
+        if value is None or type(value) in (str,bool,int,float):
+            return value
+        if type(value) is tuple:
+            return tuple(walk(v,path+"."+str(i)) for i,v in enumerate(value))
+        if is_dataclass(value) and not isinstance(value,type):
+            changes={f.name:walk(getattr(value,f.name),path+"."+f.name)
+                     for f in fields(value) if f.init}
+            return replace(value,**changes)
+        raise ValueError("RSS_VNEXT_FOUNDRY_E_BATCH_UNSUPPORTED_FIELD:"+path)
+    return replace(batch,**{
+        f.name:walk(getattr(batch,f.name),f.name)
+        for f in fields(batch) if f.init and f.name!="flexicubes_extractor"
+    })
+
+
 def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_registry,
         trusted_seeded_source_registry,trusted_generated_conditioning_registry,
         dataset_manifest_sha256):
@@ -182,7 +247,8 @@ def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_re
         if isinstance(value,torch.Tensor) and row.get(name+"_sha256")!=tensor_sha256_v1(value):
             raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_MEASURED_BYTES_DRIFT")
     t=batch.seeded_tessa_source_teacher
-    if t is None or t.source_asset_sha256!=teacher.source_asset_sha256:
+    if (t is None or t.source_asset_sha256!=teacher.source_asset_sha256
+        or not batch.source_qualification_key):
         raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_SOURCE_BINDING")
     source=trusted_seeded_source_registry.get(t.source_qualification_key)
     if (not isinstance(source,dict)
@@ -191,6 +257,18 @@ def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_re
         or source.get("admission_status")!="QUALIFIED_INDEPENDENT_SOURCE_NATIVE_3D"
         or source.get("source_rights_independently_verified") is not True):
         raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_SEEDED_SOURCE_REQUIRED")
+    # An independently pinned inventory may not be replaced by this adapter.
+    if ("source_native_component_inventory_sha256" in source
+        and source["source_native_component_inventory_sha256"]!=teacher.native_component_inventory_sha256):
+        raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_SEEDED_INVENTORY_DRIFT")
+    scene_expected=dict(dataset_manifest_sha256=dataset_manifest_sha256,
+        source_qualification_key=batch.source_qualification_key,
+        observed_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
+        observed_camera_sha256=source_surface_tensor_sha256(batch.camera_features),
+        source_binding_sha256=batch.product_source_binding_sha256,
+        combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256)
+    if any(source.get(k)!=v for k,v in scene_expected.items()):
+        raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_SEEDED_SCENE_DRIFT")
     source=dict(source,source_native_component_inventory_sha256=teacher.native_component_inventory_sha256,
         source_geometry_contract="INDEPENDENT_INDEXED_COMPONENT_FIELDS_V1")
     gen=trusted_generated_conditioning_registry.get(batch.product_conditioning_admission_key)
@@ -207,7 +285,28 @@ def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_re
         multiview_stage_checkpoint_sha256=batch.product_multiview_checkpoint_sha256,
         combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
         generated_views_are_observed_source=False)
-    if not isinstance(gen,dict) or any(gen.get(k)!=v for k,v in expected.items()):
+    if batch.product_generation_abi=="V2_SDXL_MVADAPTER":
+        from .realsas_sdxl_mvadapter_construction_v2 import two_stage_sdxl_mv_binding_v2
+        pose=batch.product_pose_program_sha256
+        if type(pose) is not str or len(pose)!=64 or any(c not in "0123456789abcdef" for c in pose):
+            raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_GENERATION_POSE_PIN")
+        expected.update(generator_abi="RealSaS.RSSvNext.SDXLMVAdapterPairedConstruction.v2",
+                        canonical_pose_program_sha256=pose)
+        binding=two_stage_sdxl_mv_binding_v2(
+            stage_a_checkpoint_sha256=batch.product_canonical_checkpoint_sha256,
+            stage_b_checkpoint_sha256=batch.product_multiview_checkpoint_sha256,
+            source_binding_sha256=batch.product_source_binding_sha256,
+            pose_program_sha256=pose)
+    elif batch.product_generation_abi=="V1_LATENT_ROW" and not batch.product_pose_program_sha256:
+        from .realsas_two_source_construction_v1 import paired_generation_binding_sha256_v1
+        binding=paired_generation_binding_sha256_v1(
+            canonical_checkpoint_sha256=batch.product_canonical_checkpoint_sha256,
+            multiview_checkpoint_sha256=batch.product_multiview_checkpoint_sha256,
+            source_binding_sha256=batch.product_source_binding_sha256)
+    else:
+        raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_GENERATION_ABI")
+    if (binding!=batch.product_generation_checkpoint_sha256
+        or not isinstance(gen,dict) or any(gen.get(k)!=v for k,v in expected.items())):
         raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_GENERATION_RECEIPT_DRIFT")
     device=batch.rgba.device
     teacher=replace(teacher,**{k:v.to(device) for k,v in vars(teacher).items()
@@ -229,3 +328,27 @@ def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_re
         "trusted_component_udf_registry":{teacher.source_qualification_key:bound},
         "trusted_seeded_tessa_registry":{t.source_qualification_key:source},
     }
+
+
+def assemble_foundry_component_e_batch_v1(*,batch,device,measurement,
+        trusted_measurement_registry,trusted_seeded_source_registry,
+        trusted_generated_conditioning_registry,dataset_manifest_sha256,
+        additional_registry_fragments=()):
+    """Loader-facing join for already qualified typed E source fields.
+
+    Returns the real structural batch and trainer registry kwargs. Source
+    archives, semantic/rig/pose label production and independent admission
+    remain outside this adapter.
+    """
+    batch=move_foundry_e_batch_to_device_v1(batch,device)
+    batch,rows=bind_foundry_component_e_batch_v1(
+        batch=batch,measurement=measurement,
+        trusted_measurement_registry=trusted_measurement_registry,
+        trusted_seeded_source_registry=trusted_seeded_source_registry,
+        trusted_generated_conditioning_registry=trusted_generated_conditioning_registry,
+        dataset_manifest_sha256=dataset_manifest_sha256)
+    generated_key=batch.product_conditioning_admission_key
+    generated={"trusted_generated_conditioning_registry":{
+        generated_key:trusted_generated_conditioning_registry[generated_key]}}
+    return batch,merge_foundry_e_registry_fragments_v1(
+        rows,generated,*additional_registry_fragments)

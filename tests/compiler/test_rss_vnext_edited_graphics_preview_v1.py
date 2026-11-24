@@ -89,7 +89,12 @@ def test_edited_geometry_rig_skin_rebinds_face_uv_without_source_authority(
         derived_entries["texture.bin"][inferred_start:inferred_start+4*width*height]
         == original_entries["texture.bin"][inferred_start:inferred_start+4*width*height]
     )
-    assert version in (1,2) and channels == 3
+    assert version in (1,2,3) and channels == 3
+    if version == 3:
+        # V3 donor payload ends in RGBA, mask, confidence and view ID.
+        pixels=width*height
+        assert derived_entries["texture.bin"][-7*pixels:-pixels] == bytes(6*pixels)
+        assert derived_entries["texture.bin"][-pixels:] == bytes([255])*pixels
 
     exe = _build_player(tmp_path)
     rgba = tmp_path/"edited.rgba"

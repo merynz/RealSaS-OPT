@@ -172,6 +172,8 @@ def execute_rss_vnext_rig_capability_v3(
             proposal,control_events=evidence.control_events,
             expected_template_sha256=cfg.humanoid_body_template_sha256,
             expected_taxonomy_sha256=cfg.humanoid_auxiliary_taxonomy_sha256,
+            **({"expected_role_parents":cfg.humanoid_body_template_parents}
+               if cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" else {}),
             allowed_auxiliary_labels=tuple(
                 label for label,kind in zip(
                     cfg.humanoid_auxiliary_class_labels,

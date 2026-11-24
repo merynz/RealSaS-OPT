@@ -510,6 +510,11 @@ def execute_real_pilot_structural_e_phase_v1(
         or (current==0 and resume_sampler_cursor not in (None,0))
     ):
         raise ValueError("RSS_VNEXT_PILOT_E_STAGE_RESUME_EXPECTS_CHECKPOINT")
+    if phase.trainer.model.cfg.component_signed_field_enabled:
+        from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
+        preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
+            planned_optimizer_steps=phase.plan.planned_optimizer_steps,
+            accumulation_steps=phase.plan.gradient_accumulation_steps)
     outcome=run_source_qualified_pilot_updates_v1(
         trainer=phase.trainer,staged_examples=examples,
         source_index=source_index,cohort=cohort,
@@ -549,6 +554,11 @@ def execute_managed_real_pilot_structural_e_v1(
         or type(checkpoint_every_steps) is not int or checkpoint_every_steps<1
         or not 0<=current<phase.plan.planned_optimizer_steps):
         raise ValueError("RSS_VNEXT_MANAGED_E_EXECUTION_POLICY")
+    if phase.trainer.model.cfg.component_signed_field_enabled:
+        from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
+        preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
+            planned_optimizer_steps=phase.plan.planned_optimizer_steps,
+            accumulation_steps=phase.plan.gradient_accumulation_steps)
     remaining=phase.plan.planned_optimizer_steps-current
     count=remaining if max_steps is None else max_steps
     if type(count) is not int or not 1<=count<=remaining:

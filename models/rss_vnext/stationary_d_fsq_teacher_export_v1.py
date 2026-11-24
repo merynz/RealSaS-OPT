@@ -121,3 +121,39 @@ def bind_stationary_d_fsq_registry_v1(*,axis_registry:Mapping,
             raise ValueError("RSS_VNEXT_STATIONARY_D_AXIS_BINDING_DRIFT:"+str(key))
         bound[key]={**axis,"stationary_d_fsq_teacher":dict(fixed)}
     return bound
+
+
+def preflight_stationary_d_cohort_v1(*,axis_registry,source_index,codec_state_sha256):
+    """Check the exact sealed E TRAIN/VAL population against joined D receipts.
+
+    The D export is derived from source truth; it is not itself source truth.
+    The per-batch tensor and registry replay remains mandatory.
+    """
+    if not isinstance(axis_registry,Mapping) or not _sha(codec_state_sha256):
+        raise ValueError("RSS_VNEXT_STATIONARY_D_COHORT_REGISTRY")
+    eligible={
+        asset.source_asset_sha256:asset
+        for asset in source_index.values()
+        if asset.split in ("TRAIN","VAL") and "SOURCE_AXIS_SEQUENCE" in asset.teacher_families
+    }
+    covered=set()
+    for key,axis in axis_registry.items():
+        if not isinstance(axis,Mapping):
+            raise ValueError("RSS_VNEXT_STATIONARY_D_COHORT_ROW:"+str(key))
+        asset_sha=axis.get("source_asset_sha256")
+        asset=eligible.get(asset_sha)
+        if asset is None:
+            raise ValueError("RSS_VNEXT_STATIONARY_D_COHORT_UNDECLARED_SOURCE:"+str(key))
+        fixed=axis.get("stationary_d_fsq_teacher")
+        if (not isinstance(fixed,Mapping)
+            or fixed.get("source_asset_sha256")!=asset_sha
+            or fixed.get("source_split")!=asset.split
+            or fixed.get("source_qualification_key")!=axis.get("source_qualification_key")
+            or fixed.get("teacher_sequence_sha256")!=axis.get("teacher_sequence_sha256")
+            or fixed.get("mira_codec_state_sha256")!=codec_state_sha256
+            or axis.get("mira_codec_state_sha256")!=codec_state_sha256):
+            raise ValueError("RSS_VNEXT_STATIONARY_D_COHORT_BINDING_DRIFT:"+asset.source_id)
+        covered.add(asset_sha)
+    missing=sorted(asset.source_id for sha,asset in eligible.items() if sha not in covered)
+    if not eligible or missing:
+        raise ValueError("RSS_VNEXT_STATIONARY_D_COHORT_COVERAGE:"+",".join(missing))

@@ -36,6 +36,9 @@ from .seeded_pose_consequence_objective_v1 import (
     exact_m_qualified_pose_strain_v1,
 )
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
+from .teacher_addressed_student_pivot_fk_v1 import (
+    StudentPivotFKResultV1, teacher_addressed_student_pivot_fk_v1,
+)
 from .conditional_native_matrix_skin_profile_v1 import (
     ConditionalSkinProfileV1, conditional_native_matrix_skin_profile_v1,
 )
@@ -79,6 +82,7 @@ class ProductSeededAXISMIRAWeightsV1:
     humanoid_aux_joint_owner: float = 0.  # native category->aux joint proof
     humanoid_aux_part_category: float = 0.  # native class -> causal CHAIN/PART
     profiled_skin: float = 0.  # opt-in fixed-native-matrix convex profile
+    student_pivot_fk: float = 0.  # opt-in teacher-addressed student pivot consequence
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -90,7 +94,9 @@ class ProductSeededAXISMIRAWeightsV1:
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
              or self.humanoid_aux_joint_owner>0 or self.source_r3_skin>0)
             and self.axis_program<=0
-        ) or (self.profiled_skin>0 and (self.posed_surface<=0 or self.source_skin<=0)) or (
+        ) or ((self.profiled_skin>0 or self.student_pivot_fk>0) and (
+            self.posed_surface<=0 or self.source_skin<=0
+        )) or (
             self.dynamic_surface>0 and self.posed_surface<=0
         ) or (
             self.source_skin_kl>0 and self.source_skin<=0
@@ -138,6 +144,8 @@ class ProductSeededAXISMIRAResultV1:
     eligible_auxiliary_owner_parts: int = 0
     profiled_skin: Tensor | None = None
     profiled_skin_bounds: ConditionalSkinProfileV1 | None = None
+    student_pivot_fk: Tensor | None = None
+    student_pivot_fk_report: StudentPivotFKResultV1 | None = None
 
 
 def sparse_qualified_humanoid_axis_weights_v1(
@@ -229,6 +237,7 @@ def sparse_qualified_humanoid_axis_weights_v1(
         posed_surface=weights.posed_surface if pose else 0.,
         dynamic_surface=weights.dynamic_surface if pose else 0.,
         profiled_skin=weights.profiled_skin if pose else 0.,
+        student_pivot_fk=weights.student_pivot_fk if pose else 0.,
         humanoid_body_alignment=(
             weights.humanoid_body_alignment if body else 0.
         ),
@@ -666,6 +675,7 @@ def product_seeded_axis_mira_objective_v1(
     skin_loss=pose_loss=dynamic_loss=hard_loss=chain_loss=None
     source_skin_kl_loss=None
     profile=None
+    pivot_fk=None
     source_skin_kl_vertices=0
     pose_count=0
     predicted_posed_vertices=None
@@ -961,6 +971,16 @@ def product_seeded_axis_mira_objective_v1(
                     target=source_pose,mask=mask,
                 )
                 total=total+weights.profiled_skin*profile.prediction_gap_loss
+            if weights.student_pivot_fk>0:
+                if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1":
+                    raise ValueError("RSS_VNEXT_STUDENT_PIVOT_FK_LOCKED_PREFIX_UNSUPPORTED")
+                pivot_fk=teacher_addressed_student_pivot_fk_v1(
+                    coord_logits=controls["coord_logits"],sequence=seq,
+                    config=model.axis.config,rest=mesh.rest_vertices_iris,faces=mesh.faces,
+                    native_skin=source_skin,matrices=teacher.source_pose_matrices,mask=mask,
+                )
+                if pivot_fk.loss is not None:
+                    total=total+weights.student_pivot_fk*pivot_fk.loss
         if weights.dynamic_surface>0:
             dynamic=model.dynamic_refine(mesh,skin,joint_state)
             posed=posed_lbs_from_joint_matrices(
@@ -1062,6 +1082,8 @@ def product_seeded_axis_mira_objective_v1(
         source_r3_skin=source_r3_loss,eligible_r3_skin_points=source_r3_count,
         profiled_skin=None if profile is None else profile.prediction_gap_loss,
         profiled_skin_bounds=profile,
+        student_pivot_fk=None if pivot_fk is None else pivot_fk.loss,
+        student_pivot_fk_report=pivot_fk,
     )
 
 

@@ -433,6 +433,7 @@ class RSSvNextTrainingResult:
     product_axis_mira_loss: Tensor | None = None
     product_axis_mira_parts: dict[str, Tensor] | None = None
     product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
+    product_student_pivot_fk_report: dict[str, Tensor | int | None] | None = None
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -679,6 +680,9 @@ class RSSvNextStructuralTrainer:
         if not isinstance(product_axis_mira_weights,ProductSeededAXISMIRAWeightsV1):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_POLICY")
         product_axis_mira_weights.validate()
+        if (product_axis_mira_weights.student_pivot_fk>0 and
+            model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
+            raise ValueError("RSS_VNEXT_STUDENT_PIVOT_FK_LOCKED_PREFIX_UNSUPPORTED")
         # An enabled loss without an optimizer-owned, unfrozen module is NOT
         # training. Verify at construction, before accepting a source batch.
         # A fresh E-phase optimizer must be constructed after phase activation.
@@ -1196,10 +1200,12 @@ class RSSvNextStructuralTrainer:
             **({
                 "product_axis_mira_weights":{
                     k:v for k,v in asdict(self.product_axis_mira_weights).items()
-                    if k!="profiled_skin" or v!=0.
+                    if k not in ("profiled_skin","student_pivot_fk") or v!=0.
                 },
                 **({"profiled_skin_contract":"RSSvNext.ConditionalNativeMatrixSkinProfile.v1"}
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
+                **({"student_pivot_fk_contract":"RSSvNext.TeacherAddressedStudentPivotFK.v1"}
+                   if self.product_axis_mira_weights.student_pivot_fk>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({
                     "humanoid_aux_semantic_taxonomy_sha256":
@@ -3883,6 +3889,7 @@ class RSSvNextStructuralTrainer:
                     ("source_skin_kl",axis_mira.source_skin_kl),
                     ("source_r3_skin",axis_mira.source_r3_skin),
                     ("profiled_skin",axis_mira.profiled_skin),
+                    ("student_pivot_fk",axis_mira.student_pivot_fk),
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
                     ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
@@ -3893,6 +3900,12 @@ class RSSvNextStructuralTrainer:
                 None if axis_mira.profiled_skin_bounds is None else {
                     k:(v.detach() if isinstance(v,Tensor) else v)
                     for k,v in vars(axis_mira.profiled_skin_bounds).items()
+                }
+            ),
+            product_student_pivot_fk_report=(
+                None if axis_mira.student_pivot_fk_report is None else {
+                    k:(v.detach() if isinstance(v,Tensor) else v)
+                    for k,v in vars(axis_mira.student_pivot_fk_report).items()
                 }
             ),
             axis_rig_skin_loss=axis_mira.axis,
@@ -4066,6 +4079,7 @@ class RSSvNextStructuralTrainer:
                 "source_skin_kl":self.product_axis_mira_weights.source_skin_kl,
                 "source_r3_skin":self.product_axis_mira_weights.source_r3_skin,
                 "profiled_skin":self.product_axis_mira_weights.profiled_skin,
+                "student_pivot_fk":self.product_axis_mira_weights.student_pivot_fk,
                 "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
                 "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
                 "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,

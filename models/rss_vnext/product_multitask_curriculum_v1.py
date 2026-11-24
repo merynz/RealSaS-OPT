@@ -215,7 +215,7 @@ class ProductSeededCurriculumV1:
         if axis_mira_weights.source_r3_skin > 0:
             result["native_r3_skin_field"]={
                 "authority":"SOURCE_NATIVE_FACE_BARYCENTRIC_R3_SKIN_WITH_JOINT_ORDER",
-                "purpose":"Independent source surface skin field; legacy non-geodesic mode only",
+                "purpose":"Independent source surface skin field; indexed query geometry for geodesic hierarchy",
             }
         if axis_mira_weights.humanoid_body_alignment > 0:
             result["native_humanoid_body_template_alignment"]={
@@ -253,6 +253,16 @@ class ProductSeededCurriculumV1:
             result["native_lbs_pose_consequence"] = {
                 "authority": "SOURCE_NATIVE_LBS_POSES_AND_MSTAR_SAMPLE_MASK",
                 "purpose": "Joint matrices, posed vertices, strain and fold evidence",
+            }
+        if axis_mira_weights.student_pivot_fk>0:
+            result["native_rigid_rotation_pivot_replay"]={
+                "authority":"DERIVED_FROM_ADMITTED_NATIVE_MATRICES_JOINT_ORDER_AND_SKIN",
+                "purpose":"Validate rigid rotation replay and report excluded poses; no new source labels or free-running control correspondence",
+            }
+        if axis_mira_weights.profiled_skin>0:
+            result["native_conditional_skin_profile"]={
+                "authority":"DERIVED_FROM_ADMITTED_NATIVE_MSTAR_SKIN_AND_POSE",
+                "purpose":"Dense simplex relaxation and numerical dual gap; no new teacher or product admission",
             }
         if anchor_face_weight > 0:
             result["native_attachment_face"] = {

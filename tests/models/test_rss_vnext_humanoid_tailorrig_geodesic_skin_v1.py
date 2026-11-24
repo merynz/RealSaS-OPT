@@ -80,3 +80,45 @@ def test_no_source_geodesic_can_use_unqualified_seams():
             vertex_xyz=verts,faces=faces.float(),
             joint_xyz=joints,joint_parents=(-1,),
         )
+
+
+@pytest.mark.parametrize("with_prior",[False,True])
+def test_reciprocal_stream_matches_dense_values_and_gradients(with_prior):
+    from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import _ReciprocalLayer
+    import math
+    import torch.nn.functional as F
+
+    torch.manual_seed(731)
+    layer=_ReciprocalLayer(7,3).double()
+    vertices=torch.randn(11,7,dtype=torch.double,requires_grad=True)
+    structural=torch.randn(5,7,dtype=torch.double,requires_grad=True)
+    distances=torch.rand(11,5,dtype=torch.double,requires_grad=True)
+    temperature=torch.tensor(.4,dtype=torch.double,requires_grad=True)
+    prior=(torch.randn(11,5,dtype=torch.double,requires_grad=True)
+           if with_prior else None)
+    actual=layer(vertices,structural,distances,temperature,group_prior=prior)
+    vs=layer.vertex_norm(vertices)
+    st=layer.structure_norm(structural)
+    scores=vs@st.T/math.sqrt(vs.shape[1])-F.softplus(temperature)*distances
+    if prior is not None:
+        scores=scores+prior
+    attention=scores.softmax(dim=-1)
+    expected=(
+        vertices+layer.vertex_delta(attention@st),
+        structural+layer.structure_delta(
+            attention.T@vs/attention.sum(dim=0).clamp_min(1.e-8)[:,None],
+        ),
+    )
+    for x,y in zip(actual,expected):
+        torch.testing.assert_close(x,y,rtol=1.e-10,atol=1.e-11)
+    inputs=(vertices,structural,distances,temperature,*layer.parameters())
+    if prior is not None:
+        inputs=(*inputs,prior)
+    actual_grad=torch.autograd.grad(sum(x.square().sum() for x in actual),inputs)
+    expected_grad=torch.autograd.grad(sum(x.square().sum() for x in expected),inputs)
+    for x,y in zip(actual_grad,expected_grad):
+        torch.testing.assert_close(x,y,rtol=1.e-9,atol=1.e-10)
+    with torch.no_grad():
+        replay=layer(vertices,structural,distances,temperature,group_prior=prior)
+    for x,y in zip(replay,expected):
+        torch.testing.assert_close(x,y,rtol=1.e-10,atol=1.e-11)

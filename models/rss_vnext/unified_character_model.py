@@ -1838,6 +1838,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             and (flexicubes_extractor is None or flexicubes_layer is None)
         ):
             raise ValueError("RSS_VNEXT_TESSA_IRIS_SURFACE_REQUIRED")
+        auto_components=self.cfg.component_signed_field_enabled
+        if auto_components and (
+            hybrid_open_policy is not None or flexicubes_layers is not None
+            or flexicubes_sparse_resolution is not None
+            or flexicubes_extractor is None or generated_rgba is None
+        ):
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_LEGACY_OVERRIDE_FORBIDDEN")
         supplied = (
             generated_rgba, generated_cameras, generated_normals,
             generation_checkpoint_sha256, source_binding_sha256,
@@ -1851,8 +1858,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 generated_normals=generated_normals,
                 generation_checkpoint_sha256=generation_checkpoint_sha256,
                 source_binding_sha256=source_binding_sha256,
-                flexicubes_extractor=flexicubes_extractor,
-                flexicubes_layer=flexicubes_layer,
+                # The automatic inventory does not depend on successful
+                # extraction of a global signed shell.
+                flexicubes_extractor=None if auto_components else flexicubes_extractor,
+                flexicubes_layer=None if auto_components else flexicubes_layer,
                 flexicubes_sparse_resolution=flexicubes_sparse_resolution,
             )
         elif camera_features is None:
@@ -1868,22 +1877,29 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
         if (
             self.cfg.tessa_surface_requirement == "REQUIRE_SIGNED_IRIS_SURFACE"
-            and out.flexicubes_surface_evidence is None
+            and out.flexicubes_surface_evidence is None and not auto_components
         ):
             raise RuntimeError("RSS_VNEXT_TESSA_IRIS_SURFACE_NOT_EXTRACTED")
         # v1 product: IRIS is the only geometry source. Never run the legacy
         # independently autoregressive full-mesh TESSA path when the learned
         # FlexiCubes surface is available. A failed seed is an ABSTAIN,
         # not a fallback to a new unrelated triangle mesh.
-        seeded_geometry = out.flexicubes_surface_evidence is not None
+        seeded_geometry = auto_components or out.flexicubes_surface_evidence is not None
         ids = torch.tensor([[self.cfg.tessa.BOS]], device=rgba.device, dtype=torch.long)
         mesh = None
         failure = None
         layered = None
         hybrid_proposal = None
+        automatic_proposal = None
         if seeded_geometry:
             try:
-                if flexicubes_layers is not None:
+                if auto_components:
+                    from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
+                    automatic_proposal=propose_automatic_component_seed_v1(
+                        model=self,state=out.state,extractor=flexicubes_extractor,
+                    )
+                    seed=automatic_proposal.seed
+                elif flexicubes_layers is not None:
                     witnesses = [(
                         flexicubes_layers[0],
                         out.flexicubes_surface_evidence,
@@ -1934,7 +1950,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 # the per-face AXIS/MIRA context.
                 structural_memory = (
                     self._structural_memory(out.state, None)
-                    if (layered is not None or hybrid_proposal is not None)
+                    if (auto_components or layered is not None or hybrid_proposal is not None)
                     else out.structural_memory
                 )
                 candidate = self.build_seeded_mechanics_candidate_v1(
@@ -2039,6 +2055,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             ),
             "hybrid_open_candidate_product_qualified": False,
         }
+        if automatic_proposal is not None and mesh is not None:
+            from .automatic_component_seed_v1 import AUTHORITY
+            result["automatic_component_inventory"]={
+                "authority":AUTHORITY,
+                "slots":automatic_proposal.slots,
+                "kinds":automatic_proposal.kinds,
+                "field_sha256s":automatic_proposal.field_sha256s,
+                "product_admission_claimed":False,
+            }
         if generate_controls:
             if mesh is None:
                 # A legal failure to generate topology is an ABSTAIN receipt,
@@ -2049,7 +2074,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             memory = self._control_memory(
                 out.state,
                 self._structural_memory(out.state, None)
-                if (layered is not None or hybrid_proposal is not None)
+                if (auto_components or layered is not None or hybrid_proposal is not None)
                 else out.structural_memory,
                 mesh,
                 requested_auxiliary_labels=requested_auxiliary_labels,

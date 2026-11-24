@@ -148,6 +148,7 @@ def _validate_model_hybrid_m0_boundary_v1(
     layer_count: int,
     component_kinds: list[str],
     open_layer_indices: tuple[int, ...] | None = None,
+    component_inventory_mode:bool=False,
 ) -> dict[str, int]:
     """Topology-only court; not a source garment or material certificate.
 
@@ -160,15 +161,22 @@ def _validate_model_hybrid_m0_boundary_v1(
     opened="UDF_IRIS_H_OPEN"
     if (
         not isinstance(component_kinds,list)
-        or not 2 <= len(component_kinds) <= 256
-        or set(component_kinds)!={closed,opened}
+        or not (1 if component_inventory_mode else 2) <= len(component_kinds) <= 256
+        or (not set(component_kinds).issubset({closed,opened}) if component_inventory_mode
+            else set(component_kinds)!={closed,opened})
         or original_faces.ndim!=2 or original_faces.shape[1]!=3
         or original_vertex_components.ndim!=1
         or original_vertex_layers.shape != original_vertex_components.shape
-        or layer_count<2
+        or layer_count<(1 if component_inventory_mode else 2)
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_COMPONENT_KIND_DOMAIN")
-    if open_layer_indices is None:
+    if component_inventory_mode:
+        # Synthetic layer IDs are used ONLY internally by this topology
+        # checker. They are component IDs, not semantic/presentation labels.
+        if not np.array_equal(original_vertex_layers,original_vertex_components) or layer_count!=len(component_kinds):
+            raise RuntimeError("RSS_VNEXT_RAW_MESH_AUTO_COMPONENT_INDEX_DOMAIN")
+        open_layers={i for i,k in enumerate(component_kinds) if k==opened}
+    elif open_layer_indices is None:
         open_layers = {layer_count - 1}
     else:
         if (
@@ -266,7 +274,7 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_PREMATURE_CANONICAL_AUTHORITY")
     if not has_mesh:
-        if any(k.startswith("tessa_seed_hybrid_") for k in receipt) or (
+        if "tessa_seed_automatic_component_inventory" in receipt or any(k.startswith("tessa_seed_hybrid_") for k in receipt) or (
             "tessa_seed_component_surface_kinds" in receipt
         ):
             raise RuntimeError("RSS_VNEXT_RAW_MESH_ABSTAIN_HYBRID_EVIDENCE")
@@ -431,6 +439,26 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
         )
         hybrid_present=any(k in receipt for k in hybrid_fields)
         hybrid_topology=None
+        auto=receipt.get("tessa_seed_automatic_component_inventory")
+        if auto is not None:
+            from models.rss_vnext.automatic_component_seed_v1 import AUTHORITY,CLOSED,OPEN
+            if (hybrid_present or has_layer or type(auto) is not dict
+                or set(auto)!={"authority","slots","kinds","field_sha256s","product_admission_claimed"}
+                or auto["authority"]!=AUTHORITY or auto["product_admission_claimed"] is not False
+                or any(type(auto[k]) is not list for k in ("slots","kinds","field_sha256s"))
+                or not 1<=len(auto["slots"])<=32
+                or any(type(i) is not int or not 0<=i<256 for i in auto["slots"])
+                or len(set(auto["slots"]))!=len(auto["slots"])
+                or len(auto["kinds"])!=len(auto["slots"])
+                or not set(auto["kinds"]).issubset({CLOSED,OPEN})
+                or len(auto["field_sha256s"])!=len(auto["slots"])
+                or any(type(h) is not str or len(h)!=64 or any(c not in "0123456789abcdef" for c in h) for h in auto["field_sha256s"])):
+                raise RuntimeError("RSS_VNEXT_RAW_MESH_AUTO_COMPONENT_RECEIPT")
+            hybrid_topology=_validate_model_hybrid_m0_boundary_v1(
+                original_faces=src_faces,original_vertex_components=original_components,
+                original_vertex_layers=original_components,layer_count=len(auto["slots"]),
+                component_kinds=auto["kinds"],component_inventory_mode=True,
+            )
         if hybrid_present:
             from models.rss_vnext.product_hybrid_open_seed_v1 import (
                 AUTHORITY as OPEN_AUTH,
@@ -532,7 +560,7 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
                 layers[idx]!=layers[a] or layers[a]!=layers[b]
             ):
                 raise RuntimeError("RSS_VNEXT_RAW_MESH_LAYER_PARENT_DRIFT")
-    elif set(arrays) & (SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS):
+    elif "tessa_seed_automatic_component_inventory" in receipt or set(arrays) & (SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_LEGACY_HAS_SEEDED_ATTRIBUTES")
     for key in MESH_KEYS - {
         "tessa_candidate_base_vertices", "tessa_candidate_rest_vertices",

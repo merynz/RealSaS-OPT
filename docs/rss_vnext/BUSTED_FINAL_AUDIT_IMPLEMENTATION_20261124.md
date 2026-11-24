@@ -96,3 +96,20 @@ not yet wired to automatic production scene selection or mixed loss matching.
 Also removes silent max=1 truncation before OPEN capacity check. Bootstrap
 may recover by fitting the field, not by dropping a predicted component.
 No CPU/GPU regression run. New production checkpoint required.
+
+## Batch 5c — automatic same-H component inference (AUD-013 partial)
+New signed-field-enabled config routes teacher-free generated-six inference
+through predicted CLOSED/OPEN/UNKNOWN inventory, independently extracts
+closed slots with FC and open slots with UDF, joins exact disjoint indexed
+components and refines one M0. No global signed extraction prerequisite,
+source IDs, request role partition or silent fallback. Ambiguous, empty,
+duplicate, multi-shell and over-capacity proposals abstain. Conservative
+thresholds .75/.20, 32 total/15 open slots, open resolution 24 are uncalibrated.
+UNKNOWN is learned unused-slot prediction, not independent absence proof.
+Shape persists explicit model-only slot/kind/field digest inventory;
+Mesh rechecks original component boundary topology without treating slots
+as semantic layer IDs. Canonical admission remains independent.
+Training still uses prior signed/hybrid M* extraction route; this must be
+aligned with independent slot assembly/matching before training admission.
+Dense FC resource fit and actual extraction/inference regression not run.
+No automatic repair or complete native teacher generation.

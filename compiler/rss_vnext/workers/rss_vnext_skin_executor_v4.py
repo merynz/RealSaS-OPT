@@ -353,6 +353,19 @@ def execute_rss_vnext_skin_capability_v4(
             mesh=mesh,rig=rig,skin=skin,
             control_events=receipt["axis_mira_control_events"],
         )
+    # Exact Rig V4 receipt is already a required CAS parent. Bind its
+    # directed socket candidates to the deployed, independently replayed skin.
+    from compiler.realsas_compiler_core.mechanics_neural_attachment_candidates_v1 import (
+        measure_neural_attachment_candidates_v1,
+    )
+    rig_receipt=_json(refs[RIG_RECEIPT_TYPE],read_object)
+    if (rig_receipt.get("original_source_content_sha256")!=source_ref["content_sha256"]
+        or rig_receipt.get("unified_checkpoint_sha256")!=receipt["checkpoint_sha256"]
+        or rig_receipt.get("skin_code_proposal_hash")!=code.proposal_lineage_hash):
+        raise RuntimeError("RSS_VNEXT_SKIN_V4_RIG_RECEIPT_PARENT_DRIFT")
+    witness["neural_attachment_candidates"]=measure_neural_attachment_candidates_v1(
+        mesh=mesh,rig=rig,skin=skin,rig_receipt=rig_receipt,
+    )
     witness["receipt_hash"] = content_sha256(witness)
     return {
         "capability_id": "product.skin", "status": "PASS", "failure": None,

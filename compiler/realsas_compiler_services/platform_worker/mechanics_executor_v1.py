@@ -58,6 +58,33 @@ def execute_mechanics_capability_v1(
         rest_position_tolerance=float(policy.get("max_position_drift", 1e-5)),
         rest_constraint_tolerance=float(policy.get("max_constraint_residual", 1e-4)),
     )
+    # Optional raw V4 receipts arrive through existing rig/skin dependencies.
+    # Calibrated legacy workers remain readable without these receipts.
+    from hashlib import sha256
+    def raw_receipt(kind):
+        refs=[r for r in request.get("input_artifacts") or ()
+              if r.get("artifact_type")==kind]
+        if not refs:return None
+        if len(refs)!=1 or refs[0].get("schema_version")!="v1":
+            raise RuntimeError("MECHANICS_ATTACHMENT_RECEIPT_CARDINALITY")
+        ref=refs[0];blob=read_object(ref)
+        if (not isinstance(blob,bytes) or len(blob)>32*1024*1024
+            or len(blob)!=ref.get("size_bytes")
+            or sha256(blob).hexdigest()!=ref.get("content_sha256")):
+            raise RuntimeError("MECHANICS_ATTACHMENT_RECEIPT_CAS_DRIFT")
+        return json.loads(blob)
+    rig_receipt=raw_receipt("RealSaS.RSSvNextCanonicalRigCompileReceipt")
+    skin_receipt=raw_receipt("RealSaS.RSSvNextCanonicalSkinReplayReceipt")
+    attachment_candidates=None
+    if isinstance(skin_receipt,dict) and "neural_attachment_candidates" in skin_receipt:
+        if not isinstance(rig_receipt,dict):
+            raise RuntimeError("MECHANICS_ATTACHMENT_RIG_RECEIPT_REQUIRED")
+        from compiler.realsas_compiler_core.mechanics_neural_attachment_candidates_v1 import (
+            replay_neural_attachment_candidates_v1,
+        )
+        attachment_candidates=replay_neural_attachment_candidates_v1(
+            mesh=mesh,rig=rig,skin=skin,rig_receipt=rig_receipt,skin_receipt=skin_receipt,
+        )
     sealed = put_bytes(_json_bytes(mechanics))
     output = {
         "role": "canonical_mechanics",
@@ -69,6 +96,22 @@ def execute_mechanics_capability_v1(
         "authority_class": "COMPILER_CANONICAL_MECHANICS",
     }
     outputs = [output]
+    if attachment_candidates is not None:
+        from compiler.realsas_compiler_core.hashing import content_sha256
+        report={"schema":"RealSaS.MechanicsNeuralAttachmentReplay.v1",
+                "mechanics_lineage_hash":mechanics.mechanics_lineage_hash,
+                "candidates":attachment_candidates,"attachment_program_minted":False,
+                "attachment_qualified":False,"product_release_admission":False}
+        report["replay_hash"]=content_sha256(report)
+        raw=_json_bytes(report);ref=put_bytes(raw)
+        if (ref.get("content_sha256")!=sha256(raw).hexdigest()
+            or ref.get("size_bytes")!=len(raw) or not ref.get("storage_key")):
+            raise RuntimeError("MECHANICS_ATTACHMENT_REPLAY_CAS_WRITE_DRIFT")
+        outputs.append({"role":"mechanics_neural_attachment_replay",
+                        "artifact_type":"RealSaS.MechanicsNeuralAttachmentReplay",
+                        "schema_version":"v1","storage_key":ref["storage_key"],
+                        "content_sha256":ref["content_sha256"],"size_bytes":ref["size_bytes"],
+                        "authority_class":"COMPILER_CANDIDATE_SUPPORT_NOT_CONTACT_AUTHORITY"})
     intervention = None
     intervention_policy = metadata.get("control_intervention_policy")
     if intervention_policy is not None:
@@ -204,6 +247,9 @@ def execute_mechanics_capability_v1(
                 integrity is not None
                 and integrity.complete_face_and_control_coverage
                 and integrity.no_new_self_intersections
+            ),
+            "neural_attachment_candidate_count": (
+                len(attachment_candidates["rows"]) if attachment_candidates is not None else 0
             ),
             "source_contact_qualified": False,
             "learned_secondary_motion_qualified": False,

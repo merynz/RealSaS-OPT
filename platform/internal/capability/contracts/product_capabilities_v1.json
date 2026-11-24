@@ -387,6 +387,11 @@
             "role": "mechanics_dynamic_integrity_court",
             "artifact_type": "RealSaS.MechanicsDynamicIntegrityCourt",
             "schema_version": "v1"
+          },
+          {
+            "role": "mechanics_neural_attachment_replay",
+            "artifact_type": "RealSaS.MechanicsNeuralAttachmentReplay",
+            "schema_version": "v1"
           }
         ],
         "source_contact_qualified_by_intervention": false,

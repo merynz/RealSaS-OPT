@@ -323,3 +323,17 @@ losses, teacher files, or actual receipt authority. Necessary conditions
 only; cannot guarantee loader order, signed masks, registry/tensor replay
 or convergence. Legacy execution unchanged. Existing E evidence test file
 extended; repository tests not executed. Training admission remains FALSE.
+
+
+## Batch 9b — frozen D registry population and split admission
+Automatic-component E3–E5 now checks the joined stationary D / independent
+AXIS registry against every sealed TRAIN/VAL asset declaring
+SOURCE_AXIS_SEQUENCE, before either E executor updates and before VAL.
+Missing eligible assets, undeclared or UNSEEN_TEST rows, incorrect D split,
+sequence binding drift and mismatch to the actual loaded frozen MIRA codec
+are rejected. Multiple qualified rows for one asset are not silently dropped;
+sparse assets without an AXIS family do not owe a D label. The existing
+D handoff binding and real per-batch exact tensor checks remain in force.
+No data files, splits or objective changed. New registry population test
+added to existing D codec regression; full repository suite not run.
+Training admission remains FALSE.

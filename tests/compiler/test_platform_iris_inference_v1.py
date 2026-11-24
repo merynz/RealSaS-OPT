@@ -116,7 +116,7 @@ def _manifest(root: Path, model: IRISVNextEvidenceModelV3, model_release_id: str
 def _inputs() -> IRISVNextSceneInputsV1:
     generator = torch.Generator().manual_seed(991)
     return IRISVNextSceneInputsV1(
-        image_tokens=torch.randn(1, 8, 37 * 37, 384, generator=generator),
+        image_tokens=torch.randn(1, 8, 37 * 37, 1024, generator=generator),
         token_xy=torch.zeros(1, 8, 37 * 37, 2, dtype=torch.float32),
         camera_features=torch.zeros(1, 8, 13, dtype=torch.float32),
         foundation_authority_sha256=DINOv2FoundationAuthorityV2().authority_hash,

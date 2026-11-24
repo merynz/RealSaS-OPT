@@ -171,3 +171,17 @@ def test_actual_pilot_e_default_is_v2_and_old_skin_tokens_requires_explicit_opt_
     with pytest.raises(ValueError,match="DEFAULT_REQUIRES_HUMANOID_V2"):
         select_busted_product_e_mode_v2(legacy,None)
     assert select_busted_product_e_mode_v2(legacy,False) is False
+
+
+def test_v2_real_model_uses_component_and_slr_conditioned_attachment_head():
+    from models.rss_vnext import RSSvNextUnifiedCharacterModel, RSSvNextPatchEncoderForTests
+    cfg=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    model=RSSvNextUnifiedCharacterModel.new_busted_product_v2(
+        vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim),config=cfg,
+    )
+    head=model.anchor_face_correspondence
+    assert head.component_semantic_context is not None
+    assert head.surface_role_schema_id==cfg.semantic_role_schema_id
+    assert head.surface_role_count==4
+    assert head.max_faces>=72781
+    assert head.max_anchor_face_pairs==32_000_000

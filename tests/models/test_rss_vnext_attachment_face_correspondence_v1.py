@@ -254,3 +254,29 @@ def test_full_model_inference_is_not_allowed_to_accept_teacher_topology():
     model.eval()
     with pytest.raises(ValueError,match="TEACHER_MESH_FORBIDDEN_AT_INFERENCE"):
         model(rgba,cam,mesh_teacher_tokens=_tokens(model),rig_sequence=seq)
+
+
+def test_component_aware_socket_head_reads_slr_roles_and_source_loss_gradients():
+    model,result,seq,_,_=_forward()
+    mesh=result.mesh_candidate
+    roles=mesh.presentation_role_logits.detach().clone().requires_grad_(True)
+    mesh=replace(mesh,presentation_role_logits=roles,
+                 presentation_role_schema_id="test.component.slr")
+    head=RSSvNextSocketFaceCorrespondenceHeadV1(
+        field_width=model.cfg.iris.local_feature_dim,
+        axis_width=model.cfg.control_hidden_dim,
+        region_slots=model.cfg.region_slots,hidden_width=model.cfg.relation_width,
+        surface_role_schema_id="test.component.slr",
+    )
+    hidden=torch.randn(1,seq.kind_ids.shape[1],model.cfg.control_hidden_dim,
+                       requires_grad=True)
+    out=head(mesh=mesh,axis_hidden=hidden,axis_sequence=seq,region_relation_logits=None)
+    labels=torch.tensor([[0,1]],dtype=torch.long)
+    mask=torch.ones_like(labels,dtype=torch.bool)
+    _loss(out,labels,mask,_registry(out,labels,mask)).loss.backward()
+    assert roles.grad is not None and roles.grad.abs().sum()>0
+    assert head.component_semantic_context[1].weight.grad.abs().sum()>0
+    assert hidden.grad.abs().sum()>0
+    bad=replace(mesh,presentation_role_schema_id="wrong")
+    with pytest.raises(ValueError,match="COMPONENT_SEMANTIC_ADDRESS_DRIFT"):
+        head(mesh=bad,axis_hidden=hidden,axis_sequence=seq,region_relation_logits=None)

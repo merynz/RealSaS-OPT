@@ -110,6 +110,7 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
         "axis_dense_joint_structure_boost",
         "axis_dense_joint_threshold",
         "axis_body_role_policy",
+        "attachment_face_conditioning_policy",
     ):
         legacy.pop(key)
     replayed=_load_config(legacy)
@@ -185,3 +186,21 @@ def test_v2_real_model_uses_component_and_slr_conditioned_attachment_head():
     assert head.surface_role_count==4
     assert head.max_faces>=72781
     assert head.max_anchor_face_pairs==32_000_000
+
+
+def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
+    from dataclasses import asdict
+    from models.rss_vnext import RSSvNextUnifiedCharacterModel,RSSvNextPatchEncoderForTests
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+    current=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    raw=asdict(current)
+    del raw["attachment_face_conditioning_policy"]
+    old=_load_config(raw)
+    assert old.attachment_face_conditioning_policy=="FACE_ONLY_V1"
+    model=RSSvNextUnifiedCharacterModel(old,vision_encoder=RSSvNextPatchEncoderForTests(old.iris.image_token_dim))
+    assert model.anchor_face_correspondence.component_semantic_context is None
+    assert not any("component_semantic_context" in k for k in model.state_dict())
+    with pytest.raises(ValueError,match="BUSTED_PRODUCT_V2_UNIFIED_ARCHITECTURE_REQUIRED"):
+        RSSvNextUnifiedCharacterModel.new_busted_product_v2(
+            vision_encoder=RSSvNextPatchEncoderForTests(old.iris.image_token_dim),config=old,
+        )

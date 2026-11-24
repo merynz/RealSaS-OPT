@@ -15,7 +15,9 @@ import json
 from typing import Any
 
 from .contracts import RSSvNextConfig
-from .inference_checkpoint_v1 import _load_config, _V2_ADDED_CONFIG_DEFAULTS
+from .inference_checkpoint_v1 import (
+    _load_config, _V2_ADDED_CONFIG_DEFAULTS, _ATTACHMENT_ADDED_CONFIG_DEFAULTS,
+)
 
 SCHEMA = "RealSaS.RSSvNext.UnifiedModelConfigArtifact.v1"
 MAX_BYTES = 64 * 1024
@@ -91,7 +93,10 @@ def decode_rss_vnext_unified_model_config_v1(
     raw_cfg=payload["config"]
     legacy=(
         type(raw_cfg) is dict
-        and set(raw_cfg)==set(asdict(cfg))-set(_V2_ADDED_CONFIG_DEFAULTS)
+        and set(raw_cfg) in (
+            set(asdict(cfg))-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
+            set(asdict(cfg))-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS),
+        )
     )
     if legacy:
         effective_digest=sha256(json.dumps(

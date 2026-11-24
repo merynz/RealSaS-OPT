@@ -775,7 +775,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # The active broad-humanoid product's attachment classifier reads
         # M* components AND the selected four-role SLR head. Retain the old
         # parameter layout for explicit legacy model configurations.
-        component_socket=(cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2")
+        component_socket=(cfg.attachment_face_conditioning_policy=="COMPONENT_SLR_V2")
         self.anchor_face_correspondence = RSSvNextSocketFaceCorrespondenceHeadV1(
             field_width=h, axis_width=cfg.control_hidden_dim,
             region_slots=cfg.region_slots, hidden_width=cfg.relation_width,

@@ -74,3 +74,58 @@ def replay_rotation_actions_on_student_v1(matrices,source_pivots,student_pivots,
         translations.append(posed-torch.einsum("pab,b->pa",r[:,j],x))
     upper=torch.cat((r,torch.stack(translations,dim=1)[...,None]),dim=-1)
     return torch.cat((upper,m[...,3:4,:]),dim=-2)
+
+
+def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,role_parents):
+    """Loss-only metric supervision on independently reviewed source roles.
+
+    Unlike the geometric skin court, the hypothesized role match deliberately
+    has no distance cutoff: large pivot errors must still receive a signal.
+    Missing roles do not create negative coordinates, and non-role joints
+    never acquire targets from proximity. No skin or attachment authority.
+    """
+    from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+    def read(seq):
+        if seq.kind_ids.shape[0]!=1:
+            raise ValueError("RSS_VNEXT_ROLLOUT_ROLE_PIVOT_BATCH")
+        idx=torch.where(seq.attention_mask[0].bool()&
+                        (seq.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        if not len(idx) or bool((idx==0).any()):
+            raise ValueError("RSS_VNEXT_ROLLOUT_ROLE_PIVOT_ADDRESS")
+        roles=seq.pointer_b[0,idx]
+        source_body_path_mask_v2(joint_parents=seq.pointer_a[0,idx],
+                                 joint_roles=roles,role_parents=role_parents)
+        xyz,_=axis_joint_rest_from_sequence_v1(seq,config)
+        return idx,xyz,{int(role):i for i,role in enumerate(roles.tolist()) if role>=0}
+    _,source_xyz,src=read(source)
+    positions,student_xyz,dst=read(student)
+    if (coord_logits.shape!=(*student.kind_ids.shape,3,config.coord_bins)
+        or source_xyz.device!=coord_logits.device or student_xyz.device!=coord_logits.device
+        or config.coord_bins<2 or not config.coord_max>config.coord_min):
+        raise ValueError("RSS_VNEXT_ROLLOUT_ROLE_PIVOT_LOGIT_DOMAIN")
+    shared=sorted(set(src)&set(dst))
+    report={"rollout_role_source_count":len(src),"rollout_role_student_count":len(dst),
+            "rollout_role_matched_count":len(shared)}
+    if not shared:
+        return None,report
+    si=[src[r] for r in shared]
+    ti=[dst[r] for r in shared]
+    logits=coord_logits[0,positions[ti]-1].float()
+    if not bool(torch.isfinite(logits).all()):
+        raise ValueError("RSS_VNEXT_ROLLOUT_ROLE_PIVOT_NONFINITE")
+    with torch.autocast(device_type=logits.device.type,enabled=False):
+        target=source_xyz[si].detach().float()
+        hard=student_xyz[ti].detach().float()
+        grid=torch.linspace(config.coord_min,config.coord_max,config.coord_bins,
+                            device=logits.device,dtype=torch.float32)
+        span=float(config.coord_max-config.coord_min)
+        # Expected metric distance, not distance to an expected coordinate:
+        # two distant modes must not cancel to a seemingly correct pivot.
+        distance=(grid[None,None,:]-target[...,None]).abs()/span
+        expected=(logits.softmax(-1)*distance).sum(-1).mean(-1)
+        loss=expected.sum()/len(src)
+        report["rollout_role_emitted_pivot_mean_error"]=float(
+            (hard-target).norm(dim=-1).mean())
+        report["rollout_role_emitted_pivot_max_error"]=float(
+            (hard-target).norm(dim=-1).max())
+    return loss,report

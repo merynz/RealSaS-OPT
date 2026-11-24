@@ -703,6 +703,7 @@ def native_r3_gradient_partition_v1(total,parts,weights):
     coefficients={
         "native_base_skin":1.,
         "native_rollout_skin":weights.native_rollout_skin,
+        "native_rollout_role_pivot":weights.native_rollout_skin,
         "native_rollout_pose":weights.native_rollout_pose,
         "live_mstar_skin_observation":.25,
         "native_authored_pose":weights.native_authored_pose,

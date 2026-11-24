@@ -1115,6 +1115,7 @@ def product_seeded_axis_mira_objective_v1(
         # only as an explicitly admitted training evaluation domain.
         r3_controls=model.axis(memory,model_sequence)
         rollout=None
+        rollout_role_pivot=None
         rollout_report={}
         # Global optimizer step is checkpointed. Sparse, late-stage probes
         # bound the cost of fully autoregressive inference in training.
@@ -1135,12 +1136,26 @@ def product_seeded_axis_mira_objective_v1(
                         rollout_matched_joints=court.matched_joint_count,
                     )
                     rollout_report["rollout_complete_match"]=int(court.source_to_student is not None)
+                    predicted=None
+                    # Role coordinates can still learn when a distant root
+                    # blocks ALL geometry-based skin correspondence. Reuse
+                    # the same causal rescore if the skin court also admits.
+                    if (model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                        and source_body_roles_qualified):
+                        from .axis_rollout_pose_fk_v1 import role_addressed_rollout_pivot_loss_v1
+                        predicted=model.axis(memory,generated)
+                        rollout_role_pivot,role_report=role_addressed_rollout_pivot_loss_v1(
+                            seq,generated,model.axis.config,predicted["coord_logits"],
+                            role_parents=model.cfg.humanoid_body_template_parents,
+                        )
+                        rollout_report.update(role_report)
                     if court.matched_joint_count>0:
                         from .humanoid_skin_capacity_v1 import MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
                         if len(field_teacher.source_face_witness.vertices)*court.student_joint_count > MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS:
                             rollout_report["rollout_skin_capacity_abstain"]=1
                         else:
-                            predicted=model.axis(memory,generated)
+                            if predicted is None:
+                                predicted=model.axis(memory,generated)
                             rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"],predicted["coord_logits"])
                             rollout_report["rollout_partial_match"]=int(court.source_to_student is None)
                 else:
@@ -1164,6 +1179,11 @@ def product_seeded_axis_mira_objective_v1(
             student_rollout=rollout,student_rollout_weight=weights.native_rollout_skin,
             student_rollout_pose_weight=weights.native_rollout_pose,
         )
+        if rollout_role_pivot is not None:
+            # Same scheduled rollout policy, explicit separately audited
+            # metric term. It is not a relaxed skin correspondence.
+            source_r3_loss=source_r3_loss+weights.native_rollout_skin*rollout_role_pivot
+            r3_terms["native_rollout_role_pivot"]=rollout_role_pivot
         r3_terms.update(rollout_report)
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss

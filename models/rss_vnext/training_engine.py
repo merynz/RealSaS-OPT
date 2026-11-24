@@ -750,7 +750,9 @@ class RSSvNextStructuralTrainer:
                                 getattr(model.axis,"skin_code_head",None),"AXIS_SKIN_CODE")
         require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
                                 getattr(model.mira,"tailorrig_hierarchical",None),"MIRA_HIERARCHICAL")
-        require_optimizer_owner(product_axis_mira_weights.native_rollout_pose,
+        require_optimizer_owner(max(product_axis_mira_weights.native_rollout_pose,
+                                    product_axis_mira_weights.native_rollout_skin
+                                    if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" else 0.),
                                 getattr(model.axis,"coord_head",None),"AXIS_COORD")
         if product_axis_mira_weights.humanoid_body_alignment>0:
             bridge=getattr(model,"body_aligned_xyz_to_control",None)

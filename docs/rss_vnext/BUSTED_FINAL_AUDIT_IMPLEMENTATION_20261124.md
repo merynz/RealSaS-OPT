@@ -310,3 +310,16 @@ Does not qualify exact transport, poses, pins, attachment, or raster.
 Adds regression for wrong-component proximity, opposing normal rejection,
 gradient isolation, and changed geometry. Not executed. Additional MIRA
 forward and CPU nearest query increase compute; actual GPU fit open.
+
+
+## Batch 9a — E source manifest exposure feasibility before updates
+Both real managed and unmanaged automatic-component E executors now reject
+an impossible declared TRAIN/VAL exposure plan before an optimizer update:
+complete component inventory on each TRAIN/VAL asset, mandatory stage
+families in both splits, per-asset native semantic -> native skin and E5
+pin -> anchor + AXIS dependencies, and enough planned microbatches to
+visit each TRAIN asset at least once. No change to user split membership,
+losses, teacher files, or actual receipt authority. Necessary conditions
+only; cannot guarantee loader order, signed masks, registry/tensor replay
+or convergence. Legacy execution unchanged. Existing E evidence test file
+extended; repository tests not executed. Training admission remains FALSE.

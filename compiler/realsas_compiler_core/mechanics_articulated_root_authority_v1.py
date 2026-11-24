@@ -49,14 +49,37 @@ class ArticulatedRootDeclarationV1:
 
 
 @dataclass(frozen=True)
+class CandidateArticulatedRootDeclarationV1:
+    """Explicit runtime choice, not independent source contact or motion."""
+    attachment_id:str
+    mesh_lineage_hash:str
+    rig_lineage_hash:str
+    skin_lineage_hash:str
+    mechanics_lineage_hash:str
+    held_component_id:str
+    holder_component_id:str
+    held_face_index:int
+    holder_face_index:int
+    held_barycentric:tuple[float,float,float]
+    holder_barycentric:tuple[float,float,float]
+    anchor_id:str
+    host_joint_id:str
+    root_joint_id:str
+    part_ordinal:int
+    candidate_sha256:str
+    anchor_event_index:int
+
+
+@dataclass(frozen=True)
 class PreparedArticulatedRootV1:
-    declaration:ArticulatedRootDeclarationV1
+    declaration:ArticulatedRootDeclarationV1 | CandidateArticulatedRootDeclarationV1
     auxiliary_joint_ids:tuple[str,...]
     held_vertex_ids:tuple[str,...]
     host_probe_motion:float
     auxiliary_probe_motion:float
     relative_tolerance:float=1.e-4
     mode:str="ARTICULATED_ROOT"
+    authority:str="INDEPENDENT_SOURCE_CONTACT"
 
 
 def _proper_joint(j):
@@ -98,17 +121,6 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
     if (not isinstance(d,ArticulatedRootDeclarationV1)
         or not isinstance(trusted_contact_registry,Mapping)):
         raise QualificationError("ARTICULATED_ROOT_DECLARATION_REQUIRED")
-    _strict_lineage(mesh,rig,skin,mechanics)
-    validate_canonical_mesh_domain_v1(mesh)
-    validate_canonical_rig_domain_v2(rig)
-    validate_canonical_skin_domain_v2(skin)
-    if (mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
-        or rig.rig_lineage_hash!=canonical_rig_lineage_hash_v2(rig)
-        or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)
-        or mechanics.mechanics_lineage_hash!=canonical_mechanics_lineage_hash_v1(mechanics)
-        or (d.mesh_lineage_hash,d.rig_lineage_hash,d.skin_lineage_hash,d.mechanics_lineage_hash)
-          !=(mesh.mesh_lineage_hash,rig.rig_lineage_hash,skin.skin_lineage_hash,mechanics.mechanics_lineage_hash)):
-        raise QualificationError("ARTICULATED_ROOT_LINEAGE_DRIFT")
     if (not d.attachment_id or not _sha(d.independent_evidence_sha256)
         or type(d.part_ordinal) is not int or d.part_ordinal<0):
         raise QualificationError("ARTICULATED_ROOT_EVIDENCE_ADDRESS")
@@ -122,6 +134,65 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
         (row.get(k) is not v if type(v) is bool else row.get(k)!=v)
         for k,v in expected.items()):
         raise QualificationError("ARTICULATED_ROOT_CONTACT_RECEIPT_REQUIRED")
+    return _prepare_articulated_geometry_v1(mesh,rig,skin,mechanics,d,
+        host_probe=host_probe,auxiliary_probe=auxiliary_probe,
+        authority="INDEPENDENT_SOURCE_CONTACT")
+
+
+def prepare_candidate_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
+        rig_receipt,skin_receipt,host_probe,auxiliary_probe):
+    """Replay the neural candidate, then measure actual host and AUX motion.
+
+    No source registry is minted. Geometry, PART ownership, actual LBS and
+    the two independent control interventions remain mandatory.
+    """
+    from .mechanics_neural_attachment_candidates_v1 import replay_neural_attachment_candidates_v1
+    d=declaration
+    if (type(d) is not CandidateArticulatedRootDeclarationV1
+        or not d.attachment_id or not _sha(d.candidate_sha256)
+        or type(d.anchor_event_index) is not int or d.anchor_event_index<0
+        or type(d.part_ordinal) is not int or d.part_ordinal<0):
+        raise QualificationError("CANDIDATE_ARTICULATED_DECLARATION")
+    replay=replay_neural_attachment_candidates_v1(
+        mesh=mesh,rig=rig,skin=skin,rig_receipt=rig_receipt,skin_receipt=skin_receipt)
+    rows=[row for row in replay["rows"] if row["anchor_event_index"]==d.anchor_event_index]
+    if replay["candidate_hash"]!=d.candidate_sha256 or len(rows)!=1:
+        raise QualificationError("CANDIDATE_ARTICULATED_REPLAY_ADDRESS")
+    row=rows[0]
+    support=row.get("structural_support",())
+    if (row.get("canonical_anchor_id")!=d.anchor_id
+        or row.get("joint_host_candidate")!=d.host_joint_id
+        or row.get("articulated_part_candidates")!=[d.part_ordinal]
+        or "EXCLUSIVE_AUXILIARY_PART_LBS" not in support
+        or "COMMON_EXACT_JOINT_LBS" in support
+        or row.get("attachment_qualified") is not False):
+        raise QualificationError("CANDIDATE_ARTICULATED_AMBIGUOUS_MODE")
+    for side,cid,fi,bary in (
+        ("held",d.held_component_id,d.held_face_index,d.held_barycentric),
+        ("holder",d.holder_component_id,d.holder_face_index,d.holder_barycentric)):
+        s=row.get(side)
+        if (not isinstance(s,Mapping) or s.get("component_id")!=cid
+            or s.get("canonical_face_index")!=fi
+            or tuple(s.get("barycentric",()))!=tuple(bary)):
+            raise QualificationError("CANDIDATE_ARTICULATED_DIRECTED_ADDRESS_DRIFT")
+    return _prepare_articulated_geometry_v1(mesh,rig,skin,mechanics,d,
+        host_probe=host_probe,auxiliary_probe=auxiliary_probe,
+        authority="COMPILER_RUNTIME_HYPOTHESIS_NOT_SOURCE_CONTACT")
+
+
+def _prepare_articulated_geometry_v1(mesh,rig,skin,mechanics,d,*,
+        host_probe,auxiliary_probe,authority):
+    _strict_lineage(mesh,rig,skin,mechanics)
+    validate_canonical_mesh_domain_v1(mesh)
+    validate_canonical_rig_domain_v2(rig)
+    validate_canonical_skin_domain_v2(skin)
+    if (mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
+        or rig.rig_lineage_hash!=canonical_rig_lineage_hash_v2(rig)
+        or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)
+        or mechanics.mechanics_lineage_hash!=canonical_mechanics_lineage_hash_v1(mechanics)
+        or (d.mesh_lineage_hash,d.rig_lineage_hash,d.skin_lineage_hash,d.mechanics_lineage_hash)
+          !=(mesh.mesh_lineage_hash,rig.rig_lineage_hash,skin.skin_lineage_hash,mechanics.mechanics_lineage_hash)):
+        raise QualificationError("ARTICULATED_ROOT_LINEAGE_DRIFT")
     if (d.held_component_id==d.holder_component_id
         or any(type(i) is not int or not 0<=i<len(mesh.faces)
                for i in (d.held_face_index,d.holder_face_index))):
@@ -167,7 +238,7 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
     if len(influenced)<2 or any(tuple((j,w) for j,w in weights[v] if w>0.)
                                 !=((d.host_joint_id,1.),) for v in holder):
         raise QualificationError("ARTICULATED_ROOT_SKIN_SUPPORT")
-    prepared=PreparedArticulatedRootV1(d,aux,held_ids,0.,0.)
+    prepared=PreparedArticulatedRootV1(d,aux,held_ids,0.,0.,authority=authority)
     # Probes are executable control inputs, not asserted success flags.
     for state in (host_probe,auxiliary_probe):
         if (not isinstance(state,tuple) or not 1<=len(state)<=32
@@ -196,7 +267,7 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
         or np.linalg.norm(ap-bp)+span*np.linalg.norm(aR-bR)>tol
         or aux_motion<=10*tol):
         raise QualificationError("ARTICULATED_ROOT_INDEPENDENT_MOTION_NOT_OBSERVED")
-    return PreparedArticulatedRootV1(d,aux,held_ids,host_motion,aux_motion)
+    return PreparedArticulatedRootV1(d,aux,held_ids,host_motion,aux_motion,authority=authority)
 
 
 def verify_articulated_root_frame_v1(mesh,rig,skin,pose,deform,prepared,*,control_state=None):

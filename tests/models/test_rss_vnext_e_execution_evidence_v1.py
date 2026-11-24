@@ -65,3 +65,48 @@ def test_accumulation_trace_distinguishes_microbatch_and_optimizer_steps():
         measured_accumulation_size_v1(rows[:1],1)
     with pytest.raises(ValueError,match="ORDER"):
         measured_accumulation_size_v1(rows[::-1],1)
+
+
+def test_e_preflight_rejects_impossible_split_coverage_before_training():
+    from models.rss_vnext.product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
+    ids,_,_=fixture()
+    for a in ids.values():
+        a.teacher_families=("NATIVE_MESH","SOURCE_COMPONENT_INVENTORY","SOURCE_SLR","SOURCE_GRAPHICS")
+    def run(steps=2,k=1):
+        return preflight_e_cohort_exposure_v1(stage="IRIS_GEOMETRY_SLR_GRAPHICS",
+            source_index=ids,planned_optimizer_steps=steps,accumulation_steps=k)
+    run()
+    run(1,2)
+    with pytest.raises(ValueError,match="TRAIN_EXPOSURE_BUDGET"):
+        run(1)
+    ids["d"].teacher_families=()
+    run()
+    ids["c"].teacher_families=("NATIVE_MESH","SOURCE_COMPONENT_INVENTORY","SOURCE_SLR")
+    with pytest.raises(ValueError,match="REQUIRED_FAMILY_SPLIT_EMPTY:VAL:SOURCE_GRAPHICS"):
+        run()
+    ids["c"].teacher_families=("NATIVE_MESH","SOURCE_SLR","SOURCE_GRAPHICS")
+    with pytest.raises(ValueError,match="COMPONENT_INVENTORY:VAL:c"):
+        run()
+
+
+def test_e_preflight_checks_per_asset_native_and_pin_dependencies():
+    from models.rss_vnext.product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
+    from models.rss_vnext.humanoid_tailorrig_calibration_v1 import required_humanoid_cohort_truth_families_v1
+    ids,_,_=fixture()
+    stage="FULL_SHARED_H_FINETUNE"
+    required=required_humanoid_cohort_truth_families_v1(stage)|{"SOURCE_COMPONENT_INVENTORY"}
+    for a in ids.values():
+        a.teacher_families=tuple(required)
+    def run():
+        return preflight_e_cohort_exposure_v1(stage=stage,source_index=ids,
+            planned_optimizer_steps=2,accumulation_steps=1)
+    run()
+    ids["a"].teacher_families=tuple(required|{"SOURCE_NATIVE_R3_HUMANOID_SEMANTIC"})
+    ids["b"].teacher_families=tuple(required|{"SOURCE_NATIVE_R3_SKIN"})
+    with pytest.raises(ValueError,match="NATIVE_SEMANTIC_REQUIRES_SKIN:TRAIN:a"):
+        run()
+    ids["a"].teacher_families=tuple(required|{"SOURCE_NATIVE_R3_HUMANOID_SEMANTIC","SOURCE_NATIVE_R3_SKIN","SOURCE_PIN_SUPPORT"})
+    with pytest.raises(ValueError,match="PIN_REQUIRES_ANCHOR_AXIS:TRAIN:a"):
+        run()
+    ids["a"].teacher_families+=("SOURCE_ANCHOR",)
+    run()

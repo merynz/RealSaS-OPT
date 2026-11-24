@@ -250,6 +250,7 @@ def build_real_pilot_structural_e_phase_v1(
         configured["trusted_axis_teacher_registry"]=bind_stationary_d_fsq_registry_v1(
             axis_registry=configured.get("trusted_axis_teacher_registry"),
             stationary_registry=stationary_d_fsq_registry,
+            native_indexed_domain=model.cfg.component_signed_field_enabled,
             d_handoff_sha256=d.output_checkpoint_sha256,
             dataset_manifest_sha256=cohort.cohort_sha256,d_step=d.trained_steps,
         )

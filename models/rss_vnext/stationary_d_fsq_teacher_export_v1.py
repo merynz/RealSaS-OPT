@@ -70,7 +70,7 @@ def derive_stationary_d_fsq_teacher_v1(*,trainer,batch,
         "combined_generation_checkpoint_sha256":batch.scene.generating_checkpoint_sha256,
         "base_reconstruction_loss":error,
         "base_hard_replay_error":replay,
-        "domain":"D_QUALIFIED_TOKEN_MESH_BASE_CODEC",
+        "domain":result.source_codec_domain,
         "product_skin_qualified":False,
     }
     return final,row
@@ -84,7 +84,8 @@ def bind_stationary_d_fsq_registry_v1(*,axis_registry:Mapping,
                                      stationary_registry:Mapping,
                                      d_handoff_sha256:str,
                                      dataset_manifest_sha256:str,
-                                     d_step:int)->dict:
+                                     d_step:int,
+                                     native_indexed_domain:bool=False)->dict:
     """Join independently admitted E AXIS rows with frozen D label receipts.
 
     Caller provides a trusted offline registry; this is a content/provenance
@@ -104,7 +105,8 @@ def bind_stationary_d_fsq_registry_v1(*,axis_registry:Mapping,
             "dataset_manifest_sha256":dataset_manifest_sha256,
             "d_handoff_sha256":d_handoff_sha256,
             "d_step":d_step,
-            "domain":"D_QUALIFIED_TOKEN_MESH_BASE_CODEC",
+            "domain":("D_QUALIFIED_NATIVE_INDEXED_H_ONLY_BASE_CODEC" if native_indexed_domain
+                      else "D_QUALIFIED_TOKEN_MESH_BASE_CODEC"),
             "product_skin_qualified":False,
         }
         same=("source_qualification_key","source_asset_sha256",

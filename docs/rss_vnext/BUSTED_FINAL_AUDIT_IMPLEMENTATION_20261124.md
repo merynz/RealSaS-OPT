@@ -277,3 +277,21 @@ added; no full repository or GPU run yet. Dataset labeling, rendering and
 numeric source measurement remain the parallel Foundry team's work.
 Remaining architecture work includes native/seeded D, live correspondence,
 free-running AXIS and compiler/runtime/proof; training admission FALSE.
+
+## Batch 8a — native-indexed D codec bootstrap (AUD-001/002 partial)
+The new component-enabled production configuration now requires native
+indexed D batches, rather than reindexed legacy TESSA token meshes.
+Independently admitted native face witness, dense source skin and exact
+AXIS joint order plus frozen scene/memory identities are checked.
+Source native geometry is a training query domain for IRIS H and the same
+surface mechanics context as native R3. AXIS joint features are conditioned
+on frozen H-only structural memory (no source mesh in AXIS memory).
+Codec uses native surface area mass and joint-summed surface reconstruction,
+actual point-query base decoder and integer FSQ hard replay. Native optional
+area/pose receipts require exact same indexed rest geometry. Legacy mode
+unchanged in intent. Stationary export distinguishes native D from token
+mesh D and supports separate VAL-only derivation without optimizer updates;
+E join pins the correct domain. This is base codec bootstrap, not final
+hierarchical Mstar parity; E must adapt spatial decoding and learn AXIS.
+No new native data production, full batch loader, GPU proof or repository
+tests performed. Native D end-to-end regression still needed.

@@ -229,8 +229,9 @@ def export_real_pilot_stationary_fsq_teachers_v1(
     examples:Iterable[RealPilotTrainingEnvelopeV1],
     source_index:Mapping[str,RealPilotAssetV1],
     cohort:RealPilotCohortReceiptV1,
+    evaluation_split:str="TRAIN",
 ):
-    """Export final D once, using only admitted TRAIN examples.
+    """Export final D once, using only admitted TRAIN or held-out VAL examples.
 
     Returns final sequences and derived receipts keyed by qualification key.
     Caller must retain the exact registry with the independent E source
@@ -242,7 +243,8 @@ def export_real_pilot_stationary_fsq_teachers_v1(
     from .training_phase_handoff_v1 import _model_state_digest
     from .stationary_d_fsq_teacher_export_v1 import derive_stationary_d_fsq_teacher_v1
     trainer=phase.trainer
-    if (trainer.step!=phase.plan.optimizer_steps
+    if (evaluation_split not in ("TRAIN","VAL")
+        or trainer.step!=phase.plan.optimizer_steps
         or phase.source_cohort_sha256!=cohort.cohort_sha256
         or trainer.dataset_manifest_sha256!=cohort.cohort_sha256
         or not cohort.source_evidence_bytes_verified
@@ -279,11 +281,15 @@ def export_real_pilot_stationary_fsq_teachers_v1(
         asset=source_index.get(envelope.source_id)
         if asset is None or asset.source_asset_sha256!=envelope.source_asset_sha256:
             raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_ASSET")
-        assert_train_only_source_v1(asset,cohort)
+        if asset.split!=evaluation_split:
+            raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_SPLIT_DRIFT")
+        if evaluation_split=="TRAIN":
+            assert_train_only_source_v1(asset,cohort)
         trainer.assert_pilot_batch_source_asset_v1(envelope.batch,asset.source_asset_sha256)
         seq,row=derive_stationary_d_fsq_teacher_v1(
             trainer=trainer,batch=envelope.batch,d_handoff_sha256=digest,
         )
+        row["source_split"]=evaluation_split
         key=row["source_qualification_key"]
         if key in rows:
             raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_DUPLICATE_SOURCE")

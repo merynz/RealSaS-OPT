@@ -116,9 +116,11 @@ artifacts retain identity. A shared trunk change legitimately affects its heads.
 Never hide a dependency hash to make a requested scope appear smaller.
 
 Use standard GitHub-hosted `ubuntu-latest` for host-independent CPU CI while
-the repository is public; private-repository jobs skip. Notebook/Colab is the
-default research/GPU lane. Local WSL/GTX remains an explicit native-host or
-selected inference option. Old frozen recovery is manual provenance only.
+the repository is public. Governed automatic private checks skip; the explicit
+owner-dispatched exact-head private court uses a separate isolated runner and
+independent main verification as specified in the CI authority. Notebook/Colab
+is the default research/GPU lane. Local WSL/GTX remains an explicit native-host
+or selected inference option. Old frozen recovery is manual provenance only.
 Absolute G3 remains an open gap without cancelling teacher-relative FIT1 PASS.
 
 ## Current machine authority spine

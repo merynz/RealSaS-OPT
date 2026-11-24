@@ -7,7 +7,7 @@ This is not a replacement for the Go Platform, an independent science admission 
 
 ## Execution ownership
 
-- **Code and synthetic CPU PR CI:** GitHub-hosted Linux while repository is public. Its success certifies only tests on an exact SHA.
+- **Code and synthetic CPU PR CI:** GitHub-hosted Linux while public; private mode uses an explicit reviewed exact-head batch on a separate isolated `realsas-private-ci` runner. Its success certifies only tests on an exact SHA.
 - **Physical WSL / GTX / deployment:** explicit, main-SHA-bound `workflow_dispatch` and selected local/native witness. Never treat hosted contract PASS as physical deployment.
 - **Large learned research:** notebook/Colab, then exact content-hash, source-lineage and receipt verification through Go Platform. Keep GitHub Actions out of scientific state ownership.
 - **Durable workflow, artifacts and product:** Go control plane, EngineRelease, Attempt, ProductRevision and CAS, not git branches or Actions history.
@@ -41,3 +41,13 @@ Local persistent cache GC lives in `tools/platform_cache_gc.py`, enforced by `te
 
 ### Explicit full court request
 An intentional diff to `canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json` selects all 26 governed PR checks even when their normal path filters would exclude unrelated source changes. Fast and full event types remain unchanged. Use a single reviewed batch, then reopen or mark ready to run the full court. The request is intent only; exact latest-head successful executions and the independent admission workflow remain mandatory. It does not authorize a physical runner, deployment, or private hosted budget consumption.
+
+## Private exact-head lane (2026-11-25)
+
+The same 26 named court groups run as 27 actual test jobs in the existing `ci_pr_full_admission_v1.yml` manual workflow. The generated job section is a deterministic projection of the original public CI job bodies (`python3 tools/ci/private_court_jobs_v1.py --check`; use `--write` only after reviewing source changes). The original PR event types and public checks remain intact. Governed automatic private test jobs skip; the private batch never includes site publishing or physical foundation provisioning. Other historical/operational workflows require separate budget review; the lane is not a repository-wide billing cap.
+
+**Runner setup:** use a dedicated disposable Ubuntu 24.04 VM with Docker (Go's PostgreSQL service), Git, Python 3, compiler/native build support and working Actions tool cache. No host/deployment/teacher/CAS mounts, personal credential stores or production secrets. Register the runner for this private repository with `--no-default-labels --labels realsas-private-ci`. Do not use the existing `[self-hosted, linux, x64, realsas]` runner. Keep the disposable runner offline except for an explicitly reviewed batch. Do not attach it to public repositories; remove and destroy the candidate VM after the batch, before independent verification. Never expose registration tokens in chat or logs.
+
+**Batch:** on the reviewed same-repo ready PR branch, manually dispatch `CI PR full-court exact-head admission` with `pr_number` and full `private_ci_head` (leave `private_ci_run_id` blank). Preflight checks same-repo ready PR, private visibility, owner dispatch, exact branch/SHA and current-main ancestry. Every job checks out exact SHA with credentials not persisted, and depends on successful preflight. The dedicated label has no generic default labels. No automatic PR or push trigger reaches this workflow.
+
+**Independent acceptance:** after candidate VM destruction, use a clean verifier VM with the same isolated label; dispatch the workflow **on main** with `pr_number` and `private_ci_run_id`, leave `private_ci_head` blank. The main verifier checks the latest exact-head dispatch, current PR/base, owner, run attempt, all 26 groups, all 27 job successes, checkout witness, dedicated runner labels and preflight. The skipped public/private verifier jobs on a candidate batch are never counted as evidence. No product or scientific admission. The operator must still verify the independent result before merge. For the initial migration, the current main has public-only admission; do not merge this policy branch by treating its own preflight or batch as independent main admission. Bootstrap needs an explicit reviewed policy transition after actual tests; no silent bypass.

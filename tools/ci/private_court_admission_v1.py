@@ -14,7 +14,10 @@ import re
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from private_court_jobs_v1 import ROOT, POLICY, groups, job_name
+if __package__:
+    from .private_court_jobs_v1 import ROOT, POLICY, groups, job_name
+else:
+    from private_court_jobs_v1 import ROOT, POLICY, groups, job_name
 
 WORKFLOW = ".github/workflows/ci_pr_full_admission_v1.yml"
 LABEL = "realsas-private-ci"

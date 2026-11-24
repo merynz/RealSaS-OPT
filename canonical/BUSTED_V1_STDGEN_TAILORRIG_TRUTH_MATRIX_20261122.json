@@ -17,7 +17,7 @@
     "COMPILER_ADMITS_ONLY_PERSISTED_INFERENCE_EVIDENCE_NO_PROVENANCE_INVENTION"
   ],
   "reference_differences": {
-    "stdgen": "BUSTED uses original TWO-view user intake plus generated six-view, a SINGLE shared H, a single canonical indexed Mstar with 2D programmable presentation; StdGEN's SLR surface categories remain separate from BUSTED anatomical rig categories and editable drawables.",
+    "stdgen": "BUSTED uses original TWO-view user intake plus generated six-view, a SINGLE shared H, a single canonical indexed Mstar with 2D programmable presentation; StdGEN's SLR surface categories remain separate from BUSTED anatomical rig categories and persistent editable semantic/geometric components.",
     "tailorrig": "BUSTED accepts a checkpoint-pinned humanoid template and model-predicted categories from two images; artist selections are optional controls, not source semantic labels. BUSTED uses AXIS causal typed program and hard-FSQ MIRA with chain mixture. Do not claim paper-equivalence to TailorRig's attention/geodesic decoder until validated.",
     "product": "Wings, capes, hair, tails, armor, multi-limb auxiliaries, attachment and secondary/XPBD remain in scope if the primary skeleton is humanoid."
   },
@@ -244,13 +244,13 @@
       "unseen_product_verified": false
     },
     {
-      "id": "SOURCE_EDITABLE_DRAWABLE",
-      "owner": "Compiler Graphics",
+      "id": "SOURCE_EDITABLE_COMPONENT",
+      "owner": "Compiler",
       "phase": "E,RUNTIME",
-      "source_truth": "source authored distinct drawable boundaries/occlusion schedule",
-      "training_objective": "drawable/cut/edit loss if source available",
-      "compiler_or_runtime_consumer": "2D Studio drawable",
-      "qualification": "not equivalent to SLR layer",
+      "source_truth": "native geometric/semantic component identity and source membership where independently observable; canonical M* correspondence",
+      "training_objective": "component identity/membership and topology supervision where qualified; no 2D drawable target",
+      "compiler_or_runtime_consumer": "persistent component editor, attachment graph, rig, skin and eight-direction 2D presentation",
+      "qualification": "canonical M* component lineage; no inferred arbitrary 2D drawable or anatomy from skin mass",
       "activation": "QUALIFIED_ONLY",
       "source_ready": false,
       "real_gpu_verified": false,
@@ -525,6 +525,45 @@
       "compiler_or_runtime_consumer": "release admission",
       "qualification": "actual behavior, attachment, IK, XPBD, pixels; no pseudo-truth",
       "activation": "QUALIFIED_ONLY",
+      "source_ready": false,
+      "real_gpu_verified": false,
+      "unseen_product_verified": false
+    },
+    {
+      "id": "SOURCE_MECHANICAL_PART_PROGRAM",
+      "owner": "AXIS auxiliary",
+      "phase": "E",
+      "source_truth": "independently reviewed native multi-chain mechanical PART membership with causal ordinal and source joint order",
+      "training_objective": "AXIS CHAIN.pointer_c and PART category losses",
+      "compiler_or_runtime_consumer": "CanonicalRig PART graph",
+      "qualification": "exact causal path and independent source part evidence; no attachment or ownership promotion",
+      "activation": "QUALIFIED_ONLY",
+      "source_ready": false,
+      "real_gpu_verified": false,
+      "unseen_product_verified": false
+    },
+    {
+      "id": "SOURCE_COMPONENT_PART_DEFORM_INFLUENCE",
+      "owner": "AXIS/MIRA",
+      "phase": "E",
+      "source_truth": "derived from qualified M* barycentric native skin and reviewed causal PART graph",
+      "training_objective": "area-weighted component/PART influence and conditional causal attention loss",
+      "compiler_or_runtime_consumer": "addressed grounding proposal and canonical skin evidence",
+      "qualification": "exact vertex/face and joint order, qualified area mask; deform influence not anatomical ownership",
+      "activation": "QUALIFIED_ONLY",
+      "source_ready": false,
+      "real_gpu_verified": false,
+      "unseen_product_verified": false
+    },
+    {
+      "id": "SOURCE_NATIVE_R3_SKIN_FIELD",
+      "owner": "MIRA",
+      "phase": "E",
+      "source_truth": "native source face and barycentric R3 skin with exact joint order",
+      "training_objective": "legacy non-geodesic point-query field loss",
+      "compiler_or_runtime_consumer": "research MIRA field",
+      "qualification": "not valid on production hierarchical geodesic mode",
+      "activation": "RESEARCH_ONLY",
       "source_ready": false,
       "real_gpu_verified": false,
       "unseen_product_verified": false

@@ -145,10 +145,8 @@ def sparse_qualified_humanoid_axis_weights_v1(
     from dataclasses import replace
 
     weights.validate()
-    if batch.axis_teacher_sequence is None:
-        if batch.axis_teacher_admission_key:
-            raise ValueError("RSS_VNEXT_SPARSE_AXIS_PARTIAL_SEQUENCE")
-        return ProductSeededAXISMIRAWeightsV1()
+    if batch.axis_teacher_sequence is None and batch.axis_teacher_admission_key:
+        raise ValueError("RSS_VNEXT_SPARSE_AXIS_PARTIAL_SEQUENCE")
 
     def present(*fields) -> bool:
         values=[getattr(batch,field,None) for field in fields]
@@ -179,6 +177,10 @@ def sparse_qualified_humanoid_axis_weights_v1(
         "axis_chain_joint_ids","axis_chain_vertex_mask",
         "axis_chain_teacher_admission_key",
     )
+    if batch.axis_teacher_sequence is None:
+        if body or semantic or aux_owner or chain:
+            raise ValueError("RSS_VNEXT_SPARSE_AXIS_ORPHAN_TEACHER_FAMILY")
+        return ProductSeededAXISMIRAWeightsV1()
     # Qualified-source receipt validation still occurs in the real objective.
     # Presence here is only an efficiency/sparsity policy, never an admission.
     pose=(
@@ -401,6 +403,15 @@ def product_seeded_axis_mira_objective_v1(
                     !=model.cfg.humanoid_body_template_sha256
             ):
                 raise ValueError("RSS_VNEXT_DYNAMIC_BODY_ROLE_SOURCE_NOT_QUALIFIED")
+            # Reject inconsistent reviewed role ancestry even on a batch
+            # without auxiliary labels; match the generation grammar.
+            from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+            joint_positions=seq.kind_ids[0]==int(RigTokenKindV6.JOINT)
+            source_body_path_mask_v2(
+                joint_parents=seq.pointer_a[0,joint_positions],
+                joint_roles=seq.pointer_b[0,joint_positions],
+                role_parents=model.cfg.humanoid_body_template_parents,
+            )
             source_body_roles_qualified=True
         elif bool((seq.pointer_b[seq.kind_ids==int(RigTokenKindV6.JOINT)]>=0).any()):
             # The source teacher cannot silently train a new role head

@@ -138,3 +138,15 @@ def test_no_axis_teacher_rejects_partially_supplied_axis_key():
                 axis_teacher_sequence=None,
             ),teacher=_teacher(),
         )
+
+
+def test_missing_axis_sequence_cannot_hide_other_native_teacher_families():
+    with pytest.raises(ValueError,match="ORPHAN_TEACHER_FAMILY"):
+        sparse_qualified_humanoid_axis_weights_v1(
+            _weights(),batch=_batch(
+                axis_teacher_sequence=None,axis_teacher_admission_key="",
+                source_humanoid_body_joint_xyz=torch.zeros(1,2,3),
+                source_humanoid_body_joint_mask=torch.ones(1,2,dtype=torch.bool),
+                source_humanoid_body_admission_key="body",
+            ),teacher=_teacher(),
+        )

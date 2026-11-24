@@ -223,6 +223,44 @@ def stage_exposure_requirements_v1(stage):
         return {**MECHANICS,**POSE,**VISUAL,**OPTIONAL_FINAL}
     raise ValueError("RSS_VNEXT_E_LATER_STAGE_INVALID")
 
+def preflight_e_cohort_exposure_v1(*,stage,source_index,planned_optimizer_steps,accumulation_steps):
+    """Reject impossible E exposure plans before the first optimizer update.
+
+    Declared availability is not tensor/receipt validity. The execution and
+    VAL courts still replay independent evidence. No split is reassigned.
+    """
+    from .humanoid_tailorrig_calibration_v1 import required_humanoid_cohort_truth_families_v1
+    mandatory=required_humanoid_cohort_truth_families_v1(stage)
+    if (type(planned_optimizer_steps) is not int or planned_optimizer_steps<1
+        or type(accumulation_steps) is not int or not 1<=accumulation_steps<=32):
+        raise ValueError("RSS_VNEXT_E_PREFLIGHT_STEP_POLICY")
+    train_count=0
+    for split in ("TRAIN","VAL"):
+        assets=[v for v in source_index.values() if v.split==split]
+        if not assets:
+            raise ValueError("RSS_VNEXT_E_PREFLIGHT_SPLIT_EMPTY:"+split)
+        if split=="TRAIN":
+            train_count=len(assets)
+        for asset in assets:
+            families=set(asset.teacher_families)
+            if "SOURCE_COMPONENT_INVENTORY" not in families:
+                raise ValueError("RSS_VNEXT_E_PREFLIGHT_COMPONENT_INVENTORY:"+split+":"+asset.source_id)
+            if stage in ("AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE"):
+                if ("SOURCE_NATIVE_R3_HUMANOID_SEMANTIC" in families
+                    and "SOURCE_NATIVE_R3_SKIN" not in families):
+                    raise ValueError("RSS_VNEXT_E_PREFLIGHT_NATIVE_SEMANTIC_REQUIRES_SKIN:"+split+":"+asset.source_id)
+            if stage=="FULL_SHARED_H_FINETUNE":
+                if ("SOURCE_PIN_SUPPORT" in families
+                    and not {"SOURCE_ANCHOR","SOURCE_AXIS_SEQUENCE"}.issubset(families)):
+                    raise ValueError("RSS_VNEXT_E_PREFLIGHT_PIN_REQUIRES_ANCHOR_AXIS:"+split+":"+asset.source_id)
+        available=set().union(*(set(v.teacher_families) for v in assets))
+        missing=sorted(mandatory-available)
+        if missing:
+            raise ValueError("RSS_VNEXT_E_PREFLIGHT_REQUIRED_FAMILY_SPLIT_EMPTY:"+split+":"+",".join(missing))
+    if planned_optimizer_steps*accumulation_steps<train_count:
+        raise ValueError("RSS_VNEXT_E_PREFLIGHT_TRAIN_EXPOSURE_BUDGET")
+
+
 def qualify_later_e_measured_rows_v1(*,stage,source_index,train_rows,val_rows,trained_steps):
     # Reuse split/identity, finite objective, full TRAIN/VAL and normalized
     # geometry checks. Unlike E1, later stages forbid recovery completely.

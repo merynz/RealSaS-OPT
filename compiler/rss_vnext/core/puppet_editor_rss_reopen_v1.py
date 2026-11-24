@@ -18,13 +18,13 @@ import math
 from pathlib import Path
 from typing import Any, Mapping
 
-from .controllable_puppet_runtime_v1 import (
+from compiler.realsas_compiler_core.controllable_puppet_runtime_v1 import (
     ControllablePuppetBundleV1, ControllablePuppetSessionV1,
 )
-from .hashing import content_sha256
-from .mechanics_control_solver_v1 import ControlTransformIRV1
-from .runtime_package_v2 import _entry_bytes, read_rss_v2, write_rss_v2
-from .types import QualificationError
+from compiler.realsas_compiler_core.hashing import content_sha256
+from compiler.realsas_compiler_core.mechanics_control_solver_v1 import ControlTransformIRV1
+from compiler.realsas_compiler_core.runtime_package_v2 import _entry_bytes, read_rss_v2, write_rss_v2
+from compiler.realsas_compiler_core.types import QualificationError
 
 EDITOR_ENTRY = "editor_state_v1.json"
 SCHEMA = "RealSaS.PuppetEditorRSSReopen.v1"
@@ -210,7 +210,7 @@ def _restore_state(
             pinned_contact_control_ids=tuple(solver["pinned_contact_control_ids"]),
             pinned_world_targets=targets)
     if "mechanical_attachment_program" in state:
-        from .mechanics_attachment_program_v1 import activate_attachment_program_v1
+        from compiler.realsas_compiler_core.mechanics_attachment_program_v1 import activate_attachment_program_v1
         activate_attachment_program_v1(session,state["mechanical_attachment_program"],context=attachment_context)
     if check_consequence:
         result = session.frame()

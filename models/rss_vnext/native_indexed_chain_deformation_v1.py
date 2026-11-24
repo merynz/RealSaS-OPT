@@ -78,10 +78,11 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
             or native_skin.shape!=(xyz.shape[1],j)):
             raise ValueError("RSS_VNEXT_NATIVE_CHAIN_DEFORMATION_DOMAIN")
         def observe(values):
-            return sum(values[:,tri[:,k]]*bary[None,:,k,None] for k in range(3))
-        # Pool joints after sampling, not a dense [V,K] allocation.
-        p=observe(dense.float())
-        gt=observe(native_skin.detach()[None].float())
+            return sum(values[:,tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
+        # Gather qualified triangle corners BEFORE any dtype conversion;
+        # no full V x J copy merely for sampled chain supervision.
+        p=observe(dense)
+        gt=observe(native_skin.detach()[None])
         k=int(groups.max())+1
         idx=groups.view(1,1,j).expand_as(p)
         pchain=p.new_zeros(1,p.shape[1],k).scatter_add_(2,idx,p)

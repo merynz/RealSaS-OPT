@@ -166,3 +166,20 @@ exposure plus geometry, NOT calibrated rig/skin/pose quality or free-running
 inference. VAL fixed-code export and registry assembly, optional-family
 mapping calibration (including per-asset pin dependencies), persisted
 resume traces, GPU capacity and real test execution remain open.
+
+## Batch 6c — exact chunked hierarchical probability scoring (AUD-027/035 partial)
+MIRA's final conditional bone probability uses bounded vertex chunks and
+non-reentrant checkpointing; the output is still the full ordered simplex,
+with no dropped vertices or joints. Removes whole-mesh CopySlices per chain,
+keeps component permission prior C x J until each scoring chunk, expands
+coarse log-chain prior to joint columns only within reciprocal chunks.
+Native probe gathers sampled corners before converting to FP32.
+Isolated CPU FP64 final-distribution reference comparison executed locally
+with interleaved groups and with/without component prior: max forward error
+0, gradient parity at 1e-11. This was a standalone copy of the new helper,
+not a repository-wide test. Added tests for final and reciprocal compact
+prior forward/backward parity; not run in repository.
+No changed pair cap, no full streaming claim: final probability, base logits
+and geodesic still dense, native and Mstar paths may coexist during backward.
+GPU memory/throughput, mixed precision policy, accumulation, checkpoint
+resume trace and whole-character preflight remain open.

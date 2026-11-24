@@ -44,7 +44,7 @@ def select_component_inventory_v1(logits):
         raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INVENTORY_CAPACITY")
     return closed,opened
 
-def propose_automatic_component_seed_v1(*,model,state,extractor):
+def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_training=False):
     if (not model.cfg.component_signed_field_enabled or extractor is None
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
         or state.camera_features is not None):
@@ -66,6 +66,7 @@ def propose_automatic_component_seed_v1(*,model,state,extractor):
     if closed:
         result=propose_independent_closed_component_seed_v1(
             model=model,state=state,extractor=extractor,slot_indices=closed,
+            high_resolution_training=high_resolution_training,
         )
         seed=result.seed
         if seed.scene_sha256!=scene_hash:

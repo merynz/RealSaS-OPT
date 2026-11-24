@@ -1194,7 +1194,8 @@ class RSSvNextStructuralTrainer:
                     self.component_udf_registry_sha256,
                 "component_udf_teacher_schema":
                     "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1",
-                **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1"}
+                **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1",
+                    "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V1"}
                    if model.cfg.component_signed_field_enabled else {}),
             } if component_enabled else {}),
             **({
@@ -2990,6 +2991,17 @@ class RSSvNextStructuralTrainer:
             "RSS_VNEXT_UDF_ONLY_DEGENERATE_FACES",
             "RSS_VNEXT_UDF_OUTPUT_RESIDUAL_TOO_HIGH",
             "RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN",
+            "RSS_VNEXT_AUTO_COMPONENT_INVENTORY_UNCERTAIN",
+            "RSS_VNEXT_AUTO_COMPONENT_INVENTORY_EMPTY",
+            "RSS_VNEXT_AUTO_COMPONENT_SOURCE_SLOT_DISAGREEMENT",
+            "RSS_VNEXT_AUTO_COMPONENT_SOURCE_KIND_DISAGREEMENT",
+            "RSS_VNEXT_FC_NO_SIGN_CHANGE_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_BOUNDARY_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_GRID_BOUNDARY_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_MULTI_SHELL_ABSTAIN",
+            "RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN",
+            "RSS_VNEXT_AUTO_COMPONENT_OPEN_DUPLICATE",
+            "RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_OR_SCENE",
         }
         if (self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
             or not self.component_udf_enabled or reason not in allowed
@@ -3443,16 +3455,49 @@ class RSSvNextStructuralTrainer:
             }.items()
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_SOURCE_IMAGE_OR_SCENE_BINDING")
-        surface = self.model.fc_surface_bridge(
-            state.scene_triplanes,
-            extractor=batch.flexicubes_extractor,
-            role_head=self.model.presentation_role_head,
-            schema=self.model.cfg.semantic_role_schema(),
-            layer=batch.flexicubes_layer,
-            field_policy="SIGNED_HYPOTHESIS_ONLY",
-            high_resolution_training=batch.flexicubes_high_resolution_training,
-        )
-        if hybrid_mode:
+        automatic_proposal=None
+        automatic_component=None
+        if self.model.cfg.component_signed_field_enabled:
+            from .native_component_source_court_v1 import qualify_native_component_source_v1
+            from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
+            if not self.component_udf_enabled:
+                raise ValueError("RSS_VNEXT_AUTO_COMPONENT_TRAIN_OBJECTIVE_REQUIRED")
+            inventory=batch.component_udf_source_teacher
+            # Validate the entire independent source domain BEFORE any
+            # extraction recovery; malformed truth may never be skipped.
+            driver.validate_source_teacher_v1(teacher)
+            automatic_component=(closed_component_objective if closed_only
+                                 else self._component_udf_objective_v1(batch,state))
+            qualify_native_component_source_v1(teacher=teacher,inventory=inventory,receipt=receipt)
+            try:
+                automatic_proposal=propose_automatic_component_seed_v1(
+                    model=self.model,state=state,extractor=batch.flexicubes_extractor,
+                    high_resolution_training=batch.flexicubes_high_resolution_training,
+                )
+                seed=automatic_proposal.seed
+                if set(automatic_proposal.slots)!=set(automatic_component["matched_predicted_slots"]):
+                    raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_SLOT_DISAGREEMENT")
+                from .automatic_component_seed_v1 import OPEN
+                for slot,kind in zip(automatic_proposal.slots,automatic_proposal.kinds):
+                    row=automatic_component["matched_predicted_slots"].index(slot)
+                    if (kind==OPEN)!=(int(inventory.source_component_open_kind[row])==KIND_OPEN):
+                        raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_KIND_DISAGREEMENT")
+            except ValueError as exc:
+                return self._recover_open_component_bootstrap_v1(batch,state,str(exc))
+            surface=None
+        else:
+            surface = self.model.fc_surface_bridge(
+                state.scene_triplanes,
+                extractor=batch.flexicubes_extractor,
+                role_head=self.model.presentation_role_head,
+                schema=self.model.cfg.semantic_role_schema(),
+                layer=batch.flexicubes_layer,
+                field_policy="SIGNED_HYPOTHESIS_ONLY",
+                high_resolution_training=batch.flexicubes_high_resolution_training,
+            )
+        if automatic_proposal is not None:
+            pass
+        elif hybrid_mode:
             signed_seed=tessa_seed_from_flexicubes_v1(
                 witness=surface,scene_triplanes=state.scene_triplanes,
             )
@@ -3537,7 +3582,7 @@ class RSSvNextStructuralTrainer:
         # Otherwise the same image/seed would produce different control H.
         structural_memory=(
             self.model._structural_memory(state,None)
-            if layered
+            if layered or automatic_proposal is not None
             else self.model._structural_memory(
                 state,None,flexicubes=surface,
             )
@@ -3558,11 +3603,17 @@ class RSSvNextStructuralTrainer:
             sampler_step=self.global_step,
             # The signed source row and complete CLOSED component receipt
             # have both been validated above; absence is not an empty mask.
-            **({"qualified_closed_boundary_absence":True} if closed_only else {}),
+            **({"qualified_closed_boundary_absence":True}
+               if closed_only and automatic_proposal is None else {}),
             **({
                 "student_to_source_layer_ids":student_to_source_layers,
                 "source_layer_namespace_sha256":namespace,
-            } if multi_hybrid else {}),
+            } if multi_hybrid and automatic_proposal is None else {}),
+            **({
+                "automatic_component_proposal":automatic_proposal,
+                "source_component_inventory":batch.component_udf_source_teacher,
+                "matched_predicted_slots":automatic_component["matched_predicted_slots"],
+            } if automatic_proposal is not None else {}),
         )
         axis_fields_absent=(
             batch.axis_teacher_sequence is None
@@ -3824,6 +3875,7 @@ class RSSvNextStructuralTrainer:
             and not self.allow_sparse_qualified_source_batches):
             raise ValueError("RSS_VNEXT_OPEN_PIN_VERTEX_ENABLED_NO_SOURCE")
         component = (
+            automatic_component if automatic_proposal is not None else
             closed_component_objective if closed_only else
             component_for_hybrid if multi_hybrid else (
                 self._component_udf_objective_v1(batch,state)
@@ -4022,7 +4074,7 @@ class RSSvNextStructuralTrainer:
             ),
             hybrid_open_model_slot_index=(
                 hybrid_proposal.predicted_open_slot_index
-                if hybrid_mode else None
+                if hybrid_mode and automatic_proposal is None else None
             ),
             hybrid_open_candidate_product_qualified=False,
             seeded_tessa_loss_parts={

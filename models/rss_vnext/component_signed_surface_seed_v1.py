@@ -23,7 +23,7 @@ class IndependentClosedComponentSeedV1:
     field_sha256s:tuple[str,...]
     product_admission_claimed:bool=False
 
-def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_indices):
+def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_indices,high_resolution_training=False):
     if (not model.cfg.component_signed_field_enabled
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
         or state.camera_features is not None
@@ -51,6 +51,7 @@ def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_in
             role_head=model.presentation_role_head,schema=schema,
             layer=RSSvNextSemanticLayerSpec("closed_slot_%03d"%slot,schema.roles),
             field_policy="SIGNED_HYPOTHESIS_ONLY",signed_field_from_h=field,
+            high_resolution_training=high_resolution_training,
         )
         # A closed extraction must not run into the grid boundary or have
         # nonmanifold/duplicate triangles. Require one connected shell per

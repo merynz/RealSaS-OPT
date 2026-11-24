@@ -113,3 +113,20 @@ Training still uses prior signed/hybrid M* extraction route; this must be
 aligned with independent slot assembly/matching before training admission.
 Dense FC resource fit and actual extraction/inference regression not run.
 No automatic repair or complete native teacher generation.
+
+## Batch 5d — same automatic extraction in structural E training (partial)
+Signed-field config uses the exact automatic inference assembler in the actual
+seeded E objective. No native slot selection or fallback global extraction.
+A separately validated complete component inventory, native face replay and
+live UDF/SDF/kind assignment bind source component IDs to predicted slots
+only in the loss. Geometry/normal/importance groups and native hem loss
+use matched components, not global nearest positions or semantic layer IDs.
+E1 field-only recovery is limited to named extraction/slot disagreement
+errors after source receipt validation. E2-E5 still fail closed.
+Legacy signed/layer admission remains as an upstream source gate; new
+Foundry receipt must pin source_native_component_inventory_sha256 and
+complete native component IDs plus signed masks for CLOSED rows.
+FC resolution may differ by training policy; same extractor algorithm,
+not proven numeric training/inference equivalence. Exact candidate pose/
+attachment/raster receipts remain required if supplied; no live transport
+producer added. Actual mixed real training and CPU regressions not run.

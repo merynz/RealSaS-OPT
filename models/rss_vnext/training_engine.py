@@ -434,6 +434,8 @@ class RSSvNextTrainingResult:
     product_semantic_loss_parts: dict[str, Tensor] | None = None
     product_axis_mira_loss: Tensor | None = None
     product_axis_mira_parts: dict[str, Tensor] | None = None
+    # Source-qualified counts from the SAME objective, not manifest availability.
+    product_axis_mira_support: dict[str, int] | None = None
     product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
     product_student_pivot_fk_report: dict[str, Tensor | int | None] | None = None
     product_native_r3_parts: dict[str, Tensor | int] | None = None
@@ -4167,6 +4169,15 @@ class RSSvNextStructuralTrainer:
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
                     ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
+            },
+            product_axis_mira_support={
+                "chain_skin":axis_mira.eligible_chain_vertices,
+                "source_skin_kl":axis_mira.eligible_source_skin_kl_vertices,
+                "source_r3_skin":axis_mira.eligible_r3_skin_points,
+                "humanoid_aux_semantic":axis_mira.eligible_humanoid_semantic_vertices,
+                "humanoid_body_alignment":axis_mira.eligible_body_joints,
+                "humanoid_aux_joint_owner":axis_mira.eligible_auxiliary_owner_joints,
+                "humanoid_aux_part_category":axis_mira.eligible_auxiliary_owner_parts,
             },
             product_native_r3_gradient_terms=r3_gradient_terms,
             product_native_r3_parts=(None if axis_mira.native_r3_parts is None else {

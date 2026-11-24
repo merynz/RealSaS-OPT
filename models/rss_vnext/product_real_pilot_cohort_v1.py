@@ -40,7 +40,25 @@ OPTIONAL_TEACHERS = frozenset({
     "SOURCE_SECONDARY_MOTION",
     "SOURCE_XPBD_MATERIAL_CONTACT",
 })
+# Preserve the sealed manifest vocabulary and all independent evidence.
+# These three families are NOT required neural targets in BUSTED v1.
+# Geodesics may be computed on canonical topology; physical coefficients
+# are explicit authored/runtime policies, not identifiable from two images.
+DERIVED_ALGORITHMIC_EVIDENCE = frozenset({"SOURCE_MSTAR_GEODESIC"})
+RUNTIME_ONLY_EVIDENCE = frozenset({"SOURCE_SECONDARY_MOTION","SOURCE_XPBD_MATERIAL_CONTACT"})
 VALID_TEACHERS = REQUIRED_CORE | OPTIONAL_TEACHERS
+
+def non_neural_evidence_coverage_v1(source_index):
+    """Availability only, never evidence of solver activation or quality."""
+    return {
+        split:{
+            family:sum(asset.split==split and family in asset.teacher_families
+                       for asset in source_index.values())
+            for family in sorted(DERIVED_ALGORITHMIC_EVIDENCE|RUNTIME_ONLY_EVIDENCE)
+        }
+        for split in ("TRAIN","VAL")
+    }
+
 RECEIPT_TYPES = ("license", "native", "render")
 EVIDENCE_SCHEMA = "RealSaS.RSSvNext.SourcePilotEvidence.v1"
 

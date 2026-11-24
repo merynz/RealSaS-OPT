@@ -331,6 +331,21 @@ class ControllablePuppetSessionV1:
             self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
             declaration=declaration,trusted_contact_registry=trusted_contact_registry,
             host_probe=host_probe,auxiliary_probe=auxiliary_probe)
+        return self._activate_prepared_articulated_root_v1(prepared)
+
+    def enable_candidate_articulated_root(self,*,declaration,rig_receipt,skin_receipt,
+            host_probe,auxiliary_probe):
+        from .mechanics_articulated_root_authority_v1 import prepare_candidate_articulated_root_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_ARTICULATED_ROOT_MECHANICS_REQUIRED")
+        prepared=prepare_candidate_articulated_root_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,rig_receipt=rig_receipt,skin_receipt=skin_receipt,
+            host_probe=host_probe,auxiliary_probe=auxiliary_probe)
+        return self._activate_prepared_articulated_root_v1(prepared)
+
+    def _activate_prepared_articulated_root_v1(self,prepared):
+        declaration=prepared.declaration
         self._validate_attachment_activation_edge(declaration)
         self._check_attachment_physics_overlap(prepared=prepared,
             surface=self._xpbd_surface_domain,secondary=self._xpbd_domain)

@@ -73,6 +73,7 @@ def run_two_source_neural_construction_v1(
     canonical_seed: int, multiview_seed: int,
     max_topology_tokens: int | None = None,
     generate_controls: bool = False,
+    emit_open_pin_candidate: bool = False,
     flexicubes_extractor=None,
     flexicubes_layers: tuple[RSSvNextSemanticLayerSpec,...] | None = None,
     hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
@@ -197,6 +198,7 @@ def run_two_source_neural_construction_v1(
         flexicubes_layers=flexicubes_layers,
         hybrid_open_policy=hybrid_open_policy,
         requested_auxiliary_labels=requested_auxiliary_labels,
+        **({"emit_unqualified_open_pin_research_candidate":True} if emit_open_pin_candidate else {}),
     )
     if (
         prediction["state"].scene_conditioning_authority

@@ -191,7 +191,8 @@ def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_re
         or source.get("admission_status")!="QUALIFIED_INDEPENDENT_SOURCE_NATIVE_3D"
         or source.get("source_rights_independently_verified") is not True):
         raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_SEEDED_SOURCE_REQUIRED")
-    source=dict(source,source_native_component_inventory_sha256=teacher.native_component_inventory_sha256)
+    source=dict(source,source_native_component_inventory_sha256=teacher.native_component_inventory_sha256,
+        source_geometry_contract="INDEPENDENT_INDEXED_COMPONENT_FIELDS_V1")
     gen=trusted_generated_conditioning_registry.get(batch.product_conditioning_admission_key)
     expected=dict(admission_status="PINNED_GENERATOR_OUTPUT_NOT_SOURCE_TEACHER",
         dataset_manifest_sha256=dataset_manifest_sha256,
@@ -219,7 +220,12 @@ def bind_foundry_component_e_batch_v1(*,batch,measurement,trusted_measurement_re
         source_binding_sha256=batch.product_source_binding_sha256,
         combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
         source_model_observation_count=2,source_native_component_asset_sha256=teacher.source_asset_sha256)
-    return replace(batch,component_udf_source_teacher=teacher),{
+    # The new component contract has no global-solid or source layer
+    # extraction override. Preserve actual native semantic witness/losses.
+    return replace(batch,component_udf_source_teacher=teacher,
+        flexicubes_layer=None,flexicubes_layers=None,
+        flexicubes_signed_source_admission_key="",flexicubes_signed_layer_admission_keys=(),
+        product_hybrid_open_source_admission_key="",product_hybrid_open_source_admission_keys=()),{
         "trusted_component_udf_registry":{teacher.source_qualification_key:bound},
         "trusted_seeded_tessa_registry":{t.source_qualification_key:source},
     }

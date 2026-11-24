@@ -107,7 +107,7 @@ class PilotCompletedStageV1:
             or type(self.trained_examples) is not int or self.trained_examples<1
             or type(self.val_examples) is not int or self.val_examples<1
             or type(self.gpu_device_name) is not str or not self.gpu_device_name
-            or self.amp_dtype not in ("BF16","FP16")
+            or self.amp_dtype not in (("BF16","FP16","FP32") if self.stage.startswith("E_") else ("BF16","FP16"))
             or any(type(x) is not str or not x for x in (
                 self.output_checkpoint_path,self.validation_report_path,
                 self.gpu_evidence_path,

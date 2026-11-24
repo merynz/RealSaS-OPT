@@ -261,3 +261,19 @@ inventory approval, canonical frame/role mapping, persisted numeric
 package/loader and full A/B/C/D/E assembly. Existing upstream signed/layer
 and generation gates retained. Added mixed closed/open regression; no
 repository tests or actual First328 assets processed.
+
+## Batch 7b — architecture-side integration corrections; separate Foundry work
+The automatic component E path now validates the independent native face,
+inventory, signed masks and scene-bound source receipts without requiring a
+global Boolean solid or semantic-layer extraction plan. Old layer admission
+remains only for the legacy config. The new path rejects legacy overrides;
+the typed adapter supplies the new source_geometry_contract and removes
+legacy extraction metadata without changing native semantic witness labels.
+Objective identity changes. Corrected a definite VAL integration blocker:
+the same product objective now has an explicit all-eval/no-grad entry,
+and field-only training recovery cannot occur in VAL. FP32 E GPU receipt is
+legal instead of falsely requiring FP16/BF16. Regression for eval guard
+added; no full repository or GPU run yet. Dataset labeling, rendering and
+numeric source measurement remain the parallel Foundry team's work.
+Remaining architecture work includes native/seeded D, live correspondence,
+free-running AXIS and compiler/runtime/proof; training admission FALSE.

@@ -445,7 +445,7 @@ def evaluate_real_pilot_structural_validation_v1(
                 t.assert_pilot_batch_source_asset_v1(env.batch,item.source_asset_sha256)
                 # Any extraction failure aborts evaluation; never count
                 # field-only recovery as a successful indexed VAL mesh.
-                result=t.objective(env.batch)
+                result=t.validation_objective_v1(env.batch)
                 seen.add(item.source_id)
                 rows.append(dict(source_id=item.source_id,source_asset_sha256=item.source_asset_sha256,
                     total_loss=float(result.total_loss.detach().item()),

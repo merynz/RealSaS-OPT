@@ -120,3 +120,837 @@ jobs:
         run: python3 tools/ci/private_court_admission_v1.py verify
 
 # BEGIN GENERATED PRIVATE COURT JOBS — tools/ci/private_court_jobs_v1.py
+  private-01-proof-service-promotion:
+    name: private-01-proof-service-promotion
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements/mainline-ci.txt
+            requirements/torch-cpu.txt
+      - run: python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+      - name: Compile promoted proof boundary
+        run: |
+          python -m py_compile \
+            compiler/realsas_compiler_core/deformation.py \
+            compiler/realsas_compiler_core/proof_engine.py \
+            compiler/realsas_compiler_services/__init__.py \
+            compiler/realsas_compiler_services/numerics/__init__.py \
+            compiler/realsas_compiler_services/numerics/lbs.py \
+            compiler/realsas_compiler_services/proof/__init__.py \
+            compiler/realsas_compiler_services/proof/causal_mutations.py \
+            compiler/realsas_compiler_services/proof/failure_signatures.py
+      - name: Causal diagnostic and production-numerics boundary tests
+        run: |
+          PYTHONPATH=. python -m pytest -q \
+            compiler/test_proof_engine_source_v1.py \
+            compiler/test_promoted_failure_signatures_v1.py
+
+  private-02-contract:
+    name: private-02-contract
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements/mainline-ci.txt
+            requirements/torch-cpu.txt
+      - name: Install compiler test dependency
+        run: python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+      - name: Compile V4 source
+        run: python -m compileall -q compiler/realsas_compiler_core compiler/test_architecture_v4_contract_v1.py compiler/test_surface_support_admission_v1.py
+      - name: Run V4 architecture regressions
+        env:
+          PYTHONPATH: ${{ github.workspace }}/compiler
+        run: |
+          python compiler/test_architecture_v4_contract_v1.py
+          python compiler/test_surface_support_admission_v1.py
+          python compiler/test_mwb0_contract_v1.py
+          python compiler/test_solver_registry_external_authority_v1.py
+          python compiler/test_geometric_substrate_naming_v1.py
+
+  private-03-fast-current-mainline:
+    name: private-03-fast-current-mainline
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    # Standard hosted compute is intentionally enabled only while this repository
+    # is public. If visibility is changed to private during a pause/trip, the job
+    # is skipped rather than consuming private-repository Actions minutes.
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: .
+      PYTHONHASHSEED: '0'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      REALSAS_RUNTIME_V2_PLAYER: /tmp/realsas_runtime_v2_caa_reference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements/mainline-ci.txt
+            requirements/torch-cpu.txt
+      - name: Install pinned CPU regression dependencies
+        env:
+          PIP_DISABLE_PIP_VERSION_CHECK: '1'
+          PIP_DEFAULT_TIMEOUT: '60'
+        run: |
+          python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+          python -m pip install --no-input --progress-bar off -r requirements/torch-cpu.txt
+      - name: Ensure native graphics build dependencies
+        run: |
+          # Prefer the pinned hosted image's libraries; only reach APT for
+          # missing native headers. Python/core tests must not depend on an
+          # unnecessary transient Ubuntu mirror DNS round trip.
+          missing=()
+          for package in libpng-dev zlib1g-dev; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y --no-install-recommends "${missing[@]}"
+          fi
+          pkg-config --modversion libpng
+      - name: Compile current Python ownership roots
+        run: python -m compileall -q models compiler runtime/reference_v4 tools tests
+      - name: Repository governance and readiness
+        run: |
+          python -m pytest -q \
+            tests/repository/test_repository_governance_v1.py \
+            tests/repository/test_ci_execution_authority_v1.py \
+            tests/repository/test_platform_ci_operations_authority_v1.py \
+            tests/repository/test_fit8_source_identity_v1.py \
+            tests/repository/test_source_scene_contract_v2.py \
+            tests/repository/test_model_branding_boundary_v1.py \
+            tests/repository/test_current_continuity_authority_v2.py \
+            tests/repository/test_canonical_main_readiness_v1.py \
+            tests/repository/test_mainline_execution_plan_v2.py \
+            tests/repository/test_mainline_v2_dag_scheduler.py \
+            tests/repository/test_witness_orchestration_v2.py \
+            tests/repository/test_v9_pretraining_artifact_operator_v1.py \
+            tests/repository/test_knight_skin_parent_host_inventory_v1.py \
+            tests/repository/test_platform_subject_artifact_inventory_v1.py \
+            tests/repository/test_archived_vf11_actions_v1.py
+      - name: Validate V2 DAG structure and implementation closure
+        run: |
+          python -m compiler.realsas_compiler_services.orchestrator.mainline validate-plan
+          python -m compiler.realsas_compiler_services.orchestrator.mainline implementation-closure
+      - name: Build native graphics reference player
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -pedantic \
+            runtime/realsas_cpp/src/runtime_v2_caa_reference.cpp \
+            -lpng -lz \
+            -o "$REALSAS_RUNTIME_V2_PLAYER"
+          sha256sum "$REALSAS_RUNTIME_V2_PLAYER"
+      - name: Learned source ownership
+        run: |
+          python -m pytest -q \
+            tests/models \
+            tests/iris/test_iris_mainline_source_v1.py \
+            tests/iris/test_iris_v2_dense_source_coverage_v2.py \
+            tests/iris/test_shared_cohort_v1.py \
+            tests/iris/test_cohort_notebook_closure_v1.py
+      - name: Compiler regressions
+        run: python -m pytest -q tests/compiler --junitxml=compiler-regressions-junit.xml
+      - name: Persist compiler regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiler-regressions-junit
+          path: compiler-regressions-junit.xml
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Fast gate summary
+        run: |
+          echo 'CURRENT_MAINLINE_FAST_GATE_PASS'
+          echo "commit=$GITHUB_SHA"
+          echo 'execution_lane=isolated_private_ci'
+          echo 'private_repo_guard=true'
+          echo 'pinned_environment=true'
+          echo 'repository_governance=true'
+          echo 'v2_dag=true'
+          echo 'native_graphics_player_built=true'
+          echo 'source_scene_blender_smoke=SEPARATE_PATH_SCOPED_GATE'
+          echo 'local_wsl_reserved_for=product_native_witness_or_requested_inference'
+          echo 'witness_execution=BLOCKED_UNTIL_V2_READINESS_SEAL'
+
+  private-04-test-site-source:
+    name: private-04-test-site-source
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Main-owned public client contract
+        run: |
+          node --experimental-default-type=module tests/product/test_busted_api_origin.mjs
+          node --check product/busted_site/static/js/awaken.js
+          node --check product/busted_site/static/js/app.js
+          node --check product/busted_site/static/js/product_shell.js
+          test -f product/busted_site/index.html
+          test -f product/busted_site/studio.html
+          test -f product/busted_site/static/js/api_gateway_v1.js
+          test -f product/busted_site/runtime-config.js
+
+  private-05-contract:
+    name: private-05-contract
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 25
+    env:
+      REALSAS_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/realsas_ci_main?sslmode=disable
+      REALSAS_MIGRATION_URL: postgresql://postgres:postgres@127.0.0.1:5432/realsas_ci_migrations?sslmode=disable
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: realsas_ci_main
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d realsas_ci_main"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+          cache-dependency-path: platform/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements/mainline-ci.txt
+            requirements/platform-worker.txt
+      - name: Install pinned Python contract dependencies
+        run: |
+          python3 -m pip install --no-input --progress-bar off -r ../requirements/mainline-ci.txt
+          python3 -m pip install --no-input --progress-bar off -r ../requirements/platform-worker.txt
+      - name: Create isolated migration database in the exact PostgreSQL service container
+        working-directory: .
+        run: |
+          # postgres:16 already ships a version-matched psql client. Use the
+          # declared service instead of installing a host client from an
+          # unrelated Ubuntu mirror (which can be temporarily unreachable).
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE realsas_ci_migrations;"
+      - name: Download pinned modules
+        run: go mod download
+      - name: Format gate
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf '%s\\n' "$unformatted"
+            gofmt -d ${unformatted}
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Apply Go-owned PostgreSQL baseline
+        run: go run ./cmd/realsas-migrate up
+      - name: Migration status
+        run: go run ./cmd/realsas-migrate status
+      - name: Explicit generic developer execution proof
+        run: go test -p 1 ./internal/control -run TestDeveloperCapabilityGoalPersistsDependencyArtifactsAndFinalizes -count=1
+      - name: Unit and PostgreSQL integration contracts
+        run: go test -p 1 ./...
+      - name: Dynamic architecture discovery audit
+        run: |
+          python3 ../tools/realsas_architecture.py --json-out /tmp/realsas-architecture-audit.json audit
+          python3 ../tools/realsas_architecture.py --json-out /tmp/realsas-stage35.json stage 35_DYNAMIC_MECHANICAL_MESH_QUALIFIED
+          python3 - <<'PY'
+          import json
+          p=json.load(open('/tmp/realsas-architecture-audit.json',encoding='utf-8'))
+          print('ARCH stage_dependency_files=',p['stage_dependency_file_count'])
+          print('ARCH ownership_debt=',p['ownership_debt_count'])
+          print('ARCH shared_dependencies=',p['shared_dependency_file_count'])
+          print('ARCH outside_current_closure=',p['outside_current_stage_closure_count'])
+          print('ARCH dynamic_import_sites=',p['dynamic_import_site_count'])
+          print('ARCH missing_module_paths=',p['missing_module_path_count'])
+          print('ARCH missing_critical_files=',p['missing_critical_file_count'])
+          PY
+      - name: Prove migration reversibility
+        run: |
+          REALSAS_DATABASE_URL="$REALSAS_MIGRATION_URL" go run ./cmd/realsas-migrate up
+          REALSAS_DATABASE_URL="$REALSAS_MIGRATION_URL" go run ./cmd/realsas-migrate reset
+          REALSAS_DATABASE_URL="$REALSAS_MIGRATION_URL" go run ./cmd/realsas-migrate up
+          REALSAS_DATABASE_URL="$REALSAS_MIGRATION_URL" go test -p 1 ./internal/product -run TestAtomicPromotion -count=1
+      - name: Build native control-plane binaries
+        run: |
+          go build ./cmd/realsasctl
+          go build ./cmd/realsas-api
+          go build ./cmd/realsas-migrate
+          go build ./cmd/realsas-architecture
+          go build ./cmd/realsas-control-worker
+      - name: Python Engine worker and platform contracts
+        run: |
+          python3 -m py_compile ../compiler/realsas_compiler_services/platform_worker/worker.py
+          cd ..
+          python3 -m pytest -q \
+            tests/compiler/test_platform_stage_inputs_v1.py \
+            tests/compiler/test_isolated_activity_v1.py \
+            tests/compiler/test_platform_released_graph_v1.py \
+            tests/repository/test_platform_host_preflight.py \
+            tests/repository/test_platform_artifact_store.py \
+            tests/repository/test_platform_cache_gc.py \
+            tests/repository/test_platform_ci_bootstrap.py \
+            tests/repository/test_platform_ci_database.py \
+            tests/repository/test_architecture_map.py \
+            tests/repository/test_self_hosted_execution_policy.py \
+            tests/repository/test_knight_skin_readiness_inspector_v1.py \
+            tests/repository/test_knight_skin_readiness_subject_identity_v1.py
+      - name: Current continuation contracts
+        run: |
+          cd ..
+          python3 tools/render_authority_map.py --write
+          python3 tools/render_rehydration_packet.py --write
+      - name: Hosted lane summary
+        run: |
+          echo 'PLATFORM_GO_CONTRACT_PASS'
+          echo 'execution_lane=isolated_private_ci'
+          echo 'private_repo_guard=true'
+          echo 'database_transport=ephemeral_postgres_service'
+          echo 'local_wsl_mutation=false'
+
+  private-06-source-ownership:
+    name: private-06-source-ownership
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      PYTHONHASHSEED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements/mainline-ci.txt
+            requirements/torch-cpu.txt
+      - name: Install pinned model source-test dependencies
+        env:
+          PIP_DISABLE_PIP_VERSION_CHECK: '1'
+          PIP_DEFAULT_TIMEOUT: '60'
+        run: |
+          python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+          python -m pip install --no-input --progress-bar off -r requirements/torch-cpu.txt
+      - name: Current continuity authority gate
+        run: python -m pytest -q tests/repository/test_current_continuity_authority_v2.py
+      - name: Machine-enforced CI and Platform execution authority
+        run: python -m pytest -q tests/repository/test_ci_execution_authority_v1.py
+      - name: RealSaS model naming boundary
+        run: python -m pytest -q tests/repository/test_model_branding_boundary_v1.py
+      - name: IRIS byte-equivalence and mainline import firewall
+        run: python tests/iris/test_iris_mainline_source_v1.py
+      - name: Geppetto current FIT1-frozen source gate
+        run: python tests/models/test_geppetto_mainline_source_v1.py
+      - name: Geppetto FIT1 machine evidence gate
+        run: python -m pytest -q tests/models/test_geppetto_fit1_evidence_manifest_v1.py
+      - name: SkinFieldCodec source/config gate
+        run: python tests/models/test_skin_field_codec_mainline_source_v1.py
+      - name: Arachne inference source/dependency bridge gate
+        run: python tests/models/test_arachne_mainline_source_v1.py
+      - name: Current model training/evaluation source gate
+        run: python tests/models/test_model_training_mainline_source_v1.py
+      - name: Pre-fit deterministic/compiler hardening regressions
+        run: |
+          python -m pytest -q \
+            tests/compiler/test_canonical_graph_visible_authority_v1.py \
+            tests/compiler/test_skin_repair_accounting_v1.py \
+            tests/iris/test_iris_v2_mode_determinism_v1.py \
+            tests/iris/test_iris_v2_resource_contract_v1.py \
+            tests/iris/test_iris_v2_support_telemetry_v1.py \
+            tests/models/test_geppetto_determinism_hardening_v1.py \
+            tests/models/test_geppetto_matching_hardening_v1.py \
+            tests/models/test_arachne_checkpoint_v2.py \
+            tests/models/test_learned_artifact_registry_authorization_v1.py \
+            tests/repository/test_learned_artifact_registry_v1.py \
+            experiments/family_selection_v1/test_prefit_family_truth_eligibility_v1.py \
+            experiments/family_selection_v1/test_post_freeze_family_selector_v1.py
+      - name: RSS vNext generic semantic and shared-carrier gradient regression
+        run: python -m pytest -q tests/models/test_rss_vnext_early_semantics.py tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py tests/models/test_rss_vnext_expert_fanout_v1.py tests/models/test_rss_vnext_product_shape_cas_v3.py tests/models/test_rss_vnext_product_mesh_candidate_v2.py tests/models/test_rss_vnext_embedded_mira_decoder_v1.py tests/models/test_rss_vnext_typed_relations_v1.py tests/models/test_rss_vnext_surface_decisions_v1.py tests/models/test_rss_vnext_face_relation_schedule_v1.py tests/models/test_axis_v6_product_conditioned_training.py tests/models/test_mira_v6_skin_fsq_codec.py tests/models/test_rss_vnext_qualified_chain_skin_v1.py tests/models/test_rss_vnext_sparse_skin_support_v1.py tests/models/test_rss_vnext_hierarchical_skin_field_v1.py tests/models/test_rss_vnext_axis_mechanical_part_graph_v1.py tests/models/test_rss_vnext_axis_unknown_supervision_v1.py tests/models/test_rss_vnext_product_seeded_axis_mira_training_v1.py tests/models/test_rss_vnext_axis_chain_partition_v1.py tests/models/test_rss_vnext_axis_structural_chain_training_v1.py tests/models/test_rss_vnext_axis_causal_kv_cache_v1.py tests/models/test_rss_vnext_axis_frame_coverage_v1.py tests/models/test_rss_vnext_axis_executable_constraint_grammar_v1.py tests/models/test_rss_vnext_native_skin_transport_v1.py tests/models/test_rss_vnext_seeded_mstar_teacher_address_v1.py tests/models/test_rss_vnext_seeded_gradient_court_v1.py tests/models/test_rss_vnext_source_native_pose_transport_g3_v1.py tests/models/test_rss_vnext_product_no_relations_v1.py tests/models/test_rss_vnext_open_pin_vertex_head_v1.py tests/models/test_rss_vnext_neural_open_pin_editor_review_v1.py
+      - name: Syntax-compile promoted model packages
+        run: |
+          python - <<'PY'
+          import py_compile
+          from pathlib import Path
+          for root in (
+              Path('models/iris/v2'),
+              Path('models/iris/v3'),
+              Path('historical/model_sources/geppetto/reference_strength_v1'),
+              Path('historical/model_sources/geppetto/v2'),
+              Path('historical/model_sources/skin_field_codec/v1'),
+              Path('historical/model_sources/arachne/v2'),
+              Path('experiments/family_selection_v1'),
+          ):
+              for path in sorted(root.glob('*.py')):
+                  py_compile.compile(str(path), doraise=True)
+          PY
+      - name: Mainline source authority summary
+        run: |
+          echo 'MODEL_MAINLINE_SOURCE_GATE_PASS'
+          echo "commit=$GITHUB_SHA"
+          echo 'execution_lane=isolated_private_ci'
+          echo 'private_repo_guard=true'
+          echo 'current_continuity_v2_bound=true'
+          echo 'model_branding_boundary=true'
+          echo 'iris_scene_first_v3_promoted_witness=true'
+          echo 'geppetto_fit1_frozen_promoted=true'
+          echo 'geppetto_fit1_machine_evidence_bound=true'
+          echo 'arachne_v7_a1_promoted=false'
+          echo 'product_pass_claimed=false'
+
+  private-07-controllable-native:
+    name: private-07-controllable-native
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Runtime dependencies
+        run: |
+          # Prefer hosted image packages. Avoid unconditional APT requests:
+          # transient Ubuntu mirror DNS failures must not block a native court
+          # when its exact compiler/PNG/archive dependencies are already present.
+          required=(cmake g++ libarchive-dev libpng-dev zlib1g-dev)
+          missing=()
+          for package in "${required[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "Missing native packages: ${missing[*]}"
+            sudo apt-get -o Acquire::Retries=2 update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y -qq --no-install-recommends "${missing[@]}"
+          fi
+          cmake --version
+          pkg-config --modversion libpng libarchive
+          python -m pip install numpy scipy pytest pillow
+      - name: Build native eight-view renderer
+        run: |
+          cmake -S runtime/realsas_cpp -B build/rss-vnext-native -DCMAKE_BUILD_TYPE=Release -DREALSAS_BUILD_TESTS=ON
+          cmake --build build/rss-vnext-native --parallel 2
+      - name: Compiled interaction to eight-view PNG and negative courts
+        env:
+          PYTHONPATH: .
+          REALSAS_V4_NATIVE_DEMO: build/rss-vnext-native/realsas_runtime_v4_demo
+        run: |
+          python -m pytest -q tests/compiler/test_controllable_puppet_runtime_v1.py tests/compiler/test_playback_v4_control_bridge_v1.py
+          ctest --test-dir build/rss-vnext-native --output-on-failure
+
+  private-08-developer-contract:
+    name: private-08-developer-contract
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements/mainline-ci.txt
+      - name: Deployment and runner contracts (no physical host)
+        run: |
+          python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+          python -m pytest -q tests/repository/test_platform_deployment.py tests/repository/test_platform_wheelhouse_v1.py tests/repository/test_self_hosted_execution_policy.py
+
+  private-09-unified-experts-runtime-court:
+    name: private-09-unified-experts-runtime-court
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Inventory Git-tracked source LOC and Markdown
+        run: python tools/rss_vnext_repository_census_v1.py
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest numpy scipy pillow safetensors==0.8.0 trimesh==4.11.1 rtree==1.4.1
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile unified graph and compiler boundary
+        run: |
+          python -m compileall -q models/rss_vnext models/iris/vnext models/tessa/v31 models/axis models/mira compiler/realsas_compiler_core compiler/rss_vnext
+      - name: Model and compiler product regression
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pytest -q -rs \
+            tests/models/test_rss_vnext_*.py \
+            tests/models/test_axis_rollout_pose_fk_v1.py \
+            tests/models/test_axis_rollout_skin_correspondence_v1.py \
+            tests/models/test_axis_v6_product_conditioned_training.py \
+            tests/models/test_native_live_attachment_face_v1.py \
+            tests/models/test_native_live_open_pin_v1.py \
+            tests/compiler/test_mechanics_articulated_root_authority_v1.py \
+            tests/compiler/test_mechanics_attachment_frames_v1.py \
+            tests/compiler/test_mechanics_attachment_program_v1.py \
+            tests/compiler/test_mechanics_cas_worker_main_v1.py \
+            tests/compiler/test_mechanics_neural_attachment_candidates_v1.py \
+            tests/compiler/test_mechanics_open_pin_evidence_v1.py \
+            tests/compiler/test_mechanics_candidate_open_pin_v1.py \
+            tests/compiler/test_mechanics_rigid_socket_authority_v1.py \
+            tests/compiler/test_mechanics_source_qualified_surface_pin_v1.py \
+            tests/compiler/test_mechanics_xpbd_surface_editor_v1.py \
+            tests/models/test_busted_v1_stdgen_tailorrig_truth_matrix_v1.py \
+            tests/models/test_busted_humanoid_taxonomy_v2.py \
+            tests/truth_foundry/test_humanoid_taxonomy_census_v1.py \
+            tests/compiler/test_rss_vnext_humanoid_*.py \
+            tests/compiler/test_controllable_puppet_runtime_v1.py \
+            tests/compiler/test_mechanics_control_solver_v1.py \
+            tests/compiler/test_mechanics_semantic_garment_v1.py \
+            tests/compiler/test_humanoid_explicit_wing_descent_motion_v1.py \
+            tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py \
+            tests/compiler/test_motion_library_retarget_preflight_v1.py \
+            tests/compiler/test_source_motion_clip_v2_product_retarget_v1.py \
+            tests/compiler/test_gltf_motion_source_retarget_v1.py \
+            tests/compiler/test_humanoid_auxiliary_motion_coverage_v1.py \
+            tests/compiler/test_source_clip_vertical_descent_layer_v1.py \
+            tests/compiler/test_source_motion_library_inventory_v1.py \
+            tests/compiler/test_mechanics_intervention_court_v1.py \
+            tests/compiler/test_canonical_socket_runtime_v1.py \
+            tests/compiler/test_pose_depth_raster_v1.py \
+            tests/compiler/test_rss_vnext_go_cas_double_bind_v1.py \
+            tests/compiler/test_rss_vnext_raw_product_input_shape_v4.py \
+            tests/compiler/test_rss_vnext_native_v2_product_shape_bridge_v1.py \
+            tests/compiler/test_rss_vnext_raw_mesh_executor_v3.py \
+            tests/compiler/test_rss_vnext_raw_mesh_admission_v1.py \
+            tests/compiler/test_rss_vnext_raw_anchor_face_evidence_v1.py \
+            tests/compiler/test_rss_vnext_raw_canonical_rig_v4.py \
+            tests/compiler/test_rss_vnext_raw_canonical_skin_v4.py \
+            tests/compiler/test_rss_vnext_raw_graphics_consumer_v1.py \
+            tests/compiler/test_rss_vnext_source_rgb_projection_candidate_v1.py \
+            tests/compiler/test_rss_vnext_uv_texture_atlas_v1.py \
+            tests/compiler/test_rss_vnext_uv_page_plan_v1.py \
+            tests/compiler/test_rss_vnext_stage_b_generated_rgb_uv_v1.py \
+            tests/compiler/test_canonical_component_surface_topology_v1.py \
+            tests/compiler/test_busted_component_attachment_contract_v1.py \
+            tests/compiler/test_rss_vnext_same_h_neural_texture_v1.py \
+            tests/compiler/test_rss_vnext_native_uv_presentation_v1.py \
+            tests/compiler/test_rss_vnext_native_preview_package_v1.py \
+            tests/compiler/test_rss_vnext_raw_native_graphics_v1.py \
+            tests/compiler/test_rss_vnext_raw_motion_proof_replay_v1.py \
+            tests/compiler/test_product_downstream_cas_v1.py \
+            tests/compiler/test_playback_runtime_v4_contract_v1.py \
+            tests/compiler/test_graphics_v2.py \
+            tests/compiler/test_rss_vnext_compiler_storage_compat_v1.py \
+            tests/repository/test_rss_vnext_historical_model_import_compat_v1.py \
+            tests/repository/test_rss_vnext_unified_expert_source_home_v1.py \
+            tests/repository/test_product_producer_consumer_audit_v1.py \
+            tests/repository/test_fit1_mechanical_product_role_alignment_v1.py
+
+      - name: Observe synthetic shared-H gradient interference without changing training
+        env:
+          PYTHONPATH: .
+        run: python tools/research/rss_vnext_training_gradient_microcourt_v1.py
+
+      - name: Compare actual two-task IRIS optimization directions with paired synthetic controls
+        env:
+          PYTHONPATH: .
+        run: python tools/research/rss_vnext_gradient_routing_ablation_v1.py --quick
+
+  private-10-behavioral-closure:
+    name: private-10-behavioral-closure
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: .
+      PYTHONHASHSEED: '0'
+      REALSAS_GRAPHICS_V1_PLAYER: /tmp/realsas_runtime_v2_graphics_reference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements/mainline-ci.txt
+      - name: Install pinned Python dependencies
+        env:
+          PIP_DISABLE_PIP_VERSION_CHECK: '1'
+          PIP_DEFAULT_TIMEOUT: '60'
+        run: python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpng-dev zlib1g-dev
+      - name: Compile recovered Graphics source
+        run: |
+          python -m py_compile \
+            compiler/realsas_compiler_core/graphics_v1.py \
+            compiler/realsas_compiler_core/graphics_runtime_v1.py \
+            compiler/realsas_compiler_core/runtime_graphics_binary_v1.py
+      - name: Verify append-only native runtime source seal
+        run: |
+          python tools/verify_native_runtime_source_seal_v2.py
+          python -m pytest -q tests/repository/test_native_source_seal_lineage.py
+      - name: Native Graphics parser and ordering contract
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -pedantic \
+            runtime/realsas_cpp/tests/graphics_v1_contract_test.cpp \
+            -o /tmp/graphics_v1_contract_test
+          /tmp/graphics_v1_contract_test
+      - name: Build Graphics-authorized native reference player
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -pedantic \
+            runtime/realsas_cpp/src/runtime_v2_graphics_reference.cpp \
+            -lpng -lz \
+            -o "$REALSAS_GRAPHICS_V1_PLAYER"
+          sha256sum "$REALSAS_GRAPHICS_V1_PLAYER"
+      - name: Compiler Graphics single-carrier contract
+        run: python -m pytest -q tests/compiler/test_vnext_single_carrier_graphics_v1.py
+      - name: Prove graphics.bin changes real native raster behavior
+        run: python -m pytest -q tests/compiler/test_vnext_graphics_native_e2e.py
+      - name: Behavioral closure summary
+        run: |
+          echo 'GRAPHICS_V1_BEHAVIORAL_CLOSURE_PASS'
+          echo 'defined=true'
+          echo 'serialized=true'
+          echo 'native_consumed=true'
+          echo 'behaviorally_effective=true'
+          echo 'single_canonical_m=true'
+          echo 'independent_visual_mesh=false'
+          echo 'graphics_v2_product_authority=false'
+          echo 'product_promotion=false'
+
+  private-11-contract:
+    name: private-11-contract
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements/mainline-ci.txt
+      - name: Foundation cache and product locator contracts
+        run: |
+          python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+          python -m pytest -q \
+            tests/repository/test_platform_foundation_cache_v1.py \
+            tests/compiler/test_product_input_executor_v1.py \
+            tests/compiler/test_product_shape_executor_v2.py \
+            tests/compiler/test_platform_capability_versions_v1.py
+
+  private-12-producer-consumer:
+    name: private-12-producer-consumer
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned CPU and worker requirements
+        run: |
+          python -m pip install --no-input --progress-bar off -r requirements/mainline-ci.txt
+          python -m pip install --no-input --progress-bar off -r requirements/platform-worker.txt
+          python -m pip install --no-input --progress-bar off -r requirements/torch-cpu.txt
+      - name: Compile two original V6 workers and actual dispatcher
+        run: |
+          python -m py_compile \
+            compiler/realsas_compiler_services/platform_worker/rig_executor_v2.py \
+            compiler/realsas_compiler_services/platform_worker/skin_executor_v2.py \
+            compiler/realsas_compiler_services/platform_worker/worker.py
+      - name: Execute parent and ModelRelease rejection courts
+        run: |
+          python -m pytest -q \
+            tests/compiler/test_axis_mira_v6_worker_producer_consumer_v1.py \
+            tests/compiler/test_mechanics_cas_worker_main_v1.py \
+            tests/models/test_axis_mira_v6_product_runtime.py \
+            tests/models/test_axis_mira_v6_checkpoint_security_v1.py
+
+  private-13-flexicubes:
+    name: private-13-flexicubes
+    if: github.event.repository.private == true && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && inputs.private_ci_head == github.sha && inputs.private_ci_run_id == ''
+    needs: private-preflight
+    permissions:
+      contents: read
+    runs-on: [realsas-private-ci]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact private CI checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install narrow CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy pytest
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Fetch exact Apache-2.0 FlexiCubes source (no vendoring or alternate implementation)
+        shell: bash
+        run: |
+          git clone --no-checkout https://github.com/nv-tlabs/FlexiCubes.git "${RUNNER_TEMP}/rss-pinned-flexicubes"
+          git -C "${RUNNER_TEMP}/rss-pinned-flexicubes" checkout --detach 4cc7d6c3d0cee83c011ce36721b81adff0dd7db6
+          git -C "${RUNNER_TEMP}/rss-pinned-flexicubes" rev-parse HEAD
+      - name: Actual pinned-source CPU forward/backward and structural bridge
+        shell: bash
+        env:
+          PYTHONPATH: .
+        run: |
+          export REALSAS_FLEXICUBES_ROOT="${RUNNER_TEMP}/rss-pinned-flexicubes"
+          python -m compileall -q models/rss_vnext
+          python -m pytest -q tests/models/test_rss_vnext_flexicubes_bridge.py tests/models/test_rss_vnext_flexicubes_animation.py tests/models/test_rss_vnext_sparse_flexicubes_global_parity_v1.py tests/models/test_rss_vnext_sparse_layer_sign_scan_v1.py

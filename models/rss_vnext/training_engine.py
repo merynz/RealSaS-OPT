@@ -437,6 +437,8 @@ class RSSvNextTrainingResult:
     product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
     product_student_pivot_fk_report: dict[str, Tensor | int | None] | None = None
     product_native_r3_parts: dict[str, Tensor | int] | None = None
+    # Ephemeral live graph nodes for scheduled read-only gradient audit.
+    product_native_r3_gradient_terms: dict[str, tuple[Tensor,float]] | None = None
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -735,6 +737,21 @@ class RSSvNextStructuralTrainer:
                         "RSS_VNEXT_HUMANOID_SUPERVISION_OPTIMIZER_OWNER_MISSING:"
                         +module_name
                     )
+        def require_optimizer_owner(coefficient,owner,label):
+            if coefficient>0 and (owner is None or not any(
+                p.requires_grad and id(p) in optimizer_ids for p in owner.parameters()
+            )):
+                raise ValueError("RSS_VNEXT_PRODUCT_ACTIVE_LOSS_OPTIMIZER_OWNER_MISSING:"+label)
+        require_optimizer_owner(product_anchor_face_weight,
+                                getattr(model,"anchor_face_correspondence",None),"SOCKET")
+        require_optimizer_owner(product_open_pin_vertex_weight,
+                                getattr(model,"open_pin_vertex",None),"OPEN_PIN")
+        require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
+                                getattr(model.axis,"skin_code_head",None),"AXIS_SKIN_CODE")
+        require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
+                                getattr(model.mira,"tailorrig_hierarchical",None),"MIRA_HIERARCHICAL")
+        require_optimizer_owner(product_axis_mira_weights.native_rollout_pose,
+                                getattr(model.axis,"coord_head",None),"AXIS_COORD")
         if product_axis_mira_weights.humanoid_body_alignment>0:
             bridge=getattr(model,"body_aligned_xyz_to_control",None)
             if bridge is None or not any(
@@ -4113,6 +4130,14 @@ class RSSvNextStructuralTrainer:
                 joint_total
                 +self.product_native_control_intervention_weight*control_loss
             )
+        r3_gradient_terms=None
+        if (axis_mira.source_r3_skin is not None
+            and self.gradient_court_policy.every_n_steps>0
+            and self.global_step%self.gradient_court_policy.every_n_steps==0):
+            from .native_source_skin_field_v1 import native_r3_gradient_partition_v1
+            r3_gradient_terms=native_r3_gradient_partition_v1(
+                axis_mira.source_r3_skin,axis_mira.native_r3_parts,axis_weights,
+            )
         return RSSvNextTrainingResult(
             total_loss=joint_total,
             topology_loss=None,motion_preference_loss=None,
@@ -4141,6 +4166,7 @@ class RSSvNextStructuralTrainer:
                     ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
+            product_native_r3_gradient_terms=r3_gradient_terms,
             product_native_r3_parts=(None if axis_mira.native_r3_parts is None else {
                 k:(v.detach() if isinstance(v,Tensor) else v)
                 for k,v in axis_mira.native_r3_parts.items()
@@ -4374,6 +4400,11 @@ class RSSvNextStructuralTrainer:
             for key, coefficient in coefficients.items():
                 if key in ignored:
                     continue
+                if (namespace=="axis_mira." and key=="source_r3_skin"
+                    and result.product_native_r3_gradient_terms is not None):
+                    for subkey,(value,c) in result.product_native_r3_gradient_terms.items():
+                        add("axis_mira.r3."+subkey,value,c)
+                    continue
                 if (namespace=="axis_mira." and key=="student_pivot_fk"
                     and observed.get(key) is None and coefficient>0
                     and result.product_student_pivot_fk_report is not None
@@ -4470,6 +4501,8 @@ class RSSvNextStructuralTrainer:
             and self.global_step % self.gradient_court_policy.every_n_steps == 0
         ):
             result.gradient_interference_report = self._measure_gradient_conflicts(result)
+        # Never keep an additional graph-bearing report after the probe.
+        result.product_native_r3_gradient_terms=None
         route = None
         if self.product_gradient_route_policy.enabled:
             admitted = admitted_product_task_losses_v1(

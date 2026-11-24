@@ -547,10 +547,12 @@ def _native_indexed_mira_skin_loss_v1(
         native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
     )
     total=kl_weight*kl+l1_weight*l1+chain+deform
+    # The base is a real graph node, not a detached or reconstructed scalar.
+    base_skin=total
     from .native_indexed_semantic_part_v1 import (
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
-    extra={}
+    extra={"native_base_skin":base_skin}
     if student_rollout is not None:
         from .axis_rollout_skin_correspondence_v1 import (
             rollout_skin_column_view_v1,partial_rollout_skin_loss_v1,
@@ -681,3 +683,47 @@ __all__ = [
     "SCHEMA", "ADMISSION", "SourceNativeR3SkinFieldTeacherV1",
     "native_r3_mira_skin_loss_v1", "load_native_r3_sparse_teacher_v1",
 ]
+
+
+def native_r3_gradient_partition_v1(total,parts,weights):
+    """Read-only disjoint R3 gradient tasks with actual per-batch coefficients.
+
+    Keep legacy point-domain R3 aggregate intact. Never treat absent rollout
+    observations as zero targets or count nested terms twice.
+    """
+    if total is None:
+        if parts:
+            raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_ORPHAN_PARTS")
+        return {}
+    if not isinstance(total,Tensor) or total.numel()!=1:
+        raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_TOTAL_DOMAIN")
+    if not parts or "native_base_skin" not in parts:
+        return {"source_r3_skin":(total,float(weights.source_r3_skin))}
+    coefficients={
+        "native_base_skin":1.,
+        "native_rollout_skin":weights.native_rollout_skin,
+        "native_rollout_pose":weights.native_rollout_pose,
+        "live_mstar_skin_observation":.25,
+        "native_authored_pose":weights.native_authored_pose,
+        "native_semantic":1.,
+        "native_component_part":1.,
+    }
+    output={}
+    for key,c in coefficients.items():
+        if key not in parts:
+            continue
+        value=parts[key]
+        if (not isinstance(value,Tensor) or value.numel()!=1
+            or not bool(torch.isfinite(value.detach()).all()) or c<=0):
+            raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_PART_DOMAIN:"+key)
+        output[key]=(value,float(c)*float(weights.source_r3_skin))
+    if weights.source_r3_skin<=0:
+        raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_WEIGHT_DOMAIN")
+    # Compare weighted sums without creating additional autograd edges.
+    with torch.no_grad():
+        reconstructed=sum((value.detach()*c for value,c in output.values()),
+                          torch.zeros_like(total))
+        if not bool(torch.allclose(reconstructed,total.detach()*weights.source_r3_skin,
+                                   atol=1.e-6,rtol=1.e-5)):
+            raise ValueError("RSS_VNEXT_NATIVE_R3_GRADIENT_PARTITION_DRIFT")
+    return output

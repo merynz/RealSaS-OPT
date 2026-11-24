@@ -273,6 +273,43 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_domain: XPBDSurfaceDomainV1 | None = None
         self._xpbd_surface_policy: XPBDSurfacePolicyV1 | None = None
         self._xpbd_surface_state: XPBDSurfaceStateV1 | None = None
+        self._source_pin_activation=None
+
+    @property
+    def source_pin_activation(self):
+        """Current source-qualified activation, distinct from generic XPBD."""
+        return self._source_pin_activation
+
+    def enable_source_qualified_open_surface(
+        self, *, program, trusted_native_pin_registry: Mapping,
+        trusted_compiler_transport_registry: Mapping,
+        policy: XPBDSurfacePolicyV1,
+    ):
+        """Explicitly activate a verified native pin program on this bundle.
+
+        Re-run the source and transport courts here rather than accepting a
+        caller-constructed activation object. Generic XPBD remains a separate
+        artist-declared route, with no source authority. Policy parameters
+        are explicitly supplied by the caller, not inferred from pin truth.
+        """
+        from .mechanics_source_qualified_surface_pin_v1 import (
+            prepare_source_qualified_open_surface_xpbd_v1,
+        )
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_XPBD_SURFACE_MECHANICS_REQUIRED")
+        activation=prepare_source_qualified_open_surface_xpbd_v1(
+            mesh=self.bundle.mesh,rig=self.bundle.rig,skin=self.bundle.skin,
+            mechanics=self.bundle.mechanics,program=program,
+            trusted_native_pin_registry=trusted_native_pin_registry,
+            trusted_compiler_transport_registry=trusted_compiler_transport_registry,
+        )
+        if not isinstance(policy,XPBDSurfacePolicyV1) or policy.domain_hash!=activation.domain.domain_hash:
+            raise QualificationError("PUPPET_SOURCE_PIN_POLICY_DOMAIN_DRIFT")
+        # Existing runtime requalifies the domain, enforces disjoint
+        # physics ownership and runs initialization before changing state.
+        self.enable_declared_xpbd_surface(activation.domain,policy)
+        self._source_pin_activation=activation
+        return activation
 
     def enable_declared_xpbd_surface(
         self, domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1,
@@ -307,11 +344,13 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_domain=domain
         self._xpbd_surface_policy=policy
         self._xpbd_surface_state=None
+        self._source_pin_activation=None
 
     def disable_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_domain=None
         self._xpbd_surface_policy=None
         self._xpbd_surface_state=None
+        self._source_pin_activation=None
 
     def reset_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_state=None

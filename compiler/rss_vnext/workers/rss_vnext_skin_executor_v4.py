@@ -363,6 +363,15 @@ def execute_rss_vnext_skin_capability_v4(
         or rig_receipt.get("unified_checkpoint_sha256")!=receipt["checkpoint_sha256"]
         or rig_receipt.get("skin_code_proposal_hash")!=code.proposal_lineage_hash):
         raise RuntimeError("RSS_VNEXT_SKIN_V4_RIG_RECEIPT_PARENT_DRIFT")
+    if ("raw_model_open_pin_candidate" in receipt)!=("model_open_pin_replay" in rig_receipt):
+        raise RuntimeError("RSS_VNEXT_SKIN_V4_OPEN_PIN_PRESENCE_DRIFT")
+    if "raw_model_open_pin_candidate" in receipt:
+        from .rss_vnext_raw_open_pin_evidence_v1 import compile_raw_open_pin_v1
+        pins=compile_raw_open_pin_v1(receipt["raw_model_open_pin_candidate"],
+            scene=scene,receipt=receipt,mesh=mesh,rig=rig,
+            socket_replay=rig_receipt["model_socket_face_replay"])
+        if pins!=rig_receipt["model_open_pin_replay"]:
+            raise RuntimeError("RSS_VNEXT_SKIN_V4_OPEN_PIN_REPLAY_DRIFT")
     witness["neural_attachment_candidates"]=measure_neural_attachment_candidates_v1(
         mesh=mesh,rig=rig,skin=skin,rig_receipt=rig_receipt,
     )

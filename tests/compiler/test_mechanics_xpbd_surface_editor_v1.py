@@ -182,7 +182,7 @@ def test_attachment_protected_vertices_block_surface_domain_before_mutation():
 
 
 def test_rss_overlay_rejects_unrepresented_unsimulated_surface_policy():
-    from compiler.realsas_compiler_core.puppet_editor_rss_reopen_v1 import _edit_state
+    from compiler.rss_vnext.core.puppet_editor_rss_reopen_v1 import _edit_state
     bundle,domain,policy=_editor()
     session=ControllablePuppetSessionV1(bundle)
     session.enable_declared_xpbd_surface(domain,policy)
@@ -221,3 +221,16 @@ def test_physics_admission_respects_selected_primary_failure(monkeypatch):
     assert session._xpbd_surface_domain is None
     assert session._xpbd_surface_policy is None
     assert session._xpbd_surface_state is None
+
+
+def test_surface_restore_rejects_rehashed_wrong_kinematic_pin_atomically():
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    session.enable_declared_xpbd_surface(domain,policy)
+    initial=session.frame().xpbd_surface_state
+    wire=json.loads(json.dumps(initial.to_dict()))
+    wire["pinned_positions"][0][1][0]+=0.2
+    wire["state_hash"]=content_sha256({k:v for k,v in wire.items() if k!="state_hash"})
+    with pytest.raises(QualificationError,match="RESTORE_REPLAY_DRIFT"):
+        session.restore_xpbd_surface_runtime_state(wire)
+    assert session.frame().xpbd_surface_state==initial

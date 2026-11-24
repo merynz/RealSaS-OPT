@@ -341,7 +341,10 @@ def qualify_later_e_measured_rows_v1(*,stage,source_index,train_rows,val_rows,tr
             if key in objectives and label not in labels:
                 raise ValueError("RSS_VNEXT_E_LATER_GRADIENT_OWNER_MISSING:"+label)
         owners.update(labels)
+    from .product_real_pilot_cohort_v1 import non_neural_evidence_coverage_v1
     stats.update(family_unique_source_counts=exposed,gradient_owners=sorted(owners),
+                 non_neural_evidence_availability=non_neural_evidence_coverage_v1(source_index),
+                 runtime_physics_qualified=False,
                  mechanics_quality_calibrated=False,
                  gate_scope="MEASURED_EXECUTION_EXPOSURE_AND_GEOMETRY_NOT_PRODUCT_QUALITY")
     return stats

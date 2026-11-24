@@ -1194,6 +1194,8 @@ class RSSvNextStructuralTrainer:
                     self.component_udf_registry_sha256,
                 "component_udf_teacher_schema":
                     "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1",
+                **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1"}
+                   if model.cfg.component_signed_field_enabled else {}),
             } if component_enabled else {}),
             **({
                 "product_semantic_weights":asdict(self.product_semantic_weights),
@@ -1717,7 +1719,7 @@ class RSSvNextStructuralTrainer:
                 component_udf_loss=out["total"],
                 component_udf_loss_parts={
                     k:v for k,v in out.items() if k in
-                    ("field","kind","unmatched_unknown")
+                    ("field","kind","unmatched_unknown","signed_field")
                 },
                 eligible_component_udf_source_components=int(
                     out["qualified_source_component_count"].item()
@@ -2961,7 +2963,15 @@ class RSSvNextStructuralTrainer:
         topology_kind=self.model.component_udf.topology_kind_logits(
             state.region_slot_features,
         )
+        signed=None
+        if teacher.source_component_sdf is not None:
+            signed=torch.stack([
+                self.model.component_udf.query_signed_slot(
+                    h,state.region_slot_features,slot_index=i,
+                ) for i in range(state.region_slot_features.shape[1])
+            ],dim=-1)
         return source_native_component_udf_objective_v1(
+            predicted_signed_distances=signed,
             predicted_distances=distances,
             predicted_kind_logits=topology_kind,
             teacher=teacher,
@@ -2975,6 +2985,7 @@ class RSSvNextStructuralTrainer:
         allowed={
             "RSS_VNEXT_HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN",
             "RSS_VNEXT_HYBRID_OPEN_DUPLICATE_FIELD_ABSTAIN",
+            "RSS_VNEXT_HYBRID_OPEN_COMPONENT_CAPACITY_ABSTAIN",
             "RSS_VNEXT_UDF_NO_OPEN_SURFACE_CANDIDATE",
             "RSS_VNEXT_UDF_ONLY_DEGENERATE_FACES",
             "RSS_VNEXT_UDF_OUTPUT_RESIDUAL_TOO_HIGH",
@@ -2998,7 +3009,7 @@ class RSSvNextStructuralTrainer:
             eligible_topology_examples=0,qualified_preference_pairs=0,
             component_udf_loss=component["total"],
             component_udf_loss_parts={k:v for k,v in component.items()
-                if k in ("field","kind","unmatched_unknown")},
+                if k in ("field","kind","unmatched_unknown","signed_field")},
             eligible_component_udf_source_components=int(
                 component["qualified_source_component_count"].item()),
             component_recovery_reason=reason,
@@ -4003,7 +4014,7 @@ class RSSvNextStructuralTrainer:
             ),
             component_udf_loss_parts=({
                 k:v for k,v in component.items() if
-                k in ("field","kind","unmatched_unknown")
+                k in ("field","kind","unmatched_unknown","signed_field")
             } if component is not None else None),
             eligible_component_udf_source_components=(
                 int(component["qualified_source_component_count"].item())

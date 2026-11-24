@@ -137,6 +137,7 @@ def make_broad_humanoid_config_v2(
         semantic_role_names=SLR_ROLES_V2,
         semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V2,
         semantic_evidence_channels=4,
+        component_signed_field_enabled=True,
         humanoid_auxiliary_class_labels=LABELS_V2,
         humanoid_auxiliary_class_kinds=KINDS_V2,
         humanoid_auxiliary_taxonomy_sha256=receipt.mechanical_taxonomy_sha256,

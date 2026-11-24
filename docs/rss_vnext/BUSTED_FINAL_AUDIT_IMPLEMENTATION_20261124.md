@@ -80,3 +80,19 @@ This is source-qualified LOSS-domain routing, not a learned inference router.
 Independent CLOSED component extraction, automatic inference selection,
 mixed multi-signed-layer reconstruction, capacity calibration and later-stage
 recovery remain open (AUD-012/013/017/018). No tests run.
+
+## Batch 5b — independent CLOSED component signed field (AUD-012 partial)
+New explicit config field enables a component-conditioned signed distance head
+within the existing same-H component module. New broad humanoid preset enables
+it; this changes architecture/config identity, not a compatible resume claim.
+Optional source SDF and mask use the existing component registry and the
+same Hungarian assignment as UDF/kind. OPEN rows may not carry sign targets.
+Actual trainer consumes the extra signed field loss (initial coefficient 1).
+Native Foundry must independently generate negative-inside component SDF.
+Explicit model method extracts predicted CLOSED slots independently with
+the existing FC bridge, rejects open/nonmanifold/disconnected or duplicate
+slot surfaces, concatenates indexed components without welding. Dense FC only;
+not yet wired to automatic production scene selection or mixed loss matching.
+Also removes silent max=1 truncation before OPEN capacity check. Bootstrap
+may recover by fitting the field, not by dropping a predicted component.
+No CPU/GPU regression run. New production checkpoint required.

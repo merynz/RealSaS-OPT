@@ -679,7 +679,9 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.udf = nn.Linear(h, 1)  # global nearest-surface distance; NOT cloth-specific
         # One H(x), exchangeable native-component hypotheses. Distinct from
         # semantic role: covering/body can contain OPEN and CLOSED components.
-        self.component_udf = RSSvNextComponentConditionedUDFV1(h)
+        self.component_udf = RSSvNextComponentConditionedUDFV1(
+            h,signed_enabled=cfg.component_signed_field_enabled,
+        )
         self.sign_logit = nn.Linear(h, 1)  # a proposal, not global-sign qualification
         self.semantic = nn.Linear(h, cfg.region_slots + 1)  # final = UNKNOWN
         self.semantic_structure = RSSvNextGenericRegionStructure(
@@ -1479,6 +1481,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         return self.component_udf.query_slot(
             local["H"],state.region_slot_features,
             slot_index=slot_index,
+        )
+
+    def propose_independent_closed_component_seed_v1(self,state,*,extractor,slot_indices):
+        """Source-free explicit candidate extraction from predicted CLOSED slots."""
+        from .component_signed_surface_seed_v1 import propose_independent_closed_component_seed_v1
+        return propose_independent_closed_component_seed_v1(
+            model=self,state=state,extractor=extractor,slot_indices=slot_indices,
         )
 
     def query_component_topology_kind_logits(

@@ -37,6 +37,7 @@ class RSSvNextConfig:
     constructed_total_views: int = 0
     query_grid_side: int = 8  # geometry probes, not source/teacher mesh vertices
     region_slots: int = 32   # anonymous region hypotheses; unknown explicitly represented
+    component_signed_field_enabled: bool = False  # explicit independent CLOSED slot SDF ABI
     # Explicit renderer-trainable 2D/3D presentation roles, NOT morphology or rig.
     # Same four role order as RealSaS is the baseline; six requires six real
     # source-renderable role definitions and a new schema ID.
@@ -120,6 +121,8 @@ class RSSvNextConfig:
     def validate(self) -> None:
         self.iris.validate()
         self.tessa.validate()
+        if type(self.component_signed_field_enabled) is not bool:
+            raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_FIELD_CONFIG")
         if self.typed_region_relation_policy not in (
             "PRODUCT_NO_TYPED_RELATIONS", "RESEARCH_SOURCE_QUALIFIED",
         ):

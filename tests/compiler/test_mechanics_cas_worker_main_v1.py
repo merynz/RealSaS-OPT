@@ -224,3 +224,50 @@ def test_mechanics_registered_without_product_pass_authority():
     assert semantics["capabilities"]["product.mechanics"]["metadata"]["output_artifact_type"] == "RealSaS.CanonicalMechanicsIR"
     assert semantics["capabilities"]["product.rig"]["metadata"]["output_schema_version"] == "v2"
     assert semantics["capabilities"]["product.skin"]["metadata"]["output_schema_version"] == "v2"
+
+
+def test_raw_mechanics_requires_both_receipts_and_replays_candidate(tmp_path):
+    from compiler.realsas_compiler_core.hashing import content_sha256
+    from compiler.realsas_compiler_core.mechanics_neural_attachment_candidates_v1 import (
+        measure_neural_attachment_candidates_v1,
+    )
+    req,read,put,outputs,mesh,rig,skin=_fixture()
+    r={"schema":"RealSaS.RSSvNext.RawCanonicalRigCompileReceipt.v1",
+       "canonical_mesh_lineage_hash":mesh.mesh_lineage_hash,
+       "canonical_rig_lineage_hash":rig.rig_lineage_hash,
+       "unified_checkpoint_sha256":"a"*64,"original_source_content_sha256":"b"*64,
+       "model_socket_face_replay":{"state":"NO_MODEL_SOCKET_FACE_EVIDENCE"}}
+    r["receipt_hash"]=content_sha256(r)
+    s={"schema":"RealSaS.RSSvNext.RawCanonicalSkinReplayReceipt.v1",
+       "canonical_mesh_lineage_hash":mesh.mesh_lineage_hash,
+       "canonical_rig_lineage_hash":rig.rig_lineage_hash,
+       "canonical_skin_lineage_hash":skin.skin_lineage_hash,
+       "unified_checkpoint_sha256":"a"*64,"original_source_content_sha256":"b"*64}
+    s["neural_attachment_candidates"]=measure_neural_attachment_candidates_v1(
+        mesh=mesh,rig=rig,skin=skin,rig_receipt=r)
+    s["receipt_hash"]=content_sha256(s)
+    extra={}
+    def add(kind,key,row):
+        blob=json.dumps(row,sort_keys=True).encode()
+        extra[key]=blob
+        req["input_artifacts"].append({"artifact_type":kind,"schema_version":"v1",
+            "storage_key":key,"size_bytes":len(blob),"content_sha256":hashlib.sha256(blob).hexdigest()})
+    def reader(ref):
+        return extra[ref["storage_key"]] if ref["storage_key"] in extra else read(ref)
+    add("RealSaS.RSSvNextCanonicalRigCompileReceipt","raw-rig",r)
+    with pytest.raises(RuntimeError,match="RECEIPT_PAIR_REQUIRED"):
+        execute_mechanics_capability_v1(req,read_object=reader,put_bytes=put)
+    assert not outputs
+    add("RealSaS.RSSvNextCanonicalSkinReplayReceipt","raw-skin",s)
+    result=execute_mechanics_capability_v1(req,read_object=reader,put_bytes=put)
+    assert len(outputs)==2
+    assert result["outputs"][1]["artifact_type"]=="RealSaS.MechanicsNeuralAttachmentReplay"
+    assert json.loads(outputs[1])["attachment_qualified"] is False
+    outputs.clear()
+    s.pop("neural_attachment_candidates")
+    s["receipt_hash"]=content_sha256({k:v for k,v in s.items() if k!="receipt_hash"})
+    req["input_artifacts"].pop()
+    add("RealSaS.RSSvNextCanonicalSkinReplayReceipt","raw-skin",s)
+    with pytest.raises(RuntimeError,match="SKIN_CANDIDATE_REQUIRED"):
+        execute_mechanics_capability_v1(req,read_object=reader,put_bytes=put)
+    assert not outputs

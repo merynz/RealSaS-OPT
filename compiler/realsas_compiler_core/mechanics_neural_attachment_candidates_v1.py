@@ -71,9 +71,13 @@ def measure_neural_attachment_candidates_v1(*,mesh,rig,skin,rig_receipt):
     frames=evidence.get("canonical_rest_frame_replay")
     out=[]
     if surfaces is not None:
+        from .mechanics_control_solver_v1 import solve_control_pose_v1
+        from .mechanics_attachment_frames_v1 import evaluate_attachment_world_frames_v1
         _check_hash(surfaces,"proposal_hash")
         _check_hash(frames,"replay_hash")
-        if (surfaces.get("canonical_mesh_lineage_hash")!=mesh.mesh_lineage_hash
+        if (surfaces.get("schema")!="RealSaS.RSSvNext.CanonicalSocketSurfaceProposal.v1"
+            or frames.get("schema")!="RealSaS.RSSvNext.SocketRestFrameReplay.v1"
+            or surfaces.get("canonical_mesh_lineage_hash")!=mesh.mesh_lineage_hash
             or frames.get("mesh_lineage_hash")!=mesh.mesh_lineage_hash
             or frames.get("rig_lineage_hash")!=rig.rig_lineage_hash
             or frames.get("control_program_hash")!=rig.control_program_hash
@@ -87,15 +91,67 @@ def measure_neural_attachment_candidates_v1(*,mesh,rig,skin,rig_receipt):
         if (not isinstance(rows,list) or not isinstance(frame_rows,list)
             or len(rows)!=len(frame_rows) or len(rows)>128):
             raise QualificationError("NEURAL_ATTACHMENT_ROW_DOMAIN")
-        seen=set()
+        rest_frames={}
+        if rows:
+            try:
+                rest=solve_control_pose_v1(rig,())
+                court=evaluate_attachment_world_frames_v1(rig,rest,control_state=())
+                rest_frames={x.canonical_anchor_id:x for x in court.frames}
+            except QualificationError:
+                # Same fail-closed policy as Rig V4. An unresolved frame
+                # remains unresolved, even if a producer rehashes a claim.
+                rest_frames={}
+        seen=set();seen_anchors=set()
         for s,f in zip(rows,frame_rows):
+            if not isinstance(s,Mapping) or not isinstance(f,Mapping):
+                raise QualificationError("NEURAL_ATTACHMENT_ROW_DOMAIN")
             event=s.get("anchor_event_index")
             if type(event) is not int or event in seen or f.get("anchor_event_index")!=event:
                 raise QualificationError("NEURAL_ATTACHMENT_EVENT_ADDRESS")
             seen.add(event)
             anchor=anchors.get(f.get("canonical_anchor_id"))
-            if anchor is None:
+            if anchor is None or anchor.canonical_anchor_id in seen_anchors:
                 raise QualificationError("NEURAL_ATTACHMENT_ANCHOR_ADDRESS")
+            seen_anchors.add(anchor.canonical_anchor_id)
+            # Neural socket producer uses control-parent anchors only. Bind
+            # the causal control ordinal even on NO_FACE/ABSTAIN rows.
+            ci=s.get("socket_control_index")
+            control=controls.get(anchor.parent_canonical_control_id)
+            if (type(ci) is not int or ci<0 or control is None
+                or f.get("canonical_control_id")!=control.canonical_control_id
+                or control.source_proposal_control_id!=f"P:C:{ci:04d}"):
+                raise QualificationError("NEURAL_ATTACHMENT_CONTROL_ADDRESS")
+            if f.get("attachment_mode")!="UNKNOWN" or f.get("attachment_qualified") is not False:
+                raise QualificationError("NEURAL_ATTACHMENT_FRAME_AUTHORITY_DRIFT")
+            observed=rest_frames.get(anchor.canonical_anchor_id)
+            expected={"world_P":None,"world_basis":None,"orientation_authority":None,
+                      "held_socket_distance":None,"holder_socket_distance":None,
+                      "state":"ABSTAIN_PARENT_REST_FRAME_UNRESOLVED"}
+            if observed is not None:
+                expected.update(world_P=list(observed.world_P),
+                    world_basis=[list(r) for r in observed.world_basis],
+                    orientation_authority=observed.orientation_authority,
+                    state="REPLAYED_PARENT_REST_FRAME_HYPOTHESIS")
+            for side in ("held","holder"):
+                if s.get(side) is not None:
+                    _,point=_point(mesh,vertices,s[side])
+                    if observed is not None:
+                        expected[side+"_socket_distance"]=float(
+                            np.linalg.norm(point-np.asarray(observed.world_P)))
+            for k,value in expected.items():
+                actual=f.get(k)
+                if isinstance(value,float):
+                    equal=type(actual) in (int,float) and np.isclose(actual,value,atol=1.e-9,rtol=0)
+                elif isinstance(value,list):
+                    try:
+                        av=np.asarray(actual,dtype=np.float64); ev=np.asarray(value,dtype=np.float64)
+                        equal=av.shape==ev.shape and bool(np.allclose(av,ev,atol=1.e-9,rtol=0))
+                    except (ValueError,TypeError):
+                        equal=False
+                else:
+                    equal=actual==value
+                if not equal:
+                    raise QualificationError("NEURAL_ATTACHMENT_REST_FRAME_REPLAY_DRIFT:"+k)
             blockers=["INDEPENDENT_DIRECTED_CONTACT_AND_MODE_EVIDENCE_REQUIRED"]
             result={"anchor_event_index":event,"canonical_anchor_id":anchor.canonical_anchor_id,
                 "held":s.get("held"),"holder":s.get("holder"),
@@ -163,7 +219,7 @@ def measure_neural_attachment_candidates_v1(*,mesh,rig,skin,rig_receipt):
                 blockers.append("PARENT_REST_FRAME_UNRESOLVED")
             blockers.append("DEFORMABLE_PIN_REQUIRES_INDEPENDENT_HEM_AND_PIN_PROGRAM")
             out.append(result)
-    elif frames is not None:
+    elif frames is not None or evidence.get("state")!="NO_MODEL_SOCKET_FACE_EVIDENCE":
         raise QualificationError("NEURAL_ATTACHMENT_FRAME_WITHOUT_SURFACE")
     result={"schema":SCHEMA,"mesh_lineage_hash":mesh.mesh_lineage_hash,
             "rig_lineage_hash":rig.rig_lineage_hash,"skin_lineage_hash":skin.skin_lineage_hash,

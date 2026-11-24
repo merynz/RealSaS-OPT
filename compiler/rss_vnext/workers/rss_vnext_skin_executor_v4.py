@@ -345,6 +345,14 @@ def execute_rss_vnext_skin_capability_v4(
         "contact_and_pose_qualified": False,
         "product_revision_minted": False,
     }
+    if cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+        from compiler.realsas_compiler_core.component_part_skin_evidence_v1 import (
+            canonical_component_part_skin_evidence_v1,
+        )
+        witness["component_part_skin_evidence"]=canonical_component_part_skin_evidence_v1(
+            mesh=mesh,rig=rig,skin=skin,
+            control_events=receipt["axis_mira_control_events"],
+        )
     witness["receipt_hash"] = content_sha256(witness)
     return {
         "capability_id": "product.skin", "status": "PASS", "failure": None,

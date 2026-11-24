@@ -91,6 +91,7 @@ def _raster_cpp(
     executable: Path, archive: Path, *, frame: int, view: int,
     side: int, face_count: int,
     expected_renderer_sha256: str, expected_archive_sha256: str,
+    allow_generated_baseline: bool = False,
 ) -> dict[str, np.ndarray]:
     if sys.byteorder != "little":
         raise QualificationError("RSS_EDIT_CPP_ENDIAN_UNSUPPORTED")
@@ -154,7 +155,7 @@ def _raster_cpp(
         unknown = np.frombuffer(files["unknown"].read_bytes(),dtype=np.uint8).reshape(side,side).copy()
     if (
         np.any(owners < -1) or np.any(owners >= face_count)
-        or not np.isin(authority,[0,2]).all()
+        or not np.isin(authority,[0,2,3] if allow_generated_baseline else [0,2]).all()
         or not np.isin(unknown,[0,1]).all()
     ):
         raise QualificationError("RSS_EDIT_CPP_SIDECAR_DOMAIN_OR_SOURCE_AUTHORITY")
@@ -219,7 +220,7 @@ def reopen_native_edited_puppet_rasters_v1(
         unknown=rows[prefix+"_unknown_occlusion_u8"]
         if (
             np.any(owners < -1) or np.any(owners >= face_count)
-            or not np.isin(authority,[0,2]).all()
+            or not np.isin(authority,[0,2,3] if prefix == "original" else [0,2]).all()
             or not np.isin(unknown,[0,1]).all()
             ):
             raise QualificationError("RSS_EDIT_CPP_BUNDLE_FALSE_SOURCE_OR_FACE_OWNER")
@@ -315,7 +316,7 @@ def execute_canonical_user_edit_native_cpp_capture_v1(
         executable,source_path,frame=frame_index,view=view_index,
         side=side,face_count=face_count,
         expected_renderer_sha256=exe_sha,
-        expected_archive_sha256=source_sha,
+        expected_archive_sha256=source_sha, allow_generated_baseline=True,
     )
     edited=_raster_cpp(
         executable,preview_path,frame=frame_index,view=view_index,

@@ -146,6 +146,7 @@ def build_real_pilot_structural_e_phase_v1(
     prior_handoff_file:str|Path,
     source_trainer_kwargs:Mapping[str,Any],
     humanoid_v1:bool|None=None,
+    stationary_d_fsq_registry:Mapping[str,Mapping[str,object]]|None=None,
 )->PreparedPilotStructuralPhaseV1:
     """Construct a REAL seeded structural trainer after exact phase handoff.
 
@@ -216,6 +217,18 @@ def build_real_pilot_structural_e_phase_v1(
         humanoid_v1 and plan.stage in ADAPTIVE_SPATIAL_STAGES
         and model.cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION"
     )
+    if humanoid_v1 and plan.stage in ADAPTIVE_SPATIAL_STAGES:
+        from .stationary_d_fsq_teacher_export_v1 import bind_stationary_d_fsq_registry_v1
+        d_rows=[row for row in ledger.completed if row.stage=="D_EMBEDDED_MIRA_CODEC"]
+        if len(d_rows)!=1:
+            raise ValueError("RSS_VNEXT_PILOT_E_STATIONARY_D_HANDOFF_REQUIRED")
+        d=d_rows[0]
+        configured["trusted_axis_teacher_registry"]=bind_stationary_d_fsq_registry_v1(
+            axis_registry=configured.get("trusted_axis_teacher_registry"),
+            stationary_registry=stationary_d_fsq_registry,
+            d_handoff_sha256=d.output_checkpoint_sha256,
+            dataset_manifest_sha256=cohort.cohort_sha256,d_step=d.trained_steps,
+        )
     owner=ProductSeededPhaseOwnerPolicyV1.standard(
         plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
     )

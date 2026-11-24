@@ -350,3 +350,46 @@ def test_d_phase_v2_dense_base_replay_does_not_call_final_hierarchy_or_topk(monk
     assert model.mira.spatial_decoder.pair_score[-1].weight.grad.abs().sum()>0
     assert model.mira.codec.latent_head.weight.grad.abs().sum()>0
     assert all(p.grad is None for p in model.mira.tailorrig_hierarchical.parameters())
+
+
+def test_stationary_d_export_updates_only_code_labels_and_binds_e_registry():
+    from models.rss_vnext.stationary_d_fsq_teacher_export_v1 import (
+        derive_stationary_d_fsq_teacher_v1,bind_stationary_d_fsq_registry_v1,
+    )
+    model,batch,registry=_fixture("POINT_QUERY_CROSS_ATTENTION")
+    registry[batch.admission_key]["source_asset_sha256"]="e"*64
+    trainer=_trainer(model,registry)
+    with pytest.raises(ValueError,match="NOT_COMPLETED"):
+        derive_stationary_d_fsq_teacher_v1(
+            trainer=trainer,batch=batch,d_handoff_sha256="f"*64,
+        )
+    trainer.train_step(batch)
+    before={k:v.clone() for k,v in model.state_dict().items()}
+    seq,row=derive_stationary_d_fsq_teacher_v1(
+        trainer=trainer,batch=batch,d_handoff_sha256="f"*64,
+    )
+    seq2,row2=derive_stationary_d_fsq_teacher_v1(
+        trainer=trainer,batch=batch,d_handoff_sha256="f"*64,
+    )
+    torch.testing.assert_close(seq.skin_code_ids,seq2.skin_code_ids)
+    assert row["teacher_sequence_sha256"]==row2["teacher_sequence_sha256"]
+    for name in seq.__dataclass_fields__:
+        if name!="skin_code_ids":
+            torch.testing.assert_close(getattr(seq,name),getattr(batch.axis_teacher_sequence,name))
+    for name,value in model.state_dict().items():
+        torch.testing.assert_close(value,before[name],atol=0,rtol=0)
+    axis={k:row[k] for k in (
+        "source_qualification_key","source_asset_sha256","source_binding_sha256",
+        "teacher_sequence_sha256","mira_codec_state_sha256",
+        "combined_generation_checkpoint_sha256","dataset_manifest_sha256",
+    )}
+    kwargs=dict(axis_registry={"e-axis":axis},
+                stationary_registry={row["source_qualification_key"]:row},
+                d_handoff_sha256="f"*64,dataset_manifest_sha256=DATASET,d_step=1)
+    bound=bind_stationary_d_fsq_registry_v1(**kwargs)
+    assert bound["e-axis"]["stationary_d_fsq_teacher"]==row
+    with pytest.raises(ValueError,match="AXIS_BINDING_DRIFT"):
+        bind_stationary_d_fsq_registry_v1(**{**kwargs,"d_handoff_sha256":"0"*64})
+    with pytest.raises(ValueError,match="AXIS_BINDING_DRIFT"):
+        bind_stationary_d_fsq_registry_v1(**{**kwargs,"axis_registry":{
+            "e-axis":{**axis,"teacher_sequence_sha256":"0"*64}}})

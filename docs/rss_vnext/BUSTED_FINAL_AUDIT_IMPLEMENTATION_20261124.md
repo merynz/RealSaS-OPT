@@ -37,3 +37,17 @@ bound to a single frozen upstream snapshot and exact source geometry/joint
 addresses. E currently consumes fixed admitted token IDs; do not regenerate
 them with changing live H/AXIS. The stationary legacy trainer is not yet
 a native/seeded production teacher builder. No training or release PASS.
+
+## Batch 3 — stationary D target export (AUD-002 partial)
+The actual D launcher can export final source token labels and derived receipts
+from its exact completed handoff state, using only sealed TRAIN examples.
+The actual humanoid E3-E5 launcher requires those receipts and joins them
+with independent AXIS source receipts; the existing checkpoint registry hash
+pins this join. No per-step live E re-tokenization. Source sequence digests
+must be updated consistently by the independent teacher assembly after D.
+
+Limitations: D still uses its legacy reindexed token-mesh codec domain;
+native-domain D fitting and a source-only loader/serialized registry bundle
+remain open. The export returns sequences/rows, not a complete Foundry runner.
+E launch trusts the supplied offline registry, not a cryptographic signature.
+No independent source authorization or real held-out codec quality is minted.

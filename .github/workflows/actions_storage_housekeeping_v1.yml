@@ -11,9 +11,13 @@ on:
       - main
     paths:
       - .github/workflows/actions_storage_housekeeping_v1.yml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
-  actions: write
+  actions: read
 jobs:
   audit:
     if: github.repository == 'merynz/RealSaS-OPT'

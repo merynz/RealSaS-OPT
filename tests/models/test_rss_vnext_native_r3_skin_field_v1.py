@@ -164,7 +164,17 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     # surface vertices in two disconnected shells. No M* receipt is used.
     candidate=net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"]
     memory=net._control_memory(state,net._structural_memory(state,None),candidate)
+    from models.axis.rig_program_model_v6 import RigTokenKindV6
     seq=sequence_two_joints()
+    # The generic fixture intentionally leaves optional JOINT payloads unset.
+    # Geodesic MIRA requires a real rooted skeleton with quantized coordinates.
+    joint_slots=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+    assert joint_slots.numel()==2
+    coord_indices=seq.coord_indices.clone()
+    pointer_a=seq.pointer_a.clone()
+    coord_indices[0,joint_slots]=torch.tensor([[128,120,128],[150,160,128]])
+    pointer_a[0,joint_slots]=torch.tensor([-1,0])
+    seq=replace(seq,coord_indices=coord_indices,pointer_a=pointer_a)
     controls=net.axis(memory,seq)
     teacher,registry=_source(overlap=True)
     kwargs=dict(model=net,state=state,axis_hidden=controls["hidden"],

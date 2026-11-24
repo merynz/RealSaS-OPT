@@ -63,6 +63,8 @@ class TinyDCodecTrainer:
 
 class TinyEStructuralTrainer:
     def __init__(self, step=0):
+        # Legacy resume-only fixture, not component-field training admission.
+        self.model=SimpleNamespace(cfg=SimpleNamespace(component_signed_field_enabled=False))
         self.global_step=step
         self.optimizer=SimpleNamespace(state={})
         self.objective_policy_sha256=OBJECTIVE

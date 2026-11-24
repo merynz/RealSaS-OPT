@@ -154,6 +154,7 @@ def qualify_humanoid_auxiliary_part_bindings_v1(
         "schema":SCHEMA,
         "authority":_AUTHORITY,
         "body_joint_count":body_count,
+        "body_joint_indices":sorted(body_joint_set),
         "part_proposals":accepted,
         "requested_categories":[] if asked is None else list(asked),
         "requested_categories_supported":(

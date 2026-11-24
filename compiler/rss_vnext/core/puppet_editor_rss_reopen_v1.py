@@ -103,12 +103,13 @@ def _edit_state(session: ControllablePuppetSessionV1, base_sha: str, *, attachme
     elif session._mechanics_solver_mode!="FABRIK_V1":
         raise QualificationError("RSS_EDITOR_MECHANICS_SOLVER_MODE_UNSUPPORTED")
     program=session._attachment_program
-    has_mechanical_attachment=bool(session._rigid_socket_activations or session._articulated_root_activations or session._source_pin_activation)
+    has_mechanical_attachment=bool(session._rigid_socket_activations or session._articulated_root_activations or session._source_pin_activation or session._candidate_pin_activation)
     if has_mechanical_attachment and program is None:
         raise QualificationError("RSS_EDITOR_ATTACHMENT_PROGRAM_REQUIRED")
     # Do not silently drop unrepresented physics even before the first tick.
     if session._xpbd_domain is not None or (
         session._xpbd_surface_domain is not None and session._source_pin_activation is None
+        and session._candidate_pin_activation is None
     ):
         raise QualificationError("RSS_EDITOR_UNREPRESENTED_PHYSICS_POLICY")
     if program is not None:
@@ -126,6 +127,7 @@ def _edit_state(session: ControllablePuppetSessionV1, base_sha: str, *, attachme
         or original.composition != actual.composition
         or original.rigid_socket_residuals != actual.rigid_socket_residuals
         or original.articulated_root_residuals != actual.articulated_root_residuals
+        or original.candidate_pin_residuals != actual.candidate_pin_residuals
         or original.xpbd_surface_state != actual.xpbd_surface_state
     ):
         raise QualificationError("RSS_EDITOR_EDIT_ORDER_NONDETERMINISTIC")

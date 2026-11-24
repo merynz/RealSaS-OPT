@@ -135,3 +135,21 @@ def test_measured_objective_requires_real_qualified_support_not_just_scalar():
         measured_e_objectives_v1(result)
     result.eligible_surface_role_points=2
     assert "semantic.roles" in measured_e_objectives_v1(result)
+
+
+def test_optional_runtime_evidence_is_availability_not_neural_exposure():
+    from models.rss_vnext.product_real_pilot_cohort_v1 import non_neural_evidence_coverage_v1
+    from models.rss_vnext.product_e_execution_evidence_v1 import stage_exposure_requirements_v1
+    ids,_,_=fixture()
+    for asset in ids.values():
+        asset.teacher_families=()
+    ids["a"].teacher_families=("SOURCE_SECONDARY_MOTION","SOURCE_MSTAR_GEODESIC")
+    ids["c"].teacher_families=("SOURCE_XPBD_MATERIAL_CONTACT",)
+    ids["d"].teacher_families=("SOURCE_SECONDARY_MOTION",)
+    coverage=non_neural_evidence_coverage_v1(ids)
+    assert coverage["TRAIN"]["SOURCE_SECONDARY_MOTION"]==1
+    assert coverage["VAL"]["SOURCE_XPBD_MATERIAL_CONTACT"]==1
+    assert coverage["TRAIN"]["SOURCE_MSTAR_GEODESIC"]==1
+    assert "UNSEEN_TEST" not in coverage
+    requirements=stage_exposure_requirements_v1("FULL_SHARED_H_FINETUNE")
+    assert not set(coverage["TRAIN"])&set(requirements)

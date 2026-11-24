@@ -38,6 +38,7 @@ from .seeded_pose_consequence_objective_v1 import (
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
 from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
 from .component_part_influence_loss_v1 import component_part_influence_loss_v1
+from .axis_component_part_attention_v1 import qualified_axis_component_part_attention_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
 from .native_spatial_skin_transport_v1 import SourceNativeSpatialSkinTransportV1
 from .native_source_skin_field_v1 import (
@@ -761,7 +762,14 @@ def product_seeded_axis_mira_objective_v1(
             source_skin=teacher.source_candidate_skin
         else:
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_NATIVE_SKIN_SUPPORT_REQUIRED")
-        controls=model.axis(memory,model_sequence)
+        supervise_component_attention=(
+            weights.chain_skin>0 and part_qualified
+            and model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+        )
+        controls=model.axis(
+            memory,model_sequence,
+            **({"return_causal_hidden":True} if supervise_component_attention else {}),
+        )
         skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
             controls["hidden"],controls["skin_code_logits"],model_sequence,
@@ -829,6 +837,22 @@ def product_seeded_axis_mira_objective_v1(
                     part_graph=decode_axis_mechanical_part_graph_v1(seq),
                 )
                 chain_loss=chain_loss+component_part.loss
+                aux_count=sum(
+                    kind=="AUXILIARY"
+                    for kind in model.cfg.humanoid_auxiliary_class_kinds
+                )
+                component_keys=torch.unique(
+                    mesh.vertex_component_ids,sorted=True,
+                ).repeat_interleave(aux_count)
+                grounding=qualified_axis_component_part_attention_loss_v1(
+                    axis=model.axis,memory=memory,
+                    causal_hidden=controls["causal_hidden"],
+                    sequence=model_sequence,
+                    component_key_ids=component_keys,
+                    source_component_ids=component_part.component_ids,
+                    source_component_part_mass=component_part.source_mass,
+                )
+                chain_loss=chain_loss+grounding
             chain_count=chain.eligible_vertex_count
             total=total+weights.chain_skin*chain_loss
         if weights.source_skin>0:

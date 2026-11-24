@@ -395,7 +395,10 @@ class AXISRigProgramModelV6(nn.Module):
         x = x + self.scalar_projection(seq.scalar_params.to(dtype=x.dtype))
         return x
 
-    def forward(self, scene_memory: Tensor, seq: AXISSequenceV6) -> dict[str, Tensor]:
+    def forward(
+        self, scene_memory: Tensor, seq: AXISSequenceV6,
+        *, return_causal_hidden: bool = False,
+    ) -> dict[str, Tensor]:
         if scene_memory.ndim != 3 or scene_memory.shape[-1] != self.config.scene_dim:
             raise ValueError("AXIS_V6_SCENE_MEMORY_SHAPE_DRIFT")
         if scene_memory.shape[0] != seq.kind_ids.shape[0]:
@@ -405,10 +408,14 @@ class AXISRigProgramModelV6(nn.Module):
         mask = torch.full((s, s), float("-inf"), device=x.device, dtype=x.dtype)
         mask = torch.triu(mask, diagonal=1)
         x = self.causal(x, mask=mask, src_key_padding_mask=~seq.attention_mask.to(torch.bool))
+        causal_hidden=x
         scene = self.scene_projection(scene_memory.to(dtype=x.dtype))
         cross, _ = self.scene_cross_attention(x, scene, scene, need_weights=False)
         x = self.cross_norm(x + cross)
-        return self._prediction_heads(x)
+        out=self._prediction_heads(x)
+        if return_causal_hidden:
+            out["causal_hidden"]=causal_hidden
+        return out
 
     def _prediction_heads(self, x: Tensor) -> dict[str, Tensor]:
         """One projection ABI shared by full-prefix training and KV inference."""

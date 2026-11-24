@@ -367,9 +367,27 @@ def execute_rss_vnext_skin_capability_v4(
         raise RuntimeError("RSS_VNEXT_SKIN_V4_OPEN_PIN_PRESENCE_DRIFT")
     if "raw_model_open_pin_candidate" in receipt:
         from .rss_vnext_raw_open_pin_evidence_v1 import compile_raw_open_pin_v1
+        # Reconstruct the socket rows from original CAS, rather than
+        # using the Rig worker's claimed event/face/anchor mapping as input.
+        from .rss_vnext_raw_anchor_face_evidence_v1 import (
+            validate_raw_neural_socket_faces_v1,compile_raw_socket_canonical_surface_proposals_v1,
+        )
+        from .rss_vnext_socket_rest_frame_replay_v1 import replay_socket_rest_frames_v1
+        from models.rss_vnext.candidate_rig_court_v1 import _events
+        raw_socket=receipt["raw_model_socket_face_candidate"]
+        socket_replay=validate_raw_neural_socket_faces_v1(
+            raw_socket,scene=scene,construction_receipt=receipt)
+        surface=compile_raw_socket_canonical_surface_proposals_v1(
+            raw_socket,scene=scene,construction_receipt=receipt,canonical_mesh=mesh)
+        socket_replay["canonical_surface_proposal"]=surface
+        socket_replay["canonical_rest_frame_replay"]=replay_socket_rest_frames_v1(
+            mesh=mesh,rig=rig,surface_proposal=surface,
+            events=_events(tuple(receipt["axis_mira_control_events"])))
+        if socket_replay!=rig_receipt["model_socket_face_replay"]:
+            raise RuntimeError("RSS_VNEXT_SKIN_V4_OPEN_PIN_SOCKET_REPLAY_DRIFT")
         pins=compile_raw_open_pin_v1(receipt["raw_model_open_pin_candidate"],
             scene=scene,receipt=receipt,mesh=mesh,rig=rig,
-            socket_replay=rig_receipt["model_socket_face_replay"])
+            socket_replay=socket_replay)
         if pins!=rig_receipt["model_open_pin_replay"]:
             raise RuntimeError("RSS_VNEXT_SKIN_V4_OPEN_PIN_REPLAY_DRIFT")
     witness["neural_attachment_candidates"]=measure_neural_attachment_candidates_v1(

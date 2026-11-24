@@ -10,6 +10,10 @@ on:
     paths:
       - tools/training/build_private_source_bundle_v1.py
       - .github/workflows/pieta_private_source_bundle_v1.yml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:

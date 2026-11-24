@@ -92,7 +92,8 @@ def qualify_humanoid_auxiliary_part_bindings_v1(
            or (not i and p!=-1) for i,p in enumerate(parents)):
         _reject("JOINT_ANCESTRY")
     by_part:dict[int,set[int]]={}
-    for e in chain_events:
+    membership=[set() for _ in parents]
+    for ordinal,e in enumerate(chain_events):
         part=e.get("pointer_c",-1)
         start=e.get("pointer_a")
         end=e.get("pointer_b")
@@ -110,16 +111,30 @@ def qualify_humanoid_auxiliary_part_bindings_v1(
         else:
             _reject("CHAIN_NONANCESTRAL")
         if part>=0:
+            if part>len(by_part):
+                _reject("NONCAUSAL_PART_ADDRESS")
+            if part in by_part and not by_part[part].intersection(path):
+                _reject("DISCONNECTED_PART_CHAIN")
             by_part.setdefault(part,set()).update(path)
+        tag=("PART",part) if part>=0 else ("UNKNOWN_CHAIN",ordinal)
+        for j in path:
+            membership[j].add(tag)
     # An auxiliary joint emitted without ANY non-UNKNOWN PART cannot be
     # called a working humanoid attachment/appendage. A body-only humanoid
     # is valid with zero CHAIN events; a body+extra-joint rig is not.
     aux_joint_ids=set(range(len(joint_events)))-body_joint_set
     supported=set()
-    for members in by_part.values():
-        supported.update(i for i in members if i not in body_joint_set)
+    for i in aux_joint_ids:
+        tags=membership[i]
+        if len(tags)>1:
+            _reject("AMBIGUOUS_AUXILIARY_PART_OWNER_ABSTAIN")
+        if len(tags)==1 and next(iter(tags))[0]=="PART":
+            supported.add(i)
     if aux_joint_ids and not aux_joint_ids.issubset(supported):
         _reject("UNASSIGNED_AUXILIARY_JOINT_ABSTAIN")
+    # Shared BODY roots are legitimate mechanical attachment ancestry;
+    # a shared AUX joint is not a unique owner. Match neural PART decoder
+    # and canonical skin residual semantics before category aggregation.
     aux_indices=tuple(i for i,k in enumerate(taxonomy_kinds) if k=="AUXILIARY")
     accepted=[]
     for part,members in sorted(by_part.items()):

@@ -18,6 +18,8 @@ MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS = 32_000_000
 MAX_HUMANOID_SKIN_DENSE_BYTES_FP32 = 128_000_000
 MAX_HUMANOID_SKIN_GEODESIC_BYTES_FP64 = 256_000_000
 DEFAULT_VERTEX_CHUNK = 1024
+# Bound SciPy's temporary float64 Dijkstra result, not the final FP32 matrix.
+MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,16 @@ def qualify_humanoid_skin_capacity_v1(*, vertex_count: int, joint_count: int) ->
     ):
         raise ValueError("BUSTED_HUMANOID_SKIN_PAIR_CAPACITY_EXCEEDED")
     return vertex_count * joint_count
+
+
+def geodesic_dijkstra_joint_chunk_v1(*,vertex_count:int,joint_count:int)->int:
+    qualify_humanoid_skin_capacity_v1(
+        vertex_count=vertex_count,joint_count=joint_count,
+    )
+    row_bytes=(vertex_count+joint_count)*8
+    if row_bytes>MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES:
+        raise ValueError("BUSTED_HUMANOID_GEODESIC_SINGLE_ROW_WORKSPACE")
+    return min(joint_count,MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES//row_bytes)
 
 
 def plan_humanoid_skin_capacity_v2(
@@ -88,4 +100,6 @@ __all__ = [
     "HumanoidSkinCapacityPlanV2",
     "plan_humanoid_skin_capacity_v2",
     "qualify_humanoid_skin_capacity_v1",
+    "geodesic_dijkstra_joint_chunk_v1",
+    "MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES",
 ]

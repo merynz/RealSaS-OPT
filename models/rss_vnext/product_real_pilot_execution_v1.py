@@ -370,10 +370,12 @@ def run_source_qualified_pilot_updates_v1(
             raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_LOSS_TENSOR_REQUIRED") from exc
         if not math.isfinite(value):
             raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_NONFINITE_LOSS")
-        reports.append({
-            "source_id":envelope.source_id,"step":current_step,
-            "total_loss":value,
-        })
+        report={"source_id":envelope.source_id,"step":current_step,"total_loss":value}
+        recovery=getattr(result,"component_recovery_reason","")
+        if recovery:
+            report["component_recovery_reason"]=recovery
+            report["indexed_mstar_loss_available"]=False
+        reports.append(report)
     if len(reports)!=max_steps:
         raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_STREAM_EARLY_END")
     return reports

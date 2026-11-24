@@ -191,3 +191,42 @@ def test_pose_and_slr_coverage_are_stage_scoped_not_invented():
     assert "NATIVE_POSE" in b
     assert "SOURCE_GRAPHICS" not in b
     assert "SOURCE_GRAPHICS" in c and "SOURCE_SLR" in c
+
+
+@pytest.mark.parametrize("stage,visual",[
+    ("MSTAR_GEOMETRY_BOOTSTRAP",False),
+    ("IRIS_GEOMETRY_SLR_GRAPHICS",True),
+])
+def test_real_v2_early_e_phases_keep_network_and_only_train_stage_losses(stage,visual):
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
+    from models.rss_vnext.product_real_pilot_structural_launcher_v1 import select_busted_product_e_mode_v2
+    from models.rss_vnext.product_multitask_curriculum_v1 import ProductSeededCurriculumV1
+    cfg=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    assert select_busted_product_e_mode_v2(cfg,None)
+    p,kw=qualify_humanoid_production_e_launch_v1(
+        model_config=cfg,stage=stage,source_trainer_kwargs={},
+        train_teacher_coverage=_coverage(stage),
+    )
+    assert not p.axis_mira.enabled
+    assert not p.training_admission
+    assert bool(kw["product_semantic_weights"].surface_roles)==visual
+    assert bool(kw["product_graphics_rgb_weight"])==visual
+    ProductSeededCurriculumV1(stage).validate(
+        seeded_mode=True,semantic_weights=kw["product_semantic_weights"],
+        axis_mira_weights=kw["product_axis_mira_weights"],
+        graphics_rgb_weight=kw["product_graphics_rgb_weight"],
+        graphics_joint_ray_weight=kw["product_joint_ray_weight"],
+        component_udf_weight=1.,anchor_face_weight=kw["product_anchor_face_weight"],
+    )
+    with pytest.raises(ValueError,match="PROFILE_DRIFT"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=cfg,stage=stage,
+            source_trainer_kwargs={"product_axis_mira_weights":ProductSeededAXISMIRAWeightsV1(axis_program=1.)},
+            train_teacher_coverage=_coverage(stage),
+        )
+    missing=_coverage(stage)
+    missing["NATIVE_MESH"]=0
+    with pytest.raises(ValueError,match="NATIVE_MESH"):
+        qualify_humanoid_production_e_launch_v1(
+            model_config=cfg,stage=stage,source_trainer_kwargs={},train_teacher_coverage=missing,
+        )

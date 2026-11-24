@@ -200,9 +200,18 @@ def _case(monkeypatch):
         open_presentation_roles=cape.keep_roles,
         resolution=(12,12,12),query_chunk=256,
     )
-    def make(*,open_registry=None,policy_override=None,weights=None):
+    def make(*,open_registry=None,policy_override=None,weights=None,bootstrap=False):
+        extra={}
+        if bootstrap:
+            from models.rss_vnext.product_multitask_curriculum_v1 import ProductSeededCurriculumV1
+            from models.rss_vnext.product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1
+            owner=ProductSeededPhaseOwnerPolicyV1.standard("MSTAR_GEOMETRY_BOOTSTRAP")
+            owner.activate_before_optimizer_v1(net)
+            extra=dict(product_curriculum=ProductSeededCurriculumV1(owner.stage),
+                       product_seeded_owner_policy=owner)
         return RSSvNextStructuralTrainer(
-            net,torch.optim.AdamW(net.parameters(),lr=1e-3),
+            net,torch.optim.AdamW((p for p in net.parameters() if p.requires_grad),lr=1e-3),
+            **extra,
             dataset_manifest_sha256="f"*64,
             training_profile="PRODUCT_SEEDED_IRIS_TESSA_V1",
             scene_conditioning_policy="PRODUCT_GENERATED_SIX_VIEW",
@@ -279,3 +288,26 @@ def test_hybrid_open_receipt_changes_checkpoint_policy(monkeypatch,tmp_path):
     forged={**row,"student_slot_ids_as_source_truth":True}
     with pytest.raises(ValueError,match="OBJECTIVE_POLICY_DRIFT"):
         make(open_registry={key:forged}).load_checkpoint(path)
+
+
+
+def test_missing_open_component_e1_still_trains_field_not_fake_mstar(monkeypatch):
+    net,batch,make,_,_=_case(monkeypatch)
+    monkeypatch.setattr(net,"query_component_topology_kind_logits",
+        lambda state:torch.tensor([[[12.,-9.,-9.],[12.,-9.,-9.]]]))
+    trainer=make(bootstrap=True)
+    before=net.component_udf.distance[0].weight.detach().clone()
+    tessa=net.tessa_seeded_head[-1].weight.detach().clone()
+    result=trainer.train_step(batch)
+    assert result.component_recovery_reason=="RSS_VNEXT_HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN"
+    assert result.component_udf_loss is not None
+    assert result.seeded_tessa_loss is None
+    assert result.seeded_tessa_qualified_layer_count==0
+    assert not result.hybrid_open_candidate_product_qualified
+    assert trainer.global_step==1
+    assert not torch.equal(before,net.component_udf.distance[0].weight)
+    assert torch.equal(tessa,net.tessa_seeded_head[-1].weight)
+    assert net.semantic_structure.learned_region_queries.requires_grad
+    assert net.semantic_structure.learned_region_queries.grad is not None
+    with pytest.raises(ValueError,match="HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN"):
+        make().objective(batch)

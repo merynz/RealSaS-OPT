@@ -90,6 +90,14 @@ def admitted_product_task_losses_v1(
     if not isinstance(total, Tensor) or total.numel() != 1:
         raise RuntimeError("RSS_VNEXT_MULTITASK_TOTAL_LOSS_INVALID")
     if result.seeded_tessa_loss is None:
+        if (getattr(result,"component_recovery_reason","")
+            and result.component_udf_loss is not None
+            and type(component_udf_weight) in (float,int)
+            and math.isfinite(component_udf_weight) and component_udf_weight>0
+            and bool(torch.isfinite(total.detach()).all())
+            and bool(torch.allclose(total.detach(),
+                (component_udf_weight*result.component_udf_loss).detach()))):
+            return {"GEOMETRY":component_udf_weight*result.component_udf_loss}
         raise RuntimeError("RSS_VNEXT_MULTITASK_PRODUCT_SEEDED_SOURCE_REQUIRED")
     if any(
         type(weight) not in (int, float) or not math.isfinite(weight)

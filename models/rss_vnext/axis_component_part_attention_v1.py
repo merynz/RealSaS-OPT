@@ -86,3 +86,68 @@ def qualified_axis_component_part_attention_loss_v1(
         # No source-supported PART influence; no invented negatives.
         return by_component.sum()*0.
     return torch.stack(terms).mean()
+
+
+@torch.no_grad()
+def propose_axis_component_part_addresses_v1(
+    *,axis,memory:Tensor,causal_hidden:Tensor,sequence:AXISSequenceV6,
+    component_key_ids:Tensor,vertex_component_ids:Tensor,
+)->dict:
+    """Addressed conditional attention, NOT a calibrated ownership pointer.
+
+    Same causal queries and same trained projection as the native influence
+    loss. Each declared PART receives a distribution across exact M* component
+    identities. Other scene keys are reported separately, not silently treated
+    as source UNKNOWN truth. Empty artist selection yields explicit abstention.
+    """
+    from compiler.rss_vnext.core.rss_vnext_axis_component_part_proposal_v1 import (
+        build_axis_component_part_proposal_v1,
+    )
+    positions=torch.where(
+        sequence.attention_mask[0].bool()
+        & (sequence.kind_ids[0]==int(RigTokenKindV6.CHAIN))
+    )[0]
+    part_ids=sequence.pointer_c[0,positions]
+    components=torch.unique(vertex_component_ids,sorted=True)
+    if (
+        memory.ndim!=3 or memory.shape[0]!=1
+        or causal_hidden.shape[:2]!=sequence.kind_ids.shape
+        or causal_hidden.ndim!=3 or causal_hidden.shape[0]!=1
+        or component_key_ids.ndim!=1 or component_key_ids.dtype!=torch.long
+        or component_key_ids.numel()>=memory.shape[1]
+        or vertex_component_ids.ndim!=1 or vertex_component_ids.dtype!=torch.long
+        or not components.numel()
+        or bool((components<0).any())
+        or any(x.device!=memory.device for x in (
+            causal_hidden,sequence.kind_ids,component_key_ids,vertex_component_ids,
+        ))
+        or (positions.numel() and bool((positions==0).any()))
+        or (component_key_ids.numel() and not torch.equal(
+            torch.unique(component_key_ids,sorted=True),components
+        ))
+        or axis.training
+    ):
+        raise ValueError("RSS_VNEXT_AXIS_COMPONENT_PROPOSAL_DOMAIN")
+    rows=[]
+    declared=torch.unique(part_ids[part_ids>=0],sorted=True)
+    if declared.numel() and component_key_ids.numel():
+        query=causal_hidden[:,positions-1]
+        keys=axis.scene_projection(memory.to(dtype=query.dtype))
+        _,weights=axis.scene_cross_attention(
+            query,keys,keys,need_weights=True,average_attn_weights=True,
+        )
+        weights=weights[0].float()
+        tail=weights[:,-component_key_ids.numel():]
+        compact=(component_key_ids[:,None]==components[None,:]).to(tail.dtype)
+        mass=tail@compact
+        for part in declared.tolist():
+            member=part_ids==part
+            local=mass[member].mean(0)
+            total=local.sum()
+            # Keep absolute attention mass and conditional distribution separate.
+            rows.append((part,local.tolist(),float(total.item())))
+    return build_axis_component_part_proposal_v1(
+        component_ids=components.tolist(),
+        part_ids=declared.tolist(),rows=rows,
+        component_keys_present=bool(component_key_ids.numel()),
+    )

@@ -250,6 +250,20 @@ def execute_rss_vnext_rig_capability_v3(
         "product_revision_minted":False,
         "humanoid_auxiliary_part_bindings":humanoid_part_bindings,
     }
+    component_proposal=evidence.metadata.get("axis_component_part_proposal")
+    if component_proposal is not None:
+        from compiler.rss_vnext.core.rss_vnext_axis_component_part_proposal_v1 import (
+            validate_axis_component_part_proposal_v1,
+        )
+        if cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            raise RuntimeError("RSS_VNEXT_RIG_V3_UNEXPECTED_COMPONENT_PART_PROPOSAL")
+        # Calibrated bridge uses its own candidate source IDs. Preserve
+        # exact validated proposal without guessing canonical component IDs.
+        validate_axis_component_part_proposal_v1(
+            component_proposal,component_ids=evidence.mesh["vertex_components"],
+            control_events=evidence.control_events,
+        )
+        receipt["axis_component_part_proposal"]=component_proposal
     receipt["receipt_hash"] = content_sha256(receipt)
     outputs = [
         _seal(result.canonical_rig,role="canonical_rig",

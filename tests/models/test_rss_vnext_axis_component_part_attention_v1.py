@@ -44,3 +44,49 @@ def test_real_axis_chain_attention_is_causal_differentiable_and_address_equivari
     assert memory.grad[0,2:6].abs().sum()>0
     assert memory.grad[0,6:].abs().sum()==0
     assert target.grad is None
+
+
+def test_free_running_attention_proposal_has_exact_component_addresses():
+    from models.rss_vnext.axis_component_part_attention_v1 import (
+        propose_axis_component_part_addresses_v1,
+    )
+    from compiler.rss_vnext.core.rss_vnext_axis_component_part_proposal_v1 import (
+        validate_axis_component_part_proposal_v1,
+    )
+    from dataclasses import asdict
+    import pytest
+    from compiler.realsas_compiler_core.types import QualificationError
+    axis=AXISRigProgramModelV6(AXISRigProgramConfigV6(
+        scene_dim=8,hidden_dim=8,layers=1,heads=2,max_sequence_length=32,
+    )).eval()
+    events=[
+        RigProgramEventV6(RigTokenKindV6.BOS),
+        RigProgramEventV6(RigTokenKindV6.JOINT),
+        RigProgramEventV6(RigTokenKindV6.CHAIN,pointer_a=0,pointer_b=0,pointer_c=0),
+    ]
+    seq=AXISSequenceV6.from_events(events,device=torch.device("cpu"))
+    memory=torch.randn(1,5,8)
+    with torch.no_grad():
+        out=axis(memory,seq,return_causal_hidden=True)
+    ids=torch.tensor([4,4,9,9])
+    xyz_ids=torch.tensor([4,9,4])
+    def predict(keys):
+        return propose_axis_component_part_addresses_v1(
+            axis=axis,memory=memory,causal_hidden=out["causal_hidden"],
+            sequence=seq,component_key_ids=keys,vertex_component_ids=xyz_ids,
+        )
+    proposal=predict(ids)
+    rows=[{**asdict(ev),"kind":int(ev.kind)} for ev in events]
+    validate_axis_component_part_proposal_v1(
+        proposal,component_ids=xyz_ids.tolist(),control_events=rows,
+    )
+    assert proposal["component_ids"]==[4,9]
+    assert proposal["part_proposals"][0]["component_total_attention"]>0
+    assert not proposal["component_ownership_qualified"]
+    empty=predict(ids[:0])
+    assert empty["part_proposals"][0]["candidate_component_id"] is None
+    assert empty["part_proposals"][0]["component_total_attention"]==0
+    with pytest.raises(QualificationError,match="COMPONENT_ADDRESS"):
+        validate_axis_component_part_proposal_v1(
+            proposal,component_ids=[4,10],control_events=rows,
+        )

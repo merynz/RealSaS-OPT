@@ -239,6 +239,11 @@ def export_inference_evidence_v1(
                 proposal,control_events=serialized_events,
             )
         metadata["humanoid_rig_proposal"]=proposal
+    component_proposal=result.get("axis_component_part_proposal")
+    if component_proposal is not None:
+        if mesh is None or not events:
+            raise ValueError("RSS_VNEXT_EXPORT_COMPONENT_PART_WITHOUT_MESH_RIG")
+        metadata["axis_component_part_proposal"]=component_proposal
     value = RSSvNextInferenceEvidenceIRV1(
         checkpoint_sha256=checkpoint_sha256,
         observed_front_sha256=_source_tensor_digest(original_rgba[0, 0]),

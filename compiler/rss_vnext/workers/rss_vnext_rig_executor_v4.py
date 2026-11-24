@@ -318,6 +318,20 @@ def execute_rss_vnext_rig_capability_v4(
         "product_revision_minted": False,
         "humanoid_auxiliary_part_bindings":humanoid_part_bindings,
     }
+    component_proposal=receipt.get("raw_axis_component_part_proposal")
+    if component_proposal is not None:
+        from compiler.rss_vnext.core.rss_vnext_axis_component_part_proposal_v1 import (
+            bind_axis_component_part_proposal_v1,
+        )
+        if cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            raise RuntimeError("RSS_VNEXT_RIG_V4_UNEXPECTED_COMPONENT_PART_PROPOSAL")
+        provenance["axis_component_part_grounding"]=bind_axis_component_part_proposal_v1(
+            component_proposal,
+            component_ids=scene["tessa_candidate_vertex_components"].tolist(),
+            control_events=receipt["axis_mira_control_events"],
+            canonical_mesh=canonical,
+            source_vertex_ids=tuple("RSSV:%08d"%i for i in range(len(canonical.vertices))),
+        )
     provenance["receipt_hash"] = content_sha256(provenance)
     outputs = [
         _seal(rig, role="canonical_rig",

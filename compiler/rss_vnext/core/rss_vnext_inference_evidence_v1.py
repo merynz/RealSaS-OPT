@@ -432,6 +432,17 @@ def validate_inference_evidence_v1(
         # Envelope V1 is independent of the enclosed rig proposal version.
         # The Rig worker later checks the schema against pinned model config.
         validators[schema](proposal,control_events=value.control_events)
+    if "axis_component_part_proposal" in value.metadata:
+        from compiler.rss_vnext.core.rss_vnext_axis_component_part_proposal_v1 import (
+            validate_axis_component_part_proposal_v1,
+        )
+        if value.mesh_status!="UNQUALIFIED_MESH_CANDIDATE" or not value.control_events:
+            _reject("RSS_VNEXT_COMPONENT_PART_REQUIRES_MESH_RIG")
+        validate_axis_component_part_proposal_v1(
+            value.metadata["axis_component_part_proposal"],
+            component_ids=value.mesh["vertex_components"],
+            control_events=value.control_events,
+        )
     if value.evidence_hash != inference_evidence_hash_v1(value):
         _reject("RSS_VNEXT_EVIDENCE_HASH_DRIFT")
 

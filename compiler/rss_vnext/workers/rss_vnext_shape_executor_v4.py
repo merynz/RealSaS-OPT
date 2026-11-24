@@ -443,6 +443,17 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         else:
             raise RuntimeError("RSS_VNEXT_SHAPE_V4_HUMANOID_ROLE_POLICY_UNKNOWN")
         humanoid_receipt["raw_humanoid_rig_proposal"]=humanoid_proposal
+    component_proposal=proposal.get("axis_component_part_proposal")
+    if component_proposal is not None:
+        from compiler.rss_vnext.core.rss_vnext_axis_component_part_proposal_v1 import (
+            validate_axis_component_part_proposal_v1,
+        )
+        validate_axis_component_part_proposal_v1(
+            component_proposal,
+            component_ids=mesh.vertex_component_ids.detach().cpu().tolist(),
+            control_events=rows,
+        )
+        humanoid_receipt["raw_axis_component_part_proposal"]=component_proposal
     event_bytes = json.dumps(
         rows, sort_keys=True, separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")

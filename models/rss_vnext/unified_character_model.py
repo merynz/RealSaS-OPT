@@ -2085,7 +2085,38 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             seq = AXISSequenceV6.from_events(
                 events, device=memory.device,
             )
-            control_out = self.axis(memory, seq)
+            component_grounding=(
+                self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                and self.humanoid_semantic_auxiliary is not None
+            )
+            control_out = self.axis(
+                memory,seq,
+                **({"return_causal_hidden":True} if component_grounding else {}),
+            )
+            if component_grounding:
+                from .axis_component_part_attention_v1 import (
+                    propose_axis_component_part_addresses_v1,
+                )
+                active_aux_count=sum(
+                    kind=="AUXILIARY" and (
+                        requested_auxiliary_labels is None
+                        or label in requested_auxiliary_labels
+                    ) for label,kind in zip(
+                        self.cfg.humanoid_auxiliary_class_labels,
+                        self.cfg.humanoid_auxiliary_class_kinds,
+                    )
+                )
+                key_ids=torch.unique(
+                    mesh.vertex_component_ids,sorted=True,
+                ).repeat_interleave(active_aux_count)
+                result["axis_component_part_proposal"]=(
+                    propose_axis_component_part_addresses_v1(
+                        axis=self.axis,memory=memory,
+                        causal_hidden=control_out["causal_hidden"],sequence=seq,
+                        component_key_ids=key_ids,
+                        vertex_component_ids=mesh.vertex_component_ids,
+                    )
+                )
             ownership=self._humanoid_auxiliary_joint_semantics_v1(
                 mesh=mesh,axis_hidden=control_out["hidden"],
                 rig_sequence=seq,

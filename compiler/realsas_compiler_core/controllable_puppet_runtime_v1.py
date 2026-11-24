@@ -278,6 +278,7 @@ class ControllablePuppetSessionV1:
         self._source_pin_activation=None
         self._rigid_socket_activations={}
         self._articulated_root_activations={}
+        self._attachment_program=None
 
     def _validate_attachment_activation_edge(self,declaration):
         edges=[p.declaration for p in (*self._rigid_socket_activations.values(),
@@ -307,12 +308,14 @@ class ControllablePuppetSessionV1:
             host_probe=host_probe,auxiliary_probe=auxiliary_probe)
         self._validate_attachment_activation_edge(declaration)
         self._articulated_root_activations[declaration.attachment_id]=prepared
+        self._attachment_program=None
         return prepared
 
     def disable_source_qualified_articulated_root(self,attachment_id:str):
         if attachment_id not in self._articulated_root_activations:
             raise QualificationError("PUPPET_ARTICULATED_ROOT_NOT_ACTIVE")
         del self._articulated_root_activations[attachment_id]
+        self._attachment_program=None
 
     def enable_source_qualified_rigid_socket(self,*,declaration,trusted_contact_registry:Mapping):
         """Explicit runtime activation; never repair or overwrite MIRA skin."""
@@ -324,12 +327,14 @@ class ControllablePuppetSessionV1:
             declaration=declaration,trusted_contact_registry=trusted_contact_registry)
         self._validate_attachment_activation_edge(declaration)
         self._rigid_socket_activations[declaration.attachment_id]=prepared
+        self._attachment_program=None
         return prepared
 
     def disable_source_qualified_rigid_socket(self,attachment_id:str):
         if attachment_id not in self._rigid_socket_activations:
             raise QualificationError("PUPPET_RIGID_SOCKET_NOT_ACTIVE")
         del self._rigid_socket_activations[attachment_id]
+        self._attachment_program=None
 
     @property
     def source_pin_activation(self):
@@ -369,6 +374,7 @@ class ControllablePuppetSessionV1:
         # physics ownership and runs initialization before changing state.
         self.enable_declared_xpbd_surface(activation.domain,policy)
         self._source_pin_activation=activation
+        self._attachment_program=None
         return activation
 
     def enable_declared_xpbd_surface(
@@ -405,12 +411,14 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_policy=policy
         self._xpbd_surface_state=None
         self._source_pin_activation=None
+        self._attachment_program=None
 
     def disable_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_domain=None
         self._xpbd_surface_policy=None
         self._xpbd_surface_state=None
         self._source_pin_activation=None
+        self._attachment_program=None
 
     def reset_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_state=None

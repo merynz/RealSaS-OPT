@@ -73,7 +73,7 @@ def _base_entries(entries: OrderedDict[str, bytes]) -> OrderedDict[str, bytes]:
     return result
 
 
-def _edit_state(session: ControllablePuppetSessionV1, base_sha: str) -> dict:
+def _edit_state(session: ControllablePuppetSessionV1, base_sha: str, *, attachment_context=None) -> dict:
     controls = []
     for control_id, row in sorted(session.control_states.items()):
         if type(row) is not ControlTransformIRV1 or row.canonical_control_id != control_id:
@@ -93,15 +93,26 @@ def _edit_state(session: ControllablePuppetSessionV1, base_sha: str) -> dict:
         "active_attachments": dict(sorted(session.active_attachments.items())),
         "claim": "EDITABLE_CANONICAL_CONSUMER_NOT_PRODUCT_PASS",
     }
+    program=session._attachment_program
+    has_mechanical_attachment=bool(session._rigid_socket_activations or session._articulated_root_activations or session._source_pin_activation)
+    if has_mechanical_attachment and program is None:
+        raise QualificationError("RSS_EDITOR_ATTACHMENT_PROGRAM_REQUIRED")
+    if program is not None:
+        if session._xpbd_domain is not None or (session._xpbd_surface_state is not None and session._xpbd_surface_state.ticks!=0):
+            raise QualificationError("RSS_EDITOR_ATTACHMENT_TEMPORAL_STATE_NOT_SUPPORTED")
+        state["mechanical_attachment_program"]=program
     # Compare real pose and deformed vertex consequences, not only edit inputs.
     # Explicitly normalize control insertion order before computing the witness.
-    restored = _restore_state(session.bundle, state, check_consequence=False)
+    restored = _restore_state(session.bundle, state, check_consequence=False, attachment_context=attachment_context)
     original = session.frame()
     actual = restored.frame()
     if (
         original.pose.joints != actual.pose.joints
         or original.deformed.positions != actual.deformed.positions
         or original.composition != actual.composition
+        or original.rigid_socket_residuals != actual.rigid_socket_residuals
+        or original.articulated_root_residuals != actual.articulated_root_residuals
+        or original.xpbd_surface_state != actual.xpbd_surface_state
     ):
         raise QualificationError("RSS_EDITOR_EDIT_ORDER_NONDETERMINISTIC")
     state["edit_consequence"] = {
@@ -129,7 +140,7 @@ def _typed_numbers(value: Any, n: int, *, positive: bool = False) -> tuple[float
 def _restore_state(
     bundle: ControllablePuppetBundleV1,
     state: Mapping[str, Any],
-    *, check_consequence: bool,
+    *, check_consequence: bool, attachment_context=None,
 ) -> ControllablePuppetSessionV1:
     if (
         type(state) is not dict
@@ -167,6 +178,9 @@ def _restore_state(
             rotation_quat_wxyz=_typed_numbers(row["rotation_quat_wxyz"], 4),
             scale=_typed_numbers(row["scale"], 3, positive=True),
         ))
+    if "mechanical_attachment_program" in state:
+        from .mechanics_attachment_program_v1 import activate_attachment_program_v1
+        activate_attachment_program_v1(session,state["mechanical_attachment_program"],context=attachment_context)
     if check_consequence:
         result = session.frame()
         witness = state.get("edit_consequence")
@@ -182,7 +196,7 @@ def _restore_state(
 
 def write_edited_rss_v1(
     session: ControllablePuppetSessionV1,
-    *, source_path: Path, destination_path: Path,
+    *, source_path: Path, destination_path: Path, attachment_context=None,
 ) -> dict[str, str | int | bool]:
     """Persist edits as an overlay without modifying any existing .rss entry."""
     source_path, destination_path = Path(source_path), Path(destination_path)
@@ -194,7 +208,7 @@ def write_edited_rss_v1(
         raise QualificationError("RSS_EDITOR_SOURCE_DESTINATION_INVALID")
     base = _base_entries(read_rss_v2(source_path))
     fingerprint = sha256(_entry_bytes(base)).hexdigest()
-    state = _edit_state(session, fingerprint)
+    state = _edit_state(session, fingerprint, attachment_context=attachment_context)
     raw = _json_bytes(state)
     if len(raw) > MAX_EDITOR_STATE_BYTES:
         raise QualificationError("RSS_EDITOR_STATE_SIZE_LIMIT")
@@ -212,7 +226,7 @@ def write_edited_rss_v1(
 
 
 def reopen_edited_rss_v1(
-    path: Path, bundle: ControllablePuppetBundleV1,
+    path: Path, bundle: ControllablePuppetBundleV1, *, attachment_context=None,
 ) -> ControllablePuppetSessionV1:
     path = Path(path)
     if path.suffix.lower() != ".rss":
@@ -239,7 +253,7 @@ def reopen_edited_rss_v1(
         or body != _json_bytes(state)
     ):
         raise QualificationError("RSS_EDITOR_STATE_HASH_OR_CANONICAL_BYTES_DRIFT")
-    return _restore_state(bundle, state, check_consequence=True)
+    return _restore_state(bundle, state, check_consequence=True, attachment_context=attachment_context)
 
 
 __all__ = [

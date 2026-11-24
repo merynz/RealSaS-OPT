@@ -229,3 +229,18 @@ Adds toy optimizer equivalence and malformed window regression; full
 repository/GPU tests not executed. Extra gradient buffer costs memory;
 no claim of lower peak for single large asset. Persistent complete trace,
 Python/NumPy RNG and external sampler state still open.
+
+## Batch 6g — managed E sampler, persistent trace and host RNG
+Optional managed_sampler_seed pins deterministic hash-ordered TRAIN epochs
+and per-cursor loader seeds. Managed executor consumes lazy source batches,
+checks exact cohort, persists each completed microbatch row within the same
+optimizer checkpoint, and writes step-addressed checkpoint/sidecar pairs.
+No split reassignment. Resume verifies trace length/window/cursor and
+rebuilds the exact source prefix before continuing. VAL checks the actual
+saved trace, not a caller-substituted history. Python and legacy NumPy
+global RNG are serialized as weights-only-safe primitives and restored
+alongside Torch CPU/CUDA state. Earlier checkpoints are retained.
+External loader must implement deterministic load_batch(asset, seed);
+worker state, NumPy Generator instances, CUDA kernel determinism and
+bitwise replay across hardware are not certified. Managed mode is opt-in,
+default legacy stream remains. Added RNG/sampler tests, not executed.

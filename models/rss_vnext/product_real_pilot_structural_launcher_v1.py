@@ -62,12 +62,17 @@ class PilotStructuralEPhasePlanV1:
     cagrad_conflict_aversion:float=0.5
     structural_precision_mode:str="FP32"
     gradient_accumulation_steps:int=1
+    managed_sampler_seed:int|None=None
 
     def validate(self)->None:
         if (type(self.gradient_accumulation_steps) is not int
             or not 1<=self.gradient_accumulation_steps<=32
             or (self.gradient_accumulation_steps>1 and self.gradient_mode!="WEIGHTED_SUM")):
             raise ValueError("RSS_VNEXT_PILOT_E_ACCUMULATION_POLICY")
+        if self.managed_sampler_seed is not None and (
+            type(self.managed_sampler_seed) is not int or not 0<=self.managed_sampler_seed<2**63
+        ):
+            raise ValueError("RSS_VNEXT_MANAGED_E_SAMPLER_POLICY")
         from .structural_precision_policy_v1 import MODES as PRECISION_MODES
         if (
             type(self.structural_precision_mode) is not str
@@ -202,7 +207,7 @@ def build_real_pilot_structural_e_phase_v1(
         "dataset_manifest_sha256","training_profile",
         "scene_conditioning_policy","axis_training_policy",
         "product_seeded_owner_policy","product_curriculum",
-        "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps",
+        "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps","managed_sampler_seed",
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
@@ -278,6 +283,7 @@ def build_real_pilot_structural_e_phase_v1(
         product_gradient_route_policy=grad_policy,
         structural_precision_mode=plan.structural_precision_mode,
         gradient_accumulation_steps=plan.gradient_accumulation_steps,
+        managed_sampler_seed=plan.managed_sampler_seed,
         **configured,
     )
     imported=trainer.import_phase_handoff(
@@ -362,6 +368,12 @@ def export_real_pilot_structural_e_handoff_v1(
     if phase.trainer.global_step!=phase.plan.planned_optimizer_steps:
         raise RuntimeError("RSS_VNEXT_PILOT_E_UNFINISHED_PHASE_HANDOFF")
     phase.trainer._assert_accumulation_boundary_v1()
+    if phase.plan.managed_sampler_seed is not None:
+        from .structural_resume_state_v1 import validate_managed_progress_v1
+        validate_managed_progress_v1(phase.trainer.managed_progress,
+            seed=phase.plan.managed_sampler_seed,step=phase.trainer.global_step,
+            k=phase.plan.gradient_accumulation_steps,
+            cursor=phase.trainer.global_step*phase.plan.gradient_accumulation_steps)
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
 
 
@@ -395,6 +407,14 @@ def evaluate_real_pilot_structural_validation_v1(
         or any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
                for x in source_index.values() if x.split in ("TRAIN","VAL"))):
         raise ValueError("RSS_VNEXT_E1_VALIDATION_NOT_ADMITTED")
+    if phase.plan.managed_sampler_seed is not None:
+        from .structural_resume_state_v1 import validate_managed_progress_v1,verify_managed_source_prefix_v1
+        validate_managed_progress_v1(t.managed_progress,seed=phase.plan.managed_sampler_seed,
+            step=t.global_step,k=phase.plan.gradient_accumulation_steps,
+            cursor=t.global_step*phase.plan.gradient_accumulation_steps)
+        if train_rows!=t.managed_progress["rows"]:
+            raise ValueError("RSS_VNEXT_MANAGED_E_VALIDATION_TRACE_DRIFT")
+        verify_managed_source_prefix_v1(train_rows,source_index,seed=phase.plan.managed_sampler_seed)
     digest=_file_digest(handoff_path)
     state_sha=_model_state_digest(dict(t.model.state_dict()))
     payload=torch.load(handoff_path,map_location="cpu",weights_only=True)
@@ -475,6 +495,8 @@ def execute_real_pilot_structural_e_phase_v1(
     resume_sampler_cursor:int|None=None,
 )->list[dict[str,object]]:
     """Runs actual PyTorch optimizer steps, but ONLY on user's TRAIN split."""
+    if phase.plan.managed_sampler_seed is not None:
+        raise ValueError("RSS_VNEXT_MANAGED_E_USE_MANAGED_EXECUTOR")
     current=phase.trainer.global_step
     if (
         phase.source_cohort_sha256!=cohort.cohort_sha256
@@ -497,6 +519,78 @@ def execute_real_pilot_structural_e_phase_v1(
     return outcome
 
 
+def execute_managed_real_pilot_structural_e_v1(
+    phase:PreparedPilotStructuralPhaseV1,*,source_index:Mapping[str,RealPilotAssetV1],
+    cohort:RealPilotCohortReceiptV1,load_batch,checkpoint_directory:str|Path,
+    checkpoint_every_steps:int=100,max_steps:int|None=None,
+)->list[dict]:
+    """Own the source order, resume cursor and measured trace for E.
+
+    load_batch(asset, loader_seed) returns an actual independently admitted
+    batch. No random worker/augmentation state is inferred or certified.
+    Each checkpoint uses a new step-addressed file, leaving earlier pairs
+    intact if a later write is interrupted.
+    """
+    from .structural_resume_state_v1 import (
+        train_epoch_order_v1,loader_seed_v1,validate_managed_progress_v1,
+        verify_managed_source_prefix_v1,
+    )
+    from .product_real_pilot_cohort_v1 import qualify_real_pilot_cohort_v1
+    t=phase.trainer
+    seed=phase.plan.managed_sampler_seed
+    k=phase.plan.gradient_accumulation_steps
+    current=t.global_step
+    if (seed is None or not callable(load_batch)
+        or phase.source_cohort_sha256!=cohort.cohort_sha256
+        or not cohort.source_evidence_bytes_verified
+        or any(type(v) is not RealPilotAssetV1 or i!=v.source_id for i,v in source_index.items())
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256!=cohort.cohort_sha256
+        or type(checkpoint_every_steps) is not int or checkpoint_every_steps<1
+        or not 0<=current<phase.plan.planned_optimizer_steps):
+        raise ValueError("RSS_VNEXT_MANAGED_E_EXECUTION_POLICY")
+    remaining=phase.plan.planned_optimizer_steps-current
+    count=remaining if max_steps is None else max_steps
+    if type(count) is not int or not 1<=count<=remaining:
+        raise ValueError("RSS_VNEXT_MANAGED_E_STEP_BUDGET")
+    cursor=current*k
+    validate_managed_progress_v1(t.managed_progress,seed=seed,step=current,k=k,cursor=cursor)
+    rows=t.managed_progress["rows"]
+    verify_managed_source_prefix_v1(rows,source_index,seed=seed)
+    directory=Path(checkpoint_directory)
+    directory.mkdir(parents=True,exist_ok=True)
+    def examples():
+        order=()
+        for i in range(cursor,cursor+count*k):
+            if not order or i%len(order)==0:
+                n=cohort.train_assets
+                order=train_epoch_order_v1(source_index,seed=seed,epoch=i//n)
+            asset=source_index[order[i%len(order)]]
+            batch=load_batch(asset,loader_seed_v1(seed,i,asset.source_id))
+            yield RealPilotTrainingEnvelopeV1(asset.source_id,asset.source_asset_sha256,batch)
+    def save():
+        path=directory/("E_%s_step_%09d.pt"%(phase.stage,t.global_step))
+        if path.exists() or path.is_symlink() or Path(str(path)+".pilot-resume.json").exists():
+            raise FileExistsError("RSS_VNEXT_MANAGED_E_CHECKPOINT_EXISTS:"+str(path))
+        save_real_pilot_structural_e_resume_v1(phase,checkpoint_path=path,sampler_cursor=len(rows))
+    def record(window):
+        start=len(rows)
+        for i,row in enumerate(window,start):
+            rows.append({**row,"sampler_cursor":i,
+                         "loader_seed":loader_seed_v1(seed,i,row["source_id"])})
+        if len(rows)!=t.global_step*k:
+            raise RuntimeError("RSS_VNEXT_MANAGED_E_TRACE_STEP_DRIFT")
+        if t.global_step%checkpoint_every_steps==0 or t.global_step==current+count:
+            save()
+    try:
+        run_source_qualified_pilot_updates_v1(trainer=t,staged_examples=examples(),
+            source_index=source_index,cohort=cohort,max_steps=count,
+            on_completed_window=record,retain_reports=False)
+    except BaseException:
+        t._accumulation_failed=True
+        raise
+    return list(rows)
+
+
 __all__=[
     "TRAINING_PROFILE","STAGE_KINDS",
     "activate_real_pilot_e_training_mode_v1",
@@ -504,6 +598,7 @@ __all__=[
     "PreparedPilotStructuralPhaseV1",
     "build_real_pilot_structural_e_phase_v1",
     "execute_real_pilot_structural_e_phase_v1",
+    "execute_managed_real_pilot_structural_e_v1",
     "evaluate_real_pilot_e1_validation_v1",
     "evaluate_real_pilot_structural_validation_v1",
     "save_real_pilot_structural_e_resume_v1",

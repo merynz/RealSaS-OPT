@@ -594,6 +594,7 @@ class RSSvNextStructuralTrainer:
         allow_sparse_qualified_source_batches: bool = False,
         structural_precision_mode: str = "FP32",
         gradient_accumulation_steps: int = 1,
+        managed_sampler_seed: int | None = None,
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -626,6 +627,15 @@ class RSSvNextStructuralTrainer:
         self.gradient_accumulation_steps=gradient_accumulation_steps
         self._accumulation_in_progress=False
         self._accumulation_failed=False
+        if managed_sampler_seed is not None and (
+            type(managed_sampler_seed) is not int or not 0<=managed_sampler_seed<2**63
+            or not seeded_mode or not model.cfg.component_signed_field_enabled
+        ):
+            raise ValueError("RSS_VNEXT_MANAGED_E_SAMPLER_POLICY")
+        self.managed_sampler_seed=managed_sampler_seed
+        from .structural_resume_state_v1 import SCHEMA as MANAGED_SCHEMA
+        self.managed_progress=(None if managed_sampler_seed is None else
+            {"schema":MANAGED_SCHEMA,"seed":managed_sampler_seed,"rows":[]})
         if not isinstance(product_curriculum, ProductSeededCurriculumV1):
             raise ValueError("RSS_VNEXT_CURRICULUM_POLICY_INVALID")
         product_gradient_route_policy.validate()
@@ -1203,6 +1213,9 @@ class RSSvNextStructuralTrainer:
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
                 "accumulation_contract":"EQUAL_ASSET_WEIGHTED_SUM_MICRO_OWNER_V1"}
                if self.gradient_accumulation_steps>1 else {}),
+            **({"managed_sampler_seed":self.managed_sampler_seed,
+                "managed_sampler_contract":"HASH_EPOCH_ORDER_HOST_RNG_V1"}
+               if self.managed_sampler_seed is not None else {}),
             **({
                 "seeded_tessa_policy_sha256":
                     self.seeded_tessa_driver.policy_sha256,
@@ -4633,6 +4646,10 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_E_ACCUMULATION_CURSOR_DRIFT")
         if sampler_cursor < 0:
             raise ValueError("RSS_VNEXT_TRAIN_SAMPLER_CURSOR_INVALID")
+        from .structural_resume_state_v1 import capture_host_rng_v1,validate_managed_progress_v1
+        if self.managed_sampler_seed is not None:
+            validate_managed_progress_v1(self.managed_progress,seed=self.managed_sampler_seed,
+                step=self.global_step,k=self.gradient_accumulation_steps,cursor=sampler_cursor)
         self._assert_optimizer_ownership()
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -4691,6 +4708,9 @@ class RSSvNextStructuralTrainer:
             "sampler_cursor": int(sampler_cursor),
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
+            "host_rng":capture_host_rng_v1(),
+            **({"managed_progress":self.managed_progress}
+               if self.managed_sampler_seed is not None else {}),
             "torch_cpu_rng": torch.get_rng_state(),
             "torch_cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
         }
@@ -4795,12 +4815,24 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_PROGRESS_INVALID")
         if self.gradient_accumulation_steps>1 and data["sampler_cursor"]!=data["global_step"]*self.gradient_accumulation_steps:
             raise ValueError("RSS_VNEXT_E_ACCUMULATION_CURSOR_DRIFT")
+        from .structural_resume_state_v1 import validate_host_rng_v1,restore_host_rng_v1,validate_managed_progress_v1
+        if self.managed_sampler_seed is not None:
+            validate_managed_progress_v1(data.get("managed_progress"),seed=self.managed_sampler_seed,
+                step=data["global_step"],k=self.gradient_accumulation_steps,cursor=data["sampler_cursor"])
+            if "host_rng" not in data:
+                raise ValueError("RSS_VNEXT_MANAGED_E_HOST_RNG_REQUIRED")
+        if "host_rng" in data:
+            validate_host_rng_v1(data["host_rng"])
         self.model.load_state_dict(data["model"], strict=True)
         self.optimizer.load_state_dict(data["optimizer"])
         self.global_step = int(data["global_step"])
         torch.set_rng_state(data["torch_cpu_rng"])
         if torch.cuda.is_available() and data.get("torch_cuda_rng"):
             torch.cuda.set_rng_state_all(data["torch_cuda_rng"])
+        if "host_rng" in data:
+            restore_host_rng_v1(data["host_rng"])
+        if self.managed_sampler_seed is not None:
+            self.managed_progress=data["managed_progress"]
         return int(data["sampler_cursor"])
 
 

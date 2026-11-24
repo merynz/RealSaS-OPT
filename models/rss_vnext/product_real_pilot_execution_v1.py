@@ -304,6 +304,8 @@ def run_source_qualified_pilot_updates_v1(
     source_index:Mapping[str,RealPilotAssetV1],
     cohort:RealPilotCohortReceiptV1,
     max_steps:int,
+    on_completed_window=None,
+    retain_reports:bool=True,
 ) -> list[dict[str,object]]:
     """Execute actual trainer train_step; never train VAL or UNSEEN_TEST.
 
@@ -396,6 +398,8 @@ def run_source_qualified_pilot_updates_v1(
                 raise RuntimeError("RSS_VNEXT_E_MEASURED_GRADIENT_NONFINITE")
         return report
 
+    if (on_completed_window is not None and not callable(on_completed_window)) or type(retain_reports) is not bool:
+        raise ValueError("RSS_VNEXT_PILOT_WINDOW_OBSERVER")
     reports=[]
     iterator=iter(staged_examples)
     for _ in range(max_steps):
@@ -436,7 +440,10 @@ def run_source_qualified_pilot_updates_v1(
         current_step=getattr(trainer,"global_step",getattr(trainer,"step",None))
         if type(current_step) is not int or current_step!=previous_step+1:
             raise RuntimeError("RSS_VNEXT_PILOT_TRAINER_OPTIMIZER_STEP_NOT_RECORDED")
-        reports.extend(window)
+        if on_completed_window is not None:
+            on_completed_window(window)
+        if retain_reports:
+            reports.extend(window)
     return reports
 
 

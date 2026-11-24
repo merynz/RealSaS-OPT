@@ -108,6 +108,29 @@ def decode_axis_mechanical_part_graph_v1(
     )
 
 
+def declared_joint_part_ids_v1(graph:AXISMechanicalPartGraphV1)->Tensor:
+    """Actual declared PART addresses, not MIRA fallback group ordinals."""
+    groups=graph.joint_group_ids
+    if len(graph.part_by_chain)!=len(graph.chain_paths):
+        raise ValueError("BUSTED_HUMANOID_PART_CHAIN_ADDRESS_DRIFT")
+    membership=[set() for _ in range(groups.numel())]
+    for ordinal,(part,path) in enumerate(zip(
+        graph.part_by_chain,graph.chain_paths,
+    )):
+        if (type(part) is not int or part < -1
+            or part>=graph.declared_part_count
+            or not path
+            or any(type(j) is not int or not 0<=j<len(membership) for j in path)):
+            raise ValueError("BUSTED_HUMANOID_PART_CHAIN_ADDRESS_DRIFT")
+        tag=("PART",part) if part>=0 else ("UNKNOWN_CHAIN",ordinal)
+        for j in path:
+            membership[j].add(tag)
+    return torch.tensor([
+        next(iter(m))[1] if len(m)==1 and next(iter(m))[0]=="PART" else -1
+        for m in membership
+    ],device=groups.device,dtype=torch.long)
+
+
 def candidate_axis_part_pointer_choices_v1(
     *, parents:Sequence[int],
     existing_chains:Sequence[tuple[int,int,int]],
@@ -158,5 +181,6 @@ def candidate_axis_part_pointer_choices_v1(
 __all__=[
     "AXISMechanicalPartGraphV1",
     "decode_axis_mechanical_part_graph_v1",
+    "declared_joint_part_ids_v1",
     "candidate_axis_part_pointer_choices_v1",
 ]

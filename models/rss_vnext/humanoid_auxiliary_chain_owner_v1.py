@@ -14,7 +14,9 @@ import torch
 from torch import Tensor
 import torch.nn.functional as F
 
-from .axis_mechanical_part_graph_v1 import AXISMechanicalPartGraphV1
+from .axis_mechanical_part_graph_v1 import (
+    AXISMechanicalPartGraphV1, declared_joint_part_ids_v1,
+)
 
 
 @dataclass(frozen=True)
@@ -81,24 +83,7 @@ def qualified_humanoid_part_category_loss_v1(
     # joint_group_ids also contains separate UNKNOWN_CHAIN groups for
     # MIRA. These are not declared PART identities for semantic supervision.
     # Resolve actual causal part membership, including ambiguous shared roots.
-    if len(part_graph.part_by_chain)!=len(part_graph.chain_paths):
-        raise ValueError("BUSTED_HUMANOID_PART_CHAIN_ADDRESS_DRIFT")
-    membership=[set() for _ in range(category_logits.shape[1])]
-    for ordinal,(part,path) in enumerate(zip(
-        part_graph.part_by_chain,part_graph.chain_paths,
-    )):
-        if (type(part) is not int or part < -1
-            or part>=part_graph.declared_part_count
-            or not path
-            or any(type(j) is not int or not 0<=j<len(membership) for j in path)):
-            raise ValueError("BUSTED_HUMANOID_PART_CHAIN_ADDRESS_DRIFT")
-        tag=("PART",part) if part>=0 else ("UNKNOWN_CHAIN",ordinal)
-        for j in path:
-            membership[j].add(tag)
-    actual_part=torch.tensor([
-        next(iter(m))[1] if len(m)==1 and next(iter(m))[0]=="PART" else -1
-        for m in membership
-    ],device=groups.device,dtype=torch.long)
+    actual_part=declared_joint_part_ids_v1(part_graph)
     if bool((actual_part[qualified]<0).any()):
         raise ValueError("BUSTED_HUMANOID_PART_UNDECLARED_AUX_JOINT")
     terms=[]

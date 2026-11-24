@@ -196,3 +196,19 @@ preserving separate gradient semantics. Added regression for logits and
 gradient equivalence and mutation-sensitive cache invalidation. No change
 to AMP, pair limit or dense output ABI. Tests in repository not yet run;
 GPU fit remains unverified.
+
+## Batch 6e — narrow opt-in CUDA BF16 spatial policy (AUD-009/035 partial)
+The real E phase plan owns an explicit structural_precision_mode. Default
+FP32 is unchanged; CUDA_BF16_SPATIAL_ATTENTION_PAIR_V1 is accepted only for
+E3-E5 and native BF16 CUDA hardware with FP32 spatial parameters. The
+trainer enters an objective-local context, and spatial chunk closures
+capture the setting for checkpoint recomputation after the scope exits.
+Only spatial attention and pair MLP autocast; pair inputs, returned logits,
+mask/simplex and hierarchy remain FP32. D and held-out evaluator/Compiler
+remain FP32. No global AMP, FP16 GradScaler, automatic hardware fallback,
+or parameter casting. Objective/plan digests distinguish the new mode.
+CUDA regression added (finite, simplex, approximate forward/backward parity
+after scope exit), not executed. Local runtime is CPU-only. BF16 tolerance
+is an initial engineering test, not a quality certificate; no production
+default promotion until real GPU measurements. Gradient accumulation,
+whole-character preflight and persistent training traces remain open.

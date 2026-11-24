@@ -60,8 +60,18 @@ class PilotStructuralEPhasePlanV1:
     gradient_mode:str="WEIGHTED_SUM"
     gradient_projection_strength:float=0.5
     cagrad_conflict_aversion:float=0.5
+    structural_precision_mode:str="FP32"
 
     def validate(self)->None:
+        from .structural_precision_policy_v1 import MODES as PRECISION_MODES
+        if (
+            type(self.structural_precision_mode) is not str
+            or self.structural_precision_mode not in PRECISION_MODES
+            or (self.structural_precision_mode!="FP32" and self.stage not in (
+                "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE",
+            ))
+        ):
+            raise ValueError("RSS_VNEXT_PILOT_E_PRECISION_POLICY")
         if (
             self.stage not in PHASES
             or type(self.planned_optimizer_steps) is not int
@@ -187,7 +197,7 @@ def build_real_pilot_structural_e_phase_v1(
         "dataset_manifest_sha256","training_profile",
         "scene_conditioning_policy","axis_training_policy",
         "product_seeded_owner_policy","product_curriculum",
-        "product_gradient_route_policy",
+        "product_gradient_route_policy","structural_precision_mode",
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")
@@ -236,6 +246,8 @@ def build_real_pilot_structural_e_phase_v1(
     owner=ProductSeededPhaseOwnerPolicyV1.standard(
         plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
     )
+    from .structural_precision_policy_v1 import validate_structural_precision_v1
+    validate_structural_precision_v1(plan.structural_precision_mode,model)
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)
     optimizer=torch.optim.AdamW(
@@ -259,6 +271,7 @@ def build_real_pilot_structural_e_phase_v1(
         product_seeded_owner_policy=owner,
         product_curriculum=ProductSeededCurriculumV1(plan.stage),
         product_gradient_route_policy=grad_policy,
+        structural_precision_mode=plan.structural_precision_mode,
         **configured,
     )
     imported=trainer.import_phase_handoff(

@@ -592,6 +592,7 @@ class RSSvNextStructuralTrainer:
         product_axis_mira_weights: ProductSeededAXISMIRAWeightsV1 = ProductSeededAXISMIRAWeightsV1(),
         product_anchor_face_weight: float = 0.0,
         allow_sparse_qualified_source_batches: bool = False,
+        structural_precision_mode: str = "FP32",
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -609,6 +610,11 @@ class RSSvNextStructuralTrainer:
         ):
             raise ValueError("RSS_VNEXT_TRAIN_UNKNOWN_GEOMETRY_PROFILE")
         seeded_mode = training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1"
+        from .structural_precision_policy_v1 import validate_structural_precision_v1
+        if structural_precision_mode!="FP32" and not seeded_mode:
+            raise ValueError("RSS_VNEXT_STRUCTURAL_PRECISION_SEEDED_ONLY")
+        validate_structural_precision_v1(structural_precision_mode,model)
+        self.structural_precision_mode=structural_precision_mode
         if not isinstance(product_curriculum, ProductSeededCurriculumV1):
             raise ValueError("RSS_VNEXT_CURRICULUM_POLICY_INVALID")
         product_gradient_route_policy.validate()
@@ -1181,6 +1187,8 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"structural_precision_mode":self.structural_precision_mode}
+               if self.structural_precision_mode!="FP32" else {}),
             **({
                 "seeded_tessa_policy_sha256":
                     self.seeded_tessa_driver.policy_sha256,
@@ -4321,7 +4329,9 @@ class RSSvNextStructuralTrainer:
             if not parameter.requires_grad:
                 parameter.grad = None
         self.optimizer.zero_grad(set_to_none=True)
-        result = self.objective(batch)
+        from .structural_precision_policy_v1 import structural_precision_scope_v1
+        with structural_precision_scope_v1(self.structural_precision_mode):
+            result = self.objective(batch)
         if self.phase_contract is not None:
             self.phase_contract.assert_qualified_result(result, weights=self.weights)
         if (

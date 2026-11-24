@@ -448,3 +448,14 @@ program staging and Python .rss static replay preserve candidate authority.
 One surface domain, strict rigid host only, no automatic selection,
 no dynamic .rss state persistence or full ProductProof. Regression tests
 added; no hosted CI run.
+
+
+## Batch 11a — PR #693 static integration audit
+Correct missing-module import in RSS overlay test (active home is
+compiler/rss_vnext/core). Surface/secondary state restoration requires
+exact reconstructed state and a staged complete session frame before
+committing. Regression rejects a rehashed incorrect kinematic pin.
+Skin V4 pin replay reconstructs socket faces and rest frames from original
+scene CAS and AXIS events rather than trusting Rig receipt's mapping.
+No changes to trainer weights, dataset, CI triggers or main. Full tests
+not executed; PR remains draft pending exact-head admission and budget.

@@ -791,3 +791,43 @@ def test_rss_neural_carrier_raw_bfloat16_bits_survive_losslessly():
     restored = _tensor_from_array("subexpert_H", array, dtype)
     assert restored.dtype == torch.bfloat16
     assert torch.equal(restored, b)
+
+
+def test_calibrated_evidence_envelope_accepts_v2_role_graph_not_legacy_prefix():
+    from dataclasses import asdict
+    from models.axis.rig_program_model_v6 import RigProgramEventV6,RigTokenKindV6
+    from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import (
+        SCHEMA,AUTHORITY,
+    )
+    events=[]
+    for parent,role in ((-1,0),(0,-1),(0,-1),(2,1)):
+        event=asdict(RigProgramEventV6(
+            RigTokenKindV6.JOINT,pointer_a=parent,pointer_b=role,
+        ))
+        event["kind"]=int(event["kind"])
+        events.append(event)
+    proposal={
+        "schema":SCHEMA,"authority":AUTHORITY,
+        "body_template_sha256":"a"*64,
+        "body_role_joint_indices":[0,3],
+        "body_role_template_parents":[-1,0],
+        "body_joint_indices":[0,2,3],"body_joint_count":3,
+        "joint_count":4,"taxonomy_sha256":"b"*64,
+        "joint_category_logits":[[0.,0.,0.]]*4,
+        "artist_requested_categories":None,
+        "source_semantic_authority":False,
+        "attachment_physics_authority":False,
+    }
+    def seal(p):
+        return seal_inference_evidence_v1(_candidate(
+            control_events=tuple(events),
+            metadata={"humanoid_rig_proposal":p},
+        ))
+    value=seal(proposal)
+    validate_inference_evidence_v1(value)
+    assert value.metadata["humanoid_rig_proposal"]["body_joint_indices"]==[0,2,3]
+    assert value.qualification_status=="UNQUALIFIED_NEURAL_PROPOSAL_ONLY"
+    with pytest.raises(QualificationError,match="REPLAY_DRIFT"):
+        seal({**proposal,"body_joint_indices":[0,1,2]})
+    with pytest.raises(QualificationError,match="HUMANOID_RIG_SCHEMA"):
+        seal({**proposal,"schema":"UNKNOWN"})

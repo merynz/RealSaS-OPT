@@ -652,6 +652,9 @@ def execute_rss_vnext_shape_capability_v4(
     goal=request.get("goal_parameters") or {}
     if type(goal) is not dict:
         raise ValueError("BUSTED_HUMANOID_STUDIO_GOAL_DOMAIN")
+    emit_pin=goal.get("emit_open_pin_candidate",False)
+    if type(emit_pin) is not bool:
+        raise ValueError("RSS_VNEXT_SHAPE_V4_OPEN_PIN_REQUEST_DOMAIN")
     requested=goal.get("requested_auxiliary_labels")
     if requested is not None:
         allowed={
@@ -676,6 +679,7 @@ def execute_rss_vnext_shape_capability_v4(
         max_topology_tokens=metadata.get("maximum_new_tokens"),
         hybrid_open_policy=hybrid_open_policy,
         hybrid_signed_layer=hybrid_signed_layer,
+        **({"emit_open_pin_candidate":True} if emit_pin else {}),
         **({"requested_auxiliary_labels":requested}
            if requested is not None else {}),
     )
@@ -790,6 +794,11 @@ def execute_rss_vnext_shape_capability_v4(
         **axis_receipt,
         "raw_model_socket_face_candidate": anchor_face_candidate,
     }
+    if emit_pin:
+        from .rss_vnext_raw_open_pin_evidence_v1 import encode_raw_open_pin_v1
+        receipt["raw_model_open_pin_candidate"]=encode_raw_open_pin_v1(
+            proposal,scene_content_sha256=scene_ref["content_sha256"],
+            checkpoint_sha256=checkpoint["content_sha256"])
     receipt_ref = _cas_ref(
         (json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
          + "\n").encode(),

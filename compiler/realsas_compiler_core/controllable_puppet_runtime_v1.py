@@ -222,6 +222,7 @@ class PuppetRuntimeFrameV1:
     xpbd_secondary_state: XPBDSecondaryStateV1 | None = None
     xpbd_surface_state: XPBDSurfaceStateV1 | None = None
     rigid_socket_residuals: Mapping[str,float] = field(default_factory=dict)
+    articulated_root_residuals: Mapping[str,float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,42 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_state: XPBDSurfaceStateV1 | None = None
         self._source_pin_activation=None
         self._rigid_socket_activations={}
+        self._articulated_root_activations={}
+
+    def _validate_attachment_activation_edge(self,declaration):
+        edges=[p.declaration for p in (*self._rigid_socket_activations.values(),
+                                      *self._articulated_root_activations.values())]
+        if any(x.attachment_id==declaration.attachment_id or
+               x.held_component_id==declaration.held_component_id for x in edges):
+            raise QualificationError("PUPPET_ATTACHMENT_MULTIPLE_HOLDERS_OR_ID")
+        if (self._source_pin_activation is not None and
+            self._source_pin_activation.canonical_component_id==declaration.held_component_id):
+            raise QualificationError("PUPPET_ATTACHMENT_MODE_DOUBLE_OWNERSHIP")
+        graph={x.held_component_id:x.holder_component_id for x in (*edges,declaration)}
+        for start in graph:
+            seen=set()
+            while start in graph:
+                if start in seen:
+                    raise QualificationError("PUPPET_ATTACHMENT_CYCLE")
+                seen.add(start);start=graph[start]
+
+    def enable_source_qualified_articulated_root(self,*,declaration,
+            trusted_contact_registry:Mapping,host_probe,auxiliary_probe):
+        from .mechanics_articulated_root_authority_v1 import prepare_articulated_root_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_ARTICULATED_ROOT_MECHANICS_REQUIRED")
+        prepared=prepare_articulated_root_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,trusted_contact_registry=trusted_contact_registry,
+            host_probe=host_probe,auxiliary_probe=auxiliary_probe)
+        self._validate_attachment_activation_edge(declaration)
+        self._articulated_root_activations[declaration.attachment_id]=prepared
+        return prepared
+
+    def disable_source_qualified_articulated_root(self,attachment_id:str):
+        if attachment_id not in self._articulated_root_activations:
+            raise QualificationError("PUPPET_ARTICULATED_ROOT_NOT_ACTIVE")
+        del self._articulated_root_activations[attachment_id]
 
     def enable_source_qualified_rigid_socket(self,*,declaration,trusted_contact_registry:Mapping):
         """Explicit runtime activation; never repair or overwrite MIRA skin."""
@@ -285,23 +322,7 @@ class ControllablePuppetSessionV1:
         prepared=prepare_rigid_socket_v1(
             self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
             declaration=declaration,trusted_contact_registry=trusted_contact_registry)
-        # One active rigid parent per held component. No implicit reparent.
-        if any(p.declaration.held_component_id==declaration.held_component_id
-               and key!=declaration.attachment_id
-               for key,p in self._rigid_socket_activations.items()):
-            raise QualificationError("PUPPET_RIGID_SOCKET_MULTIPLE_HOLDERS")
-        if declaration.attachment_id in self._rigid_socket_activations:
-            raise QualificationError("PUPPET_RIGID_SOCKET_ALREADY_ACTIVE")
-        # Prevent cycles under the entire explicitly activated graph.
-        graph={p.declaration.held_component_id:p.declaration.holder_component_id
-               for p in self._rigid_socket_activations.values()}
-        graph[declaration.held_component_id]=declaration.holder_component_id
-        for start in graph:
-            seen=set()
-            while start in graph:
-                if start in seen:
-                    raise QualificationError("PUPPET_RIGID_SOCKET_CYCLE")
-                seen.add(start); start=graph[start]
+        self._validate_attachment_activation_edge(declaration)
         self._rigid_socket_activations[declaration.attachment_id]=prepared
         return prepared
 
@@ -338,6 +359,10 @@ class ControllablePuppetSessionV1:
             trusted_native_pin_registry=trusted_native_pin_registry,
             trusted_compiler_transport_registry=trusted_compiler_transport_registry,
         )
+        if any(p.declaration.held_component_id==activation.canonical_component_id
+               for p in (*self._rigid_socket_activations.values(),
+                         *self._articulated_root_activations.values())):
+            raise QualificationError("PUPPET_ATTACHMENT_MODE_DOUBLE_OWNERSHIP")
         if not isinstance(policy,XPBDSurfacePolicyV1) or policy.domain_hash!=activation.domain.domain_hash:
             raise QualificationError("PUPPET_SOURCE_PIN_POLICY_DOMAIN_DRIFT")
         # Existing runtime requalifies the domain, enforces disjoint
@@ -744,6 +769,12 @@ class ControllablePuppetSessionV1:
             for key,prepared in self._rigid_socket_activations.items():
                 rigid_socket_residuals[key]=verify_rigid_socket_frame_v1(
                     self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared)
+        articulated_root_residuals={}
+        if self._articulated_root_activations:
+            from .mechanics_articulated_root_authority_v1 import verify_articulated_root_frame_v1
+            for key,prepared in self._articulated_root_activations.items():
+                articulated_root_residuals[key]=verify_articulated_root_frame_v1(
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared)
         frame = RuntimeV3FrameComposition(
             view_id=self.view_id,
             draw_order_slot_ids=tuple(
@@ -857,6 +888,7 @@ class ControllablePuppetSessionV1:
             xpbd_secondary_state=xpbd_next_state,
             xpbd_surface_state=surface_next_state,
             rigid_socket_residuals=rigid_socket_residuals,
+            articulated_root_residuals=articulated_root_residuals,
         )
         # Only commit temporal state after all canonical Graphics/Playback
         # projection and composition checks have succeeded.

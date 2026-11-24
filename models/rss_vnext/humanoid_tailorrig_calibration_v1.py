@@ -316,6 +316,24 @@ def qualify_humanoid_production_e_launch_v1(
         or not isinstance(train_teacher_coverage,Mapping)):
         raise TypeError("BUSTED_HUMANOID_V1_LAUNCH_REGISTRY_DOMAIN")
     profile=select_humanoid_production_e_profile_v1(model_config,stage)
+    # Hybrid production curriculum: use native field whenever independently
+    # admitted; candidate-specific losses still require their own receipts.
+    # No native source labels are manufactured by selecting this profile.
+    native_count=train_teacher_coverage.get("SOURCE_NATIVE_R3_SKIN",0)
+    if type(native_count) is not int or native_count<0:
+        raise ValueError("BUSTED_HUMANOID_NATIVE_R3_COVERAGE_DOMAIN")
+    if stage in PRODUCTION_E_PROFILE and native_count>0:
+        from dataclasses import replace
+        profile=replace(profile,axis_mira=replace(profile.axis_mira,source_r3_skin=1.))
+        profile.validate()
+        from .native_source_skin_field_v1 import SCHEMA as R3_SCHEMA, ADMISSION as R3_ADMISSION
+        registry=source_trainer_kwargs.get("trusted_native_skin_registry")
+        if not isinstance(registry,Mapping) or not any(
+            isinstance(row,Mapping) and row.get("schema")==R3_SCHEMA
+            and row.get("admission_status")==R3_ADMISSION
+            for row in registry.values()
+        ):
+            raise ValueError("BUSTED_HUMANOID_NATIVE_R3_REGISTRY_REQUIRED")
     missing=sorted(
         family for family in required_humanoid_cohort_truth_families_v1(
             stage

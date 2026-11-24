@@ -104,7 +104,9 @@ class SourceNativeR3SkinFieldTeacherV1:
             ))
         ):
             raise ValueError("RSS_VNEXT_SOURCE_R3_SKIN_DOMAIN")
-        receipt = trusted_registry.get(self.source_qualification_key)
+        # Independent native-query and candidate-transport receipts may coexist.
+        scoped_key=self.source_qualification_key+":native_r3"
+        receipt = trusted_registry.get(scoped_key, trusted_registry.get(self.source_qualification_key))
         expected = {
             "schema": SCHEMA,
             "admission_status": ADMISSION,
@@ -156,6 +158,58 @@ class SourceNativeR3SkinFieldTeacherV1:
         return (
             xyz[None], normals[None], target_skin[None], mask[None],
         )
+
+
+def load_native_r3_sparse_teacher_v1(
+    *, witness:NativeFaceLayerSamplesV1, native_joint_indices:Tensor,
+    native_joint_weights:Tensor, native_joint_count:int, sample_mask:Tensor,
+    source_qualification_key:str, axis_teacher_sequence_sha256:str,
+    native_skin_joint_order_sha256:str, dataset_manifest_sha256:str,
+    trusted_registry:Mapping[str,Mapping[str,object]], max_samples_per_step:int=4096,
+)->SourceNativeR3SkinFieldTeacherV1:
+    """Decode Foundry sparse native rows without an M0/M* correspondence.
+
+    External native R3 receipt must pin the decoded dense tensor and source
+    witness. This adapter NEVER issues or upgrades a qualification receipt.
+    """
+    n=len(witness.vertices)
+    if (type(native_joint_count) is not int or not 1<=native_joint_count<=4096
+        or native_joint_indices.ndim!=2 or native_joint_indices.shape[0]!=n
+        or not 1<=native_joint_indices.shape[1]<=8
+        or native_joint_weights.shape!=native_joint_indices.shape
+        or native_joint_indices.dtype!=torch.long
+        or native_joint_weights.dtype!=witness.vertices.dtype
+        or native_joint_indices.device!=witness.vertices.device
+        or native_joint_weights.device!=witness.vertices.device
+        or not bool(torch.isfinite(native_joint_weights).all())
+        or bool((native_joint_indices<0).any())
+        or bool((native_joint_indices>=native_joint_count).any())
+        or bool((native_joint_weights<0).any())
+        or not bool(torch.allclose(native_joint_weights.sum(-1),
+            torch.ones_like(native_joint_weights[:,0]),atol=1.e-5,rtol=0.))):
+        raise ValueError("RSS_VNEXT_NATIVE_R3_SPARSE_LOADER_DOMAIN")
+    from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=native_joint_count)
+    for i in range(1,native_joint_indices.shape[1]):
+        if bool(((native_joint_indices[:,:i]==native_joint_indices[:,i:i+1]) &
+                 (native_joint_weights[:,:i]>0) & (native_joint_weights[:,i:i+1]>0)).any()):
+            raise ValueError("RSS_VNEXT_NATIVE_R3_SPARSE_DUPLICATE_JOINT")
+    with torch.no_grad():
+        dense=native_joint_weights.new_zeros(n,native_joint_count).scatter_add_(
+            1,native_joint_indices,native_joint_weights)
+        teacher=SourceNativeR3SkinFieldTeacherV1(
+            source_face_witness=witness,native_skin=dense,
+            source_qualification_key=source_qualification_key,
+            axis_teacher_sequence_sha256=axis_teacher_sequence_sha256,
+            native_skin_joint_order_sha256=native_skin_joint_order_sha256,
+            sample_mask=sample_mask,max_samples_per_step=max_samples_per_step)
+        # Validate external receipt before returning any trainable batch payload.
+        idx=torch.where(sample_mask)[0][:1]
+        teacher.replay(trusted_registry=trusted_registry,
+            dataset_manifest_sha256=dataset_manifest_sha256,
+            expected_axis_sequence_sha256=axis_teacher_sequence_sha256,
+            sample_indices=idx)
+    return teacher
 
 
 def native_r3_mira_skin_loss_v1(
@@ -453,5 +507,5 @@ def _native_indexed_mira_skin_loss_v1(
 
 __all__ = [
     "SCHEMA", "ADMISSION", "SourceNativeR3SkinFieldTeacherV1",
-    "native_r3_mira_skin_loss_v1",
+    "native_r3_mira_skin_loss_v1", "load_native_r3_sparse_teacher_v1",
 ]

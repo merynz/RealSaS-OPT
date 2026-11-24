@@ -193,8 +193,9 @@ def sparse_qualified_humanoid_axis_weights_v1(
         "axis_chain_joint_ids","axis_chain_vertex_mask",
         "axis_chain_teacher_admission_key",
     )
+    r3_present=getattr(teacher,"native_r3_skin_field_teacher",None) is not None
     if batch.axis_teacher_sequence is None:
-        if body or semantic or aux_owner or chain:
+        if body or semantic or aux_owner or chain or r3_present:
             raise ValueError("RSS_VNEXT_SPARSE_AXIS_ORPHAN_TEACHER_FAMILY")
         return ProductSeededAXISMIRAWeightsV1()
     # Qualified-source receipt validation still occurs in the real objective.
@@ -215,9 +216,11 @@ def sparse_qualified_humanoid_axis_weights_v1(
     # certify itself as an independent native-skin teacher. E3-E5 requires
     # native skin truth for these IDs; "rig-only" remains a separate older
     # research profile where the global skin coefficients are zero.
-    if not skin and any(x>0 for x in (
+    if r3_present and weights.source_r3_skin<=0:
+        raise ValueError("RSS_VNEXT_SPARSE_NATIVE_R3_SOURCE_UNCONSUMED")
+    if not (skin or (r3_present and weights.source_r3_skin>0)) and any(x>0 for x in (
         weights.source_skin,weights.source_skin_kl,weights.hard_skin,
-        weights.chain_skin,weights.posed_surface,
+        weights.chain_skin,weights.posed_surface,weights.source_r3_skin,
     )):
         raise ValueError("RSS_VNEXT_SPARSE_AXIS_SKIN_CODE_NATIVE_TRUTH_MISSING")
     if chain and not skin:
@@ -312,6 +315,8 @@ def product_seeded_axis_mira_objective_v1(
         for x in aux_joint_owner_fields
     ):
         raise ValueError("RSS_VNEXT_AUX_JOINT_OWNER_TEACHER_DISABLED_BUT_PRESENT")
+    if getattr(teacher,"native_r3_skin_field_teacher",None) is not None and weights.source_r3_skin<=0:
+        raise ValueError("RSS_VNEXT_NATIVE_R3_SOURCE_UNCONSUMED")
     if not weights.enabled:
         if batch.axis_teacher_sequence is not None or batch.axis_teacher_admission_key:
             raise ValueError("RSS_VNEXT_SEEDED_AXIS_UNCONSUMED_SOURCE_TRUTH")
@@ -365,7 +370,7 @@ def product_seeded_axis_mira_objective_v1(
         and row.get("mechanical_part_not_bone_name_heuristic") is True
         and isinstance(row.get("mechanical_part_source_evidence_sha256"),str)
         and len(row["mechanical_part_source_evidence_sha256"])==64
-        and weights.chain_skin>0
+        and (weights.chain_skin>0 or weights.source_r3_skin>0)
         and model.cfg.axis_mechanical_part_policy
             == "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
     )
@@ -445,7 +450,7 @@ def product_seeded_axis_mira_objective_v1(
         # source joint-parent and skin partitions, not from control motion.
         # Exact registry, M* and causal chain replay are checked below before
         # this objective may return to the optimizer.
-        structural_chains_qualified=weights.chain_skin>0,
+        structural_chains_qualified=weights.chain_skin>0 or part_qualified,
         mechanical_part_graph_qualified=part_qualified,
         dense_joint_structure_boost=model.cfg.axis_dense_joint_structure_boost,
         dense_joint_threshold=model.cfg.axis_dense_joint_threshold,
@@ -1042,8 +1047,10 @@ def product_seeded_axis_mira_objective_v1(
             or teacher.native_face_layer_samples is None
             or field_teacher.source_face_witness.receipt_sha256()
                 !=teacher.native_face_layer_samples.receipt_sha256()
+            or field_teacher.source_qualification_key!=teacher.source_qualification_key
             or field_teacher.source_face_witness.source_asset_sha256
                 !=teacher.source_asset_sha256
+            or not bool((seq.kind_ids==int(RigTokenKindV6.SKIN_CODE)).any())
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_R3_NATIVE_SOURCE_IDENTITY_REQUIRED")
         # AXIS memory is STILL the predicted product M*, not the source mesh.

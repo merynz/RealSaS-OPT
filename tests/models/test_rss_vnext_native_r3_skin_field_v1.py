@@ -224,3 +224,19 @@ def test_native_probes_and_chain_loss_distinguish_skin_without_mstar_transport()
     assert a>0 and b>0
     (a+b).backward()
     assert bad.grad.abs().sum()>0
+
+
+def test_native_sparse_loader_does_not_need_candidate_and_namespaced_receipt():
+    from models.rss_vnext.native_source_skin_field_v1 import load_native_r3_sparse_teacher_v1
+    teacher,registry=_source()
+    native=teacher.native_skin
+    weights,indices=native.max(-1,keepdim=True)
+    kwargs=dict(witness=teacher.source_face_witness,native_joint_indices=indices,
+        native_joint_weights=weights,native_joint_count=2,sample_mask=teacher.sample_mask,
+        source_qualification_key="qualified",axis_teacher_sequence_sha256="c"*64,
+        native_skin_joint_order_sha256="d"*64,dataset_manifest_sha256="e"*64)
+    both={"qualified":{"schema":"candidate-transport"}, "qualified:native_r3":registry["qualified"]}
+    loaded=load_native_r3_sparse_teacher_v1(**kwargs,trusted_registry=both)
+    assert loaded.receipt_sha256()==teacher.receipt_sha256()
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        load_native_r3_sparse_teacher_v1(**kwargs,trusted_registry={"qualified":both["qualified"]})

@@ -501,3 +501,7 @@ At 688e9bbc01afadac2d4c606a6eb2802e7db4ed15, latest Unified Product court 1601 p
 - Legacy Fit8 IRIS consumer is DINO-S/384, separate from unified DINO-L/1024. Correct legacy fixture explicitly, reject incompatible checkpoint in legacy worker, and retain current unified default.
 - Add pinned trimesh/rtree to mainline CPU profile. Retire the stale one-shot artifact deletion step from the read-only audit workflow.
 - Provide explicit full-court request path to all path-filtered governed workflows. No new workflows or broader event types. Keep all 26 exact-head checks required; the marker is not admission. Changes need new-head CI.
+
+
+## Batch 15 — native source closure remediation
+Exact head db5b2100006e22bcf37929ee7923c623ac4f7d73: Unified Product court **1602 passed, 20 skipped**, zero failures. Legacy IRIS source, native authored pose E2E, AXIS/MIRA worker and native clipping passed. Graphics stopped before behavior tests at NATIVE_SOURCE_SUBTREE_SET_DRIFT. Reconstructed base plus V1–V21 from exact Git blobs, checked predecessor hashes, and compared all 31 sealed paths' Git blob SHA and size against the exact-head recursive tree: zero drift, three existing unsealed files. Append V22 for those three only, keeping historical seals immutable, with 34 total blobs. Register verifier extension and exercise lineage tests in Graphics court. No runtime source changes or new scientific/product authority. Current-mainline and Single-M results were still running at observation; no merge admission granted. Fourth exact-head court requested.

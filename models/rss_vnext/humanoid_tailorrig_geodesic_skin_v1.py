@@ -29,6 +29,7 @@ import torch.nn.functional as F
 from .humanoid_skin_capacity_v1 import (
     MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS,
     qualify_humanoid_skin_capacity_v1,
+    geodesic_dijkstra_joint_chunk_v1,
 )
 
 GEO_SCHEMA="BUSTED.HumanoidBoneSeedSurfaceGeodesic.v1"
@@ -192,7 +193,11 @@ def surface_bone_segment_geodesic_v1(
         (weights,(source,target)),shape=(v,v),
     )
     nc,labels=connected_components(edge_graph,directed=False)
-    comps=[np.where(labels==k)[0] for k in range(nc)]
+    # Stable grouping preserves original vertex tie-break exactly while
+    # avoiding O(V*C) scans on fragmented garments/equipment.
+    order=np.argsort(labels,kind="stable")
+    counts=np.bincount(labels,minlength=nc)
+    comps=np.split(order,np.cumsum(counts)[:-1])
     virtual_rows=[]
     virtual_cols=[]
     virtual_weights=[]
@@ -226,13 +231,22 @@ def surface_bone_segment_geodesic_v1(
             )),
         )),shape=(v+j,v+j),
     )
-    distances=dijkstra(
-        graph,directed=True,indices=np.arange(v,v+j),
-        return_predecessors=False,
-    )[:,:v].T.copy()
-    if distances.shape!=(v,j) or not np.isfinite(distances).all():
-        raise ValueError("HUMANOID_GEODESIC_UNREACHABLE_MSTAR_COMPONENT")
-    result=torch.from_numpy(distances.astype(np.float32)).to(
+    # SciPy returns FP64 including the virtual nodes. Stream joint rows
+    # directly into the required FP32 V x J result; avoid a second full
+    # transposed FP64 copy and full-matrix dtype conversion.
+    chunk=geodesic_dijkstra_joint_chunk_v1(vertex_count=v,joint_count=j)
+    distances=np.empty((v,j),dtype=np.float32)
+    for start in range(0,j,chunk):
+        stop=min(start+chunk,j)
+        block=dijkstra(
+            graph,directed=True,indices=np.arange(v+start,v+stop),
+            return_predecessors=False,
+        )[:,:v]
+        if block.shape!=(stop-start,v) or not np.isfinite(block).all():
+            raise ValueError("HUMANOID_GEODESIC_UNREACHABLE_MSTAR_COMPONENT")
+        distances[:,start:stop]=block.T
+        del block
+    result=torch.from_numpy(distances).to(
         device=vertex_xyz.device,dtype=vertex_xyz.dtype,
     )
     if return_component_ids:

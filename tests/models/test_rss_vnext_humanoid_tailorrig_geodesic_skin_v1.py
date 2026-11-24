@@ -122,3 +122,40 @@ def test_reciprocal_stream_matches_dense_values_and_gradients(with_prior):
         replay=layer(vertices,structural,distances,temperature,group_prior=prior)
     for x,y in zip(replay,expected):
         torch.testing.assert_close(x,y,rtol=1.e-10,atol=1.e-11)
+
+
+def test_geodesic_joint_chunks_exactly_replay_full_scipy_result(monkeypatch):
+    import scipy.sparse.csgraph as graph
+    import models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 as module
+    real=graph.dijkstra
+    calls=[]
+    def capture(*args,**kwargs):
+        calls.append(len(kwargs["indices"]))
+        return real(*args,**kwargs)
+    monkeypatch.setattr(graph,"dijkstra",capture)
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],
+                      [0.,0.,2.],[1.,0.,2.],[0.,1.,2.]])
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    joints=torch.tensor([[0.,0.,0.],[0.,0.,1.],[0.,0.,2.],
+                         [.4,.4,0.],[.4,.4,2.]])
+    args=dict(vertex_xyz=xyz,faces=faces,joint_xyz=joints,
+              joint_parents=(-1,0,1,0,2),return_component_ids=True)
+    monkeypatch.setattr(module,"geodesic_dijkstra_joint_chunk_v1",lambda **_:5)
+    expected,labels=module.surface_bone_segment_geodesic_v1(**args)
+    assert calls==[5]
+    calls.clear()
+    monkeypatch.setattr(module,"geodesic_dijkstra_joint_chunk_v1",lambda **_:2)
+    actual,labels2=module.surface_bone_segment_geodesic_v1(**args)
+    assert calls==[2,2,1]
+    assert torch.equal(actual,expected)
+    assert torch.equal(labels,labels2)
+
+
+def test_real_dense_rig_workspace_is_bounded_without_dropping_joint_ids():
+    from models.rss_vnext.humanoid_skin_capacity_v1 import (
+        geodesic_dijkstra_joint_chunk_v1,MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES,
+    )
+    v,j=55794,495
+    chunk=geodesic_dijkstra_joint_chunk_v1(vertex_count=v,joint_count=j)
+    assert 0<chunk<j
+    assert chunk*(v+j)*8<=MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES

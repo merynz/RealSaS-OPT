@@ -3843,6 +3843,8 @@ class RSSvNextStructuralTrainer:
             row = self.trusted_anchor_face_registry.get(
                 batch.source_anchor_face_admission_key,
             )
+            from .native_live_attachment_face_v1 import ADMISSION as NATIVE_SOCKET_ADMISSION
+            native_socket=(row is not None and row.get("admission_status")==NATIVE_SOCKET_ADMISSION)
             axis_row = self.trusted_axis_teacher_registry.get(
                 batch.axis_teacher_admission_key,
             )
@@ -3851,8 +3853,8 @@ class RSSvNextStructuralTrainer:
             )
             if (
                 row is None or axis_row is None
-                or row.get("admission_status")
-                    != "QUALIFIED_SOURCE_NATIVE_ATTACHMENT_FACE_REINDEX"
+                or (not native_socket and row.get("admission_status")
+                    != "QUALIFIED_SOURCE_NATIVE_ATTACHMENT_FACE_REINDEX")
                 or row.get("source_qualification_key")
                     != batch.source_qualification_key
                 or row.get("source_asset_sha256")
@@ -3867,8 +3869,8 @@ class RSSvNextStructuralTrainer:
                     != batch.product_source_binding_sha256
                 or row.get("combined_generation_checkpoint_sha256")
                     != batch.product_generation_checkpoint_sha256
-                or row.get("candidate_mstar_topology_address_sha256")
-                    != mstar_address
+                or (not native_socket and row.get("candidate_mstar_topology_address_sha256")
+                    != mstar_address)
                 or row.get("axis_teacher_sequence_sha256")
                     != axis_sequence_digest_v1(seq)
                 or axis_row.get("teacher_sequence_sha256")
@@ -3910,15 +3912,29 @@ class RSSvNextStructuralTrainer:
                        == "RESEARCH_SOURCE_QUALIFIED" else None
                 ),
             )
-            qualified = source_qualified_socket_face_loss_v1(
-                prediction,
-                source_face_targets=batch.source_anchor_face_targets,
-                source_face_mask=batch.source_anchor_face_mask,
-                source_asset_sha256=teacher.source_asset_sha256,
-                dataset_manifest_sha256=self.dataset_manifest_sha256,
-                source_admission_key=batch.source_anchor_face_admission_key,
-                trusted_registry=self.trusted_anchor_face_registry,
-            )
+            if native_socket:
+                from .native_live_attachment_face_v1 import live_native_socket_loss_v1
+                qualified=live_native_socket_loss_v1(
+                    output=prediction,mesh=mesh,sequence=seq,
+                    witness=teacher.native_face_layer_samples,
+                    source_face_targets=batch.source_anchor_face_targets,
+                    source_face_mask=batch.source_anchor_face_mask,receipt=row,
+                    source_asset_sha256=teacher.source_asset_sha256,
+                    dataset_manifest_sha256=self.dataset_manifest_sha256,
+                    source_qualification_key=batch.source_qualification_key,
+                    student_to_native=(None if live_component_court is None
+                                       else live_component_court.student_to_native),
+                )
+            else:
+                qualified = source_qualified_socket_face_loss_v1(
+                    prediction,
+                    source_face_targets=batch.source_anchor_face_targets,
+                    source_face_mask=batch.source_anchor_face_mask,
+                    source_asset_sha256=teacher.source_asset_sha256,
+                    dataset_manifest_sha256=self.dataset_manifest_sha256,
+                    source_admission_key=batch.source_anchor_face_admission_key,
+                    trusted_registry=self.trusted_anchor_face_registry,
+                )
             anchor_loss = qualified.loss
             anchor_held = qualified.eligible_held
             anchor_holder = qualified.eligible_holder
@@ -3927,6 +3943,7 @@ class RSSvNextStructuralTrainer:
                        or bool(batch.product_open_pin_vertex_admission_key))
         if pin_requested and (
             self.product_open_pin_vertex_weight<=0 or not requested_anchor
+            or native_socket  # exact legacy pin addresses cannot consume native face IDs
             or batch.axis_teacher_sequence is None
             or batch.product_open_pin_vertex_target is None
             or not batch.product_open_pin_vertex_admission_key

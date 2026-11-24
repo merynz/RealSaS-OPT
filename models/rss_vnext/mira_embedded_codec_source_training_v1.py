@@ -100,6 +100,7 @@ class RSSvNextEmbeddedMIRACodecResultV1:
     source_qualified: bool = False
     product_skin_qualified: bool = False
     generated_skin_program_qualified: bool = False
+    hard_replay_scope: str = "DENSE_FSQ_BASE_DECODER_ONLY_NOT_PRODUCT_HIERARCHICAL_SKIN"
 
 
 def _hex(v: object) -> bool:
@@ -478,14 +479,26 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             fit = codec(
                 weights,features,joints_hidden,surface_vertex_mass=mass,
             )
-        # ABI parity must hold for the deployed hard-token decoder. Neither
-        # expected-code soft approximation nor a second independently trained
-        # MIRA decoder can substitute for exact product hard IDs.
+        # D trains the exact embedded *dense base* decoder, before E's
+        # causal PART hierarchy and hard support selection. The final
+        # product decoder requires M* faces/joints and changes the base
+        # distribution, so comparing it to this dense teacher fit is
+        # invalid (even without geodesics when J exceeds sparse top-K).
+        # Replay actual integer FSQ IDs using the SAME base parameters.
+        # Product hierarchical and sparse parity is a separate E court.
         with torch.no_grad():
-            hard=model.mira.decode_discrete_skin_v1(
-                local,rest,joints_hidden,fit["token_ids"],
-                vertex_normals=normals,
-            )
+            if self.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION":
+                hard_codes=codec.quantizer.token_ids_to_codes(
+                    fit["token_ids"],
+                ).to(dtype=joints_hidden.dtype)
+                hard=model.mira.spatial_decoder(
+                    local,rest,joints_hidden,hard_codes,joint_mask,
+                    vertex_normals=normals,
+                ).weights
+            else:
+                hard=codec.decode_tokens(
+                    fit["token_ids"],features,joints_hidden,
+                )
             discrepancy=float((hard-fit["reconstructed_weights"]).abs().max().item())
         if discrepancy>1.e-5:
             raise RuntimeError("RSS_VNEXT_EMBEDDED_MIRA_HARD_RUNTIME_REPLAY_DRIFT")

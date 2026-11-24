@@ -60,8 +60,8 @@ def two_joints(cfg):
     return AXISSequenceV6.from_events(events,device=torch.device("cpu"))
 
 
-def _fixture(mode="DOT_PRODUCT_BASELINE"):
-    cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode=mode)
+def _fixture(mode="DOT_PRODUCT_BASELINE",**config):
+    cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode=mode,**config)
     model=RSSvNextUnifiedCharacterModel(
         cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim),
     )
@@ -329,3 +329,24 @@ def test_spatial_source_fsq_requires_complete_phase_optimizer_scope():
     model.mira.spatial_decoder.eval()
     with pytest.raises(RuntimeError,match="UPSTREAM_TRAIN_MODE_DRIFT"):
         engine.train_step(batch)
+
+
+def test_d_phase_v2_dense_base_replay_does_not_call_final_hierarchy_or_topk(monkeypatch):
+    model,batch,registry=_fixture(
+        "POINT_QUERY_CROSS_ATTENTION",
+        skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+        skin_max_influences=1,
+    )
+    assert model.mira.tailorrig_hierarchical is not None
+    def forbidden(*args,**kwargs):
+        raise AssertionError("D must not compare dense base fit to E final skin")
+    monkeypatch.setattr(model.mira,"decode_discrete_skin_v1",forbidden)
+    trainer=_trainer(model,registry)
+    result=trainer.train_step(batch)
+    assert result.hard_decoder_replay_max_abs_error<=1.e-5
+    assert result.hard_replay_scope=="DENSE_FSQ_BASE_DECODER_ONLY_NOT_PRODUCT_HIERARCHICAL_SKIN"
+    assert not result.product_skin_qualified
+    assert not result.generated_skin_program_qualified
+    assert model.mira.spatial_decoder.pair_score[-1].weight.grad.abs().sum()>0
+    assert model.mira.codec.latent_head.weight.grad.abs().sum()>0
+    assert all(p.grad is None for p in model.mira.tailorrig_hierarchical.parameters())

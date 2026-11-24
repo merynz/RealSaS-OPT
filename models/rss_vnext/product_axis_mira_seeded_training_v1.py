@@ -900,8 +900,14 @@ def product_seeded_axis_mira_objective_v1(
             ):
                 raise ValueError("RSS_VNEXT_NATIVE_SKIN_KL_SOURCE_SIMPLEX")
             eps=1.e-8
-            source_prob=source_skin.clamp_min(0.)
-            pred_prob=dense_skin.clamp_min(eps)
+            # Keep KL floors representable under AMP. In FP16,
+            # 1e-8 becomes zero, and zero-source × log(0) produces NaN.
+            # Preserve FP64 for numerical reference courts.
+            probability_dtype=(
+                torch.float64 if dense_skin.dtype==torch.float64 else torch.float32
+            )
+            source_prob=source_skin.to(probability_dtype).clamp_min(0.)
+            pred_prob=dense_skin.to(probability_dtype).clamp_min(eps)
             # KL(W_source || W_student), averaged per true final-M* vertex.
             # UNKNOWN unlabeled semantic classes do not supply zero weights:
             # this objective uses only independent source-native skin truth.

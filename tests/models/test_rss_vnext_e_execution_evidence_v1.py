@@ -109,4 +109,29 @@ def test_e_preflight_checks_per_asset_native_and_pin_dependencies():
     with pytest.raises(ValueError,match="PIN_REQUIRES_ANCHOR_AXIS:TRAIN:a"):
         run()
     ids["a"].teacher_families+=("SOURCE_ANCHOR",)
+    with pytest.raises(ValueError,match="PIN_REQUIRES_OPEN_HEM:TRAIN:a"):
+        run()
+    ids["a"].teacher_families+=("SOURCE_OPEN_HEM",)
     run()
+    ids["c"].teacher_families+=("SOURCE_LAYER_CLEARANCE",)
+    with pytest.raises(ValueError,match="VAL_ONLY_DISABLED_FAMILY:SOURCE_LAYER_CLEARANCE"):
+        run()
+
+
+def test_measured_objective_requires_real_qualified_support_not_just_scalar():
+    import torch
+    from models.rss_vnext.product_e_execution_evidence_v1 import measured_e_objectives_v1
+    # Exact zero loss is valid if at least one independently qualified target
+    # was actually observed. A zero-support placeholder is not exposure.
+    result=SimpleNamespace(graphics_source_rgb_loss=torch.tensor(0.),
+                           eligible_graphics_source_rgb_queries=0)
+    with pytest.raises(ValueError,match="NO_QUALIFIED_SUPPORT:graphics_source_rgb_loss"):
+        measured_e_objectives_v1(result)
+    result.eligible_graphics_source_rgb_queries=4
+    assert measured_e_objectives_v1(result)["graphics_source_rgb_loss"]==0.
+    result.product_semantic_loss_parts={"roles":torch.tensor(.1)}
+    result.eligible_surface_role_points=0
+    with pytest.raises(ValueError,match="NO_QUALIFIED_SUPPORT:semantic.roles"):
+        measured_e_objectives_v1(result)
+    result.eligible_surface_role_points=2
+    assert "semantic.roles" in measured_e_objectives_v1(result)

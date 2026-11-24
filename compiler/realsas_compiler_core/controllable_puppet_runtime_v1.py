@@ -570,6 +570,14 @@ class ControllablePuppetSessionV1:
         )
         if snapshot.status!="SNAPSHOT_XPBD_SURFACE_NO_STEP":
             raise QualificationError("PUPPET_XPBD_SURFACE_RESTORE_UNQUALIFIED")
+        if snapshot.state!=decoded:
+            raise QualificationError("PUPPET_XPBD_SURFACE_RESTORE_REPLAY_DRIFT")
+        # A restored state must also survive the actual attachment and
+        # graphics courts, before the live session is modified.
+        from copy import copy
+        staged=copy(self)
+        staged._xpbd_surface_state=decoded
+        staged.frame()
         self._xpbd_surface_state=decoded
 
     def enable_declared_xpbd_secondary(
@@ -645,6 +653,12 @@ class ControllablePuppetSessionV1:
         )
         if snapshot.status != "SNAPSHOT_XPBD_NO_STEP":
             raise QualificationError("PUPPET_XPBD_RESTORE_NOT_A_SNAPSHOT")
+        if snapshot.state!=state:
+            raise QualificationError("PUPPET_XPBD_RESTORE_REPLAY_DRIFT")
+        from copy import copy
+        staged=copy(self)
+        staged._xpbd_state=state
+        staged.frame()
         self._xpbd_state=state
 
     def enable_declared_multi_goal(

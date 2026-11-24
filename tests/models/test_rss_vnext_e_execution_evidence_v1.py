@@ -105,10 +105,10 @@ def test_e_preflight_checks_per_asset_native_and_pin_dependencies():
     ids["b"].teacher_families=tuple(required|{"SOURCE_NATIVE_R3_SKIN"})
     with pytest.raises(ValueError,match="NATIVE_SEMANTIC_REQUIRES_SKIN:TRAIN:a"):
         run()
-    ids["a"].teacher_families=tuple(required|{"SOURCE_NATIVE_R3_HUMANOID_SEMANTIC","SOURCE_NATIVE_R3_SKIN","SOURCE_PIN_SUPPORT"})
+    ids["a"].teacher_families=tuple((required-{"SOURCE_AXIS_SEQUENCE"})|{"SOURCE_NATIVE_R3_HUMANOID_SEMANTIC","SOURCE_NATIVE_R3_SKIN","SOURCE_PIN_SUPPORT"})
     with pytest.raises(ValueError,match="PIN_REQUIRES_ANCHOR_AXIS:TRAIN:a"):
         run()
-    ids["a"].teacher_families+=("SOURCE_ANCHOR",)
+    ids["a"].teacher_families+=("SOURCE_ANCHOR","SOURCE_AXIS_SEQUENCE",)
     with pytest.raises(ValueError,match="PIN_REQUIRES_OPEN_HEM:TRAIN:a"):
         run()
     ids["a"].teacher_families+=("SOURCE_OPEN_HEM",)
@@ -153,3 +153,23 @@ def test_optional_runtime_evidence_is_availability_not_neural_exposure():
     assert "UNSEEN_TEST" not in coverage
     requirements=stage_exposure_requirements_v1("FULL_SHARED_H_FINETUNE")
     assert not set(coverage["TRAIN"])&set(requirements)
+
+
+def test_measured_native_and_auxiliary_loss_requires_producer_counts():
+    import torch
+    from models.rss_vnext.product_e_execution_evidence_v1 import measured_e_objectives_v1
+    result=SimpleNamespace(product_axis_mira_parts={"humanoid_aux_joint_owner":torch.tensor(0.)},
+                           product_axis_mira_support={"humanoid_aux_joint_owner":0})
+    with pytest.raises(ValueError,match="NO_QUALIFIED_SUPPORT:mechanics.humanoid_aux_joint_owner"):
+        measured_e_objectives_v1(result)
+    result.product_axis_mira_support["humanoid_aux_joint_owner"]=3
+    result.product_native_r3_parts={"native_authored_pose":torch.tensor(0.),
+        "native_authored_pose_count":1,"native_authored_pose_samples":0}
+    with pytest.raises(ValueError,match="NO_QUALIFIED_SUPPORT:mechanics.native_authored_pose"):
+        measured_e_objectives_v1(result)
+    result.product_native_r3_parts["native_authored_pose_samples"]=8
+    result.product_native_r3_parts["live_mstar_observation_coverage"]=torch.tensor(0.)
+    measured=measured_e_objectives_v1(result)
+    assert measured["mechanics.native_authored_pose"]==0.
+    assert measured["mechanics.humanoid_aux_joint_owner"]==0.
+    assert measured["mechanics.live_mstar_observation_coverage"]==0.

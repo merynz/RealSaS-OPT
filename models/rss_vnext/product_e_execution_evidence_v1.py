@@ -31,11 +31,34 @@ def measured_e_objectives_v1(result):
         if not _finite(x):
             raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NONFINITE:"+name)
         values[name]=x
+    # A present scalar is not evidence if the source mask admitted zero
+    # elements. The real result carries counters for these objective families.
+    support={
+        "seeded_tessa_loss":("seeded_tessa_sampled_source_point_count",),
+        "component_udf_loss":("eligible_component_udf_source_components",),
+        "graphics_source_rgb_loss":("eligible_graphics_source_rgb_queries",),
+        "realsas_joint_slrm_loss":("eligible_realsas_joint_rays",),
+        "anchor_face_correspondence_loss":("eligible_anchor_held_faces","eligible_anchor_holder_faces","eligible_anchor_negative_faces"),
+        "product_open_pin_vertex_loss":("eligible_open_pin_vertex_labels",),
+        "product_mstar_pose_raster_loss":("eligible_mstar_pose_raster_pixels",),
+        "product_native_layer_clearance_loss":("eligible_native_layer_clearance_pose_pairs",),
+        "product_native_control_intervention_loss":("eligible_native_control_intervention_vertices",),
+        "semantic.patch":("eligible_semantic_patch_labels",),
+        "semantic.roles":("eligible_surface_role_points",),
+        "mechanics.axis":("eligible_axis_sequences",),
+        "mechanics.posed":("eligible_axis_pose_count",),
+    }
+    def supported(name,value):
+        if value is not None and name in support:
+            counts=[getattr(result,k,None) for k in support[name]]
+            if any(type(c) is not int or c<0 for c in counts) or not any(counts):
+                raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NO_QUALIFIED_SUPPORT:"+name)
+        add(name,value)
     for name in ("seeded_tessa_loss","component_udf_loss","graphics_source_rgb_loss",
                  "realsas_joint_slrm_loss","anchor_face_correspondence_loss",
                  "product_open_pin_vertex_loss","product_mstar_pose_raster_loss",
                  "product_native_layer_clearance_loss","product_native_control_intervention_loss"):
-        add(name,getattr(result,name,None))
+        supported(name,getattr(result,name,None))
     for attr,prefix in (
         ("seeded_tessa_loss_parts","geometry."),
         ("component_udf_loss_parts","component."),
@@ -43,7 +66,7 @@ def measured_e_objectives_v1(result):
         ("product_semantic_loss_parts","semantic."),
     ):
         for name,value in (getattr(result,attr,None) or {}).items():
-            add(prefix+name,value)
+            supported(prefix+name,value)
     native=getattr(result,"product_native_r3_parts",None) or {}
     for key in ("native_authored_pose","native_semantic","native_component_part",
                 "chain_kl","probe_deformation","live_mstar_observation_coverage",
@@ -235,6 +258,7 @@ def preflight_e_cohort_exposure_v1(*,stage,source_index,planned_optimizer_steps,
         or type(accumulation_steps) is not int or not 1<=accumulation_steps<=32):
         raise ValueError("RSS_VNEXT_E_PREFLIGHT_STEP_POLICY")
     train_count=0
+    availability={}
     for split in ("TRAIN","VAL"):
         assets=[v for v in source_index.values() if v.split==split]
         if not assets:
@@ -253,10 +277,19 @@ def preflight_e_cohort_exposure_v1(*,stage,source_index,planned_optimizer_steps,
                 if ("SOURCE_PIN_SUPPORT" in families
                     and not {"SOURCE_ANCHOR","SOURCE_AXIS_SEQUENCE"}.issubset(families)):
                     raise ValueError("RSS_VNEXT_E_PREFLIGHT_PIN_REQUIRES_ANCHOR_AXIS:"+split+":"+asset.source_id)
+                if "SOURCE_PIN_SUPPORT" in families and "SOURCE_OPEN_HEM" not in families:
+                    raise ValueError("RSS_VNEXT_E_PREFLIGHT_PIN_REQUIRES_OPEN_HEM:"+split+":"+asset.source_id)
         available=set().union(*(set(v.teacher_families) for v in assets))
+        availability[split]=available
         missing=sorted(mandatory-available)
         if missing:
             raise ValueError("RSS_VNEXT_E_PREFLIGHT_REQUIRED_FAMILY_SPLIT_EMPTY:"+split+":"+",".join(missing))
+    # E5 optional objective coefficients are activated by TRAIN coverage.
+    # A VAL-only family cannot satisfy the existing same-objective evaluator.
+    if stage=="FULL_SHARED_H_FINETUNE":
+        disabled=sorted(set(OPTIONAL_FINAL)&(availability["VAL"]-availability["TRAIN"]))
+        if disabled:
+            raise ValueError("RSS_VNEXT_E_PREFLIGHT_VAL_ONLY_DISABLED_FAMILY:"+",".join(disabled))
     if planned_optimizer_steps*accumulation_steps<train_count:
         raise ValueError("RSS_VNEXT_E_PREFLIGHT_TRAIN_EXPOSURE_BUDGET")
 

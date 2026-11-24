@@ -127,6 +127,7 @@ jobs:
             tests/compiler/test_mechanics_attachment_program_v1.py \
             tests/compiler/test_mechanics_cas_worker_main_v1.py \
             tests/compiler/test_mechanics_neural_attachment_candidates_v1.py \
+            tests/compiler/test_mechanics_open_pin_evidence_v1.py \
             tests/compiler/test_mechanics_rigid_socket_authority_v1.py \
             tests/compiler/test_mechanics_source_qualified_surface_pin_v1.py \
             tests/compiler/test_mechanics_xpbd_surface_editor_v1.py \

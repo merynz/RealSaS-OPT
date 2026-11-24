@@ -561,6 +561,7 @@ def _native_indexed_mira_skin_loss_v1(
         rs,rv,_,rd=model.mira(
             context,xyz,hidden,code_logits,generated,
             vertex_normals=normals,faces=faces,return_dense_weights=True,
+            use_emitted_skin_codes=True,
         )
         if (rs.shape!=(1,len(w.vertices),court.student_joint_count)
             or rd.shape!=rs.shape or rv.shape!=(1,court.student_joint_count)

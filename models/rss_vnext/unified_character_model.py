@@ -364,7 +364,12 @@ class RSSvNextSkinCoupler(nn.Module):
         faces: Tensor | None = None,
         return_dense_weights: bool = False,
         geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
+        use_emitted_skin_codes: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
+        # Teacher forcing must predict code IDs; an independent rollout
+        # must decode the IDs actually emitted by the deployed generator.
+        if type(use_emitted_skin_codes) is not bool:
+            raise ValueError("RSS_VNEXT_SKIN_EMITTED_CODE_POLICY")
         if type(return_dense_weights) is not bool:
             raise ValueError("RSS_VNEXT_MIRA_DENSE_LOSS_POLICY_INVALID")
         if local_features.shape[:2] != vertex_xyz.shape[:2]:
@@ -374,6 +379,7 @@ class RSSvNextSkinCoupler(nn.Module):
         b, n, _ = local_features.shape
         joint_rows = []
         code_rows = []
+        emitted_code_rows = []
         t = self.cfg.skin_tokens_per_joint
         for bi in range(b):
             kinds = sequence.kind_ids[bi]
@@ -390,6 +396,12 @@ class RSSvNextSkinCoupler(nn.Module):
             joint_rows.append(axis_hidden[bi, joint_pos - 1])
             # Prediction at k-1 targets code at k: never use current GT token.
             code_rows.append(skin_code_logits[bi, skin_pos - 1].reshape(j, t, -1))
+            if use_emitted_skin_codes:
+                ids=sequence.skin_code_ids[bi,skin_pos].reshape(j,t)
+                if (ids.dtype!=torch.long or ids.device!=skin_code_logits.device
+                    or bool(((ids<0)|(ids>=self.codebook.shape[0])).any())):
+                    raise ValueError("RSS_VNEXT_SKIN_EMITTED_CODE_ADDRESS")
+                emitted_code_rows.append(ids)
 
         max_j = max(x.shape[0] for x in joint_rows)
         if self.tailorrig_hierarchical is not None:
@@ -410,12 +422,14 @@ class RSSvNextSkinCoupler(nn.Module):
         )
         for bi, (jstate, codes) in enumerate(zip(joint_rows, code_rows)):
             # Soft expected codes are NOT the product's actual discrete IDs.
-            # Use the *same hard argmax IDs* that Compiler will replay.
-            # Straight-through categorical gradients keep AXIS trainable
-            # without changing the forward pose consequence.
+            # In teacher forcing, use the student's causal argmax, never
+            # the GT code payload. In free-running inference/rollout, the
+            # generated event stream is authoritative for candidate IDs:
+            # a full-prefix rescore (dropout/KV rounding) cannot change it.
             probabilities = torch.softmax(codes.float(), dim=-1)
             soft_codes = probabilities @ self.codebook.float()
-            hard_ids = codes.argmax(dim=-1)
+            hard_ids = (emitted_code_rows[bi] if use_emitted_skin_codes
+                        else codes.argmax(dim=-1))
             hard_codes = self.codebook[hard_ids]
             # Forward is exactly hard_codes; d/dlogits flows through
             # soft_codes. This avoids a soft train / hard release gap.
@@ -2227,6 +2241,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     mechanics_h, mesh.rest_vertices_iris,
                     control_out["hidden"], control_out["skin_code_logits"], seq,
                     vertex_normals=mesh.normals,faces=mesh.faces,
+                    use_emitted_skin_codes=True,
                 )
                 result["dynamic_mesh_candidate"] = self.dynamic_refine(mesh, weights, joints)
                 result["joint_valid_mask"] = joint_valid

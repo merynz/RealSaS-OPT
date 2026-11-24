@@ -4125,6 +4125,13 @@ class RSSvNextStructuralTrainer:
             for key, coefficient in coefficients.items():
                 if key in ignored:
                     continue
+                if (namespace=="axis_mira." and key=="student_pivot_fk"
+                    and observed.get(key) is None and coefficient>0
+                    and result.product_student_pivot_fk_report is not None
+                    and result.product_student_pivot_fk_report["qualified_pose_count"]==0):
+                    # Explicitly observed unsupported rigid replay, not a
+                    # missing gradient or an invented zero training target.
+                    continue
                 add(namespace+key,observed.get(key),float(coefficient))
         # Source attachment labels may be absent on a perfectly valid
         # geometry/rig asset. Audit only terms admitted by THIS batch.
@@ -4161,6 +4168,11 @@ class RSSvNextStructuralTrainer:
         report["training_profile"]="PRODUCT_SEEDED_IRIS_TESSA_V1"
         report["admitted_differentiable_loss_count"]=len(admitted)
         report["active_nondifferentiable_loss_families"]=sorted(nondifferentiable)
+        if result.product_student_pivot_fk_report is not None:
+            report["student_pivot_fk_qualified_pose_count"]=int(
+                result.product_student_pivot_fk_report["qualified_pose_count"])
+            report["student_pivot_fk_source_pose_count"]=int(
+                result.product_student_pivot_fk_report["source_pose_count"])
         report["source_teacher_authority"]="SOURCE_ADMITTED_LOSSES_ONLY"
         report["global_step_before_update"]=self.global_step
         report["dataset_manifest_sha256"]=self.dataset_manifest_sha256

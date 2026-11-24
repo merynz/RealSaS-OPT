@@ -64,3 +64,24 @@ def test_root_motion_is_preserved_without_child_translation_compensation():
     result=teacher_addressed_student_pivot_fk_v1(**args)
     assert result.qualified_pose_count==2
     assert result.loss<1.e-10
+
+
+def test_actual_axis_coordinate_head_receives_pivot_consequence():
+    from models.axis.rig_program_model_v6 import AXISRigProgramModelV6
+    args=_fixture()
+    cfg=AXISRigProgramConfigV6(scene_dim=8,hidden_dim=16,layers=1,heads=2,
+                              coord_bins=5,max_pointer_entities=8,max_sequence_length=16)
+    model=AXISRigProgramModelV6(cfg)
+    # Deliberately start the real coordinate head at the wrong child pivot.
+    with torch.no_grad():
+        model.coord_head.weight.zero_()
+        model.coord_head.bias.zero_()
+        model.coord_head.bias.view(3,5)[:,2]=2.
+    memory=torch.randn(1,4,8)
+    args["config"]=cfg
+    args["coord_logits"]=model(memory,args["sequence"])["coord_logits"]
+    result=teacher_addressed_student_pivot_fk_v1(**args)
+    assert result.loss>0
+    result.loss.backward()
+    assert model.coord_head.weight.grad.abs().sum()>0
+    assert model.coord_head.bias.grad.abs().sum()>0

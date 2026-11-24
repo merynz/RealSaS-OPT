@@ -379,6 +379,14 @@ class RSSvNextSkinCoupler(nn.Module):
             code_rows.append(skin_code_logits[bi, skin_pos - 1].reshape(j, t, -1))
 
         max_j = max(x.shape[0] for x in joint_rows)
+        if self.tailorrig_hierarchical is not None:
+            from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+            # Reject oversize actual joint/vertex domains BEFORE spatial
+            # pair query allocates dense logits, not after in Dijkstra.
+            for row in joint_rows:
+                qualify_humanoid_skin_capacity_v1(
+                    vertex_count=n,joint_count=int(row.shape[0]),
+                )
         weight_rows = []
         dense_rows = []
         mask_rows = []
@@ -512,6 +520,9 @@ class RSSvNextSkinCoupler(nn.Module):
         ):
             raise ValueError("RSS_VNEXT_DISCRETE_SKIN_DOMAIN_DRIFT")
         j = joint_hidden.shape[1]
+        if self.tailorrig_hierarchical is not None:
+            from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+            qualify_humanoid_skin_capacity_v1(vertex_count=v,joint_count=j)
         if (
             skin_code_ids.dtype != torch.long
             or skin_code_ids.shape != (b, j, self.cfg.skin_tokens_per_joint)

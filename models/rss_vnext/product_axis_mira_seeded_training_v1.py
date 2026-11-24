@@ -102,11 +102,12 @@ class ProductSeededAXISMIRAWeightsV1:
             self.source_skin_kl>0 and self.source_skin<=0
         ) or (
             self.humanoid_aux_joint_owner>0 and (
-                self.humanoid_aux_semantic<=0 or self.chain_skin<=0
+                (self.humanoid_aux_semantic<=0 or self.chain_skin<=0)
+                and self.source_r3_skin<=0
             )
         ) or (
             self.humanoid_aux_part_category>0 and (
-                self.humanoid_aux_joint_owner<=0 or self.chain_skin<=0
+                self.humanoid_aux_joint_owner<=0 or (self.chain_skin<=0 and self.source_r3_skin<=0)
             )
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_ORDER")
@@ -226,7 +227,11 @@ def sparse_qualified_humanoid_axis_weights_v1(
         raise ValueError("RSS_VNEXT_SPARSE_AXIS_SKIN_CODE_NATIVE_TRUTH_MISSING")
     if chain and not skin:
         raise ValueError("RSS_VNEXT_SPARSE_CHAIN_WITHOUT_NATIVE_SKIN")
-    if aux_owner and not (chain and semantic):
+    native_field=getattr(teacher,"native_r3_skin_field_teacher",None)
+    native_aux_path=(r3_present and weights.source_r3_skin>0
+        and getattr(native_field,"native_humanoid_labels",None) is not None
+        and getattr(native_field,"native_humanoid_mask",None) is not None)
+    if aux_owner and not ((chain and semantic) or native_aux_path):
         raise ValueError("RSS_VNEXT_SPARSE_AUX_OWNER_NEEDS_CHAIN_AND_SEMANTIC")
     if weights.humanoid_aux_joint_owner<=0 and aux_owner:
         raise ValueError("RSS_VNEXT_SPARSE_AUX_OWNER_SOURCE_UNCONSUMED")
@@ -250,11 +255,11 @@ def sparse_qualified_humanoid_axis_weights_v1(
         ),
         humanoid_aux_joint_owner=(
             weights.humanoid_aux_joint_owner
-            if aux_owner and chain and semantic and skin else 0.
+            if aux_owner and ((chain and semantic and skin) or native_aux_path) else 0.
         ),
         humanoid_aux_part_category=(
             weights.humanoid_aux_part_category
-            if aux_owner and chain and semantic and skin else 0.
+            if aux_owner and ((chain and semantic and skin) or native_aux_path) else 0.
         ),
     )
     local.validate()
@@ -545,6 +550,14 @@ def product_seeded_axis_mira_objective_v1(
             )
             expected["joint_role_bindings_source_reviewed"]=True
             expected["nonrole_joint_addresses_reviewed"]=True
+        if isinstance(binding,Mapping) and binding.get("admission_status")=="QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_JOINT_ADDRESS":
+            # Joint coordinates/role identities do not depend on a candidate
+            # vertex index. Require independently witnessed native identity.
+            if teacher.native_face_layer_samples is None:
+                raise ValueError("RSS_VNEXT_NATIVE_BODY_FACE_WITNESS_REQUIRED")
+            expected.pop("mstar_topology_address_sha256")
+            expected["admission_status"]="QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_JOINT_ADDRESS"
+            expected["source_face_witness_sha256"]=teacher.native_face_layer_samples.receipt_sha256()
         if not isinstance(binding,Mapping) or any(
             binding.get(name)!=value for name,value in expected.items()
         ):
@@ -591,6 +604,18 @@ def product_seeded_axis_mira_objective_v1(
             "semantic_label_authority":"REVIEWED_NATIVE_AUXILIARY_JOINT",
             "mechanical_part_graph_qualified":True,
         }
+        if isinstance(owner_receipt,Mapping) and owner_receipt.get("admission_status")=="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS":
+            native_field=getattr(teacher,"native_r3_skin_field_teacher",None)
+            if (weights.source_r3_skin<=0 or native_field is None
+                or native_field.native_humanoid_labels is None
+                or native_field.native_humanoid_mask is None
+                or teacher.native_face_layer_samples is None):
+                raise ValueError("RSS_VNEXT_NATIVE_AUX_JOINT_SEMANTIC_WITNESS_REQUIRED")
+            expected_owner.pop("mstar_topology_address_sha256")
+            expected_owner["admission_status"]="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS"
+            expected_owner["source_face_witness_sha256"]=teacher.native_face_layer_samples.receipt_sha256()
+        elif weights.chain_skin<=0 or weights.humanoid_aux_semantic<=0:
+            raise ValueError("RSS_VNEXT_CANDIDATE_AUX_OWNER_REQUIRES_CANDIDATE_TRUTH")
         if not isinstance(owner_receipt,Mapping) or any(
             owner_receipt.get(k)!=v for k,v in expected_owner.items()
         ):

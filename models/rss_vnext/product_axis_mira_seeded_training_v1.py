@@ -577,8 +577,16 @@ def product_seeded_axis_mira_objective_v1(
                 source_joint_category_ids=joint_ids,
                 source_joint_category_mask=joint_mask,
                 part_graph=decode_axis_mechanical_part_graph_v1(seq),
-                body_joint_count=model.humanoid_body_aligner.template.joint_count,
+                body_joint_count=(
+                    None if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                    else model.humanoid_body_aligner.template.joint_count
+                ),
                 category_count=ownership_head.category_count,
+                body_role_joint_mask=(
+                    (seq.pointer_b[seq.kind_ids==int(RigTokenKindV6.JOINT)]>=0)[None]
+                    if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                    else None
+                ),
             )
             aux_part_category_loss=qualified_part.loss
             eligible_aux_part_categories=qualified_part.qualified_part_count

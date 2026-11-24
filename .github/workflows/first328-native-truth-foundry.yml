@@ -15,6 +15,10 @@ on:
       - notebooks/BUSTED_FIRST328_NATIVE_TRUTH_FOUNDRY_RUNALL_v1.ipynb
       - tests/corpus/test_first328_native_truth_foundry_v1.py
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   source-native-truth-contract:
     runs-on: ubuntu-latest

@@ -4,13 +4,14 @@ import hashlib
 from pathlib import Path
 
 import torch
+import pytest
 
 from compiler.realsas_compiler_services.platform_worker import model_binding, model_inputs
 from compiler.realsas_compiler_services.platform_worker.iris_inference_v1 import (
     encode_scene_v1,
     load_iris_vnext_inference_v1,
 )
-from models.iris.v2.dinov2_foundation_v2 import DINOv2FoundationAuthorityV2
+from models.iris.v2.dinov2_foundation_v2 import DINOv2FoundationAuthorityV2, DINO_S_EMBED_DIM
 from models.iris.vnext.checkpoint_v1 import write_checkpoint_v1
 from models.iris.vnext.contracts_v1 import IRISVNextConfigV1
 from models.iris.vnext.heads_v3 import GraphicsRelationHeadV3Config
@@ -24,9 +25,10 @@ ENGINE_RELEASE_ID = "22222222-2222-4222-8222-222222222222"
 ARTIFACT_ID = "33333333-3333-4333-8333-333333333333"
 
 
-def _model(seed: int) -> IRISVNextEvidenceModelV3:
+def _model(seed: int, *, image_token_dim: int = DINO_S_EMBED_DIM) -> IRISVNextEvidenceModelV3:
     torch.manual_seed(seed)
     config = IRISVNextConfigV1(
+        image_token_dim=image_token_dim,
         scene_dim=16,
         camera_embed_dim=8,
         plane_size=2,
@@ -116,7 +118,7 @@ def _manifest(root: Path, model: IRISVNextEvidenceModelV3, model_release_id: str
 def _inputs() -> IRISVNextSceneInputsV1:
     generator = torch.Generator().manual_seed(991)
     return IRISVNextSceneInputsV1(
-        image_tokens=torch.randn(1, 8, 37 * 37, 1024, generator=generator),
+        image_tokens=torch.randn(1, 8, 37 * 37, DINO_S_EMBED_DIM, generator=generator),
         token_xy=torch.zeros(1, 8, 37 * 37, 2, dtype=torch.float32),
         camera_features=torch.zeros(1, 8, 13, dtype=torch.float32),
         foundation_authority_sha256=DINOv2FoundationAuthorityV2().authority_hash,
@@ -170,3 +172,11 @@ def test_inference_bridge_has_no_training_or_live_channel_dependency():
     assert "model_channels" not in source
     assert "latest" not in source.lower()
     assert "require_materialized_model_release" in source
+
+
+def test_legacy_scene_input_refuses_large_checkpoint_without_matching_foundation(monkeypatch,tmp_path):
+    root=tmp_path/"authority"
+    monkeypatch.setattr(model_binding.mainline,"authority_root",lambda:root)
+    manifest=_manifest(root,_model(17,image_token_dim=1024),"11111111-1111-4111-8111-111111111111")
+    with pytest.raises(RuntimeError,match="FOUNDATION_WIDTH_DRIFT"):
+        load_iris_vnext_inference_v1(manifest)

@@ -471,3 +471,16 @@ the mandatory set; remove it for the negative case and restore it for the
 OPEN hem check. No loss coefficient, optimizer or dataset changes.
 Tests added, full CI not run. Receipt scope still execution exposure,
 not independent scientific or release qualification.
+
+
+## Batch 12 — public-window exact-head CI activation
+Repository visibility verified public. PR #693 moved to ready; the previous
+head 66869588266ac481bb6b4f10aae1570be484d03a still had no workflow runs or
+check runs. Its commit contained [skip ci], which suppresses pull_request
+events even after a ready transition. This checkpoint deliberately omits
+the skip marker in its commit message to enable actual validation.
+All 26 governed workflows retain their existing runner and event policy.
+No physical self-hosted job, deployment, teacher change, release admission
+or bypass of the exact-head court is requested. Full path-filter coverage
+and exact-head admission still need verification; no successful CI result
+is claimed for this head.

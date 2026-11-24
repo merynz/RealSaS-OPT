@@ -65,3 +65,18 @@ Exact M* transport still fails closed if supplied and stale. The new path
 allows native-only sparse batches with actual source poses, but does NOT
 yet replace candidate geometry/strain, raster, anchor/pin or contact loss
 families; requires Foundry loader/receipt and explicit coverage tracking.
+
+## Batch 5a — mixed-cohort signed-only routing (AUD-011 partial)
+Hybrid capability is no longer a requirement for every asset to carry OPEN
+hem truth. An unlayered signed-solid batch with complete independently
+qualified CLOSED inventory uses the same trainer and optimizer, retains
+component UDF/kind learning, and consumes its signed/native source receipts.
+Missing/incomplete inventory or hidden OPEN components cannot assert absence.
+The boundary objective is zero only for a candidate with no boundary edges;
+holes/nonmanifold incidence fail closed. The mixed policy changes objective
+identity. Regression covers CLOSED step and rejected contradictory inventory.
+
+This is source-qualified LOSS-domain routing, not a learned inference router.
+Independent CLOSED component extraction, automatic inference selection,
+mixed multi-signed-layer reconstruction, capacity calibration and later-stage
+recovery remain open (AUD-012/013/017/018). No tests run.

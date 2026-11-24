@@ -381,6 +381,7 @@ class RSSvNextSeededTESSATrainerV1:
         sampler_step: int = 0,
         student_to_source_layer_ids: tuple[int, ...] | None = None,
         source_layer_namespace_sha256: str | None = None,
+        qualified_closed_boundary_absence: bool = False,
     ) -> dict[str,Tensor]:
         if (not isinstance(mesh,RSSvNextStructuralMeshCandidate)
                 or mesh.seeded_surface is None
@@ -580,10 +581,25 @@ class RSSvNextSeededTESSATrainerV1:
                             teacher.source_importance[nearest[valid]],
                         ))
                     vals["structural_importance"]=torch.stack(metric_parts).mean()
+        if type(qualified_closed_boundary_absence) is not bool:
+            raise ValueError("RSS_VNEXT_TESSA_CLOSED_BOUNDARY_POLICY")
+        if qualified_closed_boundary_absence and (
+            layer_court is not None or teacher.native_open_boundary is not None
+            or teacher.source_boundary_xyz is not None
+            or teacher.source_boundary_mask is not None
+        ):
+            raise ValueError("RSS_VNEXT_TESSA_CLOSED_BOUNDARY_CONTRADICTION")
         if w.boundary>0:
             if mesh.faces.shape[0]>200000:
                 raise ValueError("RSS_VNEXT_TESSA_BOUNDARY_HIGHRES_RESOURCE_GATE")
-            if layer_court is None:
+            if qualified_closed_boundary_absence:
+                # The product caller has independently admitted signed solid
+                # AND complete CLOSED inventory. Do not invent a hem target.
+                # A hole or nonmanifold edge in the student is still rejected.
+                if len(exact_open_boundary_edges_v1(mesh.faces)):
+                    raise ValueError("RSS_VNEXT_TESSA_UNQUALIFIED_CLOSED_LAYER_HOLE")
+                vals["boundary"]=xyz.new_zeros(())
+            elif layer_court is None:
                 if teacher.source_boundary_xyz is None:
                     raise ValueError("RSS_VNEXT_TESSA_TRAIN_BOUNDARY_TRUTH_REQUIRED")
                 predicted=_boundary_vertices(mesh.faces,xyz)

@@ -311,3 +311,55 @@ def test_missing_open_component_e1_still_trains_field_not_fake_mstar(monkeypatch
     assert net.semantic_structure.learned_region_queries.grad is not None
     with pytest.raises(ValueError,match="HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN"):
         make().objective(batch)
+
+
+def test_hybrid_enabled_trainer_accepts_independently_closed_inventory(monkeypatch):
+    from models.rss_vnext.component_conditioned_udf_v1 import KIND_CLOSED
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    net,component,_,reg,signed,make_base,native,generated=_scenario_udf(monkeypatch)
+    old=component.component_udf_source_teacher
+    inventory=replace(old,
+        source_component_udf=old.source_component_udf[1:],
+        source_component_mask=old.source_component_mask[1:],
+        source_component_open_kind=torch.tensor([KIND_CLOSED],dtype=torch.long),
+    )
+    row={**reg[old.source_qualification_key],
+        "source_component_udf_sha256":tensor_sha256_v1(inventory.source_component_udf),
+        "source_component_mask_sha256":tensor_sha256_v1(inventory.source_component_mask),
+        "source_component_open_kind_sha256":tensor_sha256_v1(inventory.source_component_open_kind),
+    }
+    batch=replace(signed,component_udf_source_teacher=inventory)
+    first=make_base()
+    trainer=RSSvNextStructuralTrainer(
+        net,torch.optim.AdamW(net.parameters(),lr=1.e-3),
+        dataset_manifest_sha256="f"*64,
+        training_profile="PRODUCT_SEEDED_IRIS_TESSA_V1",
+        scene_conditioning_policy="PRODUCT_GENERATED_SIX_VIEW",
+        seeded_tessa_weights=replace(SeededTESSALossWeightsV1(),boundary=.5),
+        trusted_seeded_tessa_registry=native,
+        trusted_generated_conditioning_registry=generated,
+        trusted_signed_source_registry=first.trusted_signed_source_registry,
+        # The global mixed cohort has an OPEN registry. It is not used to
+        # grant this CLOSED asset any additional authority.
+        trusted_hybrid_open_source_registry={"other-open-asset":{"fixture":True}},
+        product_hybrid_open_policy=ProductHybridOpenM0PolicyV1(),
+        component_udf_weight=.8,
+        trusted_component_udf_registry={old.source_qualification_key:row},
+    )
+    result=trainer.train_step(batch)
+    assert trainer.global_step==1
+    assert result.seeded_tessa_loss.isfinite()
+    assert result.seeded_tessa_loss_parts["boundary"].item()==0.
+    assert result.component_udf_loss.isfinite()
+    assert result.hybrid_open_model_slot_index is None
+    with pytest.raises(ValueError,match="HYBRID_OPEN_NATIVE_TEACHER_REQUIRED"):
+        trainer.objective(replace(batch,component_udf_source_teacher=old))
+    with pytest.raises(ValueError,match="HYBRID_OPEN_NATIVE_TEACHER_REQUIRED"):
+        trainer.objective(replace(batch,component_udf_source_teacher=replace(
+            inventory,independently_complete_inventory=False,
+        )))
+    with pytest.raises(ValueError,match="HYBRID_OPEN_NATIVE_TEACHER_REQUIRED"):
+        trainer.objective(replace(batch,component_udf_source_teacher=None))
+    tampered=replace(inventory,source_component_udf=inventory.source_component_udf+.01)
+    with pytest.raises(ValueError,match="TRUSTED_SOURCE_RECEIPT_REQUIRED"):
+        trainer.objective(replace(batch,component_udf_source_teacher=tampered))

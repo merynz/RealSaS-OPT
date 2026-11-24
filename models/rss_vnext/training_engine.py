@@ -1243,6 +1243,7 @@ class RSSvNextStructuralTrainer:
                 "hybrid_open_source_registry_sha256":
                     self.hybrid_open_registry_sha256,
                 "native_open_hem_truth_required":True,
+                "mixed_closed_open_batch_route":"COMPLETE_SOURCE_INVENTORY_SIGNED_ONLY_OR_QUALIFIED_OPEN_V1",
                 "single_shared_H_and_exact_final_MSTAR":True,
             } if self.product_hybrid_open_policy is not None else {}),
             **({
@@ -3167,7 +3168,34 @@ class RSSvNextStructuralTrainer:
             else (batch.flexicubes_layer,)
         )
         layered = batch.flexicubes_layers is not None
-        hybrid_mode = self.product_hybrid_open_policy is not None
+        # Hybrid capability is stage-owned, but source truth families are
+        # asset-owned. A complete independently sealed CLOSED inventory may
+        # take the signed-only route in the SAME trainer/optimizer. Missing
+        # OPEN annotations alone never establish absence.
+        hybrid_enabled = self.product_hybrid_open_policy is not None
+        open_requested = bool(batch.product_hybrid_open_source_admission_key
+                              or batch.product_hybrid_open_source_admission_keys)
+        hybrid_mode = hybrid_enabled and open_requested
+        closed_only = hybrid_enabled and not open_requested
+        closed_component_objective = None
+        if closed_only:
+            inventory=batch.component_udf_source_teacher
+            if (
+                layered
+                or not isinstance(inventory,SourceNativeComponentUDFFitV1)
+                or not inventory.independently_complete_inventory
+                or inventory.source_asset_sha256!=teacher.source_asset_sha256
+                or teacher.native_open_boundary is not None
+                or teacher.source_boundary_xyz is not None
+                or teacher.source_boundary_mask is not None
+            ):
+                raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+            inventory.validate()
+            if bool((inventory.source_component_open_kind==KIND_OPEN).any()):
+                raise ValueError("RSS_VNEXT_PRODUCT_HYBRID_OPEN_NATIVE_TEACHER_REQUIRED")
+            # Validates the independent inventory, kind bytes and scene
+            # binding. Retain its differentiable UDF/kind loss for this step.
+            closed_component_objective=self._component_udf_objective_v1(batch,state)
         schema = self.model.cfg.semantic_role_schema()
         multi_hybrid = hybrid_mode and layered and len(layers) > 2
         if hybrid_mode and (
@@ -3517,6 +3545,9 @@ class RSSvNextStructuralTrainer:
             mesh, teacher,
             source_face_budget=batch.seeded_tessa_source_face_budget,
             sampler_step=self.global_step,
+            # The signed source row and complete CLOSED component receipt
+            # have both been validated above; absence is not an empty mask.
+            **({"qualified_closed_boundary_absence":True} if closed_only else {}),
             **({
                 "student_to_source_layer_ids":student_to_source_layers,
                 "source_layer_namespace_sha256":namespace,
@@ -3782,6 +3813,7 @@ class RSSvNextStructuralTrainer:
             and not self.allow_sparse_qualified_source_batches):
             raise ValueError("RSS_VNEXT_OPEN_PIN_VERTEX_ENABLED_NO_SOURCE")
         component = (
+            closed_component_objective if closed_only else
             component_for_hybrid if multi_hybrid else (
                 self._component_udf_objective_v1(batch,state)
                 if self.component_udf_enabled

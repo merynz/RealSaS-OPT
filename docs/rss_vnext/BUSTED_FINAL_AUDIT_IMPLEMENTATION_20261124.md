@@ -459,3 +459,15 @@ Skin V4 pin replay reconstructs socket faces and rest frames from original
 scene CAS and AXIS events rather than trusting Rig receipt's mapping.
 No changes to trainer weights, dataset, CI triggers or main. Full tests
 not executed; PR remains draft pending exact-head admission and budget.
+
+
+## Batch 11b — trainer producer / measured evidence audit
+Forward existing AXIS/MIRA eligible-count fields into structural training
+result; measured E receipts reject unsupported auxiliary, chain, R3 and
+native authored pose/semantic/component losses. Keep live-Mstar coverage
+as a diagnostic (zero accepted coverage is informative, not a loss).
+Correct pin dependency test fixture: SOURCE_AXIS_SEQUENCE was already in
+the mandatory set; remove it for the negative case and restore it for the
+OPEN hem check. No loss coefficient, optimizer or dataset changes.
+Tests added, full CI not run. Receipt scope still execution exposure,
+not independent scientific or release qualification.

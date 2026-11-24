@@ -7,6 +7,10 @@ on:
       - 'tests/corpus/test_sketchfab_humanoid_intake_20261122_v1.py'
       - '.github/workflows/sketchfab-humanoid-intake-contract.yml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

@@ -12,7 +12,7 @@ from typing import Mapping
 from .hashing import content_sha256
 from .types import QualificationError
 from .mechanics_rigid_socket_authority_v1 import RigidSocketDeclarationV1,CandidateRigidSocketDeclarationV1
-from .mechanics_articulated_root_authority_v1 import ArticulatedRootDeclarationV1
+from .mechanics_articulated_root_authority_v1 import ArticulatedRootDeclarationV1,CandidateArticulatedRootDeclarationV1
 from .mechanics_source_qualified_surface_pin_v1 import SourceQualifiedOpenSurfacePinProgramV1
 from .mechanics_xpbd_surface_v1 import XPBDSurfacePolicyV1
 from .mechanics_control_solver_v1 import ControlTransformIRV1
@@ -27,7 +27,7 @@ class AttachmentProgramInputV1:
     held_component_id:str
     holder_component_id:str
     mode:str
-    declaration:RigidSocketDeclarationV1 | CandidateRigidSocketDeclarationV1 | ArticulatedRootDeclarationV1 | SourceQualifiedOpenSurfacePinProgramV1
+    declaration:RigidSocketDeclarationV1 | CandidateRigidSocketDeclarationV1 | ArticulatedRootDeclarationV1 | CandidateArticulatedRootDeclarationV1 | SourceQualifiedOpenSurfacePinProgramV1
     host_probe:tuple[ControlTransformIRV1,...]=()
     auxiliary_probe:tuple[ControlTransformIRV1,...]=()
     surface_policy:XPBDSurfacePolicyV1 | None=None
@@ -76,7 +76,7 @@ def _resolve(bundle,addresses,context):
         ids.add(x.attachment_id);graph[x.held_component_id]=x.holder_component_id
         d=x.declaration
         if x.mode in ("RIGID_SOCKET","ARTICULATED_ROOT"):
-            cls=(RigidSocketDeclarationV1,CandidateRigidSocketDeclarationV1) if x.mode=="RIGID_SOCKET" else ArticulatedRootDeclarationV1
+            cls=(RigidSocketDeclarationV1,CandidateRigidSocketDeclarationV1) if x.mode=="RIGID_SOCKET" else (ArticulatedRootDeclarationV1,CandidateArticulatedRootDeclarationV1)
             if (not isinstance(d,cls) or
                 (d.attachment_id,d.held_component_id,d.holder_component_id)!=
                 (x.attachment_id,x.held_component_id,x.holder_component_id)
@@ -132,9 +132,14 @@ def _stage(bundle,addresses,context,session=None):
                 stage.enable_source_qualified_rigid_socket(declaration=x.declaration,
                     trusted_contact_registry=context.contact_registry)
         elif x.mode=="ARTICULATED_ROOT":
-            stage.enable_source_qualified_articulated_root(declaration=x.declaration,
-                trusted_contact_registry=context.contact_registry,host_probe=x.host_probe,
-                auxiliary_probe=x.auxiliary_probe)
+            if isinstance(x.declaration,CandidateArticulatedRootDeclarationV1):
+                stage.enable_candidate_articulated_root(declaration=x.declaration,
+                    rig_receipt=context.neural_rig_receipt,skin_receipt=context.neural_skin_receipt,
+                    host_probe=x.host_probe,auxiliary_probe=x.auxiliary_probe)
+            else:
+                stage.enable_source_qualified_articulated_root(declaration=x.declaration,
+                    trusted_contact_registry=context.contact_registry,host_probe=x.host_probe,
+                    auxiliary_probe=x.auxiliary_probe)
         else:
             stage.enable_source_qualified_open_surface(program=x.declaration,
                 trusted_native_pin_registry=context.native_pin_registry,
@@ -146,7 +151,7 @@ def _stage(bundle,addresses,context,session=None):
         "edges":[{"attachment_id":x.attachment_id,"held_component_id":x.held_component_id,
             "holder_component_id":x.holder_component_id,"mode":x.mode,"input_sha256":key,
             **({"authority":"COMPILER_RUNTIME_HYPOTHESIS_NOT_SOURCE_CONTACT"}
-               if isinstance(x.declaration,CandidateRigidSocketDeclarationV1) else {})}
+               if isinstance(x.declaration,(CandidateRigidSocketDeclarationV1,CandidateArticulatedRootDeclarationV1)) else {})}
             for key,x in rows],
         "product_release_admission":False,"source_material_truth_claimed":False}
     payload["program_sha256"]=content_sha256(payload)

@@ -231,6 +231,7 @@ def native_r3_mira_skin_loss_v1(
     native_probe_seed: int = 0, native_probe_sequence=None,
     native_part_graph=None, native_authored_pose_weight:float=0.,
     live_mstar_mesh=None,live_component_court=None,
+    student_rollout=None,student_rollout_weight:float=0.,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -248,6 +249,8 @@ def native_r3_mira_skin_loss_v1(
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_WEIGHT_OR_TRUTH")
     if (live_mstar_mesh is None)!=(live_component_court is None):
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_OBSERVATION_INCOMPLETE")
+    if not 0<=student_rollout_weight<=1 or (student_rollout is not None and student_rollout_weight<=0):
+        raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_LOSS_POLICY")
     if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
@@ -260,8 +263,9 @@ def native_r3_mira_skin_loss_v1(
             native_probe_sequence=native_probe_sequence,native_part_graph=native_part_graph,
             native_authored_pose_weight=native_authored_pose_weight,
             live_mstar_mesh=live_mstar_mesh,live_component_court=live_component_court,
+            student_rollout=student_rollout,student_rollout_weight=student_rollout_weight,
         )
-    if live_mstar_mesh is not None:
+    if live_mstar_mesh is not None or student_rollout is not None:
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_REQUIRES_INDEXED_HIERARCHY")
     if (teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None
         or native_part_graph is not None or teacher.native_authored_pose is not None):
@@ -437,6 +441,7 @@ def _native_indexed_mira_skin_loss_v1(
     native_probe_seed:int=0,native_probe_sequence=None,native_part_graph=None,
     native_authored_pose_weight:float=0.,
     live_mstar_mesh=None,live_component_court=None,
+    student_rollout=None,student_rollout_weight:float=0.,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -541,6 +546,24 @@ def _native_indexed_mira_skin_loss_v1(
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
     extra={}
+    if student_rollout is not None:
+        from .axis_rollout_skin_correspondence_v1 import rollout_skin_column_view_v1
+        generated,court,hidden,code_logits=student_rollout
+        rs,rv,_,rd=model.mira(
+            context,xyz,hidden,code_logits,generated,
+            vertex_normals=normals,faces=faces,return_dense_weights=True,
+        )
+        if (rs.shape!=(1,len(w.vertices),court.student_joint_count)
+            or rd.shape!=rs.shape or rv.shape!=(1,court.student_joint_count)
+            or not bool(rv.all())):
+            raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_DOMAIN")
+        rp=observe(rollout_skin_column_view_v1(rd,court))
+        rq=observe(rollout_skin_column_view_v1(rs,court))
+        rkl=(mass*(gt*(gt.clamp_min(1.e-8).log()-rp.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
+        rl1=surface_skin_smooth_l1_v1(rq,gt,mass[None])
+        rollout_loss=kl_weight*rkl+l1_weight*rl1
+        total=total+student_rollout_weight*rollout_loss
+        extra["native_rollout_skin"]=rollout_loss
     if live_mstar_mesh is not None:
         from .live_mstar_native_observation_v1 import (
             propose_live_mstar_observation_v1,live_mstar_skin_observation_loss_v1,

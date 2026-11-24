@@ -89,11 +89,14 @@ class ProductSeededAXISMIRAWeightsV1:
     student_pivot_fk: float = 0.  # opt-in teacher-addressed student pivot consequence
     native_authored_pose: float = 0.  # real source pose inside indexed R3 loss
     axis_student_coordinate_prefix_mix: float = 0.  # convex clean/student-prefix objective
+    native_rollout_skin: float = 0.  # full student graph, matched native columns
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
                for v in asdict(self).values()):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
+        if self.native_rollout_skin > 1. or (self.native_rollout_skin>0 and self.source_r3_skin<=0):
+            raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_POLICY")
         if self.axis_student_coordinate_prefix_mix > 1. or (
             self.axis_student_coordinate_prefix_mix > 0. and self.axis_program <= 0.
         ):
@@ -251,6 +254,7 @@ def sparse_qualified_humanoid_axis_weights_v1(
         source_skin_kl=weights.source_skin_kl if skin else 0.,
         source_r3_skin=(weights.source_r3_skin
                         if getattr(teacher,"native_r3_skin_field_teacher",None) is not None else 0.),
+        native_rollout_skin=weights.native_rollout_skin if r3_present else 0.,
         native_authored_pose=(weights.native_authored_pose
             if getattr(native_field,"native_authored_pose",None) is not None else 0.),
         hard_skin=weights.hard_skin if skin else 0.,
@@ -1105,6 +1109,34 @@ def product_seeded_axis_mira_objective_v1(
         # Native indexed queries reuse the same MIRA with source geometry
         # only as an explicitly admitted training evaluation domain.
         r3_controls=model.axis(memory,model_sequence)
+        rollout=None
+        rollout_report={}
+        # Global optimizer step is checkpointed. Sparse, late-stage probes
+        # bound the cost of fully autoregressive inference in training.
+        if weights.native_rollout_skin>0 and native_probe_seed%32==0:
+            from .axis_rollout_skin_correspondence_v1 import (
+                generate_training_rollout_v1,match_rollout_sequences_v1,
+            )
+            rollout_report={"rollout_attempted":1,"rollout_complete_match":0}
+            if (model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                or source_body_roles_qualified):
+                generated=generate_training_rollout_v1(
+                    model,memory,learned_body_prediction,RIG_CONSTRAINT_OPERATOR_IDS_V1)
+                if generated is not None:
+                    court=match_rollout_sequences_v1(seq,generated,model.axis.config)
+                    rollout_report.update(
+                        rollout_source_joints=court.source_joint_count,
+                        rollout_student_joints=court.student_joint_count,
+                        rollout_matched_joints=court.matched_joint_count,
+                    )
+                    if court.source_to_student is not None:
+                        predicted=model.axis(memory,generated)
+                        rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"])
+                        rollout_report["rollout_complete_match"]=1
+                else:
+                    rollout_report["rollout_resource_exhausted"]=1
+            else:
+                rollout_report["rollout_source_roles_unqualified"]=1
         source_r3_loss,r3_terms=native_r3_mira_skin_loss_v1(
             model=model,state=state,
             axis_hidden=r3_controls["hidden"],
@@ -1119,7 +1151,9 @@ def product_seeded_axis_mira_objective_v1(
             native_authored_pose_weight=weights.native_authored_pose,
             live_mstar_mesh=mesh if live_component_court is not None else None,
             live_component_court=live_component_court,
+            student_rollout=rollout,student_rollout_weight=weights.native_rollout_skin,
         )
+        r3_terms.update(rollout_report)
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss
     if not bool(torch.isfinite(total).all()):

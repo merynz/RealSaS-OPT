@@ -393,3 +393,33 @@ def test_stationary_d_export_updates_only_code_labels_and_binds_e_registry():
     with pytest.raises(ValueError,match="AXIS_BINDING_DRIFT"):
         bind_stationary_d_fsq_registry_v1(**{**kwargs,"axis_registry":{
             "e-axis":{**axis,"teacher_sequence_sha256":"0"*64}}})
+
+
+def test_stationary_d_cohort_coverage_split_and_codec_identity():
+    from types import SimpleNamespace
+    from models.rss_vnext.stationary_d_fsq_teacher_export_v1 import preflight_stationary_d_cohort_v1
+    codec="f"*64
+    index={key:SimpleNamespace(source_id=key,source_asset_sha256=key*64,
+        split=split,teacher_families=("SOURCE_AXIS_SEQUENCE",))
+        for key,split in (("a","TRAIN"),("b","VAL"),("c","UNSEEN_TEST"))}
+    index["d"]=SimpleNamespace(source_id="d",source_asset_sha256="d"*64,
+        split="TRAIN",teacher_families=("NATIVE_MESH",))
+    def row(key,split):
+        axis=dict(source_asset_sha256=key*64,source_qualification_key=key,
+                  teacher_sequence_sha256="e"*64,mira_codec_state_sha256=codec)
+        return dict(axis,stationary_d_fsq_teacher=dict(axis,source_split=split))
+    a,b=row("a","TRAIN"),row("b","VAL")
+    def run(registry):
+        return preflight_stationary_d_cohort_v1(axis_registry=registry,
+            source_index=index,codec_state_sha256=codec)
+    run({"axis-a":a,"axis-b":b})
+    with pytest.raises(ValueError,match="COHORT_COVERAGE:b"):
+        run({"axis-a":a})
+    with pytest.raises(ValueError,match="COHORT_BINDING_DRIFT:b"):
+        run({"axis-a":a,"axis-b":row("b","TRAIN")})
+    with pytest.raises(ValueError,match="COHORT_UNDECLARED_SOURCE:axis-c"):
+        run({"axis-a":a,"axis-b":b,"axis-c":row("c","UNSEEN_TEST")})
+    with pytest.raises(ValueError,match="COHORT_UNDECLARED_SOURCE:axis-d"):
+        run({"axis-a":a,"axis-b":b,"axis-d":row("d","TRAIN")})
+    with pytest.raises(ValueError,match="COHORT_BINDING_DRIFT:a"):
+        run({"axis-a":dict(a,mira_codec_state_sha256="0"*64),"axis-b":b})

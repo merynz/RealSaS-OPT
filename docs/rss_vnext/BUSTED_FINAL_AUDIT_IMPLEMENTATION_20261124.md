@@ -417,3 +417,20 @@ emit_unqualified_open_pin_research_candidate; Shape/Mesh/Rig/Skin worker
 path has no verified pin payload consumer. Do not convert socket face,
 component semantics or hem topology alone into a learned pin selection.
 Candidate deformable pin worker transport remains open. No hosted CI run.
+
+
+## Batch 10d — OPEN pin model output transport (not activation)
+Opt-in Shape goal emit_open_pin_candidate invokes the existing head through
+both V1 and V2 construction paths, no second neural model or re-inference.
+Raw scores for every indexed boundary vertex and socket anchor are carried
+as bounded little-endian float32 bytes encoded in base64. Conversion to
+float32 preserves typical fp16/bf16/fp32 values; no threshold or calibration.
+Rig recomputes exact boundary incidence and joins source RSSV vertex IDs
+and causal anchor events to canonical addresses. Skin independently
+recomputes the same wire using original scene CAS and construction receipt;
+Mechanics repeats canonical boundary/anchor checks and includes the wire in
+its existing neural attachment replay. No new CAS artifact type.
+Default remains opt-in; no material, source pin or automatic activation
+authority. No inferred pin selection, XPBD candidate activation or UI wiring
+yet. Resource and real checkpoint inference need verification. Added
+bounded score/authority and canonical address tests; no hosted CI run.

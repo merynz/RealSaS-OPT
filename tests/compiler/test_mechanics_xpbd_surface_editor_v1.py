@@ -159,3 +159,34 @@ def test_editor_joint_attached_collider_pose_snapshot_and_reopen():
     reopened_next=reopened.frame(dt_seconds=1./60.)
     assert original_next.deformed==reopened_next.deformed
     assert original_next.xpbd_surface_state==reopened_next.xpbd_surface_state
+
+
+def test_attachment_protected_vertices_block_surface_domain_before_mutation():
+    from types import SimpleNamespace
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    # Test the ownership guard with a previously admitted rigid footprint;
+    # not a substitute for a full rigid source-contact admission test.
+    prepared=SimpleNamespace(mode="RIGID_SOCKET",
+        checked_vertex_ids=(domain.dynamic_vertex_ids[0],))
+    session._rigid_socket_activations["fixture"]=prepared
+    with pytest.raises(QualificationError,match="ATTACHMENT_SURFACE_DOUBLE_OWNERSHIP"):
+        session.enable_declared_xpbd_surface(domain,policy)
+    assert session._xpbd_surface_domain is None
+    session._rigid_socket_activations.clear()
+    session.enable_declared_xpbd_surface(domain,policy)
+    with pytest.raises(QualificationError,match="ATTACHMENT_SURFACE_DOUBLE_OWNERSHIP"):
+        session._check_attachment_physics_overlap(prepared=prepared,
+            surface=session._xpbd_surface_domain)
+    assert session._xpbd_surface_domain==domain
+
+
+def test_rss_overlay_rejects_unrepresented_unsimulated_surface_policy():
+    from compiler.realsas_compiler_core.puppet_editor_rss_reopen_v1 import _edit_state
+    bundle,domain,policy=_editor()
+    session=ControllablePuppetSessionV1(bundle)
+    session.enable_declared_xpbd_surface(domain,policy)
+    assert session._xpbd_surface_state is None
+    with pytest.raises(QualificationError,match="UNREPRESENTED_PHYSICS_POLICY"):
+        _edit_state(session,"a"*64)
+    assert session._xpbd_surface_state is None

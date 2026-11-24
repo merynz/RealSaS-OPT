@@ -93,12 +93,26 @@ def _edit_state(session: ControllablePuppetSessionV1, base_sha: str, *, attachme
         "active_attachments": dict(sorted(session.active_attachments.items())),
         "claim": "EDITABLE_CANONICAL_CONSUMER_NOT_PRODUCT_PASS",
     }
+    if session._mechanics_solver_mode=="DECLARED_MULTI_GOAL_V1":
+        state["mechanics_solver"]={
+            "mode":"DECLARED_MULTI_GOAL_V1",
+            "pinned_contact_control_ids":list(session._pinned_contact_control_ids),
+            "pinned_world_targets":(None if session._pinned_world_targets is None else
+                {k:list(v) for k,v in sorted(session._pinned_world_targets.items())}),
+        }
+    elif session._mechanics_solver_mode!="FABRIK_V1":
+        raise QualificationError("RSS_EDITOR_MECHANICS_SOLVER_MODE_UNSUPPORTED")
     program=session._attachment_program
     has_mechanical_attachment=bool(session._rigid_socket_activations or session._articulated_root_activations or session._source_pin_activation)
     if has_mechanical_attachment and program is None:
         raise QualificationError("RSS_EDITOR_ATTACHMENT_PROGRAM_REQUIRED")
+    # Do not silently drop unrepresented physics even before the first tick.
+    if session._xpbd_domain is not None or (
+        session._xpbd_surface_domain is not None and session._source_pin_activation is None
+    ):
+        raise QualificationError("RSS_EDITOR_UNREPRESENTED_PHYSICS_POLICY")
     if program is not None:
-        if session._xpbd_domain is not None or (session._xpbd_surface_state is not None and session._xpbd_surface_state.ticks!=0):
+        if session._xpbd_surface_state is not None and session._xpbd_surface_state.ticks!=0:
             raise QualificationError("RSS_EDITOR_ATTACHMENT_TEMPORAL_STATE_NOT_SUPPORTED")
         state["mechanical_attachment_program"]=program
     # Compare real pose and deformed vertex consequences, not only edit inputs.
@@ -178,6 +192,21 @@ def _restore_state(
             rotation_quat_wxyz=_typed_numbers(row["rotation_quat_wxyz"], 4),
             scale=_typed_numbers(row["scale"], 3, positive=True),
         ))
+    if "mechanics_solver" in state:
+        solver=state["mechanics_solver"]
+        if (type(solver) is not dict or set(solver)!={"mode","pinned_contact_control_ids","pinned_world_targets"}
+            or solver["mode"]!="DECLARED_MULTI_GOAL_V1"
+            or type(solver["pinned_contact_control_ids"]) is not list
+            or any(type(x) is not str for x in solver["pinned_contact_control_ids"])):
+            raise QualificationError("RSS_EDITOR_MECHANICS_SOLVER_DOMAIN")
+        targets=solver["pinned_world_targets"]
+        if targets is not None:
+            if type(targets) is not dict or any(type(k) is not str for k in targets):
+                raise QualificationError("RSS_EDITOR_MECHANICS_SOLVER_TARGET_DOMAIN")
+            targets={k:_typed_numbers(v,3) for k,v in targets.items()}
+        session.enable_declared_multi_goal(
+            pinned_contact_control_ids=tuple(solver["pinned_contact_control_ids"]),
+            pinned_world_targets=targets)
     if "mechanical_attachment_program" in state:
         from .mechanics_attachment_program_v1 import activate_attachment_program_v1
         activate_attachment_program_v1(session,state["mechanical_attachment_program"],context=attachment_context)

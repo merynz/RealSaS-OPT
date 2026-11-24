@@ -280,6 +280,31 @@ class ControllablePuppetSessionV1:
         self._articulated_root_activations={}
         self._attachment_program=None
 
+    def _attachment_protected_vertices(self,prepared=None):
+        rigid=list(self._rigid_socket_activations.values())
+        articulated=list(self._articulated_root_activations.values())
+        if prepared is not None:
+            if prepared.mode=="RIGID_SOCKET":
+                rigid.append(prepared)
+            elif prepared.mode=="ARTICULATED_ROOT":
+                articulated.append(prepared)
+            else:
+                raise QualificationError("PUPPET_ATTACHMENT_MODE_INVALID")
+        protected={v for p in rigid for v in p.checked_vertex_ids}
+        for p in articulated:
+            protected.update(p.held_vertex_ids)
+            protected.update(self.bundle.mesh.faces[p.declaration.holder_face_index])
+        return protected
+
+    def _check_attachment_physics_overlap(self,*,prepared=None,surface=None,secondary=None):
+        protected=self._attachment_protected_vertices(prepared)
+        if surface is not None and protected.intersection(surface.dynamic_vertex_ids):
+            raise QualificationError("PUPPET_ATTACHMENT_SURFACE_DOUBLE_OWNERSHIP")
+        if secondary is not None and protected.intersection(
+            v for region in secondary.regions for v in region.skinned_vertex_ids
+        ):
+            raise QualificationError("PUPPET_ATTACHMENT_SECONDARY_DOUBLE_OWNERSHIP")
+
     def _validate_attachment_activation_edge(self,declaration):
         edges=[p.declaration for p in (*self._rigid_socket_activations.values(),
                                       *self._articulated_root_activations.values())]
@@ -307,6 +332,15 @@ class ControllablePuppetSessionV1:
             declaration=declaration,trusted_contact_registry=trusted_contact_registry,
             host_probe=host_probe,auxiliary_probe=auxiliary_probe)
         self._validate_attachment_activation_edge(declaration)
+        self._check_attachment_physics_overlap(prepared=prepared,
+            surface=self._xpbd_surface_domain,secondary=self._xpbd_domain)
+        # Recheck the CURRENT solved pose on a shallow session fork; frame()
+        # only commits immutable temporal states to that fork on success.
+        from copy import copy
+        staged=copy(self)
+        staged._articulated_root_activations={**self._articulated_root_activations,
+                                     declaration.attachment_id:prepared}
+        staged.frame()
         self._articulated_root_activations[declaration.attachment_id]=prepared
         self._attachment_program=None
         return prepared
@@ -326,6 +360,15 @@ class ControllablePuppetSessionV1:
             self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
             declaration=declaration,trusted_contact_registry=trusted_contact_registry)
         self._validate_attachment_activation_edge(declaration)
+        self._check_attachment_physics_overlap(prepared=prepared,
+            surface=self._xpbd_surface_domain,secondary=self._xpbd_domain)
+        # Recheck the CURRENT solved pose on a shallow session fork; frame()
+        # only commits immutable temporal states to that fork on success.
+        from copy import copy
+        staged=copy(self)
+        staged._rigid_socket_activations={**self._rigid_socket_activations,
+                                     declaration.attachment_id:prepared}
+        staged.frame()
         self._rigid_socket_activations[declaration.attachment_id]=prepared
         self._attachment_program=None
         return prepared
@@ -386,6 +429,7 @@ class ControllablePuppetSessionV1:
             self.bundle.mesh,self.bundle.rig,self.bundle.skin,
             self.bundle.mechanics,domain,
         )
+        self._check_attachment_physics_overlap(surface=domain)
         if self._xpbd_domain is not None:
             active_joint_vertices={
                 vid for region in self._xpbd_domain.regions
@@ -502,6 +546,7 @@ class ControllablePuppetSessionV1:
             self.bundle.mesh, self.bundle.rig, self.bundle.skin,
             self.bundle.mechanics, domain,
         )
+        self._check_attachment_physics_overlap(secondary=domain)
         if self._xpbd_surface_domain is not None:
             selected_joint_vertices={
                 vid for region in domain.regions

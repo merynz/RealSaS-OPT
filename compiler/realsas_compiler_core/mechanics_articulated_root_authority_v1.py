@@ -187,7 +187,9 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
     ap,aR,ax=observe(auxiliary_probe)
     host_motion=float(np.linalg.norm(hp-bp)+span*np.linalg.norm(hR-bR))
     aux_motion=float(np.max(np.linalg.norm(ax-bx,axis=-1)))
-    if (host_motion<=10*tol or np.linalg.norm(ap-bp)+span*np.linalg.norm(aR-bR)>tol
+    host_relative_drift=float(np.max(np.linalg.norm(hx-bx,axis=-1)))
+    if (host_motion<=10*tol or host_relative_drift>tol
+        or np.linalg.norm(ap-bp)+span*np.linalg.norm(aR-bR)>tol
         or aux_motion<=10*tol):
         raise QualificationError("ARTICULATED_ROOT_INDEPENDENT_MOTION_NOT_OBSERVED")
     return PreparedArticulatedRootV1(d,aux,held_ids,host_motion,aux_motion)

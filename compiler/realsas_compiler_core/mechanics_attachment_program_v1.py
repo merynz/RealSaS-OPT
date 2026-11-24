@@ -172,5 +172,7 @@ def activate_attachment_program_v1(session,program,*,context):
     session._xpbd_surface_domain=stage._xpbd_surface_domain
     session._xpbd_surface_policy=stage._xpbd_surface_policy
     session._xpbd_surface_state=stage._xpbd_surface_state
-    session._attachment_program=replayed
-    return replayed
+    from copy import deepcopy
+    # Do not expose the mutable stored wire by reference to the caller.
+    session._attachment_program=deepcopy(replayed)
+    return deepcopy(replayed)

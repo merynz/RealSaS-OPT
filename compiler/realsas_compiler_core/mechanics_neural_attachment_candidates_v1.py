@@ -227,8 +227,11 @@ def measure_neural_attachment_candidates_v1(*,mesh,rig,skin,rig_receipt):
             "attachment_qualified":False,"product_release_admission":False}
     if "model_open_pin_replay" in rig_receipt:
         from .mechanics_open_pin_evidence_v1 import replay_canonical_open_pin_v1
-        result["open_pin_candidates"]=replay_canonical_open_pin_v1(
+        pins=replay_canonical_open_pin_v1(
             rig_receipt["model_open_pin_replay"],mesh=mesh,rig=rig,socket_rows=out)
+        if pins["raw_candidate"]["checkpoint_sha256"]!=rig_receipt.get("unified_checkpoint_sha256"):
+            raise QualificationError("OPEN_PIN_CANONICAL_CHECKPOINT_DRIFT")
+        result["open_pin_candidates"]=pins
     result["candidate_hash"]=content_sha256(result)
     return result
 

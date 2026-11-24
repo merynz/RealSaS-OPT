@@ -37,6 +37,7 @@ from .seeded_pose_consequence_objective_v1 import (
 )
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
 from .qualified_chain_skin_v1 import qualified_source_chain_skin_loss_v1
+from .component_part_influence_loss_v1 import component_part_influence_loss_v1
 from .native_skin_transport_v1 import SourceNativeCandidateSkinTransportV1
 from .native_spatial_skin_transport_v1 import SourceNativeSpatialSkinTransportV1
 from .native_source_skin_field_v1 import (
@@ -813,6 +814,21 @@ def product_seeded_axis_mira_objective_v1(
                 ),
             )
             chain_loss=chain.total
+            # V2 learns the area-weighted native deform influence of each
+            # actual M* component over declared PARTs. This is a subterm
+            # of the existing chain_skin objective, not semantic ownership.
+            if part_qualified and model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+                component_part=component_part_influence_loss_v1(
+                    predicted_skin=skin,source_skin=source_skin,
+                    vertex_xyz=mesh.rest_vertices_iris[0],
+                    faces=mesh.faces,component_ids=mesh.vertex_component_ids,
+                    qualified_vertex_mask=(
+                        vmask if spatial_skin_mask is None else
+                        vmask & spatial_skin_mask[None]
+                    ),
+                    part_graph=decode_axis_mechanical_part_graph_v1(seq),
+                )
+                chain_loss=chain_loss+component_part.loss
             chain_count=chain.eligible_vertex_count
             total=total+weights.chain_skin*chain_loss
         if weights.source_skin>0:

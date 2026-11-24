@@ -9,6 +9,10 @@ on:
     paths:
       - notebooks/BUSTED_PIETA_UNIFIED_ARCH_GPU_SMOKE_V6.ipynb
       - .github/workflows/pieta_v6_tokenless_notebook_export.yml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:

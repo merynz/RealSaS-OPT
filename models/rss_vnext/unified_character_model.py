@@ -1274,6 +1274,16 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 context = torch.cat((
                     context, category_context,
                 ), dim=1)
+                if self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+                    # Same actual M* IDs and predicted semantics in the
+                    # teacher-forced and free-running control memory.
+                    component_tokens,_,_=(
+                        self.humanoid_semantic_auxiliary.component_auxiliary_context_v1(
+                            aux_prediction,mesh.local_features,
+                            mesh.vertex_component_ids,
+                        )
+                    )
+                    context=torch.cat((context,component_tokens),dim=1)
         fused, _ = self.control_cross(
             structural, context, context, need_weights=False,
         )

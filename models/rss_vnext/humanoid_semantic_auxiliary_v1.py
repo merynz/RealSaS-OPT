@@ -151,6 +151,70 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
             logits, tokens, mass, category_control_mask=active,
         )
 
+    def component_auxiliary_context_v1(
+        self, prediction: HumanoidAuxiliarySemanticPredictionV1,
+        vertex_h: Tensor, vertex_component_ids: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Predicted component x AUX category tokens on exact final M*.
+
+        The existing global category tokens remain unchanged. Separate
+        TESSA component equivalence classes get separate local category
+        queries, even when they share a mechanical label. Numeric component
+        IDs are addresses, never learned embeddings or native truth.
+        Local posterior mass avoids suppressing small components by the
+        total character vertex count. Not a chain-instance ownership head.
+        Returns tokens [1,C*A,H], component IDs [C*A], category IDs [C*A].
+        """
+        logits=prediction.vertex_logits
+        active=prediction.category_control_mask
+        if (
+            vertex_h.ndim!=3 or vertex_h.shape[0]!=1
+            or vertex_h.shape[-1]!=self.vertex_width
+            or logits.shape!=(*vertex_h.shape[:2],self.category_count+1)
+            or vertex_component_ids.shape!=(vertex_h.shape[1],)
+            or vertex_component_ids.dtype!=torch.long
+            or vertex_component_ids.device!=vertex_h.device
+            or logits.device!=vertex_h.device
+            or bool((vertex_component_ids<0).any())
+            or not bool(torch.isfinite(vertex_h).all())
+            or not bool(torch.isfinite(logits).all())
+            or active is None or active.dtype!=torch.bool
+            or active.shape!=(self.category_count,)
+            or active.device!=vertex_h.device
+        ):
+            raise ValueError("HUMANOID_COMPONENT_AUX_CONTEXT_DOMAIN_INVALID")
+        aux=torch.tensor(
+            [kind=="AUXILIARY" for kind in self.kinds],
+            dtype=torch.bool,device=vertex_h.device,
+        )
+        categories=torch.where(active & aux)[0]
+        components=torch.unique(vertex_component_ids,sorted=True)
+        if categories.numel()==0:
+            return (
+                vertex_h[:, :0],
+                vertex_component_ids[:0],categories,
+            )
+        # Soft labels, including UNKNOWN in the normalizer. No teacher,
+        # argmax classification, or category-specific instance count.
+        probability=logits[0].softmax(dim=-1).index_select(1,categories)
+        embedding=self.label_embedding.index_select(0,categories)
+        tokens=[]
+        for component in components:
+            index=torch.where(vertex_component_ids==component)[0]
+            local_h=vertex_h[0].index_select(0,index)
+            local_p=probability.index_select(0,index)
+            total=local_p.sum(dim=0)
+            pooled=(local_p.T@local_h)/total.clamp_min(1.e-8)[:,None]
+            local_mass=total/len(index)
+            tokens.append(
+                self.token_map(pooled+embedding)*local_mass[:,None]
+            )
+        return (
+            torch.cat(tokens,dim=0)[None],
+            components.repeat_interleave(categories.numel()),
+            categories.repeat(components.numel()),
+        )
+
     def source_qualified_loss(
         self, prediction: HumanoidAuxiliarySemanticPredictionV1,
         source_vertex_label_ids: Tensor, source_vertex_label_mask: Tensor,

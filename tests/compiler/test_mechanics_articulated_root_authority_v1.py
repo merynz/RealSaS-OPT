@@ -81,3 +81,42 @@ def test_articulated_root_rejects_missing_receipt_and_no_aux_motion():
     with pytest.raises(QualificationError,match="INDEPENDENT_MOTION_NOT_OBSERVED"):
         prepare_articulated_root_v1(mesh,rig,skin,mechanics,
             **{**args,"auxiliary_probe":(ControlTransformIRV1("C_WING"),)})
+
+
+def test_candidate_articulated_authority_preserves_real_probe_court(monkeypatch):
+    from dataclasses import asdict
+    from compiler.realsas_compiler_core.mechanics_articulated_root_authority_v1 import (
+        CandidateArticulatedRootDeclarationV1,prepare_candidate_articulated_root_v1,
+    )
+    import compiler.realsas_compiler_core.mechanics_neural_attachment_candidates_v1 as candidates
+    mesh,rig,skin,mechanics,args=_case()
+    d=args["declaration"]
+    fields=asdict(d)
+    fields.pop("independent_evidence_sha256")
+    candidate=CandidateArticulatedRootDeclarationV1(
+        **fields,candidate_sha256="b"*64,anchor_event_index=1)
+    row=dict(anchor_event_index=1,canonical_anchor_id=d.anchor_id,
+        joint_host_candidate=d.host_joint_id,structural_support=["EXCLUSIVE_AUXILIARY_PART_LBS"],
+        articulated_part_candidates=[d.part_ordinal],attachment_qualified=False,
+        held=dict(component_id=d.held_component_id,canonical_face_index=d.held_face_index,
+                  barycentric=list(d.held_barycentric)),
+        holder=dict(component_id=d.holder_component_id,canonical_face_index=d.holder_face_index,
+                    barycentric=list(d.holder_barycentric)))
+    monkeypatch.setattr(candidates,"replay_neural_attachment_candidates_v1",
+        lambda **kwargs:dict(candidate_hash="b"*64,rows=[row]))
+    def prepare(c=candidate,aux=args["auxiliary_probe"]):
+        return prepare_candidate_articulated_root_v1(mesh,rig,skin,mechanics,
+            declaration=c,rig_receipt={},skin_receipt={},
+            host_probe=args["host_probe"],auxiliary_probe=aux)
+    p=prepare()
+    assert p.authority=="COMPILER_RUNTIME_HYPOTHESIS_NOT_SOURCE_CONTACT"
+    assert p.host_probe_motion>0 and p.auxiliary_probe_motion>0
+    with pytest.raises(QualificationError,match="REPLAY_ADDRESS"):
+        prepare(replace(candidate,candidate_sha256="c"*64))
+    with pytest.raises(QualificationError,match="PART_OWNERSHIP"):
+        prepare(replace(candidate,root_joint_id="J2"))
+    with pytest.raises(QualificationError,match="INDEPENDENT_MOTION_NOT_OBSERVED"):
+        prepare(aux=(ControlTransformIRV1("C_WING"),))
+    row["articulated_part_candidates"]=[0,1]
+    with pytest.raises(QualificationError,match="AMBIGUOUS_MODE"):
+        prepare()

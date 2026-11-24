@@ -33,6 +33,7 @@ concurrency:
 
 jobs:
   website-and-product-api:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

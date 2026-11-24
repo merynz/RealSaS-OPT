@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   producer-consumer:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

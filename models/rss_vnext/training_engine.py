@@ -422,6 +422,7 @@ class RSSvNextTrainingResult:
     seeded_tessa_sampled_quality_face_count: int = 0
     seeded_tessa_qualified_layer_count: int = 0
     component_udf_loss: Tensor | None = None
+    component_recovery_reason: str = ""
     component_udf_loss_parts: dict[str, Tensor] | None = None
     eligible_component_udf_source_components: int = 0
     hybrid_open_model_slot_index: int | None = None
@@ -2946,6 +2947,42 @@ class RSSvNextStructuralTrainer:
             source_query_xyz=xyz[0],
         )
 
+    def _recover_open_component_bootstrap_v1(self,batch,state,reason):
+        # Only E1 can use a field-only update. Later stages must not
+        # silently defer their active pose/rig/SLR teachers.
+        allowed={
+            "RSS_VNEXT_HYBRID_OPEN_SLOT_ABSTAIN_UNCERTAIN",
+            "RSS_VNEXT_HYBRID_OPEN_DUPLICATE_FIELD_ABSTAIN",
+            "RSS_VNEXT_UDF_NO_OPEN_SURFACE_CANDIDATE",
+            "RSS_VNEXT_UDF_ONLY_DEGENERATE_FACES",
+            "RSS_VNEXT_UDF_OUTPUT_RESIDUAL_TOO_HIGH",
+            "RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN",
+        }
+        if (self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
+            or not self.component_udf_enabled or reason not in allowed
+            or not isinstance(batch.component_udf_source_teacher,SourceNativeComponentUDFFitV1)
+            or not batch.component_udf_source_teacher.independently_complete_inventory):
+            raise ValueError(reason)
+        self.seeded_tessa_driver.validate_source_teacher_v1(batch.seeded_tessa_source_teacher)
+        component=self._component_udf_objective_v1(batch,state)
+        total=self.component_udf_weight*component["total"]
+        if not total.requires_grad:
+            raise RuntimeError("RSS_VNEXT_COMPONENT_RECOVERY_NO_LIVE_GRADIENT")
+        return RSSvNextTrainingResult(
+            total_loss=total,topology_loss=None,motion_preference_loss=None,
+            source_semantic_loss=None,semantic_risk_loss=None,
+            flexicubes_surface_loss=None,flexicubes_animation_loss=None,
+            eligible_animation_pose_count=0,eligible_semantic_patch_labels=0,
+            eligible_topology_examples=0,qualified_preference_pairs=0,
+            component_udf_loss=component["total"],
+            component_udf_loss_parts={k:v for k,v in component.items()
+                if k in ("field","kind","unmatched_unknown")},
+            eligible_component_udf_source_components=int(
+                component["qualified_source_component_count"].item()),
+            component_recovery_reason=reason,
+            hybrid_open_candidate_product_qualified=False,
+        )
+
     def _objective_seeded_product_v1(
         self, batch: RSSvNextStructuralTrainingBatch, state,
     ) -> RSSvNextTrainingResult:
@@ -3359,12 +3396,17 @@ class RSSvNextStructuralTrainer:
             signed_seed=tessa_seed_from_flexicubes_v1(
                 witness=surface,scene_triplanes=state.scene_triplanes,
             )
-            hybrid_proposal=propose_product_hybrid_open_m0_v1(
-                model=self.model,state=state,signed_seed=signed_seed,
-                policy=self.product_hybrid_open_policy,
-                signed_layer_name=layers[0].name,
-                signed_presentation_roles=tuple(layers[0].keep_roles),
-            )
+            try:
+                hybrid_proposal=propose_product_hybrid_open_m0_v1(
+                    model=self.model,state=state,signed_seed=signed_seed,
+                    policy=self.product_hybrid_open_policy,
+                    signed_layer_name=layers[0].name,
+                    signed_presentation_roles=tuple(layers[0].keep_roles),
+                )
+            except ValueError as exc:
+                return self._recover_open_component_bootstrap_v1(
+                    batch,state,str(exc),
+                )
             seed=hybrid_proposal.hybrid.seed
             if multi_hybrid:
                 # The source-layer namespace is native and independently
@@ -3378,8 +3420,8 @@ class RSSvNextStructuralTrainer:
                         != tuple(tuple(x.keep_roles) for x in layers)
                     or seed.layer_names[0] != layers[0].name
                 ):
-                    raise ValueError(
-                        "RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN"
+                    return self._recover_open_component_bootstrap_v1(
+                        batch,state,"RSS_VNEXT_MULTI_OPEN_STUDENT_COMPONENT_COUNT_ABSTAIN",
                     )
                 from .source_multi_open_permutation_v1 import (
                     match_multi_open_layers_v1,
@@ -3976,6 +4018,25 @@ class RSSvNextStructuralTrainer:
         their checkpoint-pinned coefficients. Sampling never promotes a
         synthetic teacher or changes the weighted-sum optimizer update.
         """
+        if result.component_recovery_reason:
+            if self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP" or result.seeded_tessa_loss is not None:
+                raise RuntimeError("RSS_VNEXT_COMPONENT_RECOVERY_AUDIT_DOMAIN")
+            report=audit_rss_vnext_gradient_interference_v1(
+                named_parameters=tuple(self.model.named_parameters()),
+                loss_terms={"component_udf":(result.component_udf_loss,self.component_udf_weight)},
+                policy=self.gradient_court_policy,
+            )
+            report.update(
+                training_profile="PRODUCT_SEEDED_IRIS_TESSA_V1",
+                component_recovery_reason=result.component_recovery_reason,
+                admitted_differentiable_loss_count=1,
+                active_nondifferentiable_loss_families=[],
+                source_teacher_authority="SOURCE_ADMITTED_LOSSES_ONLY",
+                global_step_before_update=self.global_step,
+                dataset_manifest_sha256=self.dataset_manifest_sha256,
+                objective_policy_sha256=self.objective_policy_sha256,
+            )
+            return report
         if self.seeded_tessa_weights is None or result.seeded_tessa_loss is None:
             raise RuntimeError("RSS_VNEXT_SEEDED_GRADIENT_AUDIT_SOURCE_REQUIRED")
         sources = (
@@ -4144,9 +4205,9 @@ class RSSvNextStructuralTrainer:
             required=[
                 ("IRIS",self.model.iris),
             ]
-            if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1":
+            if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1" and not result.component_recovery_reason:
                 required.append(("TESSA",self.model.tessa_seeded_head))
-            if self.component_udf_enabled:
+            if result.component_udf_loss is not None:
                 required.extend((
                     ("COMPONENT_UDF",self.model.component_udf),
                     ("REGION_STRUCTURE",self.model.semantic_structure),

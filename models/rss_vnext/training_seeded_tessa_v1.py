@@ -342,25 +342,8 @@ class RSSvNextSeededTESSATrainerV1:
             sort_keys=True,separators=(",",":"),allow_nan=False,
         ).encode()).hexdigest()
 
-    def objective(
-        self, mesh: RSSvNextStructuralMeshCandidate,
-        teacher: SeededTESSASourceTeacherV1,
-        *,
-        source_face_budget: int,
-        sampler_step: int = 0,
-        student_to_source_layer_ids: tuple[int, ...] | None = None,
-        source_layer_namespace_sha256: str | None = None,
-    ) -> dict[str,Tensor]:
-        if (not isinstance(mesh,RSSvNextStructuralMeshCandidate)
-                or mesh.seeded_surface is None
-                or mesh.source_authority
-                    != "ONE_IRIS_SURFACE_TESSA_REFINEMENT_CANDIDATE"
-                or type(source_face_budget) is not int
-                or not 1 <= source_face_budget <= 2_000_000):
-            raise ValueError("RSS_VNEXT_TESSA_TRAIN_SEEDED_MESH_REQUIRED")
-        if type(sampler_step) is not int or sampler_step < 0:
-            raise ValueError("RSS_VNEXT_SEEDED_SAMPLER_STEP_INVALID")
-        mesh.validate()
+    def validate_source_teacher_v1(self,teacher:SeededTESSASourceTeacherV1):
+        """Validate independently sealed native truth even without an M*."""
         _validate_source_teacher(teacher)
         receipt=self.trusted_registry.get(teacher.source_qualification_key)
         if not receipt or any(
@@ -388,6 +371,28 @@ class RSSvNextSeededTESSATrainerV1:
                 source_importance_mask=teacher.source_importance_mask,
                 receipt=receipt,
             )
+        return receipt
+
+    def objective(
+        self, mesh: RSSvNextStructuralMeshCandidate,
+        teacher: SeededTESSASourceTeacherV1,
+        *,
+        source_face_budget: int,
+        sampler_step: int = 0,
+        student_to_source_layer_ids: tuple[int, ...] | None = None,
+        source_layer_namespace_sha256: str | None = None,
+    ) -> dict[str,Tensor]:
+        if (not isinstance(mesh,RSSvNextStructuralMeshCandidate)
+                or mesh.seeded_surface is None
+                or mesh.source_authority
+                    != "ONE_IRIS_SURFACE_TESSA_REFINEMENT_CANDIDATE"
+                or type(source_face_budget) is not int
+                or not 1 <= source_face_budget <= 2_000_000):
+            raise ValueError("RSS_VNEXT_TESSA_TRAIN_SEEDED_MESH_REQUIRED")
+        if type(sampler_step) is not int or sampler_step < 0:
+            raise ValueError("RSS_VNEXT_SEEDED_SAMPLER_STEP_INVALID")
+        mesh.validate()
+        receipt=self.validate_source_teacher_v1(teacher)
         w=self.weights
         xyz=mesh.rest_vertices_iris
         source=teacher.source_xyz

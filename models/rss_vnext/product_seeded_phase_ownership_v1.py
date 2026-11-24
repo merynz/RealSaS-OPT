@@ -25,13 +25,14 @@ SCHEMA="RealSaS.RSSvNext.ProductSeededPhaseOwnership.v1"
 PREFIXES_GEOMETRY=(
     "iris.","tessa_seeded_head.","surface_refine.",
     "udf.","sign_logit.","component_udf.",
+    "semantic_structure.",  # component slots are a geometry owner in E1
     "deformation_quality.","fc_surface_position.",
     "fc_surface_incidence.","fc_face_geometry.",
 )
 PREFIXES_SEMANTIC_GRAPHICS=(
     "early_semantics.","normal_condition_proj.",
     "semantic_evidence_to_memory.","presentation_role_head.",
-    "presentation_roles_to_memory.","semantic.","semantic_structure.",
+    "presentation_roles_to_memory.","semantic.",
     "semantic_to_memory.","region_graph_to_memory.","relation.",
     "graphics.","graphics_to_memory.","presentation.",
     "constructed_view_renderer.","affordance.","affordance_to_memory.",
@@ -180,6 +181,10 @@ class ProductSeededPhaseOwnerPolicyV1:
         self.validate()
         if type(sparse) is not bool:
             raise TypeError("RSS_VNEXT_PRODUCT_PHASE_SPARSE_FLAG_INVALID")
+        if getattr(result,"component_recovery_reason",""):
+            if self.stage!="MSTAR_GEOMETRY_BOOTSTRAP" or getattr(result,"seeded_tessa_loss",None) is not None:
+                raise RuntimeError("RSS_VNEXT_PRODUCT_PHASE_COMPONENT_RECOVERY_DOMAIN")
+            return ("iris.",)
         if not sparse:
             return self.required_gradient_prefixes
         parts=getattr(result,"product_axis_mira_parts",None) or {}

@@ -246,8 +246,12 @@ def surface_bone_segment_geodesic_v1(
             raise ValueError("HUMANOID_GEODESIC_UNREACHABLE_MSTAR_COMPONENT")
         distances[:,start:stop]=block.T
         del block
+    # Distance cues must not be rounded to FP16/BF16 before the
+    # hierarchy's FP32 probability computation.
+    distance_dtype=(torch.float64 if vertex_xyz.dtype==torch.float64
+                    else torch.float32)
     result=torch.from_numpy(distances).to(
-        device=vertex_xyz.device,dtype=vertex_xyz.dtype,
+        device=vertex_xyz.device,dtype=distance_dtype,
     )
     if return_component_ids:
         components=torch.as_tensor(
@@ -361,6 +365,35 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         self.component_gain=nn.Parameter(torch.tensor(0.0))
 
     def forward(
+        self, *, joint_logits: Tensor, vertex_features: Tensor,
+        joint_features: Tensor, joint_group_ids: Tensor,
+        bone_geodesic: Tensor,
+        vertex_component_ids: Tensor | None = None,
+    ) -> Tensor:
+        # The reciprocal mass denominators, log-chain prior and final
+        # simplex are probability arithmetic. In FP16, 1e-8 and 1e-9
+        # clamp floors round to zero; BF16 loses meaningful small mass.
+        # Keep this shared train/replay island FP32 under autocast.
+        # Preserve explicit FP64 reference tests. A model converted
+        # wholesale to half is not the supported AMP parameter policy.
+        dtype=self.vertex_in[1].weight.dtype
+        if dtype not in (torch.float32,torch.float64):
+            raise ValueError("HUMANOID_HIERARCHICAL_SKIN_FP32_PARAMETERS_REQUIRED")
+        if not all(isinstance(x,Tensor) and x.is_floating_point() for x in (
+            joint_logits,vertex_features,joint_features,bone_geodesic,
+        )):
+            raise ValueError("HUMANOID_HIERARCHICAL_SKIN_FLOAT_DOMAIN")
+        with torch.autocast(device_type=joint_logits.device.type,enabled=False):
+            return self._forward_probability_v1(
+                joint_logits=joint_logits.to(dtype),
+                vertex_features=vertex_features.to(dtype),
+                joint_features=joint_features.to(dtype),
+                joint_group_ids=joint_group_ids,
+                bone_geodesic=bone_geodesic.to(dtype),
+                vertex_component_ids=vertex_component_ids,
+            )
+
+    def _forward_probability_v1(
         self, *, joint_logits: Tensor, vertex_features: Tensor,
         joint_features: Tensor, joint_group_ids: Tensor,
         bone_geodesic: Tensor,

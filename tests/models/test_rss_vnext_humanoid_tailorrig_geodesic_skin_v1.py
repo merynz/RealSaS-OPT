@@ -159,3 +159,49 @@ def test_real_dense_rig_workspace_is_bounded_without_dropping_joint_ids():
     chunk=geodesic_dijkstra_joint_chunk_v1(vertex_count=v,joint_count=j)
     assert 0<chunk<j
     assert chunk*(v+j)*8<=MAX_GEODESIC_DIJKSTRA_WORKSPACE_BYTES
+
+
+@pytest.mark.parametrize("amp_dtype",[torch.bfloat16,torch.float16])
+def test_hierarchy_probability_island_preserves_simplex_and_gradients_under_amp(amp_dtype):
+    torch.manual_seed(117)
+    module=HumanoidReciprocalChainBoneSkinV1(
+        vertex_feature_dim=7,joint_feature_dim=6,hidden_dim=8,
+        coarse_rounds=1,fine_rounds=1,chunk=3,
+    )
+    vertices=torch.randn(11,7,dtype=amp_dtype,requires_grad=True)
+    bones=torch.randn(5,6,dtype=amp_dtype,requires_grad=True)
+    logits=torch.randn(11,5,dtype=amp_dtype,requires_grad=True)
+    distance=torch.rand(11,5)*100
+    groups=torch.tensor([-1,0,0,1,1])
+    components=torch.tensor([0]*5+[1]*6)
+    args=dict(joint_logits=logits,vertex_features=vertices,
+              joint_features=bones,joint_group_ids=groups,
+              bone_geodesic=distance,vertex_component_ids=components)
+    with torch.autocast(device_type="cpu",dtype=amp_dtype):
+        out=module(**args)
+    assert out.dtype==torch.float32
+    assert torch.isfinite(out).all()
+    torch.testing.assert_close(out.sum(-1),torch.ones(11),atol=1.e-5,rtol=0.)
+    out.square().sum().backward()
+    assert logits.grad is not None and torch.isfinite(logits.grad).all()
+    assert vertices.grad is not None and torch.isfinite(vertices.grad).all()
+    assert bones.grad is not None and torch.isfinite(bones.grad).all()
+    assert module.bone_scorer.weight.grad.abs().sum()>0
+    with torch.no_grad():
+        replay=module(**args)
+    torch.testing.assert_close(out,replay,atol=0.,rtol=0.)
+
+
+def test_half_geometry_does_not_quantize_geodesic_probability_cue():
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],dtype=torch.float16)
+    faces=torch.tensor([[0,1,2]])
+    joints=torch.tensor([[.2,.3,0.]],dtype=torch.float16)
+    args=dict(faces=faces,joint_parents=(-1,))
+    result=surface_bone_segment_geodesic_v1(
+        vertex_xyz=xyz,joint_xyz=joints,**args,
+    )
+    reference=surface_bone_segment_geodesic_v1(
+        vertex_xyz=xyz.float(),joint_xyz=joints.float(),**args,
+    )
+    assert result.dtype==torch.float32
+    assert torch.equal(result,reference)

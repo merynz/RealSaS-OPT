@@ -78,3 +78,40 @@ def test_rigid_frame_rejects_truncated_prepared_vertex_domain():
     with pytest.raises(QualificationError,match="PREPARED_DOMAIN_DRIFT"):
         verify_rigid_socket_frame_v1(b.mesh,b.rig,skin,pose,deform,
                                     replace(p,checked_vertex_ids=p.checked_vertex_ids[:1]))
+
+
+def test_candidate_rigid_runtime_does_not_mint_source_contact(monkeypatch):
+    from dataclasses import asdict
+    from compiler.realsas_compiler_core.mechanics_rigid_socket_authority_v1 import (
+        CandidateRigidSocketDeclarationV1,prepare_candidate_rigid_socket_v1,
+    )
+    import compiler.realsas_compiler_core.mechanics_neural_attachment_candidates_v1 as candidates
+    mesh,rig,skin,mechanics,d=_contact_case()
+    args=asdict(d)
+    args.pop("independent_evidence_sha256")
+    c=CandidateRigidSocketDeclarationV1(**args,candidate_sha256="b"*64,anchor_event_index=1)
+    row=dict(anchor_event_index=1,canonical_anchor_id=d.anchor_id,
+        joint_host_candidate=d.host_joint_id,structural_support=["COMMON_EXACT_JOINT_LBS"],
+        articulated_part_candidates=[],attachment_qualified=False,
+        held=dict(component_id=d.held_component_id,canonical_face_index=d.held_face_index,
+                  barycentric=list(d.held_barycentric)),
+        holder=dict(component_id=d.holder_component_id,canonical_face_index=d.holder_face_index,
+                    barycentric=list(d.holder_barycentric)))
+    monkeypatch.setattr(candidates,"replay_neural_attachment_candidates_v1",
+        lambda **kwargs:dict(candidate_hash="b"*64,rows=[row]))
+    def prepare(declaration=c):
+        return prepare_candidate_rigid_socket_v1(mesh,rig,skin,mechanics,
+            declaration=declaration,rig_receipt={},skin_receipt={})
+    p=prepare()
+    assert p.authority=="COMPILER_RUNTIME_HYPOTHESIS_NOT_SOURCE_CONTACT"
+    with pytest.raises(QualificationError,match="REPLAY_ADDRESS"):
+        prepare(replace(c,candidate_sha256="c"*64))
+    with pytest.raises(QualificationError,match="DIRECTED_ADDRESS_DRIFT"):
+        prepare(replace(c,held_barycentric=(0.,1.,0.)))
+    row["articulated_part_candidates"]=[0]
+    with pytest.raises(QualificationError,match="AMBIGUOUS_MODE"):
+        prepare()
+    row["articulated_part_candidates"]=[]
+    row["held"]["barycentric"]=[0.,1.,0.]
+    with pytest.raises(QualificationError,match="REST_CONTACT_DRIFT"):
+        prepare(replace(c,held_barycentric=(0.,1.,0.)))

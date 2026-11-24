@@ -341,6 +341,11 @@ def execute_rss_vnext_rig_capability_v4(
             canonical_mesh=canonical,
             source_vertex_ids=tuple("RSSV:%08d"%i for i in range(len(canonical.vertices))),
         )
+    if "raw_model_open_pin_candidate" in receipt:
+        from .rss_vnext_raw_open_pin_evidence_v1 import compile_raw_open_pin_v1
+        provenance["model_open_pin_replay"]=compile_raw_open_pin_v1(
+            receipt["raw_model_open_pin_candidate"],scene=scene,receipt=receipt,
+            mesh=canonical,rig=rig,socket_replay=socket_face_replay)
     provenance["receipt_hash"] = content_sha256(provenance)
     outputs = [
         _seal(rig, role="canonical_rig",

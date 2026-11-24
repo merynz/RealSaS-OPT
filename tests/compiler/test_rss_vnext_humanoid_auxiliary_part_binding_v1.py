@@ -89,3 +89,41 @@ def test_body_only_humanoid_is_allowed_without_any_chain():
     result=_bind(events,proposal)
     assert result["part_proposals"]==[]
     assert result["requested_categories_supported"] is True
+
+
+@pytest.mark.parametrize("part",[-1,1])
+def test_auxiliary_shared_with_other_or_unknown_part_abstains(part):
+    events,proposal=_case()
+    # J2 already belongs to PART 0; another chain claims it. Even a
+    # high-confidence WING category cannot resolve the owner collision.
+    events.append({"kind":9,"pointer_a":2,"pointer_b":3,"pointer_c":part})
+    with pytest.raises(QualificationError,match="AMBIGUOUS_AUXILIARY_PART_OWNER"):
+        _bind(events,proposal)
+
+
+def test_same_declared_part_may_branch_at_shared_body_root():
+    events,proposal=_case()
+    events[3]["pointer_a"]=1
+    events[-1]["pointer_b"]=2
+    events.append({"kind":9,"pointer_a":1,"pointer_b":3,"pointer_c":0})
+    out=_bind(events,proposal)
+    assert out["part_proposals"][0]["auxiliary_joint_indices"]==[2,3]
+
+
+def test_two_distinct_parts_may_share_body_root_without_owner_collision():
+    events,proposal=_case()
+    events[3]["pointer_a"]=1
+    events[-1]["pointer_b"]=2
+    events.append({"kind":9,"pointer_a":1,"pointer_b":3,"pointer_c":1})
+    out=_bind(events,proposal)
+    assert [p["auxiliary_joint_indices"] for p in out["part_proposals"]]==[[2],[3]]
+
+
+def test_noncausal_or_disconnected_part_group_rejected():
+    events,proposal=_case(part=4)
+    with pytest.raises(QualificationError,match="NONCAUSAL_PART_ADDRESS"):
+        _bind(events,proposal)
+    events,proposal=_case()
+    events.append({"kind":9,"pointer_a":0,"pointer_b":0,"pointer_c":0})
+    with pytest.raises(QualificationError,match="DISCONNECTED_PART_CHAIN"):
+        _bind(events,proposal)

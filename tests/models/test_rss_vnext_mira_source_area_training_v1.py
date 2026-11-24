@@ -194,12 +194,12 @@ def test_codec_gradient_court_qualifies_loss_interference_without_altering_optim
     report=audit_result.gradient_interference_report
     assert report is not None
     assert report["authority"]=="OBSERVED_SAMPLED_GRADIENTS_NOT_FULL_MODEL_OR_QUALITY"
-    assert "MIRA_HEAD" in report["owners"]
+    assert "MIRA_FSQ_CODEC" in report["owners"]
     assert set(report["loss_families"])=={
         "source_dense_weights","source_area_skin","fsq_quantization",
     }
-    assert report["owners"]["MIRA_HEAD"]["sampled_scalar_elements"]>0
-    assert report["owners"]["MIRA_HEAD"]["eligible_parameter_count"]>0
+    assert report["owners"]["MIRA_FSQ_CODEC"]["sampled_scalar_elements"]>0
+    assert report["owners"]["MIRA_FSQ_CODEC"]["eligible_parameter_count"]>0
     assert report["modifies_gradient"] is False
     assert float(audit_result.loss)==pytest.approx(float(baseline.loss),abs=1e-7)
     for a,b in zip(observed.mira.codec.parameters(),control.mira.codec.parameters()):

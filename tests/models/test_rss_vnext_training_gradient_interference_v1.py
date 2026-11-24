@@ -257,3 +257,32 @@ def test_opposed_losses_can_be_harmful_or_only_cancel_under_weighted_step():
         "first_order_dot"]==pytest.approx(-4.)
     assert row["first_order_plain_gradient_descent_alignment"]["appearance"][
         "adverse_plain_gradient_descent"] is True
+
+
+def test_production_tailorrig_heads_have_disjoint_gradient_audit_owners():
+    from models.rss_vnext.training_gradient_interference_v1 import (
+        _owner,_selected_owners,RSSvNextGradientCourtPolicyV1,
+    )
+    names={
+        "humanoid_body_aligner.score.weight":"AXIS_BODY_ALIGNMENT",
+        "body_aligned_xyz_to_control.weight":"AXIS_BODY_CONTROL_BRIDGE",
+        "humanoid_semantic_auxiliary.classifier.weight":"AXIS_AUX_SEMANTIC",
+        "humanoid_auxiliary_joint_owner.classifier.weight":"AXIS_AUX_JOINT_OWNER",
+        "humanoid_label_aware_grounding.query.weight":"AXIS_LABEL_GROUNDING",
+        "mira.spatial_decoder.pair_score.0.weight":"MIRA_SPATIAL_DECODER",
+        "mira.codec.latent_head.weight":"MIRA_FSQ_CODEC",
+        "mira.tailorrig_hierarchical.bone_scorer.weight":"MIRA_HIERARCHICAL_SKIN",
+        "mira.chain_mixture.score.weight":"MIRA_CHAIN_MIXTURE",
+        "mesh_face_to_control.weight":"CROSS_EXPERT_BRIDGES",
+        "open_pin_vertex.weight":"OPEN_PIN_HEAD",
+        "component_udf.weight":"COMPONENT_UDF_HEAD",
+    }
+    parameters=tuple((n,torch.nn.Parameter(torch.ones(3))) for n in names)
+    assert all(_owner(n)==expected for n,expected in names.items())
+    selected=_selected_owners(parameters,RSSvNextGradientCourtPolicyV1(every_n_steps=1))
+    assert set(selected)==set(names.values())
+    assert sum(len(x[0]) for x in selected.values())==len(names)
+    # Frozen codec remains excluded rather than reported as a zero gradient.
+    parameters[6][1].requires_grad_(False)
+    selected=_selected_owners(parameters,RSSvNextGradientCourtPolicyV1(every_n_steps=1))
+    assert "MIRA_FSQ_CODEC" not in selected

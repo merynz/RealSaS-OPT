@@ -35,7 +35,7 @@ _OWNER_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "region_graph_to_memory.", "articulation_prior.",
         "affordance_to_memory.", "graphics_to_memory.",
         "control_cross.", "control_norm.", "fc_surface_position.",
-        "surface_mechanics_context.",
+        "surface_mechanics_context.","mesh_face_to_control.",
     )),
     ("SEMANTIC_HEAD", (
         "presentation_role_head.", "semantic.", "semantic_structure.",
@@ -47,8 +47,20 @@ _OWNER_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     )),
     ("TESSA_HEAD", ("tessa.", "mesh_bridge.", "tessa_seeded_head.")),
     ("AXIS_HEAD", ("axis.",)),
+    ("AXIS_BODY_ALIGNMENT", ("humanoid_body_aligner.",)),
+    ("AXIS_BODY_CONTROL_BRIDGE", ("body_aligned_xyz_to_control.",)),
+    ("AXIS_AUX_SEMANTIC", ("humanoid_semantic_auxiliary.",)),
+    ("AXIS_AUX_JOINT_OWNER", ("humanoid_auxiliary_joint_owner.",)),
+    ("AXIS_LABEL_GROUNDING", ("humanoid_label_aware_grounding.",)),
+    # Keep specific owner prefixes ahead of the generic MIRA fallback.
+    ("MIRA_SPATIAL_DECODER", ("mira.spatial_decoder.",)),
+    ("MIRA_FSQ_CODEC", ("mira.codec.",)),
+    ("MIRA_HIERARCHICAL_SKIN", ("mira.tailorrig_hierarchical.",)),
+    ("MIRA_CHAIN_MIXTURE", ("mira.chain_mixture.",)),
     ("MIRA_HEAD", ("mira.",)),
     ("SOCKET_HEAD", ("anchor_face_correspondence.",)),
+    ("OPEN_PIN_HEAD", ("open_pin_vertex.",)),
+    ("COMPONENT_UDF_HEAD", ("component_udf.",)),
     ("DYNAMIC_HEAD", ("dynamic_refine.", "deformation_quality.")),
 )
 

@@ -331,13 +331,15 @@ class RSSvNextSkinCoupler(nn.Module):
             vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
             joint_parents=joint_parents,return_component_ids=True,
         )
+        from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
+        surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]
         return self.tailorrig_hierarchical(
             joint_logits=joint_logits,
             vertex_features=vertex_features,
             joint_features=joint_features,
             joint_group_ids=joint_group_ids,
             bone_geodesic=geodesic,
-            vertex_component_ids=components,
+            vertex_component_ids=components,vertex_mass=surface_mass,
         )
 
     def forward(

@@ -205,3 +205,51 @@ def test_half_geometry_does_not_quantize_geodesic_probability_cue():
     )
     assert result.dtype==torch.float32
     assert torch.equal(result,reference)
+
+
+def test_reciprocal_surface_measure_invariant_to_duplicate_quadrature():
+    """Splitting one quadrature mass must not change structure readback."""
+    from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import _ReciprocalLayer
+    torch.manual_seed(23)
+    module=_ReciprocalLayer(8,2).double()
+    v=torch.randn(4,8,dtype=torch.double,requires_grad=True)
+    s=torch.randn(3,8,dtype=torch.double,requires_grad=True)
+    gd=torch.rand(4,3,dtype=torch.double)
+    temp=torch.tensor(.3,dtype=torch.double)
+    mass=torch.tensor([.1,.2,.3,.4],dtype=torch.double)
+    original=module(v,s,gd,temp,vertex_mass=mass)
+    ids=torch.tensor([0,1,1,2,3])
+    refined=module(v[ids],s,gd[ids],temp,
+                   vertex_mass=mass.new_tensor([.1,.1,.1,.3,.4]))
+    torch.testing.assert_close(original[1],refined[1],atol=1e-11,rtol=1e-10)
+    torch.testing.assert_close(original[0][ids],refined[0],atol=1e-11,rtol=1e-10)
+    g1=torch.autograd.grad(original[1].square().sum(),(v,s))
+    g2=torch.autograd.grad(refined[1].square().sum(),(v,s))
+    for a,b in zip(g1,g2):
+        torch.testing.assert_close(a,b,atol=1e-10,rtol=1e-9)
+
+
+def test_full_hierarchy_surface_mass_duplicate_query_and_component_pool():
+    torch.manual_seed(24)
+    model=HumanoidReciprocalChainBoneSkinV1(
+        vertex_feature_dim=5,joint_feature_dim=6,hidden_dim=8,
+        coarse_rounds=2,fine_rounds=2,chunk=2,
+    ).double()
+    x=torch.randn(4,5,dtype=torch.double)
+    j=torch.randn(3,6,dtype=torch.double)
+    l=torch.randn(4,3,dtype=torch.double)
+    d=torch.rand(4,3,dtype=torch.double)
+    c=torch.tensor([0,0,1,1])
+    g=torch.tensor([0,0,1])
+    m=torch.tensor([.1,.2,.3,.4],dtype=torch.double)
+    a=model(joint_logits=l,vertex_features=x,joint_features=j,
+            joint_group_ids=g,bone_geodesic=d,vertex_component_ids=c,
+            vertex_mass=m)
+    ix=torch.tensor([0,1,1,2,3])
+    b=model(joint_logits=l[ix],vertex_features=x[ix],joint_features=j,
+            joint_group_ids=g,bone_geodesic=d[ix],vertex_component_ids=c[ix],
+            vertex_mass=m.new_tensor([.1,.1,.1,.3,.4]))
+    torch.testing.assert_close(a[ix],b,atol=1e-10,rtol=1e-9)
+    with pytest.raises(ValueError,match="SURFACE_MASS_INVALID"):
+        model(joint_logits=l,vertex_features=x,joint_features=j,
+              joint_group_ids=g,bone_geodesic=d,vertex_mass=m*0)

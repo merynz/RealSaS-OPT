@@ -34,3 +34,39 @@ def test_common_query_closed_and_open_distinct_fields():
     with pytest.raises(ValueError,match="INDEPENDENT_INVENTORY_REQUIRED"):
         measure_foundry_component_field_v1(w,trusted_complete_inventory_receipt={**r,
             "independently_complete_inventory":False},source_qualification_key="fixture")
+
+
+def test_registry_merge_preserves_distinct_rows_and_rejects_collision():
+    from models.rss_vnext.foundry_component_field_bridge_v1 import merge_foundry_e_registry_fragments_v1
+    a={"trusted_axis_teacher_registry":{"a":{"source_asset_sha256":"a"*64,"nested":{"x":[1,2]}}}}
+    b={"trusted_axis_teacher_registry":{"b":{"source_asset_sha256":"b"*64}}}
+    result=merge_foundry_e_registry_fragments_v1(a,b,a)
+    assert set(result["trusted_axis_teacher_registry"])=={"a","b"}
+    a["trusted_axis_teacher_registry"]["a"]["nested"]["x"].append(3)
+    assert result["trusted_axis_teacher_registry"]["a"]["nested"]["x"]==[1,2]
+    with pytest.raises(ValueError,match="REGISTRY_COLLISION:trusted_axis_teacher_registry:a"):
+        merge_foundry_e_registry_fragments_v1(result,a)
+
+
+def test_typed_device_transfer_keeps_nested_receipt_bytes_and_extractor():
+    from models.rss_vnext.foundry_component_field_bridge_v1 import move_foundry_e_batch_to_device_v1
+    from models.rss_vnext.training_engine import RSSvNextStructuralTrainingBatch
+    from models.rss_vnext.training_seeded_tessa_v1 import SeededTESSASourceTeacherV1
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    ids=torch.tensor([7,7,7],dtype=torch.long)
+    mask=torch.ones(3,dtype=torch.bool)
+    teacher=SeededTESSASourceTeacherV1("a"*64,"source",xyz,xyz,mask,
+        torch.ones(3),mask,source_component_ids=ids)
+    extractor=object()
+    batch=RSSvNextStructuralTrainingBatch(torch.zeros(1,2,4,8,8),torch.zeros(1,2,13),
+        seeded_tessa_source_teacher=teacher,flexicubes_extractor=extractor,
+        flexicubes_reference_surface_xyz=xyz[None])
+    moved=move_foundry_e_batch_to_device_v1(batch,"cpu")
+    assert moved.flexicubes_extractor is extractor
+    assert moved.seeded_tessa_source_teacher.source_point_mask.dtype==torch.bool
+    assert moved.seeded_tessa_source_teacher.source_component_ids.dtype==torch.long
+    for name,v in teacher.tensor_fields().items():
+        assert tensor_sha256_v1(v)==tensor_sha256_v1(moved.seeded_tessa_source_teacher.tensor_fields()[name])
+    batch.rgba.requires_grad_(True)
+    with pytest.raises(ValueError,match="BATCH_TENSOR_DOMAIN:rgba"):
+        move_foundry_e_batch_to_device_v1(batch,"cpu")

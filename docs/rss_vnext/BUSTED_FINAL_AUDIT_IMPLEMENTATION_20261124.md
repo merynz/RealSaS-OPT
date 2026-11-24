@@ -484,3 +484,12 @@ No physical self-hosted job, deployment, teacher change, release admission
 or bypass of the exact-head court is requested. Full path-filter coverage
 and exact-head admission still need verification; no successful CI result
 is claimed for this head.
+
+
+## Batch 13 — first real CPU court remediation
+Exact head 6b7d75c4c1a45f60036b2c42ec4c7719ac073db5: latest per-workflow outcomes 11 success, 7 failure, 8 of 26 not observed. Unified Product court 1595 pass, 7 fail, 20 skip. Single-M court 1357 pass, 12 fail, 5 errors, 17 skip, 1 xfail. Failures overlap.
+- Correct moved editor overlay's imports to actual canonical Compiler modules; update restore fixture to count staged full-frame validation; qualify synthetic OPEN pin fixture only, without relaxing production admission.
+- Correct legacy E-resume test double and AXIS prefix rollout fixture's executable operator inventory. Match legacy IRIS fixture to actual 1024-wide projection.
+- Native edit replay accepts Stage B generated-only (3) color authority for baseline only; edited preview still accepts only unknown/inferred (0,2), neither source (1) nor donor (3). Add adversarial decoder and V3 donor-erasure assertions.
+- Seven recent workflow definitions now use per-PR concurrency and cancellation; storage audit permission becomes read-only. Existing inventory is 231; bounded root policy updated explicitly (230 to 231), archive proof retains exact historical blobs and checks live count against current cap. No new workflows.
+- 18 remediation commits batched with skip markers. This checkpoint intentionally enables CI. Changes are unverified until exact new-head runs complete. No teacher files/splits, physical runner, deployment, or product admission touched. Full 26-workflow exact-head verification and private CI lane still outstanding.

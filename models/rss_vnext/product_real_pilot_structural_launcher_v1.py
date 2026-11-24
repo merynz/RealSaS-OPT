@@ -378,6 +378,25 @@ def export_real_pilot_structural_e_handoff_v1(
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
 
 
+def _preflight_e_input_population_v1(phase,source_index):
+    """Necessary source/registry coverage, without executing a model forward."""
+    if not phase.trainer.model.cfg.component_signed_field_enabled:
+        return
+    from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
+    preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
+        planned_optimizer_steps=phase.plan.planned_optimizer_steps,
+        accumulation_steps=phase.plan.gradient_accumulation_steps)
+    from .product_seeded_phase_ownership_v1 import ADAPTIVE_SPATIAL_STAGES
+    if phase.stage in ADAPTIVE_SPATIAL_STAGES:
+        from .stationary_d_fsq_teacher_export_v1 import preflight_stationary_d_cohort_v1
+        from .training_engine import frozen_mira_codec_state_sha256_v6
+        preflight_stationary_d_cohort_v1(
+            axis_registry=phase.trainer.trusted_axis_teacher_registry,
+            source_index=source_index,
+            codec_state_sha256=frozen_mira_codec_state_sha256_v6(phase.trainer.model),
+        )
+
+
 def evaluate_real_pilot_structural_validation_v1(
     phase:PreparedPilotStructuralPhaseV1,*,examples:Iterable[RealPilotTrainingEnvelopeV1],
     source_index:Mapping[str,RealPilotAssetV1],cohort:RealPilotCohortReceiptV1,
@@ -408,6 +427,7 @@ def evaluate_real_pilot_structural_validation_v1(
         or any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
                for x in source_index.values() if x.split in ("TRAIN","VAL"))):
         raise ValueError("RSS_VNEXT_E1_VALIDATION_NOT_ADMITTED")
+    _preflight_e_input_population_v1(phase,source_index)
     if phase.plan.managed_sampler_seed is not None:
         from .structural_resume_state_v1 import validate_managed_progress_v1,verify_managed_source_prefix_v1
         validate_managed_progress_v1(t.managed_progress,seed=phase.plan.managed_sampler_seed,
@@ -510,11 +530,7 @@ def execute_real_pilot_structural_e_phase_v1(
         or (current==0 and resume_sampler_cursor not in (None,0))
     ):
         raise ValueError("RSS_VNEXT_PILOT_E_STAGE_RESUME_EXPECTS_CHECKPOINT")
-    if phase.trainer.model.cfg.component_signed_field_enabled:
-        from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
-        preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
-            planned_optimizer_steps=phase.plan.planned_optimizer_steps,
-            accumulation_steps=phase.plan.gradient_accumulation_steps)
+    _preflight_e_input_population_v1(phase,source_index)
     outcome=run_source_qualified_pilot_updates_v1(
         trainer=phase.trainer,staged_examples=examples,
         source_index=source_index,cohort=cohort,
@@ -554,11 +570,7 @@ def execute_managed_real_pilot_structural_e_v1(
         or type(checkpoint_every_steps) is not int or checkpoint_every_steps<1
         or not 0<=current<phase.plan.planned_optimizer_steps):
         raise ValueError("RSS_VNEXT_MANAGED_E_EXECUTION_POLICY")
-    if phase.trainer.model.cfg.component_signed_field_enabled:
-        from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
-        preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
-            planned_optimizer_steps=phase.plan.planned_optimizer_steps,
-            accumulation_steps=phase.plan.gradient_accumulation_steps)
+    _preflight_e_input_population_v1(phase,source_index)
     remaining=phase.plan.planned_optimizer_steps-current
     count=remaining if max_steps is None else max_steps
     if type(count) is not int or not 1<=count<=remaining:

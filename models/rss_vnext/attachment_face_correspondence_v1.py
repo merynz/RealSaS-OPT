@@ -74,7 +74,9 @@ def _digest_tensor(value: Tensor) -> str:
         {"dtype":str(cpu.dtype),"shape":list(cpu.shape)},
         sort_keys=True,separators=(",",":"),
     ).encode()
-    return hashlib.sha256(header+b"\x00"+cpu.numpy().tobytes()).hexdigest()
+    # NumPy cannot directly expose bfloat16 tensors. Hash the exact
+    # contiguous raw bytes instead; unchanged for existing supported dtypes.
+    return hashlib.sha256(header+b"\x00"+cpu.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()
 
 
 def _digest_fields(fields: Mapping[str,str]) -> str:

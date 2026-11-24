@@ -14,10 +14,13 @@ from torch import Tensor
 import torch.nn.functional as F
 from .attachment_face_correspondence_v1 import (
     _digest_tensor,mesh_topology_digest_v1,axis_sequence_digest_v1,
+    RSSvNextSocketFaceCorrespondenceHeadV1,
 )
 from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
 from .native_layer_open_boundary_v1 import NativeLayerOpenBoundaryV1
-from .product_open_pin_vertex_head_v1 import OpenPinVertexNeuralOutputV1,AUTHORITY,_sha
+from .product_open_pin_vertex_head_v1 import (
+    OpenPinVertexNeuralOutputV1,AUTHORITY,_sha,open_hem_boundary_mask_v1,
+)
 
 ADMISSION="QUALIFIED_SOURCE_NATIVE_OPEN_PIN_BOUNDARY"
 SCHEMA="RealSaS.RSSvNext.NativeOpenPinBoundary.v1"
@@ -74,7 +77,11 @@ def native_live_open_pin_loss_v1(*,output,mesh,sequence,teacher,witness,boundary
     k=len(xyz)
     targets,known=teacher.pin_targets,teacher.known_mask
     faces,mask=source_anchor_face_targets,source_anchor_face_mask
-    if (teacher.source_asset_sha256!=source_asset_sha256
+    indices,_,_=RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(sequence)
+    if (output.anchor_event_indices!=indices or a!=len(indices)
+        or v!=mesh.rest_vertices_iris.shape[1]
+        or not torch.equal(output.open_boundary_mask,open_hem_boundary_mask_v1(mesh))
+        or teacher.source_asset_sha256!=source_asset_sha256
         or witness.source_asset_sha256!=source_asset_sha256
         or teacher.source_qualification_key!=source_qualification_key
         or not all(_sha(s) for s in (source_asset_sha256,dataset_manifest_sha256,

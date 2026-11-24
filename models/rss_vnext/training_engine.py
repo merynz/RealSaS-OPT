@@ -1242,7 +1242,9 @@ class RSSvNextStructuralTrainer:
             **({
                 "product_axis_mira_weights":{
                     k:v for k,v in asdict(self.product_axis_mira_weights).items()
-                    if k not in ("profiled_skin","student_pivot_fk","native_authored_pose") or v!=0.
+                    if k not in ("profiled_skin","student_pivot_fk","native_authored_pose",
+                                 "axis_student_coordinate_prefix_mix","native_rollout_skin",
+                                 "native_rollout_pose") or v!=0.
                 },
                 **({"profiled_skin_contract":"RSSvNext.ConditionalNativeMatrixSkinProfile.v1"}
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
@@ -3705,7 +3707,18 @@ class RSSvNextStructuralTrainer:
             else self.product_axis_mira_weights
         )
         live_component_court=None
-        if automatic_proposal is not None and axis_weights.source_r3_skin>0:
+        # Native contact/hem supervision needs the same current-step component
+        # association even on a batch with no R3 skin labels.
+        native_anchor_row=self.trusted_anchor_face_registry.get(batch.source_anchor_face_admission_key)
+        native_anchor_requested=(
+            bool(batch.source_anchor_face_admission_key)
+            and isinstance(native_anchor_row,Mapping)
+            and native_anchor_row.get("admission_status")
+                =="QUALIFIED_SOURCE_NATIVE_DIRECTED_SOCKET_FACE"
+        )
+        if automatic_proposal is not None and (
+            axis_weights.source_r3_skin>0 or native_anchor_requested
+        ):
             from .native_component_source_court_v1 import bind_native_component_slots_v1
             live_component_court=bind_native_component_slots_v1(
                 mesh=mesh,proposal=automatic_proposal,teacher=teacher,
@@ -3730,7 +3743,8 @@ class RSSvNextStructuralTrainer:
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
             native_probe_seed=self.global_step,
-            live_component_court=live_component_court,
+            live_component_court=(live_component_court
+                                  if axis_weights.source_r3_skin>0 else None),
         )
         # The independently source-rendered 2D target is applied to the
         # STUDENT'S AXIS/MIRA-deformed SAME M*, not a second FC cosmetic mesh.
@@ -3849,9 +3863,8 @@ class RSSvNextStructuralTrainer:
             axis_row = self.trusted_axis_teacher_registry.get(
                 batch.axis_teacher_admission_key,
             )
-            mstar_address = seeded_mstar_teacher_address_sha256_v1(
-                mesh.seeded_surface,
-            )
+            mstar_address = (None if native_socket else
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface))
             if (
                 row is None or axis_row is None
                 or (not native_socket and row.get("admission_status")

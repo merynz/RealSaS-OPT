@@ -12,8 +12,8 @@ import torch
 from torch import Tensor
 import torch.nn.functional as F
 from .attachment_face_correspondence_v1 import (
-    RSSvNextSocketFaceNeuralOutputV1,axis_sequence_digest_v1,_digest_tensor,
-    mesh_topology_digest_v1,
+    RSSvNextSocketFaceNeuralOutputV1,RSSvNextSocketFaceCorrespondenceHeadV1,
+    axis_sequence_digest_v1,_digest_tensor,mesh_topology_digest_v1,_AUTHORITY,
 )
 from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
 from .live_mstar_native_observation_v1 import propose_live_mstar_observation_v1
@@ -42,7 +42,11 @@ def live_native_socket_loss_v1(*,output,mesh,sequence,witness,source_face_target
     a,fplus=output.held_face_logits.shape
     nf=len(witness.faces)
     targets,mask=source_face_targets,source_face_mask
-    if (a<1 or fplus!=len(mesh.faces)+1 or output.holder_face_logits.shape!=(a,fplus)
+    indices,_,controls=RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(sequence)
+    if (output.anchor_event_indices!=indices or output.socket_control_indices!=controls
+        or a!=len(indices) or output.authority!=_AUTHORITY
+        or output.source_correspondence_qualified or output.executable_attachment_qualified
+        or a<1 or fplus!=len(mesh.faces)+1 or output.holder_face_logits.shape!=(a,fplus)
         or output.mesh_topology_digest!=mesh_topology_digest_v1(mesh)
         or output.axis_sequence_digest!=axis_sequence_digest_v1(sequence)
         or targets.shape!=(a,2) or mask.shape!=(a,2)

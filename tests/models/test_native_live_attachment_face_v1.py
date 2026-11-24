@@ -18,10 +18,14 @@ def _case():
     f=torch.tensor([[0,1,2],[3,4,5]])
     w=NativeFaceLayerSamplesV1(v,f,torch.tensor([0,1]),torch.tensor([4,9]),
         torch.tensor([0,1]),torch.full((2,3),1/3),"a"*64,"b"*64)
-    seq=AXISSequenceV6.from_events([RigProgramEventV6(RigTokenKindV6.BOS)],device=torch.device("cpu"))
+    seq=AXISSequenceV6.from_events([
+        RigProgramEventV6(RigTokenKindV6.BOS),
+        RigProgramEventV6(RigTokenKindV6.CONTROL,coord_indices=(128,128,128),aux_type_id=7),
+        RigProgramEventV6(RigTokenKindV6.ANCHOR,coord_indices=(128,128,128),pointer_b=0,anchor_parent_kind=1),
+    ],device=torch.device("cpu"))
     mesh=SimpleNamespace(topology_token_ids=(),faces=f.flip(0),face_component_ids=torch.tensor([0,1]),
         vertex_component_ids=torch.tensor([1,1,1,0,0,0]),rest_vertices_iris=v[None])
-    output=RSSvNextSocketFaceNeuralOutputV1((1,),(0,),
+    output=RSSvNextSocketFaceNeuralOutputV1((2,),(0,),
         torch.zeros(1,3,requires_grad=True),torch.zeros(1,3,requires_grad=True),
         mesh.face_component_ids,torch.zeros(2,2),None,
         mesh_topology_digest_v1(mesh),axis_sequence_digest_v1(seq))
@@ -56,3 +60,25 @@ def test_native_socket_receipt_drift_rejected():
     args=_case(); args["receipt"]["source_native_directed_contact_reviewed"]=False
     with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
         live_native_socket_loss_v1(**args)
+
+
+def test_native_socket_rejects_unaddressed_anchor_and_authority_claim():
+    args=_case()
+    args["output"].anchor_event_indices=(1,)
+    with pytest.raises(ValueError,match="TARGET_DOMAIN"):
+        live_native_socket_loss_v1(**args)
+    args=_case()
+    args["output"].source_correspondence_qualified=True
+    with pytest.raises(ValueError,match="TARGET_DOMAIN"):
+        live_native_socket_loss_v1(**args)
+
+
+def test_socket_tensor_digest_preserves_existing_bytes_and_supports_bfloat16():
+    import hashlib,json
+    x=torch.tensor([1.,2.],dtype=torch.float32)
+    header=json.dumps({"dtype":str(x.dtype),"shape":list(x.shape)},sort_keys=True,
+                      separators=(",",":")).encode()
+    assert _digest_tensor(x)==hashlib.sha256(header+b"\x00"+x.numpy().tobytes()).hexdigest()
+    y=x.bfloat16()
+    assert _digest_tensor(y)==_digest_tensor(y.clone())
+    assert _digest_tensor(y)!=_digest_tensor(x)

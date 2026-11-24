@@ -190,7 +190,7 @@ class ProductSeededPhaseOwnerPolicyV1:
         parts=getattr(result,"product_axis_mira_parts",None) or {}
         axis=getattr(result,"product_axis_mira_loss",None) is not None
         mira=any(parts.get(key) is not None for key in (
-            "skin","source_skin_kl","chain_skin","hard_skin","posed","dynamic",
+            "skin","source_skin_kl","source_r3_skin","chain_skin","hard_skin","posed","dynamic",
         ))
         graphics=any(
             getattr(result,key,None) is not None for key in (

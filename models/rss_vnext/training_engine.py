@@ -432,6 +432,9 @@ class RSSvNextTrainingResult:
     product_semantic_loss_parts: dict[str, Tensor] | None = None
     product_axis_mira_loss: Tensor | None = None
     product_axis_mira_parts: dict[str, Tensor] | None = None
+    product_profiled_skin_bounds: dict[str, Tensor | int] | None = None
+    product_student_pivot_fk_report: dict[str, Tensor | int | None] | None = None
+    product_native_r3_parts: dict[str, Tensor | int] | None = None
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -678,6 +681,9 @@ class RSSvNextStructuralTrainer:
         if not isinstance(product_axis_mira_weights,ProductSeededAXISMIRAWeightsV1):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_PHASE_POLICY")
         product_axis_mira_weights.validate()
+        if (product_axis_mira_weights.student_pivot_fk>0 and
+            model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
+            raise ValueError("RSS_VNEXT_STUDENT_PIVOT_FK_LOCKED_PREFIX_UNSUPPORTED")
         # An enabled loss without an optimizer-owned, unfrozen module is NOT
         # training. Verify at construction, before accepting a source batch.
         # A fresh E-phase optimizer must be constructed after phase activation.
@@ -799,10 +805,11 @@ class RSSvNextStructuralTrainer:
             # RSSvNextStructuralTrainer directly with generic weights.
             # Research/no-owner experiments remain separately testable.
             from .humanoid_tailorrig_calibration_v1 import (
-                select_humanoid_production_e_profile_v1,
+                select_humanoid_registered_e_profile_v1,
             )
-            pinned_profile=select_humanoid_production_e_profile_v1(
+            pinned_profile=select_humanoid_registered_e_profile_v1(
                 model.cfg,product_curriculum.stage,
+                native_skin_registry=trusted_native_skin_registry,
             )
             if (
                 product_axis_mira_weights!=pinned_profile.axis_mira
@@ -1193,7 +1200,16 @@ class RSSvNextStructuralTrainer:
                 "product_semantic_requires_source_native":True,
             } if self.product_semantic_active else {}),
             **({
-                "product_axis_mira_weights":asdict(self.product_axis_mira_weights),
+                "product_axis_mira_weights":{
+                    k:v for k,v in asdict(self.product_axis_mira_weights).items()
+                    if k not in ("profiled_skin","student_pivot_fk") or v!=0.
+                },
+                **({"profiled_skin_contract":"RSSvNext.ConditionalNativeMatrixSkinProfile.v1"}
+                   if self.product_axis_mira_weights.profiled_skin>0 else {}),
+                **({"student_pivot_fk_contract":"RSSvNext.TeacherAddressedStudentPivotFK.v1"}
+                   if self.product_axis_mira_weights.student_pivot_fk>0 else {}),
+                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v2"}
+                   if self.product_axis_mira_weights.source_r3_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({
                     "humanoid_aux_semantic_taxonomy_sha256":
@@ -3527,6 +3543,7 @@ class RSSvNextStructuralTrainer:
             tensor_digest=source_surface_tensor_sha256,
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
+            native_probe_seed=self.global_step,
         )
         # The independently source-rendered 2D target is applied to the
         # STUDENT'S AXIS/MIRA-deformed SAME M*, not a second FC cosmetic mesh.
@@ -3875,12 +3892,31 @@ class RSSvNextStructuralTrainer:
                     ("hard_skin",axis_mira.hard_skin),
                     ("chain_skin",axis_mira.chain_skin),
                     ("source_skin_kl",axis_mira.source_skin_kl),
+                    ("source_r3_skin",axis_mira.source_r3_skin),
+                    ("profiled_skin",axis_mira.profiled_skin),
+                    ("student_pivot_fk",axis_mira.student_pivot_fk),
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
                     ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
                     ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
                 ) if v is not None
             },
+            product_native_r3_parts=(None if axis_mira.native_r3_parts is None else {
+                k:(v.detach() if isinstance(v,Tensor) else v)
+                for k,v in axis_mira.native_r3_parts.items()
+            }),
+            product_profiled_skin_bounds=(
+                None if axis_mira.profiled_skin_bounds is None else {
+                    k:(v.detach() if isinstance(v,Tensor) else v)
+                    for k,v in vars(axis_mira.profiled_skin_bounds).items()
+                }
+            ),
+            product_student_pivot_fk_report=(
+                None if axis_mira.student_pivot_fk_report is None else {
+                    k:(v.detach() if isinstance(v,Tensor) else v)
+                    for k,v in vars(axis_mira.student_pivot_fk_report).items()
+                }
+            ),
             axis_rig_skin_loss=axis_mira.axis,
             axis_posed_surface_loss=axis_mira.posed,
             axis_dynamic_posed_surface_loss=axis_mira.dynamic,
@@ -4050,6 +4086,9 @@ class RSSvNextStructuralTrainer:
                 "hard_skin":self.product_axis_mira_weights.hard_skin,
                 "chain_skin":self.product_axis_mira_weights.chain_skin,
                 "source_skin_kl":self.product_axis_mira_weights.source_skin_kl,
+                "source_r3_skin":self.product_axis_mira_weights.source_r3_skin,
+                "profiled_skin":self.product_axis_mira_weights.profiled_skin,
+                "student_pivot_fk":self.product_axis_mira_weights.student_pivot_fk,
                 "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
                 "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
                 "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,
@@ -4095,6 +4134,13 @@ class RSSvNextStructuralTrainer:
             for key, coefficient in coefficients.items():
                 if key in ignored:
                     continue
+                if (namespace=="axis_mira." and key=="student_pivot_fk"
+                    and observed.get(key) is None and coefficient>0
+                    and result.product_student_pivot_fk_report is not None
+                    and result.product_student_pivot_fk_report["qualified_pose_count"]==0):
+                    # Explicitly observed unsupported rigid replay, not a
+                    # missing gradient or an invented zero training target.
+                    continue
                 add(namespace+key,observed.get(key),float(coefficient))
         # Source attachment labels may be absent on a perfectly valid
         # geometry/rig asset. Audit only terms admitted by THIS batch.
@@ -4131,6 +4177,11 @@ class RSSvNextStructuralTrainer:
         report["training_profile"]="PRODUCT_SEEDED_IRIS_TESSA_V1"
         report["admitted_differentiable_loss_count"]=len(admitted)
         report["active_nondifferentiable_loss_families"]=sorted(nondifferentiable)
+        if result.product_student_pivot_fk_report is not None:
+            report["student_pivot_fk_qualified_pose_count"]=int(
+                result.product_student_pivot_fk_report["qualified_pose_count"])
+            report["student_pivot_fk_source_pose_count"]=int(
+                result.product_student_pivot_fk_report["source_pose_count"])
         report["source_teacher_authority"]="SOURCE_ADMITTED_LOSSES_ONLY"
         report["global_step_before_update"]=self.global_step
         report["dataset_manifest_sha256"]=self.dataset_manifest_sha256
@@ -4236,10 +4287,15 @@ class RSSvNextStructuralTrainer:
                     result.product_axis_mira_parts
                     and any(
                         v is not None for k,v in result.product_axis_mira_parts.items()
-                        if k in ("skin","chain_skin","source_skin_kl","hard_skin","posed","dynamic")
+                        if k in ("skin","chain_skin","source_skin_kl","source_r3_skin","hard_skin","posed","dynamic")
                     )
                 ):
                     required.append(("MIRA",self.model.mira))
+                    hierarchy=getattr(self.model.mira,"tailorrig_hierarchical",None)
+                    if hierarchy is not None:
+                        required.append(("MIRA_HIERARCHICAL_SKIN",hierarchy))
+                if (result.product_axis_mira_parts or {}).get("dynamic") is not None:
+                    required.append(("DYNAMIC_REFINEMENT",self.model.dynamic_refine))
                 for loss_key,attribute,label in (
                     ("humanoid_body_alignment","humanoid_body_aligner","AXIS_BODY_ALIGNER"),
                     ("humanoid_aux_semantic","humanoid_semantic_auxiliary","AXIS_SEMANTIC"),

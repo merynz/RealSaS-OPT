@@ -230,3 +230,42 @@ def test_real_v2_early_e_phases_keep_network_and_only_train_stage_losses(stage,v
         qualify_humanoid_production_e_launch_v1(
             model_config=cfg,stage=stage,source_trainer_kwargs={},train_teacher_coverage=missing,
         )
+
+
+def test_real_pilot_hybrid_native_field_activated_only_with_external_registry():
+    from models.rss_vnext.native_source_skin_field_v1 import SCHEMA,ADMISSION
+    stage="AXIS_MIRA_MSTAR_BINDING"
+    coverage=_coverage(stage)
+    coverage["SOURCE_NATIVE_R3_SKIN"]=10
+    with pytest.raises(ValueError,match="NATIVE_R3_REGISTRY_REQUIRED"):
+        qualify_humanoid_production_e_launch_v1(model_config=_config(),stage=stage,
+            source_trainer_kwargs={},train_teacher_coverage=coverage)
+    registry={"asset:native_r3":{"schema":SCHEMA,"admission_status":ADMISSION}}
+    p,kw=qualify_humanoid_production_e_launch_v1(model_config=_config(),stage=stage,
+        source_trainer_kwargs={"trusted_native_skin_registry":registry},
+        train_teacher_coverage=coverage)
+    assert p.axis_mira.source_r3_skin==1.
+    assert p.axis_mira.source_skin>0
+    assert kw["product_axis_mira_weights"]==p.axis_mira
+    assert not p.training_admission
+
+
+def test_hybrid_launcher_and_direct_trainer_gate_pin_same_profile_identity():
+    from models.rss_vnext.humanoid_tailorrig_calibration_v1 import (
+        select_humanoid_registered_e_profile_v1)
+    from models.rss_vnext.native_source_skin_field_v1 import SCHEMA,ADMISSION
+    cfg=_config()
+    stage="AXIS_MIRA_MSTAR_BINDING"
+    registry={"asset:native_r3":{"schema":SCHEMA,"admission_status":ADMISSION}}
+    coverage=_coverage(stage)
+    with pytest.raises(ValueError,match="NATIVE_R3_COHORT_COVERAGE_REQUIRED"):
+        qualify_humanoid_production_e_launch_v1(model_config=cfg,stage=stage,
+            source_trainer_kwargs={"trusted_native_skin_registry":registry},
+            train_teacher_coverage=coverage)
+    coverage["SOURCE_NATIVE_R3_SKIN"]=1
+    profile,kw=qualify_humanoid_production_e_launch_v1(model_config=cfg,stage=stage,
+        source_trainer_kwargs={"trusted_native_skin_registry":registry},
+        train_teacher_coverage=coverage)
+    direct=select_humanoid_registered_e_profile_v1(cfg,stage,native_skin_registry=registry)
+    assert direct.axis_mira==kw["product_axis_mira_weights"]
+    assert direct.policy_sha256==profile.policy_sha256

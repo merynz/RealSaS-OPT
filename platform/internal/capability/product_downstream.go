@@ -152,6 +152,13 @@ func (ProductMotionProvider) Capabilities(context.Context) ([]Descriptor, error)
 	metadata["input_control_retarget_binding_schema_version"] = "v1"
 	metadata["source_motion_mapping_requires_exact_existing_controls"] = true
 	metadata["source_motion_retarget_does_not_claim_rights_or_visual_parity"] = true
+	// Native extracted clips use the same explicit retarget admission; the
+	// schema and optional coverage evidence do not authorize rights or PASS.
+	metadata["input_native_motion_source_clip_artifact_type"] = "RealSaS.MotionSourceClip"
+	metadata["input_native_motion_source_clip_schema_version"] = "v2"
+	metadata["input_native_motion_clip_requires_exact_existing_controls"] = true
+	metadata["native_motion_clip_source_rights_not_implied_by_schema"] = true
+	metadata["humanoid_auxiliary_motion_coverage_opt_in_contract"] = "BUSTED.HumanoidAuxiliaryRetargetCoverage.v1"
 	metadata["output_artifact_type"] = "RealSaS.CanonicalMotionIR"
 	metadata["output_schema_version"] = "v2"
 	metadata["required_models"] = []any{}

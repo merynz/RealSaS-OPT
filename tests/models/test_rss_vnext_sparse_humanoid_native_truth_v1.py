@@ -150,3 +150,38 @@ def test_missing_axis_sequence_cannot_hide_other_native_teacher_families():
                 source_humanoid_body_admission_key="body",
             ),teacher=_teacher(),
         )
+
+
+def test_hybrid_native_only_asset_does_not_need_candidate_skin_transport():
+    from dataclasses import replace
+    w=replace(_weights(),source_r3_skin=1.)
+    local=sparse_qualified_humanoid_axis_weights_v1(
+        w,batch=_batch(),teacher=_teacher(native_r3_skin_field_teacher=object()))
+    assert local.axis_program==w.axis_program and local.source_r3_skin==1.
+    assert local.source_skin==local.source_skin_kl==local.chain_skin==0.
+    assert local.hard_skin==local.posed_surface==local.dynamic_surface==0.
+
+
+def test_native_teacher_without_axis_or_active_loss_is_not_silently_dropped():
+    teacher=_teacher(native_r3_skin_field_teacher=object())
+    with pytest.raises(ValueError,match="NATIVE_R3_SOURCE_UNCONSUMED"):
+        sparse_qualified_humanoid_axis_weights_v1(_weights(),batch=_batch(),teacher=teacher)
+    with pytest.raises(ValueError,match="ORPHAN_TEACHER_FAMILY"):
+        sparse_qualified_humanoid_axis_weights_v1(_weights(),
+            batch=_batch(axis_teacher_sequence=None,axis_teacher_admission_key=""),teacher=teacher)
+
+
+def test_native_aux_joint_family_can_be_active_without_candidate_skin_or_semantic_labels():
+    from dataclasses import replace
+    w=replace(_weights(),source_r3_skin=1.,humanoid_aux_part_category=.5)
+    teacher=_teacher(native_r3_skin_field_teacher=SimpleNamespace(
+        native_humanoid_labels=torch.tensor([0,1]),
+        native_humanoid_mask=torch.ones(2,dtype=torch.bool)))
+    batch=_batch(source_humanoid_aux_joint_label_ids=torch.ones(1,2,dtype=torch.long),
+        source_humanoid_aux_joint_mask=torch.ones(1,2,dtype=torch.bool),
+        source_humanoid_aux_joint_admission_key="native-aux-address")
+    local=sparse_qualified_humanoid_axis_weights_v1(w,batch=batch,teacher=teacher)
+    assert local.humanoid_aux_joint_owner==.5
+    assert local.humanoid_aux_part_category==.5
+    assert local.chain_skin==local.source_skin==local.humanoid_aux_semantic==0.
+    local.validate()

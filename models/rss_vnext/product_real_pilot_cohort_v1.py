@@ -23,6 +23,8 @@ REQUIRED_CORE = frozenset({
 OPTIONAL_TEACHERS = frozenset({
     "NATIVE_POSE",  # optional per asset; missing is UNKNOWN, not negative
     "SOURCE_SLR", "SOURCE_GRAPHICS", "SOURCE_SKIN",
+    "SOURCE_NATIVE_R3_SKIN",  # independently qualified native indexed field, no M* map
+    "SOURCE_NATIVE_R3_HUMANOID_SEMANTIC",
     "SOURCE_AXIS_SEQUENCE", "SOURCE_POSED_SURFACE",
     "SOURCE_ANCHOR", "SOURCE_LAYER_CLEARANCE",
     "SOURCE_CONTROL_INTERVENTION", "SOURCE_OPEN_HEM",

@@ -366,3 +366,22 @@ are not independently learned E objectives. Do not report these as learned.
 Native R3 nested support, detailed per-family eligibility trace and full
 corpus loader audit still open. Added regression tests; not executed.
 Training admission remains FALSE.
+
+
+## Batch 10a — deterministic physics is not missing neural supervision
+Decision: infer canonical geometry/rig/skin/attachment evidence, then compile
+explicit physics policy and execute deterministic FK/IK/LBS/XPBD. Neither
+native secondary-motion nor XPBD material/contact evidence is a mandatory
+neural target; geodesics are algorithmically derived. Keep the existing
+manifest families and hashes. Later E reports expose their TRAIN/VAL
+availability separately, with runtime_physics_qualified=false, not in
+neural exposure counts. This changes the unreleased later E aggregate
+receipt; existing older receipts must be recomputed, not rewritten.
+
+Editor physics activation, frame evaluation and state restoration now use
+one selected primary solver path (FABRIK or declared multi-goal); surface
+activation additionally snapshots an active joint solver without advancing
+time. Failures reject before policy mutation. No learned material claim,
+implicit physics activation, new weights, or dataset changes. Added tests
+for solver dispatch, failed admission and evidence categorization; not run.
+Training admission remains FALSE.

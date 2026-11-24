@@ -401,3 +401,19 @@ choice, no source contact claim and no topology/skin repair. Conservative
 exact contact only; articulated and deformable candidate authority remains
 open. The added test isolates the real geometry court with mocked candidate
 replay; full worker-to-editor path not executed. No hosted CI run.
+
+
+## Batch 10c — candidate-derived articulated root
+Separate source-free explicit articulated declaration and replay dispatch
+through the existing editor and content-addressed attachment program.
+Requires unique neural PART support, exact directed faces and barycentric
+coordinates, canonical anchor/host and actual root ownership; reruns the
+same source-independent geometry, LBS, host/auxiliary control probes and
+per-frame consequence court. No fabricated source truth or skin repair.
+Tests mock receipt replay while exercising real canonical mechanics.
+
+OPEN pin inference audit: the model emits the head only through
+emit_unqualified_open_pin_research_candidate; Shape/Mesh/Rig/Skin worker
+path has no verified pin payload consumer. Do not convert socket face,
+component semantics or hem topology alone into a learned pin selection.
+Candidate deformable pin worker transport remains open. No hosted CI run.

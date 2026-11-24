@@ -19,7 +19,8 @@ class NativeIndexedAuthoredPoseV1:
 
 def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin,
         tri,bary,mass,registry:Mapping,manifest:str,source_key:str,
-        axis_sequence_sha256:str,native_joint_order_sha256:str,step:int):
+        axis_sequence_sha256:str,native_joint_order_sha256:str,step:int,
+        student_fk=None):
     if not isinstance(pose,NativeIndexedAuthoredPoseV1):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_TYPE")
     m,y,mask=pose.matrices,pose.posed_vertices,pose.vertex_mask
@@ -61,13 +62,25 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
         ]).nonzero().flatten()
         if not len(eligible):
             raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_NO_SAMPLED_TRUTH")
+        if student_fk is not None:
+            from .axis_rollout_pose_fk_v1 import qualified_rotation_pose_mask_v1
+            source_pivots,student_pivots,parents,tolerance=student_fk
+            rigid=qualified_rotation_pose_mask_v1(m[0],source_pivots,parents,tolerance=tolerance)
+            eligible=eligible[rigid[eligible]]
+            if not len(eligible):
+                return None,0,0
         chosen=eligible[(torch.arange(min(8,len(eligible)),device=m.device)+step)%len(eligible)]
         ids,inverse=torch.unique(tri.flatten(),sorted=True,return_inverse=True)
         inverse=inverse.reshape_as(tri)
         x=witness.vertices.detach()[None,ids].float()
         scale=(witness.vertices.detach().float().amax(0)-witness.vertices.detach().float().amin(0)).norm().clamp_min(1.e-6)
     with torch.autocast(device_type=student_skin.device.type,enabled=False):
-        pred=posed_lbs_from_joint_matrices(x,student_skin[:,ids].float(),m[:,chosen].detach().float())
+        actions=m[:,chosen].detach().float()
+        if student_fk is not None:
+            from .axis_rollout_pose_fk_v1 import replay_rotation_actions_on_student_v1
+            actions=replay_rotation_actions_on_student_v1(
+                actions[0],source_pivots,student_pivots,parents)[None]
+        pred=posed_lbs_from_joint_matrices(x,student_skin[:,ids].float(),actions)
         target=y[0,chosen[:,None],ids[None,:]].detach().float()[None]
         delta=pred-target
         samples=sum(delta[:,:,inverse[:,k]]*bary[None,None,:,k,None].detach().float()

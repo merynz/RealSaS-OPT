@@ -90,11 +90,14 @@ class ProductSeededAXISMIRAWeightsV1:
     native_authored_pose: float = 0.  # real source pose inside indexed R3 loss
     axis_student_coordinate_prefix_mix: float = 0.  # convex clean/student-prefix objective
     native_rollout_skin: float = 0.  # full student graph, matched native columns
+    native_rollout_pose: float = 0.  # authored rotation actions on student FK
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
                for v in asdict(self).values()):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
+        if self.native_rollout_pose>1. or (self.native_rollout_pose>0 and (self.native_rollout_skin<=0 or self.native_authored_pose<=0)):
+            raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_POSE_POLICY")
         if self.native_rollout_skin > 1. or (self.native_rollout_skin>0 and self.source_r3_skin<=0):
             raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_POLICY")
         if self.axis_student_coordinate_prefix_mix > 1. or (
@@ -255,6 +258,8 @@ def sparse_qualified_humanoid_axis_weights_v1(
         source_r3_skin=(weights.source_r3_skin
                         if getattr(teacher,"native_r3_skin_field_teacher",None) is not None else 0.),
         native_rollout_skin=weights.native_rollout_skin if r3_present else 0.,
+        native_rollout_pose=(weights.native_rollout_pose
+            if getattr(native_field,"native_authored_pose",None) is not None else 0.),
         native_authored_pose=(weights.native_authored_pose
             if getattr(native_field,"native_authored_pose",None) is not None else 0.),
         hard_skin=weights.hard_skin if skin else 0.,
@@ -1131,7 +1136,7 @@ def product_seeded_axis_mira_objective_v1(
                     )
                     if court.source_to_student is not None:
                         predicted=model.axis(memory,generated)
-                        rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"])
+                        rollout=(generated,court,predicted["hidden"],predicted["skin_code_logits"],predicted["coord_logits"])
                         rollout_report["rollout_complete_match"]=1
                 else:
                     rollout_report["rollout_resource_exhausted"]=1
@@ -1152,6 +1157,7 @@ def product_seeded_axis_mira_objective_v1(
             live_mstar_mesh=mesh if live_component_court is not None else None,
             live_component_court=live_component_court,
             student_rollout=rollout,student_rollout_weight=weights.native_rollout_skin,
+            student_rollout_pose_weight=weights.native_rollout_pose,
         )
         r3_terms.update(rollout_report)
         source_r3_count=int(r3_terms["qualified_point_count"])

@@ -287,7 +287,8 @@ def select_humanoid_registered_e_profile_v1(config,stage:str,*,native_skin_regis
                     for row in native_skin_registry.values()))
         profile=replace(profile,axis_mira=replace(profile.axis_mira,
             source_r3_skin=1.,native_authored_pose=1. if actual_pose else 0.,
-            native_rollout_skin=.1 if stage=="FULL_SHARED_H_FINETUNE" else 0.))
+            native_rollout_skin=.1 if stage=="FULL_SHARED_H_FINETUNE" else 0.,
+            native_rollout_pose=.1 if actual_pose and stage=="FULL_SHARED_H_FINETUNE" else 0.))
         profile.validate()
     return profile
 

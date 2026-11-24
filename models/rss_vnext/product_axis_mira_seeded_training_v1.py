@@ -66,7 +66,7 @@ class ProductSeededAXISMIRAWeightsV1:
     axis_program: float = 0.
     source_skin: float = 0.
     source_skin_kl: float = 0. # source KL on PRE-topK distribution, not hard zeroes
-    source_r3_skin: float = 0. # native surface point teacher; baseline MIRA path only
+    source_r3_skin: float = 0. # native query domain; indexed geometry for hierarchy
     posed_surface: float = 0.
     dynamic_surface: float = 0.
     hard_skin: float = 0.
@@ -1007,10 +1007,9 @@ def product_seeded_axis_mira_objective_v1(
                 !=teacher.source_asset_sha256
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_R3_NATIVE_SOURCE_IDENTITY_REQUIRED")
-        # The source-only H(x) point query has no face graph on which
-        # hierarchical geodesics can be computed; never invent one.
-        if model.mira.tailorrig_hierarchical is not None:
-            raise ValueError("RSS_VNEXT_R3_REQUIRES_GEOMETRY_BACKED_MIRA_QUERY")
+        # AXIS memory is STILL the predicted product M*, not the source mesh.
+        # Native indexed queries reuse the same MIRA with source geometry
+        # only as an explicitly admitted training evaluation domain.
         r3_controls=model.axis(memory,model_sequence)
         source_r3_loss,r3_terms=native_r3_mira_skin_loss_v1(
             model=model,state=state,

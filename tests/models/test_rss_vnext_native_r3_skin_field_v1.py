@@ -142,3 +142,45 @@ def test_missing_external_source_admission_rejected():
             dataset_manifest_sha256="e"*64,
             expected_axis_sequence_sha256="c"*64,
         )
+
+
+def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topology():
+    from dataclasses import replace
+    from models.rss_vnext import (
+        RSSvNextConfig,RSSvNextPatchEncoderForTests,RSSvNextUnifiedCharacterModel,
+    )
+    from tests.models.test_rss_vnext_surface_mechanics_context_v1 import _state,_seed
+    from tests.models.test_rss_vnext_unified_character_model import sequence_two_joints
+    torch.manual_seed(918)
+    torch.set_num_threads(1)
+    cfg=replace(RSSvNextConfig.tiny_for_test(),
+                skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+                skin_max_influences=2)
+    net=RSSvNextUnifiedCharacterModel(
+        cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim),
+    ).train()
+    state=_state(net)
+    # Product candidate has 4 vertices; native query has 6 coincident
+    # surface vertices in two disconnected shells. No M* receipt is used.
+    candidate=net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"]
+    memory=net._control_memory(state,net._structural_memory(state,None),candidate)
+    seq=sequence_two_joints()
+    controls=net.axis(memory,seq)
+    teacher,registry=_source(overlap=True)
+    kwargs=dict(model=net,state=state,axis_hidden=controls["hidden"],
+                axis_skin_code_logits=controls["skin_code_logits"],
+                axis_teacher_sequence=seq,teacher=teacher,registry=registry,
+                dataset_manifest_sha256="e"*64,axis_sequence_sha256="c"*64)
+    loss,parts=native_r3_mira_skin_loss_v1(**kwargs)
+    assert candidate.rest_vertices_iris.shape[1]==4
+    assert parts["qualified_point_count"]==2
+    torch.testing.assert_close(parts["source_sampled_area_fraction"],torch.tensor(1.))
+    loss.backward()
+    assert net.mira.tailorrig_hierarchical.bone_scorer.weight.grad is not None
+    assert net.mira.tailorrig_hierarchical.bone_scorer.weight.grad.abs().sum()>0
+    assert net.surface_mechanics_context.conditioner[-1].weight.grad is not None
+    assert net.iris.scene.scene_queries.grad is not None
+    assert net.iris.scene.scene_queries.grad.abs().sum()>0
+    # A source label may not become an implicit training authority.
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        native_r3_mira_skin_loss_v1(**{**kwargs,"registry":{}})

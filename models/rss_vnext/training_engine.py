@@ -3875,6 +3875,7 @@ class RSSvNextStructuralTrainer:
                     ("hard_skin",axis_mira.hard_skin),
                     ("chain_skin",axis_mira.chain_skin),
                     ("source_skin_kl",axis_mira.source_skin_kl),
+                    ("source_r3_skin",axis_mira.source_r3_skin),
                     ("humanoid_aux_semantic",axis_mira.humanoid_aux_semantic),
                     ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
                     ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
@@ -4050,6 +4051,7 @@ class RSSvNextStructuralTrainer:
                 "hard_skin":self.product_axis_mira_weights.hard_skin,
                 "chain_skin":self.product_axis_mira_weights.chain_skin,
                 "source_skin_kl":self.product_axis_mira_weights.source_skin_kl,
+                "source_r3_skin":self.product_axis_mira_weights.source_r3_skin,
                 "humanoid_body_alignment":self.product_axis_mira_weights.humanoid_body_alignment,
                 "humanoid_aux_semantic":self.product_axis_mira_weights.humanoid_aux_semantic,
                 "humanoid_aux_joint_owner":self.product_axis_mira_weights.humanoid_aux_joint_owner,
@@ -4236,10 +4238,15 @@ class RSSvNextStructuralTrainer:
                     result.product_axis_mira_parts
                     and any(
                         v is not None for k,v in result.product_axis_mira_parts.items()
-                        if k in ("skin","chain_skin","source_skin_kl","hard_skin","posed","dynamic")
+                        if k in ("skin","chain_skin","source_skin_kl","source_r3_skin","hard_skin","posed","dynamic")
                     )
                 ):
                     required.append(("MIRA",self.model.mira))
+                    hierarchy=getattr(self.model.mira,"tailorrig_hierarchical",None)
+                    if hierarchy is not None:
+                        required.append(("MIRA_HIERARCHICAL_SKIN",hierarchy))
+                if (result.product_axis_mira_parts or {}).get("dynamic") is not None:
+                    required.append(("DYNAMIC_REFINEMENT",self.model.dynamic_refine))
                 for loss_key,attribute,label in (
                     ("humanoid_body_alignment","humanoid_body_aligner","AXIS_BODY_ALIGNER"),
                     ("humanoid_aux_semantic","humanoid_semantic_auxiliary","AXIS_SEMANTIC"),

@@ -75,6 +75,7 @@ class SourceNativeR3SkinFieldTeacherV1:
         trusted_registry: Mapping[str, Mapping[str, object]],
         dataset_manifest_sha256: str,
         expected_axis_sequence_sha256: str,
+        sample_indices: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return teacher-only (xyz[1,M,3], normals[1,M,3],
         weights[1,M,J], qualified_mask[1,M]) in native AXIS joint order.
@@ -125,11 +126,25 @@ class SourceNativeR3SkinFieldTeacherV1:
             or any(receipt.get(k) != value for k, value in expected.items())
         ):
             raise ValueError("RSS_VNEXT_SOURCE_R3_TEACHER_NOT_ADMITTED")
-        ids = w.sample_face_ids
-        triangles = w.faces[ids]
-        target_skin = (
-            v[triangles] * w.sample_barycentric[..., None]
-        ).sum(dim=1)
+        ids=w.sample_face_ids
+        barycentric=w.sample_barycentric
+        if sample_indices is not None:
+            if (sample_indices.ndim!=1 or sample_indices.dtype!=torch.long
+                or sample_indices.device!=v.device or not sample_indices.numel()
+                or bool((sample_indices<0).any())
+                or int(sample_indices.max())>=len(ids)
+                or not bool(mask[sample_indices].all())
+                or torch.unique(sample_indices).numel()!=sample_indices.numel()):
+                raise ValueError("RSS_VNEXT_SOURCE_R3_SAMPLE_SELECTION")
+            ids=ids[sample_indices]
+            barycentric=barycentric[sample_indices]
+            xyz=xyz[sample_indices]
+            mask=mask[sample_indices]
+        triangles=w.faces[ids]
+        # Avoid allocating [sample,3,joint] on dense rigs.
+        target_skin=sum(
+            v[triangles[:,k]]*barycentric[:,k,None] for k in range(3)
+        )
         area = torch.cross(
             w.vertices[triangles[:, 1]] - w.vertices[triangles[:, 0]],
             w.vertices[triangles[:, 2]] - w.vertices[triangles[:, 0]],
@@ -161,6 +176,15 @@ def native_r3_mira_skin_loss_v1(
         kl_weight == 0 and l1_weight == 0
     ):
         raise ValueError("RSS_VNEXT_SOURCE_R3_LOSS_POLICY")
+    if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
+        return _native_indexed_mira_skin_loss_v1(
+            model=model,state=state,axis_hidden=axis_hidden,
+            axis_skin_code_logits=axis_skin_code_logits,
+            axis_teacher_sequence=axis_teacher_sequence,teacher=teacher,
+            registry=registry,dataset_manifest_sha256=dataset_manifest_sha256,
+            axis_sequence_sha256=axis_sequence_sha256,
+            kl_weight=kl_weight,l1_weight=l1_weight,
+        )
     xyz, normals, gt, mask = teacher.replay(
         trusted_registry=registry,
         dataset_manifest_sha256=dataset_manifest_sha256,
@@ -245,12 +269,104 @@ def native_r3_mira_skin_loss_v1(
     # accurate; straight-through gradients remain enabled in MIRA.
     target = source_skin.float().clamp_min(0)
     predicted = student_skin.float().clamp_min(1.e-8)
-    kl = F.kl_div(predicted.log(), target, reduction="batchmean")
+    kl = (target*(target.clamp_min(1.e-8).log()-predicted.log())).sum(-1).mean()
     l1 = F.smooth_l1_loss(student_skin, source_skin)
     total = kl_weight * kl + l1_weight * l1
     if not bool(torch.isfinite(total)):
         raise ValueError("RSS_VNEXT_SOURCE_R3_LOSS_NONFINITE")
     return total, {"kl": kl, "l1": l1, "qualified_point_count": len(idx)}
+
+
+
+def _native_indexed_mira_skin_loss_v1(
+    *,model,state,axis_hidden:Tensor,axis_skin_code_logits:Tensor,
+    axis_teacher_sequence,teacher:SourceNativeR3SkinFieldTeacherV1,
+    registry:Mapping[str,Mapping[str,object]],dataset_manifest_sha256:str,
+    axis_sequence_sha256:str,kl_weight:float,l1_weight:float,
+)->tuple[Tensor,dict[str,Tensor|int]]:
+    """Geometry-backed native supervision, no candidate-index receipt needed.
+
+    Native indexed geometry is an explicit *training query domain*, not
+    an alternative product mesh or input to AXIS memory. The very same
+    learned H, mechanics context and geodesic MIRA are evaluated on it.
+    Only qualified native barycentric samples contribute target loss.
+    Native semantic labels and native skin never condition the prediction.
+    """
+    from .animation_ready_mesh import _normals_indexed
+    from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    w=teacher.source_face_witness
+    j=teacher.native_skin.shape[-1]
+    qualify_humanoid_skin_capacity_v1(vertex_count=len(w.vertices),joint_count=j)
+    # Bound sampled target workspace before gathering skin rows.
+    mask=teacher.sample_mask
+    if (mask.ndim!=1 or mask.dtype!=torch.bool or mask.shape!=w.sample_face_ids.shape
+        or not bool(mask.any()) or type(teacher.max_samples_per_step) is not int
+        or not 1<=teacher.max_samples_per_step<=65536):
+        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_SAMPLE_POLICY")
+    idx=torch.where(mask)[0]
+    cap=min(teacher.max_samples_per_step,max(1,4_000_000//j))
+    if len(idx)>cap:
+        idx=idx[torch.linspace(0,len(idx)-1,cap,device=idx.device).round().long()]
+    _,_,target,qualified=teacher.replay(
+        trusted_registry=registry,dataset_manifest_sha256=dataset_manifest_sha256,
+        expected_axis_sequence_sha256=axis_sequence_sha256,sample_indices=idx,
+    )
+    if not bool(qualified.all()) or int((axis_teacher_sequence.kind_ids[0]==2).sum())!=j:
+        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_JOINT_ADDRESS")
+    planes=state.scene_triplanes
+    if w.vertices.device!=planes.device or bool((w.vertices.abs()>1.+1.e-5).any()):
+        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_CANONICAL_DOMAIN")
+    xyz=w.vertices.detach()[None].to(planes.dtype)
+    faces=w.faces.detach()
+    h=model.iris.query(planes,xyz)["H"]
+    xyz=xyz.to(h.dtype)
+    # Normals/partition derive from the query geometry, just as product
+    # normals and partition derive from predicted indexed geometry.
+    normal_dtype=torch.float64 if xyz.dtype==torch.float64 else torch.float32
+    normals=_normals_indexed(xyz.to(normal_dtype),faces).to(h.dtype)
+    component=torch.empty(len(w.vertices),dtype=torch.long,device=faces.device)
+    component.scatter_(0,faces.reshape(-1),w.face_component_ids.repeat_interleave(3))
+    context=model.surface_mechanics_context.forward_indexed(
+        h=h,xyz=xyz,faces=faces,normals=normals,
+        roles=model.presentation_role_head(h),regions=model.semantic(h),
+        afford=model.affordance(h),vertex_component_ids=component,
+        face_component_ids=w.face_component_ids,
+    )
+    skin,valid,_,dense=model.mira(
+        context,xyz,axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
+        vertex_normals=normals,faces=faces,return_dense_weights=True,
+    )
+    if (skin.shape!=(1,len(w.vertices),j) or dense.shape!=skin.shape
+        or valid.shape!=(1,j) or not bool(valid.all())):
+        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_SKIN_DOMAIN")
+    face_ids=w.sample_face_ids[idx]
+    tri=faces[face_ids]
+    bary=w.sample_barycentric[idx].detach().float()
+    # Reconstruct the field on exact native sample addresses, not nearest
+    # student vertices, and integrate per sampled source-face area.
+    def observe(values):
+        return sum(values[:,tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
+    p=observe(dense)
+    q=observe(skin)
+    gt=target.detach().float().clamp_min(0)
+    with torch.no_grad():
+        tx=w.vertices.detach().float()[faces]
+        face_area=.5*torch.linalg.cross(tx[:,1]-tx[:,0],tx[:,2]-tx[:,0]).norm(dim=-1)
+        counts=torch.bincount(face_ids,minlength=len(faces))
+        mass=face_area[face_ids]/counts[face_ids]
+        area_total=face_area.sum()
+        represented=face_area[counts>0].sum()
+        if (not bool(torch.isfinite(mass).all()) or not bool(mass.sum()>0)
+            or not bool(torch.isfinite(area_total)) or not bool(area_total>0)):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_AREA_DOMAIN")
+        mass=mass/mass.sum()
+    kl=(mass*(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
+    l1=(mass*F.smooth_l1_loss(q,gt,reduction="none").sum(-1)[0]).sum()
+    total=kl_weight*kl+l1_weight*l1
+    if not bool(torch.isfinite(total)):
+        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_LOSS_NONFINITE")
+    return total,{"kl":kl,"l1":l1,"qualified_point_count":len(idx),
+                  "source_sampled_area_fraction":represented/area_total}
 
 
 __all__ = [

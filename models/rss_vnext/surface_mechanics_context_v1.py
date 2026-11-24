@@ -53,25 +53,57 @@ class RSSvNextSurfaceMechanicsContextV1(nn.Module):
 
     def forward(self, mesh: RSSvNextStructuralMeshCandidate) -> Tensor:
         mesh.validate()
-        h = mesh.local_features
-        xyz = mesh.rest_vertices_iris
-        faces = mesh.faces
-        roles = mesh.presentation_role_logits
-        regions = mesh.semantic_logits
-        afford = mesh.affordance_logits
+        return self.forward_indexed(
+            h=mesh.local_features,xyz=mesh.rest_vertices_iris,faces=mesh.faces,
+            roles=mesh.presentation_role_logits,regions=mesh.semantic_logits,
+            afford=mesh.affordance_logits,normals=mesh.normals,
+            vertex_component_ids=mesh.vertex_component_ids,
+            face_component_ids=mesh.face_component_ids,
+        )
+
+    def forward_indexed(
+        self,*,h:Tensor,xyz:Tensor,faces:Tensor,roles:Tensor,regions:Tensor,
+        afford:Tensor,normals:Tensor,vertex_component_ids:Tensor,
+        face_component_ids:Tensor,
+    )->Tensor:
+        """Same learned adapter on a supplied indexed query domain.
+
+        Does not construct or qualify a product mesh. A training-only native
+        query may supply its observed geometry/incidence, never GT role or
+        skin labels as feature channels. Product inference calls forward().
+        """
+        if (
+            h.ndim!=3 or xyz.shape!=(*h.shape[:2],3)
+            or normals.shape!=xyz.shape
+            or faces.ndim!=2 or faces.shape[1]!=3 or not faces.numel()
+            or faces.dtype!=torch.long
+            or vertex_component_ids.shape!=(h.shape[1],)
+            or face_component_ids.shape!=(len(faces),)
+            or vertex_component_ids.dtype!=torch.long
+            or face_component_ids.dtype!=torch.long
+            or bool((faces<0).any()) or int(faces.max())>=h.shape[1]
+            or bool((vertex_component_ids<0).any())
+            or bool((face_component_ids<0).any())
+            or vertex_component_ids.device!=faces.device
+            or face_component_ids.device!=faces.device
+            or not bool((vertex_component_ids[faces]==face_component_ids[:,None]).all())
+        ):
+            raise ValueError("RSS_VNEXT_MECHANICS_CONTEXT_INDEXED_DOMAIN")
         if (
             h.shape[0] != 1 or h.shape[-1] != self.carrier_dim
             or roles.shape != (1, h.shape[1], self.role_count)
             or regions.shape != (1, h.shape[1], self.region_count)
             or afford.shape != (1, h.shape[1], self.affordance_count)
             or any(t.device != h.device for t in (
-                xyz, faces, roles, regions, afford, mesh.normals,
-                mesh.vertex_component_ids, mesh.face_component_ids,
+                xyz, faces, roles, regions, afford, normals,
+                vertex_component_ids, face_component_ids,
             ))
             or any(t.dtype != h.dtype for t in (
-                xyz, roles, regions, afford, mesh.normals,
+                xyz, roles, regions, afford, normals,
             ))
             or not bool(torch.isfinite(h).all())
+            or not bool(torch.isfinite(xyz).all())
+            or not bool(torch.isfinite(normals).all())
             or not bool(torch.isfinite(roles).all())
             or not bool(torch.isfinite(regions).all())
             or not bool(torch.isfinite(afford).all())
@@ -79,18 +111,21 @@ class RSSvNextSurfaceMechanicsContextV1(nn.Module):
             raise ValueError("RSS_VNEXT_MECHANICS_CONTEXT_ADDRESS_OR_FIELD")
         v = h.shape[1]
         components, inverse = torch.unique(
-            mesh.vertex_component_ids, sorted=True, return_inverse=True,
+            vertex_component_ids, sorted=True, return_inverse=True,
         )
         ncomp = components.numel()
-        counter = h.new_zeros(ncomp, 1).index_add(
-            0, inverse, h.new_ones(v, 1),
-        ).clamp_min(1.0)
-        component_h = h.new_zeros(ncomp, self.carrier_dim).index_add(
-            0, inverse, h[0],
-        ) / counter
-        component_xyz = xyz.new_zeros(ncomp, 3).index_add(
-            0, inverse, xyz[0],
-        ) / counter
+        from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
+        dtype=torch.float64 if h.dtype==torch.float64 else torch.float32
+        mass=tessa_vertex_surface_mass_v1(xyz,faces)[0].to(dtype)[:,None]
+        counter=mass.new_zeros(ncomp,1).index_add(
+            0,inverse,mass,
+        ).clamp_min(torch.finfo(dtype).tiny)
+        component_h=(mass.new_zeros(ncomp,self.carrier_dim).index_add(
+            0,inverse,h[0].to(dtype)*mass,
+        )/counter).to(h.dtype)
+        component_xyz=(mass.new_zeros(ncomp,3).index_add(
+            0,inverse,xyz[0].to(dtype)*mass,
+        )/counter).to(xyz.dtype)
         rel_xyz = xyz[0] - component_xyz[inverse]
         face_vertices = faces.reshape(-1)
         valence = h.new_zeros(v, 1).index_add(
@@ -116,7 +151,7 @@ class RSSvNextSurfaceMechanicsContextV1(nn.Module):
             F.softmax(roles[0], dim=-1),
             F.softmax(regions[0], dim=-1),
             F.softmax(afford[0], dim=-1),
-            mesh.normals[0], rel_xyz,
+            normals[0], rel_xyz,
             normalized_valence, on_boundary,
         ), dim=-1)
         # New adapter can learn differential skin at spatially coincident

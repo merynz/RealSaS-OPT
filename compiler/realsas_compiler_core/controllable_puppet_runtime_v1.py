@@ -437,12 +437,18 @@ class ControllablePuppetSessionV1:
             }
             if set(domain.dynamic_vertex_ids) & active_joint_vertices:
                 raise QualificationError("PUPPET_XPBD_SURFACE_DOUBLE_OWNERSHIP")
-        primary=solve_control_pose_v1(
-            self.bundle.rig, tuple(self.control_states.values()),
-        )
-        base=deform_mesh_lbs_v1(
-            self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary,
-        )
+        primary,base=self._solve_primary_v1()
+        if self._xpbd_policy is not None:
+            if self._xpbd_domain is None:
+                raise QualificationError("PUPPET_XPBD_DOMAIN_REQUIRED")
+            snapshot=step_declared_xpbd_secondary_v1(
+                self.bundle.rig,primary,self._xpbd_domain,self._xpbd_policy,
+                previous_state=self._xpbd_state)
+            if snapshot.status not in ("INITIALIZED_XPBD_UNSIMULATED","SNAPSHOT_XPBD_NO_STEP"):
+                raise QualificationError("PUPPET_XPBD_SURFACE_JOINT_SNAPSHOT_INVALID")
+            primary=snapshot.pose
+            base=deform_mesh_lbs_v1(
+                self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary)
         initial=step_declared_xpbd_surface_v1(
             self.bundle.mesh,base,domain,policy,
             joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(
@@ -476,25 +482,7 @@ class ControllablePuppetSessionV1:
         if self._xpbd_surface_domain is None or self._xpbd_surface_policy is None:
             raise QualificationError("PUPPET_XPBD_SURFACE_POLICY_REQUIRED_FOR_RESTORE")
         decoded=xpbd_surface_state_from_dict_v1(payload)
-        if self._mechanics_solver_mode=="DECLARED_MULTI_GOAL_V1":
-            if self.bundle.mechanics is None:
-                raise QualificationError("PUPPET_XPBD_SURFACE_MECHANICS_REQUIRED")
-            evaluated=evaluate_mechanics_intervention_frame_v1(
-                self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
-                overrides=tuple(self.control_states.values()),
-                solver_mode="DECLARED_MULTI_GOAL_V1",
-                pinned_contact_control_ids=self._pinned_contact_control_ids,
-                pinned_world_targets=self._pinned_world_targets,
-                multi_goal_jacobian_mode="ANALYTIC_RESEARCH_V1",
-                max_allowed_constraint_residual=1e-3,
-            )
-            if evaluated.status!="PASS_MECHANICS_BEHAVIORAL_COURT":
-                raise QualificationError("PUPPET_XPBD_SURFACE_PRIMARY_UNQUALIFIED")
-            pose=evaluated.pose
-        else:
-            pose=solve_control_pose_v1(
-                self.bundle.rig,tuple(self.control_states.values()),
-            )
+        pose,_=self._solve_primary_v1()
         if self._xpbd_policy is not None:
             if self._xpbd_domain is None or self._xpbd_state is None:
                 raise QualificationError("PUPPET_XPBD_SURFACE_JOINT_STATE_REQUIRED")
@@ -555,9 +543,7 @@ class ControllablePuppetSessionV1:
             if set(self._xpbd_surface_domain.dynamic_vertex_ids) & selected_joint_vertices:
                 raise QualificationError("PUPPET_XPBD_SURFACE_DOUBLE_OWNERSHIP")
         # Do not change selected policy/state unless initial admission passed.
-        primary = solve_control_pose_v1(
-            self.bundle.rig, tuple(self.control_states.values()),
-        )
+        primary,_=self._solve_primary_v1()
         checked = step_declared_xpbd_secondary_v1(
             self.bundle.rig, primary, domain, policy,
         )
@@ -587,9 +573,7 @@ class ControllablePuppetSessionV1:
         # A read-only replay of the CURRENT primary pose is the admission
         # gate. Restoring after changing controls, rig/skin or runtime policy
         # is forbidden; no heuristic velocity/spring state is invented.
-        primary=solve_control_pose_v1(
-            self.bundle.rig, tuple(self.control_states.values()),
-        )
+        primary,_=self._solve_primary_v1()
         snapshot=step_declared_xpbd_secondary_v1(
             self.bundle.rig, primary, self._xpbd_domain, self._xpbd_policy,
             previous_state=state,
@@ -733,7 +717,8 @@ class ControllablePuppetSessionV1:
                 raise QualificationError("PUPPET_RUNTIME_ATTACHMENT_NOT_BOUND_IN_ALL_VIEWS")
         self.active_attachments[slot_id] = attachment_id
 
-    def frame(self, *, dt_seconds: float | None = None) -> PuppetRuntimeFrameV1:
+    def _solve_primary_v1(self):
+        """One selected primary solver for frames, admission and restore."""
         if self._mechanics_solver_mode == "DECLARED_MULTI_GOAL_V1":
             if self.bundle.mechanics is None:
                 raise QualificationError("PUPPET_RUNTIME_MULTI_GOAL_MECHANICS_PARENT_REQUIRED")
@@ -760,14 +745,14 @@ class ControllablePuppetSessionV1:
             deform = deform_mesh_lbs_v1(
                 self.bundle.mesh, self.bundle.rig, self.bundle.skin, pose,
             )
+        return pose,deform
+
+    def frame(self, *, dt_seconds: float | None = None) -> PuppetRuntimeFrameV1:
+        pose,deform=self._solve_primary_v1()
         xpbd_next_state = self._xpbd_state
         if self._xpbd_policy is not None:
             if self._xpbd_domain is None:
                 raise QualificationError("PUPPET_XPBD_DOMAIN_REQUIRED")
-            if self._mechanics_solver_mode == "DECLARED_MULTI_GOAL_V1" and (
-                executed.status != "PASS_MECHANICS_BEHAVIORAL_COURT"
-            ):
-                raise QualificationError("PUPPET_XPBD_UNQUALIFIED_PRIMARY")
             xpbd = step_declared_xpbd_secondary_v1(
                 self.bundle.rig, pose, self._xpbd_domain,
                 self._xpbd_policy,

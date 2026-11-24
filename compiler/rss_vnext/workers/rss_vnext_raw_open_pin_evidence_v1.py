@@ -12,7 +12,9 @@ from .rss_vnext_raw_anchor_face_evidence_v1 import _mesh_digest_from_cas
 
 
 def encode_raw_open_pin_v1(proposal,*,scene_content_sha256,checkpoint_sha256):
-    from models.rss_vnext.product_open_pin_vertex_head_v1 import OpenPinVertexNeuralOutputV1,AUTHORITY
+    from models.rss_vnext.product_open_pin_vertex_head_v1 import (
+        OpenPinVertexNeuralOutputV1,AUTHORITY,open_hem_boundary_mask_v1,
+    )
     from models.rss_vnext.attachment_face_correspondence_v1 import (
         mesh_topology_digest_v1,axis_sequence_digest_v1,
     )
@@ -29,7 +31,7 @@ def encode_raw_open_pin_v1(proposal,*,scene_content_sha256,checkpoint_sha256):
         or pred.axis_sequence_digest!=axis_sequence_digest_v1(AXISSequenceV6.from_events(
             proposal["control_event_proposal"],device=mesh.faces.device))
         or pred.pin_logits.shape!=(len(pred.anchor_event_indices),len(pred.open_boundary_mask))
-        or not pred.open_boundary_mask.equal(__import__("models.rss_vnext.product_open_pin_vertex_head_v1",fromlist=["open_hem_boundary_mask_v1"]).open_hem_boundary_mask_v1(mesh))
+        or not pred.open_boundary_mask.equal(open_hem_boundary_mask_v1(mesh))
         or not pred.vertex_component_ids.equal(mesh.vertex_component_ids)
         or not pred.face_component_ids.equal(mesh.face_component_ids)):
         raise RuntimeError("OPEN_PIN_MODEL_OUTPUT_BINDING")

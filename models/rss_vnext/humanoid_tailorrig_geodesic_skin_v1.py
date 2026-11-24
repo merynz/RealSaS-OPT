@@ -262,22 +262,43 @@ class _ReciprocalLayer(nn.Module):
         st=self.structure_norm(structural)
         n,d=vs.shape
         increments=[]
-        attention_rows=[]
-        for start in range(0,n,self.chunk):
-            query=vs[start:start+self.chunk]
-            scores=query@st.transpose(0,1)/math.sqrt(d)
-            scores=scores-F.softplus(distance_temperature)*distances[
-                start:start+self.chunk
-            ]
-            if group_prior is not None:
-                scores=scores+group_prior[start:start+self.chunk]
+        numerator=None
+        mass=None
+
+        def reduce_chunk(query, structure, distance, temperature, prior):
+            scores=query@structure.transpose(0,1)/math.sqrt(d)
+            scores=scores-F.softplus(temperature)*distance
+            if prior is not None:
+                scores=scores+prior
             probabilities=torch.softmax(scores,dim=-1)
-            increments.append(probabilities@st)
-            attention_rows.append(probabilities)
-        attention=torch.cat(attention_rows,dim=0)
+            # Only sufficient statistics cross chunk boundaries. In
+            # training recompute attention on backward instead of keeping
+            # every vertex-by-joint probability matrix alive.
+            return (
+                probabilities@structure,
+                probabilities.transpose(0,1)@query,
+                probabilities.sum(dim=0),
+            )
+
+        for start in range(0,n,self.chunk):
+            stop=start+self.chunk
+            args=(
+                vs[start:stop],st,distances[start:stop],
+                distance_temperature,
+                None if group_prior is None else group_prior[start:stop],
+            )
+            if torch.is_grad_enabled() and n>self.chunk:
+                from torch.utils.checkpoint import checkpoint
+                delta,partial,mass_chunk=checkpoint(
+                    reduce_chunk,*args,use_reentrant=False,
+                )
+            else:
+                delta,partial,mass_chunk=reduce_chunk(*args)
+            increments.append(delta)
+            numerator=partial if numerator is None else numerator+partial
+            mass=mass_chunk if mass is None else mass+mass_chunk
         updated_v=vertices+self.vertex_delta(torch.cat(increments,dim=0))
-        denom=attention.sum(dim=0).clamp_min(1.e-8).unsqueeze(-1)
-        structure_from_vertices=attention.transpose(0,1)@vs/denom
+        structure_from_vertices=numerator/mass.clamp_min(1.e-8).unsqueeze(-1)
         updated_structure=structural+self.structure_delta(structure_from_vertices)
         return updated_v,updated_structure
 

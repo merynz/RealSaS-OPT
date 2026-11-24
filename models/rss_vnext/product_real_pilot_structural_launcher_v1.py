@@ -97,9 +97,10 @@ class PreparedPilotStructuralPhaseV1:
 def activate_real_pilot_e_training_mode_v1(model:RSSvNextUnifiedCharacterModel)->None:
     """D's codec-first trainer uses model.eval; E MUST reactivate shared H.
 
-    Frozen vision, FSQ codec and point-query skin decoder stay in eval mode
-    to prevent dropout/batch-stat mutation. AXIS/MIRA active heads, Graphics,
-    IRIS and seeded TESSA are allowed to train in their selected E phase.
+    Vision and FSQ codec remain frozen/eval. The spatial decoder stays in
+    deterministic eval mode even when its weights are explicitly trainable
+    under the humanoid E3-E5 owner policy (eval does not disable autograd).
+    Other active heads train in their selected E phase.
     """
     if not isinstance(model,torch.nn.Module):
         raise TypeError("RSS_VNEXT_PILOT_E_TRAIN_MODE_MODEL_REQUIRED")
@@ -207,7 +208,17 @@ def build_real_pilot_structural_e_phase_v1(
         configured["allow_sparse_qualified_source_batches"]=True
         if plan.learning_rate!=humanoid_profile.learning_rate:
             raise ValueError("BUSTED_HUMANOID_V1_LEARNING_RATE_PROFILE_DRIFT")
-    owner=ProductSeededPhaseOwnerPolicyV1.standard(plan.stage)
+    from .product_seeded_phase_ownership_v1 import ADAPTIVE_SPATIAL_STAGES
+    # D learns a base decoder on the qualified source token mesh. E must
+    # adapt that decoder to the actual seeded mechanics-H and hierarchy;
+    # only the discrete FSQ encoder/codebook remains immutable.
+    adapt_spatial=(
+        humanoid_v1 and plan.stage in ADAPTIVE_SPATIAL_STAGES
+        and model.cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION"
+    )
+    owner=ProductSeededPhaseOwnerPolicyV1.standard(
+        plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
+    )
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)
     optimizer=torch.optim.AdamW(

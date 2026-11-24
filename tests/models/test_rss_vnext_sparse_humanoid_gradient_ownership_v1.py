@@ -82,3 +82,55 @@ def test_sparse_owner_override_cannot_request_unowned_new_prefix():
         policy.assert_gradient_owners_after_backward(
             nn.Module(),expected_prefixes=("iris.","fake_owner."),
         )
+
+
+def test_adaptive_spatial_decoder_ownership_is_explicit_and_sparse():
+    stage="AXIS_MIRA_MSTAR_BINDING"
+    old=ProductSeededPhaseOwnerPolicyV1.standard(stage)
+    policy=ProductSeededPhaseOwnerPolicyV1.standard(
+        stage,adapt_spatial_decoder=True,
+    )
+    assert old.digest!=policy.digest
+    model=nn.Module()
+    model.iris=nn.Linear(2,2)
+    model.tessa_seeded_head=nn.Linear(2,2)
+    model.axis=nn.Linear(2,2)
+    model.vision=nn.Linear(2,2)
+    model.mira=nn.Module()
+    model.mira.codec=nn.Linear(2,2)
+    model.mira.spatial_decoder=nn.Linear(2,2)
+    model.mira.hierarchy=nn.Linear(2,2)
+    old.activate_before_optimizer_v1(model)
+    assert not any(p.requires_grad for p in model.mira.spatial_decoder.parameters())
+    policy.activate_before_optimizer_v1(model)
+    assert all(p.requires_grad for p in model.mira.spatial_decoder.parameters())
+    assert not any(p.requires_grad for p in model.mira.codec.parameters())
+    optimizer=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
+    policy.assert_qualified_optimizer(model,optimizer)
+    expected=policy.expected_gradient_prefixes_for_product_result_v1(
+        _result(),sparse=True,
+    )
+    assert "mira.spatial_decoder." not in expected
+    loss=torch.tensor(1.)
+    expected=policy.expected_gradient_prefixes_for_product_result_v1(
+        _result(product_axis_mira_loss=loss,
+                product_axis_mira_parts={"source_r3_skin":loss}),sparse=True,
+    )
+    assert "mira.spatial_decoder." in expected
+    for name,p in model.named_parameters():
+        if p.requires_grad and not name.startswith("mira.spatial_decoder."):
+            p.grad=torch.ones_like(p)
+    with pytest.raises(RuntimeError,match="EXPECTED_GRADIENT_MISSING:mira.spatial_decoder"):
+        policy.assert_gradient_owners_after_backward(model,expected_prefixes=expected)
+    for p in model.mira.spatial_decoder.parameters():
+        p.grad=torch.ones_like(p)
+    policy.assert_gradient_owners_after_backward(model,expected_prefixes=expected)
+    before=model.mira.codec.weight.detach().clone()
+    decoder_before=model.mira.spatial_decoder.weight.detach().clone()
+    optimizer.step()
+    torch.testing.assert_close(model.mira.codec.weight,before,atol=0,rtol=0)
+    assert not torch.equal(model.mira.spatial_decoder.weight,decoder_before)
+    with pytest.raises(ValueError,match="SPATIAL_ADAPTATION_STAGE"):
+        ProductSeededPhaseOwnerPolicyV1.standard(
+            "MSTAR_GEOMETRY_BOOTSTRAP",adapt_spatial_decoder=True,
+        )

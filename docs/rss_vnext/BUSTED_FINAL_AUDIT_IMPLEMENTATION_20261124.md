@@ -20,3 +20,20 @@ No release or test PASS is implied by a commit.
 - Documentation refresh (010).
 
 Full CPU integration and actual GPU training not yet run for this branch.
+
+## Batch 2 — D/E downstream adaptation (partial AUD-001/004/020)
+
+Production humanoid point-query E3-E5 now selects a distinct phase ownership
+policy before optimizer construction: spatial decoder is trainable; the
+FSQ codec and vision remain protected. The decoder retains deterministic
+eval behavior (autograd remains active). Sparse batches without admitted
+MIRA losses do not owe decoder gradients; admitted MIRA batches do.
+Ownership and objective digests distinguish the historical frozen policy.
+D remains a base decoder pretraining stage on its qualified legacy token
+mesh; not a claim of product hierarchical reconstruction parity.
+
+AUD-002 remains open: the offline fixed token target producer must be
+bound to a single frozen upstream snapshot and exact source geometry/joint
+addresses. E currently consumes fixed admitted token IDs; do not regenerate
+them with changing live H/AXIS. The stationary legacy trainer is not yet
+a native/seeded production teacher builder. No training or release PASS.

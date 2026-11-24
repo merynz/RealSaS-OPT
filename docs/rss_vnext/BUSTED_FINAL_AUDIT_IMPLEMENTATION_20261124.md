@@ -337,3 +337,16 @@ D handoff binding and real per-batch exact tensor checks remain in force.
 No data files, splits or objective changed. New registry population test
 added to existing D codec regression; full repository suite not run.
 Training admission remains FALSE.
+
+
+## Batch 9c — typed E batch assembly and conflict-safe registry fragments
+The existing component adapter now checks the independent seeded source
+scene pins and refuses conflicting inventory identity instead of replacing
+it. Both generator ABIs recompute the paired construction binding; V2
+also requires the exact pose-program receipt. Added a loader-facing typed
+assembly entry for already admitted fields, recursive CPU/CUDA device
+transfer without casting or reindexing, and conflict-safe detached JSON
+registry merging. Extractor placement remains caller-owned. No archive
+reader or teacher-generation pipeline is invented, no objective changes.
+Added device/registry regression tests; repository tests not executed.
+Training admission remains FALSE.

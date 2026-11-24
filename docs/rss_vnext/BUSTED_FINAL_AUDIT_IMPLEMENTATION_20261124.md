@@ -434,3 +434,17 @@ Default remains opt-in; no material, source pin or automatic activation
 authority. No inferred pin selection, XPBD candidate activation or UI wiring
 yet. Resource and real checkpoint inference need verification. Added
 bounded score/authority and canonical address tests; no hosted CI run.
+
+
+## Batch 10e — explicit candidate pin admission
+An explicitly selected canonical hem subset (no automatic threshold) may
+compile a candidate OPEN XPBD domain from replayed neural scores and
+directed socket evidence. Complete connected OPEN patch, free particles,
+exact common host skin on pins and holder face, barycentric contact whose
+nonzero support is all pinned, and actual nonzero host control intervention
+are mandatory. Runtime checks final pin/holder/contact residuals after XPBD;
+no source-contact or material truth is asserted. Existing attachment
+program staging and Python .rss static replay preserve candidate authority.
+One surface domain, strict rigid host only, no automatic selection,
+no dynamic .rss state persistence or full ProductProof. Regression tests
+added; no hosted CI run.

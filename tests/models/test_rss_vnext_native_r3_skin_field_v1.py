@@ -160,8 +160,8 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
         cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim),
     ).train()
     state=_state(net)
-    # Product candidate has 4 vertices; native query has 6 coincident
-    # surface vertices in two disconnected shells. No M* receipt is used.
+    # Product candidate has 4 vertices; native query has 6 surface vertices
+    # in two distinct disconnected shells. No M* receipt is used.
     candidate=net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"]
     memory=net._control_memory(state,net._structural_memory(state,None),candidate)
     from models.axis.rig_program_model_v6 import RigTokenKindV6
@@ -176,7 +176,7 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     pointer_a[0,joint_slots]=torch.tensor([-1,0])
     seq=replace(seq,coord_indices=coord_indices,pointer_a=pointer_a)
     controls=net.axis(memory,seq)
-    teacher,registry=_source(overlap=True)
+    teacher,registry=_source(overlap=False)
     kwargs=dict(model=net,state=state,axis_hidden=controls["hidden"],
                 axis_skin_code_logits=controls["skin_code_logits"],
                 axis_teacher_sequence=seq,teacher=teacher,registry=registry,
@@ -191,6 +191,10 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     assert net.surface_mechanics_context.conditioner[-1].weight.grad is not None
     assert net.iris.scene.scene_queries.grad is not None
     assert net.iris.scene.scene_queries.grad.abs().sum()>0
+    # Exactly identical component geometry supplies no distinct identity cue.
+    ambiguous,ambiguous_registry=_source(overlap=True)
+    with pytest.raises(ValueError,match="INDEXED_COMPONENT_ALIAS_CONFLICT"):
+        native_r3_mira_skin_loss_v1(**{**kwargs,"teacher":ambiguous,"registry":ambiguous_registry})
     # A source label may not become an implicit training authority.
     with pytest.raises(ValueError,match="NOT_ADMITTED"):
         native_r3_mira_skin_loss_v1(**{**kwargs,"registry":{}})

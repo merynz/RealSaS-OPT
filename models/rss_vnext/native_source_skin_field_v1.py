@@ -278,6 +278,74 @@ def native_r3_mira_skin_loss_v1(
 
 
 
+def _reject_aliased_indexed_samples_v1(witness, sample_indices, target):
+    """Reject exact duplicate indexed components with contradictory sample labels.
+
+    Component numbers are partition addresses, not identifying model inputs.
+    This conservative check is invariant to vertex/face ordering and cyclic
+    triangle rotations for components with unique XYZ within each component.
+    It is not a general test for all approximate or partial aliases.
+    """
+    import numpy as np
+
+    with torch.no_grad():
+        xyz=witness.vertices.detach().double().cpu().numpy()
+        faces=witness.faces.detach().cpu().numpy()
+        components=witness.face_component_ids.detach().cpu().numpy()
+        if np.unique(components).size<2:
+            return
+        _,coord_id=np.unique(xyz,axis=0,return_inverse=True)
+        coord_id=coord_id.reshape(-1)
+        if np.unique(coord_id).size==len(xyz):
+            return
+        face_coords=coord_id[faces]
+        # Preserve winding: use only cyclic rotations, not a vertex sort.
+        order=(face_coords.argmin(axis=1)[:,None]+np.arange(3)[None])%3
+        canonical_faces=np.take_along_axis(face_coords,order,axis=1)
+        group_order=np.argsort(components,kind="stable")
+        grouped=components[group_order]
+        cuts=np.flatnonzero(grouped[1:]!=grouped[:-1])+1
+        fingerprints={}
+        duplicate_keys=set()
+        first={}
+        for rows in np.split(group_order,cuts):
+            vertices=np.unique(faces[rows])
+            coordinates=np.sort(coord_id[vertices])
+            if np.unique(coordinates).size!=len(vertices):
+                # Coincident vertices within one component can carry distinct
+                # connectivity. Do not claim equivalence in this case.
+                continue
+            tri=canonical_faces[rows]
+            tri=tri[np.lexsort((tri[:,2],tri[:,1],tri[:,0]))]
+            key=(coordinates.tobytes(),tri.tobytes())
+            component=int(components[rows[0]])
+            fingerprints[component]=key
+            if key in first:
+                duplicate_keys.add(key)
+            else:
+                first[key]=component
+        if not duplicate_keys:
+            return
+        ids=witness.sample_face_ids[sample_indices].detach().cpu().numpy()
+        bary=witness.sample_barycentric[sample_indices].detach().double().cpu().numpy()
+        bary=np.take_along_axis(bary,order[ids],axis=1)
+        weights=target[0].detach().float().cpu().numpy()
+        seen={}
+        for i,face in enumerate(ids):
+            component=int(components[face])
+            fingerprint=fingerprints.get(component)
+            if fingerprint not in duplicate_keys:
+                continue
+            key=(fingerprint,tuple(canonical_faces[face]),tuple(bary[i]))
+            previous=seen.get(key)
+            if previous is not None and previous[0]!=component and not np.allclose(
+                weights[i],previous[1],atol=1.e-5,rtol=0.,
+            ):
+                raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_COMPONENT_ALIAS_CONFLICT")
+            if previous is None:
+                seen[key]=(component,weights[i])
+
+
 def _native_indexed_mira_skin_loss_v1(
     *,model,state,axis_hidden:Tensor,axis_skin_code_logits:Tensor,
     axis_teacher_sequence,teacher:SourceNativeR3SkinFieldTeacherV1,
@@ -313,6 +381,7 @@ def _native_indexed_mira_skin_loss_v1(
     )
     if not bool(qualified.all()) or int((axis_teacher_sequence.kind_ids[0]==2).sum())!=j:
         raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_JOINT_ADDRESS")
+    _reject_aliased_indexed_samples_v1(w,idx,target)
     planes=state.scene_triplanes
     if w.vertices.device!=planes.device or bool((w.vertices.abs()>1.+1.e-5).any()):
         raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_CANONICAL_DOMAIN")

@@ -279,7 +279,13 @@ def select_humanoid_registered_e_profile_v1(config,stage:str,*,native_skin_regis
         and row.get("admission_status")==R3_ADMISSION
         for row in native_skin_registry.values()
     ):
-        profile=replace(profile,axis_mira=replace(profile.axis_mira,source_r3_skin=1.))
+        from .native_indexed_authored_pose_v1 import SCHEMA as POSE_SCHEMA,ADMISSION as POSE_ADMISSION
+        actual_pose=(stage in ("SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE")
+            and any(isinstance(row,Mapping) and row.get("schema")==POSE_SCHEMA
+                    and row.get("admission_status")==POSE_ADMISSION
+                    for row in native_skin_registry.values()))
+        profile=replace(profile,axis_mira=replace(profile.axis_mira,
+            source_r3_skin=1.,native_authored_pose=1. if actual_pose else 0.))
         profile.validate()
     return profile
 

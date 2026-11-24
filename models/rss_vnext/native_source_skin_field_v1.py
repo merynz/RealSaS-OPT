@@ -31,6 +31,9 @@ from .native_face_layer_truth_v1 import (
 )
 
 from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
+from .native_indexed_authored_pose_v1 import (
+    NativeIndexedAuthoredPoseV1,native_indexed_authored_pose_loss_v1,
+)
 from .seeded_surface_sampling_v1 import component_spatial_sample_indices_v1
 
 SCHEMA = "RealSaS.RSSvNext.SourceNativeR3SurfaceSkinField.v1"
@@ -56,6 +59,7 @@ class SourceNativeR3SkinFieldTeacherV1:
     max_samples_per_step: int = 4096
     native_humanoid_labels: Tensor | None = None
     native_humanoid_mask: Tensor | None = None
+    native_authored_pose: NativeIndexedAuthoredPoseV1 | None = None
 
     def receipt_sha256(self) -> str:
         payload = {
@@ -225,7 +229,7 @@ def native_r3_mira_skin_loss_v1(
     dataset_manifest_sha256: str, axis_sequence_sha256: str,
     kl_weight: float = 1., l1_weight: float = 1.,
     native_probe_seed: int = 0, native_probe_sequence=None,
-    native_part_graph=None,
+    native_part_graph=None, native_authored_pose_weight:float=0.,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -237,6 +241,10 @@ def native_r3_mira_skin_loss_v1(
         kl_weight == 0 and l1_weight == 0
     ):
         raise ValueError("RSS_VNEXT_SOURCE_R3_LOSS_POLICY")
+    if not 0<=native_authored_pose_weight<=8 or (
+        (teacher.native_authored_pose is not None)!=(native_authored_pose_weight>0)
+    ):
+        raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_WEIGHT_OR_TRUTH")
     if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
@@ -247,8 +255,10 @@ def native_r3_mira_skin_loss_v1(
             kl_weight=kl_weight,l1_weight=l1_weight,
             native_probe_seed=native_probe_seed,
             native_probe_sequence=native_probe_sequence,native_part_graph=native_part_graph,
+            native_authored_pose_weight=native_authored_pose_weight,
         )
-    if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None or native_part_graph is not None:
+    if (teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None
+        or native_part_graph is not None or teacher.native_authored_pose is not None):
         raise ValueError("RSS_VNEXT_NATIVE_INDEXED_AUX_REQUIRES_INDEXED_HIERARCHY")
     xyz, normals, gt, mask = teacher.replay(
         trusted_registry=registry,
@@ -419,6 +429,7 @@ def _native_indexed_mira_skin_loss_v1(
     registry:Mapping[str,Mapping[str,object]],dataset_manifest_sha256:str,
     axis_sequence_sha256:str,kl_weight:float,l1_weight:float,
     native_probe_seed:int=0,native_probe_sequence=None,native_part_graph=None,
+    native_authored_pose_weight:float=0.,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -523,6 +534,20 @@ def _native_indexed_mira_skin_loss_v1(
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
     extra={}
+    if native_authored_pose_weight>0:
+        authored,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
+            pose=teacher.native_authored_pose,witness=w,
+            native_skin=teacher.native_skin,student_skin=skin,
+            tri=tri,bary=bary,mass=mass,registry=registry,
+            manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
+            axis_sequence_sha256=axis_sequence_sha256,
+            native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+            step=native_probe_seed,
+        )
+        total=total+native_authored_pose_weight*authored
+        extra.update(native_authored_pose=authored,
+                     native_authored_pose_count=n_poses,
+                     native_authored_pose_samples=n_samples)
     if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
         sem,n,area=native_indexed_semantic_loss_v1(
             head=getattr(model,"humanoid_semantic_auxiliary",None),h=h,witness=w,

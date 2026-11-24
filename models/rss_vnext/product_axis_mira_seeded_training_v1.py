@@ -87,6 +87,7 @@ class ProductSeededAXISMIRAWeightsV1:
     humanoid_aux_part_category: float = 0.  # native class -> causal CHAIN/PART
     profiled_skin: float = 0.  # opt-in fixed-native-matrix convex profile
     student_pivot_fk: float = 0.  # opt-in teacher-addressed student pivot consequence
+    native_authored_pose: float = 0.  # real source pose inside indexed R3 loss
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
@@ -98,7 +99,7 @@ class ProductSeededAXISMIRAWeightsV1:
              or self.humanoid_aux_semantic>0 or self.humanoid_body_alignment>0
              or self.humanoid_aux_joint_owner>0 or self.source_r3_skin>0)
             and self.axis_program<=0
-        ) or ((self.profiled_skin>0 or self.student_pivot_fk>0) and (
+        ) or (self.native_authored_pose>0 and self.source_r3_skin<=0) or ((self.profiled_skin>0 or self.student_pivot_fk>0) and (
             self.posed_surface<=0 or self.source_skin<=0
         )) or (
             self.dynamic_surface>0 and self.posed_surface<=0
@@ -245,6 +246,8 @@ def sparse_qualified_humanoid_axis_weights_v1(
         source_skin_kl=weights.source_skin_kl if skin else 0.,
         source_r3_skin=(weights.source_r3_skin
                         if getattr(teacher,"native_r3_skin_field_teacher",None) is not None else 0.),
+        native_authored_pose=(weights.native_authored_pose
+            if getattr(native_field,"native_authored_pose",None) is not None else 0.),
         hard_skin=weights.hard_skin if skin else 0.,
         chain_skin=weights.chain_skin if chain and skin else 0.,
         posed_surface=weights.posed_surface if pose else 0.,
@@ -1098,6 +1101,7 @@ def product_seeded_axis_mira_objective_v1(
             axis_sequence_sha256=axis_sequence_digest(seq),
             native_probe_seed=native_probe_seed,native_probe_sequence=seq,
             native_part_graph=decode_axis_mechanical_part_graph_v1(seq) if part_qualified else None,
+            native_authored_pose_weight=weights.native_authored_pose,
         )
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss

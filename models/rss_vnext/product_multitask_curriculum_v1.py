@@ -217,6 +217,11 @@ class ProductSeededCurriculumV1:
                 "authority":"SOURCE_NATIVE_FACE_BARYCENTRIC_R3_SKIN_WITH_JOINT_ORDER",
                 "purpose":"Native indexed KL, sparse skin, maximal-chain KL and three derived rotation-probe LBS poses; no authored motion claim",
             }
+        if axis_mira_weights.native_authored_pose > 0:
+            result["native_indexed_authored_pose"]={
+                "authority":"INDEPENDENT_NATIVE_VERTEX_POSES_AND_SOURCE_SKIN_MATRICES",
+                "purpose":"Actual source-pose loss on indexed native field; no candidate correspondence or student rig claim",
+            }
         if axis_mira_weights.humanoid_body_alignment > 0:
             result["native_humanoid_body_template_alignment"]={
                 "authority":"SOURCE_REVIEWED_NATIVE_JOINT_LOCATIONS_TEMPLATE_ID_MSTAR",

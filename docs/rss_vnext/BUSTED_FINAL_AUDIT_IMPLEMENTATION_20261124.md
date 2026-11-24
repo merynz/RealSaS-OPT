@@ -51,3 +51,17 @@ native-domain D fitting and a source-only loader/serialized registry bundle
 remain open. The export returns sequences/rows, not a complete Foundry runner.
 E launch trusts the supplied offline registry, not a cryptographic signature.
 No independent source authorization or real held-out codec quality is minted.
+
+## Batch 4 — real native indexed pose objective (AUD-031 partial)
+E4/E5 R3 can additionally consume independently qualified source matrices,
+native measured posed vertices and masks. The same native MIRA forward is
+used, with LBS at native triangle corners before barycentric observation.
+Separate exact registry receipt, bounded rotating pose subset, no M* index
+correspondence or gradients to source. The production profile enables the
+term only when the registry contains the new admission family; batch-local
+sparse gating handles absence. Coefficient 1 is an uncalibrated initial
+value inside the R3 objective. No teacher or source authorization generated.
+Exact M* transport still fails closed if supplied and stale. The new path
+allows native-only sparse batches with actual source poses, but does NOT
+yet replace candidate geometry/strain, raster, anchor/pin or contact loss
+families; requires Foundry loader/receipt and explicit coverage tracking.

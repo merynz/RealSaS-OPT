@@ -1202,7 +1202,7 @@ class RSSvNextStructuralTrainer:
             **({
                 "product_axis_mira_weights":{
                     k:v for k,v in asdict(self.product_axis_mira_weights).items()
-                    if k not in ("profiled_skin","student_pivot_fk") or v!=0.
+                    if k not in ("profiled_skin","student_pivot_fk","native_authored_pose") or v!=0.
                 },
                 **({"profiled_skin_contract":"RSSvNext.ConditionalNativeMatrixSkinProfile.v1"}
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
@@ -1211,6 +1211,8 @@ class RSSvNextStructuralTrainer:
                 **({"skin_surface_loss_measure":"RSSvNext.SkinSurfaceDistributionMeasure.v1"}
                    if self.product_axis_mira_weights.source_skin>0
                    or self.product_axis_mira_weights.source_r3_skin>0 else {}),
+                **({"native_authored_pose_contract":"RealSaS.RSSvNext.NativeIndexedAuthoredPose.v1"}
+                   if self.product_axis_mira_weights.native_authored_pose>0 else {}),
                 **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformationSemanticPart.v3"}
                    if self.product_axis_mira_weights.source_r3_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,

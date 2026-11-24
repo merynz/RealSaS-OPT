@@ -25,6 +25,8 @@ from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
 
 SCHEMA="BUSTED.HumanoidTailorRigProductionCalibration.v1"
 PROFILES=(
+    "GEOMETRY_BOOTSTRAP",
+    "GEOMETRY_SLR_GRAPHICS",
     "BODY_AND_SEMANTICS_WARMUP",
     "AUXILIARY_CHAIN_SKIN",
     "POSED_HUMANOID_GARMENT",
@@ -51,6 +53,7 @@ class HumanoidTailorRigCalibrationV1:
         if (
             self.stage_name not in PROFILES
             or self.curriculum_stage not in (
+                "MSTAR_GEOMETRY_BOOTSTRAP","IRIS_GEOMETRY_SLR_GRAPHICS",
                 "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE",
                 "FULL_SHARED_H_FINETUNE",
             )
@@ -67,6 +70,17 @@ class HumanoidTailorRigCalibrationV1:
             or self.training_admission or self.checkpoint_release_admission
         ):
             raise ValueError("BUSTED_HUMANOID_CALIBRATION_ADMISSION_INVALID")
+        early = {
+            "GEOMETRY_BOOTSTRAP":"MSTAR_GEOMETRY_BOOTSTRAP",
+            "GEOMETRY_SLR_GRAPHICS":"IRIS_GEOMETRY_SLR_GRAPHICS",
+        }
+        if self.stage_name in early:
+            self.axis_mira.validate()
+            if self.curriculum_stage!=early[self.stage_name] or self.axis_mira.enabled:
+                raise ValueError("BUSTED_HUMANOID_EARLY_STAGE_MECHANICS_FORBIDDEN")
+            return
+        if self.curriculum_stage in early.values():
+            raise ValueError("BUSTED_HUMANOID_EARLY_STAGE_PROFILE_DRIFT")
         # Stage-specific drift is an admission-level error; report it
         # before generic field-dependency failures, while still validating
         # every individual nonnegative loss coefficient below.
@@ -123,16 +137,19 @@ class HumanoidTailorRigCalibrationV1:
     def source_contract(self):
         """Source requirements only, NOT an auto-generated admission grant."""
         from types import SimpleNamespace
+        early_geometry=self.curriculum_stage=="MSTAR_GEOMETRY_BOOTSTRAP"
+        early=self.curriculum_stage in EARLY_PRODUCTION_E_PROFILE
+        visual=0. if early_geometry else 1.
         return ProductSeededCurriculumV1(
             stage=self.curriculum_stage,
         ).required_source_teacher_families(
             semantic_weights=SimpleNamespace(
-                patch_axes=1.,patch_risk=0.,surface_roles=1.,
+                patch_axes=visual,patch_risk=0.,surface_roles=visual,
                 region_pairs=0.,typed_relations=0.,
             ),
             axis_mira_weights=self.axis_mira,
-            graphics_rgb_weight=1.,graphics_joint_ray_weight=1.,
-            component_udf_weight=1.,anchor_face_weight=1.,
+            graphics_rgb_weight=visual,graphics_joint_ray_weight=visual,
+            component_udf_weight=1.,anchor_face_weight=0. if early else 1.,
         )
 
 
@@ -188,6 +205,12 @@ def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...
 # One E phase per cohort-ledger transition. The BODY-only profile is an
 # optional within-E3 ablation, NOT a hidden fourth production phase that the
 # pilot ledger cannot ever execute.
+# Keep the published E3-E5 profile map stable for existing calibration
+# callers; E1/E2 are explicit product phases, not mechanics ablations.
+EARLY_PRODUCTION_E_PROFILE={
+    "MSTAR_GEOMETRY_BOOTSTRAP":"GEOMETRY_BOOTSTRAP",
+    "IRIS_GEOMETRY_SLR_GRAPHICS":"GEOMETRY_SLR_GRAPHICS",
+}
 PRODUCTION_E_PROFILE={
     "AXIS_MIRA_MSTAR_BINDING":"AUXILIARY_CHAIN_SKIN",
     "SOURCE_POSED_CONSEQUENCE":"POSED_HUMANOID_GARMENT",
@@ -204,7 +227,9 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
     one-MIRA 4+8 hierarchical skin path BEFORE enabling source-native E.
     """
     from .contracts import RSSvNextConfig
-    if not isinstance(config,RSSvNextConfig) or stage not in PRODUCTION_E_PROFILE:
+    if not isinstance(config,RSSvNextConfig) or stage not in (
+        set(PRODUCTION_E_PROFILE)|set(EARLY_PRODUCTION_E_PROFILE)
+    ):
         raise ValueError("BUSTED_HUMANOID_V1_UNSUPPORTED_PRODUCTION_STAGE")
     config.validate()
     if (
@@ -225,6 +250,13 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
         or config.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
     ):
         raise ValueError("BUSTED_HUMANOID_V1_TAILORRIG_ARCHITECTURE_UNSELECTED")
+    if stage in EARLY_PRODUCTION_E_PROFILE:
+        result=HumanoidTailorRigCalibrationV1(
+            EARLY_PRODUCTION_E_PROFILE[stage],stage,
+            ProductSeededAXISMIRAWeightsV1(),
+        )
+        result.validate()
+        return result
     return next(
         p for p in humanoid_calibration_profiles_v1()
         if p.stage_name==PRODUCTION_E_PROFILE[stage]
@@ -253,6 +285,10 @@ def required_humanoid_cohort_truth_families_v1(stage:str)->frozenset[str]:
     teacher registries inside the structural trainer. A corpus count does not
     grant source rights, manufacture an UNKNOWN label, or replace a loss mask.
     """
+    if stage in EARLY_PRODUCTION_E_PROFILE:
+        return frozenset(("NATIVE_MESH",)) if stage=="MSTAR_GEOMETRY_BOOTSTRAP" else frozenset((
+            "NATIVE_MESH","SOURCE_SLR","SOURCE_GRAPHICS",
+        ))
     if stage not in PRODUCTION_E_PROFILE:
         raise ValueError("BUSTED_HUMANOID_COHORT_STAGE_INVALID")
     source={
@@ -298,6 +334,26 @@ def qualify_humanoid_production_e_launch_v1(
             "BUSTED_HUMANOID_V1_SOURCE_OBJECTIVE_PROFILE_DRIFT"
         )
     configured["product_axis_mira_weights"]=profile.axis_mira
+    if stage in EARLY_PRODUCTION_E_PROFILE:
+        from .product_semantic_supervision_v1 import ProductSemanticWeightsV1
+        visual=stage=="IRIS_GEOMETRY_SLR_GRAPHICS"
+        pinned={
+            "product_semantic_weights":ProductSemanticWeightsV1(
+                patch_axes=.5 if visual else 0.,surface_roles=1. if visual else 0.,
+            ),
+            "product_graphics_rgb_weight":1. if visual else 0.,
+            "product_joint_ray_weight":1. if visual else 0.,
+            "product_anchor_face_weight":0.,
+            "product_native_layer_clearance_weight":0.,
+            "product_native_control_intervention_weight":0.,
+            "product_mstar_pose_raster_weight":0.,
+            "product_open_pin_vertex_weight":0.,
+        }
+        for name,value in pinned.items():
+            if configured.get(name,value)!=value:
+                raise ValueError("BUSTED_HUMANOID_EARLY_STAGE_OBJECTIVE_DRIFT:"+name)
+            configured[name]=value
+        return profile,configured
     if stage=="FULL_SHARED_H_FINETUNE":
         # StdGEN-style SLR/Graphics objectives must be active in the SAME
         # E5 optimizer as AXIS/MIRA. A nominal "FULL" stage with only

@@ -12,6 +12,19 @@ from tests.compiler.test_mechanics_rigid_socket_authority_v1 import _contact_cas
 
 def _case(monkeypatch):
     mesh,rig,skin,mechanics,d=_contact_case()
+    # Explicit synthetic canonical fixture; never alter production authority checks.
+    from compiler.realsas_compiler_core.canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import canonical_rig_lineage_hash_v2
+    from compiler.realsas_compiler_core.canonical_skin_ir_v2 import canonical_skin_lineage_hash_v2
+    from compiler.realsas_compiler_core.canonical_mechanics_ir_v1 import mint_canonical_mechanics_v1
+    mesh=replace(mesh,metadata={**mesh.metadata,"authority":"COMPILER_CANONICAL_MESH"})
+    mesh=replace(mesh,mesh_lineage_hash=canonical_mesh_lineage_hash_v1(mesh))
+    rig=replace(rig,mesh_lineage_hash=mesh.mesh_lineage_hash,metadata={**rig.metadata,"authority":"COMPILER_CANONICAL_RIG"})
+    rig=replace(rig,rig_lineage_hash=canonical_rig_lineage_hash_v2(rig))
+    skin=replace(skin,mesh_lineage_hash=mesh.mesh_lineage_hash,metadata={**skin.metadata,"authority":"COMPILER_CANONICAL_SKIN"})
+    skin=replace(skin,skin_lineage_hash=canonical_skin_lineage_hash_v2(skin))
+    mechanics=mint_canonical_mechanics_v1(mesh,rig,skin)
+    d=replace(d,mesh_lineage_hash=mesh.mesh_lineage_hash,rig_lineage_hash=rig.rig_lineage_hash,skin_lineage_hash=skin.skin_lineage_hash,mechanics_lineage_hash=mechanics.mechanics_lineage_hash)
     c=pin.CandidateOpenPinDeclarationV1(
         attachment_id=d.attachment_id,mesh_lineage_hash=d.mesh_lineage_hash,
         rig_lineage_hash=d.rig_lineage_hash,skin_lineage_hash=d.skin_lineage_hash,

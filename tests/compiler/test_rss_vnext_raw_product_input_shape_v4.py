@@ -436,3 +436,46 @@ def test_calibrated_source_delegates_to_exact_v3_path(monkeypatch):
     assert calls[0][0]["capability_metadata"]["executor_contract"] == (
         "RealSaS.ProductShapeInference.v3"
     )
+
+
+def test_raw_shape_exports_dynamic_role_evidence_for_the_real_v4_rig_consumer():
+    from types import SimpleNamespace
+    from models.axis.rig_program_model_v6 import RigProgramEventV6,RigTokenKindV6
+    from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import (
+        validate_humanoid_rig_proposal_v2,
+    )
+    # Body role 1 lies after an independent auxiliary and a body helper.
+    # Old locked-prefix export cannot express this valid physical tree.
+    events=[RigProgramEventV6(RigTokenKindV6.BOS)]
+    for parent,role in ((-1,0),(0,-1),(0,-1),(2,1)):
+        events.append(RigProgramEventV6(
+            RigTokenKindV6.JOINT,pointer_a=parent,pointer_b=role,
+        ))
+    proposal={
+        "mesh_candidate":_learned_tessa_candidate_for_cas(),
+        "control_status":"UNQUALIFIED_AXISMIRA_CONTROL_CANDIDATE",
+        "control_event_proposal":events,
+        "body_alignment_proposal":SimpleNamespace(
+            template_sha256="a"*64,parents=(-1,0),
+        ),
+        "body_role_policy":"ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
+        "auxiliary_joint_category_proposal":SimpleNamespace(
+            category_logits=torch.zeros(1,4,3),
+        ),
+        "auxiliary_joint_category_taxonomy_sha256":"b"*64,
+    }
+    _,receipt=_raw_axis_mira_candidates_v1(proposal)
+    p=receipt["raw_humanoid_rig_proposal"]
+    assert p["schema"]=="BUSTED.HumanoidRigCandidateEvidence.v2"
+    assert p["body_role_joint_indices"]==[0,3]
+    assert p["body_joint_indices"]==[0,2,3]
+    assert "body_template_parents" not in p
+    validated=validate_humanoid_rig_proposal_v2(
+        p,control_events=receipt["axis_mira_control_events"],
+        expected_template_sha256="a"*64,expected_taxonomy_sha256="b"*64,
+    )
+    assert validated["body_joint_indices"]==(0,2,3)
+    assert validated["product_admitted"] is False
+    proposal["body_role_policy"]="UNSUPPORTED"
+    with pytest.raises(RuntimeError,match="ROLE_POLICY_UNKNOWN"):
+        _raw_axis_mira_candidates_v1(proposal)

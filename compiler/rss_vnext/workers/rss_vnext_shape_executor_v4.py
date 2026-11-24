@@ -417,9 +417,31 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
             "source_semantic_authority":False,
             "attachment_physics_authority":False,
         }
-        validate_humanoid_rig_proposal_v1(
-            humanoid_proposal,control_events=rows,
-        )
+        policy=proposal.get("body_role_policy","LOCKED_PREFIX_V1")
+        if policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import (
+                SCHEMA as _ROLE_SCHEMA, AUTHORITY as _ROLE_AUTHORITY,
+                derive_body_role_coverage_v2,validate_humanoid_rig_proposal_v2,
+            )
+            roles,body_indices=derive_body_role_coverage_v2(rows,body.parents)
+            humanoid_proposal.update({
+                "schema":_ROLE_SCHEMA,
+                "authority":_ROLE_AUTHORITY,
+                "body_role_joint_indices":list(roles),
+                "body_role_template_parents":list(body.parents),
+                "body_joint_indices":list(body_indices),
+                "body_joint_count":len(body_indices),
+            })
+            del humanoid_proposal["body_template_parents"]
+            validate_humanoid_rig_proposal_v2(
+                humanoid_proposal,control_events=rows,
+            )
+        elif policy=="LOCKED_PREFIX_V1":
+            validate_humanoid_rig_proposal_v1(
+                humanoid_proposal,control_events=rows,
+            )
+        else:
+            raise RuntimeError("RSS_VNEXT_SHAPE_V4_HUMANOID_ROLE_POLICY_UNKNOWN")
         humanoid_receipt["raw_humanoid_rig_proposal"]=humanoid_proposal
     event_bytes = json.dumps(
         rows, sort_keys=True, separators=(",", ":"), allow_nan=False,

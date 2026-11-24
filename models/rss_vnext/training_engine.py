@@ -1206,6 +1206,8 @@ class RSSvNextStructuralTrainer:
                    if self.product_axis_mira_weights.profiled_skin>0 else {}),
                 **({"student_pivot_fk_contract":"RSSvNext.TeacherAddressedStudentPivotFK.v1"}
                    if self.product_axis_mira_weights.student_pivot_fk>0 else {}),
+                **({"native_r3_indexed_objective":"RSSvNext.NativeIndexedChainDeformation.v1"}
+                   if self.product_axis_mira_weights.source_r3_skin>0 else {}),
                 "requires_exact_native_mstar_face_pose_and_pinned_codec":True,
                 **({
                     "humanoid_aux_semantic_taxonomy_sha256":
@@ -3539,6 +3541,7 @@ class RSSvNextStructuralTrainer:
             tensor_digest=source_surface_tensor_sha256,
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
+            native_probe_seed=self.global_step,
         )
         # The independently source-rendered 2D target is applied to the
         # STUDENT'S AXIS/MIRA-deformed SAME M*, not a second FC cosmetic mesh.

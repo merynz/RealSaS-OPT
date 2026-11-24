@@ -184,6 +184,7 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     loss,parts=native_r3_mira_skin_loss_v1(**kwargs)
     assert candidate.rest_vertices_iris.shape[1]==4
     assert parts["qualified_point_count"]==2
+    assert parts["chain_kl"].isfinite() and parts["probe_deformation"].isfinite()
     torch.testing.assert_close(parts["source_sampled_area_fraction"],torch.tensor(1.))
     loss.backward()
     assert net.mira.tailorrig_hierarchical.bone_scorer.weight.grad is not None
@@ -198,3 +199,28 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     # A source label may not become an implicit training authority.
     with pytest.raises(ValueError,match="NOT_ADMITTED"):
         native_r3_mira_skin_loss_v1(**{**kwargs,"registry":{}})
+
+
+def test_native_probes_and_chain_loss_distinguish_skin_without_mstar_transport():
+    from models.rss_vnext.native_indexed_chain_deformation_v1 import (
+        native_chain_groups_v1,native_rotation_probes_v1,native_indexed_chain_deformation_v1,
+    )
+    teacher,_=_source()
+    w=teacher.source_face_witness
+    pivots=torch.tensor([[0.,0.,0.],[.5,0.,0.]])
+    native=teacher.native_skin
+    m=native_rotation_probes_v1(pivots,(-1,0),17)
+    torch.testing.assert_close(m,native_rotation_probes_v1(pivots,(-1,0),17))
+    assert not torch.equal(m,native_rotation_probes_v1(pivots,(-1,0),18))
+    assert native_chain_groups_v1((-1,0,1,1,2),pivots.device).tolist()==[0,1,2,3,2]
+    kwargs=dict(xyz=w.vertices[None],faces=w.faces,tri=w.faces,
+                bary=w.sample_barycentric,mass=torch.tensor([.5,.5]),
+                native_skin=native,pivots=pivots,parents=(-1,0),seed=17)
+    exact=native[None]
+    a,b=native_indexed_chain_deformation_v1(**kwargs,dense=exact,skin=exact)
+    assert a.abs()<1.e-7 and b.abs()<1.e-7
+    bad=torch.full_like(exact,.5,requires_grad=True)
+    a,b=native_indexed_chain_deformation_v1(**kwargs,dense=bad,skin=bad)
+    assert a>0 and b>0
+    (a+b).backward()
+    assert bad.grad.abs().sum()>0

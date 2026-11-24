@@ -165,6 +165,7 @@ def native_r3_mira_skin_loss_v1(
     registry: Mapping[str, Mapping[str, object]],
     dataset_manifest_sha256: str, axis_sequence_sha256: str,
     kl_weight: float = 1., l1_weight: float = 1.,
+    native_probe_seed: int = 0, native_probe_sequence=None,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -184,6 +185,8 @@ def native_r3_mira_skin_loss_v1(
             registry=registry,dataset_manifest_sha256=dataset_manifest_sha256,
             axis_sequence_sha256=axis_sequence_sha256,
             kl_weight=kl_weight,l1_weight=l1_weight,
+            native_probe_seed=native_probe_seed,
+            native_probe_sequence=native_probe_sequence,
         )
     xyz, normals, gt, mask = teacher.replay(
         trusted_registry=registry,
@@ -351,6 +354,7 @@ def _native_indexed_mira_skin_loss_v1(
     axis_teacher_sequence,teacher:SourceNativeR3SkinFieldTeacherV1,
     registry:Mapping[str,Mapping[str,object]],dataset_manifest_sha256:str,
     axis_sequence_sha256:str,kl_weight:float,l1_weight:float,
+    native_probe_seed:int=0,native_probe_sequence=None,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -431,10 +435,19 @@ def _native_indexed_mira_skin_loss_v1(
         mass=mass/mass.sum()
     kl=(mass*(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
     l1=(mass*F.smooth_l1_loss(q,gt,reduction="none").sum(-1)[0]).sum()
-    total=kl_weight*kl+l1_weight*l1
+    from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
+    from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
+    probe_seq=axis_teacher_sequence if native_probe_sequence is None else native_probe_sequence
+    pivots,parents=axis_joint_rest_from_sequence_v1(probe_seq,model.axis.config)
+    chain,deform=native_indexed_chain_deformation_v1(
+        xyz=xyz,faces=faces,tri=tri,bary=bary,mass=mass,dense=dense,skin=skin,
+        native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
+    )
+    total=kl_weight*kl+l1_weight*l1+chain+deform
     if not bool(torch.isfinite(total)):
         raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_LOSS_NONFINITE")
-    return total,{"kl":kl,"l1":l1,"qualified_point_count":len(idx),
+    return total,{"kl":kl,"l1":l1,"chain_kl":chain,"probe_deformation":deform,
+                  "qualified_point_count":len(idx),
                   "source_sampled_area_fraction":represented/area_total}
 
 

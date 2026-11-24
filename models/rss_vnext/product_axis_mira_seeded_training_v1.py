@@ -273,6 +273,7 @@ def product_seeded_axis_mira_objective_v1(
     trusted_humanoid_semantic_registry: Mapping[str,Mapping[str,object]] | None = None,
     trusted_humanoid_body_registry: Mapping[str,Mapping[str,object]] | None = None,
     trusted_humanoid_joint_owner_registry: Mapping[str,Mapping[str,object]] | None = None,
+    native_probe_seed:int=0,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
     chain_fields=(
@@ -1058,6 +1059,7 @@ def product_seeded_axis_mira_objective_v1(
             registry=trusted_native_skin_registry,
             dataset_manifest_sha256=dataset_manifest_sha256,
             axis_sequence_sha256=axis_sequence_digest(seq),
+            native_probe_seed=native_probe_seed,native_probe_sequence=seq,
         )
         source_r3_count=int(r3_terms["qualified_point_count"])
         total=total+weights.source_r3_skin*source_r3_loss

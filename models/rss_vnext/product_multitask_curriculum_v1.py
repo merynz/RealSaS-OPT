@@ -90,7 +90,7 @@ class ProductSeededCurriculumV1:
             allowed = sem and rgb and not axis and anchor_face_weight == 0
         elif self.stage == "AXIS_MIRA_MSTAR_BINDING":
             allowed = (
-                axis and axis_mira_weights.source_skin > 0
+                axis and (axis_mira_weights.source_skin > 0 or axis_mira_weights.source_r3_skin > 0)
                 and not posed and anchor_face_weight >= 0
             )
         elif self.stage == "SOURCE_POSED_CONSEQUENCE":
@@ -215,7 +215,7 @@ class ProductSeededCurriculumV1:
         if axis_mira_weights.source_r3_skin > 0:
             result["native_r3_skin_field"]={
                 "authority":"SOURCE_NATIVE_FACE_BARYCENTRIC_R3_SKIN_WITH_JOINT_ORDER",
-                "purpose":"Independent source surface skin field; indexed query geometry for geodesic hierarchy",
+                "purpose":"Native indexed KL, sparse skin, maximal-chain KL and three derived rotation-probe LBS poses; no authored motion claim",
             }
         if axis_mira_weights.humanoid_body_alignment > 0:
             result["native_humanoid_body_template_alignment"]={

@@ -315,9 +315,14 @@ def posed_lbs_from_joint_matrices(
         raise ValueError("RSS_VNEXT_LBS_WEIGHT_SIMPLEX_INVALID")
     ones = torch.ones((b, v, 1), device=rest_vertices.device, dtype=rest_vertices.dtype)
     homogeneous = torch.cat((rest_vertices, ones), dim=-1)
-    # [B,P,J,4,4] x [B,V,4] -> [B,P,V,J,4]
-    moved = torch.einsum("bpjkc,bvc->bpvjk", skin_matrices, homogeneous)[..., :3]
-    return torch.einsum("bvj,bpvjk->bpvk", weights, moved)
+    # Linearity: sum_j w_vj (M_pj x_v) = (sum_j w_vj M_pj) x_v.
+    # Contract the joint axis BEFORE the homogeneous point product.
+    # The old [B,P,V,J,4] transformed-point bank can exceed several GiB
+    # on native source rigs. Keep only [B,P,V,3,4] blended transforms.
+    # This is exact LBS algebra (floating point reduction order changes),
+    # including gradient paths to rest vertices, dense weights and matrices.
+    blended=torch.einsum("bvj,bpjkc->bpvkc",weights,skin_matrices[...,:3,:])
+    return torch.einsum("bpvkc,bvc->bpvk",blended,homogeneous)
 
 
 

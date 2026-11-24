@@ -45,11 +45,32 @@ class RigidSocketDeclarationV1:
 
 
 @dataclass(frozen=True)
+class CandidateRigidSocketDeclarationV1:
+    """Explicit selection of a replayed neural candidate, NOT source truth."""
+    attachment_id:str
+    mesh_lineage_hash:str
+    rig_lineage_hash:str
+    skin_lineage_hash:str
+    mechanics_lineage_hash:str
+    held_component_id:str
+    holder_component_id:str
+    held_face_index:int
+    holder_face_index:int
+    held_barycentric:tuple[float,float,float]
+    holder_barycentric:tuple[float,float,float]
+    anchor_id:str
+    host_joint_id:str
+    candidate_sha256:str
+    anchor_event_index:int
+
+
+@dataclass(frozen=True)
 class PreparedRigidSocketV1:
-    declaration:RigidSocketDeclarationV1
+    declaration:RigidSocketDeclarationV1 | CandidateRigidSocketDeclarationV1
     checked_vertex_ids:tuple[str,...]
     relative_tolerance:float=1.e-6
     mode:str="RIGID_SOCKET"
+    authority:str="INDEPENDENT_SOURCE_CONTACT"
 
 
 def _sha(x):
@@ -68,17 +89,6 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
     d=declaration
     if not isinstance(d,RigidSocketDeclarationV1) or not isinstance(trusted_contact_registry,Mapping):
         raise QualificationError("RIGID_SOCKET_DECLARATION_REQUIRED")
-    _strict_lineage(mesh,rig,skin,mechanics)
-    validate_canonical_mesh_domain_v1(mesh)
-    validate_canonical_rig_domain_v2(rig)
-    validate_canonical_skin_domain_v2(skin)
-    if (mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
-        or rig.rig_lineage_hash!=canonical_rig_lineage_hash_v2(rig)
-        or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)
-        or mechanics.mechanics_lineage_hash!=canonical_mechanics_lineage_hash_v1(mechanics)
-        or (d.mesh_lineage_hash,d.rig_lineage_hash,d.skin_lineage_hash,d.mechanics_lineage_hash)
-          !=(mesh.mesh_lineage_hash,rig.rig_lineage_hash,skin.skin_lineage_hash,mechanics.mechanics_lineage_hash)):
-        raise QualificationError("RIGID_SOCKET_CANONICAL_LINEAGE_DRIFT")
     if not d.attachment_id or not _sha(d.independent_evidence_sha256):
         raise QualificationError("RIGID_SOCKET_EVIDENCE_ADDRESS")
     row=trusted_contact_registry.get(d.independent_evidence_sha256)
@@ -92,6 +102,59 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
         (row.get(k) is not v if type(v) is bool else row.get(k)!=v)
         for k,v in expected.items()):
         raise QualificationError("RIGID_SOCKET_CONTACT_RECEIPT_REQUIRED")
+    return _prepare_rigid_socket_geometry_v1(mesh,rig,skin,mechanics,d,
+        authority="INDEPENDENT_SOURCE_CONTACT")
+
+
+def prepare_candidate_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
+                                      rig_receipt,skin_receipt):
+    """Admit an explicit runtime hypothesis only after full candidate replay.
+
+    No source-contact registry is minted. The same exact canonical contact,
+    common skin and frame courts apply, and later frames must still pass.
+    """
+    from .mechanics_neural_attachment_candidates_v1 import replay_neural_attachment_candidates_v1
+    d=declaration
+    if (type(d) is not CandidateRigidSocketDeclarationV1 or not d.attachment_id
+        or not _sha(d.candidate_sha256) or type(d.anchor_event_index) is not int
+        or d.anchor_event_index<0):
+        raise QualificationError("CANDIDATE_RIGID_SOCKET_DECLARATION")
+    replay=replay_neural_attachment_candidates_v1(
+        mesh=mesh,rig=rig,skin=skin,rig_receipt=rig_receipt,skin_receipt=skin_receipt)
+    rows=[x for x in replay["rows"] if x["anchor_event_index"]==d.anchor_event_index]
+    if replay["candidate_hash"]!=d.candidate_sha256 or len(rows)!=1:
+        raise QualificationError("CANDIDATE_RIGID_SOCKET_REPLAY_ADDRESS")
+    row=rows[0]
+    if (row.get("canonical_anchor_id")!=d.anchor_id
+        or row.get("joint_host_candidate")!=d.host_joint_id
+        or "COMMON_EXACT_JOINT_LBS" not in row.get("structural_support",())
+        or row.get("articulated_part_candidates")
+        or row.get("attachment_qualified") is not False):
+        raise QualificationError("CANDIDATE_RIGID_SOCKET_AMBIGUOUS_MODE")
+    for side,cid,fi,bary in (
+        ("held",d.held_component_id,d.held_face_index,d.held_barycentric),
+        ("holder",d.holder_component_id,d.holder_face_index,d.holder_barycentric)):
+        s=row.get(side)
+        if (not isinstance(s,Mapping) or s.get("component_id")!=cid
+            or s.get("canonical_face_index")!=fi
+            or tuple(s.get("barycentric",()))!=tuple(bary)):
+            raise QualificationError("CANDIDATE_RIGID_SOCKET_DIRECTED_ADDRESS_DRIFT")
+    return _prepare_rigid_socket_geometry_v1(mesh,rig,skin,mechanics,d,
+        authority="COMPILER_RUNTIME_HYPOTHESIS_NOT_SOURCE_CONTACT")
+
+
+def _prepare_rigid_socket_geometry_v1(mesh,rig,skin,mechanics,d,*,authority):
+    _strict_lineage(mesh,rig,skin,mechanics)
+    validate_canonical_mesh_domain_v1(mesh)
+    validate_canonical_rig_domain_v2(rig)
+    validate_canonical_skin_domain_v2(skin)
+    if (mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
+        or rig.rig_lineage_hash!=canonical_rig_lineage_hash_v2(rig)
+        or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)
+        or mechanics.mechanics_lineage_hash!=canonical_mechanics_lineage_hash_v1(mechanics)
+        or (d.mesh_lineage_hash,d.rig_lineage_hash,d.skin_lineage_hash,d.mechanics_lineage_hash)
+          !=(mesh.mesh_lineage_hash,rig.rig_lineage_hash,skin.skin_lineage_hash,mechanics.mechanics_lineage_hash)):
+        raise QualificationError("RIGID_SOCKET_CANONICAL_LINEAGE_DRIFT")
     if (d.held_component_id==d.holder_component_id
         or any(type(i) is not int or not 0<=i<len(mesh.faces)
                for i in (d.held_face_index,d.holder_face_index))):
@@ -117,7 +180,7 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
         r=skin_by.get(vid)
         if r is None or tuple((jid,w) for jid,w in r.influences if w>0)!=((d.host_joint_id,1.),):
             raise QualificationError("RIGID_SOCKET_COMMON_JOINT_OWNERSHIP_REQUIRED")
-    prepared=PreparedRigidSocketV1(d,checked)
+    prepared=PreparedRigidSocketV1(d,checked,authority=authority)
     pose=solve_control_pose_v1(rig,())
     span=float(np.linalg.norm(np.ptp(np.asarray([v.P for v in mesh.vertices]),axis=0)))
     tolerance=prepared.relative_tolerance*max(span,1.e-8)

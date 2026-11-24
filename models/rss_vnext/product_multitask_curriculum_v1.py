@@ -205,10 +205,17 @@ class ProductSeededCurriculumV1:
             or axis_mira_weights.hard_skin > 0
             or axis_mira_weights.chain_skin > 0
             or axis_mira_weights.posed_surface > 0
+            or axis_mira_weights.source_skin_kl > 0
+            or axis_mira_weights.dynamic_surface > 0
         ):
             result["native_mstar_skin_transport"] = {
                 "authority": "SOURCE_FACE_BARYCENTRIC_JOINT_ORDER_MATCHED",
                 "purpose": "Source skin weights on final M*; no nearest relabel",
+            }
+        if axis_mira_weights.source_r3_skin > 0:
+            result["native_r3_skin_field"]={
+                "authority":"SOURCE_NATIVE_FACE_BARYCENTRIC_R3_SKIN_WITH_JOINT_ORDER",
+                "purpose":"Independent source surface skin field; legacy non-geodesic mode only",
             }
         if axis_mira_weights.humanoid_body_alignment > 0:
             result["native_humanoid_body_template_alignment"]={
@@ -224,6 +231,15 @@ class ProductSeededCurriculumV1:
             result["native_auxiliary_joint_owner"]={
                 "authority":"REVIEWED_NATIVE_AUX_JOINT_LABEL_AND_QUALIFIED_MECHANICAL_PART_GRAPH",
                 "purpose":"Assign proposed auxiliary joint class without inventing host attachment/socket or XPBD",
+            }
+        if axis_mira_weights.humanoid_aux_part_category > 0:
+            result["native_mechanical_part_program"]={
+                "authority":"SOURCE_NATIVE_REVIEWED_MULTI_CHAIN_PART_PROGRAM_AND_AUX_LABELS",
+                "purpose":"Causal PART ordinals, exact chain paths and native joint category; not component ownership",
+            }
+            result["native_component_part_deform_influence"]={
+                "authority":"QUALIFIED_NATIVE_MSTAR_SKIN_AND_CAUSAL_PART_MEMBERSHIP",
+                "purpose":"Area-weighted component-PART skin mass and conditional attention supervision; derive from admitted skin, no extra ownership label",
             }
         if axis_mira_weights.chain_skin > 0:
             result["native_joint_chain_partition"] = {

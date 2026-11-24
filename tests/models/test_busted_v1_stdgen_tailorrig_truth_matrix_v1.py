@@ -49,7 +49,7 @@ def test_all_busted_v1_truth_families_are_explicit_and_non_admitting():
         "SOURCE_LAYER_DEPTH_OCCLUSION",
         "SOURCE_MSTAR_MESH",
         "SOURCE_OPEN_COMPONENT_UDF",
-        "SOURCE_EDITABLE_DRAWABLE",
+        "SOURCE_EDITABLE_COMPONENT",
         "HUMANOID_TEMPLATE_IDENTITY",
         "HUMANOID_BODY_JOINT_XYZ",
         "HUMANOID_VERTEX_ANATOMICAL_LABEL",
@@ -126,7 +126,33 @@ def test_owner_and_stage_are_not_overloaded_between_stdgen_and_tailorrig():
     rows=_source_matrix()
     assert rows["SOURCE_3D_SLR_QUERY"]["owner"].startswith("IRIS")
     assert rows["HUMANOID_VERTEX_ANATOMICAL_LABEL"]["owner"].startswith("AXIS")
-    assert rows["SOURCE_EDITABLE_DRAWABLE"]["owner"].startswith("Compiler")
+    assert rows["SOURCE_EDITABLE_COMPONENT"]["owner"].startswith("Compiler")
+    assert "no 2D drawable target" in rows["SOURCE_EDITABLE_COMPONENT"]["training_objective"]
     assert rows["SOURCE_SECONDARY_MOTION"]["owner"]=="Mechanics"
     assert rows["SOURCE_XPBD_MATERIAL_CONTACT"]["owner"]=="Physics"
     assert "MIRA" in rows["SOURCE_NATIVE_CHAIN_TO_BONE"]["owner"]
+
+
+def test_part_supervision_contract_explicitly_lists_reviewed_graph_and_derived_influence():
+    rows=_source_matrix()
+    weights=ProductSeededAXISMIRAWeightsV1(
+        axis_program=1.,source_skin=1.,chain_skin=1.,
+        humanoid_aux_semantic=.5,humanoid_body_alignment=1.,
+        humanoid_aux_joint_owner=.5,humanoid_aux_part_category=.5,
+    )
+    source=ProductSeededCurriculumV1(
+        stage="AXIS_MIRA_MSTAR_BINDING",
+    ).required_source_teacher_families(
+        semantic_weights=SimpleNamespace(
+            patch_axes=0.,patch_risk=0.,surface_roles=0.,
+            region_pairs=0.,typed_relations=0.,
+        ),
+        axis_mira_weights=weights,graphics_rgb_weight=0.,
+        graphics_joint_ray_weight=0.,component_udf_weight=0.,
+        anchor_face_weight=0.,
+    )
+    assert "native_mechanical_part_program" in source
+    assert "native_component_part_deform_influence" in source
+    assert "SOURCE_MECHANICAL_PART_PROGRAM" in rows
+    assert "SOURCE_COMPONENT_PART_DEFORM_INFLUENCE" in rows
+    assert "SOURCE_EDITABLE_DRAWABLE" not in rows

@@ -13,6 +13,9 @@ from tests.compiler.test_controllable_puppet_runtime_v1 import qualified_synthet
 
 def _frame_case():
     b=qualified_synthetic_bundle()
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import CanonicalAttachmentAnchorIRV2
+    b=replace(b,rig=replace(b.rig,attachment_anchors=(
+        CanonicalAttachmentAnchorIRV2("fixture-anchor","J0",None,(0.,0.,0.),"PA"),)))
     # Isolated final-frame consequence test, not contact authorization.
     skin=replace(b.skin,rows=tuple(replace(r,influences=(("J0",1.),)) for r in b.skin.rows))
     d=RigidSocketDeclarationV1("fixture",b.mesh.mesh_lineage_hash,b.rig.rig_lineage_hash,

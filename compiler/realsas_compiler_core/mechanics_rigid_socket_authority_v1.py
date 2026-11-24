@@ -17,6 +17,7 @@ from .canonical_skin_ir_v2 import canonical_skin_lineage_hash_v2,validate_canoni
 from .canonical_mechanics_ir_v1 import canonical_mechanics_lineage_hash_v1
 from .mechanics_live_runtime_v1 import _strict_lineage
 from .mechanics_control_solver_v1 import solve_control_pose_v1,deform_mesh_lbs_v1
+from .mechanics_attachment_socket_runtime_v1 import verify_attachment_host_transport_v1
 
 SCHEMA="RealSaS.Mechanics.RigidSocketDeclaration.v1"
 ADMISSION="INDEPENDENT_DIRECTED_RIGID_SOCKET_CONTACT_AND_HELDOUT_TRANSPORT"
@@ -104,8 +105,7 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
         if np.linalg.norm(np.cross(xyz[1]-xyz[0],xyz[2]-xyz[0]))<=1.e-14:
             raise QualificationError("RIGID_SOCKET_DEGENERATE_FACE")
     anchor=next((a for a in rig.attachment_anchors if a.canonical_anchor_id==d.anchor_id),None)
-    if (anchor is None or anchor.parent_canonical_joint_id!=d.host_joint_id
-        or anchor.parent_canonical_control_id is not None
+    if (anchor is None
         or d.host_joint_id not in {j.canonical_joint_id for j in rig.joints}):
         raise QualificationError("RIGID_SOCKET_HOST_JOINT_REQUIRED")
     checked=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices
@@ -117,11 +117,11 @@ def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
             raise QualificationError("RIGID_SOCKET_COMMON_JOINT_OWNERSHIP_REQUIRED")
     prepared=PreparedRigidSocketV1(d,checked)
     pose=solve_control_pose_v1(rig,())
-    verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform_mesh_lbs_v1(mesh,rig,skin,pose),prepared)
+    verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform_mesh_lbs_v1(mesh,rig,skin,pose),prepared,control_state=())
     return prepared
 
 
-def verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform,prepared):
+def verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform,prepared,*,control_state=None):
     """Verify final held vertices and holder triangle in one proper SE(3)."""
     d=prepared.declaration
     if (d.mesh_lineage_hash!=mesh.mesh_lineage_hash or d.rig_lineage_hash!=rig.rig_lineage_hash
@@ -149,6 +149,9 @@ def verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform,prepared):
     expected=(rest[indices]-np.asarray(rest_joint.P))@R.T+np.asarray(joint.solved_P)
     residual=float(np.max(np.linalg.norm(actual[indices]-expected,axis=-1)))
     span=float(np.linalg.norm(np.ptp(rest,axis=0)))
-    if not np.isfinite(residual) or residual>prepared.relative_tolerance*max(span,1.e-8):
+    tolerance=prepared.relative_tolerance*max(span,1.e-8)
+    verify_attachment_host_transport_v1(rig,pose,anchor_id=d.anchor_id,
+        host_joint_id=d.host_joint_id,control_state=control_state,length_tolerance=tolerance)
+    if not np.isfinite(residual) or residual>tolerance:
         raise QualificationError("RIGID_SOCKET_FINAL_RELATIVE_TRANSPORT_DRIFT")
     return residual

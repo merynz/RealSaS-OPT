@@ -821,13 +821,15 @@ class ControllablePuppetSessionV1:
             from .mechanics_rigid_socket_authority_v1 import verify_rigid_socket_frame_v1
             for key,prepared in self._rigid_socket_activations.items():
                 rigid_socket_residuals[key]=verify_rigid_socket_frame_v1(
-                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared)
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared,
+                    control_state=tuple(self.control_states.values()))
         articulated_root_residuals={}
         if self._articulated_root_activations:
             from .mechanics_articulated_root_authority_v1 import verify_articulated_root_frame_v1
             for key,prepared in self._articulated_root_activations.items():
                 articulated_root_residuals[key]=verify_articulated_root_frame_v1(
-                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared)
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared,
+                    control_state=tuple(self.control_states.values()))
         frame = RuntimeV3FrameComposition(
             view_id=self.view_id,
             draw_order_slot_ids=tuple(

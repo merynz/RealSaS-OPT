@@ -18,6 +18,7 @@ from .canonical_mechanics_ir_v1 import canonical_mechanics_lineage_hash_v1
 from .mechanics_live_runtime_v1 import _strict_lineage
 from .mechanics_control_solver_v1 import ControlTransformIRV1,solve_control_pose_v1,deform_mesh_lbs_v1
 from .mechanics_rigid_socket_authority_v1 import _bary,_sha
+from .mechanics_attachment_socket_runtime_v1 import verify_attachment_host_transport_v1
 
 SCHEMA="RealSaS.Mechanics.ArticulatedRootDeclaration.v1"
 ADMISSION="INDEPENDENT_DIRECTED_ARTICULATED_ROOT_AND_HELDOUT_TRANSPORT"
@@ -134,16 +135,17 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
             raise QualificationError("ARTICULATED_ROOT_DEGENERATE_FACE")
     aux=_part_joints(rig,d)
     anchor=next((a for a in rig.attachment_anchors if a.canonical_anchor_id==d.anchor_id),None)
-    if (anchor is None or anchor.parent_canonical_joint_id!=d.host_joint_id
-        or anchor.parent_canonical_control_id is not None or d.host_joint_id not in joints):
+    if anchor is None or d.host_joint_id not in joints:
         raise QualificationError("ARTICULATED_ROOT_HOST_ANCHOR")
     root=np.asarray(joints[d.root_joint_id].P)
-    host=np.asarray(joints[d.host_joint_id].P)
     span=float(np.linalg.norm(np.ptp(np.asarray([v.P for v in mesh.vertices]),axis=0)))
     tol=1.e-4*max(span,1.e-8)
     held_point=_bary(d.held_barycentric)@np.asarray([verts[v].P for v in held])
     holder_point=_bary(d.holder_barycentric)@np.asarray([verts[v].P for v in holder])
-    if (np.linalg.norm(root-host-np.asarray(anchor.local_P))>tol
+    rest_pose=solve_control_pose_v1(rig,())
+    socket_bind=verify_attachment_host_transport_v1(rig,rest_pose,anchor_id=d.anchor_id,
+        host_joint_id=d.host_joint_id,control_state=(),length_tolerance=tol)
+    if (np.linalg.norm(root-socket_bind)>tol
         or np.linalg.norm(held_point-root)>tol or np.linalg.norm(holder_point-root)>tol):
         raise QualificationError("ARTICULATED_ROOT_REST_CONTACT_DRIFT")
     held_ids=tuple(v for v in verts if verts[v].component_id==d.held_component_id)
@@ -169,15 +171,15 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
         if (not isinstance(state,tuple) or not 1<=len(state)<=32
             or any(not isinstance(x,ControlTransformIRV1) for x in state)):
             raise QualificationError("ARTICULATED_ROOT_PROBE_DOMAIN")
-    base_pose=solve_control_pose_v1(rig,())
+    base_pose=rest_pose
     base=deform_mesh_lbs_v1(mesh,rig,skin,base_pose)
-    verify_articulated_root_frame_v1(mesh,rig,skin,base_pose,base,prepared)
+    verify_articulated_root_frame_v1(mesh,rig,skin,base_pose,base,prepared,control_state=())
     def observe(state):
         pose=solve_control_pose_v1(rig,state)
         if any(not np.isfinite(v) or abs(v)>tol for _,v in pose.constraint_residuals):
             raise QualificationError("ARTICULATED_ROOT_PROBE_CONSTRAINT_RESIDUAL")
         deform=deform_mesh_lbs_v1(mesh,rig,skin,pose)
-        verify_articulated_root_frame_v1(mesh,rig,skin,pose,deform,prepared)
+        verify_articulated_root_frame_v1(mesh,rig,skin,pose,deform,prepared,control_state=state)
         p,R=_proper_joint(next(j for j in pose.joints if j.canonical_joint_id==d.host_joint_id))
         ids={v:i for i,v in enumerate(deform.canonical_mesh_vertex_ids)}
         xyz=np.asarray(deform.positions)[[ids[v] for v in held_ids]]
@@ -195,7 +197,7 @@ def prepare_articulated_root_v1(mesh,rig,skin,mechanics,*,declaration,
     return PreparedArticulatedRootV1(d,aux,held_ids,host_motion,aux_motion)
 
 
-def verify_articulated_root_frame_v1(mesh,rig,skin,pose,deform,prepared):
+def verify_articulated_root_frame_v1(mesh,rig,skin,pose,deform,prepared,*,control_state=None):
     d=prepared.declaration
     if (d.mesh_lineage_hash!=mesh.mesh_lineage_hash or d.rig_lineage_hash!=rig.rig_lineage_hash
         or d.skin_lineage_hash!=skin.skin_lineage_hash or pose.rig_lineage_hash!=rig.rig_lineage_hash
@@ -224,6 +226,9 @@ def verify_articulated_root_frame_v1(mesh,rig,skin,pose,deform,prepared):
                  float(np.linalg.norm(bp-target)),
                  float(np.max(np.linalg.norm(actual[bi]-expected_holder,axis=-1))))
     span=float(np.linalg.norm(np.ptp(rest,axis=0)))
-    if not np.isfinite(residual) or residual>prepared.relative_tolerance*max(span,1.e-8):
+    tolerance=prepared.relative_tolerance*max(span,1.e-8)
+    verify_attachment_host_transport_v1(rig,pose,anchor_id=d.anchor_id,
+        host_joint_id=d.host_joint_id,control_state=control_state,length_tolerance=tolerance)
+    if not np.isfinite(residual) or residual>tolerance:
         raise QualificationError("ARTICULATED_ROOT_FINAL_CONTACT_DRIFT")
     return residual

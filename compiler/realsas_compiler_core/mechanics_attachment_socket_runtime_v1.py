@@ -97,4 +97,60 @@ def solve_attachment_socket_world_v1(
     return out
 
 
-__all__ = ["solve_attachment_socket_world_v1","resolve_attachment_socket_parent_transforms_v1"]
+
+def verify_attachment_host_transport_v1(
+    rig: CanonicalRigIRV2, pose: MechanicsPoseIRV1, *, anchor_id: str,
+    host_joint_id: str, control_state: Sequence[ControlTransformIRV1] | None,
+    length_tolerance: float,
+) -> np.ndarray:
+    """Return the bind-world socket point after verifying common SE(3).
+
+    The two parent origins may differ. Compare complete bind-to-pose
+    transforms, not world origins or just one point. This is a frame-local
+    consequence, NOT a proof that a control always follows a joint.
+    No anchor is reparented; constraints may cause later frames to fail.
+    """
+    if (pose.rig_lineage_hash!=rig.rig_lineage_hash
+        or pose.control_program_hash!=rig.control_program_hash
+        or not np.isfinite(length_tolerance) or length_tolerance<=0):
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_DOMAIN")
+    anchors=[a for a in rig.attachment_anchors if a.canonical_anchor_id==anchor_id]
+    hosts=[j for j in rig.joints if j.canonical_joint_id==host_joint_id]
+    posed=[j for j in pose.joints if j.canonical_joint_id==host_joint_id]
+    if len(anchors)!=1 or len(hosts)!=1 or len(posed)!=1:
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_ADDRESS")
+    a,j,q=anchors[0],hosts[0],posed[0]
+    jp=np.asarray(j.P,dtype=np.float64)
+    qp=np.asarray(q.solved_P,dtype=np.float64)
+    qr=np.asarray(q.rotation_basis,dtype=np.float64)
+    qs=np.asarray(q.scale,dtype=np.float64)
+    local=np.asarray(a.local_P,dtype=np.float64)
+    if (any(x.shape!=(3,) or not np.isfinite(x).all() for x in (jp,qp,qs,local))
+        or qr.shape!=(3,3) or not np.isfinite(qr).all()
+        or not np.allclose(qr.T@qr,np.eye(3),atol=1.e-6,rtol=0)
+        or abs(np.linalg.det(qr)-1.)>1.e-6
+        or not np.allclose(qs,1.,atol=1.e-8,rtol=0)):
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_NONRIGID")
+    if a.parent_canonical_joint_id==host_joint_id and a.parent_canonical_control_id is None:
+        return jp+local
+    if a.parent_canonical_joint_id is not None or a.parent_canonical_control_id is None:
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_PARENT")
+    if control_state is None:
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_CONTROL_STATE_REQUIRED")
+    controls=[c for c in rig.controls if c.canonical_control_id==a.parent_canonical_control_id]
+    if len(controls)!=1:
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_CONTROL_ADDRESS")
+    c=controls[0]
+    cp=np.asarray(c.rest_P,dtype=np.float64)
+    wp,wr,ws=control_world_transforms_v1(rig,tuple(control_state))[c.canonical_control_id]
+    # Compare affine translation at the *host rest pivot* rather than
+    # subtracting two world-origin translations far from the character.
+    if (cp.shape!=(3,) or not np.isfinite(cp).all()
+        or not np.allclose(ws,1.,atol=1.e-8,rtol=0)
+        or not np.allclose(wr,qr,atol=1.e-6,rtol=0)
+        or np.linalg.norm(wp+wr@(jp-cp)-qp)>length_tolerance):
+        raise QualificationError("ATTACHMENT_HOST_TRANSPORT_CONTROL_JOINT_DRIFT")
+    return cp+local
+
+__all__ = ["solve_attachment_socket_world_v1","resolve_attachment_socket_parent_transforms_v1",
+           "verify_attachment_host_transport_v1"]

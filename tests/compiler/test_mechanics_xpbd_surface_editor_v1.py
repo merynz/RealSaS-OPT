@@ -206,7 +206,8 @@ def test_surface_activation_and_restore_use_same_primary_solver_as_frame(monkeyp
     frame=session.frame()
     assert calls==["primary","primary"]
     session.restore_xpbd_surface_runtime_state(frame.xpbd_surface_state.to_dict())
-    assert calls==["primary","primary","primary"]
+    # Restore independently validates the snapshot, then stages a complete frame.
+    assert calls==["primary","primary","primary","primary"]
     assert session.frame().xpbd_surface_state==frame.xpbd_surface_state
 
 

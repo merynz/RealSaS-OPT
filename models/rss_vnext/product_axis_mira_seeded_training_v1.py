@@ -88,11 +88,16 @@ class ProductSeededAXISMIRAWeightsV1:
     profiled_skin: float = 0.  # opt-in fixed-native-matrix convex profile
     student_pivot_fk: float = 0.  # opt-in teacher-addressed student pivot consequence
     native_authored_pose: float = 0.  # real source pose inside indexed R3 loss
+    axis_student_coordinate_prefix_mix: float = 0.  # convex clean/student-prefix objective
 
     def validate(self) -> None:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<0
                for v in asdict(self).values()):
             raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_MIRA_WEIGHT_POLICY")
+        if self.axis_student_coordinate_prefix_mix > 1. or (
+            self.axis_student_coordinate_prefix_mix > 0. and self.axis_program <= 0.
+        ):
+            raise ValueError("RSS_VNEXT_AXIS_STUDENT_COORDINATE_PREFIX_POLICY")
         if (
             (self.source_skin>0 or self.source_skin_kl>0 or self.posed_surface>0
              or self.dynamic_surface>0 or self.hard_skin>0 or self.chain_skin>0
@@ -468,6 +473,7 @@ def product_seeded_axis_mira_objective_v1(
         mechanical_part_graph_qualified=part_qualified,
         dense_joint_structure_boost=model.cfg.axis_dense_joint_structure_boost,
         dense_joint_threshold=model.cfg.axis_dense_joint_threshold,
+        student_coordinate_prefix_mix=weights.axis_student_coordinate_prefix_mix,
         source_body_roles_qualified=source_body_roles_qualified,
         source_body_role_count=(
             len(model.cfg.humanoid_body_template_joint_names)

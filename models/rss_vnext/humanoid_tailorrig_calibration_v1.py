@@ -157,6 +157,7 @@ def humanoid_calibration_profiles_v1()->tuple[HumanoidTailorRigCalibrationV1,...
     def weights(**updates):
         base={
             "axis_program":1.,
+            "axis_student_coordinate_prefix_mix":0.25,
             "source_skin":1.,
             "source_skin_kl":0.25,
             "posed_surface":0.,

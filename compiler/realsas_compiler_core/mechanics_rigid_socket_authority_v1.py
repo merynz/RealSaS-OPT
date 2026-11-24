@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+"""Conservative rigid socket admission for the existing canonical LBS solver.
+
+A directed, independently attested contact is mandatory. Exact common joint
+ownership is a sufficient (not necessary) structural condition. Runtime
+checks actual final vertices, never overwrites them to manufacture a pass.
+"""
+from dataclasses import asdict,dataclass
+from typing import Mapping
+import numpy as np
+from .hashing import content_sha256
+from .types import QualificationError
+from .canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1,validate_canonical_mesh_domain_v1
+from .canonical_rig_ir_v2 import canonical_rig_lineage_hash_v2,validate_canonical_rig_domain_v2
+from .canonical_skin_ir_v2 import canonical_skin_lineage_hash_v2,validate_canonical_skin_domain_v2
+from .canonical_mechanics_ir_v1 import canonical_mechanics_lineage_hash_v1
+from .mechanics_live_runtime_v1 import _strict_lineage
+from .mechanics_control_solver_v1 import solve_control_pose_v1,deform_mesh_lbs_v1
+
+SCHEMA="RealSaS.Mechanics.RigidSocketDeclaration.v1"
+ADMISSION="INDEPENDENT_DIRECTED_RIGID_SOCKET_CONTACT_AND_HELDOUT_TRANSPORT"
+
+
+@dataclass(frozen=True)
+class RigidSocketDeclarationV1:
+    attachment_id:str
+    mesh_lineage_hash:str
+    rig_lineage_hash:str
+    skin_lineage_hash:str
+    mechanics_lineage_hash:str
+    held_component_id:str
+    holder_component_id:str
+    held_face_index:int
+    holder_face_index:int
+    held_barycentric:tuple[float,float,float]
+    holder_barycentric:tuple[float,float,float]
+    anchor_id:str
+    host_joint_id:str
+    independent_evidence_sha256:str
+
+    def declaration_hash(self):
+        return content_sha256({"schema":SCHEMA,**asdict(self)})
+
+
+@dataclass(frozen=True)
+class PreparedRigidSocketV1:
+    declaration:RigidSocketDeclarationV1
+    checked_vertex_ids:tuple[str,...]
+    relative_tolerance:float=1.e-6
+    mode:str="RIGID_SOCKET"
+
+
+def _sha(x):
+    return isinstance(x,str) and len(x)==64 and all(c in "0123456789abcdef" for c in x)
+
+
+def _bary(x):
+    a=np.asarray(x,dtype=np.float64)
+    if a.shape!=(3,) or not np.isfinite(a).all() or np.any(a<0) or abs(a.sum()-1)>1.e-8:
+        raise QualificationError("RIGID_SOCKET_BARYCENTRIC_INVALID")
+    return a
+
+
+def prepare_rigid_socket_v1(mesh,rig,skin,mechanics,*,declaration,
+                            trusted_contact_registry:Mapping):
+    d=declaration
+    if not isinstance(d,RigidSocketDeclarationV1) or not isinstance(trusted_contact_registry,Mapping):
+        raise QualificationError("RIGID_SOCKET_DECLARATION_REQUIRED")
+    _strict_lineage(mesh,rig,skin,mechanics)
+    validate_canonical_mesh_domain_v1(mesh)
+    validate_canonical_rig_domain_v2(rig)
+    validate_canonical_skin_domain_v2(skin)
+    if (mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
+        or rig.rig_lineage_hash!=canonical_rig_lineage_hash_v2(rig)
+        or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)
+        or mechanics.mechanics_lineage_hash!=canonical_mechanics_lineage_hash_v1(mechanics)
+        or (d.mesh_lineage_hash,d.rig_lineage_hash,d.skin_lineage_hash,d.mechanics_lineage_hash)
+          !=(mesh.mesh_lineage_hash,rig.rig_lineage_hash,skin.skin_lineage_hash,mechanics.mechanics_lineage_hash)):
+        raise QualificationError("RIGID_SOCKET_CANONICAL_LINEAGE_DRIFT")
+    if not d.attachment_id or not _sha(d.independent_evidence_sha256):
+        raise QualificationError("RIGID_SOCKET_EVIDENCE_ADDRESS")
+    row=trusted_contact_registry.get(d.independent_evidence_sha256)
+    expected={"admission_status":ADMISSION,
+        "declaration_sha256":d.declaration_hash(),
+        "directed_contact_independently_verified":True,
+        "heldout_relative_transport_confirmed":True,
+        "active_attachment_independently_declared":True,
+        "generated_views_as_contact_truth":False}
+    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+        raise QualificationError("RIGID_SOCKET_CONTACT_RECEIPT_REQUIRED")
+    if (d.held_component_id==d.holder_component_id
+        or any(type(i) is not int or not 0<=i<len(mesh.faces)
+               for i in (d.held_face_index,d.holder_face_index))):
+        raise QualificationError("RIGID_SOCKET_DIRECTED_FACE_ADDRESS")
+    vertices={v.canonical_mesh_vertex_id:v for v in mesh.vertices}
+    held_face=mesh.faces[d.held_face_index]; holder_face=mesh.faces[d.holder_face_index]
+    for face,comp in ((held_face,d.held_component_id),(holder_face,d.holder_component_id)):
+        if any(vertices[i].component_id!=comp for i in face):
+            raise QualificationError("RIGID_SOCKET_FACE_OWNER_DRIFT")
+    for face,bary in ((held_face,d.held_barycentric),(holder_face,d.holder_barycentric)):
+        _bary(bary)
+        xyz=np.asarray([vertices[i].P for i in face])
+        if np.linalg.norm(np.cross(xyz[1]-xyz[0],xyz[2]-xyz[0]))<=1.e-14:
+            raise QualificationError("RIGID_SOCKET_DEGENERATE_FACE")
+    anchor=next((a for a in rig.attachment_anchors if a.canonical_anchor_id==d.anchor_id),None)
+    if (anchor is None or anchor.parent_canonical_joint_id!=d.host_joint_id
+        or anchor.parent_canonical_control_id is not None
+        or d.host_joint_id not in {j.canonical_joint_id for j in rig.joints}):
+        raise QualificationError("RIGID_SOCKET_HOST_JOINT_REQUIRED")
+    checked=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices
+        if v.component_id==d.held_component_id or v.canonical_mesh_vertex_id in holder_face)
+    skin_by={r.canonical_mesh_vertex_id:r for r in skin.rows}
+    for vid in checked:
+        r=skin_by.get(vid)
+        if r is None or tuple((jid,w) for jid,w in r.influences if w>0)!=((d.host_joint_id,1.),):
+            raise QualificationError("RIGID_SOCKET_COMMON_JOINT_OWNERSHIP_REQUIRED")
+    prepared=PreparedRigidSocketV1(d,checked)
+    pose=solve_control_pose_v1(rig,())
+    verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform_mesh_lbs_v1(mesh,rig,skin,pose),prepared)
+    return prepared
+
+
+def verify_rigid_socket_frame_v1(mesh,rig,skin,pose,deform,prepared):
+    """Verify final held vertices and holder triangle in one proper SE(3)."""
+    d=prepared.declaration
+    if (d.mesh_lineage_hash!=mesh.mesh_lineage_hash or d.rig_lineage_hash!=rig.rig_lineage_hash
+        or d.skin_lineage_hash!=skin.skin_lineage_hash or pose.rig_lineage_hash!=rig.rig_lineage_hash
+        or pose.control_program_hash!=rig.control_program_hash
+        or (deform.mesh_lineage_hash,deform.rig_lineage_hash,deform.skin_lineage_hash)
+           !=(mesh.mesh_lineage_hash,rig.rig_lineage_hash,skin.skin_lineage_hash)
+        or tuple(deform.canonical_mesh_vertex_ids)!=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)):
+        raise QualificationError("RIGID_SOCKET_FRAME_LINEAGE_DRIFT")
+    rest_joint=next(j for j in rig.joints if j.canonical_joint_id==d.host_joint_id)
+    joint=next(j for j in pose.joints if j.canonical_joint_id==d.host_joint_id)
+    R=np.asarray(joint.rotation_basis,dtype=np.float64)
+    scale=np.asarray(joint.scale,dtype=np.float64)
+    if (R.shape!=(3,3) or not np.isfinite(R).all()
+        or not np.allclose(R.T@R,np.eye(3),atol=1.e-6,rtol=0)
+        or abs(np.linalg.det(R)-1)>1.e-6
+        or scale.shape!=(3,) or not np.allclose(scale,1.,atol=1.e-8,rtol=0)):
+        raise QualificationError("RIGID_SOCKET_NONRIGID_HOST_TRANSFORM")
+    rest=np.asarray([v.P for v in mesh.vertices],dtype=np.float64)
+    actual=np.asarray(deform.positions,dtype=np.float64)
+    if actual.shape!=rest.shape or not np.isfinite(actual).all():
+        raise QualificationError("RIGID_SOCKET_FINAL_VERTEX_DOMAIN")
+    ids={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    indices=[ids[v] for v in prepared.checked_vertex_ids]
+    expected=(rest[indices]-np.asarray(rest_joint.P))@R.T+np.asarray(joint.solved_P)
+    residual=float(np.max(np.linalg.norm(actual[indices]-expected,axis=-1)))
+    span=float(np.linalg.norm(np.ptp(rest,axis=0)))
+    if not np.isfinite(residual) or residual>prepared.relative_tolerance*max(span,1.e-8):
+        raise QualificationError("RIGID_SOCKET_FINAL_RELATIVE_TRANSPORT_DRIFT")
+    return residual

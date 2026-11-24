@@ -221,6 +221,7 @@ class PuppetRuntimeFrameV1:
     socket_source_contact_qualified: bool = False
     xpbd_secondary_state: XPBDSecondaryStateV1 | None = None
     xpbd_surface_state: XPBDSurfaceStateV1 | None = None
+    rigid_socket_residuals: Mapping[str,float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,40 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_policy: XPBDSurfacePolicyV1 | None = None
         self._xpbd_surface_state: XPBDSurfaceStateV1 | None = None
         self._source_pin_activation=None
+        self._rigid_socket_activations={}
+
+    def enable_source_qualified_rigid_socket(self,*,declaration,trusted_contact_registry:Mapping):
+        """Explicit runtime activation; never repair or overwrite MIRA skin."""
+        from .mechanics_rigid_socket_authority_v1 import prepare_rigid_socket_v1
+        if self.bundle.mechanics is None:
+            raise QualificationError("PUPPET_RIGID_SOCKET_MECHANICS_REQUIRED")
+        prepared=prepare_rigid_socket_v1(
+            self.bundle.mesh,self.bundle.rig,self.bundle.skin,self.bundle.mechanics,
+            declaration=declaration,trusted_contact_registry=trusted_contact_registry)
+        # One active rigid parent per held component. No implicit reparent.
+        if any(p.declaration.held_component_id==declaration.held_component_id
+               and key!=declaration.attachment_id
+               for key,p in self._rigid_socket_activations.items()):
+            raise QualificationError("PUPPET_RIGID_SOCKET_MULTIPLE_HOLDERS")
+        if declaration.attachment_id in self._rigid_socket_activations:
+            raise QualificationError("PUPPET_RIGID_SOCKET_ALREADY_ACTIVE")
+        # Prevent cycles under the entire explicitly activated graph.
+        graph={p.declaration.held_component_id:p.declaration.holder_component_id
+               for p in self._rigid_socket_activations.values()}
+        graph[declaration.held_component_id]=declaration.holder_component_id
+        for start in graph:
+            seen=set()
+            while start in graph:
+                if start in seen:
+                    raise QualificationError("PUPPET_RIGID_SOCKET_CYCLE")
+                seen.add(start); start=graph[start]
+        self._rigid_socket_activations[declaration.attachment_id]=prepared
+        return prepared
+
+    def disable_source_qualified_rigid_socket(self,attachment_id:str):
+        if attachment_id not in self._rigid_socket_activations:
+            raise QualificationError("PUPPET_RIGID_SOCKET_NOT_ACTIVE")
+        del self._rigid_socket_activations[attachment_id]
 
     @property
     def source_pin_activation(self):
@@ -703,6 +738,12 @@ class ControllablePuppetSessionV1:
             v.canonical_mesh_vertex_id for v in self.bundle.mesh.vertices
         ):
             raise QualificationError("PUPPET_RUNTIME_DEFORM_VERTEX_ID_DRIFT")
+        rigid_socket_residuals={}
+        if self._rigid_socket_activations:
+            from .mechanics_rigid_socket_authority_v1 import verify_rigid_socket_frame_v1
+            for key,prepared in self._rigid_socket_activations.items():
+                rigid_socket_residuals[key]=verify_rigid_socket_frame_v1(
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose,deform,prepared)
         frame = RuntimeV3FrameComposition(
             view_id=self.view_id,
             draw_order_slot_ids=tuple(
@@ -815,6 +856,7 @@ class ControllablePuppetSessionV1:
             socket_view_positions=socket_view,
             xpbd_secondary_state=xpbd_next_state,
             xpbd_surface_state=surface_next_state,
+            rigid_socket_residuals=rigid_socket_residuals,
         )
         # Only commit temporal state after all canonical Graphics/Playback
         # projection and composition checks have succeeded.

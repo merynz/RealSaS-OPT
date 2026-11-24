@@ -369,3 +369,21 @@ def test_undeclared_socket_face_file_cannot_be_spliced_into_abstain_receipt(
     (root/"rss_vnext_neural_anchor_face.json").write_text("{}")
     with pytest.raises(RuntimeError,match="RECEIPT_UNDECLARED_ANCHOR_FACE_ARCHIVE"):
         read_compiler_proposal_receipt_v1(root,expected_checkpoint_sha256=digest)
+
+
+def test_product_no_typed_relation_socket_survives_archive_roundtrip():
+    p,e,_,_=_actual_student()
+    p["anchor_face_candidate"]=replace(
+        p["anchor_face_candidate"],region_relation_logits=None,
+    )
+    raw=export_rss_vnext_neural_socket_face_archive_v1(p,evidence=e)
+    archive=read_rss_vnext_neural_socket_face_archive_v1(raw,evidence=e)
+    row=archive.proposals[0]
+    assert row["state"]=="UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION"
+    assert row["predicted_directed_relation"] is None
+    assert not row["attachment_qualified"]
+    forged=seal_rss_vnext_neural_socket_face_archive_v1(replace(
+        archive,proposals=({**row,"predicted_directed_relation":0.5},),
+    ))
+    with pytest.raises(QualificationError,match="DIRECTED_REGION_ABSTAIN_DRIFT"):
+        encode_rss_vnext_neural_socket_face_archive_v1(forged,evidence=e)

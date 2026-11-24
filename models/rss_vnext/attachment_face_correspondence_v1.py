@@ -107,6 +107,8 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
     def __init__(
         self, *, field_width:int, axis_width:int, region_slots:int,
         hidden_width:int, max_faces:int=32768, max_anchors:int=512,
+        surface_role_schema_id:str|None=None, surface_role_count:int=4,
+        max_anchor_face_pairs:int=32_000_000,
     ):
         super().__init__()
         if min(field_width,axis_width,region_slots,hidden_width,max_faces,max_anchors)<1:
@@ -116,6 +118,13 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         self.region_slots=region_slots
         self.max_faces=max_faces
         self.max_anchors=max_anchors
+        if (type(max_anchor_face_pairs) is not int or max_anchor_face_pairs<1
+            or type(surface_role_count) is not int or surface_role_count<1
+            or (surface_role_schema_id is not None and not surface_role_schema_id)):
+            raise ValueError("RSS_VNEXT_SOCKET_COMPONENT_CONTEXT_CONFIG")
+        self.max_anchor_face_pairs=max_anchor_face_pairs
+        self.surface_role_schema_id=surface_role_schema_id
+        self.surface_role_count=surface_role_count
         self.anchor_position=nn.Sequential(
             nn.Linear(3,hidden_width),nn.GELU(),
         )
@@ -129,6 +138,15 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
             nn.LayerNorm(face_width),nn.Linear(face_width,hidden_width),
             nn.GELU(),nn.Linear(hidden_width,hidden_width),
         )
+        # V2 product: use exact indexed component membership and SLR
+        # probabilities, in the SAME face classifier used by the trainer
+        # and inference. No source component or source semantic labels.
+        # Legacy checkpoints instantiate no extra parameters.
+        self.component_semantic_context=(nn.Sequential(
+            nn.LayerNorm(2*hidden_width+2*surface_role_count),
+            nn.Linear(2*hidden_width+2*surface_role_count,hidden_width),
+            nn.GELU(),nn.Linear(hidden_width,hidden_width),
+        ) if surface_role_schema_id is not None else None)
         self.held_query=nn.Linear(hidden_width,hidden_width,bias=False)
         self.holder_query=nn.Linear(hidden_width,hidden_width,bias=False)
         self.held_key=nn.Linear(hidden_width,hidden_width,bias=False)
@@ -196,7 +214,8 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         ):
             raise ValueError("RSS_VNEXT_SOCKET_FACE_HEAD_ADDRESS_OR_FIELD_DRIFT")
         indices,parents,controls=self._socket_anchor_positions(axis_sequence)
-        if len(indices)>self.max_anchors:
+        if (len(indices)>self.max_anchors or
+            len(indices)*(nfaces+1)>self.max_anchor_face_pairs):
             raise ValueError("RSS_VNEXT_SOCKET_FACE_ANCHOR_BUDGET")
         probs=torch.softmax(mesh.semantic_logits[0],dim=-1)
         feat=mesh.local_features[0,faces].mean(dim=1)
@@ -204,6 +223,32 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         normal=F.normalize(mesh.normals[0,faces].mean(dim=1),dim=-1,eps=1e-8)
         regional=probs[faces].mean(dim=1)
         fstate=self.face_projection(torch.cat((feat,xyz,normal,regional),dim=-1))
+        if self.component_semantic_context is not None and indices:
+            if (
+                mesh.presentation_role_schema_id!=self.surface_role_schema_id
+                or mesh.presentation_role_logits.shape!=(1,mesh.rest_vertices_iris.shape[1],self.surface_role_count)
+                or mesh.face_component_ids.dtype!=torch.long
+                or mesh.vertex_component_ids.dtype!=torch.long
+                or not torch.equal(mesh.vertex_component_ids[faces],
+                                   mesh.face_component_ids[:,None].expand(-1,3))
+            ):
+                raise ValueError("RSS_VNEXT_SOCKET_COMPONENT_SEMANTIC_ADDRESS_DRIFT")
+            # Area-weighted component summaries avoid vertex/triangle count
+            # bias when TESSA refines only a small region of a component.
+            tri=mesh.rest_vertices_iris[0,faces]
+            area=torch.linalg.vector_norm(torch.cross(
+                tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1,
+            ),dim=-1).detach()
+            if not bool((area>0).all()):
+                raise ValueError("RSS_VNEXT_SOCKET_COMPONENT_DEGENERATE_FACE")
+            _,inverse=torch.unique(mesh.face_component_ids,sorted=True,return_inverse=True)
+            count=int(inverse.max().item())+1
+            role=torch.softmax(mesh.presentation_role_logits[0],dim=-1)[faces].mean(1)
+            x=torch.cat((fstate,role),dim=-1)
+            sums=x.new_zeros((count,x.shape[-1])).index_add(0,inverse,x*area[:,None])
+            mass=area.new_zeros((count,)).index_add(0,inverse,area)
+            pooled=sums[inverse]/mass[inverse,None].clamp_min(torch.finfo(area.dtype).tiny)
+            fstate=fstate+self.component_semantic_context(torch.cat((x,pooled),dim=-1))
         if indices:
             anchor_state=axis_hidden[0,list(indices)]
             parent_state=axis_hidden[0,list(parents)]

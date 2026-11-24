@@ -3638,7 +3638,12 @@ class RSSvNextStructuralTrainer:
                 state, structural_memory, mesh,
             )
             anchor_context_sequence=seq
-            if self.model.humanoid_body_aligner is not None:
+            # Match the active AXIS/MIRA training and free-generation
+            # contract. V2 anatomical role addresses are not a fixed
+            # deform-joint prefix; forcing V1 topology here corrupts
+            # attachment/pin supervision on extra/helper joints.
+            if (self.model.humanoid_body_aligner is not None
+                and self.model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
                 aligned=self.model.humanoid_body_aligner(
                     vertex_xyz=mesh.rest_vertices_iris,
                     vertex_features=mesh.local_features,

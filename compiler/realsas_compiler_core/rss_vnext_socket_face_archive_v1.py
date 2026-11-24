@@ -49,6 +49,7 @@ _STATES=frozenset((
     "ABSTAIN_MODEL_NO_FACE_OR_PAIR",
     "UNQUALIFIED_PREDICTED_DIRECTIONAL_FACE_PAIR",
     "UNQUALIFIED_PREDICTED_PAIR_UNKNOWN_REGION",
+    "UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION",
 ))
 
 
@@ -181,7 +182,10 @@ def validate_rss_vnext_neural_socket_face_archive_v1(
             ):
                 _fail("FACE_INDEX_OR_TESSA_COMPONENT_DRIFT")
             if (
-                row["state"]=="UNQUALIFIED_PREDICTED_PAIR_UNKNOWN_REGION"
+                row["state"] in (
+                    "UNQUALIFIED_PREDICTED_PAIR_UNKNOWN_REGION",
+                    "UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION",
+                )
             ) != (row["predicted_directed_relation"] is None):
                 _fail("DIRECTED_REGION_ABSTAIN_DRIFT")
         for field in (
@@ -285,6 +289,11 @@ def compile_model_selected_rss_vnext_socket_face_join_v1(
             ):
                 if abs(getattr(recomputed,field)-row[model_field])>1e-5:
                     _fail("ORIGINAL_SEMANTIC_PAIR_REPLAY_DRIFT")
+            if (
+                row["state"]=="UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION"
+                and fanout.model_config.typed_region_relation_policy!="PRODUCT_NO_TYPED_RELATIONS"
+            ):
+                _fail("PRODUCT_RELATION_POLICY_DRIFT")
             got=recomputed.directed_attachment_affinity
             predicted=row["predicted_directed_relation"]
             if (got is None)!=(predicted is None) or (

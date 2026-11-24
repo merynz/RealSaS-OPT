@@ -51,6 +51,7 @@ class RSSvNextConfig:
     # Product never consumes drawable/cut/attachment affinities without
     # separately admitted intervention teachers. Research retains the head.
     typed_region_relation_policy: str = "PRODUCT_NO_TYPED_RELATIONS"
+    attachment_face_conditioning_policy: str = "FACE_ONLY_V1"
     control_hidden_dim: int = 384
     control_layers: int = 8
     control_heads: int = 8
@@ -198,6 +199,13 @@ class RSSvNextConfig:
                 !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
         ):
             raise ValueError("RSS_VNEXT_HUMANOID_V2_ARCHITECTURE_INCOMPLETE")
+        if self.attachment_face_conditioning_policy not in (
+            "FACE_ONLY_V1","COMPONENT_SLR_V2",
+        ) or (
+            self.attachment_face_conditioning_policy=="COMPONENT_SLR_V2"
+            and self.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+        ):
+            raise ValueError("RSS_VNEXT_ATTACHMENT_FACE_CONDITIONING_POLICY_INVALID")
         if self.skin_decoder_mode not in (
             "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
         ):

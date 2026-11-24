@@ -11,6 +11,7 @@ inference is allowed in Compiler consumers.
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import math
 from typing import Any, Mapping
 
 import numpy as np
@@ -217,6 +218,23 @@ def validate_raw_neural_socket_faces_v1(
                 raise RuntimeError("RSS_VNEXT_RAW_ANCHOR_NO_FACE_DRIFT")
             abstain+=1
             continue
+        affinity=row["predicted_directed_relation"]
+        if (
+            any(type(row[key]) not in (int,float) or not math.isfinite(row[key])
+                or not 0. <= row[key] <= 1. + 1.e-6 for key in (
+                    "known_cross_slot_support","held_unknown_probability",
+                    "holder_unknown_probability",
+                ))
+            or type(row["predicted_rank_log_score"]) not in (int,float)
+            or not math.isfinite(row["predicted_rank_log_score"])
+            or (row["state"]=="UNQUALIFIED_PREDICTED_DIRECTIONAL_FACE_PAIR")
+                != (affinity is not None)
+            or (affinity is not None and (
+                type(affinity) not in (int,float) or not math.isfinite(affinity)
+                or not 0. <= affinity <= 1.
+            ))
+        ):
+            raise RuntimeError("RSS_VNEXT_RAW_ANCHOR_RELATION_EVIDENCE_DOMAIN")
         if (
             type(a) is not int or type(b) is not int or a==b
             or not (0<=a<nfaces and 0<=b<nfaces)
@@ -224,6 +242,7 @@ def validate_raw_neural_socket_faces_v1(
             or row["state"] not in (
                 "UNQUALIFIED_PREDICTED_DIRECTIONAL_FACE_PAIR",
                 "UNQUALIFIED_PREDICTED_PAIR_UNKNOWN_REGION",
+                "UNQUALIFIED_PREDICTED_PAIR_NO_TYPED_RELATION",
             )
         ):
             raise RuntimeError("RSS_VNEXT_RAW_ANCHOR_FACE_OR_DIRECTION_INVALID")
@@ -237,7 +256,104 @@ def validate_raw_neural_socket_faces_v1(
     }
 
 
+def compile_raw_socket_canonical_surface_proposals_v1(
+    candidate: Mapping[str, Any], *,
+    scene: Mapping[str, np.ndarray],
+    construction_receipt: Mapping[str, Any],
+    canonical_mesh,
+) -> dict[str, Any]:
+    """Compile addressed HELD/HOLDER faces into two canonical barycentric points.
+
+    Call only after the raw mesh has independently replayed and matched its
+    canonical parent. This selects geometry on the two *model-selected* faces,
+    not globally nearest parts, and does not interpret an AXIS parent-local
+    offset as a world coordinate. The result is a geometry proposal, never
+    a rigid/deformable attachment qualification, rest-frame or material proof.
+    """
+    from compiler.realsas_compiler_core.canonical_mesh_ir_v1 import (
+        CanonicalMeshIR, validate_canonical_mesh_domain_v1,
+        canonical_mesh_lineage_hash_v1,
+    )
+    from compiler.realsas_compiler_core.rigid_attachment_surface_anchor_v1 import (
+        _triangle_pair_closest,
+    )
+    replay=validate_raw_neural_socket_faces_v1(
+        candidate,scene=scene,construction_receipt=construction_receipt,
+    )
+    if (
+        type(canonical_mesh) is not CanonicalMeshIR
+        or canonical_mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(canonical_mesh)
+    ):
+        raise RuntimeError("RSS_VNEXT_CANONICAL_ANCHOR_MESH_LINEAGE_DRIFT")
+    validate_canonical_mesh_domain_v1(canonical_mesh)
+    rows=[]
+    if replay["candidate_count"]:
+        xyz=np.asarray(scene["tessa_candidate_rest_vertices"],dtype=np.float64)
+        faces=np.asarray(scene["tessa_candidate_faces"])
+        if xyz.ndim!=3 or xyz.shape[0]!=1 or xyz.shape[-1]!=3 or faces.ndim!=2 or faces.shape[-1]!=3:
+            raise RuntimeError("RSS_VNEXT_CANONICAL_ANCHOR_GEOMETRY_DOMAIN")
+        xyz=xyz[0]
+        by_source={v.source_candidate_vertex_id:v for v in canonical_mesh.vertices}
+        ordered=[by_source.get("RSSV:%08d"%i) for i in range(len(xyz))]
+        if (
+            len(ordered)!=len(canonical_mesh.vertices)
+            or any(v is None for v in ordered)
+            or not np.array_equal(np.asarray([v.P for v in ordered]),xyz)
+            or len(faces)!=len(canonical_mesh.faces)
+            or any(tuple(ordered[int(i)].canonical_mesh_vertex_id for i in face)!=canonical_mesh.faces[j]
+                   for j,face in enumerate(faces))
+        ):
+            raise RuntimeError("RSS_VNEXT_CANONICAL_ANCHOR_FACE_REINDEX_DRIFT")
+        for row in candidate["rows"]:
+            i,j=row["held_face_index"],row["holder_face_index"]
+            out={
+                "anchor_event_index":row["anchor_event_index"],
+                "socket_control_index":row["socket_control_index"],
+                "held":None,"holder":None,"rest_point_gap":None,
+                "state":"ABSTAIN_MODEL_NO_FACE_OR_PAIR",
+            }
+            if i is not None and j is not None:
+                fi,fj=faces[i],faces[j]
+                held_comp=ordered[int(fi[0])].component_id
+                holder_comp=ordered[int(fj[0])].component_id
+                if held_comp==holder_comp:
+                    out["state"]="ABSTAIN_SAME_COMPONENT_OWNERSHIP_UNRESOLVED"
+                else:
+                    _,_,ba,_,bb=_triangle_pair_closest(xyz[fi],xyz[fj])
+                    if any(not np.isfinite(b).all() or np.any(b< -1.e-10)
+                           or np.any(b>1.+1.e-10)
+                           or abs(float(b.sum())-1.)>1.e-10 for b in (ba,bb)):
+                        raise RuntimeError("RSS_VNEXT_CANONICAL_ANCHOR_BARYCENTRIC_DOMAIN")
+                    pa,pb=ba@xyz[fi],bb@xyz[fj]
+                    out.update({
+                        "held":{"canonical_face_index":i,
+                                "canonical_vertex_ids":list(canonical_mesh.faces[i]),
+                                "component_id":held_comp,"barycentric":ba.tolist(),
+                                "rest_point":pa.tolist()},
+                        "holder":{"canonical_face_index":j,
+                                  "canonical_vertex_ids":list(canonical_mesh.faces[j]),
+                                  "component_id":holder_comp,"barycentric":bb.tolist(),
+                                  "rest_point":pb.tolist()},
+                        "rest_point_gap":float(np.linalg.norm(pa-pb)),
+                        "state":"ADDRESSED_CANONICAL_SURFACE_PAIR_HYPOTHESIS",
+                    })
+            rows.append(out)
+    result={
+        "schema":"RealSaS.RSSvNext.CanonicalSocketSurfaceProposal.v1",
+        "canonical_mesh_lineage_hash":canonical_mesh.mesh_lineage_hash,
+        "model_candidate_hash":candidate["candidate_hash"],
+        "rows":rows,
+        "source_contact_qualified":False,
+        "parent_rest_frame_qualified":False,
+        "attachment_qualified":False,
+        "executable_attachment_authority":False,
+    }
+    result["proposal_hash"]=content_sha256(result)
+    return result
+
+
 __all__=[
+    "compile_raw_socket_canonical_surface_proposals_v1",
     "encode_raw_neural_socket_faces_v1",
     "validate_raw_neural_socket_faces_v1",
     "SCHEMA", "MODEL_AUTHORITY",

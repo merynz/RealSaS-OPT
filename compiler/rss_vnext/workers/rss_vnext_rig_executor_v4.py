@@ -192,6 +192,17 @@ def execute_rss_vnext_rig_capability_v4(
     ):
         raise RuntimeError("RSS_VNEXT_RIG_V4_CANONICAL_MESH_NOT_REPRODUCIBLE")
 
+    if raw_anchor is not None:
+        from .rss_vnext_raw_anchor_face_evidence_v1 import (
+            compile_raw_socket_canonical_surface_proposals_v1,
+        )
+        socket_face_replay["canonical_surface_proposal"]=(
+            compile_raw_socket_canonical_surface_proposals_v1(
+                raw_anchor,scene=scene,construction_receipt=receipt,
+                canonical_mesh=canonical,
+            )
+        )
+
     from models.rss_vnext.model_config_archive_v1 import (
         decode_rss_vnext_unified_model_config_v1,
     )

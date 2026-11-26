@@ -165,14 +165,8 @@ class RSSvNextExpertEvidenceFanoutV1:
         if type(model_config) is not RSSvNextConfig:
             raise QualificationError("RSS_VNEXT_FANOUT_CONFIG_REQUIRED")
         model_config.validate()
-        model_config_sha256 = sha256(json.dumps(
-            asdict(model_config), sort_keys=True, separators=(",", ":"),
-            ensure_ascii=True,
-        ).encode("utf8")).hexdigest()
-        if (
-            type(expected_model_config_sha256) is not str
-            or model_config_sha256 != expected_model_config_sha256
-        ):
+        from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+        if not matches_model_config_digest_v1(model_config,expected_model_config_sha256):
             raise QualificationError("RSS_VNEXT_FANOUT_MODEL_CONFIG_BINDING_DRIFT")
         tensors = read_neural_scene_carrier_v1(carrier_bytes, evidence=evidence)
         n = model_config.query_grid_side ** 3

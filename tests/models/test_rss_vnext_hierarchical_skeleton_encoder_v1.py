@@ -37,3 +37,14 @@ def test_unknown_group_is_not_a_part():
     x=torch.randn(1,3,8)
     parents=(-1,0,0)
     torch.testing.assert_close(net(x,parents),net(x,parents,torch.full((3,),-1,dtype=torch.long)))
+
+
+def test_body_only_encoder_has_no_unreachable_group_parameters():
+    net=HierarchicalSkeletonEncoderV1(8,include_groups=False)
+    assert not any(name.startswith("group_map.") for name,_ in net.named_parameters())
+    x=torch.randn(1,4,8,requires_grad=True)
+    y=net(x,(-1,0,1,1))
+    y.square().mean().backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())
+    with pytest.raises(ValueError,match="GROUP_CONTEXT_DISABLED"):
+        net(x,(-1,0,1,1),torch.zeros(4,dtype=torch.long))

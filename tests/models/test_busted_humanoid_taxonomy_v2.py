@@ -111,6 +111,10 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
         "axis_dense_joint_threshold",
         "axis_body_role_policy",
         "attachment_face_conditioning_policy",
+        "surface_conditioning_policy",
+        "skeleton_context_policy",
+        "surface_geodesic_policy",
+        "material_address_policy",
     ):
         legacy.pop(key)
     replayed=_load_config(legacy)
@@ -204,3 +208,26 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
         RSSvNextUnifiedCharacterModel.new_busted_product_v2(
             vision_encoder=RSSvNextPatchEncoderForTests(old.iris.image_token_dim),config=old,
         )
+
+
+def test_exact_historical_config_digest_projections_do_not_erase_new_policies():
+    from dataclasses import asdict,replace
+    import hashlib,json
+    from models.rss_vnext.inference_checkpoint_v1 import (
+        _load_config,_historical_config_defaults_v1,
+    )
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    cfg=RSSvNextConfig.tiny_for_test()
+    for defaults in _historical_config_defaults_v1():
+        historical={k:v for k,v in asdict(cfg).items() if k not in defaults}
+        digest=hashlib.sha256(json.dumps(historical,sort_keys=True,
+            separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+        assert _load_config(historical)==cfg
+        assert matches_model_config_digest_v1(cfg,digest)
+        if "surface_conditioning_policy" in defaults:
+            assert not matches_model_config_digest_v1(
+                replace(cfg,surface_conditioning_policy="SURFACE_MEASURE_V1"),digest)
+    partial=asdict(cfg)
+    partial.pop("surface_conditioning_policy")
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config(partial)

@@ -47,7 +47,9 @@ class HierarchicalSkeletonEncoderV1(nn.Module):
                           dtype=torch.long, device=joints.device)
         count = joints.new_tensor([len(p) for p in graph.paths])
         chain = joints.new_zeros(b,len(graph.paths),h).index_add(1,cs,joints.index_select(1,js))
-        chain = self.chain_map(chain / count[None,:,None])
+        # Linear projections may return FP16/BF16 under autocast while
+        # incidence accumulators retain the input dtype.
+        chain = self.chain_map(chain / count[None,:,None]).to(joints.dtype)
         incidence = joints.new_tensor([len(x) for x in graph.joint_memberships])
         chain_context = joints.new_zeros(b,j,h).index_add(1,js,chain.index_select(1,cs))
         chain_context = chain_context / incidence[None,:,None]
@@ -64,7 +66,7 @@ class HierarchicalSkeletonEncoderV1(nn.Module):
                 n = int(inv.max())+1
                 count_g = torch.bincount(inv,minlength=n).to(joints.dtype)
                 pooled = joints.new_zeros(b,n,h).index_add(1,inv,joints.index_select(1,known))
-                group = self.group_map(pooled/count_g[None,:,None])
+                group = self.group_map(pooled/count_g[None,:,None]).to(joints.dtype)
                 group_context = group_context.index_copy(1,known,group.index_select(1,inv))
         # No source labels, no ungenerated token inputs to AXIS prediction:
         # callers use a known role template or a complete evaluated rig.

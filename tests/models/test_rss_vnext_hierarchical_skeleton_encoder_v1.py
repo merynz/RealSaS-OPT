@@ -48,3 +48,20 @@ def test_body_only_encoder_has_no_unreachable_group_parameters():
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())
     with pytest.raises(ValueError,match="GROUP_CONTEXT_DISABLED"):
         net(x,(-1,0,1,1),torch.zeros(4,dtype=torch.long))
+
+
+@pytest.mark.parametrize("dtype",[torch.float16,torch.bfloat16])
+@pytest.mark.parametrize("groups",[False,True])
+def test_hierarchy_autocast_keeps_incidence_accumulators_dtype_safe(dtype,groups):
+    torch.manual_seed(73)
+    net=HierarchicalSkeletonEncoderV1(8,include_groups=groups)
+    x=torch.randn(1,4,8,requires_grad=True)
+    group_ids=torch.tensor([-1,0,0,0]) if groups else None
+    reference=net(x,(-1,0,1,1),group_ids)
+    with torch.autocast(device_type="cpu",dtype=dtype):
+        y=net(x,(-1,0,1,1),group_ids)
+    assert y.dtype==x.dtype and torch.isfinite(y).all()
+    torch.testing.assert_close(y,reference,rtol=.02,atol=.003)
+    y.square().mean().backward()
+    assert x.grad is not None and torch.isfinite(x.grad).all()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters())

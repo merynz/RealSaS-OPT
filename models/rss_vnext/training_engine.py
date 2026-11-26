@@ -744,25 +744,32 @@ class RSSvNextStructuralTrainer:
                 p.requires_grad and id(p) in optimizer_ids for p in owner.parameters()
             )):
                 raise ValueError("RSS_VNEXT_PRODUCT_ACTIVE_LOSS_OPTIMIZER_OWNER_MISSING:"+label)
-        # New context parameters must be live in mechanics stages, not merely
-        # present in the generic AXIS/MIRA owner set. D's codec stays frozen.
+        # New context parameters must all be optimizer-owned and trainable
+        # when their objective is active. Sparse supervision can legitimately
+        # leave individual group parameters without a gradient on a batch.
+        def require_context_owner(coefficient,owner,label):
+            if coefficient<=0:
+                return
+            params=() if owner is None else tuple(owner.parameters())
+            if not params or any(not p.requires_grad or id(p) not in optimizer_ids for p in params):
+                raise ValueError("RSS_VNEXT_PRODUCT_CONTEXT_OPTIMIZER_OWNER_MISSING:"+label)
         if model.cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1":
             weights=product_axis_mira_weights
             skin_active=max(weights.source_skin,weights.source_skin_kl,
                 weights.source_r3_skin,weights.chain_skin,weights.hard_skin,
                 weights.posed_surface,weights.dynamic_surface,weights.native_rollout_skin,
                 weights.native_rollout_pose)
-            require_optimizer_owner(skin_active,getattr(model.mira,"skeleton_context",None),
+            require_context_owner(skin_active,getattr(model.mira,"skeleton_context",None),
                                     "MIRA_SKELETON_CONTEXT")
             if weights.axis_program>0:
                 aligner=getattr(model,"humanoid_body_aligner",None)
                 grounder=getattr(model,"humanoid_label_aware_grounding",None)
                 if aligner is not None:
                     for layer in aligner.layers:
-                        require_optimizer_owner(weights.axis_program,
+                        require_context_owner(weights.axis_program,
                             getattr(layer,"skeleton_context",None),"AXIS_BODY_SKELETON_CONTEXT")
                 if grounder is not None:
-                    require_optimizer_owner(weights.axis_program,
+                    require_context_owner(weights.axis_program,
                         getattr(grounder,"skeleton_context",None),"AXIS_AUX_SKELETON_CONTEXT")
         require_optimizer_owner(product_anchor_face_weight,
                                 getattr(model,"anchor_face_correspondence",None),"SOCKET")

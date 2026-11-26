@@ -1815,14 +1815,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     axis_joint_rest_from_sequence_v1(
                         rig_sequence,self.cfg.axis_config(),
                     )[0][None]
-                    if self.mira.tailorrig_hierarchical is not None else None
+                    if self.mira.hierarchical_skin is not None else None
                 ),
                 joint_parents=(
                     torch.tensor(
                         axis_joint_rest_from_sequence_v1(
                             rig_sequence,self.cfg.axis_config(),
                         )[1],dtype=torch.long,device=mechanics_h.device,
-                    )[None] if self.mira.tailorrig_hierarchical is not None else None
+                    )[None] if self.mira.hierarchical_skin is not None else None
                 ),
             )
             result["discrete_skin_weight_proposal"] = decoded
@@ -2302,7 +2302,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 hidden_joints = joints[:, :n_joints]
                 geodesic_xyz=None
                 geodesic_parents=None
-                if self.mira.tailorrig_hierarchical is not None:
+                if self.mira.hierarchical_skin is not None:
                     geodesic_xyz,causal_parents=(
                         axis_joint_rest_from_sequence_v1(
                             seq,self.cfg.axis_config(),

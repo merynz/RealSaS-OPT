@@ -117,6 +117,25 @@ def live_mstar_skin_observation_loss_v1(*,support,candidate_faces,
         or not bool(torch.isfinite(source_mass).all())
         or bool((source_mass<0).any()) or not bool(source_mass.sum()>0)):
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_SKIN_DOMAIN")
+    if support.address_status is not None:
+        status=support.address_status
+        if (status.shape!=mask.shape or status.dtype!=torch.long
+            or status.device!=mask.device
+            or bool(((status<0)|(status>int(MaterialAddressStatusV1.NORMAL_MISMATCH))).any())
+            or not torch.equal(mask,status==int(MaterialAddressStatusV1.INFERRED_LOCAL))):
+            raise ValueError("RSS_VNEXT_QMAS_ADDRESS_STATUS_DRIFT")
+    ids=support.candidate_face_ids
+    bary=support.barycentric
+    if (ids.shape!=mask.shape or ids.dtype!=torch.long
+        or bary.shape!=(len(mask),3) or not bary.is_floating_point()
+        or ids.device!=mask.device or bary.device!=mask.device
+        or not torch.equal(mask,ids>=0)
+        or bool((ids[mask]>=len(candidate_faces)).any())
+        or not bool(torch.isfinite(bary).all())
+        or bool((bary[mask]<0).any())
+        or not bool(torch.allclose(bary[mask].float().sum(-1),
+            torch.ones_like(bary[mask,0],dtype=torch.float32),atol=2.e-3,rtol=0.))):
+        raise ValueError("RSS_VNEXT_LIVE_MSTAR_ADDRESS_DRIFT")
     mass=source_mass.detach()
     coverage=mass[mask].sum()/mass.sum()
     if not bool(mask.any()) or not bool(coverage>0):

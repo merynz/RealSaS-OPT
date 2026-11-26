@@ -92,6 +92,20 @@ def measured_e_objectives_v1(result):
             ):
                 raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NO_QUALIFIED_SUPPORT:mechanics."+key)
             add("mechanics."+key,native[key])
+    # QMAS diagnostics are coverage, not losses or source authorization.
+    from .qualified_material_address_v1 import MaterialAddressStatusV1
+    keys=["qmas_"+s.name.lower()+"_area_fraction" for s in MaterialAddressStatusV1]
+    if any(key in native for key in keys):
+        if not all(key in native and native[key] is not None for key in keys):
+            raise ValueError("RSS_VNEXT_QMAS_MEASURED_PARTITION_MISSING")
+        for key in keys:
+            add("mechanics."+key,native[key])
+        fractions=[values["mechanics."+key] for key in keys]
+        coverage=values.get("mechanics.live_mstar_observation_coverage")
+        if (any(not 0.<=x<=1.00001 for x in fractions)
+            or abs(sum(fractions)-1.)>1.e-5 or coverage is None
+            or abs(coverage-values["mechanics.qmas_inferred_local_area_fraction"])>1.e-5):
+            raise ValueError("RSS_VNEXT_QMAS_MEASURED_PARTITION_DRIFT")
     return values
 
 def measured_accumulation_size_v1(rows,trained_steps):

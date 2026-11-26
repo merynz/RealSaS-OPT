@@ -55,7 +55,8 @@ _OWNER_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Keep specific owner prefixes ahead of the generic MIRA fallback.
     ("MIRA_SPATIAL_DECODER", ("mira.spatial_decoder.",)),
     ("MIRA_FSQ_CODEC", ("mira.codec.",)),
-    ("MIRA_HIERARCHICAL_SKIN", ("mira.tailorrig_hierarchical.",)),
+    ("MIRA_HIERARCHICAL_SKIN", ("mira.reciprocal_skin.", "mira.tailorrig_hierarchical.")),
+    ("MIRA_SKELETON_CONTEXT", ("mira.skeleton_context.",)),
     ("MIRA_CHAIN_MIXTURE", ("mira.chain_mixture.",)),
     ("MIRA_HEAD", ("mira.",)),
     ("SOCKET_HEAD", ("anchor_face_correspondence.",)),

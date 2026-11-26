@@ -245,9 +245,7 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
         or config.axis_mechanical_part_policy!=(
             "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
         )
-        or config.skin_group_mixture_policy!=(
-            "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-        )
+        or not config.uses_reciprocal_skin
         or config.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
     ):
         raise ValueError("BUSTED_HUMANOID_V1_TAILORRIG_ARCHITECTURE_UNSELECTED")

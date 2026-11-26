@@ -72,6 +72,7 @@ class RSSvNextConfig:
     # remain free to vary in number and never need Compiler reparenting.
     axis_body_role_policy: str = "LOCKED_PREFIX_V1"
     surface_conditioning_policy: str = "TOKEN_COUNT_V1"
+    skeleton_context_policy: str = "LOCAL_JOINT_V1"
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -118,6 +119,13 @@ class RSSvNextConfig:
     # Incremental V3.1 decoding permits a bounded larger hypothesis; this is
     # still NOT evidence that a full high-poly topology can be generated.
     topology_decode_cap: int = 4096
+
+    @property
+    def uses_reciprocal_skin(self) -> bool:
+        return self.skin_group_mixture_policy in (
+            "HUMANOID_RECIPROCAL_GEODESIC_V1",
+            "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",  # historical checkpoint ABI
+        )
 
     def validate(self) -> None:
         self.iris.validate()
@@ -189,6 +197,10 @@ class RSSvNextConfig:
             or not 2 <= self.axis_dense_joint_threshold <= 4096
         ):
             raise ValueError("RSS_VNEXT_AXIS_DENSE_CURRICULUM_POLICY_INVALID")
+        if self.skeleton_context_policy not in ("LOCAL_JOINT_V1", "JOINT_CHAIN_PART_V1"):
+            raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_POLICY_INVALID")
+        if self.skeleton_context_policy == "JOINT_CHAIN_PART_V1" and not self.uses_reciprocal_skin:
+            raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
         if self.axis_body_role_policy not in (
@@ -199,8 +211,7 @@ class RSSvNextConfig:
             not self.humanoid_body_template_joint_names
             or not self.humanoid_auxiliary_class_labels
             or self.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
-            or self.skin_group_mixture_policy
-                !="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+            or not self.uses_reciprocal_skin
             or self.axis_mechanical_part_policy
                 !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
         ):
@@ -222,7 +233,8 @@ class RSSvNextConfig:
             or self.skin_support_policy != "STABLE_CAUSAL_TOPK_STRAIGHT_THROUGH_V1"
             or self.skin_group_mixture_policy not in (
                 "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1",
-                "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+                "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",  # historical checkpoint ABI only
+                "HUMANOID_RECIPROCAL_GEODESIC_V1",
             )
             or self.axis_mechanical_part_policy not in (
                 "DEFER_UNTIL_SOURCE_QUALIFIED_V1",

@@ -870,7 +870,7 @@ def product_seeded_axis_mira_objective_v1(
             **({"return_causal_hidden":True} if supervise_component_attention else {}),
         )
         geodesic_workspace=None
-        if weights.hard_skin>0 and model.mira.tailorrig_hierarchical is not None:
+        if weights.hard_skin>0 and model.mira.hierarchical_skin is not None:
             from .humanoid_tailorrig_geodesic_skin_v1 import ExactGeodesicReplayWorkspaceV1
             geodesic_workspace=ExactGeodesicReplayWorkspaceV1()
         skin_output=model.mira(
@@ -1071,7 +1071,7 @@ def product_seeded_axis_mira_objective_v1(
             )
             geo_xyz=None
             geo_parents=None
-            if model.mira.tailorrig_hierarchical is not None:
+            if model.mira.hierarchical_skin is not None:
                 position,parents=axis_joint_rest_from_sequence_v1(
                     model_sequence,model.cfg.axis_config(),
                 )

@@ -254,7 +254,7 @@ def native_r3_mira_skin_loss_v1(
         raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_POSE_POLICY")
     if not 0<=student_rollout_weight<=1 or (student_rollout is not None and student_rollout_weight<=0):
         raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_LOSS_POLICY")
-    if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
+    if getattr(model.mira,"hierarchical_skin",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
             axis_skin_code_logits=axis_skin_code_logits,

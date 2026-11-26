@@ -751,7 +751,7 @@ class RSSvNextStructuralTrainer:
         require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
                                 getattr(model.axis,"skin_code_head",None),"AXIS_SKIN_CODE")
         require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
-                                getattr(model.mira,"tailorrig_hierarchical",None),"MIRA_HIERARCHICAL")
+                                getattr(model.mira,"hierarchical_skin",None),"MIRA_HIERARCHICAL")
         require_optimizer_owner(max(product_axis_mira_weights.native_rollout_pose,
                                     product_axis_mira_weights.native_rollout_skin
                                     if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" else 0.),
@@ -4585,7 +4585,7 @@ class RSSvNextStructuralTrainer:
                     )
                 ):
                     required.append(("MIRA",self.model.mira))
-                    hierarchy=getattr(self.model.mira,"tailorrig_hierarchical",None)
+                    hierarchy=getattr(self.model.mira,"hierarchical_skin",None)
                     if hierarchy is not None:
                         required.append(("MIRA_HIERARCHICAL_SKIN",hierarchy))
                 if (result.product_axis_mira_parts or {}).get("dynamic") is not None:

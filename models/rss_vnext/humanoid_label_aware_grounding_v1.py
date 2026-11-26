@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor, nn
 from .surface_conditioning_measure_v1 import measure_attention_bias_v1
+from .hierarchical_skeleton_encoder_v1 import HierarchicalSkeletonEncoderV1
 
 
 @dataclass(frozen=True)
@@ -26,11 +27,12 @@ class HumanoidGroundedAuxiliaryCategoriesV1:
 
 
 class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
-    def __init__(self, *, hidden_width: int, heads: int = 4) -> None:
+    def __init__(self, *, hidden_width: int, heads: int = 4, hierarchical: bool = False) -> None:
         super().__init__()
         if hidden_width<1 or heads<1 or hidden_width%heads:
             raise ValueError("HUMANOID_AUX_GROUND_DIM_INVALID")
         self.hidden_width=hidden_width
+        self.skeleton_context = HierarchicalSkeletonEncoderV1(hidden_width) if hierarchical else None
         self.mesh_norm=nn.LayerNorm(hidden_width)
         self.body_norm=nn.LayerNorm(hidden_width)
         self.label_norm=nn.LayerNorm(hidden_width)
@@ -62,6 +64,7 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         category_mass: Tensor,
         category_control_mask: Tensor,
         vertex_mass: Tensor | None = None,
+        body_parents: tuple[int, ...] | None = None,
     ) -> HumanoidGroundedAuxiliaryCategoriesV1:
         if (
             not all(isinstance(x,Tensor) and x.ndim==3 for x in (
@@ -96,6 +99,10 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         v_context,_=self.mesh_asks_body(v,b,b,need_weights=False)
         aligned_mesh=v+v_context
         aligned_body=b+b_context
+        if self.skeleton_context is not None:
+            if body_parents is None:
+                raise ValueError("RSS_VNEXT_AUX_BODY_GRAPH_REQUIRED")
+            aligned_body=self.skeleton_context(aligned_body,body_parents)
         query=self.label_norm(predicted_category_h)
         mesh_c,_=self.label_asks_mesh(
             query,aligned_mesh,aligned_mesh,need_weights=False,

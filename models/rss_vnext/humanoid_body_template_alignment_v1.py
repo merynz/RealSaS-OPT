@@ -90,10 +90,11 @@ class HumanoidBodyAlignmentPredictionV1:
 
 
 from .surface_conditioning_measure_v1 import measure_attention_bias_v1
+from .hierarchical_skeleton_encoder_v1 import HierarchicalSkeletonEncoderV1
 
 
 class _MeshBoneFusion(nn.Module):
-    def __init__(self, dim: int, heads: int) -> None:
+    def __init__(self, dim: int, heads: int, hierarchical: bool = False) -> None:
         super().__init__()
         self.attention_norm = nn.LayerNorm(dim)
         self.mesh_norm = nn.LayerNorm(dim)
@@ -101,6 +102,7 @@ class _MeshBoneFusion(nn.Module):
             dim, heads, batch_first=True, dropout=0.,
         )
         self.graph_norm = nn.LayerNorm(dim)
+        self.skeleton_context = HierarchicalSkeletonEncoderV1(dim) if hierarchical else None
         self.edge = nn.Sequential(
             nn.Linear(3 * dim, dim), nn.GELU(), nn.Linear(dim, dim)
         )
@@ -136,7 +138,10 @@ class _MeshBoneFusion(nn.Module):
         message=self.edge(torch.cat((
             z, z-parent_features, z-children,
         ),dim=-1))
-        return joints+message
+        joints = joints + message
+        if self.skeleton_context is not None:
+            joints = self.skeleton_context(joints, parents)
+        return joints
 
 
 class HumanoidBodyTemplateAlignerV1(nn.Module):
@@ -146,6 +151,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
         self, *, template: HumanoidBodyTemplateV1,
         vertex_width: int, hidden_width: int,
         heads: int = 4, layers: int = 3,
+        hierarchical: bool = False,
     ) -> None:
         super().__init__()
         template.validate()
@@ -167,7 +173,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
             nn.Linear(hidden_width,hidden_width),
         )
         self.layers=nn.ModuleList([
-            _MeshBoneFusion(hidden_width,heads) for _ in range(layers)
+            _MeshBoneFusion(hidden_width,heads,hierarchical) for _ in range(layers)
         ])
         self.xyz_head=nn.Sequential(
             nn.LayerNorm(hidden_width),nn.Linear(hidden_width,hidden_width),

@@ -295,16 +295,30 @@ class RSSvNextSkinCoupler(nn.Module):
             ) if cfg.skin_group_mixture_policy
             == "AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1" else None
         )
-        self.tailorrig_hierarchical = (
+        from .hierarchical_skeleton_encoder_v1 import HierarchicalSkeletonEncoderV1
+        self.skeleton_context = (
+            HierarchicalSkeletonEncoderV1(cfg.control_hidden_dim)
+            if cfg.skeleton_context_policy == "JOINT_CHAIN_PART_V1" else None
+        )
+        reciprocal_skin = (
             HumanoidReciprocalChainBoneSkinV1(
                 vertex_feature_dim=cfg.iris.local_feature_dim+3,
                 joint_feature_dim=cfg.control_hidden_dim,
                 hidden_dim=cfg.skin_hidden_dim,
                 coarse_rounds=4,fine_rounds=8,
                 chunk=cfg.skin_query_chunk,
-            ) if cfg.skin_group_mixture_policy
-            == "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1" else None
+            ) if cfg.uses_reciprocal_skin else None
         )
+        # Preserve exact archived parameter keys only for historical configurations.
+        if cfg.skin_group_mixture_policy == "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1":
+            self.add_module("tailorrig_hierarchical", reciprocal_skin)
+        else:
+            self.add_module("reciprocal_skin", reciprocal_skin)
+
+    @property
+    def hierarchical_skin(self):
+        return self._modules.get("reciprocal_skin", self._modules.get("tailorrig_hierarchical"))
+
 
     def _skin_group_weights_v1(
         self, *, joint_logits: Tensor,
@@ -324,7 +338,7 @@ class RSSvNextSkinCoupler(nn.Module):
                 joint_group_ids=joint_group_ids,
             )
         if (
-            self.tailorrig_hierarchical is None or faces is None
+            self.hierarchical_skin is None or faces is None
             or joint_xyz is None or joint_parents is None
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
@@ -343,7 +357,11 @@ class RSSvNextSkinCoupler(nn.Module):
             )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]
-        return self.tailorrig_hierarchical(
+        if self.skeleton_context is not None:
+            # Raw causal joint hidden states stay unchanged for FSQ, DynamicRefine
+            # and exported replay. Both decoder paths apply this same context once.
+            joint_features=self.skeleton_context(joint_features[None],joint_parents,joint_group_ids)[0]
+        return self.hierarchical_skin(
             joint_logits=joint_logits,
             vertex_features=vertex_features,
             joint_features=joint_features,
@@ -404,7 +422,7 @@ class RSSvNextSkinCoupler(nn.Module):
                 emitted_code_rows.append(ids)
 
         max_j = max(x.shape[0] for x in joint_rows)
-        if self.tailorrig_hierarchical is not None:
+        if self.hierarchical_skin is not None:
             from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
             # Reject oversize actual joint/vertex domains BEFORE spatial
             # pair query allocates dense logits, not after in Dijkstra.
@@ -471,7 +489,7 @@ class RSSvNextSkinCoupler(nn.Module):
             joint_group_ids=axis_joint_group_ids_v1(sequence,batch_index=bi)
             source_joint_xyz=None
             source_joint_parents=None
-            if self.tailorrig_hierarchical is not None:
+            if self.hierarchical_skin is not None:
                 source_joint_xyz,source_joint_parents=(
                     axis_joint_rest_from_sequence_v1(
                         sequence,self.cfg.axis_config(),batch_index=bi,
@@ -550,7 +568,7 @@ class RSSvNextSkinCoupler(nn.Module):
         ):
             raise ValueError("RSS_VNEXT_DISCRETE_SKIN_DOMAIN_DRIFT")
         j = joint_hidden.shape[1]
-        if self.tailorrig_hierarchical is not None:
+        if self.hierarchical_skin is not None:
             from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
             qualify_humanoid_skin_capacity_v1(vertex_count=v,joint_count=j)
         if (
@@ -602,7 +620,7 @@ class RSSvNextSkinCoupler(nn.Module):
                 torch.cat((local_features, vertex_xyz), dim=-1),
                 joint_hidden,
             )
-        if self.tailorrig_hierarchical is not None and (
+        if self.hierarchical_skin is not None and (
             faces is None or joint_xyz is None or joint_parents is None
             or faces.ndim!=2 or faces.shape[-1]!=3
             or faces.dtype!=torch.long
@@ -792,7 +810,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     template_sha256=cfg.humanoid_body_template_sha256,
                 ),
                 vertex_width=h,hidden_width=h,
-                heads=cfg.control_heads,
+                heads=cfg.control_heads,hierarchical=cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1",
             )
             if cfg.humanoid_body_template_joint_names else None
         )
@@ -812,7 +830,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         )
         self.humanoid_label_aware_grounding = (
             HumanoidLabelAwareAuxiliaryGrounderV1(
-                hidden_width=h,heads=cfg.control_heads,
+                hidden_width=h,heads=cfg.control_heads,hierarchical=cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1",
             ) if self.humanoid_body_aligner is not None
             and self.humanoid_semantic_auxiliary is not None else None
         )
@@ -1331,6 +1349,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                         predicted_category_h=category_context,
                         category_mass=aux_prediction.category_mass,
                         category_control_mask=aux_prediction.category_control_mask,vertex_mass=vertex_mass,
+                        body_parents=alignment.parents,
                     )
                     category_context=grounded.category_tokens
                 context = torch.cat((
@@ -1676,6 +1695,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 predicted_category_h=semantic.category_context,
                 category_mass=semantic.category_mass,
                 category_control_mask=semantic.category_control_mask,vertex_mass=vertex_mass,
+                body_parents=aligned.parents,
             )
             category_context=grounded.category_tokens
         prediction=self.humanoid_auxiliary_joint_owner(

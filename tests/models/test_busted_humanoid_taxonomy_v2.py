@@ -43,7 +43,7 @@ def test_real_model_v2_profile_selects_tamb_semantics_and_hierarchical_mira():
     assert cfg.humanoid_auxiliary_class_kinds==KINDS_V2
     assert cfg.humanoid_body_template_joint_names==ROLE_NAMES_V2
     assert cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION"
-    assert cfg.skin_group_mixture_policy=="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    assert cfg.skin_group_mixture_policy=="HUMANOID_RECIPROCAL_GEODESIC_V1"
     assert cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
     assert cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     assert cfg.control_max_pointer_entities>=1024
@@ -89,7 +89,7 @@ def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decode
     assert net.humanoid_semantic_auxiliary is not None
     assert net.humanoid_label_aware_grounding is not None
     assert net.humanoid_auxiliary_joint_owner is not None
-    assert net.mira.tailorrig_hierarchical is not None
+    assert net.mira.hierarchical_skin is not None
     assert net.mira.chain_mixture is None
     assert net.axis.config.max_pointer_entities>=1024
     assert net.humanoid_body_aligner.template.joint_count==len(ROLE_NAMES_V2)
@@ -141,14 +141,14 @@ def test_real_product_config_and_unified_model_constructor_do_not_fall_back_to_s
     )
     product=RSSvNextConfig.for_busted_product_v2()
     assert product.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
-    assert product.skin_group_mixture_policy=="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    assert product.skin_group_mixture_policy=="HUMANOID_RECIPROCAL_GEODESIC_V1"
     tiny=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     model=RSSvNextUnifiedCharacterModel.new_busted_product_v2(
         vision_encoder=RSSvNextPatchEncoderForTests(
             tiny.iris.image_token_dim,
         ),config=tiny,
     )
-    assert model.mira.tailorrig_hierarchical is not None
+    assert model.mira.hierarchical_skin is not None
     assert model.humanoid_body_aligner is not None
     assert model.humanoid_label_aware_grounding is not None
     with pytest.raises(ValueError,match="BUSTED_PRODUCT_V2_UNIFIED_ARCHITECTURE_REQUIRED"):

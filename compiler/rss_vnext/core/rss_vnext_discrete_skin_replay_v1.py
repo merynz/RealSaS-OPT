@@ -102,9 +102,7 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     j = len(dynamic["weights"][0])
     if not 1 <= j <= model_config.control_max_seq or n * j > _MAX_REPLAY_WEIGHTS:
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_WEIGHT_BUDGET")
-    if model_config.skin_group_mixture_policy == (
-        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    ):
+    if model_config.uses_reciprocal_skin:
         try:
             qualify_humanoid_skin_capacity_v1(
                 vertex_count=n,joint_count=j,
@@ -144,9 +142,7 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     geodesic_joint_xyz=None
     geodesic_joint_parents=None
     faces=None
-    if model_config.skin_group_mixture_policy==(
-        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    ):
+    if model_config.uses_reciprocal_skin:
         if "faces" not in mesh:
             raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_FACES_REQUIRED")
         if any(

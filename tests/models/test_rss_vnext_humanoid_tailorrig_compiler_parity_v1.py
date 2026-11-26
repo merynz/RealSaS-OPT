@@ -8,7 +8,7 @@ import torch
 from models.rss_vnext import (
     RSSvNextConfig,RSSvNextPatchEncoderForTests,RSSvNextUnifiedCharacterModel,
 )
-from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     axis_joint_rest_from_cas_events_v1,
 )
 from compiler.realsas_compiler_core.rss_vnext_discrete_skin_replay_v1 import (
@@ -24,10 +24,13 @@ def deterministic_cpu():
     torch.set_num_threads(1)
 
 
-def _fixture():
+def _fixture(policy="VERTEX_EDGE_V1",hierarchy="LOCAL_JOINT_V1"):
     cfg=replace(
         RSSvNextConfig.tiny_for_test(),
-        skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+        skin_group_mixture_policy=("HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+            if hierarchy=="LOCAL_JOINT_V1" else "HUMANOID_RECIPROCAL_GEODESIC_V1"),
+        surface_geodesic_policy=policy,
+        skeleton_context_policy=hierarchy,
         skin_max_influences=2,
     )
     net=RSSvNextUnifiedCharacterModel(
@@ -86,8 +89,13 @@ def _fixture():
     return cfg,net,mesh,dynamic,events
 
 
-def test_model_geodesic_hard_fsq_matches_independent_compiler_from_cas():
-    cfg,net,mesh,dynamic,events=_fixture()
+@pytest.mark.parametrize("policy,hierarchy",[
+    ("VERTEX_EDGE_V1","LOCAL_JOINT_V1"),
+    ("TRIANGLE_STEINER_V2","LOCAL_JOINT_V1"),
+    ("TRIANGLE_STEINER_V2","JOINT_CHAIN_PART_V1"),
+])
+def test_model_geodesic_hard_fsq_matches_independent_compiler_from_cas(policy,hierarchy):
+    cfg,net,mesh,dynamic,events=_fixture(policy,hierarchy)
     receipt=replay_rss_vnext_discrete_skin_candidate_v1(
         mesh=mesh,dynamic=dynamic,control_events=events,
         model_config=cfg,decoder=net.mira,

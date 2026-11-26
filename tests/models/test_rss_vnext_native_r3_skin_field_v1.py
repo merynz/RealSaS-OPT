@@ -187,8 +187,8 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     assert parts["chain_kl"].isfinite() and parts["probe_deformation"].isfinite()
     torch.testing.assert_close(parts["source_sampled_area_fraction"],torch.tensor(1.))
     loss.backward()
-    assert net.mira.tailorrig_hierarchical.bone_scorer.weight.grad is not None
-    assert net.mira.tailorrig_hierarchical.bone_scorer.weight.grad.abs().sum()>0
+    assert net.mira.hierarchical_skin.bone_scorer.weight.grad is not None
+    assert net.mira.hierarchical_skin.bone_scorer.weight.grad.abs().sum()>0
     assert net.surface_mechanics_context.conditioner[-1].weight.grad is not None
     assert net.iris.scene.scene_queries.grad is not None
     assert net.iris.scene.scene_queries.grad.abs().sum()>0

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Humanoid auxiliary joint -> semantic category correspondence.
 
-TailorRig++ requirement: identify a requested semantic family *and* produce
+BUSTED auxiliary mechanics requirement: identify a requested semantic family *and* produce
 its joint/chain structure. AXIS emits all joints; this head predicts which
 category each AUXILIARY joint belongs to using the same AXIS latent and
 MODEL-PREDICTED final-M* category context. It does not invent joints or

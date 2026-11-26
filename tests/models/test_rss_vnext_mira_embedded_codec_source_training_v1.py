@@ -337,7 +337,7 @@ def test_d_phase_v2_dense_base_replay_does_not_call_final_hierarchy_or_topk(monk
         skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
         skin_max_influences=1,
     )
-    assert model.mira.tailorrig_hierarchical is not None
+    assert model.mira.hierarchical_skin is not None
     def forbidden(*args,**kwargs):
         raise AssertionError("D must not compare dense base fit to E final skin")
     monkeypatch.setattr(model.mira,"decode_discrete_skin_v1",forbidden)
@@ -349,7 +349,7 @@ def test_d_phase_v2_dense_base_replay_does_not_call_final_hierarchy_or_topk(monk
     assert not result.generated_skin_program_qualified
     assert model.mira.spatial_decoder.pair_score[-1].weight.grad.abs().sum()>0
     assert model.mira.codec.latent_head.weight.grad.abs().sum()>0
-    assert all(p.grad is None for p in model.mira.tailorrig_hierarchical.parameters())
+    assert all(p.grad is None for p in model.mira.hierarchical_skin.parameters())
 
 
 def test_stationary_d_export_updates_only_code_labels_and_binds_e_registry():

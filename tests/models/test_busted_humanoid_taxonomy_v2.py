@@ -27,7 +27,7 @@ def test_v2_has_four_slr_roles_but_independent_22_mechanical_labels():
     assert "extra_limb" in AUX_V2
     assert "wing" not in SLR_ROLES_V2
     assert receipt.source_labels_qualified is False
-    assert receipt.tailorrig_exact_21_mapping_qualified is False
+    assert receipt.external_taxonomy_mapping_qualified is False
     assert receipt.mechanical_taxonomy_sha256==humanoid_taxonomy_sha256_v1(
         LABELS_V2,KINDS_V2,
     )
@@ -43,7 +43,7 @@ def test_real_model_v2_profile_selects_tamb_semantics_and_hierarchical_mira():
     assert cfg.humanoid_auxiliary_class_kinds==KINDS_V2
     assert cfg.humanoid_body_template_joint_names==ROLE_NAMES_V2
     assert cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION"
-    assert cfg.skin_group_mixture_policy=="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    assert cfg.skin_group_mixture_policy=="HUMANOID_RECIPROCAL_GEODESIC_V1"
     assert cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
     assert cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     assert cfg.control_max_pointer_entities>=1024
@@ -68,12 +68,12 @@ def test_bad_source_or_checkpoint_taxonomy_detected():
         replace(cfg,axis_body_role_policy="UNREVIEWED_THIRD_DECODER").validate()
 
 
-def test_busted_v2_is_not_claimed_as_exact_published_tailorrig_labels():
+def test_busted_v2_does_not_claim_external_taxonomy_mapping():
     assert len(BODY_V2)==11
     assert len(AUX_V2)==11
     assert "wing" in AUX_V2
     # Versioned BUSTED ontology, not invented exact source label rights.
-    assert not validate_broad_humanoid_v2().tailorrig_exact_21_mapping_qualified
+    assert not validate_broad_humanoid_v2().external_taxonomy_mapping_qualified
 
 def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decoder():
     from models.rss_vnext import (
@@ -89,7 +89,7 @@ def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decode
     assert net.humanoid_semantic_auxiliary is not None
     assert net.humanoid_label_aware_grounding is not None
     assert net.humanoid_auxiliary_joint_owner is not None
-    assert net.mira.tailorrig_hierarchical is not None
+    assert net.mira.hierarchical_skin is not None
     assert net.mira.chain_mixture is None
     assert net.axis.config.max_pointer_entities>=1024
     assert net.humanoid_body_aligner.template.joint_count==len(ROLE_NAMES_V2)
@@ -111,6 +111,10 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
         "axis_dense_joint_threshold",
         "axis_body_role_policy",
         "attachment_face_conditioning_policy",
+        "surface_conditioning_policy",
+        "skeleton_context_policy",
+        "surface_geodesic_policy",
+        "material_address_policy",
     ):
         legacy.pop(key)
     replayed=_load_config(legacy)
@@ -141,14 +145,14 @@ def test_real_product_config_and_unified_model_constructor_do_not_fall_back_to_s
     )
     product=RSSvNextConfig.for_busted_product_v2()
     assert product.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
-    assert product.skin_group_mixture_policy=="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    assert product.skin_group_mixture_policy=="HUMANOID_RECIPROCAL_GEODESIC_V1"
     tiny=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     model=RSSvNextUnifiedCharacterModel.new_busted_product_v2(
         vision_encoder=RSSvNextPatchEncoderForTests(
             tiny.iris.image_token_dim,
         ),config=tiny,
     )
-    assert model.mira.tailorrig_hierarchical is not None
+    assert model.mira.hierarchical_skin is not None
     assert model.humanoid_body_aligner is not None
     assert model.humanoid_label_aware_grounding is not None
     with pytest.raises(ValueError,match="BUSTED_PRODUCT_V2_UNIFIED_ARCHITECTURE_REQUIRED"):
@@ -194,8 +198,15 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     from models.rss_vnext.inference_checkpoint_v1 import _load_config
     current=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     raw=asdict(current)
-    del raw["attachment_face_conditioning_policy"]
+    raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    for key in ("attachment_face_conditioning_policy","surface_conditioning_policy",
+                "skeleton_context_policy","surface_geodesic_policy","material_address_policy"):
+        del raw[key]
     old=_load_config(raw)
+    assert old.skeleton_context_policy=="LOCAL_JOINT_V1"
+    assert old.surface_conditioning_policy=="TOKEN_COUNT_V1"
+    assert old.material_address_policy=="GEOMETRIC_NEAREST_V1"
+    assert old.surface_geodesic_policy=="VERTEX_EDGE_V1"
     assert old.attachment_face_conditioning_policy=="FACE_ONLY_V1"
     model=RSSvNextUnifiedCharacterModel(old,vision_encoder=RSSvNextPatchEncoderForTests(old.iris.image_token_dim))
     assert model.anchor_face_correspondence.component_semantic_context is None
@@ -204,3 +215,49 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
         RSSvNextUnifiedCharacterModel.new_busted_product_v2(
             vision_encoder=RSSvNextPatchEncoderForTests(old.iris.image_token_dim),config=old,
         )
+
+
+def test_exact_historical_config_digest_projections_do_not_erase_new_policies():
+    from dataclasses import asdict,replace
+    import hashlib,json
+    from models.rss_vnext.inference_checkpoint_v1 import (
+        _load_config,_historical_config_defaults_v1,
+    )
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    cfg=RSSvNextConfig.tiny_for_test()
+    for defaults in _historical_config_defaults_v1():
+        historical={k:v for k,v in asdict(cfg).items() if k not in defaults}
+        digest=hashlib.sha256(json.dumps(historical,sort_keys=True,
+            separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+        assert _load_config(historical)==cfg
+        assert matches_model_config_digest_v1(cfg,digest)
+        if "surface_conditioning_policy" in defaults:
+            assert not matches_model_config_digest_v1(
+                replace(cfg,surface_conditioning_policy="SURFACE_MEASURE_V1"),digest)
+    partial=asdict(cfg)
+    partial.pop("surface_conditioning_policy")
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config(partial)
+
+
+def test_current_production_preset_and_launcher_pin_mstar_policies():
+    from models.rss_vnext.product_real_pilot_structural_launcher_v1 import select_busted_product_e_mode_v2
+    cfg=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    assert cfg.skin_group_mixture_policy=="HUMANOID_RECIPROCAL_GEODESIC_V1"
+    assert cfg.surface_conditioning_policy=="SURFACE_MEASURE_V1"
+    assert cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1"
+    assert cfg.material_address_policy=="QMAS_GEOMETRIC_GATE_V1"
+    assert cfg.surface_geodesic_policy=="VERTEX_EDGE_V1"
+    assert select_busted_product_e_mode_v2(cfg,None)
+    # Explicit experimental solver remains selectable without silently changing
+    # any of the other checkpoint-pinned policies.
+    intrinsic=replace(cfg,surface_geodesic_policy="TRIANGLE_STEINER_V2")
+    assert select_busted_product_e_mode_v2(intrinsic,None)
+    for key,value in (
+        ("surface_conditioning_policy","TOKEN_COUNT_V1"),
+        ("skeleton_context_policy","LOCAL_JOINT_V1"),
+        ("material_address_policy","GEOMETRIC_NEAREST_V1"),
+        ("skin_group_mixture_policy","HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"),
+    ):
+        with pytest.raises(ValueError,match="CHECKPOINT_ARCHITECTURE_DRIFT"):
+            select_busted_product_e_mode_v2(replace(cfg,**{key:value}),None)

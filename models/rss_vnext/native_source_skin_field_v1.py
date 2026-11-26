@@ -254,7 +254,7 @@ def native_r3_mira_skin_loss_v1(
         raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_POSE_POLICY")
     if not 0<=student_rollout_weight<=1 or (student_rollout is not None and student_rollout_weight<=0):
         raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_LOSS_POLICY")
-    if getattr(model.mira,"tailorrig_hierarchical",None) is not None:
+    if getattr(model.mira,"hierarchical_skin",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
             axis_skin_code_logits=axis_skin_code_logits,
@@ -539,7 +539,7 @@ def _native_indexed_mira_skin_loss_v1(
     kl=(mass*(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
     l1=surface_skin_smooth_l1_v1(q,gt,mass[None])
     from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
-    from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
+    from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
     probe_seq=axis_teacher_sequence if native_probe_sequence is None else native_probe_sequence
     pivots,parents=axis_joint_rest_from_sequence_v1(probe_seq,model.axis.config)
     chain,deform=native_indexed_chain_deformation_v1(
@@ -623,10 +623,16 @@ def _native_indexed_mira_skin_loss_v1(
             source_xyz=source_points,source_normals=source_normals,
             source_components=w.face_component_ids[face_ids],
             student_to_native=live_component_court.student_to_native,
+            policy=model.cfg.material_address_policy,
             source_span=float((w.vertices.max(0).values-w.vertices.min(0).values).norm().item()),
         )
         coverage=mass[support.accepted].sum()/mass.sum()
         extra["live_mstar_observation_coverage"]=coverage
+        if support.address_status is not None:
+            from .qualified_material_address_v1 import MaterialAddressStatusV1 as AddressStatus
+            for label in AddressStatus:
+                extra["qmas_"+label.name.lower()+"_area_fraction"]=(
+                    mass[support.address_status==int(label)].sum()/mass.sum())
         if bool(coverage>0):
             current,valid,_=model.mira(
                 m.mechanics_local_features,m.rest_vertices_iris,

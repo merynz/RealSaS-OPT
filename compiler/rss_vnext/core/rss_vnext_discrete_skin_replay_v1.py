@@ -26,7 +26,7 @@ from models.rss_vnext.unified_character_model import RSSvNextSkinCoupler
 from models.rss_vnext.hierarchical_skin_field_v1 import (
     axis_joint_group_ids_from_cas_events_v1,
 )
-from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     axis_joint_rest_from_cas_events_v1,
 )
 
@@ -96,15 +96,29 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     n = len(mesh["rest_xyz"])
     if not 1 <= n <= _MAX_REPLAY_WEIGHTS:
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_VERTEX_BUDGET")
-    _dynamic(dynamic, n)
-    if "discrete_skin_weights" not in dynamic:
-        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_SOFT_ONLY_ABSTAIN")
-    j = len(dynamic["weights"][0])
+    # Preflight dense cardinality before walking every probability.
+    raw_weights=dynamic.get("weights")
+    if (not isinstance(raw_weights,(list,tuple)) or len(raw_weights)!=n
+        or not isinstance(raw_weights[0],(list,tuple)) or not raw_weights[0]):
+        raise QualificationError("RSS_VNEXT_EVIDENCE_SKIN_SHAPE")
+    j=len(raw_weights[0])
     if not 1 <= j <= model_config.control_max_seq or n * j > _MAX_REPLAY_WEIGHTS:
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_WEIGHT_BUDGET")
-    if model_config.skin_group_mixture_policy == (
-        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    ):
+    if any(not isinstance(row,(list,tuple)) or len(row)!=j for row in raw_weights):
+        raise QualificationError("RSS_VNEXT_EVIDENCE_SKIN_JOINT_ORDER_DRIFT")
+    if "discrete_skin_weights" in dynamic:
+        hard=dynamic["discrete_skin_weights"]
+        if (not isinstance(hard,(list,tuple)) or len(hard)!=n
+            or any(not isinstance(row,(list,tuple)) or len(row)!=j for row in hard)):
+            raise QualificationError("RSS_VNEXT_EVIDENCE_DISCRETE_SKIN_SHAPE")
+        hidden=dynamic.get("skin_joint_hidden_states")
+        if (not isinstance(hidden,(list,tuple)) or len(hidden)!=j
+            or any(not isinstance(row,(list,tuple)) or len(row)!=model_config.control_hidden_dim for row in hidden)):
+            raise QualificationError("RSS_VNEXT_SKIN_REPLAY_JOINT_HIDDEN_ADDRESS_DRIFT")
+    _dynamic(dynamic,n)
+    if "discrete_skin_weights" not in dynamic:
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_SOFT_ONLY_ABSTAIN")
+    if model_config.uses_reciprocal_skin:
         try:
             qualify_humanoid_skin_capacity_v1(
                 vertex_count=n,joint_count=j,
@@ -144,23 +158,21 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     geodesic_joint_xyz=None
     geodesic_joint_parents=None
     faces=None
-    if model_config.skin_group_mixture_policy==(
-        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    ):
+    if model_config.uses_reciprocal_skin:
         if "faces" not in mesh:
-            raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_FACES_REQUIRED")
+            raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_FACES_REQUIRED")
         if any(
             type(face) not in (list,tuple) or len(face)!=3
             or any(type(i) is not int or not 0<=i<n for i in face)
             for face in mesh["faces"]
         ):
-            raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_FACE_INDEX_DRIFT")
+            raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_FACE_INDEX_DRIFT")
         faces=torch.tensor(mesh["faces"],dtype=torch.long)
         geodesic_joint_xyz,parents=axis_joint_rest_from_cas_events_v1(
             control_events,model_config.axis_config(),
         )
         if geodesic_joint_xyz.shape!=(j,3):
-            raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_JOINT_ORDER")
+            raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_JOINT_ORDER")
         geodesic_joint_xyz=geodesic_joint_xyz[None]
         geodesic_joint_parents=torch.tensor(
             parents,dtype=torch.long,
@@ -171,6 +183,10 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         faces=faces,joint_xyz=geodesic_joint_xyz,
         joint_parents=geodesic_joint_parents,
     )
+    if (replay.shape!=candidate_weights.shape or not replay.is_floating_point()
+        or not bool(torch.isfinite(replay).all()) or bool((replay<0).any())
+        or not bool(torch.allclose(replay.sum(-1),torch.ones_like(replay[...,0]),atol=1.e-5,rtol=0.))):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_OUTPUT_DOMAIN_DRIFT")
     diff = (replay - candidate_weights).abs()
     maximum = float(diff.max().item())
     if maximum > _REPLAY_ATOL:

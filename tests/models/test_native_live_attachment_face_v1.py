@@ -82,3 +82,23 @@ def test_socket_tensor_digest_preserves_existing_bytes_and_supports_bfloat16():
     y=x.bfloat16()
     assert _digest_tensor(y)==_digest_tensor(y.clone())
     assert _digest_tensor(y)!=_digest_tensor(x)
+
+
+def test_qmas_socket_ambiguous_face_is_not_no_face_and_blocks_pin_support():
+    args=_case()
+    mesh=args["mesh"]
+    # Duplicate the held surface in the same matched component.
+    mesh.faces=torch.cat((mesh.faces,mesh.faces[1:2]))
+    mesh.face_component_ids=torch.tensor([0,1,1])
+    out=args["output"]
+    out.held_face_logits=torch.zeros(1,4,requires_grad=True)
+    out.holder_face_logits=torch.zeros(1,4,requires_grad=True)
+    out.face_component_ids=mesh.face_component_ids
+    out.mesh_topology_digest=mesh_topology_digest_v1(mesh)
+    result=live_native_socket_loss_v1(**args,material_address_policy="QMAS_GEOMETRIC_GATE_V1")
+    assert result.accepted_mask.tolist()==[[False,True]]
+    assert not result.accepted_mask.all(-1).any()
+    assert result.eligible_negative==0
+    result.loss.backward()
+    assert out.held_face_logits.grad is None
+    assert out.holder_face_logits.grad[0,0]<0

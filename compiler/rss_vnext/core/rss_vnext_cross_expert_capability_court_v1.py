@@ -90,7 +90,7 @@ def compile_rss_vnext_cross_expert_capability_court_v1(
         candidate_face_region_readout_v1,
     )
     from models.rss_vnext.contracts import RSSvNextConfig
-    from models.rss_vnext.model_config_archive_v1 import _digest
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
     if (type(evidence) is not RSSvNextInferenceEvidenceIRV1
         or type(surface) is not RSSvNextComputedCandidateSurfaceV1
         or type(model_config) is not RSSvNextConfig):
@@ -98,7 +98,7 @@ def compile_rss_vnext_cross_expert_capability_court_v1(
     model_config.validate()
     validate_inference_evidence_v1(evidence)
     if (surface.source_inference_evidence_hash != evidence.evidence_hash
-        or surface.unified_model_config_sha256 != _digest(model_config)
+        or not matches_model_config_digest_v1(model_config,surface.unified_model_config_sha256)
         or any((surface.canonical_mesh_authority, surface.signed_solid_authority,
                 surface.source_visibility_authority, surface.independent_editability_authority))):
         _fail("SOURCE_OR_AUTHORITY_DRIFT")

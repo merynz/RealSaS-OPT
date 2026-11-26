@@ -95,6 +95,7 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
     def forward(
         self, vertex_h: Tensor, *,
         vertex_valid: Tensor | None = None,
+        vertex_mass: Tensor | None = None,
         requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> HumanoidAuxiliarySemanticPredictionV1:
         if (
@@ -118,12 +119,27 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
             valid = torch.ones((b, v), dtype=vertex_h.dtype, device=vertex_h.device)
         else:
             valid = vertex_valid.to(dtype=vertex_h.dtype)
-        weights = probabilities * valid.unsqueeze(-1)
-        mass = weights.sum(dim=1) / valid.sum(dim=1, keepdim=True).clamp_min(1)
-        # This is a soft per-class vertex barycenter; presence scales the
-        # token down rather than fabricating a categorical positive.
-        pooled = torch.bmm(weights.transpose(1, 2), vertex_h)
-        pooled = pooled / weights.sum(dim=1).unsqueeze(-1).clamp_min(1.e-8)
+        if vertex_mass is not None:
+            from .surface_conditioning_measure_v1 import normalized_measure_v1
+            # FP32 quadrature/probability island: tiny positive area must
+            # survive half precision, including under autocast matmul.
+            with torch.autocast(device_type=vertex_h.device.type,enabled=False):
+                dtype=torch.float64 if vertex_h.dtype==torch.float64 else torch.float32
+                valid = valid.to(dtype) * normalized_measure_v1(
+                    vertex_mass,batch=b,keys=v,device=vertex_h.device).to(dtype)
+                if not bool((valid.sum(dim=1)>0).all()):
+                    raise ValueError("RSS_VNEXT_HUMANOID_NO_VALID_SURFACE_MASS")
+                weights=logits.to(dtype).softmax(-1)[...,:self.category_count]*valid.unsqueeze(-1)
+                total=weights.sum(1)
+                mass=(total/valid.sum(1,keepdim=True)).to(vertex_h.dtype)
+                pooled=(torch.bmm(weights.transpose(1,2),vertex_h.to(dtype))/
+                        total.unsqueeze(-1).clamp_min(torch.finfo(dtype).tiny)).to(vertex_h.dtype)
+        else:
+            # Preserve legacy exact arithmetic for archived checkpoints.
+            weights = probabilities * valid.unsqueeze(-1)
+            mass = weights.sum(dim=1) / valid.sum(dim=1, keepdim=True).clamp_min(1)
+            pooled = torch.bmm(weights.transpose(1, 2), vertex_h)
+            pooled = pooled / weights.sum(dim=1).unsqueeze(-1).clamp_min(1.e-8)
         tokens = self.token_map(pooled + self.label_embedding[None])
         tokens = tokens * mass.unsqueeze(-1)
         active=torch.ones(
@@ -154,6 +170,7 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
     def component_auxiliary_context_v1(
         self, prediction: HumanoidAuxiliarySemanticPredictionV1,
         vertex_h: Tensor, vertex_component_ids: Tensor,
+        vertex_mass: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Predicted component x AUX category tokens on exact final M*.
 
@@ -198,14 +215,33 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
         # argmax classification, or category-specific instance count.
         probability=logits[0].softmax(dim=-1).index_select(1,categories)
         embedding=self.label_embedding.index_select(0,categories)
+        if vertex_mass is not None:
+            from .surface_conditioning_measure_v1 import normalized_measure_v1
+            measure=normalized_measure_v1(vertex_mass,batch=1,keys=vertex_h.shape[1],device=vertex_h.device)[0]
+        else:
+            measure=vertex_h.new_ones(vertex_h.shape[1])
         tokens=[]
         for component in components:
             index=torch.where(vertex_component_ids==component)[0]
             local_h=vertex_h[0].index_select(0,index)
             local_p=probability.index_select(0,index)
-            total=local_p.sum(dim=0)
-            pooled=(local_p.T@local_h)/total.clamp_min(1.e-8)[:,None]
-            local_mass=total/len(index)
+            if vertex_mass is not None:
+                with torch.autocast(device_type=vertex_h.device.type,enabled=False):
+                    dtype=torch.float64 if vertex_h.dtype==torch.float64 else torch.float32
+                    local_measure=measure.index_select(0,index).to(dtype)
+                    local_p=logits[0,index].to(dtype).softmax(-1).index_select(1,categories)
+                    # Renormalize inside each component before multiplying:
+                    # local conditioning must not erase tiny accessories.
+                    local_measure=local_measure/local_measure.sum().clamp_min(torch.finfo(dtype).tiny)
+                    local_p=local_p*local_measure[:,None]
+                    total=local_p.sum(dim=0)
+                    pooled=((local_p.T@local_h.to(dtype))/
+                            total.clamp_min(torch.finfo(dtype).tiny)[:,None]).to(vertex_h.dtype)
+                    local_mass=total.to(vertex_h.dtype)
+            else:
+                total=local_p.sum(dim=0)
+                pooled=(local_p.T@local_h)/total.clamp_min(1.e-8)[:,None]
+                local_mass=total/len(index)
             tokens.append(
                 self.token_map(pooled+embedding)*local_mass[:,None]
             )

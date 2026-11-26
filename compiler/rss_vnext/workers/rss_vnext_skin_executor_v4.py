@@ -274,9 +274,7 @@ def execute_rss_vnext_skin_capability_v4(
         "rest_xyz": scene["tessa_candidate_rest_vertices"][0].tolist(),
         "normals_xyz": scene["tessa_candidate_normals"][0].tolist(),
     }
-    if cfg.skin_group_mixture_policy==(
-        "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    ):
+    if cfg.uses_reciprocal_skin:
         # The original raw encoder kept faces in the SCENE CAS but did not
         # pass them into the independent skin replay. For the geodesic
         # decoder, dropping face incidence would silently change MIRA's

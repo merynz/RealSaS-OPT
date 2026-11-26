@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     axis_joint_geometry_v1,surface_bone_segment_geodesic_v1,
     HumanoidReciprocalChainBoneSkinV1,
 )
@@ -84,7 +84,7 @@ def test_no_source_geodesic_can_use_unqualified_seams():
 
 @pytest.mark.parametrize("with_prior",[False,True])
 def test_reciprocal_stream_matches_dense_values_and_gradients(with_prior):
-    from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import _ReciprocalLayer
+    from models.rss_vnext.humanoid_reciprocal_skin_v1 import _ReciprocalLayer
     import math
     import torch.nn.functional as F
 
@@ -126,7 +126,7 @@ def test_reciprocal_stream_matches_dense_values_and_gradients(with_prior):
 
 def test_geodesic_joint_chunks_exactly_replay_full_scipy_result(monkeypatch):
     import scipy.sparse.csgraph as graph
-    import models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 as module
+    import models.rss_vnext.humanoid_reciprocal_skin_v1 as module
     real=graph.dijkstra
     calls=[]
     def capture(*args,**kwargs):
@@ -209,7 +209,7 @@ def test_half_geometry_does_not_quantize_geodesic_probability_cue():
 
 def test_reciprocal_surface_measure_invariant_to_duplicate_quadrature():
     """Splitting one quadrature mass must not change structure readback."""
-    from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import _ReciprocalLayer
+    from models.rss_vnext.humanoid_reciprocal_skin_v1 import _ReciprocalLayer
     torch.manual_seed(23)
     module=_ReciprocalLayer(8,2).double()
     v=torch.randn(4,8,dtype=torch.double,requires_grad=True)

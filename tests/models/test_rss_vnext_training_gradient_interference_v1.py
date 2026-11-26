@@ -259,7 +259,7 @@ def test_opposed_losses_can_be_harmful_or_only_cancel_under_weighted_step():
         "adverse_plain_gradient_descent"] is True
 
 
-def test_production_tailorrig_heads_have_disjoint_gradient_audit_owners():
+def test_production_mechanics_heads_have_disjoint_gradient_audit_owners():
     from models.rss_vnext.training_gradient_interference_v1 import (
         _owner,_selected_owners,RSSvNextGradientCourtPolicyV1,
     )
@@ -271,7 +271,9 @@ def test_production_tailorrig_heads_have_disjoint_gradient_audit_owners():
         "humanoid_label_aware_grounding.query.weight":"AXIS_LABEL_GROUNDING",
         "mira.spatial_decoder.pair_score.0.weight":"MIRA_SPATIAL_DECODER",
         "mira.codec.latent_head.weight":"MIRA_FSQ_CODEC",
-        "mira.tailorrig_hierarchical.bone_scorer.weight":"MIRA_HIERARCHICAL_SKIN",
+        "mira.tailorrig_hierarchical.bone_scorer.weight":"MIRA_HIERARCHICAL_SKIN", # archived weights
+        "mira.reciprocal_skin.bone_scorer.weight":"MIRA_HIERARCHICAL_SKIN",
+        "mira.skeleton_context.fusion.1.weight":"MIRA_SKELETON_CONTEXT",
         "mira.chain_mixture.score.weight":"MIRA_CHAIN_MIXTURE",
         "mesh_face_to_control.weight":"CROSS_EXPERT_BRIDGES",
         "open_pin_vertex.weight":"OPEN_PIN_HEAD",

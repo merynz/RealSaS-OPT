@@ -744,6 +744,33 @@ class RSSvNextStructuralTrainer:
                 p.requires_grad and id(p) in optimizer_ids for p in owner.parameters()
             )):
                 raise ValueError("RSS_VNEXT_PRODUCT_ACTIVE_LOSS_OPTIMIZER_OWNER_MISSING:"+label)
+        # New context parameters must all be optimizer-owned and trainable
+        # when their objective is active. Sparse supervision can legitimately
+        # leave individual group parameters without a gradient on a batch.
+        def require_context_owner(coefficient,owner,label):
+            if coefficient<=0:
+                return
+            params=() if owner is None else tuple(owner.parameters())
+            if not params or any(not p.requires_grad or id(p) not in optimizer_ids for p in params):
+                raise ValueError("RSS_VNEXT_PRODUCT_CONTEXT_OPTIMIZER_OWNER_MISSING:"+label)
+        if model.cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1":
+            weights=product_axis_mira_weights
+            skin_active=max(weights.source_skin,weights.source_skin_kl,
+                weights.source_r3_skin,weights.chain_skin,weights.hard_skin,
+                weights.posed_surface,weights.dynamic_surface,weights.native_rollout_skin,
+                weights.native_rollout_pose)
+            require_context_owner(skin_active,getattr(model.mira,"skeleton_context",None),
+                                    "MIRA_SKELETON_CONTEXT")
+            if weights.axis_program>0:
+                aligner=getattr(model,"humanoid_body_aligner",None)
+                grounder=getattr(model,"humanoid_label_aware_grounding",None)
+                if aligner is not None:
+                    for layer in aligner.layers:
+                        require_context_owner(weights.axis_program,
+                            getattr(layer,"skeleton_context",None),"AXIS_BODY_SKELETON_CONTEXT")
+                if grounder is not None:
+                    require_context_owner(weights.axis_program,
+                        getattr(grounder,"skeleton_context",None),"AXIS_AUX_SKELETON_CONTEXT")
         require_optimizer_owner(product_anchor_face_weight,
                                 getattr(model,"anchor_face_correspondence",None),"SOCKET")
         require_optimizer_owner(product_open_pin_vertex_weight,
@@ -751,7 +778,7 @@ class RSSvNextStructuralTrainer:
         require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
                                 getattr(model.axis,"skin_code_head",None),"AXIS_SKIN_CODE")
         require_optimizer_owner(product_axis_mira_weights.native_rollout_skin,
-                                getattr(model.mira,"tailorrig_hierarchical",None),"MIRA_HIERARCHICAL")
+                                getattr(model.mira,"hierarchical_skin",None),"MIRA_HIERARCHICAL")
         require_optimizer_owner(max(product_axis_mira_weights.native_rollout_pose,
                                     product_axis_mira_weights.native_rollout_skin
                                     if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" else 0.),
@@ -854,7 +881,7 @@ class RSSvNextStructuralTrainer:
             # Prevent bypassing the *live* pilot launcher by constructing
             # RSSvNextStructuralTrainer directly with generic weights.
             # Research/no-owner experiments remain separately testable.
-            from .humanoid_tailorrig_calibration_v1 import (
+            from .humanoid_production_calibration_v1 import (
                 select_humanoid_registered_e_profile_v1,
             )
             pinned_profile=select_humanoid_registered_e_profile_v1(
@@ -876,7 +903,7 @@ class RSSvNextStructuralTrainer:
                 or product_joint_ray_weight!=1.
             ):
                 raise ValueError(
-                    "BUSTED_HUMANOID_V1_DIRECT_E5_STDGEN_BYPASS"
+                    "BUSTED_HUMANOID_V1_DIRECT_E5_VISUAL_OBJECTIVE_BYPASS"
                 )
         if product_axis_mira_weights.chain_skin>0 and not trusted_chain_teacher_registry:
             raise ValueError("RSS_VNEXT_CHAIN_SKIN_REQUIRES_SOURCE_NATIVE_REGISTRY")
@@ -3928,7 +3955,7 @@ class RSSvNextStructuralTrainer:
                 and self.model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
                 aligned=self.model.humanoid_body_aligner(
                     vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,
+                    vertex_features=mesh.local_features,vertex_mass=self.model._surface_conditioning_mass(mesh)[0],
                 )
                 anchor_context_sequence=conditioned_axis_body_prefix_v1(
                     seq,aligned_body_joint_xyz=aligned.aligned_joint_xyz,
@@ -3959,6 +3986,7 @@ class RSSvNextStructuralTrainer:
                     source_qualification_key=batch.source_qualification_key,
                     student_to_native=(None if live_component_court is None
                                        else live_component_court.student_to_native),
+                    material_address_policy=self.model.cfg.material_address_policy,
                 )
             else:
                 qualified = source_qualified_socket_face_loss_v1(
@@ -4585,9 +4613,12 @@ class RSSvNextStructuralTrainer:
                     )
                 ):
                     required.append(("MIRA",self.model.mira))
-                    hierarchy=getattr(self.model.mira,"tailorrig_hierarchical",None)
+                    hierarchy=getattr(self.model.mira,"hierarchical_skin",None)
                     if hierarchy is not None:
                         required.append(("MIRA_HIERARCHICAL_SKIN",hierarchy))
+                    skeleton_context=getattr(self.model.mira,"skeleton_context",None)
+                    if skeleton_context is not None:
+                        required.append(("MIRA_SKELETON_CONTEXT",skeleton_context))
                 if (result.product_axis_mira_parts or {}).get("dynamic") is not None:
                     required.append(("DYNAMIC_REFINEMENT",self.model.dynamic_refine))
                 for loss_key,attribute,label in (

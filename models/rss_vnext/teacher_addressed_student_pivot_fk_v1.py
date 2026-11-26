@@ -14,7 +14,7 @@ import math
 import torch
 from torch import Tensor
 
-from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
+from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
 from models.axis.rig_program_model_v6 import RigTokenKindV6
 

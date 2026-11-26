@@ -31,7 +31,7 @@ OPTIONAL_TEACHERS = frozenset({
     "SOURCE_ANCHOR", "SOURCE_LAYER_CLEARANCE",
     "SOURCE_CONTROL_INTERVENTION", "SOURCE_OPEN_HEM",
     "SOURCE_PIN_SUPPORT",
-    # TailorRig++ supervision is independent of StdGEN/SLR surface roles:
+    # Mechanical supervision is independent of SLR surface roles:
     # all native receipts remain source-qualified and individually optional.
     "HUMANOID_BODY_TEMPLATE", "HUMANOID_BODY_JOINTS",
     "HUMANOID_VERTEX_SEMANTICS", "HUMANOID_AUX_JOINT_LABELS",

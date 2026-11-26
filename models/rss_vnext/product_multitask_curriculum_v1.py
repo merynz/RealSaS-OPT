@@ -65,7 +65,7 @@ class ProductSeededCurriculumV1:
             "AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE",
             "FULL_SHARED_H_FINETUNE",
         ):
-            raise ValueError("RSS_VNEXT_HUMANOID_TAILORRIG_UNSCHEDULED_STAGE_FORBIDDEN")
+            raise ValueError("RSS_VNEXT_HUMANOID_MECHANICS_UNSCHEDULED_STAGE_FORBIDDEN")
         if self.stage == "COMPATIBILITY_UNSCHEDULED":
             return
         if not seeded_mode:

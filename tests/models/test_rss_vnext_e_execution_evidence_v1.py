@@ -91,7 +91,7 @@ def test_e_preflight_rejects_impossible_split_coverage_before_training():
 
 def test_e_preflight_checks_per_asset_native_and_pin_dependencies():
     from models.rss_vnext.product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
-    from models.rss_vnext.humanoid_tailorrig_calibration_v1 import required_humanoid_cohort_truth_families_v1
+    from models.rss_vnext.humanoid_production_calibration_v1 import required_humanoid_cohort_truth_families_v1
     ids,_,_=fixture()
     stage="FULL_SHARED_H_FINETUNE"
     required=required_humanoid_cohort_truth_families_v1(stage)|{"SOURCE_COMPONENT_INVENTORY"}
@@ -173,3 +173,19 @@ def test_measured_native_and_auxiliary_loss_requires_producer_counts():
     assert measured["mechanics.native_authored_pose"]==0.
     assert measured["mechanics.humanoid_aux_joint_owner"]==0.
     assert measured["mechanics.live_mstar_observation_coverage"]==0.
+
+
+def test_qmas_measured_area_partition_is_reported_and_validated():
+    import torch
+    from models.rss_vnext.product_e_execution_evidence_v1 import measured_e_objectives_v1
+    parts={"live_mstar_observation_coverage":torch.tensor(.6),
+           "qmas_no_support_area_fraction":torch.tensor(.1),
+           "qmas_inferred_local_area_fraction":torch.tensor(.6),
+           "qmas_ambiguous_area_fraction":torch.tensor(.2),
+           "qmas_resource_limit_area_fraction":torch.tensor(.1),
+           "qmas_normal_mismatch_area_fraction":torch.tensor(0.)}
+    result=SimpleNamespace(product_native_r3_parts=parts)
+    assert measured_e_objectives_v1(result)["mechanics.qmas_ambiguous_area_fraction"]==pytest.approx(.2)
+    parts["live_mstar_observation_coverage"]=torch.tensor(.8)
+    with pytest.raises(ValueError,match="PARTITION_DRIFT"):
+        measured_e_objectives_v1(result)

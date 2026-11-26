@@ -1,7 +1,7 @@
 import math
 import pytest
 import torch
-from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     chunked_bone_distribution_v1,_ReciprocalLayer,
 )
 

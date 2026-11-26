@@ -89,8 +89,12 @@ class HumanoidBodyAlignmentPredictionV1:
     authority: str = "AXIS_PREDICTED_TEMPLATE_PRESERVING_BODY_ALIGNMENT"
 
 
+from .surface_conditioning_measure_v1 import measure_attention_bias_v1
+from .hierarchical_skeleton_encoder_v1 import HierarchicalSkeletonEncoderV1
+
+
 class _MeshBoneFusion(nn.Module):
-    def __init__(self, dim: int, heads: int) -> None:
+    def __init__(self, dim: int, heads: int, hierarchical: bool = False) -> None:
         super().__init__()
         self.attention_norm = nn.LayerNorm(dim)
         self.mesh_norm = nn.LayerNorm(dim)
@@ -98,16 +102,19 @@ class _MeshBoneFusion(nn.Module):
             dim, heads, batch_first=True, dropout=0.,
         )
         self.graph_norm = nn.LayerNorm(dim)
+        self.skeleton_context = HierarchicalSkeletonEncoderV1(dim,include_groups=False) if hierarchical else None
         self.edge = nn.Sequential(
             nn.Linear(3 * dim, dim), nn.GELU(), nn.Linear(dim, dim)
         )
 
     def forward(
         self, joints: Tensor, mesh: Tensor, parents: tuple[int,...],
+        vertex_mass: Tensor | None = None,
     ) -> Tensor:
         fused, _=self.attention(
             self.attention_norm(joints), self.mesh_norm(mesh),
             self.mesh_norm(mesh), need_weights=False,
+            attn_mask=measure_attention_bias_v1(vertex_mass, joints, mesh, self.attention.num_heads),
         )
         joints=joints+fused
         b,j,d=joints.shape
@@ -131,7 +138,10 @@ class _MeshBoneFusion(nn.Module):
         message=self.edge(torch.cat((
             z, z-parent_features, z-children,
         ),dim=-1))
-        return joints+message
+        joints = joints + message
+        if self.skeleton_context is not None:
+            joints = self.skeleton_context(joints, parents)
+        return joints
 
 
 class HumanoidBodyTemplateAlignerV1(nn.Module):
@@ -141,6 +151,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
         self, *, template: HumanoidBodyTemplateV1,
         vertex_width: int, hidden_width: int,
         heads: int = 4, layers: int = 3,
+        hierarchical: bool = False,
     ) -> None:
         super().__init__()
         template.validate()
@@ -162,7 +173,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
             nn.Linear(hidden_width,hidden_width),
         )
         self.layers=nn.ModuleList([
-            _MeshBoneFusion(hidden_width,heads) for _ in range(layers)
+            _MeshBoneFusion(hidden_width,heads,hierarchical) for _ in range(layers)
         ])
         self.xyz_head=nn.Sequential(
             nn.LayerNorm(hidden_width),nn.Linear(hidden_width,hidden_width),
@@ -178,6 +189,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
 
     def forward(
         self, *, vertex_xyz: Tensor, vertex_features: Tensor,
+        vertex_mass: Tensor | None = None,
     ) -> HumanoidBodyAlignmentPredictionV1:
         if (
             vertex_xyz.ndim!=3 or vertex_xyz.shape[-1]!=3
@@ -202,7 +214,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
         joints=self.template_proj(torch.cat((ref,relative),dim=-1))
         mesh=self.mesh_proj(torch.cat((vertex_xyz,vertex_features),dim=-1))
         for layer in self.layers:
-            joints=layer(joints,mesh,self.template.parents)
+            joints=layer(joints,mesh,self.template.parents,vertex_mass)
         # Bound the aligned joints to AXIS's canonical [-1,1] coord bins.
         aligned=torch.tanh(
             ref+0.4*torch.tanh(self.xyz_head(joints))

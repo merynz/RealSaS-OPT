@@ -96,7 +96,7 @@ class BroadHumanoidTaxonomyReceiptV2:
     body_category_count: int
     auxiliary_category_count: int
     source_labels_qualified: bool = False
-    tailorrig_exact_21_mapping_qualified: bool = False
+    external_taxonomy_mapping_qualified: bool = False
 
 
 def validate_broad_humanoid_v2() -> BroadHumanoidTaxonomyReceiptV2:
@@ -146,13 +146,16 @@ def make_broad_humanoid_config_v2(
         humanoid_body_template_reference_xyz=ROLE_REST_XYZ_V2,
         humanoid_body_template_sha256=receipt.body_role_template_sha256,
         skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION",
-        skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+        skin_group_mixture_policy="HUMANOID_RECIPROCAL_GEODESIC_V1",
         axis_mechanical_part_policy="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
         control_max_seq=max(base.control_max_seq,4096),
         control_max_pointer_entities=max(base.control_max_pointer_entities,1024),
         axis_dense_joint_structure_boost=0.5,
         axis_dense_joint_threshold=64,
         axis_body_role_policy="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
+        surface_conditioning_policy="SURFACE_MEASURE_V1",
+        skeleton_context_policy="JOINT_CHAIN_PART_V1",
+        material_address_policy="QMAS_GEOMETRIC_GATE_V1",
         attachment_face_conditioning_policy="COMPONENT_SLR_V2",
     )
     cfg.validate()

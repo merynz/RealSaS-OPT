@@ -66,7 +66,7 @@ from .humanoid_auxiliary_chain_owner_v1 import (
 from .humanoid_body_template_alignment_v1 import (
     qualified_body_alignment_losses_v1,
 )
-from .humanoid_tailorrig_geodesic_skin_v1 import (
+from .humanoid_reciprocal_skin_v1 import (
     axis_joint_rest_from_sequence_v1,
 )
 
@@ -423,7 +423,7 @@ def product_seeded_axis_mira_objective_v1(
     if getattr(model,"humanoid_body_aligner",None) is not None:
         learned_body_prediction=model.humanoid_body_aligner(
             vertex_xyz=mesh.rest_vertices_iris,
-            vertex_features=mesh.local_features,
+            vertex_features=mesh.local_features,vertex_mass=model._surface_conditioning_mass(mesh)[0],
         )
         model_sequence=(
             conditioned_axis_body_prefix_v1(
@@ -870,8 +870,8 @@ def product_seeded_axis_mira_objective_v1(
             **({"return_causal_hidden":True} if supervise_component_attention else {}),
         )
         geodesic_workspace=None
-        if weights.hard_skin>0 and model.mira.tailorrig_hierarchical is not None:
-            from .humanoid_tailorrig_geodesic_skin_v1 import ExactGeodesicReplayWorkspaceV1
+        if weights.hard_skin>0 and model.mira.hierarchical_skin is not None:
+            from .humanoid_reciprocal_skin_v1 import ExactGeodesicReplayWorkspaceV1
             geodesic_workspace=ExactGeodesicReplayWorkspaceV1()
         skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,
@@ -1071,7 +1071,7 @@ def product_seeded_axis_mira_objective_v1(
             )
             geo_xyz=None
             geo_parents=None
-            if model.mira.tailorrig_hierarchical is not None:
+            if model.mira.hierarchical_skin is not None:
                 position,parents=axis_joint_rest_from_sequence_v1(
                     model_sequence,model.cfg.axis_config(),
                 )

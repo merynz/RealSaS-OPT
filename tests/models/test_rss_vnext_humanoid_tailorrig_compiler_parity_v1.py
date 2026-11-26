@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
+from models.rss_vnext.embedded_mira_decoder_v1 import (
+    encode_embedded_mira_decoder_v1,load_embedded_mira_decoder_v1,
+)
+from models.rss_vnext.model_config_archive_v1 import _digest
+from models.rss_vnext.hierarchical_skin_field_v1 import axis_joint_group_ids_from_cas_events_v1
 
 import pytest
 import torch
@@ -92,6 +98,7 @@ def _fixture(policy="VERTEX_EDGE_V1",hierarchy="LOCAL_JOINT_V1"):
 @pytest.mark.parametrize("policy,hierarchy",[
     ("VERTEX_EDGE_V1","LOCAL_JOINT_V1"),
     ("TRIANGLE_STEINER_V2","LOCAL_JOINT_V1"),
+    ("VERTEX_EDGE_V1","JOINT_CHAIN_PART_V1"),
     ("TRIANGLE_STEINER_V2","JOINT_CHAIN_PART_V1"),
 ])
 def test_model_geodesic_hard_fsq_matches_independent_compiler_from_cas(policy,hierarchy):
@@ -118,3 +125,50 @@ def test_geodesic_replay_rejects_tampered_joint_location():
             checkpoint_sha256="a"*64,inference_evidence_hash="b"*64,
             embedded_decoder_sha256="c"*64,
         )
+
+
+
+@pytest.mark.parametrize("policy",["VERTEX_EDGE_V1","TRIANGLE_STEINER_V2"])
+@pytest.mark.parametrize("hierarchy",["LOCAL_JOINT_V1","JOINT_CHAIN_PART_V1"])
+def test_branched_part_replay_from_serialized_independent_decoder(policy,hierarchy):
+    cfg,net,mesh,dynamic,_=_fixture(policy,hierarchy)
+    # Four causal joints, two overlapping branches in a declared PART.
+    # Root is deliberately UNKNOWN, and K=2 < J=4 exercises sparse support.
+    j=4
+    events=[
+        {"kind":int(K.JOINT),"coord_indices":(128,100,128),"pointer_a":-1},
+        {"kind":int(K.JOINT),"coord_indices":(128,128,128),"pointer_a":0},
+        {"kind":int(K.JOINT),"coord_indices":(95,160,128),"pointer_a":1},
+        {"kind":int(K.JOINT),"coord_indices":(160,160,128),"pointer_a":1},
+        {"kind":int(K.CHAIN),"pointer_a":1,"pointer_b":2,"pointer_c":0},
+        {"kind":int(K.CHAIN),"pointer_a":1,"pointer_b":3,"pointer_c":0},
+    ]
+    ids=torch.arange(j*cfg.skin_tokens_per_joint).reshape(1,j,-1)%cfg.axis_config().skin_vocab_size
+    events.extend({"kind":int(K.SKIN_CODE),"skin_code_id":int(x)} for x in ids.flatten())
+    group=axis_joint_group_ids_from_cas_events_v1(events)
+    assert group.tolist()==[-1,0,0,0]
+    joints,parents=axis_joint_rest_from_cas_events_v1(events,cfg.axis_config())
+    h=torch.randn(1,j,cfg.control_hidden_dim)
+    hard=net.mira.decode_discrete_skin_v1(
+        torch.tensor(mesh["local_features"])[None],torch.tensor(mesh["rest_xyz"])[None],h,ids,
+        vertex_normals=torch.tensor(mesh["normals_xyz"])[None],
+        joint_group_ids=group[None],faces=torch.tensor(mesh["faces"]),
+        joint_xyz=joints[None],joint_parents=torch.tensor(parents)[None])[0]
+    assert bool(((hard>0).sum(-1)<=cfg.skin_max_influences).all())
+    dynamic.update(weights=hard.tolist(),discrete_skin_weights=hard.tolist(),
+                   skin_joint_hidden_states=h[0].tolist())
+    raw=encode_embedded_mira_decoder_v1(net,parent_unified_checkpoint_sha256="a"*64)
+    digest=sha256(raw).hexdigest()
+    decoder,_=load_embedded_mira_decoder_v1(raw,
+        expected_parent_unified_checkpoint_sha256="a"*64,
+        expected_subcheckpoint_sha256=digest,expected_model_config_sha256=_digest(cfg),
+        model_config=cfg)
+    assert decoder is not net.mira
+    assert set(decoder.state_dict())==set(net.mira.state_dict())
+    for key,value in decoder.state_dict().items():
+        torch.testing.assert_close(value,net.mira.state_dict()[key],atol=0,rtol=0)
+    receipt=replay_rss_vnext_discrete_skin_candidate_v1(
+        mesh=mesh,dynamic=dynamic,control_events=events,model_config=cfg,decoder=decoder,
+        checkpoint_sha256="a"*64,inference_evidence_hash="b"*64,embedded_decoder_sha256=digest)
+    assert receipt.dense_weight_max_abs_replay_error<1.e-6
+    assert receipt.joint_count==j and not receipt.canonical_skin_authority

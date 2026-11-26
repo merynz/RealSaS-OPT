@@ -165,7 +165,8 @@ def _dynamic(value: Mapping[str, Any], n: int) -> None:
     _rows(weights, n, None, "RSS_VNEXT_EVIDENCE_SKIN_SHAPE")
     if len({len(row) for row in weights}) != 1:
         _reject("RSS_VNEXT_EVIDENCE_SKIN_JOINT_ORDER_DRIFT")
-    if any(w < -1e-6 or abs(sum(row) - 1.0) > 1e-5 for row in weights for w in row):
+    # Sum each row ONCE. Dense rigs can have hundreds of joint columns.
+    if any(min(row) < -1e-6 or abs(sum(row) - 1.0) > 1e-5 for row in weights):
         _reject("RSS_VNEXT_EVIDENCE_SKIN_SIMPLEX")
     if discrete.issubset(value):
         hard = value["discrete_skin_weights"]
@@ -175,16 +176,17 @@ def _dynamic(value: Mapping[str, Any], n: int) -> None:
         _rows(joints, j, None, "RSS_VNEXT_EVIDENCE_DISCRETE_SKIN_JOINT_STATES")
         if (
             not j or not joints[0] or len({len(row) for row in joints}) != 1
-            or any(w < -1e-6 or abs(sum(row) - 1.) > 1.e-5 for row in hard for w in row)
+            or any(min(row) < -1e-6 or abs(sum(row) - 1.) > 1.e-5 for row in hard)
             or value["soft_to_discrete_parity_qualified"] is not False
         ):
             _reject("RSS_VNEXT_EVIDENCE_DISCRETE_SKIN_AUTHORITY_OR_SIMPLEX")
-        errors = [
-            abs(float(a) - float(b))
-            for soft, hard_row in zip(weights, hard)
-            for a, b in zip(soft, hard_row)
-        ]
-        max_diff, mean_diff = max(errors), sum(errors) / len(errors)
+        # Keep only row-sized temporary errors, not another V x J list.
+        max_diff, total_diff = 0., 0.
+        for soft, hard_row in zip(weights, hard):
+            errors = [abs(float(a) - float(b)) for a,b in zip(soft,hard_row)]
+            max_diff = max(max_diff,max(errors))
+            total_diff += math.fsum(errors)
+        mean_diff = total_diff / (n*j)
         for k, actual in (
             ("soft_to_discrete_max_abs_difference", max_diff),
             ("soft_to_discrete_mean_abs_difference", mean_diff),

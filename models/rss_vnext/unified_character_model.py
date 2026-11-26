@@ -2283,11 +2283,16 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     if mesh.mechanics_local_features is not None
                     else mesh.local_features
                 )
+                # One proposal-local detached distance workspace. The emitted
+                # code forward and independent hard ID decode use identical
+                # geometry; the Compiler still recomputes from its own CAS.
+                replay_workspace=(ExactGeodesicReplayWorkspaceV1()
+                    if self.mira.hierarchical_skin is not None else None)
                 weights, joint_valid, joints = self.mira(
                     mechanics_h, mesh.rest_vertices_iris,
                     control_out["hidden"], control_out["skin_code_logits"], seq,
                     vertex_normals=mesh.normals,faces=mesh.faces,
-                    use_emitted_skin_codes=True,
+                    use_emitted_skin_codes=True,geodesic_workspace=replay_workspace,
                 )
                 result["dynamic_mesh_candidate"] = self.dynamic_refine(mesh, weights, joints)
                 result["joint_valid_mask"] = joint_valid
@@ -2321,6 +2326,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     faces=mesh.faces,
                     joint_xyz=geodesic_xyz,
                     joint_parents=geodesic_parents,
+                    geodesic_workspace=replay_workspace,
                 )
                 if hard_weights.shape != weights.shape:
                     raise RuntimeError("RSS_VNEXT_SKIN_SOFT_DISCRETE_JOINT_DRIFT")

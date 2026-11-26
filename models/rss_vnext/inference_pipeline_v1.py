@@ -39,7 +39,7 @@ from .embedded_mira_decoder_v1 import (
 )
 from .model_config_archive_v1 import (
     encode_rss_vnext_unified_model_config_v1,
-    decode_rss_vnext_unified_model_config_v1,
+    decode_rss_vnext_unified_model_config_v1, matches_model_config_digest_v1,
 )
 from .neural_scene_archive_v1 import (
     SCHEMA as NEURAL_SCENE_SCHEMA,
@@ -645,7 +645,7 @@ def read_compiler_expert_fanout_v1(
         expected_checkpoint_sha256=expected_checkpoint_sha256,
         _carrier_decoder_follows=True,
     )
-    if _unified_config_digest_v1(model_config) != receipt["unified_model_config_sha256"]:
+    if not matches_model_config_digest_v1(model_config,receipt["unified_model_config_sha256"]):
         raise RuntimeError("RSS_VNEXT_RECEIPT_UNIFIED_MODEL_CONFIG_DRIFT")
     return open_rss_vnext_expert_fanout_v1(
         evidence,

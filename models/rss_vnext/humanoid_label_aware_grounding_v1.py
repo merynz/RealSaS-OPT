@@ -32,7 +32,7 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         if hidden_width<1 or heads<1 or hidden_width%heads:
             raise ValueError("HUMANOID_AUX_GROUND_DIM_INVALID")
         self.hidden_width=hidden_width
-        self.skeleton_context = HierarchicalSkeletonEncoderV1(hidden_width) if hierarchical else None
+        self.skeleton_context = HierarchicalSkeletonEncoderV1(hidden_width,include_groups=False) if hierarchical else None
         self.mesh_norm=nn.LayerNorm(hidden_width)
         self.body_norm=nn.LayerNorm(hidden_width)
         self.label_norm=nn.LayerNorm(hidden_width)

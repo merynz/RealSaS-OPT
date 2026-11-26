@@ -25,7 +25,7 @@ from models.axis.rig_program_decode_v6 import AXISV6CodecBinding
 from models.mira.skin_fsq_codec_v6 import MIRA_V6_CODEC_ID
 from .contracts import RSSvNextConfig
 from .inference_checkpoint_v1 import _validated_state
-from .model_config_archive_v1 import _digest as config_sha256
+from .model_config_archive_v1 import _digest as config_sha256, matches_model_config_digest_v1
 from .unified_character_model import (
     RSSvNextSkinCoupler, RSSvNextUnifiedCharacterModel,
 )
@@ -146,7 +146,7 @@ def load_embedded_mira_decoder_v1(
         raise RuntimeError("RSS_VNEXT_EMBEDDED_MIRA_CODEC_DOMAIN_INVALID")
     if (
         type(model_config) is not RSSvNextConfig
-        or config_sha256(model_config) != expected_model_config_sha256
+        or not matches_model_config_digest_v1(model_config,expected_model_config_sha256)
         or payload["codebook_size"] != model_config.axis_config().skin_vocab_size
         or payload["tokens_per_joint"] != model_config.skin_tokens_per_joint
         or payload["skin_decoder_mode"] != model_config.skin_decoder_mode

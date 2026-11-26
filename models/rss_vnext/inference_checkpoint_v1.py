@@ -99,51 +99,30 @@ _GEODESIC_ADDED_CONFIG_DEFAULTS = {"surface_geodesic_policy": "VERTEX_EDGE_V1"}
 _MATERIAL_ADDED_CONFIG_DEFAULTS = {"material_address_policy": "GEOMETRIC_NEAREST_V1"}
 
 
+def _historical_config_defaults_v1():
+    """Cumulative missing fields for exact released historical key sets."""
+    missing={}
+    yield dict(missing)
+    for added in (_MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
+                  _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
+                  _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):
+        missing.update(added)
+        yield dict(missing)
+
+
 def _load_config(value: Any) -> RSSvNextConfig:
     if not isinstance(value, Mapping):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
     payload = dict(value)
     expected={f.name for f in fields(RSSvNextConfig)}
     keys=set(payload)
-    # Accept the exact historical prefixes, never arbitrary missing fields.
-    historical=expected-set(_MATERIAL_ADDED_CONFIG_DEFAULTS)
-    keysets=[historical]
-    for added in (_GEODESIC_ADDED_CONFIG_DEFAULTS,_SKELETON_ADDED_CONFIG_DEFAULTS,
-                  _MEASURE_ADDED_CONFIG_DEFAULTS,_ATTACHMENT_ADDED_CONFIG_DEFAULTS,
-                  _V2_ADDED_CONFIG_DEFAULTS):
-        historical=historical-set(added)
-        keysets.append(historical)
-    if keys in keysets:
-        payload.update(_MATERIAL_ADDED_CONFIG_DEFAULTS)
-        keys=set(payload)
-    before_geo=expected-set(_GEODESIC_ADDED_CONFIG_DEFAULTS)
-    if keys in (before_geo,
-                before_geo-set(_SKELETON_ADDED_CONFIG_DEFAULTS),
-                before_geo-set(_SKELETON_ADDED_CONFIG_DEFAULTS)-set(_MEASURE_ADDED_CONFIG_DEFAULTS),
-                before_geo-set(_SKELETON_ADDED_CONFIG_DEFAULTS)-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
-                before_geo-set(_SKELETON_ADDED_CONFIG_DEFAULTS)-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS)):
-        payload.update(_GEODESIC_ADDED_CONFIG_DEFAULTS)
-        keys=set(payload)
-    before_skeleton=expected-set(_SKELETON_ADDED_CONFIG_DEFAULTS)
-    if keys in (before_skeleton,
-                before_skeleton-set(_MEASURE_ADDED_CONFIG_DEFAULTS),
-                before_skeleton-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
-                before_skeleton-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS)):
-        payload.update(_SKELETON_ADDED_CONFIG_DEFAULTS)
-        keys=set(payload)
-    previous=expected-set(_MEASURE_ADDED_CONFIG_DEFAULTS)
-    if keys in (previous, previous-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
-                previous-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS)):
-        payload.update(_MEASURE_ADDED_CONFIG_DEFAULTS)
-        keys=set(payload)
-    # Historical V2 checkpoints must retain the old parameter layout.
-    # Only two exact known historical key sets may migrate.
-    if keys==expected-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS):
-        payload.update(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)
-    elif keys==expected-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS):
-        payload.update(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)
-        payload.update(_V2_ADDED_CONFIG_DEFAULTS)
-    elif keys!=expected:
+    # Recognize only exact chronological config key sets. No arbitrary
+    # omitted fields, and no silently upgraded architecture policy.
+    for defaults in _historical_config_defaults_v1():
+        if keys==expected-set(defaults):
+            payload.update(defaults)
+            break
+    else:
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
     # JSON sidecars serialize tuple axes as arrays. Normalize only this
     # explicitly typed spatial ABI, preserving every other exact field key.

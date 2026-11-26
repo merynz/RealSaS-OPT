@@ -18,13 +18,14 @@ HIERARCHICAL = "JOINT_CHAIN_PART_V1"
 
 
 class HierarchicalSkeletonEncoderV1(nn.Module):
-    def __init__(self, width: int):
+    def __init__(self, width: int, *, include_groups: bool = True):
         super().__init__()
         if width < 1:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_WIDTH")
         self.width = width
         self.chain_map = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU())
-        self.group_map = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU())
+        self.group_map = (nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU())
+                          if include_groups else None)
         self.fusion = nn.Sequential(nn.LayerNorm(3*width), nn.Linear(3*width, width),
                                     nn.GELU(), nn.Linear(width, width))
         # Small residual initialization; all trainable stages remain reachable.
@@ -52,6 +53,8 @@ class HierarchicalSkeletonEncoderV1(nn.Module):
         chain_context = chain_context / incidence[None,:,None]
         group_context = torch.zeros_like(joints)
         if group_ids is not None:
+            if self.group_map is None:
+                raise ValueError("RSS_VNEXT_SKELETON_GROUP_CONTEXT_DISABLED")
             if (group_ids.shape != (j,) or group_ids.dtype != torch.long
                     or group_ids.device != joints.device or bool((group_ids < -1).any())):
                 raise ValueError("RSS_VNEXT_SKELETON_GROUP_DOMAIN")

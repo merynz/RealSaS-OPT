@@ -102,7 +102,7 @@ class _MeshBoneFusion(nn.Module):
             dim, heads, batch_first=True, dropout=0.,
         )
         self.graph_norm = nn.LayerNorm(dim)
-        self.skeleton_context = HierarchicalSkeletonEncoderV1(dim) if hierarchical else None
+        self.skeleton_context = HierarchicalSkeletonEncoderV1(dim,include_groups=False) if hierarchical else None
         self.edge = nn.Sequential(
             nn.Linear(3 * dim, dim), nn.GELU(), nn.Linear(dim, dim)
         )

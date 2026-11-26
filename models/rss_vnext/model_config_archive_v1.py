@@ -15,10 +15,7 @@ import json
 from typing import Any
 
 from .contracts import RSSvNextConfig
-from .inference_checkpoint_v1 import (
-    _load_config, _V2_ADDED_CONFIG_DEFAULTS, _ATTACHMENT_ADDED_CONFIG_DEFAULTS,
-    _MEASURE_ADDED_CONFIG_DEFAULTS, _SKELETON_ADDED_CONFIG_DEFAULTS,
-)
+from .inference_checkpoint_v1 import _load_config, _historical_config_defaults_v1
 
 SCHEMA = "RealSaS.RSSvNext.UnifiedModelConfigArtifact.v1"
 MAX_BYTES = 64 * 1024
@@ -28,6 +25,27 @@ def _digest(cfg: RSSvNextConfig) -> str:
     return sha256(json.dumps(
         asdict(cfg), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("utf8")).hexdigest()
+
+
+def matches_model_config_digest_v1(cfg: RSSvNextConfig, expected: str) -> bool:
+    """Match current config or an exact historical default-only projection.
+
+    A migrated legacy config may be compared to its immutable original CAS
+    identity. Nondefault new policies can NEVER be erased to match old bytes.
+    New exports always use the full current config digest.
+    """
+    if type(cfg) is not RSSvNextConfig or not _sha(expected):
+        return False
+    payload=asdict(cfg)
+    for missing in _historical_config_defaults_v1():
+        if any(payload.get(k)!=v for k,v in missing.items()):
+            continue
+        raw={k:v for k,v in payload.items() if k not in missing}
+        digest=sha256(json.dumps(raw,sort_keys=True,separators=(",",":"),
+            ensure_ascii=True).encode("utf8")).hexdigest()
+        if digest==expected:
+            return True
+    return False
 
 
 def _sha(value: Any) -> bool:

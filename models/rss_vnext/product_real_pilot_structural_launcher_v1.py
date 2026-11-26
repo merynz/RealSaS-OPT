@@ -37,7 +37,7 @@ from .product_seeded_phase_ownership_v1 import (
     ProductSeededPhaseOwnerPolicyV1, PHASES,
 )
 from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
-from .humanoid_tailorrig_calibration_v1 import (
+from .humanoid_production_calibration_v1 import (
     qualify_humanoid_production_e_launch_v1,
     select_humanoid_mode_from_checkpoint_v1,
 )

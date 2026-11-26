@@ -854,7 +854,7 @@ class RSSvNextStructuralTrainer:
             # Prevent bypassing the *live* pilot launcher by constructing
             # RSSvNextStructuralTrainer directly with generic weights.
             # Research/no-owner experiments remain separately testable.
-            from .humanoid_tailorrig_calibration_v1 import (
+            from .humanoid_production_calibration_v1 import (
                 select_humanoid_registered_e_profile_v1,
             )
             pinned_profile=select_humanoid_registered_e_profile_v1(

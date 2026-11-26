@@ -10,7 +10,7 @@ from models.rss_vnext.humanoid_body_template_alignment_v1 import (
 from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
     humanoid_taxonomy_sha256_v1,
 )
-from models.rss_vnext.humanoid_tailorrig_calibration_v1 import (
+from models.rss_vnext.humanoid_production_calibration_v1 import (
     PRODUCTION_E_PROFILE,
     qualify_humanoid_production_e_launch_v1,
     required_humanoid_cohort_truth_families_v1,
@@ -251,7 +251,7 @@ def test_real_pilot_hybrid_native_field_activated_only_with_external_registry():
 
 
 def test_hybrid_launcher_and_direct_trainer_gate_pin_same_profile_identity():
-    from models.rss_vnext.humanoid_tailorrig_calibration_v1 import (
+    from models.rss_vnext.humanoid_production_calibration_v1 import (
         select_humanoid_registered_e_profile_v1)
     from models.rss_vnext.native_source_skin_field_v1 import SCHEMA,ADMISSION
     cfg=_config()
@@ -269,3 +269,14 @@ def test_hybrid_launcher_and_direct_trainer_gate_pin_same_profile_identity():
     direct=select_humanoid_registered_e_profile_v1(cfg,stage,native_skin_registry=registry)
     assert direct.axis_mira==kw["product_axis_mira_weights"]
     assert direct.policy_sha256==profile.policy_sha256
+
+
+def test_current_busted_calibration_uses_neutral_identity_and_preserves_weights():
+    from models.rss_vnext.humanoid_production_calibration_v1 import select_humanoid_production_e_profile_v1
+    stage="FULL_SHARED_H_FINETUNE"
+    legacy=select_humanoid_production_e_profile_v1(_config(),stage)
+    current=select_humanoid_production_e_profile_v1(
+        replace(_config(),skin_group_mixture_policy="HUMANOID_RECIPROCAL_GEODESIC_V1"),stage)
+    assert current.stage_name=="JOINT_SHARED_FINETUNE"
+    assert current.axis_mira==legacy.axis_mira
+    assert current.policy_sha256!=legacy.policy_sha256

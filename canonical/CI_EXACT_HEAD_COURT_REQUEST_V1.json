@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr693-regression-4",
-  "pr_number": 693,
-  "purpose": "Full exact-head regression after append-only native source inventory seal V22; no deployment or product authority.",
+  "request_id": "rss-vnext-pr695-mstar-regression-1",
+  "pr_number": 695,
+  "purpose": "Full exact-head regression of accumulated Mstar integration; CPU and native regression only; no deployment or product authority.",
   "admission_granted": false
 }

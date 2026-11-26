@@ -21,7 +21,8 @@ from compiler.realsas_compiler_core.rss_vnext_discrete_skin_replay_v1 import (
     replay_rss_vnext_discrete_skin_candidate_v1,
 )
 from compiler.realsas_compiler_core.types import QualificationError
-from models.axis.rig_program_model_v6 import RigTokenKindV6 as K
+from models.axis.rig_program_model_v6 import RigTokenKindV6 as K, AXISSequenceV6, RigProgramEventV6
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import ExactGeodesicReplayWorkspaceV1
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,7 @@ def deterministic_cpu():
     torch.set_num_threads(1)
 
 
-def _fixture(policy="VERTEX_EDGE_V1",hierarchy="LOCAL_JOINT_V1"):
+def _fixture(policy="VERTEX_EDGE_V1",hierarchy="LOCAL_JOINT_V1",mode="DOT_PRODUCT_BASELINE"):
     cfg=replace(
         RSSvNextConfig.tiny_for_test(),
         skin_group_mixture_policy=("HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
@@ -38,6 +39,7 @@ def _fixture(policy="VERTEX_EDGE_V1",hierarchy="LOCAL_JOINT_V1"):
         surface_geodesic_policy=policy,
         skeleton_context_policy=hierarchy,
         skin_max_influences=2,
+        skin_decoder_mode=mode,
     )
     net=RSSvNextUnifiedCharacterModel(
         cfg,vision_encoder=RSSvNextPatchEncoderForTests(
@@ -131,7 +133,7 @@ def test_geodesic_replay_rejects_tampered_joint_location():
 @pytest.mark.parametrize("policy",["VERTEX_EDGE_V1","TRIANGLE_STEINER_V2"])
 @pytest.mark.parametrize("hierarchy",["LOCAL_JOINT_V1","JOINT_CHAIN_PART_V1"])
 def test_branched_part_replay_from_serialized_independent_decoder(policy,hierarchy):
-    cfg,net,mesh,dynamic,_=_fixture(policy,hierarchy)
+    cfg,net,mesh,dynamic,_=_fixture(policy,hierarchy,mode="POINT_QUERY_CROSS_ATTENTION")
     # Four causal joints, two overlapping branches in a declared PART.
     # Root is deliberately UNKNOWN, and K=2 < J=4 exercises sparse support.
     j=4
@@ -148,12 +150,41 @@ def test_branched_part_replay_from_serialized_independent_decoder(policy,hierarc
     group=axis_joint_group_ids_from_cas_events_v1(events)
     assert group.tolist()==[-1,0,0,0]
     joints,parents=axis_joint_rest_from_cas_events_v1(events,cfg.axis_config())
-    h=torch.randn(1,j,cfg.control_hidden_dim)
+    # Exercise the actual MIRA causal forward, not just decode twice.
+    # Synthetic AXIS hidden/logits are intentional; this is not a generator test.
+    source_events=[RigProgramEventV6(K.BOS)]
+    for event in events:
+        row=dict(event)
+        kind=K(row.pop("kind"))
+        source_events.append(RigProgramEventV6(kind,**row))
+    seq=AXISSequenceV6.from_events(source_events,device=torch.device("cpu"))
+    hidden=torch.randn(1,seq.kind_ids.shape[1],cfg.control_hidden_dim)
+    logits=torch.zeros(1,seq.kind_ids.shape[1],cfg.axis_config().skin_vocab_size)
+    jp=torch.where(seq.kind_ids[0]==int(K.JOINT))[0]
+    sp=torch.where(seq.kind_ids[0]==int(K.SKIN_CODE))[0]
+    logits[0,sp-1,ids.flatten()]=10.
+    h=hidden[:,jp-1]
+    feat=torch.tensor(mesh["local_features"])[None]
+    xyz=torch.tensor(mesh["rest_xyz"])[None]
+    normals=torch.tensor(mesh["normals_xyz"])[None]
+    faces=torch.tensor(mesh["faces"])
+    workspace=ExactGeodesicReplayWorkspaceV1()
+    emitted,valid,joint_h=net.mira(feat,xyz,hidden,logits,seq,
+        vertex_normals=normals,faces=faces,use_emitted_skin_codes=True,
+        geodesic_workspace=workspace)
+    predicted,_,_=net.mira(feat,xyz,hidden,logits,seq,
+        vertex_normals=normals,faces=faces,use_emitted_skin_codes=False,
+        geodesic_workspace=workspace)
+    torch.testing.assert_close(joint_h,h,atol=0.,rtol=0.)
+    assert bool(valid.all())
     hard=net.mira.decode_discrete_skin_v1(
         torch.tensor(mesh["local_features"])[None],torch.tensor(mesh["rest_xyz"])[None],h,ids,
         vertex_normals=torch.tensor(mesh["normals_xyz"])[None],
         joint_group_ids=group[None],faces=torch.tensor(mesh["faces"]),
-        joint_xyz=joints[None],joint_parents=torch.tensor(parents)[None])[0]
+        joint_xyz=joints[None],joint_parents=torch.tensor(parents)[None],
+        geodesic_workspace=workspace)[0]
+    torch.testing.assert_close(emitted[0],hard,atol=1.e-6,rtol=0.)
+    torch.testing.assert_close(predicted[0],hard,atol=1.e-6,rtol=0.)
     assert bool(((hard>0).sum(-1)<=cfg.skin_max_influences).all())
     dynamic.update(weights=hard.tolist(),discrete_skin_weights=hard.tolist(),
                    skin_joint_hidden_states=h[0].tolist())

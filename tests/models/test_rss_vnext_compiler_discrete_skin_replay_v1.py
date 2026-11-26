@@ -122,3 +122,25 @@ def test_compiler_refuses_soft_only_and_missing_joint_event():
     wrong = [event for event in events if event["kind"] != int(RigTokenKindV6.JOINT)]
     with pytest.raises(QualificationError, match="JOINT_ORDER_DRIFT"):
         _replay(net, cfg, mesh, dynamic, wrong)
+
+
+@pytest.mark.parametrize("bad",["nan","wrong_shape","bad_simplex"])
+def test_replay_rejects_invalid_decoder_output_without_nan_pass(monkeypatch,bad):
+    net,cfg,mesh,dynamic,events=_source("DOT_PRODUCT_BASELINE")
+    hard=torch.tensor(dynamic["discrete_skin_weights"])[None]
+    if bad=="nan":
+        hard[0,0,0]=float("nan")
+    elif bad=="wrong_shape":
+        hard=hard[:,:1,:]
+    else:
+        hard=hard*2.
+    monkeypatch.setattr(net.mira,"decode_discrete_skin_v1",lambda *args,**kwargs:hard)
+    with pytest.raises(QualificationError,match="OUTPUT_DOMAIN_DRIFT"):
+        _replay(net,cfg,mesh,dynamic,events)
+
+
+def test_replay_checks_hidden_cardinality_before_decoder():
+    net,cfg,mesh,dynamic,events=_source("DOT_PRODUCT_BASELINE")
+    dynamic["skin_joint_hidden_states"]=[row[:-1] for row in dynamic["skin_joint_hidden_states"]]
+    with pytest.raises(QualificationError,match="JOINT_HIDDEN_ADDRESS_DRIFT"):
+        _replay(net,cfg,mesh,dynamic,events)

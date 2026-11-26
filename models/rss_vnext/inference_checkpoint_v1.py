@@ -96,12 +96,26 @@ _SKELETON_ADDED_CONFIG_DEFAULTS = {"skeleton_context_policy": "LOCAL_JOINT_V1"}
 _GEODESIC_ADDED_CONFIG_DEFAULTS = {"surface_geodesic_policy": "VERTEX_EDGE_V1"}
 
 
+_MATERIAL_ADDED_CONFIG_DEFAULTS = {"material_address_policy": "GEOMETRIC_NEAREST_V1"}
+
+
 def _load_config(value: Any) -> RSSvNextConfig:
     if not isinstance(value, Mapping):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
     payload = dict(value)
     expected={f.name for f in fields(RSSvNextConfig)}
     keys=set(payload)
+    # Accept the exact historical prefixes, never arbitrary missing fields.
+    historical=expected-set(_MATERIAL_ADDED_CONFIG_DEFAULTS)
+    keysets=[historical]
+    for added in (_GEODESIC_ADDED_CONFIG_DEFAULTS,_SKELETON_ADDED_CONFIG_DEFAULTS,
+                  _MEASURE_ADDED_CONFIG_DEFAULTS,_ATTACHMENT_ADDED_CONFIG_DEFAULTS,
+                  _V2_ADDED_CONFIG_DEFAULTS):
+        historical=historical-set(added)
+        keysets.append(historical)
+    if keys in keysets:
+        payload.update(_MATERIAL_ADDED_CONFIG_DEFAULTS)
+        keys=set(payload)
     before_geo=expected-set(_GEODESIC_ADDED_CONFIG_DEFAULTS)
     if keys in (before_geo,
                 before_geo-set(_SKELETON_ADDED_CONFIG_DEFAULTS),

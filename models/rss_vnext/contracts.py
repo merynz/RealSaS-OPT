@@ -75,6 +75,7 @@ class RSSvNextConfig:
     skeleton_context_policy: str = "LOCAL_JOINT_V1"
     # Candidate solver is explicitly selected until real-rig cost/parity admission.
     surface_geodesic_policy: str = "VERTEX_EDGE_V1"
+    material_address_policy: str = "GEOMETRIC_NEAREST_V1"
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -199,6 +200,8 @@ class RSSvNextConfig:
             or not 2 <= self.axis_dense_joint_threshold <= 4096
         ):
             raise ValueError("RSS_VNEXT_AXIS_DENSE_CURRICULUM_POLICY_INVALID")
+        if self.material_address_policy not in ("GEOMETRIC_NEAREST_V1","QMAS_GEOMETRIC_GATE_V1"):
+            raise ValueError("RSS_VNEXT_MATERIAL_ADDRESS_POLICY_INVALID")
         if self.surface_geodesic_policy not in ("VERTEX_EDGE_V1", "TRIANGLE_STEINER_V2"):
             raise ValueError("RSS_VNEXT_SURFACE_GEODESIC_POLICY_INVALID")
         if self.surface_geodesic_policy != "VERTEX_EDGE_V1" and not self.uses_reciprocal_skin:

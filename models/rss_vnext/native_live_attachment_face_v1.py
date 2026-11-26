@@ -34,7 +34,8 @@ class LiveNativeSocketLossV1:
 
 def live_native_socket_loss_v1(*,output,mesh,sequence,witness,source_face_targets,
         source_face_mask,receipt:Mapping,source_asset_sha256,dataset_manifest_sha256,
-        source_qualification_key,student_to_native)->LiveNativeSocketLossV1:
+        source_qualification_key,student_to_native,
+        material_address_policy="GEOMETRIC_NEAREST_V1")->LiveNativeSocketLossV1:
     if not isinstance(witness,NativeFaceLayerSamplesV1) or not isinstance(
         output,RSSvNextSocketFaceNeuralOutputV1):
         raise ValueError("RSS_VNEXT_NATIVE_SOCKET_WITNESS_REQUIRED")
@@ -101,6 +102,7 @@ def live_native_socket_loss_v1(*,output,mesh,sequence,witness,source_face_target
                     source_xyz=tri.mean(1),source_normals=normals,
                     source_components=witness.face_component_ids[ids],
                     student_to_native=student_to_native,
+                    policy=material_address_policy,address_scope="FACE",
                     source_span=float((witness.vertices.amax(0)-witness.vertices.amin(0)).norm()),
                 )
                 rr=rows[support.accepted]

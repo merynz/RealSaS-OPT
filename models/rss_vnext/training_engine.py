@@ -3959,6 +3959,7 @@ class RSSvNextStructuralTrainer:
                     source_qualification_key=batch.source_qualification_key,
                     student_to_native=(None if live_component_court is None
                                        else live_component_court.student_to_native),
+                    material_address_policy=self.model.cfg.material_address_policy,
                 )
             else:
                 qualified = source_qualified_socket_face_loss_v1(

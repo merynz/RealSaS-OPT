@@ -623,10 +623,16 @@ def _native_indexed_mira_skin_loss_v1(
             source_xyz=source_points,source_normals=source_normals,
             source_components=w.face_component_ids[face_ids],
             student_to_native=live_component_court.student_to_native,
+            policy=model.cfg.material_address_policy,
             source_span=float((w.vertices.max(0).values-w.vertices.min(0).values).norm().item()),
         )
         coverage=mass[support.accepted].sum()/mass.sum()
         extra["live_mstar_observation_coverage"]=coverage
+        if support.address_status is not None:
+            from .qualified_material_address_v1 import MaterialAddressStatusV1 as AddressStatus
+            for label in AddressStatus:
+                extra["qmas_"+label.name.lower()+"_area_fraction"]=(
+                    mass[support.address_status==int(label)].sum()/mass.sum())
         if bool(coverage>0):
             current,valid,_=model.mira(
                 m.mechanics_local_features,m.rest_vertices_iris,

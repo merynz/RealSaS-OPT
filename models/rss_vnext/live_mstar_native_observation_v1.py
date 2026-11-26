@@ -12,19 +12,27 @@ import numpy as np
 import torch
 from torch import Tensor
 from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
+from .qualified_material_address_v1 import (
+    LEGACY,QMAS,MaterialAddressStatusV1,MaterialProjectionBudgetV1,
+    infer_material_addresses_v1,
+)
 
 @dataclass(frozen=True)
 class LiveMStarObservationV1:
     candidate_face_ids:Tensor
     barycentric:Tensor
     accepted:Tensor
+    # A local geometric inference is never a verified material address.
+    address_status:Tensor | None = None
 
 @torch.no_grad()
 def propose_live_mstar_observation_v1(*,candidate_xyz,candidate_faces,
         candidate_face_components,source_xyz,source_normals,source_components,
-        student_to_native,max_distance_ratio=.02,min_normal_dot=.5,source_span):
+        student_to_native,max_distance_ratio=.02,min_normal_dot=.5,source_span,
+        policy=LEGACY,address_scope="SURFACE"):
     import trimesh
-    if (candidate_xyz.ndim!=2 or candidate_xyz.shape[-1]!=3
+    if (policy not in (LEGACY,QMAS) or address_scope not in ("SURFACE","FACE")
+        or candidate_xyz.ndim!=2 or candidate_xyz.shape[-1]!=3
         or candidate_faces.ndim!=2 or candidate_faces.shape[-1]!=3
         or candidate_faces.dtype!=torch.long or not len(candidate_faces)
         or candidate_face_components.shape!=(len(candidate_faces),)
@@ -52,10 +60,23 @@ def propose_live_mstar_observation_v1(*,candidate_xyz,candidate_faces,
     sc=source_components.cpu().numpy()
     ids=np.full(len(x),-1,dtype=np.int64)
     bary=np.zeros((len(x),3),dtype=np.float64)
+    status=np.full(len(x),MaterialAddressStatusV1.NO_SUPPORT,dtype=np.int64)
+    budget=MaterialProjectionBudgetV1()
     for student,native in enumerate(student_to_native):
         rows=np.flatnonzero(sc==native)
         face_ids=np.flatnonzero(c==student)
         if not len(rows):
+            continue
+        if policy==QMAS:
+            local,bc,reason=infer_material_addresses_v1(
+                vertices=v,faces=f[face_ids],points=x[rows],normals=n[rows],
+                distance_limit=source_span*max_distance_ratio,min_normal_dot=min_normal_dot,
+                source_span=source_span,scope=address_scope,budget=budget,
+            )
+            status[rows]=reason
+            keep=local>=0
+            ids[rows[keep]]=face_ids[local[keep]]
+            bary[rows[keep]]=bc[keep]
             continue
         mesh=trimesh.Trimesh(vertices=v,faces=f[face_ids],process=False)
         finder=(trimesh.proximity.closest_point_naive if len(face_ids)<=128
@@ -84,6 +105,7 @@ def propose_live_mstar_observation_v1(*,candidate_xyz,candidate_faces,
         torch.as_tensor(ids,device=device),
         torch.as_tensor(bary,device=device,dtype=candidate_xyz.dtype),
         torch.as_tensor(ids>=0,device=device),
+        torch.as_tensor(status,device=device) if policy==QMAS else None,
     )
 
 def live_mstar_skin_observation_loss_v1(*,support,candidate_faces,

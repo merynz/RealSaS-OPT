@@ -155,6 +155,7 @@ def make_broad_humanoid_config_v2(
         axis_body_role_policy="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
         surface_conditioning_policy="SURFACE_MEASURE_V1",
         skeleton_context_policy="JOINT_CHAIN_PART_V1",
+        material_address_policy="QMAS_GEOMETRIC_GATE_V1",
         attachment_face_conditioning_policy="COMPONENT_SLR_V2",
     )
     cfg.validate()

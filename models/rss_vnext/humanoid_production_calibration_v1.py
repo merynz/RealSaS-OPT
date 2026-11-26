@@ -245,7 +245,7 @@ PRODUCTION_E_PROFILE={
 
 
 def select_humanoid_production_e_profile_v1(config,stage:str):
-    """Fail closed if the *actual* D->E runner is not TailorRig++.
+    """Fail closed if the actual D->E runner lacks the humanoid production architecture.
 
     An inert calibration dataclass plus green unit tests cannot launch the
     intended system. The complete pretrained C/D network must have the
@@ -273,7 +273,7 @@ def select_humanoid_production_e_profile_v1(config,stage:str):
         or not config.uses_reciprocal_skin
         or config.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
     ):
-        raise ValueError("BUSTED_HUMANOID_V1_TAILORRIG_ARCHITECTURE_UNSELECTED")
+        raise ValueError("BUSTED_HUMANOID_V1_RECIPROCAL_SKIN_ARCHITECTURE_UNSELECTED")
     if stage in EARLY_PRODUCTION_E_PROFILE:
         result=HumanoidProductionCalibrationV1(
             EARLY_PRODUCTION_E_PROFILE[stage],stage,
@@ -443,7 +443,7 @@ def qualify_humanoid_production_e_launch_v1(
             existing=configured.get(name,expected)
             if existing!=expected:
                 raise ValueError(
-                    "BUSTED_STDGEN_TAILORRIG_JOINT_PROFILE_DRIFT:"+name
+                    "BUSTED_SHARED_JOINT_PROFILE_DRIFT:"+name
                 )
             configured[name]=expected
         # Optional source-native mechanics/graphics work is CONDITALLY

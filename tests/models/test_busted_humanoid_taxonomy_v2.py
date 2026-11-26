@@ -198,8 +198,15 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     from models.rss_vnext.inference_checkpoint_v1 import _load_config
     current=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     raw=asdict(current)
-    del raw["attachment_face_conditioning_policy"]
+    raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
+    for key in ("attachment_face_conditioning_policy","surface_conditioning_policy",
+                "skeleton_context_policy","surface_geodesic_policy","material_address_policy"):
+        del raw[key]
     old=_load_config(raw)
+    assert old.skeleton_context_policy=="LOCAL_JOINT_V1"
+    assert old.surface_conditioning_policy=="TOKEN_COUNT_V1"
+    assert old.material_address_policy=="GEOMETRIC_NEAREST_V1"
+    assert old.surface_geodesic_policy=="VERTEX_EDGE_V1"
     assert old.attachment_face_conditioning_policy=="FACE_ONLY_V1"
     model=RSSvNextUnifiedCharacterModel(old,vision_encoder=RSSvNextPatchEncoderForTests(old.iris.image_token_dim))
     assert model.anchor_face_correspondence.component_semantic_context is None

@@ -4589,6 +4589,9 @@ class RSSvNextStructuralTrainer:
                     hierarchy=getattr(self.model.mira,"hierarchical_skin",None)
                     if hierarchy is not None:
                         required.append(("MIRA_HIERARCHICAL_SKIN",hierarchy))
+                    skeleton_context=getattr(self.model.mira,"skeleton_context",None)
+                    if skeleton_context is not None:
+                        required.append(("MIRA_SKELETON_CONTEXT",skeleton_context))
                 if (result.product_axis_mira_parts or {}).get("dynamic") is not None:
                     required.append(("DYNAMIC_REFINEMENT",self.model.dynamic_refine))
                 for loss_key,attribute,label in (

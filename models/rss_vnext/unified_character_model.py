@@ -241,7 +241,7 @@ from .sparse_skin_support_v1 import sparse_skin_support_v1
 from .hierarchical_skin_field_v1 import (
     RSSvNextLearnedChainMixtureV1, axis_joint_group_ids_v1,
 )
-from .humanoid_tailorrig_geodesic_skin_v1 import (
+from .humanoid_reciprocal_skin_v1 import (
     HumanoidReciprocalChainBoneSkinV1,
     axis_joint_geometry_v1,
     surface_bone_segment_geodesic_v1,

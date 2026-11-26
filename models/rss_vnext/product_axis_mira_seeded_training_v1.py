@@ -66,7 +66,7 @@ from .humanoid_auxiliary_chain_owner_v1 import (
 from .humanoid_body_template_alignment_v1 import (
     qualified_body_alignment_losses_v1,
 )
-from .humanoid_tailorrig_geodesic_skin_v1 import (
+from .humanoid_reciprocal_skin_v1 import (
     axis_joint_rest_from_sequence_v1,
 )
 
@@ -871,7 +871,7 @@ def product_seeded_axis_mira_objective_v1(
         )
         geodesic_workspace=None
         if weights.hard_skin>0 and model.mira.hierarchical_skin is not None:
-            from .humanoid_tailorrig_geodesic_skin_v1 import ExactGeodesicReplayWorkspaceV1
+            from .humanoid_reciprocal_skin_v1 import ExactGeodesicReplayWorkspaceV1
             geodesic_workspace=ExactGeodesicReplayWorkspaceV1()
         skin_output=model.mira(
             mesh.mechanics_local_features,mesh.rest_vertices_iris,

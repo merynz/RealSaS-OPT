@@ -10,7 +10,7 @@ import math
 import torch
 from torch import Tensor
 from models.axis.rig_program_model_v6 import RigTokenKindV6
-from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
+from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 from .axis_rollout_skin_correspondence_v1 import rollout_skin_column_view_v1
 
 

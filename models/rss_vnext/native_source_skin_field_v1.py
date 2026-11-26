@@ -539,7 +539,7 @@ def _native_indexed_mira_skin_loss_v1(
     kl=(mass*(gt*(gt.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
     l1=surface_skin_smooth_l1_v1(q,gt,mass[None])
     from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
-    from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
+    from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
     probe_seq=axis_teacher_sequence if native_probe_sequence is None else native_probe_sequence
     pivots,parents=axis_joint_rest_from_sequence_v1(probe_seq,model.axis.config)
     chain,deform=native_indexed_chain_deformation_v1(

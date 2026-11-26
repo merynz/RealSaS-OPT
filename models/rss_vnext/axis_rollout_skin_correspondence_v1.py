@@ -12,7 +12,7 @@ import math
 import torch
 from torch import Tensor
 from models.axis.rig_program_model_v6 import AXISSequenceV6, RigTokenKindV6
-from .humanoid_tailorrig_geodesic_skin_v1 import axis_joint_rest_from_sequence_v1
+from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 
 
 @dataclass(frozen=True)

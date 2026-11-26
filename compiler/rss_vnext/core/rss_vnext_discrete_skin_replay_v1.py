@@ -26,7 +26,7 @@ from models.rss_vnext.unified_character_model import RSSvNextSkinCoupler
 from models.rss_vnext.hierarchical_skin_field_v1 import (
     axis_joint_group_ids_from_cas_events_v1,
 )
-from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     axis_joint_rest_from_cas_events_v1,
 )
 

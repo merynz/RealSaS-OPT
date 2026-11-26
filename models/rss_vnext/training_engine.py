@@ -903,7 +903,7 @@ class RSSvNextStructuralTrainer:
                 or product_joint_ray_weight!=1.
             ):
                 raise ValueError(
-                    "BUSTED_HUMANOID_V1_DIRECT_E5_STDGEN_BYPASS"
+                    "BUSTED_HUMANOID_V1_DIRECT_E5_VISUAL_OBJECTIVE_BYPASS"
                 )
         if product_axis_mira_weights.chain_skin>0 and not trusted_chain_teacher_registry:
             raise ValueError("RSS_VNEXT_CHAIN_SKIN_REQUIRES_SOURCE_NATIVE_REGISTRY")

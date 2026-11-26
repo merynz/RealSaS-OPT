@@ -160,19 +160,19 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     faces=None
     if model_config.uses_reciprocal_skin:
         if "faces" not in mesh:
-            raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_FACES_REQUIRED")
+            raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_FACES_REQUIRED")
         if any(
             type(face) not in (list,tuple) or len(face)!=3
             or any(type(i) is not int or not 0<=i<n for i in face)
             for face in mesh["faces"]
         ):
-            raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_FACE_INDEX_DRIFT")
+            raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_FACE_INDEX_DRIFT")
         faces=torch.tensor(mesh["faces"],dtype=torch.long)
         geodesic_joint_xyz,parents=axis_joint_rest_from_cas_events_v1(
             control_events,model_config.axis_config(),
         )
         if geodesic_joint_xyz.shape!=(j,3):
-            raise QualificationError("RSS_VNEXT_TAILORRIG_COMPILER_JOINT_ORDER")
+            raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_JOINT_ORDER")
         geodesic_joint_xyz=geodesic_joint_xyz[None]
         geodesic_joint_parents=torch.tensor(
             parents,dtype=torch.long,

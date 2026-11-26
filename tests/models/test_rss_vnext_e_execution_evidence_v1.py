@@ -91,7 +91,7 @@ def test_e_preflight_rejects_impossible_split_coverage_before_training():
 
 def test_e_preflight_checks_per_asset_native_and_pin_dependencies():
     from models.rss_vnext.product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
-    from models.rss_vnext.humanoid_tailorrig_calibration_v1 import required_humanoid_cohort_truth_families_v1
+    from models.rss_vnext.humanoid_production_calibration_v1 import required_humanoid_cohort_truth_families_v1
     ids,_,_=fixture()
     stage="FULL_SHARED_H_FINETUNE"
     required=required_humanoid_cohort_truth_families_v1(stage)|{"SOURCE_COMPONENT_INVENTORY"}

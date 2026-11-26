@@ -27,7 +27,7 @@ def test_v2_has_four_slr_roles_but_independent_22_mechanical_labels():
     assert "extra_limb" in AUX_V2
     assert "wing" not in SLR_ROLES_V2
     assert receipt.source_labels_qualified is False
-    assert receipt.tailorrig_exact_21_mapping_qualified is False
+    assert receipt.external_taxonomy_mapping_qualified is False
     assert receipt.mechanical_taxonomy_sha256==humanoid_taxonomy_sha256_v1(
         LABELS_V2,KINDS_V2,
     )
@@ -68,12 +68,12 @@ def test_bad_source_or_checkpoint_taxonomy_detected():
         replace(cfg,axis_body_role_policy="UNREVIEWED_THIRD_DECODER").validate()
 
 
-def test_busted_v2_is_not_claimed_as_exact_published_tailorrig_labels():
+def test_busted_v2_does_not_claim_external_taxonomy_mapping():
     assert len(BODY_V2)==11
     assert len(AUX_V2)==11
     assert "wing" in AUX_V2
     # Versioned BUSTED ontology, not invented exact source label rights.
-    assert not validate_broad_humanoid_v2().tailorrig_exact_21_mapping_qualified
+    assert not validate_broad_humanoid_v2().external_taxonomy_mapping_qualified
 
 def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decoder():
     from models.rss_vnext import (
@@ -238,3 +238,26 @@ def test_exact_historical_config_digest_projections_do_not_erase_new_policies():
     partial.pop("surface_conditioning_policy")
     with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
         _load_config(partial)
+
+
+def test_current_production_preset_and_launcher_pin_mstar_policies():
+    from models.rss_vnext.product_real_pilot_structural_launcher_v1 import select_busted_product_e_mode_v2
+    cfg=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
+    assert cfg.skin_group_mixture_policy=="HUMANOID_RECIPROCAL_GEODESIC_V1"
+    assert cfg.surface_conditioning_policy=="SURFACE_MEASURE_V1"
+    assert cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1"
+    assert cfg.material_address_policy=="QMAS_GEOMETRIC_GATE_V1"
+    assert cfg.surface_geodesic_policy=="VERTEX_EDGE_V1"
+    assert select_busted_product_e_mode_v2(cfg,None)
+    # Explicit experimental solver remains selectable without silently changing
+    # any of the other checkpoint-pinned policies.
+    intrinsic=replace(cfg,surface_geodesic_policy="TRIANGLE_STEINER_V2")
+    assert select_busted_product_e_mode_v2(intrinsic,None)
+    for key,value in (
+        ("surface_conditioning_policy","TOKEN_COUNT_V1"),
+        ("skeleton_context_policy","LOCAL_JOINT_V1"),
+        ("material_address_policy","GEOMETRIC_NEAREST_V1"),
+        ("skin_group_mixture_policy","HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"),
+    ):
+        with pytest.raises(ValueError,match="CHECKPOINT_ARCHITECTURE_DRIFT"):
+            select_busted_product_e_mode_v2(replace(cfg,**{key:value}),None)

@@ -1016,7 +1016,7 @@ def execute_motion_capability_v2(
             or binding.get("schema_version")!="RealSaS.ControlMotionRetargetBinding.v1"
         ):
             raise RuntimeError("PRODUCT_MOTION_SOURCE_RETARGET_INPUT_SCHEMA_DRIFT")
-        # When caller requests a TailorRig++ auxiliary motion guarantee,
+        # When caller requests an auxiliary motion guarantee,
         # require exact source clips, AXIS PART chain ownership and ALL
         # selected auxiliary joints to have pre-existing FK controls.
         # No source bone/wing name or contact is discovered here.

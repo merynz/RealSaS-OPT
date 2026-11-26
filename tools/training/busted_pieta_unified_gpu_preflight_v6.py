@@ -366,7 +366,7 @@ def run(args):
         "camera_calibration_product_qualified":False,
         "source_to_student_predicted_Mstar_qualified":False,
         "authored_DOF_IK_XPBD_qualified":False,
-        "tailorrig_geodesic_smoke_qualified":False,
+        "reciprocal_geodesic_smoke_qualified":False,
         "full_product_training_admitted":False,
         "teacher_free_inference_qualified":False,
         "unseen_generalization_qualified":False,

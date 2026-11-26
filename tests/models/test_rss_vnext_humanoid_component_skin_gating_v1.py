@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from models.rss_vnext.humanoid_tailorrig_geodesic_skin_v1 import (
+from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     HumanoidReciprocalChainBoneSkinV1,
     surface_bone_segment_geodesic_v1,
 )

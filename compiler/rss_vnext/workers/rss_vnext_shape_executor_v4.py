@@ -401,7 +401,7 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     _validate_neural_control_events(tuple(rows))
     # Raw two-image inference and calibrated inference must deliver the
     # SAME checkpoint-bound humanoid rig proposal. Do not silently strip
-    # TailorRig auxiliary label evidence on the raw intake path.
+    # Humanoid auxiliary label evidence on the raw intake path.
     body=proposal.get("body_alignment_proposal")
     ownership=proposal.get("auxiliary_joint_category_proposal")
     humanoid_receipt={}

@@ -96,7 +96,7 @@ class BroadHumanoidTaxonomyReceiptV2:
     body_category_count: int
     auxiliary_category_count: int
     source_labels_qualified: bool = False
-    tailorrig_exact_21_mapping_qualified: bool = False
+    external_taxonomy_mapping_qualified: bool = False
 
 
 def validate_broad_humanoid_v2() -> BroadHumanoidTaxonomyReceiptV2:

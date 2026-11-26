@@ -343,7 +343,7 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_xyz is None or joint_parents is None
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
-            raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
+            raise ValueError("RSS_VNEXT_RECIPROCAL_MSTAR_GEODESIC_INPUT_REQUIRED")
         if geodesic_workspace is None:
             geodesic,components=surface_bone_geodesic_for_policy_v1(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
@@ -629,7 +629,7 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_parents.shape!=(b,j)
             or joint_parents.dtype!=torch.long
         ):
-            raise ValueError("RSS_VNEXT_TAILORRIG_REPLAY_JOINT_FACE_ABI")
+            raise ValueError("RSS_VNEXT_RECIPROCAL_REPLAY_JOINT_FACE_ABI")
         weights=torch.stack([
             self._skin_group_weights_v1(
                 joint_logits=logits[bi],

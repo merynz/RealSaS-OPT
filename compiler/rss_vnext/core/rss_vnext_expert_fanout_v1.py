@@ -206,7 +206,7 @@ class RSSvNextExpertEvidenceFanoutV1:
         self.schema = SCHEMA
         self.evidence = evidence
         self.model_config = model_config
-        self.model_config_sha256 = model_config_sha256
+        self.model_config_sha256 = expected_model_config_sha256
         self.neural_carrier_sha256 = sha256(carrier_bytes).hexdigest()
         # Internal references, no dense aggregate summary or tensor copies.
         self._tensors = tensors

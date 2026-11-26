@@ -131,3 +131,24 @@ class HumanoidSemanticAuxiliaryV1Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_measure_pooling_preserves_tiny_component_in_half_precision():
+    torch.manual_seed(72)
+    labels=("body","wing")
+    kinds=("BODY","AUXILIARY")
+    net=HumanoidAuxiliarySemanticFieldV1(vertex_width=8,hidden_width=16,
+        labels=labels,kinds=kinds,taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    x=torch.randn(1,4,8,requires_grad=True)
+    mass=torch.tensor([[.5,.5,1.e-10,1.e-10]])
+    component=torch.tensor([0,0,1,1])
+    out=net(x,vertex_mass=mass)
+    tokens,_,_=net.component_auxiliary_context_v1(out,x,component,vertex_mass=mass)
+    assert tokens[0,1].abs().sum()>0
+    with torch.autocast(device_type="cpu",dtype=torch.float16):
+        half=net(x,vertex_mass=mass)
+        htokens,_,_=net.component_auxiliary_context_v1(half,x,component,vertex_mass=mass)
+    assert torch.isfinite(htokens).all()
+    torch.testing.assert_close(tokens.float(),htokens.float(),rtol=.02,atol=.002)
+    htokens.float().square().sum().backward()
+    assert x.grad is not None and torch.isfinite(x.grad).all()

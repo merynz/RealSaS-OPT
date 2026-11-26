@@ -245,6 +245,7 @@ from .humanoid_reciprocal_skin_v1 import (
     HumanoidReciprocalChainBoneSkinV1,
     axis_joint_geometry_v1,
     surface_bone_segment_geodesic_v1,
+    surface_bone_geodesic_for_policy_v1,
     axis_joint_rest_from_sequence_v1,
     ExactGeodesicReplayWorkspaceV1,
 )
@@ -344,15 +345,15 @@ class RSSvNextSkinCoupler(nn.Module):
         ):
             raise ValueError("RSS_VNEXT_TAILORRIG_MSTAR_GEODESIC_INPUT_REQUIRED")
         if geodesic_workspace is None:
-            geodesic,components=surface_bone_segment_geodesic_v1(
-                vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+            geodesic,components=surface_bone_geodesic_for_policy_v1(
+                policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
                 joint_parents=joint_parents,return_component_ids=True,
             )
         else:
             if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
                 raise TypeError("RSS_VNEXT_MIRA_GEODESIC_WORKSPACE_TYPE")
             geodesic,components=geodesic_workspace.evaluate(
-                vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+                policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
                 joint_parents=joint_parents,
             )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1

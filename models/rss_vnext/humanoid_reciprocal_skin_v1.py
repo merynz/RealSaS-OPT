@@ -261,6 +261,15 @@ def surface_bone_segment_geodesic_v1(
     return result
 
 
+def surface_bone_geodesic_for_policy_v1(*, policy: str, **kwargs):
+    if policy == "VERTEX_EDGE_V1":
+        return surface_bone_segment_geodesic_v1(**kwargs)
+    if policy == "TRIANGLE_STEINER_V2":
+        from .surface_intrinsic_geodesic_v2 import surface_intrinsic_geodesic_v2
+        return surface_intrinsic_geodesic_v2(**kwargs)
+    raise ValueError("RSS_VNEXT_SURFACE_GEODESIC_POLICY_INVALID")
+
+
 class ExactGeodesicReplayWorkspaceV1:
     """One objective-local detached geometry cache, never a model attribute.
 
@@ -272,20 +281,20 @@ class ExactGeodesicReplayWorkspaceV1:
         self._entry=None
 
     @torch.no_grad()
-    def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents):
+    def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents,policy="VERTEX_EDGE_V1"):
         inputs=(vertex_xyz,faces,joint_xyz)
         if self._entry is not None:
-            old,parents,result=self._entry
-            if (parents==tuple(joint_parents)
+            old,parents,old_policy,result=self._entry
+            if (old_policy==policy and parents==tuple(joint_parents)
                 and all(a.shape==b.shape and a.dtype==b.dtype and a.device==b.device
                         and torch.equal(a,b) for a,b in zip(old,inputs))):
                 return result
-        result=surface_bone_segment_geodesic_v1(
-            vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
+        result=surface_bone_geodesic_for_policy_v1(
+            policy=policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
             joint_parents=joint_parents,return_component_ids=True,
         )
         self._entry=(tuple(t.detach().clone() for t in inputs),
-                     tuple(joint_parents),result)
+                     tuple(joint_parents),policy,result)
         return result
 
     def clear(self):

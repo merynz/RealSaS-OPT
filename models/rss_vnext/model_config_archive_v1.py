@@ -92,20 +92,8 @@ def decode_rss_vnext_unified_model_config_v1(
     # before the exact 3-key ABI migration. Recompute over those original
     # bytes rather than mutating its checksum and falsely reporting drift.
     raw_cfg=payload["config"]
-    legacy=(
-        type(raw_cfg) is dict
-        and set(raw_cfg) in (
-            set(asdict(cfg))-set(_SKELETON_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_SKELETON_ADDED_CONFIG_DEFAULTS)-set(_MEASURE_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_SKELETON_ADDED_CONFIG_DEFAULTS)-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_SKELETON_ADDED_CONFIG_DEFAULTS)-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_MEASURE_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_MEASURE_ADDED_CONFIG_DEFAULTS)-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
-            set(asdict(cfg))-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS),
-        )
-    )
+    # _load_config has already admitted exact historical key sets only.
+    legacy=type(raw_cfg) is dict and set(raw_cfg)!=set(asdict(cfg))
     if legacy:
         effective_digest=sha256(json.dumps(
             raw_cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=True,

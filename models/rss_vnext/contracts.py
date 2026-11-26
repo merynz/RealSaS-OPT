@@ -71,6 +71,7 @@ class RSSvNextConfig:
     # anatomical role addresses on JOINT.pointer_b; intermediary joints
     # remain free to vary in number and never need Compiler reparenting.
     axis_body_role_policy: str = "LOCKED_PREFIX_V1"
+    surface_conditioning_policy: str = "TOKEN_COUNT_V1"
     max_pair_queries: int = 2048
     skin_tokens_per_joint: int = 4
     skin_fsq_levels: tuple[int, ...] = (5, 5, 5, 5)
@@ -188,6 +189,8 @@ class RSSvNextConfig:
             or not 2 <= self.axis_dense_joint_threshold <= 4096
         ):
             raise ValueError("RSS_VNEXT_AXIS_DENSE_CURRICULUM_POLICY_INVALID")
+        if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
+            raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
         if self.axis_body_role_policy not in (
             "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
         ):

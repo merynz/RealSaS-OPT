@@ -423,7 +423,7 @@ def product_seeded_axis_mira_objective_v1(
     if getattr(model,"humanoid_body_aligner",None) is not None:
         learned_body_prediction=model.humanoid_body_aligner(
             vertex_xyz=mesh.rest_vertices_iris,
-            vertex_features=mesh.local_features,
+            vertex_features=mesh.local_features,vertex_mass=model._surface_conditioning_mass(mesh)[0],
         )
         model_sequence=(
             conditioned_axis_body_prefix_v1(

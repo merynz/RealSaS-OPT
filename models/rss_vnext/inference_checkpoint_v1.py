@@ -87,12 +87,20 @@ _ATTACHMENT_ADDED_CONFIG_DEFAULTS = {
 }
 
 
+_MEASURE_ADDED_CONFIG_DEFAULTS = {"surface_conditioning_policy": "TOKEN_COUNT_V1"}
+
+
 def _load_config(value: Any) -> RSSvNextConfig:
     if not isinstance(value, Mapping):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
     payload = dict(value)
     expected={f.name for f in fields(RSSvNextConfig)}
     keys=set(payload)
+    previous=expected-set(_MEASURE_ADDED_CONFIG_DEFAULTS)
+    if keys in (previous, previous-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS),
+                previous-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS)-set(_V2_ADDED_CONFIG_DEFAULTS)):
+        payload.update(_MEASURE_ADDED_CONFIG_DEFAULTS)
+        keys=set(payload)
     # Historical V2 checkpoints must retain the old parameter layout.
     # Only two exact known historical key sets may migrate.
     if keys==expected-set(_ATTACHMENT_ADDED_CONFIG_DEFAULTS):

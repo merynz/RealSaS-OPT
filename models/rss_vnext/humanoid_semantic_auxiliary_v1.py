@@ -95,6 +95,7 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
     def forward(
         self, vertex_h: Tensor, *,
         vertex_valid: Tensor | None = None,
+        vertex_mass: Tensor | None = None,
         requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> HumanoidAuxiliarySemanticPredictionV1:
         if (
@@ -118,8 +119,13 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
             valid = torch.ones((b, v), dtype=vertex_h.dtype, device=vertex_h.device)
         else:
             valid = vertex_valid.to(dtype=vertex_h.dtype)
+        if vertex_mass is not None:
+            from .surface_conditioning_measure_v1 import normalized_measure_v1
+            valid = valid * normalized_measure_v1(vertex_mass,batch=b,keys=v,device=vertex_h.device).to(valid.dtype)
+            if not bool((valid.sum(dim=1)>0).all()):
+                raise ValueError("RSS_VNEXT_HUMANOID_NO_VALID_SURFACE_MASS")
         weights = probabilities * valid.unsqueeze(-1)
-        mass = weights.sum(dim=1) / valid.sum(dim=1, keepdim=True).clamp_min(1)
+        mass = weights.sum(dim=1) / valid.sum(dim=1, keepdim=True).clamp_min(torch.finfo(valid.dtype).tiny)
         # This is a soft per-class vertex barycenter; presence scales the
         # token down rather than fabricating a categorical positive.
         pooled = torch.bmm(weights.transpose(1, 2), vertex_h)
@@ -154,6 +160,7 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
     def component_auxiliary_context_v1(
         self, prediction: HumanoidAuxiliarySemanticPredictionV1,
         vertex_h: Tensor, vertex_component_ids: Tensor,
+        vertex_mass: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Predicted component x AUX category tokens on exact final M*.
 
@@ -198,14 +205,21 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
         # argmax classification, or category-specific instance count.
         probability=logits[0].softmax(dim=-1).index_select(1,categories)
         embedding=self.label_embedding.index_select(0,categories)
+        if vertex_mass is not None:
+            from .surface_conditioning_measure_v1 import normalized_measure_v1
+            measure=normalized_measure_v1(vertex_mass,batch=1,keys=vertex_h.shape[1],device=vertex_h.device)[0]
+        else:
+            measure=vertex_h.new_ones(vertex_h.shape[1])
         tokens=[]
         for component in components:
             index=torch.where(vertex_component_ids==component)[0]
             local_h=vertex_h[0].index_select(0,index)
             local_p=probability.index_select(0,index)
+            local_measure=measure.index_select(0,index).to(local_p.dtype)
+            local_p=local_p*local_measure[:,None]
             total=local_p.sum(dim=0)
             pooled=(local_p.T@local_h)/total.clamp_min(1.e-8)[:,None]
-            local_mass=total/len(index)
+            local_mass=total/local_measure.sum().clamp_min(torch.finfo(local_p.dtype).tiny)
             tokens.append(
                 self.token_map(pooled+embedding)*local_mass[:,None]
             )

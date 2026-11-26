@@ -3928,7 +3928,7 @@ class RSSvNextStructuralTrainer:
                 and self.model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
                 aligned=self.model.humanoid_body_aligner(
                     vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,
+                    vertex_features=mesh.local_features,vertex_mass=self.model._surface_conditioning_mass(mesh)[0],
                 )
                 anchor_context_sequence=conditioned_axis_body_prefix_v1(
                     seq,aligned_body_joint_xyz=aligned.aligned_joint_xyz,

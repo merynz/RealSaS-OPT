@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
+from .surface_conditioning_measure_v1 import measure_attention_bias_v1
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         predicted_category_h: Tensor,
         category_mass: Tensor,
         category_control_mask: Tensor,
+        vertex_mass: Tensor | None = None,
     ) -> HumanoidGroundedAuxiliaryCategoriesV1:
         if (
             not all(isinstance(x,Tensor) and x.ndim==3 for x in (
@@ -88,7 +90,8 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
             raise ValueError("HUMANOID_AUX_GROUND_PREDICTION_DOMAIN_INVALID")
         v=self.mesh_norm(mesh_h)
         b=self.body_norm(aligned_body_h)
-        b_context,_=self.body_asks_mesh(b,v,v,need_weights=False)
+        b_context,_=self.body_asks_mesh(b,v,v,need_weights=False,
+            attn_mask=measure_attention_bias_v1(vertex_mass,b,v,self.body_asks_mesh.num_heads))
         # Unlike source GT, this comes from the same model's M* representation.
         v_context,_=self.mesh_asks_body(v,b,b,need_weights=False)
         aligned_mesh=v+v_context
@@ -96,6 +99,7 @@ class HumanoidLabelAwareAuxiliaryGrounderV1(nn.Module):
         query=self.label_norm(predicted_category_h)
         mesh_c,_=self.label_asks_mesh(
             query,aligned_mesh,aligned_mesh,need_weights=False,
+            attn_mask=measure_attention_bias_v1(vertex_mass,query,aligned_mesh,self.label_asks_mesh.num_heads),
         )
         body_c,_=self.label_asks_body(
             query,aligned_body,aligned_body,need_weights=False,

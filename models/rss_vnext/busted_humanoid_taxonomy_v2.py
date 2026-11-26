@@ -153,6 +153,7 @@ def make_broad_humanoid_config_v2(
         axis_dense_joint_structure_boost=0.5,
         axis_dense_joint_threshold=64,
         axis_body_role_policy="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
+        surface_conditioning_policy="SURFACE_MEASURE_V1",
         attachment_face_conditioning_policy="COMPONENT_SLR_V2",
     )
     cfg.validate()

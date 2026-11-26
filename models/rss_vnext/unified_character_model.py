@@ -1265,6 +1265,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         ), dim=-1)
         return self.mesh_face_to_control(face_input)[None]
 
+    def _surface_conditioning_mass(self, mesh):
+        if self.cfg.surface_conditioning_policy == "TOKEN_COUNT_V1":
+            return None, None
+        from .surface_conditioning_measure_v1 import surface_conditioning_masses_v1
+        return surface_conditioning_masses_v1(mesh.rest_vertices_iris,mesh.faces)
+
     def _control_memory(
         self, state: RSSvNextSceneState, structural: Tensor,
         mesh: RSSvNextStructuralMeshCandidate | None = None,
@@ -1274,6 +1280,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # region relation identities, exact indexed mesh vertex H(x), and
         # complete component-aware face tokens from TESSA's actual output.
         component_tokens=None
+        attention_mass=None
+        vertex_mass=None
         if mesh is None:
             context = torch.cat((
                 state.local_features, state.region_relation_tokens,
@@ -1284,10 +1292,19 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 state.local_features, state.region_relation_tokens,
                 mesh.local_features, face_tokens,
             ), dim=1)
+            vertex_mass,face_mass=self._surface_conditioning_mass(mesh)
+            if vertex_mass is not None:
+                # Fixed total budget per sampled family, tied to the scene query count,
+                # NOT the live mesh vertex/face count. Other discrete tokens keep unit mass.
+                budget=state.local_features.shape[1]
+                attention_mass=torch.cat((
+                    vertex_mass.new_ones((1,state.local_features.shape[1]+state.region_relation_tokens.shape[1])),
+                    vertex_mass*budget,face_mass*budget,
+                ),dim=1)
             if self.humanoid_body_aligner is not None:
                 alignment=self.humanoid_body_aligner(
                     vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,
+                    vertex_features=mesh.local_features,vertex_mass=vertex_mass,
                 )
                 if self.body_aligned_xyz_to_control is None:
                     raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
@@ -1300,7 +1317,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 # No ground-truth vertex label leaks into AXIS generation.
                 aux_prediction = self.humanoid_semantic_auxiliary(
                     mesh.local_features,
-                    requested_auxiliary_labels=requested_auxiliary_labels,
+                    requested_auxiliary_labels=requested_auxiliary_labels,vertex_mass=vertex_mass,
                 )
                 category_context=aux_prediction.category_context
                 if self.humanoid_label_aware_grounding is not None:
@@ -1313,7 +1330,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                         aligned_body_h=alignment.body_joint_tokens,
                         predicted_category_h=category_context,
                         category_mass=aux_prediction.category_mass,
-                        category_control_mask=aux_prediction.category_control_mask,
+                        category_control_mask=aux_prediction.category_control_mask,vertex_mass=vertex_mass,
                     )
                     category_context=grounded.category_tokens
                 context = torch.cat((
@@ -1325,12 +1342,19 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     component_tokens,_,_=(
                         self.humanoid_semantic_auxiliary.component_auxiliary_context_v1(
                             aux_prediction,mesh.local_features,
-                            mesh.vertex_component_ids,
+                            mesh.vertex_component_ids,vertex_mass=vertex_mass,
                         )
                     )
                     context=torch.cat((context,component_tokens),dim=1)
+        if attention_mass is not None:
+            tail=context.shape[1]-attention_mass.shape[1]
+            if tail<0:
+                raise RuntimeError("RSS_VNEXT_CONDITIONING_TOKEN_ADDRESS_DRIFT")
+            attention_mass=torch.cat((attention_mass,attention_mass.new_ones((1,tail))),dim=1)
+        from .surface_conditioning_measure_v1 import measure_attention_bias_v1
         fused, _ = self.control_cross(
             structural, context, context, need_weights=False,
+            attn_mask=measure_attention_bias_v1(attention_mass,structural,context,self.control_cross.num_heads),
         )
         memory=self.control_norm(structural + fused)
         # Preserve actual component/category keys at AXIS cross-attention.
@@ -1626,9 +1650,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         )[0]
         if joint_positions.numel()==0:
             raise ValueError("RSS_VNEXT_HUMANOID_JOINT_OWNER_NO_JOINTS")
+        vertex_mass,_=self._surface_conditioning_mass(mesh)
         semantic=self.humanoid_semantic_auxiliary(
             mesh.local_features,
-            requested_auxiliary_labels=requested_auxiliary_labels,
+            requested_auxiliary_labels=requested_auxiliary_labels,vertex_mass=vertex_mass,
         )
         # AXIS predicts JOINT at token k using causal hidden[k-1].
         # hidden[k] already consumed the JOINT label and leaks teacher
@@ -1641,7 +1666,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_BODY_REQUIRED")
             aligned=self.humanoid_body_aligner(
                 vertex_xyz=mesh.rest_vertices_iris,
-                vertex_features=mesh.local_features,
+                vertex_features=mesh.local_features,vertex_mass=vertex_mass,
             )
             if semantic.category_control_mask is None:
                 raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_CONTROL_MASK_REQUIRED")
@@ -1650,7 +1675,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 aligned_body_h=aligned.body_joint_tokens,
                 predicted_category_h=semantic.category_context,
                 category_mass=semantic.category_mass,
-                category_control_mask=semantic.category_control_mask,
+                category_control_mask=semantic.category_control_mask,vertex_mass=vertex_mass,
             )
             category_context=grounded.category_tokens
         prediction=self.humanoid_auxiliary_joint_owner(
@@ -2111,7 +2136,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             body_alignment = (
                 self.humanoid_body_aligner(
                     vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,
+                    vertex_features=mesh.local_features,vertex_mass=self._surface_conditioning_mass(mesh)[0],
                 ) if self.humanoid_body_aligner is not None else None
             )
             if body_alignment is not None:

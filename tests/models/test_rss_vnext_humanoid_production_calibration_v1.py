@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 import pytest
 
-from models.rss_vnext.humanoid_tailorrig_calibration_v1 import (
+from models.rss_vnext.humanoid_production_calibration_v1 import (
     humanoid_calibration_profiles_v1,
 )
 

@@ -65,3 +65,15 @@ def test_conflicting_exact_normal_tie_is_order_independent():
     for order in (f,f[::-1]):
         ids,_,s=infer(v,order,[[.2,.2,0.]])
         assert ids[0]==-1 and s[0]==S.NORMAL_MISMATCH
+
+
+def test_nearby_opposite_normal_is_ambiguous_not_unique():
+    v=np.array([[0,0,0],[1,0,0],[0,1,0],
+                [0,0,.0005],[1,0,.0005],[0,1,.0005]])
+    f=[[0,1,2],[3,5,4]]
+    for order in (f,f[::-1]):
+        ids,bc,s=infer(v,order,[[.2,.2,0.]])
+        assert ids[0]==-1 and s[0]==S.AMBIGUOUS and not bc.any()
+    v[3:,2]=.01
+    ids,_,s=infer(v,f,[[.2,.2,0.]])
+    assert ids[0]==0 and s[0]==S.INFERRED_LOCAL

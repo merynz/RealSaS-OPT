@@ -103,7 +103,7 @@ def propose_live_mstar_observation_v1(*,candidate_xyz,candidate_faces,
     device=candidate_xyz.device
     return LiveMStarObservationV1(
         torch.as_tensor(ids,device=device),
-        torch.as_tensor(bary,device=device,dtype=candidate_xyz.dtype),
+        torch.as_tensor(bary,device=device,dtype=(torch.float64 if candidate_xyz.dtype==torch.float64 else torch.float32)),
         torch.as_tensor(ids>=0,device=device),
         torch.as_tensor(status,device=device) if policy==QMAS else None,
     )
@@ -134,7 +134,7 @@ def live_mstar_skin_observation_loss_v1(*,support,candidate_faces,
         or not bool(torch.isfinite(bary).all())
         or bool((bary[mask]<0).any())
         or not bool(torch.allclose(bary[mask].float().sum(-1),
-            torch.ones_like(bary[mask,0],dtype=torch.float32),atol=2.e-3,rtol=0.))):
+            torch.ones_like(bary[mask,0],dtype=torch.float32),atol=1.e-6,rtol=0.))):
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_ADDRESS_DRIFT")
     mass=source_mass.detach()
     coverage=mass[mask].sum()/mass.sum()

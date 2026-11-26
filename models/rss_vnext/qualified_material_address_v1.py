@@ -94,7 +94,14 @@ def infer_material_addresses_v1(*, vertices, faces, points, normals,
         if np.any((dist <= dist[best] + eps) & (cosine < min_normal_dot)):
             status[i] = MaterialAddressStatusV1.NORMAL_MISMATCH
             continue
-        rivals = np.flatnonzero((dist <= dist[best] + margin + eps) & (cosine >= min_normal_dot))
+        near = dist <= dist[best] + margin + eps
+        # A slightly more distant, incompatible surface may be the other
+        # side of a thin fold. Normal agreement alone is not material identity.
+        # Reject even a compatible nearest face in this near-tie region.
+        if np.any(near & (cosine < min_normal_dot)):
+            status[i] = MaterialAddressStatusV1.AMBIGUOUS
+            continue
+        rivals = np.flatnonzero(near)
         chosen = rows[best]
         ambiguous = False
         for k in rivals:

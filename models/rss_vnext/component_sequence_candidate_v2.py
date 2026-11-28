@@ -23,6 +23,7 @@ class ComponentSequenceCandidateV2(nn.Module):
         self.start = nn.Parameter(torch.zeros(width))
         self.udf = nn.Sequential(nn.Linear(2 * width, width), nn.GELU(), nn.Linear(width,1))
         self.sdf = nn.Sequential(nn.Linear(2 * width, width), nn.GELU(), nn.Linear(width,1))
+        self.domain_relation = nn.Sequential(nn.Linear(2 * width,width),nn.GELU(),nn.Linear(width,1))
 
     def initial(self, h):
         if h.ndim != 3 or h.shape[0] != 1 or not h.shape[1] or h.shape[-1] != self.width or not torch.isfinite(h).all():
@@ -45,6 +46,10 @@ class ComponentSequenceCandidateV2(nn.Module):
             y = head(torch.cat((p,slot[:,None].expand_as(p)),dim=-1)).squeeze(-1)
             pieces.append(y if signed else F.softplus(y))
         return torch.cat(pieces,dim=1)
+
+    def domain_pair_logits(self,a,b):
+        # Symmetric, unrelated to semantic or mechanical membership.
+        return self.domain_relation(torch.cat(((a-b).abs(),a*b),dim=-1)).squeeze(-1)
 
     def unroll(self, h, steps):
         if type(steps) is not int or steps < 1:

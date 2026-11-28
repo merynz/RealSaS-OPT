@@ -49,8 +49,10 @@ No fixed source cardinality. Chunk work by query/leaf pairs; exhausting a
 runtime resource budget produces HOLD/ABSTAIN, never truncated truth. The
 recurrent same-H proposal candidate has OPEN/CLOSED/STOP logits and shared-H
 field heads. A partial inventory cannot supervise STOP. It is not connected
-to the live model/trainer/extractor; the source ordering/assignment objective,
-multi-leaf relation head, exact per-leaf field receipts, TESSA/AXIS/MIRA
+to the live model/trainer/extractor; the candidate loss now includes loss-only permutation matching, per-leaf
+field and STOP/kind objectives, and independently masked symmetric geometric
+relation loss. Actual field measurement/admission, live same-H binding,
+relation inference and TESSA/AXIS/MIRA
 consumers and real training/replay must be independently implemented and
 verified before switching ABI. Old v1 courts remain fail-closed.
 
@@ -59,3 +61,15 @@ The existing truth-foundry source workflow uses standard GitHub-hosted
 ubuntu-latest when public. Tests use generated arrays only; private real
 data processing remains local or Colab until a safe private worker transport
 is established. No new workflow, no CI policy weakening or live trainer change.
+
+
+## V420 private checkpoint
+Immutable checkpoint filename: BUSTED_TRUTH_FACTORY_V2_V420_PRIVATE.zip
+SHA-256: d5988386a95f440f0eabbf76665aee0a3c82ff63bd6b852d6da03f6c6885c1f3
+External private storage only; not embedded or linked publicly.
+The checkpoint contains 52 verified ledger events, 15 review-in-progress
+addresses, 729 queued addresses, three newly measured source scenes and
+zero new manual closures or teacher admissions. The old 97/101 protections
+are preserved. Two real component evidence filesets were independently
+read back locally: 452 and 15 candidate groups, all 28429 selected faces
+preserved. Not a qualified field corpus or execution of this Git code.

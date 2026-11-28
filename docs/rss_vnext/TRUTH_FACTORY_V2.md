@@ -172,3 +172,16 @@ through the legacy evidence writer; production launcher/Compiler remains
 unchanged. Integration test uses an analytic fixture for extraction and a
 mocked support result to prove actual TESSA consumer routing, not learned
 geometry quality or product admission.
+
+Real 11^3 shifted-lattice-only ablation on the exact native UDF (diagnostic
+bbox normalization, not independently admitted frame): 12/15 Phainon and
+89/452 Dragonian groups affect at least one of 1331 probes each. At depth-8
+cell-diagonal tolerance only 8 and 35 respectively are detectable; decreasing
+tolerance alone cannot resolve unprobed domains. Therefore the research
+support court supplements the shifted lattice with a field-directed dyadic
+band (depth <=5), bounded deterministic sampled centers and reliable
+gradient-projected probes. Reports actual sampled and rejected counts, never
+certifies coverage. It still includes mesh face-neighborhood probes.
+Analytic two-sheet test exercises the real support court separately from
+the M0 consumer routing fixture. More real extraction/coverage experiments
+are required before any production promotion.

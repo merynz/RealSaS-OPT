@@ -533,7 +533,7 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         # translucent compositing, not just opaque first-hit overrides.
         from dataclasses import replace
         ordered=replace(graphics,views=(replace(graphics.views[0],
-            topological_order=(1,0),explicit_precedence_edges=((1,0),)),))
+            topological_fragment_order=(1,0),order_edges=((1,0),)),))
         ordered=replace(ordered,runtime_graphics_hash=runtime_graphics_hash_v1(ordered))
         gf.write_bytes(encode_runtime_graphics_v1(ordered))
         tf.write_bytes(translucent)

@@ -12,6 +12,7 @@ self.onmessage=async ({data:m})=>{
   try{
     if(m.type==='open'){
       opened=false;
+      gpu?.destroy();gpu=null;
       mod=await runtime();
       mod._rss_browser_close();
       if(!(m.bytes instanceof ArrayBuffer)||m.bytes.byteLength>64*1024*1024)throw new Error('RSS_BROWSER_ARCHIVE_BUDGET');

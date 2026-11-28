@@ -185,10 +185,48 @@ def regenerate_signed_candidates(root, output):
     return result
 
 
+def audit_cohort(native_root, gate):
+    native_root,gate=Path(native_root).resolve(),Path(gate)
+    require(os.environ.get("GITHUB_ACTIONS")!="true","FIELD_PRIVATE_WORKER_ONLY")
+    gate_digest=sha(gate)
+    inventory=json.loads(gate.read_text())
+    require(inventory["teacher_admission"]==0 and inventory["training_started"] is False,
+            "FIELD_NATIVE_GATE_REQUIRED")
+    rows=[]; seen=set()
+    for row in inventory["rows"]:
+        scope=row["scope"]
+        require(isinstance(scope,str) and scope not in seen
+                and Path(scope).name==scope and scope not in (".",".."),
+                "FIELD_GATE_SCOPE")
+        seen.add(scope)
+        if row["receipt_valid"] is not True:
+            rows.append(dict(scope=scope,state="NATIVE_HOLD"))
+            continue
+        try:
+            actor=(native_root/"actors"/scope).resolve()
+            require(actor.is_relative_to(native_root/"actors"),"FIELD_GATE_PATH")
+            receipt=json.loads((actor/"RECEIPT.json").read_text())
+            require(receipt["record_id"]==row["record_id"] and receipt.get("variant")==row.get("variant"),
+                    "FIELD_GATE_IDENTITY")
+            result=audit_actor(actor)
+            rows.append(dict(scope=scope,state="GLOBAL_UDF_MEASURED_CANDIDATE",report=result))
+        except (ValueError,KeyError,OSError) as exc:
+            rows.append(dict(scope=scope,state="GLOBAL_UDF_HOLD",reason=str(exc)))
+    require(sha(gate)==gate_digest,"FIELD_GATE_CHANGED_DURING_AUDIT")
+    return dict(schema="BUSTED.First97GlobalFieldBatch.v3",gate_sha256=gate_digest,
+                expected_sources=inventory["expected_sources"],
+                ready=sum(r["state"]=="GLOBAL_UDF_MEASURED_CANDIDATE" for r in rows),
+                teacher_admission=0,training_started=False,rows=rows)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("actor_dir",type=Path)
-    parser.add_argument("--signed-output",type=Path)
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--signed-output",type=Path)
+    modes.add_argument("--gate",type=Path)
     args=parser.parse_args()
-    print(json.dumps(regenerate_signed_candidates(args.actor_dir,args.signed_output)
-                     if args.signed_output else audit_actor(args.actor_dir),indent=2))
+    result=(audit_cohort(args.actor_dir,args.gate) if args.gate else
+            regenerate_signed_candidates(args.actor_dir,args.signed_output) if args.signed_output else
+            audit_actor(args.actor_dir))
+    print(json.dumps(result,indent=2))

@@ -22,6 +22,7 @@ from tests.compiler.test_rss_vnext_raw_graphics_consumer_v1 import (
 
 def _complete_product_preflight(
     tmp_path, *, interventions=True, preview_presentation_profile="SINGLE_CAMERA_2D",
+    preview_uv_policy="AUTO",
 ):
     cas, graphics_req, mechanics, skin = _full_parent_fixture(
         tmp_path, active_mechanics_courts=interventions,
@@ -29,6 +30,7 @@ def _complete_product_preflight(
     graphics_req["capability_metadata"] = {
         **graphics_req.get("capability_metadata", {}),
         "preview_presentation_profile": preview_presentation_profile,
+        "preview_uv_policy": preview_uv_policy,
     }
     graphics = execute_graphics_capability_v1(
         graphics_req, read_object=cas.read_object, put_bytes=cas.put_bytes,
@@ -396,3 +398,33 @@ def test_graphics_is_only_active_two_image_appearance_owner_and_semantic_is_cons
         "native_interactive_preview_recomputed_independently"
     ] is True
     assert result["diagnostics"]["product_revision_minted"] is False
+
+
+def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path):
+    cas,request,_,graphics=_complete_product_preflight(
+        tmp_path,preview_uv_policy="PAGED",preview_presentation_profile="EIGHT_YAW_45")
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        reopen_product_uv_pages_v1)
+    from compiler.realsas_compiler_core.runtime_package_v2 import read_rss_v2_bytes_v1
+    d=graphics["diagnostics"]
+    assert d["mesh_uv_texture_page_count"]==1
+    assert d["mesh_uv_texture_atlas_size"] is None
+    uv=next(row for row in request["input_artifacts"] if row["artifact_type"]==
+            "RealSaS.RSSvNextMeshUVTextureAtlasCandidate")
+    blob=cas.read_object(uv)
+    plan,pages,meta=reopen_product_uv_pages_v1(blob)
+    assert plan.global_face_count==meta["face_count"]
+    assert not meta["source_3d_surface_ownership_verified"]
+    with pytest.raises(RuntimeError,match="PAGED_CAS_TRAILING"):
+        reopen_product_uv_pages_v1(blob+b"!")
+    preview=next(row for row in request["input_artifacts"] if row["artifact_type"]==
+                 "RealSaS.RSSvNextNativeInteractivePuppetPreview")
+    entries=read_rss_v2_bytes_v1(cas.read_object(preview))
+    assert entries["texture.bin"].startswith(b"RSUVP001")
+    result=_proof(cas,request)
+    assert result["status"]=="FAIL"
+    assert result["failure"]["code"]=="PRODUCT_PROOF_INDEPENDENT_WITNESSES_MISSING"
+    replay=result["diagnostics"]["raw_original_source_graphics_replay"]
+    assert replay["mesh_uv_texture_atlas_recomputed_independently"]
+    assert replay["native_interactive_preview_recomputed_independently"]
+    assert not result["diagnostics"]["product_revision_minted"]

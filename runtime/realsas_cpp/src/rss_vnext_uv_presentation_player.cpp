@@ -1096,8 +1096,8 @@ void validate_preview_texture_v1(const std::map<std::string,std::string>& manife
     // explicit non-source role authority with no silent fallback.
     const auto candidate=manifest.find("semantic_role_sublayer_model_only");
     const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
-    const bool generated=texture.pages.empty()? !texture.generated_mask.empty():
-        !texture.pages.front().generated_mask.empty();
+    const bool generated=texture.pages.empty()?texture.has_generated():
+        texture.pages.front().has_generated();
     const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
     const auto generated_source=manifest.find("generated_rgb_original_source_authority");
     if(generated) {
@@ -1261,8 +1261,8 @@ int main(int argc,char** argv){
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
         if(archive_mode)validate_preview_graphics_v1(manifest,graphics);
         const auto texture=archive_mode&&realsas::rss_uv_archive_v1::wrapped(texture_blob)
-            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob))
-            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob),presentation_seen)
+            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob,presentation_seen);
         std::vector<std::uint8_t>().swap(texture_blob);
         // A paged package is an explicit display candidate. Do not let it
         // impersonate a registered source/native qualification witness.

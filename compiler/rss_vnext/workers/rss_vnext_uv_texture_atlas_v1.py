@@ -145,7 +145,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     generated_virtual_cameras: np.ndarray | None = None,
     generated_views_content_sha256: str | None = None,
     generated_source_binding_sha256: str | None = None,
-    _page_plan=None, _page_index: int | None = None,
+    _page_plan=None, _page_index: int | None = None, _visibility_cache=None,
 ) -> tuple[bytes, dict[str, Any]]:
     validate_canonical_mesh_domain_v1(mesh)
     if mesh.mesh_lineage_hash != canonical_mesh_lineage_hash_v1(mesh):
@@ -399,6 +399,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
                 generated_cameras=generated_virtual_cameras,
                 global_face_indices=global_face_indices if page is not None else None,
                 first_global_face=first_global_face,
+                _visibility_cache=_visibility_cache,
             )
         )
     n_known = [int(has_color[i].sum()) for i in range(2)]
@@ -557,9 +558,11 @@ def compile_rss_vnext_uv_texture_pages_v1(
     if sum(p.atlas_width_px*p.atlas_height_px*25 + p.face_count*96 + 512
            for p in plan.pages) > 512*1024*1024:
         raise RuntimeError("TEXTURE_ATLAS_PAGED_TOTAL_BUDGET")
+    from .rss_vnext_generated_rgb_uv_donor_v1 import _PagedVisibilityCacheV1
+    visibility_cache=_PagedVisibilityCacheV1() if plan.page_count>1 else None
     pages = tuple(compile_rss_vnext_uv_texture_atlas_v1(
         mesh=mesh, source_rgb_candidates=source_rgb_candidates,
-        _page_plan=plan, _page_index=i, **kwargs,
+        _page_plan=plan, _page_index=i, _visibility_cache=visibility_cache, **kwargs,
     )[0] for i in range(plan.page_count))
     return plan, pages
 

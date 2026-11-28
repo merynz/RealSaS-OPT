@@ -25,7 +25,7 @@ from .product_real_pilot_structural_launcher_v1 import (
 )
 from .product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1
 from .product_multitask_curriculum_v1 import ProductSeededCurriculumV1
-from .humanoid_production_calibration_v1 import select_humanoid_registered_e_profile_v1
+from .product_axis_mira_seeded_training_v1 import native_premesh_research_weights_v1
 from .stationary_d_fsq_teacher_export_v1 import bind_stationary_d_fsq_registry_v1
 from .training_engine import RSSvNextStructuralTrainer
 from .unified_character_model import RSSvNextUnifiedCharacterModel
@@ -74,8 +74,9 @@ def build_native_premesh_research_v1(
         or _file_digest(source)!=d.output_checkpoint_sha256):
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_D_BYTES_DRIFT")
     select_busted_product_e_mode_v2(model.cfg,True)
-    stage=("SOURCE_POSED_CONSEQUENCE" if include_authored_pose
-           else "AXIS_MIRA_MSTAR_BINDING")
+    # The native pose objective does not require a candidate posed surface.
+    # E3 ownership is sufficient and no E4 curriculum completion is claimed.
+    stage="AXIS_MIRA_MSTAR_BINDING"
     reserved={"dataset_manifest_sha256","training_profile","scene_conditioning_policy",
               "axis_training_policy","product_curriculum","product_seeded_owner_policy",
               "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps",
@@ -84,13 +85,12 @@ def build_native_premesh_research_v1(
     if reserved.intersection(source_trainer_kwargs):
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_RESERVED_TRAINER_FIELD")
     configured=dict(source_trainer_kwargs)
-    profile=select_humanoid_registered_e_profile_v1(model.cfg,stage,
-        native_skin_registry=configured.get("trusted_native_skin_registry"))
-    if profile.axis_mira.source_r3_skin<=0 or (include_authored_pose and profile.axis_mira.native_authored_pose<=0):
-        raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_NATIVE_REGISTRY_REQUIRED")
-    if configured.get("product_axis_mira_weights",profile.axis_mira)!=profile.axis_mira:
+    weights,learning_rate=native_premesh_research_weights_v1(model.cfg,
+        native_skin_registry=configured.get("trusted_native_skin_registry"),
+        include_authored_pose=include_authored_pose)
+    if configured.get("product_axis_mira_weights",weights)!=weights:
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_OBJECTIVE_DRIFT")
-    configured["product_axis_mira_weights"]=profile.axis_mira
+    configured["product_axis_mira_weights"]=weights
     if configured.get("allow_sparse_qualified_source_batches",True) is not True:
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_SPARSE_POLICY")
     configured["allow_sparse_qualified_source_batches"]=True
@@ -104,7 +104,7 @@ def build_native_premesh_research_v1(
     owner.activate_before_optimizer_v1(model)
     activate_real_pilot_e_training_mode_v1(model)
     optimizer=torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],
-        lr=float(profile.learning_rate),betas=(.9,.999),weight_decay=.01)
+        lr=float(learning_rate),betas=(.9,.999),weight_decay=.01)
     trainer=RSSvNextStructuralTrainer(
         model,optimizer,dataset_manifest_sha256=cohort.cohort_sha256,
         training_profile="PRODUCT_SEEDED_IRIS_TESSA_V1",

@@ -356,3 +356,46 @@ the slot-free M0/M* / AXIS / MIRA trainer integration remain open. Keep
 First97 as the target cohort; do not cherry-pick low-shell actors to hide
 the architecture problem. Prioritize this actual training path over further
 general factory feature expansion.
+
+
+### Hybrid field boundary and exact native-query training ABI (V3)
+
+The existing global UDF V2 objective assumes the fixed state.query_xyz grid;
+the First97 source queries are independently sampled and are not that grid.
+V3 consumes explicit loss-only normalized source_udf_query_xyz, hashes those
+addresses in a distinct trusted receipt schema, and queries the SAME live
+IRIS H(x) and existing global UDF head in chunks. It has no native slot
+labels, no teacher encoder input, no interpolation to the fixed grid and
+no local signed labels. The existing product seeded trainer consumes this
+loss, checks IRIS and UDF optimizer ownership, and requires UDF gradients.
+V2 remains available for grid-aligned data; the enabled policy hash changes.
+This does NOT bypass the current seed route's slot-dependent M* gate.
+
+A separate hybrid candidate operator measures global UDF, signed boundary
+distance on a candidate disjoint closed domain, and unsigned distance on
+the exact remaining face set. Every selected face remains in one of the
+two disjoint scopes. Unqualified surfaces are not asserted OPEN. Strict
+AABB separation is sufficient but not necessary for disjoint solids;
+overlapping/nested or topologically uncertain geometry is not given fake
+union SDF. Closed self-intersection authority remains external. The
+operator returns candidate masks only, never admitted training truth.
+
+Private real measurement: one source with 20,972 selected triangles and
+48 native shells has two disjoint 72-face closed candidates. 144 closed
+faces and 20,828 unsigned-complement faces. On 416 common query locations
+(144 inside, 272 outside), independently computed global UDF exactly
+equals min(abs(closed-domain SDF), complement UDF). Max residual 0;
+winding error 6.67e-16. Existing 128 stored distance probes match within
+4.40e-8. Exact Git blob 9c070f65294c78675af041643ba61158dc046b94 was
+executed against this real source and reproduced the union residual.
+No geometry was welded, filled or discarded.
+
+Important: a local SDF cannot be used as global mixed-character SDF, and
+a scalar UDF does not encode multiplicity of coincident sheets or their
+distinct material/skin ownership. The next production task is the shared-H
+signed/unsigned scoped extraction and M0/M* surface identity contract,
+followed by the canonical frame/rights/source query binder and actual
+native teacher admissions. Do not use the V3 UDF loss alone as evidence of
+a resolved hybrid product model. No signed head training or extraction
+quality pass claimed. No private source material in Git. Previous head
+29d02afc: all five hosted workflows succeeded; new head must be checked.

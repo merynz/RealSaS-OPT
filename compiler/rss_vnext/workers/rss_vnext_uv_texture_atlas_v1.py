@@ -139,6 +139,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     graphics_scene_content_sha256: str | None = None,
     surface_appearance_logits: np.ndarray | None = None,
     surface_appearance_subdivision: int | None = None,
+    surface_material_opacity_logits: np.ndarray | None = None,
     presentation_role_vertex_logits: np.ndarray | None = None,
     presentation_role_schema_id: str | None = None,
     generated_view_rgba: np.ndarray | None = None,
@@ -227,6 +228,14 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         local_lattice=lattice[first_global_face:first_global_face+face_count]
     elif surface_appearance_subdivision is not None:
         raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_PAIR")
+    material=surface_material_opacity_logits is not None
+    if material:
+        opacity=np.asarray(surface_material_opacity_logits)
+        if (not surface_lattice or opacity.shape!=lattice.shape[:2]
+            or opacity.dtype!=np.float32 or not np.isfinite(opacity).all()):
+            raise RuntimeError("TEXTURE_ATLAS_MATERIAL_OPACITY_ABI")
+        opacity_digest=sha256(opacity.tobytes(order="C")).hexdigest()
+        local_opacity=opacity[first_global_face:first_global_face+face_count]
     # The Semantic presentation head and Graphics RGB head are distinct
     # projections of ONE source-bound H(x). Their roles must not be conflated:
     # role=secondary/focal/primary/covering is NOT opacity, source-visible,
@@ -336,9 +345,14 @@ def compile_rss_vnext_uv_texture_atlas_v1(
                     vertex_logits[face_indices[face], :],
                 )
             rgb = 1. / (1. + np.exp(-np.clip(interpolated[:, :, :3], -30., 30.)))
+            if material:
+                alpha_logits=np.einsum("...k,...k->...",
+                    lattice_weights,local_opacity[face,lattice_idx])
+                alpha=np.rint(255./(1.+np.exp(-np.clip(alpha_logits,-30.,30.)))).astype(np.uint8)[...,None]
+            else:
+                alpha=np.full((inner + 1,inner + 1,1),255,dtype=np.uint8)
             rgba = np.concatenate(
-                (np.rint(rgb * 255.).astype(np.uint8),
-                 np.full((inner + 1, inner + 1, 1), 255, dtype=np.uint8)),
+                (np.rint(rgb * 255.).astype(np.uint8),alpha),
                 axis=-1,
             )
             destination = neural_texture[y0:y0 + inner + 1, x0:x0 + inner + 1]
@@ -500,6 +514,13 @@ def compile_rss_vnext_uv_texture_atlas_v1(
             "surface_appearance_logits_sha256":lattice_digest,
             "surface_appearance_source_authority":False,
         })
+    if material:
+        manifest.update({
+            "surface_material_opacity_policy":"SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1",
+            "surface_material_opacity_logits_sha256":opacity_digest,
+            "surface_material_opacity_source_authority":False,
+            "surface_material_opacity_inferred_layer_only":True,
+        })
     if page is not None:
         manifest.update({
             "page_plan_sha256": _page_plan.plan_sha256,
@@ -635,6 +656,17 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
             raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_MANIFEST")
     elif meta.get("neural_graphics_field_source")=="SAME_UNIFIED_H_FACE_INTERIOR_LATTICE":
         raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_MANIFEST")
+    material_keys={"surface_material_opacity_policy","surface_material_opacity_logits_sha256",
+                   "surface_material_opacity_source_authority","surface_material_opacity_inferred_layer_only"}
+    if material_keys.intersection(meta):
+        digest=meta.get("surface_material_opacity_logits_sha256")
+        if (not material_keys<=set(meta) or not surface_keys<=set(meta)
+            or meta.get("surface_material_opacity_policy")!="SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1"
+            or meta.get("surface_material_opacity_source_authority") is not False
+            or meta.get("surface_material_opacity_inferred_layer_only") is not True
+            or type(digest) is not str or len(digest)!=64
+            or any(c not in "0123456789abcdef" for c in digest)):
+            raise RuntimeError("TEXTURE_ATLAS_MATERIAL_OPACITY_MANIFEST")
     has_generated = meta["schema"] == GENERATED_SCHEMA
     has_roles = (
         meta["schema"] == SEMANTIC_SCHEMA
@@ -702,6 +734,8 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
         ) is not has_roles
     ):
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_DTYPE_OR_FALSE_AUTHORITY")
+    if not material_keys.intersection(meta) and np.any(neural_texture[...,3][neural_mask==1]!=255):
+        raise RuntimeError("TEXTURE_ATLAS_MATERIAL_OPACITY_POLICY_REQUIRED")
     if has_generated:
         from_generated = arrays["generated_rgb_candidate_rgba_u8"]
         known_generated = arrays["generated_rgb_candidate_mask_u8"]

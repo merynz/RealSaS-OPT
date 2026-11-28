@@ -91,8 +91,10 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
             resolution=(24,24,24),query_chunk=4096,max_output_vertices=65536,
         )
         candidate.validate()
-        if candidate.scene_sha256!=scene_hash or len(candidate.component_ids.unique())!=1:
-            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_OR_SCENE")
+        if candidate.scene_sha256!=scene_hash:
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_OPEN_SCENE_DRIFT")
+        if len(candidate.component_ids.unique())!=1:
+            raise ValueError("RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_ABSTAIN")
         append(candidate.xyz,candidate.faces,candidate.component_ids,
                (slot,),(OPEN,),(candidate.sampled_udf_sha256,))
     x,f,c=torch.cat(xs,1),torch.cat(fs,0),torch.cat(cs,0)

@@ -42,6 +42,25 @@ def _pack(sides,rw,rh):
     return charts,int((charts[:,0]+sides).max()),int((charts[:,1]+sides).max())
 
 
+def _compact_pack(sides,rw,rh):
+    # The full reference envelope is always the feasibility check.
+    # Search aligned widths only ONCE for the accepted allocation, not
+    # during every prospective promotion. Never grow either dimension.
+    best=_pack(sides,rw,rh)
+    if best is None:return None
+    area=int(np.sum(sides.astype(np.int64)**2))
+    lo=max(int(sides.max()),((area+rh*SMALL-1)//(rh*SMALL))*SMALL)
+    score=(best[1]*best[2],abs(best[1]-best[2]),best[1])
+    for width in range(lo,rw,SMALL):
+        trial=_pack(sides,width,rh)
+        if trial is None:continue
+        candidate=(trial[1]*trial[2],abs(trial[1]-trial[2]),trial[1])
+        if candidate<score:
+            best,score=trial,candidate
+        if score[0]==area:break
+    return best
+
+
 def _protected(arrays,chart):
     x,y,s,_=map(int,chart)
     return bool(arrays["texture_source_sample_mask_u8"][:,y:y+s,x:x+s].any()
@@ -150,7 +169,7 @@ def allocate_detail_page_v1(arrays,meta,lattice,n,opacity=None):
             sides[f]=BASE
             continue
         accepted.append((f,error,better))
-    layout=_pack(sides,rw,rh)
+    layout=_compact_pack(sides,rw,rh)
     if layout is None:raise RuntimeError("UV_DETAIL_PAGE_BUDGET")
     charts,w,h=layout
     out=dict(arrays);receipt=dict(meta)
@@ -201,7 +220,7 @@ def validate_detail_page_v1(arrays,meta):
     charts=arrays["face_chart_xywh_i32"];sides=charts[:,2]
     if not np.isin(sides,(SMALL,BASE,LARGE)).all() or not np.array_equal(sides,charts[:,3]):
         raise RuntimeError("UV_DETAIL_CHART_SIDE")
-    layout=_pack(sides,*ref)
+    layout=_compact_pack(sides,*ref)
     if layout is None:raise RuntimeError("UV_DETAIL_PAGE_BUDGET")
     expected,w,h=layout
     upgraded=int(np.count_nonzero(sides==LARGE))

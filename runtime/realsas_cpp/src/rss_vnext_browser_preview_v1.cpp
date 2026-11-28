@@ -15,6 +15,11 @@ struct BrowserSession {
     std::vector<std::uint32_t> gpu_faces,gpu_texels,gpu_ranges,gpu_indices;
     std::vector<float> gpu_positions;
     bool gpu_opaque=true;
+    std::vector<std::vector<Projected>> live_pose;
+    std::uint32_t live_frame=0xffffffffu;
+    const std::vector<Projected>& projected(std::uint32_t frame,std::uint32_t view)const{
+        return live_frame==frame&&!live_pose.empty()?live_pose.at(view):poses.frames.at(frame).at(view);
+    }
 };
 std::unique_ptr<BrowserSession> browser;
 std::string browser_error;
@@ -70,7 +75,7 @@ int rss_browser_render(std::uint32_t frame,std::uint32_t view,std::uint32_t ink)
         policy.exterior_ink_px=ink;
         const auto& p=browser->poses;
         browser->image=realsas::rss_illustration_v1::render(
-            browser->graphics,browser->texture,p.faces,p.frames[frame][view],
+            browser->graphics,browser->texture,p.faces,browser->projected(frame,view),
             p.width,p.height,view,policy);
     });
 }
@@ -121,7 +126,7 @@ int rss_browser_gpu_pose(std::uint32_t frame,std::uint32_t view){
     return browser_guard([&]{
         if(!browser||browser->gpu_faces.empty()||frame>=browser->poses.frames.size()||
            view>=browser->poses.view_count)throw std::runtime_error("RSS_BROWSER_GPU_POSE_DOMAIN");
-        auto& b=*browser;const auto& p=b.poses.frames[frame][view];
+        auto& b=*browser;const auto& p=b.projected(frame,view);
         const auto w=b.poses.width,h=b.poses.height,tx=(w+7)/8,ty=(h+7)/8;
         b.gpu_positions.resize(p.size()*4);
         for(std::size_t i=0;i<p.size();++i){
@@ -175,6 +180,26 @@ std::uint32_t rss_browser_gpu_size(std::uint32_t kind){
     }
 }
 int rss_browser_gpu_opaque(){return browser&&browser->gpu_opaque?1:0;}
+// Transient mechanics output: never replace canonical topology, texture,
+ // archive bytes or stored frame data. This is not proof authority.
+void rss_browser_clear_live_pose(){
+    if(browser){browser->live_pose.clear();browser->live_frame=0xffffffffu;browser->image={};}
+}
+int rss_browser_set_live_pose(std::uint32_t frame,const std::uint8_t* bytes,std::uint32_t size){
+    rss_browser_clear_live_pose();
+    return browser_guard([&]{
+        if(!browser||!bytes||size>64u*1024u*1024u||frame>=browser->poses.frames.size())
+            throw std::runtime_error("RSS_BROWSER_LIVE_POSE_DOMAIN");
+        auto next=parse_poses(std::vector<std::uint8_t>(bytes,bytes+size),
+                              browser->texture.pages.empty()?4096u:32768u);
+        const auto& old=browser->poses;
+        if(next.frames.size()!=1||next.view_count!=old.view_count||
+           next.width!=old.width||next.height!=old.height||next.faces!=old.faces||
+           next.frames[0][0].size()!=old.frames[0][0].size())
+            throw std::runtime_error("RSS_BROWSER_LIVE_POSE_ADDRESS_DRIFT");
+        browser->live_pose=std::move(next.frames[0]);browser->live_frame=frame;
+    });
+}
 void rss_browser_close(){browser.reset();browser_error.clear();}
 const char* rss_browser_error(){return browser_error.c_str();}
 std::uint32_t rss_browser_width(){return browser?browser->poses.width:0;}

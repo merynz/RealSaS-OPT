@@ -294,6 +294,10 @@ public:
         upload(5,&clear_status,sizeof(clear_status),GL_DYNAMIC_READ);
         glBindImageTexture(0,images_[0],0,GL_FALSE,0,GL_WRITE_ONLY,GL_RGBA8);
         glBindImageTexture(1,images_[1],0,GL_FALSE,0,GL_WRITE_ONLY,GL_R8UI);
+        // The embedding host may use these binding points between frames.
+        // Rebind immutable SSBOs without transferring their bytes again.
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,buffers_[1]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,2,buffers_[2]);
         glUseProgram(program_);
         uniform("width",width);uniform("height",height);uniform("tiles_x",tx);
         uniform("axis_samples",policy.samples_per_axis);

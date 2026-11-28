@@ -445,6 +445,24 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         np.testing.assert_array_equal(
             np.frombuffer(output.read_bytes(),dtype=np.uint8).reshape(64,64,4),img)
         tf.write_bytes(native)
+    # Material opacity is independently baked, not derived from density.
+    # Both coincident-source faces are inferred-only and half-opaque.
+    lattice=np.repeat(np.array([[12.,-12.,-12.,-20.,0.],
+                                [-12.,-12.,12.,20.,0.]],dtype=np.float32)[:,None,:],
+                      153,axis=1)
+    material_plan,material_pages=compile_rss_vnext_uv_texture_pages_v1(
+        mesh=mesh,source_rgb_candidates=samples,tile_px=32,page_dimension_px=32,
+        graphics_vertex_logits=logits,graphics_scene_content_sha256="d"*64,
+        surface_appearance_logits=lattice,surface_appearance_subdivision=16,
+        surface_material_opacity_logits=np.zeros((2,153),dtype=np.float32))
+    tf.write_bytes(encode_native_rss_vnext_uv_pages_v1(
+        plan=material_plan,page_atlas_cas=material_pages))
+    for frame,expected in ((0,[170,0,85,192]),(1,[85,0,170,192])):
+        run=subprocess.run([str(player),str(gf),str(tf),str(pf),str(frame),"0","-1",
+                            str(output),"--presentation=source"],capture_output=True,text=True)
+        assert run.returncode==0,run.stderr
+        img=np.frombuffer(output.read_bytes(),dtype=np.uint8).reshape(64,64,4)
+        np.testing.assert_allclose(img[20,20].astype(int),expected,atol=1,rtol=0)
     bad=bytearray(native)
     # Header 8+12+3*68, then the first range start.
     bad[224:228]=struct.pack("<I",1)

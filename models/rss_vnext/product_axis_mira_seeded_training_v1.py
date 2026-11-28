@@ -166,6 +166,25 @@ class ProductSeededAXISMIRAResultV1:
     native_r3_parts: dict[str, Tensor | int] | None = None
 
 
+def native_premesh_research_weights_v1(config, *, native_skin_registry, include_authored_pose=False):
+    """Explicit native-only research objective; never a product E profile."""
+    from dataclasses import replace
+    from .humanoid_production_calibration_v1 import select_humanoid_registered_e_profile_v1
+    if type(include_authored_pose) is not bool:
+        raise ValueError("RSS_VNEXT_PREMESH_NATIVE_POSE_POLICY")
+    stage=("SOURCE_POSED_CONSEQUENCE" if include_authored_pose else "AXIS_MIRA_MSTAR_BINDING")
+    profile=select_humanoid_registered_e_profile_v1(
+        config,stage,native_skin_registry=native_skin_registry)
+    w=profile.axis_mira
+    if w.source_r3_skin<=0 or (include_authored_pose and w.native_authored_pose<=0):
+        raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_NATIVE_REGISTRY_REQUIRED")
+    w=replace(w,source_skin=0.,source_skin_kl=0.,posed_surface=0.,
+        dynamic_surface=0.,hard_skin=0.,chain_skin=0.,humanoid_aux_semantic=0.,
+        profiled_skin=0.,student_pivot_fk=0.)
+    w.validate()
+    return w,profile.learning_rate
+
+
 def sparse_qualified_humanoid_axis_weights_v1(
     weights: ProductSeededAXISMIRAWeightsV1, *, batch, teacher,
 ) -> ProductSeededAXISMIRAWeightsV1:
@@ -1256,5 +1275,6 @@ __all__=[
     "ProductSeededAXISMIRAWeightsV1",
     "ProductSeededAXISMIRAResultV1",
     "sparse_qualified_humanoid_axis_weights_v1",
+    "native_premesh_research_weights_v1",
     "product_seeded_axis_mira_objective_v1",
 ]

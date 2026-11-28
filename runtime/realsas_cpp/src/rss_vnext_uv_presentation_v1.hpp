@@ -239,7 +239,7 @@ inline Texture parse_texture_or_pages(const std::vector<std::uint8_t>& blob) {
     Texture result;
     result.faces=r.u32();
     const auto count=r.u32();
-    if(result.faces<1||result.faces>32768||count<1||count>64||count>result.faces)
+    if(result.faces<1||result.faces>65536||count<1||count>64||count>result.faces)
         throw std::runtime_error("RSS_UV_NATIVE_PAGED_CARDINALITY");
     result.mesh_hash=r.digest();
     result.atlas_cas_sha256=r.digest(); // global page-plan digest, not single atlas

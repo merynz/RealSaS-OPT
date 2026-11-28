@@ -148,7 +148,7 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
             or meta.get("face_count") != page.face_count
             or meta.get("global_face_count") != plan.global_face_count
             or meta.get("page_count") != plan.page_count
-            or meta.get("atlas_size") != [page.atlas_width_px,page.atlas_height_px]
+            or meta.get("adaptive_reference_atlas_size",meta.get("atlas_size")) != [page.atlas_width_px,page.atlas_height_px]
             or meta.get("face_tile_size") != page.face_tile_px
             or meta.get("page_is_not_component_or_draw_order") is not True
             or meta.get("global_generated_occlusion") is not
@@ -159,6 +159,7 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
             "original_source_binding_sha256","original_rgb_candidate_sha256",
             "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
+            "adaptive_uv_policy",
             "generated_views_content_sha256","generated_rgb_uv_donor_present",
             "semantic_role_schema_id","semantic_role_count",
         ))
@@ -186,15 +187,18 @@ PRODUCT_PAGE_DIMENSION = 1024
 
 
 def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
-                                    paged: bool = False, **kwargs):
+                                    paged: bool = False, adaptive_flat: bool = False, **kwargs):
     from .rss_vnext_uv_texture_atlas_v1 import (
         compile_rss_vnext_uv_texture_atlas_v1, compile_rss_vnext_uv_texture_pages_v1)
+    if type(adaptive_flat) is not bool or (adaptive_flat and not paged):
+        raise RuntimeError("UV_FLAT_COMPACTION_PAGED_ONLY")
     if not paged:
         return compile_rss_vnext_uv_texture_atlas_v1(
             mesh=mesh,source_rgb_candidates=source_rgb_candidates,**kwargs)
     plan,pages=compile_rss_vnext_uv_texture_pages_v1(
         mesh=mesh,source_rgb_candidates=source_rgb_candidates,
-        tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,**kwargs)
+        tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,
+        adaptive_flat=adaptive_flat,**kwargs)
     output=bytearray(PAGED_CAS_MAGIC)
     output.extend(struct.pack("<II",plan.global_face_count,plan.page_count))
     output.extend(_text(plan.canonical_mesh_lineage_hash))
@@ -253,7 +257,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
             or meta.get("face_count")!=page.face_count
             or meta.get("global_face_count")!=faces
             or meta.get("page_count")!=count
-            or meta.get("atlas_size")!=[page.atlas_width_px,page.atlas_height_px]
+            or meta.get("adaptive_reference_atlas_size",meta.get("atlas_size"))!=[page.atlas_width_px,page.atlas_height_px]
             or meta.get("face_tile_size")!=page.face_tile_px
             or meta.get("page_is_not_component_or_draw_order") is not True
             or meta.get("global_generated_occlusion") is not
@@ -263,6 +267,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
             for key in ("original_source_binding_sha256","original_rgb_candidate_sha256",
                         "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
+            "adaptive_uv_policy",
                         "generated_views_content_sha256","generated_rgb_uv_donor_present",
                         "semantic_role_schema_id","semantic_role_count"):
                 if meta.get(key)!=manifests[0].get(key):
@@ -300,6 +305,12 @@ def reopen_product_uv_pages_v1(blob: bytes):
                 "surface_appearance_logits_sha256","surface_appearance_source_authority"):
         if key in first:
             summary[key]=first[key]
+    if "adaptive_uv_policy" in first:
+        summary.update({"adaptive_uv_policy":first["adaptive_uv_policy"],
+            "adaptive_reduced_face_count":sum(m["adaptive_reduced_face_count"] for m in manifests),
+            "adaptive_saved_texels":sum(m["adaptive_saved_texels"] for m in manifests),
+            "adaptive_reference_atlas_sizes":[m["adaptive_reference_atlas_size"] for m in manifests],
+            "adaptive_source_quality_qualified":False})
     return plan,tuple(pages),summary
 
 

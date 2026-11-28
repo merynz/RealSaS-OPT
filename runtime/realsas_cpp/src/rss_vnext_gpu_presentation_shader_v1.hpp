@@ -21,7 +21,7 @@ float orient(vec2 a,vec2 b,vec2 p){
 }
 bool top_left(vec2 a,vec2 b){return b.y<a.y||(b.y==a.y&&b.x>a.x);}
 bool edge_ok(float e,bool inc){return e>EPS||(abs(e)<=EPS&&inc);}
-vec4 rgba(uint packed){return unpackUnorm4x8(packed);}
+vec4 rgba(uint word){return unpackUnorm4x8(word);}
 struct Color {vec4 value;uint authority;};
 Color unknown_color(){return Color(vec4(0),0u);}
 bool chart_inside(vec2 a,vec2 b,vec2 c,vec2 p,float area){

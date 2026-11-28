@@ -60,14 +60,32 @@ export class RSSWebGPUPreviewV1 {
     this.w=m._rss_browser_width();this.h=m._rss_browser_height();
     this.tx=Math.ceil(this.w/8);this.ty=Math.ceil(this.h/8);
     this.opaque=m._rss_browser_gpu_opaque();
-    this.residentTexelBytes=m._rss_browser_gpu_size(1);
+    this.residentTexelBytes=m._rss_browser_gpu_total_texel_bytes();
     this.denseTexelBytes=m._rss_browser_gpu_dense_texel_bytes();
     this.staticBytes=m._rss_browser_gpu_size(0)+this.residentTexelBytes;
     check(this.w<=d.limits.maxTextureDimension2D&&this.h<=d.limits.maxTextureDimension2D&&
           this.tx<=d.limits.maxComputeWorkgroupsPerDimension&&this.ty<=d.limits.maxComputeWorkgroupsPerDimension,
           'RSS_WEBGPU_DIMENSION_LIMIT');
-    this.faces=this.uploadStatic(0);this.texels=this.uploadStatic(1);
-    m._rss_browser_gpu_release_texels();
+    this.faces=this.uploadStatic(0);
+    check(this.residentTexelBytes>0,'RSS_WEBGPU_EMPTY_STATIC');
+    this.texels=this.buffer(this.residentTexelBytes,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST,true);
+    let uploaded=0;
+    try{
+      const count=m._rss_browser_gpu_page_count();
+      check(count>0&&count<=64,'RSS_WEBGPU_TEXTURE_PAGE_COUNT');
+      for(let page=0;page<count;page++){
+        check(m._rss_browser_gpu_load_page(page),wasmError(m));
+        const offset=m._rss_browser_gpu_page_offset(page);
+        // Reacquire the heap view after load_page: WASM memory may grow.
+        const a=this.view(1);
+        check(offset===uploaded&&a.byteLength>0&&offset+a.byteLength<=this.residentTexelBytes,
+          'RSS_WEBGPU_TEXTURE_PAGE_RANGE');
+        d.queue.writeBuffer(this.texels,offset,a);
+        uploaded+=a.byteLength;
+        m._rss_browser_gpu_release_texels();
+      }
+      check(uploaded===this.residentTexelBytes,'RSS_WEBGPU_TEXTURE_PAGE_COVERAGE');
+    }finally{m._rss_browser_gpu_release_texels();}
     this.params=this.buffer(16,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
     this.status=this.buffer(4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST,true);
     this.statusRead=this.buffer(4,GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST);

@@ -483,7 +483,7 @@ def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
         allocate_detail_page_v1,validate_detail_page_v1)
     source,base,_=_source_mesh_and_samples()
     verts=[];faces=[];edges=[]
-    for k in range(16):
+    for k in range(64):
         clone={v.canonical_mesh_vertex_id:f"detail_{k}_"+v.canonical_mesh_vertex_id
                for v in base.vertices}
         verts.extend(replace(v,canonical_mesh_vertex_id=clone[v.canonical_mesh_vertex_id],
@@ -495,7 +495,7 @@ def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
     mesh=replace(mesh,mesh_lineage_hash=canonical_mesh_lineage_hash_v1(mesh))
     samples,_=build_raw_source_rgb_image_plane_candidates_v1(source=source,mesh=mesh)
     n=16
-    field=np.zeros((16,153,5),np.float32)
+    field=np.zeros((64,153,5),np.float32)
     field[0,:,0]=[4*(-1)**(i+j) for j in range(n+1) for i in range(n+1-j)]
     # A second varying field will be explicitly protected below.
     field[1,:,0]=field[0,:,0]
@@ -513,10 +513,10 @@ def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
     packed,pm=reopen_rss_vnext_uv_texture_atlas_v1(packed_pages[0])
     assert summary==reopened
     assert pm["detail_upgraded_face_count"]==2
-    assert pm["adaptive_reduced_face_count"]==14
+    assert pm["adaptive_reduced_face_count"]==62
     assert pm["detail_accepted_residual_after_sum"]<.8*pm["detail_accepted_residual_before_sum"]
     assert pm["adaptive_saved_texels"]>=0
-    assert packed["face_chart_xywh_i32"][:,2].tolist()==[64,64]+[16]*14
+    assert packed["face_chart_xywh_i32"][:,2].tolist()==[64,64]+[16]*62
     native,_=encode_product_native_uv_v1(uv_atlas_cas=candidate,
                                          canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
     assert native.startswith(b"RSUVP001")

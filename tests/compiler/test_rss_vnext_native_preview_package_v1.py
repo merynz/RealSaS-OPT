@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAYER_CPP = ROOT / "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
 
 
-def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False):
+def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False):
     cas, request, mechanics, skin_out = _full_parent_fixture(
         tmp_path, active_mechanics_courts=True,
     )
@@ -109,6 +109,7 @@ def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonic
             if eight_way else virtual_camera
         ),
         control_frames=controls, canonical_pose_storage=canonical,
+        lossless_texture_transport=compressed,
     )
     archive = tmp_path / "real_neural_two_image_native_preview.rss"
     archive.write_bytes(blob)
@@ -600,7 +601,7 @@ def test_browser_wasm_preview_matches_native_reference(tmp_path,paged,eight_way,
     wasm=os.environ.get("RSS_NODE_WASM_MODULE")
     if not wasm:
         pytest.skip("explicit Emscripten module required")
-    archive,manifest,*_=_compiled_preview_fixture(tmp_path,paged=paged,eight_way=eight_way,canonical=canonical)
+    archive,manifest,*_=_compiled_preview_fixture(tmp_path,paged=paged,eight_way=eight_way,canonical=canonical,compressed=canonical)
     exe=_build_player(tmp_path)
     proc=subprocess.run(["node",str(ROOT/"tests/product/test_rss_browser_preview_v1.mjs"),
                          str(Path(wasm).resolve()),str(archive),str(tmp_path)],
@@ -632,7 +633,7 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
         pytest.skip("explicit Chromium WebGPU conformance required")
     from playwright.sync_api import sync_playwright
     wasm=Path(os.environ["RSS_BROWSER_WASM_MODULE"]).resolve()
-    archive,_,*_= _compiled_preview_fixture(tmp_path,paged=True,eight_way=True,canonical=True)
+    archive,_,*_= _compiled_preview_fixture(tmp_path,paged=True,eight_way=True,canonical=True,compressed=True)
     exe=_build_player(tmp_path)
     site=tmp_path/"site"
     shutil.copytree(ROOT/"product/busted_site",site)
@@ -703,7 +704,7 @@ def test_local_canonical_mechanics_preview_solves_same_pose_and_preserves_archiv
     from product.busted_site.native_mechanics_preview_v1 import NativeMechanicsPreviewV1,PREFIX
     from product.busted_site.server import BustedApplication
     from product.living_compile.common import LivingCompileError
-    archive,_,mesh,rig,skin,controls=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,canonical=True)
+    archive,_,mesh,rig,skin,controls=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,canonical=True,compressed=True)
     original=archive.read_bytes()
     service=NativeMechanicsPreviewV1(tmp_path)
     app=BustedApplication(tmp_path,native_mechanics_preview=service)
@@ -804,7 +805,7 @@ def test_browser_local_canonical_pointer_drag_uses_solver(tmp_path):
     from product.busted_site.server import BustedApplication
     from product.living_compile.server import make_handler
     wasm=Path(os.environ["RSS_BROWSER_WASM_MODULE"]).resolve()
-    archive,_,_,_,_,_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,canonical=True)
+    archive,_,_,_,_,_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,canonical=True,compressed=True)
     source=archive.read_bytes()
     site=tmp_path/"site"
     shutil.copytree(ROOT/"product/busted_site",site)
@@ -899,3 +900,52 @@ def test_canonical_pose_storage_matches_projected_legacy_without_replication(tmp
         proc=subprocess.run([str(exe),"--rss",str(file),"0","0","-1",str(tmp_path/"bad.rgba"),
             "--presentation=source"],capture_output=True,text=True)
         assert proc.returncode!=0 and error in proc.stderr,proc.stderr
+
+
+def test_lossless_texture_archive_preserves_legacy_binary_and_native_pixels(tmp_path):
+    from hashlib import sha256
+    from compiler.rss_vnext.workers.rss_vnext_texture_archive_codec_v1 import (
+        encode_texture_archive_v1,decode_texture_archive_v1,KEYS,MAGIC)
+    archive,manifest,mesh,rig,skin,controls=_compiled_preview_fixture(
+        tmp_path,eight_way=True,paged=True,canonical=True,compressed=True)
+    entries=read_rss_v2(archive)
+    stored=entries["texture.bin"]
+    raw=decode_texture_archive_v1(stored)
+    assert stored.startswith(MAGIC) and raw.startswith(b"RSUVP001")
+    assert len(stored)<len(raw) and encode_texture_archive_v1(raw)==stored
+    assert manifest["texture_decoded_sha256"]==sha256(raw).hexdigest()
+    assert reopen_rss_vnext_native_preview_package_v1(archive)["texture_bytes"]==raw
+    def write_variant(path,body,changes):
+        copy=entries.copy();copy["texture.bin"]=body
+        m=dict(manifest)
+        for key,value in changes.items():
+            if value is None:m.pop(key,None)
+            else:m[key]=value
+        m["sha256:texture.bin"]=sha256(body).hexdigest()
+        copy["manifest.txt"]=("\n".join(f"{k}={v}" for k,v in sorted(m.items()))+"\n").encode()
+        path.write_bytes(_entry_bytes(copy))
+    legacy=tmp_path/"raw-transport.rss"
+    write_variant(legacy,raw,{k:None for k in KEYS})
+    assert reopen_rss_vnext_native_preview_package_v1(legacy)["texture_bytes"]==raw
+    exe=_build_player(tmp_path)
+    for frame,view in ((0,0),(1,7)):
+        outputs=[]
+        for package in (archive,legacy):
+            rgba=tmp_path/"compare.rgba";mask=tmp_path/"compare.unknown"
+            subprocess.run([str(exe),"--rss",str(package),str(frame),str(view),"-1",str(rgba),
+                "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True)
+            outputs.append((rgba.read_bytes(),mask.read_bytes()))
+        assert outputs[0]==outputs[1]
+    forged=tmp_path/"forged-transport.rss"
+    write_variant(forged,stored,{"texture_decoded_sha256":"0"*64})
+    with pytest.raises(RuntimeError,match="CODEC_MANIFEST_DRIFT"):
+        reopen_rss_vnext_native_preview_package_v1(forged)
+    out=tmp_path/"rejected.rgba"
+    p=subprocess.run([str(exe),"--rss",str(forged),"0","0","-1",str(out),
+        "--presentation=source"],capture_output=True,text=True)
+    assert p.returncode!=0 and "CODEC_MANIFEST_DRIFT" in p.stderr and not out.exists()
+    edited,_=edit_rss_vnext_native_preview_controls_v1(
+        source_package_path=archive,control_frames=(controls[1],))
+    edited_path=tmp_path/"edited-compressed.rss";edited_path.write_bytes(edited)
+    assert read_rss_v2(edited_path)["texture.bin"]==stored
+    assert reopen_rss_vnext_native_preview_package_v1(edited_path)["texture_bytes"]==raw

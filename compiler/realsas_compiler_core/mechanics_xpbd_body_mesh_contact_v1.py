@@ -166,6 +166,75 @@ def _candidate(
     return bool(np.all(pmax>=bmin) and np.all(bmax>=pmin))
 
 
+class _SweptParticleBounds:
+    """Mutable deterministic BVH over swept cloth-point AABBs.
+
+    Face-major Gauss-Seidel ordering remains authoritative. A projection
+    refits the affected point before the next face query, so broadphase
+    cannot omit newly created contacts. Leaves return original point IDs
+    in their original order; the existing narrowphase remains unchanged.
+    """
+    def __init__(self, ids, previous, positions, margin):
+        self.ids=ids
+        self.margin=margin
+        self.start=np.asarray([previous[v] for v in ids],dtype=np.float64).reshape(-1,3)
+        end=np.asarray([positions[v] for v in ids],dtype=np.float64).reshape(-1,3)
+        self.lo=np.minimum(self.start,end)-margin
+        self.hi=np.maximum(self.start,end)+margin
+        self.nodes=[]
+        self.leaf={}
+        self.root=self._build(np.arange(len(ids),dtype=np.int64),-1) if ids else -1
+
+    def _build(self, indices, parent):
+        lo=self.lo[indices].min(axis=0)
+        hi=self.hi[indices].max(axis=0)
+        node=len(self.nodes)
+        # [lower, upper, parent, left, right, leaf indices]
+        self.nodes.append([lo,hi,parent,-1,-1,None])
+        if len(indices)<=16:
+            self.nodes[node][5]=indices
+            for i in indices:self.leaf[int(i)]=node
+        else:
+            axis=int(np.argmax(hi-lo))
+            center=.5*self.lo[indices,axis]+.5*self.hi[indices,axis]
+            ordered=indices[np.argsort(center,kind="stable")]
+            mid=len(ordered)//2
+            self.nodes[node][3]=self._build(ordered[:mid],node)
+            self.nodes[node][4]=self._build(ordered[mid:],node)
+        return node
+
+    def query(self, lo, hi):
+        if self.root<0:return ()
+        stack=[self.root]
+        result=[]
+        while stack:
+            node=self.nodes[stack.pop()]
+            if not (np.all(hi>=node[0]) and np.all(node[1]>=lo)):continue
+            if node[5] is None:
+                stack.extend((node[3],node[4]))
+            else:
+                indices=node[5]
+                keep=np.all(self.hi[indices]>=lo,axis=1)&np.all(hi>=self.lo[indices],axis=1)
+                result.extend(indices[keep].tolist())
+        return sorted(result)
+
+    def refit(self, index, position):
+        self.lo[index]=np.minimum(self.start[index],position)-self.margin
+        self.hi[index]=np.maximum(self.start[index],position)+self.margin
+        ni=self.leaf[index]
+        while ni>=0:
+            node=self.nodes[ni]
+            if node[5] is not None:
+                indices=node[5]
+                node[0]=self.lo[indices].min(axis=0)
+                node[1]=self.hi[indices].max(axis=0)
+            else:
+                a,b=self.nodes[node[3]],self.nodes[node[4]]
+                node[0]=np.minimum(a[0],b[0])
+                node[1]=np.maximum(a[1],b[1])
+            ni=node[2]
+
+
 def resolve_xpbd_body_mesh_contact_v1(
     positions: dict[str,Vec],
     previous_positions: Mapping[str,Vec],
@@ -177,6 +246,7 @@ def resolve_xpbd_body_mesh_contact_v1(
     max_candidates: int,
     project: bool,
     check_sweeps: bool = True,
+    _reference_scan: bool = False,
 ) -> XPBDBodyMeshContactResultV1:
     """One deterministic iteration; body positions are immutable kinematic inputs.
 
@@ -192,6 +262,15 @@ def resolve_xpbd_body_mesh_contact_v1(
     unresolved=0
     maximum=0.
     for collider in colliders:
+        excluded=set(collider.excluded_cloth_vertex_ids)
+        ids=tuple(v for v in dynamic_vertex_ids if v not in excluded)
+        # Preserve legacy behavior for repeated addresses or nonfinite input.
+        # Canonical callers provide unique, finite addressed particles.
+        tree=None
+        if not _reference_scan and len(set(ids))==len(ids) and all(
+            np.isfinite(previous_positions[v]).all() and np.isfinite(positions[v]).all() for v in ids
+        ):
+            tree=_SweptParticleBounds(ids,previous_positions,positions,collider.thickness)
         for face in collider.source_faces:
             tri0=tuple(np.asarray(body_at_start[k],dtype=np.float64) for k in face)
             tri1=tuple(np.asarray(body_at_end[k],dtype=np.float64) for k in face)
@@ -199,9 +278,14 @@ def resolve_xpbd_body_mesh_contact_v1(
             n1=_unit_triangle_normal(tri1)
             if float(n0@n1)<=0.:
                 raise QualificationError("XPBD_BODY_COLLIDER_POSED_FACE_FLIPPED")
-            for vid in dynamic_vertex_ids:
-                if vid in collider.excluded_cloth_vertex_ids:
-                    continue
+            if tree is None:
+                indices=range(len(ids))
+            else:
+                vertices=np.stack((*tri0,*tri1))
+                indices=tree.query(vertices.min(axis=0)-collider.thickness,
+                    vertices.max(axis=0)+collider.thickness)
+            for index in indices:
+                vid=ids[index]
                 p0=np.asarray(previous_positions[vid],dtype=np.float64)
                 p1=np.asarray(positions[vid],dtype=np.float64)
                 if not _candidate(p0,p1,tri0,tri1,collider.thickness):
@@ -236,6 +320,7 @@ def resolve_xpbd_body_mesh_contact_v1(
                     correction=collider.thickness*start_side*n1
                 if project and float(np.linalg.norm(correction))>1e-12:
                     positions[vid]=p1+correction
+                    if tree is not None:tree.refit(index,positions[vid])
                     projections+=1
                 elif swept and not project:
                     unresolved+=1

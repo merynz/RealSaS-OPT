@@ -258,8 +258,10 @@ class RSSvNextStructuralTrainingBatch:
     realsas_joint_target: RealSaSJointTargetV1 | None = None
     realsas_joint_teacher_admission_key: str = ""
     # Source-native real pose / moving M* RGB/alpha render (LOSS ONLY).
-    product_mstar_pose_render_target: NativeMstarPoseRasterTargetV1 | None = None
-    product_mstar_pose_render_admission_key: str = ""
+    # A tuple of 2–4 independently registered native poses shares one
+    # canonical appearance/gradient graph. Single-target ABI stays valid.
+    product_mstar_pose_render_target: NativeMstarPoseRasterTargetV1 | tuple[NativeMstarPoseRasterTargetV1, ...] | None = None
+    product_mstar_pose_render_admission_key: str | tuple[str, ...] = ""
     product_native_layer_clearance_teacher: SourceNativeLayerClearanceTeacherV1 | None = None
     product_native_layer_clearance_admission_key: str = ""
     product_native_control_intervention_teacher: SourceNativeControlInterventionTeacherV1 | None = None

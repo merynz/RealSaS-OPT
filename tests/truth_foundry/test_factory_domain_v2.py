@@ -1,9 +1,7 @@
 import numpy as np
 import pytest
-import torch
 from tools.truth_foundry.component_domain_v2 import Leaf, Domain, validate_inventory, field_batches, signed_mask
 from tools.truth_foundry.factory_v2 import validate_recipe, REVIEWABLE
-from models.rss_vnext.component_sequence_candidate_v2 import ComponentSequenceCandidateV2, stop_loss, OPEN
 
 def test_variable_inventory_452_without_weld_or_truncation():
     leaves = [Leaf(i,(i,),(i,),"OPEN") for i in range(452)]
@@ -40,27 +38,6 @@ def test_recipe_request_never_admits():
     with pytest.raises(ValueError,match="FIELD_COVERAGE"):
         validate_recipe(r,{h})
 
-def test_recurrent_rollout_beyond_old_limit_and_gradient():
-    model=ComponentSequenceCandidateV2(8)
-    h=torch.randn(1,4,8,requires_grad=True)
-    slots,logits=model.unroll(h,66)
-    loss=stop_loss(logits,torch.full((65,),OPEN),complete_inventory=True)
-    loss=loss+model.query_leaf(h,slots[:,64],chunk=2).mean()
-    loss.backward()
-    assert slots.shape==(1,66,8) and torch.isfinite(h.grad).all() and h.grad.abs().sum()>0
-
-def test_budget_exhaustion_never_returns_partial_inventory():
-    model=ComponentSequenceCandidateV2(8)
-    with torch.no_grad():
-        model.kind.weight.zero_()
-        model.kind.bias.copy_(torch.tensor([-10.,10.,-10.]))
-    with pytest.raises(ValueError,match="BUDGET_EXHAUSTED"):
-        model.propose(torch.randn(1,3,8),step_budget=453)
-
-def test_partial_inventory_cannot_supervise_stop():
-    with pytest.raises(ValueError,match="COMPLETE_INVENTORY"):
-        stop_loss(torch.zeros(1,2,3),torch.tensor([OPEN]),complete_inventory=False)
-
 def test_noncontiguous_native_faces_remain_addresses():
     leaves=[Leaf(0,(7,100),(3,4),"UNKNOWN")]
     assert validate_inventory(np.array([3,4]),leaves,[Domain(0,(0,),"a"*64)],native_face_ids=np.array([7,100]))["faces"]==2
@@ -81,22 +58,13 @@ def test_component_evidence_import_hash_and_address(tmp_path):
     with pytest.raises(ValueError,match="BYTES_DRIFT"):
         import_candidates(summary,tmp_path,"test")
 
-def test_variable_leaf_objective_qualified_permutation_and_gradients():
-    from models.rss_vnext.component_sequence_training_v2 import SourceLeafFieldInventoryV2, matched_leaf_objective, SCHEMA
-    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
-    n=35
-    q=torch.randn(5,3)
-    u=torch.rand(n,5)+.1
-    teacher=SourceLeafFieldInventoryV2("a"*64,"test","b"*64,q,torch.arange(n),torch.full((n,),OPEN),u,torch.ones_like(u,dtype=torch.bool),torch.zeros_like(u),torch.zeros_like(u,dtype=torch.bool),torch.arange(n)//2)
-    row=dict(schema=SCHEMA,source_asset_sha256="a"*64,inventory_sha256="b"*64,independently_complete_inventory=True,source_rights_independently_verified=True,canonical_frame_independently_verified=True,per_leaf_fields_independently_verified=True,geometric_domain_relations_independently_verified=True)
-    for key in ("query_xyz","native_leaf_ids","kinds","udf","udf_mask","sdf","sdf_mask","domain_ids"):
-        row[key+"_sha256"]=tensor_sha256_v1(getattr(teacher,key))
-    m=ComponentSequenceCandidateV2(8)
-    h=torch.randn(1,3,8,requires_grad=True)
-    ph=torch.randn(1,5,8,requires_grad=True)
-    out=matched_leaf_objective(m,h=h,point_h=ph,source_query_xyz=q,teacher=teacher,registry={"test":row},query_chunk=2)
-    assert len(set(out["matched_source_rows"]))==n and out["known_relation_pairs"]==n*(n-1)//2
-    out["loss"].backward()
-    assert h.grad is not None and ph.grad is not None and torch.isfinite(h.grad).all()
-    with pytest.raises(ValueError,match="INDEPENDENT_SOURCE"):
-        matched_leaf_objective(m,h=h,point_h=ph,source_query_xyz=q,teacher=teacher,registry={})
+
+
+def test_triangle_union_udf_plane_edge_degenerate_and_chunk():
+    from tools.truth_foundry.component_distance_measure_v2 import triangle_union_udf
+    t=np.array([[[0.,0,0],[1,0,0],[0,1,0]],[[3,0,0],[4,0,0],[4,0,0]],[[7,0,0],[7,0,0],[7,0,0]]])
+    q=np.array([[.25,.25,1.],[2.,0,0],[3.5,1,0],[7,0,2],[.25,.25,0]])
+    np.testing.assert_allclose(triangle_union_udf(q,t,pair_budget=1),[1,1,1,2,0],atol=1e-12)
+    np.testing.assert_allclose(triangle_union_udf(q,t,pair_budget=1024),triangle_union_udf(q,t,pair_budget=1),atol=1e-12)
+    with pytest.raises(ValueError,match="UDF_INPUT_DOMAIN"):
+        triangle_union_udf(q,t,pair_budget=0)

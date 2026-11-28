@@ -73,3 +73,18 @@ zero new manual closures or teacher admissions. The old 97/101 protections
 are preserved. Two real component evidence filesets were independently
 read back locally: 452 and 15 candidate groups, all 28429 selected faces
 preserved. Not a qualified field corpus or execution of this Git code.
+
+## V421 unsigned geometry measurement
+The prior hosted source court failed during collection because the pinned
+Foundry dependency profile deliberately excludes Torch. Keep NumPy-only
+source tests there; put recurrent/gradient tests under the existing
+RSS.vNext unified product CPU court wildcard. No workflow edits or skipped
+tests. Exact triangle-union distances (including segments/points from
+degenerate triangles) are measured in bounded query/triangle tiles. Candidate
+partitions are face-addressed and verified against the native receipt, not
+against literal selected-shell label numbers. No weld, sign or admission.
+Local real-source measurements: 15 and 452 conservative groups, 28429 faces,
+468834 unsigned query/group distances, four degenerate faces retained. Raw
+arrays remain in the private checkpoint. These are reference-frame diagnostic
+measurements, not canonical admitted leaf teachers; actual signed topology and
+live trainer/mesh integration are still open.

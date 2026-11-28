@@ -1,7 +1,7 @@
 // One immutable native preview session per dedicated worker.
-// User-selected bytes never leave the browser. No server or model call.
+// Archive stays local; explicit live mode sends controls only to the same-origin loopback solver.
 import {RSSWebGPUPreviewV1} from './rss_webgpu_preview_v1.js';
-let modulePromise,mod,opened=false,gpu=null;
+let modulePromise,mod,opened=false,gpu=null,liveKey=null;
 const fail=()=>new Error(mod.UTF8ToString(mod._rss_browser_error())||'Native preview rejected');
 async function runtime(){
   if(!modulePromise)modulePromise=import('../wasm/rss_preview_v1.mjs')
@@ -11,7 +11,7 @@ async function runtime(){
 self.onmessage=async ({data:m})=>{
   try{
     if(m.type==='open'){
-      opened=false;
+      opened=false;liveKey=null;
       gpu?.destroy();gpu=null;
       mod=await runtime();
       mod._rss_browser_close();
@@ -31,11 +31,29 @@ self.onmessage=async ({data:m})=>{
         frames:mod._rss_browser_frames(),views:mod._rss_browser_views()});
     }else if(m.type==='render'){
       if(!opened||![m.frame,m.view,m.ink].every(Number.isInteger))throw new Error('RSS_BROWSER_FRAME_DOMAIN');
+      if(m.live){
+        const key=JSON.stringify(m.live);
+        if(key!==liveKey){
+          liveKey=null;mod._rss_browser_clear_live_pose();
+          const response=await fetch('/api/native-mechanics-preview/pose',{
+            method:'POST',headers:{'Content-Type':'application/json'},body:key,cache:'no-store'});
+          if(!response.ok)throw Error('RSS_LIVE_SOLVER_REJECTED: '+(await response.json()).message);
+          const bytes=await response.arrayBuffer();
+          if(bytes.byteLength<32||bytes.byteLength>64*1024*1024)throw Error('RSS_LIVE_POSE_BUDGET');
+          const p=mod._malloc(bytes.byteLength);
+          if(!p)throw Error('RSS_BROWSER_MEMORY');
+          try{
+            mod.HEAPU8.set(new Uint8Array(bytes),p);
+            if(!mod._rss_browser_set_live_pose(m.frame,p,bytes.byteLength))throw fail();
+          }finally{mod._free(p)}
+          liveKey=key;
+        }
+      }else if(liveKey!==null){mod._rss_browser_clear_live_pose();liveKey=null}
       if(gpu){
         if(m.ink!==0)throw new Error('RSS_WEBGPU_INK_NOT_SUPPORTED');
         const metrics=await gpu.render(m.frame,m.view);
         gpu.present(m.mask===true);
-        self.postMessage({type:'gpu-frame',id:m.id,frame:m.frame,view:m.view,ink:0,mask:m.mask===true,...metrics});
+        self.postMessage({type:'gpu-frame',id:m.id,frame:m.frame,view:m.view,ink:0,mask:m.mask===true,liveRevision:m.liveRevision,...metrics});
         return;
       }
       const start=performance.now();
@@ -48,7 +66,7 @@ self.onmessage=async ({data:m})=>{
       const rgba=mod.HEAPU8.slice(p,p+4*pixels);
       const unknown=mod.HEAPU8.slice(u,u+pixels);
       self.postMessage({type:'frame',id:m.id,frame:m.frame,view:m.view,ink:m.ink,w,h,
-        rgba,unknown,ms:performance.now()-start},[rgba.buffer,unknown.buffer]);
+        rgba,unknown,liveRevision:m.liveRevision,ms:performance.now()-start},[rgba.buffer,unknown.buffer]);
     }else throw new Error('RSS_BROWSER_WORKER_MESSAGE');
   }catch(e){self.postMessage({type:'error',id:m.id,message:String(e?.message||e)})}
 };

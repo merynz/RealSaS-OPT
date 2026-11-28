@@ -60,6 +60,7 @@ SEEDED_EXTRA_KEYS = {
 }
 RAW_GRAPHICS_KEYS = {
     "tessa_candidate_surface_appearance_logits",
+    "tessa_candidate_material_opacity_logits",
     "region_relation_valid_mask", "presentation_role_probabilities",
     "source_semantic_patch_logits", "source_semantic_log_uncertainty",
 }

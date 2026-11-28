@@ -426,6 +426,7 @@ class RSSvNextTrainingResult:
     component_udf_loss: Tensor | None = None
     component_recovery_reason: str = ""
     native_first_realization_status: str = ""
+    native_first_task_gradient_norms: dict[str,float] | None = None
     component_udf_loss_parts: dict[str, Tensor] | None = None
     eligible_component_udf_source_components: int = 0
     hybrid_open_model_slot_index: int | None = None
@@ -4796,6 +4797,18 @@ class RSSvNextStructuralTrainer:
                        result.component_recovery_reason=="RESEARCH_NATIVE_PREMESH_NO_EXTRACTION_ATTEMPT")
             if not valid:
                 raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_RESULT_DOMAIN_DRIFT")
+            # Verify visual losses individually on their actual head parameters;
+            # aggregate gradients can hide a detached objective behind another.
+            if self.research_native_premesh_visual:
+                from .native_first_visual_v1 import native_visual_gradient_norms_v1
+                result.native_first_task_gradient_norms=native_visual_gradient_norms_v1(
+                    named_parameters=tuple(self.model.named_parameters()),
+                    tasks={
+                        "semantic.patch":(result.source_semantic_loss,("early_semantics.",)),
+                        "semantic.roles":(result.surface_role_loss,("presentation_role_head.",)),
+                        "graphics.rgb":(result.graphics_source_rgb_loss,("graphics.","constructed_view_renderer.core.","constructed_view_renderer.rgb.")),
+                        "graphics.ray":(result.realsas_joint_slrm_loss,("graphics.",)),
+                    })
             result.total_loss.backward()
             # Nonzero gradients, not merely allocated .grad tensors.
             owners={"IRIS":"iris.","COMPONENT_UDF":"component_udf.",

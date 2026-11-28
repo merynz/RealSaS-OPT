@@ -39,18 +39,21 @@ def propose_native_first_teacher_free_v1(
 ) -> NativeFirstTeacherFreeProposalV1:
     if (model.training or not model.cfg.component_signed_field_enabled
         or model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+        or camera_features is not None
         or flexicubes_extractor is None or rgba.shape[0]!=1
         or type(executable_constraint_operators) is not tuple):
         raise ValueError("RSS_VNEXT_NATIVE_FIRST_INFERENCE_DOMAIN")
-    out=model.forward_generated_multiview(
-        rgba,camera_features,generated_rgba=generated_rgba,
+    # Match training exactly: only image-local original tokens; no measured
+    # source camera projection and no unused topology forward before AXIS.
+    state=model.encode_generated_multiview(
+        rgba,None,generated_rgba=generated_rgba,
         generated_cameras=generated_cameras,generated_normals=generated_normals,
         generation_checkpoint_sha256=generation_checkpoint_sha256,
         source_binding_sha256=source_binding_sha256,
-        flexicubes_extractor=None,flexicubes_layer=None,
     )
-    state=out.state
-    if state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE":
+    if (state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
+        or state.camera_features is not None
+        or state.source_camera_authority!="UNKNOWN_NO_ORIGINAL_CAMERA_PROJECTION"):
         raise ValueError("RSS_VNEXT_NATIVE_FIRST_INFERENCE_SCENE")
     # Predict mechanics first, with no indexed mesh prerequisite.
     context=build_pre_mesh_control_context_v1(model,state)

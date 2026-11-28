@@ -606,6 +606,22 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
         SCHEMA, SEMANTIC_SCHEMA, GENERATED_SCHEMA,
     ):
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_MANIFEST_SCHEMA")
+    surface_keys={"surface_appearance_policy","surface_appearance_subdivision",
+                  "surface_appearance_logits_sha256","surface_appearance_source_authority"}
+    if surface_keys.intersection(meta):
+        digest=meta.get("surface_appearance_logits_sha256")
+        if (not surface_keys<=set(meta)
+            or meta.get("surface_appearance_policy")!="SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1"
+            or type(meta.get("surface_appearance_subdivision")) is not int
+            or meta["surface_appearance_subdivision"] not in (2,4,8,16)
+            or meta.get("surface_appearance_source_authority") is not False
+            or meta.get("neural_graphics_field_source")!="SAME_UNIFIED_H_FACE_INTERIOR_LATTICE"
+            or meta.get("inferred_surface_texture_completion_performed") is not True
+            or type(digest) is not str or len(digest)!=64
+            or any(c not in "0123456789abcdef" for c in digest)):
+            raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_MANIFEST")
+    elif meta.get("neural_graphics_field_source")=="SAME_UNIFIED_H_FACE_INTERIOR_LATTICE":
+        raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_MANIFEST")
     has_generated = meta["schema"] == GENERATED_SCHEMA
     has_roles = (
         meta["schema"] == SEMANTIC_SCHEMA

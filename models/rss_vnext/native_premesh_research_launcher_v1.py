@@ -54,6 +54,7 @@ def build_native_premesh_research_v1(
     include_authored_pose: bool = False,
     structural_precision_mode: str = "FP32",
     joint_realization: bool = False,
+    include_visual: bool = False,
 ) -> PreparedNativePreMeshResearchV1:
     """Independent training arm; identical actual D bytes, not a fake E ledger."""
     if (type(model) is not RSSvNextUnifiedCharacterModel
@@ -63,7 +64,8 @@ def build_native_premesh_research_v1(
         or any(type(v) is not RealPilotAssetV1 or k != v.source_id for k,v in source_index.items())
         or qualify_real_pilot_cohort_v1(tuple(source_index.values()),schema=RESEARCH_SCHEMA).cohort_sha256 != cohort.cohort_sha256
         or not isinstance(source_trainer_kwargs,Mapping)
-        or type(include_authored_pose) is not bool or type(joint_realization) is not bool):
+        or type(include_authored_pose) is not bool or type(joint_realization) is not bool
+        or type(include_visual) is not bool):
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_LAUNCH_NOT_ADMITTED")
     requalify_pilot_ledger_artifacts_v1(ledger,cohort=cohort)
     d_rows=[row for row in ledger.completed if row.stage=="D_EMBEDDED_MIRA_CODEC"]
@@ -82,10 +84,28 @@ def build_native_premesh_research_v1(
               "axis_training_policy","product_curriculum","product_seeded_owner_policy",
               "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps",
               "managed_sampler_seed","research_native_premesh_cohort",
-              "research_native_premesh_source_index","research_native_premesh_joint","phase_contract"}
+              "research_native_premesh_source_index","research_native_premesh_joint",
+              "research_native_premesh_visual","phase_contract"}
     if reserved.intersection(source_trainer_kwargs):
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_RESERVED_TRAINER_FIELD")
     configured=dict(source_trainer_kwargs)
+    from .product_semantic_supervision_v1 import ProductSemanticWeightsV1
+    visual={
+        "product_semantic_weights":ProductSemanticWeightsV1(patch_axes=.5,surface_roles=1.) if include_visual else ProductSemanticWeightsV1(),
+        "product_graphics_rgb_weight":1. if include_visual else 0.,
+        "product_joint_ray_weight":1. if include_visual else 0.,
+    }
+    for key,value in visual.items():
+        if configured.get(key,value)!=value:
+            raise ValueError("RSS_VNEXT_NATIVE_FIRST_VISUAL_PROFILE_DRIFT:"+key)
+        configured[key]=value
+    if include_visual:
+        required={"SOURCE_NATIVE_R3_SKIN","SOURCE_AXIS_SEQUENCE","SOURCE_COMPONENT_INVENTORY"}
+        for split in ("TRAIN","VAL"):
+            eligible=[x for x in source_index.values() if x.split==split and required.issubset(x.teacher_families)]
+            for family in ("SOURCE_SLR","SOURCE_GRAPHICS"):
+                if not any(family in x.teacher_families for x in eligible):
+                    raise ValueError("RSS_VNEXT_NATIVE_FIRST_VISUAL_COHORT_COVERAGE:"+split+":"+family)
     weights,learning_rate=native_premesh_research_weights_v1(model.cfg,
         native_skin_registry=configured.get("trusted_native_skin_registry"),
         include_authored_pose=include_authored_pose)
@@ -117,6 +137,7 @@ def build_native_premesh_research_v1(
         research_native_premesh_cohort=cohort,
         research_native_premesh_source_index=source_index,
         research_native_premesh_joint=joint_realization,
+        research_native_premesh_visual=include_visual,
         **configured,
     )
     imported=trainer.import_phase_handoff(
@@ -130,7 +151,8 @@ def build_native_premesh_research_v1(
         raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_D_HANDOFF_DRIFT")
     return PreparedNativePreMeshResearchV1(trainer,cohort.cohort_sha256,
         d.output_checkpoint_sha256,stage,
-        policy=("NATIVE_FIRST_CONDITIONAL_REALIZATION_V1" if joint_realization else POLICY))
+        policy=(("NATIVE_FIRST_CONDITIONAL_REALIZATION_V1" if joint_realization else POLICY)
+                +("_WITH_SOURCE_VISUAL" if include_visual else "")))
 
 
 def run_native_premesh_research_v1(*,phase,cohort,source_index,staged_examples,max_steps):

@@ -49,6 +49,7 @@ from compiler.realsas_compiler_core.runtime_package_v2 import (
 from .rss_vnext_native_uv_transport_v1 import encode_product_native_uv_v1, PAGED_MAGIC
 from .rss_vnext_texture_archive_codec_v1 import (
     encode_texture_archive_v1, reopen_texture_archive_v1, texture_archive_manifest_v1,
+    MAX_RAW, MAX_PAGED_DECODED,
 )
 
 from .rss_vnext_pose_frame_codec_v1 import (
@@ -349,7 +350,7 @@ def compile_rss_vnext_native_preview_package_v1(
     )
     paged = texture_bytes.startswith(PAGED_MAGIC)
     if (texture_meta["face_count"] != len(mesh.faces)
-        or len(texture_bytes)>128*1024*1024
+        or len(texture_bytes)>(MAX_PAGED_DECODED if paged and lossless_texture_transport else MAX_RAW)
         or (not paged and len(mesh.faces)>4096)):
         raise RuntimeError("RSS_PREVIEW_TEXTURE_ADDRESS_OR_ENTRY_BUDGET")
     eight_way = not isinstance(virtual_camera, Mapping)
@@ -396,6 +397,8 @@ def compile_rss_vnext_native_preview_package_v1(
         "product_revision_minted": False,
     }
     stored_texture = encode_texture_archive_v1(texture_bytes) if lossless_texture_transport else texture_bytes
+    if len(stored_texture)>MAX_RAW:
+        raise RuntimeError("RSS_PREVIEW_TEXTURE_STORED_ENTRY_BUDGET")
     entries: OrderedDict[str,bytes] = OrderedDict([
         ("mesh.json", _json(mesh.to_dict())),
         ("rig.json", _json(rig.to_dict())),
@@ -494,7 +497,7 @@ def reopen_rss_vnext_native_preview_package_v1(path: Path) -> dict[str, Any]:
     texture=reopen_texture_archive_v1(archive["texture.bin"],manifest)
     paged=texture.startswith(PAGED_MAGIC)
     if paged:
-        if len(texture)<224 or len(texture)>128*1024*1024:
+        if len(texture)<224 or len(texture)>MAX_PAGED_DECODED:
             raise RuntimeError("RSS_PREVIEW_REOPEN_PAGED_TEXTURE_DOMAIN")
         version,faces,count=struct.unpack_from("<III",texture,8)
         if (version!=1 or faces!=len(mesh.faces) or not 1<=count<=64
@@ -516,7 +519,7 @@ def reopen_rss_vnext_native_preview_package_v1(path: Path) -> dict[str, Any]:
                 raise RuntimeError("RSS_PREVIEW_REOPEN_PAGED_TEXTURE_RANGE")
             start,size=struct.unpack_from("<II",texture,pos)
             pos+=8
-            if (start!=next_face or size<232 or pos+size>len(texture)
+            if (start!=next_face or size<232 or size>MAX_RAW or pos+size>len(texture)
                 or texture[pos:pos+8] not in (b"RSUVT001",b"RSUVT002",b"RSUVT003")
                 or texture[pos+28:pos+96]!=texture[20:88]
                 or texture[pos+164:pos+232]!=texture[156:224]):

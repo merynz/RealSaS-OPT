@@ -77,18 +77,40 @@ struct Poses {
     // All frames are computed from ONE canonical 3D mechanical pose.
     // The inner views differ only by projection, never mesh/rig/skin identity.
     std::vector<std::vector<std::vector<Projected>>> frames;
+    std::vector<std::array<double,13>> cameras;
+    std::vector<std::vector<Projected>> canonical_frames;
+    mutable std::vector<Projected> projection;
+    bool canonical_storage()const{return !cameras.empty();}
+    std::size_t frame_count()const{return canonical_storage()?canonical_frames.size():frames.size();}
+    std::size_t vertex_count()const{return canonical_storage()?canonical_frames.at(0).size():frames.at(0).at(0).size();}
+    Projected project(const Projected& p,std::size_t view)const{
+        const auto& c=cameras.at(view);
+        const double x=p.x-c[0],y=p.y-c[1],z=p.z-c[2];
+        auto dot=[&](std::size_t i){return (x*c[i]+y*c[i+1])+z*c[i+2];};
+        Projected q{(dot(3)/c[12]+1.)*.5*width,(-dot(6)/c[12]+1.)*.5*height,dot(9)};
+        if(!std::isfinite(q.x)||!std::isfinite(q.y)||!std::isfinite(q.z)||!(q.z>0.))
+            throw std::runtime_error("RSS_UV_NATIVE_POSE_PROJECTION_DOMAIN");
+        return q;
+    }
+    const std::vector<Projected>& projected(std::size_t frame,std::size_t view)const{
+        if(!canonical_storage())return frames.at(frame).at(view);
+        const auto& source=canonical_frames.at(frame);
+        projection.resize(source.size());
+        for(std::size_t i=0;i<source.size();++i)projection[i]=project(source[i],view);
+        return projection;
+    }
 };
 Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_limit=4096){
     static const char legacy[8]={'R','S','P','O','S','E','0','1'};
     static const char multi[8]={'R','S','P','O','S','E','0','2'};
-    const bool eight = input.size()>=36 &&
-        std::memcmp(input.data(),multi,8)==0;
+    const bool canonical=input.size()>=36&&std::memcmp(input.data(),"RSPOSE03",8)==0;
+    const bool eight=canonical||(input.size()>=36&&std::memcmp(input.data(),multi,8)==0);
     if(input.size()<32 ||
        (!eight&&std::memcmp(input.data(),legacy,8)!=0))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_MAGIC");
     PoseReader r{input,8};
     const auto version=r.u32();
-    if(version!=(eight?2u:1u))
+    if(version!=(canonical?3u:(eight?2u:1u)))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_VERSION");
     const auto vertices=r.u32(),faces=r.u32(),frames=r.u32();
     Poses result;
@@ -103,7 +125,8 @@ Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_lim
     )throw std::runtime_error("RSS_UV_NATIVE_POSE_DOMAIN");
     const std::uint64_t expected=(eight?36u:32u)+
         static_cast<std::uint64_t>(faces)*12u+
-        static_cast<std::uint64_t>(frames)*result.view_count*vertices*24u;
+        static_cast<std::uint64_t>(frames)*(canonical?1u:result.view_count)*vertices*24u+
+        (canonical?result.view_count*104u:0u);
     if(expected!=input.size())
         throw std::runtime_error("RSS_UV_NATIVE_POSE_BYTE_COUNT");
     result.faces.resize(faces);
@@ -111,6 +134,29 @@ Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_lim
         vertex=r.u32();
         if(vertex>=vertices)
             throw std::runtime_error("RSS_UV_NATIVE_POSE_FACE_INDEX");
+    }
+    if(canonical){
+        if(result.width!=result.height)throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
+        result.cameras.resize(result.view_count);
+        for(auto& c:result.cameras){
+            for(auto& x:c)x=r.f64();
+            if(!(c[12]>0.))throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
+            for(unsigned i=3;i<=9;i+=3)for(unsigned j=i;j<=9;j+=3){
+                const auto dot=c[i]*c[j]+c[i+1]*c[j+1]+c[i+2]*c[j+2];
+                if(std::abs(dot-(i==j?1.:0.))>1.e-6)
+                    throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
+            }
+        }
+        result.canonical_frames.resize(frames);
+        for(auto& frame:result.canonical_frames){
+            frame.resize(vertices);
+            for(auto& vertex:frame){
+                vertex={r.f64(),r.f64(),r.f64()};
+                // Validate every view without retaining eight projected copies.
+                for(std::size_t v=0;v<result.view_count;++v)(void)result.project(vertex,v);
+            }
+        }
+        return result;
     }
     result.frames.resize(frames);
     for(auto& frame:result.frames){
@@ -885,13 +931,16 @@ void validate_preview_texture_v1(const std::map<std::string,std::string>& manife
 
 }
 void validate_preview_runtime_v1(const std::map<std::string,std::string>& manifest,const State& graphics,const Texture& texture,const Poses& poses){
+    const auto storage=manifest.find("pose_storage_policy");
+    if(poses.canonical_storage()?(storage==manifest.end()||storage->second!="CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1"):(storage!=manifest.end()))
+        throw std::runtime_error("RSS_UV_PREVIEW_POSE_STORAGE_POLICY_DRIFT");
     if(
         manifest.at("native_view_count") !=
             (poses.view_count==8?"8":"1")
         || manifest.at("graphics_runtime_hash")!=graphics.runtime_graphics_hash
         ||manifest.at("canonical_mesh_lineage_hash")!=texture.mesh_hash
         ||parse_index(manifest.at("frame_count").c_str())
-            !=static_cast<int>(poses.frames.size())
+            !=static_cast<int>(poses.frame_count())
     )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
 
 }
@@ -1009,7 +1058,7 @@ int main(int argc,char** argv){
             throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
         if(archive_mode)validate_preview_texture_v1(manifest,texture);
         const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:32768u);
-        if(frame<0||frame>=static_cast<int>(poses.frames.size())||
+        if(frame<0||frame>=static_cast<int>(poses.frame_count())||
            view<0||view>=8||source_view < -1||source_view>1)
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");
         if(archive_mode)validate_preview_runtime_v1(manifest,graphics,texture,poses);
@@ -1028,7 +1077,7 @@ int main(int argc,char** argv){
                 std::vector<double> timings;
                 std::size_t render_readback_bytes=0,export_readback_bytes=0;
                 realsas::rss_gpu_v1::ResidentFrame live,previous;
-                const auto& projected=poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)];
+                const auto& projected=poses.projected(frame,poses.view_count==1?0u:static_cast<std::size_t>(view));
                 for(int i=0;i<gpu_repeat;++i){
                     if(resident){
                         previous=live;
@@ -1094,7 +1143,7 @@ int main(int argc,char** argv){
             }
             const auto display=realsas::rss_illustration_v1::render(
                 graphics,texture,poses.faces,
-                poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],
+                poses.projected(frame,poses.view_count==1?0u:static_cast<std::size_t>(view)),
                 poses.width,poses.height,static_cast<std::uint32_t>(view),policy);
             write_file(output_path,display.rgba);
             if(unknown_mask_path)write_file(unknown_mask_path,display.unknown);
@@ -1105,7 +1154,7 @@ int main(int argc,char** argv){
         }
         const auto output=realsas::rss_uv_v1::render(
             graphics,texture,poses.faces,
-            poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],
+            poses.projected(frame,poses.view_count==1?0u:static_cast<std::size_t>(view)),
             poses.width,poses.height,static_cast<std::uint32_t>(view),
             source_view,role_filter
         );

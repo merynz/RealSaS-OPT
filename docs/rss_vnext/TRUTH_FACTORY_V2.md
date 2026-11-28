@@ -88,3 +88,37 @@ Local real-source measurements: 15 and 452 conservative groups, 28429 faces,
 arrays remain in the private checkpoint. These are reference-frame diagnostic
 measurements, not canonical admitted leaf teachers; actual signed topology and
 live trainer/mesh integration are still open.
+
+## V422 geometry-first alternative (AR/STOP not selected)
+The user's architectural concern is valid: a component count is not a primitive
+learned target if the zero set can be recovered and connected components can be
+computed. Existing global IRIS UDF has a direct existing trainer objective
+(source_udf_target/source_udf_mask) and no extra component decoder is necessary
+to measure this supervision. The exact global UDF is the minimum over a
+complete face partition, but it does not recover multiplicity, coincident
+identities, or topology at finite resolution. An SDF for a solid Boolean union
+can also erase internal/nested boundaries. A mixed character does not receive
+a fabricated global sign. Keep per-leaf signed geometry separate.
+
+A nonlearned candidate path now queries the already existing global UDF from H,
+uses the directional UDF extractor, derives arbitrary-count indexed
+connectivity and validates edge/vertex links, then enters the existing TESSA
+seed contract. Open/closed are topology candidates only. The existing strict
+open-only extractor remains the default. No extra trained parameters,
+component slots, GT counts, or new active architecture configuration.
+No promotion: adaptive extraction/coverage, self-intersection and sign
+qualification, overlapping-surface separation, runtime and live integration
+remain open. Retain the AR candidate as research only. Do not wire it in as the
+default, or claim a closed UDF surface is a qualified signed solid.
+
+Real source readback: 467 candidates / 28,429 faces; direct global UDF agrees
+with min of all candidate UDFs at all 1,190 identical queries (max delta zero).
+At one selected surface probe per candidate, 6/15 and 411/452 are within
+character-diagonal/256 of another candidate (diagnostic, not an actual
+extraction resolution bound). Among 25 closed topology candidates, 2 clear
+the conservative floating-point embedding diagnostic and 23 are contact or
+uncertainty HOLD; 15,234 potentially overlapping triangle pairs checked.
+Winding diagnostics for the 2 isolated clear candidates provide 2,102 valid
+signed samples, including 20 negative samples. No mechanical weld, independent
+rights/frame/field receipt, signed admission or teacher admission minted.
+Private source arrays stay external.

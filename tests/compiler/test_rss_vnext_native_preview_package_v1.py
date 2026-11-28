@@ -597,7 +597,7 @@ def test_paged_product_rss_control_edit_reopens_and_renders_without_raw_authorit
 @pytest.mark.parametrize("paged,eight_way",[(False,False),(True,True)])
 def test_browser_wasm_preview_matches_native_reference(tmp_path,paged,eight_way):
     import os
-    wasm=os.environ.get("RSS_BROWSER_WASM_MODULE")
+    wasm=os.environ.get("RSS_NODE_WASM_MODULE")
     if not wasm:
         pytest.skip("explicit Emscripten module required")
     archive,manifest,*_=_compiled_preview_fixture(tmp_path,paged=paged,eight_way=eight_way)
@@ -735,7 +735,7 @@ def test_local_canonical_mechanics_preview_solves_same_pose_and_preserves_archiv
     # The same transient bytes must produce the saved independent edit's
     # native pixels without mutating archive topology or stored pose frames.
     import os
-    wasm=os.environ.get("RSS_BROWSER_WASM_MODULE")
+    wasm=os.environ.get("RSS_NODE_WASM_MODULE")
     if wasm:
         pose_path=tmp_path/"live.pose";pose_path.write_bytes(actual)
         proc=subprocess.run(["node",str(ROOT/"tests/product/test_rss_browser_live_pose_v1.mjs"),

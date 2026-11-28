@@ -60,3 +60,23 @@ def test_budget_exhaustion_never_returns_partial_inventory():
 def test_partial_inventory_cannot_supervise_stop():
     with pytest.raises(ValueError,match="COMPLETE_INVENTORY"):
         stop_loss(torch.zeros(1,2,3),torch.tensor([OPEN]),complete_inventory=False)
+
+def test_noncontiguous_native_faces_remain_addresses():
+    leaves=[Leaf(0,(7,100),(3,4),"UNKNOWN")]
+    assert validate_inventory(np.array([3,4]),leaves,[Domain(0,(0,),"a"*64)],native_face_ids=np.array([7,100]))["faces"]==2
+    with pytest.raises(ValueError,match="LEAF_FACE_SCOPE"):
+        validate_inventory(np.array([3,4]),[Leaf(0,(0,1),(3,4),"UNKNOWN")],[Domain(0,(0,),"a"*64)],native_face_ids=np.array([7,100]))
+
+def test_component_evidence_import_hash_and_address(tmp_path):
+    import json, hashlib
+    from tools.truth_foundry.import_component_evidence_v1 import import_candidates
+    np.savez(tmp_path/"FACE_DOMAINS.npz",native_face_ids=np.array([7,100]),selected_indexed_shell=np.array([3,4]),geometric_domain_candidate_id=np.array([0,0]),trainer_mask=np.array([False,False]))
+    (tmp_path/"DOMAINS.json").write_text(json.dumps([dict(domain=0,faces=2,native_shells=2,signed_teacher_admission=False,field_status="CLOSED_TOPOLOGY_CANDIDATE_NEEDS_EMBEDDING_VALIDATION")]))
+    hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in tmp_path.iterdir()}
+    summary=tmp_path/"SUMMARY.json"
+    summary.write_text(json.dumps(dict(teacher_admission=False,rows=[dict(actor="test",files=hashes,selected_faces=2,conservative_domain_candidates=1,closed_topology_candidates=1,source_sha256="a"*64,scene_sha256="b"*64)])))
+    leaves,domains,receipt=import_candidates(summary,tmp_path,"test")
+    assert leaves[0].face_ids==(7,100) and receipt["candidate_only"] and not receipt["teacher_admission"]
+    (tmp_path/"DOMAINS.json").write_text("[]")
+    with pytest.raises(ValueError,match="BYTES_DRIFT"):
+        import_candidates(summary,tmp_path,"test")

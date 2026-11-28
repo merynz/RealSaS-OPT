@@ -27,7 +27,7 @@ class Domain:
 def digest_ok(h):
     return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 
-def validate_inventory(face_shell, leaves, domains, *, selected_faces=None):
+def validate_inventory(face_shell, leaves, domains, *, selected_faces=None, native_face_ids=None):
     """Every selected native face exactly once; shell addresses unchanged.
     Splits require an explicit face partition. Logical grouping does not weld.
     Neither a closed candidate nor a logical group acquires SDF by grouping.
@@ -35,8 +35,12 @@ def validate_inventory(face_shell, leaves, domains, *, selected_faces=None):
     face_shell = np.asarray(face_shell)
     if face_shell.ndim != 1 or face_shell.dtype.kind not in "iu" or np.any(face_shell < 0):
         raise ValueError("DOMAIN_NATIVE_FACE_SHELL")
-    selected = set(range(len(face_shell))) if selected_faces is None else set(selected_faces)
-    if not selected or any(type(i) is not int or not 0 <= i < len(face_shell) for i in selected):
+    addresses = np.arange(len(face_shell)) if native_face_ids is None else np.asarray(native_face_ids)
+    if addresses.shape != face_shell.shape or addresses.dtype.kind not in "iu" or (addresses < 0).any() or len(np.unique(addresses)) != len(addresses):
+        raise ValueError("DOMAIN_NATIVE_FACE_ADDRESS")
+    shell_by_face = dict(zip(addresses.tolist(),face_shell.tolist()))
+    selected = set(shell_by_face) if selected_faces is None else set(selected_faces)
+    if not selected or any(type(i) is not int or i not in shell_by_face for i in selected):
         raise ValueError("DOMAIN_SELECTED_FACE_SCOPE")
     ids = set()
     covered = Counter()
@@ -46,7 +50,7 @@ def validate_inventory(face_shell, leaves, domains, *, selected_faces=None):
         ids.add(leaf.leaf_id)
         if not leaf.face_ids or any(type(i) is not int or i not in selected for i in leaf.face_ids):
             raise ValueError("DOMAIN_LEAF_FACE_SCOPE")
-        expected = {int(face_shell[i]) for i in leaf.face_ids}
+        expected = {shell_by_face[i] for i in leaf.face_ids}
         if expected != set(leaf.native_shell_ids) or len(expected) != len(leaf.native_shell_ids):
             raise ValueError("DOMAIN_NATIVE_SHELL_LINEAGE")
         if leaf.kind == "CLOSED_QUALIFIED" and not digest_ok(leaf.field_receipt):

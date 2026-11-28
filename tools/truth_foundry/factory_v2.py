@@ -10,6 +10,10 @@ from pathlib import Path
 import subprocess
 import sys
 from collections import Counter
+try:
+    from .factory_registry_v2 import Registry, pair
+except ImportError:
+    from factory_registry_v2 import Registry, pair
 
 BASE_SHA = "d9ae8481a0346c1ab7fefb2c4bbec575cab7c1938821b060c794060b545f50b7"
 LEGACY_CLI_SHA = "21a69b92235829e9c6846bda605fdf691bb33ce4085caeba3ae01b25439809f8"
@@ -48,10 +52,52 @@ def invoke(root, args):
     if os.environ.get("GITHUB_ACTIONS") == "true":
         raise ValueError("FACTORY_PRIVATE_WORKSPACE_NOT_FOR_PUBLIC_CI")
     cli = verify_workspace(root)
-    subprocess.run([sys.executable, str(cli), "verify"], cwd=root, check=True)
-    if args == ["verify"]:
+    registry=Registry(root)
+    base,old,seq,head=registry.replay()
+    cmd=args[0]
+    if cmd=="verify":
+        print(json.dumps({"verified":True,"events":seq,"event_head":head}))
         return
-    subprocess.run([sys.executable, str(cli), *args], cwd=root, check=True)
+    if cmd=="status":
+        print(json.dumps({"first97_manual_sources":97,"first101_protected":len(old),
+                          "expansion_scene_pairs":len({pair(r) for r in base.values()}),
+                          "expansion_actor_addresses":len(base),
+                          "stages":dict(Counter(r["factory_stage"] for r in base.values())),
+                          "event_count":seq,"event_head":head,"new_teacher_admissions":0},indent=2))
+        return
+    if cmd=="queue":
+        print(json.dumps(sorted(base.values(),key=lambda r:(int(r["review_priority"]),r["actor_id"])),ensure_ascii=False,indent=2))
+        return
+    if cmd in ("evidence","submit-recipe"):
+        p=argparse.ArgumentParser()
+        p.add_argument("--actor",required=True)
+        p.add_argument("--file",required=True,type=Path)
+        if cmd=="evidence":
+            p.add_argument("--field",required=True)
+            p.add_argument("--state",required=True)
+            p.add_argument("--reason",required=True)
+        a=p.parse_args(args[1:])
+        k=registry.select(base,a.actor)
+        if cmd=="submit-recipe":
+            recipe=json.loads(a.file.read_text())
+            if tuple(recipe.get("actor_key",()))!=k:
+                raise ValueError("FACTORY_RECIPE_ACTOR_BINDING")
+            refs={x["evidence"]["sha256"] for x in base[k]["factory_evidence"] if "field" in x}
+            validate_recipe(recipe["fields"],refs)
+            for field,row in recipe["fields"].items():
+                matches=[x for x in base[k]["factory_evidence"] if x.get("field")==field]
+                if not matches or row["state"]!=matches[-1]["state"] or not set(row["evidence_sha256"]) <= {x["evidence"]["sha256"] for x in matches}:
+                    raise ValueError("FACTORY_RECIPE_FIELD_EVIDENCE_BINDING")
+        e=registry.store(a.file)
+        payload={"key":list(k),"evidence":e}
+        kind="RECIPE_SUBMITTED"
+        if cmd=="evidence":
+            payload.update(field=a.field,state=a.state,reason=a.reason)
+            kind="EVIDENCE"
+        print(registry.append(kind,payload))
+        return
+    # Remaining native adapter and restoration are pinned legacy operators.
+    subprocess.run([sys.executable,str(cli),*args],cwd=root,check=True)
 
 def validate_recipe(review, evidence_hashes):
     """Independent review *request* structure; never certifies semantics.

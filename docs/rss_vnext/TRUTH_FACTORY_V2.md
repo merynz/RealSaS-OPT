@@ -14,8 +14,11 @@ Run:
     python tools/truth_foundry/factory_v2.py --workspace /path/to/private/workspace status
     python tools/truth_foundry/factory_v2.py --workspace /path/to/private/workspace queue
 
-The wrapper verifies the baseline manifest and legacy CLI bytes, then invokes
-the legacy registry/diagnostic commands. Restore on a clean private workspace
+The repository CLI verifies the baseline manifest and replays the existing
+V419 ledger byte-for-byte. Registry verify/status/queue/evidence/recipe
+submission are repository-owned; legacy restore/intake/native audit are pinned
+until migrated. Recipe submission checks the actor key and field-specific
+evidence references against the registry. Restore on a clean private workspace
 only. Existing F00–F16/V220 admission rules survive; F16 is independent only.
 The factory never certifies a manual recipe or admits a teacher. Recipe review
 requests must have all F00–F15 decisions and verified evidence references.
@@ -36,6 +39,11 @@ vertex welding. Each geometric leaf needs independent boundary/field evidence;
 closed-candidate topology does not give signed field authority. Mixed domains
 have no signed group field by default. Semantic and mechanical memberships
 remain separate, with unknown masks, never inferred from grouping.
+
+The Component Evidence v1 importer checks the source face/domain payload hashes,
+exact selected native addresses, candidate counts and false trainer masks. Its
+identity grouping is a candidate-only readback, not a new semantic or mechanical
+classification.
 
 No fixed source cardinality. Chunk work by query/leaf pairs; exhausting a
 runtime resource budget produces HOLD/ABSTAIN, never truncated truth. The

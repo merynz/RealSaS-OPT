@@ -142,10 +142,13 @@ class NativeMstarPoseRasterWeightsV1:
     # identity is frozen. Old checkpoint weights cannot silently enable it.
     rgb_edge: float = 0.
     alpha_edge: float = 0.
+    use_surface_appearance_lattice: bool = False
 
     def validate(self) -> None:
-        if any(type(x) not in (int, float) or not math.isfinite(x) or x < 0
-               for x in asdict(self).values()) or self.rgb <= 0 or self.alpha <= 0:
+        if (type(self.use_surface_appearance_lattice) is not bool
+            or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0
+                   for k,x in asdict(self).items() if k!="use_surface_appearance_lattice")
+            or self.rgb <= 0 or self.alpha <= 0):
             raise ValueError("RSS_VNEXT_MSTAR_POSE_RENDER_LOSS_POLICY")
 
 
@@ -166,9 +169,12 @@ def render_posed_indexed_mstar_v1(
     graphics_head: nn.Module, role_head: nn.Module,
     cameras: Tensor, height: int, width: int,
     raster_backend=None, query_chunk: int = 32768,
+    use_surface_appearance_lattice: bool = False,
 ) -> NativeMstarPoseRasterV1:
     """Real indexed M* raster, NOT separately extracted FC or source mesh."""
     _camera_check(cameras)
+    if type(use_surface_appearance_lattice) is not bool:
+        raise ValueError("RSS_APPEARANCE_TRAINING_POLICY")
     if (
         rest_xyz.ndim != 3 or posed_xyz.shape != rest_xyz.shape
         or rest_xyz.shape[0] != 1 or rest_xyz.shape[2] != 3
@@ -233,6 +239,14 @@ def render_posed_indexed_mstar_v1(
     # Compiler atlas uses the mean vertex softmax per face (independent of
     # the RGB texel barycentric location), not softmax of a logit mixture.
     face_role_prob = vertex_role_prob[0, faces].mean(dim=1)
+    appearance=None
+    if use_surface_appearance_lattice:
+        from .surface_appearance_lattice_v1 import (
+            query_surface_appearance_lattice_v1, interpolate_surface_appearance_lattice_v1,
+        )
+        appearance=query_surface_appearance_lattice_v1(
+            rest_xyz=rest_xyz,faces=faces,scene_triplanes=scene_triplanes,
+            iris=iris,graphics_head=graphics_head)
     per_view = []
     for vi in range(cameras.shape[1]):
         camera = cameras[0, vi].float()
@@ -258,9 +272,14 @@ def render_posed_indexed_mstar_v1(
         # source; no separately hallucinated per-pixel H source or art mesh.
         posed_sample, _ = raster_backend.interpolate(posed[None], rast, tri)
         normal_sample, _ = raster_backend.interpolate(normals[None], rast, tri)
-        interpolated_logits, _ = raster_backend.interpolate(
-            vertex_logits, rast, tri,
-        )
+        if appearance is None:
+            interpolated_logits, _ = raster_backend.interpolate(vertex_logits,rast,tri)
+        else:
+            n,lattice=appearance
+            w0,w1=rast[...,0],rast[...,1]
+            bary=torch.stack((w0,w1,1.-w0-w1),dim=-1)
+            interpolated_logits=interpolate_surface_appearance_lattice_v1(
+                lattice,n,rast[...,3].long()-1,bary)
         coverage = (rast[..., 3:4] > 0).to(dtype=rest.dtype)
         # Compiler: sigmoid(linear barycentric mix of source vertex logits).
         # The first-hit/coverage decision is non-differentiable, but visible
@@ -448,6 +467,7 @@ def qualified_product_mstar_pose_loss_v1(
         role_head=model.presentation_role_head,
         cameras=target.cameras,
         height=target.height, width=target.width,
+        use_surface_appearance_lattice=loss_weights.use_surface_appearance_lattice,
     )
     if raster.authority != "MODEL_POSED_MSTAR_RENDER_NOT_SOURCE_TRUTH":
         raise RuntimeError("RSS_VNEXT_MSTAR_POSE_RASTER_AUTHORITY_DRIFT")

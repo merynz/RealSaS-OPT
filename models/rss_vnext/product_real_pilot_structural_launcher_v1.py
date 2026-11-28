@@ -208,6 +208,7 @@ def build_real_pilot_structural_e_phase_v1(
         "scene_conditioning_policy","axis_training_policy",
         "product_seeded_owner_policy","product_curriculum",
         "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps","managed_sampler_seed",
+        "research_native_premesh_cohort","research_native_premesh_source_index",
     }
     if set(source_trainer_kwargs).intersection(forbidden):
         raise ValueError("RSS_VNEXT_PILOT_E_PHASE_RESERVED_TRAINER_FIELD")

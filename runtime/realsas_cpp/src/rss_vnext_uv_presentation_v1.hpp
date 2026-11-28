@@ -175,6 +175,77 @@ inline rss_gpu_texel_v1::Page append_display_page(const Texture& t,
     return page;
 }
 
+// One global shader address space, but no aggregate host texel staging.
+// The plan borrows immutable validated Texture pages for its lifetime.
+// Dense fallback pages are encoded once to size the allocation, then once
+// on upload. Compact pages are borrowed directly on both passes.
+struct GpuUploadPage {
+    const Texture* texture{};
+    std::size_t first_face{};
+    rss_gpu_texel_v1::Page storage{};
+    bool opaque=true;
+};
+struct GpuUploadPlan {
+    std::vector<GpuUploadPage> pages;
+    std::size_t resident_words{},dense_words{};
+    bool opaque=true;
+};
+inline GpuUploadPlan plan_gpu_upload(const Texture& texture,std::size_t budget_bytes){
+    GpuUploadPlan plan;
+    const auto budget=budget_bytes/sizeof(std::uint32_t);
+    std::size_t next_face=0;
+    auto visit=[&](const Texture& t,std::size_t first){
+        if(first!=next_face||!t.faces||first>texture.faces||t.faces>texture.faces-first||
+           !t.pages.empty())
+            throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_FACE_DOMAIN");
+        if(plan.resident_words>budget||plan.resident_words>rss_gpu_texel_v1::kOffsetMask)
+            throw std::runtime_error("RSS_GPU_TEXTURE_RESIDENCY_BUDGET");
+        const auto remaining=budget-plan.resident_words;
+        GpuUploadPage entry{&t,first,{},true};
+        if(t.has_compact_display()){
+            entry.storage=t.compact_page;
+            entry.opaque=t.compact_opaque;
+            if(entry.storage.resident_words!=t.compact_words.size())
+                throw std::runtime_error("RSS_GPU_UPLOAD_COMPACT_SIZE_DRIFT");
+        }else{
+            std::vector<std::uint32_t> scratch;
+            entry.storage=rss_gpu_texel_v1::append(t,scratch,remaining*4,entry.opaque);
+        }
+        if(!entry.storage.resident_words||entry.storage.resident_words>remaining)
+            throw std::runtime_error("RSS_GPU_TEXTURE_RESIDENCY_BUDGET");
+        entry.storage.base=static_cast<std::uint32_t>(plan.resident_words);
+        plan.resident_words+=entry.storage.resident_words;
+        plan.dense_words+=entry.storage.dense_words;
+        plan.opaque=plan.opaque&&entry.opaque;
+        plan.pages.push_back(entry);
+        next_face+=t.faces;
+    };
+    if(texture.pages.empty())visit(texture,0);
+    else{
+        if(texture.first_page_faces.size()!=texture.pages.size())
+            throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_FACE_DOMAIN");
+        for(std::size_t i=0;i<texture.pages.size();++i)
+            visit(texture.pages[i],texture.first_page_faces[i]);
+    }
+    if(next_face!=texture.faces||!plan.resident_words)
+        throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_FACE_DOMAIN");
+    return plan;
+}
+inline const std::vector<std::uint32_t>& gpu_upload_page_words(
+        const GpuUploadPage& entry,std::vector<std::uint32_t>& scratch){
+    std::vector<std::uint32_t>().swap(scratch);
+    if(!entry.texture)throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_DOMAIN");
+    const auto& t=*entry.texture;
+    if(t.has_compact_display())return t.compact_words;
+    bool opaque=true;
+    const auto storage=rss_gpu_texel_v1::append(t,scratch,entry.storage.resident_words*4,opaque);
+    if(storage.mode!=entry.storage.mode||storage.dense_words!=entry.storage.dense_words||
+       storage.resident_words!=entry.storage.resident_words||opaque!=entry.opaque||
+       scratch.size()!=entry.storage.resident_words)
+        throw std::runtime_error("RSS_GPU_UPLOAD_REPACK_DRIFT");
+    return scratch;
+}
+
 inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
     static const char legacy[8]={'R','S','U','V','T','0','0','1'};
     static const char semantic[8]={'R','S','U','V','T','0','0','2'};

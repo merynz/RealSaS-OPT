@@ -12,7 +12,9 @@ struct BrowserSession {
     Texture texture;
     Poses poses;
     realsas::rss_illustration_v1::DisplayImage image;
-    std::vector<std::uint32_t> gpu_faces,gpu_texels,gpu_ranges,gpu_indices;
+    std::vector<std::uint32_t> gpu_faces,gpu_page_scratch,gpu_ranges,gpu_indices;
+    realsas::rss_uv_v1::GpuUploadPlan gpu_upload_plan;
+    const std::vector<std::uint32_t>* gpu_current_page=nullptr;
     std::vector<float> gpu_positions;
     bool gpu_opaque=true;
     std::size_t gpu_dense_texel_bytes{};
@@ -91,15 +93,19 @@ int rss_browser_gpu_prepare(){
     return browser_guard([&]{
         if(!browser)throw std::runtime_error("RSS_BROWSER_GPU_NO_SESSION");
         auto& b=*browser;
-        b.gpu_faces.clear();b.gpu_texels.clear();b.gpu_opaque=true;b.gpu_dense_texel_bytes=0;
-        b.gpu_faces.resize(b.poses.faces.size()*20);
+        b.gpu_faces.clear();b.gpu_current_page=nullptr;
+        std::vector<std::uint32_t>().swap(b.gpu_page_scratch);
+        b.gpu_upload_plan={};b.gpu_opaque=true;b.gpu_dense_texel_bytes=0;
+        auto plan=realsas::rss_uv_v1::plan_gpu_upload(b.texture,128u*1024u*1024u);
+        std::vector<std::uint32_t> faces(b.poses.faces.size()*20);
         auto bits=[](float f){std::uint32_t v;std::memcpy(&v,&f,4);return v;};
-        auto append=[&](const Texture& t,std::size_t first){
+        for(const auto& entry:plan.pages){
+            const auto& t=*entry.texture;
+            const auto first=entry.first_face;
             if(first+t.faces>b.poses.faces.size())throw std::runtime_error("RSS_BROWSER_GPU_FACE_DOMAIN");
-            const auto storage=realsas::rss_uv_v1::append_display_page(t,b.gpu_texels,128u*1024u*1024u,b.gpu_opaque);
-            b.gpu_dense_texel_bytes+=storage.dense_words*4;
+            const auto storage=entry.storage;
             for(std::size_t f=0;f<t.faces;++f){
-                auto* q=&b.gpu_faces[20*(first+f)];
+                auto* q=&faces[20*(first+f)];
                 q[0]=storage.base;q[1]=t.width;q[2]=t.height;q[3]=storage.mode;
                 for(unsigned k=0;k<3;++k){
                     q[4+k]=b.poses.faces[first+f][k];
@@ -107,10 +113,29 @@ int rss_browser_gpu_prepare(){
                     q[9+4*k]=bits(t.face_uv[f][k][1]);
                 }
             }
-        };
-        if(b.texture.pages.empty())append(b.texture,0);
-        else for(std::size_t i=0;i<b.texture.pages.size();++i)
-            append(b.texture.pages[i],b.texture.first_page_faces[i]);
+        }
+        b.gpu_opaque=plan.opaque;b.gpu_dense_texel_bytes=plan.dense_words*4;
+        b.gpu_upload_plan=std::move(plan);b.gpu_faces=std::move(faces);
+    });
+}
+std::uint32_t rss_browser_gpu_page_count(){
+    return browser?static_cast<std::uint32_t>(browser->gpu_upload_plan.pages.size()):0;
+}
+std::uint32_t rss_browser_gpu_total_texel_bytes(){
+    return browser?static_cast<std::uint32_t>(browser->gpu_upload_plan.resident_words*4):0;
+}
+std::uint32_t rss_browser_gpu_page_offset(std::uint32_t page){
+    if(!browser||page>=browser->gpu_upload_plan.pages.size())return 0xffffffffu;
+    return browser->gpu_upload_plan.pages[page].storage.base*4;
+}
+int rss_browser_gpu_load_page(std::uint32_t page){
+    if(browser)browser->gpu_current_page=nullptr;
+    return browser_guard([&]{
+        if(!browser||page>=browser->gpu_upload_plan.pages.size())
+            throw std::runtime_error("RSS_BROWSER_GPU_UPLOAD_PAGE_DOMAIN");
+        auto& b=*browser;
+        b.gpu_current_page=&realsas::rss_uv_v1::gpu_upload_page_words(
+            b.gpu_upload_plan.pages[page],b.gpu_page_scratch);
     });
 }
 int rss_browser_gpu_pose(std::uint32_t frame,std::uint32_t view){
@@ -156,7 +181,7 @@ const void* rss_browser_gpu_data(std::uint32_t kind){
     if(!browser)return nullptr;
     const auto& b=*browser;
     switch(kind){
-        case 0:return b.gpu_faces.data();case 1:return b.gpu_texels.data();
+        case 0:return b.gpu_faces.data();case 1:return b.gpu_current_page?b.gpu_current_page->data():nullptr;
         case 2:return b.gpu_positions.data();case 3:return b.gpu_ranges.data();
         case 4:return b.gpu_indices.data();default:return nullptr;
     }
@@ -165,15 +190,19 @@ std::uint32_t rss_browser_gpu_size(std::uint32_t kind){
     if(!browser)return 0;
     const auto& b=*browser;
     switch(kind){
-        case 0:return b.gpu_faces.size()*4;case 1:return b.gpu_texels.size()*4;
+        case 0:return b.gpu_faces.size()*4;case 1:return b.gpu_current_page?b.gpu_current_page->size()*4:0;
         case 2:return b.gpu_positions.size()*4;case 3:return b.gpu_ranges.size()*4;
         case 4:return b.gpu_indices.size()*4;default:return 0;
     }
 }
 double rss_browser_gpu_dense_texel_bytes(){return browser?double(browser->gpu_dense_texel_bytes):0.;}
-// queue.writeBuffer copies its source bytes before returning; after static
-// upload the browser does not need a second packed copy in the WASM heap.
-void rss_browser_gpu_release_texels(){if(browser)std::vector<std::uint32_t>().swap(browser->gpu_texels);}
+// queue.writeBuffer copies the current page bytes before returning.
+void rss_browser_gpu_release_texels(){
+    if(browser){
+        browser->gpu_current_page=nullptr;
+        std::vector<std::uint32_t>().swap(browser->gpu_page_scratch);
+    }
+}
 int rss_browser_gpu_opaque(){return browser&&browser->gpu_opaque?1:0;}
 // Transient mechanics output: never replace canonical topology, texture,
  // archive bytes or stored frame data. This is not proof authority.

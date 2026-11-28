@@ -39,9 +39,9 @@ if(dialog){
   function failure(reason){
     dispose();message('Preview unavailable: '+String(reason));file.value='';
   }
-  $('rssPreviewOpen').addEventListener('click',()=>{
-    closed=false;dialog.showModal();message('Choose a local RSS.vNext developer preview package. Nothing is uploaded.');
-  });
+  function show(){closed=false;dialog.showModal();message('Choose a local RSS.vNext developer preview package. Nothing is uploaded.')}
+  $('rssPreviewOpen').addEventListener('click',show);
+  $('rssPreviewWelcomeOpen').addEventListener('click',show);
   $('rssPreviewClose').addEventListener('click',()=>dialog.close());
   dialog.addEventListener('close',()=>{closed=true;dispose();file.value=''});
   async function openSelected(){

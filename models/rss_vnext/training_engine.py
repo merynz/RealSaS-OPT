@@ -816,22 +816,22 @@ class RSSvNextStructuralTrainer:
             if not params or any(not p.requires_grad or id(p) not in optimizer_ids for p in params):
                 raise ValueError("RSS_VNEXT_PRODUCT_CONTEXT_OPTIMIZER_OWNER_MISSING:"+label)
         if model.cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1":
-            weights=product_axis_mira_weights
-            skin_active=max(weights.source_skin,weights.source_skin_kl,
-                weights.source_r3_skin,weights.chain_skin,weights.hard_skin,
-                weights.posed_surface,weights.dynamic_surface,weights.native_rollout_skin,
-                weights.native_rollout_pose)
+            mechanical_weights=product_axis_mira_weights
+            skin_active=max(mechanical_weights.source_skin,mechanical_weights.source_skin_kl,
+                mechanical_weights.source_r3_skin,mechanical_weights.chain_skin,mechanical_weights.hard_skin,
+                mechanical_weights.posed_surface,mechanical_weights.dynamic_surface,mechanical_weights.native_rollout_skin,
+                mechanical_weights.native_rollout_pose)
             require_context_owner(skin_active,getattr(model.mira,"skeleton_context",None),
                                     "MIRA_SKELETON_CONTEXT")
-            if weights.axis_program>0:
+            if mechanical_weights.axis_program>0:
                 aligner=getattr(model,"humanoid_body_aligner",None)
                 grounder=getattr(model,"humanoid_label_aware_grounding",None)
                 if aligner is not None:
                     for layer in aligner.layers:
-                        require_context_owner(weights.axis_program,
+                        require_context_owner(mechanical_weights.axis_program,
                             getattr(layer,"skeleton_context",None),"AXIS_BODY_SKELETON_CONTEXT")
                 if grounder is not None:
-                    require_context_owner(weights.axis_program,
+                    require_context_owner(mechanical_weights.axis_program,
                         getattr(grounder,"skeleton_context",None),"AXIS_AUX_SKELETON_CONTEXT")
         require_optimizer_owner(product_anchor_face_weight,
                                 getattr(model,"anchor_face_correspondence",None),"SOCKET")

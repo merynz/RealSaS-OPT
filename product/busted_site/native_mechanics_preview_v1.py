@@ -10,9 +10,15 @@ from time import monotonic
 import math
 import re
 import secrets
+import numpy as np
 
 from product.living_compile.common import LivingCompileError
-from compiler.realsas_compiler_core.mechanics_control_solver_v1 import ControlTransformIRV1
+from compiler.realsas_compiler_core.mechanics_control_solver_v1 import (
+    ControlTransformIRV1, control_world_transforms_v1,
+)
+from compiler.realsas_compiler_core.playback_full_surface_v3 import (
+    qualify_camera_v3, project_points_xyz_v3,
+)
 from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import (
     reopen_rss_vnext_native_preview_package_v1, _make_pose_binary,
 )
@@ -39,6 +45,8 @@ class NativeMechanicsPreviewV1:
                     return self._open(body)
                 if route==PREFIX+"pose":
                     return self._pose(body)
+                if route==PREFIX+"handles":
+                    return self._handles(body)
                 raise LivingCompileError("RSS_LIVE_PREVIEW_ROUTE")
             except LivingCompileError:
                 raise
@@ -78,7 +86,7 @@ class NativeMechanicsPreviewV1:
             "controls":[{"id":c.canonical_control_id,"kind":c.control_kind} for c in rig.controls],
             "frames":[[asdict(x) for x in group] for group in state["control_frames"]]},"application/json"
 
-    def _pose(self,body):
+    def _authored(self,body):
         if set(body)!={"session","frame","translations"}:
             raise LivingCompileError("RSS_LIVE_PREVIEW_POSE_DOMAIN")
         session=self.session
@@ -100,6 +108,50 @@ class NativeMechanicsPreviewV1:
                                   translation=tuple(float(x) for x in v))
         # Existing rotations/scales and other controls survive. Canonical
         # solver, LBS and camera projection are exactly the archive path.
-        controls=tuple(authored[k] for k in sorted(authored))
-        pose,_=_make_pose_binary(state["mesh"],rig,state["skin"],(controls,),state["virtual_camera"])
+        return state,tuple(authored[k] for k in sorted(authored))
+
+    def _pose(self,body):
+        state,controls=self._authored(body)
+        pose,_=_make_pose_binary(state["mesh"],state["rig"],state["skin"],(controls,),state["virtual_camera"])
         return 200,pose,"application/octet-stream"
+
+
+    def _handles(self,body):
+        if set(body)!={"session","frame","translations","view"}:
+            raise LivingCompileError("RSS_LIVE_PREVIEW_HANDLE_DOMAIN")
+        state,authored=self._authored({k:v for k,v in body.items() if k!="view"})
+        cameras=state["virtual_camera"]
+        cameras=cameras if isinstance(cameras,(list,tuple)) else [cameras]
+        view=body["view"]
+        if type(view) is not int or not 0<=view<len(cameras):
+            raise LivingCompileError("RSS_LIVE_PREVIEW_HANDLE_VIEW")
+        camera=qualify_camera_v3(cameras[view],view_id=f"V{view}",view_index=view)
+        rig=state["rig"]
+        world=control_world_transforms_v1(rig,authored)
+        translations={c.canonical_control_id:c.translation for c in authored}
+        # Orthographic drag plane through the existing world-space control.
+        # Parent transform is pp + pr @ ((rest + local translation - parent_rest) * ps).
+        # Invert exactly that linear map; never move the deform joint directly.
+        pixel=2.*camera.half_extent/camera.resolution
+        axes=np.stack((np.asarray(camera.right)*pixel,-np.asarray(camera.screen_up)*pixel),axis=1)
+        handles=[]
+        for c in rig.controls:
+            cid=c.canonical_control_id
+            p,_,_=world[cid]
+            q=project_points_xyz_v3(np.asarray(p)[None,:],camera)[0]
+            if not (q[2]>0 and 0<=q[0]<=camera.resolution and 0<=q[1]<=camera.resolution):
+                continue
+            parent=c.parent_canonical_control_id
+            if parent is None:
+                local_axes=axes
+            else:
+                _,pr,ps=world[parent]
+                if not np.isfinite(ps).all() or np.any(ps<=1.e-8):continue
+                local_axes=(pr.T@axes)/ps[:,None]
+            if not np.isfinite(local_axes).all():continue
+            handles.append({"id":cid,"xy":q[:2].tolist(),"depth":float(q[2]),
+                            "translation":list(translations.get(cid,(0.,0.,0.))),
+                            "local_per_pixel":local_axes.tolist()})
+        return 200,{"schema":"RSS_LIVE_SCREEN_PLANE_HANDLES_V1","frame":body["frame"],
+                    "view":view,"resolution":camera.resolution,
+                    "handles":handles,"product_revision_minted":False},"application/json"

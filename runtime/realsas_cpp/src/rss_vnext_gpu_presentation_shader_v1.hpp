@@ -14,7 +14,7 @@ layout(std430,binding=2) readonly buffer Texels { uint tex[]; };
 layout(std430,binding=3) readonly buffer Tiles { uvec2 ranges[]; };
 layout(std430,binding=4) readonly buffer Indices { uint indices[]; };
 layout(std430,binding=5) writeonly buffer Output { uvec2 pixels[]; };
-uniform uint width,height,tiles_x,axis_samples,preserve_source;
+uniform uint width,height,tiles_x,axis_samples,preserve_source,opaque_only;
 const float EPS=1e-7;
 float orient(vec2 a,vec2 b,vec2 p){
     vec2 d=b-a,e=p-a;return d.x*e.y-d.y*e.x;
@@ -83,6 +83,7 @@ void main(){
         // Bounded local sorted stack. Unknown remains a physical occluder;
         // known alpha=0 contributes no hit. Overflow is reported, not dropped.
         float z[32];uint id[32];vec4 colors[32];uint auth[32];int count=0;
+        float nearest=3.4e38;uint nearest_face=0xffffffffu;vec3 nearest_bary=vec3(0);
         for(uint j=0u;j<range.y;++j){
             uint f=indices[range.x+j];
             vec3 a=fdata[6u*f].xyz,b=fdata[6u*f+2u].xyz,c=fdata[6u*f+4u].xyz;
@@ -94,9 +95,18 @@ void main(){
                !edge_ok(s*e.y,area>0.?top_left(c.xy,a.xy):top_left(a.xy,c.xy))||
                !edge_ok(s*e.z,area>0.?top_left(a.xy,b.xy):top_left(b.xy,a.xy)))continue;
             vec3 bary=e/area;
+            float depth=dot(bary,vec3(a.z,b.z,c.z));
+            if(opaque_only!=0u){
+                // Every known texel has alpha=255; missing support is an
+                // unknown occluder. Only the first geometric hit needs UV.
+                if(++count>32){flags|=2u;break;}
+                if(depth<nearest-1e-9||(abs(depth-nearest)<=1e-9&&f<nearest_face)){
+                    nearest=depth;nearest_face=f;nearest_bary=bary;
+                }
+                continue;
+            }
             Color color=sample_face(f,bary);
             if(color.authority!=0u&&color.value.a<=1e-12)continue;
-            float depth=dot(bary,vec3(a.z,b.z,c.z));
             if(count==32){flags|=2u;break;}
             int k=count++;
             while(k>0&&(depth<z[k-1]-1e-9||
@@ -104,6 +114,14 @@ void main(){
                 z[k]=z[k-1];id[k]=id[k-1];colors[k]=colors[k-1];auth[k]=auth[k-1];--k;
             }
             z[k]=depth;id[k]=f;colors[k]=color.value;auth[k]=color.authority;
+        }
+        if(opaque_only!=0u){
+            if(nearest_face!=0xffffffffu){
+                Color c=sample_face(nearest_face,nearest_bary);
+                if(c.authority==0u)flags|=1u;
+                else {uvec4 q=quantize(c.value);total+=uvec4(q.rgb*q.a,q.a);}
+            }
+            continue;
         }
         vec4 accum=vec4(0);float trans=1.;
         for(int k=0;k<count;++k){

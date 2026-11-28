@@ -277,7 +277,7 @@ public:
             std::vector<FaceMeta> metadata(faces.size());
             const auto append=[&](const rss_uv_v1::Texture& page,std::size_t first){
                 if(first+page.faces>faces.size())throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
-                const auto storage=rss_gpu_texel_v1::append(page,texels,
+                const auto storage=rss_uv_v1::append_display_page(page,texels,
                     std::min(kTexBudget,max_block_),opaque_only_);
                 dense_texel_bytes_+=storage.dense_words*4;
                 resident_texel_bytes_+=storage.resident_words*4;

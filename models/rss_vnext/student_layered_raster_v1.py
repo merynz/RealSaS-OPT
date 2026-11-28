@@ -15,6 +15,7 @@ from .surface_appearance_lattice_v1 import interpolate_surface_appearance_lattic
 POLICY="STUDENT_PHYSICAL_DEPTH_LAYERED_SUBPIXEL_V1"
 MAX_LAYERS=8
 MAX_HIT_SLOTS=8*1024*1024
+MAX_VALID_HITS=1048576
 
 
 def _reference_faces(clip,faces,h,w,k):
@@ -93,6 +94,7 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
         or not 1<=len(faces)<=32768
         or int(faces.min())<0 or int(faces.max())>=clip.shape[1]
         or any(t.device!=clip.device for t in (faces,lattice,opacity))
+        or subdivision not in (2,4,8,16)
         or lattice.shape!=(len(faces),(subdivision+1)*(subdivision+2)//2,5)
         or opacity.shape!=lattice.shape[:2]
         or not all(bool(torch.isfinite(t).all()) for t in (clip,lattice,opacity))
@@ -113,6 +115,8 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
     valid=ids>=0
     # Query only selected hits, not [pixels,faces] or padded slots.
     iy,ix,layer=valid.nonzero(as_tuple=True)
+    if len(iy)>MAX_VALID_HITS:
+        raise RuntimeError("RSS_LAYERED_STUDENT_VALID_HIT_BUDGET")
     face_id=ids[iy,ix,layer]
     screen=(clip[0,:,:2]+1)*clip.new_tensor([w/2,h/2])
     corners=screen[faces[face_id]]
@@ -144,3 +148,43 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
     premul=resolve(premul)
     coverage=resolve(coverage)
     return (premul+1.-coverage).clamp(0.,1.),coverage.clamp(0.,1.)
+
+
+def render_student_layered_pose_v1(*,rest_xyz,posed_xyz,faces,scene_triplanes,
+                                  iris,graphics_head,material_head,cameras,
+                                  height,width,samples,max_layers,shared=None):
+    from .realsas_flexicubes_mesh_render_v1 import _camera_check
+    from .surface_appearance_lattice_v1 import query_surface_appearance_lattice_v1
+    _camera_check(cameras)
+    if (rest_xyz.ndim!=3 or rest_xyz.shape[0]!=1 or rest_xyz.shape[-1]!=3
+        or posed_xyz.shape!=rest_xyz.shape or material_head is None
+        or height*width*cameras.shape[1]*samples**2*(max_layers+1)>MAX_HIT_SLOTS):
+        raise ValueError("RSS_LAYERED_POSE_GROUP_BUDGET_OR_DOMAIN")
+    binding=(rest_xyz,faces,scene_triplanes,iris,graphics_head,material_head)
+    if shared is not None and "layered_surface" in shared:
+        previous,field=shared["layered_surface"]
+        if any(a is not b for a,b in zip(previous,binding,strict=True)):
+            raise RuntimeError("RSS_LAYERED_SHARED_SURFACE_DRIFT")
+    else:
+        field=query_surface_appearance_lattice_v1(
+            rest_xyz=rest_xyz,faces=faces,scene_triplanes=scene_triplanes,
+            iris=iris,graphics_head=graphics_head,material_opacity_head=material_head)
+        if shared is not None:shared["layered_surface"]=(binding,field)
+    n,lattice,opacity=field
+    posed=posed_xyz[0].float()
+    images=[];alphas=[]
+    for camera in cameras[0].float():
+        delta=posed-camera[:3]
+        forward=delta@camera[9:12]
+        with torch.no_grad():
+            zmin,zmax=forward.min()-.05,forward.max()+.05
+        right=(delta@camera[3:6])/camera[12]
+        up=(delta@camera[6:9])/camera[12]
+        z=(forward-zmin)*2/(zmax-zmin)-1
+        clip=torch.stack((right,up,z,torch.ones_like(right)),dim=-1)[None]
+        rgb,alpha=layered_student_rgba_v1(
+            clip=clip,faces=faces,lattice=lattice,opacity=opacity,subdivision=n,
+            height=height,width=width,samples=samples,max_layers=max_layers)
+        images.append(rgb.flip(0).reshape(1,height*width,3))
+        alphas.append(alpha.flip(0).reshape(1,height*width,1))
+    return torch.cat(images,dim=1),torch.cat(alphas,dim=1)

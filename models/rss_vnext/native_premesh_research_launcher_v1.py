@@ -53,6 +53,7 @@ def build_native_premesh_research_v1(
     stationary_d_fsq_registry: Mapping[str, Mapping[str, object]],
     include_authored_pose: bool = False,
     structural_precision_mode: str = "FP32",
+    joint_realization: bool = False,
 ) -> PreparedNativePreMeshResearchV1:
     """Independent training arm; identical actual D bytes, not a fake E ledger."""
     if (type(model) is not RSSvNextUnifiedCharacterModel
@@ -62,7 +63,7 @@ def build_native_premesh_research_v1(
         or any(type(v) is not RealPilotAssetV1 or k != v.source_id for k,v in source_index.items())
         or qualify_real_pilot_cohort_v1(tuple(source_index.values()),schema=RESEARCH_SCHEMA).cohort_sha256 != cohort.cohort_sha256
         or not isinstance(source_trainer_kwargs,Mapping)
-        or type(include_authored_pose) is not bool):
+        or type(include_authored_pose) is not bool or type(joint_realization) is not bool):
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_LAUNCH_NOT_ADMITTED")
     requalify_pilot_ledger_artifacts_v1(ledger,cohort=cohort)
     d_rows=[row for row in ledger.completed if row.stage=="D_EMBEDDED_MIRA_CODEC"]
@@ -81,7 +82,7 @@ def build_native_premesh_research_v1(
               "axis_training_policy","product_curriculum","product_seeded_owner_policy",
               "product_gradient_route_policy","structural_precision_mode","gradient_accumulation_steps",
               "managed_sampler_seed","research_native_premesh_cohort",
-              "research_native_premesh_source_index","phase_contract"}
+              "research_native_premesh_source_index","research_native_premesh_joint","phase_contract"}
     if reserved.intersection(source_trainer_kwargs):
         raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_RESERVED_TRAINER_FIELD")
     configured=dict(source_trainer_kwargs)
@@ -115,6 +116,7 @@ def build_native_premesh_research_v1(
         structural_precision_mode=structural_precision_mode,
         research_native_premesh_cohort=cohort,
         research_native_premesh_source_index=source_index,
+        research_native_premesh_joint=joint_realization,
         **configured,
     )
     imported=trainer.import_phase_handoff(
@@ -127,7 +129,8 @@ def build_native_premesh_research_v1(
         or trainer.global_step!=0 or optimizer.state):
         raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_D_HANDOFF_DRIFT")
     return PreparedNativePreMeshResearchV1(trainer,cohort.cohort_sha256,
-                                          d.output_checkpoint_sha256,stage)
+        d.output_checkpoint_sha256,stage,
+        policy=("NATIVE_FIRST_CONDITIONAL_REALIZATION_V1" if joint_realization else POLICY))
 
 
 def run_native_premesh_research_v1(*,phase,cohort,source_index,staged_examples,max_steps):

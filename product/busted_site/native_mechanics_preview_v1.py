@@ -20,7 +20,7 @@ from compiler.realsas_compiler_core.playback_full_surface_v3 import (
     qualify_camera_v3, project_points_xyz_v3,
 )
 from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import (
-    reopen_rss_vnext_native_preview_package_v1, _make_pose_binary,
+    reopen_rss_vnext_native_preview_package_v1, _make_pose_binary, CANONICAL_POSE_STORAGE,
 )
 
 MAX_ARCHIVE=64*1024*1024
@@ -112,7 +112,8 @@ class NativeMechanicsPreviewV1:
 
     def _pose(self,body):
         state,controls=self._authored(body)
-        pose,_=_make_pose_binary(state["mesh"],state["rig"],state["skin"],(controls,),state["virtual_camera"])
+        pose,_=_make_pose_binary(state["mesh"],state["rig"],state["skin"],(controls,),state["virtual_camera"],
+                                 canonical_storage=state["manifest"].get("pose_storage_policy")==CANONICAL_POSE_STORAGE)
         return 200,pose,"application/octet-stream"
 
 

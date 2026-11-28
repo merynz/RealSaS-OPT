@@ -5,6 +5,7 @@
 #include "rss_vnext_illustration_presentation_v1.hpp"
 #include "rss_vnext_gpu_presentation_shader_v1.hpp"
 #include "rss_vnext_gpu_exterior_ink_shader_v1.hpp"
+#include "rss_vnext_gpu_texel_storage_v1.hpp"
 #ifdef RSS_ENABLE_GL_COMPUTE
 #ifndef GL_GLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES 1
@@ -92,10 +93,6 @@ struct ResidentFrame {
     std::uint64_t generation{};
     const void* owner{};
 };
-inline std::uint32_t pack(const std::vector<std::uint8_t>& rgba,std::size_t p){
-    return std::uint32_t(rgba[4*p])|(std::uint32_t(rgba[4*p+1])<<8)|
-           (std::uint32_t(rgba[4*p+2])<<16)|(std::uint32_t(rgba[4*p+3])<<24);
-}
 class Session {
     GLuint program_{},ink_program_{},ink_texture_{},ink_parents_{},published_rgba_{};
     std::size_t ink_capacity_{};
@@ -279,29 +276,12 @@ public:
             std::vector<std::uint32_t> texels;
             std::vector<FaceMeta> metadata(faces.size());
             const auto append=[&](const rss_uv_v1::Texture& page,std::size_t first){
-                const auto count=static_cast<std::size_t>(page.width)*page.height;
-                if(!count||first+page.faces>faces.size()||
-                    count*20>std::min(kTexBudget,max_block_)-texels.size()*4)
-                    throw std::runtime_error("RSS_GPU_TEXTURE_RESIDENCY_BUDGET");
-                const auto base=static_cast<std::uint32_t>(texels.size());
-                texels.resize(texels.size()+5*count);
-                for(std::size_t p=0;p<count;++p){
-                    const auto at=base+5*p;
-                    texels[at]=pack(page.source_rgba,p);
-                    texels[at+1]=pack(page.source_rgba,count+p);
-                    texels[at+2]=pack(page.inferred_rgba,p);
-                    const bool generated=!page.generated_mask.empty();
-                    texels[at+3]=generated?pack(page.generated_rgba,p):0u;
-                    texels[at+4]=page.source_mask[p]|(page.source_mask[count+p]<<1)|
-                        (page.inferred_mask[p]<<2)|(generated?(page.generated_mask[p]<<3):0u)|
-                        (page.conflict[p]<<4);
-                    for(unsigned layer=0;layer<4;++layer)
-                        if((texels[at+4]&(1u<<layer))&&((texels[at+layer]>>24)!=255u))
-                            opaque_only_=false;
-                }
+                if(first+page.faces>faces.size())throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
+                const auto storage=rss_gpu_texel_v1::append(page,texels,
+                    std::min(kTexBudget,max_block_),opaque_only_);
                 for(std::size_t f=0;f<page.faces;++f){
                     auto& m=metadata[first+f];
-                    m.page={base,page.width,page.height,0};
+                    m.page={storage.base,page.width,page.height,storage.mode};
                     for(unsigned k=0;k<3;++k){
                         m.vertex[k]=faces_[first+f][k];
                         m.uv[k]={page.face_uv[f][k][0],page.face_uv[f][k][1],0,0};

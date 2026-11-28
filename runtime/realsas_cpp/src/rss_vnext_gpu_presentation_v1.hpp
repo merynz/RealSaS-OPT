@@ -82,7 +82,7 @@ inline GLuint compile_program(const char* source=shader_source){
 }
 struct Metrics {
     double bin_ms{},upload_ms{},dispatch_readback_ms{},ink_ms{},total_ms{};
-    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{},pose_upload_bytes{},order_upload_bytes{},order_resident_bytes{};
+    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{},pose_upload_bytes{},order_upload_bytes{},order_resident_bytes{},dense_texel_bytes{},resident_texel_bytes{};
 };
 // Borrowed texture handles: same current GL context, valid until next
 // dispatch/resize/destruction. Rows retain the CPU image's top-down order;
@@ -99,7 +99,7 @@ class Session {
     std::uint32_t ink_width_{},ink_height_{};
     std::array<GLuint,7> buffers_{};
     std::array<std::size_t,7> capacities_{};
-    std::size_t max_block_{},static_bytes_{};
+    std::size_t max_block_{},static_bytes_{},dense_texel_bytes_{},resident_texel_bytes_{};
     bool opaque_only_{true},order_enabled_{false};
     std::size_t order_fragments_{};
     std::vector<std::uint32_t> cached_face_fragments_;
@@ -279,6 +279,8 @@ public:
                 if(first+page.faces>faces.size())throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
                 const auto storage=rss_gpu_texel_v1::append(page,texels,
                     std::min(kTexBudget,max_block_),opaque_only_);
+                dense_texel_bytes_+=storage.dense_words*4;
+                resident_texel_bytes_+=storage.resident_words*4;
                 for(std::size_t f=0;f<page.faces;++f){
                     auto& m=metadata[first+f];
                     m.page={storage.base,page.width,page.height,storage.mode};
@@ -398,7 +400,7 @@ public:
                  0.,ms(start,end),static_bytes_,references,
                  positions_.size()*sizeof(positions_[0])+ranges.size()*sizeof(ranges[0])+
                  indices.size()*4+pixels*5+sizeof(status),sizeof(status),
-                 positions_.size()*sizeof(positions_[0]),order_bytes,capacities_[6]};
+                 positions_.size()*sizeof(positions_[0]),order_bytes,capacities_[6],dense_texel_bytes_,resident_texel_bytes_};
         if(policy.exterior_ink_px)metrics.dynamic_bytes+=pixels*8+4;
         published_rgba_=policy.exterior_ink_px?ink_texture_:images_[0];
         published_=true;

@@ -9,7 +9,7 @@ layout(local_size_x=8,local_size_y=8) in;
 // Canonical topology and UV are immutable across poses. A shared indexed
 // vertex is uploaded once per frame, not duplicated for every face corner.
 struct Face {
-    uvec4 page;    // texel word offset, width, height, reserved
+    uvec4 page;    // texel word offset, width, height, storage mode
     uvec4 vertex;  // canonical vertex indices, reserved
     vec4 uv0;
     vec4 uv1;
@@ -51,6 +51,26 @@ bool chart_inside(vec2 a,vec2 b,vec2 c,vec2 p,float area){
     vec3 w=vec3(orient(b,c,p),orient(c,a,p),orient(a,b,p))/area;
     return all(greaterThanEqual(w,vec3(-EPS)))&&all(lessThanEqual(w,vec3(1.+EPS)));
 }
+// Decode one texel with a bounded number of word loads. Never change
+// chart footprint, interpolation weights or authority priority.
+uvec4 texel_address(uvec4 m,uvec2 p){
+    uint at=m.x;
+    if(m.w==0u){at+=5u*(p.y*m.y+p.x);return uvec4(at,tex[at+4u],0u,0u);}
+    uint d=tex[at+(p.y/8u)*((m.y+7u)/8u)+p.x/8u];
+    at+=d&0x3fffffffu;
+    uint mode=d>>30u,i=(p.y%8u)*8u+p.x%8u;
+    if(mode==1u)at+=8u+5u*((tex[at+i/8u]>>((i%8u)*4u))&15u);
+    else if(mode==2u)at+=16u+5u*((tex[at+i/4u]>>((i%4u)*8u))&255u);
+    else if(mode==3u){
+        uint e=(tex[at+i/2u]>>((i%2u)*16u))&65535u;
+        return uvec4(at+32u+(e>>5u),e&31u,1u,0u);
+    }
+    return uvec4(at,tex[at+4u],0u,0u);
+}
+uint texel_layer(uvec4 addr,uint l){
+    uint offset=addr.z==0u?l:uint(bitCount(addr.y&((1u<<l)-1u)));
+    return tex[addr.x+offset];
+}
 Color sample_face(uint f,vec3 bary){
     uvec4 m=meta[f].page;
     vec2 a=meta[f].uv0.xy,b=meta[f].uv1.xy,c=meta[f].uv2.xy;
@@ -71,12 +91,12 @@ Color sample_face(uint f,vec3 bary){
            !chart_inside(a,b,c,(vec2(xy)+.5)/dim,area)){
             full[0]=false;full[1]=false;continue;
         }
-        uint at=m.x+5u*(uint(xy.y)*m.y+uint(xy.x));
-        uint flags=tex[at+4u];
+        uvec4 addr=texel_address(m,uvec2(xy));
+        uint flags=addr.y;
         conflict=conflict||((flags&16u)!=0u);
         for(int l=0;l<4;++l){
             if((flags&(1u<<uint(l)))!=0u){
-                sums[l]+=w*rgba(tex[at+uint(l)]);masses[l]+=w;
+                sums[l]+=w*rgba(texel_layer(addr,uint(l)));masses[l]+=w;
             }else if(l<2)full[l]=false;
         }
     }

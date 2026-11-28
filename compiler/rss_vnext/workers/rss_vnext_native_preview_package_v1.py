@@ -51,6 +51,10 @@ from .rss_vnext_texture_archive_codec_v1 import (
     encode_texture_archive_v1, reopen_texture_archive_v1, texture_archive_manifest_v1,
 )
 
+from .rss_vnext_pose_frame_codec_v1 import (
+    POLICY as STREAMED_POSE_STORAGE, MAX_STORED, MAX_DECODED, encode_pose_frame_v1,
+)
+
 SCHEMA = "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v1"
 SCHEMA_EIGHT = "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2"
 CANONICAL_POSE_STORAGE = "CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1"
@@ -74,6 +78,7 @@ def _make_pose_binary(
     mesh: CanonicalMeshIR, rig: CanonicalRigIRV2, skin: CanonicalSkinIRV2,
     frames: Sequence[Sequence[ControlTransformIRV1]],
     camera: Mapping | Sequence[Mapping], *, canonical_storage: bool = False,
+    frame_block_storage: bool = False,
 ) -> tuple[bytes, list[str]]:
     """One solved 3D pose projected to exactly 1 or 8 camera directions.
 
@@ -82,7 +87,8 @@ def _make_pose_binary(
     canonical mesh, rig, skin, control program, and triangle addresses.
     """
     eight_way = not isinstance(camera, Mapping)
-    if type(canonical_storage) is not bool or (canonical_storage and not eight_way):
+    if (type(canonical_storage) is not bool or type(frame_block_storage) is not bool
+        or (canonical_storage and not eight_way) or (frame_block_storage and not canonical_storage)):
         raise RuntimeError("RSS_PREVIEW_CANONICAL_POSE_STORAGE_DOMAIN")
     if eight_way:
         if not isinstance(camera, (tuple, list)) or len(camera) != 8:
@@ -111,12 +117,12 @@ def _make_pose_binary(
     expected = (36 if eight_way else 32) + 12 * len(faces) + (
         len(frames) * (1 if canonical_storage else views) * len(v_ids) * 24
     ) + (views * 13 * 8 if canonical_storage else 0)
-    if expected > 64 * 1024 * 1024:
+    if expected > (MAX_DECODED if frame_block_storage else MAX_STORED):
         raise RuntimeError("RSS_PREVIEW_EIGHT_WAY_POSE_RESOURCE_BUDGET")
-    data = bytearray(b"RSPOSE03" if canonical_storage else (b"RSPOSE02" if eight_way else b"RSPOSE01"))
+    data = bytearray(b"RSPOSE04" if frame_block_storage else (b"RSPOSE03" if canonical_storage else (b"RSPOSE02" if eight_way else b"RSPOSE01")))
     if eight_way:
         data.extend(struct.pack(
-            "<IIIIIII", 3 if canonical_storage else 2, len(v_ids), len(faces), len(frames),
+            "<IIIIIII", 4 if frame_block_storage else 3 if canonical_storage else 2, len(v_ids), len(faces), len(frames),
             views, resolution, resolution,
         ))
     else:
@@ -148,9 +154,12 @@ def _make_pose_binary(
             if not canonical_storage:
                 data.extend(projected.astype("<f8", copy=False).tobytes(order="C"))
         if canonical_storage:
-            data.extend(positions.astype("<f8", copy=False).tobytes(order="C"))
+            raw=positions.astype("<f8", copy=False).tobytes(order="C")
+            data.extend(encode_pose_frame_v1(raw) if frame_block_storage else raw)
+            if len(data)>MAX_STORED:
+                raise RuntimeError("RSS_PREVIEW_EIGHT_WAY_POSE_RESOURCE_BUDGET")
         program_hashes.append(pose.control_program_hash)
-    if len(data) != expected:
+    if not frame_block_storage and len(data) != expected:
         raise RuntimeError("RSS_PREVIEW_EIGHT_WAY_POSE_BINARY_LAYOUT")
     return bytes(data), program_hashes
 
@@ -314,6 +323,7 @@ def compile_rss_vnext_native_preview_package_v1(
     virtual_camera: Mapping[str, Any] | Sequence[Mapping[str, Any]],
     control_frames: Sequence[Sequence[ControlTransformIRV1]],
     canonical_pose_storage: bool = False,
+    frame_block_storage: bool = False,
     lossless_texture_transport: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
     if type(lossless_texture_transport) is not bool:
@@ -365,6 +375,7 @@ def compile_rss_vnext_native_preview_package_v1(
     graphics_bytes = encode_runtime_graphics_v1(preview_graphics)
     pose_bytes, pose_hashes = _make_pose_binary(
         mesh, rig, skin, control_frames, camera, canonical_storage=canonical_pose_storage,
+        frame_block_storage=frame_block_storage,
     )
     controls_payload = {
         "schema": (
@@ -429,7 +440,7 @@ def compile_rss_vnext_native_preview_package_v1(
     }
     manifest.update(texture_archive_manifest_v1(texture_bytes,stored_texture))
     if canonical_pose_storage:
-        manifest["pose_storage_policy"]=CANONICAL_POSE_STORAGE
+        manifest["pose_storage_policy"]=STREAMED_POSE_STORAGE if frame_block_storage else CANONICAL_POSE_STORAGE
     if paged:
         manifest.update({
             "uv_page_transport":"RSUVP001",
@@ -559,10 +570,11 @@ def reopen_rss_vnext_native_preview_package_v1(path: Path) -> dict[str, Any]:
         if _json(list(expected)) != _json(cameras):
             raise RuntimeError("RSS_PREVIEW_REOPEN_EIGHT_WAY_CAMERA_POLICY_DRIFT")
     storage=manifest.get("pose_storage_policy")
-    if storage is not None and (storage!=CANONICAL_POSE_STORAGE or not eight_way):
+    if storage is not None and (storage not in (CANONICAL_POSE_STORAGE,STREAMED_POSE_STORAGE) or not eight_way):
         raise RuntimeError("RSS_PREVIEW_REOPEN_POSE_STORAGE_POLICY")
     pose_bytes, hashes = _make_pose_binary(
         mesh, rig, skin, frames, cameras, canonical_storage=storage is not None,
+        frame_block_storage=storage==STREAMED_POSE_STORAGE,
     )
     if (
         pose_bytes != archive["pose.bin"]
@@ -602,7 +614,8 @@ def edit_rss_vnext_native_preview_controls_v1(
     pose_bytes, pose_hashes = _make_pose_binary(
         state["mesh"], state["rig"], state["skin"],
         frames, state["virtual_camera"],
-        canonical_storage=state["manifest"].get("pose_storage_policy")==CANONICAL_POSE_STORAGE,
+        canonical_storage=state["manifest"].get("pose_storage_policy") in (CANONICAL_POSE_STORAGE,STREAMED_POSE_STORAGE),
+        frame_block_storage=state["manifest"].get("pose_storage_policy")==STREAMED_POSE_STORAGE,
     )
     old_controls = json.loads(entries["controls.json"])
     if (

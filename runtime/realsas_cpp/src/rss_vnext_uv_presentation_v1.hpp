@@ -480,7 +480,29 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
     for(std::size_t pixel=0;pixel<pixels;++pixel){
         const auto& hits=layers[pixel];
         if(hits.empty()){++output.uncolored_pixels;continue;}
-        if(hits.size()>1)++output.overlapping_pixels;
+        // The common single-hit pixel has no ordering problem. Bypass
+        // per-pixel graph allocations without changing the raw pixel ABI.
+        if(hits.size()==1){
+            const auto& layer=hits.front();
+            if(layer.color.authority==0){
+                output.unknown_occlusion[pixel]=1u;
+                ++output.unknown_occlusion_pixels;
+                ++output.uncolored_pixels;
+                continue;
+            }
+            const bool selected=presentation_role_filter<0 ||
+                texture.face_role_candidate[layer.face]==presentation_role_filter;
+            const auto& rgba=layer.color.rgba;
+            if(selected && rgba[3]>1e-12){
+                for(unsigned ch=0;ch<3;++ch)
+                    output.rgba[4*pixel+ch]=q8((rgba[ch]*rgba[3])/rgba[3]);
+                output.rgba[4*pixel+3]=q8(rgba[3]);
+                output.front_face[pixel]=static_cast<std::int32_t>(layer.face);
+                output.color_authority[pixel]=layer.color.authority;
+            }
+            continue;
+        }
+        ++output.overlapping_pixels;
         std::vector<std::uint32_t> face_ids;
         std::vector<double> depths;
         for(const auto& layer:hits){face_ids.push_back(layer.face);depths.push_back(layer.z);}

@@ -674,6 +674,7 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
                 assert bytes(row["unknown"])==unknown.read_bytes()
                 assert row["metrics"]["readbackBytes"]==4
                 assert row["metrics"]["poseBytes"]>0 and row["metrics"]["staticBytes"]>0
+                assert 0<row["metrics"]["residentTexelBytes"]<=row["metrics"]["denseTexelBytes"]
             # Actual Studio entry point, worker and GPU canvas; not just a
             # headless shader test. The backend is explicitly opt-in.
             page.goto(origin+"/studio.html",wait_until="domcontentloaded")

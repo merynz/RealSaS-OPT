@@ -249,7 +249,8 @@ int parse_index(const char* text){
 // Native archive consumers must verify the same SHA-256 entry receipts as
 // Python reopen. This implementation is freestanding (the preview player is
 // compiled with g++ alone) and hashes the input without a padded byte copy.
-template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes){
+template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes,
+    std::size_t budget=160u*1024u*1024u){
     static constexpr std::uint32_t k[64]={
         0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,
         0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
@@ -275,7 +276,7 @@ template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes
     const auto rotate=[](std::uint32_t x,unsigned s){
         return (x>>s)|(x<<(32u-s));
     };
-    if(bytes.size()>160u*1024u*1024u)
+    if(bytes.size()>budget)
         throw std::runtime_error("RSS_UV_PREVIEW_DIGEST_RESOURCE_BUDGET");
     const std::uint64_t bit_length=static_cast<std::uint64_t>(bytes.size())*8u;
     const std::size_t padded=((bytes.size()+9u+63u)/64u)*64u;
@@ -1259,7 +1260,8 @@ RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& b
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
         const realsas::rss_uv_archive_v1::DecodedView view(texture);
         if(manifest.at("texture_decoded_bytes")!=std::to_string(view.size())||
-           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex_impl(view))
+           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex_impl(view,
+               realsas::rss_uv_archive_v1::kMaxPagedDecoded))
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
         if(!keep_encoded_texture)texture=view.copy(0,view.size());
     }else if(policy!=manifest.end()||manifest.count("texture_decoded_bytes")||

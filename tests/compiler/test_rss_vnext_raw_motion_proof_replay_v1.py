@@ -324,7 +324,7 @@ def test_optional_eight_yaw_product_graphics_and_independent_proof_replay(tmp_pa
     )
     entries=read_rss_v2_bytes_v1(cas.read_object(preview))
     assert entries["pose.bin"][:8] == b"RSPOSE03"
-    assert manifest["pose_storage_policy"] == "CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1"
+    assert b"pose_storage_policy=CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1" in entries["manifest.txt"]
     assert f"schema={SCHEMA_EIGHT}".encode() in entries["manifest.txt"]
     assert b"presentation_profile=EIGHT_YAW_45" in entries["manifest.txt"]
     # Profile selection is not counterfeit source truth: the independent

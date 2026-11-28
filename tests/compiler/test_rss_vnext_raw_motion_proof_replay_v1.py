@@ -323,8 +323,8 @@ def test_optional_eight_yaw_product_graphics_and_independent_proof_replay(tmp_pa
         SCHEMA_EIGHT,
     )
     entries=read_rss_v2_bytes_v1(cas.read_object(preview))
-    assert entries["pose.bin"][:8] == b"RSPOSE03"
-    assert b"pose_storage_policy=CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1" in entries["manifest.txt"]
+    assert entries["pose.bin"][:8] == b"RSPOSE04"
+    assert b"pose_storage_policy=CANONICAL_XYZ_F64_INDEPENDENT_FRAME_BLOCKS_V1" in entries["manifest.txt"]
     assert entries["texture.bin"].startswith(b"RSUVR001")
     assert b"texture_storage_policy=NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1" in entries["manifest.txt"]
     assert f"schema={SCHEMA_EIGHT}".encode() in entries["manifest.txt"]

@@ -703,15 +703,30 @@ def execute_rss_vnext_shape_capability_v4(
     enable_appearance=metadata.get("surface_appearance_lattice",True)
     if type(enable_appearance) is not bool:
         raise RuntimeError("RSS_VNEXT_SHAPE_APPEARANCE_POLICY_DOMAIN")
+    enable_material=metadata.get("surface_material_opacity_preview",False)
+    if (type(enable_material) is not bool or (enable_material and (
+        not enable_appearance or not model.cfg.surface_material_opacity_enabled
+        or model.graphics_material_opacity is None))):
+        raise RuntimeError("RSS_VNEXT_SHAPE_MATERIAL_PREVIEW_POLICY")
     mesh_candidate=proposal.get("mesh_candidate")
     if enable_appearance and mesh_candidate is not None:
         with torch.no_grad():
-            subdivision, appearance=query_surface_appearance_lattice_v1(
+            appearance_result=query_surface_appearance_lattice_v1(
                 rest_xyz=mesh_candidate.rest_vertices_iris,
                 faces=mesh_candidate.faces.to(dtype=torch.long),
                 scene_triplanes=state.scene_triplanes,
                 iris=model.iris,graphics_head=model.graphics,
+                material_opacity_head=model.graphics_material_opacity if enable_material else None,
             )
+        subdivision,appearance=appearance_result[:2]
+        if enable_material:
+            opacity=appearance_result[2]
+            tessa_tensors["tessa_candidate_material_opacity_logits"]=opacity
+            tessa_receipt["surface_material_opacity_lattice"]={
+                "policy":"SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1",
+                "logits_sha256":sha256(opacity.detach().cpu().contiguous().numpy().tobytes()).hexdigest(),
+                "source_authority":False,"subdivision":subdivision,
+            }
         tessa_tensors["tessa_candidate_surface_appearance_logits"]=appearance
         tessa_receipt["surface_appearance_lattice"]={
             "policy":APPEARANCE_POLICY,"subdivision":subdivision,

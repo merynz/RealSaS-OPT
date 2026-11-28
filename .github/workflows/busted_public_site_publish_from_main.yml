@@ -6,6 +6,7 @@ on:
     paths:
       - "product/busted_site/**"
       - "runtime/realsas_cpp/src/rss_vnext_*presentation*"
+      - "runtime/realsas_cpp/src/rss_vnext_gpu_texel_storage_v1.hpp"
       - "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp"
       - "runtime/realsas_cpp/src/graphics_v1.hpp"
       - "tools/product/build_browser_rss_preview_v1.sh"
@@ -21,6 +22,7 @@ on:
       - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - "product/busted_site/**"
       - "runtime/realsas_cpp/src/rss_vnext_*presentation*"
+      - "runtime/realsas_cpp/src/rss_vnext_gpu_texel_storage_v1.hpp"
       - "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp"
       - "runtime/realsas_cpp/src/graphics_v1.hpp"
       - "tools/product/build_browser_rss_preview_v1.sh"

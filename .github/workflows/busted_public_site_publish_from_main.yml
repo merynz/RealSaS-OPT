@@ -78,7 +78,7 @@ jobs:
         run: |
           python -m pip install pytest numpy scipy pillow safetensors==0.8.0 trimesh==4.11.1 rtree==1.4.1
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k "browser_wasm_preview_matches_native_reference or local_canonical_mechanics_preview_solves_same_pose"
+          RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k "browser_wasm_preview_matches_native_reference or local_canonical_mechanics_preview_solves_same_pose or local_canonical_screen_drag_preserves_depth"
       - name: Browser WebGPU shader and Studio worker conformance (software adapter)
         env:
           PYTHONPATH: .
@@ -86,6 +86,7 @@ jobs:
         run: |
           python -m pip install playwright==1.52.0
           python -m playwright install --with-deps chromium
+          RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k browser_local_canonical_pointer_drag_uses_solver
           RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k browser_webgpu_matches_native_and_studio_worker
       - uses: actions/upload-artifact@v4
         with:

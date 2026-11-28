@@ -164,6 +164,7 @@ class ProductSeededAXISMIRAResultV1:
     student_pivot_fk: Tensor | None = None
     student_pivot_fk_report: StudentPivotFKResultV1 | None = None
     native_r3_parts: dict[str, Tensor | int] | None = None
+    native_live_query: object | None = None  # ephemeral, never serialized
 
 
 def native_premesh_research_weights_v1(config, *, native_skin_registry, include_authored_pose=False):
@@ -325,8 +326,12 @@ def product_seeded_axis_mira_objective_v1(
     native_probe_seed:int=0,
     live_component_court=None,
     native_only: bool = False,
+    capture_live_query: bool = False,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
+    if type(capture_live_query) is not bool or (capture_live_query and not native_only):
+        raise ValueError("RSS_VNEXT_PREMESH_LIVE_CAPTURE_POLICY")
+    native_live_query=None
     if type(native_only) is not bool:
         raise ValueError("RSS_VNEXT_PREMESH_NATIVE_POLICY")
     if native_only:
@@ -1233,7 +1238,11 @@ def product_seeded_axis_mira_objective_v1(
             live_component_court=live_component_court,
             student_rollout=rollout,student_rollout_weight=weights.native_rollout_skin,
             student_rollout_pose_weight=weights.native_rollout_pose,
+            capture_live_query=capture_live_query,
         )
+        native_live_query=r3_terms.pop("_live_query",None)
+        if capture_live_query and native_live_query is None:
+            raise RuntimeError("RSS_VNEXT_PREMESH_LIVE_QUERY_MISSING")
         if rollout_role_pivot is not None:
             # Same scheduled rollout policy, explicit separately audited
             # metric term. It is not a relaxed skin correspondence.
@@ -1268,6 +1277,7 @@ def product_seeded_axis_mira_objective_v1(
         student_pivot_fk=None if pivot_fk is None else pivot_fk.loss,
         student_pivot_fk_report=pivot_fk,
         native_r3_parts=r3_terms,
+        native_live_query=native_live_query,
     )
 
 

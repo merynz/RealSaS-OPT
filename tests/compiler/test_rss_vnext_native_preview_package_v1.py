@@ -932,8 +932,15 @@ def test_lossless_texture_archive_preserves_legacy_binary_and_native_pixels(tmp_
         outputs=[]
         for package in (archive,legacy):
             rgba=tmp_path/"compare.rgba";mask=tmp_path/"compare.unknown"
-            subprocess.run([str(exe),"--rss",str(package),str(frame),str(view),"-1",str(rgba),
-                "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True)
+            proc=subprocess.run([str(exe),"--rss",str(package),str(frame),str(view),"-1",str(rgba),
+                "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True,text=True)
+            audit=next(line for line in proc.stdout.splitlines()
+                if line.startswith("RSS_TEXTURE_RESIDENCY_AUDIT "))
+            fields=dict(part.split("=",1) for part in audit.split()[1:])
+            assert int(fields["stored_bytes"])==len(stored if package==archive else raw)
+            assert int(fields["decoded_equivalent_bytes"])==len(raw)
+            assert 0<int(fields["cpu_resident_array_bytes"])<=128*1024*1024
+            assert int(fields["page_count"])==int(manifest["uv_page_count"])
             outputs.append((rgba.read_bytes(),mask.read_bytes()))
         assert outputs[0]==outputs[1]
     forged=tmp_path/"forged-transport.rss"

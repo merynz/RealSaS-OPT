@@ -233,7 +233,8 @@ def native_r3_mira_skin_loss_v1(
     live_mstar_mesh=None,live_component_court=None,
     student_rollout=None,student_rollout_weight:float=0.,
     student_rollout_pose_weight:float=0.,
-) -> tuple[Tensor, dict[str, Tensor | int]]:
+    capture_live_query:bool=False,
+) -> tuple[Tensor, dict[str, Tensor | int | NativeR3LiveQueryV1]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
     The source surface is queried through IRIS at the sample XYZ, NOT through
@@ -248,6 +249,8 @@ def native_r3_mira_skin_loss_v1(
         (teacher.native_authored_pose is not None)!=(native_authored_pose_weight>0)
     ):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_WEIGHT_OR_TRUTH")
+    if type(capture_live_query) is not bool or (capture_live_query and live_mstar_mesh is not None):
+        raise ValueError("RSS_VNEXT_NATIVE_R3_CAPTURE_POLICY")
     if (live_mstar_mesh is None)!=(live_component_court is None):
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_OBSERVATION_INCOMPLETE")
     if not 0<=student_rollout_pose_weight<=1 or (student_rollout_pose_weight>0 and (student_rollout_weight<=0 or native_authored_pose_weight<=0)):
@@ -268,8 +271,9 @@ def native_r3_mira_skin_loss_v1(
             live_mstar_mesh=live_mstar_mesh,live_component_court=live_component_court,
             student_rollout=student_rollout,student_rollout_weight=student_rollout_weight,
             student_rollout_pose_weight=student_rollout_pose_weight,
+            capture_live_query=capture_live_query,
         )
-    if live_mstar_mesh is not None or student_rollout is not None:
+    if live_mstar_mesh is not None or student_rollout is not None or capture_live_query:
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_REQUIRES_INDEXED_HIERARCHY")
     if (teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None
         or native_part_graph is not None or teacher.native_authored_pose is not None):
@@ -437,6 +441,60 @@ def _reject_aliased_indexed_samples_v1(witness, sample_indices, target):
                 seen[key]=(component,weights[i])
 
 
+@dataclass(frozen=True)
+class NativeR3LiveQueryV1:
+    """Ephemeral loss-only observation from one validated native R3 forward.
+
+    Reuse the *same* causal AXIS tensors and sampled native addresses.
+    Never serialize this graph or feed its source evidence into AXIS.
+    """
+    axis_hidden: Tensor
+    axis_skin_code_logits: Tensor
+    axis_teacher_sequence: object
+    source_points: Tensor
+    source_normals: Tensor
+    source_components: Tensor
+    source_span: float
+    target_skin: Tensor
+    mass: Tensor
+
+    def observe(self, *, model, mesh, component_court):
+        from .live_mstar_native_observation_v1 import (
+            propose_live_mstar_observation_v1,live_mstar_skin_observation_loss_v1,
+        )
+        support=propose_live_mstar_observation_v1(
+            candidate_xyz=mesh.rest_vertices_iris[0],candidate_faces=mesh.faces,
+            candidate_face_components=mesh.face_component_ids,
+            source_xyz=self.source_points,source_normals=self.source_normals,
+            source_components=self.source_components,
+            student_to_native=component_court.student_to_native,
+            policy=model.cfg.material_address_policy,source_span=self.source_span,
+        )
+        coverage=self.mass[support.accepted].sum()/self.mass.sum()
+        parts={"live_mstar_observation_coverage":coverage}
+        if support.address_status is not None:
+            from .qualified_material_address_v1 import MaterialAddressStatusV1 as AddressStatus
+            for label in AddressStatus:
+                parts["qmas_"+label.name.lower()+"_area_fraction"]=(
+                    self.mass[support.address_status==int(label)].sum()/self.mass.sum())
+        if bool(coverage>0):
+            current,valid,_=model.mira(
+                mesh.mechanics_local_features,mesh.rest_vertices_iris,
+                self.axis_hidden,self.axis_skin_code_logits,self.axis_teacher_sequence,
+                vertex_normals=mesh.normals,faces=mesh.faces,
+            )
+            j=self.target_skin.shape[-1]
+            if current.shape!=(1,mesh.rest_vertices_iris.shape[1],j) or not bool(valid.all()):
+                raise ValueError("RSS_VNEXT_LIVE_MSTAR_SKIN_ADDRESS_DRIFT")
+            derived,_=live_mstar_skin_observation_loss_v1(
+                support=support,candidate_faces=mesh.faces,candidate_skin=current,
+                target_skin=self.target_skin,source_mass=self.mass,
+            )
+            if derived is not None:
+                parts["live_mstar_skin_observation"]=derived
+        return parts
+
+
 def _native_indexed_mira_skin_loss_v1(
     *,model,state,axis_hidden:Tensor,axis_skin_code_logits:Tensor,
     axis_teacher_sequence,teacher:SourceNativeR3SkinFieldTeacherV1,
@@ -447,7 +505,8 @@ def _native_indexed_mira_skin_loss_v1(
     live_mstar_mesh=None,live_component_court=None,
     student_rollout=None,student_rollout_weight:float=0.,
     student_rollout_pose_weight:float=0.,
-)->tuple[Tensor,dict[str,Tensor|int]]:
+    capture_live_query:bool=False,
+)->tuple[Tensor,dict[str,Tensor|int|NativeR3LiveQueryV1]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
     Native indexed geometry is an explicit *training query domain*, not
@@ -606,50 +665,25 @@ def _native_indexed_mira_skin_loss_v1(
             if result is not None:
                 total=total+student_rollout_pose_weight*result
                 extra["native_rollout_pose"]=result
-    if live_mstar_mesh is not None:
-        from .live_mstar_native_observation_v1 import (
-            propose_live_mstar_observation_v1,live_mstar_skin_observation_loss_v1,
+    if capture_live_query or live_mstar_mesh is not None:
+        # Source addresses and skin stay exclusively in the loss domain.
+        query=NativeR3LiveQueryV1(
+            axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
+            (w.vertices[tri]*bary[:,:,None]).sum(dim=1).detach(),
+            torch.nn.functional.normalize(
+                torch.cross(w.vertices[tri[:,1]]-w.vertices[tri[:,0]],
+                            w.vertices[tri[:,2]]-w.vertices[tri[:,0]],dim=-1),dim=-1).detach(),
+            w.face_component_ids[face_ids].detach(),
+            float((w.vertices.max(0).values-w.vertices.min(0).values).norm().item()),
+            gt.detach(),mass.detach(),
         )
-        m=live_mstar_mesh
-        # Only loss association sees source component identities. MIRA
-        # receives the exact live product mesh and predicted AXIS features.
-        source_points=(w.vertices[tri]*bary[:,:,None]).sum(dim=1)
-        source_normals=torch.nn.functional.normalize(
-            torch.cross(w.vertices[tri[:,1]]-w.vertices[tri[:,0]],
-                        w.vertices[tri[:,2]]-w.vertices[tri[:,0]],dim=-1),dim=-1)
-        support=propose_live_mstar_observation_v1(
-            candidate_xyz=m.rest_vertices_iris[0],candidate_faces=m.faces,
-            candidate_face_components=m.face_component_ids,
-            source_xyz=source_points,source_normals=source_normals,
-            source_components=w.face_component_ids[face_ids],
-            student_to_native=live_component_court.student_to_native,
-            policy=model.cfg.material_address_policy,
-            source_span=float((w.vertices.max(0).values-w.vertices.min(0).values).norm().item()),
-        )
-        coverage=mass[support.accepted].sum()/mass.sum()
-        extra["live_mstar_observation_coverage"]=coverage
-        if support.address_status is not None:
-            from .qualified_material_address_v1 import MaterialAddressStatusV1 as AddressStatus
-            for label in AddressStatus:
-                extra["qmas_"+label.name.lower()+"_area_fraction"]=(
-                    mass[support.address_status==int(label)].sum()/mass.sum())
-        if bool(coverage>0):
-            current,valid,_=model.mira(
-                m.mechanics_local_features,m.rest_vertices_iris,
-                axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
-                vertex_normals=m.normals,faces=m.faces,
-            )
-            if current.shape!=(1,m.rest_vertices_iris.shape[1],j) or not bool(valid.all()):
-                raise ValueError("RSS_VNEXT_LIVE_MSTAR_SKIN_ADDRESS_DRIFT")
-            derived,coverage=live_mstar_skin_observation_loss_v1(
-                support=support,candidate_faces=m.faces,candidate_skin=current,
-                target_skin=gt,source_mass=mass,
-            )
-            if derived is not None:
-                # Conservative auxiliary objective, never native evidence
-                # replacement or exact candidate transport certification.
-                total=total+.25*derived
-                extra["live_mstar_skin_observation"]=derived
+        if capture_live_query:
+            extra["_live_query"]=query
+        if live_mstar_mesh is not None:
+            observed=query.observe(model=model,mesh=live_mstar_mesh,component_court=live_component_court)
+            extra.update(observed)
+            if "live_mstar_skin_observation" in observed:
+                total=total+.25*observed["live_mstar_skin_observation"]
     if native_authored_pose_weight>0:
         authored,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
             pose=teacher.native_authored_pose,witness=w,

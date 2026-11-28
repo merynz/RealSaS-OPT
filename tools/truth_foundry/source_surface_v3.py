@@ -210,13 +210,54 @@ def materialize(root, output_root):
             return verify(), True
     return verify(), False
 
+def batch_from_gate(native_root, gate_path, output_root):
+    """Process only previously receipt-verified scopes, independently per actor.
+    Gate is an inventory snapshot, not an authority for truth promotion.
+    A corrupt/missing actor cannot stop subsequent actors.
+    """
+    native_root, output_root = Path(native_root).resolve(), Path(output_root).resolve()
+    require(not output_root.is_relative_to(native_root), "SURFACE_OUTPUT_INSIDE_NATIVE")
+    require(os.environ.get("GITHUB_ACTIONS") != "true", "SURFACE_PRIVATE_WORKER_ONLY")
+    gate_path = Path(gate_path)
+    gate = json.loads(gate_path.read_text())
+    rows = gate["rows"]
+    scopes = [x["scope"] for x in rows]
+    require(len(scopes) == len(set(scopes)), "SURFACE_GATE_DUPLICATE_SCOPE")
+    results = []
+    for row in rows:
+        if row.get("receipt_valid") is not True:
+            continue
+        scope = row["scope"]
+        try:
+            require(isinstance(scope, str) and Path(scope).name == scope and
+                    scope not in ("", ".", "..") and not scope.endswith(".partial"),
+                    "SURFACE_GATE_SCOPE")
+            actor = native_root/"actors"/scope
+            require(actor.resolve().is_relative_to(native_root/"actors"), "SURFACE_GATE_ESCAPE")
+            receipt = json.loads((actor/"RECEIPT.json").read_text())
+            require(receipt["record_id"] == row["record_id"] and
+                    receipt.get("variant") == row.get("variant"), "SURFACE_GATE_IDENTITY")
+            report, reused = materialize(actor, output_root)
+            results.append({"scope":scope, "state":"CANDIDATE_READY", "cache_key":report["cache_key"],
+                            "output_sha256":report["output_sha256"], "reused":reused})
+        except Exception as e:
+            results.append({"scope":scope, "state":"HOLD", "reason":type(e).__name__+": "+str(e)})
+    return {"schema":"BUSTED.NativeSurfaceBatch.v3", "gate_sha256":sha(gate_path),
+            "attempted":len(results), "ready":sum(x["state"]=="CANDIDATE_READY" for x in results),
+            "teacher_admission":0, "training_started":False, "rows":results}
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("actor_dir", type=Path)
+    parser.add_argument("actor_dir", type=Path, help="Actor dir, or native run root with --gate")
     parser.add_argument("output_root", type=Path)
+    parser.add_argument("--gate", type=Path, help="Existing native TRAINER_GATE.json snapshot")
     args = parser.parse_args()
-    report, reused = materialize(args.actor_dir, args.output_root)
-    print(json.dumps({"report":report, "reused":reused}, indent=2))
+    if args.gate:
+        report = batch_from_gate(args.actor_dir, args.gate, args.output_root)
+        print(json.dumps(report, indent=2))
+    else:
+        report, reused = materialize(args.actor_dir, args.output_root)
+        print(json.dumps({"report":report, "reused":reused}, indent=2))
 
 if __name__ == "__main__":
     main()

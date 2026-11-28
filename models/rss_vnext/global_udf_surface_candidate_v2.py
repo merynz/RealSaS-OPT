@@ -101,5 +101,9 @@ def propose_global_udf_seed_v2(*,model,state,**policy):
     def query(x):
         h=model.iris.query(scene,x[None])["H"]
         return F.softplus(model.udf(h)).squeeze(-1)[0]
-    candidate=extract_global_udf_surface_v2(scene_triplanes=scene,query_unsigned_distance=query,**policy)
+    if "depth" in policy:
+        from .sparse_global_udf_surface_v2 import extract_sparse_global_udf_v2
+        candidate,_=extract_sparse_global_udf_v2(scene_triplanes=scene,query_unsigned_distance=query,**policy)
+    else:
+        candidate=extract_global_udf_surface_v2(scene_triplanes=scene,query_unsigned_distance=query,**policy)
     return candidate,candidate.tessa_seed()

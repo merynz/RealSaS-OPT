@@ -122,3 +122,12 @@ Winding diagnostics for the 2 isolated clear candidates provide 2,102 valid
 signed samples, including 20 negative samples. No mechanical weld, independent
 rights/frame/field receipt, signed admission or teacher admission minted.
 Private source arrays stay external.
+
+The geometry candidate also has a sparse dyadic narrow-band route. Conditional
+center-distance lower bounds prune cells; all remaining finest cells use exact
+shared grid-edge addresses, sparse finite differences, and the same
+directional crossing rule. No sparse cell can silently exceed query/vertex/face
+budgets. Exact analytic sphere test: 1,208 retained cells equal exhaustive
+32^3 selection, using 3,145 center queries. Learned UDF error/Lipschitz coverage
+is not independently proved; this path cannot certify an inventory or claim
+that close surfaces are resolved. No new production configuration.

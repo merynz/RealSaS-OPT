@@ -117,7 +117,78 @@ def audit_actor(root):
             "canonical_frame_admission":False,"signed_field_admission":False}
 
 
+def regenerate_signed_candidates(root, output):
+    """Repair existing signed candidates only; unknown/open leaves stay unsigned.
+
+    Legacy field IDs may differ from the indexed shell IDs. Bind each one by
+    its receipt-verified face witnesses, never by integer equality.
+    """
+    root,output=Path(root).resolve(),Path(output).resolve()
+    require(not output.is_relative_to(root),"FIELD_OUTPUT_INSIDE_NATIVE")
+    base=audit_actor(root)
+    receipt=json.loads((root/"RECEIPT.json").read_text())
+    g=load_npz(root/"NATIVE_GEOMETRY.npz")
+    v,f,ids,selected=selected_geometry(g,receipt)
+    report_path=root/"COMPONENT_FIELD_REPORT.json"
+    require(report_path.resolve().is_relative_to(root)
+            and sha(report_path)==receipt["files"].get(report_path.name),"FIELD_COMPONENT_REPORT_HASH")
+    report=json.loads(report_path.read_text())
+    require(report["teacher_admission"] is False,"FIELD_COMPONENT_REPORT_AUTHORITY")
+    rows=[]; arrays={}; seen=set()
+    lookup={int(x):i for i,x in enumerate(ids)}
+    for row in report["components"]:
+        if row["status"]!="CLOSED_SIGN_MEASURED_CANDIDATE":
+            continue
+        cid=row["component"]
+        require(type(cid) is int and cid>=0 and cid not in seen,"FIELD_COMPONENT_ADDRESS")
+        seen.add(cid)
+        name=f"component_fields/{cid}.npz"
+        try:
+            p=root/name
+            require(p.resolve().is_relative_to(root) and sha(p)==receipt["files"].get(name),
+                    "FIELD_COMPONENT_HASH")
+            s=load_npz(p)
+            oldmask=s["sdf_numeric_candidate"]
+            old=s["sdf"]
+            require(oldmask.dtype==np.bool_ and oldmask.shape==old.shape
+                    and int(oldmask.sum())==row["signed_count"]
+                    and np.isfinite(old[oldmask]).all()
+                    and s["trainer_mask"].dtype==np.bool_ and not s["trainer_mask"].any()
+                    and s["nearest_native_face"].shape==old.shape
+                    and np.isin(s["nearest_native_face"][oldmask],ids[selected]).all(),
+                    "FIELD_COMPONENT_WITNESS")
+            i=np.array([lookup[int(x)] for x in s["nearest_native_face"][oldmask]])
+            shell=np.unique(g["indexed_component"][i])
+            require(len(shell)==1,"FIELD_COMPONENT_SHELL_AMBIGUITY")
+            mask=selected & (g["indexed_component"]==shell[0])
+            require(int(mask.sum())==row["faces"],"FIELD_COMPONENT_FACE_SCOPE")
+            repaired=signed_probe_candidate(v,f[mask],max_faces=128)
+            prefix=f"leaf_{cid}_"
+            arrays.update({prefix+k:x for k,x in repaired.items()})
+            arrays[prefix+"native_face_ids"]=ids[mask]
+            rows.append(dict(legacy_field_id=cid,indexed_shell=int(shell[0]),faces=int(mask.sum()),
+                             old_negative=int((old[oldmask]<0).sum()),
+                             old_positive=int((old[oldmask]>0).sum()),
+                             negative=int((repaired["sdf"]<0).sum()),
+                             positive=int((repaired["sdf"]>0).sum()),
+                             state="SIGNED_NUMERIC_CANDIDATE",teacher_admission=False))
+        except (ValueError,KeyError,OSError) as exc:
+            rows.append(dict(legacy_field_id=cid,state="SIGNED_HOLD",reason=str(exc)))
+    # Output is a new private candidate; never overwrite the source.
+    output.mkdir(parents=True,exist_ok=False)
+    np.savez_compressed(output/"SIGNED_PROBES.npz",**arrays)
+    result={**base,"component_report_sha256":sha(report_path),
+            "operator_sha256":sha(__file__),
+            "signed_probes_sha256":sha(output/"SIGNED_PROBES.npz"),
+            "signed_candidates":rows,"signed_scope":"LOCAL_CLOSED_SHELL_NOT_GLOBAL_UNION"}
+    (output/"REPORT.json").write_text(json.dumps(result,indent=2))
+    return result
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("actor_dir",type=Path)
-    print(json.dumps(audit_actor(parser.parse_args().actor_dir),indent=2))
+    parser.add_argument("--signed-output",type=Path)
+    args=parser.parse_args()
+    print(json.dumps(regenerate_signed_candidates(args.actor_dir,args.signed_output)
+                     if args.signed_output else audit_actor(args.actor_dir),indent=2))

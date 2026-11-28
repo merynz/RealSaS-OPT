@@ -10,7 +10,7 @@ import torch
 from models.rss_vnext.product_mstar_pose_graphics_v1 import (
     NativeMstarPoseRasterTargetV1, NativeMstarPoseRasterWeightsV1,
     qualified_product_mstar_pose_loss_v1, render_posed_indexed_mstar_v1,
-    SCHEMA, VISIBLE_POLICY,
+    SCHEMA, VISIBLE_POLICY, masked_presentation_edge_loss_v1,
 )
 from models.rss_vnext.training_engine import source_surface_tensor_sha256
 from models.rss_vnext.realsas_virtual_camera_policy_v1 import (
@@ -165,13 +165,14 @@ def _admitted_case(monkeypatch):
             "source_truth_is_loss_only": True,
         }
     }
-    def run(*, t=target, reg=registry, p=pose, n=native):
+    def run(*, t=target, reg=registry, p=pose, n=native,
+            weights=NativeMstarPoseRasterWeightsV1()):
         return qualified_product_mstar_pose_loss_v1(
             model=model, state=state, mesh=mesh,
             predicted_posed_xyz=p, batch=b, seeded_teacher=n,
             target=t, admission_key="valid-pose-raster",
             trusted_registry=reg, dataset_manifest_sha256="f"*64,
-            loss_weights=NativeMstarPoseRasterWeightsV1(),
+            loss_weights=weights,
             tensor_digest=dig,
             axis_sequence_digest=lambda seq:"b"*64,
             seeded_mstar_address_digest=lambda seed:"a"*64,
@@ -280,3 +281,35 @@ def test_2d_mstar_color_and_role_interpolation_matches_compiler_vertex_logit_abi
     torch.testing.assert_close(
         renderer.roles, role_expect, rtol=1e-5, atol=1e-6,
     )
+
+
+def test_masked_edge_loss_is_camera_local_and_does_not_supervise_unknown():
+    # Two 2x2 cameras: a white/black inter-view boundary is NOT an edge.
+    pred = torch.zeros(1,8,1,requires_grad=True)
+    ref = torch.tensor([[[0.],[0.],[0.],[0.],[1.],[1.],[1.],[1.]]])
+    mask = torch.ones(1,8,dtype=torch.bool)
+    assert masked_presentation_edge_loss_v1(pred,ref,mask,height=2,width=2).item()==0.
+    ref = ref.clone()
+    ref[0,1,0]=1.
+    loss=masked_presentation_edge_loss_v1(pred,ref,mask,height=2,width=2)
+    assert loss.item()>0.
+    loss.backward()
+    assert pred.grad[0,1].abs().item()>0.
+    mask[0,1]=False
+    assert masked_presentation_edge_loss_v1(pred,ref,mask,height=2,width=2).item()==0.
+    with pytest.raises(ValueError,match="NO_QUALIFIED_PAIR"):
+        masked_presentation_edge_loss_v1(
+            pred,ref,torch.zeros_like(mask),height=2,width=2)
+
+
+def test_admitted_pose_raster_edge_terms_participate_in_existing_objective(monkeypatch):
+    run, _, _, _, mesh = _admitted_case(monkeypatch)
+    weights=NativeMstarPoseRasterWeightsV1(rgb_edge=.25,alpha_edge=.5)
+    loss,parts,pixels=run(weights=weights)
+    assert set(parts)=={"rgb","alpha","rgb_edge","alpha_edge"}
+    assert pixels==256
+    torch.testing.assert_close(loss,parts["rgb"]+parts["alpha"]+
+                               .25*parts["rgb_edge"]+.5*parts["alpha_edge"])
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()

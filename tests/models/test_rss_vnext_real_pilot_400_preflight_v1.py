@@ -354,3 +354,37 @@ def test_every_e_phase_protects_both_fsq_and_deployed_point_query_decoder():
     owner=ProductSeededPhaseOwnerPolicyV1.standard("FULL_SHARED_H_FINETUNE")
     with pytest.raises(ValueError,match="OWNER_POLICY_INVALID"):
         replace(owner,protected_prefixes=("vision.","mira.codec.")).validate()
+
+
+def test_explicit_research97_cohort_preserves_production_and_evidence_courts(tmp_path):
+    from models.rss_vnext.product_real_pilot_cohort_v1 import RESEARCH_SCHEMA, SCHEMA
+    from models.rss_vnext.product_real_pilot_execution_v1 import (
+        RESEARCH_LEDGER_SCHEMA, save_pilot_ledger_v1, load_pilot_ledger_v1,
+        requalify_pilot_ledger_artifacts_v1,
+    )
+    assets,root=fixture_assets(tmp_path,n=97)
+    with pytest.raises(ValueError,match="300_TO_400"):
+        qualify_real_pilot_cohort_v1(assets)
+    with pytest.raises(ValueError,match="SCHEMA_UNKNOWN"):
+        qualify_real_pilot_cohort_v1(assets,schema="UNRECOGNIZED")
+    cohort=qualify_real_pilot_cohort_v1(assets,schema=RESEARCH_SCHEMA)
+    assert cohort.schema!=SCHEMA and cohort.total_assets==97
+    assert not cohort.full_pilot_launch_qualified and not cohort.source_evidence_bytes_verified
+    verified=verify_pilot_source_evidence_v1(assets,root,cohort)
+    ledger=empty_pilot_ledger_v1(verified)
+    assert ledger.schema==RESEARCH_LEDGER_SCHEMA
+    save_pilot_ledger_v1(ledger,tmp_path/"research.json")
+    restored=load_pilot_ledger_v1(tmp_path/"research.json")
+    requalify_pilot_ledger_artifacts_v1(restored,cohort=verified)
+    with pytest.raises((RuntimeError,ValueError)):
+        requalify_pilot_ledger_artifacts_v1(restored,cohort=replace(verified,schema=SCHEMA))
+    val=next(x for x in assets if x.split=="VAL")
+    with pytest.raises(ValueError,match="TRAIN_SOURCE_NOT_ADMITTED"):
+        assert_train_only_source_v1(val,verified)
+    modified=(replace(assets[0],lineage_group=val.lineage_group),*assets[1:])
+    with pytest.raises(ValueError,match="LINEAGE_LEAK"):
+        qualify_real_pilot_cohort_v1(modified,schema=RESEARCH_SCHEMA)
+    with pytest.raises(ValueError,match="SOURCE_EVIDENCE_SHA_DRIFT"):
+        p=root/assets[0].source_id/"native.json"
+        p.write_bytes(p.read_bytes()+b" ")
+        verify_pilot_source_evidence_v1(assets,root,cohort)

@@ -313,3 +313,49 @@ def test_admitted_pose_raster_edge_terms_participate_in_existing_objective(monke
     loss.backward()
     assert mesh.rest_vertices_iris.grad is not None
     assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+
+
+def test_surface_appearance_interior_query_and_compiler_bake_weights_agree():
+    import numpy as np
+    from models.rss_vnext.surface_appearance_lattice_v1 import (
+        query_surface_appearance_lattice_v1, interpolate_surface_appearance_lattice_v1,
+        lattice_subdivision_v1, MAX_QUERIES, CHUNK)
+    from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _lattice_texel_weights_v1
+    class Iris:
+        def query(self,scene,xyz):
+            assert xyz.shape[1]<=CHUNK
+            return {"H":xyz}
+    class Graphics(torch.nn.Module):
+        def forward(self,h):
+            # A face interior has distinct color not recoverable from vertices.
+            red=12*h[...,0]*h[...,1]
+            return torch.stack((red,red*0,red*0,red*0,red*0),dim=-1)
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]],requires_grad=True)
+    faces=torch.tensor([[0,1,2]],dtype=torch.long)
+    n,lattice=query_surface_appearance_lattice_v1(
+        rest_xyz=xyz,faces=faces,scene_triplanes=torch.zeros(1,3,1,1,1),
+        iris=Iris(),graphics_head=Graphics())
+    bary=torch.tensor([[1.,0.,0.],[0.,1.,0.],[0.,0.,1.],[.5,.25,.25],
+                       [.21,.36,.43],[0.,.13,.87]],requires_grad=True)
+    sample=interpolate_surface_appearance_lattice_v1(
+        lattice,n,torch.zeros(len(bary),dtype=torch.long),bary)
+    assert torch.equal(sample[:3],torch.zeros_like(sample[:3]))
+    assert sample[3,0].item()==.75
+    idx,weights=_lattice_texel_weights_v1(n,bary.detach().numpy())
+    expected=np.einsum("...k,...kc->...c",weights,lattice.detach().numpy()[0,idx])
+    np.testing.assert_allclose(sample.detach().numpy(),expected,atol=2.e-6)
+    sample[3:,0].sum().backward()
+    assert xyz.grad.abs().sum()>0 and bary.grad.abs().sum()>0
+    for count in (1,4096,32768):
+        k=lattice_subdivision_v1(count)
+        assert count*(k+1)*(k+2)//2<=MAX_QUERIES
+
+
+def test_qualified_pose_objective_can_train_continuous_surface_appearance(monkeypatch):
+    run,_,_,_,mesh=_admitted_case(monkeypatch)
+    loss,parts,pixels=run(weights=NativeMstarPoseRasterWeightsV1(
+        use_surface_appearance_lattice=True,rgb_edge=.1,alpha_edge=.1))
+    assert pixels==256 and torch.isfinite(loss)
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()

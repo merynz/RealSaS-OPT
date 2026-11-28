@@ -28,6 +28,10 @@ from .realsas_flexicubes_mesh_render_v1 import (
 from .busted_raster_backend_v1 import BustedTorchRasterV1
 from .pytorch3d_raster_backend_v1 import PyTorch3DRasterV1
 
+from .surface_material_opacity_v1 import (
+    SourceMaterialHitTeacherV1, qualified_surface_material_hit_loss_v1,
+)
+
 SCHEMA = "RealSaS.RSSvNext.NativeMstarPoseRasterTeacher.v1"
 RENDER_SCHEMA = "RealSaS.RSSvNext.PosedIndexedMstarRaster.v1"
 AUTHORITY = "QUALIFIED_SOURCE_NATIVE_POSE_RENDER_NOT_GENERATED"
@@ -54,6 +58,7 @@ class NativeMstarPoseRasterTargetV1:
     source_authority: str = AUTHORITY
     visibility_policy: str = VISIBLE_POLICY
     generated_completion_used_as_truth: bool = False
+    material_hit_teacher: SourceMaterialHitTeacherV1 | None = None
 
     def validate(self, *, device: torch.device, role_count: int) -> None:
         if (
@@ -72,6 +77,10 @@ class NativeMstarPoseRasterTargetV1:
         ):
             raise ValueError("RSS_VNEXT_MSTAR_POSE_RENDER_TEACHER_DOMAIN")
         _camera_check(self.cameras)
+        if self.material_hit_teacher is not None:
+            if type(self.material_hit_teacher) is not SourceMaterialHitTeacherV1:
+                raise ValueError("RSS_MATERIAL_HIT_TEACHER_TYPE")
+            self.material_hit_teacher.validate(device)
         r = self.cameras.shape[1] * self.height * self.width
         values = (
             (self.rgb_white, (1, r, 3)),
@@ -142,6 +151,7 @@ class NativeMstarPoseRasterWeightsV1:
     # identity is frozen. Old checkpoint weights cannot silently enable it.
     rgb_edge: float = 0.
     alpha_edge: float = 0.
+    material_hits: float = 0.
     use_surface_appearance_lattice: bool = False
 
     def validate(self) -> None:
@@ -515,6 +525,13 @@ def qualified_product_mstar_pose_loss_v1(
     }
     if row is None or any(row.get(k) != v for k, v in expected.items()):
         raise ValueError("RSS_VNEXT_MSTAR_POSE_RENDER_SOURCE_RECEIPT_DRIFT")
+    if (target.material_hit_teacher is not None) != (loss_weights.material_hits>0):
+        raise ValueError("RSS_MATERIAL_HIT_EXPLICIT_POLICY_REQUIRED")
+    material_loss=None
+    if target.material_hit_teacher is not None:
+        material_loss,_=qualified_surface_material_hit_loss_v1(
+            model=model,state=state,target=target.material_hit_teacher,
+            receipt=row,tensor_digest=tensor_digest)
     raster = render_posed_indexed_mstar_v1(
         rest_xyz=mesh.rest_vertices_iris,
         posed_xyz=predicted_posed_xyz[:, pose],
@@ -536,6 +553,8 @@ def qualified_product_mstar_pose_loss_v1(
             raster.alpha[..., 0],target.alpha[..., 0],target.alpha_mask,
         ),
     }
+    if material_loss is not None:
+        parts["material_hits"]=material_loss
     if loss_weights.rgb_edge > 0:
         parts["rgb_edge"] = masked_presentation_edge_loss_v1(
             raster.rgb_white, target.rgb_white, target.rgb_mask,

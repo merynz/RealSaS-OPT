@@ -607,6 +607,39 @@ int self_test(){
     }
     if(compact_bytes>=dense_bytes||!all_opaque)
         throw std::runtime_error("RSS_CPU_COMPACT_PAGE_CAPACITY");
+    // The production uploader keeps only the global address plan and one
+    // dense fallback scratch page. Compare against the old aggregate ABI.
+    {
+        auto mixed=compact_tex;
+        mixed.pages.at(7)=dense_tex.pages.at(7);
+        const auto plan=realsas::rss_uv_v1::plan_gpu_upload(mixed,128u*1024u*1024u);
+        if(plan.pages.size()!=mixed.pages.size()||plan.resident_words!=packed_pages.size()||
+           !plan.opaque)
+            throw std::runtime_error("RSS_GPU_UPLOAD_PLAN_DRIFT");
+        std::vector<std::uint32_t> scratch;
+        std::size_t offset=0;
+        for(const auto& entry:plan.pages){
+            const auto& words=realsas::rss_uv_v1::gpu_upload_page_words(entry,scratch);
+            if(entry.storage.base!=offset||
+               entry.storage.resident_words!=words.size()||
+               offset+words.size()>packed_pages.size()||
+               !std::equal(words.begin(),words.end(),packed_pages.begin()+offset))
+                throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_ABI_DRIFT");
+            if(entry.texture->has_compact_display()){
+                if(&words!=&entry.texture->compact_words||!scratch.empty())
+                    throw std::runtime_error("RSS_GPU_UPLOAD_COMPACT_COPY");
+            }else if(&words!=&scratch)
+                throw std::runtime_error("RSS_GPU_UPLOAD_DENSE_FALLBACK");
+            offset+=words.size();
+        }
+        if(offset!=plan.resident_words)
+            throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_COVERAGE");
+        bool rejected=false;
+        try{(void)realsas::rss_uv_v1::plan_gpu_upload(mixed,offset*4-4);}
+        catch(const std::runtime_error& e){rejected=std::string(e.what())=="RSS_GPU_TEXTURE_RESIDENCY_BUDGET";}
+        if(!rejected)throw std::runtime_error("RSS_GPU_UPLOAD_BUDGET_GATE");
+        std::cout<<"RSS_GPU_PAGE_UPLOAD_ABI_PASS\n";
+    }
     std::cout<<"RSS_CPU_COMPACT_DISPLAY_BYTES "<<dense_bytes<<" -> "<<compact_bytes<<"\n";
     if(dense_tex.faces!=dense_count||dense_tex.first_page_faces.back()!=61440u)
         throw std::runtime_error("RSS_DENSE_PAGE_ADDRESS_DRIFT");

@@ -610,6 +610,7 @@ def _replay_raw_source_graphics_proof_v1(
     uv_expected, uv_receipt = compile_product_uv_candidate_v1(
         source_rgb_candidates=expected_rgb, mesh=mesh,
         paged=uv_bytes.startswith(PAGED_CAS_MAGIC),
+        native_preview_required=True,
         adaptive_flat=uv_claim.get("adaptive_uv_policy")=="FLAT_INFERRED_ONLY_UV_COMPACTION_V1",
         adaptive_detail=uv_claim.get("adaptive_uv_policy")=="DETAIL_RESIDUAL_UV_ALLOCATION_V1",
         graphics_vertex_logits=graphics_logits,
@@ -847,6 +848,7 @@ def execute_graphics_capability_v1(
         raw_texture_atlas, raw_texture_manifest = compile_product_uv_candidate_v1(
             source_rgb_candidates=raw_source_rgb, mesh=mesh,
             paged=uv_page_policy in ("PAGED","ADAPTIVE","DETAIL") or len(mesh.faces)>4096,
+            native_preview_required=True,
             adaptive_flat=uv_page_policy=="ADAPTIVE",
             adaptive_detail=uv_page_policy=="DETAIL",
             graphics_vertex_logits=graphics_logits,

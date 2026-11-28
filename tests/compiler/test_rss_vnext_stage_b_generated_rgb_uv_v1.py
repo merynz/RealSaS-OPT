@@ -150,3 +150,24 @@ def test_projector_source_texels_never_overwritten_even_if_generated_is_full_alp
     source=arrays["texture_source_sample_mask_u8"]
     assert not np.any(mask & (source[0]|source[1]))
     assert metrics["generated_rgb_texture_surface_ownership_qualified"] is False
+
+
+def test_generated_uv_page_never_ignores_competing_face_on_another_page():
+    # Two coincident faces on separate pages. A local page alone appears
+    # visible; global ownership must abstain on all same-depth samples.
+    xyz=np.array([[-.5,-.5,0.],[.5,-.5,0.],[-.5,.5,0.]])
+    faces=np.array([[0,1,2],[0,1,2]],dtype=np.int64)
+    kwargs=dict(vertex_xyz=xyz,face_indices=faces[:1],
+                charts=np.array([[0,0,32,32]],dtype=np.int32),
+                source_mask=np.zeros((2,32,32),dtype=np.uint8),
+                generated_rgba=_predicted_views(),generated_cameras=_virtual_cameras())
+    isolated,_=project_generated_views_to_canonical_uv_v1(**kwargs)
+    assert isolated["generated_rgb_candidate_mask_u8"].any()
+    for first in (0,1):
+        paged,metrics=project_generated_views_to_canonical_uv_v1(
+            **kwargs,global_face_indices=faces,first_global_face=first)
+        assert not paged["generated_rgb_candidate_mask_u8"].any()
+        assert metrics["generated_sample_occluded_or_ambiguous"]>0
+    with pytest.raises(RuntimeError,match="GLOBAL_FACE_ADDRESS"):
+        project_generated_views_to_canonical_uv_v1(
+            **kwargs,global_face_indices=faces,first_global_face=2)

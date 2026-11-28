@@ -171,6 +171,26 @@ def test_real_canonical_mesh_uv_texture_renders_two_poses_in_cpp(
         player, gfx, uv, poses, tmp_path, frame=1, source_view=-1,
     )
     assert "RSS_UV_NATIVE_POSED_2D_RENDER_PASS" in summary
+    # Exact integer screen translation is a strong temporal invariant:
+    # appearance, fractional coverage and unresolved mask must travel with
+    # the same surface, including the optional exterior ink. A changed
+    # occlusion is tested separately, not penalized as flicker.
+    for mode in ("source","ink"):
+        images,masks=[],[]
+        for frame in (0,1):
+            rgb=tmp_path/f"temporal_{mode}_{frame}.rgba"
+            unknown=tmp_path/f"temporal_{mode}_{frame}.u8"
+            result=subprocess.run([
+                str(player),str(gfx),str(uv),str(poses),str(frame),"0","-1",str(rgb),
+                f"--presentation={mode}",f"--unknown-mask={unknown}"],
+                capture_output=True,text=True,check=True)
+            assert "raw_pixel_witness=0" in result.stdout
+            images.append(np.frombuffer(rgb.read_bytes(),dtype=np.uint8).reshape(64,64,4))
+            masks.append(np.frombuffer(unknown.read_bytes(),dtype=np.uint8).reshape(64,64))
+        assert images[0][...,3].any()
+        np.testing.assert_array_equal(images[1][:,7:],images[0][:,:-7])
+        np.testing.assert_array_equal(masks[1][:,7:],masks[0][:,:-7])
+        assert not images[1][:,:7].any() and not masks[1][:,:7].any()
     # Exact byte payload emitted by the ACTIVE product.graphics worker,
     # not a separately assembled test package, must be natively drawable.
     output = tmp_path / "actual_worker_rest.rgba"

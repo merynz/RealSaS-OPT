@@ -74,3 +74,26 @@ def test_matching_receipt_does_not_override_address_validation(tmp_path):
     (root/"RECEIPT.json").write_text(json.dumps(r))
     with pytest.raises(ValueError,match="POLICY_ADDRESS_DRIFT"):
         build(root)
+
+
+def test_batch_scope_isolation_and_resume(tmp_path,monkeypatch):
+    from tools.truth_foundry.source_surface_v3 import batch_from_gate
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
+    native=tmp_path/"native"
+    (native/"actors").mkdir(parents=True)
+    for scope in ("first","last"):
+        actor=fixture(native/"actors"/scope,3)
+        r=json.loads((actor/"RECEIPT.json").read_text())
+        r["record_id"]=scope
+        (actor/"RECEIPT.json").write_text(json.dumps(r))
+    rows=[dict(scope=s,record_id=s,receipt_valid=True,variant=None)
+          for s in ("first","missing","last")]
+    gate=native/"TRAINER_GATE.json"
+    gate.write_text(json.dumps({"rows":rows}))
+    output=tmp_path/"cache"
+    a=batch_from_gate(native,gate,output)
+    assert a["attempted"]==3 and a["ready"]==2 and a["teacher_admission"]==0
+    assert [x["state"] for x in a["rows"]]==["CANDIDATE_READY","HOLD","CANDIDATE_READY"]
+    assert not any(x.get("reused",False) for x in a["rows"])
+    b=batch_from_gate(native,gate,output)
+    assert b["ready"]==2 and b["rows"][0]["reused"] and b["rows"][2]["reused"]

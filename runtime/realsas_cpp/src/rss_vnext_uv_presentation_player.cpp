@@ -399,6 +399,78 @@ int self_test(){
     if(at(display,20,20)!=std::array<int,4>{0,255,0,255}||
        at(display,10,20)!=std::array<int,4>{0,255,0,128})
         throw std::runtime_error("RSS_ILLUSTRATION_SOURCE_OR_AA_FAIL");
+#ifdef RSS_ENABLE_GL_COMPUTE
+    {
+        // Odd width exercises integer mask packing. The downstream GPU
+        // consumer samples the actual resident textures without CPU pixels.
+        realsas::rss_gpu_v1::Context context;
+        realsas::rss_gpu_v1::Session session(tex,faces);
+        realsas::rss_gpu_v1::Metrics metrics;
+        const auto pose=posed(1.,2.,.5);
+        const auto live=session.dispatch_resident(graphics,pose,63,65,0,display_policy,metrics);
+        if(metrics.readback_bytes!=4||!session.opaque_fast_path()||
+           !glIsTexture(live.rgba)||!glIsTexture(live.unknown))
+            throw std::runtime_error("RSS_GPU_RESIDENT_TEXTURE_HANDOFF");
+        const char* probe_source=R"GLSL(
+#version 430 core
+layout(local_size_x=1) in;
+uniform sampler2D color_tex;
+uniform usampler2D unknown_tex;
+layout(std430,binding=0) writeonly buffer Result { uint result[]; };
+void main(){
+    result[0]=packUnorm4x8(texelFetch(color_tex,ivec2(20,20),0));
+    result[1]=texelFetch(unknown_tex,ivec2(20,20),0).r;
+}
+)GLSL";
+        const auto probe=realsas::rss_gpu_v1::compile_program(probe_source);
+        GLuint buffer=0;
+        glGenBuffers(1,&buffer);glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffer);
+        glBufferData(GL_SHADER_STORAGE_BUFFER,8,nullptr,GL_DYNAMIC_READ);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,buffer);
+        glUseProgram(probe);
+        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,live.rgba);
+        glUniform1i(glGetUniformLocation(probe,"color_tex"),0);
+        glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,live.unknown);
+        glUniform1i(glGetUniformLocation(probe,"unknown_tex"),1);
+        glDispatchCompute(1,1,1);glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        std::array<std::uint32_t,2> pixel{};
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,8,pixel.data());
+        glDeleteBuffers(1,&buffer);glDeleteProgram(probe);
+        glActiveTexture(GL_TEXTURE0);
+        realsas::rss_gpu_v1::check_gl("resident consumer sample");
+        if(pixel[0]!=0xff00ff00u||pixel[1]!=0)
+            throw std::runtime_error("RSS_GPU_RESIDENT_CONSUMER_SAMPLE");
+        const auto exported=session.readback(live,metrics);
+        const auto cpu=realsas::rss_illustration_v1::render(
+            graphics,tex,faces,pose,63,65,0,display_policy);
+        if(exported.unknown!=cpu.unknown||metrics.readback_bytes!=4+63*65*5)
+            throw std::runtime_error("RSS_GPU_RESIDENT_MASK_OR_READBACK_BYTES");
+        for(std::size_t i=0;i<cpu.rgba.size();++i)
+            if(std::abs(int(cpu.rgba[i])-int(exported.rgba[i]))>1)
+                throw std::runtime_error("RSS_GPU_RESIDENT_RGBA_PARITY");
+        // Explicit precedence rejection invalidates the previously borrowed
+        // frame; no silent stale image publication after an error.
+        auto precedence=graphics;
+        precedence.views[0].precedes[2]=1;
+        bool refused=false;
+        try{session.dispatch_resident(precedence,pose,63,65,0,display_policy,metrics);}
+        catch(const std::runtime_error& e){refused=std::string(e.what())=="RSS_GPU_EXPLICIT_ORDER_UNSUPPORTED";}
+        if(!refused)throw std::runtime_error("RSS_GPU_RESIDENT_PRECEDENCE_GUARD");
+        bool expired=false;
+        try{session.validate_resident(live);}
+        catch(const std::runtime_error&){expired=true;}
+        if(!expired)throw std::runtime_error("RSS_GPU_RESIDENT_ERROR_INVALIDATION");
+        auto crowded=tex;crowded.faces=33;crowded.face_uv.resize(33,tex.face_uv[0]);
+        auto crowded_graphics=graphics;crowded_graphics.face_fragment_index.assign(33,0);
+        std::vector<std::array<std::uint32_t,3>> crowded_faces(33,faces[0]);
+        realsas::rss_gpu_v1::Session crowded_session(crowded,crowded_faces);
+        bool overflow=false;
+        try{crowded_session.dispatch_resident(crowded_graphics,pose,63,65,0,display_policy,metrics);}
+        catch(const std::runtime_error& e){overflow=std::string(e.what())=="RSS_GPU_LAYER_OVERFLOW";}
+        if(!overflow)throw std::runtime_error("RSS_GPU_RESIDENT_OVERFLOW_GUARD");
+        std::cout<<"RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS\n";
+    }
+#endif
     const std::array<double,3> virtual_bary{{.5,.25,.25}};
     const auto source_conflict=2*8+2;
     tex.source_mask[64+source_conflict]=1;

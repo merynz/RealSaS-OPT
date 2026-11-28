@@ -91,6 +91,7 @@ class Session {
     std::array<GLuint,6> buffers_{};
     std::array<std::size_t,6> capacities_{};
     std::size_t max_block_{},static_bytes_{};
+    bool opaque_only_{true};
     std::vector<std::array<std::uint32_t,3>> faces_;
     std::vector<std::array<float,4>> data_;
     std::string mesh_hash_;
@@ -120,6 +121,7 @@ class Session {
     }
 public:
     std::string renderer;
+    bool opaque_fast_path() const noexcept{return opaque_only_;}
     Session(const rss_uv_v1::Texture& texture,
             const std::vector<std::array<std::uint32_t,3>>& faces):
         faces_(faces),mesh_hash_(texture.mesh_hash){
@@ -157,6 +159,9 @@ public:
                     texels[at+4]=page.source_mask[p]|(page.source_mask[count+p]<<1)|
                         (page.inferred_mask[p]<<2)|(generated?(page.generated_mask[p]<<3):0u)|
                         (page.conflict[p]<<4);
+                    for(unsigned layer=0;layer<4;++layer)
+                        if((texels[at+4]&(1u<<layer))&&((texels[at+layer]>>24)!=255u))
+                            opaque_only_=false;
                 }
                 for(std::size_t f=0;f<page.faces;++f){
                     metadata[first+f]={base,page.width,page.height,0};
@@ -239,6 +244,7 @@ public:
         uniform("width",width);uniform("height",height);uniform("tiles_x",tx);
         uniform("axis_samples",policy.samples_per_axis);
         uniform("preserve_source",policy.preserve_virtual_source?1u:0u);
+        uniform("opaque_only",opaque_only_?1u:0u);
         const auto uploaded=Clock::now();
         glDispatchCompute(tx,ty,1);glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffers_[5]);

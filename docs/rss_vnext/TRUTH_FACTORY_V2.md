@@ -215,3 +215,60 @@ private render diagnostics and oracle replay remain external.
 The reusable reference evaluator measures both centroid distance directions,
 area-weighted centroid support and mask IoU; none certify completeness or
 coincident identity. Diagnostic source data cannot enter live inference.
+
+
+## Durable continuation: native surface adapter V3
+
+Start here after a chat/session boundary. V425 is the last Git-documented
+historical private checkpoint. V441/445–450 reports exist, but their binary
+checkpoints were not recovered in the current accessible storage. Do not mark
+them lost permanently, do not recreate exact manual decisions from prose, and
+do not claim the four previously reported recipes are present until verified.
+Keep private native outputs immutable. Reconstruct reusable evidence from
+receipt-bound existing artifacts, not by rerendering or reimporting the source.
+
+`tools/truth_foundry/source_surface_v3.py` is the first directly executable
+native-to-component overlay stage. It consumes existing First97 receipt v1/v2
+plus NATIVE_GEOMETRY, NATIVE_SKIN, MANUAL_FACE_POLICY and ADDRESS_TABLE. It
+checks their exact hashes and addresses, preserves all native faces (including
+unselected scope), shell IDs, geometric candidates, SLR candidates and masks,
+primitive/material IDs, and produces sparse face/native-joint mean linear
+skin mass with explicit unknown support. A candidate ID does not authorize
+geometric welding, semantic identity, mechanics ownership, attachment or sign.
+There is no source component cardinality cap. No teacher mask is promoted.
+
+Private worker invocation, from repo root:
+    python -m tools.truth_foundry.source_surface_v3 /private/native/actors/ACTOR /private/surface_cache
+
+Each result has a content-addressed key bound to receipt, input bytes and
+operator source, output digest, and a stage-local atomic directory rename.
+Rerunning verifies and reuses the result. This is a POSIX local filesystem
+contract; on Drive FUSE use a local staging filesystem and verify the copied
+manifest before reporting completion. Do not run with private input on public
+Actions. Tests generate synthetic evidence only. The stage does not yet
+resume the legacy native render/clip computation, and it is not a trainer binder.
+
+Current recovery baseline: 97 protected original sources; 58 native verified
+sources; zero teacher admissions. Existing reports are snapshots, not live
+runtime guarantees. Source inventory and manual recipes remain external.
+No private source identifiers, locators, geometry or evidence payloads in Git.
+
+Next tasks, in order:
+1. Execute V3 against the existing verified native cohort with a bounded
+   private batch runner and persist per-actor receipts. Keep unsupported
+   schemas, rigid primitives and unknown labels explicit; verify actual
+   variant/address contracts before broadening the adapter.
+2. Recover V441/450 private packages if available and import only exact
+   face/edge-addressed evidence bound to source, scene and decision hashes.
+   Add a review overlay for branch/SLR/attachment decisions and seam evidence.
+3. Split the old native worker into reusable clip/camera/field stages with
+   dependency-specific content keys and independent replay. Do not rewrite
+   the original 58 outputs or discard partial work.
+4. Complete the remaining native scopes; independently admit rights/frame/
+   field truth and implement source-to-batch and generated conditioning.
+5. Fix the active component-slot ABI end-to-end in IRIS/TESSA/AXIS/MIRA,
+   trainer and compiler; the V425 source-free mesher is not production-ready.
+   AR+STOP stays research-only. No cap removal by truncating source truth.
+6. Real optimizer/replay and admission must precede expansion to the full
+   source manifest. Public CI is regression, not admission.
+

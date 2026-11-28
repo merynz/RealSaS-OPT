@@ -501,6 +501,7 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
                     assert "RSS_GPU_DISPLAY_CANDIDATE" in run.stdout
                     assert "raw_pixel_witness=0" in run.stdout and "repeat=3" in run.stdout
                     assert "static_texel_bytes=" in run.stdout and "measured_median_ms=" in run.stdout
+                    assert f"pose_upload_bytes={len(mesh.vertices)*16} " in run.stdout
                     assert f"opaque_fast_path={int(blob!=translucent)}" in run.stdout
                     if blob==unknown_native:
                         mask=np.frombuffer(gpu_mask.read_bytes(),np.uint8).reshape(64,64)

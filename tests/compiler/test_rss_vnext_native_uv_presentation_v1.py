@@ -393,6 +393,22 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
                for blob in pages)
     native=encode_native_rss_vnext_uv_pages_v1(plan=plan,page_atlas_cas=pages)
     assert native.startswith(b"RSUVP001")
+    compact_plan,compact_pages=compile_rss_vnext_uv_texture_pages_v1(
+        mesh=mesh,source_rgb_candidates=samples,tile_px=32,page_dimension_px=32,
+        graphics_vertex_logits=logits,graphics_scene_content_sha256="d"*64,
+        adaptive_flat=True)
+    assert compact_plan==plan
+    compact=encode_native_rss_vnext_uv_pages_v1(plan=compact_plan,page_atlas_cas=compact_pages)
+    # Either page may retain a source sample. Exact flat inferred-only
+    # charts are eligible, never an observed/generated chart.
+    for full,small in zip(pages,compact_pages,strict=True):
+        orig,om=reopen_rss_vnext_uv_texture_atlas_v1(full)
+        packed,pm=reopen_rss_vnext_uv_texture_atlas_v1(small)
+        if not orig["texture_source_sample_mask_u8"].any():
+            assert pm["adaptive_reduced_face_count"]==1
+            assert pm["adaptive_saved_texels"]==768
+            assert pm["atlas_size"]==[16,16]
+        assert pm["adaptive_source_quality_qualified"] is False
     with pytest.raises(RuntimeError,match="PAGED_PLAN_DRIFT"):
         encode_native_rss_vnext_uv_pages_v1(plan=plan,page_atlas_cas=pages[::-1])
     with pytest.raises(RuntimeError,match="PAGE_REQUIRES_BOUND_ENVELOPE"):
@@ -422,6 +438,13 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         assert run.returncode==0,run.stderr
         img=np.frombuffer(output.read_bytes(),dtype=np.uint8).reshape(64,64,4)
         assert img[20,20].tolist()==expected
+        tf.write_bytes(compact)
+        run=subprocess.run([str(player),str(gf),str(tf),str(pf),str(frame),"0","-1",
+                            str(output),"--presentation=source"],capture_output=True,text=True)
+        assert run.returncode==0,run.stderr
+        np.testing.assert_array_equal(
+            np.frombuffer(output.read_bytes(),dtype=np.uint8).reshape(64,64,4),img)
+        tf.write_bytes(native)
     bad=bytearray(native)
     # Header 8+12+3*68, then the first range start.
     bad[224:228]=struct.pack("<I",1)

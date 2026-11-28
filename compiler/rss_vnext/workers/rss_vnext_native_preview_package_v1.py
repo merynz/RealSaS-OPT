@@ -47,6 +47,9 @@ from compiler.realsas_compiler_core.runtime_package_v2 import (
     _entry_bytes, read_rss_v2,
 )
 from .rss_vnext_native_uv_transport_v1 import encode_product_native_uv_v1, PAGED_MAGIC
+from .rss_vnext_texture_archive_codec_v1 import (
+    encode_texture_archive_v1, reopen_texture_archive_v1, texture_archive_manifest_v1,
+)
 
 SCHEMA = "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v1"
 SCHEMA_EIGHT = "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2"
@@ -311,7 +314,10 @@ def compile_rss_vnext_native_preview_package_v1(
     virtual_camera: Mapping[str, Any] | Sequence[Mapping[str, Any]],
     control_frames: Sequence[Sequence[ControlTransformIRV1]],
     canonical_pose_storage: bool = False,
+    lossless_texture_transport: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
+    if type(lossless_texture_transport) is not bool:
+        raise RuntimeError("RSS_PREVIEW_TEXTURE_STORAGE_POLICY_DOMAIN")
     validate_canonical_mesh_domain_v1(mesh)
     validate_canonical_rig_domain_v2(rig)
     validate_canonical_skin_domain_v2(skin)
@@ -378,12 +384,13 @@ def compile_rss_vnext_native_preview_package_v1(
         "motion_source": "USER_AUTHORED_CONTROLS_REAL_LBS_NOT_GENERATED_MOTION",
         "product_revision_minted": False,
     }
+    stored_texture = encode_texture_archive_v1(texture_bytes) if lossless_texture_transport else texture_bytes
     entries: OrderedDict[str,bytes] = OrderedDict([
         ("mesh.json", _json(mesh.to_dict())),
         ("rig.json", _json(rig.to_dict())),
         ("skin.json", _json(skin.to_dict())),
         ("graphics.bin", graphics_bytes),
-        ("texture.bin", texture_bytes),
+        ("texture.bin", stored_texture),
         ("pose.bin", pose_bytes),
         ("controls.json", _json(controls_payload)),
     ])
@@ -420,6 +427,7 @@ def compile_rss_vnext_native_preview_package_v1(
         "semantic_role_sublayer_source_qualified": "0",
         "texture_layer_draw_order_authority": "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA",
     }
+    manifest.update(texture_archive_manifest_v1(texture_bytes,stored_texture))
     if canonical_pose_storage:
         manifest["pose_storage_policy"]=CANONICAL_POSE_STORAGE
     if paged:
@@ -472,7 +480,7 @@ def reopen_rss_vnext_native_preview_package_v1(path: Path) -> dict[str, Any]:
     mesh = canonical_mesh_from_dict_v1(json.loads(archive["mesh.json"]))
     rig = canonical_rig_from_dict_v2(json.loads(archive["rig.json"]))
     skin = canonical_skin_from_dict_v2(json.loads(archive["skin.json"]))
-    texture=archive["texture.bin"]
+    texture=reopen_texture_archive_v1(archive["texture.bin"],manifest)
     paged=texture.startswith(PAGED_MAGIC)
     if paged:
         if len(texture)<224 or len(texture)>128*1024*1024:
@@ -570,7 +578,8 @@ def reopen_rss_vnext_native_preview_package_v1(path: Path) -> dict[str, Any]:
         "virtual_camera": cameras,
         "pose_bytes": pose_bytes,
         "graphics_bytes": archive["graphics.bin"],
-        "texture_bytes": archive["texture.bin"],
+        "texture_bytes": texture, # decoded legacy native ABI for raw consumers
+        "stored_texture_bytes": archive["texture.bin"],
         "product_revision_minted": False,
     }
 

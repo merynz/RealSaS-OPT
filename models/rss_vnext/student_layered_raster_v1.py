@@ -125,8 +125,7 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
         ix.to(clip.dtype)+.5,iy.to(clip.dtype)+.5,a,b,c)
     bary=torch.stack((w0,w1,w2),dim=-1)
     # Same lattice interpolation for RGB and opacity; no extra H queries.
-    # Reuse the existing generic five-channel interpolation ABI by making
-    # opacity a stride-zero expanded view, not a copied learned field.
+    # Scalar interpolation avoids expanding the opacity gather to RGB width.
     rgba_logits=interpolate_surface_appearance_lattice_v1(
         lattice,subdivision,face_id,bary)
     material_logits=interpolate_surface_appearance_lattice_v1(

@@ -338,3 +338,41 @@ def test_semantic_role_field_requires_same_h_graphics_and_source_lineage():
             ),
             presentation_role_schema_id="role-v1",
         )
+
+
+def test_face_interior_lattice_bakes_detail_without_changing_original_samples():
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    _,mesh,samples=_source_mesh_and_samples()
+    n=16
+    logits=np.zeros((len(mesh.vertices),5),dtype=np.float32)
+    # All vertex values are zero, yet actual face-interior sample values
+    # represent a distinct continuous feature. No geometry changes.
+    values=np.array([[12*(i/n)*(j/n),0,0,0,0]
+                     for j in range(n+1) for i in range(n+1-j)],dtype=np.float32)[None]
+    args=dict(source_rgb_candidates=samples,mesh=mesh,graphics_vertex_logits=logits,
+              graphics_scene_content_sha256="a"*64)
+    old,_=compile_rss_vnext_uv_texture_atlas_v1(**args)
+    new,meta=compile_rss_vnext_uv_texture_atlas_v1(
+        **args,surface_appearance_logits=values,surface_appearance_subdivision=n)
+    a,_=reopen_rss_vnext_uv_texture_atlas_v1(old)
+    b,_=reopen_rss_vnext_uv_texture_atlas_v1(new)
+    for key in ("texture_rgba_u8","texture_source_sample_mask_u8",
+                "source_view_conflict_u8","face_vertex_uv_f32"):
+        np.testing.assert_array_equal(a[key],b[key])
+    mask=b["neural_rgb_candidate_mask_u8"]==1
+    assert a["neural_rgb_candidate_rgba_u8"][mask,0].max()==128
+    assert b["neural_rgb_candidate_rgba_u8"][mask,0].max()>200
+    assert meta["surface_appearance_source_authority"] is False
+    paged,pmeta=compile_product_uv_candidate_v1(
+        **args,paged=True,surface_appearance_logits=values,surface_appearance_subdivision=n)
+    plan,pages,summary=reopen_product_uv_pages_v1(paged)
+    assert pmeta==summary and summary["surface_appearance_logits_sha256"]==meta["surface_appearance_logits_sha256"]
+    native,_=encode_product_native_uv_v1(
+        uv_atlas_cas=paged,canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")
+    forged=dict(b)
+    invalid={**meta,"surface_appearance_source_authority":True}
+    forged["manifest_utf8"]=np.frombuffer(json.dumps(invalid).encode(),dtype=np.uint8)
+    with pytest.raises(RuntimeError,match="SURFACE_APPEARANCE_MANIFEST"):
+        reopen_rss_vnext_uv_texture_atlas_v1(_archive(forged))

@@ -80,7 +80,7 @@ inline GLuint compile_program(){
 }
 struct Metrics {
     double bin_ms{},upload_ms{},dispatch_readback_ms{},ink_ms{},total_ms{};
-    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{};
+    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{},pose_upload_bytes{};
 };
 // Borrowed texture handles: same current GL context, valid until next
 // dispatch/resize/destruction. Rows retain the CPU image's top-down order;
@@ -106,7 +106,12 @@ class Session {
     std::uint64_t generation_{};
     bool published_{false};
     std::vector<std::array<std::uint32_t,3>> faces_;
-    std::vector<std::array<float,4>> data_;
+    struct alignas(16) FaceMeta {
+        std::array<std::uint32_t,4> page{},vertex{};
+        std::array<std::array<float,4>,3> uv{};
+    };
+    static_assert(sizeof(FaceMeta)==80,"std430 Face ABI");
+    std::vector<std::array<float,4>> positions_;
     std::string mesh_hash_;
     static constexpr std::size_t kTexBudget=128u*1024u*1024u;
     static constexpr std::size_t kRefBudget=16u*1024u*1024u;
@@ -175,8 +180,7 @@ public:
         renderer=reinterpret_cast<const char*>(name);
         try{
             std::vector<std::uint32_t> texels;
-            std::vector<std::array<std::uint32_t,4>> metadata(faces.size());
-            data_.resize(faces.size()*6);
+            std::vector<FaceMeta> metadata(faces.size());
             const auto append=[&](const rss_uv_v1::Texture& page,std::size_t first){
                 const auto count=static_cast<std::size_t>(page.width)*page.height;
                 if(!count||first+page.faces>faces.size()||
@@ -199,9 +203,12 @@ public:
                             opaque_only_=false;
                 }
                 for(std::size_t f=0;f<page.faces;++f){
-                    metadata[first+f]={base,page.width,page.height,0};
-                    for(unsigned k=0;k<3;++k)
-                        data_[6*(first+f)+2*k+1]={page.face_uv[f][k][0],page.face_uv[f][k][1],0,0};
+                    auto& m=metadata[first+f];
+                    m.page={base,page.width,page.height,0};
+                    for(unsigned k=0;k<3;++k){
+                        m.vertex[k]=faces_[first+f][k];
+                        m.uv[k]={page.face_uv[f][k][0],page.face_uv[f][k][1],0,0};
+                    }
                 }
             };
             if(texture.pages.empty())append(texture,0);
@@ -240,17 +247,22 @@ public:
         const std::size_t nt=static_cast<std::size_t>(tx)*ty;
         std::vector<std::vector<std::uint32_t>> bins(nt);
         std::size_t references=0;
+        positions_.resize(pose.size());
+        for(std::size_t i=0;i<pose.size();++i){
+            const auto& p=pose[i];
+            if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||
+               std::abs(p.x)>1e6||std::abs(p.y)>1e6||!(p.z>0.)||p.z>1e6||
+               !(static_cast<float>(p.z)>0.f))
+                throw std::runtime_error("RSS_GPU_POSE_DOMAIN");
+            positions_[i]={static_cast<float>(p.x),static_cast<float>(p.y),static_cast<float>(p.z),0};
+        }
         for(std::uint32_t f=0;f<faces_.size();++f){
             if(!graphics_v1::face_visible(graphics,view,f))continue;
             float lo_x=1e8f,lo_y=1e8f,hi_x=-1e8f,hi_y=-1e8f;
             for(unsigned k=0;k<3;++k){
                 if(faces_[f][k]>=pose.size())throw std::runtime_error("RSS_GPU_FACE_INDEX");
-                const auto& p=pose[faces_[f][k]];
-                if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||
-                   std::abs(p.x)>1e6||std::abs(p.y)>1e6||!(p.z>0.)||p.z>1e6)
-                    throw std::runtime_error("RSS_GPU_POSE_DOMAIN");
-                const float x=static_cast<float>(p.x),y=static_cast<float>(p.y);
-                data_[6*f+2*k]={x,y,static_cast<float>(p.z),0};
+                const auto& p=positions_[faces_[f][k]];
+                const float x=p[0],y=p[1];
                 lo_x=std::min(lo_x,x);lo_y=std::min(lo_y,y);
                 hi_x=std::max(hi_x,x);hi_y=std::max(hi_y,y);
             }
@@ -275,7 +287,7 @@ public:
         const auto binned=Clock::now();
         const std::size_t pixels=static_cast<std::size_t>(width)*height;
         ensure_images(width,height);
-        upload(0,data_.data(),data_.size()*sizeof(data_[0]),GL_DYNAMIC_DRAW);
+        upload(0,positions_.data(),positions_.size()*sizeof(positions_[0]),GL_DYNAMIC_DRAW);
         upload(3,ranges.data(),ranges.size()*sizeof(ranges[0]),GL_DYNAMIC_DRAW);
         upload(4,indices.data(),indices.size()*4,GL_DYNAMIC_DRAW);
         const std::uint32_t clear_status=0;
@@ -300,8 +312,9 @@ public:
         const auto end=Clock::now();
         metrics={ms(start,binned),ms(binned,uploaded),ms(uploaded,end),
                  0.,ms(start,end),static_bytes_,references,
-                 data_.size()*sizeof(data_[0])+ranges.size()*sizeof(ranges[0])+
-                 indices.size()*4+pixels*5+sizeof(status),sizeof(status)};
+                 positions_.size()*sizeof(positions_[0])+ranges.size()*sizeof(ranges[0])+
+                 indices.size()*4+pixels*5+sizeof(status),sizeof(status),
+                 positions_.size()*sizeof(positions_[0])};
         published_=true;
         return {images_[0],images_[1],width,height,generation_,this};
     }

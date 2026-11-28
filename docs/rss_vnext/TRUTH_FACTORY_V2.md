@@ -275,3 +275,38 @@ Next tasks, in order:
 6. Real optimizer/replay and admission must precede expansion to the full
    source manifest. Public CI is regression, not admission.
 
+
+
+### Native mechanical support stage (V3)
+
+Run the same private gate snapshot through the two-stage adapter:
+    python -m tools.truth_foundry.source_mechanical_support_v3 /private/native /private/surface_cache /private/mechanical_cache --gate /private/native/TRAINER_GATE.json
+
+This consumes receipt-bound source geometry and MECHANICAL_RECIPE plus the V3
+surface output. It checks the native parent graph for cycles and address
+drift, groups directly connected same-role candidate joints by native root
+node, and sums sparse joint support per face into a separate sparse group
+field. Unclassified joint mass remains residual; unknown skin faces remain
+unknown. These are only diagnostic group proposals: same-role grouping can
+require manual splits/merges, and neither group membership nor skin support
+is anatomical, AXIS PART, attachment, SLR or physical operator admission.
+The original face/joint support is retained. No cap, welding, hard winner,
+or top-K pruning. V3 surface adapter additionally verifies local skin index
+to native joint mapping via the original palette on every positive weight.
+
+Actual local validation of the exact Git blobs: one real native actor with
+9,098 faces and 549 indexed shells, 21,000 face-joint entries, 14 role-connected
+candidate groups including 3 auxiliary groups, 11,832 face-group entries,
+all 9,098 faces measured. Both stages reused hash-verified cache on rerun.
+A deliberately missing actor in a two-row gate yielded SURFACE_HOLD and did
+not interrupt the real actor. Three new mechanical unit tests passed locally.
+No private actor identifiers, raw data, or output digests are published here.
+
+Historical head 4f9c30c: four hosted courts passed; source court 200 passed
+and one failed because 0.4000000000000001 was compared to 0.4 exactly.
+The test now uses a 1e-14 absolute comparison; production fidelity logic is
+unchanged. Exact new head hosted results must be checked before merge.
+Remaining: full native cohort execution on private storage, explicit
+reviewed PART/SLR overlays, legacy worker per-clip/camera/field resume, and
+production model/trainer binding. Neither stage runs the legacy worker or
+qualifies an actor for training. No teacher admission is claimed.

@@ -592,3 +592,31 @@ def test_paged_product_rss_control_edit_reopens_and_renders_without_raw_authorit
     assert display.returncode==0,display.stderr
     assert "raw_pixel_witness=0" in display.stdout
     assert np.frombuffer(out.read_bytes(),dtype=np.uint8).reshape(96,96,4)[...,3].any()
+
+
+@pytest.mark.parametrize("paged,eight_way",[(False,False),(True,True)])
+def test_browser_wasm_preview_matches_native_reference(tmp_path,paged,eight_way):
+    import os
+    wasm=os.environ.get("RSS_BROWSER_WASM_MODULE")
+    if not wasm:
+        pytest.skip("explicit Emscripten module required")
+    archive,manifest,*_=_compiled_preview_fixture(tmp_path,paged=paged,eight_way=eight_way)
+    exe=_build_player(tmp_path)
+    proc=subprocess.run(["node",str(ROOT/"tests/product/test_rss_browser_preview_v1.mjs"),
+                         str(Path(wasm).resolve()),str(archive),str(tmp_path)],
+                        text=True,capture_output=True)
+    assert proc.returncode==0,proc.stderr
+    assert "RSS_BROWSER_NATIVE_WASM_SESSION_PASS" in proc.stdout
+    for frame in (0,1):
+        for view in (0,7 if eight_way else 0):
+            for ink in (0,1):
+                prefix=tmp_path/f"wasm-{frame}-{view}-{ink}"
+                rgba=tmp_path/"native-reference.rgba"
+                unknown=tmp_path/"native-reference.unknown"
+                subprocess.run([str(exe),"--rss",str(archive),str(frame),str(view),"-1",
+                    str(rgba),f"--presentation={'ink' if ink else 'source'}",
+                    f"--unknown-mask={unknown}"],check=True,capture_output=True)
+                np.testing.assert_allclose(
+                    np.frombuffer(prefix.with_suffix(".rgba").read_bytes(),np.uint8).astype(int),
+                    np.frombuffer(rgba.read_bytes(),np.uint8).astype(int),atol=1,rtol=0)
+                assert prefix.with_suffix(".unknown").read_bytes()==unknown.read_bytes()

@@ -400,9 +400,10 @@ def test_graphics_is_only_active_two_image_appearance_owner_and_semantic_is_cons
     assert result["diagnostics"]["product_revision_minted"] is False
 
 
-def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path):
+@pytest.mark.parametrize("uv_policy",["PAGED","ADAPTIVE"])
+def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path,uv_policy):
     cas,request,_,graphics=_complete_product_preflight(
-        tmp_path,preview_uv_policy="PAGED",preview_presentation_profile="EIGHT_YAW_45")
+        tmp_path,preview_uv_policy=uv_policy,preview_presentation_profile="EIGHT_YAW_45")
     from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
         reopen_product_uv_pages_v1)
     from compiler.realsas_compiler_core.runtime_package_v2 import read_rss_v2_bytes_v1
@@ -414,6 +415,13 @@ def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path):
     blob=cas.read_object(uv)
     plan,pages,meta=reopen_product_uv_pages_v1(blob)
     assert plan.global_face_count==meta["face_count"]
+    if uv_policy=="ADAPTIVE":
+        assert meta["adaptive_uv_policy"]=="FLAT_INFERRED_ONLY_UV_COMPACTION_V1"
+        assert d["mesh_uv_adaptive_policy"]==meta["adaptive_uv_policy"]
+        assert d["mesh_uv_adaptive_saved_texels"]==meta["adaptive_saved_texels"]
+        assert meta["adaptive_source_quality_qualified"] is False
+    else:
+        assert "adaptive_uv_policy" not in meta
     assert not meta["source_3d_surface_ownership_verified"]
     with pytest.raises(RuntimeError,match="PAGED_CAS_TRAILING"):
         reopen_product_uv_pages_v1(blob+b"!")

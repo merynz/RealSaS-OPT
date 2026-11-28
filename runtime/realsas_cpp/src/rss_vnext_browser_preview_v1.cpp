@@ -79,7 +79,7 @@ int rss_browser_render(std::uint32_t frame,std::uint32_t view,std::uint32_t ink)
             p.width,p.height,view,policy);
     });
 }
-// Browser GPU transport: same 80-byte face record and 5 words per texel
+// Browser GPU transport: same 80-byte face record and support-aware storage
 // as the GL display candidate. Only validated virtual, physical-depth
 // archive views can reach this route.
 int rss_browser_gpu_prepare(){
@@ -89,27 +89,12 @@ int rss_browser_gpu_prepare(){
         b.gpu_faces.clear();b.gpu_texels.clear();b.gpu_opaque=true;
         b.gpu_faces.resize(b.poses.faces.size()*20);
         auto bits=[](float f){std::uint32_t v;std::memcpy(&v,&f,4);return v;};
-        auto pack=[](const std::vector<std::uint8_t>& a,std::size_t p){
-            return std::uint32_t(a[4*p])|(std::uint32_t(a[4*p+1])<<8)|
-                (std::uint32_t(a[4*p+2])<<16)|(std::uint32_t(a[4*p+3])<<24);};
         auto append=[&](const Texture& t,std::size_t first){
-            const std::size_t pixels=std::size_t(t.width)*t.height;
-            if(b.gpu_texels.size()+5*pixels>128u*1024u*1024u/4u)
-                throw std::runtime_error("RSS_BROWSER_GPU_TEXTURE_BUDGET");
-            const auto base=static_cast<std::uint32_t>(b.gpu_texels.size());
-            b.gpu_texels.resize(base+5*pixels);
-            for(std::size_t p=0;p<pixels;++p){
-                auto* q=&b.gpu_texels[base+5*p];
-                const bool gen=!t.generated_mask.empty();
-                q[0]=pack(t.source_rgba,p);q[1]=pack(t.source_rgba,pixels+p);
-                q[2]=pack(t.inferred_rgba,p);q[3]=gen?pack(t.generated_rgba,p):0u;
-                q[4]=t.source_mask[p]|(t.source_mask[pixels+p]<<1)|
-                    (t.inferred_mask[p]<<2)|(gen?(t.generated_mask[p]<<3):0u)|(t.conflict[p]<<4);
-                for(unsigned l=0;l<4;++l)if((q[4]&(1u<<l))&&(q[l]>>24)!=255u)b.gpu_opaque=false;
-            }
+            if(first+t.faces>b.poses.faces.size())throw std::runtime_error("RSS_BROWSER_GPU_FACE_DOMAIN");
+            const auto storage=realsas::rss_gpu_texel_v1::append(t,b.gpu_texels,128u*1024u*1024u,b.gpu_opaque);
             for(std::size_t f=0;f<t.faces;++f){
                 auto* q=&b.gpu_faces[20*(first+f)];
-                q[0]=base;q[1]=t.width;q[2]=t.height;
+                q[0]=storage.base;q[1]=t.width;q[2]=t.height;q[3]=storage.mode;
                 for(unsigned k=0;k<3;++k){
                     q[4+k]=b.poses.faces[first+f][k];
                     q[8+4*k]=bits(t.face_uv[f][k][0]);

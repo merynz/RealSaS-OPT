@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAYER_CPP = ROOT / "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
 
 
-def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False, blocked=False):
+def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False, blocked=False, before_preview_compile=None):
     cas, request, mechanics, skin_out = _full_parent_fixture(
         tmp_path, active_mechanics_courts=True,
     )
@@ -101,6 +101,8 @@ def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonic
             canonical_control_id=cid, translation=(0.18,0.,0.),
         ),),
     )
+    if before_preview_compile is not None:
+        before_preview_compile()
     blob, manifest = compile_rss_vnext_native_preview_package_v1(
         mesh=mesh,rig=rig,skin=skin,graphics=graphics,
         uv_atlas_cas=uv,
@@ -999,9 +1001,10 @@ def test_active_paged_preview_does_not_materialize_decoded_transport(tmp_path,mo
         decode_texture_archive_v1,encode_texture_archive_v1)
     def forbidden(**kwargs):
         pytest.fail("active compressed preview must not materialize all decoded pages")
-    monkeypatch.setattr(transport,"encode_native_rss_vnext_uv_pages_v1",forbidden)
+    def guard():
+        monkeypatch.setattr(transport,"encode_native_rss_vnext_uv_pages_v1",forbidden)
     archive,manifest,*_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,
-        canonical=True,compressed=True,blocked=True)
+        canonical=True,compressed=True,blocked=True,before_preview_compile=guard)
     stored=read_rss_v2(archive)["texture.bin"]
     assert encode_texture_archive_v1(decode_texture_archive_v1(stored))==stored
     assert manifest["texture_storage_policy"]=="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1"

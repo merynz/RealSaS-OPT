@@ -166,11 +166,11 @@ def _admitted_case(monkeypatch):
         }
     }
     def run(*, t=target, reg=registry, p=pose, n=native,
-            weights=NativeMstarPoseRasterWeightsV1()):
+            weights=NativeMstarPoseRasterWeightsV1(),keys="valid-pose-raster"):
         return qualified_product_mstar_pose_loss_v1(
             model=model, state=state, mesh=mesh,
             predicted_posed_xyz=p, batch=b, seeded_teacher=n,
-            target=t, admission_key="valid-pose-raster",
+            target=t, admission_key=keys,
             trusted_registry=reg, dataset_manifest_sha256="f"*64,
             loss_weights=weights,
             tensor_digest=dig,
@@ -359,3 +359,43 @@ def test_qualified_pose_objective_can_train_continuous_surface_appearance(monkey
     loss.backward()
     assert mesh.rest_vertices_iris.grad is not None
     assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+
+
+def test_admitted_multi_pose_group_reuses_canonical_field_and_keeps_each_pose_bound(monkeypatch):
+    import models.rss_vnext.surface_appearance_lattice_v1 as appearance
+    run,target,registry,native,mesh=_admitted_case(monkeypatch)
+    n=SimpleNamespace(**vars(native))
+    n.source_pose_matrices=native.source_pose_matrices.repeat(1,2,1,1,1)
+    n.source_pose_mask=native.source_pose_mask.repeat(1,2,1)
+    other=replace(target,pose_index=1,rgb_white=target.rgb_white*.8)
+    dig=source_surface_tensor_sha256
+    first=dict(registry["valid-pose-raster"],
+               source_pose_matrices_sha256=dig(n.source_pose_matrices),
+               source_pose_mask_sha256=dig(n.source_pose_mask))
+    second=dict(first,pose_index=1,target_rgb_white_sha256=dig(other.rgb_white))
+    reg={"valid-pose-raster":first,"second":second}
+    p=torch.stack((mesh.rest_vertices_iris,
+                   mesh.rest_vertices_iris+torch.tensor([.02,0.,.01])),dim=1)
+    weights=NativeMstarPoseRasterWeightsV1(use_surface_appearance_lattice=True)
+    one,parts1,_=run(t=target,reg=reg,p=p,n=n,weights=weights)
+    two,parts2,_=run(t=other,keys="second",reg=reg,p=p,n=n,weights=weights)
+    actual=appearance.query_surface_appearance_lattice_v1
+    calls=[]
+    def counted(**kwargs):
+        calls.append(1)
+        return actual(**kwargs)
+    monkeypatch.setattr(appearance,"query_surface_appearance_lattice_v1",counted)
+    group,parts,pixels=run(t=(target,other),keys=("valid-pose-raster","second"),
+                           reg=reg,p=p,n=n,weights=weights)
+    assert len(calls)==1 and pixels==512
+    torch.testing.assert_close(group,(one+two)/2)
+    for key in parts:
+        torch.testing.assert_close(parts[key],(parts1[key]+parts2[key])/2)
+    group.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+    with pytest.raises(ValueError,match="POSE_GROUP_DOMAIN"):
+        run(t=(target,target),keys=("valid-pose-raster","second"),reg=reg,p=p,n=n)
+    with pytest.raises(ValueError,match="SOURCE_RECEIPT_DRIFT"):
+        run(t=(target,replace(other,rgb_white=other.rgb_white*.5)),
+            keys=("valid-pose-raster","second"),reg=reg,p=p,n=n)

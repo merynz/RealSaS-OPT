@@ -49,12 +49,16 @@ int rss_browser_open(const std::uint8_t* bytes,std::uint32_t size){
             throw std::runtime_error("RSS_BROWSER_ARCHIVE_BUDGET");
         std::map<std::string,std::string> manifest;
         auto entries=verified_preview_entries_v1(
-            std::vector<std::uint8_t>(bytes,bytes+size),manifest);
+            std::vector<std::uint8_t>(bytes,bytes+size),manifest,true);
         check_browser_graphics_header(entries.at("graphics.bin"));
         auto next=std::make_unique<BrowserSession>();
         next->graphics=realsas::graphics_v1::parse(entries.at("graphics.bin"));
         validate_preview_graphics_v1(manifest,next->graphics);
-        next->texture=realsas::rss_uv_v1::parse_texture_or_pages(entries.at("texture.bin"));
+        const auto& texture_blob=entries.at("texture.bin");
+        next->texture=realsas::rss_uv_archive_v1::wrapped(texture_blob)
+            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob))
+            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+        entries.erase("texture.bin");
         validate_preview_texture_v1(manifest,next->texture);
         next->poses=parse_poses(entries.at("pose.bin"),next->texture.pages.empty()?4096u:65536u);
         validate_preview_runtime_v1(manifest,next->graphics,next->texture,next->poses);

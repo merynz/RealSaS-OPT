@@ -957,7 +957,8 @@ RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& b
     auto& texture=entries.at("texture.bin");
     const auto policy=manifest.find("texture_storage_policy");
     if(realsas::rss_uv_archive_v1::wrapped(texture)){
-        if(policy==manifest.end()||policy->second!="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1")
+        if(policy==manifest.end()||policy->second!="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1"||
+           !manifest.count("texture_decoded_bytes")||!manifest.count("texture_decoded_sha256"))
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
         auto raw=realsas::rss_uv_archive_v1::decode(texture);
         if(manifest.at("texture_decoded_bytes")!=std::to_string(raw.size())||

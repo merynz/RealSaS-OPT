@@ -6,6 +6,9 @@
 .rss-preview-images{position:relative;display:grid;place-items:center;height:min(52vh,560px);margin:14px 0;background:#0b1018;border:1px solid #2c3a4d;overflow:hidden}
 .rss-preview-images canvas{grid-area:1/1;width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain}
 #rssPreviewMask{pointer-events:none}
+#rssLiveHandle{position:absolute;z-index:2;width:22px;height:22px;padding:0;border-radius:50%;border:2px solid #d0ffeb;background:#259775a0;box-shadow:0 0 0 2px #142d27;transform:translate(-50%,-50%);cursor:grab;touch-action:none}
+#rssLiveHandle:active{cursor:grabbing}
+#rssLiveHandle[hidden]{display:none}
 #rssPreviewMask[hidden],#rssPreviewCanvas[hidden],#rssPreviewGPUCanvas[hidden]{display:none}
 .rss-preview-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;font-size:13px}
 #rssPreviewDialog label{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap}

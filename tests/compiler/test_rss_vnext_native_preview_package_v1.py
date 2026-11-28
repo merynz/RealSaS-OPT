@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAYER_CPP = ROOT / "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
 
 
-def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False):
+def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False):
     cas, request, mechanics, skin_out = _full_parent_fixture(
         tmp_path, active_mechanics_courts=True,
     )
@@ -108,7 +108,7 @@ def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False):
             select_rss_vnext_eight_way_virtual_cameras_v1(mesh,resolution=96)
             if eight_way else virtual_camera
         ),
-        control_frames=controls,
+        control_frames=controls, canonical_pose_storage=canonical,
     )
     archive = tmp_path / "real_neural_two_image_native_preview.rss"
     archive.write_bytes(blob)
@@ -594,13 +594,13 @@ def test_paged_product_rss_control_edit_reopens_and_renders_without_raw_authorit
     assert np.frombuffer(out.read_bytes(),dtype=np.uint8).reshape(96,96,4)[...,3].any()
 
 
-@pytest.mark.parametrize("paged,eight_way",[(False,False),(True,True)])
-def test_browser_wasm_preview_matches_native_reference(tmp_path,paged,eight_way):
+@pytest.mark.parametrize("paged,eight_way,canonical",[(False,False,False),(True,True,False),(True,True,True)])
+def test_browser_wasm_preview_matches_native_reference(tmp_path,paged,eight_way,canonical):
     import os
     wasm=os.environ.get("RSS_NODE_WASM_MODULE")
     if not wasm:
         pytest.skip("explicit Emscripten module required")
-    archive,manifest,*_=_compiled_preview_fixture(tmp_path,paged=paged,eight_way=eight_way)
+    archive,manifest,*_=_compiled_preview_fixture(tmp_path,paged=paged,eight_way=eight_way,canonical=canonical)
     exe=_build_player(tmp_path)
     proc=subprocess.run(["node",str(ROOT/"tests/product/test_rss_browser_preview_v1.mjs"),
                          str(Path(wasm).resolve()),str(archive),str(tmp_path)],
@@ -632,7 +632,7 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
         pytest.skip("explicit Chromium WebGPU conformance required")
     from playwright.sync_api import sync_playwright
     wasm=Path(os.environ["RSS_BROWSER_WASM_MODULE"]).resolve()
-    archive,_,*_= _compiled_preview_fixture(tmp_path,paged=True,eight_way=True)
+    archive,_,*_= _compiled_preview_fixture(tmp_path,paged=True,eight_way=True,canonical=True)
     exe=_build_player(tmp_path)
     site=tmp_path/"site"
     shutil.copytree(ROOT/"product/busted_site",site)
@@ -702,7 +702,7 @@ def test_local_canonical_mechanics_preview_solves_same_pose_and_preserves_archiv
     from product.busted_site.native_mechanics_preview_v1 import NativeMechanicsPreviewV1,PREFIX
     from product.busted_site.server import BustedApplication
     from product.living_compile.common import LivingCompileError
-    archive,_,mesh,rig,skin,controls=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True)
+    archive,_,mesh,rig,skin,controls=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,canonical=True)
     original=archive.read_bytes()
     service=NativeMechanicsPreviewV1(tmp_path)
     app=BustedApplication(tmp_path,native_mechanics_preview=service)
@@ -803,7 +803,7 @@ def test_browser_local_canonical_pointer_drag_uses_solver(tmp_path):
     from product.busted_site.server import BustedApplication
     from product.living_compile.server import make_handler
     wasm=Path(os.environ["RSS_BROWSER_WASM_MODULE"]).resolve()
-    archive,_,_,_,_,_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True)
+    archive,_,_,_,_,_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,canonical=True)
     source=archive.read_bytes()
     site=tmp_path/"site"
     shutil.copytree(ROOT/"product/busted_site",site)
@@ -841,3 +841,60 @@ def test_browser_local_canonical_pointer_drag_uses_solver(tmp_path):
             browser.close()
     finally:
         server.shutdown();server.server_close();thread.join(timeout=3)
+
+
+def test_canonical_pose_storage_matches_projected_legacy_without_replication(tmp_path):
+    from hashlib import sha256
+    from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import (
+        _make_pose_binary,CANONICAL_POSE_STORAGE)
+    archive,manifest,mesh,rig,skin,controls=_compiled_preview_fixture(
+        tmp_path,eight_way=True,paged=True,canonical=True)
+    state=reopen_rss_vnext_native_preview_package_v1(archive)
+    assert manifest["pose_storage_policy"]==CANONICAL_POSE_STORAGE
+    entries=read_rss_v2(archive)
+    canonical=entries["pose.bin"]
+    legacy,hashes=_make_pose_binary(mesh,rig,skin,controls,state["virtual_camera"])
+    assert canonical[:8]==b"RSPOSE03" and legacy[:8]==b"RSPOSE02"
+    assert len(canonical)==36+12*len(mesh.faces)+8*104+24*len(mesh.vertices)*len(controls)
+    assert len(legacy)==36+12*len(mesh.faces)+8*24*len(mesh.vertices)*len(controls)
+    assert hashes==json.loads(entries["controls.json"])["mechanics_pose_hashes"]
+    def with_pose(blob,policy):
+        copy=entries.copy();copy["pose.bin"]=blob
+        lines=[x for x in entries["manifest.txt"].decode().splitlines()
+               if not x.startswith(("pose_storage_policy=","sha256:pose.bin="))]
+        if policy is not None:lines.append("pose_storage_policy="+policy)
+        lines.append("sha256:pose.bin="+sha256(blob).hexdigest())
+        copy["manifest.txt"]=("\n".join(lines)+"\n").encode()
+        return _entry_bytes(copy)
+    old=tmp_path/"legacy.rss";old.write_bytes(with_pose(legacy,None))
+    assert reopen_rss_vnext_native_preview_package_v1(old)["control_frames"]==controls
+    exe=_build_player(tmp_path)
+    def render(path,frame,view):
+        rgba=tmp_path/"compare.rgba";mask=tmp_path/"compare.unknown"
+        subprocess.run([str(exe),"--rss",str(path),str(frame),str(view),"-1",str(rgba),
+            "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True)
+        return rgba.read_bytes(),mask.read_bytes()
+    for f in range(len(controls)):
+        for v in range(8):
+            a,b=render(archive,f,v),render(old,f,v)
+            np.testing.assert_allclose(np.frombuffer(a[0],np.uint8).astype(int),
+                np.frombuffer(b[0],np.uint8).astype(int),atol=1,rtol=0)
+            assert a[1]==b[1]
+    # Hash-resealed canonical positions still fail independent mechanics replay.
+    import struct
+    forged=bytearray(canonical);offset=36+12*len(mesh.faces)+8*104
+    struct.pack_into("<d",forged,offset,struct.unpack_from("<d",forged,offset)[0]+.125)
+    bad=tmp_path/"forged-canonical.rss";bad.write_bytes(with_pose(bytes(forged),CANONICAL_POSE_STORAGE))
+    with pytest.raises(RuntimeError,match="MECHANICS_POSE_REPLAY_DRIFT"):
+        reopen_rss_vnext_native_preview_package_v1(bad)
+    wrong=tmp_path/"missing-policy.rss";wrong.write_bytes(with_pose(canonical,None))
+    with pytest.raises(RuntimeError,match="MECHANICS_POSE_REPLAY_DRIFT"):
+        reopen_rss_vnext_native_preview_package_v1(wrong)
+    # Native structural refusal for invalid camera basis and policy drift.
+    forged=bytearray(canonical);offset=36+12*len(mesh.faces)+3*8
+    struct.pack_into("<3d",forged,offset,0.,0.,0.)
+    bad.write_bytes(with_pose(bytes(forged),CANONICAL_POSE_STORAGE))
+    for file,error in [(bad,"POSE_CAMERA_DOMAIN"),(wrong,"POSE_STORAGE_POLICY_DRIFT")]:
+        proc=subprocess.run([str(exe),"--rss",str(file),"0","0","-1",str(tmp_path/"bad.rgba"),
+            "--presentation=source"],capture_output=True,text=True)
+        assert proc.returncode!=0 and error in proc.stderr,proc.stderr

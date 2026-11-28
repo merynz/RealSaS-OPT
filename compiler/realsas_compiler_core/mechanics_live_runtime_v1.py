@@ -60,6 +60,7 @@ from .control_motion_runtime_v2 import sample_control_transforms_v2
 from .mechanics_control_solver_v1 import (
     ControlTransformIRV1, DeformedMeshIRV1, MechanicsPoseIRV1,
     deform_mesh_lbs_v1, solve_control_pose_v1,
+    PreparedArticulationGraphV1, prepare_articulation_graph_v1,
 )
 from .rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
 from .types import QualificationError
@@ -224,6 +225,7 @@ def evaluate_mechanics_intervention_frame_v1(
     attachment_orientation_tolerance_rad: float = 1e-3,
     relative_attachment_bridges: tuple[DeclaredRelativeAttachmentBridgeV1, ...] = (),
     prepared_skin: PreparedMechanicsSkinDeformerV1 | None = None,
+    prepared_articulation: PreparedArticulationGraphV1 | None = None,
     multi_goal_jacobian_mode: str = "NUMERIC_V1",
     secondary_motion_policy: SecondaryMotionPolicyV1 | None = None,
     secondary_motion_previous_state: SecondaryMotionStateV1 | None = None,
@@ -315,7 +317,7 @@ def evaluate_mechanics_intervention_frame_v1(
                 or preferred_parameter_keys is not None
                 or active_parameter_policy != "EXPLICIT_OR_ALL"):
             raise QualificationError("LIVE_MECHANICS_DOF_POLICY_REQUIRES_MULTI_GOAL")
-        pose = solve_control_pose_v1(rig, controls)
+        pose = solve_control_pose_v1(rig, controls, prepared_articulation=prepared_articulation)
     elif solver_mode == "DECLARED_MULTI_GOAL_V1":
         from .mechanics_multigoal_solver_v1 import solve_declared_multi_goal_v1
         solved = solve_declared_multi_goal_v1(
@@ -641,6 +643,7 @@ def evaluate_mechanics_intervention_sequence_v1(
     rank_selection_reused=0
     rank_selection_rank_changes=0
     rank_selection_unjustified_churn=0
+    prepared_articulation=prepare_articulation_graph_v1(rig) if solver_mode=="FABRIK_V1" else None
     for index, step in enumerate(steps):
         frame = evaluate_mechanics_intervention_frame_v1(
             mesh, rig, skin, mechanics, overrides=step.overrides,
@@ -652,6 +655,7 @@ def evaluate_mechanics_intervention_sequence_v1(
             pinned_world_targets=pinned_world_targets,
             initial_parameters_rad=prev_solution if solver_mode == "DECLARED_MULTI_GOAL_V1" else None,
             prepared_skin=prepared_skin,
+            prepared_articulation=prepared_articulation,
             multi_goal_jacobian_mode=multi_goal_jacobian_mode,
             active_parameter_keys=active_parameter_keys,
             active_parameter_policy=active_parameter_policy,

@@ -793,6 +793,14 @@ class RSSvNextStructuralTrainer:
             ):
                 raise ValueError("RSS_VNEXT_HUMANOID_BODY_CONTROL_BRIDGE_FROZEN")
         product_mstar_pose_raster_loss_weights.validate()
+        if product_mstar_pose_raster_loss_weights.material_hits>0:
+            opacity_head=getattr(model,"graphics_material_opacity",None)
+            if (not model.cfg.surface_material_opacity_enabled
+                or product_mstar_pose_raster_weight<=0
+                or opacity_head is None
+                or not any(p.requires_grad and id(p) in optimizer_ids
+                           for p in opacity_head.parameters())):
+                raise ValueError("RSS_MATERIAL_HIT_TRAINABLE_HEAD_REQUIRED")
         if (
             type(product_open_pin_vertex_weight) not in (int,float)
             or not math.isfinite(product_open_pin_vertex_weight)

@@ -115,6 +115,7 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
         "skeleton_context_policy",
         "surface_geodesic_policy",
         "material_address_policy",
+        "surface_material_opacity_enabled",
     ):
         legacy.pop(key)
     replayed=_load_config(legacy)
@@ -200,7 +201,8 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     raw=asdict(current)
     raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
     for key in ("attachment_face_conditioning_policy","surface_conditioning_policy",
-                "skeleton_context_policy","surface_geodesic_policy","material_address_policy"):
+                "skeleton_context_policy","surface_geodesic_policy","material_address_policy",
+                "surface_material_opacity_enabled"):
         del raw[key]
     old=_load_config(raw)
     assert old.skeleton_context_policy=="LOCAL_JOINT_V1"
@@ -261,3 +263,31 @@ def test_current_production_preset_and_launcher_pin_mstar_policies():
     ):
         with pytest.raises(ValueError,match="CHECKPOINT_ARCHITECTURE_DRIFT"):
             select_busted_product_e_mode_v2(replace(cfg,**{key:value}),None)
+
+
+def test_surface_material_opacity_config_is_explicit_and_legacy_checkpoint_has_no_head():
+    from dataclasses import asdict,replace
+    from models.rss_vnext import RSSvNextUnifiedCharacterModel,RSSvNextPatchEncoderForTests
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    import hashlib,json
+    cfg=RSSvNextConfig.tiny_for_test()
+    raw=asdict(cfg)
+    raw.pop("surface_material_opacity_enabled")
+    old=_load_config(raw)
+    assert old==cfg and not old.surface_material_opacity_enabled
+    digest=hashlib.sha256(json.dumps(raw,sort_keys=True,separators=(",",":"),
+                                     ensure_ascii=True).encode()).hexdigest()
+    assert matches_model_config_digest_v1(old,digest)
+    enabled=replace(cfg,surface_material_opacity_enabled=True)
+    assert not matches_model_config_digest_v1(enabled,digest)
+    def build(c):
+        return RSSvNextUnifiedCharacterModel(c,vision_encoder=RSSvNextPatchEncoderForTests(c.iris.image_token_dim))
+    a,b=build(old),build(enabled)
+    assert a.graphics_material_opacity is None
+    assert b.graphics_material_opacity is not None
+    assert {k for k in b.state_dict() if k not in a.state_dict()}=={
+        "graphics_material_opacity.0.weight","graphics_material_opacity.0.bias",
+        "graphics_material_opacity.1.weight","graphics_material_opacity.1.bias"}
+    with pytest.raises(RuntimeError):
+        b.load_state_dict(a.state_dict(),strict=True)

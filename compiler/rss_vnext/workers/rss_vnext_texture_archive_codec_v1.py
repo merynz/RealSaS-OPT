@@ -116,6 +116,8 @@ def encode_texture_archive_stream_v1(chunks):
                     emit(bytes(pending));pending.clear()
             if out is None and size>MAX_RAW:
                 raise RuntimeError("RSS_UV_ARCHIVE_CODEC_STORED_BUDGET")
+            # Release the borrowed page before requesting the next one.
+            del view, chunk
         if size<28 or bytes(prefix) not in RAW_MAGICS:
             raise RuntimeError("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN")
         if pending:emit(bytes(pending))

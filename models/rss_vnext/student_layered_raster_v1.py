@@ -129,7 +129,7 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
     rgba_logits=interpolate_surface_appearance_lattice_v1(
         lattice,subdivision,face_id,bary)
     material_logits=interpolate_surface_appearance_lattice_v1(
-        opacity[...,None].expand(-1,-1,5),subdivision,face_id,bary)[...,0]
+        opacity[...,None],subdivision,face_id,bary)[...,0]
     rgb=torch.sigmoid(rgba_logits[...,:3])
     alpha=torch.sigmoid(material_logits)
     colors=clip.new_zeros((h,w,max_layers,3),dtype=torch.float32)

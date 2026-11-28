@@ -399,3 +399,82 @@ native teacher admissions. Do not use the V3 UDF loss alone as evidence of
 a resolved hybrid product model. No signed head training or extraction
 quality pass claimed. No private source material in Git. Previous head
 29d02afc: all five hosted workflows succeeded; new head must be checked.
+
+
+## Geometry representation migration court — no silent ABI switch
+
+Status: investigation, no replacement selected. First97 native measurements
+remain immutable. No scope, role, rig, skin, or presentation evidence may be
+discarded merely to meet an extraction limit. Global UDF, oriented local
+side and closed-solid inside/outside are three different quantities.
+A scalar nearest-surface distance cannot encode multiplicity of coincident
+sheets. Distinct mechanically meaningful owners must remain distinguishable.
+
+External candidates (reference only, not vendored):
+- HSDF (NeurIPS 2022/TVCG): local sign and distance, masked MC.
+- MIND (NeurIPS 2025, MIT): UDF material interfaces and non-manifold output.
+- DCx (SIGGRAPH 2026, MIT): expanded-cube dual contouring; official GT
+  runner uses CUDA/cubvh and compiled extensions, with a large query budget.
+- MeshUDF (ECCV 2022, GPL-3.0): differentiable extraction comparison only;
+  do not copy into the proprietary implementation without license review.
+
+Independent CPU diagnostic (NOT official HSDF): exact nearest triangle via
+VTK static cell locator, oriented nearest-face side times distance, then
+scikit-image masked Marching Cubes. No learned network, weld or native
+component input. Isotropic spacing = maximum native extent / (N-1);
+three-cell exterior padding; mask at distance <= k*spacing. Independent
+8192 area-weighted samples in each direction, exact point-to-triangle
+distance, seed 42. Results in native reference units, source A/B anonymized:
+
+| Source | N | k | Source->out p95 | Out->source p95 | Output faces | Boundary edges |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 64 | 1.0 | .01260464 | .01111268 | 6727 | 841 |
+| A | 128 | .75 | .00594834 | .00705467 | 25365 | 8375 |
+| A | 128 | 1.0 | .00476954 | .00878753 | 29901 | 4569 |
+| A | 128 | 1.5 | .00473475 | .01165811 | 32871 | 735 |
+| B | 64 | 1.0 | .01313975 | .02486996 | 16408 | 3944 |
+| B | 128 | .75 | .00582644 | .00700739 | 56224 | 21898 |
+| B | 128 | 1.0 | .00519638 | .00918484 | 67217 | 14695 |
+| B | 128 | 1.5 | .00516298 | .01516369 | 78130 | 6476 |
+
+A: 20,972 selected native triangles / 2,912 indexed boundary edges.
+B: 9,098 selected native triangles / 5,352 indexed boundary edges.
+These raw counts are resolution/seam dependent, not matched-boundary recall.
+No output edge had >2 incidences; this alone does not establish manifold
+vertices, absence of self-intersection, silhouette or mechanics fidelity.
+The wider mask trades missed area against spurious surfaces; no production
+pass. External reference repositories are readable, but the private local
+runtime cannot clone/install over the network. Official extractors have
+NOT been executed in this diagnostic.
+
+Selection must use the same receipt-bound real sources, frame, exact field
+oracle and held-out area/edge samples, including thin/open surfaces and
+close/crossing layers. Measure bidirectional distance and normals,
+silhouette/depth, open-boundary spatial precision/recall (not counts),
+false bridges/extra sheets, distinct semantic/mechanical/presentation
+ownership, peak memory/query budget, and native-motion consequence.
+Then repeat with noisy/learned fields and actual autograd/optimizer route.
+A low Chamfer alone is not sufficient. Coincident multiplicity requires
+explicit evidence beyond scalar distance; no fake sign for unknowns.
+Do not claim teacher or ProductPASS from this court.
+
+After selection, one explicit versioned migration must cover:
+1. IRIS field definitions, targets, conditioning and architecture digest;
+   distinguish local orientation from closed-solid sign.
+2. TESSA source-free extraction, M0/M* topology and indexed owner address
+   contracts; remove slot caps only from domains with proven replacements.
+3. AXIS/MIRA surface ownership, rig/skin and pose objectives; no native
+   source ID as student slot; preserve ambiguous associations as HOLD.
+4. Trainer objective/profile, curriculum, optimizer ownership, checkpoint
+   compatibility and source-to-batch receipt schema; old checkpoint must
+   not silently resume with changed target semantics.
+5. Compiler/runtime and ProductProof accepted/rejected cases, versioned
+   artifact ABI, inference/train parity, full real integration regressions.
+6. Factory stage dependency keys, field preparation and gate migration;
+   migrate existing First97 receipts additively, rerun only affected
+   fields, complete missing native sources, independent teacher admission.
+7. Actual optimizer/validation and source-free puppet inference evidence
+   on the First97 target cohort. No lowering quality to meet the count.
+
+Keep the existing architecture active until the new route is proved and
+the migration is explicitly reviewed. A paper name is not a product ABI.

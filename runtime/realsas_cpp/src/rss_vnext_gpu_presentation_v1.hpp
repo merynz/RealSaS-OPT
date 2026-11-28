@@ -273,14 +273,15 @@ public:
         if(!name)throw std::runtime_error("RSS_GPU_GL_RENDERER");
         renderer=reinterpret_cast<const char*>(name);
         try{
-            std::vector<std::uint32_t> texels;
+            const auto plan=rss_uv_v1::plan_gpu_upload(texture,std::min(kTexBudget,max_block_));
+            opaque_only_=plan.opaque;
+            dense_texel_bytes_=plan.dense_words*4;
+            resident_texel_bytes_=plan.resident_words*4;
             std::vector<FaceMeta> metadata(faces.size());
-            const auto append=[&](const rss_uv_v1::Texture& page,std::size_t first){
-                if(first+page.faces>faces.size())throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
-                const auto storage=rss_uv_v1::append_display_page(page,texels,
-                    std::min(kTexBudget,max_block_),opaque_only_);
-                dense_texel_bytes_+=storage.dense_words*4;
-                resident_texel_bytes_+=storage.resident_words*4;
+            for(const auto& entry:plan.pages){
+                const auto& page=*entry.texture;
+                const auto first=entry.first_face;
+                const auto storage=entry.storage;
                 for(std::size_t f=0;f<page.faces;++f){
                     auto& m=metadata[first+f];
                     m.page={storage.base,page.width,page.height,storage.mode};
@@ -289,17 +290,22 @@ public:
                         m.uv[k]={page.face_uv[f][k][0],page.face_uv[f][k][1],0,0};
                     }
                 }
-            };
-            if(texture.pages.empty())append(texture,0);
-            else for(std::size_t i=0;i<texture.pages.size();++i)
-                append(texture.pages[i],texture.first_page_faces[i]);
+            }
             program_=compile_program();
             glGenBuffers(static_cast<GLsizei>(buffers_.size()),buffers_.data());
             upload(1,metadata.data(),metadata.size()*sizeof(metadata[0]),GL_STATIC_DRAW);
-            upload(2,texels.data(),texels.size()*4,GL_STATIC_DRAW);
+            upload(2,nullptr,resident_texel_bytes_,GL_STATIC_DRAW);
+            std::vector<std::uint32_t> scratch;
+            for(const auto& entry:plan.pages){
+                const auto& words=rss_uv_v1::gpu_upload_page_words(entry,scratch);
+                glBufferSubData(GL_SHADER_STORAGE_BUFFER,
+                    static_cast<GLintptr>(std::size_t(entry.storage.base)*4),
+                    static_cast<GLsizeiptr>(words.size()*4),words.data());
+                check_gl("texture page upload");
+            }
             const std::uint32_t empty_order=0;
             upload(6,&empty_order,sizeof(empty_order),GL_STATIC_DRAW);
-            static_bytes_=texels.size()*4+metadata.size()*sizeof(metadata[0]);
+            static_bytes_=resident_texel_bytes_+metadata.size()*sizeof(metadata[0]);
         }catch(...){release();throw;}
     }
     Session(const Session&)=delete;

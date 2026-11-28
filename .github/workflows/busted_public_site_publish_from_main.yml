@@ -10,6 +10,8 @@ on:
       - "runtime/realsas_cpp/src/graphics_v1.hpp"
       - "tools/product/build_browser_rss_preview_v1.sh"
       - "tests/product/test_rss_browser_preview_v1.mjs"
+      - "tests/product/test_rss_browser_live_pose_v1.mjs"
+      - "product/living_compile/server.py"
       - "tests/product/rss_webgpu_conformance_worker_v1.js"
       - "tests/compiler/test_rss_vnext_native_preview_package_v1.py"
       - ".github/workflows/busted_public_site_publish_from_main.yml"
@@ -23,6 +25,8 @@ on:
       - "runtime/realsas_cpp/src/graphics_v1.hpp"
       - "tools/product/build_browser_rss_preview_v1.sh"
       - "tests/product/test_rss_browser_preview_v1.mjs"
+      - "tests/product/test_rss_browser_live_pose_v1.mjs"
+      - "product/living_compile/server.py"
       - "tests/product/rss_webgpu_conformance_worker_v1.js"
       - "tests/compiler/test_rss_vnext_native_preview_package_v1.py"
       - ".github/workflows/busted_public_site_publish_from_main.yml"
@@ -74,7 +78,7 @@ jobs:
         run: |
           python -m pip install pytest numpy scipy pillow safetensors==0.8.0 trimesh==4.11.1 rtree==1.4.1
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k browser_wasm_preview_matches_native_reference
+          RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k "browser_wasm_preview_matches_native_reference or local_canonical_mechanics_preview_solves_same_pose"
       - name: Browser WebGPU shader and Studio worker conformance (software adapter)
         env:
           PYTHONPATH: .

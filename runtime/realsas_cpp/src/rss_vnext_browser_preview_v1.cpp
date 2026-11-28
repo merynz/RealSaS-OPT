@@ -30,7 +30,7 @@ void check_browser_graphics_header(const std::vector<std::uint8_t>& bytes){
         throw std::runtime_error("RSS_BROWSER_GRAPHICS_BUDGET");
     PoseReader r{bytes,8};
     const auto version=r.u32(),faces=r.u32(),fragments=r.u32(),views=r.u32(),attachments=r.u32();
-    if(version!=1||!faces||faces>32768||!fragments||fragments>512||
+    if(version!=1||!faces||faces>65536||!fragments||fragments>512||
        !views||views>8||attachments>32768)
         throw std::runtime_error("RSS_BROWSER_GRAPHICS_BUDGET");
 }
@@ -56,7 +56,7 @@ int rss_browser_open(const std::uint8_t* bytes,std::uint32_t size){
         validate_preview_graphics_v1(manifest,next->graphics);
         next->texture=realsas::rss_uv_v1::parse_texture_or_pages(entries.at("texture.bin"));
         validate_preview_texture_v1(manifest,next->texture);
-        next->poses=parse_poses(entries.at("pose.bin"),next->texture.pages.empty()?4096u:32768u);
+        next->poses=parse_poses(entries.at("pose.bin"),next->texture.pages.empty()?4096u:65536u);
         validate_preview_runtime_v1(manifest,next->graphics,next->texture,next->poses);
         if(next->poses.width>1024||next->poses.height>1024||
            next->graphics.face_fragment_index.size()!=next->poses.faces.size()||
@@ -182,7 +182,7 @@ int rss_browser_set_live_pose(std::uint32_t frame,const std::uint8_t* bytes,std:
         if(!browser||!bytes||size>64u*1024u*1024u||frame>=browser->poses.frame_count())
             throw std::runtime_error("RSS_BROWSER_LIVE_POSE_DOMAIN");
         auto next=parse_poses(std::vector<std::uint8_t>(bytes,bytes+size),
-                              browser->texture.pages.empty()?4096u:32768u);
+                              browser->texture.pages.empty()?4096u:65536u);
         const auto& old=browser->poses;
         if(next.frame_count()!=1||next.view_count!=old.view_count||
            next.width!=old.width||next.height!=old.height||next.faces!=old.faces||

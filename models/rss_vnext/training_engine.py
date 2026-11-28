@@ -3168,7 +3168,7 @@ class RSSvNextStructuralTrainer:
             "RSS_VNEXT_COMPONENT_CLOSED_MULTI_SHELL_ABSTAIN",
             "RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN",
             "RSS_VNEXT_AUTO_COMPONENT_OPEN_DUPLICATE",
-            "RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_OR_SCENE",
+            "RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_ABSTAIN",
         }
         if (not self.model.training or not torch.is_grad_enabled()
             or self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP"

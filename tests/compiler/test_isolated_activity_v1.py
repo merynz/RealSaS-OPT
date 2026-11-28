@@ -54,7 +54,11 @@ def test_cancellation_terminates_native_descendants(tmp_path, leader_exits):
     process, descendant = asyncio.run(run())
     assert process.returncode is not None
     path = Path(f'/proc/{descendant}/stat')
-    assert not path.exists() or path.read_text().split()[2] == 'Z'
+    try:
+        state = path.read_text().split()[2]
+    except (FileNotFoundError, ProcessLookupError):
+        return  # /proc entry disappeared after termination
+    assert state == 'Z'
 
 
 def test_zero_capacity_cannot_enable_unbounded_native_concurrency(monkeypatch):

@@ -305,6 +305,17 @@ def _raw_same_h_graphics_vertex_logits_v1(
             raise RuntimeError("SOURCE_RGB_SURFACE_APPEARANCE_ADDRESS_DRIFT")
         appearance={"surface_appearance_logits":lattice,
                     "surface_appearance_subdivision":n}
+    material=scene.get("tessa_candidate_material_opacity_logits")
+    material_info=receipt.get("surface_material_opacity_lattice")
+    if material is not None or material_info is not None:
+        if (not appearance or material is None or type(material_info) is not dict
+            or material.shape!=lattice.shape[:2] or material.dtype!=np.float32
+            or material_info.get("policy")!="SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1"
+            or material_info.get("subdivision")!=n
+            or material_info.get("source_authority") is not False
+            or material_info.get("logits_sha256")!=sha256(material.tobytes(order="C")).hexdigest()):
+            raise RuntimeError("SOURCE_RGB_SURFACE_MATERIAL_ADDRESS_DRIFT")
+        appearance["surface_material_opacity_logits"]=material
     return (
         field[0].copy(), roles[0].copy(), role_schema,
         scene_ref["content_sha256"], appearance,

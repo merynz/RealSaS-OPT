@@ -80,10 +80,16 @@ struct Poses {
     std::vector<std::vector<std::vector<Projected>>> frames;
     std::vector<std::array<double,13>> cameras;
     std::vector<std::vector<Projected>> canonical_frames;
+    struct FrameBlock { std::uint32_t mode;std::vector<std::uint8_t> bytes; };
+    std::vector<FrameBlock> frame_blocks;
+    std::size_t block_vertices{};
+    mutable std::size_t cached_frame=std::size_t(-1);
+    mutable std::vector<Projected> cached_xyz;
     mutable std::vector<Projected> projection;
+    bool block_storage()const{return !frame_blocks.empty();}
     bool canonical_storage()const{return !cameras.empty();}
-    std::size_t frame_count()const{return canonical_storage()?canonical_frames.size():frames.size();}
-    std::size_t vertex_count()const{return canonical_storage()?canonical_frames.at(0).size():frames.at(0).at(0).size();}
+    std::size_t frame_count()const{return block_storage()?frame_blocks.size():(canonical_storage()?canonical_frames.size():frames.size());}
+    std::size_t vertex_count()const{return block_storage()?block_vertices:(canonical_storage()?canonical_frames.at(0).size():frames.at(0).at(0).size());}
     Projected project(const Projected& p,std::size_t view)const{
         const auto& c=cameras.at(view);
         const double x=p.x-c[0],y=p.y-c[1],z=p.z-c[2];
@@ -93,9 +99,45 @@ struct Poses {
             throw std::runtime_error("RSS_UV_NATIVE_POSE_PROJECTION_DOMAIN");
         return q;
     }
+    const std::vector<Projected>& canonical_frame(std::size_t frame)const{
+        if(!block_storage())return canonical_frames.at(frame);
+        if(cached_frame==frame)return cached_xyz;
+        cached_frame=std::size_t(-1);
+        const auto& block=frame_blocks.at(frame);
+        const std::size_t expected=block_vertices*24;
+        std::vector<std::uint8_t> expanded;
+        if(block.mode){
+            expanded.reserve(expected);
+            std::size_t pos=0;
+            while(pos<block.bytes.size()){
+                const auto tag=block.bytes[pos++];const std::size_t n=(tag&127u)+1u;
+                const std::size_t read=(tag&128u)?1u:n;
+                if(n>expected-expanded.size()||read>block.bytes.size()-pos)
+                    throw std::runtime_error("RSS_POSE_FRAME_CODEC_EXPANSION_OR_TRUNCATION");
+                if(tag&128u)expanded.insert(expanded.end(),n,block.bytes[pos]);
+                else expanded.insert(expanded.end(),block.bytes.begin()+pos,block.bytes.begin()+pos+n);
+                pos+=read;
+            }
+            if(expanded.size()!=expected)throw std::runtime_error("RSS_POSE_FRAME_CODEC_LENGTH");
+        }
+        std::vector<std::uint8_t> unshuffled;
+        if(block.mode==2){
+            unshuffled.resize(expected);
+            std::size_t pos=0;
+            for(unsigned lane=0;lane<8;++lane)
+                for(std::size_t j=lane;j<expected;j+=8)unshuffled[j]=expanded[pos++];
+        }
+        const auto& raw=block.mode==0?block.bytes:block.mode==1?expanded:unshuffled;
+        PoseReader r{raw,0};
+        cached_xyz.resize(block_vertices);
+        for(auto& vertex:cached_xyz)vertex={r.f64(),r.f64(),r.f64()};
+        if(r.cursor!=expected)throw std::runtime_error("RSS_POSE_FRAME_CODEC_LENGTH");
+        cached_frame=frame;
+        return cached_xyz;
+    }
     const std::vector<Projected>& projected(std::size_t frame,std::size_t view)const{
         if(!canonical_storage())return frames.at(frame).at(view);
-        const auto& source=canonical_frames.at(frame);
+        const auto& source=canonical_frame(frame);
         projection.resize(source.size());
         for(std::size_t i=0;i<source.size();++i)projection[i]=project(source[i],view);
         return projection;
@@ -104,14 +146,15 @@ struct Poses {
 Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_limit=4096){
     static const char legacy[8]={'R','S','P','O','S','E','0','1'};
     static const char multi[8]={'R','S','P','O','S','E','0','2'};
-    const bool canonical=input.size()>=36&&std::memcmp(input.data(),"RSPOSE03",8)==0;
+    const bool blocked=input.size()>=36&&std::memcmp(input.data(),"RSPOSE04",8)==0;
+    const bool canonical=blocked||(input.size()>=36&&std::memcmp(input.data(),"RSPOSE03",8)==0);
     const bool eight=canonical||(input.size()>=36&&std::memcmp(input.data(),multi,8)==0);
     if(input.size()<32 ||
        (!eight&&std::memcmp(input.data(),legacy,8)!=0))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_MAGIC");
     PoseReader r{input,8};
     const auto version=r.u32();
-    if(version!=(canonical?3u:(eight?2u:1u)))
+    if(version!=(blocked?4u:(canonical?3u:(eight?2u:1u))))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_VERSION");
     const auto vertices=r.u32(),faces=r.u32(),frames=r.u32();
     Poses result;
@@ -128,7 +171,7 @@ Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_lim
         static_cast<std::uint64_t>(faces)*12u+
         static_cast<std::uint64_t>(frames)*(canonical?1u:result.view_count)*vertices*24u+
         (canonical?result.view_count*104u:0u);
-    if(expected!=input.size())
+    if(blocked?(expected>256u*1024u*1024u||input.size()>64u*1024u*1024u):(expected!=input.size()))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_BYTE_COUNT");
     result.faces.resize(faces);
     for(auto& face:result.faces)for(auto& vertex:face){
@@ -147,6 +190,29 @@ Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_lim
                 if(std::abs(dot-(i==j?1.:0.))>1.e-6)
                     throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
             }
+        }
+        if(blocked){
+            result.block_vertices=vertices;
+            result.frame_blocks.reserve(frames);
+            const std::size_t raw_size=std::size_t(vertices)*24;
+            for(std::uint32_t f=0;f<frames;++f){
+                const auto mode=r.u32(),size=r.u32();
+                if(mode>2||!size||size>raw_size||(mode==0&&size!=raw_size)||
+                   (mode!=0&&size>=raw_size))
+                    throw std::runtime_error("RSS_POSE_FRAME_CODEC_BLOCK");
+                r.need(size);
+                result.frame_blocks.push_back({mode,std::vector<std::uint8_t>(
+                    input.begin()+r.cursor,input.begin()+r.cursor+size)});
+                r.cursor+=size;
+                // Validate one frame at a time at admission; retain no full
+                // decoded clip. Cached XYZ is reused across yaw changes.
+                for(const auto& vertex:result.canonical_frame(f))
+                    for(std::size_t v=0;v<result.view_count;++v)(void)result.project(vertex,v);
+            }
+            if(r.cursor!=input.size())throw std::runtime_error("RSS_POSE_FRAME_CODEC_TRAILING");
+            result.cached_frame=std::size_t(-1);
+            result.cached_xyz.clear();
+            return result;
         }
         result.canonical_frames.resize(frames);
         for(auto& frame:result.canonical_frames){
@@ -933,7 +999,8 @@ void validate_preview_texture_v1(const std::map<std::string,std::string>& manife
 }
 void validate_preview_runtime_v1(const std::map<std::string,std::string>& manifest,const State& graphics,const Texture& texture,const Poses& poses){
     const auto storage=manifest.find("pose_storage_policy");
-    if(poses.canonical_storage()?(storage==manifest.end()||storage->second!="CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1"):(storage!=manifest.end()))
+    if(poses.canonical_storage()?(storage==manifest.end()||storage->second!=(poses.block_storage()?
+        "CANONICAL_XYZ_F64_INDEPENDENT_FRAME_BLOCKS_V1":"CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1")):(storage!=manifest.end()))
         throw std::runtime_error("RSS_UV_PREVIEW_POSE_STORAGE_POLICY_DRIFT");
     if(
         manifest.at("native_view_count") !=

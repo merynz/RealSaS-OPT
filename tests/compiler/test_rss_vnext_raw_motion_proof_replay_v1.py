@@ -325,6 +325,8 @@ def test_optional_eight_yaw_product_graphics_and_independent_proof_replay(tmp_pa
     entries=read_rss_v2_bytes_v1(cas.read_object(preview))
     assert entries["pose.bin"][:8] == b"RSPOSE03"
     assert b"pose_storage_policy=CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1" in entries["manifest.txt"]
+    assert entries["texture.bin"].startswith(b"RSUVR001")
+    assert b"texture_storage_policy=NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1" in entries["manifest.txt"]
     assert f"schema={SCHEMA_EIGHT}".encode() in entries["manifest.txt"]
     assert b"presentation_profile=EIGHT_YAW_45" in entries["manifest.txt"]
     # Profile selection is not counterfeit source truth: the independent
@@ -434,7 +436,9 @@ def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path,uv_p
     preview=next(row for row in request["input_artifacts"] if row["artifact_type"]==
                  "RealSaS.RSSvNextNativeInteractivePuppetPreview")
     entries=read_rss_v2_bytes_v1(cas.read_object(preview))
-    assert entries["texture.bin"].startswith(b"RSUVP001")
+    from compiler.rss_vnext.workers.rss_vnext_texture_archive_codec_v1 import decode_texture_archive_v1
+    assert entries["texture.bin"].startswith(b"RSUVR001")
+    assert decode_texture_archive_v1(entries["texture.bin"]).startswith(b"RSUVP001")
     result=_proof(cas,request)
     assert result["status"]=="FAIL"
     assert result["failure"]["code"]=="PRODUCT_PROOF_INDEPENDENT_WITNESSES_MISSING"

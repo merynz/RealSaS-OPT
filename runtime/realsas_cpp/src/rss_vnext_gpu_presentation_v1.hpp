@@ -62,9 +62,9 @@ struct Context {
     }
     ~Context(){release();}
 };
-inline GLuint compile_program(){
+inline GLuint compile_program(const char* source=shader_source){
     GLuint shader=glCreateShader(GL_COMPUTE_SHADER);
-    glShaderSource(shader,1,&shader_source,nullptr);glCompileShader(shader);
+    glShaderSource(shader,1,&source,nullptr);glCompileShader(shader);
     GLint ok=0;glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
     if(!ok){
         GLint n=0;glGetShaderiv(shader,GL_INFO_LOG_LENGTH,&n);

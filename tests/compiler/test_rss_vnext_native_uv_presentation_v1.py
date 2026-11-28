@@ -463,6 +463,37 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         assert run.returncode==0,run.stderr
         img=np.frombuffer(output.read_bytes(),dtype=np.uint8).reshape(64,64,4)
         np.testing.assert_allclose(img[20,20].astype(int),expected,atol=1,rtol=0)
+    import os
+    if os.environ.get("RSS_TEST_GL_COMPUTE")=="1":
+        gpu=tmp_path/"gpu_player"
+        subprocess.run(["g++","-std=c++17","-O2","-DRSS_ENABLE_GL_COMPUTE",
+                        str(NATIVE),"-o",str(gpu),"-lEGL","-lGL"],
+                       capture_output=True,text=True,check=True)
+        for blob in (native,compact,encode_native_rss_vnext_uv_pages_v1(
+                plan=material_plan,page_atlas_cas=material_pages)):
+            tf.write_bytes(blob)
+            for frame in (0,1):
+                for mode in ("source","ink"):
+                    cpu_mask=tmp_path/"cpu_mask.u8"
+                    gpu_mask=tmp_path/"gpu_mask.u8"
+                    args=[str(gf),str(tf),str(pf),str(frame),"0","-1",str(output)]
+                    subprocess.run([str(player),*args,f"--presentation={mode}",
+                                    f"--unknown-mask={cpu_mask}"],check=True,capture_output=True)
+                    expected=np.frombuffer(output.read_bytes(),dtype=np.uint8).astype(int)
+                    run=subprocess.run([str(gpu),*args,f"--presentation=gpu-{mode}",
+                                        "--gpu-repeat=3",f"--unknown-mask={gpu_mask}"],
+                                       capture_output=True,text=True)
+                    assert run.returncode==0,run.stderr
+                    assert "RSS_GPU_DISPLAY_CANDIDATE" in run.stdout
+                    assert "raw_pixel_witness=0" in run.stdout and "repeat=3" in run.stdout
+                    assert "static_texel_bytes=" in run.stdout and "measured_median_ms=" in run.stdout
+                    actual=np.frombuffer(output.read_bytes(),dtype=np.uint8).astype(int)
+                    np.testing.assert_allclose(actual,expected,atol=1,rtol=0)
+                    assert gpu_mask.read_bytes()==cpu_mask.read_bytes()
+        # The opt-in GPU route must never silently fall back to CPU.
+        unsupported=subprocess.run([str(player),*args,"--presentation=gpu-source"],
+                                   capture_output=True,text=True)
+        assert unsupported.returncode!=0 and "GPU_BACKEND_NOT_BUILT" in unsupported.stderr
     bad=bytearray(native)
     # Header 8+12+3*68, then the first range start.
     bad[224:228]=struct.pack("<I",1)

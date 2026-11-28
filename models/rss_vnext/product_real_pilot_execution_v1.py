@@ -394,7 +394,8 @@ def run_source_qualified_pilot_updates_v1(
             status=result.native_first_realization_status
             report.update(research_only=True,extraction_attempted=status!="NOT_ATTEMPTED",
                           native_first_realization_status=status,
-                          product_stage_completion_allowed=False)
+                          product_stage_completion_allowed=False,
+                          native_first_task_gradient_norms=dict(result.native_first_task_gradient_norms or {}))
         if recovery:
             report["component_recovery_reason"]=recovery
             report["indexed_mstar_loss_available"]=False

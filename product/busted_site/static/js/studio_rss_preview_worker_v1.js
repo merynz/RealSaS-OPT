@@ -1,6 +1,7 @@
 // One immutable native preview session per dedicated worker.
 // User-selected bytes never leave the browser. No server or model call.
-let modulePromise,mod,opened=false;
+import {RSSWebGPUPreviewV1} from './rss_webgpu_preview_v1.js';
+let modulePromise,mod,opened=false,gpu=null;
 const fail=()=>new Error(mod.UTF8ToString(mod._rss_browser_error())||'Native preview rejected');
 async function runtime(){
   if(!modulePromise)modulePromise=import('../wasm/rss_preview_v1.mjs')

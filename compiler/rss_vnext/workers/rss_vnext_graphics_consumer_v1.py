@@ -142,7 +142,7 @@ def _raw_two_image_graphics_v1(
             1, n, region_logits.shape[1] + 1
         )
         or len(face_rows) != len(canonical_mesh.faces)
-        or len(canonical_mesh.faces) > 32768
+        or len(canonical_mesh.faces) > 65536
     ):
         raise RuntimeError("RSS_VNEXT_RAW_GRAPHICS_TYPED_REGION_ABI_INVALID")
     original_faces = tuple(

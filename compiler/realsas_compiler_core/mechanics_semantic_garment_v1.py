@@ -79,7 +79,22 @@ def garment_evidence_from_uv_atlas_v1(
     from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
         reopen_rss_vnext_uv_texture_atlas_v1,
     )
-    arrays, manifest = reopen_rss_vnext_uv_texture_atlas_v1(atlas_cas)
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        PAGED_CAS_MAGIC, reopen_product_uv_pages_v1,
+    )
+    if atlas_cas.startswith(PAGED_CAS_MAGIC):
+        _, pages, manifest = reopen_product_uv_pages_v1(atlas_cas)
+        # Page-local semantic posteriors retain canonical global face order.
+        # Texture page boundaries cannot become garment boundaries.
+        parts = []
+        for page in pages:
+            arrays, _ = reopen_rss_vnext_uv_texture_atlas_v1(page)
+            if "face_presentation_role_probabilities_f32" not in arrays:
+                _reject("ATLAS_MESH_OR_SEMANTIC_ABI")
+            parts.append(arrays["face_presentation_role_probabilities_f32"])
+        arrays = {"face_presentation_role_probabilities_f32":np.concatenate(parts,axis=0)}
+    else:
+        arrays, manifest = reopen_rss_vnext_uv_texture_atlas_v1(atlas_cas)
     if (manifest["canonical_mesh_lineage_hash"] != mesh.mesh_lineage_hash
             or manifest.get("semantic_role_schema_id") != ROLE_SCHEMA
             or manifest.get("semantic_role_count") != len(FOUR_WAY_ROLES)

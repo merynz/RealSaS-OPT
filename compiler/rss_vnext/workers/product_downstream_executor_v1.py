@@ -216,7 +216,7 @@ def _raw_same_h_graphics_vertex_logits_v1(
     )
     from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import (
         RAW_SCENE, RAW_RECEIPT, SCENE_REQUIRED, MESH_KEYS, AXIS_MIRA_KEYS,
-        RAW_GRAPHICS_KEYS, _archive,
+        RAW_GRAPHICS_KEYS, SEEDED_EXTRA_KEYS, LAYER_EXTRA_KEYS, _archive,
     )
     refs = request.get("input_artifacts") or ()
     scenes = [
@@ -253,7 +253,7 @@ def _raw_same_h_graphics_vertex_logits_v1(
             scene_ref, read_object, limit=256 * 1024 * 1024,
         ),
         required=SCENE_REQUIRED | {"tessa_candidate_graphics_logits"},
-        allowed=SCENE_REQUIRED | MESH_KEYS | AXIS_MIRA_KEYS | RAW_GRAPHICS_KEYS,
+        allowed=SCENE_REQUIRED | MESH_KEYS | AXIS_MIRA_KEYS | RAW_GRAPHICS_KEYS | SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS,
     )
     field = scene["tessa_candidate_graphics_logits"]
     roles = scene["tessa_candidate_presentation_role_logits"]
@@ -283,9 +283,42 @@ def _raw_same_h_graphics_vertex_logits_v1(
         or not np.array_equal(scene["tessa_candidate_faces"], canonical_faces)
     ):
         raise RuntimeError("SOURCE_RGB_NEURAL_GRAPHICS_VERTEX_ADDRESS_DRIFT")
+    appearance={}
+    lattice=scene.get("tessa_candidate_surface_appearance_logits")
+    declaration=receipt.get("surface_appearance_lattice")
+    if lattice is not None or declaration is not None:
+        from models.rss_vnext.surface_appearance_lattice_v1 import (
+            POLICY, lattice_subdivision_v1,
+        )
+        n=lattice_subdivision_v1(len(canonical_faces))
+        samples=(n+1)*(n+2)//2
+        if (lattice is None or type(declaration) is not dict
+            or declaration.get("policy")!=POLICY
+            or declaration.get("subdivision")!=n
+            or declaration.get("source_authority") is not False
+            or declaration.get("query_count")!=len(canonical_faces)*samples
+            or lattice.shape!=(len(canonical_faces),samples,5)
+            or lattice.dtype!=np.float32
+            or declaration.get("logits_sha256")!=sha256(lattice.tobytes(order="C")).hexdigest()
+            or not np.array_equal(scene["tessa_candidate_rest_vertices"][0],
+                                  np.asarray([v.P for v in mesh.vertices],dtype=np.float32))):
+            raise RuntimeError("SOURCE_RGB_SURFACE_APPEARANCE_ADDRESS_DRIFT")
+        appearance={"surface_appearance_logits":lattice,
+                    "surface_appearance_subdivision":n}
+    material=scene.get("tessa_candidate_material_opacity_logits")
+    material_info=receipt.get("surface_material_opacity_lattice")
+    if material is not None or material_info is not None:
+        if (not appearance or material is None or type(material_info) is not dict
+            or material.shape!=lattice.shape[:2] or material.dtype!=np.float32
+            or material_info.get("policy")!="SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1"
+            or material_info.get("subdivision")!=n
+            or material_info.get("source_authority") is not False
+            or material_info.get("logits_sha256")!=sha256(material.tobytes(order="C")).hexdigest()):
+            raise RuntimeError("SOURCE_RGB_SURFACE_MATERIAL_ADDRESS_DRIFT")
+        appearance["surface_material_opacity_logits"]=material
     return (
         field[0].copy(), roles[0].copy(), role_schema,
-        scene_ref["content_sha256"],
+        scene_ref["content_sha256"], appearance,
     )
 
 
@@ -552,8 +585,9 @@ def _replay_raw_source_graphics_proof_v1(
     from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
         ARTIFACT_TYPE as UV_ATLAS_TYPE,
         MAX_ARTIFACT_BYTES as MAX_UV_BYTES,
-        compile_rss_vnext_uv_texture_atlas_v1,
-        reopen_rss_vnext_uv_texture_atlas_v1,
+    )
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1, reopen_product_uv_candidate_v1, PAGED_CAS_MAGIC,
     )
     uv_refs = [
         row for row in request.get("input_artifacts") or ()
@@ -564,8 +598,8 @@ def _replay_raw_source_graphics_proof_v1(
     uv_bytes = read_rss_vnext_parent_cas_v1(
         uv_refs[0], read_object, limit=MAX_UV_BYTES,
     )
-    _, uv_claim = reopen_rss_vnext_uv_texture_atlas_v1(uv_bytes)
-    graphics_logits, role_logits, role_schema, graphics_scene_digest = (
+    _, uv_claim = reopen_product_uv_candidate_v1(uv_bytes)
+    graphics_logits, role_logits, role_schema, graphics_scene_digest, appearance = (
         _raw_same_h_graphics_vertex_logits_v1(
             request, read_object, mesh,
         )
@@ -573,13 +607,17 @@ def _replay_raw_source_graphics_proof_v1(
     generated_stage_b = _raw_stage_b_generated_rgb_from_cas_v1(
         request, read_object, require=True,
     )
-    uv_expected, uv_receipt = compile_rss_vnext_uv_texture_atlas_v1(
+    uv_expected, uv_receipt = compile_product_uv_candidate_v1(
         source_rgb_candidates=expected_rgb, mesh=mesh,
+        paged=uv_bytes.startswith(PAGED_CAS_MAGIC),
+        native_preview_required=True,
+        adaptive_flat=uv_claim.get("adaptive_uv_policy")=="FLAT_INFERRED_ONLY_UV_COMPACTION_V1",
+        adaptive_detail=uv_claim.get("adaptive_uv_policy")=="DETAIL_RESIDUAL_UV_ALLOCATION_V1",
         graphics_vertex_logits=graphics_logits,
         graphics_scene_content_sha256=graphics_scene_digest,
         presentation_role_vertex_logits=role_logits,
         presentation_role_schema_id=role_schema,
-        **generated_stage_b,
+        **appearance, **generated_stage_b,
     )
     if (
         uv_bytes != uv_expected
@@ -635,12 +673,22 @@ def _replay_raw_source_graphics_proof_v1(
         if selected_profile == "EIGHT_YAW_45" else
         select_rss_vnext_native_preview_camera_v1(mesh)
     )
+    from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import CANONICAL_POSE_STORAGE, STREAMED_POSE_STORAGE
+    pose_storage=preview_manifest.get("pose_storage_policy")
+    if pose_storage is not None and (pose_storage not in (CANONICAL_POSE_STORAGE,STREAMED_POSE_STORAGE) or selected_profile!="EIGHT_YAW_45"):
+        raise RuntimeError("PRODUCT_PROOF_NATIVE_PREVIEW_POSE_STORAGE_UNSUPPORTED")
+    from compiler.rss_vnext.workers.rss_vnext_texture_archive_codec_v1 import POLICY as TEXTURE_STORAGE_POLICY
+    texture_storage=preview_manifest.get("texture_storage_policy")
+    if texture_storage is not None and texture_storage!=TEXTURE_STORAGE_POLICY:
+        raise RuntimeError("PRODUCT_PROOF_NATIVE_PREVIEW_TEXTURE_STORAGE_UNSUPPORTED")
     preview_replay,_ = compile_rss_vnext_native_preview_package_v1(
         mesh=mesh,rig=rig,skin=skin,
         graphics=build_runtime_graphics_v1(compiled,face_count=len(mesh.faces)),
         uv_atlas_cas=uv_expected,
         virtual_camera=virtual_camera,
-        control_frames=((),),
+        control_frames=((),), canonical_pose_storage=pose_storage is not None,
+        frame_block_storage=pose_storage==STREAMED_POSE_STORAGE,
+        lossless_texture_transport=texture_storage is not None,
     )
     if preview_blob != preview_replay:
         raise RuntimeError("PRODUCT_PROOF_NATIVE_PUPPET_PREVIEW_REPLAY_MISMATCH")
@@ -684,6 +732,9 @@ def execute_graphics_capability_v1(
         preview_presentation_profile not in ("SINGLE_CAMERA_2D", "EIGHT_YAW_45")
     ):
         raise RuntimeError("PRODUCT_GRAPHICS_PREVIEW_PRESENTATION_PROFILE_INVALID")
+    uv_page_policy = policy.get("preview_uv_policy","AUTO")
+    if uv_page_policy not in ("AUTO","PAGED","ADAPTIVE","DETAIL") or type(uv_page_policy) is not str:
+        raise RuntimeError("PRODUCT_GRAPHICS_PREVIEW_UV_POLICY_INVALID")
     mesh,rig,skin,mechanics = _canonical_parents(request,read_object)
     intervention = _read_graphics_mechanics_intervention_v1(
         request, read_object, mesh, rig, skin, mechanics,
@@ -783,10 +834,10 @@ def execute_graphics_capability_v1(
         raw_source_rgb, raw_source_rgb_summary = _raw_source_rgb_candidate_from_cas_v1(
             request, read_object, mesh,
         )
-        from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
-            compile_rss_vnext_uv_texture_atlas_v1,
+        from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+            compile_product_uv_candidate_v1,
         )
-        graphics_logits, role_logits, role_schema, graphics_scene_digest = (
+        graphics_logits, role_logits, role_schema, graphics_scene_digest, appearance = (
             _raw_same_h_graphics_vertex_logits_v1(
                 request, read_object, mesh,
             )
@@ -794,13 +845,17 @@ def execute_graphics_capability_v1(
         stage_b_generated = _raw_stage_b_generated_rgb_from_cas_v1(
             request, read_object, require=True,
         )
-        raw_texture_atlas, raw_texture_manifest = compile_rss_vnext_uv_texture_atlas_v1(
+        raw_texture_atlas, raw_texture_manifest = compile_product_uv_candidate_v1(
             source_rgb_candidates=raw_source_rgb, mesh=mesh,
+            paged=uv_page_policy in ("PAGED","ADAPTIVE","DETAIL") or len(mesh.faces)>4096,
+            native_preview_required=True,
+            adaptive_flat=uv_page_policy=="ADAPTIVE",
+            adaptive_detail=uv_page_policy=="DETAIL",
             graphics_vertex_logits=graphics_logits,
             graphics_scene_content_sha256=graphics_scene_digest,
             presentation_role_vertex_logits=role_logits,
             presentation_role_schema_id=role_schema,
-            **stage_b_generated,
+            **appearance, **stage_b_generated,
         )
     rendered = build_runtime_graphics_v1(compiled,face_count=len(mesh.faces))
     native_preview_bytes = None
@@ -821,6 +876,9 @@ def execute_graphics_capability_v1(
                     else select_rss_vnext_native_preview_camera_v1(mesh)
                 ),
                 control_frames=((),),
+                canonical_pose_storage=preview_presentation_profile=="EIGHT_YAW_45",
+                frame_block_storage=preview_presentation_profile=="EIGHT_YAW_45",
+                lossless_texture_transport=preview_presentation_profile=="EIGHT_YAW_45",
             )
         )
     outputs = [
@@ -889,6 +947,26 @@ def execute_graphics_capability_v1(
             "mesh_uv_texture_atlas_size": (
                 raw_texture_manifest["atlas_size"] if raw_texture_manifest is not None else None
             ),
+            "mesh_uv_texture_page_count": (
+                raw_texture_manifest.get("page_count",1) if raw_texture_manifest is not None else 0
+            ),
+            "mesh_uv_adaptive_policy": (raw_texture_manifest.get("adaptive_uv_policy")
+                if raw_texture_manifest is not None else None),
+            "mesh_uv_adaptive_saved_texels": (raw_texture_manifest.get("adaptive_saved_texels",0)
+                if raw_texture_manifest is not None else 0),
+            "mesh_uv_detail_upgraded_face_count": (raw_texture_manifest.get("detail_upgraded_face_count",0)
+                if raw_texture_manifest is not None else 0),
+            "mesh_uv_detail_probe_count": (raw_texture_manifest.get("detail_probe_count",0)
+                if raw_texture_manifest is not None else 0),
+            "mesh_uv_detail_residual_before_sum": (raw_texture_manifest.get("detail_accepted_residual_before_sum",0.)
+                if raw_texture_manifest is not None else 0.),
+            "mesh_uv_detail_residual_after_sum": (raw_texture_manifest.get("detail_accepted_residual_after_sum",0.)
+                if raw_texture_manifest is not None else 0.),
+            "mesh_uv_adaptive_reduced_face_count": (raw_texture_manifest.get("adaptive_reduced_face_count",0)
+                if raw_texture_manifest is not None else 0),
+            "mesh_uv_texture_page_sizes": (
+                raw_texture_manifest.get("page_atlas_sizes") if raw_texture_manifest is not None else None
+            ),
             "mesh_uv_texels_per_original_view": (
                 raw_texture_manifest["source_view_color_texel_counts"]
                 if raw_texture_manifest is not None else [0, 0]
@@ -916,6 +994,12 @@ def execute_graphics_capability_v1(
                 raw_texture_manifest["neural_graphics_color_texel_count"]
                 if raw_texture_manifest is not None else 0
             ),
+            "mesh_uv_surface_appearance_policy": (
+                raw_texture_manifest.get("surface_appearance_policy")
+                if raw_texture_manifest is not None else None),
+            "mesh_uv_surface_appearance_subdivision": (
+                raw_texture_manifest.get("surface_appearance_subdivision")
+                if raw_texture_manifest is not None else None),
             "mesh_uv_neural_graphics_is_generated": True,
             "mesh_uv_stage_b_generated_rgb_candidate_present": (
                 raw_texture_manifest is not None and

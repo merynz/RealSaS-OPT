@@ -16,14 +16,56 @@ M*/UV charts and must be hash-bound to the original generated-view CAS.
 """
 
 import math
+from hashlib import sha256
 import numpy as np
 
 MAX_VIEW_PIXELS = 2048 * 2048
 MAX_FACES = 4096
+from .rss_vnext_uv_page_plan_v1 import MAX_GLOBAL_PREVIEW_FACES
+MAX_GLOBAL_FACES = MAX_GLOBAL_PREVIEW_FACES
 VIEW_COUNT = 6
 _TILE_GUTTER = 2
 _MIN_ALPHA = 128
 _MIN_CONFIDENCE = .20
+
+
+# Cache lifetime is ONE compiler bake, never global or persisted.
+# 12 bytes/pixel/view (float64 nearest depth + int32 unique owner).
+_MAX_VISIBILITY_CACHE_BYTES = 96 * 1024 * 1024
+
+
+class _PagedVisibilityCacheV1:
+    def __init__(self, *, byte_budget: int = _MAX_VISIBILITY_CACHE_BYTES):
+        if type(byte_budget) is not int or not 0 <= byte_budget <= _MAX_VISIBILITY_CACHE_BYTES:
+            raise ValueError("GENERATED_UV_DONOR_CACHE_BUDGET")
+        self.byte_budget = byte_budget
+        self.binding = None
+        self.views = {}
+        self.build_count = 0
+        self.hit_count = 0
+        self.bytes_used = 0
+
+    def bind(self, xyz, faces, cameras, height, width, tile):
+        h=sha256()
+        for arr in (xyz,faces,cameras):
+            a=np.ascontiguousarray(arr)
+            h.update(str((a.shape,a.dtype.str)).encode())
+            h.update(a.tobytes())
+        h.update(str((height,width,tile)).encode())
+        digest=h.hexdigest()
+        if self.binding is None:
+            self.binding=digest
+        elif self.binding!=digest:
+            raise RuntimeError("GENERATED_UV_DONOR_CACHE_BINDING_DRIFT")
+
+    def remember(self, view, depth, owner):
+        self.build_count+=1
+        size=depth.nbytes+owner.nbytes
+        if self.bytes_used+size<=self.byte_budget:
+            depth.setflags(write=False)
+            owner.setflags(write=False)
+            self.views[view]=(depth,owner)
+            self.bytes_used+=size
 
 
 def _reject(code: str):
@@ -34,6 +76,9 @@ def project_generated_views_to_canonical_uv_v1(
     *, vertex_xyz: np.ndarray, face_indices: np.ndarray,
     charts: np.ndarray, source_mask: np.ndarray,
     generated_rgba: np.ndarray, generated_cameras: np.ndarray,
+    global_face_indices: np.ndarray | None = None,
+    first_global_face: int = 0,
+    _visibility_cache: _PagedVisibilityCacheV1 | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     xyz = np.asarray(vertex_xyz)
     faces = np.asarray(face_indices)
@@ -68,6 +113,24 @@ def project_generated_views_to_canonical_uv_v1(
         or not np.isin(original_mask, (0, 1)).all()
     ):
         _reject("INPUT_ABI")
+    # A UV page is an address range, not an independent visibility domain.
+    # All global faces participate in the donor's depth/owner pass, including
+    # faces whose texels are not resident on the page being baked.
+    paged = global_face_indices is not None
+    all_faces = np.asarray(global_face_indices) if paged else faces
+    if (
+        type(first_global_face) is not int or first_global_face < 0
+        or all_faces.ndim != 2 or all_faces.shape[1] != 3
+        or all_faces.dtype.kind not in "iu"
+        or not 1 <= len(all_faces) <= MAX_GLOBAL_FACES
+        or np.any(all_faces < 0) or np.any(all_faces >= len(xyz))
+        or first_global_face + len(faces) > len(all_faces)
+        or not np.array_equal(
+            all_faces[first_global_face:first_global_face+len(faces)], faces)
+        or (not paged and first_global_face != 0)
+        or (paged and not np.all(charts[:, 2] == charts[0, 2]))
+    ):
+        _reject("GLOBAL_FACE_ADDRESS")
     tex_h, tex_w = original_mask.shape[-2:]
     if tex_h == 0 or tex_w == 0 or tex_h > 2048 or tex_w > 2048:
         _reject("ATLAS_DIMENSIONS")
@@ -97,6 +160,11 @@ def project_generated_views_to_canonical_uv_v1(
     ):
         _reject("REPEATED_PREDICTED_CAMERA")
 
+    if _visibility_cache is not None:
+        if not paged or type(_visibility_cache) is not _PagedVisibilityCacheV1:
+            _reject("CACHE_PAGED_ONLY")
+        _visibility_cache.bind(xyz,all_faces,cameras,*rgba.shape[-2:],int(charts[0,2]))
+
     # Every face has its own DISJOINT UV tile; xyz is always canonical rest M*.
     # Source colors are read-only. No generated donor can own a source texel.
     out_rgb = np.zeros((tex_h, tex_w, 4), dtype=np.uint8)
@@ -110,7 +178,7 @@ def project_generated_views_to_canonical_uv_v1(
     available = ~(original_mask[0].astype(bool) | original_mask[1].astype(bool))
     available = available.ravel()
 
-    triangles = xyz[faces].astype(np.float64, copy=False)
+    triangles = xyz[all_faces].astype(np.float64, copy=False)
     edges_a = triangles[:, 1] - triangles[:, 0]
     edges_b = triangles[:, 2] - triangles[:, 0]
     normals = np.cross(edges_a, edges_b)
@@ -121,22 +189,34 @@ def project_generated_views_to_canonical_uv_v1(
 
     # Batch face samples, avoiding a full F*texels*6 memory allocation.
     # Two camera passes: first nearest depth and face ownership, then RGB.
+    # Tile-local coordinates and barycentrics depend on tile size alone.
+    # Reuse them across faces and both visibility passes.
+    tile_samples={}
     def samples_in_face_chunk(start: int, end: int, *, all_surfaces: bool = False):
         keys = []
         positions = []
         owners = []
         for f in range(start, end):
-            ox, oy, side, _ = (int(x) for x in charts[f])
-            inner = side - 2 * _TILE_GUTTER - 1
-            xx, yy = np.meshgrid(
-                np.arange(inner + 1), np.arange(inner + 1), indexing="xy",
-            )
-            inside = (xx + yy <= inner)
-            xx, yy = xx[inside], yy[inside]
-            bary = np.stack((
-                1. - xx / inner - yy / inner,
-                xx / inner, yy / inner,
-            ), axis=1)
+            # All pages use the same tile sampling density. During the
+            # global visibility pass the atlas coordinates are irrelevant.
+            local = f - first_global_face
+            if all_surfaces and paged:
+                ox, oy, side = 0, 0, int(charts[0, 2])
+            else:
+                ox, oy, side, _ = (int(x) for x in charts[local])
+            if side not in tile_samples:
+                inner = side - 2 * _TILE_GUTTER - 1
+                xx, yy = np.meshgrid(
+                    np.arange(inner + 1), np.arange(inner + 1), indexing="xy",
+                )
+                inside = (xx + yy <= inner)
+                xx, yy = xx[inside], yy[inside]
+                bary = np.stack((
+                    1. - xx / inner - yy / inner,
+                    xx / inner, yy / inner,
+                ), axis=1)
+                tile_samples[side]=(xx,yy,bary)
+            xx,yy,bary=tile_samples[side]
             uv_x = ox + _TILE_GUTTER + xx
             uv_y = oy + _TILE_GUTTER + yy
             atlas_flat = (uv_y * tex_w + uv_x).astype(np.int64)
@@ -178,44 +258,53 @@ def project_generated_views_to_canonical_uv_v1(
         camera = cameras[v].astype(np.float64, copy=False)
         # Track the nearest depth in this predicted camera's image, not an
         # original measured view. Equal-depth *different faces* stay UNKNOWN.
-        zmin = np.full(image_w * image_h, np.inf, dtype=np.float64)
-        for begin in range(0, len(faces), 48):
-            atlas, pos, owner = samples_in_face_chunk(
-                begin, min(begin + 48, len(faces)), all_surfaces=True
-            )
-            if len(atlas) == 0:
-                continue
-            idx, depth, good = projected(pos, camera, image_w, image_h)
-            if good.any():
-                np.minimum.at(zmin, idx[good], depth[good])
-        owner_lo = np.full(image_w * image_h, MAX_FACES, dtype=np.int32)
-        owner_hi = np.full(image_w * image_h, -1, dtype=np.int32)
         tolerance = max(1.e-5, float(camera[12]) * 1.e-4)
-        for begin in range(0, len(faces), 48):
-            _, pos, owner = samples_in_face_chunk(
-                begin, min(begin + 48, len(faces)), all_surfaces=True
-            )
-            if len(owner) == 0:
-                continue
-            idx, depth, good = projected(pos, camera, image_w, image_h)
-            near = good & (depth <= zmin[idx] + tolerance)
-            if near.any():
-                np.minimum.at(owner_lo, idx[near], owner[near])
-                np.maximum.at(owner_hi, idx[near], owner[near])
+        cached=(_visibility_cache.views.get(v) if _visibility_cache is not None else None)
+        if cached is not None:
+            zmin,unique_owner=cached
+            _visibility_cache.hit_count+=1
+        else:
+            zmin = np.full(image_w * image_h, np.inf, dtype=np.float64)
+            for begin in range(0, len(all_faces), 48):
+                atlas, pos, owner = samples_in_face_chunk(
+                    begin, min(begin + 48, len(all_faces)), all_surfaces=True
+                )
+                if len(atlas) == 0:
+                    continue
+                idx, depth, good = projected(pos, camera, image_w, image_h)
+                if good.any():
+                    np.minimum.at(zmin, idx[good], depth[good])
+            owner_lo = np.full(image_w * image_h, len(all_faces), dtype=np.int32)
+            owner_hi = np.full(image_w * image_h, -1, dtype=np.int32)
+            for begin in range(0, len(all_faces), 48):
+                _, pos, owner = samples_in_face_chunk(
+                    begin, min(begin + 48, len(all_faces)), all_surfaces=True
+                )
+                if len(owner) == 0:
+                    continue
+                idx, depth, good = projected(pos, camera, image_w, image_h)
+                near = good & (depth <= zmin[idx] + tolerance)
+                if near.any():
+                    np.minimum.at(owner_lo, idx[near], owner[near])
+                    np.maximum.at(owner_hi, idx[near], owner[near])
+    
+            unique_owner=np.where(owner_lo==owner_hi,owner_lo,-1).astype(np.int32)
+            if _visibility_cache is not None:
+                _visibility_cache.remember(v,zmin,unique_owner)
 
         image = np.rint(rgba[v].transpose(1, 2, 0) * 255.).astype(np.uint8)
         image_flat = image.reshape(-1, 4)
-        for begin in range(0, len(faces), 48):
+        page_end = first_global_face + len(faces)
+        for begin in range(first_global_face, page_end, 48):
             atlas, pos, owner = samples_in_face_chunk(
-                begin, min(begin + 48, len(faces))
+                begin, min(begin + 48, page_end)
             )
             if not len(owner):
                 continue
             idx, depth, good = projected(pos, camera, image_w, image_h)
             visible = (
                 good & (depth <= zmin[idx] + tolerance)
-                & (owner_lo[idx] == owner_hi[idx])
-                & (owner_lo[idx] == owner)
+                & (unique_owner[idx] == owner)
             )
             occluded_samples += int((good & ~visible).sum())
             visible &= image_flat[idx, 3] >= _MIN_ALPHA

@@ -258,8 +258,10 @@ class RSSvNextStructuralTrainingBatch:
     realsas_joint_target: RealSaSJointTargetV1 | None = None
     realsas_joint_teacher_admission_key: str = ""
     # Source-native real pose / moving M* RGB/alpha render (LOSS ONLY).
-    product_mstar_pose_render_target: NativeMstarPoseRasterTargetV1 | None = None
-    product_mstar_pose_render_admission_key: str = ""
+    # A tuple of 2–4 independently registered native poses shares one
+    # canonical appearance/gradient graph. Single-target ABI stays valid.
+    product_mstar_pose_render_target: NativeMstarPoseRasterTargetV1 | tuple[NativeMstarPoseRasterTargetV1, ...] | None = None
+    product_mstar_pose_render_admission_key: str | tuple[str, ...] = ""
     product_native_layer_clearance_teacher: SourceNativeLayerClearanceTeacherV1 | None = None
     product_native_layer_clearance_admission_key: str = ""
     product_native_control_intervention_teacher: SourceNativeControlInterventionTeacherV1 | None = None
@@ -791,6 +793,15 @@ class RSSvNextStructuralTrainer:
             ):
                 raise ValueError("RSS_VNEXT_HUMANOID_BODY_CONTROL_BRIDGE_FROZEN")
         product_mstar_pose_raster_loss_weights.validate()
+        if (product_mstar_pose_raster_loss_weights.material_hits>0 or
+            product_mstar_pose_raster_loss_weights.use_student_layered_raster):
+            opacity_head=getattr(model,"graphics_material_opacity",None)
+            if (not model.cfg.surface_material_opacity_enabled
+                or product_mstar_pose_raster_weight<=0
+                or opacity_head is None
+                or not any(p.requires_grad and id(p) in optimizer_ids
+                           for p in opacity_head.parameters())):
+                raise ValueError("RSS_MATERIAL_HIT_TRAINABLE_HEAD_REQUIRED")
         if (
             type(product_open_pin_vertex_weight) not in (int,float)
             or not math.isfinite(product_open_pin_vertex_weight)

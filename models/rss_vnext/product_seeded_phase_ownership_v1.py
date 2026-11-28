@@ -34,7 +34,7 @@ PREFIXES_SEMANTIC_GRAPHICS=(
     "semantic_evidence_to_memory.","presentation_role_head.",
     "presentation_roles_to_memory.","semantic.",
     "semantic_to_memory.","region_graph_to_memory.","relation.",
-    "graphics.","graphics_to_memory.","presentation.",
+    "graphics.","graphics_material_opacity.","graphics_to_memory.","presentation.",
     "constructed_view_renderer.","affordance.","affordance_to_memory.",
 )
 PREFIXES_MECHANICS=(

@@ -338,3 +338,199 @@ def test_semantic_role_field_requires_same_h_graphics_and_source_lineage():
             ),
             presentation_role_schema_id="role-v1",
         )
+
+
+def test_face_interior_lattice_bakes_detail_without_changing_original_samples():
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    _,mesh,samples=_source_mesh_and_samples()
+    n=16
+    logits=np.zeros((len(mesh.vertices),5),dtype=np.float32)
+    # All vertex values are zero, yet actual face-interior sample values
+    # represent a distinct continuous feature. No geometry changes.
+    values=np.array([[12*(i/n)*(j/n),0,0,0,0]
+                     for j in range(n+1) for i in range(n+1-j)],dtype=np.float32)[None]
+    args=dict(source_rgb_candidates=samples,mesh=mesh,graphics_vertex_logits=logits,
+              graphics_scene_content_sha256="a"*64)
+    old,_=compile_rss_vnext_uv_texture_atlas_v1(**args)
+    new,meta=compile_rss_vnext_uv_texture_atlas_v1(
+        **args,surface_appearance_logits=values,surface_appearance_subdivision=n)
+    a,_=reopen_rss_vnext_uv_texture_atlas_v1(old)
+    b,_=reopen_rss_vnext_uv_texture_atlas_v1(new)
+    for key in ("texture_rgba_u8","texture_source_sample_mask_u8",
+                "source_view_conflict_u8","face_vertex_uv_f32"):
+        np.testing.assert_array_equal(a[key],b[key])
+    mask=b["neural_rgb_candidate_mask_u8"]==1
+    assert a["neural_rgb_candidate_rgba_u8"][mask,0].max()==128
+    assert b["neural_rgb_candidate_rgba_u8"][mask,0].max()>200
+    assert meta["surface_appearance_source_authority"] is False
+    paged,pmeta=compile_product_uv_candidate_v1(
+        **args,paged=True,surface_appearance_logits=values,surface_appearance_subdivision=n)
+    plan,pages,summary=reopen_product_uv_pages_v1(paged)
+    assert pmeta==summary and summary["surface_appearance_logits_sha256"]==meta["surface_appearance_logits_sha256"]
+    native,_=encode_product_native_uv_v1(
+        uv_atlas_cas=paged,canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")
+    forged=dict(b)
+    invalid={**meta,"surface_appearance_source_authority":True}
+    forged["manifest_utf8"]=np.frombuffer(json.dumps(invalid).encode(),dtype=np.uint8)
+    with pytest.raises(RuntimeError,match="SURFACE_APPEARANCE_MANIFEST"):
+        reopen_rss_vnext_uv_texture_atlas_v1(_archive(forged))
+
+
+def test_flat_uv_compaction_protects_source_generated_and_nonconstant_faces():
+    from compiler.rss_vnext.workers.rss_vnext_uv_flat_compaction_v1 import (
+        compact_flat_inferred_page_v1,validate_compacted_page_v1,_triangle,_uv)
+    # Six baseline charts: source, generated, varying inferred, flat,
+    # empty, flat. Full-resolution charts must be copied, not rebaked.
+    w,h=96,64
+    charts=np.array([(i%3*32,i//3*32,32,32) for i in range(6)],dtype=np.int32)
+    arrays={
+        "face_chart_xywh_i32":charts,"face_vertex_uv_f32":_uv(charts,w,h),
+        "texture_rgba_u8":np.zeros((2,h,w,4),np.uint8),
+        "texture_source_sample_mask_u8":np.zeros((2,h,w),np.uint8),
+        "source_view_conflict_u8":np.zeros((h,w),np.uint8),
+        "neural_rgb_candidate_rgba_u8":np.zeros((h,w,4),np.uint8),
+        "neural_rgb_candidate_mask_u8":np.zeros((h,w),np.uint8),
+        "neural_rgb_log_uncertainty_f16":np.zeros((h,w),np.float16),
+        "generated_rgb_candidate_rgba_u8":np.zeros((h,w,4),np.uint8),
+        "generated_rgb_candidate_mask_u8":np.zeros((h,w),np.uint8),
+        "generated_rgb_candidate_confidence_u8":np.zeros((h,w),np.uint8),
+        "generated_rgb_candidate_view_u8":np.full((h,w),255,np.uint8),
+    }
+    tri=_triangle(32)
+    for i in (0,1,2,3,5):
+        x,y,_,_=charts[i]
+        arrays["neural_rgb_candidate_mask_u8"][y:y+32,x:x+32][tri]=1
+        arrays["neural_rgb_candidate_rgba_u8"][y:y+32,x:x+32][tri]=[10,20,30,255]
+    arrays["texture_source_sample_mask_u8"][0,2,2]=1
+    arrays["texture_rgba_u8"][0,2,2]=[0,0,0,255]
+    arrays["generated_rgb_candidate_mask_u8"][2,34]=1
+    arrays["generated_rgb_candidate_rgba_u8"][2,34]=[255,0,0,255]
+    arrays["generated_rgb_candidate_confidence_u8"][2,34]=255
+    arrays["generated_rgb_candidate_view_u8"][2,34]=0
+    arrays["neural_rgb_candidate_rgba_u8"][2,66]=[255,0,0,255]
+    meta={"face_tile_size":32,"page_plan_sha256":"a"*64,"atlas_size":[w,h]}
+    packed,receipt=compact_flat_inferred_page_v1(arrays,meta)
+    assert receipt["adaptive_reduced_face_count"]==3
+    assert receipt["adaptive_saved_texels"]>0
+    assert packed["face_chart_xywh_i32"][:,2].tolist()==[32,32,32,16,16,16]
+    for face in range(3):
+        x,y,s,_=charts[face]
+        xx,yy,ss,_=packed["face_chart_xywh_i32"][face]
+        for k in ("texture_rgba_u8","texture_source_sample_mask_u8",
+                  "generated_rgb_candidate_rgba_u8","generated_rgb_candidate_view_u8",
+                  "neural_rgb_candidate_rgba_u8","neural_rgb_candidate_mask_u8"):
+            a,b=arrays[k],packed[k]
+            if k.startswith("texture_"):
+                np.testing.assert_array_equal(a[:,y:y+s,x:x+s],b[:,yy:yy+ss,xx:xx+ss])
+            else:
+                np.testing.assert_array_equal(a[y:y+s,x:x+s],b[yy:yy+ss,xx:xx+ss])
+    x,y,_,_=packed["face_chart_xywh_i32"][3]
+    forged=dict(packed)
+    forged["texture_source_sample_mask_u8"]=packed["texture_source_sample_mask_u8"].copy()
+    forged["texture_source_sample_mask_u8"][0,y+2,x+2]=1
+    with pytest.raises(RuntimeError,match="LAYOUT_OR_EVIDENCE"):
+        validate_compacted_page_v1(forged,receipt)
+    with pytest.raises(RuntimeError,match="MANIFEST"):
+        validate_compacted_page_v1(packed,{**receipt,"adaptive_source_quality_qualified":True})
+
+
+def test_explicit_surface_material_opacity_bakes_without_reinterpreting_density_or_source_alpha():
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    _,mesh,samples=_source_mesh_and_samples()
+    n=16
+    logits=np.zeros((len(mesh.vertices),5),dtype=np.float32)
+    values=np.zeros((len(mesh.faces),(n+1)*(n+2)//2,5),dtype=np.float32)
+    # Density may be extreme without changing surface alpha.
+    values[...,3]=-20.
+    args=dict(source_rgb_candidates=samples,mesh=mesh,graphics_vertex_logits=logits,
+              graphics_scene_content_sha256="a"*64,surface_appearance_logits=values,
+              surface_appearance_subdivision=n)
+    base,_=compile_rss_vnext_uv_texture_atlas_v1(**args)
+    material=np.zeros(values.shape[:2],dtype=np.float32)
+    output,meta=compile_rss_vnext_uv_texture_atlas_v1(
+        **args,surface_material_opacity_logits=material)
+    a,_=reopen_rss_vnext_uv_texture_atlas_v1(base)
+    b,_=reopen_rss_vnext_uv_texture_atlas_v1(output)
+    for key in ("texture_rgba_u8","texture_source_sample_mask_u8",
+                "source_view_conflict_u8","face_vertex_uv_f32"):
+        np.testing.assert_array_equal(a[key],b[key])
+    mask=b["neural_rgb_candidate_mask_u8"]==1
+    assert mask.any()
+    assert np.all(a["neural_rgb_candidate_rgba_u8"][mask,3]==255)
+    assert np.all(b["neural_rgb_candidate_rgba_u8"][mask,3]==128)
+    assert meta["surface_material_opacity_source_authority"] is False
+    assert meta["surface_material_opacity_inferred_layer_only"] is True
+    pages,pmeta=compile_product_uv_candidate_v1(
+        **args,paged=True,surface_material_opacity_logits=material)
+    _,_,summary=reopen_product_uv_pages_v1(pages)
+    assert summary==pmeta
+    assert summary["surface_material_opacity_logits_sha256"]==meta["surface_material_opacity_logits_sha256"]
+    native,_=encode_product_native_uv_v1(
+        uv_atlas_cas=pages,canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")
+    with pytest.raises(RuntimeError,match="MATERIAL_OPACITY_ABI"):
+        compile_rss_vnext_uv_texture_atlas_v1(**args,surface_material_opacity_logits=material[:,:-1])
+
+
+def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
+    from compiler.realsas_compiler_core.canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    from compiler.rss_vnext.workers.rss_vnext_uv_detail_allocation_v1 import (
+        allocate_detail_page_v1,validate_detail_page_v1)
+    source,base,_=_source_mesh_and_samples()
+    verts=[];faces=[];edges=[]
+    for k in range(64):
+        clone={v.canonical_mesh_vertex_id:f"detail_{k}_"+v.canonical_mesh_vertex_id
+               for v in base.vertices}
+        verts.extend(replace(v,canonical_mesh_vertex_id=clone[v.canonical_mesh_vertex_id],
+                             source_candidate_vertex_id=f"detail_{k}_"+v.source_candidate_vertex_id)
+                     for v in base.vertices)
+        faces.extend(tuple(clone[i] for i in f) for f in base.faces)
+        edges.extend(tuple(clone[i] for i in e) for e in base.edges)
+    mesh=replace(base,vertices=tuple(verts),faces=tuple(faces),edges=tuple(edges))
+    mesh=replace(mesh,mesh_lineage_hash=canonical_mesh_lineage_hash_v1(mesh))
+    samples,_=build_raw_source_rgb_image_plane_candidates_v1(source=source,mesh=mesh)
+    n=16
+    field=np.zeros((64,153,5),np.float32)
+    field[0,:,0]=[4*(-1)**(i+j) for j in range(n+1) for i in range(n+1-j)]
+    # A second varying field will be explicitly protected below.
+    field[1,:,0]=field[0,:,0]
+    kwargs=dict(mesh=mesh,source_rgb_candidates=samples,
+                graphics_vertex_logits=np.zeros((len(mesh.vertices),5),np.float32),
+                graphics_scene_content_sha256="e"*64,
+                surface_appearance_logits=field,surface_appearance_subdivision=n,paged=True)
+    baseline,_=compile_product_uv_candidate_v1(**kwargs)
+    plan,pages,_=reopen_product_uv_pages_v1(baseline)
+    old,meta=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
+    assert not old["texture_source_sample_mask_u8"].any()
+    candidate,summary=compile_product_uv_candidate_v1(**kwargs,adaptive_detail=True)
+    assert compile_product_uv_candidate_v1(**kwargs,adaptive_detail=True)==(candidate,summary)
+    _,packed_pages,reopened=reopen_product_uv_pages_v1(candidate)
+    packed,pm=reopen_rss_vnext_uv_texture_atlas_v1(packed_pages[0])
+    assert summary==reopened
+    assert pm["detail_upgraded_face_count"]==2
+    assert pm["adaptive_reduced_face_count"]==62
+    assert pm["detail_accepted_residual_after_sum"]<.8*pm["detail_accepted_residual_before_sum"]
+    assert pm["adaptive_saved_texels"]>=0
+    assert packed["face_chart_xywh_i32"][:,2].tolist()==[64,64]+[16]*62
+    native,_=encode_product_native_uv_v1(uv_atlas_cas=candidate,
+                                         canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")
+    # Protected observed chart must remain an exact 32px copy even when
+    # its H residual is high. Independent replay owns the residual claim.
+    x,y,s,_=old["face_chart_xywh_i32"][1]
+    old["texture_source_sample_mask_u8"][0,y+2,x+2]=1
+    old["texture_rgba_u8"][0,y+2,x+2]=[10,20,30,255]
+    out,receipt=allocate_detail_page_v1(old,meta,field,n)
+    xx,yy,ss,_=out["face_chart_xywh_i32"][1]
+    assert ss==32
+    np.testing.assert_array_equal(out["texture_rgba_u8"][:,yy:yy+ss,xx:xx+ss],
+                                  old["texture_rgba_u8"][:,y:y+s,x:x+s])
+    assert receipt["detail_upgraded_face_count"]==1
+    with pytest.raises(RuntimeError,match="UV_DETAIL_LAYOUT_OR_EVIDENCE"):
+        validate_detail_page_v1(out,{**receipt,"detail_accepted_residual_after_sum":
+                                    receipt["detail_accepted_residual_before_sum"]})

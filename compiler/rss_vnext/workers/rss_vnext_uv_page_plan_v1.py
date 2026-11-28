@@ -17,6 +17,7 @@ SCHEMA = "RealSaS.RSSvNext.CanonicalUVPagePlan.v1"
 MAX_PAGE_DIMENSION = 2048
 MAX_PAGE_FACES = 4096
 MAX_PAGES = 64
+MAX_GLOBAL_PREVIEW_FACES = 65536
 DEFAULT_FACE_TILE = 32
 DEFAULT_GUTTER = 2
 
@@ -125,6 +126,25 @@ def plan_canonical_uv_pages_v1(
         page_count=len(pages), pages=tuple(pages),
         plan_sha256=_hash_payload(unsigned),
     )
+
+
+def preview_uv_decoded_lower_bound_v1(plan: CanonicalUVPagePlanV1, *,
+                                       generated: bool, adaptive: bool) -> int:
+    """Conservative native preview byte lower bound, never a fit guarantee.
+
+    RSUVT001/2 has 18 bytes per texel; RSUVT003 adds seven. The current
+    adaptive policies cannot use less than a nonoverlapping 16px chart.
+    Ignore optional role bytes and headers: the actual transport must
+    still check its exact encoded size after baking.
+    """
+    qualify_canonical_uv_page_plan_v1(plan)
+    if type(generated) is not bool or type(adaptive) is not bool:
+        raise ValueError("RSS_UV_PREVIEW_CAPACITY_POLICY")
+    if adaptive and any(p.face_tile_px!=32 for p in plan.pages):
+        raise ValueError("RSS_UV_PREVIEW_CAPACITY_POLICY")
+    texels=sum(p.face_count*16*16 if adaptive else
+               p.atlas_width_px*p.atlas_height_px for p in plan.pages)
+    return texels*(25 if generated else 18)+24*plan.global_face_count
 
 
 def qualify_canonical_uv_page_plan_v1(plan: CanonicalUVPagePlanV1) -> None:

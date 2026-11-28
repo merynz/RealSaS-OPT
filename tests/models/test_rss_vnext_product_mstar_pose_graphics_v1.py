@@ -10,7 +10,7 @@ import torch
 from models.rss_vnext.product_mstar_pose_graphics_v1 import (
     NativeMstarPoseRasterTargetV1, NativeMstarPoseRasterWeightsV1,
     qualified_product_mstar_pose_loss_v1, render_posed_indexed_mstar_v1,
-    SCHEMA, VISIBLE_POLICY,
+    SCHEMA, VISIBLE_POLICY, masked_presentation_edge_loss_v1,
 )
 from models.rss_vnext.training_engine import source_surface_tensor_sha256
 from models.rss_vnext.realsas_virtual_camera_policy_v1 import (
@@ -94,8 +94,13 @@ def test_posed_mstar_raster_backpropagates_to_geometry_and_graphics(
     assert bool(torch.any(model.graphics[-1].weight.grad.abs() > 0))
 
 
-def _admitted_case(monkeypatch):
+def _admitted_case(monkeypatch, *, material=False):
     model, batch, state, rest, faces, cameras = _pose_case(monkeypatch)
+    if material:
+        model.cfg=replace(model.cfg,surface_material_opacity_enabled=True)
+        model.graphics_material_opacity=torch.nn.Linear(state.local_features.shape[-1],1)
+        torch.nn.init.zeros_(model.graphics_material_opacity.weight)
+        torch.nn.init.zeros_(model.graphics_material_opacity.bias)
     num_pixels = 16 * 16
     target = NativeMstarPoseRasterTargetV1(
         pose_index=0, cameras=cameras,
@@ -165,13 +170,14 @@ def _admitted_case(monkeypatch):
             "source_truth_is_loss_only": True,
         }
     }
-    def run(*, t=target, reg=registry, p=pose, n=native):
+    def run(*, t=target, reg=registry, p=pose, n=native,
+            weights=NativeMstarPoseRasterWeightsV1(),keys="valid-pose-raster"):
         return qualified_product_mstar_pose_loss_v1(
             model=model, state=state, mesh=mesh,
             predicted_posed_xyz=p, batch=b, seeded_teacher=n,
-            target=t, admission_key="valid-pose-raster",
+            target=t, admission_key=keys,
             trusted_registry=reg, dataset_manifest_sha256="f"*64,
-            loss_weights=NativeMstarPoseRasterWeightsV1(),
+            loss_weights=weights,
             tensor_digest=dig,
             axis_sequence_digest=lambda seq:"b"*64,
             seeded_mstar_address_digest=lambda seed:"a"*64,
@@ -280,3 +286,250 @@ def test_2d_mstar_color_and_role_interpolation_matches_compiler_vertex_logit_abi
     torch.testing.assert_close(
         renderer.roles, role_expect, rtol=1e-5, atol=1e-6,
     )
+
+
+def test_masked_edge_loss_is_camera_local_and_does_not_supervise_unknown():
+    # Two 2x2 cameras: a white/black inter-view boundary is NOT an edge.
+    pred = torch.zeros(1,8,1,requires_grad=True)
+    ref = torch.tensor([[[0.],[0.],[0.],[0.],[1.],[1.],[1.],[1.]]])
+    mask = torch.ones(1,8,dtype=torch.bool)
+    assert masked_presentation_edge_loss_v1(pred,ref,mask,height=2,width=2).item()==0.
+    ref = ref.clone()
+    ref[0,1,0]=1.
+    loss=masked_presentation_edge_loss_v1(pred,ref,mask,height=2,width=2)
+    assert loss.item()>0.
+    loss.backward()
+    assert pred.grad[0,1].abs().item()>0.
+    mask[0,1]=False
+    assert masked_presentation_edge_loss_v1(pred,ref,mask,height=2,width=2).item()==0.
+    with pytest.raises(ValueError,match="NO_QUALIFIED_PAIR"):
+        masked_presentation_edge_loss_v1(
+            pred,ref,torch.zeros_like(mask),height=2,width=2)
+
+
+def test_admitted_pose_raster_edge_terms_participate_in_existing_objective(monkeypatch):
+    run, _, _, _, mesh = _admitted_case(monkeypatch)
+    weights=NativeMstarPoseRasterWeightsV1(rgb_edge=.25,alpha_edge=.5)
+    loss,parts,pixels=run(weights=weights)
+    assert set(parts)=={"rgb","alpha","rgb_edge","alpha_edge"}
+    assert pixels==256
+    torch.testing.assert_close(loss,parts["rgb"]+parts["alpha"]+
+                               .25*parts["rgb_edge"]+.5*parts["alpha_edge"])
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+
+
+def test_surface_appearance_interior_query_and_compiler_bake_weights_agree():
+    import numpy as np
+    from models.rss_vnext.surface_appearance_lattice_v1 import (
+        query_surface_appearance_lattice_v1, interpolate_surface_appearance_lattice_v1,
+        lattice_subdivision_v1, MAX_QUERIES, CHUNK)
+    from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _lattice_texel_weights_v1
+    class Iris:
+        def query(self,scene,xyz):
+            assert xyz.shape[1]<=CHUNK
+            return {"H":xyz}
+    class Graphics(torch.nn.Module):
+        def forward(self,h):
+            # A face interior has distinct color not recoverable from vertices.
+            red=12*h[...,0]*h[...,1]
+            return torch.stack((red,red*0,red*0,red*0,red*0),dim=-1)
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]],requires_grad=True)
+    faces=torch.tensor([[0,1,2]],dtype=torch.long)
+    n,lattice=query_surface_appearance_lattice_v1(
+        rest_xyz=xyz,faces=faces,scene_triplanes=torch.zeros(1,3,1,1,1),
+        iris=Iris(),graphics_head=Graphics())
+    bary=torch.tensor([[1.,0.,0.],[0.,1.,0.],[0.,0.,1.],[.5,.25,.25],
+                       [.21,.36,.43],[0.,.13,.87]],requires_grad=True)
+    sample=interpolate_surface_appearance_lattice_v1(
+        lattice,n,torch.zeros(len(bary),dtype=torch.long),bary)
+    assert torch.equal(sample[:3],torch.zeros_like(sample[:3]))
+    assert sample[3,0].item()==.75
+    idx,weights=_lattice_texel_weights_v1(n,bary.detach().numpy())
+    expected=np.einsum("...k,...kc->...c",weights,lattice.detach().numpy()[0,idx])
+    np.testing.assert_allclose(sample.detach().numpy(),expected,atol=2.e-6)
+    sample[3:,0].sum().backward()
+    assert xyz.grad.abs().sum()>0 and bary.grad.abs().sum()>0
+    for count in (1,4096,32768):
+        k=lattice_subdivision_v1(count)
+        assert count*(k+1)*(k+2)//2<=MAX_QUERIES
+
+
+def test_qualified_pose_objective_can_train_continuous_surface_appearance(monkeypatch):
+    run,_,_,_,mesh=_admitted_case(monkeypatch)
+    loss,parts,pixels=run(weights=NativeMstarPoseRasterWeightsV1(
+        use_surface_appearance_lattice=True,rgb_edge=.1,alpha_edge=.1))
+    assert pixels==256 and torch.isfinite(loss)
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+
+
+def test_admitted_multi_pose_group_reuses_canonical_field_and_keeps_each_pose_bound(monkeypatch):
+    import models.rss_vnext.surface_appearance_lattice_v1 as appearance
+    run,target,registry,native,mesh=_admitted_case(monkeypatch)
+    n=SimpleNamespace(**vars(native))
+    n.source_pose_matrices=native.source_pose_matrices.repeat(1,2,1,1,1)
+    n.source_pose_mask=native.source_pose_mask.repeat(1,2,1)
+    other=replace(target,pose_index=1,rgb_white=target.rgb_white*.8)
+    dig=source_surface_tensor_sha256
+    first=dict(registry["valid-pose-raster"],
+               source_pose_matrices_sha256=dig(n.source_pose_matrices),
+               source_pose_mask_sha256=dig(n.source_pose_mask))
+    second=dict(first,pose_index=1,target_rgb_white_sha256=dig(other.rgb_white))
+    reg={"valid-pose-raster":first,"second":second}
+    p=torch.stack((mesh.rest_vertices_iris,
+                   mesh.rest_vertices_iris+torch.tensor([.02,0.,.01])),dim=1)
+    weights=NativeMstarPoseRasterWeightsV1(use_surface_appearance_lattice=True)
+    one,parts1,_=run(t=target,reg=reg,p=p,n=n,weights=weights)
+    two,parts2,_=run(t=other,keys="second",reg=reg,p=p,n=n,weights=weights)
+    actual=appearance.query_surface_appearance_lattice_v1
+    calls=[]
+    def counted(**kwargs):
+        calls.append(1)
+        return actual(**kwargs)
+    monkeypatch.setattr(appearance,"query_surface_appearance_lattice_v1",counted)
+    group,parts,pixels=run(t=(target,other),keys=("valid-pose-raster","second"),
+                           reg=reg,p=p,n=n,weights=weights)
+    assert len(calls)==1 and pixels==512
+    torch.testing.assert_close(group,(one+two)/2)
+    for key in parts:
+        torch.testing.assert_close(parts[key],(parts1[key]+parts2[key])/2)
+    group.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+    with pytest.raises(ValueError,match="POSE_GROUP_DOMAIN"):
+        run(t=(target,target),keys=("valid-pose-raster","second"),reg=reg,p=p,n=n)
+    with pytest.raises(ValueError,match="SOURCE_RECEIPT_DRIFT"):
+        run(t=(target,replace(other,rgb_white=other.rgb_white*.5)),
+            keys=("valid-pose-raster","second"),reg=reg,p=p,n=n)
+
+
+def test_qualified_material_hits_have_separate_opacity_and_composite_gradients(monkeypatch):
+    from models.rss_vnext.surface_material_opacity_v1 import (
+        SourceMaterialHitTeacherV1,composite_material_hits_v1)
+    rgb=torch.tensor([[[[1.,0.,0.],[0.,0.,1.]]]])
+    alpha=torch.tensor([[[.5,1.]]],requires_grad=True)
+    valid=torch.ones(1,1,2,dtype=torch.bool)
+    white,coverage=composite_material_hits_v1(rgb,alpha,valid)
+    torch.testing.assert_close(white,torch.tensor([[[.5,0.,.5]]]))
+    torch.testing.assert_close(coverage,torch.ones(1,1,1))
+    white[...,0].sum().backward()
+    assert alpha.grad[0,0,0].item()>0
+    # Explicit independently admitted source material sample data is loss-only.
+    run,target,registry,native,mesh=_admitted_case(monkeypatch,material=True)
+    teacher=SourceMaterialHitTeacherV1(
+        rest_xyz=mesh.rest_vertices_iris.detach()[:,:2].reshape(1,1,2,3),
+        depth=torch.tensor([[[1.,2.]]]),rgb=rgb,opacity=alpha.detach(),
+        valid=valid,qualified=torch.ones(1,1,dtype=torch.bool),
+        rgb_white=white.detach(),alpha=coverage.detach(),
+        source_material_binding_sha256="a"*64)
+    t=replace(target,material_hit_teacher=teacher)
+    reg={"valid-pose-raster":{**registry["valid-pose-raster"],
+                             **teacher.receipt_fields(source_surface_tensor_sha256)}}
+    w=NativeMstarPoseRasterWeightsV1(material_hits=.5)
+    loss,parts,pixels=run(t=t,reg=reg,weights=w)
+    assert pixels==256 and parts["material_hits"].item()>0
+    torch.testing.assert_close(loss,parts["rgb"]+parts["alpha"]+.5*parts["material_hits"])
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    with pytest.raises(ValueError,match="MATERIAL_HIT_RECEIPT_DRIFT"):
+        run(t=t,weights=w)
+    with pytest.raises(ValueError,match="EXPLICIT_POLICY_REQUIRED"):
+        run(t=t,reg=reg)
+    with pytest.raises(ValueError,match="SOURCE_COMPOSITE_DRIFT"):
+        run(t=replace(t,material_hit_teacher=replace(teacher,rgb_white=white.detach()*0)),
+            reg=reg,weights=w)
+    with pytest.raises(ValueError,match="DEPTH_ORDER"):
+        run(t=replace(t,material_hit_teacher=replace(teacher,depth=torch.tensor([[[2.,1.]]]))),
+            reg=reg,weights=w)
+
+
+def test_student_layered_raster_uses_student_depth_and_both_material_gradients():
+    from models.rss_vnext.student_layered_raster_v1 import layered_student_rgba_v1
+    clip=torch.tensor([[[-.8,-.8,-.3,1.],[.8,-.8,-.3,1.],[-.8,.8,-.3,1.],
+                        [-.8,-.8,.3,1.],[.8,-.8,.3,1.],[-.8,.8,.3,1.]]],
+                      requires_grad=True)
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    field=torch.tensor([[[12.,-12.,-12.,0.,0.]]*6,
+                        [[-12.,-12.,12.,0.,0.]]*6],requires_grad=True)
+    opacity=torch.zeros(2,6,requires_grad=True)
+    def render(p,**kw):
+        return layered_student_rgba_v1(clip=p,faces=faces,lattice=field,
+            opacity=opacity,subdivision=2,height=16,width=16,**kw)
+    white,alpha=render(clip)
+    torch.testing.assert_close(white[4,4],torch.tensor([.75,.25,.5]),atol=1e-5,rtol=0)
+    torch.testing.assert_close(alpha[4,4],torch.tensor([.75]))
+    swapped=clip.detach().clone();swapped[...,2]*=-1
+    other,_=render(swapped)
+    torch.testing.assert_close(other[4,4],torch.tensor([.5,.25,.75]),atol=1e-5,rtol=0)
+    (white[4,4].sum()+alpha[4,4].sum()).backward()
+    assert (field.grad.abs().sum((1,2))>0).all()
+    assert (opacity.grad.abs().sum(1)>0).all()
+    with pytest.raises(RuntimeError,match="HIT_OVERFLOW"):
+        render(clip,max_layers=1)
+
+
+def test_student_layered_shared_triangle_edge_is_not_double_coverage():
+    from models.rss_vnext.student_layered_raster_v1 import layered_student_rgba_v1
+    clip=torch.tensor([[[-1.,-1.,0.,1.],[1.,-1.,0.,1.],[1.,1.,0.,1.],[-1.,1.,0.,1.]]])
+    faces=torch.tensor([[0,1,2],[0,2,3]])
+    rgb,alpha=layered_student_rgba_v1(clip=clip,faces=faces,
+        lattice=torch.zeros(2,6,5),opacity=torch.zeros(2,6),subdivision=2,
+        height=8,width=8,samples=2,max_layers=1)
+    torch.testing.assert_close(alpha,torch.full_like(alpha,.5))
+    torch.testing.assert_close(rgb,torch.full_like(rgb,.75))
+
+
+def test_admitted_layered_student_objective_is_distinct_from_opaque_truth(monkeypatch):
+    from models.rss_vnext.product_mstar_pose_graphics_v1 import LAYERED_VISIBLE_POLICY
+    run,target,registry,native,mesh=_admitted_case(monkeypatch,material=True)
+    t=replace(target,visibility_policy=LAYERED_VISIBLE_POLICY)
+    weights=NativeMstarPoseRasterWeightsV1(use_surface_appearance_lattice=True,
+                                         use_student_layered_raster=True)
+    reg={"valid-pose-raster":{**registry["valid-pose-raster"],
+        "source_visibility_authority":LAYERED_VISIBLE_POLICY,
+        "source_material_opacity_policy":"INDEPENDENT_MATERIAL_ALPHA_NOT_COVERAGE",
+        "source_layered_composite_complete_on_qualified_masks":True,
+        "source_layered_color_space":"STRAIGHT_RGB_WHITE_MATTE_V1",
+        "source_layered_depth_order":"PHYSICAL_DEPTH_ONLY",
+        "source_layered_no_truncated_or_unknown_hits":True}}
+    loss,parts,pixels=run(t=t,reg=reg,weights=weights)
+    assert pixels==256 and set(parts)=={"rgb","alpha"} and torch.isfinite(loss)
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    assert torch.isfinite(mesh.rest_vertices_iris.grad).all()
+    with pytest.raises(ValueError,match="TARGET_POLICY_MISMATCH"):
+        run(weights=weights)
+    with pytest.raises(ValueError,match="SOURCE_RECEIPT_DRIFT"):
+        run(t=t,weights=weights)
+    with pytest.raises(ValueError,match="AMBIGUOUS_FIRST_HIT_TARGET"):
+        run(t=replace(t,depth=torch.ones_like(t.alpha),depth_mask=t.alpha_mask),
+            reg=reg,weights=weights)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(),reason="requires real CUDA device")
+def test_student_layered_compiled_cuda_matches_cpu_reference_interior_and_gradients():
+    pytest.importorskip("pytorch3d")
+    from models.rss_vnext.student_layered_raster_v1 import layered_student_rgba_v1
+    clip=torch.tensor([[[-.81,-.77,-.3,1.],[.79,-.73,-.3,1.],[-.76,.83,-.3,1.],
+                        [-.81,-.77,.3,1.],[.79,-.73,.3,1.],[-.76,.83,.3,1.]]])
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    field=torch.tensor([[[3.,-3.,-3.,0.,0.]]*6,[[-3.,-3.,3.,0.,0.]]*6])
+    field[0,1,0]=1.
+    opacity=torch.zeros(2,6)
+    def run(device):
+        p=clip.to(device).requires_grad_()
+        l=field.to(device).requires_grad_()
+        a=opacity.to(device).requires_grad_()
+        rgb,alpha=layered_student_rgba_v1(clip=p,faces=faces.to(device),lattice=l,
+                    opacity=a,subdivision=2,height=16,width=24,samples=2,max_layers=2)
+        (rgb[4,4].sum()+alpha[4,4].sum()).backward()
+        assert p.grad is not None and p.grad.abs().sum()>0
+        assert (a.grad.abs().sum(1)>0).all()
+        assert (l.grad.abs().sum((1,2))>0).all()
+        return rgb.detach().cpu(),alpha.detach().cpu()
+    cpu=run("cpu");gpu=run("cuda")
+    for a,b in zip(cpu,gpu):
+        torch.testing.assert_close(a[3:6,3:6],b[3:6,3:6],atol=1e-5,rtol=1e-5)

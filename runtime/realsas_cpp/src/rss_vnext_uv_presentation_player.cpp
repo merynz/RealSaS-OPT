@@ -1,10 +1,12 @@
+#include "rss_vnext_texture_archive_codec_v1.hpp"
 // RSS.vNext native preview consumer: immutable CAS Graphics + canonical UV
 // candidate transport + projected deformed canonical mesh -> 2D RGBA.
 //
 // The .rss packaging bridge will supply these three already-typed assets.
 // This executable never claims observed camera rays, source-occlusion truth,
 // animation quality or ProductRevision PASS.
-#include "rss_vnext_uv_presentation_v1.hpp"
+#include "rss_vnext_illustration_presentation_v1.hpp"
+#include "rss_vnext_gpu_presentation_v1.hpp"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -76,40 +78,152 @@ struct Poses {
     // All frames are computed from ONE canonical 3D mechanical pose.
     // The inner views differ only by projection, never mesh/rig/skin identity.
     std::vector<std::vector<std::vector<Projected>>> frames;
+    std::vector<std::array<double,13>> cameras;
+    std::vector<std::vector<Projected>> canonical_frames;
+    struct FrameBlock { std::uint32_t mode;std::vector<std::uint8_t> bytes; };
+    std::vector<FrameBlock> frame_blocks;
+    std::size_t block_vertices{};
+    mutable std::size_t cached_frame=std::size_t(-1);
+    mutable std::vector<Projected> cached_xyz;
+    mutable std::vector<Projected> projection;
+    bool block_storage()const{return !frame_blocks.empty();}
+    bool canonical_storage()const{return !cameras.empty();}
+    std::size_t frame_count()const{return block_storage()?frame_blocks.size():(canonical_storage()?canonical_frames.size():frames.size());}
+    std::size_t vertex_count()const{return block_storage()?block_vertices:(canonical_storage()?canonical_frames.at(0).size():frames.at(0).at(0).size());}
+    Projected project(const Projected& p,std::size_t view)const{
+        const auto& c=cameras.at(view);
+        const double x=p.x-c[0],y=p.y-c[1],z=p.z-c[2];
+        auto dot=[&](std::size_t i){return (x*c[i]+y*c[i+1])+z*c[i+2];};
+        Projected q{(dot(3)/c[12]+1.)*.5*width,(-dot(6)/c[12]+1.)*.5*height,dot(9)};
+        if(!std::isfinite(q.x)||!std::isfinite(q.y)||!std::isfinite(q.z)||!(q.z>0.))
+            throw std::runtime_error("RSS_UV_NATIVE_POSE_PROJECTION_DOMAIN");
+        return q;
+    }
+    const std::vector<Projected>& canonical_frame(std::size_t frame)const{
+        if(!block_storage())return canonical_frames.at(frame);
+        if(cached_frame==frame)return cached_xyz;
+        cached_frame=std::size_t(-1);
+        const auto& block=frame_blocks.at(frame);
+        const std::size_t expected=block_vertices*24;
+        std::vector<std::uint8_t> expanded;
+        if(block.mode){
+            expanded.reserve(expected);
+            std::size_t pos=0;
+            while(pos<block.bytes.size()){
+                const auto tag=block.bytes[pos++];const std::size_t n=(tag&127u)+1u;
+                const std::size_t read=(tag&128u)?1u:n;
+                if(n>expected-expanded.size()||read>block.bytes.size()-pos)
+                    throw std::runtime_error("RSS_POSE_FRAME_CODEC_EXPANSION_OR_TRUNCATION");
+                if(tag&128u)expanded.insert(expanded.end(),n,block.bytes[pos]);
+                else expanded.insert(expanded.end(),block.bytes.begin()+pos,block.bytes.begin()+pos+n);
+                pos+=read;
+            }
+            if(expanded.size()!=expected)throw std::runtime_error("RSS_POSE_FRAME_CODEC_LENGTH");
+        }
+        std::vector<std::uint8_t> unshuffled;
+        if(block.mode==2){
+            unshuffled.resize(expected);
+            std::size_t pos=0;
+            for(unsigned lane=0;lane<8;++lane)
+                for(std::size_t j=lane;j<expected;j+=8)unshuffled[j]=expanded[pos++];
+        }
+        const auto& raw=block.mode==0?block.bytes:block.mode==1?expanded:unshuffled;
+        PoseReader r{raw,0};
+        cached_xyz.resize(block_vertices);
+        for(auto& vertex:cached_xyz)vertex={r.f64(),r.f64(),r.f64()};
+        if(r.cursor!=expected)throw std::runtime_error("RSS_POSE_FRAME_CODEC_LENGTH");
+        cached_frame=frame;
+        return cached_xyz;
+    }
+    const std::vector<Projected>& projected(std::size_t frame,std::size_t view)const{
+        if(!canonical_storage())return frames.at(frame).at(view);
+        const auto& source=canonical_frame(frame);
+        projection.resize(source.size());
+        for(std::size_t i=0;i<source.size();++i)projection[i]=project(source[i],view);
+        return projection;
+    }
 };
-Poses parse_poses(const std::vector<std::uint8_t>& input){
+Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_limit=4096){
     static const char legacy[8]={'R','S','P','O','S','E','0','1'};
     static const char multi[8]={'R','S','P','O','S','E','0','2'};
-    const bool eight = input.size()>=36 &&
-        std::memcmp(input.data(),multi,8)==0;
+    const bool blocked=input.size()>=36&&std::memcmp(input.data(),"RSPOSE04",8)==0;
+    const bool canonical=blocked||(input.size()>=36&&std::memcmp(input.data(),"RSPOSE03",8)==0);
+    const bool eight=canonical||(input.size()>=36&&std::memcmp(input.data(),multi,8)==0);
     if(input.size()<32 ||
        (!eight&&std::memcmp(input.data(),legacy,8)!=0))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_MAGIC");
     PoseReader r{input,8};
     const auto version=r.u32();
-    if(version!=(eight?2u:1u))
+    if(version!=(blocked?4u:(canonical?3u:(eight?2u:1u))))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_VERSION");
     const auto vertices=r.u32(),faces=r.u32(),frames=r.u32();
     Poses result;
     result.view_count = eight ? r.u32() : 1u;
     result.width=r.u32();result.height=r.u32();
     if(
-        vertices<3||vertices>65536||faces<1||faces>4096||
+        vertices<3||vertices>65536||faces<1||faces>face_limit||
         frames<1||frames>512||
         result.view_count!=(eight?8u:1u)||
         result.width<1||result.height<1||
         result.width>2048||result.height>2048
     )throw std::runtime_error("RSS_UV_NATIVE_POSE_DOMAIN");
-    const std::size_t expected=(eight?36u:32u)+
-        static_cast<std::size_t>(faces)*12u+
-        static_cast<std::size_t>(frames)*result.view_count*vertices*24u;
-    if(expected!=input.size())
+    const std::uint64_t expected=(eight?36u:32u)+
+        static_cast<std::uint64_t>(faces)*12u+
+        static_cast<std::uint64_t>(frames)*(canonical?1u:result.view_count)*vertices*24u+
+        (canonical?result.view_count*104u:0u);
+    if(blocked?(expected>256u*1024u*1024u||input.size()>64u*1024u*1024u):(expected!=input.size()))
         throw std::runtime_error("RSS_UV_NATIVE_POSE_BYTE_COUNT");
     result.faces.resize(faces);
     for(auto& face:result.faces)for(auto& vertex:face){
         vertex=r.u32();
         if(vertex>=vertices)
             throw std::runtime_error("RSS_UV_NATIVE_POSE_FACE_INDEX");
+    }
+    if(canonical){
+        if(result.width!=result.height)throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
+        result.cameras.resize(result.view_count);
+        for(auto& c:result.cameras){
+            for(auto& x:c)x=r.f64();
+            if(!(c[12]>0.))throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
+            for(unsigned i=3;i<=9;i+=3)for(unsigned j=i;j<=9;j+=3){
+                const auto dot=c[i]*c[j]+c[i+1]*c[j+1]+c[i+2]*c[j+2];
+                if(std::abs(dot-(i==j?1.:0.))>1.e-6)
+                    throw std::runtime_error("RSS_UV_NATIVE_POSE_CAMERA_DOMAIN");
+            }
+        }
+        if(blocked){
+            result.block_vertices=vertices;
+            result.frame_blocks.reserve(frames);
+            const std::size_t raw_size=std::size_t(vertices)*24;
+            for(std::uint32_t f=0;f<frames;++f){
+                const auto mode=r.u32(),size=r.u32();
+                if(mode>2||!size||size>raw_size||(mode==0&&size!=raw_size)||
+                   (mode!=0&&size>=raw_size))
+                    throw std::runtime_error("RSS_POSE_FRAME_CODEC_BLOCK");
+                r.need(size);
+                result.frame_blocks.push_back({mode,std::vector<std::uint8_t>(
+                    input.begin()+r.cursor,input.begin()+r.cursor+size)});
+                r.cursor+=size;
+                // Validate one frame at a time at admission; retain no full
+                // decoded clip. Cached XYZ is reused across yaw changes.
+                for(const auto& vertex:result.canonical_frame(f))
+                    for(std::size_t v=0;v<result.view_count;++v)(void)result.project(vertex,v);
+            }
+            if(r.cursor!=input.size())throw std::runtime_error("RSS_POSE_FRAME_CODEC_TRAILING");
+            result.cached_frame=std::size_t(-1);
+            result.cached_xyz.clear();
+            return result;
+        }
+        result.canonical_frames.resize(frames);
+        for(auto& frame:result.canonical_frames){
+            frame.resize(vertices);
+            for(auto& vertex:frame){
+                vertex={r.f64(),r.f64(),r.f64()};
+                // Validate every view without retaining eight projected copies.
+                for(std::size_t v=0;v<result.view_count;++v)(void)result.project(vertex,v);
+            }
+        }
+        return result;
     }
     result.frames.resize(frames);
     for(auto& frame:result.frames){
@@ -135,7 +249,7 @@ int parse_index(const char* text){
 // Native archive consumers must verify the same SHA-256 entry receipts as
 // Python reopen. This implementation is freestanding (the preview player is
 // compiled with g++ alone) and hashes the input without a padded byte copy.
-std::string rss_preview_sha256_hex(const std::vector<std::uint8_t>& bytes){
+template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes){
     static constexpr std::uint32_t k[64]={
         0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,
         0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
@@ -209,6 +323,9 @@ std::string rss_preview_sha256_hex(const std::vector<std::uint8_t>& bytes){
     return result;
 }
 
+std::string rss_preview_sha256_hex(const std::vector<std::uint8_t>& bytes){
+    return rss_preview_sha256_hex_impl(bytes);
+}
 using RSSPreviewEntries=std::map<std::string,std::vector<std::uint8_t>>;
 RSSPreviewEntries parse_existing_rss_archive_v1(
     const std::vector<std::uint8_t>& archive
@@ -313,6 +430,47 @@ int self_test(){
        ||rss_preview_sha256_hex({'a','b','c'})!=
            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         throw std::runtime_error("RSS_UV_PREVIEW_SHA256_SELFTEST");
+    // Exercise raw, RLE and shuffled blocks, including a partial final
+    // block, cross-block reads and streaming decoded-receipt verification.
+    {
+        using namespace realsas::rss_uv_archive_v1;
+        std::vector<std::uint8_t> raw(2*kBlock+513,0);
+        std::memcpy(raw.data(),"RSUVP001",8);
+        for(std::size_t i=8;i<kBlock;++i)raw[i]=static_cast<std::uint8_t>(i%251);
+        std::fill(raw.begin()+kBlock,raw.begin()+2*kBlock,17);
+        for(std::size_t i=2*kBlock;i<raw.size();++i)raw[i]=static_cast<std::uint8_t>((i%4)+1);
+        std::vector<std::uint8_t> encoded={'R','S','U','V','R','0','0','1'};
+        auto u32=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)encoded.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+        u32(1);u32(static_cast<std::uint32_t>(raw.size()));u32(3);
+        auto block=[&](std::uint8_t mode,const std::vector<std::uint8_t>& payload){
+            encoded.push_back(mode);u32(static_cast<std::uint32_t>(payload.size()));
+            encoded.insert(encoded.end(),payload.begin(),payload.end());
+        };
+        block(0,std::vector<std::uint8_t>(raw.begin(),raw.begin()+kBlock));
+        std::vector<std::uint8_t> runs;
+        for(std::size_t i=0;i<kBlock;i+=128){runs.push_back(255);runs.push_back(17);}
+        block(1,runs);
+        runs.clear();
+        for(unsigned lane=0;lane<4;++lane){
+            const std::size_t count=(513u+3u-lane)/4u;
+            for(std::size_t i=0;i<count;i+=128){
+                runs.push_back(static_cast<std::uint8_t>(127u+std::min<std::size_t>(128,count-i)));
+                runs.push_back(static_cast<std::uint8_t>(lane+1));
+            }
+        }
+        block(2,runs);
+        const DecodedView view(encoded);
+        if(view.size()!=raw.size()||view.copy(kBlock-7,19)!=
+           std::vector<std::uint8_t>(raw.begin()+kBlock-7,raw.begin()+kBlock+12)||
+           view.copy(2*kBlock-3,516)!=std::vector<std::uint8_t>(raw.begin()+2*kBlock-3,raw.end())||
+           rss_preview_sha256_hex_impl(view)!=rss_preview_sha256_hex(raw)||
+           decode(encoded)!=raw)
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_VIEW_SELFTEST");
+        auto malformed=encoded;malformed.push_back(0);
+        bool rejected=false;
+        try{const DecodedView bad(malformed);(void)bad;}catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_VIEW_TRAILING_SELFTEST");
+    }
     Texture tex;
     tex.width=8;tex.height=8;tex.faces=2;
     tex.mesh_hash=std::string(64,'a');
@@ -390,6 +548,285 @@ int self_test(){
     if(at(unknown_source,20,20)!=std::array<int,4>{255,0,0,255}||
        unknown_source.color_authority[20*64+20]!=2)
         throw std::runtime_error("RSS_UV_NATIVE_UNKNOWN_SOURCE_FALLBACK_TEST_FAIL");
+    // The raw renderer's old contract is unchanged. Only the explicit
+    // display policy reuses original candidates on a virtual camera.
+    auto display_policy=realsas::rss_illustration_v1::Policy{};
+    auto display=realsas::rss_illustration_v1::render(
+        graphics,tex,faces,posed(1.,2.,.5),64,64,0,display_policy);
+    if(at(display,20,20)!=std::array<int,4>{0,255,0,255}||
+       at(display,10,20)!=std::array<int,4>{0,255,0,128})
+        throw std::runtime_error("RSS_ILLUSTRATION_SOURCE_OR_AA_FAIL");
+    // Address-boundary stress, deliberately NOT a compiler-generated atlas:
+    // shared chart coordinates keep this test about index width, not texture quality.
+    constexpr std::uint32_t dense_count=65536;
+    auto u32=[](std::vector<std::uint8_t>& b,std::uint32_t v){
+        for(unsigned k=0;k<4;++k)b.push_back(static_cast<std::uint8_t>(v>>(8*k)));
+    };
+    auto digest=[&](std::vector<std::uint8_t>& b,char ch){
+        u32(b,64);b.insert(b.end(),64,static_cast<std::uint8_t>(ch));
+    };
+    auto f32=[&](std::vector<std::uint8_t>& b,float v){
+        std::uint32_t bits;std::memcpy(&bits,&v,4);u32(b,bits);
+    };
+    std::vector<std::uint8_t> dense_blob{'R','S','U','V','P','0','0','1'};
+    u32(dense_blob,1);u32(dense_blob,dense_count);u32(dense_blob,16);
+    digest(dense_blob,'a');digest(dense_blob,'b');digest(dense_blob,'c');
+    for(unsigned p=0;p<16;++p){
+        std::vector<std::uint8_t> b{'R','S','U','V','T','0','0','1'};
+        for(auto v:{1u,8u,8u,4096u,3u})u32(b,v);
+        digest(b,'a');digest(b,'d');digest(b,'c');
+        for(unsigned f=0;f<4096;++f)
+            for(const auto& uv:tex.face_uv[0])for(float v:uv)f32(b,v);
+        b.insert(b.end(),8*64+2*64,0);
+        for(unsigned i=0;i<64;++i){
+            b.push_back(p==0?255:0);b.push_back(0);
+            b.push_back(p==15?255:0);b.push_back(255);
+        }
+        b.insert(b.end(),64,1);b.insert(b.end(),64+2*64,0);
+        u32(dense_blob,p*4096);u32(dense_blob,static_cast<std::uint32_t>(b.size()));
+        dense_blob.insert(dense_blob.end(),b.begin(),b.end());
+    }
+    auto dense_tex=realsas::rss_uv_v1::parse_texture_or_pages(dense_blob);
+    if(dense_tex.faces!=dense_count||dense_tex.first_page_faces.back()!=61440u)
+        throw std::runtime_error("RSS_DENSE_PAGE_ADDRESS_DRIFT");
+    auto dense_gfx=graphics;
+    dense_gfx.face_fragment_index.assign(dense_count,0);
+    dense_gfx.face_fragment_index.back()=1;
+    std::vector<std::array<std::uint32_t,3>> dense_faces(dense_count,{{3,4,5}});
+    dense_faces.front()={{0,1,2}};
+    dense_faces.back()={{65533,65534,65535}};
+    std::vector<Projected> dense_pose(dense_count,{-100.,-100.,1.});
+    dense_pose[0]={10.,10.,2.};dense_pose[1]={54.,10.,2.};dense_pose[2]={10.,54.,2.};
+    dense_pose[65533]={10.,10.,1.};dense_pose[65534]={54.,10.,1.};dense_pose[65535]={10.,54.,1.};
+    // Check the parser with the high vertex index as well.
+    std::vector<std::uint8_t> pose_blob_dense{'R','S','P','O','S','E','0','1'};
+    for(auto v:{1u,dense_count,dense_count,1u,64u,64u})u32(pose_blob_dense,v);
+    for(const auto& f:dense_faces)for(auto v:f)u32(pose_blob_dense,v);
+    for(const auto& p:dense_pose)for(double v:{p.x,p.y,p.z}){
+        std::uint64_t bits;std::memcpy(&bits,&v,8);
+        for(unsigned k=0;k<8;++k)pose_blob_dense.push_back(static_cast<std::uint8_t>(bits>>(8*k)));
+    }
+    auto dense_parsed=parse_poses(pose_blob_dense,dense_count);
+    if(dense_parsed.faces!=dense_faces||dense_parsed.vertex_count()!=dense_count)
+        throw std::runtime_error("RSS_DENSE_POSE_ADDRESS_DRIFT");
+    auto dense_cpu=realsas::rss_illustration_v1::render(dense_gfx,dense_tex,dense_parsed.faces,
+        dense_parsed.projected(0,0),64,64,0,display_policy);
+    if(at(dense_cpu,20,20)!=std::array<int,4>{0,0,255,255})
+        throw std::runtime_error("RSS_DENSE_HIGH_FACE_VISIBILITY");
+    // Swap physical depth, preserving addresses and page order.
+    for(unsigned i:{65533u,65534u,65535u})dense_pose[i].z=3.;
+    const auto dense_back=realsas::rss_illustration_v1::render(
+        dense_gfx,dense_tex,dense_faces,dense_pose,64,64,0,display_policy);
+    if(at(dense_back,20,20)!=std::array<int,4>{255,0,0,255})
+        throw std::runtime_error("RSS_DENSE_GLOBAL_PAGE_DEPTH");
+    dense_blob[12]=1; // 65537 faces
+    bool dense_rejected=false;
+    try{(void)realsas::rss_uv_v1::parse_texture_or_pages(dense_blob);}
+    catch(const std::runtime_error& e){dense_rejected=std::string(e.what())=="RSS_UV_NATIVE_PAGED_CARDINALITY";}
+    if(!dense_rejected)throw std::runtime_error("RSS_DENSE_ADDRESS_CAP");
+    std::cout<<"RSS_DENSE_65536_ADDRESS_AND_DEPTH_PASS\n";
+#ifdef RSS_ENABLE_GL_COMPUTE
+    {
+        // Odd width exercises integer mask packing. The downstream GPU
+        // consumer samples the actual resident textures without CPU pixels.
+        realsas::rss_gpu_v1::Context context;
+        {
+            realsas::rss_gpu_v1::Session dense_session(dense_tex,dense_faces);
+            realsas::rss_gpu_v1::Metrics dense_metrics;
+            for(unsigned i:{65533u,65534u,65535u})dense_pose[i].z=1.;
+            auto front=dense_session.render(dense_gfx,dense_pose,64,64,0,display_policy,dense_metrics);
+            for(unsigned i:{65533u,65534u,65535u})dense_pose[i].z=3.;
+            auto back=dense_session.render(dense_gfx,dense_pose,64,64,0,display_policy,dense_metrics);
+            if(front.rgba!=dense_cpu.rgba||front.unknown!=dense_cpu.unknown||
+               back.rgba!=dense_back.rgba||back.unknown!=dense_back.unknown)
+                throw std::runtime_error("RSS_GPU_DENSE_PAGE_ADDRESS_PARITY");
+            std::cout<<"RSS_GPU_DENSE_65536_ADDRESS_PASS\n";
+        }
+        realsas::rss_gpu_v1::Session session(tex,faces);
+        realsas::rss_gpu_v1::Metrics metrics;
+        const auto pose=posed(1.,2.,.5);
+        const auto live=session.dispatch_resident(graphics,pose,63,65,0,display_policy,metrics);
+        if(metrics.readback_bytes!=4||!session.opaque_fast_path()||
+           !glIsTexture(live.rgba)||!glIsTexture(live.unknown))
+            throw std::runtime_error("RSS_GPU_RESIDENT_TEXTURE_HANDOFF");
+        const char* probe_source=R"GLSL(
+#version 430 core
+layout(local_size_x=1) in;
+uniform sampler2D color_tex;
+uniform usampler2D unknown_tex;
+layout(std430,binding=0) writeonly buffer Result { uint result[]; };
+void main(){
+    result[0]=packUnorm4x8(texelFetch(color_tex,ivec2(20,20),0));
+    result[1]=texelFetch(unknown_tex,ivec2(20,20),0).r;
+}
+)GLSL";
+        const auto probe=realsas::rss_gpu_v1::compile_program(probe_source);
+        GLuint buffer=0;
+        glGenBuffers(1,&buffer);glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffer);
+        glBufferData(GL_SHADER_STORAGE_BUFFER,8,nullptr,GL_DYNAMIC_READ);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,buffer);
+        glUseProgram(probe);
+        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,live.rgba);
+        glUniform1i(glGetUniformLocation(probe,"color_tex"),0);
+        glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,live.unknown);
+        glUniform1i(glGetUniformLocation(probe,"unknown_tex"),1);
+        glDispatchCompute(1,1,1);glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        std::array<std::uint32_t,2> pixel{};
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,8,pixel.data());
+        glDeleteBuffers(1,&buffer);glDeleteProgram(probe);
+        glActiveTexture(GL_TEXTURE0);
+        realsas::rss_gpu_v1::check_gl("resident consumer sample");
+        if(pixel[0]!=0xff00ff00u||pixel[1]!=0)
+            throw std::runtime_error("RSS_GPU_RESIDENT_CONSUMER_SAMPLE");
+        const auto exported=session.readback(live,metrics);
+        const auto cpu=realsas::rss_illustration_v1::render(
+            graphics,tex,faces,pose,63,65,0,display_policy);
+        if(exported.unknown!=cpu.unknown||metrics.readback_bytes!=4+63*65*5)
+            throw std::runtime_error("RSS_GPU_RESIDENT_MASK_OR_READBACK_BYTES");
+        for(std::size_t i=0;i<cpu.rgba.size();++i)
+            if(std::abs(int(cpu.rgba[i])-int(exported.rgba[i]))>1)
+                throw std::runtime_error("RSS_GPU_RESIDENT_RGBA_PARITY");
+        // The declared relation overrides only its own pair, not the
+        // whole depth order. Switching a view's relation invalidates the
+        // cache even when mesh identity and frame geometry are unchanged.
+        auto precedence=graphics;
+        precedence.views[0].precedes[2]=1;
+        const auto ordered=session.dispatch_resident(precedence,pose,63,65,0,display_policy,metrics);
+        if(!session.explicit_order_enabled()||session.opaque_fast_path()||
+           metrics.order_upload_bytes==0)
+            throw std::runtime_error("RSS_GPU_ORDER_BINDING");
+        const auto ordered_img=session.readback(ordered,metrics);
+        const auto ordered_cpu=realsas::rss_illustration_v1::render(
+            precedence,tex,faces,pose,63,65,0,display_policy);
+        if(at(ordered_img,20,20)!=std::array<int,4>{0,0,255,255}||
+           ordered_img.unknown!=ordered_cpu.unknown)
+            throw std::runtime_error("RSS_GPU_ORDER_OVERRIDE");
+        for(std::size_t i=0;i<ordered_cpu.rgba.size();++i)
+            if(std::abs(int(ordered_cpu.rgba[i])-int(ordered_img.rgba[i]))>1)
+                throw std::runtime_error("RSS_GPU_ORDER_RGBA_PARITY");
+        const auto repeated=session.dispatch_resident(precedence,pose,63,65,0,display_policy,metrics);
+        if(metrics.order_upload_bytes!=0)throw std::runtime_error("RSS_GPU_ORDER_CACHE");
+        const auto physical=session.dispatch_resident(graphics,pose,63,65,0,display_policy,metrics);
+        if(session.explicit_order_enabled()||!session.opaque_fast_path()||metrics.order_upload_bytes!=0||
+           at(session.readback(physical,metrics),20,20)!=std::array<int,4>{0,255,0,255})
+            throw std::runtime_error("RSS_GPU_ORDER_PHYSICAL_RESTORE");
+        // Even an opaque foreground must not hide a cycle in a hit stack.
+        auto invalid=precedence;invalid.views[0].precedes[1]=1;
+        bool refused=false;
+        try{session.dispatch_resident(invalid,pose,63,65,0,display_policy,metrics);}
+        catch(const std::runtime_error& e){refused=std::string(e.what())=="RSS_GPU_PIXEL_ORDER_CYCLE";}
+        if(!refused)throw std::runtime_error("RSS_GPU_RESIDENT_PRECEDENCE_GUARD");
+        bool expired=false;
+        try{session.validate_resident(physical);}
+        catch(const std::runtime_error&){expired=true;}
+        if(!expired)throw std::runtime_error("RSS_GPU_RESIDENT_ERROR_INVALIDATION");
+        // A third, incomparable hit at depth 2 must beat the eligible blue
+        // hit at depth 3, although blue is constrained ahead of green at 1.
+        auto three=tex;three.faces=3;
+        three.face_uv.push_back({{{.1875f,.6875f},{.4375f,.6875f},{.1875f,.9375f}}});
+        for(unsigned y=5;y<8;++y)for(unsigned x=1;x<=3;++x){
+            const auto p=y*8+x;three.source_mask[p]=0;
+            three.inferred_mask[p]=1;
+            three.inferred_rgba[4*p]=255;three.inferred_rgba[4*p+1]=255;
+            three.inferred_rgba[4*p+2]=0;three.inferred_rgba[4*p+3]=255;
+        }
+        auto three_faces=faces;three_faces.push_back({6,7,8});
+        auto three_pose=posed(1.,3.,.5);
+        three_pose.insert(three_pose.end(),{{10.5,10.,2.},{54.5,10.,2.},{10.5,54.,2.}});
+        auto three_graphics=graphics;
+        three_graphics.face_fragment_index={0,1,2};
+        three_graphics.fragment_ids={"green","blue","yellow"};
+        for(auto& v:three_graphics.views){
+            v.visible_fragment={1,1,1};v.topological_order={1,0,2};
+            v.precedes.assign(9,0);v.precedes[3]=1;
+        }
+        realsas::rss_gpu_v1::Session three_session(three,three_faces);
+        const auto third=three_session.dispatch_resident(three_graphics,three_pose,63,65,0,display_policy,metrics);
+        const auto third_img=three_session.readback(third,metrics);
+        const auto third_cpu=realsas::rss_illustration_v1::render(
+            three_graphics,three,three_faces,three_pose,63,65,0,display_policy);
+        if(at(third_img,20,20)!=std::array<int,4>{255,255,0,255}||
+           third_img.unknown!=third_cpu.unknown)
+            throw std::runtime_error("RSS_GPU_ORDER_INCOMPARABLE_DEPTH");
+        for(std::size_t i=0;i<third_cpu.rgba.size();++i)
+            if(std::abs(int(third_cpu.rgba[i])-int(third_img.rgba[i]))>1)
+                throw std::runtime_error("RSS_GPU_ORDER_THREE_HIT_PARITY");
+        std::cout<<"RSS_GPU_EXPLICIT_ORDER_AND_DEPTH_PASS\n";
+        auto crowded=tex;crowded.faces=33;crowded.face_uv.resize(33,tex.face_uv[0]);
+        auto crowded_graphics=graphics;crowded_graphics.face_fragment_index.assign(33,0);
+        std::vector<std::array<std::uint32_t,3>> crowded_faces(33,faces[0]);
+        realsas::rss_gpu_v1::Session crowded_session(crowded,crowded_faces);
+        bool overflow=false;
+        try{crowded_session.dispatch_resident(crowded_graphics,pose,63,65,0,display_policy,metrics);}
+        catch(const std::runtime_error& e){overflow=std::string(e.what())=="RSS_GPU_LAYER_OVERFLOW";}
+        if(!overflow)throw std::runtime_error("RSS_GPU_RESIDENT_OVERFLOW_GUARD");
+        // A ring with a fully enclosed transparent hole and a separate
+        // unknown triangle. Exact four-connectivity is required; ordinary
+        // dilation or eight-connected flood fill would paint wrong pixels.
+        std::vector<Projected> ring_pose;
+        std::vector<std::array<std::uint32_t,3>> ring_faces;
+        const auto rect=[&](double x0,double y0,double x1,double y1){
+            auto v=static_cast<std::uint32_t>(ring_pose.size());
+            ring_pose.insert(ring_pose.end(),{{x0,y0,1.},{x1,y0,1.},{x1,y1,1.},{x0,y1,1.}});
+            ring_faces.push_back({v,v+1,v+2});ring_faces.push_back({v,v+2,v+3});
+        };
+        rect(10,10,50,15);rect(10,45,50,50);
+        rect(10,15,15,45);rect(45,15,50,45);
+        ring_pose.insert(ring_pose.end(),{{3.,23.,1.},{8.,23.,1.},{3.,28.,1.}});
+        ring_faces.push_back({16,17,18});
+        auto ring_tex=tex;
+        ring_tex.faces=9;ring_tex.face_uv.assign(9,tex.face_uv[0]);
+        ring_tex.face_uv.back()=tex.face_uv[1];
+        for(unsigned y=0;y<8;++y)for(unsigned x=4;x<=6;++x)
+            ring_tex.inferred_mask[y*8+x]=0;
+        auto ring_graphics=graphics;ring_graphics.face_fragment_index.assign(9,0);
+        realsas::rss_gpu_v1::Session ring_session(ring_tex,ring_faces);
+        auto ink_policy=display_policy;ink_policy.exterior_ink_px=2;
+        for(unsigned radius=1;radius<=4;++radius){
+            ink_policy.exterior_ink_px=radius;
+            const auto ring_frame=ring_session.dispatch_resident(
+                ring_graphics,ring_pose,63,65,0,ink_policy,metrics);
+            if(metrics.readback_bytes!=4)throw std::runtime_error("RSS_GPU_INK_READBACK");
+            const auto gpu_ink=ring_session.readback(ring_frame,metrics);
+            const auto cpu_ink=realsas::rss_illustration_v1::render(
+                ring_graphics,ring_tex,ring_faces,ring_pose,63,65,0,ink_policy);
+            if(gpu_ink.unknown!=cpu_ink.unknown||
+               at(gpu_ink,15,30)!=std::array<int,4>{0,0,0,0}||
+               at(gpu_ink,9,30)!=std::array<int,4>{20,22,28,255}||
+               !gpu_ink.unknown[24*63+4]||
+               at(gpu_ink,8,23)!=std::array<int,4>{0,0,0,0})
+                throw std::runtime_error("RSS_GPU_INK_EXTERIOR_OR_UNKNOWN");
+            for(std::size_t i=0;i<cpu_ink.rgba.size();++i)
+                if(std::abs(int(cpu_ink.rgba[i])-int(gpu_ink.rgba[i]))>1)
+                    throw std::runtime_error("RSS_GPU_INK_RGBA_PARITY");
+        }
+        std::cout<<"RSS_GPU_EXTERIOR_INK_CONNECTIVITY_PASS\n";
+        std::cout<<"RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS\n";
+    }
+#endif
+    const std::array<double,3> virtual_bary{{.5,.25,.25}};
+    const auto source_conflict=2*8+2;
+    tex.source_mask[64+source_conflict]=1;
+    tex.source_rgba[4*(64+source_conflict)]=255;
+    tex.source_rgba[4*(64+source_conflict)+3]=255;
+    tex.conflict[source_conflict]=1;
+    const auto disputed=realsas::rss_uv_v1::sample_texture(tex,0,virtual_bary,-1,true);
+    if(disputed.authority!=2||disputed.rgba[0]<.999)
+        throw std::runtime_error("RSS_ILLUSTRATION_SOURCE_CONFLICT_FAIL");
+    tex.source_mask[64+source_conflict]=0;
+    for(unsigned ch=0;ch<4;++ch)tex.source_rgba[4*(64+source_conflict)+ch]=0;
+    tex.conflict[source_conflict]=0;
+    // Exterior ink cannot change existing colored pixels or fill unknown.
+    realsas::rss_illustration_v1::DisplayImage ink{5,5,
+        std::vector<std::uint8_t>(100),std::vector<std::uint8_t>(25)};
+    ink.rgba[4*12]=255;ink.rgba[4*12+3]=255;ink.unknown[7]=1;
+    display_policy.exterior_ink_px=1;
+    realsas::rss_illustration_v1::apply_exterior_ink(ink,display_policy);
+    if(at(ink,2,2)!=std::array<int,4>{255,0,0,255}||
+       at(ink,2,3)!=std::array<int,4>{20,22,28,255}||
+       at(ink,2,1)!=std::array<int,4>{0,0,0,0})
+        throw std::runtime_error("RSS_ILLUSTRATION_EXTERIOR_INK_FAIL");
+    std::cout<<"RSS_ILLUSTRATION_SOURCE_COVERAGE_INK_PASS\n";
     // The source map has isolated pixel coverage in many real character
     // assets. An observed tap must NEVER be renormalized across a missing
     // neighboring texel and given source provenance.
@@ -593,18 +1030,155 @@ int self_test(){
     return 0;
 }
 }
+namespace {
+void validate_preview_graphics_v1(const std::map<std::string,std::string>& manifest,const State& graphics){
+    // This archive's virtual axis was selected from the mesh, not
+    // registered to any of the eight learned/observed view schedules.
+    // Never accept source-view hiding or precedence under that axis,
+    // even if someone rewrites and rehashes the entire manifest.
+    if(manifest.at("virtual_preview_camera_registered_to_graphics_view")!="0"||
+       manifest.at("virtual_preview_draw_policy")!=
+           "ALL_CANONICAL_FRAGMENTS_POSED_DEPTH_ONLY"||
+       manifest.at("texture_layer_draw_order_authority")!=
+           "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA"||
+       graphics.views.empty())
+        throw std::runtime_error(
+            "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
+        );
+    const bool eight=manifest.at("schema")==
+        "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2";
+    if(
+        manifest.count("presentation_profile")!=1||
+        manifest.at("presentation_profile")!=
+          (eight?"EIGHT_YAW_45":"SINGLE_CAMERA_2D")||
+        manifest.count("native_view_count")!=1||
+        manifest.at("native_view_count")!=(eight?"8":"1")
+    )throw std::runtime_error(
+        "RSS_UV_PREVIEW_PRESENTATION_PROFILE_DRIFT"
+    );
+    if(eight&&graphics.views.size()!=8)
+        throw std::runtime_error("RSS_UV_PREVIEW_EIGHT_WAY_VIEW_COUNT");
+    const auto n=graphics.fragment_ids.size();
+    for(std::size_t vi=0;vi<(eight?8u:1u);++vi){
+        const auto& selected=graphics.views[vi];
+        bool valid=selected.visible_fragment.size()==n&&
+                   selected.topological_order.size()==n&&
+                   selected.precedes.size()==n*n;
+        if(valid)for(std::size_t i=0;i<n;++i){
+            valid=valid&&selected.visible_fragment[i]==1u&&
+                  selected.topological_order[i]==i;
+        }
+        if(valid)for(const auto edge:selected.precedes)
+            valid=valid&&edge==0u;
+        if(!valid)
+            throw std::runtime_error(
+                "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
+            );
+    }
+
+}
+void validate_preview_texture_v1(const std::map<std::string,std::string>& manifest,const Texture& texture){
+    const bool paged=!texture.pages.empty();
+    if(paged){
+        if(manifest.at("uv_page_transport")!="RSUVP001" ||
+           manifest.at("uv_page_display_only")!="1" ||
+           manifest.at("uv_page_count")!=std::to_string(texture.pages.size()) ||
+           manifest.at("uv_global_face_count")!=std::to_string(texture.faces) ||
+           manifest.at("uv_page_plan_sha256")!=texture.atlas_cas_sha256)
+            throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
+    }else if(manifest.count("uv_page_transport")||manifest.count("uv_page_count")||
+             manifest.count("uv_page_display_only")||manifest.count("uv_global_face_count")||
+             manifest.count("uv_page_plan_sha256"))
+        throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
+    const bool semantic=texture.role_count>0;
+    // Legacy RSUVT001 archives had no Semantic manifest keys.
+    // Keep their existing read path, but version-2 must record
+    // explicit non-source role authority with no silent fallback.
+    const auto candidate=manifest.find("semantic_role_sublayer_model_only");
+    const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
+    const bool generated=texture.pages.empty()? !texture.generated_mask.empty():
+        !texture.pages.front().generated_mask.empty();
+    const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
+    const auto generated_source=manifest.find("generated_rgb_original_source_authority");
+    if(generated) {
+        if(generated_flag==manifest.end()||generated_flag->second!="1"||
+           generated_source==manifest.end()||generated_source->second!="0")
+            throw std::runtime_error("RSS_UV_NATIVE_GENERATED_FALSE_SOURCE_AUTHORITY");
+    } else if(
+        (generated_flag!=manifest.end()&&generated_flag->second!="0")||
+        (generated_source!=manifest.end()&&generated_source->second!="0")
+    )throw std::runtime_error("RSS_UV_NATIVE_GENERATED_MANIFEST_DRIFT");
+    if(
+        (semantic && (
+            candidate==manifest.end()||candidate->second!="1"||
+            authority==manifest.end()||authority->second!="0"
+        ))||
+        (!semantic && (
+            (candidate!=manifest.end() && candidate->second!="0")||
+            (authority!=manifest.end() && authority->second!="0")
+        ))
+    )throw std::runtime_error(
+        "RSS_UV_NATIVE_SEMANTIC_SUBLAYER_FALSE_AUTHORITY"
+    );
+
+}
+void validate_preview_runtime_v1(const std::map<std::string,std::string>& manifest,const State& graphics,const Texture& texture,const Poses& poses){
+    const auto storage=manifest.find("pose_storage_policy");
+    if(poses.canonical_storage()?(storage==manifest.end()||storage->second!=(poses.block_storage()?
+        "CANONICAL_XYZ_F64_INDEPENDENT_FRAME_BLOCKS_V1":"CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1")):(storage!=manifest.end()))
+        throw std::runtime_error("RSS_UV_PREVIEW_POSE_STORAGE_POLICY_DRIFT");
+    if(
+        manifest.at("native_view_count") !=
+            (poses.view_count==8?"8":"1")
+        || manifest.at("graphics_runtime_hash")!=graphics.runtime_graphics_hash
+        ||manifest.at("canonical_mesh_lineage_hash")!=texture.mesh_hash
+        ||parse_index(manifest.at("frame_count").c_str())
+            !=static_cast<int>(poses.frame_count())
+    )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
+
+}
+RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& bytes,std::map<std::string,std::string>& manifest,
+    bool keep_encoded_texture=false){
+    auto entries=parse_existing_rss_archive_v1(bytes);
+    manifest=preview_manifest(entries.at("manifest.txt"));
+    for(const auto& row:entries){
+        if(row.first=="manifest.txt")continue;
+        const auto expected=manifest.find("sha256:"+row.first);
+        if(expected==manifest.end()||expected->second!=rss_preview_sha256_hex(row.second))
+            throw std::runtime_error("RSS_UV_PREVIEW_ENTRY_SHA256_MISMATCH:"+row.first);
+    }
+    auto& texture=entries.at("texture.bin");
+    const auto policy=manifest.find("texture_storage_policy");
+    if(realsas::rss_uv_archive_v1::wrapped(texture)){
+        if(policy==manifest.end()||policy->second!="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1"||
+           !manifest.count("texture_decoded_bytes")||!manifest.count("texture_decoded_sha256"))
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
+        const realsas::rss_uv_archive_v1::DecodedView view(texture);
+        if(manifest.at("texture_decoded_bytes")!=std::to_string(view.size())||
+           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex_impl(view))
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
+        if(!keep_encoded_texture)texture=view.copy(0,view.size());
+    }else if(policy!=manifest.end()||manifest.count("texture_decoded_bytes")||
+             manifest.count("texture_decoded_sha256")){
+        throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
+    }
+    return entries;
+}
+}
+
+#ifndef RSS_PREVIEW_LIBRARY_ONLY
 int main(int argc,char** argv){
     try {
         if(argc==2&&std::string(argv[1])=="--self-test")return self_test();
         const bool archive_mode=argc>1&&std::string(argv[1])=="--rss";
-        if(archive_mode ? (argc<7||argc>11)
-                        : (argc<8||argc>12))
+        if(archive_mode ? (argc<7||argc>13)
+                        : (argc<8||argc>14))
             throw std::runtime_error(
                 "USAGE: rss_uv_player graphics.bin uv.bin pose.bin frame view"
                 " source_view output.rgba [owner.i32 authority.u8]"
                 " OR --rss preview.rss frame view source_view output.rgba"
                 " [owner.i32 authority.u8] [--role=K]"
-                " [--unknown-mask=path] (model-candidate)"
+                " [--unknown-mask=path] [--presentation=source|ink|gpu-source|gpu-ink|gpu-resident-source|gpu-resident-ink] [--gpu-repeat=N] (display-only)"
             );
         std::vector<std::uint8_t> graphics_blob,texture_blob,pose_blob;
         int frame=0,view=0,source_view=-1,role_filter=-1;
@@ -614,23 +1188,10 @@ int main(int argc,char** argv){
         const char* unknown_mask_path=nullptr;
         std::map<std::string,std::string> manifest;
         if(archive_mode){
-            const auto entries=parse_existing_rss_archive_v1(
-                read_file(argv[2],160u*1024u*1024u)
-            );
-            manifest=preview_manifest(entries.at("manifest.txt"));
-            for(const auto& row:entries){
-                if(row.first=="manifest.txt")continue;
-                const auto key=std::string("sha256:")+row.first;
-                const auto expected=manifest.find(key);
-                if(expected==manifest.end()||
-                   expected->second!=rss_preview_sha256_hex(row.second))
-                    throw std::runtime_error(
-                        "RSS_UV_PREVIEW_ENTRY_SHA256_MISMATCH:"+row.first
-                    );
-            }
-            graphics_blob=entries.at("graphics.bin");
-            texture_blob=entries.at("texture.bin");
-            pose_blob=entries.at("pose.bin");
+            auto entries=verified_preview_entries_v1(read_file(argv[2],160u*1024u*1024u),manifest,true);
+            graphics_blob=std::move(entries.at("graphics.bin"));
+            texture_blob=std::move(entries.at("texture.bin"));
+            pose_blob=std::move(entries.at("pose.bin"));
             frame=parse_index(argv[3]);
             view=parse_index(argv[4]);
             source_view=parse_index(argv[5]);
@@ -641,7 +1202,7 @@ int main(int argc,char** argv){
                 throw std::runtime_error("RSS_UV_PREVIEW_SINGLE_PROJECTED_VIEW_ONLY");
         }else{
             graphics_blob=read_file(argv[1],16u*1024u*1024u);
-            texture_blob=read_file(argv[2],128u*1024u*1024u);
+            texture_blob=read_file(argv[2],512u*1024u*1024u);
             pose_blob=read_file(argv[3],64u*1024u*1024u);
             frame=parse_index(argv[4]);
             view=parse_index(argv[5]);
@@ -650,9 +1211,27 @@ int main(int argc,char** argv){
             // Optional output sidecars are parsed uniformly below.
         }
         bool role_seen=false, unknown_seen=false;
+        std::string presentation;
+        bool presentation_seen=false,gpu_repeat_seen=false;
+        int gpu_repeat=1;
         for(int i=archive_mode?7:8;i<argc;){
             const std::string arg(argv[i]);
-            if(arg.rfind("--role=",0)==0){
+            if(arg.rfind("--presentation=",0)==0){
+                if(presentation_seen)
+                    throw std::runtime_error("RSS_ILLUSTRATION_DUPLICATE_POLICY");
+                presentation_seen=true;
+                presentation=arg.substr(15);
+                if(presentation!="source" && presentation!="ink" &&
+                   presentation!="gpu-source" && presentation!="gpu-ink" &&
+                   presentation!="gpu-resident-source" && presentation!="gpu-resident-ink")
+                    throw std::runtime_error("RSS_ILLUSTRATION_POLICY_INVALID");
+                ++i;
+            }else if(arg.rfind("--gpu-repeat=",0)==0){
+                if(gpu_repeat_seen)throw std::runtime_error("RSS_GPU_REPEAT_DUPLICATE");
+                gpu_repeat_seen=true;gpu_repeat=parse_index(arg.substr(13).c_str());
+                if(gpu_repeat<1||gpu_repeat>120)throw std::runtime_error("RSS_GPU_REPEAT_DOMAIN");
+                ++i;
+            }else if(arg.rfind("--role=",0)==0){
                 if(role_seen)
                     throw std::runtime_error("RSS_UV_NATIVE_DUPLICATE_ROLE_ARG");
                 role_seen=true;
@@ -674,101 +1253,122 @@ int main(int argc,char** argv){
                 throw std::runtime_error("RSS_UV_NATIVE_OPTIONAL_ARG_FORMAT");
             }
         }
+        const bool resident=presentation=="gpu-resident-source"||presentation=="gpu-resident-ink";
+        const bool gpu=resident||presentation=="gpu-source"||presentation=="gpu-ink";
+        if(gpu_repeat_seen&&!gpu)throw std::runtime_error("RSS_GPU_REPEAT_REQUIRES_GPU");
+        if(presentation_seen && (source_view!=-1 || role_seen || owner_path))
+            throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
-        if(archive_mode){
-            // This archive's virtual axis was selected from the mesh, not
-            // registered to any of the eight learned/observed view schedules.
-            // Never accept source-view hiding or precedence under that axis,
-            // even if someone rewrites and rehashes the entire manifest.
-            if(manifest.at("virtual_preview_camera_registered_to_graphics_view")!="0"||
-               manifest.at("virtual_preview_draw_policy")!=
-                   "ALL_CANONICAL_FRAGMENTS_POSED_DEPTH_ONLY"||
-               manifest.at("texture_layer_draw_order_authority")!=
-                   "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA"||
-               graphics.views.empty())
-                throw std::runtime_error(
-                    "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
-                );
-            const bool eight=manifest.at("schema")==
-                "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2";
-            if(
-                manifest.count("presentation_profile")!=1||
-                manifest.at("presentation_profile")!=
-                  (eight?"EIGHT_YAW_45":"SINGLE_CAMERA_2D")||
-                manifest.count("native_view_count")!=1||
-                manifest.at("native_view_count")!=(eight?"8":"1")
-            )throw std::runtime_error(
-                "RSS_UV_PREVIEW_PRESENTATION_PROFILE_DRIFT"
-            );
-            if(eight&&graphics.views.size()!=8)
-                throw std::runtime_error("RSS_UV_PREVIEW_EIGHT_WAY_VIEW_COUNT");
-            const auto n=graphics.fragment_ids.size();
-            for(std::size_t vi=0;vi<(eight?8u:1u);++vi){
-                const auto& selected=graphics.views[vi];
-                bool valid=selected.visible_fragment.size()==n&&
-                           selected.topological_order.size()==n&&
-                           selected.precedes.size()==n*n;
-                if(valid)for(std::size_t i=0;i<n;++i){
-                    valid=valid&&selected.visible_fragment[i]==1u&&
-                          selected.topological_order[i]==i;
-                }
-                if(valid)for(const auto edge:selected.precedes)
-                    valid=valid&&edge==0u;
-                if(!valid)
-                    throw std::runtime_error(
-                        "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
-                    );
-            }
-        }
-        const auto texture=realsas::rss_uv_v1::parse_texture(texture_blob);
-        if(archive_mode){
-            const bool semantic=texture.role_count>0;
-            // Legacy RSUVT001 archives had no Semantic manifest keys.
-            // Keep their existing read path, but version-2 must record
-            // explicit non-source role authority with no silent fallback.
-            const auto candidate=manifest.find("semantic_role_sublayer_model_only");
-            const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
-            const bool generated=!texture.generated_mask.empty();
-            const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
-            const auto generated_source=manifest.find("generated_rgb_original_source_authority");
-            if(generated) {
-                if(generated_flag==manifest.end()||generated_flag->second!="1"||
-                   generated_source==manifest.end()||generated_source->second!="0")
-                    throw std::runtime_error("RSS_UV_NATIVE_GENERATED_FALSE_SOURCE_AUTHORITY");
-            } else if(
-                (generated_flag!=manifest.end()&&generated_flag->second!="0")||
-                (generated_source!=manifest.end()&&generated_source->second!="0")
-            )throw std::runtime_error("RSS_UV_NATIVE_GENERATED_MANIFEST_DRIFT");
-            if(
-                (semantic && (
-                    candidate==manifest.end()||candidate->second!="1"||
-                    authority==manifest.end()||authority->second!="0"
-                ))||
-                (!semantic && (
-                    (candidate!=manifest.end() && candidate->second!="0")||
-                    (authority!=manifest.end() && authority->second!="0")
-                ))
-            )throw std::runtime_error(
-                "RSS_UV_NATIVE_SEMANTIC_SUBLAYER_FALSE_AUTHORITY"
-            );
-        }
-        const auto poses=parse_poses(pose_blob);
-        if(frame<0||frame>=static_cast<int>(poses.frames.size())||
+        if(archive_mode)validate_preview_graphics_v1(manifest,graphics);
+        const auto texture=archive_mode&&realsas::rss_uv_archive_v1::wrapped(texture_blob)
+            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob))
+            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+        std::vector<std::uint8_t>().swap(texture_blob);
+        // A paged package is an explicit display candidate. Do not let it
+        // impersonate a registered source/native qualification witness.
+        if(!texture.pages.empty() && !presentation_seen)
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
+        if(archive_mode)validate_preview_texture_v1(manifest,texture);
+        const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:65536u);
+        if(frame<0||frame>=static_cast<int>(poses.frame_count())||
            view<0||view>=8||source_view < -1||source_view>1)
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");
-        if(archive_mode){
-            if(
-                manifest.at("native_view_count") !=
-                    (poses.view_count==8?"8":"1")
-                || manifest.at("graphics_runtime_hash")!=graphics.runtime_graphics_hash
-                ||manifest.at("canonical_mesh_lineage_hash")!=texture.mesh_hash
-                ||parse_index(manifest.at("frame_count").c_str())
-                    !=static_cast<int>(poses.frames.size())
-            )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
+        if(archive_mode)validate_preview_runtime_v1(manifest,graphics,texture,poses);
+        if(presentation_seen){
+            realsas::rss_illustration_v1::Policy policy;
+            policy.exterior_ink_px=(presentation=="ink"||presentation=="gpu-ink"||
+                presentation=="gpu-resident-ink")?1u:0u;
+            if(gpu){
+#ifdef RSS_ENABLE_GL_COMPUTE
+                const auto init_start=realsas::rss_gpu_v1::Clock::now();
+                realsas::rss_gpu_v1::Context context;
+                realsas::rss_gpu_v1::Session session(texture,poses.faces);
+                const auto init_end=realsas::rss_gpu_v1::Clock::now();
+                realsas::rss_gpu_v1::Metrics metrics;
+                realsas::rss_illustration_v1::DisplayImage display;
+                std::vector<double> timings;
+                std::size_t render_readback_bytes=0,export_readback_bytes=0;
+                realsas::rss_gpu_v1::ResidentFrame live,previous;
+                const auto& projected=poses.projected(frame,poses.view_count==1?0u:static_cast<std::size_t>(view));
+                for(int i=0;i<gpu_repeat;++i){
+                    if(resident){
+                        previous=live;
+                        live=session.dispatch_resident(graphics,projected,
+                            poses.width,poses.height,static_cast<std::uint32_t>(view),policy,metrics);
+                        session.validate_resident(live);
+                        if(i>0){
+                            // Same-sized dispatches reuse allocation, but old
+                            // generation tokens may not authorize readback.
+                            if(previous.rgba!=live.rgba||previous.unknown!=live.unknown)
+                                throw std::runtime_error("RSS_GPU_RESIDENT_ALLOCATION_DRIFT");
+                            bool expired=false;
+                            try{session.validate_resident(previous);}
+                            catch(const std::runtime_error&){expired=true;}
+                            if(!expired)throw std::runtime_error("RSS_GPU_RESIDENT_STALE_FRAME");
+                        }
+                    }else{
+                        display=session.render(graphics,projected,
+                            poses.width,poses.height,static_cast<std::uint32_t>(view),policy,metrics);
+                    }
+                    timings.push_back(metrics.total_ms);
+                    render_readback_bytes+=metrics.readback_bytes;
+                }
+                if(resident){
+                    // CLI export still requires one image readback. This is
+                    // intentionally outside the resident frame timing.
+                    realsas::rss_gpu_v1::Metrics export_metrics;
+                    display=session.readback(live,export_metrics);
+                    export_readback_bytes=export_metrics.readback_bytes;
+                }
+                const double first_ms=timings.front();
+                if(timings.size()>1)timings.erase(timings.begin());
+                std::sort(timings.begin(),timings.end());
+                write_file(output_path,display.rgba);
+                if(unknown_mask_path)write_file(unknown_mask_path,display.unknown);
+                std::cout<<"RSS_GPU_DISPLAY_CANDIDATE"
+                         <<" init_ms="<<realsas::rss_gpu_v1::ms(init_start,init_end)
+                         <<" first_frame_ms="<<first_ms
+                         <<" measured_median_ms="<<timings[timings.size()/2]
+                         <<" repeat="<<gpu_repeat
+                         <<" last_bin_ms="<<metrics.bin_ms
+                         <<" last_upload_ms="<<metrics.upload_ms
+                         <<" last_dispatch_readback_ms="<<metrics.dispatch_readback_ms
+                         <<" gpu_ink="<<(policy.exterior_ink_px?1:0)
+                         <<" last_cpu_ink_ms="<<metrics.ink_ms
+                         <<" resident="<<(resident?1:0)
+                         <<" render_readback_bytes="<<render_readback_bytes
+                         <<" export_readback_bytes="<<export_readback_bytes
+                         <<" opaque_fast_path="<<(session.opaque_fast_path()?1:0)
+                         <<" explicit_order="<<(session.explicit_order_enabled()?1:0)
+                         <<" order_upload_bytes="<<metrics.order_upload_bytes
+                         <<" order_resident_bytes="<<metrics.order_resident_bytes
+                         <<" static_texel_bytes="<<metrics.static_texel_bytes
+                         <<" dense_texel_bytes="<<metrics.dense_texel_bytes
+                         <<" resident_texel_bytes="<<metrics.resident_texel_bytes
+                         <<" pose_upload_bytes="<<metrics.pose_upload_bytes
+                         <<" dynamic_bytes="<<metrics.dynamic_bytes
+                         <<" tile_references="<<metrics.tile_references
+                         <<" source_qualified=0 raw_pixel_witness=0"
+                         <<" renderer="<<session.renderer<<"\n";
+                return 0;
+#else
+                throw std::runtime_error("RSS_GPU_BACKEND_NOT_BUILT");
+#endif
+            }
+            const auto display=realsas::rss_illustration_v1::render(
+                graphics,texture,poses.faces,
+                poses.projected(frame,poses.view_count==1?0u:static_cast<std::size_t>(view)),
+                poses.width,poses.height,static_cast<std::uint32_t>(view),policy);
+            write_file(output_path,display.rgba);
+            if(unknown_mask_path)write_file(unknown_mask_path,display.unknown);
+            std::cout<<"RSS_ILLUSTRATION_DISPLAY_CANDIDATE"
+                     <<" policy="<<presentation<<" samples=4 source_qualified=0"
+                     <<" raw_pixel_witness=0\n";
+            return 0;
         }
         const auto output=realsas::rss_uv_v1::render(
             graphics,texture,poses.faces,
-            poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],
+            poses.projected(frame,poses.view_count==1?0u:static_cast<std::size_t>(view)),
             poses.width,poses.height,static_cast<std::uint32_t>(view),
             source_view,role_filter
         );
@@ -808,3 +1408,5 @@ int main(int argc,char** argv){
         return 2;
     }
 }
+
+#endif

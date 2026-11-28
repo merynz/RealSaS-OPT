@@ -1,3 +1,4 @@
+#include "rss_vnext_texture_archive_codec_v1.hpp"
 // RSS.vNext native preview consumer: immutable CAS Graphics + canonical UV
 // candidate transport + projected deformed canonical mesh -> 2D RGBA.
 //
@@ -952,6 +953,20 @@ RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& b
         const auto expected=manifest.find("sha256:"+row.first);
         if(expected==manifest.end()||expected->second!=rss_preview_sha256_hex(row.second))
             throw std::runtime_error("RSS_UV_PREVIEW_ENTRY_SHA256_MISMATCH:"+row.first);
+    }
+    auto& texture=entries.at("texture.bin");
+    const auto policy=manifest.find("texture_storage_policy");
+    if(realsas::rss_uv_archive_v1::wrapped(texture)){
+        if(policy==manifest.end()||policy->second!="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1")
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
+        auto raw=realsas::rss_uv_archive_v1::decode(texture);
+        if(manifest.at("texture_decoded_bytes")!=std::to_string(raw.size())||
+           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex(raw))
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
+        texture=std::move(raw);
+    }else if(policy!=manifest.end()||manifest.count("texture_decoded_bytes")||
+             manifest.count("texture_decoded_sha256")){
+        throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
     }
     return entries;
 }

@@ -870,6 +870,7 @@ int main(int argc,char** argv){
                          <<" last_upload_ms="<<metrics.upload_ms
                          <<" last_dispatch_readback_ms="<<metrics.dispatch_readback_ms
                          <<" last_ink_unpack_ms="<<metrics.ink_ms
+                         <<" opaque_fast_path="<<(session.opaque_fast_path()?1:0)
                          <<" static_texel_bytes="<<metrics.static_texel_bytes
                          <<" dynamic_bytes="<<metrics.dynamic_bytes
                          <<" tile_references="<<metrics.tile_references

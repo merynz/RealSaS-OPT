@@ -552,8 +552,9 @@ def _replay_raw_source_graphics_proof_v1(
     from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
         ARTIFACT_TYPE as UV_ATLAS_TYPE,
         MAX_ARTIFACT_BYTES as MAX_UV_BYTES,
-        compile_rss_vnext_uv_texture_atlas_v1,
-        reopen_rss_vnext_uv_texture_atlas_v1,
+    )
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1, reopen_product_uv_candidate_v1, PAGED_CAS_MAGIC,
     )
     uv_refs = [
         row for row in request.get("input_artifacts") or ()
@@ -564,7 +565,7 @@ def _replay_raw_source_graphics_proof_v1(
     uv_bytes = read_rss_vnext_parent_cas_v1(
         uv_refs[0], read_object, limit=MAX_UV_BYTES,
     )
-    _, uv_claim = reopen_rss_vnext_uv_texture_atlas_v1(uv_bytes)
+    _, uv_claim = reopen_product_uv_candidate_v1(uv_bytes)
     graphics_logits, role_logits, role_schema, graphics_scene_digest = (
         _raw_same_h_graphics_vertex_logits_v1(
             request, read_object, mesh,
@@ -573,8 +574,9 @@ def _replay_raw_source_graphics_proof_v1(
     generated_stage_b = _raw_stage_b_generated_rgb_from_cas_v1(
         request, read_object, require=True,
     )
-    uv_expected, uv_receipt = compile_rss_vnext_uv_texture_atlas_v1(
+    uv_expected, uv_receipt = compile_product_uv_candidate_v1(
         source_rgb_candidates=expected_rgb, mesh=mesh,
+        paged=uv_bytes.startswith(PAGED_CAS_MAGIC),
         graphics_vertex_logits=graphics_logits,
         graphics_scene_content_sha256=graphics_scene_digest,
         presentation_role_vertex_logits=role_logits,
@@ -684,6 +686,9 @@ def execute_graphics_capability_v1(
         preview_presentation_profile not in ("SINGLE_CAMERA_2D", "EIGHT_YAW_45")
     ):
         raise RuntimeError("PRODUCT_GRAPHICS_PREVIEW_PRESENTATION_PROFILE_INVALID")
+    uv_page_policy = policy.get("preview_uv_policy","AUTO")
+    if uv_page_policy not in ("AUTO","PAGED") or type(uv_page_policy) is not str:
+        raise RuntimeError("PRODUCT_GRAPHICS_PREVIEW_UV_POLICY_INVALID")
     mesh,rig,skin,mechanics = _canonical_parents(request,read_object)
     intervention = _read_graphics_mechanics_intervention_v1(
         request, read_object, mesh, rig, skin, mechanics,
@@ -783,8 +788,8 @@ def execute_graphics_capability_v1(
         raw_source_rgb, raw_source_rgb_summary = _raw_source_rgb_candidate_from_cas_v1(
             request, read_object, mesh,
         )
-        from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
-            compile_rss_vnext_uv_texture_atlas_v1,
+        from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+            compile_product_uv_candidate_v1,
         )
         graphics_logits, role_logits, role_schema, graphics_scene_digest = (
             _raw_same_h_graphics_vertex_logits_v1(
@@ -794,8 +799,9 @@ def execute_graphics_capability_v1(
         stage_b_generated = _raw_stage_b_generated_rgb_from_cas_v1(
             request, read_object, require=True,
         )
-        raw_texture_atlas, raw_texture_manifest = compile_rss_vnext_uv_texture_atlas_v1(
+        raw_texture_atlas, raw_texture_manifest = compile_product_uv_candidate_v1(
             source_rgb_candidates=raw_source_rgb, mesh=mesh,
+            paged=uv_page_policy=="PAGED" or len(mesh.faces)>4096,
             graphics_vertex_logits=graphics_logits,
             graphics_scene_content_sha256=graphics_scene_digest,
             presentation_role_vertex_logits=role_logits,
@@ -888,6 +894,12 @@ def execute_graphics_capability_v1(
             ),
             "mesh_uv_texture_atlas_size": (
                 raw_texture_manifest["atlas_size"] if raw_texture_manifest is not None else None
+            ),
+            "mesh_uv_texture_page_count": (
+                raw_texture_manifest.get("page_count",1) if raw_texture_manifest is not None else 0
+            ),
+            "mesh_uv_texture_page_sizes": (
+                raw_texture_manifest.get("page_atlas_sizes") if raw_texture_manifest is not None else None
             ),
             "mesh_uv_texels_per_original_view": (
                 raw_texture_manifest["source_view_color_texel_counts"]

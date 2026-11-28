@@ -582,8 +582,8 @@ def compile_rss_vnext_uv_texture_pages_v1(
     explicitly requested texel density is used across pages. This is a
     bounded candidate producer; downstream ProductProof remains separate.
     """
-    from .rss_vnext_uv_page_plan_v1 import plan_canonical_uv_pages_v1
-    if (len(mesh.faces) > 32768 or page_dimension_px > 1024
+    from .rss_vnext_uv_page_plan_v1 import plan_canonical_uv_pages_v1, MAX_GLOBAL_PREVIEW_FACES
+    if (len(mesh.faces) > MAX_GLOBAL_PREVIEW_FACES or page_dimension_px > 1024
             or tile_px not in _TILE_OPTIONS or type(adaptive_flat) is not bool
             or type(adaptive_detail) is not bool or (adaptive_flat and adaptive_detail)
              or ((adaptive_flat or adaptive_detail) and tile_px!=32)):

@@ -1140,7 +1140,7 @@ int main(int argc,char** argv){
         if(!texture.pages.empty() && !presentation_seen)
             throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
         if(archive_mode)validate_preview_texture_v1(manifest,texture);
-        const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:32768u);
+        const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:65536u);
         if(frame<0||frame>=static_cast<int>(poses.frame_count())||
            view<0||view>=8||source_view < -1||source_view>1)
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");

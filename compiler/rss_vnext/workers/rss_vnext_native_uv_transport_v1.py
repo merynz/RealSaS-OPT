@@ -189,15 +189,29 @@ PRODUCT_PAGE_DIMENSION = 1024
 
 def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
                                     paged: bool = False, adaptive_flat: bool = False,
-                                    adaptive_detail: bool = False, **kwargs):
+                                    adaptive_detail: bool = False,
+                                    native_preview_required: bool = False, **kwargs):
     from .rss_vnext_uv_texture_atlas_v1 import (
         compile_rss_vnext_uv_texture_atlas_v1, compile_rss_vnext_uv_texture_pages_v1)
-    if (type(adaptive_flat) is not bool or type(adaptive_detail) is not bool
+    if (type(native_preview_required) is not bool or type(adaptive_flat) is not bool or type(adaptive_detail) is not bool
         or (adaptive_flat and adaptive_detail) or ((adaptive_flat or adaptive_detail) and not paged)):
         raise RuntimeError("UV_FLAT_COMPACTION_PAGED_ONLY")
     if not paged:
         return compile_rss_vnext_uv_texture_atlas_v1(
             mesh=mesh,source_rgb_candidates=source_rgb_candidates,**kwargs)
+    if native_preview_required:
+        from .rss_vnext_uv_page_plan_v1 import (plan_canonical_uv_pages_v1,
+            preview_uv_decoded_lower_bound_v1, MAX_GLOBAL_PREVIEW_FACES)
+        if len(mesh.faces)>MAX_GLOBAL_PREVIEW_FACES:
+            raise RuntimeError("RSS_UV_PREVIEW_GLOBAL_ADDRESS_BUDGET")
+        preflight=plan_canonical_uv_pages_v1(
+            canonical_mesh_lineage_hash=mesh.mesh_lineage_hash, face_count=len(mesh.faces),
+            tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION)
+        minimum=preview_uv_decoded_lower_bound_v1(preflight,
+            generated=kwargs.get("generated_view_rgba") is not None,
+            adaptive=adaptive_flat or adaptive_detail)
+        if minimum>MAX_NATIVE_BYTES:
+            raise RuntimeError(f"RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND:{minimum}>{MAX_NATIVE_BYTES}")
     plan,pages=compile_rss_vnext_uv_texture_pages_v1(
         mesh=mesh,source_rgb_candidates=source_rgb_candidates,
         tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,

@@ -1,0 +1,53 @@
+# Truth Factory V2 — source preparation and component research
+
+Status: additive review candidate, not teacher or product admission. Git owns
+the code/contracts; source bytes, private locator manifests, recipes with
+licensed face data, and mutable evidence objects are external private CAS.
+Do not commit source archives, raw truth, render previews, access links or
+credentials to a public Git repository or public Actions artifact.
+
+## Resume
+The historical V419 factory workspace is the immutable baseline. Hydrate the
+existing private BUSTED_TRUTH_FACTORY_V1 checkpoint (do not regenerate it).
+Run:
+    python tools/truth_foundry/factory_v2.py --workspace /path/to/private/workspace verify
+    python tools/truth_foundry/factory_v2.py --workspace /path/to/private/workspace status
+    python tools/truth_foundry/factory_v2.py --workspace /path/to/private/workspace queue
+
+The wrapper verifies the baseline manifest and legacy CLI bytes, then invokes
+the legacy registry/diagnostic commands. Restore on a clean private workspace
+only. Existing F00–F16/V220 admission rules survive; F16 is independent only.
+The factory never certifies a manual recipe or admits a teacher. Recipe review
+requests must have all F00–F15 decisions and verified evidence references.
+The existing foundry worker and independent Platform courts retain ownership.
+This first migration does not port every legacy native operator into Git;
+they remain pinned inside the private legacy checkpoint. No new notebook
+against the existing First97 output directory.
+
+## Component authority V2
+20-asset diagnostic: 9360 native indexed shells, 2723 conservative candidate
+domains, 595 closed-topology candidates, 35448 sampled motion poses. Six of
+20 fit the old 32-component bound. Candidate counts are not admitted truth.
+Native shells, separately measured geometric leaves, logical multi-leaf
+domains, semantic regions and mechanical ownership are distinct namespaces.
+Every scoped native face retains its address and is assigned exactly once to
+a leaf, every leaf once to a geometric domain. Cross-shell grouping is not
+vertex welding. Each geometric leaf needs independent boundary/field evidence;
+closed-candidate topology does not give signed field authority. Mixed domains
+have no signed group field by default. Semantic and mechanical memberships
+remain separate, with unknown masks, never inferred from grouping.
+
+No fixed source cardinality. Chunk work by query/leaf pairs; exhausting a
+runtime resource budget produces HOLD/ABSTAIN, never truncated truth. The
+recurrent same-H proposal candidate has OPEN/CLOSED/STOP logits and shared-H
+field heads. A partial inventory cannot supervise STOP. It is not connected
+to the live model/trainer/extractor; the source ordering/assignment objective,
+multi-leaf relation head, exact per-leaf field receipts, TESSA/AXIS/MIRA
+consumers and real training/replay must be independently implemented and
+verified before switching ABI. Old v1 courts remain fail-closed.
+
+## Hosted validation
+The existing truth-foundry source workflow uses standard GitHub-hosted
+ubuntu-latest when public. Tests use generated arrays only; private real
+data processing remains local or Colab until a safe private worker transport
+is established. No new workflow, no CI policy weakening or live trainer change.

@@ -194,6 +194,7 @@ class RSSvNextStructuralTrainingBatch:
     # IRIS query-address source geometry targets. UDF is admissible for an
     # open surface; inside/outside sign requires independently qualified
     # closed-solid topology and negative-inside sign convention.
+    source_udf_query_xyz: Tensor | None = None         # [B,Q,3] loss-only arbitrary addresses (v3)
     source_udf_target: Tensor | None = None            # [B,Q] nonnegative
     source_udf_mask: Tensor | None = None              # [B,Q] bool
     source_signed_sdf_target: Tensor | None = None
@@ -782,6 +783,8 @@ class RSSvNextStructuralTrainer:
                 if grounder is not None:
                     require_context_owner(weights.axis_program,
                         getattr(grounder,"skeleton_context",None),"AXIS_AUX_SKELETON_CONTEXT")
+        require_optimizer_owner(product_global_udf_weight,model.udf,"GLOBAL_UDF")
+        require_optimizer_owner(product_global_udf_weight,model.iris,"IRIS_GLOBAL_UDF")
         require_optimizer_owner(product_anchor_face_weight,
                                 getattr(model,"anchor_face_correspondence",None),"SOCKET")
         require_optimizer_owner(product_open_pin_vertex_weight,
@@ -1270,7 +1273,7 @@ class RSSvNextStructuralTrainer:
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
             **({"product_global_udf_weight":self.product_global_udf_weight,
-                "product_global_udf_contract":"INDEPENDENT_COMPLETE_NATIVE_FACE_UNION_V2"}
+                "product_global_udf_contract":"INDEPENDENT_COMPLETE_NATIVE_FACE_UNION_V2_OR_RECEIPT_BOUND_QUERY_V3"}
                 if self.product_global_udf_weight>0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
@@ -2376,6 +2379,8 @@ class RSSvNextStructuralTrainer:
         n_source_udf = 0
         n_source_inside_sign = 0
         n_source_signed_sdf = 0
+        if batch.source_udf_query_xyz is not None:
+            raise ValueError("PRODUCT_NATIVE_UDF_QUERY_REQUIRES_PRODUCT_OBJECTIVE_V3")
         field_items = (
             (batch.source_udf_target, batch.source_udf_mask),
             (batch.source_inside_sign_target, batch.source_inside_sign_mask),
@@ -3178,7 +3183,7 @@ class RSSvNextStructuralTrainer:
             "source_qualification_key", "admission_status",
             *({"component_udf_source_teacher"}
                if self.component_udf_enabled else set()),
-            *({"source_udf_target","source_udf_mask","source_field_admission_key"}
+            *({"source_udf_query_xyz","source_udf_target","source_udf_mask","source_field_admission_key"}
                if self.product_global_udf_weight>0 else set()),
             *({
                 "axis_teacher_sequence","axis_teacher_admission_key",
@@ -4150,13 +4155,16 @@ class RSSvNextStructuralTrainer:
         )
         global_udf_loss,n_global_udf=None,0
         if self.product_global_udf_weight>0:
-            from .product_global_udf_supervision_v2 import product_global_udf_objective_v2
-            global_udf_loss,n_global_udf=product_global_udf_objective_v2(
-                state=state,batch=batch,teacher=teacher,
+            kwargs=dict(state=state,batch=batch,teacher=teacher,
                 registry=self.trusted_source_field_registry,
                 manifest_sha256=self.dataset_manifest_sha256,
-                tensor_digest=source_surface_tensor_sha256,
-            )
+                tensor_digest=source_surface_tensor_sha256)
+            if batch.source_udf_query_xyz is None:
+                from .product_global_udf_supervision_v2 import product_global_udf_objective_v2
+                global_udf_loss,n_global_udf=product_global_udf_objective_v2(**kwargs)
+            else:
+                from .product_global_udf_supervision_v3 import product_global_udf_objective_v3
+                global_udf_loss,n_global_udf=product_global_udf_objective_v3(model=self.model,**kwargs)
         joint_total = losses["total"] + (
             self.component_udf_weight * component["total"]
             if component is not None else losses["total"].new_zeros(())
@@ -4606,6 +4614,8 @@ class RSSvNextStructuralTrainer:
             ]
             if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1" and not result.component_recovery_reason:
                 required.append(("TESSA",self.model.tessa_seeded_head))
+            if result.source_udf_loss is not None and self.product_global_udf_weight>0:
+                required.append(("GLOBAL_UDF",self.model.udf))
             if result.component_udf_loss is not None:
                 required.extend((
                     ("COMPONENT_UDF",self.model.component_udf),

@@ -13,7 +13,11 @@ layout(std430,binding=1) readonly buffer Meta { uvec4 meta[]; };
 layout(std430,binding=2) readonly buffer Texels { uint tex[]; };
 layout(std430,binding=3) readonly buffer Tiles { uvec2 ranges[]; };
 layout(std430,binding=4) readonly buffer Indices { uint indices[]; };
-layout(std430,binding=5) writeonly buffer Output { uvec2 pixels[]; };
+// Native presentation textures: straight RGBA8 and separate integer
+// unknown mask. Only the four-byte frame status is read by the host.
+layout(rgba8,binding=0) uniform writeonly image2D output_rgba;
+layout(r8ui,binding=1) uniform writeonly uimage2D output_unknown;
+layout(std430,binding=5) buffer FrameStatus { uint overflow; };
 uniform uint width,height,tiles_x,axis_samples,preserve_source,opaque_only;
 const float EPS=1e-7;
 float orient(vec2 a,vec2 b,vec2 p){
@@ -70,11 +74,9 @@ Color sample_face(uint f,vec3 bary){
     return unknown_color();
 }
 uvec4 quantize(vec4 c){return uvec4(floor(clamp(c,0.,1.)*255.+.5));}
-uint packbytes(uvec4 q){return q.x|(q.y<<8u)|(q.z<<16u)|(q.w<<24u);}
 void main(){
     uvec2 p=gl_GlobalInvocationID.xy;
     if(p.x>=width||p.y>=height)return;
-    uint pixel=p.y*width+p.x;
     uvec2 range=ranges[(p.y/8u)*tiles_x+p.x/8u];
     uvec4 total=uvec4(0);
     uint flags=0u;
@@ -135,7 +137,12 @@ void main(){
     }
     uint n=axis_samples*axis_samples;
     uvec3 rgb=total.a>0u?(total.rgb+total.a/2u)/total.a:uvec3(0);
-    pixels[pixel]=uvec2(packbytes(uvec4(rgb,(total.a+n/2u)/n)),flags);
+    // Overflow invalidates the WHOLE frame; never publish a truncated
+    // layer stack. Still write every pixel so no old contents can leak.
+    if((flags&2u)!=0u)atomicOr(overflow,2u);
+    uvec4 q=uvec4(rgb,(total.a+n/2u)/n);
+    imageStore(output_rgba,ivec2(p),vec4(q)/255.);
+    imageStore(output_unknown,ivec2(p),uvec4(flags&1u,0u,0u,0u));
 }
 )GLSL";
 }

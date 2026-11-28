@@ -507,3 +507,29 @@ def test_admitted_layered_student_objective_is_distinct_from_opaque_truth(monkey
     with pytest.raises(ValueError,match="AMBIGUOUS_FIRST_HIT_TARGET"):
         run(t=replace(t,depth=torch.ones_like(t.alpha),depth_mask=t.alpha_mask),
             reg=reg,weights=weights)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(),reason="requires real CUDA device")
+def test_student_layered_compiled_cuda_matches_cpu_reference_interior_and_gradients():
+    pytest.importorskip("pytorch3d")
+    from models.rss_vnext.student_layered_raster_v1 import layered_student_rgba_v1
+    clip=torch.tensor([[[-.81,-.77,-.3,1.],[.79,-.73,-.3,1.],[-.76,.83,-.3,1.],
+                        [-.81,-.77,.3,1.],[.79,-.73,.3,1.],[-.76,.83,.3,1.]]])
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    field=torch.tensor([[[3.,-3.,-3.,0.,0.]]*6,[[-3.,-3.,3.,0.,0.]]*6])
+    field[0,1,0]=1.
+    opacity=torch.zeros(2,6)
+    def run(device):
+        p=clip.to(device).requires_grad_()
+        l=field.to(device).requires_grad_()
+        a=opacity.to(device).requires_grad_()
+        rgb,alpha=layered_student_rgba_v1(clip=p,faces=faces.to(device),lattice=l,
+                    opacity=a,subdivision=2,height=16,width=24,samples=2,max_layers=2)
+        (rgb[4,4].sum()+alpha[4,4].sum()).backward()
+        assert p.grad is not None and p.grad.abs().sum()>0
+        assert (a.grad.abs().sum(1)>0).all()
+        assert (l.grad.abs().sum((1,2))>0).all()
+        return rgb.detach().cpu(),alpha.detach().cpu()
+    cpu=run("cpu");gpu=run("cuda")
+    for a,b in zip(cpu,gpu):
+        torch.testing.assert_close(a[3:6,3:6],b[3:6,3:6],atol=1e-5,rtol=1e-5)

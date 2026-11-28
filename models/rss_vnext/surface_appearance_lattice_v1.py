@@ -79,7 +79,7 @@ def interpolate_surface_appearance_lattice_v1(
     logits, and H retain gradients. No full pixel-by-face tensor allocation.
     """
     if (n not in LEVELS or lattice.ndim!=3
-        or lattice.shape[1:]!=((n+1)*(n+2)//2,5)
+        or lattice.shape[1]!=(n+1)*(n+2)//2 or lattice.shape[2] not in (1,5)
         or bary.shape!=(*face_ids.shape,3)):
         raise ValueError("RSS_APPEARANCE_INTERPOLATION_DOMAIN")
     u=(bary[...,1]*n).clamp(0.,float(n))

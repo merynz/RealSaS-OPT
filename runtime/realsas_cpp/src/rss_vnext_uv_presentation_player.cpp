@@ -101,9 +101,9 @@ Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_lim
         result.width<1||result.height<1||
         result.width>2048||result.height>2048
     )throw std::runtime_error("RSS_UV_NATIVE_POSE_DOMAIN");
-    const std::size_t expected=(eight?36u:32u)+
-        static_cast<std::size_t>(faces)*12u+
-        static_cast<std::size_t>(frames)*result.view_count*vertices*24u;
+    const std::uint64_t expected=(eight?36u:32u)+
+        static_cast<std::uint64_t>(faces)*12u+
+        static_cast<std::uint64_t>(frames)*result.view_count*vertices*24u;
     if(expected!=input.size())
         throw std::runtime_error("RSS_UV_NATIVE_POSE_BYTE_COUNT");
     result.faces.resize(faces);
@@ -792,6 +792,123 @@ void main(){
     return 0;
 }
 }
+namespace {
+void validate_preview_graphics_v1(const std::map<std::string,std::string>& manifest,const State& graphics){
+    // This archive's virtual axis was selected from the mesh, not
+    // registered to any of the eight learned/observed view schedules.
+    // Never accept source-view hiding or precedence under that axis,
+    // even if someone rewrites and rehashes the entire manifest.
+    if(manifest.at("virtual_preview_camera_registered_to_graphics_view")!="0"||
+       manifest.at("virtual_preview_draw_policy")!=
+           "ALL_CANONICAL_FRAGMENTS_POSED_DEPTH_ONLY"||
+       manifest.at("texture_layer_draw_order_authority")!=
+           "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA"||
+       graphics.views.empty())
+        throw std::runtime_error(
+            "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
+        );
+    const bool eight=manifest.at("schema")==
+        "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2";
+    if(
+        manifest.count("presentation_profile")!=1||
+        manifest.at("presentation_profile")!=
+          (eight?"EIGHT_YAW_45":"SINGLE_CAMERA_2D")||
+        manifest.count("native_view_count")!=1||
+        manifest.at("native_view_count")!=(eight?"8":"1")
+    )throw std::runtime_error(
+        "RSS_UV_PREVIEW_PRESENTATION_PROFILE_DRIFT"
+    );
+    if(eight&&graphics.views.size()!=8)
+        throw std::runtime_error("RSS_UV_PREVIEW_EIGHT_WAY_VIEW_COUNT");
+    const auto n=graphics.fragment_ids.size();
+    for(std::size_t vi=0;vi<(eight?8u:1u);++vi){
+        const auto& selected=graphics.views[vi];
+        bool valid=selected.visible_fragment.size()==n&&
+                   selected.topological_order.size()==n&&
+                   selected.precedes.size()==n*n;
+        if(valid)for(std::size_t i=0;i<n;++i){
+            valid=valid&&selected.visible_fragment[i]==1u&&
+                  selected.topological_order[i]==i;
+        }
+        if(valid)for(const auto edge:selected.precedes)
+            valid=valid&&edge==0u;
+        if(!valid)
+            throw std::runtime_error(
+                "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
+            );
+    }
+
+}
+void validate_preview_texture_v1(const std::map<std::string,std::string>& manifest,const Texture& texture){
+    const bool paged=!texture.pages.empty();
+    if(paged){
+        if(manifest.at("uv_page_transport")!="RSUVP001" ||
+           manifest.at("uv_page_display_only")!="1" ||
+           manifest.at("uv_page_count")!=std::to_string(texture.pages.size()) ||
+           manifest.at("uv_global_face_count")!=std::to_string(texture.faces) ||
+           manifest.at("uv_page_plan_sha256")!=texture.atlas_cas_sha256)
+            throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
+    }else if(manifest.count("uv_page_transport")||manifest.count("uv_page_count")||
+             manifest.count("uv_page_display_only")||manifest.count("uv_global_face_count")||
+             manifest.count("uv_page_plan_sha256"))
+        throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
+    const bool semantic=texture.role_count>0;
+    // Legacy RSUVT001 archives had no Semantic manifest keys.
+    // Keep their existing read path, but version-2 must record
+    // explicit non-source role authority with no silent fallback.
+    const auto candidate=manifest.find("semantic_role_sublayer_model_only");
+    const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
+    const bool generated=texture.pages.empty()? !texture.generated_mask.empty():
+        !texture.pages.front().generated_mask.empty();
+    const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
+    const auto generated_source=manifest.find("generated_rgb_original_source_authority");
+    if(generated) {
+        if(generated_flag==manifest.end()||generated_flag->second!="1"||
+           generated_source==manifest.end()||generated_source->second!="0")
+            throw std::runtime_error("RSS_UV_NATIVE_GENERATED_FALSE_SOURCE_AUTHORITY");
+    } else if(
+        (generated_flag!=manifest.end()&&generated_flag->second!="0")||
+        (generated_source!=manifest.end()&&generated_source->second!="0")
+    )throw std::runtime_error("RSS_UV_NATIVE_GENERATED_MANIFEST_DRIFT");
+    if(
+        (semantic && (
+            candidate==manifest.end()||candidate->second!="1"||
+            authority==manifest.end()||authority->second!="0"
+        ))||
+        (!semantic && (
+            (candidate!=manifest.end() && candidate->second!="0")||
+            (authority!=manifest.end() && authority->second!="0")
+        ))
+    )throw std::runtime_error(
+        "RSS_UV_NATIVE_SEMANTIC_SUBLAYER_FALSE_AUTHORITY"
+    );
+
+}
+void validate_preview_runtime_v1(const std::map<std::string,std::string>& manifest,const State& graphics,const Texture& texture,const Poses& poses){
+    if(
+        manifest.at("native_view_count") !=
+            (poses.view_count==8?"8":"1")
+        || manifest.at("graphics_runtime_hash")!=graphics.runtime_graphics_hash
+        ||manifest.at("canonical_mesh_lineage_hash")!=texture.mesh_hash
+        ||parse_index(manifest.at("frame_count").c_str())
+            !=static_cast<int>(poses.frames.size())
+    )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
+
+}
+RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& bytes,std::map<std::string,std::string>& manifest){
+    auto entries=parse_existing_rss_archive_v1(bytes);
+    manifest=preview_manifest(entries.at("manifest.txt"));
+    for(const auto& row:entries){
+        if(row.first=="manifest.txt")continue;
+        const auto expected=manifest.find("sha256:"+row.first);
+        if(expected==manifest.end()||expected->second!=rss_preview_sha256_hex(row.second))
+            throw std::runtime_error("RSS_UV_PREVIEW_ENTRY_SHA256_MISMATCH:"+row.first);
+    }
+    return entries;
+}
+}
+
+#ifndef RSS_PREVIEW_LIBRARY_ONLY
 int main(int argc,char** argv){
     try {
         if(argc==2&&std::string(argv[1])=="--self-test")return self_test();
@@ -813,20 +930,7 @@ int main(int argc,char** argv){
         const char* unknown_mask_path=nullptr;
         std::map<std::string,std::string> manifest;
         if(archive_mode){
-            const auto entries=parse_existing_rss_archive_v1(
-                read_file(argv[2],160u*1024u*1024u)
-            );
-            manifest=preview_manifest(entries.at("manifest.txt"));
-            for(const auto& row:entries){
-                if(row.first=="manifest.txt")continue;
-                const auto key=std::string("sha256:")+row.first;
-                const auto expected=manifest.find(key);
-                if(expected==manifest.end()||
-                   expected->second!=rss_preview_sha256_hex(row.second))
-                    throw std::runtime_error(
-                        "RSS_UV_PREVIEW_ENTRY_SHA256_MISMATCH:"+row.first
-                    );
-            }
+            const auto entries=verified_preview_entries_v1(read_file(argv[2],160u*1024u*1024u),manifest);
             graphics_blob=entries.at("graphics.bin");
             texture_blob=entries.at("texture.bin");
             pose_blob=entries.at("pose.bin");
@@ -897,116 +1001,18 @@ int main(int argc,char** argv){
         if(presentation_seen && (source_view!=-1 || role_seen || owner_path))
             throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
-        if(archive_mode){
-            // This archive's virtual axis was selected from the mesh, not
-            // registered to any of the eight learned/observed view schedules.
-            // Never accept source-view hiding or precedence under that axis,
-            // even if someone rewrites and rehashes the entire manifest.
-            if(manifest.at("virtual_preview_camera_registered_to_graphics_view")!="0"||
-               manifest.at("virtual_preview_draw_policy")!=
-                   "ALL_CANONICAL_FRAGMENTS_POSED_DEPTH_ONLY"||
-               manifest.at("texture_layer_draw_order_authority")!=
-                   "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA"||
-               graphics.views.empty())
-                throw std::runtime_error(
-                    "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
-                );
-            const bool eight=manifest.at("schema")==
-                "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2";
-            if(
-                manifest.count("presentation_profile")!=1||
-                manifest.at("presentation_profile")!=
-                  (eight?"EIGHT_YAW_45":"SINGLE_CAMERA_2D")||
-                manifest.count("native_view_count")!=1||
-                manifest.at("native_view_count")!=(eight?"8":"1")
-            )throw std::runtime_error(
-                "RSS_UV_PREVIEW_PRESENTATION_PROFILE_DRIFT"
-            );
-            if(eight&&graphics.views.size()!=8)
-                throw std::runtime_error("RSS_UV_PREVIEW_EIGHT_WAY_VIEW_COUNT");
-            const auto n=graphics.fragment_ids.size();
-            for(std::size_t vi=0;vi<(eight?8u:1u);++vi){
-                const auto& selected=graphics.views[vi];
-                bool valid=selected.visible_fragment.size()==n&&
-                           selected.topological_order.size()==n&&
-                           selected.precedes.size()==n*n;
-                if(valid)for(std::size_t i=0;i<n;++i){
-                    valid=valid&&selected.visible_fragment[i]==1u&&
-                          selected.topological_order[i]==i;
-                }
-                if(valid)for(const auto edge:selected.precedes)
-                    valid=valid&&edge==0u;
-                if(!valid)
-                    throw std::runtime_error(
-                        "RSS_UV_PREVIEW_UNREGISTERED_VIEW_POLICY_DRIFT"
-                    );
-            }
-        }
+        if(archive_mode)validate_preview_graphics_v1(manifest,graphics);
         const auto texture=realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
         // A paged package is an explicit display candidate. Do not let it
         // impersonate a registered source/native qualification witness.
         if(!texture.pages.empty() && !presentation_seen)
             throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
-        if(archive_mode){
-            const bool paged=!texture.pages.empty();
-            if(paged){
-                if(manifest.at("uv_page_transport")!="RSUVP001" ||
-                   manifest.at("uv_page_display_only")!="1" ||
-                   manifest.at("uv_page_count")!=std::to_string(texture.pages.size()) ||
-                   manifest.at("uv_global_face_count")!=std::to_string(texture.faces) ||
-                   manifest.at("uv_page_plan_sha256")!=texture.atlas_cas_sha256)
-                    throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
-            }else if(manifest.count("uv_page_transport")||manifest.count("uv_page_count")||
-                     manifest.count("uv_page_display_only")||manifest.count("uv_global_face_count")||
-                     manifest.count("uv_page_plan_sha256"))
-                throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
-        }
-        if(archive_mode){
-            const bool semantic=texture.role_count>0;
-            // Legacy RSUVT001 archives had no Semantic manifest keys.
-            // Keep their existing read path, but version-2 must record
-            // explicit non-source role authority with no silent fallback.
-            const auto candidate=manifest.find("semantic_role_sublayer_model_only");
-            const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
-            const bool generated=texture.pages.empty()? !texture.generated_mask.empty():
-                !texture.pages.front().generated_mask.empty();
-            const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
-            const auto generated_source=manifest.find("generated_rgb_original_source_authority");
-            if(generated) {
-                if(generated_flag==manifest.end()||generated_flag->second!="1"||
-                   generated_source==manifest.end()||generated_source->second!="0")
-                    throw std::runtime_error("RSS_UV_NATIVE_GENERATED_FALSE_SOURCE_AUTHORITY");
-            } else if(
-                (generated_flag!=manifest.end()&&generated_flag->second!="0")||
-                (generated_source!=manifest.end()&&generated_source->second!="0")
-            )throw std::runtime_error("RSS_UV_NATIVE_GENERATED_MANIFEST_DRIFT");
-            if(
-                (semantic && (
-                    candidate==manifest.end()||candidate->second!="1"||
-                    authority==manifest.end()||authority->second!="0"
-                ))||
-                (!semantic && (
-                    (candidate!=manifest.end() && candidate->second!="0")||
-                    (authority!=manifest.end() && authority->second!="0")
-                ))
-            )throw std::runtime_error(
-                "RSS_UV_NATIVE_SEMANTIC_SUBLAYER_FALSE_AUTHORITY"
-            );
-        }
+        if(archive_mode)validate_preview_texture_v1(manifest,texture);
         const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:32768u);
         if(frame<0||frame>=static_cast<int>(poses.frames.size())||
            view<0||view>=8||source_view < -1||source_view>1)
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");
-        if(archive_mode){
-            if(
-                manifest.at("native_view_count") !=
-                    (poses.view_count==8?"8":"1")
-                || manifest.at("graphics_runtime_hash")!=graphics.runtime_graphics_hash
-                ||manifest.at("canonical_mesh_lineage_hash")!=texture.mesh_hash
-                ||parse_index(manifest.at("frame_count").c_str())
-                    !=static_cast<int>(poses.frames.size())
-            )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
-        }
+        if(archive_mode)validate_preview_runtime_v1(manifest,graphics,texture,poses);
         if(presentation_seen){
             realsas::rss_illustration_v1::Policy policy;
             policy.exterior_ink_px=(presentation=="ink"||presentation=="gpu-ink"||
@@ -1139,3 +1145,5 @@ int main(int argc,char** argv){
         return 2;
     }
 }
+
+#endif

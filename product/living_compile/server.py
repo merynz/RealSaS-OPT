@@ -34,7 +34,11 @@ class LivingCompileApplication:
         path = within(self.static_root, relative)
         if not path.is_file():
             raise LivingCompileError(f"static asset not found: {relative}")
-        return path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        # ES module and WebAssembly MIME types must not depend on host
+        # /etc/mime.types or registry configuration.
+        mime = {".js": "text/javascript", ".mjs": "text/javascript",
+                ".wasm": "application/wasm"}.get(path.suffix.lower())
+        return path.read_bytes(), mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
     def dispatch(self, method: str, target: str, body: Json | None = None) -> tuple[int, Json | bytes, str]:
         parsed = urllib.parse.urlparse(target)

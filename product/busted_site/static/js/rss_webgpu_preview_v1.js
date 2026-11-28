@@ -60,7 +60,9 @@ export class RSSWebGPUPreviewV1 {
     this.w=m._rss_browser_width();this.h=m._rss_browser_height();
     this.tx=Math.ceil(this.w/8);this.ty=Math.ceil(this.h/8);
     this.opaque=m._rss_browser_gpu_opaque();
-    this.staticBytes=m._rss_browser_gpu_size(0)+m._rss_browser_gpu_size(1);
+    this.residentTexelBytes=m._rss_browser_gpu_size(1);
+    this.denseTexelBytes=m._rss_browser_gpu_dense_texel_bytes();
+    this.staticBytes=m._rss_browser_gpu_size(0)+this.residentTexelBytes;
     check(this.w<=d.limits.maxTextureDimension2D&&this.h<=d.limits.maxTextureDimension2D&&
           this.tx<=d.limits.maxComputeWorkgroupsPerDimension&&this.ty<=d.limits.maxComputeWorkgroupsPerDimension,
           'RSS_WEBGPU_DIMENSION_LIMIT');
@@ -113,7 +115,7 @@ export class RSSWebGPUPreviewV1 {
     const status=new Uint32Array(this.statusRead.getMappedRange())[0];this.statusRead.unmap();
     this.alive();check(status===0,'RSS_WEBGPU_LAYER_OVERFLOW');
     this.valid=true;
-    return {ms:performance.now()-start,binMs,poseBytes,tileBytes,staticBytes:this.staticBytes,readbackBytes:4};
+    return {ms:performance.now()-start,binMs,poseBytes,tileBytes,staticBytes:this.staticBytes,denseTexelBytes:this.denseTexelBytes,residentTexelBytes:this.residentTexelBytes,readbackBytes:4};
   }
   present(mask=false){
     this.alive();check(this.valid&&this.context,'RSS_WEBGPU_FRAME_NOT_READY');

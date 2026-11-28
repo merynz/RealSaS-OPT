@@ -106,10 +106,39 @@ def _archive(arrays: dict[str, np.ndarray]) -> bytes:
     return packed
 
 
+def _lattice_texel_weights_v1(n: int, bary: np.ndarray):
+    """Piecewise-linear interpolation of actually queried face-interior logits.
+
+    The triangular sample lattice is not a render mesh. It only defines a
+    continuous appearance approximation on the existing canonical face.
+    """
+    u=np.clip(bary[...,1]*n,0.,float(n))
+    v=np.clip(bary[...,2]*n,0.,float(n)-u)
+    i=np.minimum(np.floor(u).astype(np.int64),n-1)
+    j=np.minimum(np.floor(v).astype(np.int64),n-1)
+    # On the hypotenuse pick a valid adjacent cell.
+    j=np.minimum(j,n-1-i)
+    x,y=u-i,v-j
+    upper=(x+y>1.+1.e-10)&(i+j<n-1)
+    def idx(a,b):
+        return b*(n+1)-b*(b-1)//2+a
+    a=idx(i,j)
+    b=idx(i+1,j)
+    c=idx(i,j+1)
+    d=idx(i+1,np.minimum(j+1,n-i-1))
+    indices=np.stack((np.where(upper,d,a),b,c),axis=-1)
+    weights=np.stack((np.where(upper,x+y-1.,1.-x-y),
+                      np.where(upper,1.-y,x),
+                      np.where(upper,1.-x,y)),axis=-1)
+    return indices,weights
+
+
 def compile_rss_vnext_uv_texture_atlas_v1(
     *, source_rgb_candidates: bytes, mesh: CanonicalMeshIR,
     graphics_vertex_logits: np.ndarray | None = None,
     graphics_scene_content_sha256: str | None = None,
+    surface_appearance_logits: np.ndarray | None = None,
+    surface_appearance_subdivision: int | None = None,
     presentation_role_vertex_logits: np.ndarray | None = None,
     presentation_role_schema_id: str | None = None,
     generated_view_rgba: np.ndarray | None = None,
@@ -182,6 +211,19 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         vertex_logits = graphics_vertex_logits.astype(np.float64)
     elif graphics_scene_content_sha256 is not None:
         raise RuntimeError("TEXTURE_ATLAS_NEURAL_GRAPHICS_UNBOUND_SCENE")
+    surface_lattice=surface_appearance_logits is not None
+    if surface_lattice:
+        n=surface_appearance_subdivision
+        lattice=np.asarray(surface_appearance_logits)
+        if (not has_neural_field or type(n) is not int or n not in (2,4,8,16)
+            or lattice.shape!=(global_face_count,(n+1)*(n+2)//2,5)
+            or lattice.shape[0]*lattice.shape[1]>1048576
+            or lattice.dtype!=np.float32 or not np.isfinite(lattice).all()):
+            raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_ABI")
+        lattice_digest=sha256(lattice.tobytes(order="C")).hexdigest()
+        local_lattice=lattice[first_global_face:first_global_face+face_count]
+    elif surface_appearance_subdivision is not None:
+        raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_PAIR")
     # The Semantic presentation head and Graphics RGB head are distinct
     # projections of ONE source-bound H(x). Their roles must not be conflated:
     # role=secondary/focal/primary/covering is NOT opacity, source-visible,
@@ -267,6 +309,8 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     uu, vv = np.meshgrid(local_uv_axis, local_uv_axis, indexing="xy")
     in_triangle = (uu + vv <= 1. + 1.e-12)
     texel_bary = np.stack((1. - uu - vv, uu, vv), axis=-1)
+    if surface_lattice:
+        lattice_idx,lattice_weights=_lattice_texel_weights_v1(n,texel_bary)
     for face in range(face_count):
         ox = (face % columns) * side
         oy = (face // columns) * side
@@ -280,10 +324,14 @@ def compile_rss_vnext_uv_texture_atlas_v1(
             # same unified H(x) that proposed TESSA/AXIS/MIRA topology.
             # These are inferred color candidates for UV completion,
             # never original observed pixels or source visibility.
-            interpolated = np.einsum(
-                "abc,cd->abd", texel_bary,
-                vertex_logits[face_indices[face], :],
-            )
+            if surface_lattice:
+                interpolated=np.einsum("...k,...kc->...c",
+                    lattice_weights,local_lattice[face,lattice_idx])
+            else:
+                interpolated = np.einsum(
+                    "abc,cd->abd", texel_bary,
+                    vertex_logits[face_indices[face], :],
+                )
             rgb = 1. / (1. + np.exp(-np.clip(interpolated[:, :, :3], -30., 30.)))
             rgba = np.concatenate(
                 (np.rint(rgb * 255.).astype(np.uint8),
@@ -440,6 +488,14 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         "canonical_uv_topology_is_mesh_face_addressed": True,
         "product_revision_minted": False,
     }
+    if surface_lattice:
+        manifest.update({
+            "neural_graphics_field_source":"SAME_UNIFIED_H_FACE_INTERIOR_LATTICE",
+            "surface_appearance_policy":"SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1",
+            "surface_appearance_subdivision":n,
+            "surface_appearance_logits_sha256":lattice_digest,
+            "surface_appearance_source_authority":False,
+        })
     if page is not None:
         manifest.update({
             "page_plan_sha256": _page_plan.plan_sha256,

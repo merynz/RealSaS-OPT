@@ -167,6 +167,9 @@ std::uint32_t rss_browser_gpu_size(std::uint32_t kind){
     }
 }
 double rss_browser_gpu_dense_texel_bytes(){return browser?double(browser->gpu_dense_texel_bytes):0.;}
+// queue.writeBuffer copies its source bytes before returning; after static
+// upload the browser does not need a second packed copy in the WASM heap.
+void rss_browser_gpu_release_texels(){if(browser)std::vector<std::uint32_t>().swap(browser->gpu_texels);}
 int rss_browser_gpu_opaque(){return browser&&browser->gpu_opaque?1:0;}
 // Transient mechanics output: never replace canonical topology, texture,
  // archive bytes or stored frame data. This is not proof authority.

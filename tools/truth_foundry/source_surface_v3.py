@@ -123,6 +123,16 @@ def build(root):
                 "SURFACE_SKIN_SHAPE_OR_VALUE")
         positive = w > 0
         require(set(j[positive].tolist()) <= valid_nodes, "SURFACE_SKIN_NODE")
+        local = s[prefix+"_joint_skin_local"]
+        palette = s[prefix+"_palette_native_nodes"]
+        require(local.shape == j.shape and local.dtype.kind in "iu"
+                and palette.ndim == 1 and palette.dtype.kind in "iu"
+                and len(palette) > 0 and len(np.unique(palette)) == len(palette)
+                and set(palette.tolist()) <= valid_nodes
+                and (local[positive] >= 0).all() and (local[positive] < len(palette)).all(),
+                "SURFACE_SKIN_PALETTE_ADDRESS")
+        require(np.array_equal(palette[local[positive]], j[positive]),
+                "SURFACE_SKIN_PALETTE_DRIFT")
         sums = w.sum(axis=1)
         require(np.all(np.isclose(sums, 1., atol=1e-6, rtol=0) | (sums == 0)),
                 "SURFACE_SKIN_SIMPLEX")

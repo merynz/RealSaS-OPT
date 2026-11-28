@@ -166,3 +166,40 @@ def test_unknown_control_or_missing_joint_parent_fails_closed():
     broken = replace(rig, joints=(rig.joints[0], replace(rig.joints[1], parent_canonical_joint_id="J_MISSING")) + rig.joints[2:])
     with pytest.raises(QualificationError, match="MECHANICS_JOINT_PARENT_UNKNOWN"):
         solve_control_pose_v1(broken, ())
+
+
+@pytest.mark.parametrize("child_fk_first",[False,True])
+def test_prepared_articulation_exact_pose_and_skin_parity(child_fk_first):
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import prepare_articulation_graph_v1
+    mesh,rig,skin,_=fixture_pipeline(child_fk_first=child_fk_first)
+    graph=prepare_articulation_graph_v1(rig)
+    assert len(graph.direct_rows)==len(rig.joints)
+    rng=np.random.default_rng(108)
+    for _ in range(32):
+        states=[]
+        for ctl in rig.controls:
+            q=rng.normal(size=4);q/=np.linalg.norm(q)
+            states.append(ControlTransformIRV1(ctl.canonical_control_id,
+                translation=tuple(rng.normal(size=3)),rotation_quat_wxyz=tuple(q),
+                scale=tuple(rng.uniform(.5,2.,size=3))))
+        a=solve_control_pose_v1(rig,states)
+        b=solve_control_pose_v1(rig,states,prepared_articulation=graph)
+        assert a==b
+        assert deform_mesh_lbs_v1(mesh,rig,skin,a)==deform_mesh_lbs_v1(mesh,rig,skin,b)
+    with pytest.raises(ValueError):
+        graph.rest["J0"].setflags(write=True)
+    with pytest.raises(QualificationError,match="PREPARED_ARTICULATION_RIG_DRIFT"):
+        solve_control_pose_v1(replace(rig),prepared_articulation=graph)
+
+
+def test_prepared_overlapping_control_targets_keep_legacy_last_writer_order():
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import prepare_articulation_graph_v1
+    _,rig,_,_=fixture_pipeline()
+    # A later root-depth direct writer may include an additional child target.
+    rig=replace(rig,controls=rig.controls+(
+        CanonicalRigControlIRV2("C_OVER","GLOBAL",("J0","J2"),None,(0.,0.,0.),"P:OVER"),))
+    graph=prepare_articulation_graph_v1(rig)
+    states=(ControlTransformIRV1("C_OVER",translation=(2.,3.,4.)),
+            ControlTransformIRV1("C_FK",translation=(.4,.3,.2)))
+    assert solve_control_pose_v1(rig,states)==solve_control_pose_v1(
+        rig,states,prepared_articulation=graph)

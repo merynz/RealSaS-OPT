@@ -188,10 +188,12 @@ PRODUCT_PAGE_DIMENSION = 1024
 
 
 def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
-                                    paged: bool = False, adaptive_flat: bool = False, **kwargs):
+                                    paged: bool = False, adaptive_flat: bool = False,
+                                    adaptive_detail: bool = False, **kwargs):
     from .rss_vnext_uv_texture_atlas_v1 import (
         compile_rss_vnext_uv_texture_atlas_v1, compile_rss_vnext_uv_texture_pages_v1)
-    if type(adaptive_flat) is not bool or (adaptive_flat and not paged):
+    if (type(adaptive_flat) is not bool or type(adaptive_detail) is not bool
+        or (adaptive_flat and adaptive_detail) or ((adaptive_flat or adaptive_detail) and not paged)):
         raise RuntimeError("UV_FLAT_COMPACTION_PAGED_ONLY")
     if not paged:
         return compile_rss_vnext_uv_texture_atlas_v1(
@@ -199,7 +201,7 @@ def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
     plan,pages=compile_rss_vnext_uv_texture_pages_v1(
         mesh=mesh,source_rgb_candidates=source_rgb_candidates,
         tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,
-        adaptive_flat=adaptive_flat,**kwargs)
+        adaptive_flat=adaptive_flat,adaptive_detail=adaptive_detail,**kwargs)
     output=bytearray(PAGED_CAS_MAGIC)
     output.extend(struct.pack("<II",plan.global_face_count,plan.page_count))
     output.extend(_text(plan.canonical_mesh_lineage_hash))
@@ -317,6 +319,11 @@ def reopen_product_uv_pages_v1(blob: bytes):
             "adaptive_saved_texels":sum(m["adaptive_saved_texels"] for m in manifests),
             "adaptive_reference_atlas_sizes":[m["adaptive_reference_atlas_size"] for m in manifests],
             "adaptive_source_quality_qualified":False})
+    if first.get("adaptive_uv_policy")=="DETAIL_RESIDUAL_UV_ALLOCATION_V1":
+        for key in ("detail_upgraded_face_count","detail_probe_count",
+                    "detail_accepted_residual_before_sum","detail_accepted_residual_after_sum"):
+            summary[key]=sum(m[key] for m in manifests)
+        summary["detail_residual_domain"]=first["detail_residual_domain"]
     return plan,tuple(pages),summary
 
 

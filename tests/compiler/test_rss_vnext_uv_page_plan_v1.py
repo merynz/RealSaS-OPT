@@ -61,3 +61,44 @@ def test_reordered_or_forged_page_receipt_rejected():
         qualify_canonical_uv_page_plan_v1(
             replace(p, product_graphics_runtime_paging_qualified=True),
         )
+
+
+def test_dense_address_plan_does_not_promise_decoded_texture_fit():
+    from compiler.rss_vnext.workers.rss_vnext_uv_page_plan_v1 import (
+        MAX_GLOBAL_PREVIEW_FACES, preview_uv_decoded_lower_bound_v1,
+    )
+    plan=plan_canonical_uv_pages_v1(
+        canonical_mesh_lineage_hash="a"*64,face_count=MAX_GLOBAL_PREVIEW_FACES,
+        tile_px=32,page_dimension_px=1024)
+    assert plan.global_face_count==65536 and plan.page_count==64
+    assert plan.pages[-1].first_global_face_id==64512
+    assert preview_uv_decoded_lower_bound_v1(plan,generated=True,adaptive=False)==65536*(1024*25+24)
+    assert preview_uv_decoded_lower_bound_v1(plan,generated=True,adaptive=True)==65536*(256*25+24)
+    assert preview_uv_decoded_lower_bound_v1(plan,generated=False,adaptive=True)>128*1024*1024
+    with pytest.raises(ValueError,match="RESOURCE_POLICY"):
+        plan_canonical_uv_pages_v1(canonical_mesh_lineage_hash="a"*64,
+                                  face_count=65537,tile_px=32,page_dimension_px=1024)
+
+
+def test_impossible_dense_preview_rejected_before_atlas_bake(monkeypatch):
+    from types import SimpleNamespace
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import compile_product_uv_candidate_v1
+    from compiler.rss_vnext.workers import rss_vnext_uv_texture_atlas_v1 as atlas
+    def forbidden(**kwargs):
+        pytest.fail("impossible decoded budget must be rejected before baking")
+    monkeypatch.setattr(atlas,"compile_rss_vnext_uv_texture_pages_v1",forbidden)
+    mesh=SimpleNamespace(faces=range(33338),mesh_lineage_hash="a"*64)
+    for policy in ("fixed","adaptive","detail"):
+        with pytest.raises(RuntimeError,match="RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND"):
+            compile_product_uv_candidate_v1(mesh=mesh,source_rgb_candidates=b"",
+                paged=True,native_preview_required=True,adaptive_flat=policy=="adaptive",
+                adaptive_detail=policy=="detail",generated_view_rgba=object())
+
+
+def test_dense_appearance_lattice_keeps_fixed_query_budget():
+    from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1,MAX_QUERIES
+    for count in (32768,32769,65536):
+        n=lattice_subdivision_v1(count)
+        assert count*(n+1)*(n+2)//2<=MAX_QUERIES
+    with pytest.raises(ValueError,match="FACE_BUDGET"):
+        lattice_subdivision_v1(65537)

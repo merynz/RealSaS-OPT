@@ -185,3 +185,33 @@ certifies coverage. It still includes mesh face-neighborhood probes.
 Analytic two-sheet test exercises the real support court separately from
 the M0 consumer routing fixture. More real extraction/coverage experiments
 are required before any production promotion.
+
+## V425 real native oracle failure — no production promotion
+A private exact distance BVH oracle was cross-checked against independent
+brute triangle-union distance (37 probes, max delta 1.11e-16). A local dense
+implementation of the same directional tetra crossing rule was tested on
+one real 9,702-face source. This is NOT execution of the exact sparse Git
+module, or model inference; it isolates the geometric crossing rule.
+
+| Cells/axis | raw triangles | silhouette IoU (two orthogonal views) | branched boundary vertices |
+|---|---:|---|---:|
+| 32 | 233 | 0.1242 / 0.2147 | 10 |
+| 64 | 2724 | 0.3347 / 0.4317 | 79 |
+
+Both would fail the strict boundary court. A separate unsigned offset shell
+with marching cubes and finite-difference nearest-point projection at 64
+cells/axis yielded 9,940 triangles, silhouette IoU 0.8206 / 0.8581, and
+234 degenerate faces. Its double cover was NOT separated; it is invalid
+as a puppet mesh, regardless of the improved silhouette.
+
+Do not promote the directional candidate, increase fixed learned slots,
+or mistake a low field residual for surface reconstruction. Preserve the
+existing SDF path and global UDF supervision. Next comparison must use
+robust deterministic meshing backends on the same exact native oracle,
+including open-boundary preservation, embedded closed surfaces, close
+surface separation, bidirectional distances, multi-view silhouette, and
+topology. No new learned component decoder selected. Native geometry,
+private render diagnostics and oracle replay remain external.
+The reusable reference evaluator measures both centroid distance directions,
+area-weighted centroid support and mask IoU; none certify completeness or
+coincident identity. Diagnostic source data cannot enter live inference.

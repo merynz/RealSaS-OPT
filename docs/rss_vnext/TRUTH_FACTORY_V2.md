@@ -478,3 +478,75 @@ After selection, one explicit versioned migration must cover:
 
 Keep the existing architecture active until the new route is proved and
 the migration is explicitly reviewed. A paper name is not a product ABI.
+
+
+### Surface identity obstruction: measured on additional native sources
+
+New private diagnostic:
+    python -m tools.truth_foundry.surface_identity_court_v1 /private/native/actors/SCOPE
+
+It verifies the native receipt, selected-face scope, primitive address
+coverage, native joint palette and weight simplex via the V3 surface adapter.
+It records exact coincident triangle pairs with opposing normals and checks
+near-vertex pairs for distinct native skin weights using a spatial tree.
+Unknown weights remain unknown; pair-budget overflow is an explicit HOLD.
+It does not classify equivalence, weld, modify geometry, or grant admission.
+The returned witness addresses are private and must not be published.
+
+Exact operator Git blob 4fb5c5398c36c39197407975c5f664e92850842f was
+executed on three real receipt-bound sources. Local regressions: 3 passed.
+Anonymous aggregate results, radius 1e-7 reference units, skin L1 threshold 1e-6:
+
+| Source | Selected faces | Opposite coincident face pairs | Distinct near-vertex pairs | Near skin mismatch pairs | Max L1 | Closest mismatch |
+|---|---:|---:|---:|---:|---:|---:|
+| C | 8206 | 0 | 10 | 10 | .7730602852 | 2.220713465e-8 |
+| D | 33325 | 7610 | 1031 | 482 | 2.0 | 2.155867225e-10 |
+| B | 9098 | 0 | 0 | 0 | 0 | n/a |
+
+All 7610 opposing pairs in D cross native indexed shells. None of the
+exact-coordinate vertex pairs in these three sources had a skin mismatch;
+the measured skin conflicts are very close but DISTINCT coordinates.
+No pose consequence is claimed from weights alone. Collapsing distinct
+weight vectors into one value has worst-case L1 error at least half
+their pairwise distance by the triangle inequality. Geometry proximity
+is therefore insufficient as a mechanical welding certificate.
+
+For D only, a diagnostic exact-coordinate triangle-support quotient
+(orientation ignored, no writes to source) contains 25,715 triangles vs
+33,325 selected native faces. Independently measured global UDF at 128
+uniform reference-box queries is identical (max absolute difference 0).
+Exact duplicate triangle support cannot change the UDF anywhere; opposite
+normals nevertheless give opposite local-side labels. This does not grant
+permission to collapse rendering/UV/normal or mechanical incidence records.
+No approximate near-coordinate quotient is authorized.
+
+Additional independent CPU extraction ablation: at 64 maximum grid
+extent, same exact oracle and local side field as previous test, replace
+distance-band mask with cells whose center's exact closest point lies in
+that cell, activating their eight corners. This is inspired by a projection
+mask from published HSDF code, NOT its full official learned implementation.
+Source/mesh P95, boundary edge counts:
+A: .01260464/.01111268/841 -> .01255615/.01242701/183.
+B: .01313975/.02486996/3944 -> .01309162/.03105453/2444.
+No production pass. Fewer boundary edges do not prove open-surface fidelity;
+B's reverse distance worsened. Additional source runs did not complete
+within the local diagnostic timeout.
+
+Official MIND source inspection: the actual package is mind
+(src/mind/__init__.py, blob e3078fa389f816c121b024d615f823a5154dbd40),
+despite the README's mldf example. It hardcodes CUDA, uses compiled
+mind._core and refines vertices with per-query backward. DCx also requires
+CUDA/compiled extensions. Local PyTorch is CPU-only; official runs remain
+unexecuted. No external source has been vendored. Next compare the official
+extractors on a private GPU worker, with exact same source triangle-union
+oracle and query-budget tracking, then prove learned-field behavior and
+mechanical/presentation incidence retention. Do not select a model ABI
+based on the above CPU proxy or raw boundary counts.
+
+Required distinction for any proposed architecture: geometry support
+(possibly shared), oriented surface incidence (possibly multiple at one
+position), and mechanical ownership (not determined by XYZ alone).
+A native shell count is not a semantic, physical, or learned-region count.
+Do not silently use a scalar global orientation or coordinate weld to
+make the source teacher compatible. Existing production architecture,
+First97 source receipts and admissions are unchanged.

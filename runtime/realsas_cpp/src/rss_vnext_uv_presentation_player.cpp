@@ -77,7 +77,7 @@ struct Poses {
     // The inner views differ only by projection, never mesh/rig/skin identity.
     std::vector<std::vector<std::vector<Projected>>> frames;
 };
-Poses parse_poses(const std::vector<std::uint8_t>& input){
+Poses parse_poses(const std::vector<std::uint8_t>& input, std::uint32_t face_limit=4096){
     static const char legacy[8]={'R','S','P','O','S','E','0','1'};
     static const char multi[8]={'R','S','P','O','S','E','0','2'};
     const bool eight = input.size()>=36 &&
@@ -94,7 +94,7 @@ Poses parse_poses(const std::vector<std::uint8_t>& input){
     result.view_count = eight ? r.u32() : 1u;
     result.width=r.u32();result.height=r.u32();
     if(
-        vertices<3||vertices>65536||faces<1||faces>4096||
+        vertices<3||vertices>65536||faces<1||faces>face_limit||
         frames<1||frames>512||
         result.view_count!=(eight?8u:1u)||
         result.width<1||result.height<1||
@@ -672,7 +672,7 @@ int main(int argc,char** argv){
                 throw std::runtime_error("RSS_UV_PREVIEW_SINGLE_PROJECTED_VIEW_ONLY");
         }else{
             graphics_blob=read_file(argv[1],16u*1024u*1024u);
-            texture_blob=read_file(argv[2],128u*1024u*1024u);
+            texture_blob=read_file(argv[2],512u*1024u*1024u);
             pose_blob=read_file(argv[3],64u*1024u*1024u);
             frame=parse_index(argv[4]);
             view=parse_index(argv[5]);
@@ -763,7 +763,12 @@ int main(int argc,char** argv){
                     );
             }
         }
-        const auto texture=realsas::rss_uv_v1::parse_texture(texture_blob);
+        const auto texture=realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+        // The paged transport currently has an explicit direct display
+        // consumer. Do not allow it to masquerade as the legacy .rss
+        // package or registered source/native qualification ABI.
+        if(!texture.pages.empty() && (archive_mode || !presentation_seen))
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
         if(archive_mode){
             const bool semantic=texture.role_count>0;
             // Legacy RSUVT001 archives had no Semantic manifest keys.
@@ -795,7 +800,7 @@ int main(int argc,char** argv){
                 "RSS_UV_NATIVE_SEMANTIC_SUBLAYER_FALSE_AUTHORITY"
             );
         }
-        const auto poses=parse_poses(pose_blob);
+        const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:32768u);
         if(frame<0||frame>=static_cast<int>(poses.frames.size())||
            view<0||view>=8||source_view < -1||source_view>1)
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");

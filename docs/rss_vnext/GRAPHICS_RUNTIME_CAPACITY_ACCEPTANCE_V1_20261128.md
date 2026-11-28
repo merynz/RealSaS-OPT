@@ -22,3 +22,9 @@ Current explicit limits must be checked jointly: 32768 faces, 128 MiB packed res
 4. Benchmark a locally supplied valid new-format archive on real hardware, measure varied poses and yaw (not repeated identical pose only), separate loading, solver, projection/binning, upload, dispatch/status and canvas presentation. Record device/browser/driver, resolution, memory, p50/p95 and rejected frames. Software CI remains conformance only.
 
 Until a real product-bound archive and physical GPU are available, this court cannot report final product acceptance or 60 FPS.
+
+## Support-aware resident texels
+
+Shared native/WebGPU packer retains each active RGBA lane and all five support/conflict bits; inactive color bytes are irrelevant to display sampling and normalized to zero. Immutable archive texture bytes and CPU proof/reference path are unchanged. An 8x8 block uses the smallest of constant, 4-bit palette, 8-bit palette, or sparse support+color storage; page-level dense fallback prevents expansion. Shader address lookup has bounded word loads and no page eviction. Packed bytes and dense baseline are reported separately; browser releases the second packed WASM copy after static upload. This is a GPU residency encoding, not a compressed archive codec or streaming solution. Logical packed residency cap remains 128 MiB (and device limits); transient allocator peaks and hardware decode cost are not qualified.
+
+Isolated local C++ pack/decode test (mirrored implementation, ASan/UBSan): four block modes, odd dimensions, multipage address offsets, tight budget and overflow; 127280 randomized texels verified. Mixed 32x8 synthetic page: 5120 -> 1076 bytes. No real Faputa atlas available; never extrapolate that ratio to real assets. Next: actual native/browser shader conformance, lossless sparse archive transport and capacity-aware admission; do not silently evict pages that might contribute to global depth.

@@ -109,6 +109,8 @@ def measured_e_objectives_v1(result):
     return values
 
 def measured_accumulation_size_v1(rows,trained_steps):
+    if any(row.get("research_only",False) or row.get("product_stage_completion_allowed") is False for row in rows):
+        raise ValueError("RSS_VNEXT_RESEARCH_TRACE_NOT_PRODUCT_E_EVIDENCE")
     if not rows or type(trained_steps) is not int or trained_steps<1:
         raise ValueError("RSS_VNEXT_E_ACCUMULATION_TRACE_INCOMPLETE")
     k=rows[0].get("accumulation_steps",1)

@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {dirname,join} from 'node:path';
 const [modulePath,archivePath,posePath,out]=process.argv.slice(2);
 const {default:factory}=await import(pathToFileURL(modulePath).href);
-const m=await factory({wasmBinary:await readFile(join(dirname(modulePath),'rss_preview_v1.wasm'))});
+const m=await factory({wasmBinary:await readFile(modulePath.replace(/\.mjs$/,'.wasm'))});
 function withBytes(bytes,fn){const p=m._malloc(bytes.length);assert.ok(p);try{m.HEAPU8.set(bytes,p);return fn(p,bytes.length)}finally{m._free(p)}}
 assert.equal(withBytes(await readFile(archivePath),(p,n)=>m._rss_browser_open(p,n)),1,m.UTF8ToString(m._rss_browser_error()));
 const pose=await readFile(posePath),w=m._rss_browser_width(),h=m._rss_browser_height();

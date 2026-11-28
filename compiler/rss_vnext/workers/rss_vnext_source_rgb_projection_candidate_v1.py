@@ -149,7 +149,7 @@ def build_raw_source_rgb_image_plane_candidates_v1(
         raise RuntimeError("SOURCE_RGB_CANONICAL_MESH_LINEAGE_DRIFT")
     if source.view_claims != ("FRONT", "BACK"):
         raise RuntimeError("SOURCE_RGB_FRONT_BACK_CLAIMS_REQUIRED")
-    if len(mesh.faces) > 32768 or len(mesh.vertices) > 32768:
+    if len(mesh.faces) > 65536 or len(mesh.vertices) > 65536:
         raise RuntimeError("SOURCE_RGB_CANONICAL_MESH_BUDGET")
     vertices = np.array([v.P for v in mesh.vertices], dtype=np.float64)
     index = {v.canonical_mesh_vertex_id: i for i, v in enumerate(mesh.vertices)}
@@ -269,7 +269,7 @@ def decode_raw_source_rgb_image_plane_candidates_v1(
         or manifest.get("schema") != SCHEMA
         or type(count) is not int or not 0 <= count <= 2 * MAX_PER_VIEW
         or type(manifest.get("mesh_face_count")) is not int
-        or not 1 <= manifest["mesh_face_count"] <= 32768
+        or not 1 <= manifest["mesh_face_count"] <= 65536
         or arrays["view_index_u8"].shape != (count,)
         or arrays["view_index_u8"].dtype != np.uint8
         or arrays["pixel_xy_u16"].shape != (count, 2)

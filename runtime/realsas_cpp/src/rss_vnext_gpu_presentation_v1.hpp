@@ -356,8 +356,9 @@ public:
         uniform("opaque_only",opaque_only_?1u:0u);
         const auto uploaded=Clock::now();
         glDispatchCompute(tx,ty,1);
-        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL_TEXTURE_FETCH_BARRIER_BIT|
-                        GL_TEXTURE_UPDATE_BARRIER_BIT|GL_BUFFER_UPDATE_BARRIER_BIT);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|
+                        GL_TEXTURE_FETCH_BARRIER_BIT|GL_TEXTURE_UPDATE_BARRIER_BIT|
+                        GL_BUFFER_UPDATE_BARRIER_BIT);
         if(policy.exterior_ink_px)dispatch_ink(width,height,policy);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffers_[5]);
         std::uint32_t status=0;

@@ -170,6 +170,7 @@ def render_posed_indexed_mstar_v1(
     cameras: Tensor, height: int, width: int,
     raster_backend=None, query_chunk: int = 32768,
     use_surface_appearance_lattice: bool = False,
+    _shared_surface: dict | None = None,
 ) -> NativeMstarPoseRasterV1:
     """Real indexed M* raster, NOT separately extracted FC or source mesh."""
     _camera_check(cameras)
@@ -213,40 +214,55 @@ def render_posed_indexed_mstar_v1(
     rest = rest_xyz[0].float()
     posed = posed_xyz[0].float()
     normals = vertex_normals_v1(posed, faces).float()
-    # Compiler's canonical Graphics UV ABI is vertex logits -> face
-    # barycentric LOGIT interpolation -> sigmoid, NOT independent per-pixel
-    # H(x) evaluation and NOT barycentric interpolation of sigmoid RGB.
-    # It consumes the exact vertex logits emitted by mesh_bridge.forward_seeded.
-    graphics_chunks, role_chunks = [], []
-    for start in range(0, rest.shape[0], query_chunk):
-        h = iris.query(
-            scene_triplanes,
-            rest[None, start:start+query_chunk].to(scene_triplanes.dtype),
-        )["H"]
-        graphics_logits = graphics_head(h)
-        semantic_logits = role_head(h)
-        if (
-            graphics_logits.ndim != 3 or graphics_logits.shape[-1] != 5
-            or semantic_logits.ndim != 3
-            or not 2 <= semantic_logits.shape[-1] <= 16
-            or graphics_logits.shape[:2] != semantic_logits.shape[:2]
-        ):
-            raise RuntimeError("RSS_VNEXT_MSTAR_POSE_GRAPHICS_HEAD_ABI")
-        graphics_chunks.append(graphics_logits.float())
-        role_chunks.append(semantic_logits.float())
-    vertex_logits = torch.cat(graphics_chunks, dim=1)
-    vertex_role_prob = torch.softmax(torch.cat(role_chunks, dim=1), dim=-1)
-    # Compiler atlas uses the mean vertex softmax per face (independent of
-    # the RGB texel barycentric location), not softmax of a logit mixture.
-    face_role_prob = vertex_role_prob[0, faces].mean(dim=1)
-    appearance=None
-    if use_surface_appearance_lattice:
-        from .surface_appearance_lattice_v1 import (
-            query_surface_appearance_lattice_v1, interpolate_surface_appearance_lattice_v1,
-        )
-        appearance=query_surface_appearance_lattice_v1(
-            rest_xyz=rest_xyz,faces=faces,scene_triplanes=scene_triplanes,
-            iris=iris,graphics_head=graphics_head)
+    # Reuse only within one loss invocation: graph-connected rest attributes
+    # are never detached or kept across optimizer steps.
+    binding=(rest_xyz,faces,scene_triplanes,iris,graphics_head,role_head)
+    if _shared_surface is not None and "attributes" in _shared_surface:
+        old=_shared_surface["binding"]
+        if (any(a is not b for a,b in zip(old,binding,strict=True))
+            or _shared_surface["policy"]!=(use_surface_appearance_lattice,query_chunk)):
+            raise RuntimeError("RSS_APPEARANCE_SHARED_SURFACE_DRIFT")
+        vertex_logits,face_role_prob,appearance=_shared_surface["attributes"]
+    else:
+        # Compiler's canonical Graphics UV ABI is vertex logits -> face
+        # barycentric LOGIT interpolation -> sigmoid, NOT independent per-pixel
+        # H(x) evaluation and NOT barycentric interpolation of sigmoid RGB.
+        # It consumes the exact vertex logits emitted by mesh_bridge.forward_seeded.
+        graphics_chunks, role_chunks = [], []
+        for start in range(0, rest.shape[0], query_chunk):
+            h = iris.query(
+                scene_triplanes,
+                rest[None, start:start+query_chunk].to(scene_triplanes.dtype),
+            )["H"]
+            graphics_logits = graphics_head(h)
+            semantic_logits = role_head(h)
+            if (
+                graphics_logits.ndim != 3 or graphics_logits.shape[-1] != 5
+                or semantic_logits.ndim != 3
+                or not 2 <= semantic_logits.shape[-1] <= 16
+                or graphics_logits.shape[:2] != semantic_logits.shape[:2]
+            ):
+                raise RuntimeError("RSS_VNEXT_MSTAR_POSE_GRAPHICS_HEAD_ABI")
+            graphics_chunks.append(graphics_logits.float())
+            role_chunks.append(semantic_logits.float())
+        vertex_logits = torch.cat(graphics_chunks, dim=1)
+        vertex_role_prob = torch.softmax(torch.cat(role_chunks, dim=1), dim=-1)
+        # Compiler atlas uses the mean vertex softmax per face (independent of
+        # the RGB texel barycentric location), not softmax of a logit mixture.
+        face_role_prob = vertex_role_prob[0, faces].mean(dim=1)
+        appearance=None
+        if use_surface_appearance_lattice:
+            from .surface_appearance_lattice_v1 import (
+                query_surface_appearance_lattice_v1,
+            )
+            appearance=query_surface_appearance_lattice_v1(
+                rest_xyz=rest_xyz,faces=faces,scene_triplanes=scene_triplanes,
+                iris=iris,graphics_head=graphics_head)
+        if _shared_surface is not None:
+            _shared_surface.update(binding=binding,policy=(use_surface_appearance_lattice,query_chunk),
+                attributes=(vertex_logits,face_role_prob,appearance))
+    if appearance is not None:
+        from .surface_appearance_lattice_v1 import interpolate_surface_appearance_lattice_v1
     per_view = []
     for vi in range(cameras.shape[1]):
         camera = cameras[0, vi].float()
@@ -357,17 +373,57 @@ def masked_presentation_edge_loss_v1(
 
 def qualified_product_mstar_pose_loss_v1(
     *, model, state, mesh, predicted_posed_xyz: Tensor | None,
-    batch, seeded_teacher, target: NativeMstarPoseRasterTargetV1 | None,
-    admission_key: str, trusted_registry: Mapping[str, Mapping[str, object]],
+    batch, seeded_teacher, target: NativeMstarPoseRasterTargetV1 | tuple[NativeMstarPoseRasterTargetV1,...] | None,
+    admission_key: str | tuple[str,...], trusted_registry: Mapping[str, Mapping[str, object]],
     dataset_manifest_sha256: str, loss_weights: NativeMstarPoseRasterWeightsV1,
     tensor_digest, axis_sequence_digest, seeded_mstar_address_digest,
+    _shared_surface: dict | None = None,
 ) -> tuple[Tensor | None, dict[str, Tensor] | None, int]:
-    """Fail closed on any unbound source-native pose/render/mesh teacher."""
+    """Fail closed on any unbound source-native pose/render/mesh teacher.
+
+    A bounded pose group supervises one canonical surface through independently
+    admitted rendered observations. No optical-flow guess or screen-pixel
+    equality prior; legitimate visibility, silhouette and depth may change.
+    Each pose receives equal objective weight, and shares the same H queries.
+    """
+    if isinstance(target,tuple) or isinstance(admission_key,tuple):
+        if (type(target) is not tuple or type(admission_key) is not tuple
+            or not 2<=len(target)<=4 or len(target)!=len(admission_key)
+            or any(type(t) is not NativeMstarPoseRasterTargetV1 for t in target)
+            or any(type(k) is not str or not k for k in admission_key)
+            or len(set(admission_key))!=len(admission_key)
+            or any(type(t.pose_index) is not int for t in target)
+            or len({t.pose_index for t in target})!=len(target)
+            or _shared_surface is not None):
+            raise ValueError("RSS_VNEXT_MSTAR_POSE_GROUP_DOMAIN")
+        for t in target:
+            t.validate(device=mesh.rest_vertices_iris.device,
+                       role_count=model.cfg.semantic_role_schema().count)
+        if sum(t.height*t.width*t.cameras.shape[1] for t in target)>6*1024*1024:
+            raise ValueError("RSS_VNEXT_MSTAR_POSE_GROUP_PIXEL_BUDGET")
+        shared={}
+        losses=[]
+        terms={}
+        pixels=0
+        for t,k in zip(target,admission_key,strict=True):
+            loss,parts,count=qualified_product_mstar_pose_loss_v1(
+                model=model,state=state,mesh=mesh,predicted_posed_xyz=predicted_posed_xyz,
+                batch=batch,seeded_teacher=seeded_teacher,target=t,admission_key=k,
+                trusted_registry=trusted_registry,dataset_manifest_sha256=dataset_manifest_sha256,
+                loss_weights=loss_weights,tensor_digest=tensor_digest,
+                axis_sequence_digest=axis_sequence_digest,
+                seeded_mstar_address_digest=seeded_mstar_address_digest,
+                _shared_surface=shared)
+            losses.append(loss)
+            for name,value in parts.items():
+                terms[name]=terms.get(name,0)+value/len(target)
+            pixels+=count
+        return torch.stack(losses).mean(),terms,pixels
     if target is None and not admission_key:
         return None, None, 0
     if (
         not isinstance(target, NativeMstarPoseRasterTargetV1)
-        or not admission_key or not isinstance(trusted_registry, Mapping)
+        or type(admission_key) is not str or not admission_key or not isinstance(trusted_registry, Mapping)
         or not isinstance(predicted_posed_xyz, Tensor)
         or seeded_teacher.native_pose_transport is None
         or seeded_teacher.source_pose_matrices is None
@@ -468,6 +524,7 @@ def qualified_product_mstar_pose_loss_v1(
         cameras=target.cameras,
         height=target.height, width=target.width,
         use_surface_appearance_lattice=loss_weights.use_surface_appearance_lattice,
+        _shared_surface=_shared_surface,
     )
     if raster.authority != "MODEL_POSED_MSTAR_RENDER_NOT_SOURCE_TRUTH":
         raise RuntimeError("RSS_VNEXT_MSTAR_POSE_RASTER_AUTHORITY_DRIFT")

@@ -74,7 +74,8 @@ def build_pre_mesh_control_context_v1(
     slot_ids = torch.arange(count, device=h.device).repeat_interleave(q)
     structural = model._structural_memory(state, None)
     base = torch.cat((state.local_features, state.region_relation_tokens), dim=1)
-    context = torch.cat((base, features), dim=1)
+    # Existing geometry position projection keeps spatial addresses explicit.
+    context = torch.cat((base, features + model.fc_surface_position(points)), dim=1)
     attention_mass = torch.cat((
         mass.new_ones((1, base.shape[1])),
         mass * state.local_features.shape[1],

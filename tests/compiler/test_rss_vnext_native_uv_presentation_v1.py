@@ -473,6 +473,7 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         assert check.returncode==0,check.stderr
         assert "RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS" in check.stdout
         assert "RSS_GPU_EXTERIOR_INK_CONNECTIVITY_PASS" in check.stdout
+        assert "RSS_GPU_EXPLICIT_ORDER_AND_DEPTH_PASS" in check.stdout
         from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _archive
         missing,mm=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
         # An unresolved front triangle must occlude a colored rear triangle,
@@ -528,6 +529,28 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
                         np.frombuffer(output.read_bytes(),dtype=np.uint8).astype(int),
                         expected,atol=1,rtol=0)
                     assert gpu_mask.read_bytes()==cpu_mask.read_bytes()
+        # Explicit precedence crosses texture pages and remains active for
+        # translucent compositing, not just opaque first-hit overrides.
+        from dataclasses import replace
+        ordered=replace(graphics,views=(replace(graphics.views[0],
+            topological_order=(1,0),explicit_precedence_edges=((1,0),)),))
+        ordered=replace(ordered,runtime_graphics_hash=runtime_graphics_hash_v1(ordered))
+        gf.write_bytes(encode_runtime_graphics_v1(ordered))
+        tf.write_bytes(translucent)
+        for frame in (0,1):
+            args=[str(gf),str(tf),str(pf),str(frame),"0","-1",str(output)]
+            subprocess.run([str(player),*args,"--presentation=source"],check=True,capture_output=True)
+            expected=np.frombuffer(output.read_bytes(),np.uint8).astype(int)
+            np.testing.assert_allclose(expected.reshape(64,64,4)[20,20],
+                                       [85,0,170,192],atol=1,rtol=0)
+            got=subprocess.run([str(gpu),*args,"--presentation=gpu-resident-source",
+                                "--gpu-repeat=3"],capture_output=True,text=True)
+            assert got.returncode==0,got.stderr
+            assert "explicit_order=1 " in got.stdout and "opaque_fast_path=0 " in got.stdout
+            assert "order_upload_bytes=0 " in got.stdout
+            np.testing.assert_allclose(np.frombuffer(output.read_bytes(),np.uint8).astype(int),
+                                       expected,atol=1,rtol=0)
+        gf.write_bytes(encode_runtime_graphics_v1(graphics))
         # The opt-in GPU route must never silently fall back to CPU.
         unsupported=subprocess.run([str(player),*args,"--presentation=gpu-source"],
                                    capture_output=True,text=True)

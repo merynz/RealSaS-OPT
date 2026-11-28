@@ -640,6 +640,7 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
     shutil.copy2(wasm,dest/"rss_preview_v1.mjs")
     shutil.copy2(wasm.with_suffix(".wasm"),dest/"rss_preview_v1.wasm")
     shutil.copy2(archive,site/"fixture.rss")
+    shutil.copy2(ROOT/"tests/product/rss_webgpu_conformance_worker_v1.js",site/"gpu-conformance-worker.js")
     (site/"gpu-test.html").write_text("<!doctype html><title>GPU conformance</title>",encoding="utf-8")
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(site)))
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -653,46 +654,13 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
             page=browser.new_page(viewport={"width":1280,"height":900})
             page.goto(origin+"/gpu-test.html")
             results=page.evaluate("""async () => {
-              const {default:factory}=await import('/static/wasm/rss_preview_v1.mjs');
-              // Emscripten worker build is imported in a module worker for the
-              // real panel below; the direct diagnostic runs there as well.
               const raw=await (await fetch('/fixture.rss')).arrayBuffer();
-              const source=\`
-                import factory from '/static/wasm/rss_preview_v1.mjs';
-                import {RSSWebGPUPreviewV1} from '/static/js/rss_webgpu_preview_v1.js';
-                self.onmessage=async ({data:raw})=>{
-                  try{
-                    const m=await factory({locateFile:n=>location.origin+'/static/wasm/'+n});
-                    const ptr=m._malloc(raw.byteLength);m.HEAPU8.set(new Uint8Array(raw),ptr);
-                    if(!m._rss_browser_open(ptr,raw.byteLength))throw Error(m.UTF8ToString(m._rss_browser_error()));
-                    m._free(ptr);
-                    const gpu=await RSSWebGPUPreviewV1.create(m,null);
-                    const results=[];
-                    for(const frame of [0,1])for(const view of [0,7]){
-                      const metrics=await gpu.render(frame,view);
-                      const pixels=await gpu.diagnosticReadback();
-                      results.push({frame,view,metrics,rgba:Array.from(pixels.rgba),unknown:Array.from(pixels.unknown)});
-                    }
-                    let refused=false;
-                    try{await gpu.render(999,0)}catch(e){refused=true}
-                    if(!refused)throw Error('invalid GPU frame accepted');
-                    let stale=false;
-                    try{await gpu.diagnosticReadback()}catch(e){stale=true}
-                    if(!stale)throw Error('stale GPU frame accepted');
-                    gpu.destroy();m._rss_browser_close();postMessage({results});
-                  }catch(e){postMessage({error:String(e.stack||e)})}
-                };
-              \`;
-              const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-              // Blob worker imports use absolute HTTP URLs, not blob-relative paths.
-              const script=source.replaceAll("from '/","from '"+location.origin+"/").replace("location.origin+'/static/wasm/'","'"+location.origin+"/static/wasm/'");
-              const u=URL.createObjectURL(new Blob([script],{type:'text/javascript'}));
-              try{return await new Promise((resolve,reject)=>{
-                const worker=new Worker(u,{type:'module'});
+              return await new Promise((resolve,reject)=>{
+                const worker=new Worker('/gpu-conformance-worker.js',{type:'module'});
                 worker.onmessage=({data})=>{worker.terminate();data.error?reject(Error(data.error)):resolve(data.results)};
                 worker.onerror=e=>{worker.terminate();reject(Error(e.message))};
                 worker.postMessage(raw,[raw]);
-              })}finally{URL.revokeObjectURL(url);URL.revokeObjectURL(u)}
+              });
             }""")
             assert len(results)==4
             for row in results:

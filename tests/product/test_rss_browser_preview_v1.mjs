@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {dirname,join} from 'node:path';
 const [modulePath,archivePath,outDir]=process.argv.slice(2);
 const {default:factory}=await import(pathToFileURL(modulePath).href);
-const mod=await factory({wasmBinary:await readFile(join(dirname(modulePath),'rss_preview_v1.wasm'))});
+const mod=await factory({wasmBinary:await readFile(modulePath.replace(/\.mjs$/,'.wasm'))});
 const raw=await readFile(archivePath);
 function open(bytes){
   const p=mod._malloc(bytes.length);

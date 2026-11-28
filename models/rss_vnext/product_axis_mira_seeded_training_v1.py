@@ -305,20 +305,35 @@ def product_seeded_axis_mira_objective_v1(
     trusted_humanoid_joint_owner_registry: Mapping[str,Mapping[str,object]] | None = None,
     native_probe_seed:int=0,
     live_component_court=None,
+    native_only: bool = False,
 ) -> ProductSeededAXISMIRAResultV1:
     weights.validate()
+    if type(native_only) is not bool:
+        raise ValueError("RSS_VNEXT_PREMESH_NATIVE_POLICY")
+    if native_only:
+        # Research arm, not product evidence: candidate-indexed objectives
+        # remain deferred, never asserted to have passed without M*.
+        if (mesh is not None or live_component_court is not None
+            or structural_memory is not None or weights.source_r3_skin <= 0
+            or model.cfg.axis_body_role_policy != "ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"):
+            raise ValueError("RSS_VNEXT_PREMESH_NATIVE_DOMAIN")
+        from dataclasses import replace
+        weights=replace(weights,source_skin=0.,source_skin_kl=0.,posed_surface=0.,
+            dynamic_surface=0.,hard_skin=0.,chain_skin=0.,humanoid_aux_semantic=0.,
+            profiled_skin=0.,student_pivot_fk=0.)
+        weights.validate()
     chain_fields=(
         batch.axis_chain_joint_ids,batch.axis_chain_vertex_mask,
         batch.axis_chain_teacher_admission_key,
     )
-    if weights.chain_skin<=0 and any(x is not None and x!='' if isinstance(x,str) else x is not None for x in chain_fields):
+    if not native_only and weights.chain_skin<=0 and any(x is not None and x!='' if isinstance(x,str) else x is not None for x in chain_fields):
         raise ValueError("RSS_VNEXT_CHAIN_TEACHER_DISABLED_BUT_PRESENT")
     humanoid_fields = (
         getattr(batch, "source_humanoid_vertex_label_ids", None),
         getattr(batch, "source_humanoid_vertex_label_mask", None),
         getattr(batch, "source_humanoid_semantic_admission_key", ""),
     )
-    if weights.humanoid_aux_semantic <= 0 and any(
+    if not native_only and weights.humanoid_aux_semantic <= 0 and any(
         x is not None and x != "" if isinstance(x,str) else x is not None
         for x in humanoid_fields
     ):
@@ -354,8 +369,8 @@ def product_seeded_axis_mira_objective_v1(
     if (
         not isinstance(seq,AXISSequenceV6) or not key
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
-        or mesh.seeded_surface is None
-        or mesh.seeded_surface.original_vertex_count<3
+        or (not native_only and (mesh is None or mesh.seeded_surface is None
+            or mesh.seeded_surface.original_vertex_count<3))
     ):
         raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_AXIS_SOURCE_REQUIRED")
     row=trusted_axis_teacher_registry.get(key)
@@ -406,7 +421,7 @@ def product_seeded_axis_mira_objective_v1(
         raise ValueError("RSS_VNEXT_PART_GRAPH_SOURCE_RECEIPT_UNQUALIFIED")
     # Never recompute a weaker H here: TESSA and AXIS must see the same
     # constructed source + native FlexiCubes witness memory as inference.
-    if (
+    if not native_only and (
         not isinstance(structural_memory,Tensor)
         or structural_memory.ndim!=3 or structural_memory.shape[0]!=1
         or structural_memory.shape[-1]!=model.cfg.tessa.d_model
@@ -420,7 +435,13 @@ def product_seeded_axis_mira_objective_v1(
     # free-running generate_events(), then use that prefix for EVERY
     # AXIS/MIRA/auxiliary forward in this training batch.
     learned_body_prediction = None
-    if getattr(model,"humanoid_body_aligner",None) is not None:
+    pre_mesh_context = None
+    if native_only:
+        from .pre_mesh_control_context_v1 import build_pre_mesh_control_context_v1
+        pre_mesh_context=build_pre_mesh_control_context_v1(model,state)
+        learned_body_prediction=pre_mesh_context.body_alignment
+        model_sequence=seq  # V2 role-addressed graph, no locked teacher prefix.
+    elif getattr(model,"humanoid_body_aligner",None) is not None:
         learned_body_prediction=model.humanoid_body_aligner(
             vertex_xyz=mesh.rest_vertices_iris,
             vertex_features=mesh.local_features,vertex_mass=model._surface_conditioning_mass(mesh)[0],
@@ -436,7 +457,8 @@ def product_seeded_axis_mira_objective_v1(
         )
     else:
         model_sequence=seq
-    memory=model._control_memory(state,structural_memory,mesh)
+    memory=(pre_mesh_context.memory if native_only else
+            model._control_memory(state,structural_memory,mesh))
     source_body_roles_qualified=False
     if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
         if weights.humanoid_body_alignment>0:
@@ -558,8 +580,8 @@ def product_seeded_axis_mira_objective_v1(
             "dataset_manifest_sha256":dataset_manifest_sha256,
             "source_qualification_key":batch.source_qualification_key,
             "source_asset_sha256":teacher.source_asset_sha256,
-            "mstar_topology_address_sha256":
-                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "mstar_topology_address_sha256":(None if native_only else
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface)),
             "template_sha256":template.template_sha256,
             "axis_teacher_sequence_sha256":axis_sequence_digest(seq),
             "source_body_joint_xyz_sha256":tensor_digest(xyz),
@@ -581,6 +603,8 @@ def product_seeded_axis_mira_objective_v1(
             expected.pop("mstar_topology_address_sha256")
             expected["admission_status"]="QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_JOINT_ADDRESS"
             expected["source_face_witness_sha256"]=teacher.native_face_layer_samples.receipt_sha256()
+        if native_only and expected["admission_status"]!="QUALIFIED_SOURCE_NATIVE_HUMANOID_BODY_JOINT_ADDRESS":
+            raise ValueError("RSS_VNEXT_PREMESH_NATIVE_BODY_ADDRESS_REQUIRED")
         if not isinstance(binding,Mapping) or any(
             binding.get(name)!=value for name,value in expected.items()
         ):
@@ -617,8 +641,8 @@ def product_seeded_axis_mira_objective_v1(
             "dataset_manifest_sha256":dataset_manifest_sha256,
             "source_qualification_key":batch.source_qualification_key,
             "source_asset_sha256":teacher.source_asset_sha256,
-            "mstar_topology_address_sha256":
-                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface),
+            "mstar_topology_address_sha256":(None if native_only else
+                seeded_mstar_teacher_address_sha256_v1(mesh.seeded_surface)),
             "taxonomy_sha256":model.cfg.humanoid_auxiliary_taxonomy_sha256,
             "axis_teacher_sequence_sha256":axis_sequence_digest(seq),
             "native_joint_labels_sha256":tensor_digest(joint_ids),
@@ -639,6 +663,8 @@ def product_seeded_axis_mira_objective_v1(
             expected_owner["source_face_witness_sha256"]=teacher.native_face_layer_samples.receipt_sha256()
         elif weights.chain_skin<=0 or weights.humanoid_aux_semantic<=0:
             raise ValueError("RSS_VNEXT_CANDIDATE_AUX_OWNER_REQUIRES_CANDIDATE_TRUTH")
+        if native_only and expected_owner["admission_status"]!="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS":
+            raise ValueError("RSS_VNEXT_PREMESH_NATIVE_AUX_ADDRESS_REQUIRED")
         if not isinstance(owner_receipt,Mapping) or any(
             owner_receipt.get(k)!=v for k,v in expected_owner.items()
         ):
@@ -656,11 +682,21 @@ def product_seeded_axis_mira_objective_v1(
             )[None]
             if joint_mask.shape!=body_path_mask.shape or bool((joint_mask & body_path_mask).any()):
                 raise ValueError("RSS_VNEXT_AUX_OWNER_BODY_PATH_SOURCE_CONFLICT")
-        owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
-            mesh=mesh,axis_hidden=model.axis(
-                memory,model_sequence
-            )["hidden"],rig_sequence=model_sequence,
-        )
+        if native_only:
+            joint_pos=torch.where(model_sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+            if (pre_mesh_context.category_context is None or not joint_pos.numel()
+                or bool((joint_pos==0).any())):
+                raise ValueError("RSS_VNEXT_PREMESH_NATIVE_AUX_CAUSAL_DOMAIN")
+            owner_pred=ownership_head(
+                joint_hidden=model.axis(memory,model_sequence)["hidden"][:,joint_pos-1],
+                predicted_category_context=pre_mesh_context.category_context,
+            )
+        else:
+            owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
+                mesh=mesh,axis_hidden=model.axis(
+                    memory,model_sequence
+                )["hidden"],rig_sequence=model_sequence,
+            )
         if owner_pred is None:
             raise ValueError("RSS_VNEXT_AUX_OWNER_PREDICTION_MISSING")
         aux_joint_owner_loss=ownership_head.qualified_joint_label_loss(
@@ -1110,9 +1146,9 @@ def product_seeded_axis_mira_objective_v1(
             or not bool((seq.kind_ids==int(RigTokenKindV6.SKIN_CODE)).any())
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_R3_NATIVE_SOURCE_IDENTITY_REQUIRED")
-        # AXIS memory is STILL the predicted product M*, not the source mesh.
-        # Native indexed queries reuse the same MIRA with source geometry
-        # only as an explicitly admitted training evaluation domain.
+        # Product uses its indexed M* memory; the isolated research arm
+        # uses predicted pre-mesh context. Neither conditions AXIS on source
+        # geometry. The native indexed query domain is MIRA supervision only.
         r3_controls=model.axis(memory,model_sequence)
         rollout=None
         rollout_role_pivot=None
@@ -1193,6 +1229,8 @@ def product_seeded_axis_mira_objective_v1(
         total=total,axis=axis_loss,skin=skin_loss,
         posed=pose_loss,dynamic=dynamic_loss,hard_skin=hard_loss,
         eligible_pose_faces=pose_count,
+        authority=("RESEARCH_NATIVE_PREMESH_LOSS_ONLY_NOT_PRODUCT_REALIZATION"
+                   if native_only else "SOURCE_NATIVE_RIG_POSE_LOSS_ONLY_NOT_MODEL_RELEASE"),
         chain_skin=chain_loss,eligible_chain_vertices=chain_count,
         predicted_posed_vertices=predicted_posed_vertices,
         humanoid_aux_semantic=humanoid_semantic_loss,

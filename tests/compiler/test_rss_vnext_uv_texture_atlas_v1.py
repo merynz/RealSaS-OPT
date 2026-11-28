@@ -376,3 +376,61 @@ def test_face_interior_lattice_bakes_detail_without_changing_original_samples():
     forged["manifest_utf8"]=np.frombuffer(json.dumps(invalid).encode(),dtype=np.uint8)
     with pytest.raises(RuntimeError,match="SURFACE_APPEARANCE_MANIFEST"):
         reopen_rss_vnext_uv_texture_atlas_v1(_archive(forged))
+
+
+def test_flat_uv_compaction_protects_source_generated_and_nonconstant_faces():
+    from compiler.rss_vnext.workers.rss_vnext_uv_flat_compaction_v1 import (
+        compact_flat_inferred_page_v1,validate_compacted_page_v1,_triangle,_uv)
+    # Six baseline charts: source, generated, varying inferred, flat,
+    # empty, flat. Full-resolution charts must be copied, not rebaked.
+    w,h=96,64
+    charts=np.array([(i%3*32,i//3*32,32,32) for i in range(6)],dtype=np.int32)
+    arrays={
+        "face_chart_xywh_i32":charts,"face_vertex_uv_f32":_uv(charts,w,h),
+        "texture_rgba_u8":np.zeros((2,h,w,4),np.uint8),
+        "texture_source_sample_mask_u8":np.zeros((2,h,w),np.uint8),
+        "source_view_conflict_u8":np.zeros((h,w),np.uint8),
+        "neural_rgb_candidate_rgba_u8":np.zeros((h,w,4),np.uint8),
+        "neural_rgb_candidate_mask_u8":np.zeros((h,w),np.uint8),
+        "neural_rgb_log_uncertainty_f16":np.zeros((h,w),np.float16),
+        "generated_rgb_candidate_rgba_u8":np.zeros((h,w,4),np.uint8),
+        "generated_rgb_candidate_mask_u8":np.zeros((h,w),np.uint8),
+        "generated_rgb_candidate_confidence_u8":np.zeros((h,w),np.uint8),
+        "generated_rgb_candidate_view_u8":np.full((h,w),255,np.uint8),
+    }
+    tri=_triangle(32)
+    for i in (0,1,2,3,5):
+        x,y,_,_=charts[i]
+        arrays["neural_rgb_candidate_mask_u8"][y:y+32,x:x+32][tri]=1
+        arrays["neural_rgb_candidate_rgba_u8"][y:y+32,x:x+32][tri]=[10,20,30,255]
+    arrays["texture_source_sample_mask_u8"][0,2,2]=1
+    arrays["texture_rgba_u8"][0,2,2]=[0,0,0,255]
+    arrays["generated_rgb_candidate_mask_u8"][2,34]=1
+    arrays["generated_rgb_candidate_rgba_u8"][2,34]=[255,0,0,255]
+    arrays["generated_rgb_candidate_confidence_u8"][2,34]=255
+    arrays["generated_rgb_candidate_view_u8"][2,34]=0
+    arrays["neural_rgb_candidate_rgba_u8"][2,66]=[255,0,0,255]
+    meta={"face_tile_size":32,"page_plan_sha256":"a"*64,"atlas_size":[w,h]}
+    packed,receipt=compact_flat_inferred_page_v1(arrays,meta)
+    assert receipt["adaptive_reduced_face_count"]==3
+    assert receipt["adaptive_saved_texels"]>0
+    assert packed["face_chart_xywh_i32"][:,2].tolist()==[32,32,32,16,16,16]
+    for face in range(3):
+        x,y,s,_=charts[face]
+        xx,yy,ss,_=packed["face_chart_xywh_i32"][face]
+        for k in ("texture_rgba_u8","texture_source_sample_mask_u8",
+                  "generated_rgb_candidate_rgba_u8","generated_rgb_candidate_view_u8",
+                  "neural_rgb_candidate_rgba_u8","neural_rgb_candidate_mask_u8"):
+            a,b=arrays[k],packed[k]
+            if k.startswith("texture_"):
+                np.testing.assert_array_equal(a[:,y:y+s,x:x+s],b[:,yy:yy+ss,xx:xx+ss])
+            else:
+                np.testing.assert_array_equal(a[y:y+s,x:x+s],b[yy:yy+ss,xx:xx+ss])
+    x,y,_,_=packed["face_chart_xywh_i32"][3]
+    forged=dict(packed)
+    forged["texture_source_sample_mask_u8"]=packed["texture_source_sample_mask_u8"].copy()
+    forged["texture_source_sample_mask_u8"][0,y+2,x+2]=1
+    with pytest.raises(RuntimeError,match="LAYOUT_OR_EVIDENCE"):
+        validate_compacted_page_v1(forged,receipt)
+    with pytest.raises(RuntimeError,match="MANIFEST"):
+        validate_compacted_page_v1(packed,{**receipt,"adaptive_source_quality_qualified":True})

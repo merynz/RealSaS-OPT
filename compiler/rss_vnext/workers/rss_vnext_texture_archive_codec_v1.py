@@ -8,6 +8,7 @@ No external codec dependency and no recursive envelope.
 """
 import re
 import struct
+import tempfile
 from hashlib import sha256
 
 MAGIC=b"RSUVR001"
@@ -53,6 +54,83 @@ def _unrle(data,expected):
     return out
 
 
+def _encode_block(chunk: bytes):
+    # Tie order is shared by the historical and streaming encoders.
+    mode,payload=0,chunk
+    rle=_rle(chunk)
+    if len(rle)<len(payload):mode,payload=1,rle
+    shuffled=b"".join(chunk[i::4] for i in range(4))
+    rle=_rle(shuffled)
+    if len(rle)<len(payload):mode,payload=2,rle
+    return mode,payload
+
+
+def encode_texture_archive_stream_v1(chunks):
+    """Encode a one-pass byte stream with the existing deterministic ABI.
+
+    Keep at most the stored envelope and a block in memory, apart from the
+    caller's current chunk. Raw fallback uses a temporary file bounded by
+    MAX_RAW; above that limit the spool is discarded. No full decoded paged
+    texture is assembled. Receipts bind the entire original byte sequence.
+    """
+    size=0
+    digest=sha256()
+    pending=bytearray()
+    prefix=bytearray()
+    out=bytearray(MAGIC+b"\0"*12)
+    count=0
+    with tempfile.TemporaryFile(mode="w+b") as fallback:
+        def emit(chunk):
+            nonlocal out,count
+            count+=1
+            if out is None:return
+            mode,payload=_encode_block(chunk)
+            if len(out)+5+len(payload)>MAX_RAW:
+                out=None
+                return
+            out.extend(struct.pack("<BI",mode,len(payload)))
+            out.extend(payload)
+        for chunk in chunks:
+            if type(chunk) is not bytes:
+                raise RuntimeError("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN")
+            if not chunk:continue
+            old_size=size
+            size+=len(chunk)
+            if len(prefix)<8:
+                prefix.extend(chunk[:8-len(prefix)])
+            if size>MAX_PAGED_DECODED or (len(prefix)==8 and
+                (bytes(prefix) not in RAW_MAGICS or
+                 (size>MAX_RAW and bytes(prefix)!=b"RSUVP001"))):
+                raise RuntimeError("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN")
+            digest.update(chunk)
+            if size<=MAX_RAW:
+                fallback.write(chunk)
+            elif old_size<=MAX_RAW:
+                fallback.seek(0);fallback.truncate(0)
+            view=memoryview(chunk)
+            pos=0
+            while pos<len(view):
+                take=min(BLOCK-len(pending),len(view)-pos)
+                pending.extend(view[pos:pos+take]);pos+=take
+                if len(pending)==BLOCK:
+                    emit(bytes(pending));pending.clear()
+            if out is None and size>MAX_RAW:
+                raise RuntimeError("RSS_UV_ARCHIVE_CODEC_STORED_BUDGET")
+        if size<28 or bytes(prefix) not in RAW_MAGICS:
+            raise RuntimeError("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN")
+        if pending:emit(bytes(pending))
+        if out is None or len(out)>=size:
+            if size>MAX_RAW:
+                raise RuntimeError("RSS_UV_ARCHIVE_CODEC_STORED_BUDGET")
+            fallback.seek(0)
+            raw=fallback.read()
+            if len(raw)!=size:raise RuntimeError("RSS_UV_ARCHIVE_CODEC_FALLBACK_LENGTH")
+            return raw,{}
+        struct.pack_into("<III",out,8,1,size,count)
+        return bytes(out),dict(texture_storage_policy=POLICY,
+            texture_decoded_bytes=str(size),texture_decoded_sha256=digest.hexdigest())
+
+
 def encode_texture_archive_v1(raw:bytes)->bytes:
     if (type(raw) is not bytes or len(raw)<28 or raw[:8] not in RAW_MAGICS
         or len(raw)>(MAX_PAGED_DECODED if raw[:8]==b"RSUVP001" else MAX_RAW)):
@@ -64,13 +142,7 @@ def encode_texture_archive_v1(raw:bytes)->bytes:
     out=bytearray(MAGIC+struct.pack("<III",1,len(raw),(len(raw)+BLOCK-1)//BLOCK))
     for start in range(0,len(raw),BLOCK):
         chunk=raw[start:start+BLOCK]
-        # Tie order is part of the deterministic compiler contract.
-        mode,payload=0,chunk
-        rle=_rle(chunk)
-        if len(rle)<len(payload):mode,payload=1,rle
-        shuffled=b"".join(chunk[i::4] for i in range(4))
-        rle=_rle(shuffled)
-        if len(rle)<len(payload):mode,payload=2,rle
+        mode,payload=_encode_block(chunk)
         if len(out)+5+len(payload)>=len(raw) or len(out)+5+len(payload)>MAX_RAW:
             # Future blocks cannot make the current output smaller.
             return raw_fallback()

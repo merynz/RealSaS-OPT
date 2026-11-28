@@ -639,11 +639,22 @@ class RSSvNextStructuralTrainer:
                 or model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
                 or not allow_sparse_qualified_source_batches
                 or product_axis_mira_weights.source_r3_skin<=0
-                or product_curriculum.stage not in ("AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE")
+                or product_curriculum.stage!="AXIS_MIRA_MSTAR_BINDING"
+                or component_udf_weight<=0 or any(asdict(product_semantic_weights).values())
+                or any(v!=0 for v in (product_graphics_rgb_weight,product_joint_ray_weight,
+                    product_anchor_face_weight,product_mstar_pose_raster_weight,
+                    product_native_layer_clearance_weight,product_native_control_intervention_weight,
+                    product_open_pin_vertex_weight))
                 or product_seeded_owner_policy is None or phase_contract is not None
                 or gradient_accumulation_steps!=1 or managed_sampler_seed is not None
                 or product_gradient_route_policy.enabled):
                 raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_NOT_ADMITTED")
+            from .product_axis_mira_seeded_training_v1 import native_premesh_research_weights_v1
+            research_weights,_=native_premesh_research_weights_v1(model.cfg,
+                native_skin_registry=trusted_native_skin_registry,
+                include_authored_pose=product_axis_mira_weights.native_authored_pose>0)
+            if product_axis_mira_weights!=research_weights:
+                raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_OBJECTIVE_DRIFT")
             self._research_premesh_train_assets=frozenset(
                 v.source_asset_sha256 for v in index.values()
                 if v.split=="TRAIN" and {"SOURCE_NATIVE_R3_SKIN","SOURCE_AXIS_SEQUENCE","SOURCE_COMPONENT_INVENTORY"}.issubset(v.teacher_families))
@@ -908,6 +919,7 @@ class RSSvNextStructuralTrainer:
         )
         if (
             product_seeded_owner_policy is not None
+            and not self.research_native_premesh
             and model.cfg.humanoid_body_template_sha256
             and product_curriculum.stage in (
                 "AXIS_MIRA_MSTAR_BINDING",

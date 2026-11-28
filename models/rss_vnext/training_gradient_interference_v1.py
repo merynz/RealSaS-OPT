@@ -42,7 +42,7 @@ _OWNER_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "relation.", "affordance.",
     )),
     ("GRAPHICS_HEAD", (
-        "graphics.", "presentation.", "surface_refine.",
+        "graphics.", "graphics_material_opacity.", "presentation.", "surface_refine.",
         "constructed_view_renderer.",
     )),
     ("TESSA_HEAD", ("tessa.", "mesh_bridge.", "tessa_seeded_head.")),

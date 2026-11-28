@@ -130,9 +130,9 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
     or semantic roles. Every page must match the same bake plan and original
     source binding; missing, duplicated, reordered and foreign pages fail.
     """
-    from .rss_vnext_uv_page_plan_v1 import qualify_canonical_uv_page_plan_v1
+    from .rss_vnext_uv_page_plan_v1 import qualify_canonical_uv_page_plan_v1, MAX_GLOBAL_PREVIEW_FACES
     qualify_canonical_uv_page_plan_v1(plan)
-    if len(page_atlas_cas) != plan.page_count or not 1 <= plan.global_face_count <= 32768:
+    if len(page_atlas_cas) != plan.page_count or not 1 <= plan.global_face_count <= MAX_GLOBAL_PREVIEW_FACES:
         raise RuntimeError("RSS_NATIVE_UV_PAGED_CARDINALITY")
     output = bytearray(PAGED_MAGIC)
     output.extend(struct.pack("<III",1,plan.global_face_count,plan.page_count))
@@ -217,12 +217,12 @@ def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
 
 
 def reopen_product_uv_pages_v1(blob: bytes):
-    from .rss_vnext_uv_page_plan_v1 import plan_canonical_uv_pages_v1
+    from .rss_vnext_uv_page_plan_v1 import plan_canonical_uv_pages_v1, MAX_GLOBAL_PREVIEW_FACES
     if (type(blob) is not bytes or not blob.startswith(PAGED_CAS_MAGIC)
             or not 152<=len(blob)<=MAX_PAGED_CAS_BYTES):
         raise RuntimeError("RSS_UV_PAGED_CAS_FORMAT")
     faces,count=struct.unpack_from("<II",blob,8)
-    if not 1<=faces<=32768 or not 1<=count<=64:
+    if not 1<=faces<=MAX_GLOBAL_PREVIEW_FACES or not 1<=count<=64:
         raise RuntimeError("RSS_UV_PAGED_CAS_CARDINALITY")
     pos=16
     def read_digest():

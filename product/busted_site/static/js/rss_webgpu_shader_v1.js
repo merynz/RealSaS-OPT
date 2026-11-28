@@ -30,6 +30,24 @@ fn chart_inside(a:vec2<f32>,b:vec2<f32>,c:vec2<f32>,p:vec2<f32>,area:f32)->bool{
  let w=vec3<f32>(orient(b,c,p),orient(c,a,p),orient(a,b,p))/area;
  return all(w>=vec3<f32>(-EPS))&&all(w<=vec3<f32>(1.+EPS));
 }
+fn texel_address(m:vec4<u32>,p:vec2<u32>)->vec3<u32>{
+ var at=m.x;
+ if(m.w==0u){at+=5u*(p.y*m.y+p.x);return vec3<u32>(at,texels[at+4u],0u);}
+ let d=texels[at+(p.y/8u)*((m.y+7u)/8u)+p.x/8u];
+ at+=d&0x3fffffffu;
+ let mode=d>>30u;let i=(p.y%8u)*8u+p.x%8u;
+ if(mode==1u){at+=8u+5u*((texels[at+i/8u]>>((i%8u)*4u))&15u);}
+ else if(mode==2u){at+=16u+5u*((texels[at+i/4u]>>((i%4u)*8u))&255u);}
+ else if(mode==3u){
+   let e=(texels[at+i/2u]>>((i%2u)*16u))&65535u;
+   return vec3<u32>(at+32u+(e>>5u),e&31u,1u);
+ }
+ return vec3<u32>(at,texels[at+4u],0u);
+}
+fn texel_layer(addr:vec3<u32>,l:u32)->u32{
+ let offset=select(l,countOneBits(addr.y&((1u<<l)-1u)),addr.z!=0u);
+ return texels[addr.x+offset];
+}
 fn sample_face(f:u32,bary:vec3<f32>)->Color{
  let face=faces[f];let m=face.page;
  let a=face.uv0.xy;let b=face.uv1.xy;let c=face.uv2.xy;
@@ -48,11 +66,11 @@ fn sample_face(f:u32,bary:vec3<f32>)->Color{
       !chart_inside(a,b,c,(vec2<f32>(xy)+.5)/dim,area)){
      full[0]=false;full[1]=false;continue;
    }
-   let at=m.x+5u*(u32(xy.y)*m.y+u32(xy.x));let flags=texels[at+4u];
+   let addr=texel_address(m,vec2<u32>(xy));let flags=addr.y;
    conflict=conflict||((flags&16u)!=0u);
    for(var l=0u;l<4u;l++){
      if((flags&(1u<<l))!=0u){
-       sums[l]+=w*unpack4x8unorm(texels[at+l]);masses[l]+=w;
+       sums[l]+=w*unpack4x8unorm(texel_layer(addr,l));masses[l]+=w;
      }else if(l<2u){full[l]=false;}
    }
  }

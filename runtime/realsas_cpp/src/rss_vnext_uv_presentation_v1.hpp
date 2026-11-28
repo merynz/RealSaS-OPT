@@ -93,6 +93,9 @@ struct Texture {
     std::string role_schema_digest;
     std::vector<float> face_role_probability;
     std::vector<std::uint8_t> face_role_candidate; // 255 = abstain
+    // A page is storage only. The top-level face index remains canonical.
+    std::vector<Texture> pages;
+    std::vector<std::uint32_t> first_page_faces;
 };
 
 inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
@@ -226,6 +229,53 @@ inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
     return t;
 }
 
+inline Texture parse_texture_or_pages(const std::vector<std::uint8_t>& blob) {
+    if(blob.size()<8 || std::memcmp(blob.data(),"RSUVP001",8)!=0)
+        return parse_texture(blob);
+    if(blob.size()>512u*1024u*1024u)
+        throw std::runtime_error("RSS_UV_NATIVE_PAGED_RESOURCE_BUDGET");
+    Reader r{blob,8};
+    if(r.u32()!=1)throw std::runtime_error("RSS_UV_NATIVE_PAGED_VERSION");
+    Texture result;
+    result.faces=r.u32();
+    const auto count=r.u32();
+    if(result.faces<1||result.faces>32768||count<1||count>64||count>result.faces)
+        throw std::runtime_error("RSS_UV_NATIVE_PAGED_CARDINALITY");
+    result.mesh_hash=r.digest();
+    result.atlas_cas_sha256=r.digest(); // global page-plan digest, not single atlas
+    result.original_source_binding_sha256=r.digest();
+    std::uint32_t next=0;
+    bool generated=false;
+    for(std::uint32_t i=0;i<count;++i){
+        const auto first=r.u32(),size=r.u32();
+        if(first!=next || size<28 || size>128u*1024u*1024u)
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_RANGE");
+        // Deliberately invoke only legacy single-page parser: no nesting.
+        auto page=parse_texture(r.bytes(size));
+        if(page.faces>result.faces-next || page.mesh_hash!=result.mesh_hash ||
+           page.original_source_binding_sha256!=result.original_source_binding_sha256)
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_PARENT");
+        if(i==0){
+            result.role_count=page.role_count;
+            result.role_schema_digest=page.role_schema_digest;
+            generated=!page.generated_mask.empty();
+        }else if(page.role_count!=result.role_count ||
+                 page.role_schema_digest!=result.role_schema_digest ||
+                 generated!=(!page.generated_mask.empty()))
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_SCHEMA_DRIFT");
+        result.first_page_faces.push_back(first);
+        result.face_role_candidate.insert(result.face_role_candidate.end(),
+            page.face_role_candidate.begin(),page.face_role_candidate.end());
+        result.face_role_probability.insert(result.face_role_probability.end(),
+            page.face_role_probability.begin(),page.face_role_probability.end());
+        next+=page.faces;
+        result.pages.push_back(std::move(page));
+    }
+    if(next!=result.faces || r.pos!=blob.size())
+        throw std::runtime_error("RSS_UV_NATIVE_PAGED_COVERAGE");
+    return result;
+}
+
 struct Projected {
     double x{},y{},z{};
 };
@@ -267,6 +317,15 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
                             int original_view_hint,bool resolve_virtual_source=false){
     if(face>=tex.faces || original_view_hint < -1 || original_view_hint>1)
         throw std::runtime_error("RSS_UV_NATIVE_SAMPLING_DOMAIN");
+    if(!tex.pages.empty()){
+        const auto it=std::upper_bound(tex.first_page_faces.begin(),
+                                      tex.first_page_faces.end(),face);
+        if(it==tex.first_page_faces.begin())
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_FACE_ADDRESS");
+        const auto page=static_cast<std::size_t>(it-tex.first_page_faces.begin()-1);
+        return sample_texture(tex.pages[page],face-tex.first_page_faces[page],
+                              bary,original_view_hint,resolve_virtual_source);
+    }
     const auto& uv=tex.face_uv[face];
     const double u=bary[0]*uv[0][0]+bary[1]*uv[1][0]+bary[2]*uv[2][0];
     const double v=bary[0]*uv[0][1]+bary[1]*uv[1][1]+bary[2]*uv[2][1];

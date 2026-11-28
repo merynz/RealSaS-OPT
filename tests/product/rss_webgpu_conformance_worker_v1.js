@@ -1,7 +1,7 @@
-import factory from './static/wasm/rss_preview_v1.mjs';
-import {RSSWebGPUPreviewV1} from './static/js/rss_webgpu_preview_v1.js';
 self.onmessage=async ({data:raw})=>{
   try{
+    const {default:factory}=await import('./static/wasm/rss_preview_v1.mjs');
+    const {RSSWebGPUPreviewV1}=await import('./static/js/rss_webgpu_preview_v1.js');
     const m=await factory({locateFile:n=>new URL('./static/wasm/'+n,import.meta.url).href});
     const ptr=m._malloc(raw.byteLength);
     if(!ptr)throw Error('WASM allocation failed');

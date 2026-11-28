@@ -159,6 +159,7 @@ def test_real_canonical_mesh_uv_texture_renders_two_poses_in_cpp(
     assert "RSS_UV_NATIVE_POSED_DEPTH_AND_PARTIAL_ORDER_PASS" in selftest.stdout
     assert "RSS_UV_NATIVE_ORTHOGRAPHIC_CHART_AND_MOVING_DEPTH_PASS" in selftest.stdout
     assert "RSS_UV_NATIVE_UNKNOWN_COVERAGE_OCCLUSION_PASS" in selftest.stdout
+    assert "RSS_ILLUSTRATION_SOURCE_COVERAGE_INK_PASS" in selftest.stdout
 
     front, summary = _render(
         player, gfx, uv, poses, tmp_path, frame=0, source_view=0, owner=True,
@@ -193,6 +194,32 @@ def test_real_canonical_mesh_uv_texture_renders_two_poses_in_cpp(
     assert mask.shape == (128 * 128,)
     assert set(np.unique(mask)).issubset({0, 1})
     assert "unknown_occlusion_pixels=" in mask_run.stdout
+    # New presentation route consumes the actual product .rss archive,
+    # while keeping the raw-pixel qualification ABI isolated.
+    styled = tmp_path / "display.rgba"
+    display_mask = tmp_path / "display_unknown.u8"
+    display_cmd = [
+        str(player), "--rss", str(preview_file), "0", "0", "-1", str(styled),
+    ]
+    display_run = subprocess.run(
+        display_cmd + ["--presentation=source", f"--unknown-mask={display_mask}"],
+        capture_output=True, text=True,
+    )
+    assert display_run.returncode == 0, display_run.stderr
+    assert "RSS_ILLUSTRATION_DISPLAY_CANDIDATE" in display_run.stdout
+    assert "raw_pixel_witness=0" in display_run.stdout
+    assert "RSS_UV_NATIVE_POSED_2D_RENDER_PASS" not in display_run.stdout
+    displayed = np.frombuffer(styled.read_bytes(),dtype=np.uint8).reshape(128,128,4)
+    assert np.count_nonzero(displayed[:,:,3]) > 25
+    assert display_mask.stat().st_size == 128*128
+    forbidden = subprocess.run(
+        display_cmd + [str(tmp_path/"bad_owner.i32"),
+                       str(tmp_path/"bad_authority.u8"), "--presentation=ink"],
+        capture_output=True, text=True,
+    )
+    assert forbidden.returncode != 0
+    assert "DISPLAY_NOT_RAW_WITNESS" in forbidden.stderr
+    assert not (tmp_path/"bad_owner.i32").exists()
     assert np.count_nonzero(actual[:,:,3]) > 25
     assert np.count_nonzero(front[:, :, 3]) > 25
     assert np.count_nonzero(inferred[:, :, 3]) > 25

@@ -5,6 +5,7 @@
 // This executable never claims observed camera rays, source-occlusion truth,
 // animation quality or ProductRevision PASS.
 #include "rss_vnext_illustration_presentation_v1.hpp"
+#include "rss_vnext_gpu_presentation_v1.hpp"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -628,14 +629,14 @@ int main(int argc,char** argv){
     try {
         if(argc==2&&std::string(argv[1])=="--self-test")return self_test();
         const bool archive_mode=argc>1&&std::string(argv[1])=="--rss";
-        if(archive_mode ? (argc<7||argc>12)
-                        : (argc<8||argc>13))
+        if(archive_mode ? (argc<7||argc>13)
+                        : (argc<8||argc>14))
             throw std::runtime_error(
                 "USAGE: rss_uv_player graphics.bin uv.bin pose.bin frame view"
                 " source_view output.rgba [owner.i32 authority.u8]"
                 " OR --rss preview.rss frame view source_view output.rgba"
                 " [owner.i32 authority.u8] [--role=K]"
-                " [--unknown-mask=path] [--presentation=source|ink] (display-only)"
+                " [--unknown-mask=path] [--presentation=source|ink|gpu-source|gpu-ink] [--gpu-repeat=N] (display-only)"
             );
         std::vector<std::uint8_t> graphics_blob,texture_blob,pose_blob;
         int frame=0,view=0,source_view=-1,role_filter=-1;
@@ -682,7 +683,8 @@ int main(int argc,char** argv){
         }
         bool role_seen=false, unknown_seen=false;
         std::string presentation;
-        bool presentation_seen=false;
+        bool presentation_seen=false,gpu_repeat_seen=false;
+        int gpu_repeat=1;
         for(int i=archive_mode?7:8;i<argc;){
             const std::string arg(argv[i]);
             if(arg.rfind("--presentation=",0)==0){
@@ -690,8 +692,14 @@ int main(int argc,char** argv){
                     throw std::runtime_error("RSS_ILLUSTRATION_DUPLICATE_POLICY");
                 presentation_seen=true;
                 presentation=arg.substr(15);
-                if(presentation!="source" && presentation!="ink")
+                if(presentation!="source" && presentation!="ink" &&
+                   presentation!="gpu-source" && presentation!="gpu-ink")
                     throw std::runtime_error("RSS_ILLUSTRATION_POLICY_INVALID");
+                ++i;
+            }else if(arg.rfind("--gpu-repeat=",0)==0){
+                if(gpu_repeat_seen)throw std::runtime_error("RSS_GPU_REPEAT_DUPLICATE");
+                gpu_repeat_seen=true;gpu_repeat=parse_index(arg.substr(13).c_str());
+                if(gpu_repeat<1||gpu_repeat>120)throw std::runtime_error("RSS_GPU_REPEAT_DOMAIN");
                 ++i;
             }else if(arg.rfind("--role=",0)==0){
                 if(role_seen)
@@ -715,6 +723,8 @@ int main(int argc,char** argv){
                 throw std::runtime_error("RSS_UV_NATIVE_OPTIONAL_ARG_FORMAT");
             }
         }
+        const bool gpu=presentation=="gpu-source"||presentation=="gpu-ink";
+        if(gpu_repeat_seen&&!gpu)throw std::runtime_error("RSS_GPU_REPEAT_REQUIRES_GPU");
         if(presentation_seen && (source_view!=-1 || role_seen || owner_path))
             throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
@@ -830,7 +840,46 @@ int main(int argc,char** argv){
         }
         if(presentation_seen){
             realsas::rss_illustration_v1::Policy policy;
-            policy.exterior_ink_px=presentation=="ink"?1u:0u;
+            policy.exterior_ink_px=(presentation=="ink"||presentation=="gpu-ink")?1u:0u;
+            if(gpu){
+#ifdef RSS_ENABLE_GL_COMPUTE
+                const auto init_start=realsas::rss_gpu_v1::Clock::now();
+                realsas::rss_gpu_v1::Context context;
+                realsas::rss_gpu_v1::Session session(texture,poses.faces);
+                const auto init_end=realsas::rss_gpu_v1::Clock::now();
+                realsas::rss_gpu_v1::Metrics metrics;
+                realsas::rss_illustration_v1::DisplayImage display;
+                std::vector<double> timings;
+                for(int i=0;i<gpu_repeat;++i){
+                    display=session.render(graphics,
+                        poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],
+                        poses.width,poses.height,static_cast<std::uint32_t>(view),policy,metrics);
+                    timings.push_back(metrics.total_ms);
+                }
+                const double first_ms=timings.front();
+                if(timings.size()>1)timings.erase(timings.begin());
+                std::sort(timings.begin(),timings.end());
+                write_file(output_path,display.rgba);
+                if(unknown_mask_path)write_file(unknown_mask_path,display.unknown);
+                std::cout<<"RSS_GPU_DISPLAY_CANDIDATE"
+                         <<" init_ms="<<realsas::rss_gpu_v1::ms(init_start,init_end)
+                         <<" first_frame_ms="<<first_ms
+                         <<" measured_median_ms="<<timings[timings.size()/2]
+                         <<" repeat="<<gpu_repeat
+                         <<" last_bin_ms="<<metrics.bin_ms
+                         <<" last_upload_ms="<<metrics.upload_ms
+                         <<" last_dispatch_readback_ms="<<metrics.dispatch_readback_ms
+                         <<" last_ink_unpack_ms="<<metrics.ink_ms
+                         <<" static_texel_bytes="<<metrics.static_texel_bytes
+                         <<" dynamic_bytes="<<metrics.dynamic_bytes
+                         <<" tile_references="<<metrics.tile_references
+                         <<" source_qualified=0 raw_pixel_witness=0"
+                         <<" renderer="<<session.renderer<<"\n";
+                return 0;
+#else
+                throw std::runtime_error("RSS_GPU_BACKEND_NOT_BUILT");
+#endif
+            }
             const auto display=realsas::rss_illustration_v1::render(
                 graphics,texture,poses.faces,
                 poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],

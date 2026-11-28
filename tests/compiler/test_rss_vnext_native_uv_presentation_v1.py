@@ -336,3 +336,76 @@ def test_native_rederives_source_color_conflicts_from_two_original_uv_layers(tmp
     assert result.returncode!=0
     assert "RSS_UV_NATIVE_CONFLICT_MASK_DRIFT" in result.stderr
     assert not output.exists()
+
+
+def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
+    from dataclasses import replace
+    from compiler.realsas_compiler_core.canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1
+    from compiler.realsas_compiler_core.graphics_runtime_v1 import (
+        RuntimeGraphicsV1, RuntimeGraphicsViewV1, runtime_graphics_hash_v1)
+    from compiler.rss_vnext.workers.rss_vnext_source_rgb_projection_candidate_v1 import (
+        build_raw_source_rgb_image_plane_candidates_v1)
+    from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
+        compile_rss_vnext_uv_texture_pages_v1)
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        encode_native_rss_vnext_uv_pages_v1)
+    from tests.compiler.test_rss_vnext_uv_texture_atlas_v1 import _source_mesh_and_samples
+    source, base, _ = _source_mesh_and_samples()
+    clone = {v.canonical_mesh_vertex_id:"page2_"+v.canonical_mesh_vertex_id
+             for v in base.vertices}
+    second = tuple(replace(v, canonical_mesh_vertex_id=clone[v.canonical_mesh_vertex_id],
+                           source_candidate_vertex_id="page2_"+v.source_candidate_vertex_id,
+                           P=tuple(v.P)) for v in base.vertices)
+    mesh = replace(base, vertices=base.vertices+second,
+                   faces=base.faces+tuple(tuple(clone[i] for i in f) for f in base.faces),
+                   edges=base.edges+tuple(tuple(clone[i] for i in e) for e in base.edges))
+    mesh = replace(mesh,mesh_lineage_hash=canonical_mesh_lineage_hash_v1(mesh))
+    # The two coincident canonical faces are ambiguous source ownership.
+    # Neither page may invent original RGB for the other.
+    samples,_=build_raw_source_rgb_image_plane_candidates_v1(source=source,mesh=mesh)
+    logits=np.tile([12.,-12.,-12.,0.,0.],(len(mesh.vertices),1))
+    logits[len(base.vertices):,:3]=[-12.,-12.,12.]
+    plan,pages=compile_rss_vnext_uv_texture_pages_v1(
+        mesh=mesh,source_rgb_candidates=samples,tile_px=32,page_dimension_px=32,
+        graphics_vertex_logits=logits,graphics_scene_content_sha256="d"*64)
+    assert plan.page_count==2 and [p.first_global_face_id for p in plan.pages]==[0,1]
+    assert all(reopen_rss_vnext_uv_texture_atlas_v1(blob)[1]["global_face_count"]==2
+               for blob in pages)
+    native=encode_native_rss_vnext_uv_pages_v1(plan=plan,page_atlas_cas=pages)
+    assert native.startswith(b"RSUVP001")
+    with pytest.raises(RuntimeError,match="PAGED_PLAN_DRIFT"):
+        encode_native_rss_vnext_uv_pages_v1(plan=plan,page_atlas_cas=pages[::-1])
+    with pytest.raises(RuntimeError,match="PAGE_REQUIRES_BOUND_ENVELOPE"):
+        encode_native_rss_vnext_uv_v1(
+            uv_atlas_cas=pages[0],canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    # One runtime graphics state, not a graph or z-buffer per atlas page.
+    graphics=RuntimeGraphicsV1(mesh.mesh_lineage_hash,"e"*64,(0,1),("f0","f1"),
+        (0,0),(RuntimeGraphicsViewV1(0,(0,1),(0,1),()),),(),"")
+    graphics=replace(graphics,runtime_graphics_hash=runtime_graphics_hash_v1(graphics))
+    gf=tmp_path/"gfx.bin";gf.write_bytes(encode_runtime_graphics_v1(graphics))
+    tf=tmp_path/"pages.bin";tf.write_bytes(native)
+    pf=tmp_path/"poses.bin"
+    index={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    frames=np.zeros((2,len(mesh.vertices),3),dtype=np.float64)
+    for ordinal,face in enumerate(mesh.faces):
+        for j,vid in enumerate(face):
+            frames[:,index[vid],:2]=[(10,10),(54,10),(10,54)][j]
+            frames[:,index[vid],2]=[1+ordinal,2-ordinal]
+    pf.write_bytes(_native_pose_bytes(mesh,frames))
+    player=tmp_path/"player"
+    subprocess.run(["g++","-std=c++17","-O2",str(NATIVE),"-o",str(player)],
+                   capture_output=True,text=True,check=True)
+    output=tmp_path/"display.rgba"
+    for frame,expected in ((0,[255,0,0,255]),(1,[0,0,255,255])):
+        run=subprocess.run([str(player),str(gf),str(tf),str(pf),str(frame),"0","-1",
+                            str(output),"--presentation=source"],capture_output=True,text=True)
+        assert run.returncode==0,run.stderr
+        img=np.frombuffer(output.read_bytes(),dtype=np.uint8).reshape(64,64,4)
+        assert img[20,20].tolist()==expected
+    bad=bytearray(native)
+    # Header 8+12+3*68, then the first range start.
+    bad[224:228]=struct.pack("<I",1)
+    tf.write_bytes(bad)
+    run=subprocess.run([str(player),str(gf),str(tf),str(pf),"0","0","-1",
+                        str(output),"--presentation=source"],capture_output=True,text=True)
+    assert run.returncode!=0 and "PAGED_RANGE" in run.stderr

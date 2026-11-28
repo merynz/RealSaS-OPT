@@ -1076,6 +1076,7 @@ def execute_motion_capability_v2(
     ):
         raise RuntimeError("PRODUCT_MOTION_SOURCE_AMBIGUOUS_OR_ABSENT")
     auxiliary_motion_coverage=None
+    semantic_retarget_report=None
     if len(proposed)==1:
         proposal = control_motion_proposal_from_dict_v1(
             _read(request,read_object,"RealSaS.ControlMotionClipProposalIR","v1"))
@@ -1100,6 +1101,19 @@ def execute_motion_capability_v2(
             or binding.get("schema_version")!="RealSaS.ControlMotionRetargetBinding.v1"
         ):
             raise RuntimeError("PRODUCT_MOTION_SOURCE_RETARGET_INPUT_SCHEMA_DRIFT")
+        if "semantic_correspondence" in binding:
+            if "target_joint_to_source" in binding or "target_joint_to_control" in binding:
+                raise RuntimeError("PRODUCT_MOTION_RETARGET_BINDING_AMBIGUOUS")
+            from compiler.realsas_compiler_core.motion_semantic_retarget_binding_v1 import (
+                resolve_semantic_retarget_binding_v1,
+            )
+            semantic_retarget_report=resolve_semantic_retarget_binding_v1(
+                rig=rig,source_payload=source,request=binding["semantic_correspondence"])
+            target_joint_to_source=semantic_retarget_report["target_joint_to_source"]
+            target_joint_to_control=semantic_retarget_report["target_joint_to_control"]
+        else:
+            target_joint_to_source=binding["target_joint_to_source"]
+            target_joint_to_control=binding["target_joint_to_control"]
         # When caller requests an auxiliary motion guarantee,
         # require exact source clips, AXIS PART chain ownership and ALL
         # selected auxiliary joints to have pre-existing FK controls.
@@ -1116,8 +1130,8 @@ def execute_motion_capability_v2(
             )
             auxiliary_motion_coverage=qualify_humanoid_auxiliary_retarget_coverage_v1(
                 rig=rig, source_payload=source,
-                target_joint_to_source=binding["target_joint_to_source"],
-                target_joint_to_control=binding["target_joint_to_control"],
+                target_joint_to_source=target_joint_to_source,
+                target_joint_to_control=target_joint_to_control,
                 part_bindings=coverage_request["part_bindings"],
                 required_categories=coverage_request["required_categories"],
             )
@@ -1125,13 +1139,19 @@ def execute_motion_capability_v2(
         # and no hidden animation library source enters Compiler.
         proposal=retarget_source_motion_to_canonical_controls_v1(
             source,rig=rig,mechanics=mechanics,
-            target_joint_to_source=binding["target_joint_to_source"],
-            target_joint_to_control=binding["target_joint_to_control"],
+            target_joint_to_source=target_joint_to_source,
+            target_joint_to_control=target_joint_to_control,
             object_rotation=binding["object_rotation"],
             target_body_scale=binding["target_body_scale"],
             clip_id=binding["clip_id"],display_name=binding["display_name"],
             intent=binding["intent"],loop=binding["loop"],
         )
+        if semantic_retarget_report is not None:
+            from dataclasses import replace
+            proposal=seal_control_motion_proposal_v1(replace(
+                proposal,metadata={**proposal.metadata,
+                    "semantic_retarget_binding_report":semantic_retarget_report},
+            ))
     elif not proposed and not count_sources and not binding_refs and (
         (request.get("capability_metadata") or {}).get("default_rest_hold_policy")
         == "DETERMINISTIC_ZERO_TRACK_REST_HOLD_V1"
@@ -1177,6 +1197,7 @@ def execute_motion_capability_v2(
             "motion_lineage_hash":motion.motion_lineage_hash,
             "clip_count":1,
             "motion_source_kind":motion_source,
+            "semantic_retarget_binding_report":semantic_retarget_report,
             "auxiliary_retarget_coverage_checked":auxiliary_motion_coverage is not None,
             "auxiliary_retarget_coverage_status":(
                 auxiliary_motion_coverage["status"]

@@ -67,6 +67,7 @@ export class RSSWebGPUPreviewV1 {
           this.tx<=d.limits.maxComputeWorkgroupsPerDimension&&this.ty<=d.limits.maxComputeWorkgroupsPerDimension,
           'RSS_WEBGPU_DIMENSION_LIMIT');
     this.faces=this.uploadStatic(0);this.texels=this.uploadStatic(1);
+    m._rss_browser_gpu_release_texels();
     this.params=this.buffer(16,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
     this.status=this.buffer(4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST,true);
     this.statusRead=this.buffer(4,GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST);

@@ -672,12 +672,16 @@ def _replay_raw_source_graphics_proof_v1(
         if selected_profile == "EIGHT_YAW_45" else
         select_rss_vnext_native_preview_camera_v1(mesh)
     )
+    from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import CANONICAL_POSE_STORAGE
+    pose_storage=preview_manifest.get("pose_storage_policy")
+    if pose_storage is not None and (pose_storage!=CANONICAL_POSE_STORAGE or selected_profile!="EIGHT_YAW_45"):
+        raise RuntimeError("PRODUCT_PROOF_NATIVE_PREVIEW_POSE_STORAGE_UNSUPPORTED")
     preview_replay,_ = compile_rss_vnext_native_preview_package_v1(
         mesh=mesh,rig=rig,skin=skin,
         graphics=build_runtime_graphics_v1(compiled,face_count=len(mesh.faces)),
         uv_atlas_cas=uv_expected,
         virtual_camera=virtual_camera,
-        control_frames=((),),
+        control_frames=((),), canonical_pose_storage=pose_storage is not None,
     )
     if preview_blob != preview_replay:
         raise RuntimeError("PRODUCT_PROOF_NATIVE_PUPPET_PREVIEW_REPLAY_MISMATCH")
@@ -864,6 +868,7 @@ def execute_graphics_capability_v1(
                     else select_rss_vnext_native_preview_camera_v1(mesh)
                 ),
                 control_frames=((),),
+                canonical_pose_storage=preview_presentation_profile=="EIGHT_YAW_45",
             )
         )
     outputs = [

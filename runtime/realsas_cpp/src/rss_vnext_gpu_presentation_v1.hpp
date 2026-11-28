@@ -81,7 +81,7 @@ inline GLuint compile_program(const char* source=shader_source){
 }
 struct Metrics {
     double bin_ms{},upload_ms{},dispatch_readback_ms{},ink_ms{},total_ms{};
-    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{},pose_upload_bytes{};
+    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{},pose_upload_bytes{},order_upload_bytes{},order_resident_bytes{};
 };
 // Borrowed texture handles: same current GL context, valid until next
 // dispatch/resize/destruction. Rows retain the CPU image's top-down order;
@@ -100,10 +100,14 @@ class Session {
     GLuint program_{},ink_program_{},ink_texture_{},ink_parents_{},published_rgba_{};
     std::size_t ink_capacity_{};
     std::uint32_t ink_width_{},ink_height_{};
-    std::array<GLuint,6> buffers_{};
-    std::array<std::size_t,6> capacities_{};
+    std::array<GLuint,7> buffers_{};
+    std::array<std::size_t,7> capacities_{};
     std::size_t max_block_{},static_bytes_{};
-    bool opaque_only_{true};
+    bool opaque_only_{true},order_enabled_{false};
+    std::size_t order_fragments_{};
+    std::vector<std::uint32_t> cached_face_fragments_;
+    std::vector<std::uint8_t> cached_precedence_;
+    static constexpr std::size_t kOrderFragments=4096;
     std::array<GLuint,2> images_{};
     std::uint32_t image_width_{},image_height_{};
     std::uint64_t generation_{};
@@ -138,6 +142,45 @@ class Session {
         if(data&&size)glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,size,data);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,buffers_[i]);
         check_gl("upload");
+    }
+    std::size_t bind_precedence(const graphics_v1::State& graphics,std::uint32_t view){
+        const auto n=graphics.fragment_ids.size();
+        const auto& v=graphics.views[view];
+        if(!n||n>faces_.size()||v.precedes.size()!=n*n||
+            v.visible_fragment.size()!=n||
+            std::any_of(graphics.face_fragment_index.begin(),graphics.face_fragment_index.end(),
+                [n](auto f){return f>=n;}))
+            throw std::runtime_error("RSS_GPU_ORDER_DOMAIN");
+        const bool enabled=std::any_of(v.precedes.begin(),v.precedes.end(),
+                                        [](auto e){return e!=0;});
+        if(!enabled){
+            order_enabled_=false;
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER,6,buffers_[6]);
+            return 0;
+        }
+        if(n>kOrderFragments)throw std::runtime_error("RSS_GPU_ORDER_BUDGET");
+        if(order_fragments_==n&&cached_face_fragments_==graphics.face_fragment_index&&
+           cached_precedence_==v.precedes){
+            order_enabled_=true;
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER,6,buffers_[6]);
+            return 0;
+        }
+        const auto stride=(n+31)/32;
+        std::vector<std::uint32_t> words=graphics.face_fragment_index;
+        words.resize(faces_.size()+n*stride,0);
+        for(std::size_t a=0;a<n;++a)for(std::size_t b=0;b<n;++b){
+            if(v.precedes[a*n+b]){
+                if(a==b)throw std::runtime_error("RSS_GPU_ORDER_SELF_EDGE");
+                words[faces_.size()+a*stride+b/32]|=1u<<(b%32);
+            }
+        }
+        // Do not preserve an old cache claim if GL allocation/upload fails.
+        order_fragments_=0;
+        upload(6,words.data(),words.size()*sizeof(words[0]),GL_STATIC_DRAW);
+        cached_face_fragments_=graphics.face_fragment_index;
+        cached_precedence_=v.precedes;
+        order_fragments_=n;order_enabled_=true;
+        return words.size()*sizeof(words[0]);
     }
     void ensure_images(std::uint32_t width,std::uint32_t height){
         if(image_width_==width&&image_height_==height)return;
@@ -213,7 +256,8 @@ class Session {
     }
 public:
     std::string renderer;
-    bool opaque_fast_path() const noexcept{return opaque_only_;}
+    bool opaque_fast_path() const noexcept{return opaque_only_&&!order_enabled_;}
+    bool explicit_order_enabled()const noexcept{return order_enabled_;}
     Session(const rss_uv_v1::Texture& texture,
             const std::vector<std::array<std::uint32_t,3>>& faces):
         faces_(faces),mesh_hash_(texture.mesh_hash){
@@ -225,7 +269,7 @@ public:
         glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS,&compute_blocks);
         glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&block);
         glGetIntegerv(GL_MAX_COMPUTE_IMAGE_UNIFORMS,&images);
-        if(major<4||(major==4&&minor<3)||bindings<6||compute_blocks<6||images<3||block<1)
+        if(major<4||(major==4&&minor<3)||bindings<7||compute_blocks<7||images<3||block<1)
             throw std::runtime_error("RSS_GPU_GL43_CAPABILITY");
         max_block_=static_cast<std::size_t>(block);
         const auto* name=glGetString(GL_RENDERER);
@@ -271,6 +315,8 @@ public:
             glGenBuffers(static_cast<GLsizei>(buffers_.size()),buffers_.data());
             upload(1,metadata.data(),metadata.size()*sizeof(metadata[0]),GL_STATIC_DRAW);
             upload(2,texels.data(),texels.size()*4,GL_STATIC_DRAW);
+            const std::uint32_t empty_order=0;
+            upload(6,&empty_order,sizeof(empty_order),GL_STATIC_DRAW);
             static_bytes_=texels.size()*4+metadata.size()*sizeof(metadata[0]);
         }catch(...){release();throw;}
     }
@@ -289,11 +335,7 @@ public:
            !width||!height||width>2048||height>2048||pose.empty()||pose.size()>65536||
            (policy.samples_per_axis!=1&&policy.samples_per_axis!=2)||policy.exterior_ink_px>4)
             throw std::runtime_error("RSS_GPU_DISPLAY_DOMAIN");
-        // GPU v1 is physical depth only. Registered artistic precedence
-        // must be evaluated by the explicit CPU reference, never ignored.
-        const auto& v=graphics.views[view];
-        if(std::any_of(v.precedes.begin(),v.precedes.end(),[](auto e){return e!=0;}))
-            throw std::runtime_error("RSS_GPU_EXPLICIT_ORDER_UNSUPPORTED");
+        const auto order_bytes=bind_precedence(graphics,view);
         const unsigned tx=(width+7)/8,ty=(height+7)/8;
         const std::size_t nt=static_cast<std::size_t>(tx)*ty;
         std::vector<std::vector<std::uint32_t>> bins(nt);
@@ -354,6 +396,9 @@ public:
         uniform("axis_samples",policy.samples_per_axis);
         uniform("preserve_source",policy.preserve_virtual_source?1u:0u);
         uniform("opaque_only",opaque_only_?1u:0u);
+        uniform("order_enabled",order_enabled_?1u:0u);
+        uniform("order_face_count",static_cast<unsigned>(faces_.size()));
+        uniform("order_stride",static_cast<unsigned>((order_fragments_+31)/32));
         const auto uploaded=Clock::now();
         glDispatchCompute(tx,ty,1);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|
@@ -366,13 +411,14 @@ public:
         glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,sizeof(status),&status);
         check_gl("resident dispatch/status");
         if(status&2u)throw std::runtime_error("RSS_GPU_LAYER_OVERFLOW");
+        if(status&8u)throw std::runtime_error("RSS_GPU_PIXEL_ORDER_CYCLE");
         if(status!=0u)throw std::runtime_error("RSS_GPU_INK_CONNECTIVITY_BUDGET");
         const auto end=Clock::now();
         metrics={ms(start,binned),ms(binned,uploaded),ms(uploaded,end),
                  0.,ms(start,end),static_bytes_,references,
                  positions_.size()*sizeof(positions_[0])+ranges.size()*sizeof(ranges[0])+
                  indices.size()*4+pixels*5+sizeof(status),sizeof(status),
-                 positions_.size()*sizeof(positions_[0])};
+                 positions_.size()*sizeof(positions_[0]),order_bytes,capacities_[6]};
         if(policy.exterior_ink_px)metrics.dynamic_bytes+=pixels*8+4;
         published_rgba_=policy.exterior_ink_px?ink_texture_:images_[0];
         published_=true;

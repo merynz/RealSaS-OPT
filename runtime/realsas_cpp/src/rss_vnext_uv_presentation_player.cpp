@@ -4,7 +4,7 @@
 // The .rss packaging bridge will supply these three already-typed assets.
 // This executable never claims observed camera rays, source-occlusion truth,
 // animation quality or ProductRevision PASS.
-#include "rss_vnext_uv_presentation_v1.hpp"
+#include "rss_vnext_illustration_presentation_v1.hpp"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -390,6 +390,37 @@ int self_test(){
     if(at(unknown_source,20,20)!=std::array<int,4>{255,0,0,255}||
        unknown_source.color_authority[20*64+20]!=2)
         throw std::runtime_error("RSS_UV_NATIVE_UNKNOWN_SOURCE_FALLBACK_TEST_FAIL");
+    // The raw renderer's old contract is unchanged. Only the explicit
+    // display policy reuses original candidates on a virtual camera.
+    auto display_policy=realsas::rss_illustration_v1::Policy{};
+    auto display=realsas::rss_illustration_v1::render(
+        graphics,tex,faces,posed(1.,2.,.5),64,64,0,display_policy);
+    if(at(display,20,20)!=std::array<int,4>{0,255,0,255}||
+       at(display,10,20)!=std::array<int,4>{0,255,0,128})
+        throw std::runtime_error("RSS_ILLUSTRATION_SOURCE_OR_AA_FAIL");
+    const std::array<double,3> virtual_bary{{.5,.25,.25}};
+    const auto source_conflict=2*8+2;
+    tex.source_mask[64+source_conflict]=1;
+    tex.source_rgba[4*(64+source_conflict)]=255;
+    tex.source_rgba[4*(64+source_conflict)+3]=255;
+    tex.conflict[source_conflict]=1;
+    const auto disputed=realsas::rss_uv_v1::sample_texture(tex,0,virtual_bary,-1,true);
+    if(disputed.authority!=2||disputed.rgba[0]<.999)
+        throw std::runtime_error("RSS_ILLUSTRATION_SOURCE_CONFLICT_FAIL");
+    tex.source_mask[64+source_conflict]=0;
+    for(unsigned ch=0;ch<4;++ch)tex.source_rgba[4*(64+source_conflict)+ch]=0;
+    tex.conflict[source_conflict]=0;
+    // Exterior ink cannot change existing colored pixels or fill unknown.
+    realsas::rss_illustration_v1::DisplayImage ink{5,5,
+        std::vector<std::uint8_t>(100),std::vector<std::uint8_t>(25)};
+    ink.rgba[4*12]=255;ink.rgba[4*12+3]=255;ink.unknown[7]=1;
+    display_policy.exterior_ink_px=1;
+    realsas::rss_illustration_v1::apply_exterior_ink(ink,display_policy);
+    if(at(ink,2,2)!=std::array<int,4>{255,0,0,255}||
+       at(ink,2,3)!=std::array<int,4>{20,22,28,255}||
+       at(ink,2,1)!=std::array<int,4>{0,0,0,0})
+        throw std::runtime_error("RSS_ILLUSTRATION_EXTERIOR_INK_FAIL");
+    std::cout<<"RSS_ILLUSTRATION_SOURCE_COVERAGE_INK_PASS\n";
     // The source map has isolated pixel coverage in many real character
     // assets. An observed tap must NEVER be renormalized across a missing
     // neighboring texel and given source provenance.
@@ -597,14 +628,14 @@ int main(int argc,char** argv){
     try {
         if(argc==2&&std::string(argv[1])=="--self-test")return self_test();
         const bool archive_mode=argc>1&&std::string(argv[1])=="--rss";
-        if(archive_mode ? (argc<7||argc>11)
-                        : (argc<8||argc>12))
+        if(archive_mode ? (argc<7||argc>12)
+                        : (argc<8||argc>13))
             throw std::runtime_error(
                 "USAGE: rss_uv_player graphics.bin uv.bin pose.bin frame view"
                 " source_view output.rgba [owner.i32 authority.u8]"
                 " OR --rss preview.rss frame view source_view output.rgba"
                 " [owner.i32 authority.u8] [--role=K]"
-                " [--unknown-mask=path] (model-candidate)"
+                " [--unknown-mask=path] [--presentation=source|ink] (display-only)"
             );
         std::vector<std::uint8_t> graphics_blob,texture_blob,pose_blob;
         int frame=0,view=0,source_view=-1,role_filter=-1;
@@ -650,9 +681,19 @@ int main(int argc,char** argv){
             // Optional output sidecars are parsed uniformly below.
         }
         bool role_seen=false, unknown_seen=false;
+        std::string presentation;
+        bool presentation_seen=false;
         for(int i=archive_mode?7:8;i<argc;){
             const std::string arg(argv[i]);
-            if(arg.rfind("--role=",0)==0){
+            if(arg.rfind("--presentation=",0)==0){
+                if(presentation_seen)
+                    throw std::runtime_error("RSS_ILLUSTRATION_DUPLICATE_POLICY");
+                presentation_seen=true;
+                presentation=arg.substr(15);
+                if(presentation!="source" && presentation!="ink")
+                    throw std::runtime_error("RSS_ILLUSTRATION_POLICY_INVALID");
+                ++i;
+            }else if(arg.rfind("--role=",0)==0){
                 if(role_seen)
                     throw std::runtime_error("RSS_UV_NATIVE_DUPLICATE_ROLE_ARG");
                 role_seen=true;
@@ -674,6 +715,8 @@ int main(int argc,char** argv){
                 throw std::runtime_error("RSS_UV_NATIVE_OPTIONAL_ARG_FORMAT");
             }
         }
+        if(presentation_seen && (source_view!=-1 || role_seen || owner_path))
+            throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
         if(archive_mode){
             // This archive's virtual axis was selected from the mesh, not
@@ -765,6 +808,20 @@ int main(int argc,char** argv){
                 ||parse_index(manifest.at("frame_count").c_str())
                     !=static_cast<int>(poses.frames.size())
             )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
+        }
+        if(presentation_seen){
+            realsas::rss_illustration_v1::Policy policy;
+            policy.exterior_ink_px=presentation=="ink"?1u:0u;
+            const auto display=realsas::rss_illustration_v1::render(
+                graphics,texture,poses.faces,
+                poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],
+                poses.width,poses.height,static_cast<std::uint32_t>(view),policy);
+            write_file(output_path,display.rgba);
+            if(unknown_mask_path)write_file(unknown_mask_path,display.unknown);
+            std::cout<<"RSS_ILLUSTRATION_DISPLAY_CANDIDATE"
+                     <<" policy="<<presentation<<" samples=4 source_qualified=0"
+                     <<" raw_pixel_witness=0\n";
+            return 0;
         }
         const auto output=realsas::rss_uv_v1::render(
             graphics,texture,poses.faces,

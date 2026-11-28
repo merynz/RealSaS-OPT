@@ -433,10 +433,12 @@ template<class Input> Texture parse_paged_texture(const Input& blob,bool compact
                 page.inferred_log_uncertainty_half.capacity()*sizeof(std::uint16_t)+
                 page.generated_confidence.capacity()+page.generated_view.capacity()+
                 page.face_uv.capacity()*sizeof(page.face_uv[0])+
-                2*page.face_role_probability.capacity()*sizeof(float)+
-                2*page.face_role_candidate.capacity();
+                page.face_role_probability.capacity()*sizeof(float)+
+                page.face_role_candidate.capacity();
+            const auto global_role_bytes=result.face_role_probability.capacity()*sizeof(float)+
+                result.face_role_candidate.capacity();
             constexpr std::size_t budget=128u*1024u*1024u;
-            if(bytes>budget-resident_bytes)
+            if(bytes>budget-resident_bytes||global_role_bytes>budget-resident_bytes-bytes)
                 throw std::runtime_error("RSS_UV_CPU_TEXTURE_RESIDENCY_BUDGET");
             resident_bytes+=bytes;
         }

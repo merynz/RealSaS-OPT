@@ -27,7 +27,7 @@ m._rss_browser_clear_live_pose();assert.deepEqual(render(0,0),before);
 const bad=Buffer.from(pose);bad.writeUInt32LE(0xffffffff,36);
 assert.equal(withBytes(bad,(p,n)=>m._rss_browser_set_live_pose(0,p,n)),0);
 assert.deepEqual(render(0,0),before);
-if(pose.subarray(0,8).toString()==='RSPOSE03'){
+if(['RSPOSE03','RSPOSE04'].includes(pose.subarray(0,8).toString())){
   // Camera changes can be structurally valid but are not an authored pose.
   const changed=Buffer.from(pose),offset=36+12*pose.readUInt32LE(16);
   changed.writeDoubleLE(changed.readDoubleLE(offset)+.001,offset);

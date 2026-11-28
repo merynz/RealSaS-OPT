@@ -160,6 +160,7 @@ def test_real_canonical_mesh_uv_texture_renders_two_poses_in_cpp(
     assert "RSS_UV_NATIVE_ORTHOGRAPHIC_CHART_AND_MOVING_DEPTH_PASS" in selftest.stdout
     assert "RSS_UV_NATIVE_UNKNOWN_COVERAGE_OCCLUSION_PASS" in selftest.stdout
     assert "RSS_ILLUSTRATION_SOURCE_COVERAGE_INK_PASS" in selftest.stdout
+    assert "RSS_DENSE_65536_ADDRESS_AND_DEPTH_PASS" in selftest.stdout
 
     front, summary = _render(
         player, gfx, uv, poses, tmp_path, frame=0, source_view=0, owner=True,
@@ -474,6 +475,7 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         assert "RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS" in check.stdout
         assert "RSS_GPU_EXTERIOR_INK_CONNECTIVITY_PASS" in check.stdout
         assert "RSS_GPU_EXPLICIT_ORDER_AND_DEPTH_PASS" in check.stdout
+        assert "RSS_GPU_DENSE_65536_ADDRESS_PASS" in check.stdout
         from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _archive
         missing,mm=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
         # An unresolved front triangle must occlude a colored rear triangle,

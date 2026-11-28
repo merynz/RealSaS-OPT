@@ -254,8 +254,11 @@ runtime guarantees. Source inventory and manual recipes remain external.
 No private source identifiers, locators, geometry or evidence payloads in Git.
 
 Next tasks, in order:
-1. Execute V3 against the existing verified native cohort with a bounded
-   private batch runner and persist per-actor receipts. Keep unsupported
+1. Execute the implemented V3 batch adapter against the verified native cohort
+   and persist per-actor receipts. From repo root, private local worker only:
+       python -m tools.truth_foundry.source_surface_v3 /private/native /private/surface_cache --gate /private/native/TRAINER_GATE.json
+   Capture its JSON output privately; completed actor results are hash-verified
+   and reused. Per-scope HOLD does not interrupt the other scopes. Keep unsupported
    schemas, rigid primitives and unknown labels explicit; verify actual
    variant/address contracts before broadening the adapter.
 2. Recover V441/450 private packages if available and import only exact

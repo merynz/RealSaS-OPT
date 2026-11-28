@@ -647,7 +647,7 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
     origin=f"http://127.0.0.1:{server.server_port}"
     try:
         with sync_playwright() as p:
-            browser=p.chromium.launch(headless=True,args=[
+            browser=p.chromium.launch(channel="chromium",headless=True,args=[
                 "--enable-unsafe-webgpu","--enable-unsafe-swiftshader",
                 "--use-angle=swiftshader","--use-vulkan=swiftshader",
                 "--enable-features=Vulkan","--use-webgpu-adapter=swiftshader"])
@@ -658,7 +658,7 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
               return await new Promise((resolve,reject)=>{
                 const worker=new Worker('/gpu-conformance-worker.js',{type:'module'});
                 worker.onmessage=({data})=>{worker.terminate();data.error?reject(Error(data.error)):resolve(data.results)};
-                worker.onerror=e=>{worker.terminate();reject(Error(e.message))};
+                worker.onerror=e=>{worker.terminate();reject(Error(e.message||('worker module initialization: '+e.filename+':'+e.lineno)))};
                 worker.postMessage(raw,[raw]);
               });
             }""")

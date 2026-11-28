@@ -6,10 +6,17 @@ namespace realsas::rss_gpu_v1 {
 inline constexpr const char* shader_source=R"GLSL(
 #version 430 core
 layout(local_size_x=8,local_size_y=8) in;
-// Each face has 6 vec4 records: xyz, uv for 3 corners, plus
-// page offset/width/height/visible encoded in separate integer metadata.
-layout(std430,binding=0) readonly buffer Faces { vec4 fdata[]; };
-layout(std430,binding=1) readonly buffer Meta { uvec4 meta[]; };
+// Canonical topology and UV are immutable across poses. A shared indexed
+// vertex is uploaded once per frame, not duplicated for every face corner.
+struct Face {
+    uvec4 page;    // texel word offset, width, height, reserved
+    uvec4 vertex;  // canonical vertex indices, reserved
+    vec4 uv0;
+    vec4 uv1;
+    vec4 uv2;
+};
+layout(std430,binding=0) readonly buffer Pose { vec4 positions[]; };
+layout(std430,binding=1) readonly buffer Meta { Face meta[]; };
 layout(std430,binding=2) readonly buffer Texels { uint tex[]; };
 layout(std430,binding=3) readonly buffer Tiles { uvec2 ranges[]; };
 layout(std430,binding=4) readonly buffer Indices { uint indices[]; };
@@ -33,8 +40,8 @@ bool chart_inside(vec2 a,vec2 b,vec2 c,vec2 p,float area){
     return all(greaterThanEqual(w,vec3(-EPS)))&&all(lessThanEqual(w,vec3(1.+EPS)));
 }
 Color sample_face(uint f,vec3 bary){
-    uvec4 m=meta[f];
-    vec2 a=fdata[6u*f+1u].xy,b=fdata[6u*f+3u].xy,c=fdata[6u*f+5u].xy;
+    uvec4 m=meta[f].page;
+    vec2 a=meta[f].uv0.xy,b=meta[f].uv1.xy,c=meta[f].uv2.xy;
     float area=orient(a,b,c);
     if(abs(area)<=1e-15)return unknown_color();
     vec2 dim=vec2(m.yz),g=(a*bary.x+b*bary.y+c*bary.z)*dim-.5;
@@ -88,7 +95,8 @@ void main(){
         float nearest=3.4e38;uint nearest_face=0xffffffffu;vec3 nearest_bary=vec3(0);
         for(uint j=0u;j<range.y;++j){
             uint f=indices[range.x+j];
-            vec3 a=fdata[6u*f].xyz,b=fdata[6u*f+2u].xyz,c=fdata[6u*f+4u].xyz;
+            uvec3 vertex=meta[f].vertex.xyz;
+            vec3 a=positions[vertex.x].xyz,b=positions[vertex.y].xyz,c=positions[vertex.z].xyz;
             float area=orient(a.xy,b.xy,c.xy);
             if(abs(area)<=1e-12)continue;
             float s=area>0.?1.:-1.;

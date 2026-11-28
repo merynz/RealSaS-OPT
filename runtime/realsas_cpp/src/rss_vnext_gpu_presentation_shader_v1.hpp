@@ -25,7 +25,19 @@ layout(std430,binding=4) readonly buffer Indices { uint indices[]; };
 layout(rgba8,binding=0) uniform writeonly image2D output_rgba;
 layout(r8ui,binding=1) uniform writeonly uimage2D output_unknown;
 layout(std430,binding=5) buffer FrameStatus { uint overflow; };
+// Same transitive precedence relation as the CPU Graphics state. First
+// face_count words are face->fragment; the remainder is a packed row bitset.
+layout(std430,binding=6) readonly buffer Precedence { uint order_data[]; };
 uniform uint width,height,tiles_x,axis_samples,preserve_source,opaque_only;
+uniform uint order_enabled,order_face_count,order_stride;
+bool precedes(uint a,uint b){
+    uint fa=order_data[a],fb=order_data[b];
+    if(fa==fb)return false;
+    return (order_data[order_face_count+fa*order_stride+fb/32u]&(1u<<(fb%32u)))!=0u;
+}
+bool depth_before(float a,uint ai,float b,uint bi){
+    return a<b-1e-9||(abs(a-b)<=1e-9&&ai<bi);
+}
 const float EPS=1e-7;
 float orient(vec2 a,vec2 b,vec2 p){
     vec2 d=b-a,e=p-a;return d.x*e.y-d.y*e.x;
@@ -106,7 +118,7 @@ void main(){
                !edge_ok(s*e.z,area>0.?top_left(a.xy,b.xy):top_left(b.xy,a.xy)))continue;
             vec3 bary=e/area;
             float depth=dot(bary,vec3(a.z,b.z,c.z));
-            if(opaque_only!=0u){
+            if(opaque_only!=0u&&order_enabled==0u){
                 // Every known texel has alpha=255; missing support is an
                 // unknown occluder. Only the first geometric hit needs UV.
                 if(++count>32){flags|=2u;break;}
@@ -119,13 +131,11 @@ void main(){
             if(color.authority!=0u&&color.value.a<=1e-12)continue;
             if(count==32){flags|=2u;break;}
             int k=count++;
-            while(k>0&&(depth<z[k-1]-1e-9||
-                  (abs(depth-z[k-1])<=1e-9&&f<id[k-1]))){
-                z[k]=z[k-1];id[k]=id[k-1];colors[k]=colors[k-1];auth[k]=auth[k-1];--k;
-            }
+            // Preserve canonical hit enumeration. Pairwise comparator sorting
+            // is not a valid topological ordering for a partial relation.
             z[k]=depth;id[k]=f;colors[k]=color.value;auth[k]=color.authority;
         }
-        if(opaque_only!=0u){
+        if(opaque_only!=0u&&order_enabled==0u){
             if(nearest_face!=0xffffffffu){
                 Color c=sample_face(nearest_face,nearest_bary);
                 if(c.authority==0u)flags|=1u;
@@ -133,12 +143,33 @@ void main(){
             }
             continue;
         }
-        vec4 accum=vec4(0);float trans=1.;
-        for(int k=0;k<count;++k){
-            if(auth[k]==0u){flags|=1u;break;}
+        // CPU-equivalent Kahn selection: among eligible hits choose the
+        // nearest (face ID tie break). Incomparable fragments retain depth.
+        uint parents[32];
+        uint remaining=0u;
+        for(int i=0;i<count;++i){
+            remaining|=1u<<uint(i);
+            parents[i]=0u;
+            if(order_enabled!=0u)for(int j=0;j<count;++j){
+                if(i!=j&&precedes(id[j],id[i]))parents[i]|=1u<<uint(j);
+            }
+        }
+        vec4 accum=vec4(0);float trans=1.;bool blocked=false;
+        for(int step=0;step<count;++step){
+            int k=-1;
+            for(int i=0;i<count;++i){
+                if((remaining&(1u<<uint(i)))==0u||(parents[i]&remaining)!=0u)continue;
+                if(k<0)k=i;
+                else if(depth_before(z[i],id[i],z[k],id[k]))k=i;
+            }
+            if(k<0){flags|=8u;break;}
+            remaining&=~(1u<<uint(k));
+            // Still validate the full order after an opaque/unknown hit.
+            if(blocked||trans<=1e-12)continue;
+            if(auth[k]==0u){flags|=1u;blocked=true;continue;}
             float a=trans*colors[k].a;
             accum+=vec4(colors[k].rgb*a,a);
-            trans*=1.-colors[k].a;if(trans<=1e-12)break;
+            trans*=1.-colors[k].a;
         }
         uvec4 q=quantize(vec4(accum.a>1e-12?accum.rgb/accum.a:vec3(0),accum.a));
         total+=uvec4(q.rgb*q.a,q.a);
@@ -147,7 +178,7 @@ void main(){
     uvec3 rgb=total.a>0u?(total.rgb+total.a/2u)/total.a:uvec3(0);
     // Overflow invalidates the WHOLE frame; never publish a truncated
     // layer stack. Still write every pixel so no old contents can leak.
-    if((flags&2u)!=0u)atomicOr(overflow,2u);
+    if((flags&10u)!=0u)atomicOr(overflow,flags&10u);
     uvec4 q=uvec4(rgb,(total.a+n/2u)/n);
     imageStore(output_rgba,ivec2(p),vec4(q)/255.);
     imageStore(output_unknown,ivec2(p),uvec4(flags&1u,0u,0u,0u));

@@ -20,9 +20,18 @@ import tempfile
 from .product_real_pilot_cohort_v1 import (
     RealPilotAssetV1, RealPilotCohortReceiptV1,
     assert_train_only_source_v1, qualify_real_pilot_cohort_v1,
+    SCHEMA as PRODUCTION_COHORT_SCHEMA, RESEARCH_SCHEMA as RESEARCH_COHORT_SCHEMA,
 )
 
 SCHEMA = "RealSaS.RSSvNext.Real400PilotPhaseLedger.v1"
+RESEARCH_LEDGER_SCHEMA = "RealSaS.RSSvNext.Teacher101ResearchPhaseLedger.v1"
+
+def _ledger_schema_for_cohort(cohort: RealPilotCohortReceiptV1) -> str:
+    if cohort.schema == PRODUCTION_COHORT_SCHEMA:
+        return SCHEMA
+    if cohort.schema == RESEARCH_COHORT_SCHEMA:
+        return RESEARCH_LEDGER_SCHEMA
+    raise ValueError("RSS_VNEXT_PILOT_COHORT_SCHEMA_UNKNOWN")
 STAGES = (
     "A_CANONICAL_SDXL",
     "B_PAIRED_RGB_NORMAL_MVADAPTER",
@@ -133,7 +142,7 @@ class PilotLedgerV1:
 
     def validate(self) -> None:
         if (
-            self.schema!=SCHEMA or not _hex(self.cohort_sha256)
+            self.schema not in (SCHEMA, RESEARCH_LEDGER_SCHEMA) or not _hex(self.cohort_sha256)
             or type(self.completed) is not tuple
             or len(self.completed)>len(STAGES)
         ):
@@ -159,6 +168,7 @@ class PilotLedgerV1:
         if (
             not cohort.source_evidence_bytes_verified
             or cohort.cohort_sha256!=self.cohort_sha256
+            or self.schema != _ledger_schema_for_cohort(cohort)
         ):
             raise RuntimeError("RSS_VNEXT_PILOT_COHORT_SOURCE_BYTES_NOT_VERIFIED")
         receipt.validate()
@@ -220,7 +230,7 @@ class PilotLedgerV1:
             from .product_e_execution_evidence_v1 import requalify_later_e_measured_validation_v1
             requalify_later_e_measured_validation_v1(validation,receipt=receipt,cohort=cohort)
         new=PilotLedgerV1(
-            schema=SCHEMA,cohort_sha256=self.cohort_sha256,
+            schema=self.schema,cohort_sha256=self.cohort_sha256,
             completed=(*self.completed,receipt),
         )
         new.validate()
@@ -230,7 +240,7 @@ class PilotLedgerV1:
 def empty_pilot_ledger_v1(cohort:RealPilotCohortReceiptV1)->PilotLedgerV1:
     if not cohort.source_evidence_bytes_verified:
         raise ValueError("RSS_VNEXT_PILOT_COHORT_BYTES_REQUIRED")
-    result=PilotLedgerV1(SCHEMA,cohort.cohort_sha256,())
+    result=PilotLedgerV1(_ledger_schema_for_cohort(cohort),cohort.cohort_sha256,())
     result.validate()
     return result
 
@@ -256,7 +266,7 @@ def save_pilot_ledger_v1(ledger:PilotLedgerV1,path:str|Path)->None:
 def load_pilot_ledger_v1(path:str|Path)->PilotLedgerV1:
     raw=json.loads(Path(path).read_text())
     if (
-        type(raw) is not dict or raw.get("schema")!=SCHEMA
+        type(raw) is not dict or raw.get("schema") not in (SCHEMA, RESEARCH_LEDGER_SCHEMA)
         or type(raw.get("completed")) is not list
     ):
         raise ValueError("RSS_VNEXT_PILOT_LEDGER_STORAGE_INVALID")
@@ -336,7 +346,7 @@ def run_source_qualified_pilot_updates_v1(
         )
     ):
         raise ValueError("RSS_VNEXT_PILOT_TRAIN_SOURCE_INDEX_MISSING")
-    indexed_cohort=qualify_real_pilot_cohort_v1(tuple(source_index.values()))
+    indexed_cohort=qualify_real_pilot_cohort_v1(tuple(source_index.values()), schema=cohort.schema)
     if indexed_cohort.cohort_sha256 != cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_PILOT_TRAIN_SOURCE_INDEX_COHORT_DRIFT")
     current_step=getattr(trainer,"global_step",getattr(trainer,"step",None))

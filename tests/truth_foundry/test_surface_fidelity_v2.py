@@ -6,7 +6,7 @@ def test_missing_surface_cannot_hide_behind_small_candidate_residual():
     b=a+np.array([0.,0.,.4])
     r=measure_reference_fidelity_v2(np.concatenate((a,b)),a,tolerance=.1,pair_budget=1)
     assert r["candidate_to_native"]["centroid_max"]==0
-    assert r["native_to_candidate"]["centroid_max"]==.4
+    np.testing.assert_allclose(r["native_to_candidate"]["centroid_max"], .4, rtol=0, atol=1e-14)
     assert r["native_to_candidate"]["area_weighted_centroid_within_tolerance"]==.5
     assert not r["product_admission"]
 

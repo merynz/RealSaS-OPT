@@ -1,19 +1,14 @@
 // One immutable native preview session per dedicated worker.
 // Archive stays local; explicit live mode sends controls only to the same-origin loopback solver.
-import {RSSWebGPUPreviewV1} from './rss_webgpu_preview_v1.js';
-let modulePromise,mod,opened=false,gpu=null,liveKey=null;
+import {loadRSSBrowserRuntimeV1} from './rss_browser_runtime_loader_v1.js';
+let mod,opened=false,gpu=null,liveKey=null;
 const fail=()=>new Error(mod.UTF8ToString(mod._rss_browser_error())||'Native preview rejected');
-async function runtime(){
-  if(!modulePromise)modulePromise=import('../wasm/rss_preview_v1.mjs')
-    .then(({default:factory})=>factory({locateFile:name=>new URL('../wasm/'+name,import.meta.url).href}));
-  return modulePromise;
-}
 self.onmessage=async ({data:m})=>{
   try{
     if(m.type==='open'){
       opened=false;liveKey=null;
       gpu?.destroy();gpu=null;
-      mod=await runtime();
+      mod=await loadRSSBrowserRuntimeV1();
       mod._rss_browser_close();
       if(!(m.bytes instanceof ArrayBuffer)||m.bytes.byteLength>64*1024*1024)throw new Error('RSS_BROWSER_ARCHIVE_BUDGET');
       const p=mod._malloc(m.bytes.byteLength);
@@ -24,6 +19,7 @@ self.onmessage=async ({data:m})=>{
       }finally{mod._free(p)}
       if(m.backend==='webgpu'){
         if(!(m.canvas instanceof OffscreenCanvas))throw new Error('RSS_WEBGPU_CANVAS_REQUIRED');
+        const {RSSWebGPUPreviewV1}=await import('./rss_webgpu_preview_v1.js');
         gpu=await RSSWebGPUPreviewV1.create(mod,m.canvas);
       }else if(m.backend!=='reference')throw new Error('RSS_BROWSER_BACKEND_POLICY');
       opened=true;

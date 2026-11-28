@@ -600,6 +600,8 @@ class RSSvNextStructuralTrainer:
         structural_precision_mode: str = "FP32",
         gradient_accumulation_steps: int = 1,
         managed_sampler_seed: int | None = None,
+        research_native_premesh_cohort=None,
+        research_native_premesh_source_index=None,
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -617,6 +619,41 @@ class RSSvNextStructuralTrainer:
         ):
             raise ValueError("RSS_VNEXT_TRAIN_UNKNOWN_GEOMETRY_PROFILE")
         seeded_mode = training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1"
+        self.research_native_premesh = research_native_premesh_cohort is not None
+        self._research_premesh_train_assets = frozenset()
+        self._research_premesh_val_assets = frozenset()
+        if self.research_native_premesh:
+            from .product_real_pilot_cohort_v1 import (
+                RESEARCH_SCHEMA, RealPilotAssetV1, RealPilotCohortReceiptV1,
+                qualify_real_pilot_cohort_v1,
+            )
+            cohort=research_native_premesh_cohort
+            index=research_native_premesh_source_index
+            if (type(cohort) is not RealPilotCohortReceiptV1
+                or cohort.schema!=RESEARCH_SCHEMA or not cohort.source_evidence_bytes_verified
+                or cohort.cohort_sha256!=dataset_manifest_sha256
+                or not isinstance(index,Mapping)
+                or any(type(v) is not RealPilotAssetV1 or k!=v.source_id for k,v in index.items())
+                or qualify_real_pilot_cohort_v1(tuple(index.values()),schema=RESEARCH_SCHEMA).cohort_sha256!=cohort.cohort_sha256
+                or not seeded_mode or not model.cfg.component_signed_field_enabled
+                or model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                or not allow_sparse_qualified_source_batches
+                or product_axis_mira_weights.source_r3_skin<=0
+                or product_curriculum.stage not in ("AXIS_MIRA_MSTAR_BINDING","SOURCE_POSED_CONSEQUENCE","FULL_SHARED_H_FINETUNE")
+                or product_seeded_owner_policy is None or phase_contract is not None
+                or gradient_accumulation_steps!=1 or managed_sampler_seed is not None
+                or product_gradient_route_policy.enabled):
+                raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_NOT_ADMITTED")
+            self._research_premesh_train_assets=frozenset(
+                v.source_asset_sha256 for v in index.values()
+                if v.split=="TRAIN" and {"SOURCE_NATIVE_R3_SKIN","SOURCE_AXIS_SEQUENCE","SOURCE_COMPONENT_INVENTORY"}.issubset(v.teacher_families))
+            self._research_premesh_val_assets=frozenset(
+                v.source_asset_sha256 for v in index.values()
+                if v.split=="VAL" and {"SOURCE_NATIVE_R3_SKIN","SOURCE_AXIS_SEQUENCE","SOURCE_COMPONENT_INVENTORY"}.issubset(v.teacher_families))
+            if not self._research_premesh_train_assets or not self._research_premesh_val_assets:
+                raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_SPLIT_WITHOUT_NATIVE_TRUTH")
+        elif research_native_premesh_source_index is not None:
+            raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_COHORT_REQUIRED")
         from .structural_precision_policy_v1 import validate_structural_precision_v1
         if structural_precision_mode!="FP32" and not seeded_mode:
             raise ValueError("RSS_VNEXT_STRUCTURAL_PRECISION_SEEDED_ONLY")
@@ -1257,6 +1294,9 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"research_native_premesh_policy":"COMPONENT_SOFT_QUADRATURE_PREMESH_V1",
+                "research_native_only_no_product_realization":True}
+               if self.research_native_premesh else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
@@ -1803,6 +1843,12 @@ class RSSvNextStructuralTrainer:
                 batch.rgba, batch.camera_features,
             )
         if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1":
+            if self.research_native_premesh:
+                teacher=getattr(batch,"seeded_tessa_source_teacher",None)
+                allowed=(self._research_premesh_val_assets if _validation else
+                         self._research_premesh_train_assets)
+                if getattr(teacher,"source_asset_sha256",None) not in allowed:
+                    raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_SOURCE_SPLIT_OR_TRUTH")
             return self._objective_seeded_product_v1(batch, state)
         if self.training_profile == "PRODUCT_COMPONENT_UDF_V1":
             self._reject_extra_component_udf_source_fields_v1(batch)
@@ -3127,6 +3173,67 @@ class RSSvNextStructuralTrainer:
             hybrid_open_candidate_product_qualified=False,
         )
 
+    def _objective_native_premesh_research_v1(self,batch,state,teacher,driver,component):
+        """Execute admitted native mechanics BEFORE any student extraction.
+
+        This is the isolated research arm, not E-stage completion. The full
+        indexed product objective remains the baseline. Candidate-only
+        targets are deferred and the execution trace explicitly says so.
+        """
+        axis_weights=sparse_qualified_humanoid_axis_weights_v1(
+            self.product_axis_mira_weights,batch=batch,teacher=teacher)
+        axis_mira=product_seeded_axis_mira_objective_v1(
+            model=self.model,state=state,mesh=None,structural_memory=None,
+            teacher=teacher,batch=batch,weights=axis_weights,
+            dataset_manifest_sha256=self.dataset_manifest_sha256,
+            trusted_axis_teacher_registry=self.trusted_axis_teacher_registry,
+            trusted_native_pose_registry=driver.trusted_registry,
+            trusted_native_skin_registry=self.trusted_native_skin_registry,
+            trusted_chain_teacher_registry=self.trusted_chain_teacher_registry,
+            trusted_humanoid_semantic_registry=self.trusted_humanoid_semantic_registry,
+            trusted_humanoid_body_registry=self.trusted_humanoid_body_registry,
+            trusted_humanoid_joint_owner_registry=self.trusted_humanoid_joint_owner_registry,
+            tensor_digest=source_surface_tensor_sha256,
+            axis_sequence_digest=axis_teacher_sequence_sha256_v6,
+            frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
+            native_probe_seed=self.global_step,native_only=True,
+        )
+        if (axis_mira.total is None or axis_mira.axis is None
+            or axis_mira.source_r3_skin is None or axis_mira.eligible_r3_skin_points<=0):
+            raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_NATIVE_OBJECTIVE_MISSING")
+        total=self.component_udf_weight*component["total"]+axis_mira.total
+        if not bool(torch.isfinite(total).all()):
+            raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_LOSS_NONFINITE")
+        return RSSvNextTrainingResult(
+            total_loss=total,topology_loss=None,motion_preference_loss=None,
+            source_semantic_loss=None,semantic_risk_loss=None,
+            flexicubes_surface_loss=None,flexicubes_animation_loss=None,
+            eligible_animation_pose_count=0,eligible_semantic_patch_labels=0,
+            eligible_topology_examples=0,qualified_preference_pairs=0,
+            component_udf_loss=component["total"],
+            component_udf_loss_parts={k:v for k,v in component.items()
+                if k in ("field","kind","unmatched_unknown","signed_field")},
+            eligible_component_udf_source_components=int(component["qualified_source_component_count"].item()),
+            component_recovery_reason="RESEARCH_NATIVE_PREMESH_NO_EXTRACTION_ATTEMPT",
+            product_axis_mira_loss=axis_mira.total,
+            product_axis_mira_parts={k:v for k,v in (
+                ("axis",axis_mira.axis),("source_r3_skin",axis_mira.source_r3_skin),
+                ("humanoid_body_alignment",axis_mira.humanoid_body_alignment),
+                ("humanoid_aux_joint_owner",axis_mira.humanoid_aux_joint_owner),
+                ("humanoid_aux_part_category",axis_mira.humanoid_aux_part_category),
+            ) if v is not None},
+            product_axis_mira_support={
+                "source_r3_skin":axis_mira.eligible_r3_skin_points,
+                "humanoid_body_alignment":axis_mira.eligible_body_joints,
+                "humanoid_aux_joint_owner":axis_mira.eligible_auxiliary_owner_joints,
+                "humanoid_aux_part_category":axis_mira.eligible_auxiliary_owner_parts,
+            },
+            product_native_r3_parts={k:(v.detach() if isinstance(v,Tensor) else v)
+                for k,v in (axis_mira.native_r3_parts or {}).items()},
+            axis_rig_skin_loss=axis_mira.axis,eligible_axis_sequences=1,
+            hybrid_open_candidate_product_qualified=False,
+        )
+
     def _objective_seeded_product_v1(
         self, batch: RSSvNextStructuralTrainingBatch, state,
     ) -> RSSvNextTrainingResult:
@@ -3598,6 +3705,9 @@ class RSSvNextStructuralTrainer:
             automatic_component=(closed_component_objective if closed_only
                                  else self._component_udf_objective_v1(batch,state))
             qualify_native_component_source_v1(teacher=teacher,inventory=inventory,receipt=receipt)
+            if self.research_native_premesh:
+                return self._objective_native_premesh_research_v1(
+                    batch,state,teacher,driver,automatic_component)
             try:
                 automatic_proposal=propose_automatic_component_seed_v1(
                     model=self.model,state=state,extractor=batch.flexicubes_extractor,
@@ -4535,6 +4645,24 @@ class RSSvNextStructuralTrainer:
         from .structural_precision_policy_v1 import structural_precision_scope_v1
         with structural_precision_scope_v1(self.structural_precision_mode):
             result = self.objective(batch)
+        if self.research_native_premesh:
+            if (result.component_recovery_reason!="RESEARCH_NATIVE_PREMESH_NO_EXTRACTION_ATTEMPT"
+                or result.seeded_tessa_loss is not None):
+                raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_RESULT_DOMAIN_DRIFT")
+            result.total_loss.backward()
+            # Nonzero gradients, not merely allocated .grad tensors.
+            owners={"IRIS":"iris.","COMPONENT_UDF":"component_udf.",
+                    "AXIS":"axis.","AXIS_PREMESH_ATTENTION":"control_cross.",
+                    "MIRA":"mira.spatial_decoder."}
+            for name,prefix in owners.items():
+                gradients=[p.grad for k,p in self.model.named_parameters()
+                           if k.startswith(prefix) and p.requires_grad and p.grad is not None]
+                if (not gradients or any(not bool(torch.isfinite(g).all()) for g in gradients)
+                    or not any(bool(g.detach().abs().max()>0) for g in gradients)):
+                    raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_NONZERO_GRADIENT_REQUIRED:"+name)
+            self.product_seeded_owner_policy.assert_active_trainable_owners(self.model)
+            result.measured_gradient_owners=tuple(sorted(owners))
+            return result
         if self.phase_contract is not None:
             self.phase_contract.assert_qualified_result(result, weights=self.weights)
         if (
@@ -4782,6 +4910,8 @@ class RSSvNextStructuralTrainer:
         self, path: str | Path, *, target_kind: str = "STRUCTURAL",
     ):
         """Export a one-way weights-only boundary, NEVER an optimizer resume."""
+        if self.research_native_premesh:
+            raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_NOT_PRODUCT_HANDOFF")
         from .training_phase_handoff_v1 import (
             export_rss_vnext_training_phase_handoff_v1,
         )

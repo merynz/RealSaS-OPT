@@ -584,6 +584,7 @@ class RSSvNextStructuralTrainer:
         # the asset is a closed signed solid. For signed solids, joint UDF
         # evidence can also accompany the existing seeded TESSA stage.
         component_udf_weight: float = 0.0,
+        product_global_udf_weight: float = 0.0,
         trusted_component_udf_registry: Mapping[str, Mapping[str, object]] | None = None,
         # Optional source-native appearance and semantic losses, same H(x).
         product_graphics_rgb_weight: float = 0.0,
@@ -651,6 +652,16 @@ class RSSvNextStructuralTrainer:
             or (allow_sparse_qualified_source_batches and not seeded_mode)
         ):
             raise ValueError("RSS_VNEXT_SPARSE_SOURCE_BATCH_PHASE_POLICY")
+        # Opt-in existing-head experiment; do not bypass registered E-stage policy.
+        if (type(product_global_udf_weight) not in (int,float)
+            or not math.isfinite(product_global_udf_weight) or product_global_udf_weight<0
+            or (product_global_udf_weight>0 and (
+                not seeded_mode or not trusted_source_field_registry
+                or product_curriculum.stage!="COMPATIBILITY_UNSCHEDULED"
+                or product_seeded_owner_policy is not None
+                or product_gradient_route_policy.enabled or gradient_accumulation_steps!=1
+            ))):
+            raise ValueError("PRODUCT_GLOBAL_UDF_PHASE_POLICY")
         component_mode = training_profile == "PRODUCT_COMPONENT_UDF_V1"
         if type(component_udf_weight) not in (float,int):
             raise ValueError("RSS_VNEXT_PRODUCT_COMPONENT_UDF_PHASE_POLICY")
@@ -1062,6 +1073,7 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_PRODUCT_AXIS_MESH_MATCHED_POLICY_REQUIRED")
         self.training_profile = training_profile
         self.seeded_tessa_weights = seeded_tessa_weights
+        self.product_global_udf_weight = float(product_global_udf_weight)
         self.component_udf_weight = float(component_udf_weight)
         self.component_udf_enabled = component_enabled
         self.product_hybrid_open_policy = product_hybrid_open_policy
@@ -1257,6 +1269,9 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"product_global_udf_weight":self.product_global_udf_weight,
+                "product_global_udf_contract":"INDEPENDENT_COMPLETE_NATIVE_FACE_UNION_V2"}
+                if self.product_global_udf_weight>0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
@@ -3163,6 +3178,8 @@ class RSSvNextStructuralTrainer:
             "source_qualification_key", "admission_status",
             *({"component_udf_source_teacher"}
                if self.component_udf_enabled else set()),
+            *({"source_udf_target","source_udf_mask","source_field_admission_key"}
+               if self.product_global_udf_weight>0 else set()),
             *({
                 "axis_teacher_sequence","axis_teacher_admission_key",
             } if self.product_axis_mira_weights.enabled else set()),
@@ -4131,10 +4148,21 @@ class RSSvNextStructuralTrainer:
             tensor_digest=source_surface_tensor_sha256,
             allow_absent_qualified_targets=self.allow_sparse_qualified_source_batches,
         )
+        global_udf_loss,n_global_udf=None,0
+        if self.product_global_udf_weight>0:
+            from .product_global_udf_supervision_v2 import product_global_udf_objective_v2
+            global_udf_loss,n_global_udf=product_global_udf_objective_v2(
+                state=state,batch=batch,teacher=teacher,
+                registry=self.trusted_source_field_registry,
+                manifest_sha256=self.dataset_manifest_sha256,
+                tensor_digest=source_surface_tensor_sha256,
+            )
         joint_total = losses["total"] + (
             self.component_udf_weight * component["total"]
             if component is not None else losses["total"].new_zeros(())
         )
+        if global_udf_loss is not None:
+            joint_total=joint_total+self.product_global_udf_weight*global_udf_loss
         if axis_mira.total is not None:
             joint_total=joint_total+axis_mira.total
         if anchor_loss is not None:
@@ -4181,6 +4209,8 @@ class RSSvNextStructuralTrainer:
             eligible_topology_examples=0,
             qualified_preference_pairs=0,
             seeded_tessa_loss=losses["total"],
+            source_udf_loss=global_udf_loss,
+            eligible_source_udf_queries=n_global_udf,
             product_axis_mira_loss=axis_mira.total,
             product_axis_mira_parts={
                 k:v for k,v in (
@@ -4459,6 +4489,8 @@ class RSSvNextStructuralTrainer:
         if result.anchor_face_correspondence_loss is not None:
             add("product_anchor_face",result.anchor_face_correspondence_loss,
                 self.product_anchor_face_weight)
+        if self.product_global_udf_weight>0:
+            add("product_global_udf",result.source_udf_loss,self.product_global_udf_weight)
         if result.component_udf_loss is not None or not self.allow_sparse_qualified_source_batches:
             add("component_udf", result.component_udf_loss,self.component_udf_weight)
         if result.graphics_source_rgb_loss is not None or not self.allow_sparse_qualified_source_batches:
@@ -4764,7 +4796,10 @@ class RSSvNextStructuralTrainer:
                     native_layer_clearance_weight=self.product_native_layer_clearance_weight,
                     native_control_intervention_weight=self.product_native_control_intervention_weight,
                     open_pin_vertex_weight=self.product_open_pin_vertex_weight,
-                )
+                ),
+                **({"global_native_udf":{"authority":"INDEPENDENT_COMPLETE_NATIVE_FACE_UNION_V2",
+                    "purpose":"Existing same-H unsigned distance head; no component count or signed label"}}
+                    if self.product_global_udf_weight>0 else {}),
             ),
             "compiler_acceptance_gaps": list(
                 self.product_curriculum.compiler_acceptance_gaps(

@@ -131,3 +131,29 @@ budgets. Exact analytic sphere test: 1,208 retained cells equal exhaustive
 32^3 selection, using 3,145 center queries. Learned UDF error/Lipschitz coverage
 is not independently proved; this path cannot certify an inventory or claim
 that close surfaces are resolved. No new production configuration.
+
+## V423 sampled support and existing-head trainer
+Vertex residual alone does not measure missing support. Compare model/source
+UDF and candidate mesh unsigned distance at independent probes in both
+directions. A positive mesh-minus-field distance detects missing support;
+negative detects extra geometry. Exact coincident multiplicity cannot be
+distinguished by distance. Finite-difference projection of independent seeds
+uses x - U(x) grad U(x), explicitly rejecting medial-axis/uncertain gradient
+probes; sampled agreement does not certify completeness.
+Real leave-one-group-out diagnostic: all 15/452 groups affect at least one
+previously measured probe. Counts detectable with diagonal/256 tolerance:
+10/15 and 55/452; diagonal/4096: 13/15 and 406/452. Independent brute-force
+row deletion exactly agrees with the optimized first/second minimum method.
+This is an oracle probe experiment, not a real neural extraction result.
+
+The existing product seeded trainer previously rejected the global UDF
+teacher fields as unconsumed. An opt-in product_global_udf_weight now
+consumes the actual same-H global head using independent complete native
+face union receipts; no new learned parameters or predicted source count.
+It is restricted to unscheduled compatibility research, fixed weighted sum,
+one microbatch, no registered production owner policy. Existing checkpoint
+objective digest/registry binding and gradient audit cover the new loss.
+Actual optimizer/checkpoint regression uses an independently authored
+synthetic fixture, not real teacher admission. Registered E curriculum,
+automatic M0 route, independent signed qualification and product inference
+remain unchanged until their end-to-end evidence is available.

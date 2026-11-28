@@ -1,0 +1,123 @@
+#pragma once
+// OpenGL 4.3 compute candidate. One invocation per pixel; all global faces
+// in its tile compete in the SAME depth/alpha stack, regardless of UV page.
+// Exact CPU proof stays independent. Float arithmetic is display candidate.
+namespace realsas::rss_gpu_v1 {
+inline constexpr const char* shader_source=R"GLSL(
+#version 430 core
+layout(local_size_x=8,local_size_y=8) in;
+// Each face has 6 vec4 records: xyz, uv for 3 corners, plus
+// page offset/width/height/visible encoded in separate integer metadata.
+layout(std430,binding=0) readonly buffer Faces { vec4 fdata[]; };
+layout(std430,binding=1) readonly buffer Meta { uvec4 meta[]; };
+layout(std430,binding=2) readonly buffer Texels { uint tex[]; };
+layout(std430,binding=3) readonly buffer Tiles { uvec2 ranges[]; };
+layout(std430,binding=4) readonly buffer Indices { uint indices[]; };
+layout(std430,binding=5) writeonly buffer Output { uvec2 pixels[]; };
+uniform uint width,height,tiles_x,axis_samples,preserve_source;
+const float EPS=1e-7;
+float orient(vec2 a,vec2 b,vec2 p){
+    vec2 d=b-a,e=p-a;return d.x*e.y-d.y*e.x;
+}
+bool top_left(vec2 a,vec2 b){return b.y<a.y||(b.y==a.y&&b.x>a.x);}
+bool edge_ok(float e,bool inc){return e>EPS||(abs(e)<=EPS&&inc);}
+vec4 rgba(uint packed){return unpackUnorm4x8(packed);}
+struct Color {vec4 value;uint authority;};
+Color unknown_color(){return Color(vec4(0),0u);}
+bool chart_inside(vec2 a,vec2 b,vec2 c,vec2 p,float area){
+    vec3 w=vec3(orient(b,c,p),orient(c,a,p),orient(a,b,p))/area;
+    return all(greaterThanEqual(w,vec3(-EPS)))&&all(lessThanEqual(w,vec3(1.+EPS)));
+}
+Color sample_face(uint f,vec3 bary){
+    uvec4 m=meta[f];
+    vec2 a=fdata[6u*f+1u].xy,b=fdata[6u*f+3u].xy,c=fdata[6u*f+5u].xy;
+    float area=orient(a,b,c);
+    if(abs(area)<=1e-15)return unknown_color();
+    vec2 dim=vec2(m.yz),g=(a*bary.x+b*bary.y+c*bary.z)*dim-.5;
+    ivec2 low=ivec2(floor(g));
+    vec2 t=g-vec2(low);
+    vec4 weights=vec4((1.-t.x)*(1.-t.y),t.x*(1.-t.y),(1.-t.x)*t.y,t.x*t.y);
+    vec4 sums[4];float masses[4];bool full[2];
+    for(int l=0;l<4;++l){sums[l]=vec4(0);masses[l]=0.;}
+    full[0]=true;full[1]=true;
+    bool conflict=false;
+    for(int i=0;i<4;++i){
+        float w=weights[i];if(w<=1e-12)continue;
+        ivec2 xy=low+ivec2(i%2,i/2);
+        if(any(lessThan(xy,ivec2(0)))||any(greaterThanEqual(xy,ivec2(m.yz)))||
+           !chart_inside(a,b,c,(vec2(xy)+.5)/dim,area)){
+            full[0]=false;full[1]=false;continue;
+        }
+        uint at=m.x+5u*(uint(xy.y)*m.y+uint(xy.x));
+        uint flags=tex[at+4u];
+        conflict=conflict||((flags&16u)!=0u);
+        for(int l=0;l<4;++l){
+            if((flags&(1u<<uint(l)))!=0u){
+                sums[l]+=w*rgba(tex[at+uint(l)]);masses[l]+=w;
+            }else if(l<2)full[l]=false;
+        }
+    }
+    if(preserve_source!=0u&&!conflict){
+        bool s0=full[0]&&masses[0]>1e-12,s1=full[1]&&masses[1]>1e-12;
+        if(s0&&s1){
+            vec4 x=sums[0]/masses[0],y=sums[1]/masses[1];
+            if(all(equal(x,y)))return Color(x,1u);
+        }else if(s0)return Color(sums[0]/masses[0],1u);
+        else if(s1)return Color(sums[1]/masses[1],1u);
+    }
+    if(masses[3]>1e-12)return Color(sums[3]/masses[3],3u);
+    if(masses[2]>1e-12)return Color(sums[2]/masses[2],2u);
+    return unknown_color();
+}
+uvec4 quantize(vec4 c){return uvec4(floor(clamp(c,0.,1.)*255.+.5));}
+uint packbytes(uvec4 q){return q.x|(q.y<<8u)|(q.z<<16u)|(q.w<<24u);}
+void main(){
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if(p.x>=width||p.y>=height)return;
+    uint pixel=p.y*width+p.x;
+    uvec2 range=ranges[(p.y/8u)*tiles_x+p.x/8u];
+    uvec4 total=uvec4(0);
+    uint flags=0u;
+    for(uint sy=0u;sy<axis_samples;++sy)for(uint sx=0u;sx<axis_samples;++sx){
+        vec2 center=vec2(p)+(vec2(sx,sy)+.5)/float(axis_samples);
+        // Bounded local sorted stack. Unknown remains a physical occluder;
+        // known alpha=0 contributes no hit. Overflow is reported, not dropped.
+        float z[32];uint id[32];vec4 colors[32];uint auth[32];int count=0;
+        for(uint j=0u;j<range.y;++j){
+            uint f=indices[range.x+j];
+            vec3 a=fdata[6u*f].xyz,b=fdata[6u*f+2u].xyz,c=fdata[6u*f+4u].xyz;
+            float area=orient(a.xy,b.xy,c.xy);
+            if(abs(area)<=1e-12)continue;
+            float s=area>0.?1.:-1.;
+            vec3 e=vec3(orient(b.xy,c.xy,center),orient(c.xy,a.xy,center),orient(a.xy,b.xy,center));
+            if(!edge_ok(s*e.x,area>0.?top_left(b.xy,c.xy):top_left(c.xy,b.xy))||
+               !edge_ok(s*e.y,area>0.?top_left(c.xy,a.xy):top_left(a.xy,c.xy))||
+               !edge_ok(s*e.z,area>0.?top_left(a.xy,b.xy):top_left(b.xy,a.xy)))continue;
+            vec3 bary=e/area;
+            Color color=sample_face(f,bary);
+            if(color.authority!=0u&&color.value.a<=1e-12)continue;
+            float depth=dot(bary,vec3(a.z,b.z,c.z));
+            if(count==32){flags|=2u;break;}
+            int k=count++;
+            while(k>0&&(depth<z[k-1]-1e-9||
+                  (abs(depth-z[k-1])<=1e-9&&f<id[k-1]))){
+                z[k]=z[k-1];id[k]=id[k-1];colors[k]=colors[k-1];auth[k]=auth[k-1];--k;
+            }
+            z[k]=depth;id[k]=f;colors[k]=color.value;auth[k]=color.authority;
+        }
+        vec4 accum=vec4(0);float trans=1.;
+        for(int k=0;k<count;++k){
+            if(auth[k]==0u){flags|=1u;break;}
+            float a=trans*colors[k].a;
+            accum+=vec4(colors[k].rgb*a,a);
+            trans*=1.-colors[k].a;if(trans<=1e-12)break;
+        }
+        uvec4 q=quantize(vec4(accum.a>1e-12?accum.rgb/accum.a:vec3(0),accum.a));
+        total+=uvec4(q.rgb*q.a,q.a);
+    }
+    uint n=axis_samples*axis_samples;
+    uvec3 rgb=total.a>0u?(total.rgb+total.a/2u)/total.a:uvec3(0);
+    pixels[pixel]=uvec2(packbytes(uvec4(rgb,(total.a+n/2u)/n)),flags);
+}
+)GLSL";
+}

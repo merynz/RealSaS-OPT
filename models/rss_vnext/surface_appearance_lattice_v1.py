@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+"""Bounded, canonical face-interior sampling of the existing shared H field.
+
+No new expert, no geometry subdivision, no second model, no source authority.
+A triangular lattice stores RGB logits and uncertainty from actual H queries.
+Runtime receives only baked UV pixels; no neural inference per animation frame.
+"""
+import torch
+from torch import Tensor
+
+POLICY = "SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1"
+MAX_QUERIES = 1_048_576
+CHUNK = 8192
+LEVELS = (16, 8, 4, 2)
+
+
+def lattice_subdivision_v1(face_count: int) -> int:
+    if type(face_count) is not int or not 1 <= face_count <= 32768:
+        raise ValueError("RSS_APPEARANCE_FACE_BUDGET")
+    for n in LEVELS:
+        if face_count * ((n+1)*(n+2)//2) <= MAX_QUERIES:
+            return n
+    raise ValueError("RSS_APPEARANCE_QUERY_BUDGET")
+
+
+def lattice_barycentric_v1(n: int, *, device, dtype) -> Tensor:
+    if n not in LEVELS:
+        raise ValueError("RSS_APPEARANCE_LATTICE_LEVEL")
+    return torch.tensor(
+        [(1-(i+j)/n,i/n,j/n) for j in range(n+1) for i in range(n+1-j)],
+        device=device,dtype=dtype,
+    )
+
+
+def query_surface_appearance_lattice_v1(
+    *, rest_xyz: Tensor, faces: Tensor, scene_triplanes: Tensor, iris, graphics_head,
+) -> tuple[int, Tensor]:
+    if (rest_xyz.ndim!=3 or rest_xyz.shape[0]!=1 or rest_xyz.shape[-1]!=3
+        or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+        or faces.device!=rest_xyz.device or scene_triplanes.device!=rest_xyz.device
+        or not torch.isfinite(rest_xyz).all()):
+        raise ValueError("RSS_APPEARANCE_SURFACE_DOMAIN")
+    n=lattice_subdivision_v1(int(faces.shape[0]))
+    if int(faces.min())<0 or int(faces.max())>=rest_xyz.shape[1]:
+        raise ValueError("RSS_APPEARANCE_FACE_ADDRESS")
+    bary=lattice_barycentric_v1(n,device=rest_xyz.device,dtype=torch.float32)
+    per_face=len(bary)
+    face_chunk=max(1,CHUNK//per_face)
+    result=[]
+    for start in range(0,len(faces),face_chunk):
+        tri=rest_xyz[0,faces[start:start+face_chunk]].float()
+        points=torch.einsum("sk,fkc->fsc",bary,tri)
+        h=iris.query(scene_triplanes,
+                     points.reshape(1,-1,3).to(scene_triplanes.dtype))["H"]
+        logits=graphics_head(h)
+        if logits.shape!=(1,points.shape[0]*per_face,5) or not torch.isfinite(logits).all():
+            raise RuntimeError("RSS_APPEARANCE_HEAD_ABI")
+        result.append(logits.float().reshape(-1,per_face,5))
+    return n,torch.cat(result,dim=0)

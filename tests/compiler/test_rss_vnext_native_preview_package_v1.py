@@ -751,3 +751,87 @@ def test_local_canonical_mechanics_preview_solves_same_pose_and_preserves_archiv
                 np.frombuffer((tmp_path/f"live-{view}.rgba").read_bytes(),np.uint8).astype(int),
                 np.frombuffer(rgba.read_bytes(),np.uint8).astype(int),atol=1,rtol=0)
             assert (tmp_path/f"live-{view}.unknown").read_bytes()==mask.read_bytes()
+
+
+def test_local_canonical_screen_drag_preserves_depth_and_parent_space(tmp_path):
+    from hashlib import sha256
+    from dataclasses import replace
+    from product.busted_site.native_mechanics_preview_v1 import NativeMechanicsPreviewV1,PREFIX
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import control_world_transforms_v1
+    from compiler.realsas_compiler_core.playback_full_surface_v3 import qualify_camera_v3,project_points_xyz_v3
+    archive,_,mesh,rig,skin,_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True)
+    svc=NativeMechanicsPreviewV1(tmp_path)
+    _,opened,_=svc.dispatch(PREFIX+"open",{"name":archive.name,
+                                          "sha256":sha256(archive.read_bytes()).hexdigest()})
+    token,expiry,state,limit=svc.session
+    # Isolate the parent-control transform in the same solver used by the
+    # endpoint. This synthetic rotation/scale case is not a product archive.
+    parent=rig.controls[0]
+    child=replace(parent,canonical_control_id="test-child",parent_canonical_control_id=parent.canonical_control_id,
+                  rest_P=parent.rest_P)
+    test_rig=replace(rig,controls=(parent,child))
+    authored=(ControlTransformIRV1(parent.canonical_control_id,
+                  rotation_quat_wxyz=(2**-.5,0.,0.,2**-.5),scale=(1.5,.75,2.)),)
+    svc.session=(token,expiry,{**state,"rig":test_rig,"control_frames":(authored,)},limit)
+    for view in (0,1,7):
+        req={"session":token,"frame":0,"translations":{},"view":view}
+        _,data,_=svc.dispatch(PREFIX+"handles",req)
+        handle=next(x for x in data["handles"] if x["id"]==child.canonical_control_id)
+        delta=np.asarray(handle["local_per_pixel"])@np.asarray([3.,-2.])
+        moved=replace(ControlTransformIRV1(child.canonical_control_id),
+                      translation=tuple(delta))
+        world=control_world_transforms_v1(test_rig,authored+(moved,))
+        camera=qualify_camera_v3(state["virtual_camera"][view],view_id=f"V{view}",view_index=view)
+        projected=project_points_xyz_v3(world[child.canonical_control_id][0][None,:],camera)[0]
+        np.testing.assert_allclose(projected[:2],np.asarray(handle["xy"])+[3.,-2.],atol=1e-9)
+        np.testing.assert_allclose(projected[2],handle["depth"],atol=1e-9)
+    svc.session=(token,expiry,state,limit)
+    _,data,_=svc.dispatch(PREFIX+"handles",{"session":token,"frame":0,"translations":{},"view":0})
+    assert data["handles"] and data["product_revision_minted"] is False
+
+
+def test_browser_local_canonical_pointer_drag_uses_solver(tmp_path):
+    import os,shutil,threading
+    from http.server import ThreadingHTTPServer
+    if os.environ.get("RSS_BROWSER_WEBGPU_TEST")!="1":
+        pytest.skip("explicit Chromium Studio conformance required")
+    from playwright.sync_api import sync_playwright
+    from product.busted_site.native_mechanics_preview_v1 import NativeMechanicsPreviewV1
+    from product.busted_site.server import BustedApplication
+    from product.living_compile.server import make_handler
+    wasm=Path(os.environ["RSS_BROWSER_WASM_MODULE"]).resolve()
+    archive,_,_,_,_,_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True)
+    source=archive.read_bytes()
+    site=tmp_path/"site"
+    shutil.copytree(ROOT/"product/busted_site",site)
+    dest=site/"static/wasm";dest.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(wasm,dest/"rss_preview_v1.mjs")
+    shutil.copy2(wasm.with_suffix(".wasm"),dest/"rss_preview_v1.wasm")
+    app=BustedApplication(site,native_mechanics_preview=NativeMechanicsPreviewV1(tmp_path))
+    server=ThreadingHTTPServer(("127.0.0.1",0),make_handler(app))
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch(channel="chromium",headless=True)
+            page=browser.new_page(viewport={"width":1280,"height":900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/studio.html")
+            page.locator("#rssPreviewWelcomeOpen").click()
+            page.locator("#rssPreviewFile").set_input_files(str(archive))
+            page.wait_for_function("document.querySelector('#rssPreviewStatus').textContent.includes('CPU/WASM reference')",timeout=60000)
+            page.locator("#rssLiveConnect").click()
+            handle=page.locator("#rssLiveHandle")
+            handle.wait_for(state="visible",timeout=60000)
+            before=page.locator("#rssPreviewCanvas").evaluate("(c)=>c.toDataURL()")
+            box=handle.bounding_box()
+            x,y=box["x"]+box["width"]/2,box["y"]+box["height"]/2
+            page.mouse.move(x,y);page.mouse.down()
+            with page.expect_response(lambda r: "/api/native-mechanics-preview/pose" in r.url and r.ok,timeout=60000):
+                page.mouse.move(x+12,y-6,steps=3)
+                page.mouse.up()
+            page.wait_for_function("(before)=>document.querySelector('#rssPreviewCanvas').toDataURL()!==before",arg=before,timeout=60000)
+            page.locator("#rssLiveDisconnect").click()
+            page.wait_for_function("(before)=>document.querySelector('#rssPreviewCanvas').toDataURL()===before",arg=before,timeout=60000)
+            assert archive.read_bytes()==source
+            browser.close()
+    finally:
+        server.shutdown();server.server_close();thread.join(timeout=3)

@@ -45,12 +45,12 @@ def _flat(arrays, chart):
 
 
 def _layout(sides, reference_width, reference_height):
-    columns=reference_width//BASE
-    charts=np.empty((len(sides),4),dtype=np.int32)
+    max_columns=reference_width//BASE
+    slots=[]
     slot=0
     small_slot=-1
     quadrant=4
-    for i,side in enumerate(sides):
+    for side in sides:
         if side==BASE:
             tile=slot
             slot+=1
@@ -64,12 +64,23 @@ def _layout(sides, reference_width, reference_height):
             dx=(quadrant%2)*SMALL
             dy=(quadrant//2)*SMALL
             quadrant+=1
-        charts[i]=((tile%columns)*BASE+dx,(tile//columns)*BASE+dy,side,side)
-    w=int(np.max(charts[:,0]+charts[:,2]))
-    h=int(np.max(charts[:,1]+charts[:,3]))
-    if w>reference_width or h>reference_height:
+        slots.append((tile,dx,dy,side))
+    tile,dx,dy,side=np.asarray(slots,dtype=np.int32).T
+    best=None
+    # Choose a smaller rectangular storage envelope without increasing
+    # either reference dimension. Global face order does not change.
+    for columns in (range(1,max_columns+1) if np.any(side==SMALL) else (max_columns,)):
+        x=(tile%columns)*BASE+dx
+        y=(tile//columns)*BASE+dy
+        w,h=int(np.max(x+side)),int(np.max(y+side))
+        if w>reference_width or h>reference_height:
+            continue
+        score=(w*h,abs(w-h),-columns)
+        if best is None or score<best[0]:
+            best=(score,np.stack((x,y,side,side),axis=1),w,h)
+    if best is None:
         raise RuntimeError("UV_FLAT_COMPACTION_LAYOUT_BUDGET")
-    return charts,w,h
+    return best[1:]
 
 
 def _uv(charts,w,h):

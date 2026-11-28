@@ -27,5 +27,13 @@ m._rss_browser_clear_live_pose();assert.deepEqual(render(0,0),before);
 const bad=Buffer.from(pose);bad.writeUInt32LE(0xffffffff,36);
 assert.equal(withBytes(bad,(p,n)=>m._rss_browser_set_live_pose(0,p,n)),0);
 assert.deepEqual(render(0,0),before);
+if(pose.subarray(0,8).toString()==='RSPOSE03'){
+  // Camera changes can be structurally valid but are not an authored pose.
+  const changed=Buffer.from(pose),offset=36+12*pose.readUInt32LE(16);
+  changed.writeDoubleLE(changed.readDoubleLE(offset)+.001,offset);
+  assert.equal(withBytes(changed,(p,n)=>m._rss_browser_set_live_pose(0,p,n)),0);
+  assert.match(m.UTF8ToString(m._rss_browser_error()),/LIVE_POSE_ADDRESS_DRIFT/);
+  assert.deepEqual(render(0,0),before);
+}
 m._rss_browser_close();
 console.log('RSS_BROWSER_LIVE_POSE_BINDING_PASS');

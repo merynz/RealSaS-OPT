@@ -400,7 +400,7 @@ def test_graphics_is_only_active_two_image_appearance_owner_and_semantic_is_cons
     assert result["diagnostics"]["product_revision_minted"] is False
 
 
-@pytest.mark.parametrize("uv_policy",["PAGED","ADAPTIVE"])
+@pytest.mark.parametrize("uv_policy",["PAGED","ADAPTIVE","DETAIL"])
 def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path,uv_policy):
     cas,request,_,graphics=_complete_product_preflight(
         tmp_path,preview_uv_policy=uv_policy,preview_presentation_profile="EIGHT_YAW_45")
@@ -419,6 +419,11 @@ def test_paged_product_uv_cas_and_rss_are_independently_recompiled(tmp_path,uv_p
         assert meta["adaptive_uv_policy"]=="FLAT_INFERRED_ONLY_UV_COMPACTION_V1"
         assert d["mesh_uv_adaptive_policy"]==meta["adaptive_uv_policy"]
         assert d["mesh_uv_adaptive_saved_texels"]==meta["adaptive_saved_texels"]
+        assert meta["adaptive_source_quality_qualified"] is False
+    elif uv_policy=="DETAIL":
+        assert meta["adaptive_uv_policy"]=="DETAIL_RESIDUAL_UV_ALLOCATION_V1"
+        assert d["mesh_uv_detail_upgraded_face_count"]==meta["detail_upgraded_face_count"]
+        assert d["mesh_uv_detail_residual_after_sum"]==meta["detail_accepted_residual_after_sum"]
         assert meta["adaptive_source_quality_qualified"] is False
     else:
         assert "adaptive_uv_policy" not in meta

@@ -1131,6 +1131,8 @@ int main(int argc,char** argv){
                          <<" order_upload_bytes="<<metrics.order_upload_bytes
                          <<" order_resident_bytes="<<metrics.order_resident_bytes
                          <<" static_texel_bytes="<<metrics.static_texel_bytes
+                         <<" dense_texel_bytes="<<metrics.dense_texel_bytes
+                         <<" resident_texel_bytes="<<metrics.resident_texel_bytes
                          <<" pose_upload_bytes="<<metrics.pose_upload_bytes
                          <<" dynamic_bytes="<<metrics.dynamic_bytes
                          <<" tile_references="<<metrics.tile_references

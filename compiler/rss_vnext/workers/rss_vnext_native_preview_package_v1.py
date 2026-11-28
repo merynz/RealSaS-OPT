@@ -108,7 +108,7 @@ def _make_pose_binary(
         raise RuntimeError("RSS_PREVIEW_CAMERA_OR_FRAME_RESOURCE_BUDGET")
     v_ids = tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)
     v_index = {value: index for index, value in enumerate(v_ids)}
-    if len(v_index) != len(v_ids) or len(v_ids)>65536 or len(mesh.faces) > 32768:
+    if len(v_index) != len(v_ids) or len(v_ids)>65536 or len(mesh.faces) > 65536:
         raise RuntimeError("RSS_PREVIEW_CANONICAL_ADDRESS_BUDGET")
     faces = tuple(tuple(v_index[k] for k in face) for face in mesh.faces)
     views = len(camera_states)
@@ -179,7 +179,7 @@ def select_rss_vnext_native_preview_camera_v1(
     xyz = np.asarray([v.P for v in mesh.vertices], dtype=np.float64)
     index = {v.canonical_mesh_vertex_id: i for i,v in enumerate(mesh.vertices)}
     faces = np.asarray([[index[k] for k in f] for f in mesh.faces], dtype=np.int64)
-    if len(faces)>32768 or len(xyz)>65536:
+    if len(faces)>65536 or len(xyz)>65536:
         raise RuntimeError("RSS_PREVIEW_VIRTUAL_MESH_BUDGET")
     axes = (
         ((1.,0.,0.),(0.,1.,0.),(0.,0.,1.)),
@@ -234,7 +234,7 @@ def select_rss_vnext_eight_way_virtual_cameras_v1(
     if type(resolution) is not int or not 16 <= resolution <= 2048:
         raise RuntimeError("RSS_PREVIEW_VIRTUAL_RESOLUTION_INVALID")
     xyz = np.asarray([v.P for v in mesh.vertices], dtype=np.float64)
-    if not np.isfinite(xyz).all() or len(mesh.faces) > 32768 or len(xyz) > 65536:
+    if not np.isfinite(xyz).all() or len(mesh.faces) > 65536 or len(xyz) > 65536:
         raise RuntimeError("RSS_PREVIEW_VIRTUAL_MESH_BUDGET")
     center = (xyz.min(axis=0) + xyz.max(axis=0)) * .5
     radius = float(np.linalg.norm(xyz - center, axis=-1).max())

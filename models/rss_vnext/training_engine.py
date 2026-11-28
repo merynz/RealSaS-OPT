@@ -425,6 +425,7 @@ class RSSvNextTrainingResult:
     seeded_tessa_qualified_layer_count: int = 0
     component_udf_loss: Tensor | None = None
     component_recovery_reason: str = ""
+    native_first_realization_status: str = ""
     component_udf_loss_parts: dict[str, Tensor] | None = None
     eligible_component_udf_source_components: int = 0
     hybrid_open_model_slot_index: int | None = None
@@ -602,6 +603,7 @@ class RSSvNextStructuralTrainer:
         managed_sampler_seed: int | None = None,
         research_native_premesh_cohort=None,
         research_native_premesh_source_index=None,
+        research_native_premesh_joint: bool = False,
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -620,6 +622,9 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_TRAIN_UNKNOWN_GEOMETRY_PROFILE")
         seeded_mode = training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1"
         self.research_native_premesh = research_native_premesh_cohort is not None
+        if type(research_native_premesh_joint) is not bool or (research_native_premesh_joint and not self.research_native_premesh):
+            raise ValueError("RSS_VNEXT_NATIVE_FIRST_RESEARCH_COHORT_REQUIRED")
+        self.research_native_premesh_joint=research_native_premesh_joint
         self._research_premesh_train_assets = frozenset()
         self._research_premesh_val_assets = frozenset()
         if self.research_native_premesh:
@@ -1307,7 +1312,9 @@ class RSSvNextStructuralTrainer:
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
             **({"research_native_premesh_policy":"COMPONENT_SOFT_QUADRATURE_PREMESH_V1",
-                "research_native_only_no_product_realization":True}
+                "research_native_only_no_product_realization":not self.research_native_premesh_joint,
+                **({"research_native_first_policy":"NATIVE_FIRST_CONDITIONAL_REALIZATION_V1"}
+                   if self.research_native_premesh_joint else {})}
                if self.research_native_premesh else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
@@ -3213,6 +3220,7 @@ class RSSvNextStructuralTrainer:
             axis_sequence_digest=axis_teacher_sequence_sha256_v6,
             frozen_codec_digest=frozen_mira_codec_state_sha256_v6,
             native_probe_seed=self.global_step,native_only=True,
+            capture_live_query=self.research_native_premesh_joint,
         )
         if (axis_mira.total is None or axis_mira.axis is None
             or axis_mira.source_r3_skin is None or axis_mira.eligible_r3_skin_points<=0):
@@ -3220,7 +3228,7 @@ class RSSvNextStructuralTrainer:
         total=self.component_udf_weight*component["total"]+axis_mira.total
         if not bool(torch.isfinite(total).all()):
             raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_LOSS_NONFINITE")
-        return RSSvNextTrainingResult(
+        result=RSSvNextTrainingResult(
             total_loss=total,topology_loss=None,motion_preference_loss=None,
             source_semantic_loss=None,semantic_risk_loss=None,
             flexicubes_surface_loss=None,flexicubes_animation_loss=None,
@@ -3231,6 +3239,7 @@ class RSSvNextStructuralTrainer:
                 if k in ("field","kind","unmatched_unknown","signed_field")},
             eligible_component_udf_source_components=int(component["qualified_source_component_count"].item()),
             component_recovery_reason="RESEARCH_NATIVE_PREMESH_NO_EXTRACTION_ATTEMPT",
+            native_first_realization_status="NOT_ATTEMPTED",
             product_axis_mira_loss=axis_mira.total,
             product_axis_mira_parts={k:v for k,v in (
                 ("axis",axis_mira.axis),("source_r3_skin",axis_mira.source_r3_skin),
@@ -3249,6 +3258,76 @@ class RSSvNextStructuralTrainer:
             axis_rig_skin_loss=axis_mira.axis,eligible_axis_sequences=1,
             hybrid_open_candidate_product_qualified=False,
         )
+        if self.research_native_premesh_joint:
+            return self._add_native_first_realization_v1(
+                result,batch,state,teacher,driver,component,axis_mira,axis_weights)
+        return result
+
+    def _add_native_first_realization_v1(self,result,batch,state,teacher,driver,component,axis_mira,axis_weights):
+        """One H, one native AXIS/R3 result, conditional indexed TESSA + QMAS.
+
+        The call occurs only after complete source and native-loss admission.
+        No second AXIS forward or native R3 objective is introduced here.
+        """
+        from .automatic_component_seed_v1 import propose_automatic_component_seed_v1,OPEN
+        from .native_component_source_court_v1 import bind_native_component_slots_v1
+        from .native_first_realization_v1 import combine_native_first_v1
+        from .native_source_skin_field_v1 import NativeR3LiveQueryV1
+        if (not isinstance(axis_mira.native_live_query,NativeR3LiveQueryV1)
+            or batch.flexicubes_extractor is None):
+            raise ValueError("RSS_VNEXT_NATIVE_FIRST_REALIZATION_INPUT_REQUIRED")
+        inventory=batch.component_udf_source_teacher
+        receipt=driver.validate_source_teacher_v1(teacher)
+        matched=component["matched_predicted_slots"]
+        def realize():
+            proposal=propose_automatic_component_seed_v1(
+                model=self.model,state=state,extractor=batch.flexicubes_extractor,
+                high_resolution_training=batch.flexicubes_high_resolution_training)
+            if set(proposal.slots)!=set(matched):
+                raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_SLOT_DISAGREEMENT")
+            for slot,kind in zip(proposal.slots,proposal.kinds):
+                row=matched.index(slot)
+                if (kind==OPEN)!=(int(inventory.source_component_open_kind[row])==KIND_OPEN):
+                    raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_KIND_DISAGREEMENT")
+            structural=self.model._structural_memory(state,None)
+            candidate=self.model.build_seeded_mechanics_candidate_v1(
+                state,proposal.seed,structural_memory=structural,adaptive_refinement=True)
+            mesh=candidate["mesh_candidate"]
+            if (candidate["mesh_status"]!="UNQUALIFIED_SINGLE_SURFACE_CANDIDATE"
+                or mesh.seeded_surface is None):
+                raise RuntimeError("RSS_VNEXT_PRODUCT_SEEDED_STUDENT_MESH_INVALID")
+            losses=driver.objective(mesh,teacher,
+                source_face_budget=batch.seeded_tessa_source_face_budget,
+                sampler_step=self.global_step,automatic_component_proposal=proposal,
+                source_component_inventory=inventory,matched_predicted_slots=matched)
+            court=bind_native_component_slots_v1(mesh=mesh,proposal=proposal,
+                teacher=teacher,inventory=inventory,matched_predicted_slots=matched,receipt=receipt)
+            live=axis_mira.native_live_query.observe(model=self.model,mesh=mesh,component_court=court)
+            return losses,live
+        outcome=combine_native_first_v1(native_total=result.total_loss,realize=realize,
+                                       native_skin_weight=axis_weights.source_r3_skin)
+        result.total_loss=outcome.total
+        result.native_first_realization_status=outcome.status
+        result.component_recovery_reason=outcome.reason
+        if outcome.geometry is None:
+            return result
+        losses=outcome.geometry
+        result.seeded_tessa_loss=losses["total"]
+        counters={"qualified_source_points":"seeded_tessa_source_point_count",
+                  "sampled_source_points":"seeded_tessa_sampled_source_point_count",
+                  "sampled_student_vertices":"seeded_tessa_sampled_student_vertex_count",
+                  "sampled_quality_faces":"seeded_tessa_sampled_quality_face_count",
+                  "qualified_source_layer_count":"seeded_tessa_qualified_layer_count"}
+        for key,attr in counters.items():
+            setattr(result,attr,int(losses[key].item()))
+        result.seeded_tessa_loss_parts={k:v for k,v in losses.items()
+            if k not in ("total","sampling_step",*counters)}
+        result.product_native_r3_parts.update({k:v.detach() if isinstance(v,Tensor) else v
+                                               for k,v in outcome.live.items()})
+        observed=outcome.live.get("live_mstar_skin_observation")
+        if observed is not None:
+            result.product_axis_mira_loss=result.product_axis_mira_loss+(.25*axis_weights.source_r3_skin)*observed
+        return result
 
     def _objective_seeded_product_v1(
         self, batch: RSSvNextStructuralTrainingBatch, state,
@@ -3396,7 +3475,7 @@ class RSSvNextStructuralTrainer:
             or (batch.axis_teacher_sequence is not None
                 and not self.product_axis_mira_weights.enabled)
             or batch.source_topology_admission_key
-            or (batch.flexicubes_extractor is None and not self.research_native_premesh)
+            or (batch.flexicubes_extractor is None and (not self.research_native_premesh or self.research_native_premesh_joint))
             or (not automatic_mode and batch.flexicubes_layer is None)
             or batch.flexicubes_animation_teacher is not None
             or type(batch.flexicubes_high_resolution_training) is not bool
@@ -4662,14 +4741,23 @@ class RSSvNextStructuralTrainer:
         with structural_precision_scope_v1(self.structural_precision_mode):
             result = self.objective(batch)
         if self.research_native_premesh:
-            if (result.component_recovery_reason!="RESEARCH_NATIVE_PREMESH_NO_EXTRACTION_ATTEMPT"
-                or result.seeded_tessa_loss is not None):
+            indexed=result.seeded_tessa_loss is not None
+            status=result.native_first_realization_status
+            if self.research_native_premesh_joint:
+                valid=(status=="EXTRACTION_ABSTAINED" and not indexed and bool(result.component_recovery_reason)) or (
+                    status in ("INDEXED_OBSERVED","INDEXED_NO_SKIN_OBSERVATION") and indexed and not result.component_recovery_reason)
+            else:
+                valid=(status=="NOT_ATTEMPTED" and not indexed and
+                       result.component_recovery_reason=="RESEARCH_NATIVE_PREMESH_NO_EXTRACTION_ATTEMPT")
+            if not valid:
                 raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_RESULT_DOMAIN_DRIFT")
             result.total_loss.backward()
             # Nonzero gradients, not merely allocated .grad tensors.
             owners={"IRIS":"iris.","COMPONENT_UDF":"component_udf.",
                     "AXIS":"axis.","AXIS_PREMESH_ATTENTION":"control_cross.",
                     "MIRA":"mira.spatial_decoder."}
+            if indexed:
+                owners["TESSA"]="tessa_seeded_head."
             for name,prefix in owners.items():
                 gradients=[p.grad for k,p in self.model.named_parameters()
                            if k.startswith(prefix) and p.requires_grad and p.grad is not None]
@@ -4894,8 +4982,10 @@ class RSSvNextStructuralTrainer:
         return {
             "schema": CURRICULUM_SCHEMA,
             "stage": self.product_curriculum.stage,
-            **({"research_native_premesh_only":True,
-                "indexed_realization_deferred":True,
+            **({"research_native_premesh_only":not self.research_native_premesh_joint,
+                "research_native_first_joint":self.research_native_premesh_joint,
+                "indexed_realization_deferred":not self.research_native_premesh_joint,
+                "indexed_realization_conditional":self.research_native_premesh_joint,
                 "product_stage_completion_allowed":False}
                if self.research_native_premesh else {}),
             "dataset_manifest_sha256": self.dataset_manifest_sha256,

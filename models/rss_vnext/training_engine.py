@@ -3100,6 +3100,10 @@ class RSSvNextStructuralTrainer:
             or state.scene_triplanes.shape[0]!=1
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_COMPONENT_UDF_SCENE_RECEIPT_DRIFT")
+        if teacher.source_component_udf.shape[0]>state.region_slot_features.shape[1]:
+            raise ValueError("RSS_VNEXT_COMPONENT_SLOT_CAPACITY_EXCEEDED:"
+                             +str(teacher.source_component_udf.shape[0])+">"
+                             +str(state.region_slot_features.shape[1]))
         xyz=teacher.original_query_xyz[None]
         h=self.model.iris.query(state.scene_triplanes,xyz)["H"]
         distances=self.model.component_udf.query_all(
@@ -3380,7 +3384,7 @@ class RSSvNextStructuralTrainer:
             or (batch.axis_teacher_sequence is not None
                 and not self.product_axis_mira_weights.enabled)
             or batch.source_topology_admission_key
-            or batch.flexicubes_extractor is None
+            or (batch.flexicubes_extractor is None and not self.research_native_premesh)
             or (not automatic_mode and batch.flexicubes_layer is None)
             or batch.flexicubes_animation_teacher is not None
             or type(batch.flexicubes_high_resolution_training) is not bool
@@ -4878,6 +4882,10 @@ class RSSvNextStructuralTrainer:
         return {
             "schema": CURRICULUM_SCHEMA,
             "stage": self.product_curriculum.stage,
+            **({"research_native_premesh_only":True,
+                "indexed_realization_deferred":True,
+                "product_stage_completion_allowed":False}
+               if self.research_native_premesh else {}),
             "dataset_manifest_sha256": self.dataset_manifest_sha256,
             "objective_policy_sha256": self.objective_policy_sha256,
             "loss_required_source_families": dict(

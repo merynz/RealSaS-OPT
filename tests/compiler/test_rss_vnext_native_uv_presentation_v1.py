@@ -472,6 +472,7 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         check=subprocess.run([str(gpu),"--self-test"],capture_output=True,text=True)
         assert check.returncode==0,check.stderr
         assert "RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS" in check.stdout
+        assert "RSS_GPU_EXTERIOR_INK_CONNECTIVITY_PASS" in check.stdout
         from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _archive
         missing,mm=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
         # An unresolved front triangle must occlude a colored rear triangle,
@@ -514,18 +515,19 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
                     np.testing.assert_allclose(actual,expected,atol=1,rtol=0)
                     assert gpu_mask.read_bytes()==cpu_mask.read_bytes()
                     assert f"render_readback_bytes={3*(64*64*5+4)}" in run.stdout
-                    if mode=="source":
-                        direct=subprocess.run([str(gpu),*args,
-                            "--presentation=gpu-resident-source","--gpu-repeat=3",
-                            f"--unknown-mask={gpu_mask}"],capture_output=True,text=True)
-                        assert direct.returncode==0,direct.stderr
-                        assert "resident=1" in direct.stdout
-                        assert "render_readback_bytes=12 " in direct.stdout
-                        assert f"export_readback_bytes={64*64*5} " in direct.stdout
-                        np.testing.assert_allclose(
-                            np.frombuffer(output.read_bytes(),dtype=np.uint8).astype(int),
-                            expected,atol=1,rtol=0)
-                        assert gpu_mask.read_bytes()==cpu_mask.read_bytes()
+                    direct=subprocess.run([str(gpu),*args,
+                        f"--presentation=gpu-resident-{mode}","--gpu-repeat=3",
+                        f"--unknown-mask={gpu_mask}"],capture_output=True,text=True)
+                    assert direct.returncode==0,direct.stderr
+                    assert "resident=1" in direct.stdout
+                    assert f"gpu_ink={int(mode=='ink')} " in direct.stdout
+                    assert "last_cpu_ink_ms=0 " in direct.stdout
+                    assert "render_readback_bytes=12 " in direct.stdout
+                    assert f"export_readback_bytes={64*64*5} " in direct.stdout
+                    np.testing.assert_allclose(
+                        np.frombuffer(output.read_bytes(),dtype=np.uint8).astype(int),
+                        expected,atol=1,rtol=0)
+                    assert gpu_mask.read_bytes()==cpu_mask.read_bytes()
         # The opt-in GPU route must never silently fall back to CPU.
         unsupported=subprocess.run([str(player),*args,"--presentation=gpu-source"],
                                    capture_output=True,text=True)

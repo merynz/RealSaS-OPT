@@ -100,6 +100,69 @@ def test_coplanar_continuous_trajectories_fail_closed_instead_of_claiming_ccd():
         _contact(p,{"cloth":_xyz(0.,0.,0.)},_triangle(0.),_triangle(0.))
 
 
+def test_swept_particle_bvh_matches_reference_and_refits_after_projection():
+    # The first moving triangle pushes a particle into the second face's
+    # candidate region. A static per-iteration broadphase would miss it.
+    first=FACE
+    second=("body:a","body:b","body:c")
+    start=_triangle(-.2)
+    end=_triangle(.2)
+    for key,xyz in zip(second,_triangle(.23).values()):
+        start[key]=xyz.copy();end[key]=xyz.copy()
+    initial={"cloth":_xyz(0.,0.,0.)}
+    rng=np.random.default_rng(77)
+    for i in range(128):
+        initial[f"far:{i}"]=rng.uniform(10.,100.,size=3)
+    ids=tuple(initial)
+    collider=XPBDBodyMeshColliderV1("body",(first,second),thickness=.025)
+    def run(reference,project):
+        pos={k:v.copy() for k,v in initial.items()}
+        receipt=resolve_xpbd_body_mesh_contact_v1(
+            pos,initial,start,end,ids,(collider,),
+            max_candidates=100,project=project,_reference_scan=reference)
+        return receipt,pos
+    for project in (False,True):
+        a,pa=run(True,project);b,pb=run(False,project)
+        assert a==b
+        assert all(np.array_equal(pa[k],pb[k]) for k in ids)
+        if project:
+            assert b.candidates==2 and b.projections==2
+            assert pb["cloth"][2]==pytest.approx(.205)
+    for reference in (True,False):
+        with pytest.raises(QualificationError,match="CANDIDATE_BOUND"):
+            resolve_xpbd_body_mesh_contact_v1(
+                {k:v.copy() for k,v in initial.items()},initial,start,end,ids,
+                (collider,),max_candidates=1,project=True,_reference_scan=reference)
+
+
+@pytest.mark.parametrize("project",[False,True])
+def test_body_bvh_reference_parity_many_moving_faces_and_exclusions(project):
+    rng=np.random.default_rng(51)
+    start={};end={};faces=[]
+    for i in range(48):
+        face=tuple(f"body:{i}:{j}" for j in range(3))
+        offset=np.array([i*4.,0.,0.])
+        for key,xyz in zip(face,_triangle(0.).values()):
+            start[key]=xyz+offset
+            end[key]=start[key]+np.array([.01,0.,.015])
+        faces.append(face)
+    previous={f"cloth:{i}":np.array([i%48*4.+rng.uniform(-.3,.3),
+        rng.uniform(-.3,.3),rng.uniform(.035,.12)]) for i in range(192)}
+    initial={k:v+np.array([0.,0.,rng.uniform(-.12,.02)]) for k,v in previous.items()}
+    ids=tuple(previous)
+    collider=XPBDBodyMeshColliderV1("body",tuple(faces),thickness=.025,
+        excluded_cloth_vertex_ids=ids[::7])
+    results=[]
+    for reference in (True,False):
+        p={k:v.copy() for k,v in initial.items()}
+        receipt=resolve_xpbd_body_mesh_contact_v1(
+            p,previous,start,end,ids,(collider,),max_candidates=1000,
+            project=project,_reference_scan=reference)
+        results.append((receipt,np.stack([p[k] for k in ids])))
+    assert results[0][0]==results[1][0]
+    assert np.array_equal(results[0][1],results[1][1])
+
+
 def test_body_selection_cannot_relabel_cloth_vertices_or_foreign_faces():
     faces=(F0,F1,FACE)
     assert qualify_xpbd_body_mesh_colliders_v1(

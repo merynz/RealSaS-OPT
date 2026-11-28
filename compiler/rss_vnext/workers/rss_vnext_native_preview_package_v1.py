@@ -50,6 +50,7 @@ from .rss_vnext_native_uv_transport_v1 import encode_product_native_uv_v1, PAGED
 
 SCHEMA = "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v1"
 SCHEMA_EIGHT = "RealSaS.RSSvNext.NativeInteractivePuppetPreview.v2"
+CANONICAL_POSE_STORAGE = "CANONICAL_XYZ_F64_ON_DEMAND_PROJECTION_V1"
 _REQUIRED = frozenset({
     "manifest.txt", "mesh.json", "rig.json", "skin.json",
     "graphics.bin", "texture.bin", "pose.bin", "controls.json",
@@ -69,7 +70,7 @@ def _sha(value: bytes) -> str:
 def _make_pose_binary(
     mesh: CanonicalMeshIR, rig: CanonicalRigIRV2, skin: CanonicalSkinIRV2,
     frames: Sequence[Sequence[ControlTransformIRV1]],
-    camera: Mapping | Sequence[Mapping],
+    camera: Mapping | Sequence[Mapping], *, canonical_storage: bool = False,
 ) -> tuple[bytes, list[str]]:
     """One solved 3D pose projected to exactly 1 or 8 camera directions.
 
@@ -78,6 +79,8 @@ def _make_pose_binary(
     canonical mesh, rig, skin, control program, and triangle addresses.
     """
     eight_way = not isinstance(camera, Mapping)
+    if type(canonical_storage) is not bool or (canonical_storage and not eight_way):
+        raise RuntimeError("RSS_PREVIEW_CANONICAL_POSE_STORAGE_DOMAIN")
     if eight_way:
         if not isinstance(camera, (tuple, list)) or len(camera) != 8:
             raise RuntimeError("RSS_PREVIEW_EIGHT_WAY_CAMERA_CARDINALITY")
@@ -103,14 +106,14 @@ def _make_pose_binary(
     # The binary is also loaded by the native standalone player (64 MiB
     # direct pose budget). Fail BEFORE computing or allocating giant scenes.
     expected = (36 if eight_way else 32) + 12 * len(faces) + (
-        len(frames) * views * len(v_ids) * 24
-    )
+        len(frames) * (1 if canonical_storage else views) * len(v_ids) * 24
+    ) + (views * 13 * 8 if canonical_storage else 0)
     if expected > 64 * 1024 * 1024:
         raise RuntimeError("RSS_PREVIEW_EIGHT_WAY_POSE_RESOURCE_BUDGET")
-    data = bytearray(b"RSPOSE02" if eight_way else b"RSPOSE01")
+    data = bytearray(b"RSPOSE03" if canonical_storage else (b"RSPOSE02" if eight_way else b"RSPOSE01"))
     if eight_way:
         data.extend(struct.pack(
-            "<IIIIIII", 2, len(v_ids), len(faces), len(frames),
+            "<IIIIIII", 3 if canonical_storage else 2, len(v_ids), len(faces), len(frames),
             views, resolution, resolution,
         ))
     else:
@@ -120,6 +123,10 @@ def _make_pose_binary(
         ))
     for face in faces:
         data.extend(struct.pack("<III", *face))
+    if canonical_storage:
+        for c in camera_states:
+            data.extend(struct.pack("<13d", *c.origin, *c.right, *c.screen_up,
+                                    *c.forward, c.half_extent))
     program_hashes = []
     for controls in frames:
         if len(controls) > 256 or any(
@@ -135,7 +142,10 @@ def _make_pose_binary(
             projected = project_points_xyz_v3(positions, camera_state)
             if not np.isfinite(projected).all() or np.any(projected[:, 2] <= 0):
                 raise RuntimeError("RSS_PREVIEW_VIRTUAL_CAMERA_CLIPS_MESH")
-            data.extend(projected.astype("<f8", copy=False).tobytes(order="C"))
+            if not canonical_storage:
+                data.extend(projected.astype("<f8", copy=False).tobytes(order="C"))
+        if canonical_storage:
+            data.extend(positions.astype("<f8", copy=False).tobytes(order="C"))
         program_hashes.append(pose.control_program_hash)
     if len(data) != expected:
         raise RuntimeError("RSS_PREVIEW_EIGHT_WAY_POSE_BINARY_LAYOUT")
@@ -300,6 +310,7 @@ def compile_rss_vnext_native_preview_package_v1(
     uv_atlas_cas: bytes,
     virtual_camera: Mapping[str, Any] | Sequence[Mapping[str, Any]],
     control_frames: Sequence[Sequence[ControlTransformIRV1]],
+    canonical_pose_storage: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
     validate_canonical_mesh_domain_v1(mesh)
     validate_canonical_rig_domain_v2(rig)
@@ -347,7 +358,7 @@ def compile_rss_vnext_native_preview_package_v1(
     )
     graphics_bytes = encode_runtime_graphics_v1(preview_graphics)
     pose_bytes, pose_hashes = _make_pose_binary(
-        mesh, rig, skin, control_frames, camera,
+        mesh, rig, skin, control_frames, camera, canonical_storage=canonical_pose_storage,
     )
     controls_payload = {
         "schema": (
@@ -409,6 +420,8 @@ def compile_rss_vnext_native_preview_package_v1(
         "semantic_role_sublayer_source_qualified": "0",
         "texture_layer_draw_order_authority": "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA",
     }
+    if canonical_pose_storage:
+        manifest["pose_storage_policy"]=CANONICAL_POSE_STORAGE
     if paged:
         manifest.update({
             "uv_page_transport":"RSUVP001",
@@ -537,8 +550,11 @@ def reopen_rss_vnext_native_preview_package_v1(path: Path) -> dict[str, Any]:
         )
         if _json(list(expected)) != _json(cameras):
             raise RuntimeError("RSS_PREVIEW_REOPEN_EIGHT_WAY_CAMERA_POLICY_DRIFT")
+    storage=manifest.get("pose_storage_policy")
+    if storage is not None and (storage!=CANONICAL_POSE_STORAGE or not eight_way):
+        raise RuntimeError("RSS_PREVIEW_REOPEN_POSE_STORAGE_POLICY")
     pose_bytes, hashes = _make_pose_binary(
-        mesh, rig, skin, frames, cameras,
+        mesh, rig, skin, frames, cameras, canonical_storage=storage is not None,
     )
     if (
         pose_bytes != archive["pose.bin"]
@@ -577,6 +593,7 @@ def edit_rss_vnext_native_preview_controls_v1(
     pose_bytes, pose_hashes = _make_pose_binary(
         state["mesh"], state["rig"], state["skin"],
         frames, state["virtual_camera"],
+        canonical_storage=state["manifest"].get("pose_storage_policy")==CANONICAL_POSE_STORAGE,
     )
     old_controls = json.loads(entries["controls.json"])
     if (

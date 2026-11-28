@@ -506,6 +506,10 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
                     assert "RSS_GPU_DISPLAY_CANDIDATE" in run.stdout
                     assert "raw_pixel_witness=0" in run.stdout and "repeat=3" in run.stdout
                     assert "static_texel_bytes=" in run.stdout and "measured_median_ms=" in run.stdout
+                    import re
+                    dense=int(re.search(r"dense_texel_bytes=(\d+)",run.stdout)[1])
+                    resident=int(re.search(r"resident_texel_bytes=(\d+)",run.stdout)[1])
+                    assert 0<resident<dense
                     assert f"pose_upload_bytes={len(mesh.vertices)*16} " in run.stdout
                     assert f"opaque_fast_path={int(blob!=translucent)}" in run.stdout
                     if blob==unknown_native:
@@ -562,3 +566,14 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
     run=subprocess.run([str(player),str(gf),str(tf),str(pf),"0","0","-1",
                         str(output),"--presentation=source"],capture_output=True,text=True)
     assert run.returncode!=0 and "PAGED_RANGE" in run.stderr
+
+
+def test_shared_gpu_texel_storage_exact_block_modes_and_budget(tmp_path):
+    exe=tmp_path/"texel-storage"
+    probe=Path(__file__).with_name("rss_gpu_texel_storage_probe_v1.cpp")
+    run=subprocess.run(["g++","-std=c++17","-O2","-Wall","-Wextra",
+        "-I",str(NATIVE.parent),str(probe),"-o",str(exe)],capture_output=True,text=True)
+    assert run.returncode==0,run.stderr
+    result=subprocess.run([str(exe)],capture_output=True,text=True)
+    assert result.returncode==0,result.stderr
+    assert "RSS_GPU_TEXEL_STORAGE_PASS" in result.stdout

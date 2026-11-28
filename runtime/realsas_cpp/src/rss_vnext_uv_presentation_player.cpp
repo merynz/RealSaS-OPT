@@ -448,18 +448,72 @@ void main(){
         for(std::size_t i=0;i<cpu.rgba.size();++i)
             if(std::abs(int(cpu.rgba[i])-int(exported.rgba[i]))>1)
                 throw std::runtime_error("RSS_GPU_RESIDENT_RGBA_PARITY");
-        // Explicit precedence rejection invalidates the previously borrowed
-        // frame; no silent stale image publication after an error.
+        // The declared relation overrides only its own pair, not the
+        // whole depth order. Switching a view's relation invalidates the
+        // cache even when mesh identity and frame geometry are unchanged.
         auto precedence=graphics;
         precedence.views[0].precedes[2]=1;
+        const auto ordered=session.dispatch_resident(precedence,pose,63,65,0,display_policy,metrics);
+        if(!session.explicit_order_enabled()||session.opaque_fast_path()||
+           metrics.order_upload_bytes==0)
+            throw std::runtime_error("RSS_GPU_ORDER_BINDING");
+        const auto ordered_img=session.readback(ordered,metrics);
+        const auto ordered_cpu=realsas::rss_illustration_v1::render(
+            precedence,tex,faces,pose,63,65,0,display_policy);
+        if(at(ordered_img,20,20)!=std::array<int,4>{0,0,255,255}||
+           ordered_img.unknown!=ordered_cpu.unknown)
+            throw std::runtime_error("RSS_GPU_ORDER_OVERRIDE");
+        for(std::size_t i=0;i<ordered_cpu.rgba.size();++i)
+            if(std::abs(int(ordered_cpu.rgba[i])-int(ordered_img.rgba[i]))>1)
+                throw std::runtime_error("RSS_GPU_ORDER_RGBA_PARITY");
+        const auto repeated=session.dispatch_resident(precedence,pose,63,65,0,display_policy,metrics);
+        if(metrics.order_upload_bytes!=0)throw std::runtime_error("RSS_GPU_ORDER_CACHE");
+        const auto physical=session.dispatch_resident(graphics,pose,63,65,0,display_policy,metrics);
+        if(session.explicit_order_enabled()||!session.opaque_fast_path()||metrics.order_upload_bytes!=0||
+           at(session.readback(physical,metrics),20,20)!=std::array<int,4>{0,255,0,255})
+            throw std::runtime_error("RSS_GPU_ORDER_PHYSICAL_RESTORE");
+        // Even an opaque foreground must not hide a cycle in a hit stack.
+        auto invalid=precedence;invalid.views[0].precedes[1]=1;
         bool refused=false;
-        try{session.dispatch_resident(precedence,pose,63,65,0,display_policy,metrics);}
-        catch(const std::runtime_error& e){refused=std::string(e.what())=="RSS_GPU_EXPLICIT_ORDER_UNSUPPORTED";}
+        try{session.dispatch_resident(invalid,pose,63,65,0,display_policy,metrics);}
+        catch(const std::runtime_error& e){refused=std::string(e.what())=="RSS_GPU_PIXEL_ORDER_CYCLE";}
         if(!refused)throw std::runtime_error("RSS_GPU_RESIDENT_PRECEDENCE_GUARD");
         bool expired=false;
-        try{session.validate_resident(live);}
+        try{session.validate_resident(physical);}
         catch(const std::runtime_error&){expired=true;}
         if(!expired)throw std::runtime_error("RSS_GPU_RESIDENT_ERROR_INVALIDATION");
+        // A third, incomparable hit at depth 2 must beat the eligible blue
+        // hit at depth 3, although blue is constrained ahead of green at 1.
+        auto three=tex;three.faces=3;
+        three.face_uv.push_back({{{.1875f,.6875f},{.4375f,.6875f},{.1875f,.9375f}}});
+        for(unsigned y=5;y<8;++y)for(unsigned x=1;x<=3;++x){
+            const auto p=y*8+x;three.source_mask[p]=0;
+            three.inferred_mask[p]=1;
+            three.inferred_rgba[4*p]=255;three.inferred_rgba[4*p+1]=255;
+            three.inferred_rgba[4*p+2]=0;three.inferred_rgba[4*p+3]=255;
+        }
+        auto three_faces=faces;three_faces.push_back({6,7,8});
+        auto three_pose=posed(1.,3.,.5);
+        three_pose.insert(three_pose.end(),{{10.5,10.,2.},{54.5,10.,2.},{10.5,54.,2.}});
+        auto three_graphics=graphics;
+        three_graphics.face_fragment_index={0,1,2};
+        three_graphics.fragment_ids={"green","blue","yellow"};
+        for(auto& v:three_graphics.views){
+            v.visible_fragment={1,1,1};v.topological_order={1,0,2};
+            v.precedes.assign(9,0);v.precedes[3]=1;
+        }
+        realsas::rss_gpu_v1::Session three_session(three,three_faces);
+        const auto third=three_session.dispatch_resident(three_graphics,three_pose,63,65,0,display_policy,metrics);
+        const auto third_img=three_session.readback(third,metrics);
+        const auto third_cpu=realsas::rss_illustration_v1::render(
+            three_graphics,three,three_faces,three_pose,63,65,0,display_policy);
+        if(at(third_img,20,20)!=std::array<int,4>{255,255,0,255}||
+           third_img.unknown!=third_cpu.unknown)
+            throw std::runtime_error("RSS_GPU_ORDER_INCOMPARABLE_DEPTH");
+        for(std::size_t i=0;i<third_cpu.rgba.size();++i)
+            if(std::abs(int(third_cpu.rgba[i])-int(third_img.rgba[i]))>1)
+                throw std::runtime_error("RSS_GPU_ORDER_THREE_HIT_PARITY");
+        std::cout<<"RSS_GPU_EXPLICIT_ORDER_AND_DEPTH_PASS\n";
         auto crowded=tex;crowded.faces=33;crowded.face_uv.resize(33,tex.face_uv[0]);
         auto crowded_graphics=graphics;crowded_graphics.face_fragment_index.assign(33,0);
         std::vector<std::array<std::uint32_t,3>> crowded_faces(33,faces[0]);
@@ -1018,6 +1072,9 @@ int main(int argc,char** argv){
                          <<" render_readback_bytes="<<render_readback_bytes
                          <<" export_readback_bytes="<<export_readback_bytes
                          <<" opaque_fast_path="<<(session.opaque_fast_path()?1:0)
+                         <<" explicit_order="<<(session.explicit_order_enabled()?1:0)
+                         <<" order_upload_bytes="<<metrics.order_upload_bytes
+                         <<" order_resident_bytes="<<metrics.order_resident_bytes
                          <<" static_texel_bytes="<<metrics.static_texel_bytes
                          <<" pose_upload_bytes="<<metrics.pose_upload_bytes
                          <<" dynamic_bytes="<<metrics.dynamic_bytes

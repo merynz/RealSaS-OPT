@@ -22,6 +22,10 @@ self.onmessage=async ({data:m})=>{
         mod.HEAPU8.set(new Uint8Array(m.bytes),p);
         if(!mod._rss_browser_open(p,m.bytes.byteLength))throw fail();
       }finally{mod._free(p)}
+      if(m.backend==='webgpu'){
+        if(!(m.canvas instanceof OffscreenCanvas))throw new Error('RSS_WEBGPU_CANVAS_REQUIRED');
+        gpu=await RSSWebGPUPreviewV1.create(mod,m.canvas);
+      }else if(m.backend!=='reference')throw new Error('RSS_BROWSER_BACKEND_POLICY');
       opened=true;
       self.postMessage({type:'opened',id:m.id,width:mod._rss_browser_width(),height:mod._rss_browser_height(),
         frames:mod._rss_browser_frames(),views:mod._rss_browser_views()});

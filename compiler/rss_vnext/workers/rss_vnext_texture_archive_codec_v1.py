@@ -73,7 +73,7 @@ def encode_texture_archive_v1(raw:bytes)->bytes:
 
 
 def decode_texture_archive_v1(blob:bytes)->bytes:
-    if type(blob) is not bytes or not 8<=len(blob)<=MAX_RAW:
+    if type(blob) is not bytes or not 28<=len(blob)<=MAX_RAW:
         raise RuntimeError("RSS_UV_ARCHIVE_CODEC_DOMAIN")
     if blob[:8] in RAW_MAGICS:return blob
     if blob[:8]!=MAGIC or len(blob)<20:

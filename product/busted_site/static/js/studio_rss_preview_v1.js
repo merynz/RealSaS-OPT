@@ -17,6 +17,82 @@ if(dialog){
   const local=location.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(location.hostname);
   livePanel.hidden=!local;
   let live=null,liveRevision=0,edits=new Map(),connecting=false;
+  const handle=$('rssLiveHandle');
+  let handles=null,drag=null,handleRequest=0;
+  function invalidateHandles(){
+    handleRequest++;handles=null;
+    if(!drag)handle.hidden=true;
+  }
+  function endDrag(){
+    if(drag&&handle.hasPointerCapture(drag.pointer))handle.releasePointerCapture(drag.pointer);
+    drag=null;invalidateHandles();
+  }
+  function placeHandle(){
+    if(drag)return;
+    const hit=handles?.find(x=>x.id===liveControl.value);
+    const image=gpuMode?gpuCanvas:canvas;
+    if(!live||!hit||image.hidden||busy){handle.hidden=true;return}
+    const rect=image.getBoundingClientRect(),box=handle.parentElement.getBoundingClientRect();
+    if(!rect.width||!rect.height){handle.hidden=true;return}
+    handle.style.left=(rect.left-box.left+hit.xy[0]*rect.width/w)+'px';
+    handle.style.top=(rect.top-box.top+hit.xy[1]*rect.height/h)+'px';
+    handle.hidden=false;
+  }
+  async function refreshHandles(){
+    if(!live||drag||busy||!ready)return;
+    const g=generation,revision=liveRevision,f=Number(frame.value),v=Number(view.value);
+    const serial=++handleRequest;
+    try{
+      const response=await fetch('/api/native-mechanics-preview/handles',{
+        method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+        body:JSON.stringify({session:live.session,frame:f,view:v,translations:edits.get(f)??{}})});
+      if(!response.ok)throw Error('Canonical control projection unavailable');
+      const data=await response.json();
+      if(g!==generation||serial!==handleRequest||revision!==liveRevision||f!==Number(frame.value)||v!==Number(view.value)||drag)return;
+      if(data.schema!=='RSS_LIVE_SCREEN_PLANE_HANDLES_V1'||data.frame!==f||data.view!==v||data.resolution!==w||
+        data.product_revision_minted!==false||!Array.isArray(data.handles))throw Error('Control projection binding mismatch');
+      handles=data.handles.filter(x=>typeof x.id==='string'&&Array.isArray(x.xy)&&x.xy.length===2&&
+        x.xy.every(Number.isFinite)&&Array.isArray(x.translation)&&x.translation.length===3&&x.translation.every(Number.isFinite)&&
+        Array.isArray(x.local_per_pixel)&&x.local_per_pixel.length===3&&
+        x.local_per_pixel.every(row=>Array.isArray(row)&&row.length===2&&row.every(Number.isFinite)));
+      placeHandle();
+    }catch(e){if(g===generation&&serial===handleRequest){invalidateHandles();liveStatus.textContent=String(e.message||e)}}
+  }
+  function setTranslation(id,f,value){
+    const group=edits.get(f)??Object.create(null);
+    group[id]=value;edits.set(f,group);liveRevision++;
+    loadLocalTranslation();stop();render();
+  }
+  handle.addEventListener('pointerdown',e=>{
+    if(e.button!==0||!live||busy||drag)return;
+    const hit=handles?.find(x=>x.id===liveControl.value);
+    if(!hit)return;
+    const rect=(gpuMode?gpuCanvas:canvas).getBoundingClientRect();
+    if(!rect.width||!rect.height)return;
+    e.preventDefault();stop();
+    drag={pointer:e.pointerId,id:hit.id,frame:Number(frame.value),view:Number(view.value),
+      x:e.clientX,y:e.clientY,rect,hit};
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener('pointermove',e=>{
+    if(!drag||drag.pointer!==e.pointerId||!live)return;
+    e.preventDefault();
+    const dx=(e.clientX-drag.x)*w/drag.rect.width,dy=(e.clientY-drag.y)*h/drag.rect.height;
+    const value=drag.hit.translation.map((t,i)=>t+drag.hit.local_per_pixel[i][0]*dx+drag.hit.local_per_pixel[i][1]*dy);
+    if(value.some(x=>!Number.isFinite(x)||Math.abs(x)>live.translation_limit))return;
+    // The handle follows the requested control, not a guessed deform joint.
+    const box=handle.parentElement.getBoundingClientRect();
+    handle.style.left=(drag.rect.left-box.left+(drag.hit.xy[0]+dx)*drag.rect.width/w)+'px';
+    handle.style.top=(drag.rect.top-box.top+(drag.hit.xy[1]+dy)*drag.rect.height/h)+'px';
+    setTranslation(drag.id,drag.frame,value);
+  });
+  function finishPointer(e){
+    if(!drag||drag.pointer!==e.pointerId)return;
+    drag=null;invalidateHandles();
+    if(!busy)refreshHandles();
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(type,finishPointer);
+  if(globalThis.ResizeObserver)new ResizeObserver(placeHandle).observe(handle.parentElement);
   function liveControls(){
     liveConnect.disabled=!local||!ready||connecting||!!live;
     liveDisconnect.disabled=!live;
@@ -24,7 +100,7 @@ if(dialog){
     for(const el of liveInputs)el.disabled=!live;
   }
   function resetLive(){
-    live=null;edits.clear();connecting=false;liveRevision++;
+    endDrag();live=null;edits.clear();connecting=false;liveRevision++;
     liveControl.replaceChildren();liveStatus.textContent='Requires a configured local solver and matching archive.';
     liveControls();
   }
@@ -61,17 +137,15 @@ if(dialog){
     finally{if(g===generation){connecting=false;liveControls()}}
   });
   liveDisconnect.addEventListener('click',()=>{resetLive();stop();render()});
-  liveControl.addEventListener('change',loadLocalTranslation);
+  liveControl.addEventListener('change',()=>{endDrag();loadLocalTranslation();refreshHandles()});
   liveApply.addEventListener('click',()=>{
     if(!live)return;
     const v=liveInputs.map(el=>el.valueAsNumber);
     if(v.some(x=>!Number.isFinite(x)||Math.abs(x)>live.translation_limit)){
       liveStatus.textContent='Translation outside local preview bounds';return;
     }
-    const f=Number(frame.value);
-    const group=edits.get(f)??Object.create(null);
-    group[liveControl.value]=v;edits.set(f,group);liveRevision++;
-    liveStatus.textContent='Applying canonical translation…';stop();render();
+    endDrag();liveStatus.textContent='Applying canonical translation…';
+    setTranslation(liveControl.value,Number(frame.value),v);
   });
   const message=x=>{status.textContent=x};
   function stop(){playing=false;clearTimeout(timer);timer=null;play.textContent='Play stored frames'}
@@ -86,10 +160,10 @@ if(dialog){
   }
   function render(){
     if(!ready||!worker)return;
-    pending=true;
+    invalidateHandles();pending=true;
     if(busy)return;
     pending=false;busy=true;active=++request;
-    if(gpuMode)gpuCanvas.hidden=true;
+    if(gpuMode&&!drag)gpuCanvas.hidden=true;
     const f=Number(frame.value);
     const translation=edits.get(f);
     worker.postMessage({type:'render',id:active,frame:f,view:Number(view.value),ink:Number(ink.value),
@@ -146,7 +220,7 @@ if(dialog){
           gpuCanvas.hidden=false;
           message('WebGPU candidate · '+m.ms.toFixed(1)+' ms compute/status · '+m.readbackBytes+' B status readback · no ink');
           if(live)liveStatus.textContent='Canonical solver connected · transient pose only';
-          if(pending)render();else schedule();
+          if(pending)render();else{refreshHandles();schedule()}
         }else if(m.type==='frame'){
           if(m.w!==w||m.h!==h||m.rgba?.length!==w*h*4||m.unknown?.length!==w*h){failure('Frame buffer mismatch');return}
           busy=false;
@@ -158,7 +232,7 @@ if(dialog){
           maskCtx.putImageData(new ImageData(mask,w,h),0,0);
           message('CPU/WASM reference · '+m.ms.toFixed(1)+' ms · '+count+' unresolved pixels · display candidate only');
           if(live)liveStatus.textContent='Canonical solver connected · transient pose only';
-          if(pending)render();else schedule();
+          if(pending)render();else{refreshHandles();schedule()}
         }
       };
       active=++request;busy=true;
@@ -173,7 +247,7 @@ if(dialog){
   }
   file.addEventListener('change',openSelected);
   backend.addEventListener('change',()=>{if(file.files?.length)openSelected()});
-  for(const el of [frame,view,ink])el.addEventListener('input',()=>{if(el===frame)loadLocalTranslation();stop();render()});
+  for(const el of [frame,view,ink])el.addEventListener('input',()=>{endDrag();if(el===frame)loadLocalTranslation();stop();render()});
   showMask.addEventListener('change',()=>{if(gpuMode)render();else maskCanvas.hidden=!showMask.checked});
   play.addEventListener('click',()=>{
     if(playing){stop();return}

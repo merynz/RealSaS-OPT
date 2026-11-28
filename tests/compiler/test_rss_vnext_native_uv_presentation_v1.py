@@ -469,8 +469,22 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         subprocess.run(["g++","-std=c++17","-O2","-DRSS_ENABLE_GL_COMPUTE",
                         str(NATIVE),"-o",str(gpu),"-lEGL","-lGL"],
                        capture_output=True,text=True,check=True)
-        for blob in (native,compact,encode_native_rss_vnext_uv_pages_v1(
-                plan=material_plan,page_atlas_cas=material_pages)):
+        from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _archive
+        missing,mm=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
+        # An unresolved front triangle must occlude a colored rear triangle,
+        # not become a transparent hole. Keep all page lineage identical.
+        assert not missing["texture_source_sample_mask_u8"].any()
+        missing["neural_rgb_candidate_mask_u8"].fill(0)
+        missing["neural_rgb_candidate_rgba_u8"].fill(0)
+        missing["neural_rgb_log_uncertainty_f16"].fill(0)
+        mm["neural_graphics_color_texel_count"]=0
+        missing["manifest_utf8"]=np.frombuffer(
+            json.dumps(mm,sort_keys=True,separators=(",",":")).encode(),dtype=np.uint8)
+        unknown_native=encode_native_rss_vnext_uv_pages_v1(
+            plan=plan,page_atlas_cas=(_archive(missing),pages[1]))
+        translucent=encode_native_rss_vnext_uv_pages_v1(
+            plan=material_plan,page_atlas_cas=material_pages)
+        for blob in (native,compact,translucent,unknown_native):
             tf.write_bytes(blob)
             for frame in (0,1):
                 for mode in ("source","ink"):
@@ -487,6 +501,11 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
                     assert "RSS_GPU_DISPLAY_CANDIDATE" in run.stdout
                     assert "raw_pixel_witness=0" in run.stdout and "repeat=3" in run.stdout
                     assert "static_texel_bytes=" in run.stdout and "measured_median_ms=" in run.stdout
+                    assert f"opaque_fast_path={int(blob!=translucent)}" in run.stdout
+                    if blob==unknown_native:
+                        mask=np.frombuffer(gpu_mask.read_bytes(),np.uint8).reshape(64,64)
+                        assert mask[20,20]==int(frame==0)
+
                     actual=np.frombuffer(output.read_bytes(),dtype=np.uint8).astype(int)
                     np.testing.assert_allclose(actual,expected,atol=1,rtol=0)
                     assert gpu_mask.read_bytes()==cpu_mask.read_bytes()

@@ -949,3 +949,61 @@ def test_lossless_texture_archive_preserves_legacy_binary_and_native_pixels(tmp_
     edited_path=tmp_path/"edited-compressed.rss";edited_path.write_bytes(edited)
     assert read_rss_v2(edited_path)["texture.bin"]==stored
     assert reopen_rss_vnext_native_preview_package_v1(edited_path)["texture_bytes"]==raw
+
+
+def test_uv_archive_codec_cross_language_exact_blocks_and_malformed_payloads(tmp_path):
+    import random,struct
+    from compiler.rss_vnext.workers.rss_vnext_texture_archive_codec_v1 import (
+        encode_texture_archive_v1,decode_texture_archive_v1,BLOCK,MAGIC,MAX_RAW)
+    rng=random.Random(841)
+    random_block=rng.randbytes(BLOCK)
+    first=b"RSUVP001"+bytes(BLOCK-8)
+    stripe=bytes((17,53,99,255))*(BLOCK//4)
+    raw=first+stripe+random_block+b"\xff"*199+b"end"
+    encoded=encode_texture_archive_v1(raw)
+    assert encoded.startswith(MAGIC)
+    assert decode_texture_archive_v1(encoded)==raw
+    assert encode_texture_archive_v1(raw)==encoded
+    modes=[];pos=20
+    while pos<len(encoded):
+        mode,n=struct.unpack_from("<BI",encoded,pos);modes.append(mode);pos+=5+n
+    assert modes==[1,2,0,1]
+    noisy=b"RSUVT003"+rng.randbytes(BLOCK+13)
+    assert encode_texture_archive_v1(noisy)==noisy
+    # The actual C++ header, not a second test decoder.
+    probe=tmp_path/"decode.cpp"
+    probe.write_text(r'''
+#include "rss_vnext_texture_archive_codec_v1.hpp"
+#include <fstream>
+#include <iterator>
+#include <iostream>
+int main(int argc,char** argv){
+    if(argc!=3)return 2;
+    try{
+        std::ifstream in(argv[1],std::ios::binary);
+        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),{});
+        auto raw=realsas::rss_uv_archive_v1::decode(bytes);
+        std::ofstream out(argv[2],std::ios::binary);
+        out.write(reinterpret_cast<const char*>(raw.data()),raw.size());
+        return out?0:3;
+    }catch(const std::exception& e){std::cerr<<e.what();return 1;}
+}
+''')
+    exe=tmp_path/"decode"
+    subprocess.run(["g++","-std=c++17","-O2","-I",str(PLAYER_CPP.parent),str(probe),
+        "-o",str(exe)],check=True,capture_output=True)
+    source=tmp_path/"transport.bin";dest=tmp_path/"decoded.bin"
+    source.write_bytes(encoded)
+    subprocess.run([str(exe),str(source),str(dest)],check=True,capture_output=True)
+    assert dest.read_bytes()==raw
+    malformed=[encoded[:-1],encoded+b"!",encoded[:20]+b"\xff"+encoded[21:]]
+    bad=bytearray(encoded);struct.pack_into("<I",bad,12,MAX_RAW+1);malformed.append(bytes(bad))
+    # Valid outer header but a packet expands beyond its declared block.
+    packet=bytes([255,0])*513
+    malformed.append(MAGIC+struct.pack("<III",1,BLOCK,1)+struct.pack("<BI",1,len(packet))+packet)
+    for body in malformed:
+        with pytest.raises(RuntimeError,match="RSS_UV_ARCHIVE_CODEC"):
+            decode_texture_archive_v1(body)
+        source.write_bytes(body);dest.unlink(missing_ok=True)
+        p=subprocess.run([str(exe),str(source),str(dest)],capture_output=True)
+        assert p.returncode!=0 and not dest.exists()

@@ -1850,6 +1850,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes_layers: tuple[RSSvNextSemanticLayerSpec,...] | None = None,
         flexicubes_sparse_resolution: tuple[int,int,int] | None = None,
         hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
+        global_udf_research_depth: int | None = None,
         emit_unqualified_open_pin_research_candidate: bool = False,
         requested_auxiliary_labels: tuple[str,...] | None = None,
     ) -> dict:
@@ -1861,6 +1862,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         """
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
+        global_udf_mode=global_udf_research_depth is not None
+        if global_udf_mode and (
+            type(global_udf_research_depth) is not int or not 3<=global_udf_research_depth<=8
+            or any(x is not None for x in (flexicubes_extractor,flexicubes_layer,flexicubes_layers,
+                flexicubes_sparse_resolution,hybrid_open_policy,camera_features))
+            or any(x is None for x in (generated_rgba,generated_cameras,generated_normals,
+                generation_checkpoint_sha256,source_binding_sha256))
+        ):
+            raise ValueError("RSS_VNEXT_GLOBAL_UDF_RESEARCH_EXCLUSIVE_GENERATED_SCENE")
         if requested_auxiliary_labels is not None and (
             type(requested_auxiliary_labels) is not tuple
             or self.humanoid_body_aligner is None
@@ -1911,9 +1921,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         if (
             self.cfg.tessa_surface_requirement == "REQUIRE_SIGNED_IRIS_SURFACE"
             and (flexicubes_extractor is None or flexicubes_layer is None)
+            and not global_udf_mode
         ):
             raise ValueError("RSS_VNEXT_TESSA_IRIS_SURFACE_REQUIRED")
-        auto_components=self.cfg.component_signed_field_enabled
+        auto_components=self.cfg.component_signed_field_enabled and not global_udf_mode
         if auto_components and (
             hybrid_open_policy is not None or flexicubes_layers is not None
             or flexicubes_sparse_resolution is not None
@@ -1952,23 +1963,37 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
         if (
             self.cfg.tessa_surface_requirement == "REQUIRE_SIGNED_IRIS_SURFACE"
-            and out.flexicubes_surface_evidence is None and not auto_components
+            and out.flexicubes_surface_evidence is None and not (auto_components or global_udf_mode)
         ):
             raise RuntimeError("RSS_VNEXT_TESSA_IRIS_SURFACE_NOT_EXTRACTED")
         # v1 product: IRIS is the only geometry source. Never run the legacy
         # independently autoregressive full-mesh TESSA path when the learned
         # FlexiCubes surface is available. A failed seed is an ABSTAIN,
         # not a fallback to a new unrelated triangle mesh.
-        seeded_geometry = auto_components or out.flexicubes_surface_evidence is not None
+        seeded_geometry = global_udf_mode or auto_components or out.flexicubes_surface_evidence is not None
         ids = torch.tensor([[self.cfg.tessa.BOS]], device=rgba.device, dtype=torch.long)
         mesh = None
         failure = None
         layered = None
         hybrid_proposal = None
         automatic_proposal = None
+        global_udf_proposal = None
+        global_udf_support = None
         if seeded_geometry:
             try:
-                if auto_components:
+                if global_udf_mode:
+                    from .global_udf_surface_candidate_v2 import propose_global_udf_seed_v2
+                    from .global_udf_support_court_v2 import audit_same_h_mesh_support_v2
+                    global_udf_proposal,seed=propose_global_udf_seed_v2(
+                        model=self,state=out.state,depth=global_udf_research_depth,
+                    )
+                    global_udf_support=audit_same_h_mesh_support_v2(
+                        model=self,state=out.state,xyz=seed.xyz,faces=seed.faces,
+                        depth=global_udf_research_depth,
+                    )
+                    if global_udf_support["status"]!="SAMPLED_AGREEMENT_ONLY":
+                        raise ValueError("RSS_VNEXT_GLOBAL_UDF_M0_SUPPORT_ABSTAIN")
+                elif auto_components:
                     from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
                     automatic_proposal=propose_automatic_component_seed_v1(
                         model=self,state=out.state,extractor=flexicubes_extractor,
@@ -2025,7 +2050,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 # the per-face AXIS/MIRA context.
                 structural_memory = (
                     self._structural_memory(out.state, None)
-                    if (auto_components or layered is not None or hybrid_proposal is not None)
+                    if (global_udf_mode or auto_components or layered is not None or hybrid_proposal is not None)
                     else out.structural_memory
                 )
                 candidate = self.build_seeded_mechanics_candidate_v1(
@@ -2033,7 +2058,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     adaptive_refinement=True,
                 )
                 mesh = candidate["mesh_candidate"]
+                if global_udf_mode:
+                    from .global_udf_support_court_v2 import audit_same_h_mesh_support_v2
+                    global_udf_support=audit_same_h_mesh_support_v2(
+                        model=self,state=out.state,xyz=mesh.rest_vertices_iris,faces=mesh.faces,
+                        depth=global_udf_research_depth,
+                    )
+                    if global_udf_support["status"]!="SAMPLED_AGREEMENT_ONLY":
+                        mesh=None
+                        raise ValueError("RSS_VNEXT_GLOBAL_UDF_REFINED_SUPPORT_ABSTAIN")
             except (ValueError, RuntimeError) as exc:
+                mesh = None
                 failure = f"SEEDED_IRIS_TESSA_ABSTAIN:{type(exc).__name__}:{exc}"
         else:
             # Legacy calibrated research checkpoints only. The product release
@@ -2083,7 +2118,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             "mesh_status": "UNQUALIFIED_MESH_CANDIDATE" if mesh is not None else "ABSTAIN",
             "mesh_failure": failure,
             "topology_candidate_abi": (
-                "ONE_IRIS_SEEDED_MESH_V1" if seeded_geometry
+                "RESEARCH_GLOBAL_UDF_SEEDED_MESH_V2" if global_udf_mode
+                else "ONE_IRIS_SEEDED_MESH_V1" if seeded_geometry
                 else "LEGACY_INDEPENDENT_TESSA_GRAMMAR"
             ),
             "qualification_status": "UNQUALIFIED_NEURAL_PROPOSAL",
@@ -2130,6 +2166,16 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             ),
             "hybrid_open_candidate_product_qualified": False,
         }
+        if global_udf_mode:
+            result["global_udf_research_inventory"]={
+                "authority":"UNQUALIFIED_GLOBAL_IRIS_UDF_ZEROSET_V2",
+                "depth":global_udf_research_depth,
+                "component_topology":() if global_udf_proposal is None else global_udf_proposal.component_topology,
+                "sampled_udf_sha256":None if global_udf_proposal is None else global_udf_proposal.sampled_udf_sha256,
+                "sampled_support":global_udf_support,
+                "inventory_complete":False,"signed_field_admission":False,
+                "product_admission_claimed":False,
+            }
         if automatic_proposal is not None and mesh is not None:
             from .automatic_component_seed_v1 import AUTHORITY
             result["automatic_component_inventory"]={
@@ -2149,7 +2195,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             memory = self._control_memory(
                 out.state,
                 self._structural_memory(out.state, None)
-                if (auto_components or layered is not None or hybrid_proposal is not None)
+                if (global_udf_mode or auto_components or layered is not None or hybrid_proposal is not None)
                 else out.structural_memory,
                 mesh,
                 requested_auxiliary_labels=requested_auxiliary_labels,

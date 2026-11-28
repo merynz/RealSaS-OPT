@@ -157,3 +157,18 @@ Actual optimizer/checkpoint regression uses an independently authored
 synthetic fixture, not real teacher admission. Registered E curriculum,
 automatic M0 route, independent signed qualification and product inference
 remain unchanged until their end-to-end evidence is available.
+
+## V424 source-free M0 route, no new learned component decoder
+`propose_teacher_free(global_udf_research_depth=...)` explicitly selects the
+existing-H sparse UDF M0 path. It excludes signed/slot overrides and uses
+the existing seeded TESSA mesh refinement and mechanics-context path. Both
+M0 and refined candidate undergo a source-free, bounded, shifted-lattice /
+face-neighborhood field-vs-mesh unsigned-distance diagnostic. A mismatch or
+resource failure returns ABSTAIN, never a fallback to old slot extraction.
+Probe tolerance is one cell diagonal, not a qualified physical tolerance;
+sampled agreement is NOT proof of completeness, separation, or signed
+embedding. The research route has its own proposal ABI and cannot be exported
+through the legacy evidence writer; production launcher/Compiler remains
+unchanged. Integration test uses an analytic fixture for extraction and a
+mocked support result to prove actual TESSA consumer routing, not learned
+geometry quality or product admission.

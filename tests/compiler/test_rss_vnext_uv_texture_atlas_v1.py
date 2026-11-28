@@ -473,3 +473,64 @@ def test_explicit_surface_material_opacity_bakes_without_reinterpreting_density_
     assert native.startswith(b"RSUVP001")
     with pytest.raises(RuntimeError,match="MATERIAL_OPACITY_ABI"):
         compile_rss_vnext_uv_texture_atlas_v1(**args,surface_material_opacity_logits=material[:,:-1])
+
+
+def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
+    from compiler.realsas_compiler_core.canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    from compiler.rss_vnext.workers.rss_vnext_uv_detail_allocation_v1 import (
+        allocate_detail_page_v1,validate_detail_page_v1)
+    source,base,_=_source_mesh_and_samples()
+    verts=[];faces=[];edges=[]
+    for k in range(16):
+        clone={v.canonical_mesh_vertex_id:f"detail_{k}_"+v.canonical_mesh_vertex_id
+               for v in base.vertices}
+        verts.extend(replace(v,canonical_mesh_vertex_id=clone[v.canonical_mesh_vertex_id],
+                             source_candidate_vertex_id=f"detail_{k}_"+v.source_candidate_vertex_id)
+                     for v in base.vertices)
+        faces.extend(tuple(clone[i] for i in f) for f in base.faces)
+        edges.extend(tuple(clone[i] for i in e) for e in base.edges)
+    mesh=replace(base,vertices=tuple(verts),faces=tuple(faces),edges=tuple(edges))
+    mesh=replace(mesh,mesh_lineage_hash=canonical_mesh_lineage_hash_v1(mesh))
+    samples,_=build_raw_source_rgb_image_plane_candidates_v1(source=source,mesh=mesh)
+    n=16
+    field=np.zeros((16,153,5),np.float32)
+    field[0,:,0]=[4*(-1)**(i+j) for j in range(n+1) for i in range(n+1-j)]
+    # A second varying field will be explicitly protected below.
+    field[1,:,0]=field[0,:,0]
+    kwargs=dict(mesh=mesh,source_rgb_candidates=samples,
+                graphics_vertex_logits=np.zeros((len(mesh.vertices),5),np.float32),
+                graphics_scene_content_sha256="e"*64,
+                surface_appearance_logits=field,surface_appearance_subdivision=n,paged=True)
+    baseline,_=compile_product_uv_candidate_v1(**kwargs)
+    plan,pages,_=reopen_product_uv_pages_v1(baseline)
+    old,meta=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
+    assert not old["texture_source_sample_mask_u8"].any()
+    candidate,summary=compile_product_uv_candidate_v1(**kwargs,adaptive_detail=True)
+    assert compile_product_uv_candidate_v1(**kwargs,adaptive_detail=True)==(candidate,summary)
+    _,packed_pages,reopened=reopen_product_uv_pages_v1(candidate)
+    packed,pm=reopen_rss_vnext_uv_texture_atlas_v1(packed_pages[0])
+    assert summary==reopened
+    assert pm["detail_upgraded_face_count"]==2
+    assert pm["adaptive_reduced_face_count"]==14
+    assert pm["detail_accepted_residual_after_sum"]<.8*pm["detail_accepted_residual_before_sum"]
+    assert pm["adaptive_saved_texels"]>=0
+    assert packed["face_chart_xywh_i32"][:,2].tolist()==[64,64]+[16]*14
+    native,_=encode_product_native_uv_v1(uv_atlas_cas=candidate,
+                                         canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")
+    # Protected observed chart must remain an exact 32px copy even when
+    # its H residual is high. Independent replay owns the residual claim.
+    x,y,s,_=old["face_chart_xywh_i32"][1]
+    old["texture_source_sample_mask_u8"][0,y+2,x+2]=1
+    old["texture_rgba_u8"][0,y+2,x+2]=[10,20,30,255]
+    out,receipt=allocate_detail_page_v1(old,meta,field,n)
+    xx,yy,ss,_=out["face_chart_xywh_i32"][1]
+    assert ss==32
+    np.testing.assert_array_equal(out["texture_rgba_u8"][:,yy:yy+ss,xx:xx+ss],
+                                  old["texture_rgba_u8"][:,y:y+s,x:x+s])
+    assert receipt["detail_upgraded_face_count"]==1
+    with pytest.raises(RuntimeError,match="UV_DETAIL_LAYOUT_OR_EVIDENCE"):
+        validate_detail_page_v1(out,{**receipt,"detail_accepted_residual_after_sum":
+                                    receipt["detail_accepted_residual_before_sum"]})

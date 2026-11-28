@@ -56,8 +56,8 @@ int rss_browser_open(const std::uint8_t* bytes,std::uint32_t size){
         validate_preview_graphics_v1(manifest,next->graphics);
         const auto& texture_blob=entries.at("texture.bin");
         next->texture=realsas::rss_uv_archive_v1::wrapped(texture_blob)
-            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob))
-            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob),true)
+            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob,true);
         entries.erase("texture.bin");
         validate_preview_texture_v1(manifest,next->texture);
         next->poses=parse_poses(entries.at("pose.bin"),next->texture.pages.empty()?4096u:65536u);
@@ -96,7 +96,7 @@ int rss_browser_gpu_prepare(){
         auto bits=[](float f){std::uint32_t v;std::memcpy(&v,&f,4);return v;};
         auto append=[&](const Texture& t,std::size_t first){
             if(first+t.faces>b.poses.faces.size())throw std::runtime_error("RSS_BROWSER_GPU_FACE_DOMAIN");
-            const auto storage=realsas::rss_gpu_texel_v1::append(t,b.gpu_texels,128u*1024u*1024u,b.gpu_opaque);
+            const auto storage=realsas::rss_uv_v1::append_display_page(t,b.gpu_texels,128u*1024u*1024u,b.gpu_opaque);
             b.gpu_dense_texel_bytes+=storage.dense_words*4;
             for(std::size_t f=0;f<t.faces;++f){
                 auto* q=&b.gpu_faces[20*(first+f)];

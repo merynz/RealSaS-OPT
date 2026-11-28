@@ -32,7 +32,7 @@ from .rss_vnext_canonical_authoring_revision_v1 import (
     reopen_rss_vnext_canonical_user_edit_revision_v1,
 )
 from .rss_vnext_native_preview_package_v1 import (
-    SCHEMA_EIGHT, _make_pose_binary, CANONICAL_POSE_STORAGE,
+    SCHEMA_EIGHT, _make_pose_binary, CANONICAL_POSE_STORAGE, STREAMED_POSE_STORAGE,
     reopen_rss_vnext_native_preview_package_v1,
     select_rss_vnext_eight_way_virtual_cameras_v1,
 )
@@ -301,7 +301,8 @@ def compile_rss_vnext_edited_graphics_preview_v1(
         controls["virtual_cameras"] = list(cameras)
     pose, pose_hashes = _make_pose_binary(
         mesh,rig,skin,source["control_frames"],cameras,
-        canonical_storage=manifest.get("pose_storage_policy")==CANONICAL_POSE_STORAGE,
+        canonical_storage=manifest.get("pose_storage_policy") in (CANONICAL_POSE_STORAGE,STREAMED_POSE_STORAGE),
+        frame_block_storage=manifest.get("pose_storage_policy")==STREAMED_POSE_STORAGE,
     )
     controls["mechanics_pose_hashes"] = pose_hashes
     controls["product_revision_minted"] = False

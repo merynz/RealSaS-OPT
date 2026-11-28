@@ -40,12 +40,14 @@ from models.rss_vnext.realsas_two_source_construction_v1 import (
 )
 
 
-def _scenario(monkeypatch):
+def _scenario(monkeypatch, *, joint_chain_context=False):
     torch.manual_seed(20261117)
     torch.set_num_threads(1)
     cfg=replace(
         RSSvNextConfig.tiny_for_test(),
         tessa_surface_requirement="REQUIRE_SIGNED_IRIS_SURFACE",
+        **({"skin_group_mixture_policy":"HUMANOID_RECIPROCAL_GEODESIC_V1",
+            "skeleton_context_policy":"JOINT_CHAIN_PART_V1"} if joint_chain_context else {}),
     )
     net=RSSvNextUnifiedCharacterModel(
         cfg,vision_encoder=RSSvNextPatchEncoderForTests(
@@ -375,3 +377,12 @@ def test_layered_source_truth_executes_one_student_h_with_two_signed_receipts(
     )
     with pytest.raises(ValueError,match="NATIVE_SIGNED_LAYER_RECEIPT_DRIFT"):
         bad_trainer.objective(layered_batch)
+
+
+def test_joint_chain_context_does_not_replace_structural_training_weights(monkeypatch):
+    """The actual model/trainer constructor must retain the structural policy."""
+    net,batch,make_trainer,*_=_scenario(monkeypatch,joint_chain_context=True)
+    trainer=make_trainer()
+    assert net.cfg.skeleton_context_policy=="JOINT_CHAIN_PART_V1"
+    assert isinstance(trainer.weights,RSSvNextTrainingWeights)
+    assert all(v==0 for k,v in vars(trainer.weights).items() if k!="clip_gradient_norm")

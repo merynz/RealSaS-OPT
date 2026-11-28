@@ -58,3 +58,35 @@ def query_surface_appearance_lattice_v1(
             raise RuntimeError("RSS_APPEARANCE_HEAD_ABI")
         result.append(logits.float().reshape(-1,per_face,5))
     return n,torch.cat(result,dim=0)
+
+
+def interpolate_surface_appearance_lattice_v1(
+    lattice: Tensor, n: int, face_ids: Tensor, bary: Tensor,
+) -> Tensor:
+    """Same piecewise-linear barycentric logit policy as compiler bake.
+
+    Face/cell addressing is discrete. Interpolation weights, canonical sample
+    logits, and H retain gradients. No full pixel-by-face tensor allocation.
+    """
+    if (n not in LEVELS or lattice.ndim!=3
+        or lattice.shape[1:]!=((n+1)*(n+2)//2,5)
+        or bary.shape!=(*face_ids.shape,3)):
+        raise ValueError("RSS_APPEARANCE_INTERPOLATION_DOMAIN")
+    u=(bary[...,1]*n).clamp(0.,float(n))
+    v=torch.minimum((bary[...,2]*n).clamp_min(0.),n-u)
+    i=u.floor().long().clamp(max=n-1)
+    j=torch.minimum(v.floor().long().clamp(max=n-1),n-1-i)
+    x,y=u-i,v-j
+    upper=(x+y>1.+1.e-10)&(i+j<n-1)
+    def index(a,b):
+        return b*(n+1)-b*(b-1)//2+a
+    a=index(i,j)
+    b=index(i+1,j)
+    c=index(i,j+1)
+    d=index(i+1,torch.minimum(j+1,n-i-1))
+    indices=torch.stack((torch.where(upper,d,a),b,c),dim=-1)
+    weights=torch.stack((torch.where(upper,x+y-1.,1.-x-y),
+                         torch.where(upper,1.-y,x),
+                         torch.where(upper,1.-x,y)),dim=-1)
+    vals=lattice[face_ids.clamp_min(0).unsqueeze(-1),indices]
+    return (vals*weights.unsqueeze(-1)).sum(dim=-2)

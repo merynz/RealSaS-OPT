@@ -55,10 +55,13 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAYER_CPP = ROOT / "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
 
 
-def _compiled_preview_fixture(tmp_path, *, eight_way=False):
+def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False):
     cas, request, mechanics, skin_out = _full_parent_fixture(
         tmp_path, active_mechanics_courts=True,
     )
+    if paged:
+        request["capability_metadata"] = {
+            **request.get("capability_metadata",{}),"preview_uv_policy":"PAGED"}
     graphics_out = execute_graphics_capability_v1(
         request, read_object=cas.read_object, put_bytes=cas.put_bytes,
     )
@@ -559,3 +562,33 @@ def test_native_semantic_filter_refuses_out_of_range_role(tmp_path):
     ],capture_output=True,text=True)
     assert result.returncode!=0
     assert "SEMANTIC_ROLE_FILTER_DOMAIN" in result.stderr
+
+
+def test_paged_product_rss_control_edit_reopens_and_renders_without_raw_authority(tmp_path):
+    archive,manifest,mesh,rig,skin,controls=_compiled_preview_fixture(
+        tmp_path,eight_way=True,paged=True)
+    assert manifest["uv_page_transport"]=="RSUVP001"
+    assert manifest["uv_page_display_only"]=="1"
+    before=reopen_rss_vnext_native_preview_package_v1(archive)
+    assert before["texture_bytes"].startswith(b"RSUVP001")
+    root=next(c for c in rig.controls if c.control_kind=="ROOT")
+    edited=((),(ControlTransformIRV1(
+        canonical_control_id=root.canonical_control_id,translation=(.25,.08,0.)),))
+    body,_=edit_rss_vnext_native_preview_controls_v1(
+        source_package_path=archive,control_frames=edited)
+    saved=tmp_path/"paged_edited.rss";saved.write_bytes(body)
+    after=reopen_rss_vnext_native_preview_package_v1(saved)
+    assert after["texture_bytes"]==before["texture_bytes"]
+    assert after["graphics_bytes"]==before["graphics_bytes"]
+    assert after["mesh"].mesh_lineage_hash==mesh.mesh_lineage_hash
+    assert after["control_frames"]==edited
+    assert after["pose_bytes"]!=before["pose_bytes"]
+    exe=_build_player(tmp_path)
+    out=tmp_path/"paged.rgba"
+    cmd=[str(exe),"--rss",str(saved),"1","1","-1",str(out)]
+    raw=subprocess.run(cmd,capture_output=True,text=True)
+    assert raw.returncode!=0 and "PAGED_DISPLAY_ONLY" in raw.stderr
+    display=subprocess.run(cmd+["--presentation=source"],capture_output=True,text=True)
+    assert display.returncode==0,display.stderr
+    assert "raw_pixel_witness=0" in display.stdout
+    assert np.frombuffer(out.read_bytes(),dtype=np.uint8).reshape(96,96,4)[...,3].any()

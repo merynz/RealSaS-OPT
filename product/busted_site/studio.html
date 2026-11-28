@@ -148,6 +148,7 @@
   <dialog id="rssPreviewDialog" aria-labelledby="rssPreviewTitle">
     <header><h2 id="rssPreviewTitle">Native package preview</h2><button type="button" id="rssPreviewClose">CLOSE</button></header>
     <p>Local developer candidate · stored mechanical poses · read-only. Not a qualified product or live rig editor.</p>
+    <label>Backend <select id="rssPreviewBackend"><option value="reference">CPU / WASM reference</option><option value="webgpu">WebGPU candidate (no ink)</option></select></label>
     <label>Open RSS package <input id="rssPreviewFile" type="file" accept=".rss,application/octet-stream"></label>
     <div class="rss-preview-images"><canvas id="rssPreviewCanvas"></canvas><canvas id="rssPreviewMask" hidden aria-label="Unresolved occlusion overlay"></canvas></div>
     <div class="rss-preview-controls">

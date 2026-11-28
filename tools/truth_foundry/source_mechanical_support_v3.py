@@ -144,14 +144,45 @@ def materialize(root, surface_cache, output_root):
     return verify(), False
 
 
+def batch_from_gate(native_root, gate, surface_cache, output_root):
+    from .source_surface_v3 import batch_from_gate as surface_batch
+    native_root, output_root = Path(native_root).resolve(), Path(output_root).resolve()
+    require(not output_root.is_relative_to(native_root), "MECH_OUTPUT_INSIDE_NATIVE")
+    inventory = surface_batch(native_root, gate, surface_cache)
+    rows = []
+    for row in inventory["rows"]:
+        if row["state"] != "CANDIDATE_READY":
+            rows.append({"scope":row["scope"],"state":"SURFACE_HOLD","reason":row["reason"]})
+            continue
+        try:
+            actor = native_root/"actors"/row["scope"]
+            report, reused = materialize(actor,surface_cache,output_root)
+            require(report["dependencies"]["surface_sha256"] == row["output_sha256"],
+                    "MECH_SURFACE_BATCH_DRIFT")
+            rows.append({"scope":row["scope"],"state":"MECHANICAL_CANDIDATE_READY",
+                         "key":report["key"],"output_sha256":report["output_sha256"],
+                         "reused":reused,"groups":report["groups"],"aux_groups":report["aux_groups"]})
+        except Exception as e:
+            rows.append({"scope":row["scope"],"state":"MECHANICAL_HOLD",
+                         "reason":type(e).__name__+": "+str(e)})
+    return {"schema":"BUSTED.NativeMechanicalBatch.v3","gate_sha256":inventory["gate_sha256"],
+            "attempted":len(rows),"surface_ready":inventory["ready"],
+            "mechanical_ready":sum(r["state"]=="MECHANICAL_CANDIDATE_READY" for r in rows),
+            "teacher_admission":0,"training_started":False,"rows":rows}
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("actor_dir",type=Path)
+    p.add_argument("actor_dir",type=Path,help="Actor directory, or native run root with --gate")
     p.add_argument("surface_cache",type=Path)
     p.add_argument("output_root",type=Path)
+    p.add_argument("--gate",type=Path)
     a=p.parse_args()
-    report,reused=materialize(a.actor_dir,a.surface_cache,a.output_root)
-    print(json.dumps({"report":report,"reused":reused},indent=2))
+    if a.gate:
+        print(json.dumps(batch_from_gate(a.actor_dir,a.gate,a.surface_cache,a.output_root),indent=2))
+    else:
+        report,reused=materialize(a.actor_dir,a.surface_cache,a.output_root)
+        print(json.dumps({"report":report,"reused":reused},indent=2))
 
 if __name__ == "__main__":
     main()

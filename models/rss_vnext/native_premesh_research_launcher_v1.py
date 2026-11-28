@@ -149,6 +149,10 @@ def build_native_premesh_research_v1(
         or imported.dataset_manifest_sha256!=cohort.cohort_sha256
         or trainer.global_step!=0 or optimizer.state):
         raise RuntimeError("RSS_VNEXT_PREMESH_RESEARCH_D_HANDOFF_DRIFT")
+    from .stationary_d_fsq_teacher_export_v1 import preflight_stationary_d_cohort_v1
+    from .training_engine import frozen_mira_codec_state_sha256_v6
+    preflight_stationary_d_cohort_v1(axis_registry=trainer.trusted_axis_teacher_registry,
+        source_index=source_index,codec_state_sha256=frozen_mira_codec_state_sha256_v6(model))
     return PreparedNativePreMeshResearchV1(trainer,cohort.cohort_sha256,
         d.output_checkpoint_sha256,stage,
         policy=(("NATIVE_FIRST_CONDITIONAL_REALIZATION_V1" if joint_realization else POLICY)

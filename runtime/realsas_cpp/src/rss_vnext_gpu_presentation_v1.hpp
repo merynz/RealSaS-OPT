@@ -80,7 +80,16 @@ inline GLuint compile_program(){
 }
 struct Metrics {
     double bin_ms{},upload_ms{},dispatch_readback_ms{},ink_ms{},total_ms{};
-    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{};
+    std::size_t static_texel_bytes{},tile_references{},dynamic_bytes{},readback_bytes{};
+};
+// Borrowed texture handles: same current GL context, valid until next
+// dispatch/resize/destruction. Rows retain the CPU image's top-down order;
+// a display quad should use the corresponding Y orientation. Straight alpha.
+struct ResidentFrame {
+    GLuint rgba{},unknown{};
+    std::uint32_t width{},height{};
+    std::uint64_t generation{};
+    const void* owner{};
 };
 inline std::uint32_t pack(const std::vector<std::uint8_t>& rgba,std::size_t p){
     return std::uint32_t(rgba[4*p])|(std::uint32_t(rgba[4*p+1])<<8)|
@@ -92,12 +101,17 @@ class Session {
     std::array<std::size_t,6> capacities_{};
     std::size_t max_block_{},static_bytes_{};
     bool opaque_only_{true};
+    std::array<GLuint,2> images_{};
+    std::uint32_t image_width_{},image_height_{};
+    std::uint64_t generation_{};
+    bool published_{false};
     std::vector<std::array<std::uint32_t,3>> faces_;
     std::vector<std::array<float,4>> data_;
     std::string mesh_hash_;
     static constexpr std::size_t kTexBudget=128u*1024u*1024u;
     static constexpr std::size_t kRefBudget=16u*1024u*1024u;
     void release() noexcept{
+        glDeleteTextures(static_cast<GLsizei>(images_.size()),images_.data());
         glDeleteBuffers(static_cast<GLsizei>(buffers_.size()),buffers_.data());
         if(program_)glDeleteProgram(program_);
     }
@@ -114,6 +128,26 @@ class Session {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,buffers_[i]);
         check_gl("upload");
     }
+    void ensure_images(std::uint32_t width,std::uint32_t height){
+        if(image_width_==width&&image_height_==height)return;
+        image_width_=image_height_=0;
+        glDeleteTextures(2,images_.data());
+        images_.fill(0);
+        glGenTextures(2,images_.data());
+        GLint previous=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
+        for(unsigned i=0;i<2;++i){
+            glBindTexture(GL_TEXTURE_2D,images_[i]);
+            glTexStorage2D(GL_TEXTURE_2D,1,i==0?GL_RGBA8:GL_R8UI,width,height);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        }
+        glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(previous));
+        check_gl("resident allocation");
+        image_width_=width;image_height_=height;
+    }
     void uniform(const char* name,unsigned value){
         auto loc=glGetUniformLocation(program_,name);
         if(loc<0)throw std::runtime_error("RSS_GPU_UNIFORM");
@@ -127,12 +161,13 @@ public:
         faces_(faces),mesh_hash_(texture.mesh_hash){
         if(faces.empty()||faces.size()>32768||texture.faces!=faces.size())
             throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
-        GLint major=0,minor=0,bindings=0,compute_blocks=0;GLint64 block=0;
+        GLint major=0,minor=0,bindings=0,compute_blocks=0,images=0;GLint64 block=0;
         glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);
         glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS,&bindings);
         glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS,&compute_blocks);
         glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&block);
-        if(major<4||(major==4&&minor<3)||bindings<6||compute_blocks<6||block<1)
+        glGetIntegerv(GL_MAX_COMPUTE_IMAGE_UNIFORMS,&images);
+        if(major<4||(major==4&&minor<3)||bindings<6||compute_blocks<6||images<2||block<1)
             throw std::runtime_error("RSS_GPU_GL43_CAPABILITY");
         max_block_=static_cast<std::size_t>(block);
         const auto* name=glGetString(GL_RENDERER);
@@ -182,11 +217,15 @@ public:
     Session(const Session&)=delete;
     Session& operator=(const Session&)=delete;
     ~Session(){release();}
-    rss_illustration_v1::DisplayImage render(
+    ResidentFrame dispatch_resident(
         const graphics_v1::State& graphics,const std::vector<rss_uv_v1::Projected>& pose,
         std::uint32_t width,std::uint32_t height,std::uint32_t view,
         const rss_illustration_v1::Policy& policy,Metrics& metrics){
         const auto start=Clock::now();
+        published_=false;
+        ++generation_;
+        if(policy.exterior_ink_px)
+            throw std::runtime_error("RSS_GPU_RESIDENT_INK_NOT_SUPPORTED");
         if(graphics.canonical_mesh_binding_hash!=mesh_hash_||
            graphics.face_fragment_index.size()!=faces_.size()||view>=graphics.views.size()||
            !width||!height||width>2048||height>2048||pose.empty()||pose.size()>65536||
@@ -235,35 +274,92 @@ public:
         }
         const auto binned=Clock::now();
         const std::size_t pixels=static_cast<std::size_t>(width)*height;
-        std::vector<std::array<std::uint32_t,2>> result(pixels);
+        ensure_images(width,height);
         upload(0,data_.data(),data_.size()*sizeof(data_[0]),GL_DYNAMIC_DRAW);
         upload(3,ranges.data(),ranges.size()*sizeof(ranges[0]),GL_DYNAMIC_DRAW);
         upload(4,indices.data(),indices.size()*4,GL_DYNAMIC_DRAW);
-        upload(5,nullptr,result.size()*sizeof(result[0]),GL_DYNAMIC_READ);
+        const std::uint32_t clear_status=0;
+        upload(5,&clear_status,sizeof(clear_status),GL_DYNAMIC_READ);
+        glBindImageTexture(0,images_[0],0,GL_FALSE,0,GL_WRITE_ONLY,GL_RGBA8);
+        glBindImageTexture(1,images_[1],0,GL_FALSE,0,GL_WRITE_ONLY,GL_R8UI);
         glUseProgram(program_);
         uniform("width",width);uniform("height",height);uniform("tiles_x",tx);
         uniform("axis_samples",policy.samples_per_axis);
         uniform("preserve_source",policy.preserve_virtual_source?1u:0u);
         uniform("opaque_only",opaque_only_?1u:0u);
         const auto uploaded=Clock::now();
-        glDispatchCompute(tx,ty,1);glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        glDispatchCompute(tx,ty,1);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL_TEXTURE_FETCH_BARRIER_BIT|
+                        GL_TEXTURE_UPDATE_BARRIER_BIT|GL_BUFFER_UPDATE_BARRIER_BIT);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffers_[5]);
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,result.size()*sizeof(result[0]),result.data());
-        check_gl("dispatch/readback");
-        const auto readback=Clock::now();
-        rss_illustration_v1::DisplayImage image{width,height,
-            std::vector<std::uint8_t>(4*pixels),std::vector<std::uint8_t>(pixels)};
-        for(std::size_t p=0;p<pixels;++p){
-            if(result[p][1]&2u)throw std::runtime_error("RSS_GPU_LAYER_OVERFLOW");
-            image.unknown[p]=result[p][1]&1u;
-            for(unsigned c=0;c<4;++c)image.rgba[4*p+c]=(result[p][0]>>(8*c))&255u;
-        }
-        rss_illustration_v1::apply_exterior_ink(image,policy);
+        std::uint32_t status=0;
+        // Four bytes, not a full frame. A synchronous safety gate remains.
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,sizeof(status),&status);
+        check_gl("resident dispatch/status");
+        if(status!=0u)throw std::runtime_error("RSS_GPU_LAYER_OVERFLOW");
         const auto end=Clock::now();
-        metrics={ms(start,binned),ms(binned,uploaded),ms(uploaded,readback),
-                 ms(readback,end),ms(start,end),static_bytes_,references,
+        metrics={ms(start,binned),ms(binned,uploaded),ms(uploaded,end),
+                 0.,ms(start,end),static_bytes_,references,
                  data_.size()*sizeof(data_[0])+ranges.size()*sizeof(ranges[0])+
-                 indices.size()*4+result.size()*sizeof(result[0])};
+                 indices.size()*4+pixels*5+sizeof(status),sizeof(status)};
+        published_=true;
+        return {images_[0],images_[1],width,height,generation_,this};
+    }
+    void validate_resident(const ResidentFrame& frame)const{
+        if(!published_||frame.owner!=this||frame.generation!=generation_||
+           frame.rgba!=images_[0]||frame.unknown!=images_[1]||
+           frame.width!=image_width_||frame.height!=image_height_)
+            throw std::runtime_error("RSS_GPU_RESIDENT_FRAME_EXPIRED");
+    }
+    // Explicit diagnostic/export boundary; not needed for display in the
+    // same GL context. No CPU pixel allocation in dispatch_resident.
+    rss_illustration_v1::DisplayImage readback(const ResidentFrame& frame,Metrics& metrics){
+        validate_resident(frame);
+        const auto start=Clock::now();
+        const std::size_t pixels=static_cast<std::size_t>(frame.width)*frame.height;
+        rss_illustration_v1::DisplayImage image{frame.width,frame.height,
+            std::vector<std::uint8_t>(4*pixels),std::vector<std::uint8_t>(pixels)};
+        GLint previous=0,pbo=0,alignment=0,row_length=0,skip_rows=0,skip_pixels=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pbo);
+        glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);
+        glGetIntegerv(GL_PACK_ROW_LENGTH,&row_length);
+        glGetIntegerv(GL_PACK_SKIP_ROWS,&skip_rows);
+        glGetIntegerv(GL_PACK_SKIP_PIXELS,&skip_pixels);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
+        glPixelStorei(GL_PACK_ALIGNMENT,1);
+        glPixelStorei(GL_PACK_ROW_LENGTH,0);
+        glPixelStorei(GL_PACK_SKIP_ROWS,0);
+        glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+        glBindTexture(GL_TEXTURE_2D,frame.rgba);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+        glBindTexture(GL_TEXTURE_2D,frame.unknown);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RED_INTEGER,GL_UNSIGNED_BYTE,image.unknown.data());
+        glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(previous));
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,static_cast<GLuint>(pbo));
+        glPixelStorei(GL_PACK_ALIGNMENT,alignment);
+        glPixelStorei(GL_PACK_ROW_LENGTH,row_length);
+        glPixelStorei(GL_PACK_SKIP_ROWS,skip_rows);
+        glPixelStorei(GL_PACK_SKIP_PIXELS,skip_pixels);
+        check_gl("explicit image readback");
+        const auto elapsed=ms(start,Clock::now());
+        metrics.dispatch_readback_ms+=elapsed;
+        metrics.total_ms+=elapsed;
+        metrics.readback_bytes+=5*pixels;
+        return image;
+    }
+    rss_illustration_v1::DisplayImage render(
+        const graphics_v1::State& graphics,const std::vector<rss_uv_v1::Projected>& pose,
+        std::uint32_t width,std::uint32_t height,std::uint32_t view,
+        const rss_illustration_v1::Policy& policy,Metrics& metrics){
+        if(policy.exterior_ink_px>4)throw std::runtime_error("RSS_GPU_DISPLAY_DOMAIN");
+        auto compute=policy;compute.exterior_ink_px=0;
+        const auto frame=dispatch_resident(graphics,pose,width,height,view,compute,metrics);
+        auto image=readback(frame,metrics);
+        const auto start=Clock::now();
+        rss_illustration_v1::apply_exterior_ink(image,policy);
+        metrics.ink_ms=ms(start,Clock::now());
+        metrics.total_ms+=metrics.ink_ms;
         return image;
     }
 };

@@ -22,7 +22,7 @@ from .mechanics_control_solver_v1 import (
     DeformedMeshIRV1,
     MechanicsPoseIRV1,
     deform_mesh_lbs_v1,
-    solve_control_pose_v1,
+    solve_control_pose_v1, prepare_articulation_graph_v1,
     control_world_transforms_v1,
 )
 from .canonical_mesh_ir_v1 import CanonicalMeshIR, validate_canonical_mesh_domain_v1
@@ -266,6 +266,7 @@ class ControllablePuppetSessionV1:
         }
         self.selected: PuppetPickV1 | None = None
         self._controls = {c.canonical_control_id: c for c in bundle.rig.controls}
+        self._prepared_articulation = prepare_articulation_graph_v1(bundle.rig)
         self._binding = {x.attachment_id: x for x in bundle.selection_bindings}
         self._mechanics_solver_mode = "FABRIK_V1"
         self._pinned_contact_control_ids: tuple[str, ...] = ()
@@ -820,6 +821,7 @@ class ControllablePuppetSessionV1:
         else:
             pose = solve_control_pose_v1(
                 self.bundle.rig, tuple(self.control_states.values()),
+                prepared_articulation=self._prepared_articulation,
             )
             deform = deform_mesh_lbs_v1(
                 self.bundle.mesh, self.bundle.rig, self.bundle.skin, pose,

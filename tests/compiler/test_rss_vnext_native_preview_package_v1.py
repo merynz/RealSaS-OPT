@@ -620,3 +620,107 @@ def test_browser_wasm_preview_matches_native_reference(tmp_path,paged,eight_way)
                     np.frombuffer(prefix.with_suffix(".rgba").read_bytes(),np.uint8).astype(int),
                     np.frombuffer(rgba.read_bytes(),np.uint8).astype(int),atol=1,rtol=0)
                 assert prefix.with_suffix(".unknown").read_bytes()==unknown.read_bytes()
+
+
+def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tmp_path):
+    import os
+    import shutil
+    import threading
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
+    if os.environ.get("RSS_BROWSER_WEBGPU_TEST")!="1":
+        pytest.skip("explicit Chromium WebGPU conformance required")
+    from playwright.sync_api import sync_playwright
+    wasm=Path(os.environ["RSS_BROWSER_WASM_MODULE"]).resolve()
+    archive,_,*_= _compiled_preview_fixture(tmp_path,paged=True,eight_way=True)
+    exe=_build_player(tmp_path)
+    site=tmp_path/"site"
+    shutil.copytree(ROOT/"product/busted_site",site)
+    dest=site/"static/wasm";dest.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(wasm,dest/"rss_preview_v1.mjs")
+    shutil.copy2(wasm.with_suffix(".wasm"),dest/"rss_preview_v1.wasm")
+    shutil.copy2(archive,site/"fixture.rss")
+    (site/"gpu-test.html").write_text("<!doctype html><title>GPU conformance</title>",encoding="utf-8")
+    server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(site)))
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    origin=f"http://127.0.0.1:{server.server_port}"
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch(headless=True,args=[
+                "--enable-unsafe-webgpu","--enable-unsafe-swiftshader",
+                "--use-angle=swiftshader","--use-vulkan=swiftshader",
+                "--enable-features=Vulkan","--use-webgpu-adapter=swiftshader"])
+            page=browser.new_page(viewport={"width":1280,"height":900})
+            page.goto(origin+"/gpu-test.html")
+            results=page.evaluate("""async () => {
+              const {default:factory}=await import('/static/wasm/rss_preview_v1.mjs');
+              // Emscripten worker build is imported in a module worker for the
+              // real panel below; the direct diagnostic runs there as well.
+              const raw=await (await fetch('/fixture.rss')).arrayBuffer();
+              const source=\`
+                import factory from '/static/wasm/rss_preview_v1.mjs';
+                import {RSSWebGPUPreviewV1} from '/static/js/rss_webgpu_preview_v1.js';
+                self.onmessage=async ({data:raw})=>{
+                  try{
+                    const m=await factory({locateFile:n=>location.origin+'/static/wasm/'+n});
+                    const ptr=m._malloc(raw.byteLength);m.HEAPU8.set(new Uint8Array(raw),ptr);
+                    if(!m._rss_browser_open(ptr,raw.byteLength))throw Error(m.UTF8ToString(m._rss_browser_error()));
+                    m._free(ptr);
+                    const gpu=await RSSWebGPUPreviewV1.create(m,null);
+                    const results=[];
+                    for(const frame of [0,1])for(const view of [0,7]){
+                      const metrics=await gpu.render(frame,view);
+                      const pixels=await gpu.diagnosticReadback();
+                      results.push({frame,view,metrics,rgba:Array.from(pixels.rgba),unknown:Array.from(pixels.unknown)});
+                    }
+                    let refused=false;
+                    try{await gpu.render(999,0)}catch(e){refused=true}
+                    if(!refused)throw Error('invalid GPU frame accepted');
+                    let stale=false;
+                    try{await gpu.diagnosticReadback()}catch(e){stale=true}
+                    if(!stale)throw Error('stale GPU frame accepted');
+                    gpu.destroy();m._rss_browser_close();postMessage({results});
+                  }catch(e){postMessage({error:String(e.stack||e)})}
+                };
+              \`;
+              const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+              // Blob worker imports use absolute HTTP URLs, not blob-relative paths.
+              const script=source.replaceAll("from '/","from '"+location.origin+"/").replace("location.origin+'/static/wasm/'","'"+location.origin+"/static/wasm/'");
+              const u=URL.createObjectURL(new Blob([script],{type:'text/javascript'}));
+              try{return await new Promise((resolve,reject)=>{
+                const worker=new Worker(u,{type:'module'});
+                worker.onmessage=({data})=>{worker.terminate();data.error?reject(Error(data.error)):resolve(data.results)};
+                worker.onerror=e=>{worker.terminate();reject(Error(e.message))};
+                worker.postMessage(raw,[raw]);
+              })}finally{URL.revokeObjectURL(url);URL.revokeObjectURL(u)}
+            }""")
+            assert len(results)==4
+            for row in results:
+                rgba=tmp_path/"gpu-native-reference.rgba"
+                unknown=tmp_path/"gpu-native-reference.unknown"
+                subprocess.run([str(exe),"--rss",str(archive),str(row["frame"]),str(row["view"]),
+                    "-1",str(rgba),"--presentation=source",f"--unknown-mask={unknown}"],
+                    check=True,capture_output=True)
+                np.testing.assert_allclose(np.asarray(row["rgba"],dtype=int),
+                    np.frombuffer(rgba.read_bytes(),np.uint8).astype(int),atol=1,rtol=0)
+                assert bytes(row["unknown"])==unknown.read_bytes()
+                assert row["metrics"]["readbackBytes"]==4
+                assert row["metrics"]["poseBytes"]>0 and row["metrics"]["staticBytes"]>0
+            # Actual Studio entry point, worker and GPU canvas; not just a
+            # headless shader test. The backend is explicitly opt-in.
+            page.goto(origin+"/studio.html",wait_until="domcontentloaded")
+            page.locator("#rssPreviewWelcomeOpen").click()
+            page.locator("#rssPreviewBackend").select_option("webgpu")
+            page.locator("#rssPreviewFile").set_input_files(str(archive))
+            page.wait_for_function("document.querySelector('#rssPreviewStatus').textContent.includes('WebGPU candidate ·')",timeout=60000)
+            assert page.locator("#rssPreviewGPUCanvas").is_visible()
+            assert page.locator("#rssPreviewInk").is_disabled()
+            page.locator("#rssPreviewView").select_option("7")
+            page.wait_for_function("!document.querySelector('#rssPreviewGPUCanvas').hidden",timeout=60000)
+            page.locator("#rssPreviewShowMask").check()
+            page.wait_for_function("!document.querySelector('#rssPreviewGPUCanvas').hidden",timeout=60000)
+            page.locator("#rssPreviewClose").click()
+            assert not page.locator("#rssPreviewDialog").is_visible()
+            browser.close()
+    finally:
+        server.shutdown();server.server_close();thread.join(timeout=3)

@@ -94,8 +94,13 @@ def test_posed_mstar_raster_backpropagates_to_geometry_and_graphics(
     assert bool(torch.any(model.graphics[-1].weight.grad.abs() > 0))
 
 
-def _admitted_case(monkeypatch):
+def _admitted_case(monkeypatch, *, material=False):
     model, batch, state, rest, faces, cameras = _pose_case(monkeypatch)
+    if material:
+        model.cfg=replace(model.cfg,surface_material_opacity_enabled=True)
+        model.graphics_material_opacity=torch.nn.Linear(state.local_features.shape[-1],1)
+        torch.nn.init.zeros_(model.graphics_material_opacity.weight)
+        torch.nn.init.zeros_(model.graphics_material_opacity.bias)
     num_pixels = 16 * 16
     target = NativeMstarPoseRasterTargetV1(
         pose_index=0, cameras=cameras,
@@ -399,3 +404,43 @@ def test_admitted_multi_pose_group_reuses_canonical_field_and_keeps_each_pose_bo
     with pytest.raises(ValueError,match="SOURCE_RECEIPT_DRIFT"):
         run(t=(target,replace(other,rgb_white=other.rgb_white*.5)),
             keys=("valid-pose-raster","second"),reg=reg,p=p,n=n)
+
+
+def test_qualified_material_hits_have_separate_opacity_and_composite_gradients(monkeypatch):
+    from models.rss_vnext.surface_material_opacity_v1 import (
+        SourceMaterialHitTeacherV1,composite_material_hits_v1)
+    rgb=torch.tensor([[[[1.,0.,0.],[0.,0.,1.]]]])
+    alpha=torch.tensor([[[.5,1.]]],requires_grad=True)
+    valid=torch.ones(1,1,2,dtype=torch.bool)
+    white,coverage=composite_material_hits_v1(rgb,alpha,valid)
+    torch.testing.assert_close(white,torch.tensor([[[.5,0.,.5]]]))
+    torch.testing.assert_close(coverage,torch.ones(1,1,1))
+    white[...,0].sum().backward()
+    assert alpha.grad[0,0,0].item()>0
+    # Explicit independently admitted source material sample data is loss-only.
+    run,target,registry,native,mesh=_admitted_case(monkeypatch,material=True)
+    teacher=SourceMaterialHitTeacherV1(
+        rest_xyz=mesh.rest_vertices_iris.detach()[:,:2].reshape(1,1,2,3),
+        depth=torch.tensor([[[1.,2.]]]),rgb=rgb,opacity=alpha.detach(),
+        valid=valid,qualified=torch.ones(1,1,dtype=torch.bool),
+        rgb_white=white.detach(),alpha=coverage.detach(),
+        source_material_binding_sha256="a"*64)
+    t=replace(target,material_hit_teacher=teacher)
+    reg={"valid-pose-raster":{**registry["valid-pose-raster"],
+                             **teacher.receipt_fields(source_surface_tensor_sha256)}}
+    w=NativeMstarPoseRasterWeightsV1(material_hits=.5)
+    loss,parts,pixels=run(t=t,reg=reg,weights=w)
+    assert pixels==256 and parts["material_hits"].item()>0
+    torch.testing.assert_close(loss,parts["rgb"]+parts["alpha"]+.5*parts["material_hits"])
+    loss.backward()
+    assert mesh.rest_vertices_iris.grad is not None
+    with pytest.raises(ValueError,match="MATERIAL_HIT_RECEIPT_DRIFT"):
+        run(t=t,weights=w)
+    with pytest.raises(ValueError,match="EXPLICIT_POLICY_REQUIRED"):
+        run(t=t,reg=reg)
+    with pytest.raises(ValueError,match="SOURCE_COMPOSITE_DRIFT"):
+        run(t=replace(t,material_hit_teacher=replace(teacher,rgb_white=white.detach()*0)),
+            reg=reg,weights=w)
+    with pytest.raises(ValueError,match="DEPTH_ORDER"):
+        run(t=replace(t,material_hit_teacher=replace(teacher,depth=torch.tensor([[[2.,1.]]]))),
+            reg=reg,weights=w)

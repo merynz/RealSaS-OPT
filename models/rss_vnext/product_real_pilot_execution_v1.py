@@ -336,7 +336,7 @@ def run_source_qualified_pilot_updates_v1(
     if manifest is None or manifest!=cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_PILOT_TRAINER_MANIFEST_IDENTITY_DRIFT")
     # A subset or caller-invented TRAIN record is not proof of membership in
-    # the user's exact sealed 300–400 asset cohort. Reconstruct its immutable
+    # the user's exact sealed cohort. Reconstruct its immutable
     # identity from ALL split entries before allowing a single optimizer step.
     if (
         not isinstance(source_index, Mapping) or not source_index
@@ -390,6 +390,9 @@ def run_source_qualified_pilot_updates_v1(
             raise RuntimeError("RSS_VNEXT_PILOT_TRAIN_NONFINITE_LOSS")
         report={"source_id":envelope.source_id,"step":step,"total_loss":value}
         recovery=getattr(result,"component_recovery_reason","")
+        if getattr(trainer,"research_native_premesh",False):
+            report.update(research_only=True,extraction_attempted=False,
+                          product_stage_completion_allowed=False)
         if recovery:
             report["component_recovery_reason"]=recovery
             report["indexed_mstar_loss_available"]=False

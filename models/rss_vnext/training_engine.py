@@ -604,6 +604,7 @@ class RSSvNextStructuralTrainer:
         research_native_premesh_cohort=None,
         research_native_premesh_source_index=None,
         research_native_premesh_joint: bool = False,
+        research_native_premesh_visual: bool = False,
         product_hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
@@ -625,6 +626,9 @@ class RSSvNextStructuralTrainer:
         if type(research_native_premesh_joint) is not bool or (research_native_premesh_joint and not self.research_native_premesh):
             raise ValueError("RSS_VNEXT_NATIVE_FIRST_RESEARCH_COHORT_REQUIRED")
         self.research_native_premesh_joint=research_native_premesh_joint
+        if type(research_native_premesh_visual) is not bool or (research_native_premesh_visual and not self.research_native_premesh):
+            raise ValueError("RSS_VNEXT_NATIVE_FIRST_VISUAL_RESEARCH_COHORT_REQUIRED")
+        self.research_native_premesh_visual=research_native_premesh_visual
         self._research_premesh_train_assets = frozenset()
         self._research_premesh_val_assets = frozenset()
         if self.research_native_premesh:
@@ -645,15 +649,19 @@ class RSSvNextStructuralTrainer:
                 or not allow_sparse_qualified_source_batches
                 or product_axis_mira_weights.source_r3_skin<=0
                 or product_curriculum.stage!="AXIS_MIRA_MSTAR_BINDING"
-                or component_udf_weight<=0 or any(asdict(product_semantic_weights).values())
-                or any(v!=0 for v in (product_graphics_rgb_weight,product_joint_ray_weight,
-                    product_anchor_face_weight,product_mstar_pose_raster_weight,
+                or component_udf_weight<=0
+                or any(v!=0 for v in (product_anchor_face_weight,product_mstar_pose_raster_weight,
                     product_native_layer_clearance_weight,product_native_control_intervention_weight,
                     product_open_pin_vertex_weight))
                 or product_seeded_owner_policy is None or phase_contract is not None
                 or gradient_accumulation_steps!=1 or managed_sampler_seed is not None
                 or product_gradient_route_policy.enabled):
                 raise ValueError("RSS_VNEXT_PREMESH_RESEARCH_NOT_ADMITTED")
+            expected_visual=ProductSemanticWeightsV1(patch_axes=.5,surface_roles=1.) if self.research_native_premesh_visual else ProductSemanticWeightsV1()
+            expected_rgb=1. if self.research_native_premesh_visual else 0.
+            if (product_semantic_weights!=expected_visual or product_graphics_rgb_weight!=expected_rgb
+                or product_joint_ray_weight!=expected_rgb):
+                raise ValueError("RSS_VNEXT_NATIVE_FIRST_VISUAL_PROFILE_DRIFT")
             from .product_axis_mira_seeded_training_v1 import native_premesh_research_weights_v1
             research_weights,_=native_premesh_research_weights_v1(model.cfg,
                 native_skin_registry=trusted_native_skin_registry,
@@ -986,8 +994,10 @@ class RSSvNextStructuralTrainer:
                 not seeded_mode
                 or not trusted_humanoid_joint_owner_registry
                 or getattr(model,"humanoid_auxiliary_joint_owner",None) is None
-                or product_axis_mira_weights.chain_skin<=0
-                or not trusted_chain_teacher_registry
+                or (not self.research_native_premesh and (product_axis_mira_weights.chain_skin<=0
+                    or not trusted_chain_teacher_registry))
+                or (self.research_native_premesh and (product_axis_mira_weights.source_r3_skin<=0
+                    or not trusted_native_skin_registry))
                 or model.cfg.axis_mechanical_part_policy
                    !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
             ):
@@ -1314,7 +1324,9 @@ class RSSvNextStructuralTrainer:
             **({"research_native_premesh_policy":"COMPONENT_SOFT_QUADRATURE_PREMESH_V1",
                 "research_native_only_no_product_realization":not self.research_native_premesh_joint,
                 **({"research_native_first_policy":"NATIVE_FIRST_CONDITIONAL_REALIZATION_V1"}
-                   if self.research_native_premesh_joint else {})}
+                   if self.research_native_premesh_joint else {}),
+                **({"research_native_first_visual_policy":"NATIVE_SLR_RGB_RAY_V1"}
+                   if self.research_native_premesh_visual else {})}
                if self.research_native_premesh else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
@@ -3196,6 +3208,66 @@ class RSSvNextStructuralTrainer:
             hybrid_open_candidate_product_qualified=False,
         )
 
+    def _source_visual_objectives_v1(self,batch,state,teacher):
+        """Shared source-admitted visual readouts; never requires M*."""
+        rgb_loss,n_rgb=product_source_graphics_loss_v1(
+            model=self.model,state=state,
+            source_rgb=batch.source_graphics_rgb_target,
+            source_directions=batch.source_graphics_view_directions,
+            source_mask=batch.source_graphics_rgb_mask,
+            admission_key=batch.source_graphics_rgb_admission_key,
+            receipt_registry=self.trusted_graphics_rgb_registry,
+            dataset_manifest_sha256=self.dataset_manifest_sha256,
+            source_qualification_key=batch.source_qualification_key,
+            source_asset_sha256=teacher.source_asset_sha256,
+            original_rgba=batch.rgba,
+            original_cameras=batch.camera_features,
+            generated_source_binding_sha256=batch.product_source_binding_sha256,
+            generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+            tensor_digest=source_surface_tensor_sha256,
+        )
+        ray_loss,n_rays,ray_parts=product_source_joint_ray_loss_v1(
+            model=self.model,state=state,
+            ray_xyz=batch.realsas_joint_ray_xyz,
+            ray_delta=batch.realsas_joint_ray_delta,
+            ray_depth=batch.realsas_joint_ray_depth,
+            ray_direction=batch.realsas_joint_ray_direction,
+            keep_roles=batch.realsas_joint_keep_roles,
+            target=batch.realsas_joint_target,
+            admission_key=batch.realsas_joint_teacher_admission_key,
+            receipt_registry=self.trusted_realsas_joint_scene_registry,
+            dataset_manifest_sha256=self.dataset_manifest_sha256,
+            source_qualification_key=batch.source_qualification_key,
+            source_asset_sha256=teacher.source_asset_sha256,
+            original_rgba=batch.rgba,
+            original_cameras=batch.camera_features,
+            generated_source_binding_sha256=batch.product_source_binding_sha256,
+            generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+            tensor_digest=source_surface_tensor_sha256,
+        )
+        if (rgb_loss is not None and self.product_graphics_rgb_weight<=0
+            or ray_loss is not None and self.product_joint_ray_weight<=0):
+            raise ValueError("RSS_VNEXT_PRODUCT_GRAPHICS_SUPERVISION_NOT_ENABLED")
+        if (
+            (self.product_graphics_rgb_weight>0
+             or self.product_joint_ray_weight>0)
+            and rgb_loss is None and ray_loss is None
+            and not self.allow_sparse_qualified_source_batches
+        ):
+            raise ValueError("RSS_VNEXT_PRODUCT_GRAPHICS_ENABLED_NO_SOURCE_TRUTH")
+        semantic=product_source_semantic_objective_v1(
+            model=self.model,state=state,batch=batch,
+            weights=self.product_semantic_weights,
+            manifest_sha256=self.dataset_manifest_sha256,
+            trusted_patch_registry=self.trusted_semantic_patch_registry,
+            trusted_role_registry=self.trusted_surface_role_registry,
+            trusted_region_registry=self.trusted_region_pair_registry,
+            trusted_typed_registry=self.trusted_typed_relation_registry,
+            tensor_digest=source_surface_tensor_sha256,
+            allow_absent_qualified_targets=self.allow_sparse_qualified_source_batches,
+        )
+        return semantic,rgb_loss,n_rgb,ray_loss,n_rays,ray_parts
+
     def _objective_native_premesh_research_v1(self,batch,state,teacher,driver,component):
         """Execute admitted native mechanics BEFORE any student extraction.
 
@@ -3258,10 +3330,38 @@ class RSSvNextStructuralTrainer:
             axis_rig_skin_loss=axis_mira.axis,eligible_axis_sequences=1,
             hybrid_open_candidate_product_qualified=False,
         )
+        if self.research_native_premesh_visual:
+            self._add_native_first_visual_v1(result,batch,state,teacher)
         if self.research_native_premesh_joint:
             return self._add_native_first_realization_v1(
                 result,batch,state,teacher,driver,component,axis_mira,axis_weights)
         return result
+
+    def _add_native_first_visual_v1(self,result,batch,state,teacher):
+        """Validate and consume SLR/RGB/ray truth before any geometric abstention."""
+        semantic,rgb,n_rgb,ray,n_rays,ray_parts=self._source_visual_objectives_v1(batch,state,teacher)
+        from .native_first_visual_v1 import add_native_visual_losses_v1
+        result.total_loss=add_native_visual_losses_v1(
+            native_total=result.total_loss,semantic=semantic.total,rgb=rgb,ray=ray,
+            rgb_weight=self.product_graphics_rgb_weight,ray_weight=self.product_joint_ray_weight)
+        result.source_semantic_loss=semantic.patch
+        result.semantic_risk_loss=semantic.patch_risk
+        result.eligible_semantic_patch_labels=semantic.patch_axes_count
+        result.product_semantic_loss=semantic.total
+        result.product_semantic_loss_parts={k:v for k,v in (
+            ("patch",semantic.patch),("patch_risk",semantic.patch_risk),("roles",semantic.roles),
+            ("region",semantic.region),("typed",semantic.typed)) if v is not None}
+        result.surface_role_loss=semantic.roles
+        result.region_pair_loss=semantic.region
+        result.typed_relation_loss=semantic.typed
+        result.eligible_surface_role_points=semantic.role_count
+        result.eligible_region_pairs=semantic.region_count
+        result.eligible_typed_relation_channels=semantic.typed_counts
+        result.graphics_source_rgb_loss=rgb
+        result.eligible_graphics_source_rgb_queries=n_rgb
+        result.realsas_joint_slrm_loss=ray
+        result.eligible_realsas_joint_rays=n_rays
+        result.product_graphics_joint_loss_parts=ray_parts
 
     def _add_native_first_realization_v1(self,result,batch,state,teacher,driver,component,axis_mira,axis_weights):
         """One H, one native AXIS/R3 result, conditional indexed TESSA + QMAS.
@@ -4280,62 +4380,7 @@ class RSSvNextStructuralTrainer:
                 ) else None
             )
         )
-        rgb_loss,n_rgb=product_source_graphics_loss_v1(
-            model=self.model,state=state,
-            source_rgb=batch.source_graphics_rgb_target,
-            source_directions=batch.source_graphics_view_directions,
-            source_mask=batch.source_graphics_rgb_mask,
-            admission_key=batch.source_graphics_rgb_admission_key,
-            receipt_registry=self.trusted_graphics_rgb_registry,
-            dataset_manifest_sha256=self.dataset_manifest_sha256,
-            source_qualification_key=batch.source_qualification_key,
-            source_asset_sha256=teacher.source_asset_sha256,
-            original_rgba=batch.rgba,
-            original_cameras=batch.camera_features,
-            generated_source_binding_sha256=batch.product_source_binding_sha256,
-            generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
-            tensor_digest=source_surface_tensor_sha256,
-        )
-        ray_loss,n_rays,ray_parts=product_source_joint_ray_loss_v1(
-            model=self.model,state=state,
-            ray_xyz=batch.realsas_joint_ray_xyz,
-            ray_delta=batch.realsas_joint_ray_delta,
-            ray_depth=batch.realsas_joint_ray_depth,
-            ray_direction=batch.realsas_joint_ray_direction,
-            keep_roles=batch.realsas_joint_keep_roles,
-            target=batch.realsas_joint_target,
-            admission_key=batch.realsas_joint_teacher_admission_key,
-            receipt_registry=self.trusted_realsas_joint_scene_registry,
-            dataset_manifest_sha256=self.dataset_manifest_sha256,
-            source_qualification_key=batch.source_qualification_key,
-            source_asset_sha256=teacher.source_asset_sha256,
-            original_rgba=batch.rgba,
-            original_cameras=batch.camera_features,
-            generated_source_binding_sha256=batch.product_source_binding_sha256,
-            generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
-            tensor_digest=source_surface_tensor_sha256,
-        )
-        if (rgb_loss is not None and self.product_graphics_rgb_weight<=0
-            or ray_loss is not None and self.product_joint_ray_weight<=0):
-            raise ValueError("RSS_VNEXT_PRODUCT_GRAPHICS_SUPERVISION_NOT_ENABLED")
-        if (
-            (self.product_graphics_rgb_weight>0
-             or self.product_joint_ray_weight>0)
-            and rgb_loss is None and ray_loss is None
-            and not self.allow_sparse_qualified_source_batches
-        ):
-            raise ValueError("RSS_VNEXT_PRODUCT_GRAPHICS_ENABLED_NO_SOURCE_TRUTH")
-        semantic=product_source_semantic_objective_v1(
-            model=self.model,state=state,batch=batch,
-            weights=self.product_semantic_weights,
-            manifest_sha256=self.dataset_manifest_sha256,
-            trusted_patch_registry=self.trusted_semantic_patch_registry,
-            trusted_role_registry=self.trusted_surface_role_registry,
-            trusted_region_registry=self.trusted_region_pair_registry,
-            trusted_typed_registry=self.trusted_typed_relation_registry,
-            tensor_digest=source_surface_tensor_sha256,
-            allow_absent_qualified_targets=self.allow_sparse_qualified_source_batches,
-        )
+        semantic,rgb_loss,n_rgb,ray_loss,n_rays,ray_parts=self._source_visual_objectives_v1(batch,state,teacher)
         joint_total = losses["total"] + (
             self.component_udf_weight * component["total"]
             if component is not None else losses["total"].new_zeros(())
@@ -4758,6 +4803,15 @@ class RSSvNextStructuralTrainer:
                     "MIRA":"mira.spatial_decoder."}
             if indexed:
                 owners["TESSA"]="tessa_seeded_head."
+            if result.source_semantic_loss is not None:
+                owners["SEMANTIC_PATCH"]="early_semantics."
+            if result.surface_role_loss is not None:
+                owners["SEMANTIC_ROLE"]="presentation_role_head."
+            if result.graphics_source_rgb_loss is not None:
+                owners.update(GRAPHICS="graphics.",SOURCE_RGB_VIEW_CORE="constructed_view_renderer.core.",
+                              SOURCE_RGB_VIEW_HEAD="constructed_view_renderer.rgb.")
+            if result.realsas_joint_slrm_loss is not None:
+                owners["GRAPHICS"]="graphics."
             for name,prefix in owners.items():
                 gradients=[p.grad for k,p in self.model.named_parameters()
                            if k.startswith(prefix) and p.requires_grad and p.grad is not None]
@@ -4984,6 +5038,7 @@ class RSSvNextStructuralTrainer:
             "stage": self.product_curriculum.stage,
             **({"research_native_premesh_only":not self.research_native_premesh_joint,
                 "research_native_first_joint":self.research_native_premesh_joint,
+                "research_native_first_visual":self.research_native_premesh_visual,
                 "indexed_realization_deferred":not self.research_native_premesh_joint,
                 "indexed_realization_conditional":self.research_native_premesh_joint,
                 "product_stage_completion_allowed":False}

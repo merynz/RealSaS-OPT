@@ -88,6 +88,7 @@ class BustedApplication(LivingCompileApplication):
     workspace_root: Path | None = None
     public_origin: str = ""
     public_mode: bool = False
+    native_mechanics_preview: object | None = None
 
     @classmethod
     def default(cls) -> "BustedApplication":
@@ -107,7 +108,12 @@ class BustedApplication(LivingCompileApplication):
                 or origin.username or origin.password
             ):
                 raise LivingCompileError("BUSTED_PUBLIC_ORIGIN_INVALID")
-        return cls(Path(__file__).resolve().parent, workspace_root, public_origin, public_mode)
+        live = None
+        live_root = os.environ.get("BUSTED_LOCAL_NATIVE_PREVIEW_ROOT", "").strip()
+        if live_root and not public_mode:
+            from .native_mechanics_preview_v1 import NativeMechanicsPreviewV1
+            live = NativeMechanicsPreviewV1(Path(live_root))
+        return cls(Path(__file__).resolve().parent, workspace_root, public_origin, public_mode, live)
 
     def _bound_bundle(self, value: str | None) -> str:
         if not isinstance(value, str) or not _WORKSPACE_ID.fullmatch(value):
@@ -153,6 +159,10 @@ class BustedApplication(LivingCompileApplication):
         self, method: str, target: str, body: Json | None = None
     ) -> tuple[int, Json | bytes, str]:
         parsed = urlsplit(target)
+        if parsed.path.startswith("/api/native-mechanics-preview/"):
+            if self.public_mode or self.native_mechanics_preview is None or method != "POST":
+                raise LivingCompileError("RSS_LIVE_PREVIEW_LOCAL_ONLY")
+            return self.native_mechanics_preview.dispatch(parsed.path,body)
         # Source of the 91-file frontend is main: no preview branch is required
         # for the product server. This is the same BUSTED UI deployed on Pages.
         if method == "GET" and (

@@ -210,8 +210,8 @@ def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
         minimum=preview_uv_decoded_lower_bound_v1(preflight,
             generated=kwargs.get("generated_view_rgba") is not None,
             adaptive=adaptive_flat or adaptive_detail)
-        if minimum>MAX_NATIVE_BYTES:
-            raise RuntimeError(f"RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND:{minimum}>{MAX_NATIVE_BYTES}")
+        if minimum>MAX_PAGED_NATIVE_BYTES:
+            raise RuntimeError(f"RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND:{minimum}>{MAX_PAGED_NATIVE_BYTES}")
     plan,pages=compile_rss_vnext_uv_texture_pages_v1(
         mesh=mesh,source_rgb_candidates=source_rgb_candidates,
         tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,

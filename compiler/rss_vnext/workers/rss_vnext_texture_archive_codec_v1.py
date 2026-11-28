@@ -13,7 +13,8 @@ from hashlib import sha256
 MAGIC=b"RSUVR001"
 POLICY="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1"
 BLOCK=65536
-MAX_RAW=128*1024*1024
+MAX_RAW=128*1024*1024  # legacy raw and stored entry budget
+MAX_PAGED_DECODED=512*1024*1024  # compressed paged transport only
 RAW_MAGICS=(b"RSUVT001",b"RSUVT002",b"RSUVT003",b"RSUVP001")
 _RUN=re.compile(rb"(.)\1{3,}",re.DOTALL)
 KEYS=("texture_storage_policy","texture_decoded_bytes","texture_decoded_sha256")
@@ -53,8 +54,13 @@ def _unrle(data,expected):
 
 
 def encode_texture_archive_v1(raw:bytes)->bytes:
-    if type(raw) is not bytes or not 28<=len(raw)<=MAX_RAW or raw[:8] not in RAW_MAGICS:
+    if (type(raw) is not bytes or len(raw)<28 or raw[:8] not in RAW_MAGICS
+        or len(raw)>(MAX_PAGED_DECODED if raw[:8]==b"RSUVP001" else MAX_RAW)):
         raise RuntimeError("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN")
+    def raw_fallback():
+        if len(raw)>MAX_RAW:
+            raise RuntimeError("RSS_UV_ARCHIVE_CODEC_STORED_BUDGET")
+        return raw
     out=bytearray(MAGIC+struct.pack("<III",1,len(raw),(len(raw)+BLOCK-1)//BLOCK))
     for start in range(0,len(raw),BLOCK):
         chunk=raw[start:start+BLOCK]
@@ -65,9 +71,9 @@ def encode_texture_archive_v1(raw:bytes)->bytes:
         shuffled=b"".join(chunk[i::4] for i in range(4))
         rle=_rle(shuffled)
         if len(rle)<len(payload):mode,payload=2,rle
-        if len(out)+5+len(payload)>=len(raw):
+        if len(out)+5+len(payload)>=len(raw) or len(out)+5+len(payload)>MAX_RAW:
             # Future blocks cannot make the current output smaller.
-            return raw
+            return raw_fallback()
         out.extend(struct.pack("<BI",mode,len(payload)));out.extend(payload)
     return bytes(out)
 
@@ -79,7 +85,7 @@ def decode_texture_archive_v1(blob:bytes)->bytes:
     if blob[:8]!=MAGIC or len(blob)<20:
         raise RuntimeError("RSS_UV_ARCHIVE_CODEC_MAGIC")
     version,size,count=struct.unpack_from("<III",blob,8)
-    if (version!=1 or not 28<=size<=MAX_RAW or len(blob)>=size
+    if (version!=1 or not 28<=size<=MAX_PAGED_DECODED or len(blob)>=size
         or count!=(size+BLOCK-1)//BLOCK):
         raise RuntimeError("RSS_UV_ARCHIVE_CODEC_HEADER")
     out=bytearray();pos=20
@@ -99,6 +105,8 @@ def decode_texture_archive_v1(blob:bytes)->bytes:
                 restored[lane::4]=data[cursor:cursor+k];cursor+=k
             data=restored
         out.extend(data)
+        if len(out)>=8 and size>MAX_RAW and out[:8]!=b"RSUVP001":
+            raise RuntimeError("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN")
     if pos!=len(blob) or len(out)!=size or out[:8] not in RAW_MAGICS:
         raise RuntimeError("RSS_UV_ARCHIVE_CODEC_TRAILING_OR_INNER_MAGIC")
     return bytes(out)

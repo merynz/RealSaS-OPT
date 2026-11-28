@@ -7,6 +7,7 @@
 
 namespace realsas::rss_uv_archive_v1 {
 constexpr std::size_t kBlock=65536,kMaxRaw=128u*1024u*1024u;
+constexpr std::size_t kMaxPagedDecoded=512u*1024u*1024u;
 inline bool wrapped(const std::vector<std::uint8_t>& b){
     return b.size()>=8&&std::memcmp(b.data(),"RSUVR001",8)==0;
 }
@@ -70,7 +71,7 @@ public:
             return v;
         };
         const auto version=u32(),size=u32(),count=u32();
-        if(version!=1||size<28||size>kMaxRaw||b.size()>=size||count!=(size+kBlock-1)/kBlock)
+        if(version!=1||size<28||size>kMaxPagedDecoded||b.size()>=size||count!=(size+kBlock-1)/kBlock)
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_HEADER");
         size_=size;
         blocks_.reserve(count);
@@ -85,8 +86,11 @@ public:
             blocks_.push_back({pos,n,mode});pos+=n;
         }
         if(pos!=b.size())throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_TRAILING_OR_INNER_MAGIC");
-        if(!raw_magic(copy(0,8)))
+        const auto magic=copy(0,8);
+        if(!raw_magic(magic))
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_TRAILING_OR_INNER_MAGIC");
+        if(size_>kMaxRaw&&std::memcmp(magic.data(),"RSUVP001",8)!=0)
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN");
     }
     std::size_t size() const {return size_;}
     std::uint8_t operator[](std::size_t pos) const {

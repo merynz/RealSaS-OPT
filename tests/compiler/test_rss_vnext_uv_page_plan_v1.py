@@ -84,12 +84,19 @@ def test_impossible_dense_preview_rejected_before_atlas_bake(monkeypatch):
     from types import SimpleNamespace
     from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import compile_product_uv_candidate_v1
     from compiler.rss_vnext.workers import rss_vnext_uv_texture_atlas_v1 as atlas
-    def forbidden(**kwargs):
-        pytest.fail("impossible decoded budget must be rejected before baking")
-    monkeypatch.setattr(atlas,"compile_rss_vnext_uv_texture_pages_v1",forbidden)
+    class BakeReached(Exception):
+        pass
+    def reached(**kwargs):
+        raise BakeReached()
+    monkeypatch.setattr(atlas,"compile_rss_vnext_uv_texture_pages_v1",reached)
     mesh=SimpleNamespace(faces=range(33338),mesh_lineage_hash="a"*64)
-    for policy in ("fixed","adaptive","detail"):
-        with pytest.raises(RuntimeError,match="RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND"):
+    with pytest.raises(RuntimeError,match="RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND"):
+        compile_product_uv_candidate_v1(mesh=mesh,source_rgb_candidates=b"",
+            paged=True,native_preview_required=True,generated_view_rgba=object())
+    # The adaptive lower bound now fits the decoded paged envelope.
+    # This permits baking, NOT a stored archive or GPU residency guarantee.
+    for policy in ("adaptive","detail"):
+        with pytest.raises(BakeReached):
             compile_product_uv_candidate_v1(mesh=mesh,source_rgb_candidates=b"",
                 paged=True,native_preview_required=True,adaptive_flat=policy=="adaptive",
                 adaptive_detail=policy=="detail",generated_view_rgba=object())

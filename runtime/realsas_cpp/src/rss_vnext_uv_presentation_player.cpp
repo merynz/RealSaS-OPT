@@ -249,7 +249,8 @@ int parse_index(const char* text){
 // Native archive consumers must verify the same SHA-256 entry receipts as
 // Python reopen. This implementation is freestanding (the preview player is
 // compiled with g++ alone) and hashes the input without a padded byte copy.
-template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes){
+template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes,
+    std::size_t budget=160u*1024u*1024u){
     static constexpr std::uint32_t k[64]={
         0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,
         0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
@@ -275,7 +276,7 @@ template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes
     const auto rotate=[](std::uint32_t x,unsigned s){
         return (x>>s)|(x<<(32u-s));
     };
-    if(bytes.size()>160u*1024u*1024u)
+    if(bytes.size()>budget)
         throw std::runtime_error("RSS_UV_PREVIEW_DIGEST_RESOURCE_BUDGET");
     const std::uint64_t bit_length=static_cast<std::uint64_t>(bytes.size())*8u;
     const std::size_t padded=((bytes.size()+9u+63u)/64u)*64u;
@@ -470,6 +471,42 @@ int self_test(){
         bool rejected=false;
         try{const DecodedView bad(malformed);(void)bad;}catch(const std::runtime_error&){rejected=true;}
         if(!rejected)throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_VIEW_TRAILING_SELFTEST");
+        // Actual >128 MiB decoded domain without allocating a full atlas.
+        // A single-page magic with the same declaration must still fail.
+        auto make_extended=[&](const char* inner){
+            std::vector<std::uint8_t> bytes={'R','S','U','V','R','0','0','1'};
+            auto put=[&](std::uint32_t v){
+                for(unsigned i=0;i<4;++i)bytes.push_back(static_cast<std::uint8_t>(v>>(8*i)));
+            };
+            constexpr std::uint32_t count=static_cast<std::uint32_t>(kMaxRaw/kBlock)+1;
+            put(1);put(count*kBlock);put(count);
+            for(std::uint32_t i=0;i<count;++i){
+                bytes.push_back(1);
+                if(i==0){
+                    put(9+2*((kBlock-8+127)/128));
+                    bytes.push_back(7);
+                    bytes.insert(bytes.end(),inner,inner+8);
+                    for(std::size_t n=kBlock-8;n;){
+                        const auto take=std::min<std::size_t>(n,128);
+                        bytes.push_back(static_cast<std::uint8_t>(127+take));bytes.push_back(0);n-=take;
+                    }
+                }else{
+                    put(2*(kBlock/128));
+                    for(std::size_t j=0;j<kBlock;j+=128){bytes.push_back(255);bytes.push_back(0);}
+                }
+            }
+            return bytes;
+        };
+        auto extended=make_extended("RSUVP001");
+        const DecodedView big(extended);
+        if(big.size()!=kMaxRaw+kBlock||big[big.size()-1]!=0||
+           big.copy(kMaxRaw-2,4)!=std::vector<std::uint8_t>(4,0))
+            throw std::runtime_error("RSS_UV_ARCHIVE_EXTENDED_VIEW_SELFTEST");
+        auto forged=make_extended("RSUVT003");
+        rejected=false;
+        try{const DecodedView bad(forged);(void)bad;}
+        catch(const std::runtime_error& e){rejected=std::string(e.what())=="RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN";}
+        if(!rejected)throw std::runtime_error("RSS_UV_ARCHIVE_EXTENDED_SINGLE_PAGE_SELFTEST");
     }
     Texture tex;
     tex.width=8;tex.height=8;tex.faces=2;
@@ -1259,7 +1296,8 @@ RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& b
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
         const realsas::rss_uv_archive_v1::DecodedView view(texture);
         if(manifest.at("texture_decoded_bytes")!=std::to_string(view.size())||
-           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex_impl(view))
+           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex_impl(view,
+               realsas::rss_uv_archive_v1::kMaxPagedDecoded))
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
         if(!keep_encoded_texture)texture=view.copy(0,view.size());
     }else if(policy!=manifest.end()||manifest.count("texture_decoded_bytes")||

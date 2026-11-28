@@ -401,6 +401,7 @@ template<class Input> Texture parse_paged_texture(const Input& blob,bool compact
     result.original_source_binding_sha256=r.digest();
     std::uint32_t next=0;
     bool generated=false;
+    std::size_t resident_bytes=0;
     for(std::uint32_t i=0;i<count;++i){
         const auto first=r.u32(),size=r.u32();
         if(first!=next || size<28 || size>128u*1024u*1024u)
@@ -424,7 +425,23 @@ template<class Input> Texture parse_paged_texture(const Input& blob,bool compact
         result.face_role_probability.insert(result.face_role_probability.end(),
             page.face_role_probability.begin(),page.face_role_probability.end());
         next+=page.faces;
-        if(compact_display)compact_validated_display_page(page);
+        if(compact_display){
+            compact_validated_display_page(page);
+            // Include dense provenance/uncertainty and page-local geometry
+            // metadata, not just the compact RGBA/support words.
+            const auto bytes=page.display_storage_bytes()+
+                page.inferred_log_uncertainty_half.capacity()*sizeof(std::uint16_t)+
+                page.generated_confidence.capacity()+page.generated_view.capacity()+
+                page.face_uv.capacity()*sizeof(page.face_uv[0])+
+                page.face_role_probability.capacity()*sizeof(float)+
+                page.face_role_candidate.capacity();
+            const auto global_role_bytes=result.face_role_probability.capacity()*sizeof(float)+
+                result.face_role_candidate.capacity();
+            constexpr std::size_t budget=128u*1024u*1024u;
+            if(bytes>budget-resident_bytes||global_role_bytes>budget-resident_bytes-bytes)
+                throw std::runtime_error("RSS_UV_CPU_TEXTURE_RESIDENCY_BUDGET");
+            resident_bytes+=bytes;
+        }
         result.pages.push_back(std::move(page));
     }
     if(next!=result.faces || r.pos!=blob.size())

@@ -1009,6 +1009,37 @@ int main(int argc,char** argv){
         assert p.returncode!=0 and not dest.exists()
 
 
+def test_extended_uv_envelope_separates_stored_and_decoded_limits(monkeypatch):
+    import random,struct
+    from compiler.rss_vnext.workers import rss_vnext_texture_archive_codec_v1 as codec
+    # Exercise all boundary decisions without allocating hundreds of MiB
+    # inside the Python integration court.
+    monkeypatch.setattr(codec,"MAX_RAW",2*codec.BLOCK)
+    monkeypatch.setattr(codec,"MAX_PAGED_DECODED",4*codec.BLOCK)
+    raw=b"RSUVP001"+bytes(3*codec.BLOCK-8)
+    encoded=codec.encode_texture_archive_v1(raw)
+    assert len(raw)>codec.MAX_RAW and len(encoded)<=codec.MAX_RAW
+    assert codec.reopen_texture_archive_v1(encoded,codec.texture_archive_manifest_v1(raw,encoded))==raw
+    with pytest.raises(RuntimeError,match="CODEC_DOMAIN"):
+        codec.decode_texture_archive_v1(raw)
+    with pytest.raises(RuntimeError,match="CODEC_RAW_DOMAIN"):
+        codec.encode_texture_archive_v1(b"RSUVT003"+raw[8:])
+    with pytest.raises(RuntimeError,match="CODEC_RAW_DOMAIN"):
+        codec.encode_texture_archive_v1(raw+bytes(2*codec.BLOCK))
+    rng=random.Random(301)
+    noisy=b"RSUVP001"+rng.randbytes(3*codec.BLOCK-8)
+    with pytest.raises(RuntimeError,match="CODEC_STORED_BUDGET"):
+        codec.encode_texture_archive_v1(noisy)
+    # Replace the first decoded block with a single-page magic while
+    # retaining the large paged envelope's declared decoded size.
+    first=b"RSUVT003"+bytes(codec.BLOCK-8)
+    payload=codec._rle(first)
+    n=struct.unpack_from("<I",encoded,21)[0]
+    forged=encoded[:20]+struct.pack("<BI",1,len(payload))+payload+encoded[25+n:]
+    with pytest.raises(RuntimeError,match="CODEC_RAW_DOMAIN"):
+        codec.decode_texture_archive_v1(forged)
+
+
 def test_independent_pose_frame_blocks_match_legacy_and_bound_cache(tmp_path):
     import struct
     from hashlib import sha256

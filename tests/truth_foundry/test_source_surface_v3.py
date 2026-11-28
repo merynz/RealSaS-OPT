@@ -25,7 +25,8 @@ def fixture(root, n=513):
     w=np.tile([[1.,0],[.25,.75],[.25,.75]],(n,1))
     # One zero-weight row: unknown support on the corresponding face.
     w[-1]=0
-    np.savez(root/INPUTS[2], node5_p0_joint_native_nodes=j, node5_p0_weight_normalized=w)
+    np.savez(root/INPUTS[2], node5_p0_joint_native_nodes=j, node5_p0_weight_normalized=w,
+             node5_p0_joint_skin_local=j-3, node5_p0_palette_native_nodes=np.array([3,4]))
     (root/INPUTS[3]).write_text(json.dumps([dict(prefix="node5_p0",node=5,primitive=0,
           material=6,face_start=0,face_count=n,vertex_start=0,vertex_count=3*n,skin=0)]))
     r=dict(schema="BUSTED.First97NativeFoundryReceipt.v2",source_sha256="a"*64,
@@ -97,3 +98,16 @@ def test_batch_scope_isolation_and_resume(tmp_path,monkeypatch):
     assert not any(x.get("reused",False) for x in a["rows"])
     b=batch_from_gate(native,gate,output)
     assert b["ready"]==2 and b["rows"][0]["reused"] and b["rows"][2]["reused"]
+
+
+def test_native_joint_palette_drift_even_with_updated_receipt(tmp_path):
+    root=fixture(tmp_path/"native",3)
+    with np.load(root/INPUTS[2]) as src:
+        data={k:src[k] for k in src.files}
+    data["node5_p0_palette_native_nodes"]=np.array([4,3])
+    np.savez(root/INPUTS[2],**data)
+    r=json.loads((root/"RECEIPT.json").read_text())
+    r["files"][INPUTS[2]]=sha(root/INPUTS[2])
+    (root/"RECEIPT.json").write_text(json.dumps(r))
+    with pytest.raises(ValueError,match="SKIN_PALETTE_DRIFT"):
+        build(root)

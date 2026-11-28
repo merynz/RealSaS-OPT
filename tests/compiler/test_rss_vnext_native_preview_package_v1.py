@@ -680,7 +680,10 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
             page.locator("#rssPreviewWelcomeOpen").click()
             page.locator("#rssPreviewBackend").select_option("webgpu")
             page.locator("#rssPreviewFile").set_input_files(str(archive))
-            page.wait_for_function("document.querySelector('#rssPreviewStatus').textContent.includes('WebGPU candidate ·')",timeout=60000)
+            page.wait_for_function("""() => /WebGPU candidate ·|Preview unavailable:/.test(
+                document.querySelector('#rssPreviewStatus').textContent)""",timeout=60000)
+            status=page.locator("#rssPreviewStatus").inner_text()
+            assert "WebGPU candidate ·" in status,status
             assert page.locator("#rssPreviewGPUCanvas").is_visible()
             assert page.locator("#rssPreviewInk").is_disabled()
             page.locator("#rssPreviewView").select_option("7")
@@ -817,7 +820,10 @@ def test_browser_local_canonical_pointer_drag_uses_solver(tmp_path):
             page.goto(f"http://127.0.0.1:{server.server_port}/studio.html")
             page.locator("#rssPreviewWelcomeOpen").click()
             page.locator("#rssPreviewFile").set_input_files(str(archive))
-            page.wait_for_function("document.querySelector('#rssPreviewStatus').textContent.includes('CPU/WASM reference')",timeout=60000)
+            page.wait_for_function("""() => ['CPU/WASM reference','Preview unavailable:'].some(x=>
+                document.querySelector('#rssPreviewStatus').textContent.includes(x))""",timeout=60000)
+            status=page.locator("#rssPreviewStatus").inner_text()
+            assert "CPU/WASM reference" in status,status
             page.locator("#rssLiveConnect").click()
             handle=page.locator("#rssLiveHandle")
             handle.wait_for(state="visible",timeout=60000)

@@ -142,7 +142,10 @@ def qualify_real_pilot_cohort_v1(
     assets: tuple[RealPilotAssetV1, ...],
     *, schema: str = SCHEMA,
 ) -> RealPilotCohortReceiptV1:
-    """Validate 300..400 independently qualified identities without picking splits.
+    """Validate independently qualified identities without picking splits.
+
+    Default production: 300..400. Explicit research schema: 3..101.
+    The schema is part of the immutable cohort digest; no auto promotion.
 
     Every split comes exclusively from the user-supplied source manifest.
     We enforce only disjointness, separate validation/test and train-only
@@ -206,7 +209,7 @@ def verify_pilot_source_evidence_v1(
     receipt_root: str | Path,
     cohort: RealPilotCohortReceiptV1,
 ) -> RealPilotCohortReceiptV1:
-    """Inspect ALL 3*300..400 locally mounted source audit receipts.
+    """Inspect all three locally mounted source audit receipts per asset.
 
     Each JSON file is immutable and content-addressed by SHA; the issuer and
     observation truth still need independent external authorization. This

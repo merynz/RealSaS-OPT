@@ -146,7 +146,10 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     generated_views_content_sha256: str | None = None,
     generated_source_binding_sha256: str | None = None,
     _page_plan=None, _page_index: int | None = None, _visibility_cache=None,
+    _adaptive_flat: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
+    if type(_adaptive_flat) is not bool or (_adaptive_flat and _page_plan is None):
+        raise RuntimeError("UV_FLAT_COMPACTION_PAGED_ONLY")
     validate_canonical_mesh_domain_v1(mesh)
     if mesh.mesh_lineage_hash != canonical_mesh_lineage_hash_v1(mesh):
         raise RuntimeError("TEXTURE_ATLAS_CANONICAL_MESH_HASH_DRIFT")
@@ -531,12 +534,17 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         arrays["face_presentation_role_primary_u8"] = np.ascontiguousarray(
             face_role_primary, dtype=np.uint8,
         )
+    if _adaptive_flat:
+        from .rss_vnext_uv_flat_compaction_v1 import compact_flat_inferred_page_v1
+        arrays,manifest=compact_flat_inferred_page_v1(arrays,manifest)
+        arrays["manifest_utf8"]=np.frombuffer(json.dumps(manifest,sort_keys=True,
+            separators=(",", ":"),allow_nan=False).encode("utf-8"),dtype=np.uint8).copy()
     return _archive(arrays), manifest
 
 
 def compile_rss_vnext_uv_texture_pages_v1(
     *, mesh: CanonicalMeshIR, source_rgb_candidates: bytes,
-    tile_px: int = 32, page_dimension_px: int = 1024, **kwargs,
+    tile_px: int = 32, page_dimension_px: int = 1024, adaptive_flat: bool = False, **kwargs,
 ):
     """Bake every page from the SAME global mesh and source sample archive.
 
@@ -546,7 +554,8 @@ def compile_rss_vnext_uv_texture_pages_v1(
     """
     from .rss_vnext_uv_page_plan_v1 import plan_canonical_uv_pages_v1
     if (len(mesh.faces) > 32768 or page_dimension_px > 1024
-            or tile_px not in _TILE_OPTIONS):
+            or tile_px not in _TILE_OPTIONS or type(adaptive_flat) is not bool
+            or (adaptive_flat and tile_px!=32)):
         raise RuntimeError("TEXTURE_ATLAS_PAGED_PRODUCER_BUDGET")
     plan = plan_canonical_uv_pages_v1(
         canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
@@ -562,7 +571,8 @@ def compile_rss_vnext_uv_texture_pages_v1(
     visibility_cache=_PagedVisibilityCacheV1() if plan.page_count>1 else None
     pages = tuple(compile_rss_vnext_uv_texture_atlas_v1(
         mesh=mesh, source_rgb_candidates=source_rgb_candidates,
-        _page_plan=plan, _page_index=i, _visibility_cache=visibility_cache, **kwargs,
+        _page_plan=plan, _page_index=i, _visibility_cache=visibility_cache,
+        _adaptive_flat=adaptive_flat, **kwargs,
     )[0] for i in range(plan.page_count))
     return plan, pages
 
@@ -764,6 +774,8 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
             raise RuntimeError("TEXTURE_ATLAS_REOPEN_SEMANTIC_ROLE_SELECTION_DRIFT")
     elif meta.get("semantic_role_count", 0) != 0:
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_LEGACY_SEMANTIC_AUTHORITY")
+    from .rss_vnext_uv_flat_compaction_v1 import validate_compacted_page_v1
+    validate_compacted_page_v1(arrays,meta)
     return arrays, meta
 
 

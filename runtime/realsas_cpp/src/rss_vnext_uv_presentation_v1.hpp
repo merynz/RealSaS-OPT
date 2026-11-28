@@ -7,6 +7,7 @@
 // The texture is an existing typed CAS artifact re-encoded for native memory.
 // No reconstruction, resynthesis, hardcoded humanoid or second mesh.
 #include "graphics_v1.hpp"
+#include "rss_vnext_texture_archive_codec_v1.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,8 +19,14 @@
 #include <vector>
 
 namespace realsas::rss_uv_v1 {
-struct Reader {
-    const std::vector<std::uint8_t>& input;
+inline std::vector<std::uint8_t> read_range(const std::vector<std::uint8_t>& input,std::size_t pos,std::size_t n){
+    return {input.begin()+static_cast<std::ptrdiff_t>(pos),input.begin()+static_cast<std::ptrdiff_t>(pos+n)};
+}
+inline std::vector<std::uint8_t> read_range(const rss_uv_archive_v1::DecodedView& input,std::size_t pos,std::size_t n){
+    return input.copy(pos,n);
+}
+template<class Input> struct BasicReader {
+    const Input& input;
     std::size_t pos{0};
     void require(std::size_t n) const {
         if(pos > input.size() || n > input.size()-pos)
@@ -27,11 +34,10 @@ struct Reader {
     }
     std::uint32_t u32() {
         require(4);
-        const auto* a=input.data()+pos;
-        std::uint32_t v=static_cast<std::uint32_t>(a[0])
-            |(static_cast<std::uint32_t>(a[1])<<8)
-            |(static_cast<std::uint32_t>(a[2])<<16)
-            |(static_cast<std::uint32_t>(a[3])<<24);
+        std::uint32_t v=static_cast<std::uint32_t>(input[pos])
+            |(static_cast<std::uint32_t>(input[pos+1])<<8)
+            |(static_cast<std::uint32_t>(input[pos+2])<<16)
+            |(static_cast<std::uint32_t>(input[pos+3])<<24);
         pos+=4;
         return v;
     }
@@ -53,8 +59,8 @@ struct Reader {
     std::string digest() {
         if(u32()!=64)throw std::runtime_error("RSS_UV_NATIVE_DIGEST_LENGTH");
         require(64);
-        const auto* data=reinterpret_cast<const char*>(input.data()+pos);
-        const std::string value(data,64);
+        const auto data=read_range(input,pos,64);
+        const std::string value(data.begin(),data.end());
         pos+=64;
         for(char c:value)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))
             throw std::runtime_error("RSS_UV_NATIVE_DIGEST_HEX");
@@ -62,12 +68,12 @@ struct Reader {
     }
     std::vector<std::uint8_t> bytes(std::size_t n) {
         require(n);
-        std::vector<std::uint8_t> value(input.begin()+static_cast<std::ptrdiff_t>(pos),
-                                         input.begin()+static_cast<std::ptrdiff_t>(pos+n));
+        auto value=read_range(input,pos,n);
         pos+=n;
         return value;
     }
 };
+using Reader=BasicReader<std::vector<std::uint8_t>>;
 struct Color {
     std::array<double,4> rgba{};
     std::uint8_t authority{0}; // 0=unknown, 1=original, 2=same H inferred, 3=Stage B generated only
@@ -229,12 +235,18 @@ inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
     return t;
 }
 
-inline Texture parse_texture_or_pages(const std::vector<std::uint8_t>& blob) {
-    if(blob.size()<8 || std::memcmp(blob.data(),"RSUVP001",8)!=0)
-        return parse_texture(blob);
+template<class Input> bool paged_magic(const Input& blob){
+    if(blob.size()<8)return false;
+    constexpr char magic[]="RSUVP001";
+    for(std::size_t i=0;i<8;++i)if(blob[i]!=static_cast<std::uint8_t>(magic[i]))return false;
+    return true;
+}
+// Decode only one child page byte array at a time. The validated CPU
+// Texture remains dense; this is not sparse residency or GPU streaming.
+template<class Input> Texture parse_paged_texture(const Input& blob) {
     if(blob.size()>512u*1024u*1024u)
         throw std::runtime_error("RSS_UV_NATIVE_PAGED_RESOURCE_BUDGET");
-    Reader r{blob,8};
+    BasicReader<Input> r{blob,8};
     if(r.u32()!=1)throw std::runtime_error("RSS_UV_NATIVE_PAGED_VERSION");
     Texture result;
     result.faces=r.u32();
@@ -274,6 +286,12 @@ inline Texture parse_texture_or_pages(const std::vector<std::uint8_t>& blob) {
     if(next!=result.faces || r.pos!=blob.size())
         throw std::runtime_error("RSS_UV_NATIVE_PAGED_COVERAGE");
     return result;
+}
+inline Texture parse_texture_or_pages(const std::vector<std::uint8_t>& blob){
+    return paged_magic(blob)?parse_paged_texture(blob):parse_texture(blob);
+}
+inline Texture parse_texture_or_pages(const rss_uv_archive_v1::DecodedView& blob){
+    return paged_magic(blob)?parse_paged_texture(blob):parse_texture(blob.copy(0,blob.size()));
 }
 
 struct Projected {

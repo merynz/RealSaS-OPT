@@ -158,6 +158,7 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
         binding = tuple(meta.get(k) for k in (
             "original_source_binding_sha256","original_rgb_candidate_sha256",
             "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
+            "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
             "generated_views_content_sha256","generated_rgb_uv_donor_present",
             "semantic_role_schema_id","semantic_role_count",
         ))
@@ -261,6 +262,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
         if manifests:
             for key in ("original_source_binding_sha256","original_rgb_candidate_sha256",
                         "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
+            "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
                         "generated_views_content_sha256","generated_rgb_uv_donor_present",
                         "semantic_role_schema_id","semantic_role_count"):
                 if meta.get(key)!=manifests[0].get(key):
@@ -294,6 +296,10 @@ def reopen_product_uv_pages_v1(blob: bytes):
         "product_revision_minted":False,
         "draw_order_is_not_texture_atlas_authority":True,
     }
+    for key in ("surface_appearance_policy","surface_appearance_subdivision",
+                "surface_appearance_logits_sha256","surface_appearance_source_authority"):
+        if key in first:
+            summary[key]=first[key]
     return plan,tuple(pages),summary
 
 

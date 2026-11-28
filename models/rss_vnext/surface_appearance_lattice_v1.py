@@ -35,7 +35,8 @@ def lattice_barycentric_v1(n: int, *, device, dtype) -> Tensor:
 
 def query_surface_appearance_lattice_v1(
     *, rest_xyz: Tensor, faces: Tensor, scene_triplanes: Tensor, iris, graphics_head,
-) -> tuple[int, Tensor]:
+    material_opacity_head=None,
+) -> tuple[int, Tensor] | tuple[int, Tensor, Tensor]:
     if (rest_xyz.ndim!=3 or rest_xyz.shape[0]!=1 or rest_xyz.shape[-1]!=3
         or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
         or faces.device!=rest_xyz.device or scene_triplanes.device!=rest_xyz.device
@@ -48,6 +49,7 @@ def query_surface_appearance_lattice_v1(
     per_face=len(bary)
     face_chunk=max(1,CHUNK//per_face)
     result=[]
+    material=[]
     for start in range(0,len(faces),face_chunk):
         tri=rest_xyz[0,faces[start:start+face_chunk]].float()
         points=torch.einsum("sk,fkc->fsc",bary,tri)
@@ -57,7 +59,15 @@ def query_surface_appearance_lattice_v1(
         if logits.shape!=(1,points.shape[0]*per_face,5) or not torch.isfinite(logits).all():
             raise RuntimeError("RSS_APPEARANCE_HEAD_ABI")
         result.append(logits.float().reshape(-1,per_face,5))
-    return n,torch.cat(result,dim=0)
+        if material_opacity_head is not None:
+            opacity=material_opacity_head(h)
+            if opacity.shape!=(1,points.shape[0]*per_face,1) or not torch.isfinite(opacity).all():
+                raise RuntimeError("RSS_APPEARANCE_MATERIAL_HEAD_ABI")
+            material.append(opacity.float().reshape(-1,per_face))
+    appearance=torch.cat(result,dim=0)
+    if material_opacity_head is not None:
+        return n,appearance,torch.cat(material,dim=0)
+    return n,appearance
 
 
 def interpolate_surface_appearance_lattice_v1(

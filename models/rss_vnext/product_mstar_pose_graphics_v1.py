@@ -138,6 +138,10 @@ class NativeMstarPoseRasterWeightsV1:
     role: float = 0.25
     normal: float = 0.25
     depth: float = 0.25
+    # Opt-in until native corpus has qualified masks and the new objective
+    # identity is frozen. Old checkpoint weights cannot silently enable it.
+    rgb_edge: float = 0.
+    alpha_edge: float = 0.
 
     def validate(self) -> None:
         if any(type(x) not in (int, float) or not math.isfinite(x) or x < 0
@@ -291,6 +295,47 @@ def render_posed_indexed_mstar_v1(
     )
 
 
+def masked_presentation_edge_loss_v1(
+    predicted: Tensor, target: Tensor, known: Tensor, *,
+    height: int, width: int,
+) -> Tensor:
+    """Preserve source color transitions and silhouette, not invented edges.
+
+    Each adjacent pair must have two independently qualified pixels from
+    the SAME camera. RGB and alpha use their own masks. No unknown-as-zero,
+    no edge between cameras, no artist-independent toon prior.
+    """
+    if (
+        predicted.ndim != 3 or predicted.shape != target.shape
+        or predicted.shape[:2] != known.shape or known.dtype != torch.bool
+        or height < 2 or width < 2
+        or predicted.shape[1] % (height * width) != 0
+    ):
+        raise ValueError("RSS_VNEXT_PRESENTATION_EDGE_DOMAIN")
+    b, r, c = predicted.shape
+    v = r // (height * width)
+    pred = predicted.reshape(b, v, height, width, c).float()
+    ref = target.reshape(b, v, height, width, c).float()
+    mask = known.reshape(b, v, height, width)
+    total = pred.new_zeros(())
+    count = 0
+    for axis in (2, 3):
+        lo = [slice(None)] * 5
+        hi = [slice(None)] * 5
+        lo[axis] = slice(None, -1)
+        hi[axis] = slice(1, None)
+        a, z = tuple(lo), tuple(hi)
+        valid = mask[a[:-1]] & mask[z[:-1]]
+        if bool(valid.any()):
+            dp = pred[z][valid] - pred[a][valid]
+            dt = ref[z][valid] - ref[a][valid]
+            total = total + (dp - dt).abs().sum()
+            count += int(valid.sum().item()) * c
+    if not count:
+        raise ValueError("RSS_VNEXT_PRESENTATION_EDGE_NO_QUALIFIED_PAIR")
+    return total / count
+
+
 def qualified_product_mstar_pose_loss_v1(
     *, model, state, mesh, predicted_posed_xyz: Tensor | None,
     batch, seeded_teacher, target: NativeMstarPoseRasterTargetV1 | None,
@@ -414,6 +459,16 @@ def qualified_product_mstar_pose_loss_v1(
             raster.alpha[..., 0],target.alpha[..., 0],target.alpha_mask,
         ),
     }
+    if loss_weights.rgb_edge > 0:
+        parts["rgb_edge"] = masked_presentation_edge_loss_v1(
+            raster.rgb_white, target.rgb_white, target.rgb_mask,
+            height=target.height, width=target.width,
+        )
+    if loss_weights.alpha_edge > 0:
+        parts["alpha_edge"] = masked_presentation_edge_loss_v1(
+            raster.alpha, target.alpha, target.alpha_mask,
+            height=target.height, width=target.width,
+        )
     if target.role_indices is not None:
         parts["role"] = F.nll_loss(
             torch.log(raster.roles[target.role_mask].clamp_min(1e-8)),
@@ -445,5 +500,5 @@ __all__ = [
     "SCHEMA", "RENDER_SCHEMA", "AUTHORITY", "VISIBLE_POLICY",
     "NativeMstarPoseRasterTargetV1", "NativeMstarPoseRasterWeightsV1",
     "NativeMstarPoseRasterV1", "render_posed_indexed_mstar_v1",
-    "qualified_product_mstar_pose_loss_v1",
+    "qualified_product_mstar_pose_loss_v1", "masked_presentation_edge_loss_v1",
 ]

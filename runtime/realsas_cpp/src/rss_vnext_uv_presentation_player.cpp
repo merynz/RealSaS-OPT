@@ -636,7 +636,7 @@ int main(int argc,char** argv){
                 " source_view output.rgba [owner.i32 authority.u8]"
                 " OR --rss preview.rss frame view source_view output.rgba"
                 " [owner.i32 authority.u8] [--role=K]"
-                " [--unknown-mask=path] [--presentation=source|ink|gpu-source|gpu-ink] [--gpu-repeat=N] (display-only)"
+                " [--unknown-mask=path] [--presentation=source|ink|gpu-source|gpu-ink|gpu-resident-source] [--gpu-repeat=N] (display-only)"
             );
         std::vector<std::uint8_t> graphics_blob,texture_blob,pose_blob;
         int frame=0,view=0,source_view=-1,role_filter=-1;
@@ -693,7 +693,8 @@ int main(int argc,char** argv){
                 presentation_seen=true;
                 presentation=arg.substr(15);
                 if(presentation!="source" && presentation!="ink" &&
-                   presentation!="gpu-source" && presentation!="gpu-ink")
+                   presentation!="gpu-source" && presentation!="gpu-ink" &&
+                   presentation!="gpu-resident-source")
                     throw std::runtime_error("RSS_ILLUSTRATION_POLICY_INVALID");
                 ++i;
             }else if(arg.rfind("--gpu-repeat=",0)==0){
@@ -723,7 +724,8 @@ int main(int argc,char** argv){
                 throw std::runtime_error("RSS_UV_NATIVE_OPTIONAL_ARG_FORMAT");
             }
         }
-        const bool gpu=presentation=="gpu-source"||presentation=="gpu-ink";
+        const bool resident=presentation=="gpu-resident-source";
+        const bool gpu=resident||presentation=="gpu-source"||presentation=="gpu-ink";
         if(gpu_repeat_seen&&!gpu)throw std::runtime_error("RSS_GPU_REPEAT_REQUIRES_GPU");
         if(presentation_seen && (source_view!=-1 || role_seen || owner_path))
             throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
@@ -850,11 +852,38 @@ int main(int argc,char** argv){
                 realsas::rss_gpu_v1::Metrics metrics;
                 realsas::rss_illustration_v1::DisplayImage display;
                 std::vector<double> timings;
+                std::size_t render_readback_bytes=0,export_readback_bytes=0;
+                realsas::rss_gpu_v1::ResidentFrame live,previous;
+                const auto& projected=poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)];
                 for(int i=0;i<gpu_repeat;++i){
-                    display=session.render(graphics,
-                        poses.frames[frame][poses.view_count==1?0u:static_cast<std::size_t>(view)],
-                        poses.width,poses.height,static_cast<std::uint32_t>(view),policy,metrics);
+                    if(resident){
+                        previous=live;
+                        live=session.dispatch_resident(graphics,projected,
+                            poses.width,poses.height,static_cast<std::uint32_t>(view),policy,metrics);
+                        session.validate_resident(live);
+                        if(i>0){
+                            // Same-sized dispatches reuse allocation, but old
+                            // generation tokens may not authorize readback.
+                            if(previous.rgba!=live.rgba||previous.unknown!=live.unknown)
+                                throw std::runtime_error("RSS_GPU_RESIDENT_ALLOCATION_DRIFT");
+                            bool expired=false;
+                            try{session.validate_resident(previous);}
+                            catch(const std::runtime_error&){expired=true;}
+                            if(!expired)throw std::runtime_error("RSS_GPU_RESIDENT_STALE_FRAME");
+                        }
+                    }else{
+                        display=session.render(graphics,projected,
+                            poses.width,poses.height,static_cast<std::uint32_t>(view),policy,metrics);
+                    }
                     timings.push_back(metrics.total_ms);
+                    render_readback_bytes+=metrics.readback_bytes;
+                }
+                if(resident){
+                    // CLI export still requires one image readback. This is
+                    // intentionally outside the resident frame timing.
+                    realsas::rss_gpu_v1::Metrics export_metrics;
+                    display=session.readback(live,export_metrics);
+                    export_readback_bytes=export_metrics.readback_bytes;
                 }
                 const double first_ms=timings.front();
                 if(timings.size()>1)timings.erase(timings.begin());
@@ -870,6 +899,9 @@ int main(int argc,char** argv){
                          <<" last_upload_ms="<<metrics.upload_ms
                          <<" last_dispatch_readback_ms="<<metrics.dispatch_readback_ms
                          <<" last_ink_unpack_ms="<<metrics.ink_ms
+                         <<" resident="<<(resident?1:0)
+                         <<" render_readback_bytes="<<render_readback_bytes
+                         <<" export_readback_bytes="<<export_readback_bytes
                          <<" opaque_fast_path="<<(session.opaque_fast_path()?1:0)
                          <<" static_texel_bytes="<<metrics.static_texel_bytes
                          <<" dynamic_bytes="<<metrics.dynamic_bytes

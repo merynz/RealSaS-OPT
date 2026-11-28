@@ -264,7 +264,7 @@ inline bool accept_edge(double v,bool inclusive){
 // tex.conflict; selecting one view never establishes 3D surface ownership.
 inline Color sample_texture(const Texture& tex,std::uint32_t face,
                             const std::array<double,3>& bary,
-                            int original_view_hint){
+                            int original_view_hint,bool resolve_virtual_source=false){
     if(face>=tex.faces || original_view_hint < -1 || original_view_hint>1)
         throw std::runtime_error("RSS_UV_NATIVE_SAMPLING_DOMAIN");
     const auto& uv=tex.face_uv[face];
@@ -335,6 +335,29 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
         const auto original=try_layer(original_view_hint);
         if(original.authority)return original;
     }
+    // A virtual camera can reuse surface-addressed original color candidates
+    // without impersonating either registered source view. Reject any conflict
+    // in the footprint; never average competing original observations.
+    // This path is display-only, not an independently qualified pixel witness.
+    if(original_view_hint==-1 && resolve_virtual_source) {
+        bool conflict=false;
+        for(std::size_t i=0;i<4;++i){
+            const int x=taps[i][0],y=taps[i][1];
+            if(weights[i]<=1e-12 || x<0 || y<0 ||
+               x>=static_cast<int>(tex.width) || y>=static_cast<int>(tex.height))
+                continue;
+            if(!inside_current_chart((x+.5)/tex.width,(y+.5)/tex.height))continue;
+            const auto p=static_cast<std::size_t>(y)*tex.width+x;
+            if(tex.conflict[p])conflict=true;
+        }
+        if(!conflict){
+            const auto front=try_layer(0),back=try_layer(1);
+            if(front.authority && back.authority){
+                if(front.rgba==back.rgba)return front;
+            }else if(front.authority)return front;
+            else if(back.authority)return back;
+        }
+    }
     // Generated view pixels have a THIRD, distinct provenance. They may
     // complete unknown original texels, never override a source observation.
     // Inference may renormalize partial candidate support inside this face,
@@ -375,7 +398,7 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
                          const std::vector<Projected>& posed_vertices,
                          std::uint32_t width,std::uint32_t height,
                          std::uint32_t view,int original_view_hint,
-                         int presentation_role_filter=-1){
+                         int presentation_role_filter=-1,bool resolve_virtual_source=false){
     if(
         texture.mesh_hash!=graphics.canonical_mesh_binding_hash
         ||texture.faces!=faces.size()
@@ -435,7 +458,7 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
             const double depth=w0*a.z+w1*b.z+w2*c.z;
             if(!(depth>0.)||!std::isfinite(depth))
                 throw std::runtime_error("RSS_UV_NATIVE_ORTHOGRAPHIC_DEPTH_DOMAIN");
-            const auto color=sample_texture(texture,f,bary,original_view_hint);
+            const auto color=sample_texture(texture,f,bary,original_view_hint,resolve_virtual_source);
             // Missing RGB != alpha=0. Retain the triangle as an unresolved
             // occluder; a known transparent texel still contributes no hit.
             if(color.authority!=0 && color.rgba[3]<=1e-12)continue;

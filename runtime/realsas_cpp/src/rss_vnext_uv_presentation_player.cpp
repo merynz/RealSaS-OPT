@@ -904,6 +904,7 @@ int main(int argc,char** argv){
                          <<" export_readback_bytes="<<export_readback_bytes
                          <<" opaque_fast_path="<<(session.opaque_fast_path()?1:0)
                          <<" static_texel_bytes="<<metrics.static_texel_bytes
+                         <<" pose_upload_bytes="<<metrics.pose_upload_bytes
                          <<" dynamic_bytes="<<metrics.dynamic_bytes
                          <<" tile_references="<<metrics.tile_references
                          <<" source_qualified=0 raw_pixel_witness=0"

@@ -434,3 +434,42 @@ def test_flat_uv_compaction_protects_source_generated_and_nonconstant_faces():
         validate_compacted_page_v1(forged,receipt)
     with pytest.raises(RuntimeError,match="MANIFEST"):
         validate_compacted_page_v1(packed,{**receipt,"adaptive_source_quality_qualified":True})
+
+
+def test_explicit_surface_material_opacity_bakes_without_reinterpreting_density_or_source_alpha():
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    _,mesh,samples=_source_mesh_and_samples()
+    n=16
+    logits=np.zeros((len(mesh.vertices),5),dtype=np.float32)
+    values=np.zeros((len(mesh.faces),(n+1)*(n+2)//2,5),dtype=np.float32)
+    # Density may be extreme without changing surface alpha.
+    values[...,3]=-20.
+    args=dict(source_rgb_candidates=samples,mesh=mesh,graphics_vertex_logits=logits,
+              graphics_scene_content_sha256="a"*64,surface_appearance_logits=values,
+              surface_appearance_subdivision=n)
+    base,_=compile_rss_vnext_uv_texture_atlas_v1(**args)
+    material=np.zeros(values.shape[:2],dtype=np.float32)
+    output,meta=compile_rss_vnext_uv_texture_atlas_v1(
+        **args,surface_material_opacity_logits=material)
+    a,_=reopen_rss_vnext_uv_texture_atlas_v1(base)
+    b,_=reopen_rss_vnext_uv_texture_atlas_v1(output)
+    for key in ("texture_rgba_u8","texture_source_sample_mask_u8",
+                "source_view_conflict_u8","face_vertex_uv_f32"):
+        np.testing.assert_array_equal(a[key],b[key])
+    mask=b["neural_rgb_candidate_mask_u8"]==1
+    assert mask.any()
+    assert np.all(a["neural_rgb_candidate_rgba_u8"][mask,3]==255)
+    assert np.all(b["neural_rgb_candidate_rgba_u8"][mask,3]==128)
+    assert meta["surface_material_opacity_source_authority"] is False
+    assert meta["surface_material_opacity_inferred_layer_only"] is True
+    pages,pmeta=compile_product_uv_candidate_v1(
+        **args,paged=True,surface_material_opacity_logits=material)
+    _,_,summary=reopen_product_uv_pages_v1(pages)
+    assert summary==pmeta
+    assert summary["surface_material_opacity_logits_sha256"]==meta["surface_material_opacity_logits_sha256"]
+    native,_=encode_product_native_uv_v1(
+        uv_atlas_cas=pages,canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")
+    with pytest.raises(RuntimeError,match="MATERIAL_OPACITY_ABI"):
+        compile_rss_vnext_uv_texture_atlas_v1(**args,surface_material_opacity_logits=material[:,:-1])

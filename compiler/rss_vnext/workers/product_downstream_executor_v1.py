@@ -599,6 +599,7 @@ def _replay_raw_source_graphics_proof_v1(
     uv_expected, uv_receipt = compile_product_uv_candidate_v1(
         source_rgb_candidates=expected_rgb, mesh=mesh,
         paged=uv_bytes.startswith(PAGED_CAS_MAGIC),
+        adaptive_flat=uv_claim.get("adaptive_uv_policy") is not None,
         graphics_vertex_logits=graphics_logits,
         graphics_scene_content_sha256=graphics_scene_digest,
         presentation_role_vertex_logits=role_logits,
@@ -709,7 +710,7 @@ def execute_graphics_capability_v1(
     ):
         raise RuntimeError("PRODUCT_GRAPHICS_PREVIEW_PRESENTATION_PROFILE_INVALID")
     uv_page_policy = policy.get("preview_uv_policy","AUTO")
-    if uv_page_policy not in ("AUTO","PAGED") or type(uv_page_policy) is not str:
+    if uv_page_policy not in ("AUTO","PAGED","ADAPTIVE") or type(uv_page_policy) is not str:
         raise RuntimeError("PRODUCT_GRAPHICS_PREVIEW_UV_POLICY_INVALID")
     mesh,rig,skin,mechanics = _canonical_parents(request,read_object)
     intervention = _read_graphics_mechanics_intervention_v1(
@@ -823,7 +824,8 @@ def execute_graphics_capability_v1(
         )
         raw_texture_atlas, raw_texture_manifest = compile_product_uv_candidate_v1(
             source_rgb_candidates=raw_source_rgb, mesh=mesh,
-            paged=uv_page_policy=="PAGED" or len(mesh.faces)>4096,
+            paged=uv_page_policy in ("PAGED","ADAPTIVE") or len(mesh.faces)>4096,
+            adaptive_flat=uv_page_policy=="ADAPTIVE",
             graphics_vertex_logits=graphics_logits,
             graphics_scene_content_sha256=graphics_scene_digest,
             presentation_role_vertex_logits=role_logits,
@@ -920,6 +922,12 @@ def execute_graphics_capability_v1(
             "mesh_uv_texture_page_count": (
                 raw_texture_manifest.get("page_count",1) if raw_texture_manifest is not None else 0
             ),
+            "mesh_uv_adaptive_policy": (raw_texture_manifest.get("adaptive_uv_policy")
+                if raw_texture_manifest is not None else None),
+            "mesh_uv_adaptive_saved_texels": (raw_texture_manifest.get("adaptive_saved_texels",0)
+                if raw_texture_manifest is not None else 0),
+            "mesh_uv_adaptive_reduced_face_count": (raw_texture_manifest.get("adaptive_reduced_face_count",0)
+                if raw_texture_manifest is not None else 0),
             "mesh_uv_texture_page_sizes": (
                 raw_texture_manifest.get("page_atlas_sizes") if raw_texture_manifest is not None else None
             ),

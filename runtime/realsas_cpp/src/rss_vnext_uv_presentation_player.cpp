@@ -587,6 +587,27 @@ int self_test(){
         dense_blob.insert(dense_blob.end(),b.begin(),b.end());
     }
     auto dense_tex=realsas::rss_uv_v1::parse_texture_or_pages(dense_blob);
+    auto compact_tex=realsas::rss_uv_v1::parse_texture_or_pages(dense_blob,true);
+    std::size_t dense_bytes=0,compact_bytes=0;
+    std::vector<std::uint32_t> packed_pages;
+    bool all_opaque=true;
+    for(std::size_t i=0;i<dense_tex.pages.size();++i){
+        const auto& d=dense_tex.pages[i];
+        const auto& s=compact_tex.pages.at(i);
+        if(!s.has_compact_display()||d.inferred_log_uncertainty_half!=s.inferred_log_uncertainty_half)
+            throw std::runtime_error("RSS_CPU_COMPACT_PAGE_ADMISSION");
+        dense_bytes+=d.display_storage_bytes();compact_bytes+=s.display_storage_bytes();
+        auto gpu=realsas::rss_uv_v1::append_display_page(s,packed_pages,128u*1024u*1024u,all_opaque);
+        for(std::size_t p=0;p<std::size_t(d.width)*d.height;++p){
+            const auto expected=d.display_record(p);
+            if(s.display_record(p)!=expected||
+               realsas::rss_gpu_texel_v1::decode(packed_pages,gpu,d.width,p%d.width,p/d.width)!=expected)
+                throw std::runtime_error("RSS_CPU_COMPACT_PAGE_RECORD_DRIFT");
+        }
+    }
+    if(compact_bytes>=dense_bytes||!all_opaque)
+        throw std::runtime_error("RSS_CPU_COMPACT_PAGE_CAPACITY");
+    std::cout<<"RSS_CPU_COMPACT_DISPLAY_BYTES "<<dense_bytes<<" -> "<<compact_bytes<<"\n";
     if(dense_tex.faces!=dense_count||dense_tex.first_page_faces.back()!=61440u)
         throw std::runtime_error("RSS_DENSE_PAGE_ADDRESS_DRIFT");
     auto dense_gfx=graphics;
@@ -611,12 +632,19 @@ int self_test(){
         throw std::runtime_error("RSS_DENSE_POSE_ADDRESS_DRIFT");
     auto dense_cpu=realsas::rss_illustration_v1::render(dense_gfx,dense_tex,dense_parsed.faces,
         dense_parsed.projected(0,0),64,64,0,display_policy);
+    auto compact_front=realsas::rss_illustration_v1::render(dense_gfx,
+        compact_tex,dense_parsed.faces,dense_parsed.projected(0,0),64,64,0,display_policy);
+    if(compact_front.rgba!=dense_cpu.rgba||compact_front.unknown!=dense_cpu.unknown)
+        throw std::runtime_error("RSS_CPU_COMPACT_FRONT_RENDER_DRIFT");
     if(at(dense_cpu,20,20)!=std::array<int,4>{0,0,255,255})
         throw std::runtime_error("RSS_DENSE_HIGH_FACE_VISIBILITY");
     // Swap physical depth, preserving addresses and page order.
     for(unsigned i:{65533u,65534u,65535u})dense_pose[i].z=3.;
     const auto dense_back=realsas::rss_illustration_v1::render(
         dense_gfx,dense_tex,dense_faces,dense_pose,64,64,0,display_policy);
+    auto compact_back=realsas::rss_illustration_v1::render(dense_gfx,compact_tex,dense_faces,dense_pose,64,64,0,display_policy);
+    if(compact_back.rgba!=dense_back.rgba||compact_back.unknown!=dense_back.unknown)
+        throw std::runtime_error("RSS_CPU_COMPACT_BACK_RENDER_DRIFT");
     if(at(dense_back,20,20)!=std::array<int,4>{255,0,0,255})
         throw std::runtime_error("RSS_DENSE_GLOBAL_PAGE_DEPTH");
     dense_blob[12]=1; // 65537 faces
@@ -625,13 +653,56 @@ int self_test(){
     catch(const std::runtime_error& e){dense_rejected=std::string(e.what())=="RSS_UV_NATIVE_PAGED_CARDINALITY";}
     if(!dense_rejected)throw std::runtime_error("RSS_DENSE_ADDRESS_CAP");
     std::cout<<"RSS_DENSE_65536_ADDRESS_AND_DEPTH_PASS\n";
+    // Mixed support, original disagreement, translucent generated color,
+    // missing source/inferred taps and provenance retention.
+    {
+        auto d=tex;
+        const auto n=std::size_t(d.width)*d.height;
+        d.inferred_log_uncertainty_half.assign(n,0x3c00u);
+        d.generated_rgba.assign(4*n,0);d.generated_mask.assign(n,0);
+        d.generated_confidence.assign(n,0);d.generated_view.assign(n,255);
+        for(std::size_t p=0;p<n;++p){
+            if(d.source_mask[p]){
+                d.source_mask[n+p]=1;
+                d.source_rgba[4*(n+p)]=255;d.source_rgba[4*(n+p)+3]=255;
+                d.conflict[p]=1;
+            }else if(!d.source_mask[n+p]){
+                d.generated_mask[p]=1;d.generated_confidence[p]=191;d.generated_view[p]=3;
+                d.generated_rgba[4*p+2]=241;d.generated_rgba[4*p+3]=96;
+            }
+        }
+        auto s=d;
+        realsas::rss_uv_v1::compact_validated_display_page(s);
+        if(!s.has_compact_display()||!s.has_generated()||s.compact_opaque||
+           s.generated_confidence!=d.generated_confidence||s.generated_view!=d.generated_view||
+           s.inferred_log_uncertainty_half!=d.inferred_log_uncertainty_half)
+            throw std::runtime_error("RSS_CPU_COMPACT_MIXED_PROVENANCE_DRIFT");
+        for(std::size_t p=0;p<n;++p)
+            if(s.display_record(p)!=d.display_record(p))
+                throw std::runtime_error("RSS_CPU_COMPACT_MIXED_RECORD_DRIFT");
+        for(std::uint32_t f=0;f<d.faces;++f)for(unsigned i=0;i<=8;++i)
+            for(unsigned j=0;j<=8-i;++j)for(int view=-1;view<2;++view)
+                for(bool resolve:{false,true}){
+                    const std::array<double,3> bary{{i/8.,j/8.,(8-i-j)/8.}};
+                    const auto a=realsas::rss_uv_v1::sample_texture(d,f,bary,view,resolve);
+                    const auto b=realsas::rss_uv_v1::sample_texture(s,f,bary,view,resolve);
+                    if(a.rgba!=b.rgba||a.authority!=b.authority)
+                        throw std::runtime_error("RSS_CPU_COMPACT_MIXED_SAMPLE_DRIFT");
+                }
+        Texture tiny;tiny.width=tiny.height=1;
+        tiny.source_rgba.resize(8);tiny.source_mask.resize(2);
+        tiny.inferred_rgba.resize(4);tiny.inferred_mask.resize(1);tiny.conflict.resize(1);
+        realsas::rss_uv_v1::compact_validated_display_page(tiny);
+        if(tiny.has_compact_display()||tiny.source_rgba.size()!=8)
+            throw std::runtime_error("RSS_CPU_COMPACT_DENSE_FALLBACK");
+    }
 #ifdef RSS_ENABLE_GL_COMPUTE
     {
         // Odd width exercises integer mask packing. The downstream GPU
         // consumer samples the actual resident textures without CPU pixels.
         realsas::rss_gpu_v1::Context context;
         {
-            realsas::rss_gpu_v1::Session dense_session(dense_tex,dense_faces);
+            realsas::rss_gpu_v1::Session dense_session(compact_tex,dense_faces);
             realsas::rss_gpu_v1::Metrics dense_metrics;
             for(unsigned i:{65533u,65534u,65535u})dense_pose[i].z=1.;
             auto front=dense_session.render(dense_gfx,dense_pose,64,64,0,display_policy,dense_metrics);

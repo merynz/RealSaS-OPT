@@ -468,6 +468,47 @@ void main(){
         try{crowded_session.dispatch_resident(crowded_graphics,pose,63,65,0,display_policy,metrics);}
         catch(const std::runtime_error& e){overflow=std::string(e.what())=="RSS_GPU_LAYER_OVERFLOW";}
         if(!overflow)throw std::runtime_error("RSS_GPU_RESIDENT_OVERFLOW_GUARD");
+        // A ring with a fully enclosed transparent hole and a separate
+        // unknown triangle. Exact four-connectivity is required; ordinary
+        // dilation or eight-connected flood fill would paint wrong pixels.
+        std::vector<Projected> ring_pose;
+        std::vector<std::array<std::uint32_t,3>> ring_faces;
+        const auto rect=[&](double x0,double y0,double x1,double y1){
+            auto v=static_cast<std::uint32_t>(ring_pose.size());
+            ring_pose.insert(ring_pose.end(),{{x0,y0,1.},{x1,y0,1.},{x1,y1,1.},{x0,y1,1.}});
+            ring_faces.push_back({v,v+1,v+2});ring_faces.push_back({v,v+2,v+3});
+        };
+        rect(10,10,50,15);rect(10,45,50,50);
+        rect(10,15,15,45);rect(45,15,50,45);
+        ring_pose.insert(ring_pose.end(),{{3.,23.,1.},{8.,23.,1.},{3.,28.,1.}});
+        ring_faces.push_back({16,17,18});
+        auto ring_tex=tex;
+        ring_tex.faces=9;ring_tex.face_uv.assign(9,tex.face_uv[0]);
+        ring_tex.face_uv.back()=tex.face_uv[1];
+        for(unsigned y=0;y<8;++y)for(unsigned x=4;x<=6;++x)
+            ring_tex.inferred_mask[y*8+x]=0;
+        auto ring_graphics=graphics;ring_graphics.face_fragment_index.assign(9,0);
+        realsas::rss_gpu_v1::Session ring_session(ring_tex,ring_faces);
+        auto ink_policy=display_policy;ink_policy.exterior_ink_px=2;
+        for(unsigned radius=1;radius<=4;++radius){
+            ink_policy.exterior_ink_px=radius;
+            const auto ring_frame=ring_session.dispatch_resident(
+                ring_graphics,ring_pose,63,65,0,ink_policy,metrics);
+            if(metrics.readback_bytes!=4)throw std::runtime_error("RSS_GPU_INK_READBACK");
+            const auto gpu_ink=ring_session.readback(ring_frame,metrics);
+            const auto cpu_ink=realsas::rss_illustration_v1::render(
+                ring_graphics,ring_tex,ring_faces,ring_pose,63,65,0,ink_policy);
+            if(gpu_ink.unknown!=cpu_ink.unknown||
+               at(gpu_ink,15,30)!=std::array<int,4>{0,0,0,0}||
+               at(gpu_ink,9,30)!=std::array<int,4>{20,22,28,255}||
+               !gpu_ink.unknown[24*63+4]||
+               at(gpu_ink,8,23)!=std::array<int,4>{0,0,0,0})
+                throw std::runtime_error("RSS_GPU_INK_EXTERIOR_OR_UNKNOWN");
+            for(std::size_t i=0;i<cpu_ink.rgba.size();++i)
+                if(std::abs(int(cpu_ink.rgba[i])-int(gpu_ink.rgba[i]))>1)
+                    throw std::runtime_error("RSS_GPU_INK_RGBA_PARITY");
+        }
+        std::cout<<"RSS_GPU_EXTERIOR_INK_CONNECTIVITY_PASS\n";
         std::cout<<"RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS\n";
     }
 #endif

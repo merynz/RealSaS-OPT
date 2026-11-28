@@ -469,6 +469,9 @@ def test_paged_uv_compiler_to_native_display_preserves_global_depth(tmp_path):
         subprocess.run(["g++","-std=c++17","-O2","-DRSS_ENABLE_GL_COMPUTE",
                         str(NATIVE),"-o",str(gpu),"-lEGL","-lGL"],
                        capture_output=True,text=True,check=True)
+        check=subprocess.run([str(gpu),"--self-test"],capture_output=True,text=True)
+        assert check.returncode==0,check.stderr
+        assert "RSS_GPU_RESIDENT_CONSUMER_AND_OVERFLOW_PASS" in check.stdout
         from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import _archive
         missing,mm=reopen_rss_vnext_uv_texture_atlas_v1(pages[0])
         # An unresolved front triangle must occlude a colored rear triangle,

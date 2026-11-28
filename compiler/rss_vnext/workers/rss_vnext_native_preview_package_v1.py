@@ -46,9 +46,11 @@ from compiler.realsas_compiler_core.runtime_graphics_binary_v1 import (
 from compiler.realsas_compiler_core.runtime_package_v2 import (
     _entry_bytes, read_rss_v2,
 )
-from .rss_vnext_native_uv_transport_v1 import encode_product_native_uv_v1, PAGED_MAGIC
+from .rss_vnext_native_uv_transport_v1 import (
+    encode_product_native_uv_v1, encode_product_stored_uv_v1, PAGED_MAGIC,
+)
 from .rss_vnext_texture_archive_codec_v1 import (
-    encode_texture_archive_v1, reopen_texture_archive_v1, texture_archive_manifest_v1,
+    reopen_texture_archive_v1,
     MAX_RAW, MAX_PAGED_DECODED,
 )
 
@@ -344,13 +346,20 @@ def compile_rss_vnext_native_preview_package_v1(
     )
     if len(graphics.views)!=8 or len(control_frames)>512:
         raise RuntimeError("RSS_PREVIEW_GRAPHICS_VIEW_DOMAIN")
-    texture_bytes, texture_meta = encode_product_native_uv_v1(
-        uv_atlas_cas=uv_atlas_cas,
-        canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
-    )
-    paged = texture_bytes.startswith(PAGED_MAGIC)
+    if lossless_texture_transport:
+        stored_texture, texture_meta, texture_receipt, paged = encode_product_stored_uv_v1(
+            uv_atlas_cas=uv_atlas_cas,
+            canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
+        )
+    else:
+        stored_texture, texture_meta = encode_product_native_uv_v1(
+            uv_atlas_cas=uv_atlas_cas,
+            canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
+        )
+        paged=stored_texture.startswith(PAGED_MAGIC)
+        texture_receipt={}
     if (texture_meta["face_count"] != len(mesh.faces)
-        or len(texture_bytes)>(MAX_PAGED_DECODED if paged and lossless_texture_transport else MAX_RAW)
+        or len(stored_texture)>MAX_RAW
         or (not paged and len(mesh.faces)>4096)):
         raise RuntimeError("RSS_PREVIEW_TEXTURE_ADDRESS_OR_ENTRY_BUDGET")
     eight_way = not isinstance(virtual_camera, Mapping)
@@ -396,9 +405,6 @@ def compile_rss_vnext_native_preview_package_v1(
         "motion_source": "USER_AUTHORED_CONTROLS_REAL_LBS_NOT_GENERATED_MOTION",
         "product_revision_minted": False,
     }
-    stored_texture = encode_texture_archive_v1(texture_bytes) if lossless_texture_transport else texture_bytes
-    if len(stored_texture)>MAX_RAW:
-        raise RuntimeError("RSS_PREVIEW_TEXTURE_STORED_ENTRY_BUDGET")
     entries: OrderedDict[str,bytes] = OrderedDict([
         ("mesh.json", _json(mesh.to_dict())),
         ("rig.json", _json(rig.to_dict())),
@@ -441,7 +447,7 @@ def compile_rss_vnext_native_preview_package_v1(
         "semantic_role_sublayer_source_qualified": "0",
         "texture_layer_draw_order_authority": "POSED_DEPTH_ONLY_FOR_UNREGISTERED_VIRTUAL_CAMERA",
     }
-    manifest.update(texture_archive_manifest_v1(texture_bytes,stored_texture))
+    manifest.update(texture_receipt)
     if canonical_pose_storage:
         manifest["pose_storage_policy"]=STREAMED_POSE_STORAGE if frame_block_storage else CANONICAL_POSE_STORAGE
     if paged:

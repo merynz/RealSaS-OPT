@@ -793,7 +793,8 @@ class RSSvNextStructuralTrainer:
             ):
                 raise ValueError("RSS_VNEXT_HUMANOID_BODY_CONTROL_BRIDGE_FROZEN")
         product_mstar_pose_raster_loss_weights.validate()
-        if product_mstar_pose_raster_loss_weights.material_hits>0:
+        if (product_mstar_pose_raster_loss_weights.material_hits>0 or
+            product_mstar_pose_raster_loss_weights.use_student_layered_raster):
             opacity_head=getattr(model,"graphics_material_opacity",None)
             if (not model.cfg.surface_material_opacity_enabled
                 or product_mstar_pose_raster_weight<=0

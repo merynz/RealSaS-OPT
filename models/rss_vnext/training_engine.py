@@ -1060,6 +1060,9 @@ class RSSvNextStructuralTrainer:
             ):
                 raise ValueError("RSS_VNEXT_PRODUCT_SEEDED_PHASE_POLICY_INVALID")
             seeded_tessa_weights.validate()
+            if self.research_native_premesh and any(getattr(seeded_tessa_weights,name)>0 for name in (
+                "deformation","pose_strain","layer_penetration")):
+                raise ValueError("RSS_VNEXT_NATIVE_FIRST_INDEXED_POSE_OBJECTIVE_NOT_SUPPORTED")
             if (
                 not any(
                     p.requires_grad for p in model.tessa_seeded_head.parameters()

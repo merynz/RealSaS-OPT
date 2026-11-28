@@ -116,6 +116,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     generated_virtual_cameras: np.ndarray | None = None,
     generated_views_content_sha256: str | None = None,
     generated_source_binding_sha256: str | None = None,
+    _page_plan=None, _page_index: int | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     validate_canonical_mesh_domain_v1(mesh)
     if mesh.mesh_lineage_hash != canonical_mesh_lineage_hash_v1(mesh):
@@ -129,6 +130,25 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         or original["mesh_face_count"] != face_count
     ):
         raise RuntimeError("TEXTURE_ATLAS_SOURCE_SAMPLE_MESH_DRIFT")
+    global_face_count = face_count
+    first_global_face = 0
+    page = None
+    if _page_plan is not None:
+        from .rss_vnext_uv_page_plan_v1 import qualify_canonical_uv_page_plan_v1
+        qualify_canonical_uv_page_plan_v1(_page_plan)
+        if (
+            _page_plan.canonical_mesh_lineage_hash != mesh.mesh_lineage_hash
+            or _page_plan.global_face_count != global_face_count
+            or type(_page_index) is not int
+            or not 0 <= _page_index < _page_plan.page_count
+            or len({p.face_tile_px for p in _page_plan.pages}) != 1
+        ):
+            raise RuntimeError("TEXTURE_ATLAS_PAGE_PLAN_PARENT")
+        page = _page_plan.pages[_page_index]
+        first_global_face = page.first_global_face_id
+        face_count = page.face_count
+    elif _page_index is not None:
+        raise RuntimeError("TEXTURE_ATLAS_PAGE_PLAN_REQUIRED")
     has_generated_rgb = generated_view_rgba is not None
     if has_generated_rgb:
         if (
@@ -198,6 +218,9 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     face_indices = np.array([
         [index[k] for k in face] for face in mesh.faces
     ], dtype=np.int64)
+    global_face_indices = face_indices
+    if page is not None:
+        face_indices = face_indices[first_global_face:first_global_face+face_count]
     face_role_probs = None
     face_role_primary = None
     if has_presentation_roles:
@@ -220,8 +243,19 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     sample_views = samples["view_index_u8"]
     sample_rgba = samples["source_rgba_u8"]
     sample_bary = samples["barycentric_f32"].astype(np.float64)
+    pixel_xy = samples["pixel_xy_u16"]
+    if page is not None:
+        selected = ((sample_faces >= first_global_face) &
+                    (sample_faces < first_global_face + face_count))
+        sample_faces = sample_faces[selected] - first_global_face
+        sample_views, sample_rgba = sample_views[selected], sample_rgba[selected]
+        sample_bary, pixel_xy = sample_bary[selected], pixel_xy[selected]
     per_face = np.bincount(sample_faces, minlength=face_count)
-    side, columns, width, height = _packing(face_count, int(per_face.max(initial=0)))
+    if page is None:
+        side, columns, width, height = _packing(face_count, int(per_face.max(initial=0)))
+    else:
+        side, width, height = page.face_tile_px, page.atlas_width_px, page.atlas_height_px
+        columns = width // side
     charts = np.zeros((face_count, 4), dtype=np.int32)
     uv = np.zeros((face_count, 3, 2), dtype=np.float32)
     counts = np.zeros((face_count, 2), dtype=np.int32)
@@ -286,7 +320,6 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         target_bary_v = y_local / inner
         sqdist = (u - target_bary_u)**2 + (v - target_bary_v)**2
         flat = ((sample_views.astype(np.int64) * height + y) * width + x)
-        pixel_xy = samples["pixel_xy_u16"]
         # A texel may receive many original pixels. Use the nearest barycentric
         # pixel, breaking ties by original pixel Y then X, never mixing colors.
         order = np.lexsort((
@@ -316,6 +349,8 @@ def compile_rss_vnext_uv_texture_atlas_v1(
                 source_mask=has_color,
                 generated_rgba=generated_view_rgba,
                 generated_cameras=generated_virtual_cameras,
+                global_face_indices=global_face_indices if page is not None else None,
+                first_global_face=first_global_face,
             )
         )
     n_known = [int(has_color[i].sum()) for i in range(2)]
@@ -405,6 +440,16 @@ def compile_rss_vnext_uv_texture_atlas_v1(
         "canonical_uv_topology_is_mesh_face_addressed": True,
         "product_revision_minted": False,
     }
+    if page is not None:
+        manifest.update({
+            "page_plan_sha256": _page_plan.plan_sha256,
+            "page_index": _page_index,
+            "first_global_face_id": first_global_face,
+            "global_face_count": global_face_count,
+            "page_count": _page_plan.page_count,
+            "page_is_not_component_or_draw_order": True,
+            "global_generated_occlusion": bool(has_generated_rgb),
+        })
     manifest_buf = json.dumps(
         manifest, sort_keys=True, separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
@@ -430,6 +475,37 @@ def compile_rss_vnext_uv_texture_atlas_v1(
             face_role_primary, dtype=np.uint8,
         )
     return _archive(arrays), manifest
+
+
+def compile_rss_vnext_uv_texture_pages_v1(
+    *, mesh: CanonicalMeshIR, source_rgb_candidates: bytes,
+    tile_px: int = 32, page_dimension_px: int = 1024, **kwargs,
+):
+    """Bake every page from the SAME global mesh and source sample archive.
+
+    No mesh partition/reindex, no per-page visibility authority. A fixed
+    explicitly requested texel density is used across pages. This is a
+    bounded candidate producer; downstream ProductProof remains separate.
+    """
+    from .rss_vnext_uv_page_plan_v1 import plan_canonical_uv_pages_v1
+    if (len(mesh.faces) > 32768 or page_dimension_px > 1024
+            or tile_px not in _TILE_OPTIONS):
+        raise RuntimeError("TEXTURE_ATLAS_PAGED_PRODUCER_BUDGET")
+    plan = plan_canonical_uv_pages_v1(
+        canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
+        face_count=len(mesh.faces), tile_px=tile_px,
+        page_dimension_px=page_dimension_px,
+    )
+    # Each RSUVT003 pixel costs up to 25 bytes before archive overhead.
+    # Fail explicitly rather than silently downsample.
+    if sum(p.atlas_width_px*p.atlas_height_px*25 + p.face_count*96 + 512
+           for p in plan.pages) > 512*1024*1024:
+        raise RuntimeError("TEXTURE_ATLAS_PAGED_TOTAL_BUDGET")
+    pages = tuple(compile_rss_vnext_uv_texture_atlas_v1(
+        mesh=mesh, source_rgb_candidates=source_rgb_candidates,
+        _page_plan=plan, _page_index=i, **kwargs,
+    )[0] for i in range(plan.page_count))
+    return plan, pages
 
 
 def reopen_rss_vnext_uv_texture_atlas_v1(
@@ -618,6 +694,6 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
 
 __all__ = [
     "SCHEMA", "ARTIFACT_TYPE", "MAX_ARTIFACT_BYTES",
-    "compile_rss_vnext_uv_texture_atlas_v1",
+    "compile_rss_vnext_uv_texture_atlas_v1", "compile_rss_vnext_uv_texture_pages_v1",
     "reopen_rss_vnext_uv_texture_atlas_v1",
 ]

@@ -36,6 +36,7 @@ SCHEMA = "RealSaS.RSSvNext.NativeMstarPoseRasterTeacher.v1"
 RENDER_SCHEMA = "RealSaS.RSSvNext.PosedIndexedMstarRaster.v1"
 AUTHORITY = "QUALIFIED_SOURCE_NATIVE_POSE_RENDER_NOT_GENERATED"
 VISIBLE_POLICY = "SOURCE_NATIVE_OPAQUE_ZBUFFER_FIRST_HIT"
+LAYERED_VISIBLE_POLICY = "SOURCE_NATIVE_COMPLETE_PHYSICAL_DEPTH_MATERIAL_COMPOSITE_V1"
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ class NativeMstarPoseRasterTargetV1:
             or type(self.height) is not int or type(self.width) is not int
             or not 8 <= self.height <= 1024 or not 8 <= self.width <= 1024
             or self.source_authority != AUTHORITY
-            or self.visibility_policy != VISIBLE_POLICY
+            or self.visibility_policy not in (VISIBLE_POLICY,LAYERED_VISIBLE_POLICY)
             or self.generated_completion_used_as_truth is not False
             or not isinstance(self.source_3d_truth_binding_sha256, str)
             or len(self.source_3d_truth_binding_sha256) != 64
@@ -77,6 +78,9 @@ class NativeMstarPoseRasterTargetV1:
         ):
             raise ValueError("RSS_VNEXT_MSTAR_POSE_RENDER_TEACHER_DOMAIN")
         _camera_check(self.cameras)
+        if self.visibility_policy==LAYERED_VISIBLE_POLICY and any(t is not None for t in (
+            self.role_indices,self.role_mask,self.normal_xyz,self.normal_mask,self.depth,self.depth_mask)):
+            raise ValueError("RSS_LAYERED_SOURCE_AMBIGUOUS_FIRST_HIT_TARGET")
         if self.material_hit_teacher is not None:
             if type(self.material_hit_teacher) is not SourceMaterialHitTeacherV1:
                 raise ValueError("RSS_MATERIAL_HIT_TEACHER_TYPE")
@@ -153,11 +157,19 @@ class NativeMstarPoseRasterWeightsV1:
     alpha_edge: float = 0.
     material_hits: float = 0.
     use_surface_appearance_lattice: bool = False
+    use_student_layered_raster: bool = False
+    layered_samples_per_axis: int = 2
+    layered_max_hits: int = 8
 
     def validate(self) -> None:
         if (type(self.use_surface_appearance_lattice) is not bool
+            or type(self.use_student_layered_raster) is not bool
+            or type(self.layered_samples_per_axis) is not int or self.layered_samples_per_axis not in (1,2)
+            or type(self.layered_max_hits) is not int or not 1<=self.layered_max_hits<=8
+            or (self.use_student_layered_raster and not self.use_surface_appearance_lattice)
             or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0
-                   for k,x in asdict(self).items() if k!="use_surface_appearance_lattice")
+                   for k,x in asdict(self).items() if k not in ("use_surface_appearance_lattice",
+                      "use_student_layered_raster","layered_samples_per_axis","layered_max_hits"))
             or self.rgb <= 0 or self.alpha <= 0):
             raise ValueError("RSS_VNEXT_MSTAR_POSE_RENDER_LOSS_POLICY")
 
@@ -411,6 +423,10 @@ def qualified_product_mstar_pose_loss_v1(
                        role_count=model.cfg.semantic_role_schema().count)
         if sum(t.height*t.width*t.cameras.shape[1] for t in target)>6*1024*1024:
             raise ValueError("RSS_VNEXT_MSTAR_POSE_GROUP_PIXEL_BUDGET")
+        if loss_weights.use_student_layered_raster:
+            from .student_layered_raster_v1 import MAX_HIT_SLOTS
+            if sum(t.height*t.width*t.cameras.shape[1] for t in target)*loss_weights.layered_samples_per_axis**2*(loss_weights.layered_max_hits+1)>MAX_HIT_SLOTS:
+                raise ValueError("RSS_LAYERED_POSE_GROUP_BUDGET_OR_DOMAIN")
         shared={}
         losses=[]
         terms={}
@@ -447,6 +463,12 @@ def qualified_product_mstar_pose_loss_v1(
         device=mesh.rest_vertices_iris.device,
         role_count=model.cfg.semantic_role_schema().count,
     )
+    layered=target.visibility_policy==LAYERED_VISIBLE_POLICY
+    if layered!=loss_weights.use_student_layered_raster:
+        raise ValueError("RSS_LAYERED_SOURCE_TARGET_POLICY_MISMATCH")
+    if layered and (not model.cfg.surface_material_opacity_enabled or
+                    getattr(model,"graphics_material_opacity",None) is None):
+        raise ValueError("RSS_LAYERED_MATERIAL_HEAD_REQUIRED")
     pose = target.pose_index
     source_matrices = seeded_teacher.source_pose_matrices
     source_mask = seeded_teacher.source_pose_mask
@@ -516,13 +538,19 @@ def qualified_product_mstar_pose_loss_v1(
         ),
         "source_3d_truth_binding_sha256":
             target.source_3d_truth_binding_sha256,
-        "source_visibility_authority": VISIBLE_POLICY,
+        "source_visibility_authority": target.visibility_policy,
         "source_renderer_independent_of_student": True,
         "generated_six_views_are_not_source_gt": True,
         "source_native_pose_was_verified_before_renderer": True,
-        "source_material_opacity_policy": "OPAQUE_SURFACE_ONLY",
+        "source_material_opacity_policy": ("INDEPENDENT_MATERIAL_ALPHA_NOT_COVERAGE"
+                                            if layered else "OPAQUE_SURFACE_ONLY"),
         "source_truth_is_loss_only": True,
     }
+    if layered:
+        expected.update(source_layered_composite_complete_on_qualified_masks=True,
+                        source_layered_color_space="STRAIGHT_RGB_WHITE_MATTE_V1",
+                        source_layered_depth_order="PHYSICAL_DEPTH_ONLY",
+                        source_layered_no_truncated_or_unknown_hits=True)
     if row is None or any(row.get(k) != v for k, v in expected.items()):
         raise ValueError("RSS_VNEXT_MSTAR_POSE_RENDER_SOURCE_RECEIPT_DRIFT")
     if (target.material_hit_teacher is not None) != (loss_weights.material_hits>0):
@@ -532,37 +560,48 @@ def qualified_product_mstar_pose_loss_v1(
         material_loss,_=qualified_surface_material_hit_loss_v1(
             model=model,state=state,target=target.material_hit_teacher,
             receipt=row,tensor_digest=tensor_digest)
-    raster = render_posed_indexed_mstar_v1(
-        rest_xyz=mesh.rest_vertices_iris,
-        posed_xyz=predicted_posed_xyz[:, pose],
-        faces=mesh.faces, scene_triplanes=state.scene_triplanes,
-        iris=model.iris, graphics_head=model.graphics,
-        role_head=model.presentation_role_head,
-        cameras=target.cameras,
-        height=target.height, width=target.width,
-        use_surface_appearance_lattice=loss_weights.use_surface_appearance_lattice,
-        _shared_surface=_shared_surface,
-    )
-    if raster.authority != "MODEL_POSED_MSTAR_RENDER_NOT_SOURCE_TRUTH":
-        raise RuntimeError("RSS_VNEXT_MSTAR_POSE_RASTER_AUTHORITY_DRIFT")
+    if layered:
+        from .student_layered_raster_v1 import render_student_layered_pose_v1
+        predicted_rgb,predicted_alpha=render_student_layered_pose_v1(
+            rest_xyz=mesh.rest_vertices_iris,posed_xyz=predicted_posed_xyz[:,pose],
+            faces=mesh.faces,scene_triplanes=state.scene_triplanes,iris=model.iris,
+            graphics_head=model.graphics,material_head=model.graphics_material_opacity,
+            cameras=target.cameras,height=target.height,width=target.width,
+            samples=loss_weights.layered_samples_per_axis,max_layers=loss_weights.layered_max_hits,
+            shared=_shared_surface)
+    else:
+        raster = render_posed_indexed_mstar_v1(
+            rest_xyz=mesh.rest_vertices_iris,
+            posed_xyz=predicted_posed_xyz[:, pose],
+            faces=mesh.faces, scene_triplanes=state.scene_triplanes,
+            iris=model.iris, graphics_head=model.graphics,
+            role_head=model.presentation_role_head,
+            cameras=target.cameras,
+            height=target.height, width=target.width,
+            use_surface_appearance_lattice=loss_weights.use_surface_appearance_lattice,
+            _shared_surface=_shared_surface,
+        )
+        if raster.authority != "MODEL_POSED_MSTAR_RENDER_NOT_SOURCE_TRUTH":
+            raise RuntimeError("RSS_VNEXT_MSTAR_POSE_RASTER_AUTHORITY_DRIFT")
+        predicted_rgb,predicted_alpha=raster.rgb_white,raster.alpha
     def selected_mse(a: Tensor, b: Tensor, m: Tensor) -> Tensor:
         return F.mse_loss(a[m].float(), b[m].float())
     parts: dict[str, Tensor] = {
-        "rgb": selected_mse(raster.rgb_white,target.rgb_white,target.rgb_mask),
+        "rgb": selected_mse(predicted_rgb,target.rgb_white,target.rgb_mask),
         "alpha": selected_mse(
-            raster.alpha[..., 0],target.alpha[..., 0],target.alpha_mask,
+            predicted_alpha[..., 0],target.alpha[..., 0],target.alpha_mask,
         ),
     }
     if material_loss is not None:
         parts["material_hits"]=material_loss
     if loss_weights.rgb_edge > 0:
         parts["rgb_edge"] = masked_presentation_edge_loss_v1(
-            raster.rgb_white, target.rgb_white, target.rgb_mask,
+            predicted_rgb, target.rgb_white, target.rgb_mask,
             height=target.height, width=target.width,
         )
     if loss_weights.alpha_edge > 0:
         parts["alpha_edge"] = masked_presentation_edge_loss_v1(
-            raster.alpha, target.alpha, target.alpha_mask,
+            predicted_alpha, target.alpha, target.alpha_mask,
             height=target.height, width=target.width,
         )
     if target.role_indices is not None:
@@ -585,7 +624,7 @@ def qualified_product_mstar_pose_loss_v1(
     coefficients = asdict(loss_weights)
     total = sum(
         (coefficients[name] * term for name, term in parts.items()),
-        raster.rgb_white.new_zeros(()),
+        predicted_rgb.new_zeros(()),
     )
     if not bool(torch.isfinite(total).all()):
         raise RuntimeError("RSS_VNEXT_MSTAR_POSE_RENDER_LOSS_NONFINITE")
@@ -593,7 +632,7 @@ def qualified_product_mstar_pose_loss_v1(
 
 
 __all__ = [
-    "SCHEMA", "RENDER_SCHEMA", "AUTHORITY", "VISIBLE_POLICY",
+    "SCHEMA", "RENDER_SCHEMA", "AUTHORITY", "VISIBLE_POLICY", "LAYERED_VISIBLE_POLICY",
     "NativeMstarPoseRasterTargetV1", "NativeMstarPoseRasterWeightsV1",
     "NativeMstarPoseRasterV1", "render_posed_indexed_mstar_v1",
     "qualified_product_mstar_pose_loss_v1", "masked_presentation_edge_loss_v1",

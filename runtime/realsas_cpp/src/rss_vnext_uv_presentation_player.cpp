@@ -764,11 +764,24 @@ int main(int argc,char** argv){
             }
         }
         const auto texture=realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
-        // The paged transport currently has an explicit direct display
-        // consumer. Do not allow it to masquerade as the legacy .rss
-        // package or registered source/native qualification ABI.
-        if(!texture.pages.empty() && (archive_mode || !presentation_seen))
+        // A paged package is an explicit display candidate. Do not let it
+        // impersonate a registered source/native qualification witness.
+        if(!texture.pages.empty() && !presentation_seen)
             throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
+        if(archive_mode){
+            const bool paged=!texture.pages.empty();
+            if(paged){
+                if(manifest.at("uv_page_transport")!="RSUVP001" ||
+                   manifest.at("uv_page_display_only")!="1" ||
+                   manifest.at("uv_page_count")!=std::to_string(texture.pages.size()) ||
+                   manifest.at("uv_global_face_count")!=std::to_string(texture.faces) ||
+                   manifest.at("uv_page_plan_sha256")!=texture.atlas_cas_sha256)
+                    throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
+            }else if(manifest.count("uv_page_transport")||manifest.count("uv_page_count")||
+                     manifest.count("uv_page_display_only")||manifest.count("uv_global_face_count")||
+                     manifest.count("uv_page_plan_sha256"))
+                throw std::runtime_error("RSS_UV_PREVIEW_PAGED_BINDING_DRIFT");
+        }
         if(archive_mode){
             const bool semantic=texture.role_count>0;
             // Legacy RSUVT001 archives had no Semantic manifest keys.
@@ -776,7 +789,8 @@ int main(int argc,char** argv){
             // explicit non-source role authority with no silent fallback.
             const auto candidate=manifest.find("semantic_role_sublayer_model_only");
             const auto authority=manifest.find("semantic_role_sublayer_source_qualified");
-            const bool generated=!texture.generated_mask.empty();
+            const bool generated=texture.pages.empty()? !texture.generated_mask.empty():
+                !texture.pages.front().generated_mask.empty();
             const auto generated_flag=manifest.find("generated_rgb_uv_candidate_present");
             const auto generated_source=manifest.find("generated_rgb_original_source_authority");
             if(generated) {

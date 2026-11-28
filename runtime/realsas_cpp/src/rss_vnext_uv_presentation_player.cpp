@@ -249,7 +249,7 @@ int parse_index(const char* text){
 // Native archive consumers must verify the same SHA-256 entry receipts as
 // Python reopen. This implementation is freestanding (the preview player is
 // compiled with g++ alone) and hashes the input without a padded byte copy.
-std::string rss_preview_sha256_hex(const std::vector<std::uint8_t>& bytes){
+template<class Bytes> std::string rss_preview_sha256_hex_impl(const Bytes& bytes){
     static constexpr std::uint32_t k[64]={
         0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,
         0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
@@ -323,6 +323,9 @@ std::string rss_preview_sha256_hex(const std::vector<std::uint8_t>& bytes){
     return result;
 }
 
+std::string rss_preview_sha256_hex(const std::vector<std::uint8_t>& bytes){
+    return rss_preview_sha256_hex_impl(bytes);
+}
 using RSSPreviewEntries=std::map<std::string,std::vector<std::uint8_t>>;
 RSSPreviewEntries parse_existing_rss_archive_v1(
     const std::vector<std::uint8_t>& archive
@@ -427,6 +430,47 @@ int self_test(){
        ||rss_preview_sha256_hex({'a','b','c'})!=
            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         throw std::runtime_error("RSS_UV_PREVIEW_SHA256_SELFTEST");
+    // Exercise raw, RLE and shuffled blocks, including a partial final
+    // block, cross-block reads and streaming decoded-receipt verification.
+    {
+        using namespace realsas::rss_uv_archive_v1;
+        std::vector<std::uint8_t> raw(2*kBlock+513,0);
+        std::memcpy(raw.data(),"RSUVP001",8);
+        for(std::size_t i=8;i<kBlock;++i)raw[i]=static_cast<std::uint8_t>(i%251);
+        std::fill(raw.begin()+kBlock,raw.begin()+2*kBlock,17);
+        for(std::size_t i=2*kBlock;i<raw.size();++i)raw[i]=static_cast<std::uint8_t>((i%4)+1);
+        std::vector<std::uint8_t> encoded={'R','S','U','V','R','0','0','1'};
+        auto u32=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)encoded.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+        u32(1);u32(static_cast<std::uint32_t>(raw.size()));u32(3);
+        auto block=[&](std::uint8_t mode,const std::vector<std::uint8_t>& payload){
+            encoded.push_back(mode);u32(static_cast<std::uint32_t>(payload.size()));
+            encoded.insert(encoded.end(),payload.begin(),payload.end());
+        };
+        block(0,std::vector<std::uint8_t>(raw.begin(),raw.begin()+kBlock));
+        std::vector<std::uint8_t> runs;
+        for(std::size_t i=0;i<kBlock;i+=128){runs.push_back(255);runs.push_back(17);}
+        block(1,runs);
+        runs.clear();
+        for(unsigned lane=0;lane<4;++lane){
+            const std::size_t count=(513u+3u-lane)/4u;
+            for(std::size_t i=0;i<count;i+=128){
+                runs.push_back(static_cast<std::uint8_t>(127u+std::min<std::size_t>(128,count-i)));
+                runs.push_back(static_cast<std::uint8_t>(lane+1));
+            }
+        }
+        block(2,runs);
+        const DecodedView view(encoded);
+        if(view.size()!=raw.size()||view.copy(kBlock-7,19)!=
+           std::vector<std::uint8_t>(raw.begin()+kBlock-7,raw.begin()+kBlock+12)||
+           view.copy(2*kBlock-3,516)!=std::vector<std::uint8_t>(raw.begin()+2*kBlock-3,raw.end())||
+           rss_preview_sha256_hex_impl(view)!=rss_preview_sha256_hex(raw)||
+           decode(encoded)!=raw)
+            throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_VIEW_SELFTEST");
+        auto malformed=encoded;malformed.push_back(0);
+        bool rejected=false;
+        try{const DecodedView bad(malformed);(void)bad;}catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_VIEW_TRAILING_SELFTEST");
+    }
     Texture tex;
     tex.width=8;tex.height=8;tex.faces=2;
     tex.mesh_hash=std::string(64,'a');
@@ -1093,7 +1137,8 @@ void validate_preview_runtime_v1(const std::map<std::string,std::string>& manife
     )throw std::runtime_error("RSS_UV_PREVIEW_MANIFEST_RUNTIME_BINDING_DRIFT");
 
 }
-RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& bytes,std::map<std::string,std::string>& manifest){
+RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& bytes,std::map<std::string,std::string>& manifest,
+    bool keep_encoded_texture=false){
     auto entries=parse_existing_rss_archive_v1(bytes);
     manifest=preview_manifest(entries.at("manifest.txt"));
     for(const auto& row:entries){
@@ -1108,11 +1153,11 @@ RSSPreviewEntries verified_preview_entries_v1(const std::vector<std::uint8_t>& b
         if(policy==manifest.end()||policy->second!="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1"||
            !manifest.count("texture_decoded_bytes")||!manifest.count("texture_decoded_sha256"))
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
-        auto raw=realsas::rss_uv_archive_v1::decode(texture);
-        if(manifest.at("texture_decoded_bytes")!=std::to_string(raw.size())||
-           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex(raw))
+        const realsas::rss_uv_archive_v1::DecodedView view(texture);
+        if(manifest.at("texture_decoded_bytes")!=std::to_string(view.size())||
+           manifest.at("texture_decoded_sha256")!=rss_preview_sha256_hex_impl(view))
             throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
-        texture=std::move(raw);
+        if(!keep_encoded_texture)texture=view.copy(0,view.size());
     }else if(policy!=manifest.end()||manifest.count("texture_decoded_bytes")||
              manifest.count("texture_decoded_sha256")){
         throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_MANIFEST_DRIFT");
@@ -1143,10 +1188,10 @@ int main(int argc,char** argv){
         const char* unknown_mask_path=nullptr;
         std::map<std::string,std::string> manifest;
         if(archive_mode){
-            const auto entries=verified_preview_entries_v1(read_file(argv[2],160u*1024u*1024u),manifest);
-            graphics_blob=entries.at("graphics.bin");
-            texture_blob=entries.at("texture.bin");
-            pose_blob=entries.at("pose.bin");
+            auto entries=verified_preview_entries_v1(read_file(argv[2],160u*1024u*1024u),manifest,true);
+            graphics_blob=std::move(entries.at("graphics.bin"));
+            texture_blob=std::move(entries.at("texture.bin"));
+            pose_blob=std::move(entries.at("pose.bin"));
             frame=parse_index(argv[3]);
             view=parse_index(argv[4]);
             source_view=parse_index(argv[5]);
@@ -1215,7 +1260,10 @@ int main(int argc,char** argv){
             throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
         if(archive_mode)validate_preview_graphics_v1(manifest,graphics);
-        const auto texture=realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+        const auto texture=archive_mode&&realsas::rss_uv_archive_v1::wrapped(texture_blob)
+            ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob))
+            :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob);
+        std::vector<std::uint8_t>().swap(texture_blob);
         // A paged package is an explicit display candidate. Do not let it
         // impersonate a registered source/native qualification witness.
         if(!texture.pages.empty() && !presentation_seen)

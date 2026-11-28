@@ -16,7 +16,7 @@ LEVELS = (16, 8, 4, 2)
 
 
 def lattice_subdivision_v1(face_count: int) -> int:
-    if type(face_count) is not int or not 1 <= face_count <= 32768:
+    if type(face_count) is not int or not 1 <= face_count <= 65536:
         raise ValueError("RSS_APPEARANCE_FACE_BUDGET")
     for n in LEVELS:
         if face_count * ((n+1)*(n+2)//2) <= MAX_QUERIES:

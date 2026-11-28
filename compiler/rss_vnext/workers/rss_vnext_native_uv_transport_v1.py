@@ -159,6 +159,7 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
             "original_source_binding_sha256","original_rgb_candidate_sha256",
             "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
+            "surface_material_opacity_policy","surface_material_opacity_logits_sha256",
             "adaptive_uv_policy",
             "generated_views_content_sha256","generated_rgb_uv_donor_present",
             "semantic_role_schema_id","semantic_role_count",
@@ -267,6 +268,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
             for key in ("original_source_binding_sha256","original_rgb_candidate_sha256",
                         "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
+            "surface_material_opacity_policy","surface_material_opacity_logits_sha256",
             "adaptive_uv_policy",
                         "generated_views_content_sha256","generated_rgb_uv_donor_present",
                         "semantic_role_schema_id","semantic_role_count"):
@@ -303,6 +305,10 @@ def reopen_product_uv_pages_v1(blob: bytes):
     }
     for key in ("surface_appearance_policy","surface_appearance_subdivision",
                 "surface_appearance_logits_sha256","surface_appearance_source_authority"):
+        if key in first:
+            summary[key]=first[key]
+    for key in ("surface_material_opacity_policy","surface_material_opacity_logits_sha256",
+                "surface_material_opacity_source_authority","surface_material_opacity_inferred_layer_only"):
         if key in first:
             summary[key]=first[key]
     if "adaptive_uv_policy" in first:

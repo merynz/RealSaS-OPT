@@ -310,3 +310,49 @@ Remaining: full native cohort execution on private storage, explicit
 reviewed PART/SLR overlays, legacy worker per-clip/camera/field resume, and
 production model/trainer binding. Neither stage runs the legacy worker or
 qualifies an actor for training. No teacher admission is claimed.
+
+
+## First97 field preparation decision — separate sign from cardinality
+
+The source preparation target is global UDF over the complete selected native
+face union, existing SLR/RGB/alpha/depth/normal renders and exact surface
+addresses, plus independently scoped signed evidence only for qualified closed
+surfaces. Do not require a dense per-component distance matrix or one native
+shell per neural slot to prepare these measurements. Do not discard the
+existing native per-shell evidence. Preserve open/unknown geometry as unsigned;
+never sign the full mixed union. This is a source-preparation decision, not a
+claim that the existing slot-dependent product route is replaced.
+
+Two independently calculated private real-source measurements: 549 and 48
+native shells, respectively, with 16,384 numeric global UDF samples each.
+128 deterministic queries per source independently recomputed against the
+selected triangle union yielded max absolute differences 4.71e-8 and 4.40e-8
+in reference units. Full nearest-face barycentric replay errors were below
+6.30e-8. Source geometry and field hashes matched native receipts.
+The second source contains two 72-face closed, consistently oriented,
+positive-volume signed candidates. Their existing 512 samples each were
+all positive despite valid closed topology. A local face-normal offset
+experiment independently evaluated winding and exact unsigned distances:
+72 inside and 72 outside samples per leaf. The original field IDs are not
+the native indexed-shell IDs; their selected-face witnesses establish the
+mapping. These are numeric observations, not independent sign admission.
+The cause of the historical training failure is not established by this test.
+
+New private read-only audit:
+    python -m tools.truth_foundry.native_field_audit_v3 /private/native --gate /private/native/TRAINER_GATE.json
+
+Optional signed probe repair for a source with existing closed candidates:
+    python -m tools.truth_foundry.native_field_audit_v3 /private/native/actors/SCOPE --signed-output /private/new_evidence/SCOPE
+
+The new operator checks receipt hashes, selected face addresses and all
+nearest-point witnesses, recomputes deterministic exact distance probes,
+then optionally creates a separate signed probe artifact on a verified
+closed indexed shell. Local signs are NOT global SDF targets. No teacher
+mask promoted, no existing receipt or file rewritten. Candidate output
+directory must not already exist. Full private cohort run and new hosted
+tests still required. Independent rights/frame/field authority, actual
+source-to-batch binding, render-first SDF/UDF learning path, extraction and
+the slot-free M0/M* / AXIS / MIRA trainer integration remain open. Keep
+First97 as the target cohort; do not cherry-pick low-shell actors to hide
+the architecture problem. Prioritize this actual training path over further
+general factory feature expansion.

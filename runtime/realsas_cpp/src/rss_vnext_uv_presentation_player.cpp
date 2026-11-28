@@ -471,6 +471,42 @@ int self_test(){
         bool rejected=false;
         try{const DecodedView bad(malformed);(void)bad;}catch(const std::runtime_error&){rejected=true;}
         if(!rejected)throw std::runtime_error("RSS_UV_ARCHIVE_CODEC_VIEW_TRAILING_SELFTEST");
+        // Actual >128 MiB decoded domain without allocating a full atlas.
+        // A single-page magic with the same declaration must still fail.
+        auto make_extended=[&](const char* inner){
+            std::vector<std::uint8_t> bytes={'R','S','U','V','R','0','0','1'};
+            auto put=[&](std::uint32_t v){
+                for(unsigned i=0;i<4;++i)bytes.push_back(static_cast<std::uint8_t>(v>>(8*i)));
+            };
+            constexpr std::uint32_t count=static_cast<std::uint32_t>(kMaxRaw/kBlock)+1;
+            put(1);put(count*kBlock);put(count);
+            for(std::uint32_t i=0;i<count;++i){
+                bytes.push_back(1);
+                if(i==0){
+                    put(9+2*((kBlock-8+127)/128));
+                    bytes.push_back(7);
+                    bytes.insert(bytes.end(),inner,inner+8);
+                    for(std::size_t n=kBlock-8;n;){
+                        const auto take=std::min<std::size_t>(n,128);
+                        bytes.push_back(static_cast<std::uint8_t>(127+take));bytes.push_back(0);n-=take;
+                    }
+                }else{
+                    put(2*(kBlock/128));
+                    for(std::size_t j=0;j<kBlock;j+=128){bytes.push_back(255);bytes.push_back(0);}
+                }
+            }
+            return bytes;
+        };
+        auto extended=make_extended("RSUVP001");
+        const DecodedView big(extended);
+        if(big.size()!=kMaxRaw+kBlock||big[big.size()-1]!=0||
+           big.copy(kMaxRaw-2,4)!=std::vector<std::uint8_t>(4,0))
+            throw std::runtime_error("RSS_UV_ARCHIVE_EXTENDED_VIEW_SELFTEST");
+        auto forged=make_extended("RSUVT003");
+        rejected=false;
+        try{const DecodedView bad(forged);(void)bad;}
+        catch(const std::runtime_error& e){rejected=std::string(e.what())=="RSS_UV_ARCHIVE_CODEC_RAW_DOMAIN";}
+        if(!rejected)throw std::runtime_error("RSS_UV_ARCHIVE_EXTENDED_SINGLE_PAGE_SELFTEST");
     }
     Texture tex;
     tex.width=8;tex.height=8;tex.faces=2;

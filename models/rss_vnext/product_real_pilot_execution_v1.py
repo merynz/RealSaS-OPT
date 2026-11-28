@@ -391,7 +391,9 @@ def run_source_qualified_pilot_updates_v1(
         report={"source_id":envelope.source_id,"step":step,"total_loss":value}
         recovery=getattr(result,"component_recovery_reason","")
         if getattr(trainer,"research_native_premesh",False):
-            report.update(research_only=True,extraction_attempted=False,
+            status=result.native_first_realization_status
+            report.update(research_only=True,extraction_attempted=status!="NOT_ATTEMPTED",
+                          native_first_realization_status=status,
                           product_stage_completion_allowed=False)
         if recovery:
             report["component_recovery_reason"]=recovery

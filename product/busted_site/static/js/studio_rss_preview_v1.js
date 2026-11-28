@@ -11,15 +11,77 @@ if(dialog){
   const play=$('rssPreviewPlay'),label=$('rssPreviewFrameLabel');
   let worker=null,generation=0,busy=false,ready=false,w=0,h=0,frames=0,views=0;
   let request=0,active=0,pending=false,playing=false,timer=null,closed=false;
+  const livePanel=$('rssLiveControls'),liveConnect=$('rssLiveConnect'),liveDisconnect=$('rssLiveDisconnect');
+  const liveControl=$('rssLiveControl'),liveInputs=['rssLiveX','rssLiveY','rssLiveZ'].map($);
+  const liveApply=$('rssLiveApply'),liveStatus=$('rssLiveStatus');
+  const local=location.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+  livePanel.hidden=!local;
+  let live=null,liveRevision=0,edits=new Map(),connecting=false;
+  function liveControls(){
+    liveConnect.disabled=!local||!ready||connecting||!!live;
+    liveDisconnect.disabled=!live;
+    liveControl.disabled=!live;liveApply.disabled=!live;
+    for(const el of liveInputs)el.disabled=!live;
+  }
+  function resetLive(){
+    live=null;edits.clear();connecting=false;liveRevision++;
+    liveControl.replaceChildren();liveStatus.textContent='Requires a configured local solver and matching archive.';
+    liveControls();
+  }
+  function loadLocalTranslation(){
+    if(!live)return;
+    const f=Number(frame.value),id=liveControl.value;
+    const v=edits.get(f)?.[id]??live.frames[f].find(c=>c.canonical_control_id===id)?.translation??[0,0,0];
+    for(let i=0;i<3;i++)liveInputs[i].value=String(v[i]);
+  }
+  liveConnect.addEventListener('click',async()=>{
+    if(!local||!ready||connecting||live||!file.files?.length)return;
+    const g=generation,selected=file.files[0];
+    connecting=true;liveControls();liveStatus.textContent='Replaying canonical archive on local solver…';
+    try{
+      const bytes=await selected.arrayBuffer();
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+      if(g!==generation)return;
+      const response=await fetch('/api/native-mechanics-preview/open',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({name:selected.name,sha256:digest}),cache:'no-store'});
+      if(!response.ok)throw Error('Local solver unavailable or archive rejected');
+      const result=await response.json();
+      if(g!==generation)return;
+      if(result.schema!=='RSS_LIVE_PREVIEW_V1'||result.archive_sha256!==digest||result.product_revision_minted!==false||
+         !Array.isArray(result.frames)||result.frames.length!==frames||!Array.isArray(result.controls)||!result.controls.length||
+         !Number.isFinite(result.translation_limit)||result.translation_limit<=0)throw Error('Local solver binding mismatch');
+      live=result;liveRevision++;
+      liveControl.replaceChildren(...result.controls.map(c=>{
+        const o=document.createElement('option');o.value=c.id;o.textContent=c.kind+' · '+c.id;return o;
+      }));
+      for(const el of liveInputs){el.min=String(-live.translation_limit);el.max=String(live.translation_limit)}
+      loadLocalTranslation();liveStatus.textContent='Connected · actual canonical solver · transient preview only';
+      stop();render();
+    }catch(e){if(g===generation)liveStatus.textContent=String(e.message||e)}
+    finally{if(g===generation){connecting=false;liveControls()}}
+  });
+  liveDisconnect.addEventListener('click',()=>{resetLive();stop();render()});
+  liveControl.addEventListener('change',loadLocalTranslation);
+  liveApply.addEventListener('click',()=>{
+    if(!live)return;
+    const v=liveInputs.map(el=>el.valueAsNumber);
+    if(v.some(x=>!Number.isFinite(x)||Math.abs(x)>live.translation_limit)){
+      liveStatus.textContent='Translation outside local preview bounds';return;
+    }
+    const f=Number(frame.value);
+    const group=edits.get(f)??Object.create(null);
+    group[liveControl.value]=v;edits.set(f,group);liveRevision++;
+    liveStatus.textContent='Applying canonical translation…';stop();render();
+  });
   const message=x=>{status.textContent=x};
   function stop(){playing=false;clearTimeout(timer);timer=null;play.textContent='Play stored frames'}
   function clear(){ctx.clearRect(0,0,canvas.width,canvas.height);maskCtx.clearRect(0,0,maskCanvas.width,maskCanvas.height)}
   function controls(){
     frame.disabled=!ready;view.disabled=!ready;ink.disabled=!ready||gpuMode;play.disabled=!ready||frames<2;
-    showMask.disabled=!ready;
+    showMask.disabled=!ready;liveControls();
   }
   function dispose(){
-    generation++;worker?.terminate();worker=null;ready=busy=pending=false;stop();clear();
+    generation++;worker?.terminate();worker=null;ready=busy=pending=false;stop();clear();resetLive();
     gpuCanvas.hidden=true;canvas.hidden=false;maskCanvas.hidden=true;controls();
   }
   function render(){
@@ -28,13 +90,17 @@ if(dialog){
     if(busy)return;
     pending=false;busy=true;active=++request;
     if(gpuMode)gpuCanvas.hidden=true;
-    worker.postMessage({type:'render',id:active,frame:Number(frame.value),view:Number(view.value),ink:Number(ink.value),mask:showMask.checked});
+    const f=Number(frame.value);
+    const translation=edits.get(f);
+    worker.postMessage({type:'render',id:active,frame:f,view:Number(view.value),ink:Number(ink.value),
+      mask:showMask.checked,liveRevision,
+      live:live&&translation?{session:live.session,frame:f,translations:translation}:null});
     label.textContent=(Number(frame.value)+1)+' / '+frames;
   }
   function schedule(){
     clearTimeout(timer);
     if(!playing||!ready)return;
-    timer=setTimeout(()=>{if(!playing||busy)return;frame.value=String((Number(frame.value)+1)%frames);render()},100);
+    timer=setTimeout(()=>{if(!playing||busy)return;frame.value=String((Number(frame.value)+1)%frames);loadLocalTranslation();render()},100);
   }
   function failure(reason){
     dispose();message('Preview unavailable: '+String(reason));file.value='';
@@ -76,20 +142,22 @@ if(dialog){
         }else if(m.type==='gpu-frame'){
           if(!gpuMode){failure('Unexpected GPU frame');return}
           busy=false;
-          if(m.frame!==Number(frame.value)||m.view!==Number(view.value)||m.mask!==showMask.checked){render();return}
+          if(m.frame!==Number(frame.value)||m.view!==Number(view.value)||m.mask!==showMask.checked||m.liveRevision!==liveRevision){render();return}
           gpuCanvas.hidden=false;
           message('WebGPU candidate · '+m.ms.toFixed(1)+' ms compute/status · '+m.readbackBytes+' B status readback · no ink');
+          if(live)liveStatus.textContent='Canonical solver connected · transient pose only';
           if(pending)render();else schedule();
         }else if(m.type==='frame'){
           if(m.w!==w||m.h!==h||m.rgba?.length!==w*h*4||m.unknown?.length!==w*h){failure('Frame buffer mismatch');return}
           busy=false;
           // Never display stale results after a newer control selection.
-          if(m.frame!==Number(frame.value)||m.view!==Number(view.value)||m.ink!==Number(ink.value)){render();return}
+          if(m.frame!==Number(frame.value)||m.view!==Number(view.value)||m.ink!==Number(ink.value)||m.liveRevision!==liveRevision){render();return}
           ctx.putImageData(new ImageData(new Uint8ClampedArray(m.rgba.buffer),w,h),0,0);
           const mask=new Uint8ClampedArray(w*h*4);let count=0;
           for(let i=0;i<m.unknown.length;i++)if(m.unknown[i]){mask.set([255,90,190,175],4*i);count++}
           maskCtx.putImageData(new ImageData(mask,w,h),0,0);
           message('CPU/WASM reference · '+m.ms.toFixed(1)+' ms · '+count+' unresolved pixels · display candidate only');
+          if(live)liveStatus.textContent='Canonical solver connected · transient pose only';
           if(pending)render();else schedule();
         }
       };
@@ -105,7 +173,7 @@ if(dialog){
   }
   file.addEventListener('change',openSelected);
   backend.addEventListener('change',()=>{if(file.files?.length)openSelected()});
-  for(const el of [frame,view,ink])el.addEventListener('input',()=>{stop();render()});
+  for(const el of [frame,view,ink])el.addEventListener('input',()=>{if(el===frame)loadLocalTranslation();stop();render()});
   showMask.addEventListener('change',()=>{if(gpuMode)render();else maskCanvas.hidden=!showMask.checked});
   play.addEventListener('click',()=>{
     if(playing){stop();return}

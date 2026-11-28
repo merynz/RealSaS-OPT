@@ -150,7 +150,7 @@
     <p>Local developer candidate · stored mechanical poses · read-only. Not a qualified product or live rig editor.</p>
     <label>Backend <select id="rssPreviewBackend"><option value="reference">CPU / WASM reference</option><option value="webgpu">WebGPU candidate (no ink)</option></select></label>
     <label>Open RSS package <input id="rssPreviewFile" type="file" accept=".rss,application/octet-stream"></label>
-    <div class="rss-preview-images"><canvas id="rssPreviewCanvas"></canvas><canvas id="rssPreviewGPUCanvas" hidden></canvas><canvas id="rssPreviewMask" hidden aria-label="Unresolved occlusion overlay"></canvas></div>
+    <div class="rss-preview-images"><canvas id="rssPreviewCanvas"></canvas><canvas id="rssPreviewGPUCanvas" hidden></canvas><canvas id="rssPreviewMask" hidden aria-label="Unresolved occlusion overlay"></canvas><button id="rssLiveHandle" type="button" hidden aria-label="Drag selected canonical control" title="Drag selected canonical control in the view plane"></button></div>
     <div class="rss-preview-controls">
       <label>View <select id="rssPreviewView" disabled></select></label>
       <label>Stored frame <input id="rssPreviewFrame" type="range" min="0" max="0" value="0" disabled> <output id="rssPreviewFrameLabel">—</output></label>

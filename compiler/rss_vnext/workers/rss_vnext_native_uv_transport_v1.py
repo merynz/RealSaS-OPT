@@ -123,7 +123,7 @@ PAGED_MAGIC = b"RSUVP001"
 MAX_PAGED_NATIVE_BYTES = 512 * 1024 * 1024
 
 
-def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ...]) -> bytes:
+def iter_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ...]):
     """Bind contiguous global face ranges to individual native texture pages.
 
     This candidate transport does not change global mesh identity, draw order
@@ -139,8 +139,10 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
     output.extend(_text(plan.canonical_mesh_lineage_hash))
     output.extend(_text(plan.plan_sha256))
     shared = None
+    total = 0
     for page, blob in zip(plan.pages, page_atlas_cas, strict=True):
-        _, meta = reopen_rss_vnext_uv_texture_atlas_v1(blob)
+        arrays, meta = reopen_rss_vnext_uv_texture_atlas_v1(blob)
+        del arrays
         if (
             meta.get("page_plan_sha256") != plan.plan_sha256
             or meta.get("page_index") != page.page_id
@@ -167,16 +169,27 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
         if shared is None:
             shared = binding
             output.extend(_text(binding[0]))
+            total=len(output)
+            yield bytes(output)
         elif binding != shared:
             raise RuntimeError("RSS_NATIVE_UV_PAGED_SOURCE_OR_MODEL_DRIFT")
         native = encode_native_rss_vnext_uv_v1(
             uv_atlas_cas=blob, canonical_mesh_lineage_hash=plan.canonical_mesh_lineage_hash,
             _page_transport=True,
         )
-        if len(output) + 8 + len(native) > MAX_PAGED_NATIVE_BYTES:
+        total+=8+len(native)
+        if total > MAX_PAGED_NATIVE_BYTES:
             raise RuntimeError("RSS_NATIVE_UV_PAGED_TOTAL_BUDGET")
-        output.extend(struct.pack("<II",page.first_global_face_id,len(native)))
-        output.extend(native)
+        yield struct.pack("<II",page.first_global_face_id,len(native))
+        yield native
+        del native
+
+
+def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ...]) -> bytes:
+    """Compatibility byte materialization for legacy callers and witnesses."""
+    output=bytearray()
+    for chunk in iter_native_rss_vnext_uv_pages_v1(plan=plan,page_atlas_cas=page_atlas_cas):
+        output.extend(chunk)
     return bytes(output)
 
 
@@ -345,6 +358,24 @@ def reopen_product_uv_candidate_v1(blob: bytes):
     if blob.startswith(PAGED_CAS_MAGIC):
         return None,reopen_product_uv_pages_v1(blob)[2]
     return reopen_rss_vnext_uv_texture_atlas_v1(blob)
+
+
+def encode_product_stored_uv_v1(*, uv_atlas_cas: bytes,canonical_mesh_lineage_hash: str):
+    """Active lossless preview path: page-local native conversion and encoding."""
+    from .rss_vnext_texture_archive_codec_v1 import encode_texture_archive_stream_v1
+    if uv_atlas_cas.startswith(PAGED_CAS_MAGIC):
+        plan,pages,meta=reopen_product_uv_pages_v1(uv_atlas_cas)
+        if plan.canonical_mesh_lineage_hash!=canonical_mesh_lineage_hash:
+            raise RuntimeError("RSS_NATIVE_UV_PAGED_PARENT")
+        stored,receipt=encode_texture_archive_stream_v1(
+            iter_native_rss_vnext_uv_pages_v1(plan=plan,page_atlas_cas=pages))
+        return stored,meta,receipt,True
+    from .rss_vnext_texture_archive_codec_v1 import (
+        encode_texture_archive_v1,texture_archive_manifest_v1)
+    raw,meta=encode_product_native_uv_v1(uv_atlas_cas=uv_atlas_cas,
+        canonical_mesh_lineage_hash=canonical_mesh_lineage_hash)
+    stored=encode_texture_archive_v1(raw)
+    return stored,meta,texture_archive_manifest_v1(raw,stored),False
 
 
 def encode_product_native_uv_v1(*, uv_atlas_cas: bytes,canonical_mesh_lineage_hash: str):

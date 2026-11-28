@@ -125,6 +125,23 @@ struct Texture {
             inferred_mask.capacity()+conflict.capacity()+generated_rgba.capacity()+
             generated_mask.capacity();
     }
+    // Same array-capacity accounting for the admission gate and diagnostics.
+    // Excludes allocator overhead, object headers, archive/pose buffers and
+    // temporary decode/packing allocations: not process RSS.
+    std::size_t local_resident_array_bytes() const {
+        return display_storage_bytes()+
+            inferred_log_uncertainty_half.capacity()*sizeof(std::uint16_t)+
+            generated_confidence.capacity()+generated_view.capacity()+
+            face_uv.capacity()*sizeof(face_uv[0])+
+            face_role_probability.capacity()*sizeof(float)+
+            face_role_candidate.capacity()+
+            first_page_faces.capacity()*sizeof(std::uint32_t);
+    }
+    std::size_t resident_array_bytes() const {
+        auto bytes=local_resident_array_bytes();
+        for(const auto& p:pages)bytes+=p.resident_array_bytes();
+        return bytes;
+    }
 };
 
 // The dense parser already validated every unsupported color is zero and
@@ -429,14 +446,8 @@ template<class Input> Texture parse_paged_texture(const Input& blob,bool compact
             compact_validated_display_page(page);
             // Include dense provenance/uncertainty and page-local geometry
             // metadata, not just the compact RGBA/support words.
-            const auto bytes=page.display_storage_bytes()+
-                page.inferred_log_uncertainty_half.capacity()*sizeof(std::uint16_t)+
-                page.generated_confidence.capacity()+page.generated_view.capacity()+
-                page.face_uv.capacity()*sizeof(page.face_uv[0])+
-                page.face_role_probability.capacity()*sizeof(float)+
-                page.face_role_candidate.capacity();
-            const auto global_role_bytes=result.face_role_probability.capacity()*sizeof(float)+
-                result.face_role_candidate.capacity();
+            const auto bytes=page.local_resident_array_bytes();
+            const auto global_role_bytes=result.local_resident_array_bytes();
             constexpr std::size_t budget=128u*1024u*1024u;
             if(bytes>budget-resident_bytes||global_role_bytes>budget-resident_bytes-bytes)
                 throw std::runtime_error("RSS_UV_CPU_TEXTURE_RESIDENCY_BUDGET");

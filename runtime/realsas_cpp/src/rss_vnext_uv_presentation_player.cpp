@@ -642,7 +642,10 @@ int self_test(){
                 throw std::runtime_error("RSS_CPU_COMPACT_PAGE_RECORD_DRIFT");
         }
     }
-    if(compact_bytes>=dense_bytes||!all_opaque)
+    if(compact_bytes>=dense_bytes||!all_opaque||
+       dense_tex.resident_array_bytes()<dense_bytes||
+       compact_tex.resident_array_bytes()<compact_bytes||
+       compact_tex.resident_array_bytes()>=dense_tex.resident_array_bytes())
         throw std::runtime_error("RSS_CPU_COMPACT_PAGE_CAPACITY");
     // The production uploader keeps only the global address plan and one
     // dense fallback scratch page. Compare against the old aggregate ABI.
@@ -1402,6 +1405,7 @@ int main(int argc,char** argv){
             throw std::runtime_error("RSS_ILLUSTRATION_DISPLAY_NOT_RAW_WITNESS");
         const auto graphics=realsas::graphics_v1::parse(graphics_blob);
         if(archive_mode)validate_preview_graphics_v1(manifest,graphics);
+        const auto texture_stored_bytes=texture_blob.size();
         const auto texture=archive_mode&&realsas::rss_uv_archive_v1::wrapped(texture_blob)
             ?realsas::rss_uv_v1::parse_texture_or_pages(realsas::rss_uv_archive_v1::DecodedView(texture_blob),presentation_seen)
             :realsas::rss_uv_v1::parse_texture_or_pages(texture_blob,presentation_seen);
@@ -1417,6 +1421,16 @@ int main(int argc,char** argv){
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");
         if(archive_mode)validate_preview_runtime_v1(manifest,graphics,texture,poses);
         if(presentation_seen){
+            std::size_t compact_pages=0;
+            if(texture.pages.empty())compact_pages=texture.has_compact_display()?1:0;
+            else for(const auto& page:texture.pages)if(page.has_compact_display())++compact_pages;
+            const auto decoded=manifest.find("texture_decoded_bytes");
+            std::cout<<"RSS_TEXTURE_RESIDENCY_AUDIT"
+                     <<" stored_bytes="<<texture_stored_bytes
+                     <<" decoded_equivalent_bytes="<<(decoded==manifest.end()?std::to_string(texture_stored_bytes):decoded->second)
+                     <<" cpu_resident_array_bytes="<<texture.resident_array_bytes()
+                     <<" page_count="<<(texture.pages.empty()?1:texture.pages.size())
+                     <<" compact_pages="<<compact_pages<<"\n";
             realsas::rss_illustration_v1::Policy policy;
             policy.exterior_ink_px=(presentation=="ink"||presentation=="gpu-ink"||
                 presentation=="gpu-resident-ink")?1u:0u;

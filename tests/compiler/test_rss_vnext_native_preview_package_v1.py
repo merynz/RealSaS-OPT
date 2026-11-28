@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAYER_CPP = ROOT / "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
 
 
-def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False, blocked=False):
+def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False, blocked=False, before_preview_compile=None):
     cas, request, mechanics, skin_out = _full_parent_fixture(
         tmp_path, active_mechanics_courts=True,
     )
@@ -101,6 +101,8 @@ def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonic
             canonical_control_id=cid, translation=(0.18,0.,0.),
         ),),
     )
+    if before_preview_compile is not None:
+        before_preview_compile()
     blob, manifest = compile_rss_vnext_native_preview_package_v1(
         mesh=mesh,rig=rig,skin=skin,graphics=graphics,
         uv_atlas_cas=uv,
@@ -932,8 +934,15 @@ def test_lossless_texture_archive_preserves_legacy_binary_and_native_pixels(tmp_
         outputs=[]
         for package in (archive,legacy):
             rgba=tmp_path/"compare.rgba";mask=tmp_path/"compare.unknown"
-            subprocess.run([str(exe),"--rss",str(package),str(frame),str(view),"-1",str(rgba),
-                "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True)
+            proc=subprocess.run([str(exe),"--rss",str(package),str(frame),str(view),"-1",str(rgba),
+                "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True,text=True)
+            audit=next(line for line in proc.stdout.splitlines()
+                if line.startswith("RSS_TEXTURE_RESIDENCY_AUDIT "))
+            fields=dict(part.split("=",1) for part in audit.split()[1:])
+            assert int(fields["stored_bytes"])==len(stored if package==archive else raw)
+            assert int(fields["decoded_equivalent_bytes"])==len(raw)
+            assert 0<int(fields["cpu_resident_array_bytes"])<=128*1024*1024
+            assert int(fields["page_count"])==int(manifest["uv_page_count"])
             outputs.append((rgba.read_bytes(),mask.read_bytes()))
         assert outputs[0]==outputs[1]
     forged=tmp_path/"forged-transport.rss"
@@ -949,6 +958,56 @@ def test_lossless_texture_archive_preserves_legacy_binary_and_native_pixels(tmp_
     edited_path=tmp_path/"edited-compressed.rss";edited_path.write_bytes(edited)
     assert read_rss_v2(edited_path)["texture.bin"]==stored
     assert reopen_rss_vnext_native_preview_package_v1(edited_path)["texture_bytes"]==raw
+
+
+def test_streamed_uv_encoder_matches_exact_historical_bytes(monkeypatch):
+    import random
+    from compiler.rss_vnext.workers import rss_vnext_texture_archive_codec_v1 as codec
+    rng=random.Random(791)
+    monkeypatch.setattr(codec,"MAX_RAW",4*codec.BLOCK)
+    monkeypatch.setattr(codec,"MAX_PAGED_DECODED",8*codec.BLOCK)
+    cases=(
+        b"RSUVP001"+bytes(codec.BLOCK-8)+bytes((17,53,99,255))*(codec.BLOCK//4)
+            +rng.randbytes(codec.BLOCK)+b"end",
+        b"RSUVP001"+rng.randbytes(2*codec.BLOCK+13),
+        b"RSUVP001"+bytes(6*codec.BLOCK-8),
+        b"RSUVT003"+bytes(29),
+    )
+    for raw in cases:
+        expected=codec.encode_texture_archive_v1(raw)
+        for step in (7,codec.BLOCK-3,codec.BLOCK+31,len(raw)):
+            chunks=(raw[i:i+step] for i in range(0,len(raw),step))
+            stored,receipt=codec.encode_texture_archive_stream_v1(chunks)
+            assert stored==expected
+            assert receipt==codec.texture_archive_manifest_v1(raw,expected)
+    for raw,error in (
+        (b"RSUVP001"+rng.randbytes(6*codec.BLOCK-8),"CODEC_STORED_BUDGET"),
+        (b"RSUVT003"+bytes(5*codec.BLOCK-8),"CODEC_RAW_DOMAIN"),
+        (b"RSUVP001"+bytes(9*codec.BLOCK-8),"CODEC_RAW_DOMAIN"),
+    ):
+        with pytest.raises(RuntimeError,match=error):
+            codec.encode_texture_archive_stream_v1(
+                raw[i:i+codec.BLOCK-1] for i in range(0,len(raw),codec.BLOCK-1))
+    def corrupt():
+        yield b"RSUVP001"+bytes(codec.BLOCK)
+        raise RuntimeError("late_page_validation_failed")
+    with pytest.raises(RuntimeError,match="late_page_validation_failed"):
+        codec.encode_texture_archive_stream_v1(corrupt())
+
+
+def test_active_paged_preview_does_not_materialize_decoded_transport(tmp_path,monkeypatch):
+    from compiler.rss_vnext.workers import rss_vnext_native_uv_transport_v1 as transport
+    from compiler.rss_vnext.workers.rss_vnext_texture_archive_codec_v1 import (
+        decode_texture_archive_v1,encode_texture_archive_v1)
+    def forbidden(**kwargs):
+        pytest.fail("active compressed preview must not materialize all decoded pages")
+    def guard():
+        monkeypatch.setattr(transport,"encode_native_rss_vnext_uv_pages_v1",forbidden)
+    archive,manifest,*_=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True,
+        canonical=True,compressed=True,blocked=True,before_preview_compile=guard)
+    stored=read_rss_v2(archive)["texture.bin"]
+    assert encode_texture_archive_v1(decode_texture_archive_v1(stored))==stored
+    assert manifest["texture_storage_policy"]=="NATIVE_UV_LOSSLESS_BLOCK_TRANSPORT_V1"
 
 
 def test_uv_archive_codec_cross_language_exact_blocks_and_malformed_payloads(tmp_path):

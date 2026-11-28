@@ -692,3 +692,62 @@ def test_browser_webgpu_matches_native_and_studio_worker_uses_resident_canvas(tm
             browser.close()
     finally:
         server.shutdown();server.server_close();thread.join(timeout=3)
+
+
+def test_local_canonical_mechanics_preview_solves_same_pose_and_preserves_archive(tmp_path):
+    from hashlib import sha256
+    from product.busted_site.native_mechanics_preview_v1 import NativeMechanicsPreviewV1,PREFIX
+    from product.busted_site.server import BustedApplication
+    from product.living_compile.common import LivingCompileError
+    archive,_,mesh,rig,skin,controls=_compiled_preview_fixture(tmp_path,eight_way=True,paged=True)
+    original=archive.read_bytes()
+    service=NativeMechanicsPreviewV1(tmp_path)
+    app=BustedApplication(tmp_path,native_mechanics_preview=service)
+    request={"name":archive.name,"sha256":sha256(original).hexdigest()}
+    status,opened,mime=app.dispatch("POST",PREFIX+"open",request)
+    assert status==200 and opened["product_revision_minted"] is False
+    assert opened["archive_sha256"]==request["sha256"]
+    assert len(opened["frames"])==len(controls)
+    cid=next(c.canonical_control_id for c in rig.controls if c.control_kind=="ROOT")
+    delta=(.22,.08,0.)
+    payload={"session":opened["session"],"frame":0,"translations":{cid:list(delta)}}
+    status,actual,mime=app.dispatch("POST",PREFIX+"pose",payload)
+    assert status==200 and mime=="application/octet-stream"
+    edited,_=edit_rss_vnext_native_preview_controls_v1(
+        source_package_path=archive,
+        control_frames=((ControlTransformIRV1(cid,translation=delta),),))
+    saved=tmp_path/"reference-edited.rss";saved.write_bytes(edited)
+    assert actual==read_rss_v2(saved)["pose.bin"]
+    assert archive.read_bytes()==original
+    with pytest.raises(LivingCompileError,match="TRANSLATION_DOMAIN"):
+        app.dispatch("POST",PREFIX+"pose",{**payload,"translations":{"unknown":[0,0,0]}})
+    with pytest.raises(LivingCompileError,match="TRANSLATION_DOMAIN"):
+        app.dispatch("POST",PREFIX+"pose",{**payload,"translations":{cid:[float("nan"),0,0]}})
+    with pytest.raises(LivingCompileError,match="SESSION_EXPIRED"):
+        app.dispatch("POST",PREFIX+"pose",{**payload,"session":"forged"})
+    with pytest.raises(LivingCompileError,match="OPEN_DOMAIN"):
+        app.dispatch("POST",PREFIX+"open",{**request,"name":"../"+archive.name})
+    with pytest.raises(LivingCompileError,match="ARCHIVE_IDENTITY"):
+        app.dispatch("POST",PREFIX+"open",{**request,"sha256":"0"*64})
+    with pytest.raises(LivingCompileError,match="LOCAL_ONLY"):
+        BustedApplication(tmp_path,public_mode=True,native_mechanics_preview=service).dispatch("POST",PREFIX+"pose",payload)
+
+    # The same transient bytes must produce the saved independent edit's
+    # native pixels without mutating archive topology or stored pose frames.
+    import os
+    wasm=os.environ.get("RSS_BROWSER_WASM_MODULE")
+    if wasm:
+        pose_path=tmp_path/"live.pose";pose_path.write_bytes(actual)
+        proc=subprocess.run(["node",str(ROOT/"tests/product/test_rss_browser_live_pose_v1.mjs"),
+            str(Path(wasm).resolve()),str(archive),str(pose_path),str(tmp_path)],capture_output=True,text=True)
+        assert proc.returncode==0,proc.stderr
+        exe=_build_player(tmp_path)
+        for view in (0,7):
+            rgba=tmp_path/f"live-reference-{view}.rgba"
+            mask=tmp_path/f"live-reference-{view}.unknown"
+            subprocess.run([str(exe),"--rss",str(saved),"0",str(view),"-1",str(rgba),
+                            "--presentation=source",f"--unknown-mask={mask}"],check=True,capture_output=True)
+            np.testing.assert_allclose(
+                np.frombuffer((tmp_path/f"live-{view}.rgba").read_bytes(),np.uint8).astype(int),
+                np.frombuffer(rgba.read_bytes(),np.uint8).astype(int),atol=1,rtol=0)
+            assert (tmp_path/f"live-{view}.unknown").read_bytes()==mask.read_bytes()

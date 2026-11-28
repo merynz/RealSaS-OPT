@@ -15,10 +15,10 @@ struct BrowserSession {
     std::vector<std::uint32_t> gpu_faces,gpu_texels,gpu_ranges,gpu_indices;
     std::vector<float> gpu_positions;
     bool gpu_opaque=true;
-    std::vector<std::vector<Projected>> live_pose;
+    Poses live_pose;
     std::uint32_t live_frame=0xffffffffu;
     const std::vector<Projected>& projected(std::uint32_t frame,std::uint32_t view)const{
-        return live_frame==frame&&!live_pose.empty()?live_pose.at(view):poses.frames.at(frame).at(view);
+        return live_frame==frame?live_pose.projected(0,view):poses.projected(frame,view);
     }
 };
 std::unique_ptr<BrowserSession> browser;
@@ -68,7 +68,7 @@ int rss_browser_open(const std::uint8_t* bytes,std::uint32_t size){
 int rss_browser_render(std::uint32_t frame,std::uint32_t view,std::uint32_t ink){
     if(browser)browser->image={};
     return browser_guard([&]{
-        if(!browser||frame>=browser->poses.frames.size()||
+        if(!browser||frame>=browser->poses.frame_count()||
            view>=browser->poses.view_count||ink>4)
             throw std::runtime_error("RSS_BROWSER_FRAME_DOMAIN");
         realsas::rss_illustration_v1::Policy policy;
@@ -124,7 +124,7 @@ int rss_browser_gpu_prepare(){
 }
 int rss_browser_gpu_pose(std::uint32_t frame,std::uint32_t view){
     return browser_guard([&]{
-        if(!browser||browser->gpu_faces.empty()||frame>=browser->poses.frames.size()||
+        if(!browser||browser->gpu_faces.empty()||frame>=browser->poses.frame_count()||
            view>=browser->poses.view_count)throw std::runtime_error("RSS_BROWSER_GPU_POSE_DOMAIN");
         auto& b=*browser;const auto& p=b.projected(frame,view);
         const auto w=b.poses.width,h=b.poses.height,tx=(w+7)/8,ty=(h+7)/8;
@@ -183,28 +183,28 @@ int rss_browser_gpu_opaque(){return browser&&browser->gpu_opaque?1:0;}
 // Transient mechanics output: never replace canonical topology, texture,
  // archive bytes or stored frame data. This is not proof authority.
 void rss_browser_clear_live_pose(){
-    if(browser){browser->live_pose.clear();browser->live_frame=0xffffffffu;browser->image={};}
+    if(browser){browser->live_pose=Poses{};browser->live_frame=0xffffffffu;browser->image={};}
 }
 int rss_browser_set_live_pose(std::uint32_t frame,const std::uint8_t* bytes,std::uint32_t size){
     rss_browser_clear_live_pose();
     return browser_guard([&]{
-        if(!browser||!bytes||size>64u*1024u*1024u||frame>=browser->poses.frames.size())
+        if(!browser||!bytes||size>64u*1024u*1024u||frame>=browser->poses.frame_count())
             throw std::runtime_error("RSS_BROWSER_LIVE_POSE_DOMAIN");
         auto next=parse_poses(std::vector<std::uint8_t>(bytes,bytes+size),
                               browser->texture.pages.empty()?4096u:32768u);
         const auto& old=browser->poses;
-        if(next.frames.size()!=1||next.view_count!=old.view_count||
+        if(next.frame_count()!=1||next.view_count!=old.view_count||
            next.width!=old.width||next.height!=old.height||next.faces!=old.faces||
-           next.frames[0][0].size()!=old.frames[0][0].size())
+           next.vertex_count()!=old.vertex_count()||next.cameras!=old.cameras)
             throw std::runtime_error("RSS_BROWSER_LIVE_POSE_ADDRESS_DRIFT");
-        browser->live_pose=std::move(next.frames[0]);browser->live_frame=frame;
+        browser->live_pose=std::move(next);browser->live_frame=frame;
     });
 }
 void rss_browser_close(){browser.reset();browser_error.clear();}
 const char* rss_browser_error(){return browser_error.c_str();}
 std::uint32_t rss_browser_width(){return browser?browser->poses.width:0;}
 std::uint32_t rss_browser_height(){return browser?browser->poses.height:0;}
-std::uint32_t rss_browser_frames(){return browser?static_cast<std::uint32_t>(browser->poses.frames.size()):0;}
+std::uint32_t rss_browser_frames(){return browser?static_cast<std::uint32_t>(browser->poses.frame_count()):0;}
 std::uint32_t rss_browser_views(){return browser?browser->poses.view_count:0;}
 const std::uint8_t* rss_browser_rgba(){return browser&&!browser->image.rgba.empty()?browser->image.rgba.data():nullptr;}
 const std::uint8_t* rss_browser_unknown(){return browser&&!browser->image.unknown.empty()?browser->image.unknown.data():nullptr;}

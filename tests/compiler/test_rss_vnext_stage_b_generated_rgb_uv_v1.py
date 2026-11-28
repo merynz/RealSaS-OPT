@@ -171,3 +171,40 @@ def test_generated_uv_page_never_ignores_competing_face_on_another_page():
     with pytest.raises(RuntimeError,match="GLOBAL_FACE_ADDRESS"):
         project_generated_views_to_canonical_uv_v1(
             **kwargs,global_face_indices=faces,first_global_face=2)
+
+
+def test_paged_visibility_cache_matches_uncached_results_and_bounds_work():
+    from compiler.rss_vnext.workers.rss_vnext_generated_rgb_uv_donor_v1 import (
+        _PagedVisibilityCacheV1,
+    )
+    xyz=np.array([[-.5,-.5,0.],[.5,-.5,0.],[-.5,.5,0.],
+                  [-.5,-.5,.2],[.5,-.5,.2],[-.5,.5,.2]])
+    faces=np.array([[0,1,2],[3,4,5]],dtype=np.int64)
+    common=dict(vertex_xyz=xyz,global_face_indices=faces,
+                charts=np.array([[0,0,32,32]],dtype=np.int32),
+                source_mask=np.zeros((2,32,32),dtype=np.uint8),
+                generated_rgba=_predicted_views(),generated_cameras=_virtual_cameras())
+    cache=_PagedVisibilityCacheV1()
+    for i in range(2):
+        args=dict(**common,face_indices=faces[i:i+1],first_global_face=i)
+        expected,metrics=project_generated_views_to_canonical_uv_v1(**args)
+        actual,got=project_generated_views_to_canonical_uv_v1(**args,_visibility_cache=cache)
+        assert got==metrics
+        for key in expected:
+            np.testing.assert_array_equal(expected[key],actual[key])
+    assert cache.build_count==6 and cache.hit_count==6
+    assert cache.bytes_used==6*96*96*12
+    tiny=_PagedVisibilityCacheV1(byte_budget=0)
+    for i in range(2):
+        args=dict(**common,face_indices=faces[i:i+1],first_global_face=i)
+        expected,metrics=project_generated_views_to_canonical_uv_v1(**args)
+        actual,got=project_generated_views_to_canonical_uv_v1(**args,_visibility_cache=tiny)
+        assert got==metrics
+        for key in expected:
+            np.testing.assert_array_equal(expected[key],actual[key])
+    assert tiny.build_count==12 and tiny.hit_count==0 and tiny.bytes_used==0
+    changed=xyz.copy();changed[0,0]+=.1
+    with pytest.raises(RuntimeError,match="CACHE_BINDING_DRIFT"):
+        project_generated_views_to_canonical_uv_v1(
+            **{**common,"vertex_xyz":changed},face_indices=faces[:1],
+            _visibility_cache=cache)

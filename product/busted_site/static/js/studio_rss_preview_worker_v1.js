@@ -31,6 +31,13 @@ self.onmessage=async ({data:m})=>{
         frames:mod._rss_browser_frames(),views:mod._rss_browser_views()});
     }else if(m.type==='render'){
       if(!opened||![m.frame,m.view,m.ink].every(Number.isInteger))throw new Error('RSS_BROWSER_FRAME_DOMAIN');
+      if(gpu){
+        if(m.ink!==0)throw new Error('RSS_WEBGPU_INK_NOT_SUPPORTED');
+        const metrics=await gpu.render(m.frame,m.view);
+        gpu.present(m.mask===true);
+        self.postMessage({type:'gpu-frame',id:m.id,frame:m.frame,view:m.view,ink:0,mask:m.mask===true,...metrics});
+        return;
+      }
       const start=performance.now();
       if(!mod._rss_browser_render(m.frame,m.view,m.ink))throw fail();
       const w=mod._rss_browser_width(),h=mod._rss_browser_height();

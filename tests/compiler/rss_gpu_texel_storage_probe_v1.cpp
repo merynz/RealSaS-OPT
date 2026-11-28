@@ -1,6 +1,7 @@
 #include "rss_vnext_gpu_texel_storage_v1.hpp"
 #include <cassert>
 #include <iostream>
+#include <random>
 using namespace realsas::rss_gpu_texel_v1;
 struct Texture {
     unsigned width,height;
@@ -72,6 +73,14 @@ int main(){
     auto d=append(mixed,tight,a.resident_words*4,o);
     assert(d.resident_words==a.resident_words&&tight.size()==d.resident_words);
     verify(mixed,tight,d);
+    std::mt19937 rng(841);std::size_t tested=0;
+    for(unsigned k=0;k<128;++k){
+        Texture t(1+rng()%65,1+rng()%65);
+        for(unsigned y=0;y<t.height;++y)for(unsigned x=0;x<t.width;++x)
+            fill(t,x,y,rng()%32,rng()%256,rng()%256);
+        std::vector<std::uint32_t> storage;bool op=true;
+        auto page=append(t,storage,1024*1024,op);verify(t,storage,page);tested+=t.width*t.height;
+    }
     std::cout<<"RSS_GPU_TEXEL_STORAGE_PASS dense="<<a.dense_words*4
-             <<" resident="<<a.resident_words*4<<"\n";
+             <<" resident="<<a.resident_words*4<<" random_texels="<<tested<<"\n";
 }

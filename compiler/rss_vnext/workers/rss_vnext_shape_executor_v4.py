@@ -695,6 +695,30 @@ def execute_rss_vnext_shape_capability_v4(
     if state.camera_features is not None:
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_SOURCE_CAMERA_WAS_INVENTED")
     tessa_tensors, tessa_receipt = _tessa_candidate_tensors_v1(proposal)
+    from models.rss_vnext.surface_appearance_lattice_v1 import (
+        POLICY as APPEARANCE_POLICY, query_surface_appearance_lattice_v1,
+    )
+    # The existing pinned model and existing scene carrier are reused exactly
+    # once at compile time. Legacy archives remain readable without this field.
+    enable_appearance=metadata.get("surface_appearance_lattice",True)
+    if type(enable_appearance) is not bool:
+        raise RuntimeError("RSS_VNEXT_SHAPE_APPEARANCE_POLICY_DOMAIN")
+    mesh_candidate=proposal.get("mesh_candidate")
+    if enable_appearance and mesh_candidate is not None:
+        with torch.no_grad():
+            subdivision, appearance=query_surface_appearance_lattice_v1(
+                rest_xyz=mesh_candidate.rest_vertices_iris,
+                faces=mesh_candidate.faces.to(dtype=torch.long),
+                scene_triplanes=state.scene_triplanes,
+                iris=model.iris,graphics_head=model.graphics,
+            )
+        tessa_tensors["tessa_candidate_surface_appearance_logits"]=appearance
+        tessa_receipt["surface_appearance_lattice"]={
+            "policy":APPEARANCE_POLICY,"subdivision":subdivision,
+            "query_count":int(appearance.shape[0]*appearance.shape[1]),
+            "logits_sha256":sha256(appearance.detach().cpu().contiguous().numpy().tobytes()).hexdigest(),
+            "source_authority":False,
+        }
     from dataclasses import asdict
     tessa_decoder_config = asdict(model.cfg.tessa)
     axis_tensors, axis_receipt = _raw_axis_mira_candidates_v1(proposal)

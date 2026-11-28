@@ -217,7 +217,7 @@ def requalify_e1_measured_validation_v1(validation,*,receipt,cohort):
         }) for x in ev["source_manifest"])
     except (KeyError,TypeError,ValueError) as exc:
         raise ValueError("RSS_VNEXT_E1_MEASURED_MANIFEST_INVALID") from exc
-    if qualify_real_pilot_cohort_v1(assets).cohort_sha256!=cohort.cohort_sha256:
+    if qualify_real_pilot_cohort_v1(assets, schema=cohort.schema).cohort_sha256!=cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_E1_MEASURED_MANIFEST_DRIFT")
     index={x.source_id:x for x in assets}
     if any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
@@ -399,7 +399,7 @@ def requalify_later_e_measured_validation_v1(validation,*,receipt,cohort):
                      for x in ev["source_manifest"])
     except (KeyError,TypeError,ValueError) as exc:
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_MANIFEST_INVALID") from exc
-    if qualify_real_pilot_cohort_v1(assets).cohort_sha256!=cohort.cohort_sha256:
+    if qualify_real_pilot_cohort_v1(assets, schema=cohort.schema).cohort_sha256!=cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_MANIFEST_DRIFT")
     if any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
            for x in assets if x.split in ("TRAIN","VAL")):

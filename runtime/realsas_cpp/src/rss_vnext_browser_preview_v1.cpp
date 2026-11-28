@@ -15,6 +15,7 @@ struct BrowserSession {
     std::vector<std::uint32_t> gpu_faces,gpu_texels,gpu_ranges,gpu_indices;
     std::vector<float> gpu_positions;
     bool gpu_opaque=true;
+    std::size_t gpu_dense_texel_bytes{};
     Poses live_pose;
     std::uint32_t live_frame=0xffffffffu;
     const std::vector<Projected>& projected(std::uint32_t frame,std::uint32_t view)const{
@@ -86,12 +87,13 @@ int rss_browser_gpu_prepare(){
     return browser_guard([&]{
         if(!browser)throw std::runtime_error("RSS_BROWSER_GPU_NO_SESSION");
         auto& b=*browser;
-        b.gpu_faces.clear();b.gpu_texels.clear();b.gpu_opaque=true;
+        b.gpu_faces.clear();b.gpu_texels.clear();b.gpu_opaque=true;b.gpu_dense_texel_bytes=0;
         b.gpu_faces.resize(b.poses.faces.size()*20);
         auto bits=[](float f){std::uint32_t v;std::memcpy(&v,&f,4);return v;};
         auto append=[&](const Texture& t,std::size_t first){
             if(first+t.faces>b.poses.faces.size())throw std::runtime_error("RSS_BROWSER_GPU_FACE_DOMAIN");
             const auto storage=realsas::rss_gpu_texel_v1::append(t,b.gpu_texels,128u*1024u*1024u,b.gpu_opaque);
+            b.gpu_dense_texel_bytes+=storage.dense_words*4;
             for(std::size_t f=0;f<t.faces;++f){
                 auto* q=&b.gpu_faces[20*(first+f)];
                 q[0]=storage.base;q[1]=t.width;q[2]=t.height;q[3]=storage.mode;
@@ -164,6 +166,7 @@ std::uint32_t rss_browser_gpu_size(std::uint32_t kind){
         case 4:return b.gpu_indices.size()*4;default:return 0;
     }
 }
+double rss_browser_gpu_dense_texel_bytes(){return browser?double(browser->gpu_dense_texel_bytes):0.;}
 int rss_browser_gpu_opaque(){return browser&&browser->gpu_opaque?1:0;}
 // Transient mechanics output: never replace canonical topology, texture,
  // archive bytes or stored frame data. This is not proof authority.

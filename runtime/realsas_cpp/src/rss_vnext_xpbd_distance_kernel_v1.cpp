@@ -166,3 +166,44 @@ extern "C" RSS_EXPORT int rss_xpbd_particle_phase_v1(
     }
     return 0;
 }
+
+
+// Native finite edge closest query. Does not own contact candidates,
+// normals, multipliers or projection order.
+extern "C" RSS_EXPORT int rss_xpbd_closest_edges_v1(
+    const double* points, double* result) noexcept {
+    if(!points||!result) return 1;
+    for(int i=0;i<12;++i) if(!std::isfinite(points[i])) return 1;
+    const auto a=load(points),b=load(points+3),c=load(points+6),d=load(points+9);
+    const auto u=sub(b,a),v=sub(d,c),w=sub(a,c);
+    const double aa=dot(u,u),bb=dot(u,v),cc=dot(v,v),dd=dot(u,w),ee=dot(v,w);
+    if(!std::isfinite(aa)||!std::isfinite(bb)||!std::isfinite(cc)||
+        !std::isfinite(dd)||!std::isfinite(ee)) return 4;
+    if(aa<=1e-20||cc<=1e-20) return 2;
+    const auto clip=[](double x) noexcept {return x<0.?0.:(x>1.?1.:x);};
+    double pairs[5][2]={{0.,clip(ee/cc)},{1.,clip((bb+ee)/cc)},
+        {clip(-dd/aa),0.},{clip((bb-dd)/aa),1.},{0.,0.}};
+    int count=4;
+    const auto n=cross(u,v);const double D=dot(n,n);
+    if(!std::isfinite(D)) return 4;
+    if(D>0.) {
+        const double s=dot(cross(v,w),n)/D,t=dot(cross(u,w),n)/D;
+        if(s>=0.&&s<=1.&&t>=0.&&t<=1.) {
+            pairs[count][0]=s;pairs[count++][1]=t;
+        }
+    }
+    double best=0.;int selected=-1;
+    for(int i=0;i<count;++i) {
+        const auto x=scale(u,pairs[i][0]),y=scale(v,pairs[i][1]);
+        const Vec3 p{a.x+x.x,a.y+x.y,a.z+x.z},q{c.x+y.x,c.y+y.y,c.z+y.z};
+        const auto diff=sub(p,q);const double dist=dot(diff,diff);
+        if(!std::isfinite(dist)) return 4;
+        if(selected<0||dist<best) {
+            best=dist;selected=i;
+            result[0]=p.x;result[1]=p.y;result[2]=p.z;
+            result[3]=q.x;result[4]=q.y;result[5]=q.z;
+            result[6]=pairs[i][0];result[7]=pairs[i][1];
+        }
+    }
+    return 0;
+}

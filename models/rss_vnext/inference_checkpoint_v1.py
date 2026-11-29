@@ -113,6 +113,10 @@ def _historical_config_defaults_v1():
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):
         missing.update(added)
         yield dict(missing)
+        # The hybrid flag was introduced independently of the historical
+        # material/geometry policies; accept the exact branch layout that
+        # retains the explicit hybrid flag and lacks the older policy keys.
+        yield {k:v for k,v in missing.items() if k!="hybrid_scoped_fields_v3"}
 
 
 def _load_config(value: Any) -> RSSvNextConfig:

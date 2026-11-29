@@ -104,7 +104,7 @@ class SparseScopeFieldTeacherV1:
 def sparse_scope_field_objective_v1(*, model, state, teacher, registry,
         manifest_sha256, source_asset_sha256, source_qualification_key,
         source_binding_sha256, generation_checkpoint_sha256, tensor_digest,
-        match_pair_budget=16777216):
+        match_pair_budget=16777216,articulation_memory=None):
     """Loss-only variable scope matching, with the original independent decoder.
 
     Training rollout length is a loss schedule, not conditioning. Match only
@@ -138,10 +138,14 @@ def sparse_scope_field_objective_v1(*, model, state, teacher, registry,
     # Only observed scopes are used to schedule the loss-side rollout.
     stop_known=teacher.inventory_complete and n==len(teacher.scope_ids)
     kinds=teacher.scope_kind[active]
-    slots, logits=model.component_context_proposal.unroll(
-        state.local_features,n+int(stop_known))
+    scene_h=state.local_features
+    point_h=model.iris.query(state.scene_triplanes,q[None])["H"]
+    if articulation_memory is not None:
+        scene_h=model.condition_geometry_on_premesh_rig_v1(scene_h,articulation_memory)
+        point_h=model.condition_geometry_on_premesh_rig_v1(point_h,articulation_memory)
+    slots, logits=model.component_context_proposal.unroll(scene_h,n+int(stop_known))
     z=slots[0,:n]
-    point_h=model.iris.query(state.scene_triplanes,q[None])["H"][0]
+    point_h=point_h[0]
     decoder=model.component_udf
     counts=torch.bincount(compact,minlength=n).to(torch.float32)
     sign_counts=torch.bincount(compact[sm],minlength=n).to(torch.float32)

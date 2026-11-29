@@ -584,3 +584,40 @@ def test_contiguous_particle_storage_owns_one_buffer_and_isolates_address_reads(
     assert store.buffer is buf
     np.testing.assert_array_equal(store[j],old+1.)
     with pytest.raises(ValueError):prepared.dynamic_indices.setflags(write=True)
+
+
+def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from hashlib import sha256
+    from compiler.realsas_compiler_core import mechanics_xpbd_surface_v1 as surface
+    from compiler.realsas_compiler_core.mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+    source=Path(__file__).resolve().parents[2]/"runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp"
+    library=tmp_path/"distance.so"
+    subprocess.run(["g++","-std=c++17","-O2","-fPIC","-shared","-ffp-contract=off",
+        str(source),"-o",str(library)],check=True,capture_output=True)
+    digest=sha256(library.read_bytes()).hexdigest()
+    with pytest.raises(QualificationError,match="LIBRARY_HASH_DRIFT"):
+        NativeDistanceKernelV1(library,expected_sha256="0"*64)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=digest)
+    parents,domain,policy,primary=_setup(gravity_xyz=(.1,-.3,.2),
+        stretch_compliance=.0001,bend_compliance=.0003,area_compliance=.0002)
+    reference=surface.prepare_xpbd_surface_v1(domain,policy)
+    native=surface.prepare_xpbd_surface_v1(domain,policy,native_distance_kernel=kernel)
+    a=b=_simulate(parents,domain,policy,primary).state
+    for dt in (1./120.,1./60.,1./30.):
+        x=_simulate(parents,domain,policy,primary,previous_state=a,dt_seconds=dt,prepared=reference)
+        y=_simulate(parents,domain,policy,primary,previous_state=b,dt_seconds=dt,prepared=native)
+        assert x.status==y.status=="PASS_XPBD_SURFACE_RUNTIME"
+        np.testing.assert_allclose(x.deformation.positions,y.deformation.positions,rtol=0.,atol=1e-10)
+        np.testing.assert_allclose([p.world_velocity for p in x.state.particles],
+            [p.world_velocity for p in y.state.particles],rtol=0.,atol=1e-8)
+        assert y.metadata["native_distance_kernel_sha256"]==digest
+        assert y.metadata["native_distance_sweep_calls"]==2*y.substeps*policy.iterations
+        assert y.metadata["native_distance_bitwise_parity_claimed"] is False
+        a=x.state;b=y.state
+    rows=kernel.prepare_rows(((0,1,1.),),((1.,1.,0.,2.),))
+    with pytest.raises(QualificationError,match="DISTANCE_COLLAPSED"):
+        kernel.sweep(np.zeros((2,3)),np.zeros(1),rows)
+    with pytest.raises(QualificationError,match="BUFFER_DOMAIN"):
+        kernel.sweep(np.zeros((2,6))[:,::2],np.zeros(1),rows)

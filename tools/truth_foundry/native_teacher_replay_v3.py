@@ -6,7 +6,7 @@ import hashlib
 import json
 import numpy as np
 
-SCHEMA = 'BUSTED.NativeTeacherReplay.v3'
+SCHEMA = 'BUSTED.NativeTeacherReplay.v3.1'
 INPUTS = ('NATIVE_GEOMETRY.npz', 'NATIVE_SKIN.npz', 'ADDRESS_TABLE.json',
           'MANUAL_FACE_POLICY.npz', 'SURFACE_FIELD.npz')
 
@@ -45,8 +45,12 @@ def replay(root):
          f.shape == (r['faces'],3) and f.dtype.kind in 'iu' and
          f.min() >= 0 and f.max() < len(v) and ids.shape == (len(f),) and
          ids.dtype.kind in 'iu' and len(np.unique(ids)) == len(ids), 'NATIVE_REPLAY_GEOMETRY')
-    need(np.array_equal(p['native_face_ids'],ids) and np.array_equal(p['triangles'],f) and
-         np.array_equal(p['slr_candidate'],g['slr_candidate']), 'NATIVE_REPLAY_POLICY')
+    policy_layout = 'FLAT_FACE' if 'native_face_ids' in p else 'PRIMITIVE_FACE'
+    if policy_layout == 'FLAT_FACE':
+        need(np.array_equal(p['native_face_ids'],ids) and np.array_equal(p['triangles'],f) and
+             np.array_equal(p['slr_candidate'],g['slr_candidate']), 'NATIVE_REPLAY_POLICY')
+    else:
+        need(not any(k in p for k in ('triangles','slr_candidate')),'NATIVE_REPLAY_MIXED_POLICY')
     selected = g['selected_face_ids']
     need(selected.ndim == 1 and len(np.unique(selected)) == len(selected) == r['selected_faces'] and
          np.isin(selected,ids).all(), 'NATIVE_REPLAY_SCOPE')
@@ -62,8 +66,13 @@ def replay(root):
     need(q['surface_xyz'].shape == xyz.shape and np.isfinite(q['surface_xyz']).all() and
          np.allclose(xyz,q['surface_xyz'],atol=2e-6,rtol=0) and
          np.array_equal(q['surface_slr_candidate'],g['slr_candidate'][ix]) and
-         np.array_equal(q['surface_indexed_component'],g['indexed_component'][ix]),
+         q['surface_indexed_component'].shape == face.shape and
+         q['surface_indexed_component'].dtype.kind in 'iu',
          'NATIVE_REPLAY_SAMPLE_DRIFT')
+    # Historical component labels are not native face addresses. Preserve both
+    # namespaces and the exact disagreement, never use either to bind skin.
+    stored_shell=q['surface_indexed_component']
+    shell_disagreement=stored_shell!=g['indexed_component'][ix]
     native_nodes = set(g['native_node_ids'].tolist())
     weights = [None]*len(v)
     seen = np.zeros(len(v),bool)
@@ -75,6 +84,13 @@ def replay(root):
              fs+fc <= len(f) and not seen[sl].any() and not face_seen[fl].any() and
              (f[fl] >= start).all() and (f[fl] < start+count).all(), 'NATIVE_REPLAY_PRIMITIVE')
         seen[sl] = True; face_seen[fl] = True
+        if policy_layout == 'PRIMITIVE_FACE':
+            prefix=a['prefix']
+            for key in ('slr_candidate','scope_candidate'):
+                need(np.array_equal(p[prefix+'_'+key],g[key][fl]),'NATIVE_REPLAY_PRIMITIVE_POLICY_DRIFT')
+            mask=p[prefix+'_trainer_mask']
+            need(mask.shape==(fc,) and mask.dtype==np.bool_ and not mask.any(),
+                 'NATIVE_REPLAY_PRIMITIVE_POLICY_AUTHORITY')
         if a.get('skin') in (None,-1):
             continue
         prefix = a['prefix']
@@ -111,6 +127,7 @@ def replay(root):
         known.append(valid); ptr.append(len(nodes))
     out = dict(sample_native_face=face.copy(), sample_barycentric=bary,
                sample_xyz_reference_yup=xyz, sample_indexed_shell=g['indexed_component'][ix],
+               sample_stored_component_label=stored_shell.copy(), sample_component_label_disagreement=shell_disagreement,
                sample_slr_candidate=g['slr_candidate'][ix], sample_skin_known=np.array(known,bool),
                sample_skin_indptr=np.array(ptr,np.int64), sample_skin_native_node=np.array(nodes,np.int64),
                sample_skin_weight=np.array(mass,np.float64), trainer_mask=np.zeros(len(face),bool))
@@ -118,6 +135,8 @@ def replay(root):
                   selected_faces=len(selected), indexed_shells=int(len(np.unique(g['indexed_component'][np.isin(ids,selected)]))),
                   samples=len(face), skin_known_samples=int(sum(known)), skin_nnz=len(nodes),
                   unknown_slr_samples=int((out['sample_slr_candidate']<0).sum()),
+                  policy_layout=policy_layout, stored_component_disagreement_samples=int(shell_disagreement.sum()),
+                  component_label_identity_admission=False,
                   max_sample_xyz_error=float(np.abs(xyz-q['surface_xyz']).max()),
                   source_geometry_preserved=True, native_component_slot_required=False,
                   student_mesh_required=False, canonical_frame_admission=False,

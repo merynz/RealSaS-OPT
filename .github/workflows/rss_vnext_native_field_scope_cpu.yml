@@ -54,4 +54,5 @@ jobs:
             tests/truth_foundry/test_surface_embedding_v2.py \
             tests/truth_foundry/test_surface_fidelity_v2.py \
             tests/truth_foundry/test_surface_identity_court_v1.py \
-            tests/truth_foundry/test_udf_coverage_v2.py
+            tests/truth_foundry/test_udf_coverage_v2.py \
+            tests/truth_foundry/test_native_teacher_replay_policy_v3.py

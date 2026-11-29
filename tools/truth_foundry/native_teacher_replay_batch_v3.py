@@ -55,7 +55,9 @@ def run(native_root, gate, output):
                 reused=False
             rows.append(dict(scope=scope,state='NATIVE_TARGET_REPLAY_READY',cache_key=key,reused=reused,
                              samples=report['samples'],skin_known_samples=report['skin_known_samples'],
-                             unknown_slr_samples=report['unknown_slr_samples'],indexed_shells=report['indexed_shells']))
+                             unknown_slr_samples=report['unknown_slr_samples'],indexed_shells=report['indexed_shells'],
+                             policy_layout=report['policy_layout'],
+                             stored_component_disagreement_samples=report['stored_component_disagreement_samples']))
         except (ValueError,KeyError,OSError,TypeError,IndexError) as exc:
             rows.append(dict(scope=scope,state='REPLAY_HOLD',reason=type(exc).__name__+': '+str(exc)))
     need(sha(gate)==gate_sha,'REPLAY_GATE_DRIFT')

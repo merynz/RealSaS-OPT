@@ -65,7 +65,7 @@ def bind_materialized_scope_batch_v1(batch,*,directory,review_key,review_registr
         raise ValueError("NATIVE_SCOPE_BIND_FRAME")
     # Same canonical transform identity as the rig/surface materialization.
     from .native_rig_materialized_binding_v1 import frame_digest_v1
-    if frame_digest_v1({"canonical_from_reference_yup":transform.tolist()})!=canonical_frame_sha256:
+    if frame_digest_v1({"frame":{"canonical_from_reference_yup":transform.tolist()}})!=canonical_frame_sha256:
         raise ValueError("NATIVE_SCOPE_BIND_FRAME_DRIFT")
     teacher=load_materialized_scope_teacher_v1(root/"SCOPED_FIELD_TARGETS.npz",
         admission_key=admission_key,registry=teacher_registry,manifest_sha256=manifest_sha256,

@@ -251,3 +251,36 @@ def test_crossfade_root_alignment_preserves_incoming_displacement_and_bounds_off
     with pytest.raises(QualificationError,match="ROOT_ALIGNMENT_OFFSET_BOUND"):
         compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
             request={**req,"root_alignment":{**req["root_alignment"],"maximum_offset":1.}})
+
+
+def test_crossfade_rigid_alignment_rotates_incoming_path_and_matches_root_orientation():
+    from compiler.realsas_compiler_core.motion_canonical_crossfade_v1 import POLICY,compile_control_crossfade_v1
+    from scipy.spatial.transform import Rotation
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    def motion(name,points,q):
+        clip=seal_control_motion_proposal_v1(replace(p,proposal_clip_id=name,
+            tracks=(replace(p.tracks[0],keys=tuple(ControlMotionKeyProposalIRV1(t,
+                translation=x,rotation_quat_wxyz=q) for t,x in zip((0.,1.),points))),)))
+        return mint_canonical_motion_v2(qualify_control_motion_v1(clip,rig=rig,mechanics=mechanics))
+    q=(float(np.sqrt(.5)),0.,0.,float(np.sqrt(.5)))
+    left=motion("outgoing",((10.,0.,0.),(10.,2.,0.)),q)
+    right=motion("incoming",((3.,0.,0.),(5.,0.,0.)),(1.,0.,0.,0.))
+    req=dict(policy=POLICY,clip_id="rigid-transition",display_name="Rigid transition",
+        left_start_seconds=0.,right_start_seconds=0.,duration_seconds=1.,
+        sample_times_seconds=[0.,.25,.5,.75,1.],position_tolerance=1e-7,
+        rotation_matrix_tolerance=1e-7,
+        root_alignment={"policy":"MATCH_ENTRY_ROOT_RIGID_V1",
+            "root_control_id":"C0","maximum_offset":8.,"maximum_rotation_rad":2.})
+    proposal,clip=compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request=req)
+    report=proposal.metadata["crossfade_report"]["root_alignment_report"]
+    assert report["root_orientation_alignment_performed"] is True
+    assert report["rotation_angle_rad"]==pytest.approx(np.pi/2.)
+    assert report["maximum_sampled_rigid_transform_position_drift"]<1e-8
+    for t in (0.,.125,.5,.875,1.):
+        j=solve_motion_pose_v2(clip,rig=rig,mechanics=mechanics,time_seconds=t).joints[0]
+        np.testing.assert_allclose(j.solved_P,[10.,2.*t,0.],atol=1e-8)
+        np.testing.assert_allclose(j.rotation_basis,Rotation.from_euler("z",90,degrees=True).as_matrix(),atol=1e-8)
+    with pytest.raises(QualificationError,match="ROOT_ALIGNMENT_ROTATION_BOUND"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
+            request={**req,"root_alignment":{**req["root_alignment"],"maximum_rotation_rad":.1}})

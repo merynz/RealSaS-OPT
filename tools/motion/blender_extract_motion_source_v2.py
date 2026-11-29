@@ -341,10 +341,16 @@ def extract_clip(*,armature,action,source_path,source_sha,license_sha,spec,C):
 
 def import_fbx(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    try:
-        bpy.ops.import_scene.fbx(filepath=str(path),use_anim=True)
-    except TypeError:
-        bpy.ops.import_scene.fbx(filepath=str(path))
+    # Select supported RNA arguments before importing; a failed import may
+    # have partially mutated the scene and must never be retried in-place.
+    op=bpy.ops.import_scene.fbx
+    props=op.get_rna_type().properties.keys()
+    kwargs={"filepath":str(path)}
+    if "use_anim" in props:
+        kwargs["use_anim"]=True
+    result=op(**kwargs)
+    if "FINISHED" not in result:
+        raise RuntimeError("MOTION_EXTRACTOR_FBX_IMPORT_FAILED")
     arms=[obj for obj in bpy.context.scene.objects if obj.type=="ARMATURE"]
     if len(arms)!=1:
         raise RuntimeError(f"MOTION_EXTRACTOR_REQUIRES_ONE_ARMATURE:{len(arms)}")

@@ -75,7 +75,8 @@ class HybridFieldBootstrapTrainerV3:
             or (batch.premesh_axis_teacher is not None and type(batch.premesh_axis_teacher) is not PreMeshAxisTeacherV1)
             or (batch.native_skin_teacher is not None and (
                 type(batch.native_skin_teacher) is not SourceNativeR3SkinFieldTeacherV1
-                or batch.premesh_axis_teacher is None))
+                or batch.premesh_axis_teacher is None
+                or self.model.cfg.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"))
             or type(batch.generated_skeleton_feedback) is not bool
             or (batch.generated_skeleton_feedback and (batch.scoped_teacher is None or batch.premesh_axis_teacher is None))
             or not self.model.training or not torch.is_grad_enabled()
@@ -158,7 +159,10 @@ class HybridFieldBootstrapTrainerV3:
             required["PREMESH_CONTROL_MEMORY"]=self.model.control_cross
             if "scoped_sdf" in losses:
                 required["SCOPED_SDF"]=self.model.component_udf.signed_distance
-        if "premesh_native_skin" in losses:required["MIRA_NATIVE"]=self.model.mira
+        if "premesh_native_skin" in losses:
+            required["MIRA_NATIVE"]=self.model.mira.spatial_decoder
+            if self.model.mira.hierarchical_skin is not None:
+                required["MIRA_NATIVE_HIERARCHY"]=self.model.mira.hierarchical_skin
         if "premesh_axis_program" in losses:required["AXIS_PREMESH"]=self.model.axis
         if "premesh_body_alignment" in losses:required["AXIS_BODY_ALIGNMENT"]=self.model.humanoid_body_aligner
         if batch.generated_skeleton_feedback:required["PREMESH_JOINT_FEEDBACK"]=self.model.premesh_joint_to_axis

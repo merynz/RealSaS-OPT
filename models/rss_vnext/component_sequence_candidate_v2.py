@@ -10,9 +10,9 @@ from torch.nn import functional as F
 STOP, OPEN, CLOSED = 0, 1, 2
 
 class ComponentSequenceCandidateV2(nn.Module):
-    def __init__(self, width):
+    def __init__(self, width, *, context_only=False):
         super().__init__()
-        if type(width) is not int or width < 8:
+        if type(width) is not int or width < 8 or type(context_only) is not bool:
             raise ValueError("COMPONENT_SEQUENCE_WIDTH")
         self.width = width
         self.context = nn.Linear(width, width)
@@ -21,9 +21,9 @@ class ComponentSequenceCandidateV2(nn.Module):
         self.slot = nn.Linear(width, width)
         self.kind = nn.Linear(width, 3)
         self.start = nn.Parameter(torch.zeros(width))
-        self.udf = nn.Sequential(nn.Linear(2 * width, width), nn.GELU(), nn.Linear(width,1))
-        self.sdf = nn.Sequential(nn.Linear(2 * width, width), nn.GELU(), nn.Linear(width,1))
-        self.domain_relation = nn.Sequential(nn.Linear(2 * width,width),nn.GELU(),nn.Linear(width,1))
+        self.udf = None if context_only else nn.Sequential(nn.Linear(2 * width, width), nn.GELU(), nn.Linear(width,1))
+        self.sdf = None if context_only else nn.Sequential(nn.Linear(2 * width, width), nn.GELU(), nn.Linear(width,1))
+        self.domain_relation = None if context_only else nn.Sequential(nn.Linear(2 * width,width),nn.GELU(),nn.Linear(width,1))
 
     def initial(self, h):
         if h.ndim != 3 or h.shape[0] != 1 or not h.shape[1] or h.shape[-1] != self.width or not torch.isfinite(h).all():
@@ -41,6 +41,8 @@ class ComponentSequenceCandidateV2(nn.Module):
         if point_h.ndim != 3 or point_h.shape[0] != 1 or point_h.shape[-1] != self.width or not point_h.shape[1] or type(chunk) is not int or chunk < 1:
             raise ValueError("COMPONENT_SEQUENCE_POINT_H")
         head = self.sdf if signed else self.udf
+        if head is None:
+            raise ValueError("COMPONENT_SEQUENCE_CONTEXT_ONLY_DECODER")
         pieces = []
         for p in point_h.split(chunk, dim=1):
             y = head(torch.cat((p,slot[:,None].expand_as(p)),dim=-1)).squeeze(-1)
@@ -48,6 +50,8 @@ class ComponentSequenceCandidateV2(nn.Module):
         return torch.cat(pieces,dim=1)
 
     def domain_pair_logits(self,a,b):
+        if self.domain_relation is None:
+            raise ValueError("COMPONENT_SEQUENCE_CONTEXT_ONLY_RELATION")
         # Symmetric, unrelated to semantic or mechanical membership.
         return self.domain_relation(torch.cat(((a-b).abs(),a*b),dim=-1)).squeeze(-1)
 

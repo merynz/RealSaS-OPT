@@ -299,6 +299,9 @@ class RSSvNextStructuralTrainingBatch:
     product_hybrid_open_source_admission_keys: tuple[str, ...] = ()
     source_qualification_key: str = ""
     admission_status: str = ""
+    # Independent native JOINT/FRAME scaffold; never a full FSQ program.
+    native_axis_prefix_sequence: AXISSequenceV6 | None = None
+    native_axis_prefix_admission_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -427,6 +430,8 @@ class RSSvNextTrainingResult:
     seeded_tessa_qualified_layer_count: int = 0
     component_udf_loss: Tensor | None = None
     component_recovery_reason: str = ""
+    native_axis_prefix_loss: Tensor | None = None
+    native_axis_prefix_parts: dict[str, Tensor] | None = None
     component_udf_loss_parts: dict[str, Tensor] | None = None
     eligible_component_udf_source_components: int = 0
     hybrid_open_model_slot_index: int | None = None
@@ -598,6 +603,7 @@ class RSSvNextStructuralTrainer:
         product_semantic_weights: ProductSemanticWeightsV1 = ProductSemanticWeightsV1(),
         product_axis_mira_weights: ProductSeededAXISMIRAWeightsV1 = ProductSeededAXISMIRAWeightsV1(),
         product_anchor_face_weight: float = 0.0,
+        native_axis_prefix_weight: float = 0.0,
         allow_sparse_qualified_source_batches: bool = False,
         structural_precision_mode: str = "FP32",
         gradient_accumulation_steps: int = 1,
@@ -858,7 +864,8 @@ class RSSvNextStructuralTrainer:
                 and trusted_product_mstar_pose_raster_registry)
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_MSTAR_POSE_RASTER_PHASE_POLICY")
-        from .product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1
+        from .product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1, PREFIX_SCHEMA
+        from .native_axis_prefix_objective_v1 import ADMISSION as PREFIX_ADMISSION
         if product_seeded_owner_policy is not None:
             if (
                 type(product_seeded_owner_policy) is not ProductSeededPhaseOwnerPolicyV1
@@ -867,6 +874,18 @@ class RSSvNextStructuralTrainer:
             ):
                 raise ValueError('RSS_VNEXT_PRODUCT_PHASE_OWNER_CURRICULUM_MISMATCH')
             product_seeded_owner_policy.assert_qualified_optimizer(model,optimizer)
+        prefix_enabled=(getattr(product_seeded_owner_policy,"schema",None)==PREFIX_SCHEMA)
+        if (type(native_axis_prefix_weight) not in (float,int)
+            or not math.isfinite(native_axis_prefix_weight) or native_axis_prefix_weight<0
+            or prefix_enabled!=(native_axis_prefix_weight>0)
+            or (prefix_enabled and (
+                not seeded_mode or scene_conditioning_policy!="PRODUCT_GENERATED_SIX_VIEW"
+                or not trusted_axis_teacher_registry
+                or not any(isinstance(row,Mapping) and row.get("admission_status")==PREFIX_ADMISSION
+                           for row in trusted_axis_teacher_registry.values())
+                or product_axis_mira_weights.enabled or phase_contract is not None))):
+            raise ValueError("RSS_VNEXT_NATIVE_PREFIX_PHASE_POLICY")
+        self.native_axis_prefix_weight=float(native_axis_prefix_weight)
         product_curriculum.validate(
             seeded_mode=seeded_mode,
             semantic_weights=product_semantic_weights,
@@ -1268,6 +1287,9 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"native_axis_prefix_weight":self.native_axis_prefix_weight,
+                "native_axis_prefix_contract":"EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"}
+               if self.native_axis_prefix_weight>0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
@@ -1652,6 +1674,10 @@ class RSSvNextStructuralTrainer:
         return self.objective(batch,_validation=True)
 
     def objective(self, batch: RSSvNextStructuralTrainingBatch, *, _validation:bool=False) -> RSSvNextTrainingResult:
+        prefix_present=(batch.native_axis_prefix_sequence is not None
+                        or bool(batch.native_axis_prefix_admission_key))
+        if prefix_present!=(self.native_axis_prefix_weight>0):
+            raise ValueError("RSS_VNEXT_NATIVE_PREFIX_BATCH_POLICY")
         if batch.admission_status != "QUALIFIED_FOR_THIS_SUPERVISION_FAMILY":
             raise ValueError("RSS_VNEXT_TRAIN_ADMISSION_NOT_QUALIFIED")
         if not batch.source_qualification_key:
@@ -1814,7 +1840,26 @@ class RSSvNextStructuralTrainer:
                 batch.rgba, batch.camera_features,
             )
         if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1":
-            return self._objective_seeded_product_v1(batch, state)
+            # Existing geometry success and admitted E1 recovery use the SAME
+            # independent skeleton loss. Do not catch arbitrary exceptions or
+            # skip required mesh/visual objectives in later phases.
+            result=self._objective_seeded_product_v1(batch,state)
+            if self.native_axis_prefix_weight>0:
+                from .native_axis_prefix_objective_v1 import native_axis_prefix_objective_v1
+                loss,parts=native_axis_prefix_objective_v1(
+                    model=self.model,state=state,sequence=batch.native_axis_prefix_sequence,
+                    admission_key=batch.native_axis_prefix_admission_key,
+                    registry=self.trusted_axis_teacher_registry,
+                    manifest_sha256=self.dataset_manifest_sha256,
+                    source_asset_sha256=batch.seeded_tessa_source_teacher.source_asset_sha256,
+                    source_qualification_key=batch.source_qualification_key,
+                    source_binding_sha256=batch.product_source_binding_sha256,
+                    generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256)
+                result.native_axis_prefix_loss=loss
+                result.native_axis_prefix_parts=parts
+                result.total_loss=result.total_loss+self.native_axis_prefix_weight*loss
+                result.axis_training_conditioning="NATIVE_PREFIX_EXISTING_MESH_OPTIONAL_MEMORY"
+            return result
         if self.training_profile == "PRODUCT_COMPONENT_UDF_V1":
             self._reject_extra_component_udf_source_fields_v1(batch)
             out=self._component_udf_objective_v1(batch,state)
@@ -3172,6 +3217,8 @@ class RSSvNextStructuralTrainer:
             "flexicubes_signed_source_admission_key",
             "seeded_tessa_source_teacher", "seeded_tessa_source_face_budget",
             "source_qualification_key", "admission_status",
+            *({"native_axis_prefix_sequence","native_axis_prefix_admission_key"}
+               if self.native_axis_prefix_weight>0 else set()),
             *({"component_udf_source_teacher"}
                if self.component_udf_enabled else set()),
             *({
@@ -4375,15 +4422,18 @@ class RSSvNextStructuralTrainer:
         if result.component_recovery_reason:
             if self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP" or result.seeded_tessa_loss is not None:
                 raise RuntimeError("RSS_VNEXT_COMPONENT_RECOVERY_AUDIT_DOMAIN")
+            terms={"component_udf":(result.component_udf_loss,self.component_udf_weight)}
+            if result.native_axis_prefix_loss is not None:
+                terms["native_axis_prefix"]=(result.native_axis_prefix_loss,self.native_axis_prefix_weight)
             report=audit_rss_vnext_gradient_interference_v1(
                 named_parameters=tuple(self.model.named_parameters()),
-                loss_terms={"component_udf":(result.component_udf_loss,self.component_udf_weight)},
+                loss_terms=terms,
                 policy=self.gradient_court_policy,
             )
             report.update(
                 training_profile="PRODUCT_SEEDED_IRIS_TESSA_V1",
                 component_recovery_reason=result.component_recovery_reason,
-                admitted_differentiable_loss_count=1,
+                admitted_differentiable_loss_count=len(terms),
                 active_nondifferentiable_loss_families=[],
                 source_teacher_authority="SOURCE_ADMITTED_LOSSES_ONLY",
                 global_step_before_update=self.global_step,
@@ -4490,6 +4540,7 @@ class RSSvNextStructuralTrainer:
         if result.product_open_pin_vertex_loss is not None or not self.allow_sparse_qualified_source_batches:
             add("source_native_open_pin_vertex",result.product_open_pin_vertex_loss,
                 self.product_open_pin_vertex_weight)
+        add("native_axis_prefix",result.native_axis_prefix_loss,self.native_axis_prefix_weight)
         if not admitted:
             raise RuntimeError("RSS_VNEXT_SEEDED_GRADIENT_AUDIT_NO_LIVE_OBJECTIVE")
         report = audit_rss_vnext_gradient_interference_v1(
@@ -4567,6 +4618,7 @@ class RSSvNextStructuralTrainer:
                 native_layer_clearance_weight=self.product_native_layer_clearance_weight,
                 native_control_intervention_weight=self.product_native_control_intervention_weight,
                 open_pin_vertex_weight=self.product_open_pin_vertex_weight,
+                native_axis_prefix_weight=self.native_axis_prefix_weight,
             )
             route = prepare_product_gradient_route_v1(
                 named_parameters=tuple(self.model.named_parameters()),
@@ -4613,6 +4665,10 @@ class RSSvNextStructuralTrainer:
                 required.append(("POSED_MSTAR_ROLE",self.model.presentation_role_head))
             if result.anchor_face_correspondence_loss is not None:
                 required.append(("ANCHOR_FACE",self.model.anchor_face_correspondence))
+            if result.native_axis_prefix_loss is not None:
+                required.extend((("AXIS_NATIVE_PREFIX",self.model.axis),
+                                 ("CONTROL_CROSS",self.model.control_cross),
+                                 ("CONTROL_NORM",self.model.control_norm)))
             if result.product_axis_mira_loss is not None:
                 required.append(("AXIS",self.model.axis))
                 required.append(("AXIS_FACE_CONTEXT",self.model.mesh_face_to_control))
@@ -4777,6 +4833,11 @@ class RSSvNextStructuralTrainer:
                     open_pin_vertex_weight=self.product_open_pin_vertex_weight,
                 )
             ),
+            **({"native_axis_prefix_requirement":{
+                "authority":"INDEPENDENT_SOURCE_NATIVE_JOINT_FRAME_PREFIX",
+                "purpose":"Early AXIS skeleton supervision without FSQ or M*",
+                "required":True}}
+                if self.native_axis_prefix_weight>0 else {}),
             "compiler_acceptance_gaps": list(
                 self.product_curriculum.compiler_acceptance_gaps(
                     mstar_pose_raster_weight=self.product_mstar_pose_raster_weight,

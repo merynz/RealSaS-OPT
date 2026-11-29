@@ -20,6 +20,7 @@ stage policy, full multiview refinement or published-reference-level image quali
 """
 
 from dataclasses import dataclass,asdict
+import math
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -46,6 +47,7 @@ from .realsas_flexicubes_mesh_render_v1 import (
     render_realsas_layered_flexicubes_mesh_v1,
 )
 from .unified_character_model import RSSvNextUnifiedCharacterModel
+from models.axis.rig_program_model_v6 import AXISSequenceV6
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 from .semantic_geometry_prior import RSSvNextSemanticLayerSpec
 from .realsas_observed_source_ray_tether_v1 import (
@@ -101,6 +103,9 @@ class RealSaSSLRMBatchV1:
     # qualified. The six constructed views are NEVER their replacement.
     source_observed_rays: RSSvNextOriginalObservedRayBatchV1 | None = None
     source_observed_admission_key: str = ""
+    native_axis_prefix_sequence: AXISSequenceV6 | None = None
+    native_axis_prefix_admission_key: str = ""
+    native_axis_prefix_source_qualification_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -147,6 +152,8 @@ class RealSaSSLRMTrainerV1:
         clip_gradient_norm: float=1.,
         input_profile: str=REALSAS_SIX_VIEW_TRAINING_PROFILE,
         required_gradient_prefixes: tuple[str, ...] = (),
+        native_axis_prefix_weight: float = 0.,
+        trusted_native_axis_prefix_registry: Mapping[str,Mapping[str,object]] | None = None,
     ) -> None:
         weights.validate()
         if input_profile not in (
@@ -164,6 +171,24 @@ class RealSaSSLRMTrainerV1:
                    for p in required_gradient_prefixes)
         ):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_REQUIRED_GRADIENT_POLICY_INVALID")
+        from .native_axis_prefix_objective_v1 import ADMISSION as PREFIX_ADMISSION
+        from .product_seeded_phase_ownership_v1 import NATIVE_PREFIX_OWNERS
+        prefix_snapshot={str(k):dict(v) for k,v in
+                         (trusted_native_axis_prefix_registry or {}).items()}
+        if (type(native_axis_prefix_weight) not in (int,float)
+            or not math.isfinite(native_axis_prefix_weight) or native_axis_prefix_weight<0
+            or bool(prefix_snapshot)!=(native_axis_prefix_weight>0)
+            or (native_axis_prefix_weight>0 and (
+                input_profile!=REALSAS_SIX_VIEW_TRAINING_PROFILE
+                or not set(NATIVE_PREFIX_OWNERS).issubset(required_gradient_prefixes)
+                or any(row.get("admission_status")!=PREFIX_ADMISSION
+                       for row in prefix_snapshot.values())))):
+            raise ValueError("RSS_VNEXT_SLRM_NATIVE_PREFIX_POLICY")
+        self.native_axis_prefix_weight=float(native_axis_prefix_weight)
+        self.trusted_native_axis_prefix_registry=MappingProxyType({
+            k:MappingProxyType(v) for k,v in prefix_snapshot.items()})
+        self.native_axis_prefix_registry_sha256=sha256(json.dumps(
+            prefix_snapshot,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
         self.required_gradient_prefixes = required_gradient_prefixes
         self.model=model;self.optimizer=optimizer;self.weights=weights
         # Same architecture identity as the structural trainer. An S-LRM
@@ -220,7 +245,11 @@ class RealSaSSLRMTrainerV1:
             {"weights":asdict(weights),"input_profile":input_profile,
              "required_gradient_prefixes":list(required_gradient_prefixes),
              "stage3_raster_backend":self.stage3_raster_backend_id,
-             "stage3_device":self.stage3_raster_device_type},
+             "stage3_device":self.stage3_raster_device_type,
+             **({"native_axis_prefix_weight":self.native_axis_prefix_weight,
+                 "native_axis_prefix_registry_sha256":self.native_axis_prefix_registry_sha256,
+                 "native_axis_prefix_memory":"EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"}
+                if self.native_axis_prefix_weight>0 else {})},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -483,33 +512,76 @@ class RealSaSSLRMTrainerV1:
         if not self.model.training:
             raise RuntimeError("RSS_VNEXT_REALSAS_SLRM_REQUIRES_MODEL_TRAIN_MODE")
         self._verify_receipt(batch)
+        prefix_enabled=self.native_axis_prefix_weight>0
+        prefix_fields=(batch.native_axis_prefix_sequence is not None,
+                       bool(batch.native_axis_prefix_admission_key),
+                       bool(batch.native_axis_prefix_source_qualification_key))
+        if (prefix_enabled and not all(prefix_fields)) or (not prefix_enabled and any(prefix_fields)):
+            raise ValueError("RSS_VNEXT_SLRM_NATIVE_PREFIX_BATCH_POLICY")
+        if prefix_enabled:
+            # The render and AXIS objectives use one actual product H, never
+            # a second encoder pass or an independently constructed teacher H.
+            if (batch.original_observed_view_count!=2
+                or batch.conditioning_authority!=SIX_VIEW_PRIOR
+                or batch.original_source_rgba.shape[0]!=1
+                or not self.model.axis.training):
+                raise ValueError("RSS_VNEXT_SLRM_NATIVE_PREFIX_SOURCE_DOMAIN")
+            from .realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+            _,fixed=target_canonical_and_six_cameras_v1(
+                1,device=str(batch.conditioning_cameras.device),
+                dtype=batch.conditioning_cameras.dtype)
+            if not torch.allclose(batch.conditioning_cameras,fixed,atol=1e-6,rtol=0):
+                raise ValueError("RSS_VNEXT_SLRM_NATIVE_PREFIX_CAMERA_DRIFT")
+            state=self.model.encode_generated_multiview(
+                batch.original_source_rgba.detach(),None,
+                generated_rgba=batch.conditioning_rgba,
+                generated_cameras=batch.conditioning_cameras,
+                generated_normals=batch.conditioning_normals,
+                generation_checkpoint_sha256=batch.generating_checkpoint_sha256,
+                source_binding_sha256=batch.source_binding_sha256)
+            render_row=self.trusted_source_3d_render_registry[batch.admitted_3d_render_key]
+            if not _sha(render_row.get("source_asset_sha256")):
+                raise ValueError("RSS_VNEXT_SLRM_NATIVE_PREFIX_ASSET_REQUIRED")
+            from .native_axis_prefix_objective_v1 import native_axis_prefix_objective_v1
+            prefix_loss,prefix_parts=native_axis_prefix_objective_v1(
+                model=self.model,state=state,sequence=batch.native_axis_prefix_sequence,
+                admission_key=batch.native_axis_prefix_admission_key,
+                registry=self.trusted_native_axis_prefix_registry,
+                manifest_sha256=self.manifest_sha256,
+                source_asset_sha256=render_row["source_asset_sha256"],
+                source_qualification_key=batch.native_axis_prefix_source_qualification_key,
+                source_binding_sha256=batch.source_binding_sha256,
+                generation_checkpoint_sha256=batch.generating_checkpoint_sha256)
+        else:
+            state=None
         # Product-style paired-source S-LRM can no longer train a
         # generated-only scene: the independently received original photos
         # are CAMERA-FREE scene-memory inputs alongside virtual-camera views.
         # Calibrated rays remain a SEPARATE source photometric teacher.
-        original_tokens = original_xy = None
-        if (
-            batch.conditioning_authority == SIX_VIEW_PRIOR
-            and batch.original_observed_view_count == 2
-        ):
-            if batch.original_source_rgba is None:
-                raise ValueError("RSS_VNEXT_SLRM_TWO_ORIGINAL_PIXELS_REQUIRED_FOR_H")
-            raw_source = batch.original_source_rgba.detach()
-            _, original_xy, original_early = (
-                self.model._observed_pixel_tokens_without_camera(raw_source)
+        if not prefix_enabled:
+            original_tokens = original_xy = None
+            if (
+                batch.conditioning_authority == SIX_VIEW_PRIOR
+                and batch.original_observed_view_count == 2
+            ):
+                if batch.original_source_rgba is None:
+                    raise ValueError("RSS_VNEXT_SLRM_TWO_ORIGINAL_PIXELS_REQUIRED_FOR_H")
+                raw_source = batch.original_source_rgba.detach()
+                _, original_xy, original_early = (
+                    self.model._observed_pixel_tokens_without_camera(raw_source)
+                )
+                original_tokens = original_early.conditioned_image_tokens
+            state=encode_realsas_conditioning_into_shared_H_v1(
+                self.model,conditioning_rgba=batch.conditioning_rgba,
+                conditioning_cameras=batch.conditioning_cameras,
+                source_binding_sha256=batch.source_binding_sha256,
+                original_observed_view_count=batch.original_observed_view_count,
+                conditioning_authority=batch.conditioning_authority,
+                generating_checkpoint_sha256=batch.generating_checkpoint_sha256,
+                conditioning_normals=batch.conditioning_normals,
+                original_source_tokens=original_tokens,
+                original_source_xy=original_xy,
             )
-            original_tokens = original_early.conditioned_image_tokens
-        state=encode_realsas_conditioning_into_shared_H_v1(
-            self.model,conditioning_rgba=batch.conditioning_rgba,
-            conditioning_cameras=batch.conditioning_cameras,
-            source_binding_sha256=batch.source_binding_sha256,
-            original_observed_view_count=batch.original_observed_view_count,
-            conditioning_authority=batch.conditioning_authority,
-            generating_checkpoint_sha256=batch.generating_checkpoint_sha256,
-            conditioning_normals=batch.conditioning_normals,
-            original_source_tokens=original_tokens,
-            original_source_xy=original_xy,
-        )
         teacher=batch.source_3d_render_target
         # Stage3 has its OWN mesh raster objective: never consume NeRF RGB,
         # role, alpha or depth as a stand-in for mesh rendering. Save memory.
@@ -679,6 +751,10 @@ class RealSaSSLRMTrainerV1:
             "observed_source_alpha_mse":self.weights.observed_source_alpha,
         }
         total=sum(weighted[k]*v for k,v in parts.items() if k in weighted)
+        if prefix_enabled:
+            total=total+self.native_axis_prefix_weight*prefix_loss
+            parts["native_axis_prefix_loss"]=prefix_loss
+            parts.update({"native_axis_prefix."+k:v for k,v in prefix_parts.items()})
         if not bool(torch.isfinite(total)):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_NONFINITE_LOSS")
         return {**parts,"total":total}

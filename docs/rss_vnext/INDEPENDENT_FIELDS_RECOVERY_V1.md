@@ -1,0 +1,58 @@
+# Independent field recovery V1 — review candidate
+
+Base: PR #696 head b5cb7ef6029706048fb76e5a69369aa8bbe2931f.
+This branch keeps independent conditional SDF/UDF on shared H, SLR,
+native topology, existing TESSA/AXIS/MIRA and product contracts intact.
+No global-UDF-only promotion; no destructive rollback, no source modification.
+
+## Implemented candidate learning path
+- SparseScopeFieldTeacherV1: normalized source query addresses, qualified
+  geometric scope IDs, sparse query/scope pairs, exact UDF, masked SDF,
+  separate domain labels (UNKNOWN=-1, CLOSED=0, OPEN=1), explicit inventory
+  completeness and independent hash-bound authority. No 32/64 teacher cap.
+- A geometric scope is not automatically a native indexed shell or an SLR
+  class. Scope construction and sign certification are separate Factory work.
+- Unknown kind does not erase distance supervision. Closed kind without
+  signed samples does not invalidate UDF. A signed target requires admitted
+  CLOSED kind and both signs. No unknown->OPEN conversion.
+- Optional scoped objective in HybridFieldBootstrapTrainerV3 consumes the
+  existing same-H sparse decoder. Existing recurrent proposal is reused
+  context-only as an experimental source-independent producer. No duplicate
+  SDF/UDF decoders, no new mechanical taxonomy. It is NOT the final inventory
+  algorithm. Training unroll count is loss-side scheduling, not inference input.
+- Matching uses qualified geometric scopes (not mandatory native shell
+  bijection); sparse pairs and detached matching costs, not C*R*Q tensor.
+  Each observed scope is matched to a separate context for this experiment.
+  Complete qualified observed inventory alone teaches STOP. Partial inventory
+  cannot teach absence. Unknown kind has no conditional kind target.
+- Explicit configurable work budget: C*P; exhaustion is HOLD, never discard
+  source surfaces. This is not a guarantee of arbitrary-size training.
+- Existing global/scoped aggregate objectives remain available. The scoped
+  bootstrap uses an equal-weight sum as a provisional test, not a calibrated
+  production objective or curriculum.
+- Old dense teacher ABI, product trainer and inference remain unchanged and
+  fail closed. Hybrid candidate checkpoint layout changes; no old hybrid
+  checkpoint resume is claimed. No new production default is activated.
+
+## Qualification outstanding
+1. Execute actual-network regression (66 observed geometric scopes, 67
+   inventory addresses, unknown kinds, mixed sign evidence, complete STOP,
+   independent receipt mismatch and work budget HOLD). No result claimed
+   until executed. Synthetic test is not real corpus acceptance.
+2. Build/admit canonical sparse scope teacher from existing source evidence;
+   do not rerun or modify First97 native notebook solely for the slot cap.
+   Old INDEXED_COMPONENT_CAPACITY_OVER_32_OR_UNMEASURED is a legacy ABI
+   incompatibility, not intrinsic invalid native geometry. Do not strip
+   old gates or grant F16 on the legacy path.
+3. Prove real-source field fit and source-free context generation with no
+   GT cardinality input; compare context proposals before choosing final
+   inventory producer. Report support/missing/duplicate scopes and runtime.
+4. Migrate TESSA extraction, association, AXIS/MIRA native and generated
+   objectives, attachment and Compiler. Old mandatory native-slot binding
+   is still active in legacy product trainer. It is not resolved by bootstrap.
+5. Separately close signed-domain sampling/qualification, SLR unknown
+   evidence, and M* dependency. Then derive final teacher ABI from all active
+   losses and verify real end-to-end execution before production promotion.
+
+No real data, private locator, receipt, source asset or admission is
+published in this branch. No production PASS.

@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+"""Bind independently reviewed numeric rig archives to the existing AXIS ABI.
+
+Skeleton and D skin binding are separate. Neither numeric candidates nor
+this adapter grant qualification, invent controls or infer role absence.
+"""
+from collections.abc import Mapping
+from dataclasses import dataclass
+from hashlib import sha256, file_digest
+from pathlib import Path
+import json
+import numpy as np
+import torch
+from models.axis.rig_program_model_v6 import (
+    AXISSequenceV6, RigProgramEventV6 as Event, RigTokenKindV6 as K,
+)
+
+SCHEMA = "RealSaS.RSSvNext.NativeRigMaterializedInputs.v1"
+ADMISSION = "QUALIFIED_NATIVE_RIG_MATERIALIZED_INPUTS"
+
+
+@dataclass(frozen=True)
+class NativeRigInputsV1:
+    sequence: AXISSequenceV6
+    native_node_ids: tuple[int, ...]
+    source_asset_sha256: str
+    source_qualification_key: str
+    native_receipt_sha256: str
+
+
+def _hex(x):
+    return type(x) is str and len(x)==64 and all(c in "0123456789abcdef" for c in x)
+
+
+def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=False,device="cpu"):
+    """Tokenize native joint/frame targets only; a full grammar scaffold is
+    necessary for the old decoder, but its zero FSQ suffix has NO authority."""
+    if type(role_addresses_reviewed) is not bool:
+        raise ValueError("NATIVE_RIG_SCAFFOLD_ROLE_POLICY")
+    cfg=model.axis.config
+    nodes=np.asarray(rig_arrays["native_node_ids"])
+    parents=np.asarray(rig_arrays["parent_joint_index"])
+    xyz=np.asarray(rig_arrays["joint_xyz"],np.float64)
+    frames=np.asarray(rig_arrays["joint_rotation_candidate"],np.float64)
+    valid=np.asarray(rig_arrays["joint_rotation_numeric_valid"])
+    roles=np.asarray(rig_arrays["joint_role_anchor_candidate"])
+    n=len(nodes)
+    if (nodes.ndim!=1 or nodes.dtype.kind not in "iu" or (nodes<0).any()
+        or len(np.unique(nodes))!=n or n<2
+        or n>cfg.max_pointer_entities
+        or 8+n*(2+model.cfg.skin_tokens_per_joint)>cfg.max_sequence_length
+        or parents.shape!=(n,) or parents.dtype.kind!="i"
+        or parents[0]!=-1 or any(not 0<=p<i for i,p in enumerate(parents[1:],1))
+        or xyz.shape!=(n,3) or not np.isfinite(xyz).all()
+        or frames.shape!=(n,6) or not np.isfinite(frames).all()
+        or valid.shape!=(n,) or valid.dtype!=np.bool_ or not valid.all()
+        or roles.shape!=(n,) or roles.dtype.kind!="i"):
+        raise ValueError("NATIVE_RIG_SCAFFOLD_DOMAIN_HOLD")
+    # The candidate must carry a genuine proper orthonormal pair.
+    a,b=frames[:,:3],frames[:,3:]
+    if (not np.allclose(np.linalg.norm(a,axis=1),1.,atol=2e-6,rtol=0)
+        or not np.allclose(np.linalg.norm(b,axis=1),1.,atol=2e-6,rtol=0)
+        or not np.allclose((a*b).sum(1),0.,atol=2e-6,rtol=0)):
+        raise ValueError("NATIVE_RIG_SCAFFOLD_ROTATION_HOLD")
+    if (xyz<cfg.coord_min).any() or (xyz>cfg.coord_max).any():
+        raise ValueError("NATIVE_RIG_SCAFFOLD_COORDINATE_RANGE_HOLD")
+    coords=np.rint((xyz-cfg.coord_min)/(cfg.coord_max-cfg.coord_min)*
+                   (cfg.coord_bins-1)).astype(np.int64)
+    if role_addresses_reviewed:
+        if model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            raise ValueError("NATIVE_RIG_SCAFFOLD_ROLE_SCHEMA")
+        from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+        source_body_path_mask_v2(joint_parents=torch.from_numpy(parents.astype(np.int64)),
+            joint_roles=torch.from_numpy(roles.astype(np.int64)),
+            role_parents=model.cfg.humanoid_body_template_parents)
+    else:
+        # Unknown, not a reviewed non-role label. The objective must not
+        # enable role CE for this scaffold.
+        roles=np.full(n,-1,np.int64)
+    events=[Event(K.BOS)]
+    events.extend(Event(K.JOINT,pointer_a=int(parents[i]),pointer_b=int(roles[i]),
+        coord_indices=tuple(map(int,coords[i]))) for i in range(n))
+    events.append(Event(K.FRAMES_START))
+    events.extend(Event(K.FRAME,pointer_a=i,frame_6d=tuple(map(float,frames[i]))) for i in range(n))
+    events.extend(Event(k) for k in (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,
+                                    K.ANCHORS_START,K.SKIN_START))
+    events.extend(Event(K.SKIN_CODE,skin_code_id=0)
+                  for _ in range(n*model.cfg.skin_tokens_per_joint))
+    events.append(Event(K.EOS))
+    seq=AXISSequenceV6.from_events(events,device=torch.device(device))
+    seq.validate(cfg)
+    return seq,tuple(map(int,nodes))
+
+
+def load_native_rig_inputs_v1(*,model,rig_directory,registry,review_key,
+        manifest_sha256,source_asset_sha256,source_qualification_key,device="cpu"):
+    from .training_engine import architecture_digest
+    if not _hex(manifest_sha256) or not _hex(source_asset_sha256) or not source_qualification_key:
+        raise ValueError("NATIVE_RIG_MATERIALIZED_IDENTITY")
+    row=registry.get(review_key)
+    expected=dict(schema=SCHEMA,admission_status=ADMISSION,
+        dataset_manifest_sha256=manifest_sha256,source_asset_sha256=source_asset_sha256,
+        source_qualification_key=source_qualification_key,
+        architecture_sha256=architecture_digest(model.cfg),
+        source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+        native_joint_frame_prefix_independently_verified=True,
+        source_rig_as_encoder_input=False)
+    if (not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items())
+        or any(not _hex(row.get(k)) for k in ("native_receipt_sha256","rig_report_sha256",
+                                               "rig_targets_sha256"))):
+        raise ValueError("NATIVE_RIG_MATERIALIZED_REVIEW_REQUIRED")
+    root=Path(rig_directory).resolve()
+    raw=(root/"REPORT.json").read_bytes()
+    if sha256(raw).hexdigest()!=row["rig_report_sha256"]:
+        raise ValueError("NATIVE_RIG_MATERIALIZED_REPORT_DRIFT")
+    report=json.loads(raw)
+    checks=dict(schema="BUSTED.NativeRigTeacherMaterialization.v1",
+        source_asset_sha256=source_asset_sha256,
+        native_receipt_sha256=row["native_receipt_sha256"],
+        targets_sha256=row["rig_targets_sha256"],
+        native_affine_transforms_preserved=True,fsq_codes_materialized=False,
+        axis_program_admitted=False,teacher_admission=False,model_batch_bound=False)
+    if any(report.get(k)!=v for k,v in checks.items()):
+        raise ValueError("NATIVE_RIG_MATERIALIZED_REPORT_DOMAIN")
+    with (root/"NATIVE_RIG_TARGETS.npz").open("rb") as stream:
+        if file_digest(stream,"sha256").hexdigest()!=row["rig_targets_sha256"]:
+            raise ValueError("NATIVE_RIG_MATERIALIZED_ARCHIVE_DRIFT")
+        stream.seek(0)
+        with np.load(stream,allow_pickle=False) as archive:
+            arrays={k:archive[k].copy() for k in archive.files}
+    mask=arrays["joint_role_teacher_mask"]
+    if mask.dtype!=np.bool_ or mask.shape!=arrays["native_node_ids"].shape or mask.any():
+        raise ValueError("NATIVE_RIG_MATERIALIZED_AUTHORITY_DRIFT")
+    reviewed=(row.get("joint_role_bindings_source_reviewed") is True
+              and row.get("nonrole_joint_addresses_reviewed") is True)
+    if reviewed and row.get("template_sha256")!=model.cfg.humanoid_body_template_sha256:
+        raise ValueError("NATIVE_RIG_MATERIALIZED_ROLE_NAMESPACE")
+    seq,nodes=build_native_axis_scaffold_v1(model=model,rig_arrays=arrays,
+                        role_addresses_reviewed=reviewed,device=device)
+    if report.get("joint_count")!=len(nodes):
+        raise ValueError("NATIVE_RIG_MATERIALIZED_COUNT_DRIFT")
+    return NativeRigInputsV1(seq,nodes,source_asset_sha256,
+                             source_qualification_key,row["native_receipt_sha256"])
+
+
+def bind_native_axis_prefix_batch_v1(batch,inputs,*,admission_key):
+    """Bind addresses only; the actual trainer verifies its independent loss receipt."""
+    from dataclasses import replace
+    if (not isinstance(inputs,NativeRigInputsV1)
+        or not isinstance(admission_key,str) or not admission_key
+        or batch.source_qualification_key!=inputs.source_qualification_key
+        or batch.seeded_tessa_source_teacher is None
+        or batch.seeded_tessa_source_teacher.source_asset_sha256!=inputs.source_asset_sha256
+        or inputs.sequence.kind_ids.device!=batch.rgba.device
+        or batch.native_axis_prefix_sequence is not None
+        or batch.native_axis_prefix_admission_key):
+        raise ValueError("NATIVE_RIG_PREFIX_BATCH_BINDING")
+    return replace(batch,native_axis_prefix_sequence=inputs.sequence,
+                   native_axis_prefix_admission_key=admission_key)

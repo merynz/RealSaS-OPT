@@ -144,7 +144,8 @@ def test_missing_external_source_admission_rejected():
         )
 
 
-def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topology():
+@pytest.mark.parametrize("native_only", [False,True])
+def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topology(native_only):
     from dataclasses import replace
     from models.rss_vnext import (
         RSSvNextConfig,RSSvNextPatchEncoderForTests,RSSvNextUnifiedCharacterModel,
@@ -162,7 +163,8 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     state=_state(net)
     # Product candidate has 4 vertices; native query has 6 surface vertices
     # in two distinct disconnected shells. No M* receipt is used.
-    candidate=net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"]
+    candidate=(None if native_only else
+        net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"])
     memory=net._control_memory(state,net._structural_memory(state,None),candidate)
     from models.axis.rig_program_model_v6 import RigTokenKindV6
     seq=sequence_two_joints()
@@ -177,12 +179,24 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     seq=replace(seq,coord_indices=coord_indices,pointer_a=pointer_a)
     controls=net.axis(memory,seq)
     teacher,registry=_source(overlap=False)
+    if native_only:
+        teacher=replace(teacher,source_face_witness=replace(
+            teacher.source_face_witness,face_layer_ids=torch.tensor([-1,1])))
+        registry={"qualified":{**registry["qualified"],
+            "source_face_witness_sha256":teacher.source_face_witness.receipt_sha256(),
+            "teacher_receipt_sha256":teacher.receipt_sha256()}}
+        with pytest.raises(ValueError,match="BARYCENTRIC_DOMAIN"):
+            teacher.replay(trusted_registry=registry,dataset_manifest_sha256="e"*64,
+                           expected_axis_sequence_sha256="c"*64)
     kwargs=dict(model=net,state=state,axis_hidden=controls["hidden"],
                 axis_skin_code_logits=controls["skin_code_logits"],
                 axis_teacher_sequence=seq,teacher=teacher,registry=registry,
                 dataset_manifest_sha256="e"*64,axis_sequence_sha256="c"*64)
     loss,parts=native_r3_mira_skin_loss_v1(**kwargs)
-    assert candidate.rest_vertices_iris.shape[1]==4
+    if native_only:
+        assert candidate is None
+    else:
+        assert candidate.rest_vertices_iris.shape[1]==4
     assert parts["qualified_point_count"]==2
     assert parts["chain_kl"].isfinite() and parts["probe_deformation"].isfinite()
     torch.testing.assert_close(parts["source_sampled_area_fraction"],torch.tensor(1.))

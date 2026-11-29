@@ -50,6 +50,7 @@ from .mechanics_xpbd_surface_self_contact_v1 import (
     evaluate_surface_self_contacts_v1,
 )
 from .mechanics_xpbd_contact_friction_v1 import apply_xpbd_coulomb_friction_v1
+from .mechanics_xpbd_surface_swept_guard_v1 import certify_linear_surface_sweep_v1
 from .mechanics_xpbd_body_mesh_contact_v1 import (
     XPBDBodyMeshColliderV1,
     qualify_xpbd_body_mesh_colliders_v1,
@@ -119,6 +120,7 @@ class XPBDSurfacePolicyV1:
     spheres: tuple[XPBDSphereColliderV1, ...] = ()
     joint_spheres: tuple[XPBDSurfaceJointSphereColliderV1, ...] = field(default=(), kw_only=True)
     self_collision_thickness: float = field(default=0.0, kw_only=True)
+    self_collision_swept_guard: bool = field(default=False, kw_only=True)
     self_collision_compliance: float = field(default=0.0, kw_only=True)
     max_self_collision_pairs: int = field(default=16384, kw_only=True)
     max_self_collision_cells: int = field(default=200000, kw_only=True)
@@ -390,6 +392,8 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
                 "max_contact_penetration"):
         _scalar(getattr(policy,key),"XPBD_SURFACE_RESIDUAL_POLICY_INVALID",hi=0.5)
     _scalar(policy.self_collision_thickness,"XPBD_SELF_CONTACT_THICKNESS_INVALID",hi=100.)
+    if type(policy.self_collision_swept_guard) is not bool or (policy.self_collision_swept_guard and policy.self_collision_thickness<=0.):
+        raise QualificationError("XPBD_SELF_SWEEP_POLICY_INVALID")
     _scalar(policy.self_collision_compliance,"XPBD_SELF_CONTACT_COMPLIANCE_INVALID",hi=10.)
     if (type(policy.max_self_collision_pairs) is not int
             or not 1<=policy.max_self_collision_pairs<=32768
@@ -450,7 +454,10 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
         raise QualificationError("XPBD_BODY_COLLIDER_ID_OVERLAP")
     if len(seen)+len(policy.body_mesh_colliders)>16 or len(domain.dynamic_vertex_ids)>4096:
         raise QualificationError("XPBD_SURFACE_CONTACT_RESOURCE_BOUND")
-    return content_sha256(asdict(policy))
+    # Preserve historical policy/state signatures when the guard is disabled.
+    payload=asdict(policy)
+    if not policy.self_collision_swept_guard:payload.pop("self_collision_swept_guard")
+    return content_sha256(payload)
 
 
 def resolve_declared_xpbd_surface_joint_positions_v1(
@@ -821,7 +828,10 @@ def step_declared_xpbd_surface_v1(
         lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
         lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
         lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+    swept_candidates=0
+    swept_interval_visits=0
     for sub in range(steps):
+        sweep_start={j:p.copy() for j,p in pos.items()} if policy.self_collision_swept_guard else None
         fraction=(sub+1)/steps
         for jid in pins:
             pos[jid]=prior_pins[jid]+fraction*(primary[jid]-prior_pins[jid])
@@ -997,6 +1007,11 @@ def step_declared_xpbd_surface_v1(
                 body_max_penetration,body_final.max_penetration,
             )
             body_contact_unresolved_sweeps+=body_final.unresolved_sweeps
+        if sweep_start is not None:
+            sweep=certify_linear_surface_sweep_v1(sweep_start,pos,self_topology,
+                max_pairs=policy.max_self_collision_pairs)
+            swept_candidates+=sweep.candidate_pairs
+            swept_interval_visits+=sweep.interval_visits
         for jid in dynamic:
             velocity[jid]=(pos[jid]-before[jid])/h
             if (not np.isfinite(pos[jid]).all()
@@ -1121,7 +1136,13 @@ def step_declared_xpbd_surface_v1(
                 self_topology is not None and steps>0
                 and status=="PASS_XPBD_SURFACE_RUNTIME"
             ),
-            "self_collision_discrete_only":True,
+            "self_collision_discrete_only":not policy.self_collision_swept_guard,
+            **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
+                "self_contact_sweep_candidate_pairs":swept_candidates,
+                "self_contact_sweep_interval_visits":swept_interval_visits,
+                "self_contact_continuous_projection_performed":False,
+                "self_contact_internal_iteration_trajectory_certified":False}
+                if policy.self_collision_swept_guard else {}),
             "self_contact_vertex_triangle_and_edge_edge_enabled":bool(self_topology),
             "self_contact_projections":self_contact_projections,
             "self_contact_max_candidate_pairs":self_contact_max_candidates,

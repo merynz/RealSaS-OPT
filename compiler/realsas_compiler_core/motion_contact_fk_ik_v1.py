@@ -31,8 +31,9 @@ MAX_NFEV=80
 def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
     def fail(code):
         raise QualificationError("MOTION_CONTACT_FK_IK_"+code)
-    if (not isinstance(request,Mapping) or set(request)!={"policy","fk_control_ids","contacts",
-        "position_tolerance","maximum_rotation_correction_rad"} or request["policy"]!=POLICY):
+    required={"policy","fk_control_ids","contacts","position_tolerance","maximum_rotation_correction_rad"}
+    if (not isinstance(request,Mapping) or not required<=set(request)
+        or set(request)-required-{"root_translation"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
     tol=request["position_tolerance"];cap=request["maximum_rotation_correction_rad"]
     if (type(tol) not in (float,int) or type(cap) not in (float,int)
@@ -94,6 +95,28 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         roots.append(jid)
     if len(set(roots))!=len(roots):fail("CONTROL_OWNERSHIP_COLLISION")
     tracks={t.canonical_control_id:t for t in proposal.tracks}
+    root_id=None;root_span=None;root_cap=0.
+    if "root_translation" in request:
+        config=request["root_translation"]
+        if (not isinstance(config,Mapping) or set(config)!={"root_control_id","maximum_root_correction"}
+            or type(config["root_control_id"]) is not str or config["root_control_id"] not in controls
+            or type(config["maximum_root_correction"]) not in (int,float)
+            or not math.isfinite(config["maximum_root_correction"])
+            or not 0.<config["maximum_root_correction"]<=1.e4):
+            fail("ROOT_TRANSLATION_DOMAIN")
+        root_id=config["root_control_id"];root=controls[root_id]
+        if (root.control_kind!="ROOT" or root.parent_canonical_control_id is not None
+            or len(rig.deform_root_joint_ids)!=1 or root.target_canonical_joint_ids!=rig.deform_root_joint_ids
+            or root_id not in tracks):
+            fail("ROOT_TRANSLATION_SINGLE_AUTHORED_ROOT_REQUIRED")
+        for cid in controls:
+            cur=cid;seen=set()
+            while cur!=root_id:
+                if cur is None or cur in seen or cur not in controls:
+                    fail("ROOT_TRANSLATION_DETACHED_CONTROL")
+                seen.add(cur);cur=controls[cur].parent_canonical_control_id
+        root_cap=float(config["maximum_root_correction"])
+        root_span=slice(dofs,dofs+3);dofs+=3
     times=tuple(k.time_seconds for k in proposal.tracks[0].keys) if proposal.tracks else ()
     if (not times or times[0]!=0. or times[-1]!=proposal.duration_seconds or len(times)>256
         or any(tuple(k.time_seconds for k in t.keys)!=times for t in proposal.tracks)
@@ -104,6 +127,8 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         fail("ANIMATED_SCALE_UNSUPPORTED")
     graph=prepare_articulation_graph_v1(rig)
     direct_owner={jid:cid for jid,cid,_ in graph.direct_rows}
+    if root_id is not None and direct_owner.get(rig.deform_root_joint_ids[0])!=root_id:
+        fail("ROOT_TRANSLATION_DIRECT_OWNER_MISMATCH")
     for cid,(_,axis,_) in charts.items():
         if axis is None:continue
         j=controls[cid].target_canonical_joint_ids[0]
@@ -123,7 +148,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         if not isinstance(row,Mapping) or set(row)!={"joint_id","start_seconds","end_seconds","world_position"}:
             fail("CONTACT_DOMAIN")
         jid=row["joint_id"];a=row["start_seconds"];b=row["end_seconds"];p=row["world_position"]
-        if (type(jid) is not str or jid not in affected or type(a) not in (int,float)
+        if (type(jid) is not str or jid not in (joints if root_id is not None else affected) or type(a) not in (int,float)
             or type(b) not in (int,float) or a not in times or b not in times or b<=a
             or not isinstance(p,(list,tuple)) or len(p)!=3
             or any(type(x) not in (int,float) or not math.isfinite(x) for x in p)):
@@ -149,6 +174,9 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             rot=qrot(old.rotation_quat_wxyz)*Rotation.from_rotvec(delta)
             q=rot.as_quat()
             out[cid]=replace(old,rotation_quat_wxyz=(float(q[3]),*map(float,q[:3])))
+        if root_id is not None:
+            old=states[root_id]
+            out[root_id]=replace(old,translation=tuple(map(float,np.asarray(old.translation)+x[root_span])))
         return out
     # Component bounds are conservative: even the corner of the box is
     # within the requested geodesic correction cap.
@@ -168,9 +196,13 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             angle=hinge_angle(states.get(cid,ControlTransformIRV1(cid)),axis,limits)
             lo[span]=max(-cap,limits[0]-angle)
             hi[span]=min(cap,limits[1]-angle)
+        if root_id is not None:
+            lo[root_span]=-root_cap/math.sqrt(3.)
+            hi[root_span]=root_cap/math.sqrt(3.)
         return lo,hi
 
     generated={c:[] for c in selected}
+    if root_id is not None:generated[root_id]=[]
     max_before=0.;eval_count=0
     for t in times:
         states=sample(original,t);before=solve(states);goals=active(t)
@@ -193,6 +225,9 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             if any(np.linalg.norm(np.asarray(after[j].solved_P)-p)>tol for j,p in goals):
                 fail("CONTACT_TARGET_UNREACHABLE")
         new=modified(states,x)
+        if root_id is not None:
+            generated[root_id].append(replace(tracks[root_id].keys[len(generated[root_id])],
+                translation=new[root_id].translation))
         for cid in selected:
             state=new[cid];q=np.asarray(state.rotation_quat_wxyz)
             if generated[cid] and q@np.asarray(generated[cid][-1].rotation_quat_wxyz)<0:q=-q
@@ -207,10 +242,18 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
     corrected=replace(mint_canonical_motion_v2(qualify_control_motion_v1(candidate,
         rig=rig,mechanics=mechanics)),loop=False)
     probes=sorted(set(times)|{(a+b)*.5 for a,b in zip(times,times[1:])})
-    max_after=0.;max_length=0.;max_protected=0.;max_protected_rotation=0.;max_angle=0.;count=0
+    max_after=0.;max_length=0.;max_protected=0.;max_protected_rotation=0.;max_angle=0.;count=0;max_root=0.;max_root_rotation=0.
     for t in probes:
         a_states=sample(original,t);b_states=sample(corrected,t)
         a=solve(a_states);b=solve(b_states)
+        shift=np.zeros(3)
+        if root_id is not None:
+            shift=np.asarray(b_states[root_id].translation)-a_states[root_id].translation
+            max_root=max(max_root,float(np.linalg.norm(shift)))
+            max_root_rotation=max(max_root_rotation,float((qrot(a_states[root_id].rotation_quat_wxyz).inv()*
+                qrot(b_states[root_id].rotation_quat_wxyz)).magnitude()))
+            if max_root>root_cap+1e-8 or max_root_rotation>1e-8:
+                fail("ROOT_TRANSLATION_REPLAY_DRIFT")
         for cid in selected:
             old=a_states.get(cid,ControlTransformIRV1(cid))
             new=b_states[cid]
@@ -234,7 +277,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             if not np.allclose(a[jid].scale,b[jid].scale,rtol=0.,atol=1e-8):
                 fail("SCALE_DRIFT")
         for jid in protected:
-            max_protected=max(max_protected,float(np.linalg.norm(np.asarray(a[jid].solved_P)-b[jid].solved_P)))
+            max_protected=max(max_protected,float(np.linalg.norm(np.asarray(a[jid].solved_P)+shift-b[jid].solved_P)))
             max_protected_rotation=max(max_protected_rotation,float(np.max(np.abs(
                 np.asarray(a[jid].rotation_basis)-b[jid].rotation_basis))))
         for j,p in active(t):
@@ -249,7 +292,11 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         "maximum_key_contact_error_before":max_before,"maximum_sampled_contact_error_after":max_after,
         "maximum_baseline_segment_length_drift":max_length,"maximum_protected_position_drift":max_protected,
         "maximum_protected_rotation_drift":max_protected_rotation,"maximum_rotation_correction_rad":max_angle,
-        "root_track_modified":False,"continuous_contact_proven":False,
+        "root_track_modified":root_id is not None,"continuous_contact_proven":False,
+        **({"joint_root_fk_optimization":True,"root_control_id":root_id,
+            "maximum_sampled_root_correction":max_root,
+            "maximum_sampled_root_rotation_drift":max_root_rotation,
+            "protected_position_reference":"BASELINE_PLUS_ROOT_TRANSLATION"} if root_id is not None else {}),
         "optimization_dof_count":dofs,
         "limited_hinge_controls":[{"canonical_control_id":cid,"axis_rest_object":axis.tolist(),
             "limits_rad":list(limits)} for cid,(_,axis,limits) in charts.items() if axis is not None],

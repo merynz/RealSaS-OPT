@@ -34,7 +34,7 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     required={"policy","clip_id","display_name","left_start_seconds","right_start_seconds",
         "duration_seconds","sample_times_seconds","position_tolerance","rotation_matrix_tolerance"}
     if (not isinstance(request,Mapping) or not required<=set(request)
-        or set(request)-required-{"root_alignment"} or request["policy"]!=POLICY):
+        or set(request)-required-{"root_alignment","contact_correction"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
     for k in ("clip_id","display_name"):
         if type(request[k]) is not str or not request[k].strip():fail("CLIP_ID_DOMAIN")
@@ -230,7 +230,78 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     if alignment_report is not None:
         alignment_report["maximum_sampled_rigid_translation_drift" if not rigid_alignment else "maximum_sampled_rigid_transform_position_drift"]=max_alignment_drift
         report["root_alignment_report"]=alignment_report
+    # First seal the ordinary crossfade. Its receipt describes the baseline,
+    # not the contact-corrected clip. Do not reuse its replay error as a
+    # claim that the corrected trajectory equals the uncorrected blend.
     report["report_sha256"]=content_sha256(report)
     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={"crossfade_report":report}))
     motion=mint_canonical_motion_v2(qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics))
-    return proposal,motion
+    if "contact_correction" not in request:
+        return proposal,motion
+    from .motion_contact_root_correction_v1 import (
+        POLICY as ROOT_POLICY,correct_planted_anchor_root_v1,
+    )
+    from .motion_contact_fk_ik_v1 import (
+        POLICY as FK_POLICY,correct_planted_anchor_fk_ik_v1,
+    )
+    config=request["contact_correction"]
+    if (not isinstance(config,Mapping) or config.get("policy") not in (ROOT_POLICY,FK_POLICY)):
+        fail("CONTACT_CORRECTION_POLICY_DOMAIN")
+    operator=correct_planted_anchor_root_v1 if config["policy"]==ROOT_POLICY else correct_planted_anchor_fk_ik_v1
+    baseline=motion
+    corrected=operator(proposal,rig=rig,mechanics=mechanics,request=config)
+    final=mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
+    bp=prepare_control_motion_v2(baseline,rig=rig,mechanics=mechanics)
+    fp=prepare_control_motion_v2(final,rig=rig,mechanics=mechanics)
+    # Preserve exact transition boundary poses and controls. A correction
+    # that demands a different entry or exit is not a valid drop-in blend.
+    max_boundary_p=0.;max_boundary_r=0.;max_boundary_control_t=0.;max_boundary_control_r=0.
+    max_corrected_p=0.;max_corrected_r=0.
+    for t in probes:
+        before=sample_control_transforms_v2(baseline,rig=rig,mechanics=mechanics,time_seconds=t,prepared=bp)
+        after=sample_control_transforms_v2(final,rig=rig,mechanics=mechanics,time_seconds=t,prepared=fp)
+        x=solve_control_pose_v1(rig,before,prepared_articulation=graph)
+        y=solve_control_pose_v1(rig,after,prepared_articulation=graph)
+        if tuple(j.canonical_joint_id for j in x.joints)!=tuple(j.canonical_joint_id for j in y.joints):
+            fail("CONTACT_REPLAY_JOINT_DOMAIN_DRIFT")
+        boundary=t==0. or t==duration
+        for j,k in zip(x.joints,y.joints):
+            p=float(np.linalg.norm(np.asarray(j.solved_P)-k.solved_P))
+            r=float(np.max(np.abs(np.asarray(j.rotation_basis)-k.rotation_basis)))
+            if not math.isfinite(p) or not math.isfinite(r) or not np.allclose(j.scale,k.scale,rtol=0.,atol=1e-8):
+                fail("CONTACT_REPLAY_NONFINITE_OR_SCALE_DRIFT")
+            max_corrected_p=max(max_corrected_p,p);max_corrected_r=max(max_corrected_r,r)
+            if boundary:
+                max_boundary_p=max(max_boundary_p,p);max_boundary_r=max(max_boundary_r,r)
+        if boundary:
+            xs={s.canonical_control_id:s for s in before};ys={s.canonical_control_id:s for s in after}
+            for cid in sorted(set(xs)|set(ys)):
+                u=xs.get(cid,ControlTransformIRV1(cid));v=ys.get(cid,ControlTransformIRV1(cid))
+                max_boundary_control_t=max(max_boundary_control_t,float(np.linalg.norm(
+                    np.asarray(u.translation)-v.translation)))
+                max_boundary_control_r=max(max_boundary_control_r,float(
+                    (rot(u.rotation_quat_wxyz).inv()*rot(v.rotation_quat_wxyz)).magnitude()))
+                if not np.allclose(u.scale,v.scale,rtol=0.,atol=1e-8):
+                    fail("CONTACT_TRANSITION_BOUNDARY_DRIFT")
+    if max(max_boundary_p,max_boundary_r,max_boundary_control_t,max_boundary_control_r)>1e-7:
+        fail("CONTACT_TRANSITION_BOUNDARY_DRIFT")
+    key="contact_root_correction_report" if config["policy"]==ROOT_POLICY else "contact_fk_ik_report"
+    contact_report=corrected.metadata[key]
+    receipt={"policy":"EXPLICIT_CONTACT_CORRECTED_CROSSFADE_V1",
+        "baseline_crossfade_report_sha256":report["report_sha256"],
+        "baseline_motion_lineage_hash":baseline.motion_lineage_hash,
+        "contact_correction_report_sha256":contact_report["report_sha256"],
+        "maximum_sampled_contact_error_after":contact_report["maximum_sampled_contact_error_after"],
+        "maximum_boundary_position_drift":max_boundary_p,
+        "maximum_boundary_rotation_matrix_drift":max_boundary_r,
+        "maximum_boundary_control_translation_drift":max_boundary_control_t,
+        "maximum_boundary_control_rotation_drift_rad":max_boundary_control_r,
+        "maximum_sampled_position_change_from_baseline":max_corrected_p,
+        "maximum_sampled_rotation_matrix_change_from_baseline":max_corrected_r,
+        "explicit_contact_sampled_pass":True,"source_contacts_automatically_inherited":False,
+        "continuous_contact_proven":False,"boundary_derivative_proven":False}
+    receipt["report_sha256"]=content_sha256(receipt)
+    corrected=seal_control_motion_proposal_v1(replace(corrected,metadata={
+        **corrected.metadata,"contact_crossfade_report":receipt}))
+    final=mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
+    return corrected,final

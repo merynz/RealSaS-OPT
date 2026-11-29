@@ -13,7 +13,10 @@ from models.rss_vnext.realsas_two_source_construction_v1 import paired_generatio
 def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
     torch.manual_seed(17);torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),hybrid_scoped_fields_v3=True,
-                constructed_total_views=0,component_signed_field_enabled=False)
+                constructed_total_views=0,component_signed_field_enabled=False,
+                skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION",
+                skin_group_mixture_policy="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",
+                skin_max_influences=2)
     cfg.validate()
     model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim)).train()
     rgba=torch.rand(1,2,4,16,16)

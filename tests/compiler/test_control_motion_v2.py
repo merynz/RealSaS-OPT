@@ -130,3 +130,48 @@ def test_motion_rejects_non_unit_quaternion_instead_of_repairing_it():
     bad = seal_control_motion_proposal_v1(replace(proposal, tracks=(bad_track,), proposal_lineage_hash=""))
     with pytest.raises(QualificationError, match="MOTION_V2_ROTATION_NOT_UNIT"):
         qualify_control_motion_v1(bad, rig=rig, mechanics=mechanics)
+
+
+@pytest.mark.parametrize("loop",[True,False])
+def test_prepared_motion_matches_reference_at_keys_interiors_and_loop_boundaries(loop):
+    from compiler.realsas_compiler_core.control_motion_runtime_v2 import prepare_control_motion_v2
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    rng=np.random.default_rng(441)
+    times=np.r_[0.,np.sort(rng.uniform(.001,.999,1022)),1.]
+    keys=[]
+    for t in times:
+        q=rng.normal(size=4);q/=np.linalg.norm(q)
+        keys.append(ControlMotionKeyProposalIRV1(float(t),
+            translation=tuple(rng.normal(size=3)),
+            rotation_quat_wxyz=tuple(q),scale=tuple(rng.uniform(.5,2.,size=3))))
+    p=seal_control_motion_proposal_v1(replace(p,loop=loop,
+        tracks=(replace(p.tracks[0],keys=tuple(keys)),)))
+    motion=mint_canonical_motion_v2(qualify_control_motion_v1(p,rig=rig,mechanics=mechanics))
+    prepared=prepare_control_motion_v2(motion,rig=rig,mechanics=mechanics)
+    probes=[-2.1,-.1,0.,1.,1.1,2.,*times[::13],*rng.uniform(-.5,1.5,100)]
+    for t in probes:
+        ref=sample_control_transforms_v2(motion,rig=rig,mechanics=mechanics,time_seconds=t)
+        got=sample_control_transforms_v2(motion,rig=rig,mechanics=mechanics,time_seconds=t,prepared=prepared)
+        assert got==ref
+    with pytest.raises(QualificationError,match="PREPARED_PARENT_OR_CLIP_DRIFT"):
+        sample_control_transforms_v2(replace(motion),rig=rig,mechanics=mechanics,
+            time_seconds=.5,prepared=prepared)
+
+
+def test_prepared_motion_rejects_rehashed_unordered_keys_and_handles_rest_hold():
+    from compiler.realsas_compiler_core.control_motion_runtime_v2 import prepare_control_motion_v2
+    from compiler.realsas_compiler_core.canonical_motion_ir_v2 import canonical_motion_lineage_hash_v2
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    motion=mint_canonical_motion_v2(qualify_control_motion_v1(p,rig=rig,mechanics=mechanics))
+    track=motion.control_tracks[0]
+    wrong=replace(motion,control_tracks=(replace(track,keys=tuple(reversed(track.keys))),))
+    wrong=replace(wrong,motion_lineage_hash=canonical_motion_lineage_hash_v2(wrong))
+    with pytest.raises(QualificationError,match="KEY_ORDER_DRIFT"):
+        prepare_control_motion_v2(wrong,rig=rig,mechanics=mechanics)
+    rest=seal_control_motion_proposal_v1(replace(p,tracks=()))
+    rest=mint_canonical_motion_v2(qualify_control_motion_v1(rest,rig=rig,mechanics=mechanics))
+    prepared=prepare_control_motion_v2(rest,rig=rig,mechanics=mechanics)
+    assert sample_control_transforms_v2(rest,rig=rig,mechanics=mechanics,
+        time_seconds=.5,prepared=prepared)==()

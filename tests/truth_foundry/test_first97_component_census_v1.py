@@ -202,3 +202,25 @@ def test_replay_factory_binds_exact_archive_and_resumes(tmp_path):
     assert run()["rows"][0]["publication"]=="REUSED" and len(calls)==1
     (f/"fields"/"SCOPED_FIELD_TARGETS.npz").write_bytes(b"tampered")
     assert run()["rows"][0]["state"]=="HOLD" and len(calls)==1
+
+
+def test_independent_signed_parity_replay_and_open_rejection():
+    import numpy as np
+    from tools.truth_foundry.native_scope_signed_replay_v1 import parity_v1,replay_signed_scope_v1
+    from tools.truth_foundry.native_scope_udf_replay_v1 import normalized_triangle_union_reference_v1
+    v=np.array([[0.,0.,.4],[-.3,-.2,-.2],[.3,-.2,-.2],[0.,.3,-.2]],np.float32)
+    f=np.array([[0,1,2],[0,2,3],[0,3,1],[1,3,2]])
+    q=np.array([[0,0,0],[.9,.8,.7]],np.float32)
+    labels,votes=parity_v1(q,v[f],pair_budget=1)
+    assert labels.tolist()==[1,0]
+    s=normalized_triangle_union_reference_v1(q,v[f])*np.array([-1,1])
+    result=replay_signed_scope_v1(v,f,q,s,pair_budget=3)
+    assert result["state"]=="NUMERIC_SIGN_REPLAY_PASS" and result["verified_pairs"]==2
+    assert not result["teacher_admission"]
+    assert replay_signed_scope_v1(v,f,q,-s)["sign_disagreement"]==2
+    with pytest.raises(ValueError,match="CLOSED_VOLUME_HOLD"):
+        replay_signed_scope_v1(v,f[:1],q,s)
+    with pytest.raises(ValueError,match="CLOSED_VOLUME_HOLD"):
+        replay_signed_scope_v1(v,f[:,::-1],q,s)
+    boundary,_=parity_v1(v[:1],v[f],pair_budget=1)
+    assert boundary.tolist()==[-1]

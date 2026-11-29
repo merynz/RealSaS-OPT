@@ -441,6 +441,38 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
             **req,"legs":[legs[0],{**legs[1],"fk_control_ids":legs[0]["fk_control_ids"]}]})
 
 
+    from compiler.realsas_compiler_core.motion_walk_foot_orientation_v1 import POLICY as FOOT_POLICY
+    from scipy.spatial.transform import Rotation
+    foot_plan={"policy":FOOT_POLICY,"foot_control_ids":["C:L:foot","C:R:foot"],
+        "swing_pitch_rad":.2,"orientation_tolerance_rad":.04,
+        "maximum_local_correction_rad":2.,"maximum_key_rotation_step_rad":.6}
+    oriented,oriented_motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request={**knee_request,"foot_orientation_plan":foot_plan})
+    foot_report=oriented.metadata["foot_orientation_report"]
+    assert foot_report["maximum_orientation_error_rad"]<=.04
+    assert foot_report["maximum_ankle_position_drift"]<1e-6
+    assert foot_report["maximum_protected_pose_drift"]<1e-6
+    assert foot_report["ground_clearance_proven"] is False
+    assert foot_report["materialized_default_foot_control_tracks"]==["C:L:foot","C:R:foot"]
+    for t in (0.,.25,.5,.75,1.):
+        a={j.canonical_joint_id:j for j in solve_motion_pose_v2(knee_clip,
+            rig=rig,mechanics=mech,time_seconds=t).joints}
+        b={j.canonical_joint_id:j for j in solve_motion_pose_v2(oriented_motion,
+            rig=rig,mechanics=mech,time_seconds=t).joints}
+        for side,name in enumerate(("L","R")):
+            foot=name+":foot"
+            u=min(1.,max(0.,2.*t-side))
+            expected=Rotation.from_rotvec([.2*16.*u*u*(1.-u)*(1.-u),0.,0.]).as_matrix()
+            np.testing.assert_allclose(b[foot].rotation_basis,expected,atol=1e-7)
+            np.testing.assert_allclose(b[foot].solved_P,a[foot].solved_P,atol=1e-8)
+            np.testing.assert_allclose(b[name+":knee"].rotation_basis,a[name+":knee"].rotation_basis,atol=1e-8)
+    with pytest.raises(QualificationError,match="FOOT_ORIENTATION_EXACT_UNLIMITED_ANKLE_CONTROL_REQUIRED"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={**knee_request,
+            "foot_orientation_plan":{**foot_plan,"foot_control_ids":["C:L:knee","C:R:foot"]}})
+    with pytest.raises(QualificationError,match="FOOT_ORIENTATION_KEY_ROTATION_STEP_BOUND"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={**knee_request,
+            "foot_orientation_plan":{**foot_plan,"maximum_key_rotation_step_rad":1e-6}})
+
     # Exercise the actual compiler, reach planner, knee solver and output
     # replay with a controlled deformation scoring oracle. Real LBS metric
     # evaluation is covered independently by test_motion_sampled_deformation_gate_v1.
@@ -470,7 +502,43 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
         deform_structure_hash=rig.deform_structure_hash,skin_lineage_hash=mech.skin_lineage_hash,
         rows=tuple(CanonicalSkinRowIRV2(v,(("L:hip",1.-w),("L:knee",w)),v)
             for v,w in zip(vids,(.05,.1,.15))))
-    actual_request={**knee_request,"deformation_gate":{
+    # Two explicitly addressed, rigidly skinned sole triangles. This
+    # exercises the real canonical LBS, rather than joint-center proxies.
+    from compiler.realsas_compiler_core.motion_walk_ground_contact_v1 import (
+        POLICY as GROUND_POLICY,evaluate_walk_ground_contact_v1)
+    sole_ids=("LH","LT","LS","RH","RT","RS")
+    sole_points=tuple((x+dx,-.95,z) for x in (-.2,.2)
+        for dx,z in ((0.,-.04),(0.,.04),(.02,0.)))
+    sole_mesh=replace(mesh,vertices=tuple(replace(fixture.mesh.vertices[0],
+        canonical_mesh_vertex_id=v,source_candidate_vertex_id=v,P=p)
+        for v,p in zip(sole_ids,sole_points)),
+        faces=(sole_ids[:3],sole_ids[3:]),
+        edges=tuple((sole_ids[i+a],sole_ids[i+b]) for i in (0,3) for a,b in ((0,1),(1,2),(0,2))))
+    sole_skin=replace(skin,rows=tuple(CanonicalSkinRowIRV2(v,
+        ((("L" if i<3 else "R")+":foot",1.),),v) for i,v in enumerate(sole_ids)))
+    ground={"policy":GROUND_POLICY,"plane_offset":-.95,
+        "feet":[{"heel_vertex_id":"LH","toe_vertex_id":"LT"},
+                {"heel_vertex_id":"RH","toe_vertex_id":"RT"}],
+        "maximum_penetration":.006,"maximum_stance_gap":.006,
+        "maximum_stance_slip":.011,"minimum_mid_swing_clearance":.025}
+    grounded,grounded_motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request={**knee_request,"foot_orientation_plan":foot_plan,"ground_contact_gate":ground},
+        mesh=sole_mesh,skin=sole_skin)
+    ground_report=grounded.metadata["procedural_walk_report"]["ground_contact_gate_report"]
+    assert ground_report["maximum_mesh_penetration"]<=.006
+    assert min(ground_report["mid_swing_clearance_by_foot"])>=.025
+    assert ground_report["heel_to_toe_roll_proven"] is False
+    def ground_check(req):
+        return evaluate_walk_ground_contact_v1(grounded_motion,mesh=sole_mesh,rig=rig,
+            skin=sole_skin,mechanics=mech,up=[0.,1.,0.],request=req)
+    with pytest.raises(QualificationError,match="GROUND_SAMPLED_PENETRATION"):
+        ground_check({**ground,"plane_offset":-.90})
+    with pytest.raises(QualificationError,match="GROUND_MID_SWING_CLEARANCE"):
+        ground_check({**ground,"minimum_mid_swing_clearance":.2})
+    with pytest.raises(QualificationError,match="GROUND_SOLE_ADDRESS_DOMAIN"):
+        ground_check({**ground,"feet":[ground["feet"][0],ground["feet"][0]]})
+
+    actual_request={**knee_request,"foot_orientation_plan":foot_plan,"deformation_gate":{
         "policy":gate_module.POLICY,"maximum_edge_relative_change":10.,
         "maximum_frame_edge_p95":10.,"minimum_area_ratio":.001,"maximum_area_ratio":10.},
         "deformation_optimization":{"policy":DEFORMATION_SEARCH_POLICY,

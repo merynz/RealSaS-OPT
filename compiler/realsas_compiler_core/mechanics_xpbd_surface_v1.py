@@ -597,6 +597,8 @@ class PreparedXPBDSurfaceV1:
     bend_coefficients: tuple
     follow_alpha: float
     follow_denominators: tuple
+    dynamic_mass_column: np.ndarray
+    follow_denominator_column: np.ndarray
 
 
 def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
@@ -627,7 +629,11 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
         MappingProxyType({c.collider_id:frozenset(c.excluded_vertex_ids) for c in policy.joint_spheres}),
         topology,cell,pair_coefficients(domain.stretch_edges,policy.stretch_compliance),
         pair_coefficients(domain.bend_edges,policy.bend_compliance),follow_alpha,
-        tuple(mass[j]+follow_alpha for j in domain.dynamic_vertex_ids))
+        tuple(mass[j]+follow_alpha for j in domain.dynamic_vertex_ids),
+        np.frombuffer(np.asarray([mass[j] for j in domain.dynamic_vertex_ids],
+            dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1),
+        np.frombuffer(np.asarray([mass[j]+follow_alpha for j in domain.dynamic_vertex_ids],
+            dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1))
 
 
 def step_declared_xpbd_surface_v1(
@@ -637,6 +643,7 @@ def step_declared_xpbd_surface_v1(
     dt_seconds: float | None = None,
     joint_world_positions: Mapping[str, Vec3] | None = None,
     prepared: PreparedXPBDSurfaceV1 | None = None,
+    _reference_particle_scan: bool = False,
 ) -> XPBDSurfaceResultV1:
     signature=_policy(domain,policy)
     if prepared is not None and (type(prepared) is not PreparedXPBDSurfaceV1
@@ -821,6 +828,19 @@ def step_declared_xpbd_surface_v1(
         lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
         lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
         lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+    # Only independent per-particle phases can be batched. Stretch, bend,
+    # area and collision remain ordered Gauss-Seidel on addressed positions.
+    batch_particles=prepared is not None and not _reference_particle_scan
+    if batch_particles and steps:
+        particle_positions=np.empty((len(dynamic),3),dtype=np.float64)
+        particle_velocity=np.asarray([velocity[j] for j in dynamic],dtype=np.float64)
+        particle_primary=np.asarray([primary[j] for j in dynamic],dtype=np.float64)
+        particle_before=np.empty_like(particle_positions)
+        def gather():
+            for i,j in enumerate(dynamic):particle_positions[i]=pos[j]
+        def scatter():
+            # Copies prevent collision code from aliasing the reusable scratch.
+            for i,j in enumerate(dynamic):pos[j]=particle_positions[i].copy()
     for sub in range(steps):
         fraction=(sub+1)/steps
         for jid in pins:
@@ -843,8 +863,14 @@ def step_declared_xpbd_surface_v1(
             for vid in body_ids
         }
         before={jid:pos[jid].copy() for jid in dynamic}
-        for jid in dynamic:
-            pos[jid]=pos[jid]+h*damping*velocity[jid]+h*h*gravity
+        if batch_particles:
+            gather()
+            particle_before[:]=particle_positions
+            particle_positions[:]=particle_positions+h*damping*particle_velocity+h*h*gravity
+            scatter()
+        else:
+            for jid in dynamic:
+                pos[jid]=pos[jid]+h*damping*velocity[jid]+h*h*gravity
         if prepared is None:
             lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
             lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
@@ -873,12 +899,19 @@ def step_declared_xpbd_surface_v1(
                     lambda_area[index],policy.area_compliance,h,mass,
                 )
             alpha=policy.follow_compliance/(h*h) if prepared is None else prepared.follow_alpha
-            for i,jid in enumerate(dynamic):
-                w=mass[jid]
-                denominator=w+alpha if prepared is None else prepared.follow_denominators[i]
-                dl=-(pos[jid]-primary[jid]+alpha*lambda_follow[i])/denominator
-                pos[jid]=pos[jid]+w*dl
-                lambda_follow[i]+=dl
+            if batch_particles:
+                gather()
+                dl=-(particle_positions-particle_primary+alpha*lambda_follow)/prepared.follow_denominator_column
+                particle_positions[:]=particle_positions+prepared.dynamic_mass_column*dl
+                lambda_follow+=dl
+                scatter()
+            else:
+                for i,jid in enumerate(dynamic):
+                    w=mass[jid]
+                    denominator=w+alpha if prepared is None else prepared.follow_denominators[i]
+                    dl=-(pos[jid]-primary[jid]+alpha*lambda_follow[i])/denominator
+                    pos[jid]=pos[jid]+w*dl
+                    lambda_follow[i]+=dl
             # Explicit world contacts are hard unilateral constraints. Since
             # contact is last, *final* residuals still decide acceptance.
             for jid in dynamic:
@@ -997,11 +1030,18 @@ def step_declared_xpbd_surface_v1(
                 body_max_penetration,body_final.max_penetration,
             )
             body_contact_unresolved_sweeps+=body_final.unresolved_sweeps
-        for jid in dynamic:
-            velocity[jid]=(pos[jid]-before[jid])/h
-            if (not np.isfinite(pos[jid]).all()
-                    or not np.isfinite(velocity[jid]).all()):
+        if batch_particles:
+            gather()
+            particle_velocity[:]=(particle_positions-particle_before)/h
+            if not np.isfinite(particle_positions).all() or not np.isfinite(particle_velocity).all():
                 raise QualificationError("XPBD_SURFACE_NONFINITE_STEP")
+            for i,jid in enumerate(dynamic):velocity[jid]=particle_velocity[i].copy()
+        else:
+            for jid in dynamic:
+                velocity[jid]=(pos[jid]-before[jid])/h
+                if (not np.isfinite(pos[jid]).all()
+                        or not np.isfinite(velocity[jid]).all()):
+                    raise QualificationError("XPBD_SURFACE_NONFINITE_STEP")
         ticks+=1
 
     max_stretch=max((

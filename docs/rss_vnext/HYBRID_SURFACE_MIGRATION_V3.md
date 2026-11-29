@@ -60,3 +60,19 @@ and private paths are not included in this repository.
    First97 sources; no source asset pruning to fit a model capacity.
 
 No production PASS or teacher admission from this commit.
+
+## Interface incidence candidate implementation
+
+`surface_incidence_v2.py` now implements a face-corner fan partition for
+an extractor result carrying ordered region pairs. It preserves every
+oriented raw triangle and exact parent vertex index, duplicates only
+addresses at distinct interfaces/disconnected fans, and preserves
+differentiability of the vertex gather. No source mesh or coordinate weld.
+Same-pair >2-face edges, winding conflict, degenerate faces, duplicate
+indexed faces and resource exhaustion are explicit HOLD. Multi-interface
+edge and split-vertex addresses remain unresolved; the mechanical gate
+rejects those candidates. This is not mechanical ownership inference and
+does not resolve coincident independent sheets from a scalar UDF.
+The GPU backend, actual region-pair retention through MIND postprocessing,
+and shared-H scoped extraction/merge remain to be connected. No new
+inference or training admission is enabled.

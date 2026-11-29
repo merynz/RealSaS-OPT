@@ -586,7 +586,8 @@ def test_contiguous_particle_storage_owns_one_buffer_and_isolates_address_reads(
     with pytest.raises(ValueError):prepared.dynamic_indices.setflags(write=True)
 
 
-def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_path):
+@pytest.mark.parametrize("enable_area",[False,True])
+def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_path,enable_area):
     import subprocess
     from pathlib import Path
     from hashlib import sha256
@@ -599,7 +600,7 @@ def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_p
     digest=sha256(library.read_bytes()).hexdigest()
     with pytest.raises(QualificationError,match="LIBRARY_HASH_DRIFT"):
         NativeDistanceKernelV1(library,expected_sha256="0"*64)
-    kernel=NativeDistanceKernelV1(library,expected_sha256=digest)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=digest,enable_area=enable_area)
     parents,domain,policy,primary=_setup(gravity_xyz=(.1,-.3,.2),
         stretch_compliance=.0001,bend_compliance=.0003,area_compliance=.0002)
     reference=surface.prepare_xpbd_surface_v1(domain,policy)
@@ -615,9 +616,26 @@ def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_p
         assert y.metadata["native_distance_kernel_sha256"]==digest
         assert y.metadata["native_distance_sweep_calls"]==2*y.substeps*policy.iterations
         assert y.metadata["native_distance_bitwise_parity_claimed"] is False
+        assert y.metadata.get("native_area_sweep_calls",0)==(y.substeps*policy.iterations if enable_area else 0)
         a=x.state;b=y.state
     rows=kernel.prepare_rows(((0,1,1.),),((1.,1.,0.,2.),))
     with pytest.raises(QualificationError,match="DISTANCE_COLLAPSED"):
         kernel.sweep(np.zeros((2,3)),np.zeros(1),rows)
     with pytest.raises(QualificationError,match="BUFFER_DOMAIN"):
         kernel.sweep(np.zeros((2,6))[:,::2],np.zeros(1),rows)
+
+
+    triangle=kernel.prepare_area_rows(((0,1,2),),(.5,),(0.,1.,1.),.001)
+    if enable_area:
+        pos=np.array([[0.,0.,0.],[1.2,0.,0.],[0.,1.1,.2]])
+        ref={j:p.copy() for j,p in enumerate(pos)}
+        lam=np.array([.03])
+        expected=surface._triangle_xpbd(ref,(0,1,2),.5,.03,.001,1.,{0:0.,1:1.,2:1.})
+        kernel.area_sweep(pos,lam,triangle)
+        np.testing.assert_allclose(pos,np.asarray(list(ref.values())),rtol=0.,atol=1e-12)
+        np.testing.assert_allclose(lam,[expected],rtol=0.,atol=1e-12)
+        with pytest.raises(QualificationError,match="AREA_COLLAPSED"):
+            kernel.area_sweep(np.zeros((3,3)),np.zeros(1),triangle)
+    else:
+        with pytest.raises(QualificationError,match="AREA_NOT_ENABLED"):
+            kernel.area_sweep(np.zeros((3,3)),np.zeros(1),triangle)

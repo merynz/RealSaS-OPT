@@ -823,6 +823,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 h,cfg.iris.attention_heads,kdim=cfg.tessa.d_model,
                 vdim=cfg.tessa.d_model,batch_first=True)
             self.premesh_axis_field_norm = nn.LayerNorm(h)
+            self.premesh_joint_to_axis = nn.Linear(cfg.control_hidden_dim,cfg.tessa.d_model)
         # One independent, checkpoint-bound humanoid BODY/AUX classifier on
         # final M*. Predicted probabilities (not source targets) condition AXIS
         # identically in teacher-forced training and free-running inference.
@@ -1579,7 +1580,32 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             memory=torch.cat((memory,self.premesh_role_to_axis(torch.cat(tokens,dim=1))),dim=1)
         return memory,alignment
 
+    def premesh_generated_skeleton_context_v1(self,memory,alignment):
+        """Optional free-running skeleton feedback, no source program input.
+
+        Discrete generation is not differentiable. Rescore the actually
+        generated program using live memory, and preserve each joint token.
+        Failure is explicit HOLD, never fake or silently substitute GT rig.
+        """
+        if not self.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_PREMESH_ARTICULATION_ABI")
+        from .axis_rollout_skin_correspondence_v1 import generate_training_rollout_v1
+        from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
+        with torch.no_grad():
+            seq=generate_training_rollout_v1(self,memory,alignment,RIG_CONSTRAINT_OPERATOR_IDS_V1)
+        if seq is None:
+            raise ValueError("RSS_VNEXT_PREMESH_SKELETON_ROLLOUT_HOLD")
+        if seq.kind_ids.shape[0]!=1:
+            raise ValueError("RSS_VNEXT_PREMESH_SKELETON_BATCH")
+        joint=(seq.kind_ids[0]==int(RigTokenKindV6.JOINT)) & seq.attention_mask[0].bool()
+        if not joint.any():
+            raise ValueError("RSS_VNEXT_PREMESH_SKELETON_EMPTY_HOLD")
+        controls=self.axis(memory,seq)
+        joint_h=controls["hidden"][:,joint]
+        return torch.cat((memory,self.premesh_joint_to_axis(joint_h)),dim=1),seq
+
     def condition_geometry_on_premesh_rig_v1(self,point_h,memory):
+
         """Continuous cross-attention from spatial H to predicted AXIS context."""
         if (not self.cfg.hybrid_scoped_fields_v3 or point_h.ndim!=3
             or memory.ndim!=3 or point_h.shape[0]!=memory.shape[0]
@@ -1600,6 +1626,20 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # never the distribution of teacher query points.
         scene_h=state.local_features
         return self.hybrid_fields_v3(local,self.udf,scene_h)
+
+    @torch.no_grad()
+    def propose_premesh_field_contexts_v1(self,state,*,step_budget,generated_skeleton_feedback=False):
+        """Source-free research path; extraction/Compiler are not admitted."""
+        if type(generated_skeleton_feedback) is not bool:
+            raise ValueError("RSS_VNEXT_PREMESH_FEEDBACK_POLICY")
+        memory,alignment=self.premesh_articulation_v1(state)
+        seq=None
+        if generated_skeleton_feedback:
+            memory,seq=self.premesh_generated_skeleton_context_v1(memory,alignment)
+        h=self.condition_geometry_on_premesh_rig_v1(state.local_features,memory)
+        contexts,kinds=self.component_context_proposal.propose(h,step_budget=step_budget)
+        return dict(field_contexts=contexts[0],kinds=kinds,articulation_memory=memory,
+                    skeleton_sequence=seq,production_admitted=False)
 
     def query_sparse_surface_fields_v4(self,state,xyz,student_field_contexts,query_rows,field_rows,*,signed=False,articulation_memory=None):
         """Candidate sparse decoder on the SAME H. Context proposal is external to this API."""

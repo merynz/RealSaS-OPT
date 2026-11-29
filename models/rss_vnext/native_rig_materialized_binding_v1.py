@@ -167,3 +167,26 @@ def bind_native_axis_prefix_batch_v1(batch,inputs,*,admission_key):
         raise ValueError("NATIVE_RIG_PREFIX_BATCH_BINDING")
     return replace(batch,native_axis_prefix_sequence=inputs.sequence,
                    native_axis_prefix_admission_key=admission_key)
+
+def bind_native_axis_prefix_slrm_batch_v1(batch,inputs,*,admission_key,render_registry):
+    """Bind reviewed rig targets to C's independently admitted render asset.
+
+    This does not produce a prefix or render receipt. C verifies both
+    receipts against the same actual observed/generated input before fitting.
+    """
+    from dataclasses import replace
+    from .realsas_slrm_training_driver_v1 import RealSaSSLRMBatchV1
+    if not isinstance(batch,RealSaSSLRMBatchV1) or not isinstance(inputs,NativeRigInputsV1):
+        raise ValueError("NATIVE_RIG_PREFIX_SLRM_BATCH_BINDING")
+    render=render_registry.get(batch.admitted_3d_render_key)
+    if (not isinstance(render,Mapping)
+        or render.get("source_asset_sha256")!=inputs.source_asset_sha256
+        or not isinstance(admission_key,str) or not admission_key
+        or inputs.sequence.kind_ids.device!=batch.conditioning_rgba.device
+        or batch.native_axis_prefix_sequence is not None
+        or batch.native_axis_prefix_admission_key
+        or batch.native_axis_prefix_source_qualification_key):
+        raise ValueError("NATIVE_RIG_PREFIX_SLRM_BATCH_BINDING")
+    return replace(batch,native_axis_prefix_sequence=inputs.sequence,
+                   native_axis_prefix_admission_key=admission_key,
+                   native_axis_prefix_source_qualification_key=inputs.source_qualification_key)

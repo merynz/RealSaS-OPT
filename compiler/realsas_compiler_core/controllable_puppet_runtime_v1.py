@@ -835,8 +835,16 @@ class ControllablePuppetSessionV1:
             )
         return pose,deform
 
-    def frame(self, *, dt_seconds: float | None = None) -> PuppetRuntimeFrameV1:
+    def frame(self, *, dt_seconds: float | None = None,
+              execution_diagnostics: dict | None = None) -> PuppetRuntimeFrameV1:
+        if execution_diagnostics is not None and type(execution_diagnostics) is not dict:
+            raise QualificationError("PUPPET_EXECUTION_DIAGNOSTICS_INVALID")
+        from time import perf_counter_ns
+        profiling=execution_diagnostics is not None
+        start=perf_counter_ns() if profiling else 0
         pose,deform=self._solve_primary_v1()
+        primary_done=perf_counter_ns() if profiling else 0
+        xpbd_metrics=None;surface_metrics=None
         xpbd_next_state = self._xpbd_state
         if self._xpbd_policy is not None:
             if self._xpbd_domain is None:
@@ -860,8 +868,12 @@ class ControllablePuppetSessionV1:
                 self.bundle.mesh, self.bundle.rig, self.bundle.skin, pose,
             )
             xpbd_next_state=xpbd.state
+            if profiling:
+                xpbd_metrics={"status":xpbd.status,"simulation_tick_count":xpbd.state.simulation_tick_count,
+                    "state_digest":xpbd.state.state_digest}
         elif dt_seconds is not None and self._xpbd_surface_policy is None:
             raise QualificationError("PUPPET_XPBD_DT_WITHOUT_POLICY")
+        secondary_done=perf_counter_ns() if profiling else 0
         surface_next_state=self._xpbd_surface_state
         if self._xpbd_surface_policy is not None:
             if self._xpbd_surface_domain is None:
@@ -886,6 +898,15 @@ class ControllablePuppetSessionV1:
                 )
             deform=surface.deformation
             surface_next_state=surface.state
+            if profiling:
+                surface_metrics={"status":surface.status,"substeps":surface.substeps,
+                    "state_hash":surface.state.state_hash,"ticks":surface.state.ticks,
+                    "max_stretch_relative_error":surface.max_stretch_relative_error,
+                    "max_area_relative_error":surface.max_area_relative_error,
+                    "max_contact_penetration":surface.max_contact_penetration,
+                    "contact_projections":surface.contact_projections,
+                    "solver_diagnostics":dict(surface.metadata)}
+        surface_done=perf_counter_ns() if profiling else 0
         if tuple(deform.canonical_mesh_vertex_ids) != tuple(
             v.canonical_mesh_vertex_id for v in self.bundle.mesh.vertices
         ):
@@ -1031,6 +1052,18 @@ class ControllablePuppetSessionV1:
         # projection and composition checks have succeeded.
         self._xpbd_state=xpbd_next_state
         self._xpbd_surface_state=surface_next_state
+        if profiling:
+            done=perf_counter_ns()
+            execution_diagnostics.clear()
+            execution_diagnostics.update({
+                "primary_kinematics_lbs_ns":primary_done-start,
+                "secondary_joint_physics_lbs_ns":secondary_done-primary_done,
+                "surface_physics_ns":surface_done-secondary_done,
+                "attachment_and_presentation_ns":done-surface_done,
+                "session_frame_ns":done-start,
+                "constraint_residuals":[[cid,float(v)] for cid,v in pose.constraint_residuals],
+                "secondary":xpbd_metrics,"surface":surface_metrics,
+            })
         return result
 
     def inspect_graphics_depth_raster(

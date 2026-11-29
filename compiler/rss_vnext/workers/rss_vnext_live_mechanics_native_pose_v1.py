@@ -48,6 +48,26 @@ from .rss_vnext_native_preview_package_v1 import (
 
 SCHEMA = "RealSaS.RSSvNext.LiveMechanicsNativePoseTransport.v1"
 AUTHORITY = "LIVE_MECHANICS_FINAL_SURFACE_NOT_SOURCE_OR_PRODUCT_PROOF"
+MAX_LIVE_POSE_BYTES = 64 * 1024 * 1024
+
+
+def live_native_pose_layout_v1(*,vertex_count,face_count,frame_count,cameras,paged_texture_transport=False):
+    """Shared layout budget before Mechanics simulation or native allocation."""
+    if (type(paged_texture_transport) is not bool
+        or any(type(v) is not int for v in (vertex_count,face_count,frame_count))
+        or not 3<=vertex_count<=65536 or not 1<=frame_count<=512
+        or not 1<=face_count<=(65536 if paged_texture_transport else 4096)):
+        raise ValueError("RSS_LIVE_GRAPHICS_FRAME_OR_FACE_BUDGET")
+    if isinstance(cameras,Mapping):
+        views=1
+    elif isinstance(cameras,(tuple,list)) and len(cameras)==8:
+        views=8
+    else:
+        raise ValueError("RSS_LIVE_GRAPHICS_CAMERA_CARDINALITY")
+    expected=(36 if views==8 else 32)+face_count*12+frame_count*views*vertex_count*24
+    if expected>MAX_LIVE_POSE_BYTES:
+        raise ValueError("RSS_LIVE_GRAPHICS_NATIVE_POSE_BUDGET")
+    return expected
 
 
 def encode_rss_vnext_live_mechanics_native_pose_v1(
@@ -58,6 +78,7 @@ def encode_rss_vnext_live_mechanics_native_pose_v1(
     frames: Sequence[PuppetRuntimeFrameV1],
     frame_times_seconds: Sequence[float],
     cameras: Mapping[str, Any] | Sequence[Mapping[str, Any]],
+    paged_texture_transport: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
     """Encode final LBS/XPBD frames using the native player's pose ABI.
 
@@ -74,13 +95,10 @@ def encode_rss_vnext_live_mechanics_native_pose_v1(
         or skin.deform_structure_hash != rig.deform_structure_hash
     ):
         raise ValueError("RSS_LIVE_GRAPHICS_MESH_RIG_SKIN_LINEAGE_DRIFT")
-    if (
-        not 1 <= len(frames) <= 512
-        or len(frame_times_seconds) != len(frames)
-        or len(mesh.faces) > 4096
-        or len(mesh.vertices) > 65536
-    ):
+    if len(frame_times_seconds)!=len(frames):
         raise ValueError("RSS_LIVE_GRAPHICS_FRAME_OR_FACE_BUDGET")
+    expected=live_native_pose_layout_v1(vertex_count=len(mesh.vertices),face_count=len(mesh.faces),
+        frame_count=len(frames),cameras=cameras,paged_texture_transport=paged_texture_transport)
     times = tuple(float(t) for t in frame_times_seconds)
     if (
         not all(math.isfinite(t) and t >= 0 for t in times)
@@ -106,11 +124,6 @@ def encode_rss_vnext_live_mechanics_native_pose_v1(
         raise ValueError("RSS_LIVE_GRAPHICS_DUPLICATE_VERTEX_ID")
     faces = tuple(tuple(indexing[v] for v in tri) for tri in mesh.faces)
     nviews = len(views)
-    expected = (36 if is_multi else 32) + len(faces) * 12 + (
-        len(frames) * nviews * len(canonical_ids) * 24
-    )
-    if expected > 64 * 1024 * 1024:
-        raise ValueError("RSS_LIVE_GRAPHICS_NATIVE_POSE_BUDGET")
     out = bytearray(b"RSPOSE02" if is_multi else b"RSPOSE01")
     if is_multi:
         out.extend(struct.pack(
@@ -200,6 +213,7 @@ def encode_rss_vnext_live_mechanics_native_pose_v1(
         "independent_xpbd_behavior_proof": False,
         "product_release_admission": False,
         "frames": evidence,
+        **({"paged_texture_transport_required":True} if paged_texture_transport else {}),
     }
     return payload, receipt
 
@@ -254,7 +268,27 @@ def bind_rss_vnext_live_pose_to_native_preview_v1(
     magic = b"RSPOSE02" if r["view_count"] == 8 else b"RSPOSE01"
     if not live_pose_bytes.startswith(magic):
         raise ValueError("RSS_LIVE_GRAPHICS_NATIVE_POSE_SCHEMA_DRIFT")
-    # Native player is responsible for its own header/count validation.
+    # Dense live poses require the exact paged template. Check the header
+    # and complete canonical face address table before handing bytes to C++.
+    paged=m.get("uv_page_transport")=="RSUVP001"
+    if ("paged_texture_transport_required" in r and r["paged_texture_transport_required"] is not True
+        or r.get("paged_texture_transport_required",False) and not paged):
+        raise ValueError("RSS_LIVE_GRAPHICS_TEMPLATE_PAGED_TRANSPORT_REQUIRED")
+    mesh=state["mesh"];vcount=len(mesh.vertices);fcount=len(mesh.faces)
+    expected=live_native_pose_layout_v1(vertex_count=vcount,face_count=fcount,
+        frame_count=r["frame_count"],cameras=cameras,paged_texture_transport=paged)
+    if r["view_count"]==8:
+        header=struct.pack("<IIIIIII",2,vcount,fcount,r["frame_count"],8,r["resolution"],r["resolution"])
+    else:
+        header=struct.pack("<IIIIII",1,vcount,fcount,r["frame_count"],r["resolution"],r["resolution"])
+    if len(live_pose_bytes)!=expected or live_pose_bytes[8:8+len(header)]!=header:
+        raise ValueError("RSS_LIVE_GRAPHICS_NATIVE_POSE_LAYOUT_DRIFT")
+    lookup={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    offset=8+len(header)
+    for face in mesh.faces:
+        if struct.unpack_from("<III",live_pose_bytes,offset)!=tuple(lookup[j] for j in face):
+            raise ValueError("RSS_LIVE_GRAPHICS_NATIVE_POSE_FACE_ADDRESS_DRIFT")
+        offset+=12
     # Bind to the immutable, fully reopened Graphics+UV payload.
     assets = {
         "graphics.bin":state["graphics_bytes"],
@@ -277,6 +311,6 @@ def bind_rss_vnext_live_pose_to_native_preview_v1(
 
 __all__ = [
     "SCHEMA", "AUTHORITY",
-    "encode_rss_vnext_live_mechanics_native_pose_v1",
+    "encode_rss_vnext_live_mechanics_native_pose_v1", "live_native_pose_layout_v1",
     "bind_rss_vnext_live_pose_to_native_preview_v1",
 ]

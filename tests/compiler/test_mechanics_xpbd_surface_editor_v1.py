@@ -235,3 +235,54 @@ def test_surface_restore_rejects_rehashed_wrong_kinematic_pin_atomically():
     with pytest.raises(QualificationError,match="RESTORE_REPLAY_DRIFT"):
         session.restore_xpbd_surface_runtime_state(wire)
     assert session.frame().xpbd_surface_state==initial
+
+
+def test_editor_native_surface_backend_runs_actual_frames_and_preserves_checkpoint(tmp_path,monkeypatch):
+    import subprocess
+    from pathlib import Path
+    from hashlib import sha256
+    import numpy as np
+    from compiler.realsas_compiler_core.mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+    source=Path(__file__).resolve().parents[2]/"runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp"
+    library=tmp_path/"xpbd.so"
+    subprocess.run(["g++","-std=c++17","-O2","-shared","-fPIC","-ffp-contract=off",
+        str(source),"-o",str(library)],check=True,capture_output=True)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=sha256(library.read_bytes()).hexdigest(),
+        enable_area=True,enable_particles=True)
+    bundle,domain,policy=_editor()
+    with pytest.raises(QualificationError,match="PUPPET_NATIVE_SURFACE_KERNEL_DOMAIN"):
+        ControllablePuppetSessionV1(bundle,native_distance_kernel=str(library))
+    py=ControllablePuppetSessionV1(bundle)
+    native=ControllablePuppetSessionV1(bundle,native_distance_kernel=kernel)
+    calls=[]
+    original=kernel.sweep
+    def spy(*args):
+        calls.append("distance")
+        return original(*args)
+    monkeypatch.setattr(kernel,"sweep",spy)
+    for editor in (py,native):
+        editor.enable_declared_xpbd_surface(domain,policy)
+        editor.frame()
+    assert not calls
+    for dt in (1./60.,1./60.):
+        a=py.frame(dt_seconds=dt);b=native.frame(dt_seconds=dt)
+        assert a.pose==b.pose and a.product_revision_id==b.product_revision_id
+        assert a.deformed.canonical_mesh_vertex_ids==b.deformed.canonical_mesh_vertex_ids
+        np.testing.assert_allclose(a.deformed.positions,b.deformed.positions,rtol=0.,atol=1e-10)
+        assert a.xpbd_surface_state.ticks==b.xpbd_surface_state.ticks
+    assert len(calls)==2*4*policy.iterations
+    checkpoint=native.export_xpbd_surface_runtime_state()
+    reopened=ControllablePuppetSessionV1(bundle,native_distance_kernel=kernel)
+    reopened.enable_declared_xpbd_surface(domain,policy)
+    reopened.restore_xpbd_surface_runtime_state(checkpoint)
+    assert reopened.frame().xpbd_surface_state==b.xpbd_surface_state
+    a=native.frame(dt_seconds=1./60.);b=reopened.frame(dt_seconds=1./60.)
+    assert a.xpbd_surface_state==b.xpbd_surface_state and a.deformed==b.deformed
+    saved=native.export_xpbd_surface_runtime_state()
+    def fail_after_write(*args):
+        original(*args)
+        raise QualificationError("TEST_NATIVE_KERNEL_FAILURE")
+    monkeypatch.setattr(kernel,"sweep",fail_after_write)
+    with pytest.raises(QualificationError,match="TEST_NATIVE_KERNEL_FAILURE"):
+        native.frame(dt_seconds=1./60.)
+    assert native.export_xpbd_surface_runtime_state()==saved

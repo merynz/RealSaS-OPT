@@ -10,7 +10,7 @@ from models.rss_vnext.training_engine import source_surface_tensor_sha256 as dig
 from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
 from models.rss_vnext.realsas_two_source_construction_v1 import paired_generation_binding_sha256_v1
 
-def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
+def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal(tmp_path):
     torch.manual_seed(17);torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),hybrid_scoped_fields_v3=True,
                 constructed_total_views=0,component_signed_field_enabled=False,
@@ -202,3 +202,41 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
     with pytest.raises(ValueError,match="PREMESH_MIRA_AXIS_SEQUENCE_DRIFT"):
         tr.step(replace(joint_batch,native_skin_teacher=replace(native,axis_teacher_sequence_sha256="0"*64)))
     assert tr.global_step==1
+
+    # Exercise actual Factory numeric materialization and the production-shaped
+    # consumer ABI in the SAME native-skin + rig + field optimizer. The
+    # independently admitted receipt below is a synthetic regression fixture.
+    import numpy as np
+    from tools.truth_foundry.scoped_field_teacher_materialization_v1 import measure_scoped_targets_v1
+    from tools.truth_foundry.native_surface_scope_v4 import sha
+    from models.rss_vnext.sparse_scope_field_training_v1 import load_materialized_scope_teacher_v1
+    arrays,report=measure_scoped_targets_v1(
+        witness.vertices.numpy(),witness.faces.numpy(),np.array([10,42]),
+        np.array([10,42]),np.array([OPEN,UNKNOWN]),inventory_complete=True,
+        local_faces=2,global_probes=8)
+    assert report["teacher_admission"] is False and report["scope_count"]==2
+    assert report["rows"][1]["signed_pairs"]==0
+    archive=tmp_path/"SCOPED_FIELD_TARGETS.npz"
+    np.savez_compressed(archive,**arrays)
+    proposal=SparseScopeFieldTeacherV1(
+        **{k:torch.from_numpy(v) for k,v in arrays.items() if k!="inventory_complete"},
+        inventory_complete=True,admission_key="materialized")
+    materialized_row=dict(scope_receipt(proposal),targets_archive_sha256=sha(archive))
+    registry={"field":field,"materialized":materialized_row,"rig":rig_row,
+              "qualified:native_r3":native_row}
+    args=dict(admission_key="materialized",manifest_sha256=manifest,
+        source_asset_sha256=asset,source_qualification_key="qualified",
+        source_binding_sha256=source,generation_checkpoint_sha256=gen,tensor_digest=digest)
+    with pytest.raises(ValueError,match="ARCHIVE_NOT_ADMITTED"):
+        load_materialized_scope_teacher_v1(archive,registry={},**args)
+    bound=load_materialized_scope_teacher_v1(archive,registry=registry,**args)
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},field_registry=registry,chunk_size=2)
+    result=tr.step(replace(joint_batch,scoped_teacher=bound,native_skin_teacher=native))
+    assert result["scoped_field_report"]["unknown_kind_scopes"]==1
+    assert result["scoped_field_report"]["stop_supervised"]
+    assert result["native_skin_report"]["qualified_point_count"]==2
+    assert {"scoped_udf","premesh_axis_program","premesh_native_skin"}<=set(result["losses"])
+    with archive.open("ab") as fh:fh.write(b"drift")
+    with pytest.raises(ValueError,match="ARCHIVE_HASH_DRIFT"):
+        load_materialized_scope_teacher_v1(archive,registry=registry,**args)

@@ -184,7 +184,8 @@ def build_native_rig_targets_v1(actor,*,role_names,role_parents,**policy):
     actor=Path(actor).resolve()
     r=json.loads((actor/"RECEIPT.json").read_text())
     names=("NATIVE_GEOMETRY.npz","NATIVE_SKIN.npz","ADDRESS_TABLE.json","CAMERAS.json","MECHANICAL_RECIPE.json","SOURCE_SCENE.json")
-    need(r.get("schema")=="BUSTED.First97NativeFoundryReceipt.v2"
+    need(r.get("schema") in ("BUSTED.First97NativeFoundryReceipt.v1",
+                              "BUSTED.First97NativeFoundryReceipt.v2")
         and r.get("manual_complete") is True
         and r.get("teacher_admission") is False and r.get("model_batch_bound") is False,
         "NATIVE_RIG_RECEIPT")

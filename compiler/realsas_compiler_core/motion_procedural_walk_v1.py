@@ -23,6 +23,7 @@ from .hashing import content_sha256
 from .types import QualificationError
 
 POLICY="EXPLICIT_BIPED_TWO_STEP_WALK_V1"
+DEFORMATION_SEARCH_POLICY="EXPLICIT_BOUNDED_ROOT_DROP_SEARCH_V1"
 
 
 def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None):
@@ -30,7 +31,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     required={"policy","clip_id","display_name","root_control_id","legs","forward","up",
               "stride_distance","swing_height","duration_seconds","interval_count",
               "position_tolerance","maximum_rotation_correction_rad"}
-    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan","deformation_gate"} or request["policy"]!=POLICY:
+    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan","deformation_gate","deformation_optimization"} or request["policy"]!=POLICY:
         fail("REQUEST_DOMAIN")
     if any(type(request[k]) is not str or not request[k].strip() for k in ("clip_id","display_name","root_control_id")):
         fail("REQUEST_DOMAIN")
@@ -60,6 +61,9 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         fail("DEFORMATION_GATE_CANONICAL_MESH_SKIN_REQUIRED")
     if "knee_plane_plan" in request and "root_height_plan" not in request:
         fail("KNEE_PLANE_ROOT_HEIGHT_PLAN_REQUIRED")
+    if "deformation_optimization" in request:
+        return _compile_deformation_optimized_walk(seed,rig=rig,mechanics=mechanics,
+            request=request,mesh=mesh,skin=skin)
     prepare_control_motion_v2(seed,rig=rig,mechanics=mechanics)
     graph=prepare_articulation_graph_v1(rig)
     controls={c.canonical_control_id:c for c in rig.controls}
@@ -136,7 +140,8 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     root_height_report=None;root_drop=0.
     if "root_height_plan" in request:
         config=request["root_height_plan"]
-        if (not isinstance(config,Mapping) or set(config)!={"policy","maximum_drop","reach_margin"}
+        if (not isinstance(config,Mapping) or not {"policy","maximum_drop","reach_margin"}<=set(config)
+            or set(config)-{"policy","maximum_drop","reach_margin","minimum_drop"}
             or config["policy"]!="UNIFORM_ROOT_DROP_V1"):
             fail("ROOT_HEIGHT_PLAN_DOMAIN")
         if rig.chains:
@@ -152,7 +157,8 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         try:
             root_height_report=plan_uniform_root_drop_v1(hip_paths,
                 [row["world_positions"] for row in targets],lengths,up,
-                maximum_drop=config["maximum_drop"],reach_margin=config["reach_margin"])
+                maximum_drop=config["maximum_drop"],reach_margin=config["reach_margin"],
+                minimum_drop=config.get("minimum_drop",0.))
         except ValueError as exc:
             fail(str(exc))
         root_drop=root_height_report["uniform_root_drop"]
@@ -234,3 +240,81 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     corrected=seal_control_motion_proposal_v1(replace(corrected,metadata={
         **corrected.metadata,"procedural_walk_report":report}))
     return corrected,mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
+
+
+def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
+    """Bounded discrete search; all candidates use the unchanged walk gates.
+
+    Only the uniform pelvis drop floor varies. World foot targets, timing,
+    reach margin, knee continuity and geometric admission stay fixed.
+    This is not an optimizer of skin weights or a proof of visual quality.
+    """
+    def fail(code):raise QualificationError("MOTION_WALK_DEFORMATION_SEARCH_"+code)
+    config=request["deformation_optimization"]
+    height=request.get("root_height_plan")
+    if ("deformation_gate" not in request or "knee_plane_plan" not in request
+        or not isinstance(height,Mapping) or set(height)!={"policy","maximum_drop","reach_margin"}
+        or height["policy"]!="UNIFORM_ROOT_DROP_V1" or mesh is None or skin is None):
+        fail("REQUIRES_GATE_AND_TWO_LINK_PLANS")
+    if (not isinstance(config,Mapping) or set(config)!={"policy","minimum_drop_candidates"}
+        or config["policy"]!=DEFORMATION_SEARCH_POLICY):
+        fail("REQUEST_DOMAIN")
+    floors=config["minimum_drop_candidates"]
+    cap=height["maximum_drop"]
+    if (type(cap) not in (int,float) or not math.isfinite(cap) or not 0.<=cap<=100.
+        or not isinstance(floors,(list,tuple)) or not 2<=len(floors)<=4
+        or any(type(x) not in (int,float) or not math.isfinite(x) or not 0.<=x<=cap for x in floors)
+        or floors[0]!=0. or any(a>=b for a,b in zip(floors,floors[1:]))):
+        fail("CANDIDATE_DOMAIN")
+    base={k:v for k,v in request.items() if k!="deformation_optimization"}
+    # Only candidate-dependent geometric failures may be skipped. Invalid
+    # contracts, lineage, unsupported rig and resource errors propagate.
+    recoverable=(
+        "MOTION_WALK_WALK_REACH_DROP_INFEASIBLE",
+        "MOTION_WALK_WALK_REACH_ANNULUS_INFEASIBLE",
+        "MOTION_WALK_WALK_KNEE_TARGET_SINGULAR_OR_UNREACHABLE",
+        "MOTION_WALK_WALK_KNEE_POLE_SINGULAR",
+        "MOTION_WALK_KNEE_PLANE_ROTATION_STEP_BOUND",
+        "MOTION_CONTACT_FK_IK_CONTACT_TARGET_UNREACHABLE",
+        "MOTION_CONTACT_FK_IK_SAMPLED_CONTACT_OR_POSE_DRIFT",
+        "MOTION_DEFORMATION_SAMPLED_LIMIT",
+    )
+    evidence=[];best=None
+    for floor in floors:
+        candidate_request={**base,"root_height_plan":{**height,"minimum_drop":float(floor)}}
+        try:
+            proposal,motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mechanics,
+                request=candidate_request,mesh=mesh,skin=skin)
+        except QualificationError as exc:
+            reason=str(exc)
+            if not any(reason==p or reason.startswith(p+":") for p in recoverable):raise
+            evidence.append({"minimum_drop":float(floor),"status":"REJECTED","reason":reason})
+            continue
+        report=proposal.metadata["procedural_walk_report"]
+        gate=report["deformation_gate_report"]
+        drop=report["root_height_report"]["uniform_root_drop"]
+        # Worst local edge strain first, then frame p95, then symmetric
+        # multiplicative area distortion. Prefer smaller drop on exact ties.
+        score=(gate["maximum_edge_relative_change"],gate["maximum_frame_edge_p95"],
+            max(abs(math.log(gate["minimum_area_ratio"])),abs(math.log(gate["maximum_area_ratio"]))),
+            drop,float(floor))
+        evidence.append({"minimum_drop":float(floor),"status":"PASS","actual_drop":drop,
+            "score":list(score),"deformation_gate_report_sha256":gate["report_sha256"],
+            "candidate_motion_lineage_hash":motion.motion_lineage_hash})
+        if best is None or score<best[0]:
+            best=(score,proposal,motion)
+    if best is None:
+        fail("NO_ADMISSIBLE_CANDIDATE:"+";".join(row["reason"] for row in evidence))
+    score,proposal,candidate=best
+    selection={"policy":DEFORMATION_SEARCH_POLICY,"request_sha256":content_sha256(dict(request)),
+        "seed_motion_lineage_hash":seed.motion_lineage_hash,"candidate_evidence":evidence,
+        "selected_minimum_drop":score[-1],"selected_actual_drop":score[-2],
+        "selected_candidate_motion_lineage_hash":candidate.motion_lineage_hash,
+        "score_order":["maximum_edge_relative_change","maximum_frame_edge_p95",
+            "maximum_absolute_log_area_ratio","actual_drop","minimum_drop"],
+        "fixed_world_foot_targets_and_timing":True,"global_optimum_proven":False,
+        "visual_quality_or_continuous_contact_proven":False}
+    selection["report_sha256"]=content_sha256(selection)
+    proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={
+        **proposal.metadata,"deformation_optimization_report":selection}))
+    return proposal,mint_canonical_motion_v2(qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics))

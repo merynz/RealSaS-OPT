@@ -400,3 +400,86 @@ def test_slrm_mesh_only_stage3_allowed_but_ray_stage_requires_real_ray_objective
     )
     with pytest.raises(ValueError,match="MESH_STAGE_SUPERVISION_REQUIRED"):
         no_mesh.objective(batch)
+
+def test_c_native_axis_prefix_updates_before_d_on_one_shared_scene(tmp_path,monkeypatch):
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,AXIS_V6_PRODUCT_ARCHITECTURE_ID,
+        RigProgramEventV6 as E,RigTokenKindV6 as K,
+    )
+    from models.rss_vnext.native_axis_prefix_objective_v1 import SCHEMA,ADMISSION,MEMORY_ABI
+    from models.rss_vnext.training_engine import (
+        architecture_digest,axis_teacher_sequence_sha256_v6,
+        source_surface_tensor_sha256 as digest,
+    )
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+    from models.rss_vnext.native_rig_materialized_binding_v1 import (
+        NativeRigInputsV1,bind_native_axis_prefix_slrm_batch_v1,
+    )
+    net,batch,receipt=_batch(STAGE_1,6)
+    source=torch.rand((1,2,4,16,16))
+    _,cams=target_canonical_and_six_cameras_v1(1,device="cpu",dtype=source.dtype)
+    batch=replace(batch,original_observed_view_count=2,original_source_rgba=source,
+                  conditioning_cameras=cams)
+    receipt.update(original_observed_view_count=2,original_source_rgba_sha256=_digest(source),
+                   conditioning_cameras_sha256=_digest(cams),source_asset_sha256="d"*64)
+    seq=AXISSequenceV6.from_events([
+        E(K.BOS),E(K.JOINT,pointer_a=-1,coord_indices=(1,2,3)),
+        E(K.JOINT,pointer_a=0,coord_indices=(4,5,6)),E(K.FRAMES_START),
+        E(K.FRAME,pointer_a=0,frame_6d=(1.,0.,0.,0.,1.,0.)),
+        E(K.FRAME,pointer_a=1,frame_6d=(1.,0.,0.,0.,1.,0.)),
+        E(K.CONTROLS_START),E(K.CHAINS_START),E(K.CONSTRAINTS_START),
+        E(K.ANCHORS_START),E(K.SKIN_START),
+        *[E(K.SKIN_CODE,skin_code_id=0) for _ in range(2*net.cfg.skin_tokens_per_joint)],
+        E(K.EOS)],device=source.device)
+    inputs=NativeRigInputsV1(seq,(10,20),"d"*64,"source","e"*64,"1"*64)
+    registry={"admitted":receipt}
+    batch=bind_native_axis_prefix_slrm_batch_v1(batch,inputs,admission_key="prefix",
+                                               render_registry=registry)
+    row=dict(schema=SCHEMA,admission_status=ADMISSION,
+        dataset_manifest_sha256="f"*64,source_asset_sha256="d"*64,
+        source_qualification_key="source",source_binding_sha256=batch.source_binding_sha256,
+        combined_generation_checkpoint_sha256=batch.generating_checkpoint_sha256,
+        observed_rgba_sha256=digest(source),
+        architecture_id=AXIS_V6_PRODUCT_ARCHITECTURE_ID,architecture_sha256=architecture_digest(net.cfg),
+        teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(seq),memory_abi=MEMORY_ABI,
+        coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",source_rights_independently_verified=True,
+        canonical_frame_independently_verified=True,source_joint_frame_prefix_independently_verified=True,
+        source_teacher_is_loss_only=True,skin_codes_are_unqualified_placeholders=True,
+        student_mesh_required=False)
+    net.mira.requires_grad_(False).eval()
+    net.vision.requires_grad_(False).eval()
+    def make(weight=.5):
+        return RealSaSSLRMTrainerV1(net,
+            torch.optim.AdamW((p for p in net.parameters() if p.requires_grad),lr=.001),
+            dataset_manifest_sha256="f"*64,
+            weights=RealSaSSLRMTrainingLossWeightsV1(lpips=0.),
+            trusted_source_3d_render_registry=registry,
+            native_axis_prefix_weight=weight,
+            trusted_native_axis_prefix_registry={"prefix":row},
+            required_gradient_prefixes=("iris.","axis.","control_cross.","control_norm."))
+    trainer=make()
+    assert trainer.policy_sha256!=make(.25).policy_sha256
+    with pytest.raises(ValueError,match="NATIVE_PREFIX_BATCH_POLICY"):
+        trainer.train_step(replace(batch,native_axis_prefix_admission_key=""))
+    with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
+        trainer.train_step(replace(batch,native_axis_prefix_source_qualification_key="other"))
+    assert trainer.global_step==0
+    calls=[]
+    original=net.encode_generated_multiview
+    def count(*args,**kwargs):
+        calls.append(1)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(net,"encode_generated_multiview",count)
+    before={n:p.detach().clone() for n,p in net.axis.named_parameters()}
+    codec={n:p.detach().clone() for n,p in net.mira.named_parameters()}
+    result=trainer.train_step(batch)
+    assert len(calls)==1 and trainer.global_step==1
+    assert result["native_axis_prefix_loss"].isfinite()
+    assert "native_axis_prefix.skin_code_logits" not in result
+    assert "rgb_mse" in result and "semantic_ce" in result
+    assert any(not torch.equal(before[n],p) for n,p in net.axis.named_parameters())
+    assert all(torch.equal(codec[n],p) for n,p in net.mira.named_parameters())
+    path=tmp_path/"C.pt"
+    trainer.save_checkpoint(path,sampler_cursor=1)
+    with pytest.raises(ValueError,match="OBJECTIVE_POLICY_DRIFT"):
+        make(.25).load_checkpoint(path)

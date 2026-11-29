@@ -1146,6 +1146,7 @@ def execute_motion_capability_v2(
             clip_id=binding["clip_id"],display_name=binding["display_name"],
             intent=binding["intent"],loop=binding["loop"],
             twist_distribution=binding.get("twist_distribution"),
+            control_frame_policy=binding.get("control_frame_policy"),
         )
         if semantic_retarget_report is not None:
             from dataclasses import replace
@@ -1200,6 +1201,7 @@ def execute_motion_capability_v2(
             "motion_source_kind":motion_source,
             "semantic_retarget_binding_report":semantic_retarget_report,
             "twist_distribution_report":proposal.metadata.get("twist_distribution_report"),
+            "control_frame_adaptation_report":proposal.metadata.get("control_frame_adaptation_report"),
             "auxiliary_retarget_coverage_checked":auxiliary_motion_coverage is not None,
             "auxiliary_retarget_coverage_status":(
                 auxiliary_motion_coverage["status"]

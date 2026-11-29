@@ -136,3 +136,40 @@ def test_live_motion_rejects_foreign_identity_and_implicit_xpbd():
         compile_canonical_motion_live_native_pose_v1(
             **{**args, "frame_times_seconds": (0.016, 0.032)}
         )
+
+
+def test_live_motion_profile_is_separate_from_canonical_receipt_and_measures_actual_physics():
+    bundle,domain,policy=_editor()
+    args=dict(bundle=bundle,motion=_motion(bundle),
+        frame_times_seconds=(0.,1./60.,2./60.),
+        cameras=tuple(bundle.cameras_by_view[f"V{i}"] for i in range(8)),
+        surface_domain=domain,surface_policy=policy)
+    baseline=compile_canonical_motion_live_native_pose_v1(**args)
+    metrics={}
+    got=compile_canonical_motion_live_native_pose_v1(**args,execution_diagnostics=metrics)
+    assert got==baseline
+    assert metrics["native_pose_bytes_sha256"]==got[1]["native_pose_bytes_sha256"]
+    assert metrics["canonical_receipt_modified"] is False
+    assert metrics["native_raster_execution_measured"] is False
+    assert metrics["face_count"]==len(bundle.mesh.faces)
+    assert len(metrics["frames"])==3
+    for i,row in enumerate(metrics["frames"]):
+        assert row["motion_sample_ns"]>=0 and row["control_apply_ns"]>=0
+        assert row["session_frame_ns"]==sum(row[k] for k in (
+            "primary_kinematics_lbs_ns","secondary_joint_physics_lbs_ns",
+            "surface_physics_ns","attachment_and_presentation_ns"))
+        assert row["surface"]["state_hash"]==got[1]["frames"][i]["xpbd_surface_state_hash"]
+        assert row["surface"]["substeps"]==(0 if i==0 else 2)
+        assert row["surface"]["max_stretch_relative_error"]>=0
+    assert metrics["total_wall_ns"]>=metrics["native_pose_encode_ns"]
+
+
+def test_live_layout_preflight_runs_before_session_construction(monkeypatch):
+    from compiler.rss_vnext.workers import rss_vnext_motion_xpbd_native_playback_v1 as worker
+    bundle,_,_=_editor()
+    def reject(*args,**kwargs):
+        pytest.fail("invalid camera layout must not create a session")
+    monkeypatch.setattr(worker,"ControllablePuppetSessionV1",reject)
+    with pytest.raises(ValueError,match="CAMERA_CARDINALITY"):
+        worker.compile_canonical_motion_live_native_pose_v1(bundle=bundle,motion=_motion(bundle),
+            frame_times_seconds=(0.,1./60.),cameras=({},{}))

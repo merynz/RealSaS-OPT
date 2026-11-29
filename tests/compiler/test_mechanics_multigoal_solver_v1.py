@@ -238,6 +238,20 @@ def test_opt_in_analytic_jacobian_matches_numeric_goals_and_independent_central_
     assert abs(analytic.max_pin_residual-baseline.max_pin_residual)<1e-3
     assert abs(analytic.max_drag_residual-baseline.max_drag_residual)<1e-3
     assert len(analytic.parameters_rad)==dof_count
+    reference=solve_declared_multi_goal_v1(
+        rig,edit,pinned_contact_control_ids=("B_HANDLE",),
+        jacobian_mode="ANALYTIC_RESEARCH_V1",verify_analytic_jacobian=True,
+        goal_tolerance=1e-3,max_nfev=400,_reference_forward_scan=True,
+    )
+    assert analytic.status==reference.status
+    assert analytic.parameters_rad==reference.parameters_rad
+    assert analytic.pose==reference.pose
+    assert analytic.max_drag_residual==reference.max_drag_residual
+    assert analytic.max_pin_residual==reference.max_pin_residual
+    assert analytic.metadata["forward_cache_hits"]>0
+    assert analytic.metadata["forward_evaluations"]<reference.metadata["forward_evaluations"]
+    assert reference.metadata["forward_cache_hits"]==0
+
 
 
 def test_opt_in_analytic_jacobian_fails_closed_for_unsupported_mode_and_court():

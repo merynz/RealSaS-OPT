@@ -197,6 +197,11 @@ def test_mouse_screen_drag_executes_real_ik_and_lbs_without_model_inference():
     # Front camera x=80,y=16 corresponds x=.5,y=1.5,z=0.0.
     session.drag_screen("C_IK",80.,16.)
     moved = session.frame()
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import solve_control_pose_v1
+    graph=session._prepared_articulation
+    reference=solve_control_pose_v1(session.bundle.rig,tuple(session.control_states.values()))
+    assert moved.pose==reference
+    assert session.frame().pose==reference and session._prepared_articulation is graph
     by_joint = {j.canonical_joint_id: np.asarray(j.solved_P) for j in moved.pose.joints}
     assert np.linalg.norm(by_joint["J2"] - np.array([.5,1.5,0.])) < 1e-4
     assert moved.pose.constraint_residuals[0][1] < 1e-4

@@ -10,6 +10,7 @@ It contains no learned inference and never changes the canonical rig topology.
 
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping, Sequence
+from types import MappingProxyType
 import math
 
 import numpy as np
@@ -300,11 +301,87 @@ def _apply_pole(points: list[np.ndarray], pole: np.ndarray, weight: float) -> li
     return out
 
 
+@dataclass(frozen=True, eq=False)
+class PreparedArticulationGraphV1:
+    """Session-local execution plan, never a new canonical authority.
+
+    Rest arrays have immutable byte backing. The graph is bound to the exact
+    frozen rig object; a replacement revision requires a new preparation.
+    Mutable constraint parameters still go through the original runtime gate.
+    """
+    rig: CanonicalRigIRV2
+    joint_by: Mapping
+    rest: Mapping
+    children: Mapping
+    direct_rows: tuple
+    chain_by: Mapping
+
+
+def _immutable_vec3(v, code):
+    return np.frombuffer(_v3(v,code).astype(np.float64).tobytes(),dtype=np.float64)
+
+
+def prepare_articulation_graph_v1(rig: CanonicalRigIRV2) -> PreparedArticulationGraphV1:
+    joint_by={j.canonical_joint_id:j for j in rig.joints}
+    if not joint_by or len(joint_by)!=len(rig.joints):
+        raise QualificationError("MECHANICS_RIG_JOINT_DOMAIN_INVALID")
+    rest={jid:_immutable_vec3(j.P,"MECHANICS_JOINT_REST_INVALID") for jid,j in joint_by.items()}
+    children={jid:[] for jid in joint_by}
+    roots=[]
+    for jid,j in joint_by.items():
+        parent=j.parent_canonical_joint_id
+        if parent is None:roots.append(jid)
+        elif parent not in joint_by:
+            raise QualificationError("MECHANICS_JOINT_PARENT_UNKNOWN")
+        else:children[parent].append(jid)
+    depths={};order=[];queue=[(j,0) for j in reversed(roots)]
+    while queue:
+        jid,depth=queue.pop()
+        if jid in depths:raise QualificationError("MECHANICS_JOINT_PARENT_CYCLE")
+        depths[jid]=depth;order.append(jid)
+        queue.extend((child,depth+1) for child in reversed(children[jid]))
+    if len(order)!=len(joint_by):
+        raise QualificationError("MECHANICS_JOINT_PARENT_CYCLE")
+    direct=[(i,c) for i,c in enumerate(rig.controls)
+        if c.control_kind in {"GLOBAL","ROOT","FK","SOCKET_CONTROL"}]
+    for _,c in direct:
+        if any(jid not in joint_by for jid in c.target_canonical_joint_ids):
+            raise QualificationError("MECHANICS_CONTROL_TARGET_UNKNOWN")
+    direct.sort(key=lambda pair:(min((depths[j] for j in pair[1].target_canonical_joint_ids),
+        default=10**9),pair[0]))
+    # Each direct write is a complete rest-relative overwrite. Only the
+    # latest writer at any ancestor survives, including overlapping targets.
+    # Propagate its execution rank once instead of storing every subtree.
+    local_rank={}
+    control_rest=[]
+    for rank,(_,c) in enumerate(direct):
+        control_rest.append(_immutable_vec3(c.rest_P,"MECHANICS_CONTROL_REST_INVALID"))
+        for jid in c.target_canonical_joint_ids:local_rank[jid]=rank
+    winning={}
+    rows=[]
+    for jid in order:
+        parent=joint_by[jid].parent_canonical_joint_id
+        rank=max(local_rank.get(jid,-1),winning.get(parent,-1))
+        winning[jid]=rank
+        if rank>=0:
+            cid=direct[rank][1].canonical_control_id
+            rel=_immutable_vec3(rest[jid]-control_rest[rank],"MECHANICS_JOINT_REST_INVALID")
+            rows.append((jid,cid,rel))
+    return PreparedArticulationGraphV1(rig,MappingProxyType(joint_by),
+        MappingProxyType(rest),MappingProxyType({j:tuple(c) for j,c in children.items()}),
+        tuple(rows),MappingProxyType({c.canonical_chain_id:c for c in rig.chains}))
+
+
 def solve_control_pose_v1(
     rig: CanonicalRigIRV2,
     control_transforms: Sequence[ControlTransformIRV1] = (),
+    *, prepared_articulation: PreparedArticulationGraphV1 | None = None,
 ) -> MechanicsPoseIRV1:
-    joint_by = {j.canonical_joint_id: j for j in rig.joints}
+    if prepared_articulation is not None and (type(prepared_articulation) is not PreparedArticulationGraphV1
+            or prepared_articulation.rig is not rig):
+        raise QualificationError("MECHANICS_PREPARED_ARTICULATION_RIG_DRIFT")
+    joint_by = (prepared_articulation.joint_by if prepared_articulation is not None
+                else {j.canonical_joint_id: j for j in rig.joints})
     if len(joint_by) != len(rig.joints) or not joint_by:
         raise QualificationError("MECHANICS_RIG_JOINT_DOMAIN_INVALID")
     authored = {x.canonical_control_id: x for x in control_transforms}
@@ -312,83 +389,92 @@ def solve_control_pose_v1(
         raise QualificationError("MECHANICS_CONTROL_STATE_DUPLICATE")
     cw = _control_world_transforms(rig, authored)
 
-    rest = {jid: _v3(j.P, "MECHANICS_JOINT_REST_INVALID") for jid, j in joint_by.items()}
+    rest = (prepared_articulation.rest if prepared_articulation is not None else
+        {jid: _v3(j.P, "MECHANICS_JOINT_REST_INVALID") for jid, j in joint_by.items()})
     pos = {jid: p.copy() for jid, p in rest.items()}
     explicit_rot: dict[str, np.ndarray] = {}
     explicit_scale: dict[str, np.ndarray] = {}
 
-    # Direct animator controls apply rigid transforms to the entire declared
-    # deform subtree. Earlier V1 logic moved only target joints, tearing the
-    # chain and making ROOT/FK drags physically inconsistent.
-    #
-    # Sort shallow-to-deep by joint hierarchy, NOT source declaration order:
-    # an explicitly declared child FK overrides the parent transform only in
-    # its own subtree; unaffected siblings remain under their parent.
-    children: dict[str, list[str]] = {jid: [] for jid in joint_by}
-    for joint in rig.joints:
-        parent = joint.parent_canonical_joint_id
-        if parent is not None:
-            if parent not in joint_by:
-                raise QualificationError("MECHANICS_JOINT_PARENT_UNKNOWN")
-            children[parent].append(joint.canonical_joint_id)
-    depths: dict[str, int] = {}
-    visiting: set[str] = set()
+    if prepared_articulation is not None:
+        for jid,cid,rel in prepared_articulation.direct_rows:
+            world_p,world_r,world_s=cw[cid]
+            pos[jid]=world_p+world_r@(rel*world_s)
+            explicit_rot[jid]=world_r
+            explicit_scale[jid]=world_s.copy()
+        chain_by=prepared_articulation.chain_by
+    else:
+        # Direct animator controls apply rigid transforms to the entire declared
+        # deform subtree. Earlier V1 logic moved only target joints, tearing the
+        # chain and making ROOT/FK drags physically inconsistent.
+        #
+        # Sort shallow-to-deep by joint hierarchy, NOT source declaration order:
+        # an explicitly declared child FK overrides the parent transform only in
+        # its own subtree; unaffected siblings remain under their parent.
+        children: dict[str, list[str]] = {jid: [] for jid in joint_by}
+        for joint in rig.joints:
+            parent = joint.parent_canonical_joint_id
+            if parent is not None:
+                if parent not in joint_by:
+                    raise QualificationError("MECHANICS_JOINT_PARENT_UNKNOWN")
+                children[parent].append(joint.canonical_joint_id)
+        depths: dict[str, int] = {}
+        visiting: set[str] = set()
 
-    def depth(jid: str) -> int:
-        if jid in depths:
-            return depths[jid]
-        if jid in visiting:
-            raise QualificationError("MECHANICS_JOINT_PARENT_CYCLE")
-        visiting.add(jid)
-        parent = joint_by[jid].parent_canonical_joint_id
-        level = 0 if parent is None else depth(parent) + 1
-        visiting.remove(jid)
-        depths[jid] = level
-        return level
+        def depth(jid: str) -> int:
+            if jid in depths:
+                return depths[jid]
+            if jid in visiting:
+                raise QualificationError("MECHANICS_JOINT_PARENT_CYCLE")
+            visiting.add(jid)
+            parent = joint_by[jid].parent_canonical_joint_id
+            level = 0 if parent is None else depth(parent) + 1
+            visiting.remove(jid)
+            depths[jid] = level
+            return level
 
-    for jid in joint_by:
-        depth(jid)
+        for jid in joint_by:
+            depth(jid)
 
-    def subtree(jid: str) -> tuple[str, ...]:
-        if jid not in joint_by:
-            raise QualificationError("MECHANICS_CONTROL_TARGET_UNKNOWN")
-        result: list[str] = []
-        queue = [jid]
-        while queue:
-            current = queue.pop()
-            result.append(current)
-            queue.extend(children[current])
-        return tuple(result)
+        def subtree(jid: str) -> tuple[str, ...]:
+            if jid not in joint_by:
+                raise QualificationError("MECHANICS_CONTROL_TARGET_UNKNOWN")
+            result: list[str] = []
+            queue = [jid]
+            while queue:
+                current = queue.pop()
+                result.append(current)
+                queue.extend(children[current])
+            return tuple(result)
 
-    direct_controls = [
-        (index, control)
-        for index, control in enumerate(rig.controls)
-        if control.control_kind in {"GLOBAL", "ROOT", "FK", "SOCKET_CONTROL"}
-    ]
-    direct_controls.sort(
-        key=lambda pair: (
-            min((depth(jid) for jid in pair[1].target_canonical_joint_ids), default=10**9),
-            pair[0],
+        direct_controls = [
+            (index, control)
+            for index, control in enumerate(rig.controls)
+            if control.control_kind in {"GLOBAL", "ROOT", "FK", "SOCKET_CONTROL"}
+        ]
+        direct_controls.sort(
+            key=lambda pair: (
+                min((depth(jid) for jid in pair[1].target_canonical_joint_ids), default=10**9),
+                pair[0],
+            )
         )
-    )
-    # Control effect is a transform of rest-local coordinates, as defined by
-    # the declared control transform hierarchy. Do not infer a new rig.
-    for _, control in direct_controls:
-        cid = control.canonical_control_id
-        world_p, world_r, world_s = cw[cid]
-        rest_c = _v3(control.rest_P, "MECHANICS_CONTROL_REST_INVALID")
-        reached: set[str] = set()
-        for root_id in control.target_canonical_joint_ids:
-            for jid in subtree(root_id):
-                if jid in reached:
-                    continue
-                reached.add(jid)
-                rel = rest[jid] - rest_c
-                pos[jid] = world_p + world_r @ (rel * world_s)
-                explicit_rot[jid] = world_r
-                explicit_scale[jid] = world_s.copy()
+        # Control effect is a transform of rest-local coordinates, as defined by
+        # the declared control transform hierarchy. Do not infer a new rig.
+        for _, control in direct_controls:
+            cid = control.canonical_control_id
+            world_p, world_r, world_s = cw[cid]
+            rest_c = _v3(control.rest_P, "MECHANICS_CONTROL_REST_INVALID")
+            reached: set[str] = set()
+            for root_id in control.target_canonical_joint_ids:
+                for jid in subtree(root_id):
+                    if jid in reached:
+                        continue
+                    reached.add(jid)
+                    rel = rest[jid] - rest_c
+                    pos[jid] = world_p + world_r @ (rel * world_s)
+                    explicit_rot[jid] = world_r
+                    explicit_scale[jid] = world_s.copy()
 
-    chain_by = {c.canonical_chain_id: c for c in rig.chains}
+        chain_by = {c.canonical_chain_id: c for c in rig.chains}
     residuals: list[tuple[str, float]] = []
     for constraint in rig.constraints:
         validate_rig_constraint_operator_v1(
@@ -496,10 +582,13 @@ def solve_control_pose_v1(
 
     # Derive a stable rotation for every deform joint from rest->solved child
     # direction unless a direct/constraint rotation already exists.
-    children: dict[str, list[str]] = {jid: [] for jid in joint_by}
-    for joint in rig.joints:
-        if joint.parent_canonical_joint_id is not None:
-            children[joint.parent_canonical_joint_id].append(joint.canonical_joint_id)
+    if prepared_articulation is not None:
+        children=prepared_articulation.children
+    else:
+        children = {jid: [] for jid in joint_by}
+        for joint in rig.joints:
+            if joint.parent_canonical_joint_id is not None:
+                children[joint.parent_canonical_joint_id].append(joint.canonical_joint_id)
     solved_rows: list[SolvedJointTransformIRV1] = []
     for joint in rig.joints:
         jid = joint.canonical_joint_id
@@ -602,5 +691,5 @@ def deform_mesh_lbs_v1(
 __all__ = [
     "ControlTransformIRV1", "DeformedMeshIRV1", "MechanicsPoseIRV1",
     "SolvedJointTransformIRV1", "deform_mesh_lbs_v1", "solve_control_pose_v1",
-    "control_world_transforms_v1",
+    "control_world_transforms_v1", "PreparedArticulationGraphV1", "prepare_articulation_graph_v1",
 ]

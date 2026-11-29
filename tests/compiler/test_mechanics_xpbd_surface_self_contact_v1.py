@@ -226,3 +226,45 @@ def test_native_closest_edge_query_in_ordered_contact_projection(tmp_path):
         np.testing.assert_allclose(list(a.values()),list(b.values()),rtol=0.,atol=1e-12)
     assert calls and la.keys()==lb.keys()
     np.testing.assert_allclose(list(la.values()),list(lb.values()),rtol=0.,atol=1e-12)
+
+
+def test_native_triangle_contact_query_regions_and_ordered_projection(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from hashlib import sha256
+    from compiler.realsas_compiler_core.mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_self_contact_v1 import _closest_triangle
+    source=Path(__file__).resolve().parents[2]/"runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp"
+    library=tmp_path/"triangle.so"
+    subprocess.run(["g++","-std=c++17","-O2","-shared","-fPIC","-ffp-contract=off",
+        str(source),"-o",str(library)],check=True,capture_output=True)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=sha256(library.read_bytes()).hexdigest(),
+        enable_triangle_contact=True)
+    a,b,c=_v(0,0,0),_v(1,0,0),_v(0,1,0)
+    for p in (_v(-.1,-.2,.1),_v(1.2,-.1,.1),_v(-.1,1.2,.1),
+              _v(.5,-.2,.1),_v(-.2,.5,.1),_v(.8,.8,.1),_v(.2,.3,.1)):
+        x,w=_closest_triangle(p,a,b,c);y,z=kernel.closest_triangle(p,a,b,c)
+        np.testing.assert_allclose(y,x,atol=1e-12,rtol=0.)
+        np.testing.assert_allclose(z,w,atol=1e-12,rtol=0.)
+    with pytest.raises(QualificationError,match="DEGENERATE_MOVING_FACE"):
+        kernel.closest_triangle(a,a,a,c)
+    initial={"a":_v(-1,-1,0),"b":_v(1,-1,0),"c":_v(0,1,0),"p":_v(.1,0,.01)}
+    topology=prepare_surface_self_contact_topology_v1(
+        (("a","b","c"),),(("a","b",2.),("b","c",2.),("c","a",2.)))
+    mass={"a":0.,"b":.5,"c":.5,"p":1.}
+    ref={j:p.copy() for j,p in initial.items()};got={j:p.copy() for j,p in initial.items()}
+    lr={};lg={};calls=[]
+    def traced(*args):
+        calls.append(1)
+        return kernel.closest_triangle(*args)
+    for _ in range(3):
+        x=evaluate_surface_self_contacts_v1(ref,mass,topology,thickness=.05,
+            cell_size=1.,lambdas=lr,project=True)
+        y=evaluate_surface_self_contacts_v1(got,mass,topology,thickness=.05,
+            cell_size=1.,lambdas=lg,project=True,triangle_query=traced)
+        assert x.projections==y.projections and x.candidate_pairs==y.candidate_pairs
+        assert x.maximum_penetration==pytest.approx(y.maximum_penetration,abs=1e-12)
+        np.testing.assert_allclose(list(ref.values()),list(got.values()),atol=1e-12,rtol=0.)
+    assert calls and lr.keys()==lg.keys()
+    np.testing.assert_allclose(list(lr.values()),list(lg.values()),atol=1e-12,rtol=0.)
+    np.testing.assert_array_equal(got["a"],initial["a"])

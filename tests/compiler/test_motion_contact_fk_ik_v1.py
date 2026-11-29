@@ -59,3 +59,38 @@ def test_fk_contact_rejects_unreachable_target_and_declared_joint_limits():
     with pytest.raises(QualificationError,match="UNLIMITED_SPHERICAL_NONROOT"):
         correct_planted_anchor_fk_ik_v1(p,rig=limited,mechanics=mechanics,
             request=_request(_pin("E",[3.,0.,0.])))
+
+
+def test_single_axis_contact_ik_respects_rotated_canonical_hinge_and_absolute_limits():
+    rig,mechanics=_parents(2)
+    F=Rotation.from_euler("x",30.,degrees=True).as_matrix()
+    axis=F[:,2]
+    rig=replace(rig,local_frames=tuple(replace(f,basis=tuple(map(tuple,F)),
+        dof_labels=("RZ",),metadata={"rotation_limits_rad":{"RZ":[-.1,.4]}})
+        if f.canonical_joint_id=="H0" else f for f in rig.local_frames))
+    p=_stationary(rig,mechanics)
+    base=_pose(p,rig,mechanics,0.)
+    pivot=np.asarray(base["H0"].solved_P)
+    def goal(angle):
+        return pivot+Rotation.from_rotvec(axis*angle).apply(np.asarray(base["E"].solved_P)-pivot)
+    got=correct_planted_anchor_fk_ik_v1(p,rig=rig,mechanics=mechanics,
+        request=_request(_pin("E",goal(.25).tolist())))
+    report=got.metadata["contact_fk_ik_report"]
+    assert report["optimization_dof_count"]==1
+    hinge,=report["limited_hinge_controls"]
+    assert hinge["limits_rad"]==[-.1,.4]
+    np.testing.assert_allclose(hinge["axis_rest_object"],axis,atol=1e-10)
+    for t in (0.,.5,1.):
+        solved=_pose(got,rig,mechanics,t)
+        np.testing.assert_allclose(solved["E"].solved_P,goal(.25),atol=1e-7)
+        np.testing.assert_allclose(solved["H0"].rotation_basis,
+            Rotation.from_rotvec(axis*.25).as_matrix(),atol=1e-7)
+    with pytest.raises(QualificationError,match="CONTACT_TARGET_UNREACHABLE"):
+        correct_planted_anchor_fk_ik_v1(p,rig=rig,mechanics=mechanics,
+            request=_request(_pin("E",goal(.6).tolist())))
+    narrowed=replace(rig,local_frames=tuple(replace(f,
+        metadata={"rotation_limits_rad":{"RZ":[-.1,.1]}}) if f.canonical_joint_id=="H0" else f
+        for f in rig.local_frames))
+    with pytest.raises(QualificationError,match="HINGE_BASELINE_OR_REPLAY_LIMIT_DRIFT"):
+        correct_planted_anchor_fk_ik_v1(got,rig=narrowed,mechanics=mechanics,
+            request=_request(_pin("E",goal(.05).tolist())))

@@ -171,15 +171,17 @@ class SweptSelfRecoveryV1:
     accepted_fraction: float
     rejected_attempts: int
     certificate: SweptSelfGuardV1
+    moving_pins: bool = False
 
 
 def recover_linear_surface_sweep_v1(start,end,topology,*,dynamic_ids,clearance,max_pairs,
-                                    accept_endpoint,maximum_backtracks=6):
+                                    accept_endpoint,maximum_backtracks=6,allow_moving_pins=False):
     """Return a certified prefix candidate, without modifying caller arrays.
 
     Only self-contact uncertainty triggers a retry. Resource/domain errors
-    propagate. Pins must remain fixed, so the prefix is a physically valid
-    endpoint for the declared kinematic boundary. Endpoint callback must
+    propagate. With explicit moving-pin support, every retry retains the
+    prescribed pin endpoint and certifies the entire start-to-candidate
+    chord (not a prefix of the original full trajectory). Endpoint callback must
     requalify all non-sweep constraints before this candidate is accepted.
     This is displacement limiting, not collision impulse or TOI projection.
     """
@@ -188,7 +190,10 @@ def recover_linear_surface_sweep_v1(start,end,topology,*,dynamic_ids,clearance,m
         or len(set(dynamic_ids))!=len(dynamic_ids)):
         raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_DOMAIN_INVALID")
     dynamic=set(dynamic_ids)
-    if any(not np.array_equal(start[j],end[j]) for j in start if j not in dynamic):
+    if type(allow_moving_pins) is not bool:
+        raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_DOMAIN_INVALID")
+    moving=any(not np.array_equal(start[j],end[j]) for j in start if j not in dynamic)
+    if moving and not allow_moving_pins:
         raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_MOVING_PIN_UNSUPPORTED")
     for attempt in range(maximum_backtracks+1):
         fraction=2.**(-attempt)
@@ -201,5 +206,5 @@ def recover_linear_surface_sweep_v1(start,end,topology,*,dynamic_ids,clearance,m
             if not str(exc).startswith("XPBD_SELF_SWEEP_UNRESOLVED:"):raise
             continue
         if accept_endpoint(candidate):
-            return candidate,SweptSelfRecoveryV1(fraction,attempt,certificate)
+            return candidate,SweptSelfRecoveryV1(fraction,attempt,certificate,moving)
     raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_UNQUALIFIED")

@@ -31,7 +31,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     required={"policy","clip_id","display_name","root_control_id","legs","forward","up",
               "stride_distance","swing_height","duration_seconds","interval_count",
               "position_tolerance","maximum_rotation_correction_rad"}
-    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan","deformation_gate","deformation_optimization"} or request["policy"]!=POLICY:
+    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan","deformation_gate","deformation_optimization","foot_orientation_plan"} or request["policy"]!=POLICY:
         fail("REQUEST_DOMAIN")
     if any(type(request[k]) is not str or not request[k].strip() for k in ("clip_id","display_name","root_control_id")):
         fail("REQUEST_DOMAIN")
@@ -200,6 +200,12 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         request={"policy":IK_POLICY,"fk_control_ids":selected,"contacts":[],
             "trajectory_targets":targets,"position_tolerance":tol,"maximum_rotation_correction_rad":cap})
     ik=corrected.metadata["contact_fk_ik_report"]
+    foot_orientation_report=None
+    if "foot_orientation_plan" in request:
+        from .motion_walk_foot_orientation_v1 import apply_walk_foot_orientation_v1
+        corrected=apply_walk_foot_orientation_v1(corrected,seed=seed,rig=rig,mechanics=mechanics,
+            feet=feet,forward=forward,up=up,request=request["foot_orientation_plan"])
+        foot_orientation_report=corrected.metadata["foot_orientation_report"]
     if knee_plane_report is not None:
         candidate=mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
         prepared=prepare_control_motion_v2(candidate,rig=rig,mechanics=mechanics)
@@ -227,6 +233,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         "root_motion_authored":True,"foot_joint_center_targets_not_sole_contacts":True,
         "dynamic_balance_proven":False,"continuous_contact_proven":False,
         "automatic_anatomical_mapping_performed":False,"loop_seam_proven":False}
+    if foot_orientation_report is not None:report["foot_orientation_report"]=foot_orientation_report
     if root_height_report is not None:report["root_height_report"]=root_height_report
     if knee_plane_report is not None:
         report["knee_plane_report"]=knee_plane_report
@@ -278,6 +285,8 @@ def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
         "MOTION_CONTACT_FK_IK_CONTACT_TARGET_UNREACHABLE",
         "MOTION_CONTACT_FK_IK_SAMPLED_CONTACT_OR_POSE_DRIFT",
         "MOTION_DEFORMATION_SAMPLED_LIMIT",
+        "MOTION_WALK_FOOT_ORIENTATION_KEY_ROTATION_STEP_BOUND",
+        "MOTION_WALK_FOOT_ORIENTATION_SAMPLED_REPLAY_BOUND",
     )
     evidence=[];best=None
     for floor in floors:

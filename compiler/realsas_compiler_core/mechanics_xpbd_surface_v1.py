@@ -665,6 +665,7 @@ class PreparedXPBDSurfaceV1:
     vertex_address: Mapping[str,int]
     dynamic_indices: np.ndarray
     native_distance: tuple | None = None
+    native_area_rows: Any = None
 
 
 def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
@@ -713,7 +714,10 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
             raise QualificationError("XPBD_NATIVE_DISTANCE_KERNEL_DOMAIN")
         prepared=replace(prepared,native_distance=(native_distance_kernel,
             native_distance_kernel.prepare_rows(prepared.indexed_stretch_edges,prepared.stretch_coefficients),
-            native_distance_kernel.prepare_rows(prepared.indexed_bend_edges,prepared.bend_coefficients)))
+            native_distance_kernel.prepare_rows(prepared.indexed_bend_edges,prepared.bend_coefficients)),
+            native_area_rows=(native_distance_kernel.prepare_area_rows(prepared.indexed_faces,
+                domain.triangle_rest_areas,prepared.indexed_inverse_mass,policy.area_compliance/(h*h))
+                if native_distance_kernel.area_enabled else None))
     return prepared
 
 
@@ -918,6 +922,7 @@ def step_declared_xpbd_surface_v1(
         particle_primary=np.asarray([primary[j] for j in dynamic],dtype=np.float64)
         particle_before=np.empty_like(particle_velocity)
     native_distance_calls=0
+    native_area_calls=0
     swept_candidates=0
     swept_interval_visits=0
     swept_broadphase_visits=0
@@ -983,10 +988,14 @@ def step_declared_xpbd_surface_v1(
                         lambda_bend[index]=_distance_pair(constraint_positions,a,b,rest,
                             lambda_bend[index],policy.bend_compliance,h,prepared.indexed_inverse_mass,
                             coefficients=prepared.bend_coefficients[index])
-                for index,face in enumerate(prepared.indexed_faces):
-                    lambda_area[index]=_triangle_xpbd(constraint_positions,face,
-                        domain.triangle_rest_areas[index],lambda_area[index],policy.area_compliance,h,
-                        prepared.indexed_inverse_mass)
+                if prepared.native_area_rows is not None:
+                    prepared.native_distance[0].area_sweep(constraint_positions,lambda_area,prepared.native_area_rows)
+                    native_area_calls+=1
+                else:
+                    for index,face in enumerate(prepared.indexed_faces):
+                        lambda_area[index]=_triangle_xpbd(constraint_positions,face,
+                            domain.triangle_rest_areas[index],lambda_area[index],policy.area_compliance,h,
+                            prepared.indexed_inverse_mass)
             else:
                 for index,(a,b,rest) in enumerate(domain.stretch_edges):
                     lambda_stretch[index]=_distance_pair(
@@ -1318,6 +1327,8 @@ def step_declared_xpbd_surface_v1(
                 "native_distance_sweep_calls":native_distance_calls,
                 "native_distance_bitwise_parity_claimed":False}
                 if native_distance_calls else {}),
+            **({"native_area_sweep_calls":native_area_calls,"native_area_bitwise_parity_claimed":False}
+                if native_area_calls else {}),
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,

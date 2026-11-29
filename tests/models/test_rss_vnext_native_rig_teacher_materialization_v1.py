@@ -125,3 +125,77 @@ def test_nonuniform_bind_world_does_not_imply_nonrigid_pose_motion():
     assert out["bind_point_deviation"].max()>.09
     assert out["common_rigid_error"].max()>.06
     assert np.allclose(out["common_rigid_error"],out["common_affine_error"])
+
+
+def test_native_codec_binder_reads_exact_materialized_archives(tmp_path):
+    import json
+    from hashlib import sha256
+    from models.rss_vnext.native_codec_materialized_binding_v1 import (
+        load_native_codec_inputs_v1,native_skeleton_prefix_teacher_v1,
+        bind_materialized_native_codec_batch_v1)
+    from models.rss_vnext.training_engine import architecture_digest
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+    cfg=replace(RSSvNextConfig.tiny_for_test(),hybrid_scoped_fields_v3=True,
+        constructed_total_views=0,component_signed_field_enabled=False,
+        skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
+    model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim)).eval()
+    rig,rr=measure_native_rig_v1(**fixture())
+    v=np.array([[0,0,0],[.2,0,0],[0,.2,0]],np.float32)
+    f=np.array([[0,1,2]],np.int64)
+    b=np.array([[.25,.25,.5]],np.float32)
+    surface=dict(vertices=v,faces=f,face_layer_ids=np.array([-1],np.int64),
+        face_component_ids=np.array([0],np.int64),sample_face_ids=np.array([0],np.int64),
+        sample_barycentric=b,sample_xyz=(v[f]*b[:,:,None]).sum(1),
+        slr_numeric_known=np.array([False]),trainer_mask=np.array([False]),
+        native_vertex_skin_numeric_known=np.ones(3,bool),
+        native_palette_nodes=np.array([30,10,20],np.int64),
+        native_skin_palette_order=np.array([[.2,.8,0],[.6,.4,0],[1,0,0]],np.float32))
+    sr=dict(schema="BUSTED.NativeSurfaceTeacherMaterialization.v1",skin_state="NUMERIC_READY_AXIS_ORDER_HOLD",
+        teacher_admission=False,model_batch_bound=False)
+    def save(name,filename,arrays,report):
+        folder=tmp_path/name;folder.mkdir();archive=folder/filename
+        np.savez_compressed(archive,**arrays)
+        report=dict(report,native_receipt_sha256="b"*64,
+            frame={"canonical_from_reference_yup":np.eye(4).tolist()},
+            targets_sha256=sha256(archive.read_bytes()).hexdigest())
+        raw=json.dumps(report).encode();(folder/"REPORT.json").write_bytes(raw)
+        return folder,sha256(raw).hexdigest(),report["targets_sha256"]
+    sd,sh,sa=save("surface","NATIVE_SURFACE_TARGETS.npz",surface,sr)
+    rd,rh,ra=save("rig","NATIVE_RIG_TARGETS.npz",rig,rr)
+    schema=cfg.semantic_role_schema()
+    row=dict(admission_status="QUALIFIED_NATIVE_CODEC_MATERIALIZED_INPUTS",
+        dataset_manifest_sha256="a"*64,source_asset_sha256="c"*64,
+        source_qualification_key="synthetic",architecture_sha256=architecture_digest(cfg),
+        source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+        native_joint_frame_prefix_independently_verified=True,
+        native_skin_full_coverage_independently_verified=True,
+        source_slr_namespace_independently_verified=True,
+        role_schema_id=schema.schema_id,role_names=list(schema.roles),
+        source_geometry_as_encoder_input=False,native_receipt_sha256="b"*64,
+        surface_report_sha256=sh,surface_targets_sha256=sa,rig_report_sha256=rh,
+        rig_targets_sha256=ra,layer_namespace_sha256="d"*64)
+    args=dict(model=model,surface_directory=sd,rig_directory=rd,
+        review_key="review",manifest_sha256="a"*64,source_asset_sha256="c"*64,
+        source_qualification_key="synthetic")
+    with pytest.raises(ValueError,match="REVIEW_REQUIRED"):
+        load_native_codec_inputs_v1(registry={},**args)
+    inputs=load_native_codec_inputs_v1(registry={"review":row},**args)
+    assert inputs.native_node_ids==(10,20,30)
+    assert inputs.witness.face_layer_ids.tolist()==[-1]
+    assert torch.allclose(inputs.weights[0],torch.tensor([[.8,0,.2],[.4,0,.6],[0,0,1.]]))
+    prefix=native_skeleton_prefix_teacher_v1(inputs,admission_key="prefix")
+    assert prefix.skeleton_prefix_only
+    _,cam=target_canonical_and_six_cameras_v1(1)
+    with torch.no_grad():
+        state=model.encode_generated_multiview(torch.rand(1,2,4,16,16),None,
+            generated_rgba=torch.rand(1,6,4,16,16),generated_cameras=cam,
+            generated_normals=torch.zeros(1,6,3,16,16),
+            generation_checkpoint_sha256="e"*64,source_binding_sha256="f"*64)
+    batch=bind_materialized_native_codec_batch_v1(model=model,state=state,inputs=inputs,
+        source_binding_sha256="f"*64,admission_key="codec")
+    assert batch.topology_teacher_tokens is None
+    assert batch.native_face_witness is inputs.witness
+    assert torch.equal(batch.source_dense_weights,inputs.weights)
+    with (rd/"NATIVE_RIG_TARGETS.npz").open("ab") as fh:fh.write(b"drift")
+    with pytest.raises(ValueError,match="ARCHIVE_DRIFT"):
+        load_native_codec_inputs_v1(registry={"review":row},**args)

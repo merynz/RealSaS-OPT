@@ -128,3 +128,28 @@ M0/M*, signed scope when unknown, native shell slots, or a fabricated source
 camera. This is not a managed joint trainer or a checkpoint resume contract.
 Field admission still requires independently verified rights, canonical frame,
 distance targets and generator receipt; native candidates cannot self-promote.
+
+## Native scope evidence v4
+
+Private CPU operator preserves the selected face IDs, exact original indexed
+triangles, native shells and independent SLR candidates. Exact coincident
+oppositely traversed boundary edges in the same primitive with compatible
+skin support produce reversible seam candidates; unknown SLR is flagged,
+not made known. Connected scope candidates are diagnostics, not proof of
+manifoldness, signed volume, physical independence or automatic weld.
+All selected triangles remain present, even in ambiguous junctions.
+Three real-source replays verified 9,098/33,325/79,999 selected triangles
+and 5/1,662/11 scope candidates respectively. Native counts are 549/524/12,908.
+No asset bytes or identifying source records are published.
+
+On-demand sparse UDF queries use exact AABB lower bounds and exact
+triangle distances, preserve coincident distinct scopes, and never impose
+a per-character field count. Bounds are replayed from source triangles.
+Signed targets still require separate independently qualified volumes.
+The private cohort command is:
+```sh
+python -m tools.truth_foundry.native_scope_and_replay_batch_v4 \
+  "$NATIVE_ROOT" "$NATIVE_ROOT/TRAINER_GATE.json" "$PRIVATE_OUTPUT"
+```
+It reuses receipt-bound native samples, retains all HOLD reasons, and never
+changes original source files or raises trainer admission.

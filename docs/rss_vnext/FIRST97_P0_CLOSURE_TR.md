@@ -1,0 +1,42 @@
+# First97 — Main-first P0 Closure (2026-11-29)
+
+## Bağlayıcı karar / sonraki sohbet için başlangıç
+
+- Referans main: c0d52dfc4149a3dab97f89c37cd11ba8d805666e.
+- Aktif çalışma branch'i: rss-vnext-p0-closure. Yalnızca bu branch üzerinden P0 model/teacher/trainer işine devam et.
+- PR #742 (7c9f647e07481e06f38ee2733be575d631444db1) ve dayandığı #696 (b5cb7ef6029706048fb76e5a69369aa8bbe2931f) araştırma/arşiv kaynağıdır; bütün branch'i merge/cherry-pick etme. Gereken operatörü bağımlılıklarıyla inceleyip minimal olarak taşı. Yeni araştırma adayını production default yapma.
+- Main'deki Mechanics/Motion geliştirmeleri ve mevcut production architecture, graphics/SLR, curriculum, gradient routing, checkpoint/resume, source authority, compiler sözleşmeleri korunacak. Şimdilik başka Mechanics/Motion geliştirmesi yok.
+- 97 kaynak / 98 actor scope sabit corpus. Tek karakter pilotu yok. Ölçüm, hata sınıflandırma ve regresyon bütün corpus üzerinde; karaktere özgü model matematiği yok. Native truth tamamlanmadan 97/97 claim etme. Native completeness teacher admission değildir.
+- P0: kanıtlanmış temsil engeli, zorunlu objective bağlantısı veya gerçek execution uyumsuzluğu. Yeni attention, global-UDF-only, deneysel hybrid trainer, generated skeleton feedback, yeni taxonomy ve koordinat vocabulary varsayılan olarak alınmayacak. Modelin mevcut yetenekleri kaybedilmeyecek.
+- P0 değişiklikleri doğrulandığında yalnız bu branch main'e merge edilecek; corpus training ve product qualification ayrı kapılardır. CI ve gerçek çalışma kanıtı olmadan PASS verme. Actions toplu ve tasarruflu çalıştır.
+
+## İş sırası ve kabul kriteri
+
+| Sıra | Görev | Kabul kriteri | Durum |
+|---|---|---|---|
+| 01 | Main'i sabitle | Tek referans commit ve production config | Baseline sabit; config runtime doğrulaması bekliyor |
+| 02 | Native truth tamamla | 97 kaynak / 98 scope doğrulanmış receipt | Devam ediyor |
+| 03 | Corpus field census | 97 kaynağın gerçek field kapasitesi ve domain dağılımı | Bekliyor |
+| 04 | Component P0 düzeltmesi | Sessiz kırpma olmadan temsil ve masked supervision | Bekliyor |
+| 05 | M* P0 düzeltmesi | Native rig/skin loss'un extraction başarısına mahkûm olmaması | Bekliyor |
+| 06 | Teacher qualification | Alan bazlı, hash-bound geçerli hedefler | Bekliyor |
+| 07 | Factory ve batch binder | 97 kaynağın tamamında gerçek consumer kontrolü | Bekliyor |
+| 08 | A–D runtime denetimi | Uyumlu checkpoint ve generated conditioning | Bekliyor |
+| 09 | Production trainer | Mevcut E objective'lerinin ve gradient yönetiminin korunması | Bekliyor |
+| 10 | Gerçek eğitim | Forward, backward, optimizer, checkpoint ve inference | Bekliyor |
+
+## Minimal değişiklik sınırı ve teknik kanıt
+
+1. Component: contracts.py region_slots=32, component_conditioned_udf_v1.py teacher C<=64 ve OPEN/CLOSED zorunluluğu, native_component_source_court_v1.py complete bijection. Önce indexed shell != geometric scope != SLR != PART ayrımıyla corpus census. Mevcut bağımsız signed/unsigned decoder korunacak; unknown domain maskele, signed alanı yalnız doğrulanmış kapalı domain'de kullan. Kapasite/work budget HOLD açık raporlanır. AR+STOP sadece gerekliliği kanıtlanırsa. Var olan semantic slot mimarisini sebepsiz değiştirme. Dense C*R*Q matching maliyetini ölç; sparse/chunked çözümü gerekirse aktar.
+2. M*: main native_source_skin_field_v1.py ve mira_embedded_codec_source_training_v1.py zaten native indexed loss/codec destekliyor. product_axis_mira_seeded_training_v1.py native R3'ü M* context sonrasında çağırıyor. Mevcut control memory'nin mesh-optional yolunu incele. Native skeleton prefix / stationary FSQ / binder parçalarını seçici aktar; mesh-aware final refinement ve generated behavior objective'leri korunacak. Teacher rig/mesh'i scene input yapma. D/E phase ordering ve upstream stationarity kanıtla. M* başarısızlığında unrelated native objective'ler çalışabilmeli.
+3. Qualification: strict layered replay'i gerektiği yerde koru. Native geometry/skin/rig truth için independently qualified relaxed address replay; unknown SLR veya shared layer vertex geometry'yi otomatik reddetmemeli. Invalid skin maskeleri, original affine/pose, palette ve provenance korunur. Complete inventory yoksa absence/STOP teaching yok. No invented weights, labels, rights, sign or pose.
+4. Main production config: RSSvNextConfig.for_busted_product_v2() / make_broad_humanoid_config_v2 selects SURFACE_MEASURE_V1, JOINT_CHAIN_PART_V1, HUMANOID_RECIPROCAL_GEODESIC_V1, POINT_QUERY_CROSS_ATTENTION, ROLE_ADDRESSED_DYNAMIC_GRAPH_V2, QMAS_GEOMETRIC_GATE_V1, COMPONENT_SLR_V2 and independent signed component fields. Generic config defaults not production defaults. Pin exact config hash. Preserve humanoid_production_calibration_v1.py current weights; calibrate using measured gradients, not speculation.
+5. Teacher/runner: exact native receipts, independent qualification, source/generator binding, A canonical / B multiview / C shared scene / D FSQ / E five-stage curriculum. Existing profiles, checkpoint, optimizer, gradient audit, graphics, semantic, attachment and runtime integration preserved. Objective-family coverage and unknown reasons reported across all 97. No false training admission or claimed unseen generalization. Held-out independent evaluation later.
+
+## Safe research reuse
+
+The #742 source pin is a reference, not a new baseline. The field census/materializer tools import native_surface_scope_v4, native_field_audit_v3, native_teacher_replay_v3, component_distance_measure_v2 from stacked #696; those files are absent on baseline main. Do not copy isolated modules and declare closure. Inspect transitive dependency graph; move only needed offline measurement/qualification functions with regression tests. Keep private data and private paths out of repo. Preserve full historical standardization body in STANDARDIZATION_PROTOCOL_V220_TR.md with this plan taking precedence.
+
+## Next execution
+
+Complete/verify V4 and V4.1 native queue; read actual receipts across the full cohort, measure field inventory and per-objective validity, then implement P0 fixes based on observed failures on this branch. In parallel inspect dependencies and existing main runtime, but no broad model redesign. Progress UI should show source count, active stage, success/HOLD/error and persist detailed logs separately.

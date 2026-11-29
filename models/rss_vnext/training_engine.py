@@ -491,17 +491,8 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
-    from dataclasses import asdict
-    fields=asdict(cfg)
-    # The exact legacy coordinate vocabulary has the same tensor layout and
-    # semantics as the pre-policy config. The wider profile MUST hash apart.
-    if fields.get("axis_coordinate_policy")=="UNIT_256_V1":
-        fields.pop("axis_coordinate_policy")
-    value = json.dumps(
-        fields, sort_keys=True, separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("utf8")
-    return hashlib.sha256(value).hexdigest()
+    from .model_config_archive_v1 import _digest
+    return _digest(cfg)
 
 
 def source_surface_tensor_sha256(value: Tensor) -> str:

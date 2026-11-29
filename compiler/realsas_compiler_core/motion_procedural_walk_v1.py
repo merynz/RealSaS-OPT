@@ -18,7 +18,7 @@ from .control_motion_ir_v1 import (
 from .control_motion_runtime_v2 import sample_control_transforms_v2,prepare_control_motion_v2
 from .mechanics_control_solver_v1 import solve_control_pose_v1,prepare_articulation_graph_v1
 from .motion_contact_fk_ik_v1 import POLICY as IK_POLICY,correct_planted_anchor_fk_ik_v1
-from .walk_reach_envelope_v1 import plan_uniform_root_drop_v1
+from .walk_reach_envelope_v1 import plan_uniform_root_drop_v1,plan_fixed_seed_knee_targets_v1
 from .hashing import content_sha256
 from .types import QualificationError
 
@@ -30,7 +30,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
     required={"policy","clip_id","display_name","root_control_id","legs","forward","up",
               "stride_distance","swing_height","duration_seconds","interval_count",
               "position_tolerance","maximum_rotation_correction_rad"}
-    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan"} or request["policy"]!=POLICY:
+    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan"} or request["policy"]!=POLICY:
         fail("REQUEST_DOMAIN")
     if any(type(request[k]) is not str or not request[k].strip() for k in ("clip_id","display_name","root_control_id")):
         fail("REQUEST_DOMAIN")
@@ -56,6 +56,8 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
     forward=axis("forward");up=axis("up")
     if abs(forward@up)>1e-8:fail("AXIS_DOMAIN")
     if rig.constraints:fail("CONSTRAINED_RIG_UNSUPPORTED")
+    if "knee_plane_plan" in request and "root_height_plan" not in request:
+        fail("KNEE_PLANE_ROOT_HEIGHT_PLAN_REQUIRED")
     prepare_control_motion_v2(seed,rig=rig,mechanics=mechanics)
     graph=prepare_articulation_graph_v1(rig)
     controls={c.canonical_control_id:c for c in rig.controls}
@@ -154,6 +156,27 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
         root_drop=root_height_report["uniform_root_drop"]
         root_height_report["policy"]=config["policy"]
         root_height_report["seed_to_walk_transition_compiled"]=False
+    knee_plane_report=None
+    if "knee_plane_plan" in request:
+        config=request["knee_plane_plan"]
+        if (not isinstance(config,Mapping) or set(config)!={"policy","maximum_key_rotation_step_rad"}
+            or config["policy"]!="FIXED_SEED_KNEE_PLANE_V1"
+            or type(config["maximum_key_rotation_step_rad"]) not in (int,float)
+            or not math.isfinite(config["maximum_key_rotation_step_rad"])
+            or not 0.<config["maximum_key_rotation_step_rad"]<=math.pi):
+            fail("KNEE_PLANE_PLAN_DOMAIN")
+        rows=[]
+        for side,chain in enumerate(two_link_chains):
+            try:
+                knees,evidence=plan_fixed_seed_knee_targets_v1(points[side],
+                    hip_paths[side]-up*root_drop,targets[side]["world_positions"],forward)
+            except ValueError as exc:
+                fail(str(exc))
+            targets.append({"joint_id":chain[1],"world_positions":knees.tolist()})
+            rows.append({"knee_joint_id":chain[1],**evidence})
+        knee_plane_report={"policy":config["policy"],"legs":rows,
+            "maximum_allowed_key_rotation_step_rad":float(config["maximum_key_rotation_step_rad"]),
+            "continuous_twist_or_balance_proven":False}
     tracks=[]
     for cid,s in sorted(states.items()):
         keys=tuple(ControlMotionKeyProposalIRV1(t,
@@ -169,6 +192,24 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
         request={"policy":IK_POLICY,"fk_control_ids":selected,"contacts":[],
             "trajectory_targets":targets,"position_tolerance":tol,"maximum_rotation_correction_rad":cap})
     ik=corrected.metadata["contact_fk_ik_report"]
+    if knee_plane_report is not None:
+        candidate=mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
+        prepared=prepare_control_motion_v2(candidate,rig=rig,mechanics=mechanics)
+        previous=None;max_step=0.
+        for t in times:
+            q={s.canonical_control_id:np.asarray(s.rotation_quat_wxyz) for s in sample_control_transforms_v2(
+                candidate,rig=rig,mechanics=mechanics,time_seconds=t,prepared=prepared)}
+            if any(cid not in q for cid in selected):
+                fail("KNEE_PLANE_CONTROL_DOMAIN_DRIFT")
+            if previous is not None:
+                max_step=max(max_step,max(2.*math.acos(float(np.clip(abs(previous[cid]@q[cid]),0.,1.)))
+                    for cid in selected))
+            previous=q
+        if max_step>knee_plane_report["maximum_allowed_key_rotation_step_rad"]+1e-8:
+            fail(f"KNEE_PLANE_ROTATION_STEP_BOUND:{max_step:.9g}")
+        knee_plane_report["maximum_sampled_control_key_rotation_step_rad"]=max_step
+        knee_plane_report["maximum_sampled_combined_knee_and_foot_target_error"]=ik["maximum_sampled_goal_error_after"]
+
     report={"policy":POLICY,"seed_motion_lineage_hash":seed.motion_lineage_hash,
         "request_sha256":content_sha256(dict(request)),"ik_report_sha256":ik["report_sha256"],
         "foot_joint_ids":feet,"stride_distance":stride,"swing_height":lift,
@@ -179,6 +220,9 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
         "dynamic_balance_proven":False,"continuous_contact_proven":False,
         "automatic_anatomical_mapping_performed":False,"loop_seam_proven":False}
     if root_height_report is not None:report["root_height_report"]=root_height_report
+    if knee_plane_report is not None:
+        report["knee_plane_report"]=knee_plane_report
+        report["foot_error_bound_includes_knee_targets"]=True
     report["report_sha256"]=content_sha256(report)
     corrected=seal_control_motion_proposal_v1(replace(corrected,metadata={
         **corrected.metadata,"procedural_walk_report":report}))

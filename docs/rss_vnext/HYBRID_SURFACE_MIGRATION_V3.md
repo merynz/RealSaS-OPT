@@ -153,3 +153,24 @@ python -m tools.truth_foundry.native_scope_and_replay_batch_v4 \
 ```
 It reuses receipt-bound native samples, retains all HOLD reasons, and never
 changes original source files or raises trainer admission.
+
+## Global-only source bootstrap and literature closure
+
+Missing signed evidence is neither an OPEN label nor absence. The
+global-only loader keeps both scope presence values UNKNOWN and disables
+both scoped masks. It accepts only independently canonicalized, admitted
+query tensors; original native candidates do not self-admit.
+The private cohort operator also independently probes the stored global
+UDF against native triangles and records per-source numeric status.
+
+Existing model has role-addressed body alignment, label-aware auxiliary
+grounding, causal variable-chain AXIS, reciprocal hierarchical skin and
+native posed-surface objectives. Retain these; no extra mechanical ownership
+taxonomy. Direct predicted articulation-to-geometry decoder feedback is
+not yet implemented in this migration. Do not claim that a shared H alone
+proves that capability. First establish a field baseline; adding an
+unqualified second rig latent or leaking teacher skeleton tokens into
+geometry is not an accepted substitute. Full extraction, sparse student
+context proposal/association, joint AXIS/MIRA trainer migration and
+independent source admission are still outstanding. The new regression
+exercises the actual tiny model's field-only optimizer, not a product pass.

@@ -45,6 +45,20 @@ class HybridSurfaceTeacherV3:
     partition_complete: bool
     admission_key: str
 
+    @classmethod
+    def global_only_v4(cls,query_xyz:Tensor,global_udf:Tensor,global_mask:Tensor,*,admission_key:str):
+        """No signed qualification available: unknown is neither absent nor OPEN.
+        The caller must supply independently admitted canonical query tensors.
+        This constructor grants no source or training authority.
+        """
+        z=torch.zeros_like(global_udf)
+        m=torch.zeros_like(global_mask,dtype=torch.bool)
+        presence=torch.full((1,2),-1,dtype=torch.long,device=query_xyz.device)
+        out=cls(query_xyz,global_udf,global_mask,z,m,z.clone(),m.clone(),
+                presence,False,admission_key)
+        out.validate()
+        return out
+
     def validate(self):
         q = self.query_xyz
         if (q.ndim != 3 or q.shape[0] != 1 or q.shape[1] == 0 or q.shape[2] != 3
@@ -134,7 +148,7 @@ def hybrid_field_objective_v3(*,model,state,teacher,registry,source_asset_sha256
         canonical_frame_independently_verified=True,
         exact_distance_independently_verified=True,
         closed_solid_independently_verified=signed_present,
-        scope_presence_independently_verified=True,
+        scope_presence_independently_verified=bool((teacher.scope_presence>=0).any()),
         source_geometry_as_encoder_input=False,
         native_component_ids_as_model_inputs=False,
         generated_views_as_geometry_teacher=False,

@@ -80,3 +80,11 @@ def test_receipt_bound_field_bootstrap_gradients():
     state.generating_checkpoint_sha256="other"
     with pytest.raises(ValueError,match="BOOTSTRAP_STATE"):
         hybrid_field_objective_v3(**args)
+
+def test_global_only_teacher_does_not_fabricate_closed_or_open_scope():
+    t=teacher()
+    u=HybridSurfaceTeacherV3.global_only_v4(t.query_xyz,t.global_udf,t.global_mask,admission_key="unknown")
+    assert u.scope_presence.tolist()==[[-1,-1]]
+    assert not u.closed_mask.any() and not u.complement_mask.any()
+    assert not u.partition_complete
+    assert torch.equal(u.global_udf,t.global_udf)

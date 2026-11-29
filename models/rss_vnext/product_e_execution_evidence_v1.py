@@ -74,6 +74,19 @@ def measured_e_objectives_v1(result):
                 if type(count) is not int or count<=0:
                     raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NO_QUALIFIED_SUPPORT:"+prefix+name)
             supported(prefix+name,value)
+    prefix=getattr(result,"native_axis_prefix_loss",None)
+    prefix_parts=getattr(result,"native_axis_prefix_parts",None)
+    if prefix is not None:
+        if (not isinstance(prefix_parts,dict) or not prefix_parts
+            or not {"token_kind","coordinate","pointer_a_logits","frame"}.issubset(prefix_parts)
+            or "skin_code_logits" in prefix_parts
+            or getattr(result,"axis_training_conditioning","")!="NATIVE_PREFIX_EXISTING_MESH_OPTIONAL_MEMORY"):
+            raise ValueError("RSS_VNEXT_E_NATIVE_PREFIX_EVIDENCE_DRIFT")
+        add("native_axis_prefix_loss",prefix)
+        for key,value in prefix_parts.items():
+            add("native_axis_prefix."+key,value)
+    elif prefix_parts is not None:
+        raise ValueError("RSS_VNEXT_E_NATIVE_PREFIX_EVIDENCE_DRIFT")
     native=getattr(result,"product_native_r3_parts",None) or {}
     for key in ("native_authored_pose","native_semantic","native_component_part",
                 "chain_kl","probe_deformation","live_mstar_observation_coverage",

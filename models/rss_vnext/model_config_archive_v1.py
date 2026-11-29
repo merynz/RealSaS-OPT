@@ -21,9 +21,17 @@ SCHEMA = "RealSaS.RSSvNext.UnifiedModelConfigArtifact.v1"
 MAX_BYTES = 64 * 1024
 
 
+def canonical_architecture_payload_v1(cfg: RSSvNextConfig) -> dict:
+    """Exact default-only projection; keep the historical unit-vocabulary identity."""
+    payload=asdict(cfg)
+    if payload.get("axis_coordinate_policy")=="UNIT_256_V1":
+        payload.pop("axis_coordinate_policy")
+    return payload
+
+
 def _digest(cfg: RSSvNextConfig) -> str:
     return sha256(json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        canonical_architecture_payload_v1(cfg), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("utf8")).hexdigest()
 
 
@@ -65,7 +73,7 @@ def encode_rss_vnext_unified_model_config_v1(
         "schema": SCHEMA,
         "checkpoint_sha256": checkpoint_sha256,
         "unified_model_config_sha256": _digest(cfg),
-        "config": asdict(cfg),
+        "config": canonical_architecture_payload_v1(cfg),
         "product_authority": False,
     }
     raw = json.dumps(
@@ -111,13 +119,9 @@ def decode_rss_vnext_unified_model_config_v1(
     # bytes rather than mutating its checksum and falsely reporting drift.
     raw_cfg=payload["config"]
     # _load_config has already admitted exact historical key sets only.
-    legacy=type(raw_cfg) is dict and set(raw_cfg)!=set(asdict(cfg))
-    if legacy:
-        effective_digest=sha256(json.dumps(
-            raw_cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-        ).encode("utf8")).hexdigest()
-    else:
-        effective_digest=_digest(cfg)
+    effective_digest=sha256(json.dumps(
+        raw_cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf8")).hexdigest()
     if effective_digest != expected_config_sha256:
         raise RuntimeError("RSS_VNEXT_CONFIG_ARCHIVE_CONFIG_DIGEST_DRIFT")
     return cfg

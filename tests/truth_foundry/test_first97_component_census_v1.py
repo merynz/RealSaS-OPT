@@ -73,3 +73,17 @@ def test_sparse_candidate_exact_unsigned_no_signed_or_stop_authority():
         np.testing.assert_allclose(a["udf"][mask],expected,rtol=1e-6,atol=1e-7)
     with pytest.raises(ValueError,match="OUTPUT_BUDGET_HOLD"):
         measure_v1(v,scope,max_output_pairs=1)
+
+
+def test_scope_sign_candidates_require_both_sides_and_remain_unadmitted():
+    import numpy as np
+    from tools.truth_foundry.native_field_audit_v3 import signed_probe_candidate
+    v=np.array([[0.,0.,.4],[-.3,-.2,-.2],[.3,-.2,-.2],[0.,.3,-.2]])
+    f=np.array([[0,2,1],[0,3,2],[0,1,3],[1,2,3]])
+    out=signed_probe_candidate(v,f,max_faces=4,pair_budget=3)
+    valid=out["sdf_numeric_candidate"]
+    assert valid.any() and not out["trainer_mask"].any()
+    assert (out["sdf"][valid]<0).any() and (out["sdf"][valid]>0).any()
+    np.testing.assert_allclose(np.abs(out["sdf"][valid]),out["udf"][valid])
+    with pytest.raises(ValueError,match="CLOSED_VOLUME_REQUIRED"):
+        signed_probe_candidate(v,f[:1],max_faces=4)

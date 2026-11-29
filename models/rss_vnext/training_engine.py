@@ -95,7 +95,7 @@ from .training_seeded_tessa_v1 import _digest as seeded_source_tensor_digest_v1
 from .tessa_seeded_surface_v1 import tessa_seed_from_flexicubes_v1
 from .sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1, sparse_scope_field_objective_v1
 from .component_conditioned_udf_v1 import (
-    KIND_OPEN, SourceNativeComponentUDFFitV1,
+    KIND_CLOSED, KIND_OPEN, SourceNativeComponentUDFFitV1,
     source_native_component_udf_objective_v1,
 )
 from .native_face_layer_truth_v1 import tensor_sha256_v1 as native_tensor_sha256_v1

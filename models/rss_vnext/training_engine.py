@@ -490,8 +490,12 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
     from dataclasses import asdict
+    payload=asdict(cfg)
+    # Preserve legacy checkpoint digest when the new candidate ABI is OFF.
+    if not payload.get("hybrid_scoped_fields_v3",False):
+        payload.pop("hybrid_scoped_fields_v3",None)
     value = json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"),
+        payload, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf8")
     return hashlib.sha256(value).hexdigest()
@@ -606,6 +610,8 @@ class RSSvNextStructuralTrainer:
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
     ):
+        if model.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_HYBRID_PRODUCT_TRAINER_MIGRATION_NOT_ADMITTED")
         if not dataset_manifest_sha256 or len(dataset_manifest_sha256) != 64:
             raise ValueError("RSS_VNEXT_TRAIN_DATASET_MANIFEST_SHA_REQUIRED")
         try:

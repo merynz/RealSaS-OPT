@@ -727,9 +727,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.udf = nn.Linear(h, 1)  # global nearest-surface distance; NOT cloth-specific
         # One H(x), exchangeable native-component hypotheses. Distinct from
         # semantic role: covering/body can contain OPEN and CLOSED components.
-        self.component_udf = RSSvNextComponentConditionedUDFV1(
-            h,signed_enabled=cfg.component_signed_field_enabled,
-        )
+        if cfg.hybrid_scoped_fields_v3:
+            from .hybrid_surface_field_v3 import HybridSurfaceFieldHeadsV3
+            self.hybrid_fields_v3 = HybridSurfaceFieldHeadsV3(h)
+            self.component_udf = None
+        else:
+            self.hybrid_fields_v3 = None
+            self.component_udf = RSSvNextComponentConditionedUDFV1(
+                h,signed_enabled=cfg.component_signed_field_enabled,
+            )
         self.sign_logit = nn.Linear(h, 1)  # a proposal, not global-sign qualification
         self.semantic = nn.Linear(h, cfg.region_slots + 1)  # final = UNKNOWN
         self.semantic_structure = RSSvNextGenericRegionStructure(
@@ -1529,6 +1535,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             flexicubes_sparse_resolution=flexicubes_sparse_resolution,
         )
 
+    def query_hybrid_surface_fields_v3(self,state,xyz):
+        """Source-independent shared H; query points are evaluation addresses."""
+        if self.hybrid_fields_v3 is None:
+            raise ValueError("RSS_VNEXT_HYBRID_FIELD_ABI_REQUIRED")
+        local=self.iris.query(state.scene_triplanes,xyz)
+        # The scene-level presence head reads the same fixed model probe grid,
+        # never the distribution of teacher query points.
+        grid=self._query_grid.to(state.scene_triplanes).expand(xyz.shape[0],-1,-1)
+        scene_h=self.iris.query(state.scene_triplanes,grid)["H"]
+        return self.hybrid_fields_v3(local,self.udf,scene_h)
+
     def query_component_unsigned_distance(
         self,
         state: RSSvNextSceneState,
@@ -1860,6 +1877,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         Invalid/untrained topology remains ABSTAIN; never substitute a fake
         grid mesh to make the pipeline green.
         """
+        if self.cfg.hybrid_scoped_fields_v3:
+            raise RuntimeError("RSS_VNEXT_HYBRID_EXTRACTION_MIGRATION_NOT_ADMITTED")
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
         global_udf_mode=global_udf_research_depth is not None

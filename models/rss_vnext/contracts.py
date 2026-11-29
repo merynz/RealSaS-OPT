@@ -38,6 +38,7 @@ class RSSvNextConfig:
     query_grid_side: int = 8  # geometry probes, not source/teacher mesh vertices
     region_slots: int = 32   # anonymous region hypotheses; unknown explicitly represented
     component_signed_field_enabled: bool = False  # explicit independent CLOSED slot SDF ABI
+    hybrid_scoped_fields_v3: bool = False  # explicit hybrid candidate ABI; not product admission
     # Explicit renderer-trainable 2D/3D presentation roles, NOT morphology or rig.
     # Same four role order as RealSaS is the baseline; six requires six real
     # source-renderable role definitions and a new schema ID.
@@ -133,6 +134,8 @@ class RSSvNextConfig:
     def validate(self) -> None:
         self.iris.validate()
         self.tessa.validate()
+        if type(self.hybrid_scoped_fields_v3) is not bool or (self.hybrid_scoped_fields_v3 and self.component_signed_field_enabled):
+            raise ValueError("RSS_VNEXT_HYBRID_FIELD_LEGACY_SLOT_CONFLICT")
         if type(self.component_signed_field_enabled) is not bool:
             raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_FIELD_CONFIG")
         if self.typed_region_relation_policy not in (
@@ -325,6 +328,15 @@ class RSSvNextConfig:
         """
         from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
         return make_broad_humanoid_config_v2(cls())
+
+    @classmethod
+    def for_busted_hybrid_candidate_v3(cls) -> "RSSvNextConfig":
+        """Explicit migration candidate, no legacy product checkpoint resume."""
+        from dataclasses import replace
+        cfg=replace(cls.for_busted_product_v2(),component_signed_field_enabled=False,
+                    hybrid_scoped_fields_v3=True)
+        cfg.validate()
+        return cfg
 
     @classmethod
     def tiny_for_test(cls) -> "RSSvNextConfig":

@@ -23,7 +23,9 @@ class NativeDistanceRowsV1:
 
 
 class NativeDistanceKernelV1:
-    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False,enable_edge_contact=False):
+    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False,enable_edge_contact=False,enable_triangle_contact=False):
+        if type(enable_triangle_contact) is not bool:
+            raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_POLICY_DOMAIN")
         if type(enable_edge_contact) is not bool:
             raise QualificationError("XPBD_NATIVE_EDGE_CONTACT_POLICY_DOMAIN")
         if type(enable_particles) is not bool:
@@ -67,6 +69,36 @@ class NativeDistanceKernelV1:
                 raise QualificationError("XPBD_NATIVE_EDGE_CONTACT_ABI_DRIFT") from exc
             self._closest_edges.argtypes=[_D,_D]
             self._closest_edges.restype=ct.c_int
+
+        self._closest_triangle=None
+        if enable_triangle_contact:
+            try:self._closest_triangle=self._lib.rss_xpbd_closest_triangle_v1
+            except AttributeError as exc:
+                raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_ABI_DRIFT") from exc
+            self._closest_triangle.argtypes=[_D,_D]
+            self._closest_triangle.restype=ct.c_int
+
+    @property
+    def triangle_contact_enabled(self):
+        return self._closest_triangle is not None
+
+    def closest_triangle(self,p,a,b,c):
+        if self._closest_triangle is None:
+            raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_NOT_ENABLED")
+        points=np.asarray((p,a,b,c),dtype=np.float64,order="C")
+        if points.shape!=(4,3):
+            raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_BUFFER_DOMAIN")
+        result=np.empty(6,dtype=np.float64)
+        status=self._closest_triangle(points.ctypes.data_as(_D),result.ctypes.data_as(_D))
+        if status:
+            raise QualificationError({1:"XPBD_NATIVE_TRIANGLE_CONTACT_BUFFER_DOMAIN",
+                2:"XPBD_SELF_CONTACT_DEGENERATE_MOVING_FACE",
+                3:"XPBD_SELF_CONTACT_BARYCENTRIC_DEGENERATE",
+                4:"XPBD_SELF_CONTACT_NONFINITE"}.get(status,"XPBD_NATIVE_TRIANGLE_CONTACT_UNKNOWN_STATUS"))
+        if (not np.isfinite(result).all() or np.min(result[3:])< -1e-12
+            or abs(float(result[3:].sum())-1.)>1e-12):
+            raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_OUTPUT_DOMAIN")
+        return result[:3].copy(),tuple(map(float,result[3:]))
 
     @property
     def edge_contact_enabled(self):

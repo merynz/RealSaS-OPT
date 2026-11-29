@@ -270,7 +270,8 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal(tmp_pat
     assert result["native_slr_report"]==dict(admitted_samples=1,unknown_samples=1,masked_samples=1,student_mesh_required=False)
     assert "SLR_NATIVE" in result["gradient_owners"]
     with pytest.raises(ValueError,match="NATIVE_SLR_SAMPLE_DOMAIN"):
-        tr.step(replace(joint_batch,native_slr_teacher=replace(slr_t,sample_mask=torch.ones(2,dtype=torch.bool))))
+        tr.step(replace(joint_batch,scoped_teacher=bound,native_skin_teacher=native,
+            native_slr_teacher=replace(slr_t,sample_mask=torch.ones(2,dtype=torch.bool))))
     assert tr.global_step==1
     with archive.open("ab") as fh:fh.write(b"drift")
     with pytest.raises(ValueError,match="ARCHIVE_HASH_DRIFT"):

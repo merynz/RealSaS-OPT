@@ -666,6 +666,7 @@ class PreparedXPBDSurfaceV1:
     dynamic_indices: np.ndarray
     native_distance: tuple | None = None
     native_area_rows: Any = None
+    native_snapshot_rows: Any = None
 
 
 def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
@@ -718,6 +719,8 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
             native_area_rows=(native_distance_kernel.prepare_area_rows(prepared.indexed_faces,
                 domain.triangle_rest_areas,prepared.indexed_inverse_mass,policy.area_compliance/(h*h))
                 if native_distance_kernel.area_enabled else None))
+    if native_distance_kernel is not None and native_distance_kernel.snapshot_bvh_enabled and topology is not None:
+        prepared=replace(prepared,native_snapshot_rows=native_distance_kernel.prepare_snapshot_topology(domain.vertex_ids,topology))
     return prepared
 
 
@@ -948,6 +951,15 @@ def step_declared_xpbd_surface_v1(
         native_triangle_calls+=1
         return result
     if native_triangle_kernel is not None:edge_query_kw["triangle_query"]=native_triangle_query
+    native_snapshot_calls=0;native_snapshot_visits=0
+    if batch_particles and steps and prepared.native_snapshot_rows is not None:
+        def snapshot_query(positions,thickness,max_pairs):
+            nonlocal native_snapshot_calls,native_snapshot_visits
+            vt,ee,visits=prepared.native_distance[0].snapshot_pairs(positions,
+                prepared.native_snapshot_rows,thickness=thickness,max_pairs=max_pairs)
+            native_snapshot_calls+=1;native_snapshot_visits+=visits
+            return vt,ee
+        edge_query_kw["candidate_query"]=snapshot_query
     native_distance_calls=0
     native_area_calls=0
     swept_candidates=0
@@ -1369,6 +1381,9 @@ def step_declared_xpbd_surface_v1(
                 if native_particle_calls else {}),
             **({"native_edge_closest_calls":native_edge_calls} if native_edge_calls else {}),
             **({"native_triangle_closest_calls":native_triangle_calls} if native_triangle_calls else {}),
+            **({"native_snapshot_bvh_calls":native_snapshot_calls,"native_snapshot_bvh_total_visits":native_snapshot_visits,
+                "self_contact_candidate_policy":"SNAPSHOT_AABB_BVH_V1","grid_cell_limit_applies":False,
+                "grid_projection_parity_claimed":False} if native_snapshot_calls else {}),
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,

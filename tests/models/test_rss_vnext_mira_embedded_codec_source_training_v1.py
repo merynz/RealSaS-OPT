@@ -423,3 +423,62 @@ def test_stationary_d_cohort_coverage_split_and_codec_identity():
         run({"axis-a":a,"axis-b":b,"axis-d":row("d","TRAIN")})
     with pytest.raises(ValueError,match="COHORT_BINDING_DRIFT:a"):
         run({"axis-a":dict(a,mira_codec_state_sha256="0"*64),"axis-b":b})
+
+
+def test_hybrid_native_d_uses_same_premesh_memory_without_student_mesh_or_complete_slr(monkeypatch):
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    from models.rss_vnext.mira_embedded_codec_source_training_v1 import NATIVE_DOMAIN,NATIVE_TEACHER
+    from models.rss_vnext.stationary_d_fsq_teacher_export_v1 import derive_stationary_d_fsq_teacher_v1
+    cfg=replace(RSSvNextConfig.tiny_for_test(),hybrid_scoped_fields_v3=True,
+        constructed_total_views=0,component_signed_field_enabled=False,
+        skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
+    model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim)).eval()
+    for name,p in model.named_parameters():
+        p.requires_grad_(name.startswith(("mira.codec.vertex_encode.","mira.codec.joint_encode.",
+            "mira.codec.latent_head.","mira.spatial_decoder.")))
+    model.mira.codec.train();model.mira.spatial_decoder.train()
+    _,cam=target_canonical_and_six_cameras_v1(1)
+    with torch.no_grad():
+        state=model.encode_generated_multiview(torch.rand(1,2,4,16,16),None,
+            generated_rgba=torch.rand(1,6,4,16,16),generated_cameras=cam,
+            generated_normals=torch.zeros(1,6,3,16,16),
+            generation_checkpoint_sha256="a"*64,source_binding_sha256="b"*64)
+        structural=model._structural_memory(state,None)
+        memory,_=model.premesh_articulation_v1(state)
+    witness=NativeFaceLayerSamplesV1(
+        vertices=torch.tensor([[0.,0.,0.],[.3,0.,0.],[0.,.3,0.],[.3,.3,0.]]),
+        faces=torch.tensor([[0,1,2],[1,3,2]]),
+        face_layer_ids=torch.tensor([-1,1]),face_component_ids=torch.zeros(2,dtype=torch.long),
+        sample_face_ids=torch.tensor([0,1]),sample_barycentric=torch.tensor([[.2,.3,.5],[.2,.3,.5]]),
+        source_asset_sha256="d"*64,layer_namespace_sha256="e"*64)
+    seq=two_joints(cfg)
+    weights=torch.tensor([[[1.,0.],[.8,.2],[.2,.8],[0.,1.]]])
+    batch=RSSvNextEmbeddedMIRACodecBatchV1(
+        scene=state,structural_memory=structural,topology_teacher_tokens=None,
+        axis_teacher_sequence=seq,source_dense_weights=weights,source_binding_sha256="b"*64,
+        source_qualification_key="synthetic-native",admission_key="native",native_face_witness=witness)
+    digest=source_surface_tensor_sha256
+    row=dict(admission_status=NATIVE_TEACHER,dataset_manifest_sha256=DATASET,
+        source_qualification_key=batch.source_qualification_key,source_binding_sha256=batch.source_binding_sha256,
+        scene_generator_binding_sha256=state.generating_checkpoint_sha256,
+        source_asset_sha256=witness.source_asset_sha256,native_face_witness_sha256=witness.receipt_sha256(),
+        axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(seq),
+        source_dense_weights_sha256=digest(weights),source_rig_joint_reindex_proven=True,
+        full_source_weight_coverage=True,source_rights_independently_verified=True,
+        source_codec_domain=NATIVE_DOMAIN,scene_triplanes_sha256=digest(state.scene_triplanes),
+        structural_memory_sha256=digest(structural),premesh_axis_memory_sha256=digest(memory),
+        codec_source_encoder_pooling_abi=POOLING_ABI)
+    def forbidden(*args,**kwargs):raise AssertionError("student topology path used")
+    monkeypatch.setattr(model,"build_mesh_candidate",forbidden)
+    bad=_trainer(model,{"native":dict(row,premesh_axis_memory_sha256="0"*64)})
+    with pytest.raises(ValueError,match="PREMESH_MEMORY_DRIFT"):
+        bad.objective(batch)
+    trainer=_trainer(model,{"native":row})
+    out=trainer.train_step(batch)
+    assert trainer.native_indexed_domain and trainer.step==1
+    # Native D snapshot exports the existing stationary FSQ labels, not
+    # arbitrary zero placeholders or an inferred source skeleton.
+    final,receipt=derive_stationary_d_fsq_teacher_v1(trainer=trainer,batch=batch,d_handoff_sha256="f"*64)
+    assert receipt["domain"]==NATIVE_DOMAIN
+    assert receipt["teacher_sequence_sha256"]==axis_teacher_sequence_sha256_v6(final)
+    assert receipt["product_skin_qualified"] is False

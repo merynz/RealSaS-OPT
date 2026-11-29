@@ -50,7 +50,9 @@ from .mechanics_xpbd_surface_self_contact_v1 import (
     evaluate_surface_self_contacts_v1,
 )
 from .mechanics_xpbd_contact_friction_v1 import apply_xpbd_coulomb_friction_v1
-from .mechanics_xpbd_surface_swept_guard_v1 import certify_linear_surface_sweep_v1
+from .mechanics_xpbd_surface_swept_guard_v1 import (
+    certify_linear_surface_sweep_v1,recover_linear_surface_sweep_v1,
+)
 from .mechanics_xpbd_body_mesh_contact_v1 import (
     XPBDBodyMeshColliderV1,
     qualify_xpbd_body_mesh_colliders_v1,
@@ -121,6 +123,7 @@ class XPBDSurfacePolicyV1:
     joint_spheres: tuple[XPBDSurfaceJointSphereColliderV1, ...] = field(default=(), kw_only=True)
     self_collision_thickness: float = field(default=0.0, kw_only=True)
     self_collision_swept_guard: bool = field(default=False, kw_only=True)
+    self_collision_swept_recovery: bool = field(default=False, kw_only=True)
     self_collision_compliance: float = field(default=0.0, kw_only=True)
     max_self_collision_pairs: int = field(default=16384, kw_only=True)
     max_self_collision_cells: int = field(default=200000, kw_only=True)
@@ -394,6 +397,11 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
     _scalar(policy.self_collision_thickness,"XPBD_SELF_CONTACT_THICKNESS_INVALID",hi=100.)
     if type(policy.self_collision_swept_guard) is not bool or (policy.self_collision_swept_guard and policy.self_collision_thickness<=0.):
         raise QualificationError("XPBD_SELF_SWEEP_POLICY_INVALID")
+    if (type(policy.self_collision_swept_recovery) is not bool
+        or (policy.self_collision_swept_recovery and (not policy.self_collision_swept_guard
+            or policy.planes or policy.spheres or policy.joint_spheres or policy.body_mesh_colliders
+            or policy.self_collision_thickness<=policy.max_contact_penetration))):
+        raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_POLICY_INVALID")
     _scalar(policy.self_collision_compliance,"XPBD_SELF_CONTACT_COMPLIANCE_INVALID",hi=10.)
     if (type(policy.max_self_collision_pairs) is not int
             or not 1<=policy.max_self_collision_pairs<=32768
@@ -457,6 +465,7 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
     # Preserve historical policy/state signatures when the guard is disabled.
     payload=asdict(policy)
     if not policy.self_collision_swept_guard:payload.pop("self_collision_swept_guard")
+    if not policy.self_collision_swept_recovery:payload.pop("self_collision_swept_recovery")
     return content_sha256(payload)
 
 
@@ -851,6 +860,8 @@ def step_declared_xpbd_surface_v1(
     swept_candidates=0
     swept_interval_visits=0
     swept_broadphase_visits=0
+    recovery_attempts=0
+    recovery_min_fraction=1.
     for sub in range(steps):
         sweep_start={j:p.copy() for j,p in pos.items()} if policy.self_collision_swept_guard else None
         fraction=(sub+1)/steps
@@ -1042,8 +1053,31 @@ def step_declared_xpbd_surface_v1(
             )
             body_contact_unresolved_sweeps+=body_final.unresolved_sweeps
         if sweep_start is not None:
-            sweep=certify_linear_surface_sweep_v1(sweep_start,pos,self_topology,
-                max_pairs=policy.max_self_collision_pairs)
+            if policy.self_collision_swept_recovery:
+                # Recovery is deliberately restricted to self-only surfaces
+                # with fixed pins. Requalify stretch, area and discrete contact
+                # after EVERY candidate displacement change, before velocity.
+                def endpoint_ok(candidate):
+                    stretch=max((abs(float(np.linalg.norm(candidate[a]-candidate[b]))-rest)/rest
+                        for a,b,rest in domain.stretch_edges),default=0.)
+                    area=max((abs(_triangle_area(*(candidate[v] for v in f))-A)/A
+                        for f,A in zip(domain.selected_faces,domain.triangle_rest_areas)),default=0.)
+                    if (stretch>policy.max_stretch_relative_error or area>policy.max_area_relative_error):
+                        return False
+                    diagnostic=evaluate_surface_self_contacts_v1(candidate,mass,self_topology,
+                        thickness=policy.self_collision_thickness,cell_size=self_cell_size,
+                        max_pairs=policy.max_self_collision_pairs,max_cells=policy.max_self_collision_cells,
+                        project=False)
+                    return diagnostic.maximum_penetration<=policy.max_contact_penetration
+                pos,recovery=recover_linear_surface_sweep_v1(sweep_start,pos,self_topology,
+                    dynamic_ids=dynamic,clearance=policy.self_collision_thickness-policy.max_contact_penetration,
+                    max_pairs=policy.max_self_collision_pairs,accept_endpoint=endpoint_ok)
+                sweep=recovery.certificate
+                recovery_attempts+=recovery.rejected_attempts
+                recovery_min_fraction=min(recovery_min_fraction,recovery.accepted_fraction)
+            else:
+                sweep=certify_linear_surface_sweep_v1(sweep_start,pos,self_topology,
+                    max_pairs=policy.max_self_collision_pairs)
             swept_candidates+=sweep.candidate_pairs
             swept_interval_visits+=sweep.interval_visits
             swept_broadphase_visits+=sweep.broadphase_visits
@@ -1186,6 +1220,12 @@ def step_declared_xpbd_surface_v1(
                 "self_contact_continuous_projection_performed":False,
                 "self_contact_internal_iteration_trajectory_certified":False}
                 if policy.self_collision_swept_guard else {}),
+            **({"self_contact_swept_recovery_enabled":True,
+                "self_contact_swept_recovery_rejected_attempts":recovery_attempts,
+                "self_contact_swept_recovery_minimum_fraction":recovery_min_fraction,
+                "self_contact_linear_clearance_lower_bound":policy.self_collision_thickness-policy.max_contact_penetration,
+                "self_contact_impulse_recovery_performed":False}
+                if policy.self_collision_swept_recovery else {}),
             "self_contact_vertex_triangle_and_edge_edge_enabled":bool(self_topology),
             "self_contact_projections":self_contact_projections,
             "self_contact_max_candidate_pairs":self_contact_max_candidates,

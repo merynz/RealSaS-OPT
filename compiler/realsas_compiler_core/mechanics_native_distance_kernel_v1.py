@@ -101,4 +101,4 @@ class NativeDistanceKernelV1:
         if result:
             code={1:"BUFFER_DOMAIN",2:kind+"_COLLAPSED",3:"FIXED_CONSTRAINT_CONFLICT",
                   4:"NONFINITE_STEP"}.get(result,"UNKNOWN_STATUS")
-            raise QualificationError("XPBD_NATIVE_"+kind+"_"+code if result!=2 else "XPBD_NATIVE_"+code)
+            raise QualificationError("XPBD_NATIVE_"+kind+"_"+code)

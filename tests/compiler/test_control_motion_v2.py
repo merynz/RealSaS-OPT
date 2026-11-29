@@ -455,6 +455,35 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
         edge=abs(.11-drop)
         return {"maximum_edge_relative_change":edge,"maximum_frame_edge_p95":edge,
             "minimum_area_ratio":1.,"maximum_area_ratio":1.,"report_sha256":"a"*64}
+    # Exercise the actual deformation consumer on a canonical-addressed
+    # mixed-weight triangle before replacing it with a controlled oracle.
+    from compiler.realsas_compiler_core.canonical_skin_ir_v2 import CanonicalSkinRowIRV2
+    from tests.compiler.test_mechanics_xpbd_product_bridge_v1 import _editor_bundle
+    fixture,_,_=_editor_bundle()
+    vids=("DV0","DV1","DV2")
+    points=((-0.2,-.2,.1),(-.12,-.4,.2),(-.28,-.5,.15))
+    mesh=replace(fixture.mesh,mesh_lineage_hash=rig.mesh_lineage_hash,
+        vertices=tuple(replace(fixture.mesh.vertices[0],canonical_mesh_vertex_id=v,
+            source_candidate_vertex_id=v,P=p) for v,p in zip(vids,points)),
+        faces=(vids,),edges=((vids[0],vids[1]),(vids[1],vids[2]),(vids[0],vids[2])))
+    skin=replace(fixture.skin,mesh_lineage_hash=rig.mesh_lineage_hash,
+        deform_structure_hash=rig.deform_structure_hash,skin_lineage_hash=mech.skin_lineage_hash,
+        rows=tuple(CanonicalSkinRowIRV2(v,(("L:hip",1.-w),("L:knee",w)),v)
+            for v,w in zip(vids,(.05,.1,.15))))
+    actual_request={**knee_request,"deformation_gate":{
+        "policy":gate_module.POLICY,"maximum_edge_relative_change":10.,
+        "maximum_frame_edge_p95":10.,"minimum_area_ratio":.001,"maximum_area_ratio":10.},
+        "deformation_optimization":{"policy":DEFORMATION_SEARCH_POLICY,
+            "minimum_drop_candidates":[0.,.08]}}
+    actual_proposal,actual_motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request=actual_request,mesh=mesh,skin=skin)
+    actual_selection=actual_proposal.metadata["deformation_optimization_report"]
+    passed=[r for r in actual_selection["candidate_evidence"] if r["status"]=="PASS"]
+    assert len(passed)==2
+    assert actual_selection["selected_minimum_drop"]==min(passed,key=lambda r:r["score"])["minimum_drop"]
+    actual_gate=gate_module.evaluate_motion_deformation_v1(actual_motion,mesh=mesh,rig=rig,
+        skin=skin,mechanics=mech,request=actual_request["deformation_gate"])
+    assert actual_gate["maximum_edge_relative_change"]==pytest.approx(min(passed,key=lambda r:r["score"])["score"][0])
     monkeypatch.setattr(gate_module,"evaluate_motion_deformation_v1",controlled_gate)
     search={**knee_request,"deformation_gate":{"policy":gate_module.POLICY},
         "deformation_optimization":{"policy":DEFORMATION_SEARCH_POLICY,

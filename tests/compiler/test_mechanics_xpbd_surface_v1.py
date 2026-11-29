@@ -586,8 +586,8 @@ def test_contiguous_particle_storage_owns_one_buffer_and_isolates_address_reads(
     with pytest.raises(ValueError):prepared.dynamic_indices.setflags(write=True)
 
 
-@pytest.mark.parametrize("enable_area",[False,True])
-def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_path,enable_area):
+@pytest.mark.parametrize("enable_area,enable_particles",[(False,False),(True,False),(True,True)])
+def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_path,enable_area,enable_particles):
     import subprocess
     from pathlib import Path
     from hashlib import sha256
@@ -600,7 +600,7 @@ def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_p
     digest=sha256(library.read_bytes()).hexdigest()
     with pytest.raises(QualificationError,match="LIBRARY_HASH_DRIFT"):
         NativeDistanceKernelV1(library,expected_sha256="0"*64)
-    kernel=NativeDistanceKernelV1(library,expected_sha256=digest,enable_area=enable_area)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=digest,enable_area=enable_area,enable_particles=enable_particles)
     parents,domain,policy,primary=_setup(gravity_xyz=(.1,-.3,.2),
         stretch_compliance=.0001,bend_compliance=.0003,area_compliance=.0002)
     reference=surface.prepare_xpbd_surface_v1(domain,policy)
@@ -617,6 +617,7 @@ def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_p
         assert y.metadata["native_distance_sweep_calls"]==2*y.substeps*policy.iterations
         assert y.metadata["native_distance_bitwise_parity_claimed"] is False
         assert y.metadata.get("native_area_sweep_calls",0)==(y.substeps*policy.iterations if enable_area else 0)
+        assert y.metadata.get("native_particle_phase_calls",0)==(y.substeps*(2+policy.iterations) if enable_particles else 0)
         a=x.state;b=y.state
     rows=kernel.prepare_rows(((0,1,1.),),((1.,1.,0.,2.),))
     with pytest.raises(QualificationError,match="DISTANCE_COLLAPSED"):
@@ -639,3 +640,30 @@ def test_native_distance_kernel_actual_surface_replay_and_failure_boundary(tmp_p
     else:
         with pytest.raises(QualificationError,match="AREA_NOT_ENABLED"):
             kernel.area_sweep(np.zeros((3,3)),np.zeros(1),triangle)
+
+
+    if enable_particles:
+        xyz=np.array([[0.,1.,0.],[1.,0.,0.],[2.,0.,0.]])
+        indices=np.array([2,0],dtype=np.int64)
+        before=np.empty((2,3));velocity=np.ones((2,3));primary=xyz[indices].copy()
+        lam=np.zeros((2,3));mass=np.full((2,1),1.);den=np.full((2,1),1.25)
+        gravity=np.array([0.,-.3,0.]);h=.1;damping=.9;alpha=.25
+        old=xyz.copy()
+        def call(phase,ids=indices):
+            kernel.particle_phase(phase,xyz,ids,before,velocity,primary,lam,mass,den,
+                gravity,h=h,damping=damping,alpha=alpha)
+        call(0)
+        np.testing.assert_array_equal(before,old[indices])
+        predicted=before+h*damping*velocity+h*h*gravity
+        np.testing.assert_allclose(xyz[indices],predicted,atol=1e-14,rtol=0.)
+        delta=-(predicted-primary)/den
+        call(1)
+        np.testing.assert_allclose(xyz[indices],predicted+mass*delta,atol=1e-14,rtol=0.)
+        np.testing.assert_allclose(lam,delta,atol=1e-14,rtol=0.)
+        call(2)
+        np.testing.assert_allclose(velocity,(xyz[indices]-before)/h,atol=1e-14,rtol=0.)
+        np.testing.assert_array_equal(xyz[1],old[1])
+        untouched=xyz.copy()
+        with pytest.raises(QualificationError,match="PARTICLE_BUFFER_DOMAIN"):
+            call(0,np.array([0,0],dtype=np.int64))
+        np.testing.assert_array_equal(xyz,untouched)

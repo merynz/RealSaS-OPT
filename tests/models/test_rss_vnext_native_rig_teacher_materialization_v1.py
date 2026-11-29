@@ -71,6 +71,7 @@ def test_independent_archive_binders_preserve_unknown_slr_and_palette(tmp_path):
     from models.rss_vnext.native_codec_materialized_binding_v1 import (
         load_native_codec_inputs_v1, bind_materialized_native_codec_batch_v1,
         SCHEMA as CODEC_SCHEMA, ADMISSION as CODEC_ADMISSION,
+        PARTIAL_ARCHIVE_SCHEMA,PARTIAL_ARCHIVE_ADMISSION,load_materialized_native_partial_r3_v1,
     )
     from models.rss_vnext.training_engine import architecture_digest,axis_teacher_sequence_sha256_v6
     from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
@@ -140,6 +141,55 @@ def test_independent_archive_binders_preserve_unknown_slr_and_palette(tmp_path):
     assert batch.topology_teacher_tokens is None
     assert batch.native_face_witness is bound.witness
     assert torch.equal(batch.source_dense_weights,bound.weights)
+    # Same canonical rig, separate partial archive and independent R3 review.
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1,tensor_sha256_v1
+    from models.rss_vnext.native_source_skin_field_v1 import (
+        SourceNativeR3SkinFieldTeacherV1,SCHEMA as R3_SCHEMA,ADMISSION as R3_ADMISSION,
+    )
+    pv=np.concatenate((v,np.array([[.2,.2,0]],np.float32)))
+    pf=np.array([[0,1,2],[1,3,2]],np.int64)
+    pb=np.repeat(b,2,axis=0)
+    ps={**surface,"vertices":pv,"faces":pf,"face_layer_ids":np.array([-1,-1],np.int64),
+        "face_component_ids":np.array([0,0],np.int64),"sample_face_ids":np.array([0,1],np.int64),
+        "sample_barycentric":pb,"sample_xyz":(pv[pf]*pb[:,:,None]).sum(1),
+        "slr_numeric_known":np.array([False,False]),"trainer_mask":np.zeros(2,bool),
+        "native_vertex_skin_numeric_known":np.array([True,True,True,False]),
+        "skin_numeric_known":np.array([True,False]),
+        "native_skin_palette_order":np.concatenate((surface["native_skin_palette_order"],np.zeros((1,3),np.float32)))}
+    pd,ph,pa=save("partial","NATIVE_SURFACE_TARGETS.npz",ps,
+        dict(sr,skin_state="INCOMPLETE_VERTEX_SKIN_HOLD"))
+    prow=dict(crow,schema=PARTIAL_ARCHIVE_SCHEMA,admission_status=PARTIAL_ARCHIVE_ADMISSION,
+        native_skin_partial_support_independently_verified=True,
+        surface_report_sha256=ph,surface_targets_sha256=pa)
+    prow.pop("native_skin_full_coverage_independently_verified")
+    witness=NativeFaceLayerSamplesV1(**{k:torch.from_numpy(ps[k]) for k in (
+        "vertices","faces","face_layer_ids","face_component_ids","sample_face_ids","sample_barycentric")},
+        source_asset_sha256="c"*64,layer_namespace_sha256="d"*64)
+    teacher=SourceNativeR3SkinFieldTeacherV1(source_face_witness=witness,
+        native_skin=torch.from_numpy(ps["native_skin_palette_order"][:,[1,2,0]].copy()),
+        source_qualification_key="synthetic",axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(inputs.sequence),
+        native_skin_joint_order_sha256=tensor_sha256_v1(torch.tensor(inputs.native_node_ids,dtype=torch.long)),
+        sample_mask=torch.tensor([True,False]),native_vertex_skin_mask=torch.tensor([True,True,True,False]))
+    r3=dict(schema=R3_SCHEMA,admission_status=R3_ADMISSION,dataset_manifest_sha256="a"*64,
+        source_asset_sha256="c"*64,source_face_witness_sha256=witness.receipt_sha256(),
+        teacher_receipt_sha256=teacher.receipt_sha256(),native_skin_sha256=tensor_sha256_v1(teacher.native_skin),
+        axis_teacher_sequence_sha256=teacher.axis_teacher_sequence_sha256,
+        native_skin_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+        native_vertex_skin_mask_sha256=tensor_sha256_v1(teacher.native_vertex_skin_mask),
+        native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1",
+        source_geometry_rig_skin_share_original_asset_identity=True,
+        source_surface_barycentric_is_native_not_student_nearest=True,
+        source_skin_visible_only_to_loss=True,rights_source_qualified=True)
+    pargs=dict(args,surface_directory=pd,review_key="partial")
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        load_materialized_native_partial_r3_v1(registry={"partial":prow},**pargs)
+    loaded=load_materialized_native_partial_r3_v1(
+        registry={"partial":prow,"synthetic:native_r3":r3},**pargs)
+    assert loaded.receipt_sha256()==teacher.receipt_sha256()
+    assert loaded.sample_mask.tolist()==[True,False]
+    assert loaded.native_skin[-1].sum()==0
+    with pytest.raises(ValueError,match="REVIEW_REQUIRED"):
+        load_native_codec_inputs_v1(registry={"partial":prow},**pargs)
     with (rd/"NATIVE_RIG_TARGETS.npz").open("ab") as fh:fh.write(b"drift")
     with pytest.raises(ValueError,match="ARCHIVE_DRIFT"):
         load_native_rig_inputs_v1(registry={"rig":rrow},**rargs)

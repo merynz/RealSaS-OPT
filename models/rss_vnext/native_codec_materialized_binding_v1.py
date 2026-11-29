@@ -17,6 +17,8 @@ from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
 
 SCHEMA="RealSaS.RSSvNext.NativeCodecMaterializedInputs.v1"
 ADMISSION="QUALIFIED_NATIVE_CODEC_MATERIALIZED_INPUTS"
+PARTIAL_ARCHIVE_SCHEMA="RealSaS.RSSvNext.NativePartialSkinMaterializedInputs.v1"
+PARTIAL_ARCHIVE_ADMISSION="QUALIFIED_NATIVE_PARTIAL_SKIN_MATERIALIZED_INPUTS"
 
 
 @dataclass(frozen=True)
@@ -30,8 +32,10 @@ def _hex(x):
     return type(x) is str and len(x)==64 and all(c in "0123456789abcdef" for c in x)
 
 
-def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_key,
-                               manifest_sha256,device="cpu"):
+def _load_native_skin_archive_v1(*,model,rig,surface_directory,registry,review_key,
+                                 manifest_sha256,device,partial):
+    """Common source archive replay; no teacher issuance."""
+
     from .training_engine import architecture_digest,axis_teacher_sequence_sha256_v6
     from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
     if (not isinstance(rig,NativeRigInputsV1) or not _hex(manifest_sha256)
@@ -40,7 +44,8 @@ def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_ke
         raise ValueError("NATIVE_CODEC_MATERIALIZED_POLICY")
     schema=model.cfg.semantic_role_schema()
     row=registry.get(review_key)
-    expected=dict(schema=SCHEMA,admission_status=ADMISSION,
+    expected=dict(schema=PARTIAL_ARCHIVE_SCHEMA if partial else SCHEMA,
+        admission_status=PARTIAL_ARCHIVE_ADMISSION if partial else ADMISSION,
         dataset_manifest_sha256=manifest_sha256,
         source_asset_sha256=rig.source_asset_sha256,
         source_qualification_key=rig.source_qualification_key,
@@ -50,10 +55,13 @@ def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_ke
         axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(rig.sequence),
         source_rights_independently_verified=True,
         canonical_frame_independently_verified=True,
-        native_skin_full_coverage_independently_verified=True,
         source_slr_namespace_independently_verified=True,
         role_schema_id=schema.schema_id,role_names=list(schema.roles),
         source_geometry_as_encoder_input=False)
+    if partial:
+        expected["native_skin_partial_support_independently_verified"]=True
+    else:
+        expected["native_skin_full_coverage_independently_verified"]=True
     if (not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items())
         or any(not _hex(row.get(k)) for k in (
             "surface_report_sha256","surface_targets_sha256","layer_namespace_sha256"))):
@@ -71,7 +79,8 @@ def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_ke
     if (any(report.get(k)!=v for k,v in checks.items())
         or frame_digest_v1(report)!=rig.canonical_frame_sha256):
         raise ValueError("NATIVE_CODEC_MATERIALIZED_REPORT_DOMAIN")
-    if report.get("skin_state")!="NUMERIC_READY_AXIS_ORDER_HOLD":
+    required_state="INCOMPLETE_VERTEX_SKIN_HOLD" if partial else "NUMERIC_READY_AXIS_ORDER_HOLD"
+    if report.get("skin_state")!=required_state:
         raise ValueError("NATIVE_CODEC_MATERIALIZED_FULL_SKIN_HOLD")
     with (root/"NATIVE_SURFACE_TARGETS.npz").open("rb") as stream:
         if file_digest(stream,"sha256").hexdigest()!=row["surface_targets_sha256"]:
@@ -102,9 +111,10 @@ def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_ke
         or set(map(int,palette))!=set(rig.native_node_ids)
         or skin.dtype!=np.float32 or skin.shape!=(len(witness.vertices),len(palette))
         or not np.isfinite(skin).all() or (skin<0).any()
-        or not np.allclose(skin.sum(1),1.,atol=1e-6,rtol=0)
         or support.dtype!=np.bool_ or support.shape!=(len(witness.vertices),)
-        or not support.all()):
+        or not support.any()
+        or (partial and support.all()) or (not partial and not support.all())
+        or not np.array_equal(support,np.isclose(skin.sum(1),1.,atol=1e-6,rtol=0))):
         raise ValueError("NATIVE_CODEC_MATERIALIZED_SKIN_ADDRESS_HOLD")
     qualify_humanoid_skin_capacity_v1(vertex_count=len(witness.vertices),
                                      joint_count=len(palette))
@@ -112,7 +122,56 @@ def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_ke
     weights=torch.from_numpy(skin[:,[lookup[node] for node in rig.native_node_ids]].copy()).to(device)[None]
     if rig.sequence.kind_ids.device!=weights.device:
         raise ValueError("NATIVE_CODEC_MATERIALIZED_DEVICE_DRIFT")
+    vertex_mask=torch.from_numpy(support.copy()).to(device)
+    sample_mask=None
+    if partial:
+        # Numeric support is not independently qualified by this function.
+        # Require exact archive support replay; use conservative full corners
+        # for the joint skin / chain / deformation loss domain.
+        triangles=witness.faces[witness.sample_face_ids]
+        sample_known=arrays["skin_numeric_known"]
+        expected_numeric=(vertex_mask[triangles] | (witness.sample_barycentric==0)).all(-1)
+        if (sample_known.dtype!=np.bool_ or sample_known.shape!=(len(xyz),)
+            or not np.array_equal(sample_known,expected_numeric.cpu().numpy())):
+            raise ValueError("NATIVE_PARTIAL_MATERIALIZED_SAMPLE_SUPPORT_DRIFT")
+        sample_mask=vertex_mask[triangles].all(-1)
+        if not bool(sample_mask.any()):
+            raise ValueError("NATIVE_PARTIAL_MATERIALIZED_NO_QUALIFIED_TRIANGLE")
+    return witness,weights,vertex_mask,sample_mask
+
+
+def load_native_codec_inputs_v1(*,model,rig,surface_directory,registry,review_key,
+                               manifest_sha256,device="cpu"):
+    witness,weights,_,_=_load_native_skin_archive_v1(model=model,rig=rig,
+        surface_directory=surface_directory,registry=registry,review_key=review_key,
+        manifest_sha256=manifest_sha256,device=device,partial=False)
     return NativeCodecInputsV1(rig,witness,weights)
+
+
+def load_materialized_native_partial_r3_v1(*,model,rig,surface_directory,registry,
+        review_key,manifest_sha256,device="cpu",max_samples_per_step=4096):
+    """Load an already independently qualified masked R3 target.
+
+    Archive review and R3 qualification are separate. No stationary D
+    source code IDs are produced, no unknown row is repaired. The returned
+    teacher is bound to the reviewed skeleton prefix, not a generated suffix.
+    """
+    from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
+    from .native_face_layer_truth_v1 import tensor_sha256_v1
+    from .training_engine import axis_teacher_sequence_sha256_v6
+    witness,weights,vertex_mask,sample_mask=_load_native_skin_archive_v1(
+        model=model,rig=rig,surface_directory=surface_directory,registry=registry,
+        review_key=review_key,manifest_sha256=manifest_sha256,device=device,partial=True)
+    order_sha=tensor_sha256_v1(torch.tensor(rig.native_node_ids,dtype=torch.long))
+    teacher=SourceNativeR3SkinFieldTeacherV1(source_face_witness=witness,
+        native_skin=weights[0],source_qualification_key=rig.source_qualification_key,
+        axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(rig.sequence),
+        native_skin_joint_order_sha256=order_sha,sample_mask=sample_mask,
+        native_vertex_skin_mask=vertex_mask,max_samples_per_step=max_samples_per_step)
+    teacher.replay(trusted_registry=registry,dataset_manifest_sha256=manifest_sha256,
+        expected_axis_sequence_sha256=teacher.axis_teacher_sequence_sha256,
+        sample_indices=torch.where(sample_mask)[0][:1],require_layer_partition=False)
+    return teacher
 
 
 def bind_materialized_native_codec_batch_v1(*,model,state,inputs,

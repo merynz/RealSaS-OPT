@@ -1,39 +1,16 @@
 # Repository continuity / current interpretation
 
-This is the full historical V220 manual standardization procedure preserved
-from the private protocol document. It is not a new standardization algorithm.
-Earlier and later recipes, including the pre-V120 operators and V419 baseline,
-remain authoritative through the verified private checkpoint lineage.
-Do not publish private source locators, licensed assets, actor evidence arrays,
-or access links. Follow TRUTH_FACTORY_V2.md for restore and registry ownership.
+The full historical V220 procedure below is preserved verbatim. Earlier and later recipes remain authoritative through verified private checkpoint lineage. Do not publish licensed source assets, private locators, actor evidence arrays, or access links.
 
 ## Current scope and precedence (2026-11-29)
 
-- The user selected First97 because manual standardization is already closed.
-  Resume those exact source/scene/actor recipes; do NOT restart manual review
-  or change the cohort as a prerequisite for the first model experiment.
-  A targeted correction is permitted only for a demonstrated recipe/evidence
-  conflict, with parent hash and review history retained.
-- Assistant owns source review and standardization for future raw assets.
-  Colab executes the already reviewed recipes and computes targets. It does
-  not infer missing human review, mint admission, or change scope silently.
-- Manual closure, native evidence completeness, field-level qualification,
-  batch binding and training are distinct states. The First97 native gate
-  records an older model contract; it must not be treated as current hybrid
-  trainer eligibility. The live model/teacher ABI takes precedence over
-  historical component cardinality and F11 M* training assumptions.
-- Independent SDF/UDF scopes are not native indexed shells, SLR labels or
-  mechanical parts. Unknown domain/SLR remains masked; a missing signed
-  target does not block valid unsigned or unrelated native objectives.
-- The hybrid recovery retains native address truth, supports pre-mesh
-  geometry/skeleton/skin objectives and separate stationary codec training.
-  Generated mesh behavioral supervision and final product admission remain
-  separate open gates; see INDEPENDENT_FIELDS_RECOVERY_V1.md.
-- Next execution: run one actual existing standardized source end-to-end
-  through the pinned producer, independent receipt checks and actual model
-  consumer; record concrete failures and measured gradients. Complete the
-  native pending scope queue independently. Do not open another broad
-  architecture redesign before an actual execution failure demonstrates need.
+- The active engineering plan is [FIRST97_P0_CLOSURE_TR.md](FIRST97_P0_CLOSURE_TR.md). Main is the reference architecture; PR #742 and its stacked dependencies are research references, not integration targets.
+- First97 is fixed: 97 source identities / 98 actor scopes. Preserve already reviewed recipes and native receipts. Correct only demonstrated conflicts with provenance and review history retained.
+- Assistant owns future source review and standardization; Colab executes reviewed recipes. It does not invent human review, grant admission, or silently change scope.
+- Native evidence, field-level qualification, batch binding and training are different states. Historical gates are not proof of current model eligibility.
+- Indexed shells, geometric field scopes, SLR and mechanical parts are distinct. Unknown domain/SLR stays masked. Preserve independent SDF/UDF and existing main architecture. Do not infer STOP or absence from incomplete inventory.
+- Qualification and actual consumer integration use the ENTIRE First97 corpus, not a single-character pilot. No source-specific model math or capacity truncation.
+- Complete the native queue independently; use corpus-wide measured evidence to justify the smallest P0 fixes. Do not promote a research branch or bypass existing production guards to make a test pass.
 
 ---
 

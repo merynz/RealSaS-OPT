@@ -174,6 +174,30 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal(tmp_pat
     tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
         generated_registry={"conditioning":cond},
         field_registry={"field":field,"complete":scope_receipt(complete),"rig":rig_row},chunk_size=2)
+    # Geometry + skeleton may train BEFORE FSQ exists. Exact same grammar,
+    # but the entire placeholder suffix must have zero objective authority.
+    prefix=replace(rig,admission_key="prefix",skeleton_prefix_only=True)
+    prefix_row=dict(rig_row,admission_status="QUALIFIED_NATIVE_PREMESH_SKELETON_PREFIX",
+        skin_codes_are_unqualified_placeholders=True,source_joint_frame_prefix_independently_verified=True)
+    for k in ("stationary_d_fsq_teacher","mira_codec_state_sha256","native_rig_program_independently_verified"):
+        prefix_row.pop(k)
+    prefix_tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},
+        field_registry={"field":field,"complete":scope_receipt(complete),"prefix":prefix_row},chunk_size=2)
+    prefix_batch=replace(batch,scoped_teacher=complete,premesh_axis_teacher=prefix)
+    before=model.axis.skin_code_head.weight.detach().clone()
+    prefix_result=prefix_tr.step(prefix_batch)
+    assert prefix_result["premesh_axis_skeleton_prefix_only"]
+    assert "premesh_axis_skeleton_prefix" in prefix_result["losses"]
+    assert "premesh_axis_program" not in prefix_result["losses"]
+    assert model.axis.coord_head.weight.grad is not None
+    assert model.axis.skin_code_head.weight.grad is None
+    assert torch.equal(model.axis.skin_code_head.weight,before)
+    with pytest.raises(ValueError,match="HYBRID_BOOTSTRAP_STEP_DOMAIN"):
+        prefix_tr.step(replace(prefix_batch,generated_skeleton_feedback=True))
+    with pytest.raises(ValueError,match="PREMESH_AXIS_RECEIPT_DRIFT"):
+        prefix_tr.step(replace(prefix_batch,premesh_axis_teacher=replace(prefix,skeleton_prefix_only=False)))
+    assert prefix_tr.global_step==1
     joint_batch=replace(batch,scoped_teacher=complete,premesh_axis_teacher=rig)
     result=tr.step(joint_batch)
     assert result["premesh_axis_supervised"] and result["student_mesh_required"] is False

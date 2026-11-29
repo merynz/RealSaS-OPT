@@ -21,6 +21,7 @@ REQUIRED_CORE = frozenset({
     "NATIVE_MESH", "NATIVE_CAMERA",
 })
 OPTIONAL_TEACHERS = frozenset({
+    "SOURCE_NATIVE_AXIS_PREFIX", # independently admitted JOINT/FRAME, not FSQ
     "SOURCE_COMPONENT_INVENTORY", # complete indexed component UDF/kind, CLOSED signed masks
     "SOURCE_NATIVE_AUTHORED_POSE", # independent native posed vertex/matrix/mask receipts
     "NATIVE_POSE",  # optional per asset; missing is UNKNOWN, not negative

@@ -1151,6 +1151,7 @@ def execute_motion_capability_v2(
             contact_root_correction=binding.get("contact_root_correction"),
             contact_fk_ik=binding.get("contact_fk_ik"),
             source_contact_request=binding.get("source_contact_request"),
+            source_contact_binding=binding.get("source_contact_binding"),
         )
         if semantic_retarget_report is not None:
             from dataclasses import replace
@@ -1210,6 +1211,7 @@ def execute_motion_capability_v2(
             "contact_root_correction_report":proposal.metadata.get("contact_root_correction_report"),
             "contact_fk_ik_report":proposal.metadata.get("contact_fk_ik_report"),
             "source_contact_evidence_report":proposal.metadata.get("source_contact_evidence_report"),
+            "source_contact_binding_report":proposal.metadata.get("source_contact_binding_report"),
             "auxiliary_retarget_coverage_checked":auxiliary_motion_coverage is not None,
             "auxiliary_retarget_coverage_status":(
                 auxiliary_motion_coverage["status"]

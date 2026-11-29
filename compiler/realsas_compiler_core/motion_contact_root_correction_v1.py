@@ -110,9 +110,10 @@ def correct_planted_anchor_root_v1(proposal, *, rig, mechanics, request):
     # Verify the root correction is a rigid translation of the entire solved
     # character, not accidental limb stretching or orientation drift.
     max_after=0.;max_shape=0.;max_rotation=0.;contact_samples=0
+    correction_columns=np.asarray(corrections).T
     for t in probes:
         pa,a=solve(original,t);pb,b=solve(corrected,t)
-        expected=np.array([np.interp(t,times,[d[k] for d in corrections]) for k in range(3)])
+        expected=np.array([np.interp(t,times,correction_columns[k]) for k in range(3)])
         for jid in joints:
             x,y=a[jid],b[jid]
             max_shape=max(max_shape,float(np.linalg.norm(np.asarray(y.solved_P)-x.solved_P-expected)))

@@ -65,7 +65,7 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
         raise ValueError("PREMESH_AXIS_RECEIPT_DRIFT")
     body_requested=teacher.body_xyz is not None or teacher.body_mask is not None
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
-    if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1":
+    if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" and alignment is not None:
         raise ValueError("PREMESH_AXIS_LOCKED_BODY_NOT_SUPPORTED")
     body_qualified=False
     if dynamic:
@@ -86,6 +86,8 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
         xyz,mask=teacher.body_xyz,teacher.body_mask
         if (alignment is None or not isinstance(xyz,Tensor) or not isinstance(mask,Tensor)
             or xyz.requires_grad or mask.dtype!=torch.bool
+            or xyz.shape!=alignment.aligned_joint_xyz.shape or mask.shape!=xyz.shape[:2]
+            or xyz.device!=memory.device or mask.device!=memory.device or not mask.any()
             or not torch.isfinite(xyz).all() or (xyz.abs()>1.0001).any()
             or row.get("source_body_joint_xyz_sha256")!=tensor_digest(xyz)
             or row.get("source_body_joint_mask_sha256")!=tensor_digest(mask)

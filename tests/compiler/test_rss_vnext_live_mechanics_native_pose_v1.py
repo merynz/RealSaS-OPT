@@ -290,3 +290,45 @@ def test_real_two_image_canonical_xpbd_final_pose_reaches_native_cpp_rgba(
         pixels.append(image)
     assert not np.array_equal(pixels[0],pixels[1])
     assert archive.read_bytes()==preserved
+
+
+def test_live_native_layout_matches_paged_capacity_and_rejects_oversize_before_playback():
+    from compiler.rss_vnext.workers.rss_vnext_live_mechanics_native_pose_v1 import live_native_pose_layout_v1
+    cameras=tuple({} for _ in range(8))
+    args=dict(vertex_count=33338,face_count=65536,frame_count=2,cameras=cameras)
+    with pytest.raises(ValueError,match="FRAME_OR_FACE_BUDGET"):
+        live_native_pose_layout_v1(**args)
+    assert live_native_pose_layout_v1(**args,paged_texture_transport=True)==36+65536*12+2*8*33338*24
+    with pytest.raises(ValueError,match="NATIVE_POSE_BUDGET"):
+        live_native_pose_layout_v1(**{**args,"frame_count":512},paged_texture_transport=True)
+
+
+@pytest.mark.parametrize("paged",[False,True])
+def test_live_binding_validates_exact_face_table_and_paged_template(paged,tmp_path):
+    from hashlib import sha256
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import solve_control_pose_v1,deform_mesh_lbs_v1
+    from compiler.realsas_compiler_core.controllable_puppet_runtime_v1 import PuppetRuntimeFrameV1
+    from compiler.realsas_compiler_core.playback_runtime_v3 import RuntimeV3FrameComposition
+    from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import reopen_rss_vnext_native_preview_package_v1
+    from compiler.rss_vnext.workers.rss_vnext_live_mechanics_native_pose_v1 import bind_rss_vnext_live_pose_to_native_preview_v1
+    from tests.compiler.test_rss_vnext_native_preview_package_v1 import _compiled_preview_fixture
+    archive,_,mesh,rig,skin,controls=_compiled_preview_fixture(tmp_path,paged=paged)
+    state=reopen_rss_vnext_native_preview_package_v1(archive)
+    pose=solve_control_pose_v1(rig,controls[0])
+    frame=PuppetRuntimeFrameV1(view_id="V0",meshes=(),composition=RuntimeV3FrameComposition("V0",(),{}),
+        pose=pose,deformed=deform_mesh_lbs_v1(mesh,rig,skin,pose),product_revision_id="regression")
+    blob,receipt=encode_rss_vnext_live_mechanics_native_pose_v1(mesh=mesh,rig=rig,skin=skin,
+        frames=(frame,),frame_times_seconds=(0.,),cameras=state["virtual_camera"],paged_texture_transport=paged)
+    args=dict(template_rss_path=archive,live_pose_bytes=blob,live_pose_receipt=receipt)
+    assets,_=bind_rss_vnext_live_pose_to_native_preview_v1(**args)
+    assert assets["pose.bin"]==blob
+    if not paged:
+        with pytest.raises(ValueError,match="TEMPLATE_PAGED_TRANSPORT_REQUIRED"):
+            bind_rss_vnext_live_pose_to_native_preview_v1(**{**args,
+                "live_pose_receipt":{**receipt,"paged_texture_transport_required":True}})
+    wrong=bytearray(blob)
+    v=struct.unpack_from("<I",wrong,32)[0]
+    struct.pack_into("<I",wrong,32,(v+1)%len(mesh.vertices))
+    with pytest.raises(ValueError,match="FACE_ADDRESS_DRIFT"):
+        bind_rss_vnext_live_pose_to_native_preview_v1(**{**args,"live_pose_bytes":bytes(wrong),
+            "live_pose_receipt":{**receipt,"native_pose_bytes_sha256":sha256(wrong).hexdigest()}})

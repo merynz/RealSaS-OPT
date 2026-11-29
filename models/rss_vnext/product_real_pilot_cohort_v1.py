@@ -15,6 +15,7 @@ from typing import Mapping
 import json
 
 SCHEMA = "RealSaS.RSSvNext.Real400PilotCohort.v1"
+FIRST97_SCHEMA = "RealSaS.RSSvNext.First97TrainingCohort.v1"
 SPLITS = ("TRAIN", "VAL", "UNSEEN_TEST")
 REQUIRED_CORE = frozenset({
     "TWO_ORIGINAL_RGBA", "CANONICAL_RGB", "SIX_RGB_NORMAL",
@@ -139,16 +140,25 @@ class RealPilotCohortReceiptV1:
 
 
 def qualify_real_pilot_cohort_v1(
-    assets: tuple[RealPilotAssetV1, ...],
+    assets: tuple[RealPilotAssetV1, ...], *, schema: str = SCHEMA,
 ) -> RealPilotCohortReceiptV1:
-    """Validate 300..400 independently qualified identities without picking splits.
+    """Validate the explicitly selected cohort without picking splits.
+
+    First97 is an exact 97-source engineering training cohort, not a
+    qualification of the 300..400-source pilot. Preserve the existing
+    source identity, split, rights and receipt requirements in both modes.
 
     Every split comes exclusively from the user-supplied source manifest.
     We enforce only disjointness, separate validation/test and train-only
     optimizer access. No asset, especially SK190/Pieta, is automatically
     assigned to a split; no 80/10/10 distribution is imposed.
     """
-    if type(assets) is not tuple or not 300 <= len(assets) <= 400:
+    if schema not in (SCHEMA,FIRST97_SCHEMA):
+        raise ValueError("RSS_VNEXT_COHORT_SCHEMA_UNSUPPORTED")
+    if schema==FIRST97_SCHEMA:
+        if type(assets) is not tuple or len(assets)!=97:
+            raise ValueError("RSS_VNEXT_FIRST97_REQUIRES_EXACTLY_97_SOURCES")
+    elif type(assets) is not tuple or not 300 <= len(assets) <= 400:
         raise ValueError("RSS_VNEXT_REAL_PILOT_REQUIRES_300_TO_400_SOURCES")
     ids: set[str] = set()
     asset_sha: set[str] = set()
@@ -183,8 +193,8 @@ def qualify_real_pilot_cohort_v1(
     total = len(assets)
     content = [asdict(x) for x in sorted(assets, key=lambda x: x.source_id)]
     return RealPilotCohortReceiptV1(
-        schema=SCHEMA,
-        cohort_sha256=_json_digest({"schema":SCHEMA,"assets":content}),
+        schema=schema,
+        cohort_sha256=_json_digest({"schema":schema,"assets":content}),
         total_assets=total,
         train_assets=counts["TRAIN"],
         val_assets=counts["VAL"],
@@ -206,7 +216,7 @@ def verify_pilot_source_evidence_v1(
     observation truth still need independent external authorization. This
     guarantees the run cannot be admitted on SHA-shaped placeholders.
     """
-    if cohort != qualify_real_pilot_cohort_v1(assets):
+    if cohort != qualify_real_pilot_cohort_v1(assets,schema=cohort.schema):
         raise ValueError("RSS_VNEXT_REAL_PILOT_COHORT_IDENTITY_DRIFT")
     root = Path(receipt_root).expanduser().resolve()
     if not root.is_dir():
@@ -263,7 +273,7 @@ def assert_train_only_source_v1(
 
 
 __all__ = [
-    "SCHEMA", "SPLITS", "REQUIRED_CORE", "OPTIONAL_TEACHERS",
+    "SCHEMA", "FIRST97_SCHEMA", "SPLITS", "REQUIRED_CORE", "OPTIONAL_TEACHERS",
     "RealPilotAssetV1", "RealPilotCohortReceiptV1",
     "qualify_real_pilot_cohort_v1","verify_pilot_source_evidence_v1",
     "assert_train_only_source_v1",

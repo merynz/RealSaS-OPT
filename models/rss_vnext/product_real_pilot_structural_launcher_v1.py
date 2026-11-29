@@ -481,7 +481,7 @@ def evaluate_real_pilot_structural_validation_v1(
         or not cohort.source_evidence_bytes_verified
         or phase.source_cohort_sha256!=cohort.cohort_sha256
         or any(type(x) is not RealPilotAssetV1 or k!=x.source_id for k,x in source_index.items())
-        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256!=cohort.cohort_sha256
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values()),schema=cohort.schema).cohort_sha256!=cohort.cohort_sha256
         or any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
                for x in source_index.values() if x.split in ("TRAIN","VAL"))):
         raise ValueError("RSS_VNEXT_E1_VALIDATION_NOT_ADMITTED")
@@ -624,7 +624,7 @@ def execute_managed_real_pilot_structural_e_v1(
         or phase.source_cohort_sha256!=cohort.cohort_sha256
         or not cohort.source_evidence_bytes_verified
         or any(type(v) is not RealPilotAssetV1 or i!=v.source_id for i,v in source_index.items())
-        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256!=cohort.cohort_sha256
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values()),schema=cohort.schema).cohort_sha256!=cohort.cohort_sha256
         or type(checkpoint_every_steps) is not int or checkpoint_every_steps<1
         or not 0<=current<phase.plan.planned_optimizer_steps):
         raise ValueError("RSS_VNEXT_MANAGED_E_EXECUTION_POLICY")

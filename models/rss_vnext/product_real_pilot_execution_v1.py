@@ -336,7 +336,7 @@ def run_source_qualified_pilot_updates_v1(
         )
     ):
         raise ValueError("RSS_VNEXT_PILOT_TRAIN_SOURCE_INDEX_MISSING")
-    indexed_cohort=qualify_real_pilot_cohort_v1(tuple(source_index.values()))
+    indexed_cohort=qualify_real_pilot_cohort_v1(tuple(source_index.values()),schema=cohort.schema)
     if indexed_cohort.cohort_sha256 != cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_PILOT_TRAIN_SOURCE_INDEX_COHORT_DRIFT")
     current_step=getattr(trainer,"global_step",getattr(trainer,"step",None))

@@ -86,6 +86,35 @@ class ComponentSequenceCandidateV2(nn.Module):
             kinds.append(kind)
         raise ValueError("COMPONENT_SEQUENCE_BUDGET_EXHAUSTED_ABSTAIN")
 
+    @torch.no_grad()
+    def propose_contexts(self,h,*,step_budget,confidence=.75,margin=.2):
+        """Independent existence decision; ambiguous domain retains context.
+
+        Returns kinds in the sequence namespace (OPEN=1,CLOSED=2,
+        UNKNOWN=-1). A known existing scope may have unknown geometry kind;
+        this is not a STOP, nor permission to extract an open sheet.
+        """
+        if type(step_budget) is not int or step_budget<1 or not .5<confidence<=1 or not 0<=margin<1:
+            raise ValueError("COMPONENT_SEQUENCE_BUDGET")
+        state,prev=self.initial(h)
+        slots,kinds=[],[]
+        for _ in range(step_budget):
+            state,prev,logits=self.step(h,state,prev)
+            p=logits.float().softmax(-1)[0]
+            exist=p[1:].sum()
+            if max(float(exist),float(p[0]))<confidence or abs(float(exist-p[0]))<margin:
+                raise ValueError("COMPONENT_SEQUENCE_EXISTENCE_UNCERTAIN_ABSTAIN")
+            if p[0]>exist:
+                if not slots:
+                    raise ValueError("COMPONENT_SEQUENCE_EMPTY_ABSTAIN")
+                return torch.stack(slots,1),tuple(kinds)
+            conditional=logits[0,1:].float().softmax(-1)
+            values,ids=conditional.topk(2)
+            kind=int(ids[0])+1 if values[0]>=confidence and values[0]-values[1]>=margin else -1
+            slots.append(prev);kinds.append(kind)
+        raise ValueError("COMPONENT_SEQUENCE_BUDGET_EXHAUSTED_ABSTAIN")
+
+
 def stop_loss(logits, kinds, *, complete_inventory):
     """STOP is supervised only on independently complete, ordered inventory.
     Ordering and field matching are a separate source-only loss contract.

@@ -34,7 +34,7 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     required={"policy","clip_id","display_name","left_start_seconds","right_start_seconds",
         "duration_seconds","sample_times_seconds","position_tolerance","rotation_matrix_tolerance"}
     if (not isinstance(request,Mapping) or not required<=set(request)
-        or set(request)-required-{"root_alignment","contact_correction"} or request["policy"]!=POLICY):
+        or set(request)-required-{"root_alignment","contact_correction","phase_map"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
     for k in ("clip_id","display_name"):
         if type(request[k]) is not str or not request[k].strip():fail("CLIP_ID_DOMAIN")
@@ -44,8 +44,8 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     a=float(request["left_start_seconds"]);b=float(request["right_start_seconds"])
     duration=float(request["duration_seconds"]);ptol=float(request["position_tolerance"])
     rtol=float(request["rotation_matrix_tolerance"])
-    if (not 0.<duration<=86400. or min(a,b)<0. or a+duration>left.duration_seconds
-        or b+duration>right.duration_seconds or not 0.<ptol<=.1 or not 0.<rtol<=.1):
+    if (not 0.<duration<=86400. or min(a,b)<0. or ("phase_map" not in request and
+            (a+duration>left.duration_seconds or b+duration>right.duration_seconds)) or not 0.<ptol<=.1 or not 0.<rtol<=.1):
         fail("WINDOW_OR_TOLERANCE_DOMAIN")
     if rig.constraints or rig.chains:
         fail("CONSTRAINED_RIG_UNSUPPORTED")
@@ -75,6 +75,48 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
         fail("SAMPLE_GRID_DOMAIN")
     if (2*len(times)-1)*max(len(rig.joints),len(lc))>MAX_JOINT_PROBES:
         fail("SAMPLE_RESOURCE_BOUND")
+    phase_report=None
+    phase_times=None;left_phase_times=None;right_phase_times=None
+    if "phase_map" in request:
+        config=request["phase_map"]
+        if (not isinstance(config,Mapping) or set(config)!={"policy","anchors","minimum_rate","maximum_rate"}
+            or config["policy"]!="EXPLICIT_PAIRED_PHASE_EVENTS_V1"):
+            fail("PHASE_MAP_DOMAIN")
+        lo=config["minimum_rate"];hi=config["maximum_rate"]
+        if (type(lo) not in (int,float) or type(hi) not in (int,float)
+            or not math.isfinite(lo) or not math.isfinite(hi) or not .05<=lo<=hi<=20.):
+            fail("PHASE_RATE_BOUND_DOMAIN")
+        anchors=config["anchors"]
+        if not isinstance(anchors,(list,tuple)) or not 2<=len(anchors)<=32:
+            fail("PHASE_ANCHOR_DOMAIN")
+        pts=[];lt=[];rt=[];labels=[]
+        for row in anchors:
+            if (not isinstance(row,Mapping) or set(row)!={"event_id","output_seconds","left_seconds","right_seconds"}
+                or type(row["event_id"]) is not str or not row["event_id"].strip()
+                or any(type(row[k]) not in (int,float) or not math.isfinite(row[k])
+                    for k in ("output_seconds","left_seconds","right_seconds"))):
+                fail("PHASE_ANCHOR_DOMAIN")
+            labels.append(row["event_id"]);pts.append(float(row["output_seconds"]))
+            lt.append(float(row["left_seconds"]));rt.append(float(row["right_seconds"]))
+        if (len(set(labels))!=len(labels) or pts[0]!=0. or pts[-1]!=duration
+            or lt[0]!=a or rt[0]!=b or lt[-1]>left.duration_seconds or rt[-1]>right.duration_seconds
+            or any(t not in times for t in pts)
+            or any(y<=x for seq in (pts,lt,rt) for x,y in zip(seq,seq[1:]))):
+            fail("PHASE_ANCHOR_DOMAIN")
+        lr=np.diff(lt)/np.diff(pts);rr=np.diff(rt)/np.diff(pts)
+        if (not np.isfinite(lr).all() or not np.isfinite(rr).all()
+            or np.any(lr<lo) or np.any(lr>hi) or np.any(rr<lo) or np.any(rr>hi)):
+            fail("PHASE_RATE_BOUND")
+        phase_times=tuple(pts);left_phase_times=tuple(lt);right_phase_times=tuple(rt)
+        phase_report={"policy":config["policy"],"event_ids":labels,
+            "output_event_times_seconds":pts,"left_event_times_seconds":lt,"right_event_times_seconds":rt,
+            "left_interval_rates":lr.tolist(),"right_interval_rates":rr.tolist(),
+            "phase_events_supplied_by_caller":True,"phase_semantics_inferred":False,
+            "phase_velocity_continuity_proven":False,"source_contacts_automatically_inherited":False}
+    def left_time(t):
+        return a+t if phase_times is None else float(np.interp(t,phase_times,left_phase_times))
+    def right_time(t):
+        return b+t if phase_times is None else float(np.interp(t,phase_times,right_phase_times))
     ids=tuple(sorted(lc))
     graph=prepare_articulation_graph_v1(rig)
     root_id=None;root_offset=np.zeros(3);alignment_report=None
@@ -83,10 +125,10 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     def rot(q):return Rotation.from_quat((q[1],q[2],q[3],q[0]))
     def sample_left(t):
         return {s.canonical_control_id:s for s in sample_control_transforms_v2(
-            left,rig=rig,mechanics=mechanics,time_seconds=a+t,prepared=lp)}
+            left,rig=rig,mechanics=mechanics,time_seconds=left_time(t),prepared=lp)}
     def sample_right(t):
         return {s.canonical_control_id:s for s in sample_control_transforms_v2(
-            right,rig=rig,mechanics=mechanics,time_seconds=b+t,prepared=rp)}
+            right,rig=rig,mechanics=mechanics,time_seconds=right_time(t),prepared=rp)}
     if "root_alignment" in request:
         config=request["root_alignment"]
         if not isinstance(config,Mapping):fail("ROOT_ALIGNMENT_DOMAIN")
@@ -233,6 +275,7 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     # First seal the ordinary crossfade. Its receipt describes the baseline,
     # not the contact-corrected clip. Do not reuse its replay error as a
     # claim that the corrected trajectory equals the uncorrected blend.
+    if phase_report is not None:report["phase_map_report"]=phase_report
     report["report_sha256"]=content_sha256(report)
     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={"crossfade_report":report}))
     motion=mint_canonical_motion_v2(qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics))

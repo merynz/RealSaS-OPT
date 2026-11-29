@@ -921,6 +921,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     source_body_roles_qualified: bool = False,
     source_body_role_count: int = 0,
     student_coordinate_prefix_mix: float = 0.,
+    skeleton_prefix_only: bool = False,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -930,6 +931,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    if type(skeleton_prefix_only) is not bool:
+        raise ValueError("AXIS_V6_SKELETON_PREFIX_POLICY")
     if (type(student_coordinate_prefix_mix) not in (float,int)
             or not math.isfinite(student_coordinate_prefix_mix)
             or not 0. <= student_coordinate_prefix_mix <= 1.):
@@ -991,6 +994,15 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         structural_chains_qualified=structural_chains_qualified,
         chain_absence_qualified=chain_absence_qualified,
     )
+    if skeleton_prefix_only:
+        # Codec bootstrap has no qualified skin-code labels. Supervise only
+        # the causal skeleton prefix; never teach the placeholder suffix,
+        # absence of controls/chains, or termination from that suffix.
+        prefix=teacher.kind_ids[:,1:]
+        prefix_mask=((prefix==int(RigTokenKindV6.JOINT)) |
+            (prefix==int(RigTokenKindV6.FRAMES_START)) |
+            (prefix==int(RigTokenKindV6.FRAME)))
+        known_kind_mask &= prefix_mask
     if teacher.kind_ids.shape[1] < 3 or not bool(teacher.attention_mask.all()):
         raise ValueError("AXIS_V6_TRAIN_COMPLETE_UNPADDED_TEACHER_REQUIRED")
     if tokens_per_joint < 1:
@@ -1138,6 +1150,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             out = torch.zeros_like(kinds, dtype=torch.bool)
             for kind in types:
                 out |= kinds == int(kind)
+            if skeleton_prefix_only:
+                out &= prefix_mask
             return out
 
         # Dense joint evidence is source-authoritative only. Do not train on

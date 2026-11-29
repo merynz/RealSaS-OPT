@@ -50,6 +50,7 @@ def retarget_source_motion_to_canonical_controls_v1(
     segment_proportion_policy: str | None = None,
     contact_root_correction: Mapping | None = None,
     contact_fk_ik: Mapping | None = None,
+    source_contact_request: Mapping | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -106,6 +107,7 @@ def retarget_source_motion_to_canonical_controls_v1(
         if control_frame_policy!=FRAME_POLICY:
             raise QualificationError("MOTION_RETARGET_SEGMENT_REQUIRES_CONTROL_FRAME_ADAPTATION")
     proportion_receipt=None
+    source_contact_receipt=None
     try:
         translated=compile_retargeted_keys(
             source_payload,
@@ -115,8 +117,11 @@ def retarget_source_motion_to_canonical_controls_v1(
             target_body_scale=float(target_body_scale),
             segment_proportion_policy=segment_proportion_policy,
             return_proportion_report=segment_proportion_policy is not None,
+            source_contact_request=source_contact_request,
         )
-        if segment_proportion_policy is not None:
+        if source_contact_request is not None:
+            translated,proportion_receipt,source_contact_receipt=translated
+        elif segment_proportion_policy is not None:
             translated,proportion_receipt=translated
     except (KeyError,TypeError,ValueError,IndexError) as exc:
         raise QualificationError("MOTION_SOURCE_CONTROL_RETARGET_SOURCE_INVALID") from exc
@@ -188,6 +193,7 @@ def retarget_source_motion_to_canonical_controls_v1(
             "joint_curve_compiler_shortcut":False,
             **({"control_frame_adaptation_report":frame_receipt} if frame_receipt is not None else {}),
             **({"segment_proportion_report":proportion_receipt} if proportion_receipt is not None else {}),
+            **({"source_contact_evidence_report":source_contact_receipt} if source_contact_receipt is not None else {}),
         },
     ))
     # Existing canonical Motion court validates all times, unit quaternions,

@@ -17,7 +17,8 @@ SEGMENT_PROPORTION_POLICY="ALIGNED_MAPPED_SEGMENT_TRANSLATION_V1"
 
 def compile_retargeted_keys(payload, *, target_frames, target_to_source,
                             object_rotation, target_body_scale, sample_times=None,
-                            segment_proportion_policy=None, return_proportion_report=False):
+                            segment_proportion_policy=None, return_proportion_report=False,
+                            source_contact_request=None):
     if segment_proportion_policy not in (None,SEGMENT_PROPORTION_POLICY):
         raise QualificationError("MOTION_RETARGET_SEGMENT_PROPORTION_POLICY_UNSUPPORTED")
     C = np.asarray(object_rotation, dtype=float)
@@ -37,12 +38,17 @@ def compile_retargeted_keys(payload, *, target_frames, target_to_source,
         rest[sid][:3, :3] = frame.rotation_matrix
         rest[sid][:3, 3] = frame.rest_position
     raw_tracks = {t["source_joint_id"]: t["keyframes"] for t in payload["tracks"]}
-    if set(raw_tracks) != set(sf):
+    if len(raw_tracks)!=len(payload["tracks"]) or set(raw_tracks) != set(sf):
         raise QualificationError("MOTION_RETARGET_SOURCE_TRACK_ACCOUNTING")
     times = (sorted({float(k["time_seconds"]) for ks in raw_tracks.values() for k in ks})
              if sample_times is None else np.asarray(sample_times, float).tolist())
     if not times or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
         raise QualificationError("MOTION_RETARGET_SAMPLE_TIMES_INVALID")
+    traces=None
+    if source_contact_request is not None:
+        from .motion_source_contact_evidence_v1 import validate_source_contact_request_v1
+        trace_ids=validate_source_contact_request_v1(source_contact_request,target_to_source,times,len(sf))
+        traces={tid:[] for tid in trace_ids}
     order = []
     pending = set(sf)
     while pending:
@@ -123,6 +129,8 @@ def compile_retargeted_keys(payload, *, target_frames, target_to_source,
             D[:3, 3] = samples[sid][1][fi]
             posed[sid] = (rest[sid] if pid is None else posed[pid] @ np.linalg.inv(rest[pid]) @ rest[sid]) @ D
             skin[sid] = posed[sid] @ np.linalg.inv(rest[sid])
+        if traces is not None:
+            for tid in traces:traces[tid].append(posed[target_to_source[tid]][:3,3].copy())
         for tid, sid in target_to_source.items():
             psid = mapped_parent[tid]
             P = np.eye(4) if psid is None else skin[psid]
@@ -137,8 +145,16 @@ def compile_retargeted_keys(payload, *, target_frames, target_to_source,
                 local_rotation_quat_xyzw=q.tolist(),
                 local_translation_xyz=(F.T @ C @ delta_t * translation_ratios[tid]).tolist(),
                 local_scale_xyz=[1., 1., 1.]))
+    proportion_report={"policy":segment_proportion_policy,"global_body_scale_ratio":global_ratio,
+        "segments":segment_rows,"arbitrary_chain_shape_adaptation_proven":False,
+        "contact_preservation_proven":False,"source_visual_parity_proven":False}
+    if traces is not None:
+        from .motion_source_contact_evidence_v1 import analyze_source_contact_traces_v1
+        from .hashing import content_sha256
+        contact_report=analyze_source_contact_traces_v1(source_contact_request,
+            target_to_source=target_to_source,times=times,traces=traces,
+            source_sha256=content_sha256(dict(payload)))
+        return out,proportion_report if return_proportion_report else None,contact_report
     if return_proportion_report:
-        return out,{"policy":segment_proportion_policy,"global_body_scale_ratio":global_ratio,
-            "segments":segment_rows,"arbitrary_chain_shape_adaptation_proven":False,
-            "contact_preservation_proven":False,"source_visual_parity_proven":False}
+        return out,proportion_report
     return out

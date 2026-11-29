@@ -60,13 +60,13 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
         coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",
         source_rights_independently_verified=True,
         canonical_frame_independently_verified=True,
-        native_rig_program_independently_verified=True,
         source_teacher_is_loss_only=True,
         student_mesh_required=False)
     if teacher.skeleton_prefix_only:
         expected["skin_codes_are_unqualified_placeholders"]=True
         expected["source_joint_frame_prefix_independently_verified"]=True
     else:
+        expected["native_rig_program_independently_verified"]=True
         expected["mira_codec_state_sha256"]=frozen_mira_codec_state_sha256_v6(model)
     row=registry.get(teacher.admission_key)
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):

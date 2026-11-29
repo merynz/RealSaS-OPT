@@ -48,6 +48,7 @@ def retarget_source_motion_to_canonical_controls_v1(
     twist_distribution: Mapping | None = None,
     control_frame_policy: str | None = None,
     segment_proportion_policy: str | None = None,
+    contact_root_correction: Mapping | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -195,6 +196,10 @@ def retarget_source_motion_to_canonical_controls_v1(
         from .motion_chain_twist_distribution_v1 import distribute_retarget_twist_v1
         proposal=distribute_retarget_twist_v1(proposal,rig=rig,mechanics=mechanics,
             request=twist_distribution)
+    if contact_root_correction is not None:
+        from .motion_contact_root_correction_v1 import correct_planted_anchor_root_v1
+        proposal=correct_planted_anchor_root_v1(proposal,rig=rig,mechanics=mechanics,
+            request=contact_root_correction)
     return proposal
 
 

@@ -103,6 +103,13 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             for t in proposal.tracks for k in t.keys):
         fail("ANIMATED_SCALE_UNSUPPORTED")
     graph=prepare_articulation_graph_v1(rig)
+    direct_owner={jid:cid for jid,cid,_ in graph.direct_rows}
+    for cid,(_,axis,_) in charts.items():
+        if axis is None:continue
+        j=controls[cid].target_canonical_joint_ids[0]
+        parent=joints[j].parent_canonical_joint_id
+        if direct_owner.get(j)!=cid or direct_owner.get(parent)!=controls[cid].parent_canonical_control_id:
+            fail("HINGE_DIRECT_OWNER_MISMATCH")
     affected=set();stack=list(roots)
     while stack:
         j=stack.pop()
@@ -211,6 +218,12 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             if axis is not None:
                 hinge_angle(old,axis,limits)
                 hinge_angle(new,axis,limits)
+                jid=controls[cid].target_canonical_joint_ids[0]
+                parent=joints[jid].parent_canonical_joint_id
+                for solved,state in ((a,old),(b,new)):
+                    actual=np.asarray(solved[parent].rotation_basis).T@np.asarray(solved[jid].rotation_basis)
+                    if not np.allclose(actual,qrot(state.rotation_quat_wxyz).as_matrix(),rtol=0.,atol=1e-7):
+                        fail("HINGE_EXECUTED_LOCAL_ROTATION_DRIFT")
             max_angle=max(max_angle,float((qrot(old.rotation_quat_wxyz).inv()*qrot(new.rotation_quat_wxyz)).magnitude()))
         for jid,joint in joints.items():
             parent=joint.parent_canonical_joint_id

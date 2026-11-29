@@ -43,7 +43,8 @@ def native_mira_independent_objective_v1(
     if (not isinstance(teacher,SourceNativeR3SkinFieldTeacherV1)
         or getattr(model.mira,"hierarchical_skin",None) is None
         or any(p.requires_grad for p in model.mira.codec.parameters())
-        or model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"
+        or (model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"
+            and bool(model.cfg.humanoid_body_template_joint_names))
         or type(native_probe_seed) is not int or native_probe_seed<0):
         raise ValueError("NATIVE_MIRA_INDEPENDENT_DOMAIN")
     w=teacher.source_face_witness

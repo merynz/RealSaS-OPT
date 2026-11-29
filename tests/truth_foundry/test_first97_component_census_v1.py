@@ -37,3 +37,39 @@ def test_variable_native_inventory_no_truncation_or_signed_promotion():
     assert sum(s.stop-s.start for _,s in chunks)==1100
     with pytest.raises(ValueError,match="FACE_PARTITION"):
         validate_inventory(list(range(100)),leaves[:-1],domains[:-1])
+
+
+def test_plan_addresses_colon_dot_and_variants_preserve_pending_identity(tmp_path):
+    import json
+    from tools.truth_foundry.first97_component_census_v1 import plan_manifest_v1
+    plan=dict(expected_sources=97,expected_scopes=98,protected_receipts={"legacy__gol_d._roger":"a"*64},
+        pending=[{"scope":"legacy__airi__variant_A"},{"scope":"legacy__airi__variant_B"}],
+        source_locators={"legacy__airi":{"source_sha256":"b"*64,"scene_sha256":"c"*64}},blocked={})
+    rows=plan_manifest_v1(plan)
+    assert [r["source_id"] for r in rows]==["legacy:gol_d._roger","legacy:airi","legacy:airi"]
+    assert [r["expected_variant"] for r in rows]==[None,"A","B"]
+    folder=tmp_path/rows[1]["scope"];folder.mkdir()
+    r=dict(record_id="legacy:airi",variant="A",manual_complete=True,teacher_admission=False,
+           source_sha256="x"*64,scene_sha256="c"*64)
+    (folder/"RECEIPT.json").write_text(json.dumps(r))
+    report=census_first97_v1(rows,tmp_path,require_first97=False)
+    assert report["measured_scopes"]==0
+    assert report["rows"][1]["reason"]=="NATIVE_PENDING_IDENTITY_HOLD"
+
+
+def test_sparse_candidate_exact_unsigned_no_signed_or_stop_authority():
+    import numpy as np
+    from tools.truth_foundry.first97_sparse_field_candidates_v1 import measure_v1
+    from tools.truth_foundry.component_distance_measure_v2 import triangle_union_udf
+    v=np.array([[0,0,0],[.5,0,0],[0,.5,0],[0,0,.5]],np.float32)
+    f=np.array([[0,1,2],[0,1,3]])
+    scope=dict(triangles=f,scope_indptr=np.array([0,1,2]),scope_face_rows=np.array([0,1]))
+    a,rows=measure_v1(v,scope,local_faces=1,global_probes=8,pair_budget=3)
+    assert not a["inventory_complete"] and not a["sdf_mask"].any()
+    assert np.all(a["scope_kind"]==-1) and len(rows)==2
+    for i in range(2):
+        mask=a["scope_rows"]==i
+        expected=triangle_union_udf(a["query_xyz"][a["query_rows"][mask]],v[f[i:i+1]])
+        np.testing.assert_allclose(a["udf"][mask],expected,rtol=1e-6,atol=1e-7)
+    with pytest.raises(ValueError,match="OUTPUT_BUDGET_HOLD"):
+        measure_v1(v,scope,max_output_pairs=1)

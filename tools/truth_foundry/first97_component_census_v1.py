@@ -18,22 +18,59 @@ SCHEMA="BUSTED.First97.ComponentScopeCensus.v1"
 
 def _address(x):
     return (isinstance(x,str) and bool(x) and len(x)<=256
-            and x not in (".","..") and all(c.isalnum() or c in "_-" for c in x))
+            and x not in (".","..") and all(c.isalnum() or c in "_.-" for c in x))
+
+
+def _source_id(x):
+    return isinstance(x,str) and 0<len(x)<=256 and all(c.isalnum() or c in "_.:-" for c in x)
 
 
 def _digest(x):
     return isinstance(x,str) and len(x)==64 and all(c in "0123456789abcdef" for c in x)
 
 
-def census_first97_v1(manifest,native_root,*,require_first97=True,scope_builder=build):
+def plan_manifest_v1(plan):
+    """Use V4's exact protected + pending plan, no Drive scan.
+
+    Pending receipts cannot be silently pinned from an unrelated actor.
+    Their independently supplied source/scene locator is required.
+    This is census identity, not rights or canonical qualification.
+    """
+    if (plan.get("expected_sources"),plan.get("expected_scopes"))!=(97,98):
+        raise ValueError("FIRST97_PLAN_POPULATION")
+    protected=plan["protected_receipts"]
+    pending=plan["pending"]
+    locators=plan["source_locators"]
+    if not isinstance(protected,dict) or not isinstance(pending,list) or plan.get("blocked"):
+        raise ValueError("FIRST97_PLAN_BLOCKED_OR_DOMAIN")
+    rows=[]
+    for scope,expected in list(protected.items())+[(r["scope"],None) for r in pending]:
+        if not _address(scope):
+            raise ValueError("FIRST97_PLAN_SCOPE")
+        base=scope.split("__variant_")[0]
+        variant=scope[len(base)+10:] if scope!=base else None
+        source_id="legacy:"+base[len("legacy__"):] if base.startswith("legacy__") else base
+        row=dict(source_id=source_id,scope=scope,native_receipt_sha256=expected,
+                 expected_variant=variant)
+        if expected is None:
+            locator=locators.get(base)
+            if not isinstance(locator,dict) or any(not _digest(locator.get(k)) for k in ("source_sha256","scene_sha256")):
+                row["pending_identity_unavailable"]=True
+            else:
+                row.update({k:locator[k] for k in ("source_sha256","scene_sha256")})
+        rows.append(row)
+    return rows
+
+
+def census_first97_v1(manifest,native_root,*,require_first97=True,scope_builder=build,output_root=None):
     if type(manifest) is not list or not manifest or type(require_first97) is not bool:
         raise ValueError("FIRST97_CENSUS_MANIFEST_DOMAIN")
     scope_ids=set()
     sources=set()
     for row in manifest:
-        if (type(row) is not dict or not _address(row.get("source_id"))
+        if (type(row) is not dict or not _source_id(row.get("source_id"))
             or not _address(row.get("scope"))
-            or not _digest(row.get("native_receipt_sha256"))
+            or (row.get("native_receipt_sha256") is not None and not _digest(row["native_receipt_sha256"]))
             or row["scope"] in scope_ids):
             raise ValueError("FIRST97_CENSUS_MANIFEST_IDENTITY")
         sources.add(row["source_id"]);scope_ids.add(row["scope"])
@@ -50,10 +87,22 @@ def census_first97_v1(manifest,native_root,*,require_first97=True,scope_builder=
             receipt=folder/"RECEIPT.json"
             if not receipt.is_file() or receipt.is_symlink():
                 raise ValueError("NATIVE_RECEIPT_MISSING")
-            if sha(receipt)!=item["native_receipt_sha256"]:
+            measured_hash=sha(receipt)
+            pinned=item.get("native_receipt_sha256")
+            if pinned is not None and measured_hash!=pinned:
                 raise ValueError("NATIVE_RECEIPT_DRIFT")
+            if "expected_variant" in item or pinned is None:
+                record=json.loads(receipt.read_text())
+                if (record.get("record_id")!=item["source_id"]
+                    or record.get("variant")!=item.get("expected_variant")
+                    or record.get("manual_complete") is not True
+                    or record.get("teacher_admission") is not False):
+                    raise ValueError("NATIVE_RECEIPT_IDENTITY")
+                if pinned is None and any(not _digest(item.get(k)) or record.get(k)!=item[k]
+                                           for k in ("source_sha256","scene_sha256")):
+                    raise ValueError("NATIVE_PENDING_IDENTITY_HOLD")
             arrays,report=scope_builder(folder)
-            if (report.get("native_receipt_sha256")!=item["native_receipt_sha256"]
+            if (report.get("native_receipt_sha256")!=measured_hash
                 or report.get("teacher_admission") is not False
                 or report.get("signed_field_admission") is not False
                 or report.get("scope_join_authority") is not False
@@ -63,7 +112,34 @@ def census_first97_v1(manifest,native_root,*,require_first97=True,scope_builder=
                          "exact_position_edge_charts","scope_candidates"):
                 if type(report.get(name)) is not int or report[name]<1:
                     raise ValueError("SCOPE_COUNT_DOMAIN")
-            rows.append({**item,"state":"MEASURED_CANDIDATES",**report})
+            row={**report,**item,"native_receipt_sha256":measured_hash,"state":"MEASURED_CANDIDATES"}
+            if output_root is not None:
+                import numpy as np
+                import tempfile
+                out=Path(output_root).resolve()
+                if out.is_relative_to(root) or root.is_relative_to(out):
+                    raise ValueError("CENSUS_OUTPUT_MUST_BE_SEPARATE")
+                out.mkdir(parents=True,exist_ok=True)
+                target=out/scope
+                if target.is_symlink():
+                    raise ValueError("CENSUS_OUTPUT_SYMLINK")
+                if target.exists():
+                    saved=json.loads((target/"REPORT.json").read_text())
+                    if (saved.get("native_receipt_sha256")!=measured_hash
+                        or saved.get("operator_sha256")!=sha(Path(__file__).with_name("native_surface_scope_v4.py"))
+                        or saved.get("arrays_sha256")!=sha(target/"SCOPE_CANDIDATES.npz")):
+                        raise ValueError("CENSUS_EXISTING_OUTPUT_DRIFT")
+                    row["arrays_sha256"]=saved["arrays_sha256"]
+                else:
+                    with tempfile.TemporaryDirectory(prefix=".scope-",dir=out) as tmp:
+                        stage=Path(tmp)/"result";stage.mkdir()
+                        np.savez_compressed(stage/"SCOPE_CANDIDATES.npz",**arrays)
+                        row["arrays_sha256"]=sha(stage/"SCOPE_CANDIDATES.npz")
+                        (stage/"REPORT.json").write_text(json.dumps({**row,
+                            "operator_sha256":sha(Path(__file__).with_name("native_surface_scope_v4.py"))},
+                            sort_keys=True,allow_nan=False))
+                        stage.rename(target)
+            rows.append(row)
         except (OSError,ValueError,KeyError,TypeError) as exc:
             rows.append({**item,"state":"HOLD","reason":str(exc)})
     measured=[r for r in rows if r["state"]=="MEASURED_CANDIDATES"]
@@ -91,13 +167,18 @@ def census_first97_v1(manifest,native_root,*,require_first97=True,scope_builder=
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest",required=True)
+    source=parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--manifest")
+    source.add_argument("--plan")
+    parser.add_argument("--scope-output-root")
     parser.add_argument("--native-root",required=True)
     parser.add_argument("--output",required=True)
     args=parser.parse_args()
-    manifest=json.loads(Path(args.manifest).read_text())
-    report=census_first97_v1(manifest,args.native_root)
-    report["manifest_file_sha256"]=sha(args.manifest)
+    source=args.manifest or args.plan
+    payload=json.loads(Path(source).read_text())
+    manifest=plan_manifest_v1(payload) if args.plan else payload
+    report=census_first97_v1(manifest,args.native_root,output_root=args.scope_output_root)
+    report["manifest_file_sha256"]=sha(source)
     out=Path(args.output)
     out.parent.mkdir(parents=True,exist_ok=True)
     temporary=out.with_name(out.name+".tmp")

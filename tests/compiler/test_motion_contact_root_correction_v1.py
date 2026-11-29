@@ -74,3 +74,32 @@ def test_source_retarget_contact_policy_produces_root_correction_receipt():
         control_frame_policy=FRAME_POLICY,contact_root_correction=_request(_pin("E",[3.,0.,0.])))
     assert p.metadata["contact_root_correction_report"]["maximum_sampled_contact_error_after"]<1.e-8
     np.testing.assert_allclose(_pose(p,rig,mechanics,1.)["E"].solved_P,[3.,0.,0.],atol=1.e-8)
+
+
+def test_contact_transition_preserves_hard_interval_and_bounds_free_gap_velocity():
+    from compiler.realsas_compiler_core.control_motion_ir_v1 import ControlMotionKeyProposalIRV1
+    rig,mechanics=_parents(2)
+    p=_linear(rig,mechanics)
+    times=tuple(i/8. for i in range(9))
+    p=seal_control_motion_proposal_v1(replace(p,tracks=tuple(
+        replace(t,keys=tuple(ControlMotionKeyProposalIRV1(time_seconds=s,
+            translation=(s,0.,0.) if t.canonical_control_id=="C:J0" else (0.,0.,0.))
+            for s in times)) for t in p.tracks)))
+    pin={**_pin("E",[3.,0.,0.]),"start_seconds":.375,"end_seconds":.625}
+    req={**_request(pin),"transition":{"duration_seconds":.25,
+        "maximum_correction_speed":10.,"maximum_correction_velocity_jump":10.}}
+    got=correct_planted_anchor_root_v1(p,rig=rig,mechanics=mechanics,request=req)
+    report=got.metadata["contact_root_correction_report"]["transition_report"]
+    assert report["free_keys_adjusted"]==2
+    assert report["continuous_derivative_proven"] is False
+    for t in (.375,.4375,.5,.5625,.625):
+        np.testing.assert_allclose(_pose(got,rig,mechanics,t)["E"].solved_P,[3.,0.,0.],atol=1e-8)
+    for t in (0.,.125,.875,1.):
+        np.testing.assert_allclose(_pose(got,rig,mechanics,t)["J0"].solved_P,[t,0.,0.],atol=1e-8)
+    np.testing.assert_allclose(_pose(got,rig,mechanics,.25)["J0"].solved_P,[.0625,0.,0.],atol=1e-8)
+    with pytest.raises(QualificationError,match="TRANSITION_VELOCITY_BOUND"):
+        correct_planted_anchor_root_v1(p,rig=rig,mechanics=mechanics,request={
+            **req,"transition":{**req["transition"],"maximum_correction_speed":.1}})
+    with pytest.raises(QualificationError,match="LOOP_TRANSITION_UNSUPPORTED"):
+        correct_planted_anchor_root_v1(seal_control_motion_proposal_v1(replace(p,loop=True)),
+            rig=rig,mechanics=mechanics,request=req)

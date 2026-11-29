@@ -10,6 +10,7 @@ import torch
 from torch import Tensor
 from .qualified_generated_scene_v1 import encode_qualified_generated_scene_v1
 from .hybrid_surface_field_v3 import HybridSurfaceTeacherV3, hybrid_field_objective_v3
+from .sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1,sparse_scope_field_objective_v1
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 
 
@@ -29,12 +30,13 @@ class HybridFieldBootstrapBatchV3:
     teacher:HybridSurfaceTeacherV3
     product_generation_abi:str="V2_SDXL_MVADAPTER"
     product_pose_program_sha256:str=""
+    scoped_teacher:SparseScopeFieldTeacherV1 | None=None
 
 
 class HybridFieldBootstrapTrainerV3:
     """Real optimizer step with independent conditioning and field receipts."""
     def __init__(self,model,optimizer,*,manifest_sha256,generated_registry,field_registry,
-                 clip_gradient_norm=1.,chunk_size=4096):
+                 clip_gradient_norm=1.,chunk_size=4096,scope_match_pair_budget=16777216):
         from .training_engine import architecture_digest,source_surface_tensor_sha256
         if (not model.cfg.hybrid_scoped_fields_v3
             or model.cfg.component_signed_field_enabled
@@ -43,7 +45,8 @@ class HybridFieldBootstrapTrainerV3:
             or not isinstance(manifest_sha256,str) or len(manifest_sha256)!=64
             or any(c not in "0123456789abcdef" for c in manifest_sha256)
             or not math.isfinite(clip_gradient_norm) or clip_gradient_norm<=0
-            or type(chunk_size) is not int or not 1<=chunk_size<=65536):
+            or type(chunk_size) is not int or not 1<=chunk_size<=65536
+            or type(scope_match_pair_budget) is not int or scope_match_pair_budget<1):
             raise ValueError("HYBRID_BOOTSTRAP_CONFIG")
         self.model=model;self.optimizer=optimizer
         self.manifest_sha256=manifest_sha256
@@ -53,12 +56,14 @@ class HybridFieldBootstrapTrainerV3:
         self.architecture_sha256=architecture_digest(model.cfg)
         self.tensor_digest=source_surface_tensor_sha256
         self.clip_gradient_norm=clip_gradient_norm;self.chunk_size=chunk_size
+        self.scope_match_pair_budget=scope_match_pair_budget
         self.global_step=0
 
     def step(self,batch:HybridFieldBootstrapBatchV3):
         from .training_engine import architecture_digest
         if (type(batch) is not HybridFieldBootstrapBatchV3
             or type(batch.teacher) is not HybridSurfaceTeacherV3
+            or (batch.scoped_teacher is not None and type(batch.scoped_teacher) is not SparseScopeFieldTeacherV1)
             or not self.model.training or not torch.is_grad_enabled()
             or architecture_digest(self.model.cfg)!=self.architecture_sha256
             or qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.ownership
@@ -82,6 +87,18 @@ class HybridFieldBootstrapTrainerV3:
             generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
             observed_rgba=batch.rgba,camera_features=None,tensor_digest=self.tensor_digest,
             chunk_size=self.chunk_size)
+        scope_report=None
+        if batch.scoped_teacher is not None:
+            scoped,scope_report=sparse_scope_field_objective_v1(
+                model=self.model,state=state,teacher=batch.scoped_teacher,
+                registry=self.field_registry,manifest_sha256=self.manifest_sha256,
+                source_asset_sha256=batch.source_asset_sha256,
+                source_qualification_key=batch.source_qualification_key,
+                source_binding_sha256=batch.product_source_binding_sha256,
+                generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+                tensor_digest=self.tensor_digest,match_pair_budget=self.scope_match_pair_budget)
+            losses["total"]=losses["total"]+torch.stack(tuple(scoped.values())).sum()
+            losses.update(scoped)
         if not torch.isfinite(losses["total"]) or not losses["total"].requires_grad:
             raise RuntimeError("HYBRID_BOOTSTRAP_LOSS_NOT_LIVE")
         losses["total"].backward()
@@ -89,6 +106,11 @@ class HybridFieldBootstrapTrainerV3:
         if "closed_sdf" in losses:required["CLOSED_SDF"]=self.model.iris.field.field_head
         if "unsigned_complement_udf" in losses:required["COMPLEMENT"]=self.model.hybrid_fields_v3.complement
         if "scope_presence" in losses:required["SCOPE_PRESENCE"]=self.model.hybrid_fields_v3.presence
+        if scope_report is not None:
+            required["SCOPED_UDF"]=self.model.component_udf.distance
+            required["SCOPE_CONTEXT_PROPOSAL"]=self.model.component_context_proposal
+            if "scoped_sdf" in losses:
+                required["SCOPED_SDF"]=self.model.component_udf.signed_distance
         for name,module in required.items():
             if not any(p.requires_grad and p.grad is not None and bool(torch.isfinite(p.grad).all()) for p in module.parameters()):
                 raise RuntimeError("HYBRID_BOOTSTRAP_GRADIENT_MISSING:"+name)
@@ -99,4 +121,5 @@ class HybridFieldBootstrapTrainerV3:
         self.global_step+=1
         return {"step":self.global_step,"losses":{k:float(v.detach()) for k,v in losses.items()},
                 "gradient_norm":float(norm),"gradient_owners":tuple(sorted(required)),
-                "student_mesh_required":False,"product_training_admitted":False}
+                "student_mesh_required":False,"product_training_admitted":False,
+                "scoped_field_report":scope_report}

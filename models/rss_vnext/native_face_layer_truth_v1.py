@@ -103,7 +103,7 @@ class NativeFaceLayerSamplesV1:
             expanded=values.repeat_interleave(3)
             lo.scatter_reduce_(0,flat,expanded,reduce="amin",include_self=True)
             hi.scatter_reduce_(0,flat,expanded,reduce="amax",include_self=True)
-        present=max_layer>=0
+        present=max_comp>=0  # geometry coverage is independent of UNKNOWN SLR
         if (not bool(present.all())
             or (require_layer_partition and not bool(torch.equal(min_layer,max_layer)))
             or not bool(torch.equal(min_comp,max_comp))):

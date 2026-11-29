@@ -50,3 +50,21 @@ def test_working_seams_do_not_merge_unrelated_coincident_vertices():
     assert not targets["sdf_mask"].any()
     assert np.unique(targets["scope_rows"]).tolist()==[0,1]
     assert all(r["local_queries"]>0 for r in metrics["rows"])
+
+
+def test_closed_embedding_candidates_hold_intersections_not_udf():
+    from tools.truth_foundry.closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
+    v=np.array([[0.,0,0],[.2,0,0],[0,.2,0],[0,0,.2]])
+    f=np.array([[0,2,1],[0,1,3],[1,2,3],[2,0,3]])
+    good=closed_scope_embedding_review_v1(v,f)
+    assert good["numeric_clear"] and not good["exact_embedding_proven"]
+    assert not good["teacher_admission"]
+    v2=np.concatenate((v,v+.025))
+    f2=np.concatenate((f,f+4))
+    assert not closed_scope_embedding_review_v1(v2,f2)["numeric_clear"]
+    arrays,report=measure_scoped_targets_v1(v2,f2,np.zeros(8,dtype=int),
+        np.array([0]),np.array([0]),local_faces=4,global_probes=8)
+    assert not arrays["sdf_mask"].any()
+    assert len(arrays["udf"])>0
+    assert "EMBEDDING_HOLD" in report["rows"][0]["sign_status"]
+    assert closed_scope_embedding_review_v1(v,f,max_faces=1)["state"]=="WORK_BUDGET_HOLD"

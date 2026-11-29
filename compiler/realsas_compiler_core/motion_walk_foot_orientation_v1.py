@@ -25,7 +25,7 @@ from .types import QualificationError
 POLICY="EXPLICIT_STANCE_SEED_ORIENTATION_SWING_PITCH_V1"
 
 
-def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up,request):
+def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up,request,sole_roll_state=None):
     def fail(code):raise QualificationError("MOTION_WALK_FOOT_ORIENTATION_"+code)
     required={"policy","foot_control_ids","swing_pitch_rad","orientation_tolerance_rad",
         "maximum_local_correction_rad","maximum_key_rotation_step_rad"}
@@ -37,6 +37,7 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
             fail("SCALAR_DOMAIN")
         return float(v)
     pitch=scalar("swing_pitch_rad",-math.pi/3.,math.pi/3.,True)
+    if sole_roll_state is not None and pitch!=0.:fail("SOLE_ROLL_PITCH_CONFLICT")
     tol=scalar("orientation_tolerance_rad",0.,.15)
     cap=scalar("maximum_local_correction_rad",0.,math.pi)
     step_cap=scalar("maximum_key_rotation_step_rad",0.,math.pi)
@@ -94,6 +95,7 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
     if lateral.shape!=(3,) or not np.isfinite(lateral).all() or abs(np.linalg.norm(lateral)-1.)>1e-8:
         fail("WORLD_AXIS_DOMAIN")
     def desired(side,t):
+        if sole_roll_state is not None:return sole_roll_state(side,t)[1]
         u=min(1.,max(0.,2.*t/base.duration_seconds-side))
         # Signed pitch is zero at each swing boundary, with zero derivative.
         # It is relative to the seed rotation, not an inferred sole frame.
@@ -162,6 +164,7 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
         "maximum_local_correction_rad":peak_correction,"maximum_key_rotation_step_rad":peak_step,
         "swing_pitch_axis_world":lateral.tolist(),"seed_orientation_is_sole_contact_truth":False,
         "continuous_contact_proven":False,"ground_clearance_proven":False}
+    if sole_roll_state is not None:report["orientation_profile"]="EXPLICIT_SOLE_PIVOT_ROLL"
     report["report_sha256"]=content_sha256(report)
     return seal_control_motion_proposal_v1(replace(candidate,metadata={
         **candidate.metadata,"foot_orientation_report":report}))

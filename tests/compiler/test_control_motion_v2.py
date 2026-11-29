@@ -578,6 +578,40 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
             u=min(1.,max(0.,2.*t-side))
             np.testing.assert_allclose(p[name+":foot"].solved_P,
                 [x,-.9+.05*16*u*u*(1-u)*(1-u),.15*u*u*(3.-2*u)],atol=.005)
+    from compiler.realsas_compiler_core.walk_sole_roll_v1 import POLICY as ROLL_POLICY
+    roll={"policy":ROLL_POLICY,"toe_off_rad":.12,"heel_strike_rad":.12,"maximum_pivot_error":.008}
+    roll_request={**knee_request,"root_height_plan":adaptive_height,
+        "foot_orientation_plan":{**foot_plan,"swing_pitch_rad":0.},
+        "ground_contact_gate":ground,"sole_roll_plan":roll,
+        "deformation_gate":actual_request["deformation_gate"]}
+    rolled,rolled_motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request=roll_request,mesh=sole_mesh,skin=sole_skin)
+    rolled_report=rolled.metadata["procedural_walk_report"]
+    assert rolled_report["ground_contact_gate_report"]["sampled_sole_pivot_pass"]
+    assert max(rolled_report["ground_contact_gate_report"]["maximum_sole_pivot_error_by_foot"])<=.008
+    assert rolled_report["ground_contact_gate_report"]["maximum_mesh_penetration"]<=.006
+    assert rolled_report["foot_orientation_report"]["orientation_profile"]=="EXPLICIT_SOLE_PIVOT_ROLL"
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import deform_mesh_lbs_v1
+    for side,name in enumerate(("L","R")):
+        for phase,angle,pivot_idx in ((.25,.12,1),(.75,-.12,0)):
+            t=(side+phase)/2.
+            pose=solve_motion_pose_v2(rolled_motion,rig=rig,mechanics=mech,time_seconds=t)
+            b={j.canonical_joint_id:j for j in pose.joints}
+            np.testing.assert_allclose(b[name+":foot"].rotation_basis,
+                Rotation.from_rotvec([angle,0.,0.]).as_matrix(),atol=1e-7)
+            vertex_idx=side*3+pivot_idx
+            expected=np.array(sole_points[vertex_idx])+([0.,0.,.15] if phase==.75 else [0.,0.,0.])
+            deformed=deform_mesh_lbs_v1(sole_mesh,rig,sole_skin,pose)
+            np.testing.assert_allclose(deformed.positions[vertex_idx],expected,atol=.008)
+    bad_skin=replace(sole_skin,rows=(replace(sole_skin.rows[0],
+        influences=(("L:foot",.5),("L:knee",.5))),*sole_skin.rows[1:]))
+    with pytest.raises(QualificationError,match="SOLE_ROLL_RIGID_FOOT_WEIGHT_REQUIRED"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+            request=roll_request,mesh=sole_mesh,skin=bad_skin)
+    with pytest.raises(QualificationError,match="SOLE_ROLL_PITCH_CONFLICT"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+            request={**roll_request,"foot_orientation_plan":foot_plan},mesh=sole_mesh,skin=sole_skin)
+
     adapt_selected,_=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
         request={**actual_request,"root_height_plan":adaptive_height},mesh=mesh,skin=skin)
     selection=adapt_selected.metadata["deformation_optimization_report"]

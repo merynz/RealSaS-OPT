@@ -18,6 +18,7 @@ from .control_motion_ir_v1 import (
 from .control_motion_runtime_v2 import sample_control_transforms_v2,prepare_control_motion_v2
 from .mechanics_control_solver_v1 import solve_control_pose_v1,prepare_articulation_graph_v1
 from .motion_contact_fk_ik_v1 import POLICY as IK_POLICY,correct_planted_anchor_fk_ik_v1
+from .walk_reach_envelope_v1 import plan_uniform_root_drop_v1
 from .hashing import content_sha256
 from .types import QualificationError
 
@@ -29,7 +30,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
     required={"policy","clip_id","display_name","root_control_id","legs","forward","up",
               "stride_distance","swing_height","duration_seconds","interval_count",
               "position_tolerance","maximum_rotation_correction_rad"}
-    if not isinstance(request,Mapping) or set(request)!=required or request["policy"]!=POLICY:
+    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan"} or request["policy"]!=POLICY:
         fail("REQUEST_DOMAIN")
     if any(type(request[k]) is not str or not request[k].strip() for k in ("clip_id","display_name","root_control_id")):
         fail("REQUEST_DOMAIN")
@@ -73,7 +74,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
             seen.add(cur);cur=controls[cur].parent_canonical_control_id
     legs=request["legs"]
     if not isinstance(legs,(list,tuple)) or len(legs)!=2:fail("LEG_DOMAIN")
-    feet=[];selected=[];leg_roots=[]
+    feet=[];selected=[];leg_roots=[];two_link_chains=[]
     for row in legs:
         if not isinstance(row,Mapping) or set(row)!={"foot_joint_id","fk_control_ids"}:fail("LEG_DOMAIN")
         foot=row["foot_joint_id"];ids=row["fk_control_ids"]
@@ -94,6 +95,15 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
             mapped.append(c.target_canonical_joint_ids[0])
         top=max(mapped,key=ancestors.index)
         leg_roots.append(top);feet.append(foot);selected.extend(ids)
+        if "root_height_plan" in request:
+            if len(mapped)!=2 or len(ancestors)<2 or set(mapped)!=set(ancestors[:2]):
+                fail("ROOT_HEIGHT_TWO_LINK_CHAIN_REQUIRED")
+            knee,hip=ancestors[:2]
+            if (controls[owners[knee]].parent_canonical_control_id!=owners[hip]
+                or not np.allclose(controls[owners[hip]].rest_P,joints[hip].P,rtol=0.,atol=1e-9)
+                or not np.allclose(controls[owners[knee]].rest_P,joints[knee].P,rtol=0.,atol=1e-9)):
+                fail("ROOT_HEIGHT_TWO_LINK_CHART_REQUIRED")
+            two_link_chains.append((hip,knee,foot))
     for top,foreign in zip(leg_roots,reversed(feet)):
         j=foreign
         while j is not None:
@@ -110,17 +120,6 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
     # half while second is planted, second advances in the second half.
     # Each foot ends one stride ahead; the root follows a linear path.
     times=tuple(duration*i/n for i in range(n))+(duration,)
-    tracks=[]
-    for cid,s in sorted(states.items()):
-        keys=tuple(ControlMotionKeyProposalIRV1(t,
-            translation=tuple(map(float,np.asarray(s.translation)+forward*stride*(i/n))) if cid==root_id else s.translation,
-            rotation_quat_wxyz=s.rotation_quat_wxyz,scale=s.scale) for i,t in enumerate(times))
-        tracks.append(ControlMotionTrackProposalIRV1("WALK:"+cid,cid,keys))
-    base=seal_control_motion_proposal_v1(ControlMotionClipProposalIRV1(
-        proposal_clip_id=request["clip_id"],display_name=request["display_name"],
-        intent="PROCEDURAL_WALK",duration_seconds=duration,loop=False,tracks=tuple(tracks),
-        rig_lineage_hash=rig.rig_lineage_hash,control_program_hash=rig.control_program_hash,
-        mechanics_lineage_hash=mechanics.mechanics_lineage_hash))
     targets=[]
     for side,(foot,start) in enumerate(zip(feet,starts)):
         points=[]
@@ -130,6 +129,42 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
             height=16.*u*u*(1.-u)*(1.-u)
             points.append(tuple(map(float,start+forward*stride*travel+up*lift*height)))
         targets.append({"joint_id":foot,"world_positions":points})
+    root_height_report=None;root_drop=0.
+    if "root_height_plan" in request:
+        config=request["root_height_plan"]
+        if (not isinstance(config,Mapping) or set(config)!={"policy","maximum_drop","reach_margin"}
+            or config["policy"]!="UNIFORM_ROOT_DROP_V1"):
+            fail("ROOT_HEIGHT_PLAN_DOMAIN")
+        if rig.chains:
+            fail("ROOT_HEIGHT_CHAIN_PROGRAM_UNSUPPORTED")
+        # The geometric envelope is valid for a direct two-link chain with
+        # fixed segment lengths. Reject translated non-root seed controls.
+        if any(cid!=root_id and (not np.allclose(s.translation,(0.,0.,0.),rtol=0.,atol=1e-9))
+               for cid,s in states.items()):
+            fail("ROOT_HEIGHT_NONROOT_TRANSLATION_UNSUPPORTED")
+        points=np.asarray([[by[j].solved_P for j in chain] for chain in two_link_chains])
+        lengths=np.linalg.norm(np.diff(points,axis=1),axis=-1)
+        hip_paths=points[:,0,None,:]+np.linspace(0.,1.,n+1)[None,:,None]*stride*forward
+        try:
+            root_height_report=plan_uniform_root_drop_v1(hip_paths,
+                [row["world_positions"] for row in targets],lengths,up,
+                maximum_drop=config["maximum_drop"],reach_margin=config["reach_margin"])
+        except ValueError as exc:
+            fail(str(exc))
+        root_drop=root_height_report["uniform_root_drop"]
+        root_height_report["policy"]=config["policy"]
+        root_height_report["seed_to_walk_transition_compiled"]=False
+    tracks=[]
+    for cid,s in sorted(states.items()):
+        keys=tuple(ControlMotionKeyProposalIRV1(t,
+            translation=tuple(map(float,np.asarray(s.translation)+forward*stride*(i/n)-up*root_drop)) if cid==root_id else s.translation,
+            rotation_quat_wxyz=s.rotation_quat_wxyz,scale=s.scale) for i,t in enumerate(times))
+        tracks.append(ControlMotionTrackProposalIRV1("WALK:"+cid,cid,keys))
+    base=seal_control_motion_proposal_v1(ControlMotionClipProposalIRV1(
+        proposal_clip_id=request["clip_id"],display_name=request["display_name"],
+        intent="PROCEDURAL_WALK",duration_seconds=duration,loop=False,tracks=tuple(tracks),
+        rig_lineage_hash=rig.rig_lineage_hash,control_program_hash=rig.control_program_hash,
+        mechanics_lineage_hash=mechanics.mechanics_lineage_hash))
     corrected=correct_planted_anchor_fk_ik_v1(base,rig=rig,mechanics=mechanics,
         request={"policy":IK_POLICY,"fk_control_ids":selected,"contacts":[],
             "trajectory_targets":targets,"position_tolerance":tol,"maximum_rotation_correction_rad":cap})
@@ -143,6 +178,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
         "root_motion_authored":True,"foot_joint_center_targets_not_sole_contacts":True,
         "dynamic_balance_proven":False,"continuous_contact_proven":False,
         "automatic_anatomical_mapping_performed":False,"loop_seam_proven":False}
+    if root_height_report is not None:report["root_height_report"]=root_height_report
     report["report_sha256"]=content_sha256(report)
     corrected=seal_control_motion_proposal_v1(replace(corrected,metadata={
         **corrected.metadata,"procedural_walk_report":report}))

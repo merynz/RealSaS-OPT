@@ -90,7 +90,7 @@ class SourceNativeR3SkinFieldTeacherV1:
         weights[1,M,J], qualified_mask[1,M]) in native AXIS joint order.
         """
         w = self.source_face_witness
-        xyz, _, _ = w.replay()
+        xyz, _, _ = w.replay(require_layer_partition=False)
         v = self.native_skin
         mask = self.sample_mask
         if (

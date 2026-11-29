@@ -91,34 +91,56 @@ def _closest_triangle(
 def _closest_edges(
     a: Vec3, b: Vec3, c: Vec3, d: Vec3,
 ) -> tuple[Vec3, Vec3, float, float]:
-    """Robust finite-segment closest points; deterministic parallel fallback."""
-    u, v, w = b-a, d-c, a-c
-    aa, bb, cc = float(u@u), float(u@v), float(v@v)
-    dd, ee = float(u@w), float(v@w)
-    if aa <= 1e-20 or cc <= 1e-20:
+    """Minimize squared distance over the closed two-parameter rectangle.
+
+    Check each boundary minimizer and the interior stationary point.
+    The cross-product determinant avoids cancellation for near-parallel
+    directions. Exact ties retain the first candidate.
+    """
+    u,v,w=b-a,d-c,a-c
+    aa,bb,cc=float(u@u),float(u@v),float(v@v)
+    dd,ee=float(u@w),float(v@w)
+    if not np.isfinite([aa,bb,cc,dd,ee]).all():
+        raise QualificationError("XPBD_SELF_CONTACT_NONFINITE")
+    if aa<=1e-20 or cc<=1e-20:
         raise QualificationError("XPBD_SELF_CONTACT_COLLAPSED_EDGE")
-    D = aa*cc-bb*bb
-    if D <= 1e-20:
-        s=0.
-        t=np.clip(ee/cc, 0., 1.)
-    else:
-        s=float(np.clip((bb*ee-cc*dd)/D, 0., 1.))
-        t=float(np.clip((bb*s+ee)/cc, 0., 1.))
-        s=float(np.clip((bb*t-dd)/aa, 0., 1.))
-        t=float(np.clip((bb*s+ee)/cc, 0., 1.))
-    return a+s*u, c+t*v, s, t
+    clip=lambda x:min(1.,max(0.,x))
+    candidates=[(0.,clip(ee/cc)),(1.,clip((bb+ee)/cc)),
+        (clip(-dd/aa),0.),(clip((bb-dd)/aa),1.)]
+    cross=np.cross(u,v);D=float(cross@cross)
+    if not np.isfinite(D):
+        raise QualificationError("XPBD_SELF_CONTACT_NONFINITE")
+    if D>0.:
+        s=float(np.cross(v,w)@cross)/D
+        t=float(np.cross(u,w)@cross)/D
+        if 0.<=s<=1. and 0.<=t<=1.:candidates.append((s,t))
+    best=None
+    for s,t in candidates:
+        p,q=a+s*u,c+t*v
+        dist=float((p-q)@(p-q))
+        if not np.isfinite(dist):
+            raise QualificationError("XPBD_SELF_CONTACT_NONFINITE")
+        if best is None or dist<best[0]:best=(dist,p,q,s,t)
+    return best[1:]
+
+
+def _cell_address(point: Vec3, size: float):
+    if not math.isfinite(size) or size<=0.:
+        raise QualificationError("XPBD_SELF_CONTACT_SPATIAL_RESOURCE_BOUND")
+    scaled=np.asarray(point,dtype=float)/size
+    if not np.isfinite(scaled).all() or np.any(np.abs(scaled)>=2.**62):
+        raise QualificationError("XPBD_SELF_CONTACT_SPATIAL_RESOURCE_BOUND")
+    return tuple(math.floor(float(v)) for v in scaled)
 
 
 def _cells(lo: Vec3, hi: Vec3, size: float, limit: int):
-    x = np.floor(lo / size).astype(np.int64)
-    y = np.floor(hi / size).astype(np.int64)
-    lengths=(y-x+1).tolist()
-    count=int(lengths[0]*lengths[1]*lengths[2])
-    if count > limit:
+    x=_cell_address(lo,size);y=_cell_address(hi,size)
+    lengths=tuple(b-a+1 for a,b in zip(x,y))
+    if min(lengths)<=0 or math.prod(lengths)>limit:
         raise QualificationError("XPBD_SELF_CONTACT_SPATIAL_RESOURCE_BOUND")
-    for i in range(int(x[0]), int(y[0])+1):
-        for j in range(int(x[1]), int(y[1])+1):
-            for k in range(int(x[2]), int(y[2])+1):
+    for i in range(x[0],y[0]+1):
+        for j in range(x[1],y[1]+1):
+            for k in range(x[2],y[2]+1):
                 yield (i,j,k)
 
 
@@ -150,7 +172,7 @@ def _pairs(
 
     point_face: set[tuple[str,int]]=set()
     for vid in sorted(positions):
-        cell=tuple(np.floor(positions[vid]/cell_size).astype(np.int64))
+        cell=_cell_address(positions[vid],cell_size)
         for fi in face_grid.get(cell, ()):
             face=topology.faces[fi]
             # One-ring topology must not self-collide at its own seam.

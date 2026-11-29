@@ -171,3 +171,31 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
     with pytest.raises(ValueError,match="PREMESH_AXIS_RECEIPT_DRIFT"):
         tr.step(replace(joint_batch,premesh_axis_teacher=replace(rig,admission_key="wrong")))
     assert tr.global_step==1
+
+    # Native MIRA queries must share the same actual premesh AXIS memory
+    # without building an M*. Reuse the existing reviewed fixture protocol.
+    from tests.models.test_rss_vnext_native_r3_skin_field_v1 import _source
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    native,native_registry=_source()
+    witness=replace(native.source_face_witness,source_asset_sha256=asset)
+    seq_digest=axis_teacher_sequence_sha256_v6(seq)
+    native=replace(native,source_face_witness=witness,
+        axis_teacher_sequence_sha256=seq_digest)
+    native_row=dict(native_registry["qualified"],dataset_manifest_sha256=manifest,
+        source_asset_sha256=asset,source_face_witness_sha256=witness.receipt_sha256(),
+        teacher_receipt_sha256=native.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(native.native_skin),
+        axis_teacher_sequence_sha256=seq_digest)
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},
+        field_registry={"field":field,"complete":scope_receipt(complete),"rig":rig_row,
+                        "qualified:native_r3":native_row},chunk_size=2)
+    result=tr.step(replace(joint_batch,native_skin_teacher=native))
+    assert "premesh_native_skin" in result["losses"]
+    assert "MIRA_NATIVE" in result["gradient_owners"]
+    assert result["native_skin_report"]["qualified_point_count"]==2
+    assert result["native_skin_report"]["student_mesh_required"] is False
+    assert any(p.grad is not None for p in model.mira.spatial_decoder.parameters())
+    with pytest.raises(ValueError,match="PREMESH_MIRA_AXIS_SEQUENCE_DRIFT"):
+        tr.step(replace(joint_batch,native_skin_teacher=replace(native,axis_teacher_sequence_sha256="0"*64)))
+    assert tr.global_step==1

@@ -882,6 +882,41 @@
       "connection": "RSSvNextUnifiedCharacterModel.component_udf queries SAME IRIS H(x) + exchanged region slots; RSSvNextStructuralTrainer PRODUCT_COMPONENT_UDF_V1 trains source-native per-component distance/kind without signed shell; PRODUCT_SEEDED_IRIS_TESSA_V1 may jointly add it with signed TESSA gradients. No source teacher forwarded to neural scene; unknown slots only target when independently complete native inventory. No open extraction or unseen GPU proof. Hybrid candidate preserves sparse query-pair decoding, no dense native-shell binding. Inventory and association remain unqualified."
     },
     {
+      "module": "component_context_proposal",
+      "output": "Variable scope contexts; continuation and conditional kind",
+      "losses": "SparseScopeFieldTeacherV1; scoped_udf, scoped_sdf, scope_continue, scope_kind, complete-inventory scope_stop",
+      "state": "DIRECT_AND_INDIRECT",
+      "connection": "Hybrid recovery candidate only; shared scene, independently admitted source targets, no teacher rig in geometry context. Real corpus/production qualification outstanding."
+    },
+    {
+      "module": "premesh_role_to_axis",
+      "output": "Existing predicted role/category tokens projected to AXIS memory",
+      "losses": "premesh_axis_program and scoped geometry; only when role/category modules exist",
+      "state": "DIRECT_AND_INDIRECT",
+      "connection": "Hybrid recovery candidate only; shared scene, independently admitted source targets, no teacher rig in geometry context. Real corpus/production qualification outstanding."
+    },
+    {
+      "module": "premesh_axis_to_field",
+      "output": "Predicted articulation context into H queries",
+      "losses": "scoped_udf/scoped_sdf and context proposal losses",
+      "state": "DIRECT_AND_INDIRECT",
+      "connection": "Hybrid recovery candidate only; shared scene, independently admitted source targets, no teacher rig in geometry context. Real corpus/production qualification outstanding."
+    },
+    {
+      "module": "premesh_axis_field_norm",
+      "output": "Normalized H before articulation attention",
+      "losses": "Indirect scoped field/context gradients",
+      "state": "DIRECT_AND_INDIRECT",
+      "connection": "Hybrid recovery candidate only; shared scene, independently admitted source targets, no teacher rig in geometry context. Real corpus/production qualification outstanding."
+    },
+    {
+      "module": "premesh_joint_to_axis",
+      "output": "Actual generated joint hidden states into field memory",
+      "losses": "Optional generated-skeleton feedback; scoped field gradients",
+      "state": "DIRECT_AND_INDIRECT",
+      "connection": "Hybrid recovery candidate only; shared scene, independently admitted source targets, no teacher rig in geometry context. Real corpus/production qualification outstanding."
+    },
+    {
       "module": "sign_logit",
       "output": "Occupancy/inside sign logit at H(x)",
       "losses": "source_inside_sign",

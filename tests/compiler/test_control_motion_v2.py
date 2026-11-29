@@ -313,6 +313,25 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
     assert receipt["maximum_sampled_foot_target_error"]<=.005
     assert receipt["maximum_sampled_segment_length_drift"]<1e-6
     assert receipt["dynamic_balance_proven"] is False
+    # Force an anatomically planned crouch without changing the authored
+    # world foot targets or weakening the final IK replay gate.
+    planned,planned_clip=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={
+        **req,"root_height_plan":{"policy":"UNIFORM_ROOT_DROP_V1","maximum_drop":.15,"reach_margin":.09}})
+    height=planned.metadata["procedural_walk_report"]["root_height_report"]
+    assert height["uniform_root_drop"]>0.
+    assert height["piecewise_linear_reach_envelope_pass"] is True
+    assert height["seed_root_height_preserved"] is False
+    for t in (0.,.25,.5,.75,1.):
+        actual={j.canonical_joint_id:j for j in solve_motion_pose_v2(planned_clip,rig=rig,mechanics=mech,time_seconds=t).joints}
+        np.testing.assert_allclose(actual["J0"].solved_P,[0.,-height["uniform_root_drop"],.15*t],atol=1e-8)
+        for side,(name,x) in enumerate((("L",-.2),("R",.2))):
+            u=min(1.,max(0.,2.*t-side))
+            np.testing.assert_allclose(actual[name+":foot"].solved_P,
+                [x,-.9+.05*16*u*u*(1-u)*(1-u),.15*u*u*(3.-2*u)],atol=.005)
+    with pytest.raises(QualificationError,match="WALK_REACH_DROP_INFEASIBLE"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={
+            **req,"root_height_plan":{"policy":"UNIFORM_ROOT_DROP_V1","maximum_drop":0.,"reach_margin":.09}})
+
     for t in (0.,.25,.5,.75,1.):
         p={j.canonical_joint_id:j for j in solve_motion_pose_v2(motion,rig=rig,mechanics=mech,time_seconds=t).joints}
         np.testing.assert_allclose(p["J0"].solved_P,[0.,0.,.15*t],atol=1e-8)
@@ -325,3 +344,12 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
     with pytest.raises(QualificationError,match="LEG_DOMAIN|LEG_CONTROL_ANCESTRY"):
         compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={
             **req,"legs":[legs[0],{**legs[1],"fk_control_ids":legs[0]["fk_control_ids"]}]})
+
+
+def test_uniform_root_drop_rejects_hidden_lower_reach_violation_between_keys():
+    from compiler.realsas_compiler_core.walk_reach_envelope_v1 import plan_uniform_root_drop_v1
+    hips=np.array([[[-.8,.1,0.],[.8,.1,0.]]]*2)
+    feet=np.zeros_like(hips)
+    with pytest.raises(ValueError,match="WALK_REACH_ANNULUS_INFEASIBLE"):
+        plan_uniform_root_drop_v1(hips,feet,[[.8,.2],[.8,.2]],[0.,1.,0.],
+            maximum_drop=.1,reach_margin=0.)

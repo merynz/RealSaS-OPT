@@ -4,6 +4,7 @@ import pytest
 import torch
 from models.rss_vnext import RSSvNextConfig,RSSvNextUnifiedCharacterModel,RSSvNextPatchEncoderForTests
 from models.rss_vnext.hybrid_surface_field_v3 import HybridSurfaceTeacherV3
+from models.rss_vnext.sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1,SCHEMA,UNKNOWN,CLOSED,OPEN
 from models.rss_vnext.hybrid_field_bootstrap_trainer_v3 import HybridFieldBootstrapBatchV3,HybridFieldBootstrapTrainerV3
 from models.rss_vnext.training_engine import source_surface_tensor_sha256 as digest
 from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
@@ -55,3 +56,73 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
     with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
         tr.step(replace(batch,product_generated_rgba=generated.flip(-1)))
     assert tr.global_step==1
+
+    # The same actual network/trainer must consume independent fields even
+    # above both historical limits. These are synthetic regression targets,
+    # not source receipts or a First97 acceptance.
+    n=66
+    ids=torch.arange(n+1)*17
+    kinds=torch.full((n+1,),UNKNOWN,dtype=torch.long)
+    kinds[:3]=torch.tensor([CLOSED,OPEN,CLOSED])
+    sr=torch.arange(n).repeat_interleave(2)
+    qr=torch.tensor([0,1]).repeat(n)
+    u=torch.linspace(.02,.3,len(sr))
+    s=torch.zeros_like(u);sm=torch.zeros_like(u,dtype=torch.bool)
+    s[:2]=torch.tensor([-1.,1.])*u[:2];sm[:2]=True
+    scoped=SparseScopeFieldTeacherV1(q[0],ids,kinds,qr,sr,u,s,sm,False,"scoped")
+    def scope_receipt(t):
+        return dict(schema=SCHEMA,admission_status="QUALIFIED_SPARSE_GEOMETRIC_SCOPE_FIELDS",
+            dataset_manifest_sha256=manifest,source_asset_sha256=asset,source_qualification_key="qualified",
+            source_binding_sha256=source,generation_checkpoint_sha256=gen,
+            coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",
+            independently_complete_inventory=t.inventory_complete,
+            source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+            geometric_scope_addresses_independently_verified=True,exact_udf_independently_verified=True,
+            known_domain_labels_independently_verified=bool((t.scope_kind>=0).any()),
+            signed_distance_independently_verified=bool(t.sdf_mask.any()),
+            native_shell_bijection_required=False,source_geometry_as_encoder_input=False,
+            tensor_sha256={k:digest(v) for k,v in t.tensor_fields().items()})
+    scoped_batch=replace(batch,scoped_teacher=scoped)
+    with pytest.raises(ValueError,match="SPARSE_SCOPE_RECEIPT_DRIFT"):
+        tr.step(scoped_batch)
+    assert tr.global_step==1
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},
+        field_registry={"field":field,"scoped":scope_receipt(scoped)},chunk_size=2)
+    previous=model.component_udf.distance[0].weight.detach().clone()
+    result=tr.step(scoped_batch)
+    assert result["scoped_field_report"]==dict(observed_scopes=66,inventory_scopes=67,
+        unknown_kind_scopes=63,signed_scopes=1,stop_supervised=False,production_admitted=False)
+    assert {"scoped_udf","scoped_sdf","scope_continue","scope_kind"} <= set(result["losses"])
+    assert "scope_stop" not in result["losses"]
+    assert not torch.equal(previous,model.component_udf.distance[0].weight.detach())
+    assert model.component_context_proposal.udf is None
+    assert model.component_context_proposal.sdf is None
+    assert model.component_udf.signed_distance[0].weight.grad is not None
+    with pytest.raises(ValueError,match="SPARSE_SCOPE_RECEIPT_DRIFT"):
+        tr.step(replace(scoped_batch,scoped_teacher=replace(scoped,inventory_complete=True)))
+    assert tr.global_step==1
+    with pytest.raises(ValueError,match="SPARSE_SCOPE_SIGN_AUTHORITY"):
+        replace(scoped,scope_kind=torch.full_like(kinds,UNKNOWN)).validate()
+    with pytest.raises(ValueError,match="SPARSE_SCOPE_SIGN_COVERAGE"):
+        replace(scoped,sdf_mask=sm & (s>0)).validate()
+
+    # Complete qualified geometric inventory may teach termination. Unknown
+    # domain labels remain independent of inventory completeness.
+    complete=SparseScopeFieldTeacherV1(q[0],ids[:2],torch.full((2,),UNKNOWN,dtype=torch.long),
+        qr[:4],sr[:4],u[:4],torch.zeros(4),torch.zeros(4,dtype=torch.bool),True,"complete")
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},
+        field_registry={"field":field,"complete":scope_receipt(complete)},chunk_size=2)
+    result=tr.step(replace(batch,scoped_teacher=complete))
+    assert result["scoped_field_report"]["stop_supervised"]
+    assert "scope_stop" in result["losses"] and "scope_kind" not in result["losses"]
+    assert "scoped_sdf" not in result["losses"]
+    assert model.component_udf.signed_distance[0].weight.grad is None
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},
+        field_registry={"field":field,"scoped":scope_receipt(scoped)},chunk_size=2,
+        scope_match_pair_budget=1)
+    with pytest.raises(ValueError,match="MATCH_WORK_BUDGET_HOLD"):
+        tr.step(scoped_batch)
+    assert tr.global_step==0

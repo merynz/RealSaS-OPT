@@ -553,3 +553,34 @@ def test_indexed_constraint_kernels_keep_order_and_exact_addressed_state(monkeyp
                 if row[0]=="pair" else (tuple(domain.vertex_ids[i] for i in row[2]),)))
         assert [decode(row) for row in calls]==reference_calls
         state=indexed.state
+
+
+def test_contiguous_particle_storage_owns_one_buffer_and_isolates_address_reads(monkeypatch):
+    from compiler.realsas_compiler_core import mechanics_xpbd_surface_v1 as surface
+    parents,domain,policy,primary=_setup(gravity_xyz=(.1,-.3,.2),
+        self_collision_thickness=.005,planes=(XPBDPlaneColliderV1(
+            "floor",(0.,0.,0.),(0.,1.,0.),margin=.001),))
+    prepared=surface.prepare_xpbd_surface_v1(domain,policy)
+    start=_simulate(parents,domain,policy,primary).state
+    scalar=_simulate(parents,domain,policy,primary,previous_state=start,dt_seconds=1./30.,
+        prepared=prepared,_reference_particle_scan=True)
+    buffers=[]
+    original=surface._distance_pair
+    def spy(pos,*args,**kwargs):
+        buffers.append(pos)
+        return original(pos,*args,**kwargs)
+    monkeypatch.setattr(surface,"_distance_pair",spy)
+    actual=_simulate(parents,domain,policy,primary,previous_state=start,dt_seconds=1./30.,
+        prepared=prepared)
+    assert actual==scalar
+    assert buffers and all(p is buffers[0] for p in buffers)
+    store=surface._IndexedParticlePositions(domain.vertex_ids,prepared.vertex_address,
+        dict(zip(primary.canonical_mesh_vertex_ids,primary.positions)))
+    j=domain.vertex_ids[0];old=store[j].copy()
+    read=store[j];read[:]=99.
+    np.testing.assert_array_equal(store[j],old)
+    buf=store.buffer
+    store.replace_positions({k:store[k]+1. for k in store})
+    assert store.buffer is buf
+    np.testing.assert_array_equal(store[j],old+1.)
+    with pytest.raises(ValueError):prepared.dynamic_indices.setflags(write=True)

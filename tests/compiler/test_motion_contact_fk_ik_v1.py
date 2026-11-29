@@ -94,3 +94,33 @@ def test_single_axis_contact_ik_respects_rotated_canonical_hinge_and_absolute_li
     with pytest.raises(QualificationError,match="HINGE_BASELINE_OR_REPLAY_LIMIT_DRIFT"):
         correct_planted_anchor_fk_ik_v1(got,rig=narrowed,mechanics=mechanics,
             request=_request(_pin("E",goal(.05).tolist())))
+
+
+def test_joint_root_and_fk_contact_fit_goals_neither_operator_can_solve_alone():
+    rig,mechanics=_parents(2)
+    p=_stationary(rig,mechanics)
+    base=_pose(p,rig,mechanics,0.)
+    shift=np.array([.2,.1,0.])
+    pivot=np.asarray(base["H0"].solved_P)
+    rot=Rotation.from_rotvec([0.,0.,.25])
+    targets={"J0":np.asarray(base["J0"].solved_P)+shift}
+    targets.update({j:pivot+shift+rot.apply(np.asarray(base[j].solved_P)-pivot)
+        for j in ("E","tip")})
+    req=_request(*(_pin(j,x.tolist()) for j,x in targets.items()))
+    with pytest.raises(QualificationError,match="CONTACT_DOMAIN"):
+        correct_planted_anchor_fk_ik_v1(p,rig=rig,mechanics=mechanics,request=req)
+    req["root_translation"]={"root_control_id":"C:J0","maximum_root_correction":.6}
+    result=correct_planted_anchor_fk_ik_v1(p,rig=rig,mechanics=mechanics,request=req)
+    report=result.metadata["contact_fk_ik_report"]
+    assert report["joint_root_fk_optimization"] is True
+    assert report["optimization_dof_count"]==6
+    assert report["maximum_sampled_root_correction"]==pytest.approx(np.linalg.norm(shift),abs=1e-7)
+    assert report["maximum_sampled_root_rotation_drift"]<1e-8
+    assert report["maximum_baseline_segment_length_drift"]<1e-8
+    assert report["maximum_protected_position_drift"]<1e-8
+    for t in (0.,.5,1.):
+        actual=_pose(result,rig,mechanics,t)
+        for j,x in targets.items():np.testing.assert_allclose(actual[j].solved_P,x,atol=1e-7)
+    with pytest.raises(QualificationError,match="CONTACT_TARGET_UNREACHABLE"):
+        correct_planted_anchor_fk_ik_v1(p,rig=rig,mechanics=mechanics,request={
+            **req,"root_translation":{"root_control_id":"C:J0","maximum_root_correction":.05}})

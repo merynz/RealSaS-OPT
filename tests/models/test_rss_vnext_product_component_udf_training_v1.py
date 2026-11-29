@@ -26,8 +26,8 @@ from tests.models.test_rss_vnext_product_seeded_training_route_v1 import (
 )
 
 
-def _scenario_udf(monkeypatch):
-    net,batch,make_seeded,native,generated=_scenario(monkeypatch)
+def _scenario_udf(monkeypatch, **config_overrides):
+    net,batch,make_seeded,native,generated=_scenario(monkeypatch, **config_overrides)
     x=torch.tensor([
         [0.,0.,0.],[0.,.4,.3],[.3,-.2,0.],[.2,.2,.4],
     ],dtype=batch.rgba.dtype)

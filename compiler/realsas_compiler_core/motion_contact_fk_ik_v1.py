@@ -33,7 +33,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         raise QualificationError("MOTION_CONTACT_FK_IK_"+code)
     required={"policy","fk_control_ids","contacts","position_tolerance","maximum_rotation_correction_rad"}
     if (not isinstance(request,Mapping) or not required<=set(request)
-        or set(request)-required-{"root_translation"} or request["policy"]!=POLICY):
+        or set(request)-required-{"root_translation","trajectory_targets"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
     tol=request["position_tolerance"];cap=request["maximum_rotation_correction_rad"]
     if (type(tol) not in (float,int) or type(cap) not in (float,int)
@@ -142,7 +142,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         affected.add(j);stack.extend(graph.children[j])
     protected=sorted(set(joints)-affected)
     rows=request["contacts"]
-    if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=16:fail("CONTACT_DOMAIN")
+    if not isinstance(rows,(list,tuple)) or len(rows)>16 or (not rows and "trajectory_targets" not in request):fail("CONTACT_DOMAIN")
     contacts=[]
     for row in rows:
         if not isinstance(row,Mapping) or set(row)!={"joint_id","start_seconds","end_seconds","world_position"}:
@@ -154,8 +154,28 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             or any(type(x) not in (int,float) or not math.isfinite(x) for x in p)):
             fail("CONTACT_DOMAIN")
         contacts.append((jid,a,b,np.asarray(p,dtype=float)))
+    trajectories=[]
+    if "trajectory_targets" in request:
+        rows=request["trajectory_targets"]
+        if not isinstance(rows,(tuple,list)) or not 1<=len(rows)<=8:
+            fail("TRAJECTORY_DOMAIN")
+        seen=set()
+        for row in rows:
+            if not isinstance(row,Mapping) or set(row)!={"joint_id","world_positions"}:
+                fail("TRAJECTORY_DOMAIN")
+            jid=row["joint_id"];points=row["world_positions"]
+            if (type(jid) is not str or jid in seen
+                or jid not in (joints if root_id is not None else affected)
+                or not isinstance(points,(tuple,list)) or len(points)!=len(times)
+                or any(not isinstance(p,(tuple,list)) or len(p)!=3
+                    or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e4 for v in p)
+                    for p in points)):
+                fail("TRAJECTORY_DOMAIN")
+            seen.add(jid);trajectories.append((jid,np.asarray(points,dtype=float).T))
     def active(t):
-        return [(j,p) for j,a,b,p in contacts if a<=t<=b]
+        out=[(j,p) for j,a,b,p in contacts if a<=t<=b]
+        out.extend((j,np.array([np.interp(t,times,column) for column in xyz])) for j,xyz in trajectories)
+        return out
     original=replace(mint_canonical_motion_v2(base),loop=False)
     def sample(m,t):
         return {s.canonical_control_id:s for s in sample_control_transforms_v2(
@@ -301,7 +321,10 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         "limited_hinge_controls":[{"canonical_control_id":cid,"axis_rest_object":axis.tolist(),
             "limits_rad":list(limits)} for cid,(_,axis,limits) in charts.items() if axis is not None],
         "hinge_limit_check_scope":"AUTHORED_KEYS_AND_INTERVAL_MIDPOINTS",
-        "source_contact_inferred":False,"source_visual_parity_proven":False}
+        "source_contact_inferred":False,"source_visual_parity_proven":False,
+        **({"trajectory_target_count":len(trajectories),"trajectory_interpolation":"PIECEWISE_LINEAR_WORLD_TARGETS",
+            "maximum_sampled_goal_error_after":max_after,"trajectory_is_source_contact_truth":False}
+            if trajectories else {})}
     report["report_sha256"]=content_sha256(report)
     return seal_control_motion_proposal_v1(replace(candidate,metadata={
         **candidate.metadata,"contact_fk_ik_report":report}))

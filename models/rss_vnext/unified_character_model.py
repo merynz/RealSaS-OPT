@@ -1637,7 +1637,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         if generated_skeleton_feedback:
             memory,seq=self.premesh_generated_skeleton_context_v1(memory,alignment)
         h=self.condition_geometry_on_premesh_rig_v1(state.local_features,memory)
-        contexts,kinds=self.component_context_proposal.propose(h,step_budget=step_budget)
+        contexts,kinds=self.component_context_proposal.propose_contexts(h,step_budget=step_budget)
         return dict(field_contexts=contexts[0],kinds=kinds,articulation_memory=memory,
                     skeleton_sequence=seq,production_admitted=False)
 

@@ -319,3 +319,43 @@ def test_crossfade_explicit_contact_correction_preserves_entry_and_exit():
         compile_control_crossfade_v1(clip,clip,rig=rig,mechanics=mechanics,request={
             **req,"contact_correction":{**contact,"contacts":[{**contact["contacts"][0],
                 "world_position":[.01,0.,0.]}]}})
+
+
+def test_crossfade_phase_map_synchronizes_explicit_events_on_different_time_scales():
+    from compiler.realsas_compiler_core.motion_canonical_crossfade_v1 import POLICY,compile_control_crossfade_v1
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    def motion(name,distance):
+        q=seal_control_motion_proposal_v1(replace(p,proposal_clip_id=name,loop=False,
+            tracks=(replace(p.tracks[0],keys=tuple(ControlMotionKeyProposalIRV1(t,
+                translation=(distance*t,0.,0.)) for t in (0.,1.))),)))
+        return mint_canonical_motion_v2(qualify_control_motion_v1(q,rig=rig,mechanics=mechanics))
+    left=motion("left",0.);right=motion("right",2.)
+    anchors=[dict(event_id="entry",output_seconds=0.,left_seconds=0.,right_seconds=0.),
+        dict(event_id="mid-step",output_seconds=.25,left_seconds=.25,right_seconds=.5),
+        dict(event_id="exit",output_seconds=.5,left_seconds=.5,right_seconds=.75)]
+    req=dict(policy=POLICY,clip_id="phase-transition",display_name="Phase transition",
+        left_start_seconds=0.,right_start_seconds=0.,duration_seconds=.5,
+        sample_times_seconds=[i/128. for i in range(65)],position_tolerance=.01,
+        rotation_matrix_tolerance=1e-7,
+        phase_map=dict(policy="EXPLICIT_PAIRED_PHASE_EVENTS_V1",anchors=anchors,
+            minimum_rate=.5,maximum_rate=3.))
+    proposal,clip=compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request=req)
+    report=proposal.metadata["crossfade_report"]["phase_map_report"]
+    assert report["event_ids"]==["entry","mid-step","exit"]
+    assert report["left_interval_rates"]==[1.,1.]
+    assert report["right_interval_rates"]==[2.,1.]
+    assert report["phase_semantics_inferred"] is False
+    for t,x in ((0.,0.),(.25,.5),(.5,1.5)):
+        pose=solve_motion_pose_v2(clip,rig=rig,mechanics=mechanics,time_seconds=t)
+        np.testing.assert_allclose(pose.joints[0].solved_P,[x,0.,0.],atol=1e-9)
+    with pytest.raises(QualificationError,match="PHASE_RATE_BOUND"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request={
+            **req,"phase_map":{**req["phase_map"],"maximum_rate":1.5}})
+    with pytest.raises(QualificationError,match="PHASE_ANCHOR_DOMAIN"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request={
+            **req,"sample_times_seconds":[0.,.125,.375,.5]})
+    with pytest.raises(QualificationError,match="PHASE_ANCHOR_DOMAIN"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request={
+            **req,"phase_map":{**req["phase_map"],"anchors":[anchors[0],
+                {**anchors[1],"right_seconds":.8},anchors[2]]}})

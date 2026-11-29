@@ -224,10 +224,15 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
     generated={c:[] for c in selected}
     if root_id is not None:generated[root_id]=[]
     max_before=0.;eval_count=0
+    previous_correction=np.zeros(dofs)
     for t in times:
         states=sample(original,t);before=solve(states);goals=active(t)
         x=np.zeros(dofs)
         lower,upper=bounds(states)
+        # Moving targets are underdetermined. Continue the previous chart
+        # solution instead of independently choosing a nullspace branch at
+        # each key. Project into current absolute hinge/correction bounds.
+        reference=np.clip(previous_correction,lower,upper) if trajectories else x
         if goals:
             max_before=max(max_before,max(float(np.linalg.norm(np.asarray(before[j].solved_P)-p))
                 for j,p in goals))
@@ -237,13 +242,14 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
                 if eval_count*len(joints)>MAX_WORK:fail("OPTIMIZER_RESOURCE_BOUND")
                 pose=solve(modified(states,v))
                 return np.concatenate([*(np.asarray(pose[j].solved_P)-p for j,p in goals),
-                    1e-6*v])
-            opt=least_squares(residual,x,bounds=(lower,upper),method="trf",
+                    1e-6*(v-reference)])
+            opt=least_squares(residual,reference,bounds=(lower,upper),method="trf",
                 max_nfev=MAX_NFEV,xtol=1e-11,ftol=1e-11,gtol=1e-11)
             x=opt.x
             after=solve(modified(states,x))
             if any(np.linalg.norm(np.asarray(after[j].solved_P)-p)>tol for j,p in goals):
                 fail("CONTACT_TARGET_UNREACHABLE")
+        if trajectories:previous_correction=x.copy()
         new=modified(states,x)
         if root_id is not None:
             generated[root_id].append(replace(tracks[root_id].keys[len(generated[root_id])],
@@ -305,7 +311,9 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         if (not np.isfinite([max_after,max_length,max_protected,max_protected_rotation,max_angle]).all()
             or max_after>tol or max(max_length,max_protected)>min(tol,1e-6)
             or max_protected_rotation>1e-6 or max_angle>cap+1e-8):
-            fail("SAMPLED_CONTACT_OR_POSE_DRIFT")
+            fail(f"SAMPLED_CONTACT_OR_POSE_DRIFT:t={t:.17g}:goal={max_after:.9g}:"
+                f"length={max_length:.9g}:protected={max_protected:.9g}:"
+                f"protected_rotation={max_protected_rotation:.9g}:angle={max_angle:.9g}")
     report={"policy":POLICY,"request_sha256":content_sha256(dict(request)),
         "base_proposal_sha256":proposal.proposal_lineage_hash,"fk_control_ids":list(selected),
         "protected_joint_ids":protected,"contact_probe_count":count,"optimizer_forward_evaluations":eval_count,
@@ -323,7 +331,8 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         "hinge_limit_check_scope":"AUTHORED_KEYS_AND_INTERVAL_MIDPOINTS",
         "source_contact_inferred":False,"source_visual_parity_proven":False,
         **({"trajectory_target_count":len(trajectories),"trajectory_interpolation":"PIECEWISE_LINEAR_WORLD_TARGETS",
-            "maximum_sampled_goal_error_after":max_after,"trajectory_is_source_contact_truth":False}
+            "maximum_sampled_goal_error_after":max_after,"trajectory_is_source_contact_truth":False,
+            "trajectory_temporal_policy":"PREVIOUS_BOUNDED_CORRECTION_CONTINUATION_V1"}
             if trajectories else {})}
     report["report_sha256"]=content_sha256(report)
     return seal_control_motion_proposal_v1(replace(candidate,metadata={

@@ -15,6 +15,7 @@ from models.axis.rig_program_model_v6 import (
 )
 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
 from .humanoid_body_template_alignment_v1 import qualified_body_alignment_losses_v1
+from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1,native_r3_mira_skin_loss_v1
 
 SCHEMA="RealSaS.RSSvNext.PreMeshAxisTeacher.v1"
 
@@ -123,3 +124,59 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
     if not all(torch.isfinite(v) for v in out.values()):
         raise ValueError("PREMESH_AXIS_LOSS_NONFINITE")
     return out
+
+
+def premesh_native_mira_objective_v1(*,model,state,memory,axis_teacher,skin_teacher,
+        registry,manifest_sha256,source_asset_sha256,source_qualification_key,
+        native_probe_seed,generated_sequence=None):
+    """Same MIRA/geodesic decoder, independently admitted native query domain.
+
+    The rig program is qualified by premesh_axis_objective_v1 before calling
+    this function. Teacher forcing is causal; no teacher rig, native mesh or
+    skin is used to build AXIS memory. Native topology is an evaluation domain
+    for the existing indexed/geodesic decoder, not a student product mesh.
+    Optional generated rig rollout uses existing joint correspondence court;
+    it does not require a generated vertex correspondence.
+    """
+    from .training_engine import axis_teacher_sequence_sha256_v6
+    if (not isinstance(skin_teacher,SourceNativeR3SkinFieldTeacherV1)
+        or not isinstance(axis_teacher,PreMeshAxisTeacherV1)
+        or skin_teacher.source_face_witness.source_asset_sha256!=source_asset_sha256
+        or skin_teacher.source_qualification_key!=source_qualification_key
+        or not model.cfg.hybrid_scoped_fields_v3 or not model.training
+        or not torch.is_grad_enabled()):
+        raise ValueError("PREMESH_MIRA_NATIVE_SOURCE_DRIFT")
+    seq=axis_teacher.sequence
+    digest=axis_teacher_sequence_sha256_v6(seq)
+    if digest!=skin_teacher.axis_teacher_sequence_sha256:
+        raise ValueError("PREMESH_MIRA_AXIS_SEQUENCE_DRIFT")
+    controls=model.axis(memory,seq)
+    rollout=None
+    matched=0
+    if generated_sequence is not None:
+        if getattr(model.mira,"hierarchical_skin",None) is None:
+            raise ValueError("PREMESH_MIRA_GENERATED_RIG_REQUIRES_INDEXED_HIERARCHY")
+        from .axis_rollout_skin_correspondence_v1 import match_rollout_sequences_v1
+        from .humanoid_skin_capacity_v1 import MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
+        court=match_rollout_sequences_v1(seq,generated_sequence,model.axis.config)
+        matched=court.matched_joint_count
+        if matched:
+            if len(skin_teacher.source_face_witness.vertices)*court.student_joint_count>MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS:
+                raise ValueError("PREMESH_MIRA_GENERATED_RIG_RESOURCE_HOLD")
+            predicted=model.axis(memory,generated_sequence)
+            rollout=(generated_sequence,court,predicted["hidden"],
+                     predicted["skin_code_logits"],predicted["coord_logits"])
+    loss,parts=native_r3_mira_skin_loss_v1(
+        model=model,state=state,axis_hidden=controls["hidden"],
+        axis_skin_code_logits=controls["skin_code_logits"],
+        axis_teacher_sequence=seq,teacher=skin_teacher,registry=registry,
+        dataset_manifest_sha256=manifest_sha256,axis_sequence_sha256=digest,
+        native_probe_seed=native_probe_seed,native_probe_sequence=seq,
+        native_authored_pose_weight=1. if skin_teacher.native_authored_pose is not None else 0.,
+        student_rollout=rollout,student_rollout_weight=.25 if rollout is not None else 0.)
+    return loss,dict(qualified_point_count=int(parts["qualified_point_count"]),
+        generated_rig_attempted=generated_sequence is not None,
+        generated_rig_matched_joints=matched,
+        generated_rig_skin_supervised="native_rollout_skin" in parts,
+        authored_pose_supervised="native_authored_pose" in parts,
+        student_mesh_required=False)

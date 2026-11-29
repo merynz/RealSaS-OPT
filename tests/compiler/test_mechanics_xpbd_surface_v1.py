@@ -500,3 +500,21 @@ def test_prepared_constraint_coefficients_and_substep_scratch_match_reference():
         assert _simulate(parents,domain,policy,primary,previous_state=state,
             dt_seconds=dt,prepared=prepared)==ref
         state=got.state
+
+
+@pytest.mark.parametrize("thickness",[0.,.005])
+def test_indexed_independent_particle_phases_match_scalar_with_state_replay(thickness):
+    from compiler.realsas_compiler_core import mechanics_xpbd_surface_v1 as surface
+    parents,domain,policy,primary=_setup(gravity_xyz=(.07,-.23,.1),inverse_mass=.71,
+        self_collision_thickness=thickness,follow_compliance=.013)
+    prepared=surface.prepare_xpbd_surface_v1(domain,policy)
+    state=_simulate(parents,domain,policy,primary).state
+    for dt in (1./30.,1./120.,1./60.):
+        scalar=_simulate(parents,domain,policy,primary,previous_state=state,dt_seconds=dt,
+            prepared=prepared,_reference_particle_scan=True)
+        batch=_simulate(parents,domain,policy,primary,previous_state=state,dt_seconds=dt,
+            prepared=prepared)
+        assert batch==scalar
+        state=batch.state
+    with pytest.raises(ValueError):
+        prepared.dynamic_mass_column.setflags(write=True)

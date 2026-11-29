@@ -26,6 +26,7 @@ class PreMeshAxisTeacherV1:
     admission_key: str
     body_xyz: Tensor | None=None
     body_mask: Tensor | None=None
+    skeleton_prefix_only: bool=False
 
 
 def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
@@ -34,6 +35,7 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
     from .training_engine import axis_teacher_sequence_sha256_v6,frozen_mira_codec_state_sha256_v6
     if (not isinstance(teacher,PreMeshAxisTeacherV1)
         or not isinstance(teacher.sequence,AXISSequenceV6)
+        or type(teacher.skeleton_prefix_only) is not bool
         or not teacher.admission_key or not model.cfg.hybrid_scoped_fields_v3
         or not model.training or not torch.is_grad_enabled()
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
@@ -46,7 +48,8 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
         or bool((seq.kind_ids==int(RigTokenKindV6.ANCHOR)).any())):
         raise ValueError("PREMESH_AXIS_PROGRAM_REQUIRES_MESH_OR_INVALID")
     expected=dict(schema=SCHEMA,
-        admission_status="QUALIFIED_NATIVE_PREMESH_RIG_PROGRAM",
+        admission_status=("QUALIFIED_NATIVE_PREMESH_SKELETON_PREFIX"
+            if teacher.skeleton_prefix_only else "QUALIFIED_NATIVE_PREMESH_RIG_PROGRAM"),
         dataset_manifest_sha256=manifest_sha256,source_asset_sha256=source_asset_sha256,
         source_qualification_key=source_qualification_key,
         source_binding_sha256=source_binding_sha256,
@@ -54,35 +57,40 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
         observed_rgba_sha256=tensor_digest(state.observed_rgba),
         architecture_id=AXIS_V6_PRODUCT_ARCHITECTURE_ID,
         teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(seq),
-        mira_codec_state_sha256=frozen_mira_codec_state_sha256_v6(model),
         coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",
         source_rights_independently_verified=True,
         canonical_frame_independently_verified=True,
         native_rig_program_independently_verified=True,
         source_teacher_is_loss_only=True,
         student_mesh_required=False)
+    if teacher.skeleton_prefix_only:
+        expected["skin_codes_are_unqualified_placeholders"]=True
+        expected["source_joint_frame_prefix_independently_verified"]=True
+    else:
+        expected["mira_codec_state_sha256"]=frozen_mira_codec_state_sha256_v6(model)
     row=registry.get(teacher.admission_key)
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("PREMESH_AXIS_RECEIPT_DRIFT")
-    # A native rig receipt alone is NOT authority for skin-code CE.
-    # Require the derived frozen D label handoff on this exact program.
-    fixed=row.get("stationary_d_fsq_teacher")
-    fixed_expected=dict(schema="RSSvNext.StationaryDFSQTeacher.v1",
-        dataset_manifest_sha256=manifest_sha256,
-        source_asset_sha256=source_asset_sha256,
-        source_qualification_key=source_qualification_key,
-        source_binding_sha256=source_binding_sha256,
-        combined_generation_checkpoint_sha256=generation_checkpoint_sha256,
-        teacher_sequence_sha256=expected["teacher_sequence_sha256"],
-        mira_codec_state_sha256=expected["mira_codec_state_sha256"],
-        domain="D_QUALIFIED_NATIVE_INDEXED_H_ONLY_BASE_CODEC",
-        product_skin_qualified=False)
-    if (not isinstance(fixed,Mapping) or any(fixed.get(k)!=v for k,v in fixed_expected.items())
-        or type(fixed.get("d_step")) is not int or fixed["d_step"]<1
-        or not isinstance(fixed.get("d_handoff_sha256"),str)
-        or len(fixed["d_handoff_sha256"])!=64
-        or any(ch not in "0123456789abcdef" for ch in fixed["d_handoff_sha256"])):
-        raise ValueError("PREMESH_AXIS_STATIONARY_FSQ_HANDOFF_REQUIRED")
+    if not teacher.skeleton_prefix_only:
+        # A native rig receipt alone is NOT authority for skin-code CE.
+        # Require the derived frozen D label handoff on this exact program.
+        fixed=row.get("stationary_d_fsq_teacher")
+        fixed_expected=dict(schema="RSSvNext.StationaryDFSQTeacher.v1",
+            dataset_manifest_sha256=manifest_sha256,
+            source_asset_sha256=source_asset_sha256,
+            source_qualification_key=source_qualification_key,
+            source_binding_sha256=source_binding_sha256,
+            combined_generation_checkpoint_sha256=generation_checkpoint_sha256,
+            teacher_sequence_sha256=expected["teacher_sequence_sha256"],
+            mira_codec_state_sha256=expected["mira_codec_state_sha256"],
+            domain="D_QUALIFIED_NATIVE_INDEXED_H_ONLY_BASE_CODEC",
+            product_skin_qualified=False)
+        if (not isinstance(fixed,Mapping) or any(fixed.get(k)!=v for k,v in fixed_expected.items())
+            or type(fixed.get("d_step")) is not int or fixed["d_step"]<1
+            or not isinstance(fixed.get("d_handoff_sha256"),str)
+            or len(fixed["d_handoff_sha256"])!=64
+            or any(ch not in "0123456789abcdef" for ch in fixed["d_handoff_sha256"])):
+            raise ValueError("PREMESH_AXIS_STATIONARY_FSQ_HANDOFF_REQUIRED")
     body_requested=teacher.body_xyz is not None or teacher.body_mask is not None
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" and alignment is not None:
@@ -134,8 +142,9 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if body_qualified else 0,
         control_absence_qualified=row.get("source_authored_control_graph_status")=="VERIFIED_NO_AUTHORED_CONTROLS",
         chain_absence_qualified=row.get("source_auxiliary_chain_status")=="VERIFIED_NO_AUXILIARY_CHAINS",
-        frame_dof_qualified=row.get("source_joint_dof_qualification_status")=="QUALIFIED_SOURCE_JOINT_DOF_LIMITS")
-    out={"premesh_axis_program":loss}
+        frame_dof_qualified=row.get("source_joint_dof_qualification_status")=="QUALIFIED_SOURCE_JOINT_DOF_LIMITS",
+        skeleton_prefix_only=teacher.skeleton_prefix_only)
+    out={("premesh_axis_skeleton_prefix" if teacher.skeleton_prefix_only else "premesh_axis_program"):loss}
     if body_requested:
         body=qualified_body_alignment_losses_v1(alignment,source_body_joint_xyz=xyz,
             source_joint_mask=mask,template=model.humanoid_body_aligner.template)
@@ -160,6 +169,7 @@ def premesh_native_mira_objective_v1(*,model,state,memory,axis_teacher,skin_teac
     from .training_engine import axis_teacher_sequence_sha256_v6
     if (not isinstance(skin_teacher,SourceNativeR3SkinFieldTeacherV1)
         or not isinstance(axis_teacher,PreMeshAxisTeacherV1)
+        or axis_teacher.skeleton_prefix_only
         or skin_teacher.source_face_witness.source_asset_sha256!=source_asset_sha256
         or skin_teacher.source_qualification_key!=source_qualification_key
         or not model.cfg.hybrid_scoped_fields_v3 or not model.training

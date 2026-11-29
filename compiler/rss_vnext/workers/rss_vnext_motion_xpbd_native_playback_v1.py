@@ -53,6 +53,7 @@ def compile_canonical_motion_live_native_pose_v1(
     surface_domain: XPBDSurfaceDomainV1 | None = None,
     surface_policy: XPBDSurfacePolicyV1 | None = None,
     paged_texture_transport: bool = False,
+    execution_diagnostics: dict | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Play one *qualified* control clip, optionally with declared XPBD.
 
@@ -62,6 +63,11 @@ def compile_canonical_motion_live_native_pose_v1(
     Retargeting, motion generation, component ownership and policy inference
     remain separate explicit upstream tasks.
     """
+    if execution_diagnostics is not None and type(execution_diagnostics) is not dict:
+        raise QualificationError("MOTION_LIVE_EXECUTION_DIAGNOSTICS_INVALID")
+    from time import perf_counter_ns
+    profiling=execution_diagnostics is not None
+    started=perf_counter_ns() if profiling else 0
     if not isinstance(bundle, ControllablePuppetBundleV1) or not isinstance(
         motion, CanonicalMotionIRV2
     ) or bundle.mechanics is None:
@@ -105,30 +111,41 @@ def compile_canonical_motion_live_native_pose_v1(
         face_count=len(bundle.mesh.faces),frame_count=len(times),cameras=cameras,
         paged_texture_transport=paged_texture_transport)
     prepared=prepare_control_motion_v2(motion,rig=bundle.rig,mechanics=bundle.mechanics)
+    motion_prepared=perf_counter_ns() if profiling else 0
     session = ControllablePuppetSessionV1(bundle)
     if secondary_domain is not None:
         session.enable_declared_xpbd_secondary(secondary_domain, secondary_policy)
     if surface_domain is not None:
         session.enable_declared_xpbd_surface(surface_domain, surface_policy)
 
-    frames = []
+    session_prepared=perf_counter_ns() if profiling else 0
+    frames = [];profile_rows=[]
     for index, t in enumerate(times):
         # A clip owns its sampled control state, never hidden editor overrides.
         # Clearing also ensures a rest-hold or partial clip does not retain
         # transforms from an earlier clip or previous playback session.
+        sample_start=perf_counter_ns() if profiling else 0
         controls = sample_control_transforms_v2(
             motion, rig=bundle.rig, mechanics=bundle.mechanics, time_seconds=t,
             prepared=prepared,
         )
+        sample_done=perf_counter_ns() if profiling else 0
         session.control_states.clear()
         for control in controls:
             session.set_control(control)
         dt = t - times[index - 1] if index else None
-        frame = session.frame(dt_seconds=dt if has_physics else None)
+        apply_done=perf_counter_ns() if profiling else 0
+        metrics={} if profiling else None
+        frame = session.frame(dt_seconds=dt if has_physics else None,execution_diagnostics=metrics)
+        if profiling:
+            profile_rows.append({"frame_index":index,"time_seconds":t,
+                "motion_sample_ns":sample_done-sample_start,"control_apply_ns":apply_done-sample_done,
+                "sampled_control_count":len(controls),**metrics})
         if frame.product_revision_id != bundle.product_revision_id:
             raise QualificationError("MOTION_LIVE_PRODUCT_REVISION_DRIFT")
         frames.append(frame)
 
+    encode_start=perf_counter_ns() if profiling else 0
     native, evidence = encode_rss_vnext_live_mechanics_native_pose_v1(
         mesh=bundle.mesh, rig=bundle.rig, skin=bundle.skin,
         frames=tuple(frames), frame_times_seconds=times, cameras=cameras,
@@ -148,6 +165,24 @@ def compile_canonical_motion_live_native_pose_v1(
         "source_motion_or_secondary_physics_qualified": False,
         "product_release_admission": False,
     }
+    if profiling:
+        done=perf_counter_ns()
+        execution_diagnostics.clear()
+        execution_diagnostics.update({
+            "schema":"RealSaS.RSSvNext.LiveMotionMechanicsExecutionDiagnostic.v1",
+            "motion_preparation_and_admission_ns":motion_prepared-started,
+            "session_and_physics_preparation_ns":session_prepared-motion_prepared,
+            "native_pose_encode_ns":done-encode_start,"total_wall_ns":done-started,
+            "native_pose_bytes_sha256":receipt["native_pose_bytes_sha256"],
+            "canonical_motion_lineage_hash":motion.motion_lineage_hash,
+            "mesh_lineage_hash":bundle.mesh.mesh_lineage_hash,
+            "product_revision_id":bundle.product_revision_id,
+            "vertex_count":len(bundle.mesh.vertices),"face_count":len(bundle.mesh.faces),
+            "joint_count":len(bundle.rig.joints),"control_count":len(bundle.rig.controls),
+            "frames":profile_rows,
+            "canonical_receipt_modified":False,"native_raster_execution_measured":False,
+            "source_visual_parity_proven":False,"product_release_admission":False,
+        })
     return native, receipt
 
 

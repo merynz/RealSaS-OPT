@@ -99,6 +99,9 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
     assert model.component_context_proposal.udf is None
     assert model.component_context_proposal.sdf is None
     assert model.component_udf.signed_distance[0].weight.grad is not None
+    assert model.premesh_axis_to_field.in_proj_bias.grad is not None
+    assert model.control_cross.in_proj_bias.grad is not None
+    assert not result["premesh_axis_supervised"]
     with pytest.raises(ValueError,match="SPARSE_SCOPE_RECEIPT_DRIFT"):
         tr.step(replace(scoped_batch,scoped_teacher=replace(scoped,inventory_complete=True)))
     assert tr.global_step==1
@@ -126,3 +129,45 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal():
     with pytest.raises(ValueError,match="MATCH_WORK_BUDGET_HOLD"):
         tr.step(scoped_batch)
     assert tr.global_step==0
+
+    # Real existing AXIS decoder, same network and optimizer, no source mesh.
+    # Synthetic independently bound fixture, not a real admitted rig.
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,AXIS_V6_PRODUCT_ARCHITECTURE_ID,
+        RigProgramEventV6 as E,RigTokenKindV6 as K)
+    from models.rss_vnext.premesh_axis_training_v1 import PreMeshAxisTeacherV1,SCHEMA as AXIS_SCHEMA
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6,frozen_mira_codec_state_sha256_v6
+    model.mira.codec.requires_grad_(False)
+    seq=AXISSequenceV6.from_events([
+        E(K.BOS),E(K.JOINT,pointer_a=-1,coord_indices=(1,2,3)),
+        E(K.JOINT,pointer_a=0,coord_indices=(4,5,6)),
+        E(K.FRAMES_START),E(K.FRAME,pointer_a=0,frame_6d=(1.,0.,0.,0.,1.,0.)),
+        E(K.FRAME,pointer_a=1,frame_6d=(1.,0.,0.,0.,1.,0.)),
+        E(K.CONTROLS_START),E(K.CHAINS_START),E(K.CONSTRAINTS_START),
+        E(K.ANCHORS_START),E(K.SKIN_START),
+        *[E(K.SKIN_CODE,skin_code_id=0) for _ in range(2*cfg.skin_tokens_per_joint)],
+        E(K.EOS)],device=rgba.device)
+    rig=PreMeshAxisTeacherV1(seq,"rig")
+    rig_row=dict(schema=AXIS_SCHEMA,admission_status="QUALIFIED_NATIVE_PREMESH_RIG_PROGRAM",
+        dataset_manifest_sha256=manifest,source_asset_sha256=asset,source_qualification_key="qualified",
+        source_binding_sha256=source,generation_checkpoint_sha256=gen,observed_rgba_sha256=digest(rgba),
+        architecture_id=AXIS_V6_PRODUCT_ARCHITECTURE_ID,
+        teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(seq),
+        mira_codec_state_sha256=frozen_mira_codec_state_sha256_v6(model),
+        coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",source_rights_independently_verified=True,
+        canonical_frame_independently_verified=True,native_rig_program_independently_verified=True,
+        source_teacher_is_loss_only=True,student_mesh_required=False)
+    opt=torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),lr=1e-3)
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},
+        field_registry={"field":field,"complete":scope_receipt(complete),"rig":rig_row},chunk_size=2)
+    joint_batch=replace(batch,scoped_teacher=complete,premesh_axis_teacher=rig)
+    result=tr.step(joint_batch)
+    assert result["premesh_axis_supervised"] and result["student_mesh_required"] is False
+    assert "premesh_axis_program" in result["losses"]
+    assert model.axis.kind_head.weight.grad is not None
+    assert model.premesh_axis_to_field.in_proj_bias.grad is not None
+    assert not result["generated_skeleton_feedback"]
+    with pytest.raises(ValueError,match="PREMESH_AXIS_RECEIPT_DRIFT"):
+        tr.step(replace(joint_batch,premesh_axis_teacher=replace(rig,admission_key="wrong")))
+    assert tr.global_step==1

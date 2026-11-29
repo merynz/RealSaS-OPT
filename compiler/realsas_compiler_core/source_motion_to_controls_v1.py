@@ -52,6 +52,10 @@ def retarget_source_motion_to_canonical_controls_v1(
     contact_fk_ik: Mapping | None = None,
     source_contact_request: Mapping | None = None,
     source_contact_binding: Mapping | None = None,
+    surface_relation_refinement: Mapping | None = None,
+    surface_relation_source_trace: Mapping | None = None,
+    mesh=None,
+    skin=None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -223,6 +227,16 @@ def retarget_source_motion_to_canonical_controls_v1(
         from .motion_source_contact_binding_v1 import bind_source_contact_candidates_v1
         proposal=bind_source_contact_candidates_v1(proposal,rig=rig,mechanics=mechanics,
             request=source_contact_binding,target_to_source=target_joint_to_source)
+    if (surface_relation_refinement is None)!=(surface_relation_source_trace is None):
+        raise QualificationError("MOTION_SURFACE_RELATION_INCOMPLETE_REQUEST")
+    if surface_relation_refinement is not None:
+        # Existing contact receipts must not be made stale by an independent
+        # surface edit. A future joint contact/relationship solve will compose them.
+        if any(x is not None for x in (contact_root_correction,contact_fk_ik,source_contact_binding)):
+            raise QualificationError("MOTION_SURFACE_RELATION_CONTACT_COMPOSITION_UNSUPPORTED")
+        from .motion_surface_relation_retarget_v1 import refine_surface_relation_motion_v1
+        proposal=refine_surface_relation_motion_v1(proposal,mesh=mesh,rig=rig,skin=skin,
+            mechanics=mechanics,source_trace=surface_relation_source_trace,request=surface_relation_refinement)
     return proposal
 
 

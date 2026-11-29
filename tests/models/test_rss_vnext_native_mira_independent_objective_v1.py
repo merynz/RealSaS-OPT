@@ -17,7 +17,8 @@ from tests.models.test_rss_vnext_native_r3_skin_field_v1 import _source
 from tests.models.test_rss_vnext_mira_embedded_codec_source_training_v1 import two_joints
 
 
-def test_native_mira_independent_live_optimizer_no_extraction(monkeypatch):
+@pytest.mark.parametrize("partial",[False,True])
+def test_native_mira_independent_live_optimizer_no_extraction(monkeypatch,partial):
     torch.manual_seed(712)
     torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),
@@ -71,14 +72,39 @@ def test_native_mira_independent_live_optimizer_no_extraction(monkeypatch):
         axis_prefix_registry={"prefix":prefix_row},native_skin_registry=registry,
         dataset_manifest_sha256="e"*64,source_binding_sha256="b"*64,
         generation_checkpoint_sha256="a"*64)
-    with pytest.raises(ValueError,match="STATIONARY_RECEIPT"):
-        native_mira_independent_objective_v1(**{**args,"stationary_receipt":dict(fixed,mira_codec_state_sha256="0"*64)})
+    if partial:
+        from models.rss_vnext.native_mira_independent_objective_v1 import PARTIAL_SCHEMA,PARTIAL_CODE_POLICY
+        from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+        v=teacher.native_skin.clone()
+        v[4]=0.
+        support=torch.tensor([True,True,True,True,False,True])
+        teacher=replace(teacher,native_skin=v,native_vertex_skin_mask=support,
+            sample_mask=torch.tensor([True,False]),axis_teacher_sequence_sha256=seq_digest(prefix))
+        registry={"qualified":dict(registry["qualified"],
+            teacher_receipt_sha256=teacher.receipt_sha256(),
+            native_skin_sha256=tensor_sha256_v1(v),
+            axis_teacher_sequence_sha256=seq_digest(prefix),
+            native_vertex_skin_mask_sha256=tensor_sha256_v1(support),
+            native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1")}
+        policy=dict(common,schema=PARTIAL_SCHEMA,code_policy=PARTIAL_CODE_POLICY,
+            input_rig_sequence_sha256=seq_digest(prefix),mira_codec_state_sha256=codec_digest(net),
+            native_r3_teacher_receipt_sha256=teacher.receipt_sha256(),
+            d_step=1,d_handoff_sha256="1"*64,stationary_source_codes_qualified=False,
+            product_skin_qualified=False)
+        args.update(teacher=teacher,native_skin_registry=registry,
+                    final_sequence=None,stationary_receipt=None,partial_code_receipt=policy)
+        with pytest.raises(ValueError,match="PARTIAL_RECEIPT"):
+            native_mira_independent_objective_v1(**{**args,"partial_code_receipt":dict(policy,mira_codec_state_sha256="0"*64)})
+    else:
+        with pytest.raises(ValueError,match="STATIONARY_RECEIPT"):
+            native_mira_independent_objective_v1(**{**args,"stationary_receipt":dict(fixed,mira_codec_state_sha256="0"*64)})
     with pytest.raises(ValueError,match="NOT_ADMITTED"):
         native_mira_independent_objective_v1(**{**args,"native_skin_registry":{}})
     opt=torch.optim.Adam((p for p in net.parameters() if p.requires_grad),lr=1e-3)
     before=net.mira.hierarchical_skin.bone_scorer.weight.detach().clone()
     loss,parts=native_mira_independent_objective_v1(**args)
-    assert parts["qualified_point_count"]==2 and torch.isfinite(loss)
+    assert parts["qualified_point_count"]==(1 if partial else 2) and torch.isfinite(loss)
+    assert net.axis.training
     assert "live_mstar_skin_observation" not in parts
     loss.backward()
     assert net.iris.scene.scene_queries.grad.abs().sum()>0

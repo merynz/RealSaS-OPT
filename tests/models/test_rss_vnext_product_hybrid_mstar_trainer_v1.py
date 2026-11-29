@@ -432,7 +432,7 @@ def test_native_prefix_real_trainer_update_during_admitted_extraction_recovery(m
         key=batch.source_qualification_key
         field=replace(field,source_face_witness=w,source_qualification_key=key,
                       axis_teacher_sequence_sha256=final_hash)
-        r3=dict(reg["qualified"],dataset_manifest_sha256="f"*64",
+        r3=dict(reg["qualified"],dataset_manifest_sha256="f"*64,
             source_asset_sha256=w.source_asset_sha256,source_face_witness_sha256=w.receipt_sha256(),
             teacher_receipt_sha256=field.receipt_sha256(),axis_teacher_sequence_sha256=final_hash,
             native_skin_sha256=tensor_sha256_v1(field.native_skin))

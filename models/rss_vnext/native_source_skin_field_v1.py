@@ -261,6 +261,7 @@ def native_r3_mira_skin_loss_v1(
     live_mstar_mesh=None,live_component_court=None,
     student_rollout=None,student_rollout_weight:float=0.,
     student_rollout_pose_weight:float=0.,
+    native_predicted_code_replay:bool=False,
 ) -> tuple[Tensor, dict[str, Tensor | int]]:
     """Same learned MIRA field at source positions; inference ABI unchanged.
 
@@ -282,6 +283,14 @@ def native_r3_mira_skin_loss_v1(
         raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_POSE_POLICY")
     if not 0<=student_rollout_weight<=1 or (student_rollout is not None and student_rollout_weight<=0):
         raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_LOSS_POLICY")
+    if (type(native_predicted_code_replay) is not bool
+        or (native_predicted_code_replay and (
+            getattr(model.mira,"hierarchical_skin",None) is None
+            or teacher.native_vertex_skin_mask is None
+            or bool(teacher.native_vertex_skin_mask.all())
+            or live_mstar_mesh is not None or student_rollout is not None
+            or native_probe_sequence is None))):
+        raise ValueError("RSS_VNEXT_NATIVE_R3_PREDICTED_CODE_DOMAIN")
     if getattr(model.mira,"hierarchical_skin",None) is not None:
         return _native_indexed_mira_skin_loss_v1(
             model=model,state=state,axis_hidden=axis_hidden,
@@ -296,6 +305,7 @@ def native_r3_mira_skin_loss_v1(
             live_mstar_mesh=live_mstar_mesh,live_component_court=live_component_court,
             student_rollout=student_rollout,student_rollout_weight=student_rollout_weight,
             student_rollout_pose_weight=student_rollout_pose_weight,
+            native_predicted_code_replay=native_predicted_code_replay,
         )
     if live_mstar_mesh is not None or student_rollout is not None:
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_REQUIRES_INDEXED_HIERARCHY")
@@ -475,6 +485,7 @@ def _native_indexed_mira_skin_loss_v1(
     live_mstar_mesh=None,live_component_court=None,
     student_rollout=None,student_rollout_weight:float=0.,
     student_rollout_pose_weight:float=0.,
+    native_predicted_code_replay:bool=False,
 )->tuple[Tensor,dict[str,Tensor|int]]:
     """Geometry-backed native supervision, no candidate-index receipt needed.
 
@@ -542,6 +553,7 @@ def _native_indexed_mira_skin_loss_v1(
     skin,valid,_,dense=model.mira(
         context,xyz,axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
         vertex_normals=normals,faces=faces,return_dense_weights=True,
+        use_emitted_skin_codes=native_predicted_code_replay,
     )
     if (skin.shape!=(1,len(w.vertices),j) or dense.shape!=skin.shape
         or valid.shape!=(1,j) or not bool(valid.all())):

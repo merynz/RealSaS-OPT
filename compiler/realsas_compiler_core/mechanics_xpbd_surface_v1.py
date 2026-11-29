@@ -868,6 +868,10 @@ def step_declared_xpbd_surface_v1(
     recovery_attempts=0
     recovery_min_fraction=1.
     recovery_moving_pin_substeps=0
+    # The first sweep must begin at the previous committed pin positions,
+    # not at primary's new frame endpoints used during initial allocation.
+    if policy.self_collision_swept_guard and steps:
+        for jid in pins:pos[jid]=prior_pins[jid].copy()
     for sub in range(steps):
         sweep_start={j:p.copy() for j,p in pos.items()} if policy.self_collision_swept_guard else None
         fraction=(sub+1)/steps

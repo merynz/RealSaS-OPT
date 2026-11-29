@@ -167,6 +167,7 @@ def build_real_pilot_structural_e_phase_v1(
     source_trainer_kwargs:Mapping[str,Any],
     humanoid_v1:bool|None=None,
     stationary_d_fsq_registry:Mapping[str,Mapping[str,object]]|None=None,
+    partial_native_mira_registry:Mapping[str,Mapping[str,object]]|None=None,
 )->PreparedPilotStructuralPhaseV1:
     """Construct a REAL seeded structural trainer after exact phase handoff.
 
@@ -273,18 +274,24 @@ def build_real_pilot_structural_e_phase_v1(
     native_weight=configured.get("native_mira_independent_weight",0.)
     if type(native_weight) not in (int,float) or not math.isfinite(native_weight) or native_weight<0:
         raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_WEIGHT")
+    if partial_native_mira_registry and native_weight<=0:
+        raise ValueError("RSS_VNEXT_PILOT_UNUSED_PARTIAL_MIRA_REGISTRY")
     if native_weight>0:
+        from .native_mira_independent_objective_v1 import PARTIAL_SCHEMA,PARTIAL_CODE_POLICY
         from .stationary_d_fsq_teacher_export_v1 import SCHEMA as D_SCHEMA
         from .mira_embedded_codec_source_training_v1 import NATIVE_DOMAIN
         d_rows=[row for row in ledger.completed if row.stage=="D_EMBEDDED_MIRA_CODEC"]
         coverage=cohort.teacher_family_coverage_train.get("SOURCE_NATIVE_INDEPENDENT_MIRA",0)
+        partial_coverage=cohort.teacher_family_coverage_train.get("SOURCE_NATIVE_PARTIAL_MIRA",0)
         if (prefix_weight<=0 or not model.cfg.component_signed_field_enabled
-            or len(d_rows)!=1 or coverage<=0 or not isinstance(stationary_d_fsq_registry,Mapping)):
+            or len(d_rows)!=1 or coverage+partial_coverage<=0
+            or (coverage>0 and not isinstance(stationary_d_fsq_registry,Mapping))
+            or (partial_coverage>0 and not isinstance(partial_native_mira_registry,Mapping))):
             raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_COVERAGE_REQUIRED")
         d=d_rows[0]
         registry=dict(configured.get("trusted_native_skin_registry") or {})
         rows={}
-        for key,fixed in stationary_d_fsq_registry.items():
+        for key,fixed in (stationary_d_fsq_registry or {}).items():
             if not isinstance(fixed,Mapping) or fixed.get("domain")!=NATIVE_DOMAIN:
                 continue
             r3=registry.get(key+":native_r3",registry.get(key))
@@ -300,7 +307,30 @@ def build_real_pilot_structural_e_phase_v1(
             rows[key+":native_independent_d"]=dict(fixed)
         if len(rows)<coverage or set(rows).intersection(registry):
             raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_D_REGISTRY_COVERAGE")
-        configured["trusted_native_skin_registry"]={**registry,**rows}
+        partial_rows={}
+        for key,policy in (partial_native_mira_registry or {}).items():
+            r3=registry.get(key+":native_r3",registry.get(key))
+            if (not isinstance(key,str) or not key or not isinstance(policy,Mapping)
+                or not isinstance(r3,Mapping) or key+":native_independent_d" in rows
+                or policy.get("schema")!=PARTIAL_SCHEMA
+                or policy.get("code_policy")!=PARTIAL_CODE_POLICY
+                or policy.get("source_qualification_key")!=key
+                or policy.get("dataset_manifest_sha256")!=cohort.cohort_sha256
+                or policy.get("d_handoff_sha256")!=d.output_checkpoint_sha256
+                or policy.get("d_step")!=d.trained_steps
+                or policy.get("source_asset_sha256")!=r3.get("source_asset_sha256")
+                or policy.get("input_rig_sequence_sha256")!=r3.get("axis_teacher_sequence_sha256")
+                or policy.get("native_r3_teacher_receipt_sha256")!=r3.get("teacher_receipt_sha256")
+                or r3.get("native_skin_coverage_policy")!="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1"
+                or policy.get("stationary_source_codes_qualified") is not False
+                or policy.get("product_skin_qualified") is not False):
+                raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_PARTIAL_LINEAGE_DRIFT")
+            partial_rows[key+":native_independent_partial"]=dict(policy)
+        if len(partial_rows)<partial_coverage or set(partial_rows).intersection(registry):
+            raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_PARTIAL_REGISTRY_COVERAGE")
+        if any(k.endswith((":native_independent_d",":native_independent_partial")) for k in registry):
+            raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_RESERVED_REGISTRY_KEYS")
+        configured["trusted_native_skin_registry"]={**registry,**rows,**partial_rows}
     owner=ProductSeededPhaseOwnerPolicyV1.standard(
         plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
         native_axis_prefix=prefix_weight>0,native_mira=native_weight>0,
@@ -435,14 +465,20 @@ def _preflight_e_input_population_v1(phase,source_index):
         planned_optimizer_steps=phase.plan.planned_optimizer_steps,
         accumulation_steps=phase.plan.gradient_accumulation_steps)
     if phase.trainer.native_mira_independent_weight>0:
-        expected={a.source_asset_sha256 for a in source_index.values()
-                  if a.split in ("TRAIN","VAL") and "SOURCE_NATIVE_INDEPENDENT_MIRA" in a.teacher_families}
-        rows=[r for k,r in phase.trainer.trusted_native_skin_registry.items()
-              if k.endswith(":native_independent_d")]
         from .training_engine import frozen_mira_codec_state_sha256_v6
         codec=frozen_mira_codec_state_sha256_v6(phase.trainer.model)
-        if (not expected or {r.get("source_asset_sha256") for r in rows}!=expected
-            or len(rows)!=len(expected) or any(r.get("mira_codec_state_sha256")!=codec for r in rows)):
+        total=0
+        for family,suffix in (("SOURCE_NATIVE_INDEPENDENT_MIRA",":native_independent_d"),
+                              ("SOURCE_NATIVE_PARTIAL_MIRA",":native_independent_partial")):
+            expected={a.source_asset_sha256 for a in source_index.values()
+                      if a.split in ("TRAIN","VAL") and family in a.teacher_families}
+            rows=[r for k,r in phase.trainer.trusted_native_skin_registry.items()
+                  if k.endswith(suffix)]
+            total+=len(rows)
+            if ({r.get("source_asset_sha256") for r in rows}!=expected
+                or len(rows)!=len(expected) or any(r.get("mira_codec_state_sha256")!=codec for r in rows)):
+                raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_POPULATION_DRIFT:"+family)
+        if not total:
             raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_POPULATION_DRIFT")
     from .product_seeded_phase_ownership_v1 import ADAPTIVE_SPATIAL_STAGES
     if phase.stage in ADAPTIVE_SPATIAL_STAGES:

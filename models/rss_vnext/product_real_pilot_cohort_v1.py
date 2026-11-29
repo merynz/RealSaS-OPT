@@ -24,6 +24,7 @@ REQUIRED_CORE = frozenset({
 OPTIONAL_TEACHERS = frozenset({
     "SOURCE_NATIVE_AXIS_PREFIX", # independently admitted JOINT/FRAME, not FSQ
     "SOURCE_NATIVE_INDEPENDENT_MIRA", # native R3 plus full stationary D export
+    "SOURCE_NATIVE_PARTIAL_MIRA", # masked R3 plus student causal suffix, no source FSQ labels
     "SOURCE_COMPONENT_INVENTORY", # complete indexed component UDF/kind, CLOSED signed masks
     "SOURCE_NATIVE_AUTHORED_POSE", # independent native posed vertex/matrix/mask receipts
     "NATIVE_POSE",  # optional per asset; missing is UNKNOWN, not negative
@@ -118,7 +119,7 @@ class RealPilotAssetV1:
             or len(set(self.teacher_families)) != len(self.teacher_families)
             or not set(self.teacher_families).issubset(VALID_TEACHERS)
             or not REQUIRED_CORE.issubset(self.teacher_families)
-        ):
+        ) or ({"SOURCE_NATIVE_INDEPENDENT_MIRA","SOURCE_NATIVE_PARTIAL_MIRA"}.issubset(self.teacher_families)):
             raise ValueError(
                 "RSS_VNEXT_REAL_PILOT_SOURCE_LICENSE_NATIVE_OR_CORE_TRUTH_INCOMPLETE:"
                 + str(self.source_id)

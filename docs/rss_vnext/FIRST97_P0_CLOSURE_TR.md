@@ -89,3 +89,7 @@ Complete/verify V4 and V4.1 native queue; read actual receipts across the full c
 ### Partial native MIRA causal suffix
 
 - Fixed CI-reported unterminated string in E1 test fixture. Added separately receipt-bound partial R3 operator mode: full D labels absent; replay reviewed JOINT/FRAME scaffold, generate skin suffix with existing AXIS KV cache in eval/no-grad, restore exact training flags, rescore emitted sequence for STE through same MIRA. No source FSQ CE or placeholder conditioning in suffix. Partial mask pins R3 source and only known triangles contribute. Frozen codec must match completed D handoff from other complete sources. Test parameterizes existing real model optimizer diagnostic with partial evidence and rejects invalid policy. Not yet connected to production E launcher/batch binder; no real partial admission or GPU measurement. CI pending.
+
+### Partial E runtime binding
+
+- Added distinct SOURCE_NATIVE_PARTIAL_MIRA cohort family and separate partial policy registry. Real launcher joins independent R3 receipt, D handoff and frozen codec, checks disjoint full/partial populations over TRAIN/VAL. E trainer chooses exact source policy, forbids stationary sequence in partial mode and records actual partial/stationary objective exposure. Existing E1 recovery optimizer regression now includes partial mode. Prior 6e25653 unified regression passed; new changes pending CI. Archive reader, later E partial exposure, real corpus admission remain open.

@@ -894,6 +894,7 @@ class RSSvNextStructuralTrainer:
         self.native_axis_prefix_weight=float(native_axis_prefix_weight)
         native_enabled=getattr(product_seeded_owner_policy,"schema",None)==NATIVE_MIRA_SCHEMA
         from .stationary_d_fsq_teacher_export_v1 import SCHEMA as D_SCHEMA
+        from .native_mira_independent_objective_v1 import PARTIAL_SCHEMA
         if (any(type(w) not in (int,float) or not math.isfinite(w) or w<0
                 for w in (native_mira_independent_weight,native_mira_authored_pose_weight))
             or native_mira_authored_pose_weight>8
@@ -902,9 +903,10 @@ class RSSvNextStructuralTrainer:
             or (native_enabled and (
                 not prefix_enabled or getattr(model.mira,"hierarchical_skin",None) is None
                 or not isinstance(trusted_native_skin_registry,Mapping)
-                or not any(str(k).endswith(":native_independent_d")
-                           and isinstance(row,Mapping) and row.get("schema")==D_SCHEMA
-                           for k,row in trusted_native_skin_registry.items())))):
+                or not any(isinstance(row,Mapping) and (
+                    (str(k).endswith(":native_independent_d") and row.get("schema")==D_SCHEMA)
+                    or (str(k).endswith(":native_independent_partial") and row.get("schema")==PARTIAL_SCHEMA))
+                    for k,row in trusted_native_skin_registry.items())))):
             raise ValueError("RSS_VNEXT_NATIVE_MIRA_INDEPENDENT_PHASE_POLICY")
         self.native_mira_independent_weight=float(native_mira_independent_weight)
         self.native_mira_authored_pose_weight=float(native_mira_authored_pose_weight)
@@ -1705,9 +1707,13 @@ class RSSvNextStructuralTrainer:
         if prefix_present!=(self.native_axis_prefix_weight>0):
             raise ValueError("RSS_VNEXT_NATIVE_PREFIX_BATCH_POLICY")
         native_d=self.trusted_native_skin_registry.get(batch.source_qualification_key+":native_independent_d")
-        native_expected=self.native_mira_independent_weight>0 and native_d is not None
+        native_partial=self.trusted_native_skin_registry.get(batch.source_qualification_key+":native_independent_partial")
+        native_enabled=self.native_mira_independent_weight>0
+        if native_enabled and native_d is not None and native_partial is not None:
+            raise ValueError("RSS_VNEXT_NATIVE_MIRA_INDEPENDENT_DUPLICATE_POLICY")
+        native_expected=native_enabled and (native_d is not None or native_partial is not None)
         native_fields=(batch.native_mira_final_sequence is not None,batch.native_mira_field_teacher is not None)
-        if native_fields!=(native_expected,native_expected):
+        if native_fields!=(native_enabled and native_d is not None,native_expected):
             raise ValueError("RSS_VNEXT_NATIVE_MIRA_INDEPENDENT_BATCH_POLICY")
         if batch.admission_status != "QUALIFIED_FOR_THIS_SUPERVISION_FAMILY":
             raise ValueError("RSS_VNEXT_TRAIN_ADMISSION_NOT_QUALIFIED")
@@ -1902,6 +1908,7 @@ class RSSvNextStructuralTrainer:
                     model=self.model,state=state,prefix_sequence=batch.native_axis_prefix_sequence,
                     prefix_admission_key=batch.native_axis_prefix_admission_key,
                     final_sequence=batch.native_mira_final_sequence,stationary_receipt=native_d,
+                    partial_code_receipt=native_partial,
                     teacher=field,axis_prefix_registry=self.trusted_axis_teacher_registry,
                     native_skin_registry=self.trusted_native_skin_registry,
                     dataset_manifest_sha256=self.dataset_manifest_sha256,
@@ -1911,6 +1918,7 @@ class RSSvNextStructuralTrainer:
                     native_authored_pose_weight=(self.native_mira_authored_pose_weight
                         if field.native_authored_pose is not None else 0.))
                 result.native_mira_independent_loss=loss
+                parts={**parts,"partial_code_replay":int(native_partial is not None)}
                 result.native_mira_independent_parts={k:(v.detach() if isinstance(v,Tensor) else v)
                                                        for k,v in parts.items()}
                 result.total_loss=result.total_loss+self.native_mira_independent_weight*loss

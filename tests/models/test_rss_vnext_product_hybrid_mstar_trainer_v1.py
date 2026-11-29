@@ -373,7 +373,7 @@ def test_hybrid_enabled_trainer_accepts_independently_closed_inventory(monkeypat
     with pytest.raises(ValueError,match="TRUSTED_SOURCE_RECEIPT_REQUIRED"):
         trainer.objective(replace(batch,component_udf_source_teacher=tampered))
 
-@pytest.mark.parametrize('with_mira',[False,True])
+@pytest.mark.parametrize('with_mira',[False,True,'partial'])
 def test_native_prefix_real_trainer_update_during_admitted_extraction_recovery(monkeypatch,with_mira):
     from models.axis.rig_program_model_v6 import (
         AXISSequenceV6,AXIS_V6_PRODUCT_ARCHITECTURE_ID,
@@ -445,7 +445,32 @@ def test_native_prefix_real_trainer_update_during_admitted_extraction_recovery(m
             d_mesh_address_sha256=w.receipt_sha256(),source_dense_weights_sha256=digest(field.native_skin[None]),
             d_step=1,d_handoff_sha256="1"*64,d_frozen_upstream_state_sha256="2"*64,
             product_skin_qualified=False)
-        native_registry={key+":native_r3":r3,key+":native_independent_d":fixed}
+        if with_mira=="partial":
+            from models.rss_vnext.native_mira_independent_objective_v1 import PARTIAL_SCHEMA,PARTIAL_CODE_POLICY
+            weights=field.native_skin.clone()
+            weights[4]=0.
+            support=torch.tensor([True,True,True,True,False,True])
+            prefix_hash=axis_teacher_sequence_sha256_v6(seq)
+            field=replace(field,native_skin=weights,native_vertex_skin_mask=support,
+                sample_mask=torch.tensor([True,False]),axis_teacher_sequence_sha256=prefix_hash)
+            r3.update(teacher_receipt_sha256=field.receipt_sha256(),
+                native_skin_sha256=tensor_sha256_v1(weights),
+                axis_teacher_sequence_sha256=prefix_hash,
+                native_vertex_skin_mask_sha256=tensor_sha256_v1(support),
+                native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1")
+            policy=dict(schema=PARTIAL_SCHEMA,code_policy=PARTIAL_CODE_POLICY,
+                dataset_manifest_sha256="f"*64,source_asset_sha256=w.source_asset_sha256,
+                source_qualification_key=key,source_binding_sha256=batch.product_source_binding_sha256,
+                combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+                input_rig_sequence_sha256=prefix_hash,
+                mira_codec_state_sha256=frozen_mira_codec_state_sha256_v6(net),
+                native_r3_teacher_receipt_sha256=field.receipt_sha256(),
+                d_handoff_sha256="1"*64,d_step=1,stationary_source_codes_qualified=False,
+                product_skin_qualified=False)
+            native_registry={key+":native_r3":r3,key+":native_independent_partial":policy}
+            final=None
+        else:
+            native_registry={key+":native_r3":r3,key+":native_independent_d":fixed}
         batch=replace(batch,native_mira_final_sequence=final,native_mira_field_teacher=field)
         def forbidden(*args,**kwargs):
             raise AssertionError("M* construction must not run in admitted recovery")
@@ -477,8 +502,9 @@ def test_native_prefix_real_trainer_update_during_admitted_extraction_recovery(m
     assert "native_axis_prefix_loss" in measured and "seeded_tessa_loss" not in measured
     if with_mira:
         assert result.native_mira_independent_loss is not None
-        assert result.native_mira_independent_parts["qualified_point_count"]==2
+        assert result.native_mira_independent_parts["qualified_point_count"]==(1 if with_mira=="partial" else 2)
         assert "native_mira_independent_loss" in measured
+        assert ("native_mira_partial_loss" if with_mira=="partial" else "native_mira_stationary_loss") in measured
         assert "NATIVE_MIRA_HIERARCHY" in result.measured_gradient_owners
         assert not torch.equal(mira_before,net.mira.hierarchical_skin.bone_scorer.weight)
     else:

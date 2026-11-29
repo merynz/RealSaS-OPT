@@ -96,6 +96,10 @@ def measured_e_objectives_v1(result):
             or "live_mstar_skin_observation" in early_parts):
             raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_INDEPENDENT_EVIDENCE")
         add("native_mira_independent_loss",early)
+        mode=early_parts.get("partial_code_replay",0)
+        if type(mode) is not int or mode not in (0,1):
+            raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_CODE_POLICY_DRIFT")
+        add("native_mira_partial_loss" if mode else "native_mira_stationary_loss",early)
         for key in ("kl","l1","chain_kl","probe_deformation","native_authored_pose","native_semantic"):
             if key in early_parts:
                 add("native_mira_independent."+key,early_parts[key])

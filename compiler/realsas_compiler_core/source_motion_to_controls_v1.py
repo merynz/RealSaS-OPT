@@ -46,6 +46,7 @@ def retarget_source_motion_to_canonical_controls_v1(
     intent: str,
     loop: bool,
     twist_distribution: Mapping | None = None,
+    control_frame_policy: str | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -109,6 +110,14 @@ def retarget_source_motion_to_canonical_controls_v1(
         raise QualificationError("MOTION_SOURCE_CONTROL_RETARGET_SOURCE_INVALID") from exc
     if set(translated)!=set(target_joint_to_source):
         raise QualificationError("MOTION_SOURCE_CONTROL_RETARGET_OUTPUT_ADDRESS_DRIFT")
+    frame_receipt=None
+    if control_frame_policy is not None:
+        from .motion_control_frame_adaptation_v1 import POLICY, adapt_retarget_control_frames_v1
+        if control_frame_policy!=POLICY:
+            raise QualificationError("MOTION_CONTROL_FRAME_POLICY_UNSUPPORTED")
+        translated,frame_receipt=adapt_retarget_control_frames_v1(
+            rig=rig,target_frames=target_frames,translated=translated,
+            target_joint_to_control=target_joint_to_control)
     rows=[]
     max_t=0.
     for jid in sorted(translated):
@@ -165,6 +174,7 @@ def retarget_source_motion_to_canonical_controls_v1(
             "source_motion_independently_verified":False,
             "visual_motion_parity_proven":False,
             "joint_curve_compiler_shortcut":False,
+            **({"control_frame_adaptation_report":frame_receipt} if frame_receipt is not None else {}),
         },
     ))
     # Existing canonical Motion court validates all times, unit quaternions,

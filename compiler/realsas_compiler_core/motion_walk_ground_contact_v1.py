@@ -17,7 +17,7 @@ from .types import QualificationError
 POLICY="EXPLICIT_SAMPLED_SOLE_GROUND_PLANE_V1"
 
 
-def evaluate_walk_ground_contact_v1(motion,*,mesh,rig,skin,mechanics,up,request):
+def evaluate_walk_ground_contact_v1(motion,*,mesh,rig,skin,mechanics,up,request,sole_roll_pivot=None,sole_roll_report=None):
     def fail(code):raise QualificationError("MOTION_WALK_GROUND_"+code)
     required={"policy","plane_offset","feet","maximum_penetration","maximum_stance_gap",
         "maximum_stance_slip","minimum_mid_swing_clearance"}
@@ -50,6 +50,11 @@ def evaluate_walk_ground_contact_v1(motion,*,mesh,rig,skin,mechanics,up,request)
         all_addresses.extend(addresses)
         soles.append([index[v] for v in addresses])
     if len(set(all_addresses))!=4:fail("SOLE_ADDRESS_DOMAIN")
+    if (sole_roll_pivot is None)!=(sole_roll_report is None):fail("SOLE_ROLL_DOMAIN")
+    if sole_roll_report is not None:
+        if (sole_roll_report["sole_vertex_ids"]!=[list(all_addresses[:2]),list(all_addresses[2:])]
+            or sole_roll_report["mesh_lineage_hash"]!=mesh.mesh_lineage_hash
+            or sole_roll_report["skin_lineage_hash"]!=skin.skin_lineage_hash):fail("SOLE_ROLL_DOMAIN")
     if motion.loop or motion.intent!="PROCEDURAL_WALK":fail("WALK_DOMAIN")
     prepared=prepare_control_motion_v2(motion,rig=rig,mechanics=mechanics)
     duration=float(motion.duration_seconds)
@@ -64,6 +69,7 @@ def evaluate_walk_ground_contact_v1(motion,*,mesh,rig,skin,mechanics,up,request)
     graph=prepare_articulation_graph_v1(rig)
     anchors=[None,None];max_pen=0.;min_ground=float("inf");max_gap=[0.,0.];max_slip=[0.,0.]
     mid_clear=[None,None];min_swing=[float("inf"),float("inf")]
+    pivot_peak=[0.,0.];pivot_samples=[0,0]
     plane=float(request["plane_offset"])
     for t in probes:
         states=sample_control_transforms_v2(motion,rig=rig,mechanics=mechanics,time_seconds=t,prepared=prepared)
@@ -78,6 +84,15 @@ def evaluate_walk_ground_contact_v1(motion,*,mesh,rig,skin,mechanics,up,request)
         if max_pen>request["maximum_penetration"]:
             fail(f"SAMPLED_PENETRATION:t={t:.17g}:depth={max_pen:.9g}")
         for side,indices in enumerate(soles):
+            if sole_roll_pivot is not None:
+                active=sole_roll_pivot(side,t)
+                if active is not None:
+                    vid,target=active
+                    if vid not in index or index[vid] not in indices:fail("SOLE_ROLL_DOMAIN")
+                    error=float(np.linalg.norm(p[index[vid]]-target))
+                    pivot_peak[side]=max(pivot_peak[side],error);pivot_samples[side]+=1
+                    if error>sole_roll_report["maximum_pivot_error"]:
+                        fail(f"SOLE_PIVOT_ERROR:foot={side}:t={t:.17g}:error={error:.9g}")
             h=heights[indices];xyz=p[indices]
             stance=(t>=duration/2.) if side==0 else (t<=duration/2.)
             if stance:
@@ -103,5 +118,11 @@ def evaluate_walk_ground_contact_v1(motion,*,mesh,rig,skin,mechanics,up,request)
         "minimum_sampled_swing_height_by_foot":min_swing,"mid_swing_clearance_by_foot":mid_clear,
         "heel_to_toe_roll_proven":False,"continuous_contact_proven":False,
         "physical_contact_forces_or_balance_proven":False,"sole_addresses_inferred":False}
+    if sole_roll_report is not None:
+        if min(pivot_samples)==0:fail("SOLE_ROLL_DOMAIN")
+        report["sole_roll_plan_sha256"]=content_sha256(sole_roll_report)
+        report["sampled_sole_pivot_pass"]=True
+        report["maximum_sole_pivot_error_by_foot"]=pivot_peak
+        report["sole_pivot_sample_count_by_foot"]=pivot_samples
     report["report_sha256"]=content_sha256(report)
     return report

@@ -68,11 +68,8 @@ _MAX_SOURCE_BYTES = 128 * 1024 * 1024
 
 
 def _unified_config_digest_v1(cfg) -> str:
-    # Exact architecture_digest used by RSS training/checkpoint admission.
-    return sha256(json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("utf8")).hexdigest()
+    from .model_config_archive_v1 import _digest
+    return _digest(cfg)
 
 
 def _digest_file(path: Path) -> str:

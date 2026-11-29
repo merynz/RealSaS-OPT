@@ -19,6 +19,7 @@ from .control_motion_runtime_v2 import sample_control_transforms_v2,prepare_cont
 from .mechanics_control_solver_v1 import solve_control_pose_v1,prepare_articulation_graph_v1
 from .motion_contact_fk_ik_v1 import POLICY as IK_POLICY,correct_planted_anchor_fk_ik_v1
 from .walk_reach_envelope_v1 import plan_uniform_root_drop_v1,plan_fixed_seed_knee_targets_v1
+from .walk_adaptive_root_height_v1 import POLICY as ADAPTIVE_ROOT_POLICY,plan_adaptive_root_drop_v1
 from .hashing import content_sha256
 from .types import QualificationError
 
@@ -139,12 +140,16 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
             height=16.*u*u*(1.-u)*(1.-u)
             points.append(tuple(map(float,start+forward*stride*travel+up*lift*height)))
         targets.append({"joint_id":foot,"world_positions":points})
-    root_height_report=None;root_drop=0.
+    root_height_report=None;root_drops=np.zeros(n+1,dtype=float)
     if "root_height_plan" in request:
         config=request["root_height_plan"]
-        if (not isinstance(config,Mapping) or not {"policy","maximum_drop","reach_margin"}<=set(config)
-            or set(config)-{"policy","maximum_drop","reach_margin","minimum_drop"}
-            or config["policy"]!="UNIFORM_ROOT_DROP_V1"):
+        required_height={"policy","maximum_drop","reach_margin"}
+        if not isinstance(config,Mapping) or not required_height<=set(config):
+            fail("ROOT_HEIGHT_PLAN_DOMAIN")
+        if config["policy"]==ADAPTIVE_ROOT_POLICY:
+            required_height|={"maximum_vertical_speed","maximum_key_acceleration"}
+        elif config["policy"]!="UNIFORM_ROOT_DROP_V1":fail("ROOT_HEIGHT_PLAN_DOMAIN")
+        if not required_height<=set(config) or set(config)-required_height-{"minimum_drop"}:
             fail("ROOT_HEIGHT_PLAN_DOMAIN")
         if rig.chains:
             fail("ROOT_HEIGHT_CHAIN_PROGRAM_UNSUPPORTED")
@@ -157,13 +162,19 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         lengths=np.linalg.norm(np.diff(points,axis=1),axis=-1)
         hip_paths=points[:,0,None,:]+np.linspace(0.,1.,n+1)[None,:,None]*stride*forward
         try:
-            root_height_report=plan_uniform_root_drop_v1(hip_paths,
-                [row["world_positions"] for row in targets],lengths,up,
-                maximum_drop=config["maximum_drop"],reach_margin=config["reach_margin"],
+            paths=[row["world_positions"] for row in targets]
+            bounds=dict(maximum_drop=config["maximum_drop"],reach_margin=config["reach_margin"],
                 minimum_drop=config.get("minimum_drop",0.))
+            if config["policy"]==ADAPTIVE_ROOT_POLICY:
+                root_height_report=plan_adaptive_root_drop_v1(hip_paths,paths,lengths,up,times=times,
+                    maximum_vertical_speed=config["maximum_vertical_speed"],
+                    maximum_key_acceleration=config["maximum_key_acceleration"],**bounds)
+                root_drops=np.asarray(root_height_report["root_drop_by_key"],dtype=float)
+            else:
+                root_height_report=plan_uniform_root_drop_v1(hip_paths,paths,lengths,up,**bounds)
+                root_drops.fill(root_height_report["uniform_root_drop"])
         except ValueError as exc:
             fail(str(exc))
-        root_drop=root_height_report["uniform_root_drop"]
         root_height_report["policy"]=config["policy"]
         root_height_report["seed_to_walk_transition_compiled"]=False
     knee_plane_report=None
@@ -179,7 +190,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         for side,chain in enumerate(two_link_chains):
             try:
                 knees,evidence=plan_fixed_seed_knee_targets_v1(points[side],
-                    hip_paths[side]-up*root_drop,targets[side]["world_positions"],forward)
+                    hip_paths[side]-root_drops[:,None]*up,targets[side]["world_positions"],forward)
             except ValueError as exc:
                 fail(str(exc))
             targets.append({"joint_id":chain[1],"world_positions":knees.tolist()})
@@ -190,7 +201,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     tracks=[]
     for cid,s in sorted(states.items()):
         keys=tuple(ControlMotionKeyProposalIRV1(t,
-            translation=tuple(map(float,np.asarray(s.translation)+forward*stride*(i/n)-up*root_drop)) if cid==root_id else s.translation,
+            translation=tuple(map(float,np.asarray(s.translation)+forward*stride*(i/n)-up*root_drops[i])) if cid==root_id else s.translation,
             rotation_quat_wxyz=s.rotation_quat_wxyz,scale=s.scale) for i,t in enumerate(times))
         tracks.append(ControlMotionTrackProposalIRV1("WALK:"+cid,cid,keys))
     base=seal_control_motion_proposal_v1(ControlMotionClipProposalIRV1(
@@ -259,7 +270,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
 def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
     """Bounded discrete search; all candidates use the unchanged walk gates.
 
-    Only the uniform pelvis drop floor varies. World foot targets, timing,
+    Only the pelvis drop floor varies (uniform or adaptive). World foot targets, timing,
     reach margin, knee continuity and geometric admission stay fixed.
     This is not an optimizer of skin weights or a proof of visual quality.
     """
@@ -267,8 +278,9 @@ def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
     config=request["deformation_optimization"]
     height=request.get("root_height_plan")
     if ("deformation_gate" not in request or "knee_plane_plan" not in request
-        or not isinstance(height,Mapping) or set(height)!={"policy","maximum_drop","reach_margin"}
-        or height["policy"]!="UNIFORM_ROOT_DROP_V1" or mesh is None or skin is None):
+        or not isinstance(height,Mapping) or "minimum_drop" in height
+        or height.get("policy") not in ("UNIFORM_ROOT_DROP_V1",ADAPTIVE_ROOT_POLICY)
+        or "maximum_drop" not in height or mesh is None or skin is None):
         fail("REQUIRES_GATE_AND_TWO_LINK_PLANS")
     if (not isinstance(config,Mapping) or set(config)!={"policy","minimum_drop_candidates"}
         or config["policy"]!=DEFORMATION_SEARCH_POLICY):
@@ -286,6 +298,9 @@ def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
     recoverable=(
         "MOTION_WALK_WALK_REACH_DROP_INFEASIBLE",
         "MOTION_WALK_WALK_REACH_ANNULUS_INFEASIBLE",
+        "MOTION_WALK_WALK_ADAPTIVE_REACH_KEY_INTERVAL_INFEASIBLE",
+        "MOTION_WALK_WALK_ADAPTIVE_REACH_TRAJECTORY_INFEASIBLE",
+        "MOTION_WALK_WALK_ADAPTIVE_REACH_ANNULUS_INFEASIBLE",
         "MOTION_WALK_WALK_KNEE_TARGET_SINGULAR_OR_UNREACHABLE",
         "MOTION_WALK_WALK_KNEE_POLE_SINGULAR",
         "MOTION_WALK_KNEE_PLANE_ROTATION_STEP_BOUND",
@@ -311,7 +326,9 @@ def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
             continue
         report=proposal.metadata["procedural_walk_report"]
         gate=report["deformation_gate_report"]
-        drop=report["root_height_report"]["uniform_root_drop"]
+        height_report=report["root_height_report"]
+        drop=(height_report["maximum_actual_drop"] if height["policy"]==ADAPTIVE_ROOT_POLICY
+            else height_report["uniform_root_drop"])
         # Worst local edge strain first, then frame p95, then symmetric
         # multiplicative area distortion. Prefer smaller drop on exact ties.
         score=(gate["maximum_edge_relative_change"],gate["maximum_frame_edge_p95"],
@@ -333,6 +350,9 @@ def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
             "maximum_absolute_log_area_ratio","actual_drop","minimum_drop"],
         "fixed_world_foot_targets_and_timing":True,"global_optimum_proven":False,
         "visual_quality_or_continuous_contact_proven":False}
+    if height["policy"]==ADAPTIVE_ROOT_POLICY:
+        selection["root_height_policy"]=ADAPTIVE_ROOT_POLICY
+        selection["actual_drop_metric"]="MAXIMUM_KEY_DROP"
     selection["report_sha256"]=content_sha256(selection)
     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={
         **proposal.metadata,"deformation_optimization_report":selection}))

@@ -100,3 +100,48 @@ def test_swept_bvh_accepts_sparse_workload_above_old_quadratic_bound():
     receipt=certify_linear_surface_sweep_v1(start,start,topology)
     assert receipt.candidate_pairs==0
     assert receipt.broadphase_visits<200_000
+
+
+def test_swept_positive_clearance_and_recovery_reject_crossing_without_moving_pins():
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_swept_guard_v1 import recover_linear_surface_sweep_v1
+    topology=prepare_surface_self_contact_topology_v1((("a","b","c"),),())
+    start=_pos(a=(-1,-1,0),b=(1,-1,0),c=(0,1,0),p=(0,0,1))
+    end={**start,"p":np.array([0.,0.,-1.])}
+    near={**start,"p":np.array([0.,0.,.05])}
+    assert certify_linear_surface_sweep_v1(start,near,topology).candidate_pairs==0
+    for reference in (True,False):
+        with pytest.raises(QualificationError,match="SWEEP_UNRESOLVED:VT"):
+            certify_linear_surface_sweep_v1(start,near,topology,clearance=.1,_reference_scan=reference)
+    visited=[]
+    def endpoint(candidate):
+        visited.append(candidate["p"].copy())
+        return candidate["p"][2]>.6
+    got,receipt=recover_linear_surface_sweep_v1(start,end,topology,
+        dynamic_ids=("p",),clearance=.1,max_pairs=32,accept_endpoint=endpoint)
+    assert receipt.accepted_fraction==.125 and receipt.rejected_attempts==3
+    assert len(visited)==2
+    np.testing.assert_array_equal(got["p"],[0.,0.,.75])
+    for j in ("a","b","c"):np.testing.assert_array_equal(got[j],start[j])
+    np.testing.assert_array_equal(end["p"],[0.,0.,-1.])
+    with pytest.raises(QualificationError,match="RECOVERY_UNQUALIFIED"):
+        recover_linear_surface_sweep_v1(start,end,topology,dynamic_ids=("p",),
+            clearance=.1,max_pairs=32,accept_endpoint=lambda _:False,maximum_backtracks=2)
+    with pytest.raises(QualificationError,match="MOVING_PIN_UNSUPPORTED"):
+        recover_linear_surface_sweep_v1(start,{**end,"a":start["a"]+1.},topology,
+            dynamic_ids=("p",),clearance=.1,max_pairs=32,accept_endpoint=lambda _:True)
+
+
+def test_recovery_policy_executes_in_real_surface_step_without_unnecessary_truncation():
+    from dataclasses import replace
+    from tests.compiler.test_mechanics_xpbd_surface_v1 import _setup,_simulate
+    parents,domain,policy,primary=_setup(gravity_xyz=(0.,0.,0.),self_collision_thickness=.005,
+        self_collision_swept_guard=True,self_collision_swept_recovery=True)
+    initial=_simulate(parents,domain,policy,primary)
+    got=_simulate(parents,domain,policy,primary,previous_state=initial.state,dt_seconds=1./60.)
+    assert got.status=="PASS_XPBD_SURFACE_RUNTIME"
+    assert got.metadata["self_contact_swept_recovery_minimum_fraction"]==1.
+    assert got.metadata["self_contact_swept_recovery_rejected_attempts"]==0
+    assert got.metadata["self_contact_impulse_recovery_performed"] is False
+    assert got.metadata["self_contact_linear_clearance_lower_bound"]>0.
+    with pytest.raises(QualificationError,match="RECOVERY_POLICY_INVALID"):
+        _simulate(parents,domain,replace(policy,self_collision_swept_guard=False),primary)

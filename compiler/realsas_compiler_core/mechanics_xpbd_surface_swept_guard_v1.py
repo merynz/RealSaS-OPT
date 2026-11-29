@@ -10,6 +10,7 @@ This is a guard, not a continuous contact projection or trajectory of the
 internal Gauss-Seidel iterations.
 """
 from dataclasses import dataclass
+import math
 import numpy as np
 from .mechanics_xpbd_surface_self_contact_v1 import (
     SurfaceSelfContactTopologyV1,_closest_triangle,_closest_edges,
@@ -62,7 +63,9 @@ class _SweepBoundsIndex:
 
 
 def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopologyV1,*,max_pairs=16384,
-                                    _reference_scan=False):
+                                    clearance=0.,_reference_scan=False):
+    if type(clearance) not in (int,float) or not math.isfinite(clearance) or clearance<0.:
+        raise QualificationError("XPBD_SELF_SWEEP_CLEARANCE_INVALID")
     if set(start)!=set(end) or not start or not 1<=max_pairs<=32768:
         raise QualificationError("XPBD_SELF_SWEEP_DOMAIN_INVALID")
     ids=sorted(start);index={j:i for i,j in enumerate(ids)}
@@ -73,6 +76,9 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
     # Small conservative coordinate error allowance. A large coordinate
     # magnitude can reduce acceptance, never increase the claimed precision.
     eps=1.e-10*max(1.,float(np.max(np.abs(a))),float(np.max(np.abs(b))))
+    # Expand the broadphase by the requested physical clearance; preserve
+    # the historical zero-clearance path when it is not requested.
+    separation=clearance+eps
     lo=np.minimum(a,b);hi=np.maximum(a,b)
     faces=[tuple(index[j] for j in f) for f in topology.faces]
     edges=[tuple(index[j] for j in e) for e in topology.edges]
@@ -94,9 +100,9 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
         low=np.min(lo[list(f)],axis=0);high=np.max(hi[list(f)],axis=0)
         if _reference_scan:
             charge(len(ids))
-            hits=np.flatnonzero(np.all(hi+eps>=low,axis=1)&np.all(lo-eps<=high,axis=1))
+            hits=np.flatnonzero(np.all(hi+separation>=low,axis=1)&np.all(lo-separation<=high,axis=1))
         else:
-            hits=vertex_index.query(low,high,eps,charge)
+            hits=vertex_index.query(low,high,separation,charge)
         for v in hits:
             if not any(adjacent(v,j) for j in f):add((int(v),),f,"VT")
     if edges:
@@ -106,10 +112,10 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
         for i,e in enumerate(edges):
             if _reference_scan:
                 charge(len(edges)-i-1)
-                hits=np.flatnonzero(np.all(eh[i+1:]+eps>=el[i],axis=1)&
-                    np.all(el[i+1:]-eps<=eh[i],axis=1))+i+1
+                hits=np.flatnonzero(np.all(eh[i+1:]+separation>=el[i],axis=1)&
+                    np.all(el[i+1:]-separation<=eh[i],axis=1))+i+1
             else:
-                hits=(j for j in edge_index.query(el[i],eh[i],eps,charge) if j>i)
+                hits=(j for j in edge_index.query(el[i],eh[i],separation,charge) if j>i)
             for j in hits:
                 f=edges[j]
                 if not any(adjacent(x,y) for x in e for y in f):add(e,f,"EE")
@@ -149,8 +155,8 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
                 # A consistent ordering at both endpoints is sufficient
                 # even if their convex hulls over the full interval overlap.
                 lp0,lp1,rp0,rp1=l0@n,l1@n,r0@n,r1@n
-                if (min(float(rp0.min()-lp0.max()),float(rp1.min()-lp1.max()))>eps
-                    or min(float(lp0.min()-rp0.max()),float(lp1.min()-rp1.max()))>eps):
+                if (min(float(rp0.min()-lp0.max()),float(rp1.min()-lp1.max()))>separation
+                    or min(float(lp0.min()-rp0.max()),float(lp1.min()-rp1.max()))>separation):
                     separated=True;break
             if separated:continue
             if depth>=MAX_DEPTH:
@@ -158,3 +164,42 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
             stack.append((lm,l1,rm,r1,depth+1))
             stack.append((l0,lm,r0,rm,depth+1))
     return SweptSelfGuardV1(len(pairs),visits,work)
+
+
+@dataclass(frozen=True)
+class SweptSelfRecoveryV1:
+    accepted_fraction: float
+    rejected_attempts: int
+    certificate: SweptSelfGuardV1
+
+
+def recover_linear_surface_sweep_v1(start,end,topology,*,dynamic_ids,clearance,max_pairs,
+                                    accept_endpoint,maximum_backtracks=6):
+    """Return a certified prefix candidate, without modifying caller arrays.
+
+    Only self-contact uncertainty triggers a retry. Resource/domain errors
+    propagate. Pins must remain fixed, so the prefix is a physically valid
+    endpoint for the declared kinematic boundary. Endpoint callback must
+    requalify all non-sweep constraints before this candidate is accepted.
+    This is displacement limiting, not collision impulse or TOI projection.
+    """
+    if (type(maximum_backtracks) is not int or not 0<=maximum_backtracks<=8
+        or set(start)!=set(end) or not set(dynamic_ids)<=set(start)
+        or len(set(dynamic_ids))!=len(dynamic_ids)):
+        raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_DOMAIN_INVALID")
+    dynamic=set(dynamic_ids)
+    if any(not np.array_equal(start[j],end[j]) for j in start if j not in dynamic):
+        raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_MOVING_PIN_UNSUPPORTED")
+    for attempt in range(maximum_backtracks+1):
+        fraction=2.**(-attempt)
+        candidate={j:(end[j].copy() if attempt==0 or j not in dynamic else
+            start[j]+fraction*(end[j]-start[j])) for j in start}
+        try:
+            certificate=certify_linear_surface_sweep_v1(start,candidate,topology,
+                max_pairs=max_pairs,clearance=clearance)
+        except QualificationError as exc:
+            if not str(exc).startswith("XPBD_SELF_SWEEP_UNRESOLVED:"):raise
+            continue
+        if accept_endpoint(candidate):
+            return candidate,SweptSelfRecoveryV1(fraction,attempt,certificate)
+    raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_UNQUALIFIED")

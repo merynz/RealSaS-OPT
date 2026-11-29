@@ -239,6 +239,7 @@ def evaluate_surface_self_contacts_v1(
     max_pairs: int = 16384, max_cells: int = 200000,
     lambdas: dict[tuple[str, int | str, int | None], float] | None = None,
     project: bool = False,
+    edge_query=None,
 ) -> SurfaceSelfContactStatsV1:
     """One deterministic broadphase/narrowphase/XPBD contact iteration.
 
@@ -273,7 +274,7 @@ def evaluate_surface_self_contacts_v1(
     for ei,ej in edge_pairs:
         a,b=topology.edges[ei]
         c,d=topology.edges[ej]
-        first,second,s,t=_closest_edges(
+        first,second,s,t=(_closest_edges if edge_query is None else edge_query)(
             positions[a],positions[b],positions[c],positions[d],
         )
         # If two edge segments coincide, use a stable normal perpendicular

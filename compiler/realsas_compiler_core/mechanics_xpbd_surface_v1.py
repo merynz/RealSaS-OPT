@@ -627,6 +627,10 @@ class PreparedXPBDSurfaceV1:
     follow_denominators: tuple
     dynamic_mass_column: np.ndarray
     follow_denominator_column: np.ndarray
+    indexed_stretch_edges: tuple
+    indexed_bend_edges: tuple
+    indexed_faces: tuple
+    indexed_inverse_mass: tuple
 
 
 def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
@@ -651,6 +655,7 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
         alpha=compliance/(h*h)
         return tuple((mass[a],mass[b],alpha,mass[a]+mass[b]+alpha) for a,b,_ in edges)
     follow_alpha=policy.follow_compliance/(h*h)
+    address={j:i for i,j in enumerate(domain.vertex_ids)}
     return PreparedXPBDSurfaceV1(domain,policy,signature,gravity,
         math.exp(-policy.damping_per_second*policy.fixed_step_seconds),
         MappingProxyType(mass),
@@ -661,7 +666,11 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
         np.frombuffer(np.asarray([mass[j] for j in domain.dynamic_vertex_ids],
             dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1),
         np.frombuffer(np.asarray([mass[j]+follow_alpha for j in domain.dynamic_vertex_ids],
-            dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1))
+            dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1),
+        tuple((address[a],address[b],rest) for a,b,rest in domain.stretch_edges),
+        tuple((address[a],address[b],rest) for a,b,rest in domain.bend_edges),
+        tuple(tuple(address[j] for j in face) for face in domain.selected_faces),
+        tuple(mass[j] for j in domain.vertex_ids))
 
 
 def step_declared_xpbd_surface_v1(
@@ -860,6 +869,9 @@ def step_declared_xpbd_surface_v1(
     # area and collision remain ordered Gauss-Seidel on addressed positions.
     batch_particles=prepared is not None and not _reference_particle_scan
     if batch_particles and steps:
+        # One local contiguous scratch for ordered Gauss-Seidel constraints.
+        # All collision and canonical identity boundaries remain ID-addressed.
+        constraint_positions=np.empty((len(domain.vertex_ids),3),dtype=np.float64)
         particle_positions=np.empty((len(dynamic),3),dtype=np.float64)
         particle_velocity=np.asarray([velocity[j] for j in dynamic],dtype=np.float64)
         particle_primary=np.asarray([primary[j] for j in dynamic],dtype=np.float64)
@@ -921,23 +933,39 @@ def step_declared_xpbd_surface_v1(
         contact_normal_budget:dict[tuple[str,str],float]={}
         lambda_self:dict[tuple, float]={}
         for _ in range(policy.iterations):
-            for index,(a,b,rest) in enumerate(domain.stretch_edges):
-                lambda_stretch[index]=_distance_pair(
-                    pos,a,b,rest,lambda_stretch[index],
-                    policy.stretch_compliance,h,mass,
-                    coefficients=prepared.stretch_coefficients[index] if prepared is not None else None,
-                )
-            for index,(a,b,rest) in enumerate(domain.bend_edges):
-                lambda_bend[index]=_distance_pair(
-                    pos,a,b,rest,lambda_bend[index],
-                    policy.bend_compliance,h,mass,
-                    coefficients=prepared.bend_coefficients[index] if prepared is not None else None,
-                )
-            for index,face in enumerate(domain.selected_faces):
-                lambda_area[index]=_triangle_xpbd(
-                    pos,face,domain.triangle_rest_areas[index],
-                    lambda_area[index],policy.area_compliance,h,mass,
-                )
+            if batch_particles:
+                for i,j in enumerate(domain.vertex_ids):constraint_positions[i]=pos[j]
+                for index,(a,b,rest) in enumerate(prepared.indexed_stretch_edges):
+                    lambda_stretch[index]=_distance_pair(constraint_positions,a,b,rest,
+                        lambda_stretch[index],policy.stretch_compliance,h,prepared.indexed_inverse_mass,
+                        coefficients=prepared.stretch_coefficients[index])
+                for index,(a,b,rest) in enumerate(prepared.indexed_bend_edges):
+                    lambda_bend[index]=_distance_pair(constraint_positions,a,b,rest,
+                        lambda_bend[index],policy.bend_compliance,h,prepared.indexed_inverse_mass,
+                        coefficients=prepared.bend_coefficients[index])
+                for index,face in enumerate(prepared.indexed_faces):
+                    lambda_area[index]=_triangle_xpbd(constraint_positions,face,
+                        domain.triangle_rest_areas[index],lambda_area[index],policy.area_compliance,h,
+                        prepared.indexed_inverse_mass)
+                for i,j in enumerate(domain.vertex_ids):pos[j]=constraint_positions[i].copy()
+            else:
+                for index,(a,b,rest) in enumerate(domain.stretch_edges):
+                    lambda_stretch[index]=_distance_pair(
+                        pos,a,b,rest,lambda_stretch[index],
+                        policy.stretch_compliance,h,mass,
+                        coefficients=prepared.stretch_coefficients[index] if prepared is not None else None,
+                    )
+                for index,(a,b,rest) in enumerate(domain.bend_edges):
+                    lambda_bend[index]=_distance_pair(
+                        pos,a,b,rest,lambda_bend[index],
+                        policy.bend_compliance,h,mass,
+                        coefficients=prepared.bend_coefficients[index] if prepared is not None else None,
+                    )
+                for index,face in enumerate(domain.selected_faces):
+                    lambda_area[index]=_triangle_xpbd(
+                        pos,face,domain.triangle_rest_areas[index],
+                        lambda_area[index],policy.area_compliance,h,mass,
+                    )
             alpha=policy.follow_compliance/(h*h) if prepared is None else prepared.follow_alpha
             if batch_particles:
                 gather()

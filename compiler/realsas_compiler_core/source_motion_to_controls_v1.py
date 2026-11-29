@@ -49,6 +49,7 @@ def retarget_source_motion_to_canonical_controls_v1(
     control_frame_policy: str | None = None,
     segment_proportion_policy: str | None = None,
     contact_root_correction: Mapping | None = None,
+    contact_fk_ik: Mapping | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -200,6 +201,12 @@ def retarget_source_motion_to_canonical_controls_v1(
         from .motion_contact_root_correction_v1 import correct_planted_anchor_root_v1
         proposal=correct_planted_anchor_root_v1(proposal,rig=rig,mechanics=mechanics,
             request=contact_root_correction)
+    if contact_fk_ik is not None:
+        from .motion_contact_fk_ik_v1 import correct_planted_anchor_fk_ik_v1
+        if contact_root_correction is not None:
+            raise QualificationError("MOTION_CONTACT_CORRECTION_POLICY_COMBINATION_UNSUPPORTED")
+        proposal=correct_planted_anchor_fk_ik_v1(proposal,rig=rig,mechanics=mechanics,
+            request=contact_fk_ik)
     return proposal
 
 

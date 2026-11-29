@@ -116,11 +116,14 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
         ix=order[ptr[i]:ptr[i+1]]
         mesh=trimesh.Trimesh(vertices=v,faces=mapped[ix],process=False)
         mesh.remove_unreferenced_vertices()
-        kind=-1;status="DOMAIN_UNRESOLVED"
+        kind=-1;status="DOMAIN_UNRESOLVED";embedding=None
         if mesh.is_volume and np.all(mesh.area_faces>0):
             try:
+                from .closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
+                embedding=closed_scope_embedding_review_v1(v,mapped[ix])
+                need(embedding["numeric_clear"],"CLOSED_EMBEDDING_HOLD")
                 p=signed_probe_candidate(v,mapped[ix],max_faces=sign_probe_faces,pair_budget=pair_budget)
-                kind=0;status="CLOSED_TOPOLOGY_AND_SIGN_NUMERIC_CANDIDATE"
+                kind=0;status="CLOSED_TOPOLOGY_EMBEDDING_AND_SIGN_NUMERIC_CANDIDATE"
             except (ValueError,RuntimeError) as e:status="CLOSED_SIGN_HOLD:"+str(e)
         # Do not label every indexed boundary OPEN: it can be a UV/primitive
         # seam or a missing face. OPEN requires independent sheet authority.
@@ -131,7 +134,7 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
             topology_watertight=bool(mesh.is_watertight),
             winding_consistent=bool(mesh.is_winding_consistent),
             status=status,slr_face_counts={str(int(k)):int(n) for k,n in zip(labels,counts)},
-            signed_field_admission=False))
+            embedding_review=embedding,signed_field_admission=False))
     return dict(schema="BUSTED.NativeScopeFrameReview.v1",
         native_receipt_sha256=sha(actor/"RECEIPT.json"),
         frame=frame,scope_candidates=len(kinds),seam_pair_candidates_joined=joined,

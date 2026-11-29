@@ -111,10 +111,14 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         hidden_width:int, max_faces:int=32768, max_anchors:int=512,
         surface_role_schema_id:str|None=None, surface_role_count:int=4,
         max_anchor_face_pairs:int=32_000_000,
+        coord_bins:int=256,coord_min:float=-1.,coord_max:float=1.,
     ):
         super().__init__()
         if min(field_width,axis_width,region_slots,hidden_width,max_faces,max_anchors)<1:
             raise ValueError("RSS_VNEXT_SOCKET_FACE_HEAD_DIMENSIONS")
+        if type(coord_bins) is not int or coord_bins<2 or not math.isfinite(coord_min) or not math.isfinite(coord_max) or coord_max<=coord_min:
+            raise ValueError("RSS_VNEXT_SOCKET_COORDINATE_CONFIG")
+        self.coord_bins=coord_bins;self.coord_min=coord_min;self.coord_max=coord_max
         self.field_width=field_width
         self.axis_width=axis_width
         self.region_slots=region_slots
@@ -159,7 +163,7 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         self.inv_scale=hidden_width**-.5
 
     @staticmethod
-    def _socket_anchor_positions(seq:AXISSequenceV6)->tuple[tuple[int,...],tuple[int,...],tuple[int,...]]:
+    def _socket_anchor_positions(seq:AXISSequenceV6,*,coord_bins:int=256)->tuple[tuple[int,...],tuple[int,...],tuple[int,...]]:
         if seq.kind_ids.shape[0]!=1:
             raise ValueError("RSS_VNEXT_SOCKET_FACE_BATCH_ONE_ONLY")
         kind=seq.kind_ids[0]
@@ -180,7 +184,7 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
             if int(seq.aux_type_ids[0,ce]) != _SOCKET_KIND:
                 continue
             if not bool(((seq.coord_indices[0,idx]>=0)&
-                         (seq.coord_indices[0,idx]<256)).all()):
+                         (seq.coord_indices[0,idx]<coord_bins)).all()):
                 raise ValueError("RSS_VNEXT_SOCKET_FACE_ANCHOR_COORD_RANGE")
             selected.append(idx)
             parent_control_event.append(ce)
@@ -215,7 +219,7 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
             ) if t is not None)
         ):
             raise ValueError("RSS_VNEXT_SOCKET_FACE_HEAD_ADDRESS_OR_FIELD_DRIFT")
-        indices,parents,controls=self._socket_anchor_positions(axis_sequence)
+        indices,parents,controls=self._socket_anchor_positions(axis_sequence,coord_bins=self.coord_bins)
         if (len(indices)>self.max_anchors or
             len(indices)*(nfaces+1)>self.max_anchor_face_pairs):
             raise ValueError("RSS_VNEXT_SOCKET_FACE_ANCHOR_BUDGET")
@@ -255,7 +259,7 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
             anchor_state=axis_hidden[0,list(indices)]
             parent_state=axis_hidden[0,list(parents)]
             coords=(axis_sequence.coord_indices[0,list(indices)].to(
-                dtype=anchor_state.dtype)/255.)*2.-1.
+                dtype=anchor_state.dtype)/(self.coord_bins-1))*(self.coord_max-self.coord_min)+self.coord_min
             astate=self.anchor_projection(torch.cat((
                 anchor_state,parent_state,self.anchor_position(coords)
             ),dim=-1))

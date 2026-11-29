@@ -30,9 +30,10 @@ MAX_JOINT_PROBES=1_000_000
 def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     """Return a sealed proposal and a subsequently qualified canonical clip."""
     def fail(code):raise QualificationError("MOTION_CROSSFADE_"+code)
-    if (not isinstance(request,Mapping) or set(request)!={"policy","clip_id","display_name",
-        "left_start_seconds","right_start_seconds","duration_seconds","sample_times_seconds",
-        "position_tolerance","rotation_matrix_tolerance"} or request["policy"]!=POLICY):
+    required={"policy","clip_id","display_name","left_start_seconds","right_start_seconds",
+        "duration_seconds","sample_times_seconds","position_tolerance","rotation_matrix_tolerance"}
+    if (not isinstance(request,Mapping) or not required<=set(request)
+        or set(request)-required-{"root_alignment"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
     for k in ("clip_id","display_name"):
         if type(request[k]) is not str or not request[k].strip():fail("CLIP_ID_DOMAIN")
@@ -74,11 +75,47 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     if (2*len(times)-1)*max(len(rig.joints),len(lc))>MAX_JOINT_PROBES:
         fail("SAMPLE_RESOURCE_BOUND")
     ids=tuple(sorted(lc))
-    def blend(t):
-        x={s.canonical_control_id:s for s in sample_control_transforms_v2(
+    graph=prepare_articulation_graph_v1(rig)
+    root_id=None;root_offset=np.zeros(3);alignment_report=None
+    def sample_left(t):
+        return {s.canonical_control_id:s for s in sample_control_transforms_v2(
             left,rig=rig,mechanics=mechanics,time_seconds=a+t,prepared=lp)}
-        y={s.canonical_control_id:s for s in sample_control_transforms_v2(
+    def sample_right(t):
+        return {s.canonical_control_id:s for s in sample_control_transforms_v2(
             right,rig=rig,mechanics=mechanics,time_seconds=b+t,prepared=rp)}
+    if "root_alignment" in request:
+        config=request["root_alignment"]
+        if (not isinstance(config,Mapping) or set(config)!={"policy","root_control_id","maximum_offset"}
+            or config["policy"]!="MATCH_ENTRY_ROOT_TRANSLATION_V1"
+            or type(config["root_control_id"]) is not str or config["root_control_id"] not in lc
+            or type(config["maximum_offset"]) not in (int,float)
+            or not math.isfinite(config["maximum_offset"]) or not 0.<config["maximum_offset"]<=1.e4):
+            fail("ROOT_ALIGNMENT_DOMAIN")
+        root_id=config["root_control_id"];root=controls[root_id]
+        if (root.control_kind!="ROOT" or root.parent_canonical_control_id is not None
+            or len(rig.deform_root_joint_ids)!=1
+            or root.target_canonical_joint_ids!=rig.deform_root_joint_ids
+            or {jid:cid for jid,cid,_ in graph.direct_rows}.get(rig.deform_root_joint_ids[0])!=root_id):
+            fail("ROOT_ALIGNMENT_SINGLE_ROOT_REQUIRED")
+        for cid in controls:
+            cur=cid;seen=set()
+            while cur!=root_id:
+                if cur is None or cur in seen or cur not in controls:
+                    fail("ROOT_ALIGNMENT_DETACHED_CONTROL")
+                seen.add(cur);cur=controls[cur].parent_canonical_control_id
+        root_offset=np.asarray(sample_left(0.)[root_id].translation)-sample_right(0.)[root_id].translation
+        if not np.isfinite(root_offset).all() or np.linalg.norm(root_offset)>config["maximum_offset"]:
+            fail("ROOT_ALIGNMENT_OFFSET_BOUND")
+        alignment_report={"policy":config["policy"],"root_control_id":root_id,
+            "translation_offset":root_offset.tolist(),"root_orientation_alignment_performed":False}
+    def aligned_right(y):
+        if root_id is None:return y
+        out=dict(y)
+        out[root_id]=replace(y[root_id],translation=tuple(map(float,np.asarray(y[root_id].translation)+root_offset)))
+        return out
+    def blend(t):
+        x=sample_left(t)
+        y=aligned_right(sample_right(t))
         u=t/duration
         w=u*u*(3.-2.*u)
         if w==0.:return tuple(x[c] for c in ids)
@@ -104,11 +141,33 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
         mechanics_lineage_hash=mechanics.mechanics_lineage_hash))
     motion=mint_canonical_motion_v2(qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics))
     prepared=prepare_control_motion_v2(motion,rig=rig,mechanics=mechanics)
-    graph=prepare_articulation_graph_v1(rig)
     probes=sorted(set(times)|{(a+b)*.5 for a,b in zip(times,times[1:])})
     max_p=0.;max_r=0.;max_key_p=0.;max_key_r=0.
     key_times=set(times)
+    alignment_error=0.
+    if root_id is not None:
+        left_entry=solve_control_pose_v1(rig,tuple(sample_left(0.).values()),prepared_articulation=graph)
+        right_entry=solve_control_pose_v1(rig,tuple(aligned_right(sample_right(0.)).values()),prepared_articulation=graph)
+        jid=rig.deform_root_joint_ids[0]
+        le={j.canonical_joint_id:j for j in left_entry.joints}
+        re={j.canonical_joint_id:j for j in right_entry.joints}
+        alignment_error=float(np.linalg.norm(np.asarray(le[jid].solved_P)-re[jid].solved_P))
+        if not math.isfinite(alignment_error) or alignment_error>1e-7:
+            fail("ROOT_ALIGNMENT_ENTRY_REPLAY_DRIFT")
+        alignment_report["entry_root_position_error"]=alignment_error
+    max_alignment_drift=0.
     for t in probes:
+        if root_id is not None:
+            raw=sample_right(t)
+            original=solve_control_pose_v1(rig,tuple(raw.values()),prepared_articulation=graph)
+            shifted=solve_control_pose_v1(rig,tuple(aligned_right(raw).values()),prepared_articulation=graph)
+            for x,y in zip(original.joints,shifted.joints):
+                drift=float(np.linalg.norm(np.asarray(x.solved_P)+root_offset-y.solved_P))
+                if (x.canonical_joint_id!=y.canonical_joint_id or not math.isfinite(drift)
+                    or drift>1e-7 or not np.allclose(x.rotation_basis,y.rotation_basis,rtol=0.,atol=1e-7)
+                    or not np.allclose(x.scale,y.scale,rtol=0.,atol=1e-8)):
+                    fail("ROOT_ALIGNMENT_RIGID_REPLAY_DRIFT")
+                max_alignment_drift=max(max_alignment_drift,drift)
         ideal=solve_control_pose_v1(rig,blend(t),prepared_articulation=graph)
         replay=solve_control_pose_v1(rig,sample_control_transforms_v2(motion,rig=rig,
             mechanics=mechanics,time_seconds=t,prepared=prepared),prepared_articulation=graph)
@@ -128,7 +187,10 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
         "maximum_authored_key_position_error":max_key_p,"maximum_authored_key_rotation_matrix_error":max_key_r,
         "sample_count":len(times),"replay_probe_count":len(probes),
         "continuous_time_equivalence_proven":False,"contact_preservation_proven":False,
-        "root_alignment_performed":False,"source_visual_parity_proven":False}
+        "root_alignment_performed":root_id is not None,"source_visual_parity_proven":False}
+    if alignment_report is not None:
+        alignment_report["maximum_sampled_rigid_translation_drift"]=max_alignment_drift
+        report["root_alignment_report"]=alignment_report
     report["report_sha256"]=content_sha256(report)
     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={"crossfade_report":report}))
     motion=mint_canonical_motion_v2(qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics))

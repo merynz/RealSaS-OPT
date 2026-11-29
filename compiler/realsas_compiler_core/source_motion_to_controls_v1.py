@@ -51,6 +51,7 @@ def retarget_source_motion_to_canonical_controls_v1(
     contact_root_correction: Mapping | None = None,
     contact_fk_ik: Mapping | None = None,
     source_contact_request: Mapping | None = None,
+    source_contact_binding: Mapping | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -106,6 +107,11 @@ def retarget_source_motion_to_canonical_controls_v1(
         from .motion_control_frame_adaptation_v1 import POLICY as FRAME_POLICY
         if control_frame_policy!=FRAME_POLICY:
             raise QualificationError("MOTION_RETARGET_SEGMENT_REQUIRES_CONTROL_FRAME_ADAPTATION")
+    if source_contact_binding is not None:
+        from .motion_control_frame_adaptation_v1 import POLICY as FRAME_POLICY
+        if (source_contact_request is None or control_frame_policy!=FRAME_POLICY
+            or contact_root_correction is not None or contact_fk_ik is not None):
+            raise QualificationError("MOTION_SOURCE_CONTACT_BINDING_REQUIRES_EXCLUSIVE_FRAME_ADAPTED_EVIDENCE")
     proportion_receipt=None
     source_contact_receipt=None
     try:
@@ -213,6 +219,10 @@ def retarget_source_motion_to_canonical_controls_v1(
             raise QualificationError("MOTION_CONTACT_CORRECTION_POLICY_COMBINATION_UNSUPPORTED")
         proposal=correct_planted_anchor_fk_ik_v1(proposal,rig=rig,mechanics=mechanics,
             request=contact_fk_ik)
+    if source_contact_binding is not None:
+        from .motion_source_contact_binding_v1 import bind_source_contact_candidates_v1
+        proposal=bind_source_contact_candidates_v1(proposal,rig=rig,mechanics=mechanics,
+            request=source_contact_binding,target_to_source=target_joint_to_source)
     return proposal
 
 

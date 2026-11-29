@@ -309,3 +309,56 @@ def test_self_contact_grid_bounds_raw_excluded_pair_work():
     topo=prepare_surface_self_contact_topology_v1((),tuple(edges))
     with pytest.raises(QualificationError,match="GRID_WORK_RESOURCE_BOUND"):
         _pairs(positions,topo,.001,1.,1,200000)
+
+
+def test_native_snapshot_bvh_exact_aabb_candidates_and_final_contact(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from hashlib import sha256
+    from compiler.realsas_compiler_core.mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+    source=Path(__file__).resolve().parents[2]/"runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp"
+    library=tmp_path/"bvh.so"
+    subprocess.run(["g++","-std=c++17","-O2","-shared","-fPIC","-ffp-contract=off",
+        str(source),"-o",str(library)],check=True,capture_output=True)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=sha256(library.read_bytes()).hexdigest(),
+        enable_snapshot_bvh=True)
+    rng=np.random.default_rng(914)
+    ids=tuple(f"v{i:02d}" for i in range(18))
+    faces=tuple(tuple(ids[i:i+3]) for i in range(0,18,3))
+    edges=tuple((a,b,1.) for a,b in sorted({tuple(sorted((f[i],f[(i+1)%3])))
+        for f in faces for i in range(3)}))
+    topology=prepare_surface_self_contact_topology_v1(faces,edges)
+    rows=kernel.prepare_snapshot_topology(ids,topology)
+    excluded=lambda a,b:a==b or b in topology.one_ring.get(a,())
+    for trial in range(12):
+        pos=dict(zip(ids,rng.normal(size=(18,3))))
+        th=.03+.002*trial
+        m=th+16*np.finfo(float).eps*max(th,max(np.max(np.abs(v)) for v in pos.values()))
+        def near(a,b):
+            a=np.stack([pos[j] for j in a]);b=np.stack([pos[j] for j in b])
+            return np.all(a.min(0)-b.max(0)<=m) and np.all(b.min(0)-a.max(0)<=m)
+        vt=[(j,i) for j in ids for i,f in enumerate(faces) if near((j,),f)
+            and not any(excluded(j,k) for k in f)]
+        ee=[(i,j) for i,e in enumerate(topology.edges) for j in range(i+1,len(topology.edges))
+            if near(e,topology.edges[j]) and not any(excluded(a,b) for a in e for b in topology.edges[j])]
+        x,y,visits=kernel.snapshot_pairs(pos,rows,thickness=th,max_pairs=16384)
+        assert (x,y)==(vt,ee)
+        assert 0<visits<=8000000
+    positions={"a":_v(-1,-1,0),"b":_v(1,-1,0),"c":_v(0,1,0),"p":_v(0,0,.01)}
+    topo=prepare_surface_self_contact_topology_v1(
+        (("a","b","c"),),(("a","b",2.),("b","c",2.),("c","a",2.)))
+    prepared=kernel.prepare_snapshot_topology(tuple(positions),topo)
+    calls=[]
+    def query(p,t,cap):
+        x,y,w=kernel.snapshot_pairs(p,prepared,thickness=t,max_pairs=cap)
+        calls.append(w)
+        return x,y
+    mass={j:float(j=="p") for j in positions}
+    result=evaluate_surface_self_contacts_v1(positions,mass,topo,thickness=.05,
+        cell_size=1.,project=True,candidate_query=query)
+    assert result.projections==1 and positions["p"][2]==pytest.approx(.05)
+    final=evaluate_surface_self_contacts_v1(positions,mass,topo,thickness=.05,
+        cell_size=1.,project=False,candidate_query=query)
+    assert final.maximum_penetration<1e-9 and len(calls)==2
+    with pytest.raises(QualificationError,match="VERTEX_DOMAIN"):
+        kernel.prepare_snapshot_topology(("a","a"),topo)

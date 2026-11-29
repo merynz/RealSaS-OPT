@@ -78,10 +78,12 @@ class HybridFieldBootstrapTrainerV3:
             or (batch.native_skin_teacher is not None and (
                 type(batch.native_skin_teacher) is not SourceNativeR3SkinFieldTeacherV1
                 or batch.premesh_axis_teacher is None
+                or batch.premesh_axis_teacher.skeleton_prefix_only
                 or self.model.cfg.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"))
             or (batch.native_slr_teacher is not None and type(batch.native_slr_teacher) is not NativeSLRSurfaceTeacherV1)
             or type(batch.generated_skeleton_feedback) is not bool
-            or (batch.generated_skeleton_feedback and (batch.scoped_teacher is None or batch.premesh_axis_teacher is None))
+            or (batch.generated_skeleton_feedback and (batch.scoped_teacher is None or batch.premesh_axis_teacher is None
+                or batch.premesh_axis_teacher.skeleton_prefix_only))
             or not self.model.training or not torch.is_grad_enabled()
             or architecture_digest(self.model.cfg)!=self.architecture_sha256
             or qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.ownership
@@ -176,7 +178,8 @@ class HybridFieldBootstrapTrainerV3:
             required["MIRA_NATIVE"]=self.model.mira.spatial_decoder
             if self.model.mira.hierarchical_skin is not None:
                 required["MIRA_NATIVE_HIERARCHY"]=self.model.mira.hierarchical_skin
-        if "premesh_axis_program" in losses:required["AXIS_PREMESH"]=self.model.axis
+        if "premesh_axis_program" in losses or "premesh_axis_skeleton_prefix" in losses:
+            required["AXIS_PREMESH"]=self.model.axis
         if "premesh_body_alignment" in losses:required["AXIS_BODY_ALIGNMENT"]=self.model.humanoid_body_aligner
         if batch.generated_skeleton_feedback:required["PREMESH_JOINT_FEEDBACK"]=self.model.premesh_joint_to_axis
         if slr_report is not None:required["SLR_NATIVE"]=self.model.presentation_role_head
@@ -193,6 +196,7 @@ class HybridFieldBootstrapTrainerV3:
                 "student_mesh_required":False,"product_training_admitted":False,
                 "scoped_field_report":scope_report,
                 "premesh_axis_supervised":batch.premesh_axis_teacher is not None,
+                "premesh_axis_skeleton_prefix_only":(batch.premesh_axis_teacher is not None and batch.premesh_axis_teacher.skeleton_prefix_only),
                 "native_skin_report":native_skin_report,
                 "native_slr_report":slr_report,
                 "generated_skeleton_feedback":batch.generated_skeleton_feedback}

@@ -60,6 +60,9 @@ class SourceNativeR3SkinFieldTeacherV1:
     native_humanoid_labels: Tensor | None = None
     native_humanoid_mask: Tensor | None = None
     native_authored_pose: NativeIndexedAuthoredPoseV1 | None = None
+    # None preserves the historical full-simplex receipt ABI. Explicit support
+    # is independently reviewed; unknown rows are never normalized or imputed.
+    native_vertex_skin_mask: Tensor | None = None
 
     def receipt_sha256(self) -> str:
         payload = {
@@ -75,6 +78,8 @@ class SourceNativeR3SkinFieldTeacherV1:
             "native_skin_joint_order_sha256":
                 self.native_skin_joint_order_sha256,
         }
+        if self.native_vertex_skin_mask is not None:
+            payload["native_vertex_skin_mask_sha256"]=tensor_sha256_v1(self.native_vertex_skin_mask)
         return sha256(json.dumps(
             payload, sort_keys=True, separators=(",", ":"),
         ).encode()).hexdigest()
@@ -108,12 +113,21 @@ class SourceNativeR3SkinFieldTeacherV1:
             or not 1 <= self.max_samples_per_step <= 65536
             or not bool(torch.isfinite(v).all())
             or bool((v < -1.e-7).any())
-            or not bool(torch.allclose(
-                v.sum(-1), torch.ones_like(v[:, 0]),
-                atol=1.e-5, rtol=0.,
-            ))
         ):
             raise ValueError("RSS_VNEXT_SOURCE_R3_SKIN_DOMAIN")
+        vertex_mask=self.native_vertex_skin_mask
+        if vertex_mask is None:
+            vertex_mask=torch.ones(len(v),dtype=torch.bool,device=v.device)
+        elif (vertex_mask.dtype!=torch.bool or vertex_mask.shape!=(len(v),)
+            or vertex_mask.device!=v.device or not bool(vertex_mask.any())):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_VERTEX_SKIN_MASK_DOMAIN")
+        if not bool(torch.allclose(v[vertex_mask].sum(-1),
+            torch.ones_like(v[vertex_mask,0]),atol=1.e-5,rtol=0.)):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_SKIN_DOMAIN")
+        # Conservative full-triangle support: the same mask serves skin,
+        # chain and authored/probe LBS. No unknown corner is treated as GT.
+        if bool((mask & ~vertex_mask[w.faces[w.sample_face_ids]].all(-1)).any()):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_SAMPLE_SKIN_SUPPORT_DRIFT")
         # Independent native-query and candidate-transport receipts may coexist.
         scoped_key=self.source_qualification_key+":native_r3"
         receipt = trusted_registry.get(scoped_key, trusted_registry.get(self.source_qualification_key))
@@ -133,6 +147,9 @@ class SourceNativeR3SkinFieldTeacherV1:
             "source_skin_visible_only_to_loss": True,
             "rights_source_qualified": True,
         }
+        if self.native_vertex_skin_mask is not None:
+            expected.update(native_vertex_skin_mask_sha256=tensor_sha256_v1(vertex_mask),
+                            native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1")
         if (
             not isinstance(receipt, Mapping)
             or any(receipt.get(k) != value for k, value in expected.items())
@@ -177,6 +194,7 @@ def load_native_r3_sparse_teacher_v1(
     native_skin_joint_order_sha256:str, dataset_manifest_sha256:str,
     trusted_registry:Mapping[str,Mapping[str,object]], max_samples_per_step:int=4096,
     require_layer_partition:bool=True,
+    native_vertex_skin_mask:Tensor|None=None,
 )->SourceNativeR3SkinFieldTeacherV1:
     """Decode Foundry sparse native rows without an M0/M* correspondence.
 
@@ -196,8 +214,15 @@ def load_native_r3_sparse_teacher_v1(
         or bool((native_joint_indices<0).any())
         or bool((native_joint_indices>=native_joint_count).any())
         or bool((native_joint_weights<0).any())
-        or not bool(torch.allclose(native_joint_weights.sum(-1),
-            torch.ones_like(native_joint_weights[:,0]),atol=1.e-5,rtol=0.))):
+):
+        raise ValueError("RSS_VNEXT_NATIVE_R3_SPARSE_LOADER_DOMAIN")
+    support=native_vertex_skin_mask
+    if support is None:
+        support=torch.ones(n,dtype=torch.bool,device=witness.vertices.device)
+    if (support.shape!=(n,) or support.dtype!=torch.bool
+        or support.device!=witness.vertices.device or not bool(support.any())
+        or not bool(torch.allclose(native_joint_weights[support].sum(-1),
+            torch.ones_like(native_joint_weights[support,0]),atol=1.e-5,rtol=0.))):
         raise ValueError("RSS_VNEXT_NATIVE_R3_SPARSE_LOADER_DOMAIN")
     from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=native_joint_count)
@@ -213,7 +238,8 @@ def load_native_r3_sparse_teacher_v1(
             source_qualification_key=source_qualification_key,
             axis_teacher_sequence_sha256=axis_teacher_sequence_sha256,
             native_skin_joint_order_sha256=native_skin_joint_order_sha256,
-            sample_mask=sample_mask,max_samples_per_step=max_samples_per_step)
+            sample_mask=sample_mask,max_samples_per_step=max_samples_per_step,
+            native_vertex_skin_mask=native_vertex_skin_mask)
         # Validate external receipt before returning any trainable batch payload.
         idx=torch.where(sample_mask)[0][:1]
         teacher.replay(trusted_registry=trusted_registry,

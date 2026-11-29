@@ -329,3 +329,36 @@ def test_native_semantics_receipt_and_component_part_without_candidate_map():
     assert n==2 and bad==1
     bad.backward()
     assert pred.grad.abs().sum()>0
+
+
+def test_partial_native_skin_preserves_unknown_rows_and_requires_triangle_support():
+    from dataclasses import replace
+    teacher,registry=_source()
+    v=teacher.native_skin.clone()
+    v[4]=0.
+    support=torch.tensor([True,True,True,True,False,True])
+    mask=torch.tensor([True,False])
+    partial=replace(teacher,native_skin=v,sample_mask=mask,native_vertex_skin_mask=support)
+    row=dict(registry["qualified"],teacher_receipt_sha256=partial.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(v),
+        native_vertex_skin_mask_sha256=tensor_sha256_v1(support),
+        native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1")
+    kwargs=dict(dataset_manifest_sha256="e"*64,expected_axis_sequence_sha256="c"*64,
+                trusted_registry={"qualified":row})
+    _,_,gt,valid=partial.replay(**kwargs)
+    assert valid.tolist()==[[True,False]]
+    torch.testing.assert_close(gt[0,0],torch.tensor([1.,0.]))
+    assert v[4].sum()==0 and partial.native_skin[4].sum()==0
+    with pytest.raises(ValueError,match="SAMPLE_SKIN_SUPPORT_DRIFT"):
+        replace(partial,sample_mask=torch.ones(2,dtype=torch.bool)).replay(**kwargs)
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        partial.replay(**{**kwargs,"trusted_registry":registry})
+    from models.rss_vnext.native_source_skin_field_v1 import load_native_r3_sparse_teacher_v1
+    weights,indices=v.max(-1,keepdim=True)
+    loaded=load_native_r3_sparse_teacher_v1(witness=teacher.source_face_witness,
+        native_joint_indices=indices,native_joint_weights=weights,native_joint_count=2,
+        sample_mask=mask,native_vertex_skin_mask=support,source_qualification_key="qualified",
+        axis_teacher_sequence_sha256="c"*64,native_skin_joint_order_sha256="d"*64,
+        dataset_manifest_sha256="e"*64,trusted_registry={"qualified":row})
+    assert loaded.receipt_sha256()==partial.receipt_sha256()
+    torch.testing.assert_close(loaded.native_skin,v)

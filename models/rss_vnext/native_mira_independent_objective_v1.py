@@ -48,6 +48,10 @@ def native_mira_independent_objective_v1(
         or type(native_probe_seed) is not int or native_probe_seed<0):
         raise ValueError("NATIVE_MIRA_INDEPENDENT_DOMAIN")
     w=teacher.source_face_witness
+    # This path binds a FULL stationary D export. Partial native R3 evidence
+    # must not impersonate full D coverage or qualified FSQ labels.
+    if teacher.native_vertex_skin_mask is not None and not bool(teacher.native_vertex_skin_mask.all()):
+        raise ValueError("NATIVE_MIRA_INDEPENDENT_PARTIAL_REQUIRES_SEPARATE_CODE_POLICY")
     validate_native_axis_prefix_teacher_v1(
         model=model,state=state,sequence=prefix_sequence,
         admission_key=prefix_admission_key,registry=axis_prefix_registry,

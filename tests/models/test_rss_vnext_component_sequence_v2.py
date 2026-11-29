@@ -42,3 +42,18 @@ def test_variable_leaf_objective_qualified_permutation_and_gradients():
     assert h.grad is not None and ph.grad is not None and torch.isfinite(h.grad).all()
     with pytest.raises(ValueError,match="INDEPENDENT_SOURCE"):
         matched_leaf_objective(m,h=h,point_h=ph,source_query_xyz=q,teacher=teacher,registry={})
+
+
+def test_context_existence_is_not_domain_certainty(monkeypatch):
+    model=ComponentSequenceCandidateV2(8,context_only=True)
+    scores=iter((torch.tensor([[-10.,2.,2.]]),torch.tensor([[10.,-10.,-10.]])))
+    def step(h,state,previous):
+        return state,previous,next(scores).to(h)
+    monkeypatch.setattr(model,"step",step)
+    slots,kinds=model.propose_contexts(torch.randn(1,3,8),step_budget=2)
+    assert slots.shape==(1,1,8)
+    assert kinds==(-1,)  # known existence, unresolved domain; not OPEN
+    with pytest.raises(ValueError,match="EXISTENCE_UNCERTAIN"):
+        monkeypatch.setattr(model,"step",lambda h,state,previous:
+            (state,previous,torch.tensor([[.69314718,0.,0.]]).to(h)))
+        model.propose_contexts(torch.randn(1,3,8),step_budget=1)

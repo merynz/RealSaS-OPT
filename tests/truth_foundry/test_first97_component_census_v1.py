@@ -130,3 +130,28 @@ def test_first97_scope_factory_replays_only_missing_and_rejects_drift(tmp_path):
     (out/scope/"fields"/"SCOPED_FIELD_TARGETS.npz").write_bytes(b"drift")
     assert run()["rows"][0]["state"]=="HOLD" and len(calls)==1
     assert (folder/"NATIVE_GEOMETRY.npz").read_bytes()==b"fixture"
+
+
+def test_independent_udf_replay_small_triangles_and_corrupted_archive():
+    import numpy as np
+    from tools.truth_foundry.native_scope_udf_replay_v1 import normalized_triangle_union_reference_v1,replay_pairs_v1
+    from tools.truth_foundry.component_distance_measure_v2 import triangle_union_udf
+    v=np.array([[.1859403,-.11545415,.48897984],
+        [.18527391,-.11689086,.4886013],[.18581843,-.11620787,.48881949]],np.float32)
+    f=np.array([[0,1,2]],np.int64)
+    q=np.stack((v.astype(np.float64).mean(0),np.array([.3,.4,.5]))).astype(np.float32)
+    ref=normalized_triangle_union_reference_v1(q,v[f],pair_budget=1)
+    udf=triangle_union_udf(q,v[f],pair_budget=1).astype(np.float32)
+    np.testing.assert_allclose(ref,udf,atol=1e-7,rtol=1e-6)
+    assert ref[0]<1e-7
+    a=dict(query_xyz=q,scope_ids=np.array([17],np.int64),scope_kind=np.array([-1],np.int64),
+        query_rows=np.arange(2,dtype=np.int64),scope_rows=np.zeros(2,np.int64),udf=udf,
+        sdf=np.zeros(2,np.float32),sdf_mask=np.zeros(2,bool),inventory_complete=np.asarray(False))
+    result=replay_pairs_v1(v,f,np.array([17]),a,pair_budget=1)
+    assert result["all_unsigned_pairs_replayed"] and result["verified_query_pairs"]==2
+    assert not result["signed_field_independently_verified"] and not result["teacher_admission"]
+    assert not replay_pairs_v1(v,f,np.array([17]),a,max_triangle_pairs=1)["all_unsigned_pairs_replayed"]
+    corrupted={**a,"udf":udf+.01}
+    assert replay_pairs_v1(v,f,np.array([17]),corrupted)["rows"][0]["state"]=="DISTANCE_DRIFT_HOLD"
+    with pytest.raises(ValueError,match="ILL_CONDITIONED_HOLD"):
+        normalized_triangle_union_reference_v1(q,np.array([[[0.,0,0],[1.,0,0],[2.,0,0]]]))

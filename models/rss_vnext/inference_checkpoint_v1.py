@@ -103,7 +103,8 @@ def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
     missing={}
     yield dict(missing)
-    for added in (_MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
+    for added in ({"hybrid_scoped_fields_v3":False},
+                  _MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
                   _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):
         missing.update(added)

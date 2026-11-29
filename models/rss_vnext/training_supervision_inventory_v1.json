@@ -1151,6 +1151,25 @@
       "losses": "native AXIS auxiliary kind/coord/parent next-token, chain/part and source-qualified native aux joint owner labels",
       "state": "INDIRECT_QUALIFIED_GRADIENT_UNVERIFIED_ON_REAL_CORPUS",
       "connection": "Same predicted final Mstar H and template-aligned body; artist mask is a control, not source classification; no source GT enters forward"
+    },
+    {
+      "module": "hybrid_fields_v3.complement",
+      "output": "Scoped unsigned complement distance, same H",
+      "losses": [
+        "hybrid_field_objective_v3:unsigned_complement_udf",
+        "union_consistency"
+      ],
+      "state": "CANDIDATE_BOOTSTRAP_NOT_MANAGED_OR_GPU_VERIFIED",
+      "connection": "Explicit hybrid candidate only; independently admitted native queries, not component slots."
+    },
+    {
+      "module": "hybrid_fields_v3.presence",
+      "output": "Scene-level signed/complement scope presence",
+      "losses": [
+        "hybrid_field_objective_v3:scope_presence"
+      ],
+      "state": "CANDIDATE_BOOTSTRAP_NOT_MANAGED_OR_GPU_VERIFIED",
+      "connection": "Fixed scene probe H; unknown scope masked, never source query count."
     }
   ],
   "model_head_catalog_scope": "Covers named expert outputs and internal context bridges in RSSvNextUnifiedCharacterModel.__init__; output existence does NOT prove source training. Static AST tests keep all assigned trainable module roots inventoried.",

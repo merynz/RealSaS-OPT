@@ -490,12 +490,8 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
     from dataclasses import asdict
-    payload=asdict(cfg)
-    # Preserve legacy checkpoint digest when the new candidate ABI is OFF.
-    if not payload.get("hybrid_scoped_fields_v3",False):
-        payload.pop("hybrid_scoped_fields_v3",None)
     value = json.dumps(
-        payload, sort_keys=True, separators=(",", ":"),
+        asdict(cfg), sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf8")
     return hashlib.sha256(value).hexdigest()

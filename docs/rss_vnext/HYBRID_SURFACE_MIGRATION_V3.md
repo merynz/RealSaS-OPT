@@ -15,8 +15,10 @@ First97 native artifacts remain immutable. Compiler work on main is independent.
   complete-partition distance consistency. Unknown != absent; no fake SDF
   for unknown or open surfaces. Presence is supervised only when admitted.
 - Existing trainer and source-free proposal reject the new mode until their
-  complete migration; legacy architecture digest is preserved in the trainer
-  when candidate flag is off. No checkpoint compatibility for candidate.
+  complete migration. New archives and trainer use the same full config
+  digest; exact historical inference configs may omit the new false flag.
+  No checkpoint compatibility for candidate. Historical trainer optimizer
+  resume is not silently rewritten; explicit migration is required.
 - Bootstrap objective is callable but not yet wired to managed First97 loader,
   generated-conditioning receipt replay or optimizer step. Caller must not
   use the field receipt as a generated-conditioning receipt.

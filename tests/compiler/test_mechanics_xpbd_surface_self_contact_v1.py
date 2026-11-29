@@ -268,3 +268,44 @@ def test_native_triangle_contact_query_regions_and_ordered_projection(tmp_path):
     assert calls and lr.keys()==lg.keys()
     np.testing.assert_allclose(list(lr.values()),list(lg.values()),atol=1e-12,rtol=0.)
     np.testing.assert_array_equal(got["a"],initial["a"])
+
+
+def test_self_contact_grid_pair_set_matches_independent_cell_overlap_reference():
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_self_contact_v1 import _pairs
+    rng=np.random.default_rng(164)
+    positions={f"v{i:02d}":p for i,p in enumerate(rng.uniform(-1.,1.,(18,3)))}
+    ids=sorted(positions)
+    faces=tuple(tuple(ids[i:i+3]) for i in range(0,18,3))
+    edges=tuple((a,b,1.) for a,b in sorted({tuple(sorted((f[i],f[(i+1)%3])))
+        for f in faces for i in range(3)}))
+    topo=prepare_surface_self_contact_topology_v1(faces,edges)
+    thickness=.05;cell_size=.4
+    def cells(vertices):
+        p=np.stack([positions[j] for j in vertices])
+        lo=np.floor((p.min(0)-thickness)/cell_size).astype(int)
+        hi=np.floor((p.max(0)+thickness)/cell_size).astype(int)
+        return set((i,j,k) for i in range(lo[0],hi[0]+1)
+            for j in range(lo[1],hi[1]+1) for k in range(lo[2],hi[2]+1))
+    excluded=lambda a,b:a==b or b in topo.one_ring.get(a,())
+    f_cells=[cells(f) for f in topo.faces];e_cells=[cells(e) for e in topo.edges]
+    vt=[(j,i) for j in ids for i,f in enumerate(topo.faces)
+        if tuple(np.floor(positions[j]/cell_size).astype(int)) in f_cells[i]
+        and not any(excluded(j,k) for k in f)]
+    ee=[(i,j) for i,e in enumerate(topo.edges) for j in range(i+1,len(topo.edges))
+        if e_cells[i]&e_cells[j] and not any(excluded(a,b) for a in e for b in topo.edges[j])]
+    assert _pairs(positions,topo,thickness,cell_size,16384,200000)==(vt,ee)
+
+
+def test_self_contact_grid_bounds_raw_excluded_pair_work():
+    # All edges share a hub, so topology excludes every edge pair.
+    # Nonetheless the dense cell lists would cause millions of visits.
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_self_contact_v1 import _pairs
+    positions={"hub":_v(.01,.01,.01)}
+    edges=[]
+    for i in range(1500):
+        j=f"leaf{i:04d}"
+        positions[j]=_v(.02+i*1e-6,.01,.01)
+        edges.append(("hub",j,1.))
+    topo=prepare_surface_self_contact_topology_v1((),tuple(edges))
+    with pytest.raises(QualificationError,match="GRID_WORK_RESOURCE_BOUND"):
+        _pairs(positions,topo,.001,1.,1,200000)

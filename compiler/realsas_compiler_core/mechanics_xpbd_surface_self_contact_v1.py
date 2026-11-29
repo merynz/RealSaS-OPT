@@ -152,6 +152,16 @@ def _pairs(
 ) -> tuple[list[tuple[str, int]], list[tuple[int, int]]]:
     face_grid: dict[tuple[int,int,int], list[int]] = {}
     edge_grid: dict[tuple[int,int,int], list[int]] = {}
+    # A unique-pair cap alone does not bound repeated cell memberships
+    # or one-ring-rejected pair visits. Keep an independent hard work cap.
+    # This is an implementation safety bound, not physical admission.
+    work=0
+    def charge():
+        nonlocal work
+        work+=1
+        if work>2_000_000:
+            raise QualificationError("XPBD_SELF_CONTACT_GRID_WORK_RESOURCE_BOUND")
+    edge_cells=[]
     for fi, face in enumerate(topology.faces):
         p = np.stack([positions[v] for v in face])
         area_cross=np.cross(p[1]-p[0],p[2]-p[0])
@@ -159,13 +169,17 @@ def _pairs(
             raise QualificationError("XPBD_SELF_CONTACT_DEGENERATE_MOVING_FACE")
         for cell in _cells(p.min(axis=0)-thickness, p.max(axis=0)+thickness,
                            cell_size, 1024):
+            charge()
             face_grid.setdefault(cell, []).append(fi)
             if len(face_grid)>max_cells:
                 raise QualificationError("XPBD_SELF_CONTACT_SPATIAL_RESOURCE_BOUND")
     for ei, edge in enumerate(topology.edges):
         p = np.stack([positions[v] for v in edge])
-        for cell in _cells(p.min(axis=0)-thickness, p.max(axis=0)+thickness,
-                           cell_size, 1024):
+        cells=tuple(_cells(p.min(axis=0)-thickness, p.max(axis=0)+thickness,
+                           cell_size, 1024))
+        edge_cells.append(cells)
+        for cell in cells:
+            charge()
             edge_grid.setdefault(cell, []).append(ei)
             if len(edge_grid)+len(face_grid)>max_cells:
                 raise QualificationError("XPBD_SELF_CONTACT_SPATIAL_RESOURCE_BOUND")
@@ -174,6 +188,7 @@ def _pairs(
     for vid in sorted(positions):
         cell=_cell_address(positions[vid],cell_size)
         for fi in face_grid.get(cell, ()):
+            charge()
             face=topology.faces[fi]
             # One-ring topology must not self-collide at its own seam.
             # This includes a vertex directly belonging to the target face.
@@ -186,12 +201,13 @@ def _pairs(
 
     edge_pairs: set[tuple[int,int]]=set()
     for ei, edge in enumerate(topology.edges):
-        p=np.stack([positions[v] for v in edge])
-        for cell in _cells(p.min(axis=0)-thickness,p.max(axis=0)+thickness,
-                           cell_size,1024):
+        seen_other=set()
+        for cell in edge_cells[ei]:
             for other in edge_grid.get(cell,()):
-                if other<=ei:
+                charge()
+                if other<=ei or other in seen_other:
                     continue
+                seen_other.add(other)
                 a,b=topology.edges[other]
                 if any(x==y or y in topology.one_ring.get(x,())
                        for x in edge for y in (a,b)):

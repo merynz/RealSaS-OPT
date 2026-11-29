@@ -45,6 +45,7 @@ def retarget_source_motion_to_canonical_controls_v1(
     display_name: str,
     intent: str,
     loop: bool,
+    twist_distribution: Mapping | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -169,6 +170,10 @@ def retarget_source_motion_to_canonical_controls_v1(
     # Existing canonical Motion court validates all times, unit quaternions,
     # control identities, hashes and Mechanics lineage.
     qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics)
+    if twist_distribution is not None:
+        from .motion_chain_twist_distribution_v1 import distribute_retarget_twist_v1
+        proposal=distribute_retarget_twist_v1(proposal,rig=rig,mechanics=mechanics,
+            request=twist_distribution)
     return proposal
 
 

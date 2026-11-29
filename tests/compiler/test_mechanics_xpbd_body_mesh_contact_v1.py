@@ -375,3 +375,35 @@ def test_actual_live_mechanics_frame_consumes_mira_deformed_body_collider():
     assert second.metadata["xpbd_surface_status"]=="PASS_XPBD_SURFACE_RUNTIME"
     assert second.xpbd_surface_state.ticks==1
     assert second.deformation.canonical_mesh_vertex_ids==primary.canonical_mesh_vertex_ids
+
+
+def test_combined_body_and_self_recovery_rechecks_final_candidate(monkeypatch):
+    from compiler.realsas_compiler_core import mechanics_xpbd_surface_v1 as surface
+    mesh,domain,primary=_source()
+    policy=XPBDSurfacePolicyV1(domain_hash=domain.domain_hash,
+        body_mesh_colliders=(XPBDBodyMeshColliderV1("arm",(FACE,),thickness=.01),),
+        gravity_xyz=(0.,0.,0.),stretch_compliance=.005,bend_compliance=.005,
+        area_compliance=.005,follow_compliance=1.,
+        max_stretch_relative_error=.5,max_area_relative_error=.5,
+        self_collision_thickness=.005,self_collision_swept_guard=True,
+        self_collision_swept_recovery=True,self_collision_swept_recovery_body_mesh=True)
+    initial=step_declared_xpbd_surface_v1(mesh,primary,domain,policy)
+    calls=[]
+    original=surface.resolve_xpbd_body_mesh_contact_v1
+    def spy(pos,previous,start,end,ids,*args,**kwargs):
+        if kwargs.get("project") is False:
+            calls.append((tuple(ids),{j:tuple(pos[j]) for j in ids}))
+        return original(pos,previous,start,end,ids,*args,**kwargs)
+    monkeypatch.setattr(surface,"resolve_xpbd_body_mesh_contact_v1",spy)
+    got=step_declared_xpbd_surface_v1(mesh,primary,domain,policy,
+        previous_state=initial.state,dt_seconds=1./120.)
+    assert got.status=="PASS_XPBD_SURFACE_RUNTIME"
+    assert got.metadata["self_contact_body_endpoint_checks"]>=1
+    assert got.metadata["body_mesh_unresolved_sweeps"]==0
+    assert tuple(calls[-1][0])==domain.dynamic_vertex_ids
+    final=dict(zip(got.deformation.canonical_mesh_vertex_ids,got.deformation.positions))
+    assert all(p==final[j] for j,p in calls[-1][1].items())
+    assert got.deformation.positions[4:]==primary.positions[4:]
+    with pytest.raises(QualificationError,match="RECOVERY_POLICY_INVALID"):
+        step_declared_xpbd_surface_v1(mesh,primary,domain,
+            replace(policy,self_collision_swept_recovery_body_mesh=False))

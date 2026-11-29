@@ -217,6 +217,10 @@ def build_real_pilot_structural_e_phase_v1(
         cohort.teacher_family_coverage_train.get("SOURCE_COMPONENT_INVENTORY",0)!=cohort.train_assets
     ):
         raise ValueError("RSS_VNEXT_PILOT_E_COMPLETE_COMPONENT_INVENTORY_REQUIRED")
+    sparse_count=cohort.teacher_family_coverage_train.get("SOURCE_SPARSE_COMPONENT_FIELDS",0)
+    if (model.cfg.component_context_sequence_enabled and sparse_count!=cohort.train_assets
+        or not model.cfg.component_context_sequence_enabled and sparse_count):
+        raise ValueError("RSS_VNEXT_PILOT_SPARSE_COMPONENT_ABI_COVERAGE")
     # In the humanoid product launch, merely declaring E3/E4/E5 does not
     # activate any TailorRig body/aux/skin loss. Pin the actual source
     # objective and checkpoint ABI HERE, before constructing the optimizer.
@@ -456,10 +460,55 @@ def export_real_pilot_structural_e_handoff_v1(
     return phase.trainer.export_phase_handoff(path,target_kind="STRUCTURAL")
 
 
+def preflight_sparse_component_population_v1(*,enabled,registry,source_index,cohort_sha256):
+    """Exact TRAIN/VAL population for the context ABI, not teacher admission.
+
+    Full E curriculum still requires complete qualified component inventory.
+    Partial field-only teachers are allowed in standalone/E1 recovery,
+    but cannot be declared complete here. Actual tensors are replayed by
+    the trainer; a registry row alone does not qualify geometry.
+    """
+    from .sparse_scope_field_training_v1 import SCHEMA
+    assets=[a for a in source_index.values() if a.split in ("TRAIN","VAL")]
+    selected=[a for a in assets if "SOURCE_SPARSE_COMPONENT_FIELDS" in a.teacher_families]
+    if not enabled:
+        if selected:
+            raise ValueError("RSS_VNEXT_PILOT_SPARSE_COMPONENT_ABI_COVERAGE")
+        return
+    if (not assets or len(selected)!=len(assets)
+        or any("SOURCE_COMPONENT_INVENTORY" not in a.teacher_families for a in assets)):
+        raise ValueError("RSS_VNEXT_PILOT_SPARSE_COMPONENT_ABI_COVERAGE")
+    expected={a.source_asset_sha256 for a in assets}
+    if (not isinstance(registry,Mapping) or len(registry)!=len(expected)
+        or len(expected)!=len(assets)):
+        raise ValueError("RSS_VNEXT_PILOT_SPARSE_COMPONENT_POPULATION")
+    seen=set()
+    for row in registry.values():
+        if (not isinstance(row,Mapping)
+            or row.get("schema")!=SCHEMA
+            or row.get("admission_status")!="QUALIFIED_SPARSE_GEOMETRIC_SCOPE_FIELDS"
+            or row.get("dataset_manifest_sha256")!=cohort_sha256
+            or row.get("source_asset_sha256") not in expected
+            or row.get("source_asset_sha256") in seen
+            or row.get("independently_complete_inventory") is not True
+            or row.get("geometric_scope_addresses_independently_verified") is not True
+            or row.get("exact_udf_independently_verified") is not True
+            or row.get("known_domain_labels_independently_verified") is not True
+            or row.get("source_geometry_as_encoder_input") is not False):
+            raise ValueError("RSS_VNEXT_PILOT_SPARSE_COMPONENT_POPULATION")
+        seen.add(row["source_asset_sha256"])
+    if seen!=expected:
+        raise ValueError("RSS_VNEXT_PILOT_SPARSE_COMPONENT_POPULATION")
+
+
 def _preflight_e_input_population_v1(phase,source_index):
     """Necessary source/registry coverage, without executing a model forward."""
     if not phase.trainer.model.cfg.component_signed_field_enabled:
         return
+    preflight_sparse_component_population_v1(
+        enabled=phase.trainer.model.cfg.component_context_sequence_enabled,
+        registry=phase.trainer.trusted_component_udf_registry,source_index=source_index,
+        cohort_sha256=phase.source_cohort_sha256)
     from .product_e_execution_evidence_v1 import preflight_e_cohort_exposure_v1
     preflight_e_cohort_exposure_v1(stage=phase.stage,source_index=source_index,
         planned_optimizer_steps=phase.plan.planned_optimizer_steps,

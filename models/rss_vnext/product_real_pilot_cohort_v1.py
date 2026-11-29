@@ -26,6 +26,7 @@ OPTIONAL_TEACHERS = frozenset({
     "SOURCE_NATIVE_INDEPENDENT_MIRA", # native R3 plus full stationary D export
     "SOURCE_NATIVE_PARTIAL_MIRA", # masked R3 plus student causal suffix, no source FSQ labels
     "SOURCE_COMPONENT_INVENTORY", # complete indexed component UDF/kind, CLOSED signed masks
+    "SOURCE_SPARSE_COMPONENT_FIELDS", # sparse context ABI, independent scope/query pairs
     "SOURCE_NATIVE_AUTHORED_POSE", # independent native posed vertex/matrix/mask receipts
     "NATIVE_POSE",  # optional per asset; missing is UNKNOWN, not negative
     "SOURCE_SLR", "SOURCE_GRAPHICS", "SOURCE_SKIN",

@@ -673,7 +673,7 @@ class RSSvNextStructuralTrainer:
         context_enabled=model.cfg.component_context_sequence_enabled
         if (type(component_context_step_budget) is not int or type(component_context_match_pair_budget) is not int
             or (context_enabled and (not (component_mode or (seeded_mode and
-                product_curriculum.stage=="MSTAR_GEOMETRY_BOOTSTRAP" and component_udf_weight>0))
+                type(component_udf_weight) in (int,float) and component_udf_weight>0))
                 or component_context_step_budget<2
                 or component_context_match_pair_budget<1))
             or (not context_enabled and (component_context_step_budget!=0 or component_context_match_pair_budget!=0))):
@@ -1036,6 +1036,8 @@ class RSSvNextStructuralTrainer:
             ))
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_ANCHOR_FACE_PHASE_POLICY")
+        if context_enabled and (product_hybrid_open_policy is not None or trusted_hybrid_open_source_registry):
+            raise ValueError("RSS_VNEXT_CONTEXT_LEGACY_HYBRID_POLICY_FORBIDDEN")
         if product_hybrid_open_policy is not None:
             if (
                 type(product_hybrid_open_policy) is not ProductHybridOpenM0PolicyV1
@@ -1359,7 +1361,7 @@ class RSSvNextStructuralTrainer:
                      "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1"),
                 **({"component_context_step_budget":self.component_context_step_budget,
                     "component_context_match_pair_budget":self.component_context_match_pair_budget,
-                    "component_context_execution":"SPARSE_CONTEXT_E1_OR_SOURCE_ONLY_V1"} if context_enabled else {}),
+                    "component_context_execution":"SPARSE_CONTEXT_SEEDED_E_V1"} if context_enabled else {}),
                 **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1",
                     "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V3_LIVE_NATIVE_OBSERVATION"}
                    if model.cfg.component_signed_field_enabled else {}),
@@ -3785,8 +3787,11 @@ class RSSvNextStructuralTrainer:
                     or receipt.get("source_native_component_inventory_sha256")!=inventory_hash
                     or receipt.get("source_native_scope_ids_sha256")!=source_surface_tensor_sha256(inventory.scope_ids)):
                     raise ValueError("RSS_VNEXT_SPARSE_SCOPE_MSTAR_SOURCE_BINDING")
+                signed_rows=inventory.scope_rows[inventory.sdf_mask].unique()
+                closed_rows=torch.where(inventory.scope_kind==KIND_CLOSED)[0]
                 if (not automatic_component["stop_supervised"]
-                    or bool((inventory.scope_kind<0).any())):
+                    or bool((inventory.scope_kind<0).any())
+                    or not bool(torch.isin(closed_rows,signed_rows).all())):
                     return self._recover_open_component_bootstrap_v1(batch,state,
                         "RSS_VNEXT_SPARSE_SCOPE_INCOMPLETE_MSTAR_HOLD",component=automatic_component)
                 kind_by_row=inventory.scope_kind

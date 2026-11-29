@@ -187,6 +187,11 @@ def qualify_e1_measured_rows_v1(*,source_index,train_rows,val_rows,trained_steps
             or row["indexed_mstar_loss_available"]!=("seeded_tessa_loss" in row["objectives"])
             or row["indexed_mstar_loss_available"]==bool(row["component_recovery_reason"])):
             raise ValueError("RSS_VNEXT_E1_ROW_SOURCE_OR_OBJECTIVE_DRIFT")
+        if "SOURCE_SPARSE_COMPONENT_FIELDS" in getattr(asset,"teacher_families",()):
+            if "component.existence" not in row["objectives"] or "component.field" not in row["objectives"]:
+                raise ValueError("RSS_VNEXT_E_SPARSE_COMPONENT_EXPOSURE_REQUIRED")
+            if split=="TRAIN" and "COMPONENT_CONTEXT_SEQUENCE" not in row.get("gradient_owners",()):
+                raise ValueError("RSS_VNEXT_E_SPARSE_COMPONENT_GRADIENT_REQUIRED")
         return asset
     for row in train_rows:
         asset=check(row,"TRAIN")

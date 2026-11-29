@@ -815,6 +815,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             nn.Linear(h, h),
         )
         self.axis = AXISRigProgramModelV6(cfg.axis_config())
+        if cfg.hybrid_scoped_fields_v3:
+            # Cross-condition geometry using the same pre-mesh AXIS memory.
+            # No second rig decoder, native skeleton input or new role schema.
+            self.premesh_role_to_axis = nn.Linear(h,cfg.tessa.d_model)
+            self.premesh_axis_to_field = nn.MultiheadAttention(
+                h,cfg.iris.attention_heads,kdim=cfg.tessa.d_model,
+                vdim=cfg.tessa.d_model,batch_first=True)
+            self.premesh_axis_field_norm = nn.LayerNorm(h)
         # One independent, checkpoint-bound humanoid BODY/AUX classifier on
         # final M*. Predicted probabilities (not source targets) condition AXIS
         # identically in teacher-forced training and free-running inference.
@@ -1546,7 +1554,44 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             flexicubes_sparse_resolution=flexicubes_sparse_resolution,
         )
 
+    def premesh_articulation_v1(self,state):
+        """Predicted AXIS context before M0/M*: no native geometry or rig inputs.
+
+        The body-role alignment uses the existing learned aligner on fixed
+        model-grid queries, not a teacher mesh. Role/category tokens are
+        proposals, not a complete emitted skeleton or geometric components.
+        """
+        if not self.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_PREMESH_ARTICULATION_ABI")
+        memory=self._control_memory(state,self._structural_memory(state,None))
+        h=state.local_features
+        alignment=None
+        tokens=[]
+        if self.humanoid_body_aligner is not None:
+            alignment=self.humanoid_body_aligner(
+                vertex_xyz=state.query_xyz,vertex_features=h)
+            tokens.append(alignment.body_joint_tokens+
+                          self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
+        if self.humanoid_semantic_auxiliary is not None:
+            aux=self.humanoid_semantic_auxiliary(h)
+            tokens.append(aux.category_context)
+        if tokens:
+            memory=torch.cat((memory,self.premesh_role_to_axis(torch.cat(tokens,dim=1))),dim=1)
+        return memory,alignment
+
+    def condition_geometry_on_premesh_rig_v1(self,point_h,memory):
+        """Continuous cross-attention from spatial H to predicted AXIS context."""
+        if (not self.cfg.hybrid_scoped_fields_v3 or point_h.ndim!=3
+            or memory.ndim!=3 or point_h.shape[0]!=memory.shape[0]
+            or point_h.shape[-1]!=self.cfg.iris.local_feature_dim
+            or memory.shape[-1]!=self.cfg.tessa.d_model):
+            raise ValueError("RSS_VNEXT_PREMESH_FIELD_CONTEXT")
+        fused,_=self.premesh_axis_to_field(
+            self.premesh_axis_field_norm(point_h),memory,memory,need_weights=False)
+        return point_h+fused
+
     def query_hybrid_surface_fields_v3(self,state,xyz):
+
         """Source-independent shared H; query points are evaluation addresses."""
         if self.hybrid_fields_v3 is None:
             raise ValueError("RSS_VNEXT_HYBRID_FIELD_ABI_REQUIRED")
@@ -1556,7 +1601,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         scene_h=state.local_features
         return self.hybrid_fields_v3(local,self.udf,scene_h)
 
-    def query_sparse_surface_fields_v4(self,state,xyz,student_field_contexts,query_rows,field_rows,*,signed=False):
+    def query_sparse_surface_fields_v4(self,state,xyz,student_field_contexts,query_rows,field_rows,*,signed=False,articulation_memory=None):
         """Candidate sparse decoder on the SAME H. Context proposal is external to this API."""
         if (not self.cfg.hybrid_scoped_fields_v3 or not isinstance(state,RSSvNextSceneState)
             or xyz.ndim!=3 or xyz.shape[0]!=1 or xyz.shape[-1]!=3
@@ -1564,7 +1609,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             or xyz.device!=state.scene_triplanes.device or not torch.isfinite(xyz).all()
             or (xyz.abs()>1).any()):
             raise ValueError("RSS_VNEXT_SPARSE_FIELD_QUERY_DOMAIN")
-        h=self.iris.query(state.scene_triplanes,xyz)["H"][0]
+        h=self.iris.query(state.scene_triplanes,xyz)["H"]
+        if articulation_memory is not None:
+            h=self.condition_geometry_on_premesh_rig_v1(h,articulation_memory)
+        h=h[0]
         return self.component_udf.query_sparse_pairs_v4(
             h,student_field_contexts,query_rows,field_rows,signed=signed)
 

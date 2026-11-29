@@ -8,7 +8,7 @@
 - Main'deki Mechanics/Motion geliştirmeleri ve mevcut production architecture, graphics/SLR, curriculum, gradient routing, checkpoint/resume, source authority, compiler sözleşmeleri korunacak. Şimdilik başka Mechanics/Motion geliştirmesi yok.
 - 97 kaynak / 98 actor scope sabit corpus. Tek karakter pilotu yok. Ölçüm, hata sınıflandırma ve regresyon bütün corpus üzerinde; karaktere özgü model matematiği yok. Native truth tamamlanmadan 97/97 claim etme. Native completeness teacher admission değildir.
 - P0: kanıtlanmış temsil engeli, zorunlu objective bağlantısı veya gerçek execution uyumsuzluğu. Yeni attention, global-UDF-only, deneysel hybrid trainer, generated skeleton feedback, yeni taxonomy ve koordinat vocabulary varsayılan olarak alınmayacak. Modelin mevcut yetenekleri kaybedilmeyecek.
-- P0 değişiklikleri doğrulandığında yalnız bu branch main'e merge edilecek; corpus training ve product qualification ayrı kapılardır. CI ve gerçek çalışma kanıtı olmadan PASS verme. Actions toplu ve tasarruflu çalıştır.
+- P0 değişiklikleri doğrulandığında yalnız bu branch main'e merge edilecek; corpus training ve product qualification ayrı kapılardır. CI ve gerçek çalışma kanıtı olmadan PASS verme. Repo public olduğu sürece gerekli Actions regresyonlarını geciktirme; eski private kota kısıtı geçersiz. Her anlamlı değişiklik grubunu test et, CI sonucu olmadan PASS verme.
 
 ## İş sırası ve kabul kriteri
 

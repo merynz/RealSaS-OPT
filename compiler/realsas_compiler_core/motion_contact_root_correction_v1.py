@@ -25,15 +25,24 @@ MAX_JOINT_SAMPLES=1_000_000
 def correct_planted_anchor_root_v1(proposal, *, rig, mechanics, request):
     def fail(code):
         raise QualificationError("MOTION_CONTACT_ROOT_"+code)
-    if (not isinstance(request,Mapping) or set(request)!={"policy","root_control_id","contacts",
-            "position_tolerance","maximum_root_correction"}
-        or request["policy"]!=POLICY):
+    required={"policy","root_control_id","contacts","position_tolerance","maximum_root_correction"}
+    if (not isinstance(request,Mapping) or not required<=set(request)
+        or set(request)-required-{"transition"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
     tol=request["position_tolerance"];cap=request["maximum_root_correction"]
     if (type(tol) not in (float,int) or type(cap) not in (float,int)
         or not math.isfinite(tol) or not math.isfinite(cap) or not 0.<tol<=cap
         or cap>1.e4):
         fail("TOLERANCE_DOMAIN")
+    transition=request.get("transition")
+    if "transition" in request:
+        if (not isinstance(transition,Mapping) or set(transition)!={
+                "duration_seconds","maximum_correction_speed","maximum_correction_velocity_jump"}
+            or any(type(v) not in (int,float) or not math.isfinite(v) or v<=0. for v in transition.values())
+            or transition["duration_seconds"]>proposal.duration_seconds):
+            fail("TRANSITION_POLICY_INVALID")
+        # Loop seams need a cyclic trajectory solve, not a silent fade to zero.
+        if proposal.loop:fail("LOOP_TRANSITION_UNSUPPORTED")
     base=qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics)
     root_id=request["root_control_id"]
     controls={c.canonical_control_id:c for c in rig.controls}
@@ -87,7 +96,7 @@ def correct_planted_anchor_root_v1(proposal, *, rig, mechanics, request):
         states=sample_control_transforms_v2(motion,rig=rig,mechanics=mechanics,time_seconds=t)
         pose=solve_control_pose_v1(rig,states,prepared_articulation=graph)
         return pose,{j.canonical_joint_id:j for j in pose.joints}
-    corrections=[];new_keys=[];max_before=0.
+    corrections=[];contact_mask=[];max_before=0.
     for key in track.keys:
         t=key.time_seconds
         _,by=solve(original,t)
@@ -100,7 +109,52 @@ def correct_planted_anchor_root_v1(proposal, *, rig, mechanics, request):
         if not np.isfinite(d).all() or np.linalg.norm(d)>cap:
             fail("CORRECTION_BOUND")
         corrections.append(d)
-        new_keys.append(replace(key,translation=tuple(map(float,np.asarray(key.translation)+d))))
+        contact_mask.append(bool(offsets))
+    transition_report=None
+    if transition is not None:
+        # Preserve hard contact keys. In free gaps blend neighboring boundary
+        # offsets over actual time; long gaps return to the authored trajectory.
+        # These are sampled smoothstep values, not a new spline runtime.
+        width=float(transition["duration_seconds"])
+        anchors=[i for i,on in enumerate(contact_mask) if on]
+        if not anchors:fail("TRANSITION_CONTACT_REQUIRED")
+        def smooth(u):
+            u=min(1.,max(0.,u))
+            return u*u*(3.-2.*u)
+        bounds=[-1,*anchors,len(times)]
+        changed=0
+        for l,r in zip(bounds,bounds[1:]):
+            if r<=l+1:continue
+            for i in range(l+1,r):
+                t=times[i]
+                if l>=0 and r<len(times) and times[r]-times[l]<=2.*width:
+                    u=smooth((t-times[l])/(times[r]-times[l]))
+                    d=(1.-u)*corrections[l]+u*corrections[r]
+                else:
+                    d=np.zeros(3)
+                    if l>=0:d=d+(1.-smooth((t-times[l])/width))*corrections[l]
+                    if r<len(times):d=d+(1.-smooth((times[r]-t)/width))*corrections[r]
+                if not np.isfinite(d).all() or np.linalg.norm(d)>cap:
+                    fail("CORRECTION_BOUND")
+                corrections[i]=d
+                changed+=int(np.any(d!=0.))
+        slopes=np.diff(np.asarray(corrections),axis=0)/np.diff(np.asarray(times))[:,None]
+        max_speed=float(np.max(np.linalg.norm(slopes,axis=1)))
+        max_jump=float(np.max(np.linalg.norm(np.diff(slopes,axis=0),axis=1))) if len(slopes)>1 else 0.
+        if (not np.isfinite([max_speed,max_jump]).all()
+            or max_speed>transition["maximum_correction_speed"]
+            or max_jump>transition["maximum_correction_velocity_jump"]):
+            fail("TRANSITION_VELOCITY_BOUND")
+        transition_report={
+            "policy":"FREE_GAP_SMOOTHSTEP_KEY_OFFSETS_V1",
+            "duration_seconds":width,"free_keys_adjusted":changed,
+            "maximum_piecewise_linear_correction_speed":max_speed,
+            "maximum_piecewise_linear_correction_velocity_jump":max_jump,
+            "hard_contact_keys_modified_by_transition":False,
+            "continuous_derivative_proven":False,
+        }
+    new_keys=[replace(k,translation=tuple(map(float,np.asarray(k.translation)+d)))
+        for k,d in zip(track.keys,corrections)]
     new_track=replace(track,keys=tuple(new_keys))
     candidate=seal_control_motion_proposal_v1(replace(proposal,
         tracks=tuple(new_track if t.canonical_control_id==root_id else t for t in proposal.tracks)))
@@ -137,7 +191,8 @@ def correct_planted_anchor_root_v1(proposal, *, rig, mechanics, request):
         "maximum_rotation_matrix_error":max_rotation,
         "maximum_root_correction":max(float(np.linalg.norm(d)) for d in corrections),
         "continuous_contact_proven":False,"source_contact_inferred":False,
-        "leg_ik_correction_performed":False,"source_visual_parity_proven":False}
+        "leg_ik_correction_performed":False,"source_visual_parity_proven":False,
+        **({"transition_report":transition_report} if transition_report is not None else {})}
     report["report_sha256"]=content_sha256(report)
     return seal_control_motion_proposal_v1(replace(candidate,metadata={
         **candidate.metadata,"contact_root_correction_report":report}))

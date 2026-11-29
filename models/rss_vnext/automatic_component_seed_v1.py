@@ -74,11 +74,27 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
         # training inventory size or native component addresses.
         if type(context_step_budget) is not int or context_step_budget<2:
             raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_BUDGET_REQUIRED")
-        proposal=model.propose_geometric_contexts_v1(state,step_budget=context_step_budget)
+        # In training the discrete proposal must use eval-mode recurrence,
+        # not the GT-sized loss unroll. Restore all nested training flags.
+        # Re-evaluate the predicted count through live H for extraction.
+        if high_resolution_training or getattr(model,"training",False):
+            sequence=model.component_udf.context_sequence
+            flags=[(m,m.training) for m in model.component_udf.modules()]
+            try:
+                model.component_udf.eval()
+                proposal=model.propose_geometric_contexts_v1(state,step_budget=context_step_budget)
+            finally:
+                for m,flag in flags:
+                    m.training=flag
+        else:
+            proposal=model.propose_geometric_contexts_v1(state,step_budget=context_step_budget)
         if (not proposal.stopped or len(proposal.kinds)!=proposal.contexts.shape[1]
             or not proposal.kinds or any(k not in (KIND_OPEN,KIND_CLOSED) for k in proposal.kinds)):
             raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_UNKNOWN_KIND_ABSTAIN")
         contexts=proposal.contexts
+        if getattr(model,"training",False):
+            contexts,_=model.component_udf.context_sequence.unroll(
+                state.local_features,steps=len(proposal.kinds),step_budget=context_step_budget)
         closed=tuple(i for i,k in enumerate(proposal.kinds) if k==KIND_CLOSED)
         opened=tuple(i for i,k in enumerate(proposal.kinds) if k==KIND_OPEN)
     else:

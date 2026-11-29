@@ -115,7 +115,7 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
         "skeleton_context_policy",
         "surface_geodesic_policy",
         "material_address_policy",
-        "surface_material_opacity_enabled",
+        "surface_material_opacity_enabled","component_context_sequence_enabled",
     ):
         legacy.pop(key)
     replayed=_load_config(legacy)
@@ -202,7 +202,7 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
     for key in ("attachment_face_conditioning_policy","surface_conditioning_policy",
                 "skeleton_context_policy","surface_geodesic_policy","material_address_policy",
-                "surface_material_opacity_enabled"):
+                "surface_material_opacity_enabled","component_context_sequence_enabled"):
         del raw[key]
     old=_load_config(raw)
     assert old.skeleton_context_policy=="LOCAL_JOINT_V1"
@@ -274,6 +274,7 @@ def test_surface_material_opacity_config_is_explicit_and_legacy_checkpoint_has_n
     cfg=RSSvNextConfig.tiny_for_test()
     raw=asdict(cfg)
     raw.pop("surface_material_opacity_enabled")
+    raw.pop("component_context_sequence_enabled")
     old=_load_config(raw)
     assert old==cfg and not old.surface_material_opacity_enabled
     digest=hashlib.sha256(json.dumps(raw,sort_keys=True,separators=(",",":"),

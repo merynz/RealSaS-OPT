@@ -672,7 +672,9 @@ class RSSvNextStructuralTrainer:
         component_mode = training_profile == "PRODUCT_COMPONENT_UDF_V1"
         context_enabled=model.cfg.component_context_sequence_enabled
         if (type(component_context_step_budget) is not int or type(component_context_match_pair_budget) is not int
-            or (context_enabled and (not component_mode or component_context_step_budget<2
+            or (context_enabled and (not (component_mode or (seeded_mode and
+                product_curriculum.stage=="MSTAR_GEOMETRY_BOOTSTRAP" and component_udf_weight>0))
+                or component_context_step_budget<2
                 or component_context_match_pair_budget<1))
             or (not context_enabled and (component_context_step_budget!=0 or component_context_match_pair_budget!=0))):
             raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_PHASE_POLICY")
@@ -1357,7 +1359,7 @@ class RSSvNextStructuralTrainer:
                      "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1"),
                 **({"component_context_step_budget":self.component_context_step_budget,
                     "component_context_match_pair_budget":self.component_context_match_pair_budget,
-                    "component_context_execution":"SPARSE_CONTEXT_BOOTSTRAP_ONLY_V1"} if context_enabled else {}),
+                    "component_context_execution":"SPARSE_CONTEXT_E1_OR_SOURCE_ONLY_V1"} if context_enabled else {}),
                 **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1",
                     "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V3_LIVE_NATIVE_OBSERVATION"}
                    if model.cfg.component_signed_field_enabled else {}),
@@ -3177,7 +3179,10 @@ class RSSvNextStructuralTrainer:
                 tensor_digest=source_surface_tensor_sha256,
                 step_budget=self.component_context_step_budget,
                 match_pair_budget=self.component_context_match_pair_budget)
-            return {**losses,"qualified_source_component_count":losses["total"].new_tensor(report["observed_scopes"])}
+            return {**losses,"qualified_source_component_count":losses["total"].new_tensor(report["observed_scopes"]),
+                    "matched_predicted_slots":report["matched_predicted_contexts"],
+                    "matched_native_scope_ids":report["matched_native_scope_ids"],
+                    "stop_supervised":report["stop_supervised"]}
         teacher=batch.component_udf_source_teacher
         if not self.component_udf_enabled or not isinstance(
             teacher,SourceNativeComponentUDFFitV1
@@ -3238,7 +3243,7 @@ class RSSvNextStructuralTrainer:
             source_query_xyz=xyz[0],
         )
 
-    def _recover_open_component_bootstrap_v1(self,batch,state,reason):
+    def _recover_open_component_bootstrap_v1(self,batch,state,reason,*,component=None):
         # Only E1 can use a field-only update. Later stages must not
         # silently defer their active pose/rig/SLR teachers.
         allowed={
@@ -3260,15 +3265,24 @@ class RSSvNextStructuralTrainer:
             "RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN",
             "RSS_VNEXT_AUTO_COMPONENT_OPEN_DUPLICATE",
             "RSS_VNEXT_AUTO_COMPONENT_OPEN_MULTI_SHELL_OR_SCENE",
+            "COMPONENT_CONTEXT_EXISTENCE_UNCERTAIN_ABSTAIN",
+            "COMPONENT_CONTEXT_EMPTY_ABSTAIN",
+            "RSS_VNEXT_CONTEXT_EXTRACTION_UNKNOWN_KIND_ABSTAIN",
+            "RSS_VNEXT_SPARSE_SCOPE_INCOMPLETE_MSTAR_HOLD",
         }
         if (not self.model.training or not torch.is_grad_enabled()
             or self.product_curriculum.stage!="MSTAR_GEOMETRY_BOOTSTRAP"
             or not self.component_udf_enabled or reason not in allowed
-            or not isinstance(batch.component_udf_source_teacher,SourceNativeComponentUDFFitV1)
-            or not batch.component_udf_source_teacher.independently_complete_inventory):
+            or (self.model.cfg.component_context_sequence_enabled and (
+                not isinstance(batch.sparse_scope_source_teacher,SparseScopeFieldTeacherV1)
+                or component is None))
+            or (not self.model.cfg.component_context_sequence_enabled and (
+                not isinstance(batch.component_udf_source_teacher,SourceNativeComponentUDFFitV1)
+                or not batch.component_udf_source_teacher.independently_complete_inventory))):
             raise ValueError(reason)
         self.seeded_tessa_driver.validate_source_teacher_v1(batch.seeded_tessa_source_teacher)
-        component=self._component_udf_objective_v1(batch,state)
+        if component is None:
+            component=self._component_udf_objective_v1(batch,state)
         total=self.component_udf_weight*component["total"]
         if not total.requires_grad:
             raise RuntimeError("RSS_VNEXT_COMPONENT_RECOVERY_NO_LIVE_GRADIENT")
@@ -3280,7 +3294,7 @@ class RSSvNextStructuralTrainer:
             eligible_topology_examples=0,qualified_preference_pairs=0,
             component_udf_loss=component["total"],
             component_udf_loss_parts={k:v for k,v in component.items()
-                if k in ("field","kind","unmatched_unknown","signed_field")},
+                if k in ("field","kind","unmatched_unknown","signed_field","existence")},
             eligible_component_udf_source_components=int(
                 component["qualified_source_component_count"].item()),
             component_recovery_reason=reason,
@@ -3325,7 +3339,7 @@ class RSSvNextStructuralTrainer:
                if self.native_axis_prefix_weight>0 else set()),
             *({"native_mira_final_sequence","native_mira_field_teacher"}
                if self.native_mira_independent_weight>0 else set()),
-            *({"component_udf_source_teacher"}
+            *({"sparse_scope_source_teacher" if self.model.cfg.component_context_sequence_enabled else "component_udf_source_teacher"}
                if self.component_udf_enabled else set()),
             *({
                 "axis_teacher_sequence","axis_teacher_admission_key",
@@ -3755,17 +3769,35 @@ class RSSvNextStructuralTrainer:
             from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
             if not self.component_udf_enabled:
                 raise ValueError("RSS_VNEXT_AUTO_COMPONENT_TRAIN_OBJECTIVE_REQUIRED")
-            inventory=batch.component_udf_source_teacher
+            variable=self.model.cfg.component_context_sequence_enabled
+            inventory=batch.sparse_scope_source_teacher if variable else batch.component_udf_source_teacher
             # Validate the entire independent source domain BEFORE any
             # extraction recovery; malformed truth may never be skipped.
             driver.validate_source_teacher_v1(teacher)
             automatic_component=(closed_component_objective if closed_only
                                  else self._component_udf_objective_v1(batch,state))
+            if variable:
+                row=self.trusted_component_udf_registry[inventory.admission_key]
+                inventory_hash=row.get("native_component_inventory_sha256")
+                if (row.get("source_asset_sha256")!=teacher.source_asset_sha256
+                    or not isinstance(inventory_hash,str) or len(inventory_hash)!=64
+                    or any(x not in "0123456789abcdef" for x in inventory_hash)
+                    or receipt.get("source_native_component_inventory_sha256")!=inventory_hash
+                    or receipt.get("source_native_scope_ids_sha256")!=source_surface_tensor_sha256(inventory.scope_ids)):
+                    raise ValueError("RSS_VNEXT_SPARSE_SCOPE_MSTAR_SOURCE_BINDING")
+                if (not automatic_component["stop_supervised"]
+                    or bool((inventory.scope_kind<0).any())):
+                    return self._recover_open_component_bootstrap_v1(batch,state,
+                        "RSS_VNEXT_SPARSE_SCOPE_INCOMPLETE_MSTAR_HOLD",component=automatic_component)
+                kind_by_row=inventory.scope_kind
+            else:
+                kind_by_row=inventory.source_component_open_kind
             qualify_native_component_source_v1(teacher=teacher,inventory=inventory,receipt=receipt)
             try:
                 automatic_proposal=propose_automatic_component_seed_v1(
                     model=self.model,state=state,extractor=batch.flexicubes_extractor,
                     high_resolution_training=batch.flexicubes_high_resolution_training,
+                    **({"context_step_budget":self.component_context_step_budget} if variable else {}),
                 )
                 seed=automatic_proposal.seed
                 if set(automatic_proposal.slots)!=set(automatic_component["matched_predicted_slots"]):
@@ -3773,10 +3805,11 @@ class RSSvNextStructuralTrainer:
                 from .automatic_component_seed_v1 import OPEN
                 for slot,kind in zip(automatic_proposal.slots,automatic_proposal.kinds):
                     row=automatic_component["matched_predicted_slots"].index(slot)
-                    if (kind==OPEN)!=(int(inventory.source_component_open_kind[row])==KIND_OPEN):
+                    if (kind==OPEN)!=(int(kind_by_row[row])==KIND_OPEN):
                         raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SOURCE_KIND_DISAGREEMENT")
             except ValueError as exc:
-                return self._recover_open_component_bootstrap_v1(batch,state,str(exc))
+                return self._recover_open_component_bootstrap_v1(batch,state,str(exc),
+                    **({"component":automatic_component} if variable else {}))
             surface=None
         else:
             surface = self.model.fc_surface_bridge(
@@ -3904,7 +3937,7 @@ class RSSvNextStructuralTrainer:
             } if multi_hybrid and automatic_proposal is None else {}),
             **({
                 "automatic_component_proposal":automatic_proposal,
-                "source_component_inventory":batch.component_udf_source_teacher,
+                "source_component_inventory":inventory,
                 "matched_predicted_slots":automatic_component["matched_predicted_slots"],
             } if automatic_proposal is not None else {}),
         )
@@ -3934,7 +3967,7 @@ class RSSvNextStructuralTrainer:
             from .native_component_source_court_v1 import bind_native_component_slots_v1
             live_component_court=bind_native_component_slots_v1(
                 mesh=mesh,proposal=automatic_proposal,teacher=teacher,
-                inventory=batch.component_udf_source_teacher,
+                inventory=inventory,
                 matched_predicted_slots=automatic_component["matched_predicted_slots"],
                 receipt=receipt,
             )
@@ -4437,7 +4470,7 @@ class RSSvNextStructuralTrainer:
             ),
             component_udf_loss_parts=({
                 k:v for k,v in component.items() if
-                k in ("field","kind","unmatched_unknown","signed_field")
+                k in ("field","kind","unmatched_unknown","signed_field","existence")
             } if component is not None else None),
             eligible_component_udf_source_components=(
                 int(component["qualified_source_component_count"].item())

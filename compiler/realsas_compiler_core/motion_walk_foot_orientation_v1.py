@@ -13,10 +13,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .canonical_motion_ir_v2 import mint_canonical_motion_v2
-from .control_motion_ir_v1 import qualify_control_motion_v1,seal_control_motion_proposal_v1
+from .control_motion_ir_v1 import (ControlMotionKeyProposalIRV1,ControlMotionTrackProposalIRV1,
+    qualify_control_motion_v1,seal_control_motion_proposal_v1)
 from .control_motion_runtime_v2 import prepare_control_motion_v2,sample_control_transforms_v2
 from .mechanics_control_solver_v1 import (
-    control_world_transforms_v1,prepare_articulation_graph_v1,solve_control_pose_v1,
+    ControlTransformIRV1,control_world_transforms_v1,prepare_articulation_graph_v1,solve_control_pose_v1,
 )
 from .hashing import content_sha256
 from .types import QualificationError
@@ -77,8 +78,8 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
     base=mint_canonical_motion_v2(qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics))
     prepared=prepare_control_motion_v2(base,rig=rig,mechanics=mechanics)
     tracks={t.canonical_control_id:t for t in proposal.tracks}
-    if any(cid not in tracks for cid in ids):fail("FOOT_TRACK_REQUIRED")
-    times=tuple(k.time_seconds for k in tracks[ids[0]].keys)
+    if not tracks:fail("SAMPLE_GRID_DOMAIN")
+    times=tuple(k.time_seconds for k in next(iter(tracks.values())).keys)
     if (not 2<=len(times)<=129 or times[0]!=0. or times[-1]!=base.duration_seconds
         or any(tuple(k.time_seconds for k in tr.keys)!=times for tr in tracks.values())):
         fail("SAMPLE_GRID_DOMAIN")
@@ -101,6 +102,7 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
         return sample_control_transforms_v2(clip,rig=rig,mechanics=mechanics,time_seconds=t,prepared=p)
     def qrot(q):return Rotation.from_quat([q[1],q[2],q[3],q[0]])
     def angular(a,b):return float(Rotation.from_matrix(a.T@b).magnitude())
+    missing=tuple(cid for cid in ids if cid not in tracks)
     generated={cid:[] for cid in ids};peak_step=0.
     for i,t in enumerate(times):
         states=sample(base,t,prepared)
@@ -115,11 +117,14 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
                 prior=np.asarray(generated[cid][-1].rotation_quat_wxyz)
                 if prior@q<0:q=-q
                 peak_step=max(peak_step,float((qrot(prior).inv()*rotation).magnitude()))
-            generated[cid].append(replace(tracks[cid].keys[i],rotation_quat_wxyz=tuple(map(float,q))))
+            prior_key=tracks[cid].keys[i] if cid in tracks else ControlMotionKeyProposalIRV1(t)
+            generated[cid].append(replace(prior_key,rotation_quat_wxyz=tuple(map(float,q))))
     if peak_step>step_cap+1e-8:fail("KEY_ROTATION_STEP_BOUND")
-    candidate=seal_control_motion_proposal_v1(replace(proposal,tracks=tuple(
-        replace(tr,keys=tuple(generated[tr.canonical_control_id])) if tr.canonical_control_id in generated else tr
-        for tr in proposal.tracks)))
+    updated=tuple(replace(tr,keys=tuple(generated[tr.canonical_control_id]))
+        if tr.canonical_control_id in generated else tr for tr in proposal.tracks)
+    updated+=tuple(ControlMotionTrackProposalIRV1("WALK_FOOT_ORIENTATION:"+cid,cid,
+        tuple(generated[cid])) for cid in missing)
+    candidate=seal_control_motion_proposal_v1(replace(proposal,tracks=updated))
     motion=mint_canonical_motion_v2(qualify_control_motion_v1(candidate,rig=rig,mechanics=mechanics))
     cp=prepare_control_motion_v2(motion,rig=rig,mechanics=mechanics)
     protected=set(joints)-set.union(*subtrees)
@@ -132,7 +137,7 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
         for side,(cid,foot) in enumerate(zip(ids,feet)):
             peak_error=max(peak_error,angular(np.asarray(b[foot].rotation_basis),desired(side,t)))
             peak_position=max(peak_position,float(np.linalg.norm(np.asarray(a[foot].solved_P)-b[foot].solved_P)))
-            peak_correction=max(peak_correction,float((qrot(aa[cid].rotation_quat_wxyz).inv()*
+            peak_correction=max(peak_correction,float((qrot(aa.get(cid,ControlTransformIRV1(cid)).rotation_quat_wxyz).inv()*
                 qrot(bb[cid].rotation_quat_wxyz)).magnitude()))
         for jid in protected:
             peak_protected=max(peak_protected,float(np.linalg.norm(np.asarray(a[jid].solved_P)-b[jid].solved_P)),
@@ -151,6 +156,7 @@ def apply_walk_foot_orientation_v1(proposal,*,seed,rig,mechanics,feet,forward,up
     report={"policy":POLICY,"request_sha256":content_sha256(dict(request)),
         "base_proposal_sha256":proposal.proposal_lineage_hash,"seed_motion_lineage_hash":seed.motion_lineage_hash,
         "foot_joint_ids":list(feet),"foot_control_ids":list(ids),"sample_times_seconds":probes,
+        "materialized_default_foot_control_tracks":list(missing),
         "maximum_orientation_error_rad":peak_error,"maximum_ankle_position_drift":peak_position,
         "maximum_protected_pose_drift":peak_protected,"maximum_segment_length_drift":peak_length,
         "maximum_local_correction_rad":peak_correction,"maximum_key_rotation_step_rad":peak_step,

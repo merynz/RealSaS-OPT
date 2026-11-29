@@ -39,6 +39,7 @@ class RSSvNextConfig:
     region_slots: int = 32   # anonymous region hypotheses; unknown explicitly represented
     component_signed_field_enabled: bool = False  # explicit independent CLOSED slot SDF ABI
     hybrid_scoped_fields_v3: bool = False  # explicit hybrid candidate ABI; not product admission
+    axis_coordinate_policy: str = "UNIT_256_V1"  # opt-in wider rig coordinates, not wider IRIS domain
     # Explicit renderer-trainable 2D/3D presentation roles, NOT morphology or rig.
     # Same four role order as RealSaS is the baseline; six requires six real
     # source-renderable role definitions and a new schema ID.
@@ -137,6 +138,9 @@ class RSSvNextConfig:
         self.tessa.validate()
         if type(self.hybrid_scoped_fields_v3) is not bool or (self.hybrid_scoped_fields_v3 and self.component_signed_field_enabled):
             raise ValueError("RSS_VNEXT_HYBRID_FIELD_LEGACY_SLOT_CONFLICT")
+        if self.axis_coordinate_policy not in ("UNIT_256_V1","EXTENDED_5_4_320_CANDIDATE_V1") or (
+            self.axis_coordinate_policy!="UNIT_256_V1" and not self.hybrid_scoped_fields_v3):
+            raise ValueError("RSS_VNEXT_AXIS_COORDINATE_POLICY")
         if type(self.component_signed_field_enabled) is not bool:
             raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_FIELD_CONFIG")
         if self.typed_region_relation_policy not in (
@@ -279,8 +283,12 @@ class RSSvNextConfig:
         vocab = 1
         for level in self.skin_fsq_levels:
             vocab *= level
+        extended=self.axis_coordinate_policy=="EXTENDED_5_4_320_CANDIDATE_V1"
         return AXISRigProgramConfigV6(
             scene_dim=self.tessa.d_model,
+            coord_bins=320 if extended else 256,
+            coord_min=-1.25 if extended else -1.,
+            coord_max=1.25 if extended else 1.,
             hidden_dim=self.control_hidden_dim,
             layers=self.control_layers,
             heads=self.control_heads,

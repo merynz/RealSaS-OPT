@@ -145,3 +145,44 @@ def test_recovery_policy_executes_in_real_surface_step_without_unnecessary_trunc
     assert got.metadata["self_contact_linear_clearance_lower_bound"]>0.
     with pytest.raises(QualificationError,match="RECOVERY_POLICY_INVALID"):
         _simulate(parents,domain,replace(policy,self_collision_swept_guard=False),primary)
+
+
+def test_moving_pin_recovery_retains_prescribed_endpoint_and_rechecks_full_chord():
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_swept_guard_v1 import recover_linear_surface_sweep_v1
+    topology=prepare_surface_self_contact_topology_v1((("a","b","c"),),())
+    start=_pos(a=(-1,-1,0),b=(1,-1,0),c=(0,1,0),p=(0,0,1))
+    end={j:p+np.array([0.,0.,.1]) for j,p in start.items()}
+    end["p"]=np.array([0.,0.,-1.])
+    got,receipt=recover_linear_surface_sweep_v1(start,end,topology,
+        dynamic_ids=("p",),clearance=.1,max_pairs=32,
+        accept_endpoint=lambda _:True,allow_moving_pins=True)
+    assert receipt.moving_pins is True
+    assert receipt.accepted_fraction==.25
+    for j in ("a","b","c"):np.testing.assert_array_equal(got[j],end[j])
+    np.testing.assert_array_equal(got["p"],[0.,0.,.5])
+    certify_linear_surface_sweep_v1(start,got,topology,clearance=.1)
+    # Moving pins can themselves force a crossing. No dynamic retry may
+    # change the prescribed endpoints or claim this trajectory was safe.
+    impossible={j:p+np.array([0.,0.,2.]) for j,p in start.items()}
+    impossible["p"]=start["p"].copy()
+    with pytest.raises(QualificationError,match="RECOVERY_UNQUALIFIED"):
+        recover_linear_surface_sweep_v1(start,impossible,topology,dynamic_ids=("p",),
+            clearance=.1,max_pairs=32,accept_endpoint=lambda _:True,
+            allow_moving_pins=True,maximum_backtracks=2)
+
+
+def test_moving_pin_recovery_policy_preserves_actual_lbs_anchors():
+    from dataclasses import replace
+    from tests.compiler.test_mechanics_xpbd_surface_v1 import _setup,_simulate
+    parents,domain,policy,primary=_setup(gravity_xyz=(0.,0.,0.),self_collision_thickness=.005,
+        self_collision_swept_guard=True,self_collision_swept_recovery=True,
+        self_collision_swept_recovery_moving_pins=True)
+    initial=_simulate(parents,domain,policy,primary)
+    shifted=replace(primary,positions=tuple(tuple(np.asarray(p)+[.00001,0.,0.])
+        for p in primary.positions))
+    got=_simulate(parents,domain,policy,shifted,previous_state=initial.state,dt_seconds=1./120.)
+    assert got.status=="PASS_XPBD_SURFACE_RUNTIME"
+    assert got.metadata["self_contact_moving_pin_substeps"]==1
+    for j,p in got.state.pinned_positions:
+        index=primary.canonical_mesh_vertex_ids.index(j)
+        np.testing.assert_array_equal(p,shifted.positions[index])

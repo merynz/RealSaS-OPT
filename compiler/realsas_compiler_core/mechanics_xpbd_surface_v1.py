@@ -124,6 +124,7 @@ class XPBDSurfacePolicyV1:
     self_collision_thickness: float = field(default=0.0, kw_only=True)
     self_collision_swept_guard: bool = field(default=False, kw_only=True)
     self_collision_swept_recovery: bool = field(default=False, kw_only=True)
+    self_collision_swept_recovery_moving_pins: bool = field(default=False, kw_only=True)
     self_collision_compliance: float = field(default=0.0, kw_only=True)
     max_self_collision_pairs: int = field(default=16384, kw_only=True)
     max_self_collision_cells: int = field(default=200000, kw_only=True)
@@ -402,6 +403,9 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
             or policy.planes or policy.spheres or policy.joint_spheres or policy.body_mesh_colliders
             or policy.self_collision_thickness<=policy.max_contact_penetration))):
         raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_POLICY_INVALID")
+    if (type(policy.self_collision_swept_recovery_moving_pins) is not bool
+        or (policy.self_collision_swept_recovery_moving_pins and not policy.self_collision_swept_recovery)):
+        raise QualificationError("XPBD_SELF_SWEEP_MOVING_PIN_POLICY_INVALID")
     _scalar(policy.self_collision_compliance,"XPBD_SELF_CONTACT_COMPLIANCE_INVALID",hi=10.)
     if (type(policy.max_self_collision_pairs) is not int
             or not 1<=policy.max_self_collision_pairs<=32768
@@ -466,6 +470,7 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
     payload=asdict(policy)
     if not policy.self_collision_swept_guard:payload.pop("self_collision_swept_guard")
     if not policy.self_collision_swept_recovery:payload.pop("self_collision_swept_recovery")
+    if not policy.self_collision_swept_recovery_moving_pins:payload.pop("self_collision_swept_recovery_moving_pins")
     return content_sha256(payload)
 
 
@@ -862,6 +867,11 @@ def step_declared_xpbd_surface_v1(
     swept_broadphase_visits=0
     recovery_attempts=0
     recovery_min_fraction=1.
+    recovery_moving_pin_substeps=0
+    # The first sweep must begin at the previous committed pin positions,
+    # not at primary's new frame endpoints used during initial allocation.
+    if policy.self_collision_swept_guard and steps:
+        for jid in pins:pos[jid]=prior_pins[jid].copy()
     for sub in range(steps):
         sweep_start={j:p.copy() for j,p in pos.items()} if policy.self_collision_swept_guard else None
         fraction=(sub+1)/steps
@@ -1054,8 +1064,8 @@ def step_declared_xpbd_surface_v1(
             body_contact_unresolved_sweeps+=body_final.unresolved_sweeps
         if sweep_start is not None:
             if policy.self_collision_swept_recovery:
-                # Recovery is deliberately restricted to self-only surfaces
-                # with fixed pins. Requalify stretch, area and discrete contact
+                # Self-only recovery preserves prescribed pin endpoints.
+                # Requalify stretch, area and discrete contact
                 # after EVERY candidate displacement change, before velocity.
                 def endpoint_ok(candidate):
                     stretch=max((abs(float(np.linalg.norm(candidate[a]-candidate[b]))-rest)/rest
@@ -1071,7 +1081,9 @@ def step_declared_xpbd_surface_v1(
                     return diagnostic.maximum_penetration<=policy.max_contact_penetration
                 pos,recovery=recover_linear_surface_sweep_v1(sweep_start,pos,self_topology,
                     dynamic_ids=dynamic,clearance=policy.self_collision_thickness-policy.max_contact_penetration,
-                    max_pairs=policy.max_self_collision_pairs,accept_endpoint=endpoint_ok)
+                    max_pairs=policy.max_self_collision_pairs,accept_endpoint=endpoint_ok,
+                    allow_moving_pins=policy.self_collision_swept_recovery_moving_pins)
+                recovery_moving_pin_substeps+=int(recovery.moving_pins)
                 sweep=recovery.certificate
                 recovery_attempts+=recovery.rejected_attempts
                 recovery_min_fraction=min(recovery_min_fraction,recovery.accepted_fraction)
@@ -1224,7 +1236,9 @@ def step_declared_xpbd_surface_v1(
                 "self_contact_swept_recovery_rejected_attempts":recovery_attempts,
                 "self_contact_swept_recovery_minimum_fraction":recovery_min_fraction,
                 "self_contact_linear_clearance_lower_bound":policy.self_collision_thickness-policy.max_contact_penetration,
-                "self_contact_impulse_recovery_performed":False}
+                "self_contact_impulse_recovery_performed":False,
+                "self_contact_moving_pin_recovery_enabled":policy.self_collision_swept_recovery_moving_pins,
+                "self_contact_moving_pin_substeps":recovery_moving_pin_substeps}
                 if policy.self_collision_swept_recovery else {}),
             "self_contact_vertex_triangle_and_edge_edge_enabled":bool(self_topology),
             "self_contact_projections":self_contact_projections,

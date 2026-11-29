@@ -222,6 +222,16 @@ def test_raw_shape_runs_two_actual_generators_and_persists_only_candidate_cas(
             assert archive["tessa_candidate_faces"].shape[0] == (
                 receipt["tessa_mesh_candidate_face_count"]
             )
+            lattice=archive["tessa_candidate_surface_appearance_logits"]
+            info=receipt["surface_appearance_lattice"]
+            n=info["subdivision"]
+            assert lattice.shape==(receipt["tessa_mesh_candidate_face_count"],(n+1)*(n+2)//2,5)
+            assert info["query_count"]==lattice.shape[0]*lattice.shape[1]
+            assert info["logits_sha256"]==sha256(lattice.tobytes()).hexdigest()
+            assert info["source_authority"] is False
+        else:
+            assert "tessa_candidate_surface_appearance_logits" not in archive.files
+            assert "surface_appearance_lattice" not in receipt
     with np.load(io.BytesIO(cas.read_object(result["outputs"][1]))) as archive:
         assert archive["generated_rgba"].shape[1] == 6
         assert archive["generated_normals"].shape[1] == 6

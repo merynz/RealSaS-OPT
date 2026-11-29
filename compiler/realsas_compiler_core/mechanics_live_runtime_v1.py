@@ -45,7 +45,7 @@ from .mechanics_physics_ownership_v1 import (
 from .mechanics_xpbd_surface_v1 import (
     XPBDSurfaceDomainV1, XPBDSurfacePolicyV1, XPBDSurfaceStateV1,
     requalify_declared_xpbd_surface_domain_v1,
-    step_declared_xpbd_surface_v1,
+    step_declared_xpbd_surface_v1, PreparedXPBDSurfaceV1, prepare_xpbd_surface_v1,
     resolve_declared_xpbd_surface_joint_positions_v1,
 )
 from .mechanics_attachment_frames_v1 import (
@@ -60,6 +60,7 @@ from .control_motion_runtime_v2 import sample_control_transforms_v2
 from .mechanics_control_solver_v1 import (
     ControlTransformIRV1, DeformedMeshIRV1, MechanicsPoseIRV1,
     deform_mesh_lbs_v1, solve_control_pose_v1,
+    PreparedArticulationGraphV1, prepare_articulation_graph_v1,
 )
 from .rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
 from .types import QualificationError
@@ -224,6 +225,7 @@ def evaluate_mechanics_intervention_frame_v1(
     attachment_orientation_tolerance_rad: float = 1e-3,
     relative_attachment_bridges: tuple[DeclaredRelativeAttachmentBridgeV1, ...] = (),
     prepared_skin: PreparedMechanicsSkinDeformerV1 | None = None,
+    prepared_articulation: PreparedArticulationGraphV1 | None = None,
     multi_goal_jacobian_mode: str = "NUMERIC_V1",
     secondary_motion_policy: SecondaryMotionPolicyV1 | None = None,
     secondary_motion_previous_state: SecondaryMotionStateV1 | None = None,
@@ -234,6 +236,7 @@ def evaluate_mechanics_intervention_frame_v1(
     xpbd_secondary_dt_seconds: float | None = None,
     xpbd_surface_domain: XPBDSurfaceDomainV1 | None = None,
     xpbd_surface_policy: XPBDSurfacePolicyV1 | None = None,
+    prepared_xpbd_surface: PreparedXPBDSurfaceV1 | None = None,
     xpbd_surface_previous_state: XPBDSurfaceStateV1 | None = None,
     xpbd_surface_dt_seconds: float | None = None,
 ) -> MechanicsInterventionFrameV1:
@@ -315,7 +318,7 @@ def evaluate_mechanics_intervention_frame_v1(
                 or preferred_parameter_keys is not None
                 or active_parameter_policy != "EXPLICIT_OR_ALL"):
             raise QualificationError("LIVE_MECHANICS_DOF_POLICY_REQUIRES_MULTI_GOAL")
-        pose = solve_control_pose_v1(rig, controls)
+        pose = solve_control_pose_v1(rig, controls, prepared_articulation=prepared_articulation)
     elif solver_mode == "DECLARED_MULTI_GOAL_V1":
         from .mechanics_multigoal_solver_v1 import solve_declared_multi_goal_v1
         solved = solve_declared_multi_goal_v1(
@@ -437,6 +440,7 @@ def evaluate_mechanics_intervention_frame_v1(
         surface_result=step_declared_xpbd_surface_v1(
             mesh,deformed,xpbd_surface_domain,xpbd_surface_policy,
             previous_state=xpbd_surface_previous_state,
+            prepared=prepared_xpbd_surface,
             dt_seconds=xpbd_surface_dt_seconds,
             joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(
                 pose,xpbd_surface_policy,
@@ -444,6 +448,7 @@ def evaluate_mechanics_intervention_frame_v1(
         )
         deformed=surface_result.deformation
     elif (xpbd_surface_domain is not None
+          or prepared_xpbd_surface is not None
           or xpbd_surface_previous_state is not None
           or xpbd_surface_dt_seconds is not None):
         raise QualificationError("LIVE_XPBD_SURFACE_POLICY_REQUIRED")
@@ -641,6 +646,9 @@ def evaluate_mechanics_intervention_sequence_v1(
     rank_selection_reused=0
     rank_selection_rank_changes=0
     rank_selection_unjustified_churn=0
+    prepared_articulation=prepare_articulation_graph_v1(rig) if solver_mode=="FABRIK_V1" else None
+    prepared_surface=(prepare_xpbd_surface_v1(xpbd_surface_domain,xpbd_surface_policy)
+        if xpbd_surface_domain is not None and xpbd_surface_policy is not None else None)
     for index, step in enumerate(steps):
         frame = evaluate_mechanics_intervention_frame_v1(
             mesh, rig, skin, mechanics, overrides=step.overrides,
@@ -652,6 +660,7 @@ def evaluate_mechanics_intervention_sequence_v1(
             pinned_world_targets=pinned_world_targets,
             initial_parameters_rad=prev_solution if solver_mode == "DECLARED_MULTI_GOAL_V1" else None,
             prepared_skin=prepared_skin,
+            prepared_articulation=prepared_articulation,
             multi_goal_jacobian_mode=multi_goal_jacobian_mode,
             active_parameter_keys=active_parameter_keys,
             active_parameter_policy=active_parameter_policy,
@@ -685,6 +694,7 @@ def evaluate_mechanics_intervention_sequence_v1(
             ),
             xpbd_surface_domain=xpbd_surface_domain,
             xpbd_surface_policy=xpbd_surface_policy,
+            prepared_xpbd_surface=prepared_surface,
             xpbd_surface_previous_state=prev_surface_state,
             xpbd_surface_dt_seconds=(
                 float(step.time_seconds - steps[index-1].time_seconds)

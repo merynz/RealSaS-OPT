@@ -25,7 +25,9 @@
     "models/rss_vnext/product_semantic_supervision_v1.py",
     "models/rss_vnext/product_graphics_supervision_v1.py",
     "models/rss_vnext/product_axis_mira_seeded_training_v1.py",
-    "models/rss_vnext/product_open_pin_vertex_head_v1.py"
+    "models/rss_vnext/product_open_pin_vertex_head_v1.py",
+    "models/rss_vnext/surface_material_opacity_v1.py",
+    "models/rss_vnext/student_layered_raster_v1.py"
   ],
   "separation_principles": [
     "One persistent shared IRIS H(x) and source/asset identity.",
@@ -934,6 +936,13 @@
       "losses": "graphics_source_rgb; S-LRM rgb/alpha/lpips; realsas_joint_slrm",
       "state": "PARTIALLY_DIRECT",
       "connection": "Source RGB alone does not supervise density/alpha/hidden appearance; ray renderer couples density and semantic Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate."
+    },
+    {
+      "module": "graphics_material_opacity",
+      "output": "Optional separate surface material opacity logit at shared H(x), not volumetric density or silhouette coverage",
+      "losses": "product_mstar_pose_raster_loss / material_hits: intrinsic RGB, opacity BCE, independently rendered complete ordered source-hit composite RGB and alpha; opt-in qualified student layered pose RGB/alpha/edge composite",
+      "state": "PARTIALLY_DIRECT",
+      "connection": "Explicit config and loss policy; independently registered complete native material composite and optional source-hit teacher. Student hit selection uses its own posed indexed mesh; RGB/material gradients use shared canonical H lattice. Hard subpixel visibility lacks cross-boundary silhouette gradient; real corpus admission and CUDA validation remain open. Compiler inferred-alpha preview is not source truth."
     },
     {
       "module": "presentation",

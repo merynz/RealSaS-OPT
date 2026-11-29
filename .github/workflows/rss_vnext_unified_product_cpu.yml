@@ -169,6 +169,7 @@ jobs:
             tests/compiler/test_rss_vnext_same_h_neural_texture_v1.py \
             tests/compiler/test_rss_vnext_native_uv_presentation_v1.py \
             tests/compiler/test_rss_vnext_native_preview_package_v1.py \
+            tests/compiler/test_rss_vnext_native_workload_v1.py \
             tests/compiler/test_rss_vnext_raw_native_graphics_v1.py \
             tests/compiler/test_rss_vnext_raw_motion_proof_replay_v1.py \
             tests/compiler/test_product_downstream_cas_v1.py \
@@ -179,6 +180,17 @@ jobs:
             tests/repository/test_rss_vnext_unified_expert_source_home_v1.py \
             tests/repository/test_product_producer_consumer_audit_v1.py \
             tests/repository/test_fit1_mechanical_product_role_alignment_v1.py
+
+      - name: Native GL compute software conformance (not hardware performance)
+        env:
+          PYTHONPATH: .
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          RSS_TEST_GL_COMPUTE: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri
+          python -m pytest -q -rs tests/compiler/test_rss_vnext_native_uv_presentation_v1.py -k paged_uv_compiler_to_native_display
 
       - name: Observe synthetic shared-H gradient interference without changing training
         env:

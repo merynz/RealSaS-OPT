@@ -34,7 +34,11 @@ class LivingCompileApplication:
         path = within(self.static_root, relative)
         if not path.is_file():
             raise LivingCompileError(f"static asset not found: {relative}")
-        return path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        # ES module and WebAssembly MIME types must not depend on host
+        # /etc/mime.types or registry configuration.
+        mime = {".js": "text/javascript", ".mjs": "text/javascript",
+                ".wasm": "application/wasm"}.get(path.suffix.lower())
+        return path.read_bytes(), mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
     def dispatch(self, method: str, target: str, body: Json | None = None) -> tuple[int, Json | bytes, str]:
         parsed = urllib.parse.urlparse(target)
@@ -103,9 +107,20 @@ def make_handler(app: LivingCompileApplication):
         def _handle(self) -> None:
             try:
                 body = None
+                if urllib.parse.urlsplit(self.path).path.startswith("/api/native-mechanics-preview/"):
+                    # Local authoring API is never a cross-origin endpoint.
+                    host = str(self.headers.get("Host") or "")
+                    parsed_host = urllib.parse.urlsplit("http://" + host)
+                    if (parsed_host.hostname not in ("127.0.0.1", "localhost", "::1")
+                        or parsed_host.username or parsed_host.password
+                        or parsed_host.path or parsed_host.query or parsed_host.fragment
+                        or str(self.headers.get("Origin") or "") != "http://" + host
+                        or self.headers.get_content_type() != "application/json"
+                        or self.client_address[0] not in ("127.0.0.1","::1")):
+                        raise LivingCompileError("RSS_LIVE_PREVIEW_LOOPBACK_ORIGIN_REQUIRED")
                 if self.command in {"POST", "PUT", "PATCH"}:
                     length = int(self.headers.get("Content-Length") or 0)
-                    if length > 8 * 1024 * 1024:
+                    if length < 0 or length > 8 * 1024 * 1024:
                         raise LivingCompileError("request body exceeds 8 MiB")
                     raw = self.rfile.read(length) if length else b""
                     body = json.loads(raw.decode("utf-8")) if raw else {}

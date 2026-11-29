@@ -101,10 +101,14 @@ _MATERIAL_ADDED_CONFIG_DEFAULTS = {"material_address_policy": "GEOMETRIC_NEAREST
 
 def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
-    missing={}
+    # Independent candidate branches added false-default config fields.
+    # Preserve both exact branch key sets and their common older history.
+    yield {}
+    yield {"hybrid_scoped_fields_v3": False}
+    yield {"surface_material_opacity_enabled": False}
+    missing={"hybrid_scoped_fields_v3": False, "surface_material_opacity_enabled": False}
     yield dict(missing)
-    for added in ({"hybrid_scoped_fields_v3":False},
-                  _MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
+    for added in (_MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
                   _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):
         missing.update(added)

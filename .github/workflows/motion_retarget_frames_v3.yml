@@ -57,7 +57,9 @@ jobs:
 
   extract-knight-native-source:
     if: github.event.repository.private == false
-    runs-on: ubuntu-latest
+    # Keep the distro FBX importer on a known LTS series rather than
+    # implicitly upgrading Blender with the moving ubuntu-latest image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +69,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends blender python3-numpy
       - name: Extract Knight native takes and full action inventory
         run: |
-          blender --background --python tools/motion/blender_extract_motion_source_v2.py -- \
+          blender --background --python-exit-code 1 --python tools/motion/blender_extract_motion_source_v2.py -- \
             --source-fbx assets/external/quaternius/knight/KnightCharacter.fbx \
             --spec canonical/MOTION_PRESET_SOURCE_QUATERNIUS_KNIGHT_NATIVE_V1.json \
             --out-dir native-motion-source

@@ -22,7 +22,7 @@ from compiler.realsas_compiler_core.controllable_puppet_runtime_v1 import (
     ControllablePuppetBundleV1, ControllablePuppetSessionV1,
 )
 from compiler.realsas_compiler_core.control_motion_runtime_v2 import (
-    sample_control_transforms_v2,
+    sample_control_transforms_v2, prepare_control_motion_v2,
 )
 from compiler.realsas_compiler_core.mechanics_xpbd_domain_v1 import (
     XPBDSecondaryDomainV1,
@@ -98,6 +98,7 @@ def compile_canonical_motion_live_native_pose_v1(
     ):
         raise QualificationError("MOTION_LIVE_XPBD_TIMESTEP_SKIP_FORBIDDEN")
 
+    prepared=prepare_control_motion_v2(motion,rig=bundle.rig,mechanics=bundle.mechanics)
     session = ControllablePuppetSessionV1(bundle)
     if secondary_domain is not None:
         session.enable_declared_xpbd_secondary(secondary_domain, secondary_policy)
@@ -111,6 +112,7 @@ def compile_canonical_motion_live_native_pose_v1(
         # transforms from an earlier clip or previous playback session.
         controls = sample_control_transforms_v2(
             motion, rig=bundle.rig, mechanics=bundle.mechanics, time_seconds=t,
+            prepared=prepared,
         )
         session.control_states.clear()
         for control in controls:

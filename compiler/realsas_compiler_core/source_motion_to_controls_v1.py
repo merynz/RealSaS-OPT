@@ -45,6 +45,13 @@ def retarget_source_motion_to_canonical_controls_v1(
     display_name: str,
     intent: str,
     loop: bool,
+    twist_distribution: Mapping | None = None,
+    control_frame_policy: str | None = None,
+    segment_proportion_policy: str | None = None,
+    contact_root_correction: Mapping | None = None,
+    contact_fk_ik: Mapping | None = None,
+    source_contact_request: Mapping | None = None,
+    source_contact_binding: Mapping | None = None,
 ) -> ControlMotionClipProposalIRV1:
     if (
         not isinstance(rig,CanonicalRigIRV2)
@@ -96,6 +103,17 @@ def retarget_source_motion_to_canonical_controls_v1(
             rotation_matrix=np.asarray(frames[jid].basis,dtype=np.float64),
         ) for jid,j in joints.items()
     }
+    if segment_proportion_policy is not None:
+        from .motion_control_frame_adaptation_v1 import POLICY as FRAME_POLICY
+        if control_frame_policy!=FRAME_POLICY:
+            raise QualificationError("MOTION_RETARGET_SEGMENT_REQUIRES_CONTROL_FRAME_ADAPTATION")
+    if source_contact_binding is not None:
+        from .motion_control_frame_adaptation_v1 import POLICY as FRAME_POLICY
+        if (source_contact_request is None or control_frame_policy!=FRAME_POLICY
+            or contact_root_correction is not None or contact_fk_ik is not None):
+            raise QualificationError("MOTION_SOURCE_CONTACT_BINDING_REQUIRES_EXCLUSIVE_FRAME_ADAPTED_EVIDENCE")
+    proportion_receipt=None
+    source_contact_receipt=None
     try:
         translated=compile_retargeted_keys(
             source_payload,
@@ -103,11 +121,26 @@ def retarget_source_motion_to_canonical_controls_v1(
             target_to_source=dict(target_joint_to_source),
             object_rotation=object_rotation,
             target_body_scale=float(target_body_scale),
+            segment_proportion_policy=segment_proportion_policy,
+            return_proportion_report=segment_proportion_policy is not None,
+            source_contact_request=source_contact_request,
         )
+        if source_contact_request is not None:
+            translated,proportion_receipt,source_contact_receipt=translated
+        elif segment_proportion_policy is not None:
+            translated,proportion_receipt=translated
     except (KeyError,TypeError,ValueError,IndexError) as exc:
         raise QualificationError("MOTION_SOURCE_CONTROL_RETARGET_SOURCE_INVALID") from exc
     if set(translated)!=set(target_joint_to_source):
         raise QualificationError("MOTION_SOURCE_CONTROL_RETARGET_OUTPUT_ADDRESS_DRIFT")
+    frame_receipt=None
+    if control_frame_policy is not None:
+        from .motion_control_frame_adaptation_v1 import POLICY, adapt_retarget_control_frames_v1
+        if control_frame_policy!=POLICY:
+            raise QualificationError("MOTION_CONTROL_FRAME_POLICY_UNSUPPORTED")
+        translated,frame_receipt=adapt_retarget_control_frames_v1(
+            rig=rig,target_frames=target_frames,translated=translated,
+            target_joint_to_control=target_joint_to_control)
     rows=[]
     max_t=0.
     for jid in sorted(translated):
@@ -164,11 +197,32 @@ def retarget_source_motion_to_canonical_controls_v1(
             "source_motion_independently_verified":False,
             "visual_motion_parity_proven":False,
             "joint_curve_compiler_shortcut":False,
+            **({"control_frame_adaptation_report":frame_receipt} if frame_receipt is not None else {}),
+            **({"segment_proportion_report":proportion_receipt} if proportion_receipt is not None else {}),
+            **({"source_contact_evidence_report":source_contact_receipt} if source_contact_receipt is not None else {}),
         },
     ))
     # Existing canonical Motion court validates all times, unit quaternions,
     # control identities, hashes and Mechanics lineage.
     qualify_control_motion_v1(proposal,rig=rig,mechanics=mechanics)
+    if twist_distribution is not None:
+        from .motion_chain_twist_distribution_v1 import distribute_retarget_twist_v1
+        proposal=distribute_retarget_twist_v1(proposal,rig=rig,mechanics=mechanics,
+            request=twist_distribution)
+    if contact_root_correction is not None:
+        from .motion_contact_root_correction_v1 import correct_planted_anchor_root_v1
+        proposal=correct_planted_anchor_root_v1(proposal,rig=rig,mechanics=mechanics,
+            request=contact_root_correction)
+    if contact_fk_ik is not None:
+        from .motion_contact_fk_ik_v1 import correct_planted_anchor_fk_ik_v1
+        if contact_root_correction is not None:
+            raise QualificationError("MOTION_CONTACT_CORRECTION_POLICY_COMBINATION_UNSUPPORTED")
+        proposal=correct_planted_anchor_fk_ik_v1(proposal,rig=rig,mechanics=mechanics,
+            request=contact_fk_ik)
+    if source_contact_binding is not None:
+        from .motion_source_contact_binding_v1 import bind_source_contact_candidates_v1
+        proposal=bind_source_contact_candidates_v1(proposal,rig=rig,mechanics=mechanics,
+            request=source_contact_binding,target_to_source=target_joint_to_source)
     return proposal
 
 

@@ -160,3 +160,74 @@ def test_worker_rejects_claimed_source_without_exact_binding():
         execute_motion_capability_v2(
             request,read_object=cas.read_object,put_bytes=cas.put_bytes,
         )
+
+
+def test_semantic_binding_active_worker_preserves_existing_rig_and_control_authority():
+    from dataclasses import replace
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import canonical_rig_lineage_hash_v2
+    from compiler.realsas_compiler_core.motion_semantic_retarget_binding_v1 import POLICY
+    from compiler.realsas_compiler_core.hashing import content_sha256
+    _,_,_,_,mesh,rig,skin=_canonical_fixture()
+    root=rig.deform_root_joint_ids[0]
+    old_structure=rig.deform_structure_hash
+    rig=replace(rig,metadata={**rig.metadata,
+        "predicted_anatomical_role_joint_ids_unqualified":{"0":root}})
+    rig=replace(rig,rig_lineage_hash=canonical_rig_lineage_hash_v2(rig))
+    assert rig.deform_structure_hash==old_structure
+    mechanics=mint_canonical_mechanics_v1(mesh,rig,skin)
+    binding=_binding()
+    binding.pop("target_joint_to_source");binding.pop("target_joint_to_control")
+    binding["semantic_correspondence"]={
+        "policy":POLICY,"source_role_joint_ids":{"0":"root"},"required_roles":["0"]}
+    cas=_Cas()
+    request={"capability_id":"product.motion","kind":"MODULE",
+        "capability_metadata":{"executor_contract":MOTION_CONTRACT},"model_releases":[],
+        "input_artifacts":[cas.put(rig,"RealSaS.CanonicalRigIR","v2"),
+            cas.put(mechanics,"RealSaS.CanonicalMechanicsIR","v1"),
+            cas.put(_source(),"RealSaS.SourceRigMotion","v1"),
+            cas.put(binding,"RealSaS.ControlMotionRetargetBinding","v1")]}
+    out=execute_motion_capability_v2(request,read_object=cas.read_object,put_bytes=cas.put_bytes)
+    assert out["status"]=="PASS"
+    report=out["diagnostics"]["semantic_retarget_binding_report"]
+    assert report["target_joint_to_source"]=={root:"root"}
+    assert report["target_anatomy_independently_verified"] is False
+    assert report["report_sha256"]==content_sha256({k:v for k,v in report.items() if k!="report_sha256"})
+    clip=canonical_motion_from_dict_v2(json.loads(cas.read_object(out["outputs"][1])))
+    assert clip.rig_lineage_hash==rig.rig_lineage_hash
+    assert len(clip.control_tracks)==1
+    assert clip.control_tracks[0].canonical_control_id==report["target_joint_to_control"][root]
+    binding["target_joint_to_source"]={root:"root"}
+    request["input_artifacts"][-1]=cas.put(binding,"RealSaS.ControlMotionRetargetBinding","v1")
+    with pytest.raises(RuntimeError,match="BINDING_AMBIGUOUS"):
+        execute_motion_capability_v2(request,read_object=cas.read_object,put_bytes=cas.put_bytes)
+
+
+def test_semantic_binding_skips_target_helpers_but_rejects_missing_and_wrong_roles():
+    from dataclasses import replace
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import (
+        CanonicalDeformJointIRV2,CanonicalRigControlIRV2)
+    from compiler.realsas_compiler_core.motion_semantic_retarget_binding_v1 import (
+        POLICY,resolve_semantic_retarget_binding_v1 as resolve)
+    rig=_rig()
+    rig=replace(rig,joints=rig.joints+(
+        CanonicalDeformJointIRV2("helper",(0.,0.,.5),"J0","Phelper"),
+        CanonicalDeformJointIRV2("hand",(1.,0.,1.),"helper","Phand")),
+        controls=rig.controls+(
+        CanonicalRigControlIRV2("hand_ctl","FK",("hand",)),),
+        metadata={**rig.metadata,"predicted_anatomical_role_joint_ids_unqualified":{"0":"J0","1":"hand"}})
+    request={"policy":POLICY,"source_role_joint_ids":{"0":"root","1":"hand"},
+        "required_roles":["0","1"]}
+    report=resolve(rig=rig,source_payload=_source(),request=request)
+    assert report["target_joint_to_source"]=={"J0":"root","hand":"hand"}
+    assert report["unmapped_target_joint_ids"]==["helper"]
+    assert report["unmapped_source_joint_ids"]==["shoulder"]
+    for mutation,error in (
+        ({"required_roles":["0","2"]},"REQUIRED_ROLE_MISSING"),
+        ({"source_role_joint_ids":{"0":"hand","1":"root"}},"ROOT_ROLE_MISMATCH"),
+        ({"source_role_joint_ids":{"0":"root","1":"root"}},"AMBIGUOUS_ROLE_ADDRESS"),
+    ):
+        with pytest.raises(QualificationError,match=error):
+            resolve(rig=rig,source_payload=_source(),request={**request,**mutation})
+    ambiguous=replace(rig,controls=rig.controls+(CanonicalRigControlIRV2("other","FK",("hand",)),))
+    with pytest.raises(QualificationError,match="EXACT_CONTROL_MISSING_OR_AMBIGUOUS"):
+        resolve(rig=ambiguous,source_payload=_source(),request=request)

@@ -7,6 +7,8 @@
 // The texture is an existing typed CAS artifact re-encoded for native memory.
 // No reconstruction, resynthesis, hardcoded humanoid or second mesh.
 #include "graphics_v1.hpp"
+#include "rss_vnext_texture_archive_codec_v1.hpp"
+#include "rss_vnext_gpu_texel_storage_v1.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,8 +20,14 @@
 #include <vector>
 
 namespace realsas::rss_uv_v1 {
-struct Reader {
-    const std::vector<std::uint8_t>& input;
+inline std::vector<std::uint8_t> read_range(const std::vector<std::uint8_t>& input,std::size_t pos,std::size_t n){
+    return {input.begin()+static_cast<std::ptrdiff_t>(pos),input.begin()+static_cast<std::ptrdiff_t>(pos+n)};
+}
+inline std::vector<std::uint8_t> read_range(const rss_uv_archive_v1::DecodedView& input,std::size_t pos,std::size_t n){
+    return input.copy(pos,n);
+}
+template<class Input> struct BasicReader {
+    const Input& input;
     std::size_t pos{0};
     void require(std::size_t n) const {
         if(pos > input.size() || n > input.size()-pos)
@@ -27,11 +35,10 @@ struct Reader {
     }
     std::uint32_t u32() {
         require(4);
-        const auto* a=input.data()+pos;
-        std::uint32_t v=static_cast<std::uint32_t>(a[0])
-            |(static_cast<std::uint32_t>(a[1])<<8)
-            |(static_cast<std::uint32_t>(a[2])<<16)
-            |(static_cast<std::uint32_t>(a[3])<<24);
+        std::uint32_t v=static_cast<std::uint32_t>(input[pos])
+            |(static_cast<std::uint32_t>(input[pos+1])<<8)
+            |(static_cast<std::uint32_t>(input[pos+2])<<16)
+            |(static_cast<std::uint32_t>(input[pos+3])<<24);
         pos+=4;
         return v;
     }
@@ -53,8 +60,8 @@ struct Reader {
     std::string digest() {
         if(u32()!=64)throw std::runtime_error("RSS_UV_NATIVE_DIGEST_LENGTH");
         require(64);
-        const auto* data=reinterpret_cast<const char*>(input.data()+pos);
-        const std::string value(data,64);
+        const auto data=read_range(input,pos,64);
+        const std::string value(data.begin(),data.end());
         pos+=64;
         for(char c:value)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))
             throw std::runtime_error("RSS_UV_NATIVE_DIGEST_HEX");
@@ -62,12 +69,12 @@ struct Reader {
     }
     std::vector<std::uint8_t> bytes(std::size_t n) {
         require(n);
-        std::vector<std::uint8_t> value(input.begin()+static_cast<std::ptrdiff_t>(pos),
-                                         input.begin()+static_cast<std::ptrdiff_t>(pos+n));
+        auto value=read_range(input,pos,n);
         pos+=n;
         return value;
     }
 };
+using Reader=BasicReader<std::vector<std::uint8_t>>;
 struct Color {
     std::array<double,4> rgba{};
     std::uint8_t authority{0}; // 0=unknown, 1=original, 2=same H inferred, 3=Stage B generated only
@@ -93,7 +100,168 @@ struct Texture {
     std::string role_schema_digest;
     std::vector<float> face_role_probability;
     std::vector<std::uint8_t> face_role_candidate; // 255 = abstain
+    // A page is storage only. The top-level face index remains canonical.
+    std::vector<Texture> pages;
+    std::vector<std::uint32_t> first_page_faces;
+    // Internal display-only representation, populated only after complete
+    // native page validation. Uncertainty and generated provenance stay
+    // in their original arrays. The archive/witness format is unchanged.
+    std::vector<std::uint32_t> compact_words;
+    rss_gpu_texel_v1::Page compact_page{};
+    bool compact_opaque=true;
+    bool has_compact_display() const {return !compact_words.empty();}
+    bool has_generated() const {
+        return has_compact_display()? !generated_view.empty(): !generated_mask.empty();
+    }
+    rss_gpu_texel_v1::Record display_record(std::size_t p) const {
+        if(has_compact_display())
+            return rss_gpu_texel_v1::decode(compact_words,compact_page,width,
+                static_cast<std::uint32_t>(p%width),static_cast<std::uint32_t>(p/width));
+        return rss_gpu_texel_v1::record(*this,p);
+    }
+    std::size_t display_storage_bytes() const {
+        return compact_words.capacity()*sizeof(std::uint32_t)+
+            source_rgba.capacity()+source_mask.capacity()+inferred_rgba.capacity()+
+            inferred_mask.capacity()+conflict.capacity()+generated_rgba.capacity()+
+            generated_mask.capacity();
+    }
+    // Same array-capacity accounting for the admission gate and diagnostics.
+    // Excludes allocator overhead, object headers, archive/pose buffers and
+    // temporary decode/packing allocations: not process RSS.
+    std::size_t local_resident_array_bytes() const {
+        return display_storage_bytes()+
+            inferred_log_uncertainty_half.capacity()*sizeof(std::uint16_t)+
+            generated_confidence.capacity()+generated_view.capacity()+
+            face_uv.capacity()*sizeof(face_uv[0])+
+            face_role_probability.capacity()*sizeof(float)+
+            face_role_candidate.capacity()+
+            first_page_faces.capacity()*sizeof(std::uint32_t);
+    }
+    std::size_t resident_array_bytes() const {
+        auto bytes=local_resident_array_bytes();
+        for(const auto& p:pages)bytes+=p.resident_array_bytes();
+        return bytes;
+    }
 };
+
+// The dense parser already validated every unsupported color is zero and
+// every support/conflict bit. Reusing the GPU tuple codec therefore retains
+// the full logical color/mask data, not merely the selected composited color.
+inline void compact_validated_display_page(Texture& t){
+    if(t.has_compact_display()||!t.pages.empty())
+        throw std::runtime_error("RSS_UV_CPU_COMPACT_PAGE_DOMAIN");
+    const auto dense=t.source_rgba.size()+t.source_mask.size()+t.inferred_rgba.size()+
+        t.inferred_mask.size()+t.conflict.size()+t.generated_rgba.size()+t.generated_mask.size();
+    if(dense<=4)return;
+    std::vector<std::uint32_t> packed;
+    bool opaque=true;
+    rss_gpu_texel_v1::Page storage;
+    try{
+        storage=rss_gpu_texel_v1::append(t,packed,dense-1,opaque);
+    }catch(const std::runtime_error& e){
+        if(std::string(e.what())=="RSS_GPU_TEXTURE_RESIDENCY_BUDGET")return;
+        throw;
+    }
+    if(packed.size()*4>=dense)return;
+    // Do not retain geometric vector growth slack as a memory saving.
+    if(packed.capacity()*4>=dense){
+        std::vector<std::uint32_t>(packed).swap(packed);
+        if(packed.capacity()*4>=dense)return;
+    }
+    t.compact_words=std::move(packed);
+    t.compact_page=storage;
+    t.compact_opaque=opaque;
+    for(auto* v:{&t.source_rgba,&t.source_mask,&t.inferred_rgba,&t.inferred_mask,
+                 &t.conflict,&t.generated_rgba,&t.generated_mask})
+        std::vector<std::uint8_t>().swap(*v);
+}
+
+// GPU uses exactly the already packed page when available. Descriptor
+// offsets are page-relative, so relocating its base preserves every address.
+inline rss_gpu_texel_v1::Page append_display_page(const Texture& t,
+        std::vector<std::uint32_t>& out,std::size_t budget_bytes,bool& opaque){
+    if(!t.has_compact_display())return rss_gpu_texel_v1::append(t,out,budget_bytes,opaque);
+    const auto budget=budget_bytes/4;
+    if(out.size()>budget||out.size()>rss_gpu_texel_v1::kOffsetMask||
+       t.compact_words.size()>budget-out.size())
+        throw std::runtime_error("RSS_GPU_TEXTURE_RESIDENCY_BUDGET");
+    auto page=t.compact_page;
+    page.base=static_cast<std::uint32_t>(out.size());
+    out.insert(out.end(),t.compact_words.begin(),t.compact_words.end());
+    opaque=opaque&&t.compact_opaque;
+    return page;
+}
+
+// One global shader address space, but no aggregate host texel staging.
+// The plan borrows immutable validated Texture pages for its lifetime.
+// Dense fallback pages are encoded once to size the allocation, then once
+// on upload. Compact pages are borrowed directly on both passes.
+struct GpuUploadPage {
+    const Texture* texture{};
+    std::size_t first_face{};
+    rss_gpu_texel_v1::Page storage{};
+    bool opaque=true;
+};
+struct GpuUploadPlan {
+    std::vector<GpuUploadPage> pages;
+    std::size_t resident_words{},dense_words{};
+    bool opaque=true;
+};
+inline GpuUploadPlan plan_gpu_upload(const Texture& texture,std::size_t budget_bytes){
+    GpuUploadPlan plan;
+    const auto budget=budget_bytes/sizeof(std::uint32_t);
+    std::size_t next_face=0;
+    auto visit=[&](const Texture& t,std::size_t first){
+        if(first!=next_face||!t.faces||first>texture.faces||t.faces>texture.faces-first||
+           !t.pages.empty())
+            throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_FACE_DOMAIN");
+        if(plan.resident_words>budget||plan.resident_words>rss_gpu_texel_v1::kOffsetMask)
+            throw std::runtime_error("RSS_GPU_TEXTURE_RESIDENCY_BUDGET");
+        const auto remaining=budget-plan.resident_words;
+        GpuUploadPage entry{&t,first,{},true};
+        if(t.has_compact_display()){
+            entry.storage=t.compact_page;
+            entry.opaque=t.compact_opaque;
+            if(entry.storage.resident_words!=t.compact_words.size())
+                throw std::runtime_error("RSS_GPU_UPLOAD_COMPACT_SIZE_DRIFT");
+        }else{
+            std::vector<std::uint32_t> scratch;
+            entry.storage=rss_gpu_texel_v1::append(t,scratch,remaining*4,entry.opaque);
+        }
+        if(!entry.storage.resident_words||entry.storage.resident_words>remaining)
+            throw std::runtime_error("RSS_GPU_TEXTURE_RESIDENCY_BUDGET");
+        entry.storage.base=static_cast<std::uint32_t>(plan.resident_words);
+        plan.resident_words+=entry.storage.resident_words;
+        plan.dense_words+=entry.storage.dense_words;
+        plan.opaque=plan.opaque&&entry.opaque;
+        plan.pages.push_back(entry);
+        next_face+=t.faces;
+    };
+    if(texture.pages.empty())visit(texture,0);
+    else{
+        if(texture.first_page_faces.size()!=texture.pages.size())
+            throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_FACE_DOMAIN");
+        for(std::size_t i=0;i<texture.pages.size();++i)
+            visit(texture.pages[i],texture.first_page_faces[i]);
+    }
+    if(next_face!=texture.faces||!plan.resident_words)
+        throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_FACE_DOMAIN");
+    return plan;
+}
+inline const std::vector<std::uint32_t>& gpu_upload_page_words(
+        const GpuUploadPage& entry,std::vector<std::uint32_t>& scratch){
+    std::vector<std::uint32_t>().swap(scratch);
+    if(!entry.texture)throw std::runtime_error("RSS_GPU_UPLOAD_PAGE_DOMAIN");
+    const auto& t=*entry.texture;
+    if(t.has_compact_display())return t.compact_words;
+    bool opaque=true;
+    const auto storage=rss_gpu_texel_v1::append(t,scratch,entry.storage.resident_words*4,opaque);
+    if(storage.mode!=entry.storage.mode||storage.dense_words!=entry.storage.dense_words||
+       storage.resident_words!=entry.storage.resident_words||opaque!=entry.opaque||
+       scratch.size()!=entry.storage.resident_words)
+        throw std::runtime_error("RSS_GPU_UPLOAD_REPACK_DRIFT");
+    return scratch;
+}
 
 inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
     static const char legacy[8]={'R','S','U','V','T','0','0','1'};
@@ -226,6 +394,78 @@ inline Texture parse_texture(const std::vector<std::uint8_t>& blob) {
     return t;
 }
 
+template<class Input> bool paged_magic(const Input& blob){
+    if(blob.size()<8)return false;
+    constexpr char magic[]="RSUVP001";
+    for(std::size_t i=0;i<8;++i)if(blob[i]!=static_cast<std::uint8_t>(magic[i]))return false;
+    return true;
+}
+// Decode/validate one child page at a time, then optionally compact the
+// display arrays before admitting the next page. Raw single-page witness
+// readers retain their historical dense representation.
+template<class Input> Texture parse_paged_texture(const Input& blob,bool compact_display=false) {
+    if(blob.size()>512u*1024u*1024u)
+        throw std::runtime_error("RSS_UV_NATIVE_PAGED_RESOURCE_BUDGET");
+    BasicReader<Input> r{blob,8};
+    if(r.u32()!=1)throw std::runtime_error("RSS_UV_NATIVE_PAGED_VERSION");
+    Texture result;
+    result.faces=r.u32();
+    const auto count=r.u32();
+    if(result.faces<1||result.faces>65536||count<1||count>64||count>result.faces)
+        throw std::runtime_error("RSS_UV_NATIVE_PAGED_CARDINALITY");
+    result.mesh_hash=r.digest();
+    result.atlas_cas_sha256=r.digest(); // global page-plan digest, not single atlas
+    result.original_source_binding_sha256=r.digest();
+    std::uint32_t next=0;
+    bool generated=false;
+    std::size_t resident_bytes=0;
+    for(std::uint32_t i=0;i<count;++i){
+        const auto first=r.u32(),size=r.u32();
+        if(first!=next || size<28 || size>128u*1024u*1024u)
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_RANGE");
+        // Deliberately invoke only legacy single-page parser: no nesting.
+        auto page=parse_texture(r.bytes(size));
+        if(page.faces>result.faces-next || page.mesh_hash!=result.mesh_hash ||
+           page.original_source_binding_sha256!=result.original_source_binding_sha256)
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_PARENT");
+        if(i==0){
+            result.role_count=page.role_count;
+            result.role_schema_digest=page.role_schema_digest;
+            generated=!page.generated_mask.empty();
+        }else if(page.role_count!=result.role_count ||
+                 page.role_schema_digest!=result.role_schema_digest ||
+                 generated!=(!page.generated_mask.empty()))
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_SCHEMA_DRIFT");
+        result.first_page_faces.push_back(first);
+        result.face_role_candidate.insert(result.face_role_candidate.end(),
+            page.face_role_candidate.begin(),page.face_role_candidate.end());
+        result.face_role_probability.insert(result.face_role_probability.end(),
+            page.face_role_probability.begin(),page.face_role_probability.end());
+        next+=page.faces;
+        if(compact_display){
+            compact_validated_display_page(page);
+            // Include dense provenance/uncertainty and page-local geometry
+            // metadata, not just the compact RGBA/support words.
+            const auto bytes=page.local_resident_array_bytes();
+            const auto global_role_bytes=result.local_resident_array_bytes();
+            constexpr std::size_t budget=128u*1024u*1024u;
+            if(bytes>budget-resident_bytes||global_role_bytes>budget-resident_bytes-bytes)
+                throw std::runtime_error("RSS_UV_CPU_TEXTURE_RESIDENCY_BUDGET");
+            resident_bytes+=bytes;
+        }
+        result.pages.push_back(std::move(page));
+    }
+    if(next!=result.faces || r.pos!=blob.size())
+        throw std::runtime_error("RSS_UV_NATIVE_PAGED_COVERAGE");
+    return result;
+}
+inline Texture parse_texture_or_pages(const std::vector<std::uint8_t>& blob,bool compact_display=false){
+    return paged_magic(blob)?parse_paged_texture(blob,compact_display):parse_texture(blob);
+}
+inline Texture parse_texture_or_pages(const rss_uv_archive_v1::DecodedView& blob,bool compact_display=false){
+    return paged_magic(blob)?parse_paged_texture(blob,compact_display):parse_texture(blob.copy(0,blob.size()));
+}
+
 struct Projected {
     double x{},y{},z{};
 };
@@ -264,9 +504,18 @@ inline bool accept_edge(double v,bool inclusive){
 // tex.conflict; selecting one view never establishes 3D surface ownership.
 inline Color sample_texture(const Texture& tex,std::uint32_t face,
                             const std::array<double,3>& bary,
-                            int original_view_hint){
+                            int original_view_hint,bool resolve_virtual_source=false){
     if(face>=tex.faces || original_view_hint < -1 || original_view_hint>1)
         throw std::runtime_error("RSS_UV_NATIVE_SAMPLING_DOMAIN");
+    if(!tex.pages.empty()){
+        const auto it=std::upper_bound(tex.first_page_faces.begin(),
+                                      tex.first_page_faces.end(),face);
+        if(it==tex.first_page_faces.begin())
+            throw std::runtime_error("RSS_UV_NATIVE_PAGED_FACE_ADDRESS");
+        const auto page=static_cast<std::size_t>(it-tex.first_page_faces.begin()-1);
+        return sample_texture(tex.pages[page],face-tex.first_page_faces[page],
+                              bary,original_view_hint,resolve_virtual_source);
+    }
     const auto& uv=tex.face_uv[face];
     const double u=bary[0]*uv[0][0]+bary[1]*uv[1][0]+bary[2]*uv[2][0];
     const double v=bary[0]*uv[0][1]+bary[1]*uv[1][1]+bary[2]*uv[2][1];
@@ -316,14 +565,25 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
             }
             const auto p=static_cast<std::size_t>(y)*tex.width+x;
             const auto idx=(view<0?p:static_cast<std::size_t>(view)*tex.width*tex.height+p);
-            const auto& mask=(view<0?tex.inferred_mask:tex.source_mask);
-            if(!mask[idx]){
-                if(view>=0)return Color{}; // UNKNOWN != observed source
-                continue;
+            if(tex.has_compact_display()){
+                const auto record=tex.display_record(p);
+                const auto lane=static_cast<unsigned>(view<0?2:view);
+                if(!(record[4]&(1u<<lane))){
+                    if(view>=0)return Color{};
+                    continue;
+                }
+                for(unsigned ch=0;ch<4;++ch)
+                    out.rgba[ch]+=weights[i]*((record[lane]>>(8u*ch))&255u)/255.;
+            }else{
+                const auto& mask=(view<0?tex.inferred_mask:tex.source_mask);
+                if(!mask[idx]){
+                    if(view>=0)return Color{}; // UNKNOWN != observed source
+                    continue;
+                }
+                const auto& colors=(view<0?tex.inferred_rgba:tex.source_rgba);
+                for(int ch=0;ch<4;++ch)
+                    out.rgba[ch]+=weights[i]*colors[4*idx+ch]/255.;
             }
-            const auto& colors=(view<0?tex.inferred_rgba:tex.source_rgba);
-            for(int ch=0;ch<4;++ch)
-                out.rgba[ch]+=weights[i]*colors[4*idx+ch]/255.;
             sum+=weights[i];
         }
         if(sum<=1e-12)return Color{};
@@ -335,11 +595,34 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
         const auto original=try_layer(original_view_hint);
         if(original.authority)return original;
     }
+    // A virtual camera can reuse surface-addressed original color candidates
+    // without impersonating either registered source view. Reject any conflict
+    // in the footprint; never average competing original observations.
+    // This path is display-only, not an independently qualified pixel witness.
+    if(original_view_hint==-1 && resolve_virtual_source) {
+        bool conflict=false;
+        for(std::size_t i=0;i<4;++i){
+            const int x=taps[i][0],y=taps[i][1];
+            if(weights[i]<=1e-12 || x<0 || y<0 ||
+               x>=static_cast<int>(tex.width) || y>=static_cast<int>(tex.height))
+                continue;
+            if(!inside_current_chart((x+.5)/tex.width,(y+.5)/tex.height))continue;
+            const auto p=static_cast<std::size_t>(y)*tex.width+x;
+            if(tex.has_compact_display()?(tex.display_record(p)[4]&16u):tex.conflict[p])conflict=true;
+        }
+        if(!conflict){
+            const auto front=try_layer(0),back=try_layer(1);
+            if(front.authority && back.authority){
+                if(front.rgba==back.rgba)return front;
+            }else if(front.authority)return front;
+            else if(back.authority)return back;
+        }
+    }
     // Generated view pixels have a THIRD, distinct provenance. They may
     // complete unknown original texels, never override a source observation.
     // Inference may renormalize partial candidate support inside this face,
     // unlike exact original sample qualification.
-    if(!tex.generated_mask.empty()) {
+    if(tex.has_generated()) {
         Color generated;
         double mass=0.;
         for(std::size_t i=0;i<4;++i){
@@ -350,10 +633,16 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
             const double tu=(x+.5)/tex.width,tv=(y+.5)/tex.height;
             if(!inside_current_chart(tu,tv))continue;
             const auto p=static_cast<std::size_t>(y)*tex.width+x;
-            if(!tex.generated_mask[p])continue;
-            for(int ch=0;ch<4;++ch)
-                generated.rgba[ch]+=
-                    weights[i]*tex.generated_rgba[4*p+ch]/255.;
+            if(tex.has_compact_display()){
+                const auto record=tex.display_record(p);
+                if(!(record[4]&8u))continue;
+                for(unsigned ch=0;ch<4;++ch)
+                    generated.rgba[ch]+=weights[i]*((record[3]>>(8u*ch))&255u)/255.;
+            }else{
+                if(!tex.generated_mask[p])continue;
+                for(int ch=0;ch<4;++ch)
+                    generated.rgba[ch]+=weights[i]*tex.generated_rgba[4*p+ch]/255.;
+            }
             mass+=weights[i];
         }
         if(mass>1.e-12) {
@@ -375,7 +664,7 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
                          const std::vector<Projected>& posed_vertices,
                          std::uint32_t width,std::uint32_t height,
                          std::uint32_t view,int original_view_hint,
-                         int presentation_role_filter=-1){
+                         int presentation_role_filter=-1,bool resolve_virtual_source=false){
     if(
         texture.mesh_hash!=graphics.canonical_mesh_binding_hash
         ||texture.faces!=faces.size()
@@ -435,7 +724,7 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
             const double depth=w0*a.z+w1*b.z+w2*c.z;
             if(!(depth>0.)||!std::isfinite(depth))
                 throw std::runtime_error("RSS_UV_NATIVE_ORTHOGRAPHIC_DEPTH_DOMAIN");
-            const auto color=sample_texture(texture,f,bary,original_view_hint);
+            const auto color=sample_texture(texture,f,bary,original_view_hint,resolve_virtual_source);
             // Missing RGB != alpha=0. Retain the triangle as an unresolved
             // occluder; a known transparent texel still contributes no hit.
             if(color.authority!=0 && color.rgba[3]<=1e-12)continue;
@@ -457,7 +746,29 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
     for(std::size_t pixel=0;pixel<pixels;++pixel){
         const auto& hits=layers[pixel];
         if(hits.empty()){++output.uncolored_pixels;continue;}
-        if(hits.size()>1)++output.overlapping_pixels;
+        // The common single-hit pixel has no ordering problem. Bypass
+        // per-pixel graph allocations without changing the raw pixel ABI.
+        if(hits.size()==1){
+            const auto& layer=hits.front();
+            if(layer.color.authority==0){
+                output.unknown_occlusion[pixel]=1u;
+                ++output.unknown_occlusion_pixels;
+                ++output.uncolored_pixels;
+                continue;
+            }
+            const bool selected=presentation_role_filter<0 ||
+                texture.face_role_candidate[layer.face]==presentation_role_filter;
+            const auto& rgba=layer.color.rgba;
+            if(selected && rgba[3]>1e-12){
+                for(unsigned ch=0;ch<3;++ch)
+                    output.rgba[4*pixel+ch]=q8((rgba[ch]*rgba[3])/rgba[3]);
+                output.rgba[4*pixel+3]=q8(rgba[3]);
+                output.front_face[pixel]=static_cast<std::int32_t>(layer.face);
+                output.color_authority[pixel]=layer.color.authority;
+            }
+            continue;
+        }
+        ++output.overlapping_pixels;
         std::vector<std::uint32_t> face_ids;
         std::vector<double> depths;
         for(const auto& layer:hits){face_ids.push_back(layer.face);depths.push_back(layer.z);}

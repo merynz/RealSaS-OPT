@@ -22,6 +22,7 @@ for declared world and joint sphere contacts remain optional runtime policy.
 """
 
 from dataclasses import asdict, dataclass, field, replace
+from types import MappingProxyType
 import math
 from collections import deque
 from typing import Any, Mapping
@@ -45,10 +46,13 @@ from .mechanics_xpbd_secondary_v1 import (
 )
 from .types import QualificationError
 from .mechanics_xpbd_surface_self_contact_v1 import (
-    prepare_surface_self_contact_topology_v1,
+    prepare_surface_self_contact_topology_v1, SurfaceSelfContactTopologyV1,
     evaluate_surface_self_contacts_v1,
 )
 from .mechanics_xpbd_contact_friction_v1 import apply_xpbd_coulomb_friction_v1
+from .mechanics_xpbd_surface_swept_guard_v1 import (
+    certify_linear_surface_sweep_v1,recover_linear_surface_sweep_v1,
+)
 from .mechanics_xpbd_body_mesh_contact_v1 import (
     XPBDBodyMeshColliderV1,
     qualify_xpbd_body_mesh_colliders_v1,
@@ -118,6 +122,8 @@ class XPBDSurfacePolicyV1:
     spheres: tuple[XPBDSphereColliderV1, ...] = ()
     joint_spheres: tuple[XPBDSurfaceJointSphereColliderV1, ...] = field(default=(), kw_only=True)
     self_collision_thickness: float = field(default=0.0, kw_only=True)
+    self_collision_swept_guard: bool = field(default=False, kw_only=True)
+    self_collision_swept_recovery: bool = field(default=False, kw_only=True)
     self_collision_compliance: float = field(default=0.0, kw_only=True)
     max_self_collision_pairs: int = field(default=16384, kw_only=True)
     max_self_collision_cells: int = field(default=200000, kw_only=True)
@@ -389,6 +395,13 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
                 "max_contact_penetration"):
         _scalar(getattr(policy,key),"XPBD_SURFACE_RESIDUAL_POLICY_INVALID",hi=0.5)
     _scalar(policy.self_collision_thickness,"XPBD_SELF_CONTACT_THICKNESS_INVALID",hi=100.)
+    if type(policy.self_collision_swept_guard) is not bool or (policy.self_collision_swept_guard and policy.self_collision_thickness<=0.):
+        raise QualificationError("XPBD_SELF_SWEEP_POLICY_INVALID")
+    if (type(policy.self_collision_swept_recovery) is not bool
+        or (policy.self_collision_swept_recovery and (not policy.self_collision_swept_guard
+            or policy.planes or policy.spheres or policy.joint_spheres or policy.body_mesh_colliders
+            or policy.self_collision_thickness<=policy.max_contact_penetration))):
+        raise QualificationError("XPBD_SELF_SWEEP_RECOVERY_POLICY_INVALID")
     _scalar(policy.self_collision_compliance,"XPBD_SELF_CONTACT_COMPLIANCE_INVALID",hi=10.)
     if (type(policy.max_self_collision_pairs) is not int
             or not 1<=policy.max_self_collision_pairs<=32768
@@ -449,7 +462,11 @@ def _policy(domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1) -> str:
         raise QualificationError("XPBD_BODY_COLLIDER_ID_OVERLAP")
     if len(seen)+len(policy.body_mesh_colliders)>16 or len(domain.dynamic_vertex_ids)>4096:
         raise QualificationError("XPBD_SURFACE_CONTACT_RESOURCE_BOUND")
-    return content_sha256(asdict(policy))
+    # Preserve historical policy/state signatures when the guard is disabled.
+    payload=asdict(policy)
+    if not policy.self_collision_swept_guard:payload.pop("self_collision_swept_guard")
+    if not policy.self_collision_swept_recovery:payload.pop("self_collision_swept_recovery")
+    return content_sha256(payload)
 
 
 def resolve_declared_xpbd_surface_joint_positions_v1(
@@ -527,15 +544,18 @@ def xpbd_surface_state_from_dict_v1(payload: Mapping[str, Any]) -> XPBDSurfaceSt
 
 def _distance_pair(pos: dict[str,np.ndarray], a: str,b: str,
                    rest: float,lam:float,compliance:float,
-                   h:float,inv_mass:dict[str,float]) -> float:
+                   h:float,inv_mass:dict[str,float], *, coefficients=None) -> float:
     d=pos[a]-pos[b]
     length=float(np.linalg.norm(d))
     if length<=1e-12:
         raise QualificationError("XPBD_SURFACE_DISTANCE_COLLAPSED")
     n=d/length
-    wa,wb=inv_mass[a],inv_mass[b]
-    alpha=compliance/(h*h)
-    denominator=wa+wb+alpha
+    if coefficients is None:
+        wa,wb=inv_mass[a],inv_mass[b]
+        alpha=compliance/(h*h)
+        denominator=wa+wb+alpha
+    else:
+        wa,wb,alpha,denominator=coefficients
     if denominator<=1e-18:
         # Two fixed vertices with zero compliance have no movable DOF.
         # If they already satisfy their constraint, it is a no-op;
@@ -577,14 +597,75 @@ def _triangle_xpbd(
     return lam+dl
 
 
+@dataclass(frozen=True,eq=False)
+class PreparedXPBDSurfaceV1:
+    """Session-local immutable topology/policy tables; no dynamic state cached."""
+    domain: XPBDSurfaceDomainV1
+    policy: XPBDSurfacePolicyV1
+    policy_hash: str
+    gravity: np.ndarray
+    damping: float
+    inverse_mass: Mapping[str,float]
+    exclusions: Mapping[str,frozenset[str]]
+    self_topology: SurfaceSelfContactTopologyV1 | None
+    self_cell_size: float
+    stretch_coefficients: tuple
+    bend_coefficients: tuple
+    follow_alpha: float
+    follow_denominators: tuple
+    dynamic_mass_column: np.ndarray
+    follow_denominator_column: np.ndarray
+
+
+def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
+                            policy: XPBDSurfacePolicyV1) -> PreparedXPBDSurfaceV1:
+    signature=_policy(domain,policy)
+    pins=frozenset(domain.pinned_vertex_ids)
+    dynamic=frozenset(domain.dynamic_vertex_ids)
+    if not dynamic or not pins or dynamic&pins or dynamic|pins!=set(domain.vertex_ids):
+        raise QualificationError("XPBD_SURFACE_PARTICLE_DOMAIN_INVALID")
+    gravity=np.frombuffer(_xyz(policy.gravity_xyz,"XPBD_SURFACE_GRAVITY_INVALID").tobytes(),
+        dtype=np.float64)
+    topology=None
+    cell=0.
+    if policy.self_collision_thickness>0.:
+        raw=prepare_surface_self_contact_topology_v1(domain.selected_faces,domain.stretch_edges)
+        topology=replace(raw,one_ring=MappingProxyType(dict(raw.one_ring)))
+        cell=max(2.*policy.self_collision_thickness,
+            float(np.median([e[2] for e in domain.stretch_edges])))
+    mass={j:0. if j in pins else policy.inverse_mass for j in domain.vertex_ids}
+    h=policy.fixed_step_seconds
+    def pair_coefficients(edges,compliance):
+        alpha=compliance/(h*h)
+        return tuple((mass[a],mass[b],alpha,mass[a]+mass[b]+alpha) for a,b,_ in edges)
+    follow_alpha=policy.follow_compliance/(h*h)
+    return PreparedXPBDSurfaceV1(domain,policy,signature,gravity,
+        math.exp(-policy.damping_per_second*policy.fixed_step_seconds),
+        MappingProxyType(mass),
+        MappingProxyType({c.collider_id:frozenset(c.excluded_vertex_ids) for c in policy.joint_spheres}),
+        topology,cell,pair_coefficients(domain.stretch_edges,policy.stretch_compliance),
+        pair_coefficients(domain.bend_edges,policy.bend_compliance),follow_alpha,
+        tuple(mass[j]+follow_alpha for j in domain.dynamic_vertex_ids),
+        np.frombuffer(np.asarray([mass[j] for j in domain.dynamic_vertex_ids],
+            dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1),
+        np.frombuffer(np.asarray([mass[j]+follow_alpha for j in domain.dynamic_vertex_ids],
+            dtype=np.float64).tobytes(),dtype=np.float64).reshape(-1,1))
+
+
 def step_declared_xpbd_surface_v1(
     mesh: CanonicalMeshIR, primary_deformation: DeformedMeshIRV1,
     domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1,
     *, previous_state: XPBDSurfaceStateV1 | None = None,
     dt_seconds: float | None = None,
     joint_world_positions: Mapping[str, Vec3] | None = None,
+    prepared: PreparedXPBDSurfaceV1 | None = None,
+    _reference_particle_scan: bool = False,
 ) -> XPBDSurfaceResultV1:
     signature=_policy(domain,policy)
+    if prepared is not None and (type(prepared) is not PreparedXPBDSurfaceV1
+        or prepared.domain is not domain or prepared.policy is not policy
+        or prepared.policy_hash!=signature):
+        raise QualificationError("XPBD_SURFACE_PREPARED_DOMAIN_POLICY_DRIFT")
     required_joint_ids={c.canonical_joint_id for c in policy.joint_spheres}
     if (not isinstance(joint_world_positions, Mapping)
             and joint_world_positions is not None):
@@ -719,26 +800,34 @@ def step_declared_xpbd_surface_v1(
         ticks,frames=previous_state.ticks,previous_state.frames
 
     h=policy.fixed_step_seconds
-    gravity=_xyz(policy.gravity_xyz,"XPBD_SURFACE_GRAVITY_INVALID")
-    damping=math.exp(-policy.damping_per_second*h)
-    mass={jid:(0. if jid in pins else policy.inverse_mass)
-          for jid in domain.vertex_ids}
-    # The inner XPBD constraint loop may run many times per frame.
-    # A tuple search for every particle/collider pair scales quadratically
-    # with exclusion-mask size. Reuse immutable O(1) membership instead.
-    excluded_by_collider={
-        c.collider_id:frozenset(c.excluded_vertex_ids)
-        for c in policy.joint_spheres
-    }
-    self_topology=(
-        prepare_surface_self_contact_topology_v1(
-            domain.selected_faces,domain.stretch_edges,
-        ) if policy.self_collision_thickness>0. else None
-    )
-    self_cell_size=max(
-        2.*policy.self_collision_thickness,
-        float(np.median([e[2] for e in domain.stretch_edges])),
-    ) if self_topology is not None else 0.
+    if prepared is None:
+        gravity=_xyz(policy.gravity_xyz,"XPBD_SURFACE_GRAVITY_INVALID")
+        damping=math.exp(-policy.damping_per_second*h)
+        mass={jid:(0. if jid in pins else policy.inverse_mass)
+              for jid in domain.vertex_ids}
+        # The inner XPBD constraint loop may run many times per frame.
+        # A tuple search for every particle/collider pair scales quadratically
+        # with exclusion-mask size. Reuse immutable O(1) membership instead.
+        excluded_by_collider={
+            c.collider_id:frozenset(c.excluded_vertex_ids)
+            for c in policy.joint_spheres
+        }
+        self_topology=(
+            prepare_surface_self_contact_topology_v1(
+                domain.selected_faces,domain.stretch_edges,
+            ) if policy.self_collision_thickness>0. else None
+        )
+        self_cell_size=max(
+            2.*policy.self_collision_thickness,
+            float(np.median([e[2] for e in domain.stretch_edges])),
+        ) if self_topology is not None else 0.
+    else:
+        gravity=prepared.gravity
+        damping=prepared.damping
+        mass=prepared.inverse_mass
+        excluded_by_collider=prepared.exclusions
+        self_topology=prepared.self_topology
+        self_cell_size=prepared.self_cell_size
     touch_count=0
     friction_corrections=0
     self_contact_projections=0
@@ -748,7 +837,33 @@ def step_declared_xpbd_surface_v1(
     body_contact_max_candidates=0
     body_contact_unresolved_sweeps=0
     body_max_penetration=0.
+    # Scratch is local to this step, not shared by staged or concurrent sessions.
+    # Reset at each substep; XPBD multiplier lifetime is unchanged.
+    if prepared is not None and steps:
+        lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
+        lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
+        lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
+        lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+    # Only independent per-particle phases can be batched. Stretch, bend,
+    # area and collision remain ordered Gauss-Seidel on addressed positions.
+    batch_particles=prepared is not None and not _reference_particle_scan
+    if batch_particles and steps:
+        particle_positions=np.empty((len(dynamic),3),dtype=np.float64)
+        particle_velocity=np.asarray([velocity[j] for j in dynamic],dtype=np.float64)
+        particle_primary=np.asarray([primary[j] for j in dynamic],dtype=np.float64)
+        particle_before=np.empty_like(particle_positions)
+        def gather():
+            for i,j in enumerate(dynamic):particle_positions[i]=pos[j]
+        def scatter():
+            # Copies prevent collision code from aliasing the reusable scratch.
+            for i,j in enumerate(dynamic):pos[j]=particle_positions[i].copy()
+    swept_candidates=0
+    swept_interval_visits=0
+    swept_broadphase_visits=0
+    recovery_attempts=0
+    recovery_min_fraction=1.
     for sub in range(steps):
+        sweep_start={j:p.copy() for j,p in pos.items()} if policy.self_collision_swept_guard else None
         fraction=(sub+1)/steps
         for jid in pins:
             pos[jid]=prior_pins[jid]+fraction*(primary[jid]-prior_pins[jid])
@@ -770,12 +885,21 @@ def step_declared_xpbd_surface_v1(
             for vid in body_ids
         }
         before={jid:pos[jid].copy() for jid in dynamic}
-        for jid in dynamic:
-            pos[jid]=pos[jid]+h*damping*velocity[jid]+h*h*gravity
-        lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
-        lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
-        lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
-        lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+        if batch_particles:
+            gather()
+            particle_before[:]=particle_positions
+            particle_positions[:]=particle_positions+h*damping*particle_velocity+h*h*gravity
+            scatter()
+        else:
+            for jid in dynamic:
+                pos[jid]=pos[jid]+h*damping*velocity[jid]+h*h*gravity
+        if prepared is None:
+            lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
+            lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
+            lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
+            lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+        else:
+            for scratch in (lambda_stretch,lambda_bend,lambda_area,lambda_follow):scratch.fill(0.)
         contact_normal_budget:dict[tuple[str,str],float]={}
         lambda_self:dict[tuple, float]={}
         for _ in range(policy.iterations):
@@ -783,23 +907,33 @@ def step_declared_xpbd_surface_v1(
                 lambda_stretch[index]=_distance_pair(
                     pos,a,b,rest,lambda_stretch[index],
                     policy.stretch_compliance,h,mass,
+                    coefficients=prepared.stretch_coefficients[index] if prepared is not None else None,
                 )
             for index,(a,b,rest) in enumerate(domain.bend_edges):
                 lambda_bend[index]=_distance_pair(
                     pos,a,b,rest,lambda_bend[index],
                     policy.bend_compliance,h,mass,
+                    coefficients=prepared.bend_coefficients[index] if prepared is not None else None,
                 )
             for index,face in enumerate(domain.selected_faces):
                 lambda_area[index]=_triangle_xpbd(
                     pos,face,domain.triangle_rest_areas[index],
                     lambda_area[index],policy.area_compliance,h,mass,
                 )
-            alpha=policy.follow_compliance/(h*h)
-            for i,jid in enumerate(dynamic):
-                w=mass[jid]
-                dl=-(pos[jid]-primary[jid]+alpha*lambda_follow[i])/(w+alpha)
-                pos[jid]=pos[jid]+w*dl
-                lambda_follow[i]+=dl
+            alpha=policy.follow_compliance/(h*h) if prepared is None else prepared.follow_alpha
+            if batch_particles:
+                gather()
+                dl=-(particle_positions-particle_primary+alpha*lambda_follow)/prepared.follow_denominator_column
+                particle_positions[:]=particle_positions+prepared.dynamic_mass_column*dl
+                lambda_follow+=dl
+                scatter()
+            else:
+                for i,jid in enumerate(dynamic):
+                    w=mass[jid]
+                    denominator=w+alpha if prepared is None else prepared.follow_denominators[i]
+                    dl=-(pos[jid]-primary[jid]+alpha*lambda_follow[i])/denominator
+                    pos[jid]=pos[jid]+w*dl
+                    lambda_follow[i]+=dl
             # Explicit world contacts are hard unilateral constraints. Since
             # contact is last, *final* residuals still decide acceptance.
             for jid in dynamic:
@@ -918,11 +1052,47 @@ def step_declared_xpbd_surface_v1(
                 body_max_penetration,body_final.max_penetration,
             )
             body_contact_unresolved_sweeps+=body_final.unresolved_sweeps
-        for jid in dynamic:
-            velocity[jid]=(pos[jid]-before[jid])/h
-            if (not np.isfinite(pos[jid]).all()
-                    or not np.isfinite(velocity[jid]).all()):
+        if sweep_start is not None:
+            if policy.self_collision_swept_recovery:
+                # Recovery is deliberately restricted to self-only surfaces
+                # with fixed pins. Requalify stretch, area and discrete contact
+                # after EVERY candidate displacement change, before velocity.
+                def endpoint_ok(candidate):
+                    stretch=max((abs(float(np.linalg.norm(candidate[a]-candidate[b]))-rest)/rest
+                        for a,b,rest in domain.stretch_edges),default=0.)
+                    area=max((abs(_triangle_area(*(candidate[v] for v in f))-A)/A
+                        for f,A in zip(domain.selected_faces,domain.triangle_rest_areas)),default=0.)
+                    if (stretch>policy.max_stretch_relative_error or area>policy.max_area_relative_error):
+                        return False
+                    diagnostic=evaluate_surface_self_contacts_v1(candidate,mass,self_topology,
+                        thickness=policy.self_collision_thickness,cell_size=self_cell_size,
+                        max_pairs=policy.max_self_collision_pairs,max_cells=policy.max_self_collision_cells,
+                        project=False)
+                    return diagnostic.maximum_penetration<=policy.max_contact_penetration
+                pos,recovery=recover_linear_surface_sweep_v1(sweep_start,pos,self_topology,
+                    dynamic_ids=dynamic,clearance=policy.self_collision_thickness-policy.max_contact_penetration,
+                    max_pairs=policy.max_self_collision_pairs,accept_endpoint=endpoint_ok)
+                sweep=recovery.certificate
+                recovery_attempts+=recovery.rejected_attempts
+                recovery_min_fraction=min(recovery_min_fraction,recovery.accepted_fraction)
+            else:
+                sweep=certify_linear_surface_sweep_v1(sweep_start,pos,self_topology,
+                    max_pairs=policy.max_self_collision_pairs)
+            swept_candidates+=sweep.candidate_pairs
+            swept_interval_visits+=sweep.interval_visits
+            swept_broadphase_visits+=sweep.broadphase_visits
+        if batch_particles:
+            gather()
+            particle_velocity[:]=(particle_positions-particle_before)/h
+            if not np.isfinite(particle_positions).all() or not np.isfinite(particle_velocity).all():
                 raise QualificationError("XPBD_SURFACE_NONFINITE_STEP")
+            for i,jid in enumerate(dynamic):velocity[jid]=particle_velocity[i].copy()
+        else:
+            for jid in dynamic:
+                velocity[jid]=(pos[jid]-before[jid])/h
+                if (not np.isfinite(pos[jid]).all()
+                        or not np.isfinite(velocity[jid]).all()):
+                    raise QualificationError("XPBD_SURFACE_NONFINITE_STEP")
         ticks+=1
 
     max_stretch=max((
@@ -1042,7 +1212,20 @@ def step_declared_xpbd_surface_v1(
                 self_topology is not None and steps>0
                 and status=="PASS_XPBD_SURFACE_RUNTIME"
             ),
-            "self_collision_discrete_only":True,
+            "self_collision_discrete_only":not policy.self_collision_swept_guard,
+            **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
+                "self_contact_sweep_candidate_pairs":swept_candidates,
+                "self_contact_sweep_interval_visits":swept_interval_visits,
+                "self_contact_sweep_broadphase_visits":swept_broadphase_visits,
+                "self_contact_continuous_projection_performed":False,
+                "self_contact_internal_iteration_trajectory_certified":False}
+                if policy.self_collision_swept_guard else {}),
+            **({"self_contact_swept_recovery_enabled":True,
+                "self_contact_swept_recovery_rejected_attempts":recovery_attempts,
+                "self_contact_swept_recovery_minimum_fraction":recovery_min_fraction,
+                "self_contact_linear_clearance_lower_bound":policy.self_collision_thickness-policy.max_contact_penetration,
+                "self_contact_impulse_recovery_performed":False}
+                if policy.self_collision_swept_recovery else {}),
             "self_contact_vertex_triangle_and_edge_edge_enabled":bool(self_topology),
             "self_contact_projections":self_contact_projections,
             "self_contact_max_candidate_pairs":self_contact_max_candidates,

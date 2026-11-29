@@ -49,6 +49,7 @@ class RSSvNextConfig:
     semantic_evidence_channels: int = 4  # must agree with above schema
     affordance_classes: int = 9
     graphics_channels: int = 5  # explicit RGB logits (3) + density + uncertainty
+    surface_material_opacity_enabled: bool = False  # separate H projection; not volume density
     relation_width: int = 256
     # Product never consumes drawable/cut/attachment affinities without
     # separately admitted intervention teachers. Research retains the head.
@@ -171,6 +172,8 @@ class RSSvNextConfig:
             )
             if digest != self.humanoid_body_template_sha256:
                 raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEMPLATE_HASH_DRIFT")
+        if type(self.surface_material_opacity_enabled) is not bool:
+            raise ValueError("RSS_VNEXT_SURFACE_MATERIAL_OPACITY_POLICY")
         if self.graphics_channels != 5:
             raise ValueError("RSS_VNEXT_GRAPHICS_FIELD_REQUIRES_FIVE_TYPED_CHANNELS")
         if self.semantic_evidence_channels != len(self.semantic_role_names):

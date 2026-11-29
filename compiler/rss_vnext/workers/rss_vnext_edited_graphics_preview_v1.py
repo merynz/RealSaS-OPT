@@ -32,9 +32,14 @@ from .rss_vnext_canonical_authoring_revision_v1 import (
     reopen_rss_vnext_canonical_user_edit_revision_v1,
 )
 from .rss_vnext_native_preview_package_v1 import (
-    SCHEMA_EIGHT, _make_pose_binary,
+    SCHEMA_EIGHT, _make_pose_binary, CANONICAL_POSE_STORAGE, STREAMED_POSE_STORAGE,
     reopen_rss_vnext_native_preview_package_v1,
     select_rss_vnext_eight_way_virtual_cameras_v1,
+)
+
+from .rss_vnext_texture_archive_codec_v1 import (
+    KEYS as TEXTURE_STORAGE_KEYS, encode_texture_archive_v1,
+    texture_archive_manifest_v1,
 )
 
 SCHEMA = "RealSaS.RSSvNext.UserEditedGraphicsPreviewRebind.v1"
@@ -276,11 +281,16 @@ def compile_rss_vnext_edited_graphics_preview_v1(
         revision_id=edit["authoring_revision_id"],
     )
     texture = _rebind_uv_candidate(
-        original["texture.bin"],
+        source["texture_bytes"],
         old_mesh_hash=source["mesh"].mesh_lineage_hash,
         new_mesh_hash=mesh.mesh_lineage_hash,
         face_count=len(mesh.faces),
     )
+    raw_texture=texture
+    if manifest.get("texture_storage_policy"):
+        texture=encode_texture_archive_v1(raw_texture)
+    for key in TEXTURE_STORAGE_KEYS:manifest.pop(key,None)
+    manifest.update(texture_archive_manifest_v1(raw_texture,texture))
     controls = json.loads(original["controls.json"])
     eight_way = manifest["schema"] == SCHEMA_EIGHT
     cameras = source["virtual_camera"]
@@ -291,6 +301,8 @@ def compile_rss_vnext_edited_graphics_preview_v1(
         controls["virtual_cameras"] = list(cameras)
     pose, pose_hashes = _make_pose_binary(
         mesh,rig,skin,source["control_frames"],cameras,
+        canonical_storage=manifest.get("pose_storage_policy") in (CANONICAL_POSE_STORAGE,STREAMED_POSE_STORAGE),
+        frame_block_storage=manifest.get("pose_storage_policy")==STREAMED_POSE_STORAGE,
     )
     controls["mechanics_pose_hashes"] = pose_hashes
     controls["product_revision_minted"] = False

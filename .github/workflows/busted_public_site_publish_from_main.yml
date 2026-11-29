@@ -5,12 +5,40 @@ on:
     branches: [main]
     paths:
       - "product/busted_site/**"
+      - "runtime/realsas_cpp/src/rss_vnext_*presentation*"
+      - "runtime/realsas_cpp/src/rss_vnext_gpu_texel_storage_v1.hpp"
+      - "runtime/realsas_cpp/src/rss_vnext_texture_archive_codec_v1.hpp"
+      - "compiler/rss_vnext/workers/rss_vnext_texture_archive_codec_v1.py"
+      - "compiler/rss_vnext/workers/rss_vnext_pose_frame_codec_v1.py"
+      - "compiler/rss_vnext/workers/rss_vnext_native_preview_package_v1.py"
+      - "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp"
+      - "runtime/realsas_cpp/src/graphics_v1.hpp"
+      - "tools/product/build_browser_rss_preview_v1.sh"
+      - "tests/product/test_rss_browser_preview_v1.mjs"
+      - "tests/product/test_rss_browser_live_pose_v1.mjs"
+      - "product/living_compile/server.py"
+      - "tests/product/rss_webgpu_conformance_worker_v1.js"
+      - "tests/compiler/test_rss_vnext_native_preview_package_v1.py"
       - ".github/workflows/busted_public_site_publish_from_main.yml"
   pull_request:
     branches: [main]
     paths:
       - 'canonical/CI_EXACT_HEAD_COURT_REQUEST_V1.json'
       - "product/busted_site/**"
+      - "runtime/realsas_cpp/src/rss_vnext_*presentation*"
+      - "runtime/realsas_cpp/src/rss_vnext_gpu_texel_storage_v1.hpp"
+      - "runtime/realsas_cpp/src/rss_vnext_texture_archive_codec_v1.hpp"
+      - "compiler/rss_vnext/workers/rss_vnext_texture_archive_codec_v1.py"
+      - "compiler/rss_vnext/workers/rss_vnext_pose_frame_codec_v1.py"
+      - "compiler/rss_vnext/workers/rss_vnext_native_preview_package_v1.py"
+      - "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp"
+      - "runtime/realsas_cpp/src/graphics_v1.hpp"
+      - "tools/product/build_browser_rss_preview_v1.sh"
+      - "tests/product/test_rss_browser_preview_v1.mjs"
+      - "tests/product/test_rss_browser_live_pose_v1.mjs"
+      - "product/living_compile/server.py"
+      - "tests/product/rss_webgpu_conformance_worker_v1.js"
+      - "tests/compiler/test_rss_vnext_native_preview_package_v1.py"
       - ".github/workflows/busted_public_site_publish_from_main.yml"
   workflow_dispatch:
 
@@ -23,8 +51,8 @@ concurrency:
 
 jobs:
   test-site-source:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,6 +71,40 @@ jobs:
           test -f product/busted_site/studio.html
           test -f product/busted_site/static/js/api_gateway_v1.js
           test -f product/busted_site/runtime-config.js
+          node --experimental-default-type=module --check product/busted_site/static/js/studio_rss_preview_v1.js
+          node --experimental-default-type=module --check product/busted_site/static/js/studio_rss_preview_worker_v1.js
+          node --experimental-default-type=module --check product/busted_site/static/js/rss_webgpu_preview_v1.js
+          node --experimental-default-type=module --check product/busted_site/static/js/rss_webgpu_shader_v1.js
+          node --experimental-default-type=module --check product/busted_site/static/js/rss_browser_runtime_loader_v1.js
+      - name: Build pinned browser native reference runtime
+        run: |
+          git clone --depth 1 --branch 3.1.74 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 3.1.74
+          "$RUNNER_TEMP/emsdk/emsdk" activate 3.1.74
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          RSS_BUILD_NODE_REFERENCE=1 bash tools/product/build_browser_rss_preview_v1.sh "$RUNNER_TEMP/rss-browser"
+      - name: Native compiler to WebAssembly reference conformance
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install pytest numpy scipy pillow safetensors==0.8.0 trimesh==4.11.1 rtree==1.4.1
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          RSS_NODE_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_node_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k "browser_wasm_preview_matches_native_reference or local_canonical_mechanics_preview_solves_same_pose or local_canonical_screen_drag_preserves_depth"
+      - name: Browser WebGPU shader and Studio worker conformance (software adapter)
+        env:
+          PYTHONPATH: .
+          RSS_BROWSER_WEBGPU_TEST: "1"
+        run: |
+          python -m pip install playwright==1.52.0
+          python -m playwright install --with-deps chromium
+          RSS_BROWSER_WASM_MODULE="$RUNNER_TEMP/rss-browser/rss_preview_v1.mjs" python -m pytest -q tests/compiler/test_rss_vnext_native_preview_package_v1.py -k "browser_local_canonical_pointer_drag_uses_solver or browser_webgpu_matches_native_and_studio_worker"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rss-browser-preview-v1
+          path: |
+            ${{ runner.temp }}/rss-browser/rss_preview_v1.mjs
+            ${{ runner.temp }}/rss-browser/rss_preview_v1.wasm
+          if-no-files-found: error
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test-site-source
@@ -58,6 +120,10 @@ jobs:
           ref: busted-live-preview
           path: deployed_site
           persist-credentials: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: rss-browser-preview-v1
+          path: browser_runtime
       - name: Build static-only deployment from main (never publish backend Python)
         env:
           BUSTED_API_ORIGIN: ${{ vars.BUSTED_PUBLIC_API_ORIGIN }}
@@ -68,6 +134,8 @@ jobs:
           cp main_source/product/busted_site/.nojekyll prepared_site/
           cp main_source/product/busted_site/PREVIEW_README.md prepared_site/
           cp -R main_source/product/busted_site/static prepared_site/
+          mkdir -p prepared_site/static/wasm
+          cp browser_runtime/rss_preview_v1.mjs browser_runtime/rss_preview_v1.wasm prepared_site/static/wasm/
           python - <<'PY'
           from urllib.parse import urlsplit
           from pathlib import Path

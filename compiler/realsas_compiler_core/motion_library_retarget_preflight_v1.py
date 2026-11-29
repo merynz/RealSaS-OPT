@@ -14,13 +14,14 @@ source/rights/pose/Graphics/ProductProof courts.
 """
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from hashlib import sha256
 import json
 from typing import Any
 
 from .canonical_mechanics_ir_v1 import CanonicalMechanicsIRV1
 from .canonical_rig_ir_v2 import CanonicalRigIRV2
-from .control_motion_ir_v1 import qualify_control_motion_v1
+from .control_motion_ir_v1 import qualify_control_motion_v1, seal_control_motion_proposal_v1
 from .humanoid_auxiliary_motion_coverage_v1 import (
     qualify_humanoid_auxiliary_retarget_coverage_v1,
 )
@@ -112,8 +113,18 @@ def preflight_motion_library_for_humanoid_v1(
                 )
                 if candidate.get("schema_version") != "RealSaS.SourceRigMotion.v1":
                     raise QualificationError("MOTION_LIBRARY_SOURCE_SCHEMA_INVALID")
-                joint_to_source = binding["target_joint_to_source"]
-                joint_to_control = binding["target_joint_to_control"]
+                semantic_report=None
+                if "semantic_correspondence" in binding:
+                    if "target_joint_to_source" in binding or "target_joint_to_control" in binding:
+                        raise QualificationError("PRODUCT_MOTION_RETARGET_BINDING_AMBIGUOUS")
+                    from .motion_semantic_retarget_binding_v1 import resolve_semantic_retarget_binding_v1
+                    semantic_report=resolve_semantic_retarget_binding_v1(
+                        rig=rig,source_payload=candidate,request=binding["semantic_correspondence"])
+                    joint_to_source=semantic_report["target_joint_to_source"]
+                    joint_to_control=semantic_report["target_joint_to_control"]
+                else:
+                    joint_to_source = binding["target_joint_to_source"]
+                    joint_to_control = binding["target_joint_to_control"]
                 if required_categories:
                     qualify_humanoid_auxiliary_retarget_coverage_v1(
                         rig=rig, source_payload=candidate,
@@ -133,7 +144,17 @@ def preflight_motion_library_for_humanoid_v1(
                     display_name=binding["display_name"],
                     intent=binding["intent"],
                     loop=binding["loop"],
+                    twist_distribution=binding.get("twist_distribution"),
+                    control_frame_policy=binding.get("control_frame_policy"),
+                    segment_proportion_policy=binding.get("segment_proportion_policy"),
+                    contact_root_correction=binding.get("contact_root_correction"),
+                    contact_fk_ik=binding.get("contact_fk_ik"),
+                    source_contact_request=binding.get("source_contact_request"),
+                    source_contact_binding=binding.get("source_contact_binding"),
                 )
+                if semantic_report is not None:
+                    proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={
+                        **proposal.metadata,"semantic_retarget_binding_report":semantic_report}))
                 qualify_control_motion_v1(
                     proposal, rig=rig, mechanics=mechanics,
                 )

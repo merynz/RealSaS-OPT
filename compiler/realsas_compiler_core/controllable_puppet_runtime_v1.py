@@ -22,7 +22,7 @@ from .mechanics_control_solver_v1 import (
     DeformedMeshIRV1,
     MechanicsPoseIRV1,
     deform_mesh_lbs_v1,
-    solve_control_pose_v1,
+    solve_control_pose_v1, prepare_articulation_graph_v1,
     control_world_transforms_v1,
 )
 from .canonical_mesh_ir_v1 import CanonicalMeshIR, validate_canonical_mesh_domain_v1
@@ -53,6 +53,7 @@ from .mechanics_xpbd_surface_v1 import (
     XPBDSurfaceDomainV1, XPBDSurfacePolicyV1, XPBDSurfaceStateV1,
     requalify_declared_xpbd_surface_domain_v1,
     step_declared_xpbd_surface_v1, xpbd_surface_state_from_dict_v1,
+    PreparedXPBDSurfaceV1, prepare_xpbd_surface_v1,
     resolve_declared_xpbd_surface_joint_positions_v1,
 )
 from .mechanics_live_runtime_v1 import (
@@ -266,6 +267,7 @@ class ControllablePuppetSessionV1:
         }
         self.selected: PuppetPickV1 | None = None
         self._controls = {c.canonical_control_id: c for c in bundle.rig.controls}
+        self._prepared_articulation = prepare_articulation_graph_v1(bundle.rig)
         self._binding = {x.attachment_id: x for x in bundle.selection_bindings}
         self._mechanics_solver_mode = "FABRIK_V1"
         self._pinned_contact_control_ids: tuple[str, ...] = ()
@@ -276,6 +278,7 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_domain: XPBDSurfaceDomainV1 | None = None
         self._xpbd_surface_policy: XPBDSurfacePolicyV1 | None = None
         self._xpbd_surface_state: XPBDSurfaceStateV1 | None = None
+        self._prepared_xpbd_surface: PreparedXPBDSurfaceV1 | None = None
         self._source_pin_activation=None
         self._candidate_pin_activation=None
         self._rigid_socket_activations={}
@@ -479,6 +482,7 @@ class ControllablePuppetSessionV1:
         self._xpbd_surface_domain=stage._xpbd_surface_domain
         self._xpbd_surface_policy=stage._xpbd_surface_policy
         self._xpbd_surface_state=stage._xpbd_surface_state
+        self._prepared_xpbd_surface=stage._prepared_xpbd_surface
         self._candidate_pin_activation=prepared
         self._attachment_program=None
         return prepared
@@ -512,8 +516,9 @@ class ControllablePuppetSessionV1:
             primary=snapshot.pose
             base=deform_mesh_lbs_v1(
                 self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary)
+        prepared_surface=prepare_xpbd_surface_v1(domain,policy)
         initial=step_declared_xpbd_surface_v1(
-            self.bundle.mesh,base,domain,policy,
+            self.bundle.mesh,base,domain,policy,prepared=prepared_surface,
             joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(
                 primary,policy,
             ),
@@ -522,6 +527,7 @@ class ControllablePuppetSessionV1:
             raise QualificationError("PUPPET_XPBD_SURFACE_ADMISSION_FAILED")
         self._xpbd_surface_domain=domain
         self._xpbd_surface_policy=policy
+        self._prepared_xpbd_surface=prepared_surface
         self._xpbd_surface_state=None
         self._source_pin_activation=None
         self._candidate_pin_activation=None
@@ -530,6 +536,7 @@ class ControllablePuppetSessionV1:
     def disable_declared_xpbd_surface(self) -> None:
         self._xpbd_surface_domain=None
         self._xpbd_surface_policy=None
+        self._prepared_xpbd_surface=None
         self._xpbd_surface_state=None
         self._source_pin_activation=None
         self._candidate_pin_activation=None
@@ -564,6 +571,7 @@ class ControllablePuppetSessionV1:
         snapshot=step_declared_xpbd_surface_v1(
             self.bundle.mesh,primary,self._xpbd_surface_domain,
             self._xpbd_surface_policy,previous_state=decoded,
+            prepared=self._prepared_xpbd_surface,
             joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(
                 pose,self._xpbd_surface_policy,
             ),
@@ -820,6 +828,7 @@ class ControllablePuppetSessionV1:
         else:
             pose = solve_control_pose_v1(
                 self.bundle.rig, tuple(self.control_states.values()),
+                prepared_articulation=self._prepared_articulation,
             )
             deform = deform_mesh_lbs_v1(
                 self.bundle.mesh, self.bundle.rig, self.bundle.skin, pose,
@@ -861,6 +870,7 @@ class ControllablePuppetSessionV1:
                 self.bundle.mesh,deform,self._xpbd_surface_domain,
                 self._xpbd_surface_policy,
                 previous_state=self._xpbd_surface_state,
+                prepared=self._prepared_xpbd_surface,
                 dt_seconds=dt_seconds,
                 joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(
                     pose,self._xpbd_surface_policy,

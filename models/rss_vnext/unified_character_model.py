@@ -763,6 +763,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # RGB logits [0:3], density logit [3], log uncertainty residual [4].
         # The camera-aware view renderer consumes this SAME Graphics field.
         self.graphics = nn.Sequential(nn.LayerNorm(h), nn.Linear(h, cfg.graphics_channels))
+        self.graphics_material_opacity = None
+        if cfg.surface_material_opacity_enabled:
+            self.graphics_material_opacity = nn.Sequential(nn.LayerNorm(h), nn.Linear(h,1))
+            # Explicit new checkpoint ABI, initially near opaque, not truth.
+            nn.init.zeros_(self.graphics_material_opacity[-1].weight)
+            nn.init.constant_(self.graphics_material_opacity[-1].bias, 4.)
         self.presentation = nn.Sequential(nn.LayerNorm(h), nn.Linear(h, h), nn.GELU())
         self.graphics_to_memory = nn.Linear(cfg.graphics_channels, h, bias=False)
         self.surface_refine = nn.Sequential(nn.LayerNorm(h), nn.Linear(h, h), nn.GELU(), nn.Linear(h, 3))

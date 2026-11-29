@@ -1,0 +1,148 @@
+"""Native rig address and codec scaffold regression, no real source admission."""
+import numpy as np
+import pytest
+import torch
+from tools.truth_foundry.native_rig_teacher_materialization_v1 import measure_native_rig_v1
+from models.rss_vnext import RSSvNextConfig,RSSvNextUnifiedCharacterModel,RSSvNextPatchEncoderForTests
+from models.rss_vnext.native_rig_materialized_binding_v1 import build_native_axis_scaffold_v1
+from dataclasses import replace
+
+
+def fixture():
+    # Deliberately noncausal node row order and different skin palette order.
+    # Native helper 20 is not removed despite zero direct skin support.
+    nodes=np.array([30,10,20,99])
+    parents=np.array([20,99,10,-1])
+    local=np.tile(np.eye(4),(4,1,1))
+    local[0,0,3]=.1;local[1,1,3]=.2;local[2,0,3]=.4
+    world=local.copy()
+    world[1]=world[3]@local[1];world[2]=world[1]@local[2];world[0]=world[2]@local[0]
+    decisions=[dict(node=int(k),parent=int(p),state="RETAIN",role_candidate=None)
+        for k,p in zip(nodes[:3],parents[:3])]
+    return dict(node_ids=nodes,parent_ids=parents,local=local,world=world,
+        source_to_canonical=np.eye(4),palette_nodes=np.array([30,10,20]),
+        joint_decisions=decisions,anchor_decisions=[dict(role="root",node=10,ancestry_evidence_pass=True)],
+        role_names=("root",),role_parents=(-1,))
+
+
+def test_native_rig_addresses_and_scaffold_preserve_all_joints():
+    args=fixture()
+    a,r=measure_native_rig_v1(**args)
+    assert a["native_node_ids"].tolist()==[10,20,30]
+    assert a["parent_joint_index"].tolist()==[-1,0,1]
+    assert a["palette_order_to_joint_index"].tolist()==[2,0,1]
+    assert r["root_count"]==1 and r["anchor_ancestry_holds"]==[]
+    assert r["skipped_nonpalette_ancestry"]=={"10":[99]}
+    assert not r["axis_program_admitted"] and not a["joint_role_teacher_mask"].any()
+    cfg=RSSvNextConfig.tiny_for_test()
+    model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
+    seq,nodes=build_native_axis_scaffold_v1(model=model,rig_arrays=a)
+    assert nodes==(10,20,30)
+    from models.axis.rig_program_model_v6 import RigTokenKindV6 as K
+    joint=seq.kind_ids[0]==int(K.JOINT)
+    assert seq.pointer_a[0,joint].tolist()==[-1,0,1]
+    assert seq.pointer_b[0,joint].tolist()==[-1,-1,-1]
+    # Outlying helper must block conversion, not be clipped or deleted.
+    a["joint_xyz"][1,0]=1.1
+    with pytest.raises(ValueError,match="COORDINATE_RANGE_HOLD"):
+        build_native_axis_scaffold_v1(model=model,rig_arrays=a)
+
+
+def test_native_affine_transform_retained_and_outside_coordinate_marked():
+    args=fixture()
+    args["local"][2,0,0]=2.
+    args["local"][2,0,3]=1.1
+    args["world"][2]=args["world"][1]@args["local"][2]
+    args["world"][0]=args["world"][2]@args["local"][0]
+    a,r=measure_native_rig_v1(**args)
+    assert r["nonuniform_affine_nodes"]==[20,30]
+    assert r["outside_coordinate_domain"]==[20,30]
+    assert np.array_equal(a["joint_world_gltf"][1],args["world"][2])
+    assert np.all(a["joint_coord_indices_candidate"][1:]==-1)
+    assert not r["teacher_admission"]
+
+
+def test_independent_archive_binders_preserve_unknown_slr_and_palette(tmp_path):
+    import json
+    from hashlib import sha256
+    from models.rss_vnext.native_rig_materialized_binding_v1 import (
+        load_native_rig_inputs_v1, SCHEMA as RIG_SCHEMA, ADMISSION as RIG_ADMISSION,
+    )
+    from models.rss_vnext.native_codec_materialized_binding_v1 import (
+        load_native_codec_inputs_v1, bind_materialized_native_codec_batch_v1,
+        SCHEMA as CODEC_SCHEMA, ADMISSION as CODEC_ADMISSION,
+    )
+    from models.rss_vnext.training_engine import architecture_digest,axis_teacher_sequence_sha256_v6
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+    cfg=replace(RSSvNextConfig.tiny_for_test(),component_signed_field_enabled=True,
+                skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
+    model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim)).eval()
+    rig,rr=measure_native_rig_v1(**fixture())
+    v=np.array([[0,0,0],[.2,0,0],[0,.2,0]],np.float32)
+    f=np.array([[0,1,2]],np.int64)
+    b=np.array([[.25,.25,.5]],np.float32)
+    surface=dict(vertices=v,faces=f,face_layer_ids=np.array([-1],np.int64),
+        face_component_ids=np.array([0],np.int64),sample_face_ids=np.array([0],np.int64),
+        sample_barycentric=b,sample_xyz=(v[f]*b[:,:,None]).sum(1),
+        slr_numeric_known=np.array([False]),trainer_mask=np.array([False]),
+        native_vertex_skin_numeric_known=np.ones(3,bool),
+        native_palette_nodes=np.array([30,10,20],np.int64),
+        native_skin_palette_order=np.array([[.2,.8,0],[.6,.4,0],[1,0,0]],np.float32))
+    sr=dict(schema="BUSTED.NativeSurfaceTeacherMaterialization.v1",
+        skin_state="NUMERIC_READY_AXIS_ORDER_HOLD",teacher_admission=False,model_batch_bound=False)
+    def save(name,filename,arrays,report):
+        folder=tmp_path/name;folder.mkdir();archive=folder/filename
+        np.savez_compressed(archive,**arrays)
+        report=dict(report,native_receipt_sha256="b"*64,source_asset_sha256="c"*64,
+            frame={"canonical_from_reference_yup":np.eye(4).tolist()},
+            targets_sha256=sha256(archive.read_bytes()).hexdigest())
+        raw=json.dumps(report).encode();(folder/"REPORT.json").write_bytes(raw)
+        return folder,sha256(raw).hexdigest(),report["targets_sha256"]
+    rd,rh,ra=save("rig","NATIVE_RIG_TARGETS.npz",rig,rr)
+    common=dict(dataset_manifest_sha256="a"*64,source_asset_sha256="c"*64,
+        source_qualification_key="synthetic",architecture_sha256=architecture_digest(cfg),
+        source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+        native_receipt_sha256="b"*64)
+    rrow=dict(common,schema=RIG_SCHEMA,admission_status=RIG_ADMISSION,
+        native_joint_frame_prefix_independently_verified=True,
+        source_rig_as_encoder_input=False,rig_report_sha256=rh,rig_targets_sha256=ra)
+    rargs=dict(model=model,rig_directory=rd,review_key="rig",manifest_sha256="a"*64,
+        source_asset_sha256="c"*64,source_qualification_key="synthetic")
+    with pytest.raises(ValueError,match="REVIEW_REQUIRED"):
+        load_native_rig_inputs_v1(registry={},**rargs)
+    inputs=load_native_rig_inputs_v1(registry={"rig":rrow},**rargs)
+    assert inputs.native_node_ids==(10,20,30)
+    # Independent rig input exists even before a surface archive is produced.
+    sd,sh,sa=save("surface","NATIVE_SURFACE_TARGETS.npz",surface,sr)
+    schema=cfg.semantic_role_schema()
+    crow=dict(common,schema=CODEC_SCHEMA,admission_status=CODEC_ADMISSION,
+        canonical_frame_sha256=inputs.canonical_frame_sha256,
+        axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(inputs.sequence),
+        native_skin_full_coverage_independently_verified=True,
+        source_slr_namespace_independently_verified=True,
+        role_schema_id=schema.schema_id,role_names=list(schema.roles),
+        source_geometry_as_encoder_input=False,
+        surface_report_sha256=sh,surface_targets_sha256=sa,layer_namespace_sha256="d"*64)
+    args=dict(model=model,rig=inputs,surface_directory=sd,review_key="codec",manifest_sha256="a"*64)
+    with pytest.raises(ValueError,match="REVIEW_REQUIRED"):
+        load_native_codec_inputs_v1(registry={},**args)
+    bound=load_native_codec_inputs_v1(registry={"codec":crow},**args)
+    assert bound.witness.face_layer_ids.tolist()==[-1]
+    torch.testing.assert_close(bound.weights[0],torch.tensor([[.8,0,.2],[.4,0,.6],[0,0,1.]]))
+    _,cam=target_canonical_and_six_cameras_v1(1)
+    with torch.no_grad():
+        state=model.encode_generated_multiview(torch.rand(1,2,4,16,16),None,
+            generated_rgba=torch.rand(1,6,4,16,16),generated_cameras=cam,
+            generated_normals=torch.zeros(1,6,3,16,16),
+            generation_checkpoint_sha256="e"*64,source_binding_sha256="f"*64)
+    batch=bind_materialized_native_codec_batch_v1(model=model,state=state,inputs=bound,
+        source_binding_sha256="f"*64,admission_key="codec")
+    assert batch.topology_teacher_tokens is None
+    assert batch.native_face_witness is bound.witness
+    assert torch.equal(batch.source_dense_weights,bound.weights)
+    with (rd/"NATIVE_RIG_TARGETS.npz").open("ab") as fh:fh.write(b"drift")
+    with pytest.raises(ValueError,match="ARCHIVE_DRIFT"):
+        load_native_rig_inputs_v1(registry={"rig":rrow},**rargs)
+    with (sd/"NATIVE_SURFACE_TARGETS.npz").open("ab") as fh:fh.write(b"drift")
+    with pytest.raises(ValueError,match="ARCHIVE_DRIFT"):
+        load_native_codec_inputs_v1(registry={"codec":crow},**args)

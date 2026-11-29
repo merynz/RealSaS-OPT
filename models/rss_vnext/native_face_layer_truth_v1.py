@@ -49,12 +49,18 @@ class NativeFaceLayerSamplesV1:
         })
         return sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
-    def replay(self) -> tuple[Tensor,Tensor,Tensor]:
+    def replay(self, *, require_layer_partition: bool = True) -> tuple[Tensor,Tensor,Tensor]:
         """Exact source XYZ and native layer/component targets by face address.
 
-        Verifies native faces cannot mix layers/components on shared indexed
-        vertices; disconnected shells with identical XYZ remain distinct.
+        Strict mode requires both layer and component partitions. Geometry-only
+        replay allows UNKNOWN (-1) and mixed layer labels, but retains exact
+        component partition, vertex coverage and barycentric checks. Neither
+        mode grants admission; consumers must verify external receipts.
         """
+        # Skin-only queries need indexed geometry, not a complete SLR label.
+        # The default remains strict for layered TESSA consumers.
+        if type(require_layer_partition) is not bool:
+            raise ValueError("RSS_VNEXT_NATIVE_FACE_LAYER_POLICY")
         v,f,l,c,ids,b = (
             self.vertices,self.faces,self.face_layer_ids,
             self.face_component_ids,self.sample_face_ids,
@@ -72,7 +78,7 @@ class NativeFaceLayerSamplesV1:
             or not bool(torch.isfinite(v).all())
             or not bool(torch.isfinite(b).all())
             or bool((f<0).any()) or int(f.max())>=len(v)
-            or bool((l<0).any()) or bool((c<0).any())
+            or bool((l< (0 if require_layer_partition else -1)).any()) or bool((c<0).any())
             or bool((ids<0).any()) or int(ids.max())>=len(f)
             or bool((b < -1.e-7).any()) or bool((b > 1+1.e-7).any())
             or not bool(torch.allclose(
@@ -99,9 +105,9 @@ class NativeFaceLayerSamplesV1:
             expanded=values.repeat_interleave(3)
             lo.scatter_reduce_(0,flat,expanded,reduce="amin",include_self=True)
             hi.scatter_reduce_(0,flat,expanded,reduce="amax",include_self=True)
-        present=max_layer>=0
+        present=max_comp>=0  # geometry coverage is independent of UNKNOWN SLR
         if (not bool(present.all())
-            or not bool(torch.equal(min_layer,max_layer))
+            or (require_layer_partition and not bool(torch.equal(min_layer,max_layer)))
             or not bool(torch.equal(min_comp,max_comp))):
             raise ValueError("RSS_VNEXT_NATIVE_FACE_CROSS_LAYER_OR_COMPONENT")
         tri=v[f[ids]]

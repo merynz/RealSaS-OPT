@@ -257,6 +257,7 @@ def evaluate_surface_self_contacts_v1(
     project: bool = False,
     edge_query=None,
     triangle_query=None,
+    candidate_query=None,
 ) -> SurfaceSelfContactStatsV1:
     """One deterministic broadphase/narrowphase/XPBD contact iteration.
 
@@ -265,9 +266,16 @@ def evaluate_surface_self_contacts_v1(
     """
     if thickness<=0.:
         return SurfaceSelfContactStatsV1(0,0,0.)
-    point_pairs,edge_pairs=_pairs(
-        positions,topology,thickness,cell_size,max_pairs,max_cells,
-    )
+    # An opt-in snapshot BVH returns only spatially overlapping AABBs
+    # within thickness at the beginning of the iteration. Newly created
+    # contacts are caught by later iterations and final residual replay.
+    # This is not the original grid's projection candidate set.
+    if candidate_query is None:
+        point_pairs,edge_pairs=_pairs(
+            positions,topology,thickness,cell_size,max_pairs,max_cells,
+        )
+    else:
+        point_pairs,edge_pairs=candidate_query(positions,thickness,max_pairs)
     max_penetration=0.
     projections=0
     alpha=compliance/(step_seconds*step_seconds)

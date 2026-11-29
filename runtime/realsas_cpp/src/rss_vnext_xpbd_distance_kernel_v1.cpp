@@ -209,3 +209,4 @@ extern "C" RSS_EXPORT int rss_xpbd_closest_edges_v1(
 }
 
 #include "rss_vnext_xpbd_closest_triangle_v1.inc"
+#include "rss_vnext_xpbd_snapshot_bvh_v1.inc"

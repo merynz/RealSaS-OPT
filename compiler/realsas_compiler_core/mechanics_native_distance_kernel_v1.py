@@ -22,8 +22,19 @@ class NativeDistanceRowsV1:
     coefficients: np.ndarray
 
 
+@dataclass(frozen=True,eq=False)
+class NativeSnapshotTopologyV1:
+    vertex_ids: tuple[str,...]
+    faces: np.ndarray
+    edges: np.ndarray
+    offsets: np.ndarray
+    neighbors: np.ndarray
+
+
 class NativeDistanceKernelV1:
-    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False,enable_edge_contact=False,enable_triangle_contact=False):
+    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False,enable_edge_contact=False,enable_triangle_contact=False,enable_snapshot_bvh=False):
+        if type(enable_snapshot_bvh) is not bool:
+            raise QualificationError("XPBD_NATIVE_BVH_POLICY_DOMAIN")
         if type(enable_triangle_contact) is not bool:
             raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_POLICY_DOMAIN")
         if type(enable_edge_contact) is not bool:
@@ -77,6 +88,80 @@ class NativeDistanceKernelV1:
                 raise QualificationError("XPBD_NATIVE_TRIANGLE_CONTACT_ABI_DRIFT") from exc
             self._closest_triangle.argtypes=[_D,_D]
             self._closest_triangle.restype=ct.c_int
+
+        self._snapshot_bvh=None
+        if enable_snapshot_bvh:
+            try:self._snapshot_bvh=self._lib.rss_xpbd_snapshot_bvh_v1
+            except AttributeError as exc:
+                raise QualificationError("XPBD_NATIVE_BVH_ABI_DRIFT") from exc
+            size=ct.c_size_t
+            self._snapshot_bvh.argtypes=[_D,size,_I,size,_I,size,_I,_I,size,ct.c_double,
+                _I,size,ct.POINTER(size),ct.POINTER(size)]
+            self._snapshot_bvh.restype=ct.c_int
+
+    @property
+    def snapshot_bvh_enabled(self):
+        return self._snapshot_bvh is not None
+
+    @staticmethod
+    def prepare_snapshot_topology(vertex_ids,topology):
+        ids=tuple(sorted(vertex_ids))
+        if not 1<=len(ids)<=65536 or len(set(ids))!=len(ids):
+            raise QualificationError("XPBD_NATIVE_BVH_VERTEX_DOMAIN")
+        address={j:i for i,j in enumerate(ids)}
+        if len(topology.faces)>262144 or len(topology.edges)>262144:
+            raise QualificationError("XPBD_NATIVE_BVH_TOPOLOGY_RESOURCE_BOUND")
+        def immutable(v,shape):
+            a=np.asarray(v,dtype=np.int64).reshape(shape)
+            return np.frombuffer(a.tobytes(),dtype=np.int64).reshape(shape)
+        try:
+            faces=immutable([[address[j] for j in f] for f in topology.faces],(-1,3))
+            edges=immutable([[address[j] for j in e] for e in topology.edges],(-1,2))
+            neighbors=[];offsets=[0]
+            for j in ids:
+                neighbors.extend(sorted(address[k] for k in topology.one_ring.get(j,())))
+                if len(neighbors)>2000000:
+                    raise QualificationError("XPBD_NATIVE_BVH_TOPOLOGY_RESOURCE_BOUND")
+                offsets.append(len(neighbors))
+        except KeyError as exc:
+            raise QualificationError("XPBD_NATIVE_BVH_TOPOLOGY_DOMAIN") from exc
+        return NativeSnapshotTopologyV1(ids,faces,edges,immutable(offsets,(-1,)),immutable(neighbors,(-1,)))
+
+    def snapshot_pairs(self,positions,rows,*,thickness,max_pairs):
+        if self._snapshot_bvh is None:
+            raise QualificationError("XPBD_NATIVE_BVH_NOT_ENABLED")
+        if (type(rows) is not NativeSnapshotTopologyV1 or set(positions)!=set(rows.vertex_ids)
+            or type(max_pairs) is not int or not 1<=max_pairs<=32768
+            or type(thickness) not in (float,int) or not np.isfinite(thickness) or thickness<=0.):
+            raise QualificationError("XPBD_NATIVE_BVH_BUFFER_DOMAIN")
+        xyz=np.asarray([positions[j] for j in rows.vertex_ids],dtype=np.float64,order="C")
+        n=len(rows.vertex_ids)
+        def valid(a,shape):
+            return type(a) is np.ndarray and a.dtype==np.int64 and a.shape==shape and a.flags.c_contiguous and a.flags.aligned
+        if (xyz.shape!=(n,3) or not valid(rows.faces,(len(rows.faces),3))
+            or not valid(rows.edges,(len(rows.edges),2)) or not valid(rows.offsets,(n+1,))
+            or not valid(rows.neighbors,(len(rows.neighbors),))):
+            raise QualificationError("XPBD_NATIVE_BVH_BUFFER_DOMAIN")
+        output=np.empty((max_pairs,3),dtype=np.int64);count=ct.c_size_t();visits=ct.c_size_t()
+        ptr=lambda a:a.ctypes.data_as(_I)
+        status=self._snapshot_bvh(xyz.ctypes.data_as(_D),n,ptr(rows.faces),len(rows.faces),
+            ptr(rows.edges),len(rows.edges),ptr(rows.offsets),ptr(rows.neighbors),len(rows.neighbors),
+            thickness,ptr(output),max_pairs,ct.byref(count),ct.byref(visits))
+        if status:
+            raise QualificationError({1:"XPBD_NATIVE_BVH_BUFFER_DOMAIN",
+                2:"XPBD_SELF_CONTACT_CANDIDATE_RESOURCE_BOUND",
+                3:"XPBD_NATIVE_BVH_WORK_RESOURCE_BOUND",4:"XPBD_NATIVE_BVH_INTERNAL_FAILURE",
+                5:"XPBD_SELF_CONTACT_DEGENERATE_MOVING_FACE"}.get(status,"XPBD_NATIVE_BVH_UNKNOWN_STATUS"))
+        if count.value>max_pairs or visits.value>8000000:
+            raise QualificationError("XPBD_NATIVE_BVH_OUTPUT_DOMAIN")
+        vt=[];ee=[]
+        for kind,a,b in output[:count.value]:
+            if kind==0 and 0<=a<n and 0<=b<len(rows.faces):vt.append((rows.vertex_ids[a],int(b)))
+            elif kind==1 and 0<=a<b<len(rows.edges):ee.append((int(a),int(b)))
+            else:raise QualificationError("XPBD_NATIVE_BVH_OUTPUT_DOMAIN")
+        if len(set(vt))!=len(vt) or len(set(ee))!=len(ee):
+            raise QualificationError("XPBD_NATIVE_BVH_DUPLICATE_PAIR")
+        return sorted(vt),sorted(ee),visits.value
 
     @property
     def triangle_contact_enabled(self):

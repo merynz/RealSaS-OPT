@@ -121,3 +121,29 @@ problem. No separate neural rig model and no new mechanical taxonomy.
   First97; SLR/render objectives in the same production training path;
   generated mesh/rig/skin behavior losses, attachment and Compiler parity.
   Signed teacher construction and SLR unknown labels remain separate work.
+
+
+## Coordinate vocabulary and native bind/pose review
+- Keep IRIS canonical geometry and camera coordinates unchanged. Explicit
+  hybrid-only EXTENDED_5_4_320_CANDIDATE_V1 widens the AXIS coordinate
+  vocabulary to [-1.25,1.25], 320 bins (step <= old 2/255). This is an
+  experimental profile, not a corpus-wide selected default. No clipping,
+  no per-actor coordinate ABI, no old weight-shape migration. Legacy
+  UNIT_256_V1 remains default, with old architecture digest and inference
+  config migration. Model-side socket/hem heads use the same AXIS range.
+  Legacy Compiler attachment readouts/native attachment courts are not
+  admitted for the extended profile; scoped candidate evidence export
+  explicitly refuses production packaging. Need full corpus census and
+  production ABI migration before enabling it there.
+- Nonuniform world bind matrices do not establish nonrigid relative motion.
+  Native rigid bind review compares actual source affine replay, per-influence
+  rigid replay, common-rest affine and common-rest rigid LBS independently.
+  Inverse-bind point disagreement and relative affine motion are different
+  mechanisms. Preserve original matrices and posed targets; never silently
+  project a real source pose into an SE(3) teacher. Supports skinned,
+  non-morph source primitives only; other cases HOLD. No arbitrary quality
+  threshold or additional neural affine head was selected.
+- Regressions use synthetic address, affine and inverse-bind cases. Real
+  corpus numeric diagnostics remain private; full pose and source
+  qualification, FSQ training, generated-view conditioning, and product
+  joint trainer are not claimed here.

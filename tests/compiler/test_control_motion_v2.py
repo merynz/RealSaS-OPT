@@ -612,6 +612,73 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
         compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
             request={**roll_request,"foot_orientation_plan":foot_plan},mesh=sole_mesh,skin=sole_skin)
 
+    # Add an actual torso and arm subtree, including unedited elbow
+    # descendants. The existing sole roll and skin courts still execute.
+    from compiler.realsas_compiler_core.motion_walk_upper_body_v1 import POLICY as UPPER_POLICY
+    upper_joints=[];upper_frames=[];upper_controls=[]
+    for jid,parent,point in (("spine","J0",(0.,.25,0.)),
+        ("L:shoulder","spine",(-.25,.5,0.)),("R:shoulder","spine",(.25,.5,0.)),
+        ("L:elbow","L:shoulder",(-.25,.25,0.)),("R:elbow","R:shoulder",(.25,.25,0.))):
+        cid="C:"+jid;pc="C0" if parent=="J0" else "C:"+parent
+        upper_joints.append(CanonicalDeformJointIRV2(jid,point,parent,"PJ:"+jid))
+        upper_frames.append(CanonicalJointFrameIRV2(jid,frame.basis,("RX","RY","RZ")))
+        upper_controls.append(CanonicalRigControlIRV2(cid,"FK",(jid,),pc,point,"PC:"+jid))
+    upper_rig=replace(rig,joints=rig.joints+tuple(upper_joints),
+        local_frames=rig.local_frames+tuple(upper_frames),controls=rig.controls+tuple(upper_controls))
+    upper_mech=_mechanics(upper_rig)
+    upper_seed=mint_canonical_motion_v2(qualify_control_motion_v1(_proposal(upper_rig,upper_mech),
+        rig=upper_rig,mechanics=upper_mech))
+    upper_vids=("UV0","UV1","UV2")
+    upper_points=((-0.1,.35,.02),(-.22,.45,.04),(-.27,.32,.06))
+    upper_mesh=replace(sole_mesh,vertices=sole_mesh.vertices+tuple(replace(fixture.mesh.vertices[0],
+        canonical_mesh_vertex_id=v,source_candidate_vertex_id=v,P=p)
+        for v,p in zip(upper_vids,upper_points)),faces=sole_mesh.faces+(upper_vids,),
+        edges=sole_mesh.edges+((upper_vids[0],upper_vids[1]),(upper_vids[1],upper_vids[2]),(upper_vids[0],upper_vids[2])))
+    upper_skin=replace(sole_skin,rows=sole_skin.rows+tuple(CanonicalSkinRowIRV2(v,
+        (("spine",1.-w),("L:shoulder",w)),v) for v,w in zip(upper_vids,(.1,.5,.8))))
+    upper_plan={"policy":UPPER_POLICY,"torso_control_id":"C:spine",
+        "arm_control_ids":["C:L:shoulder","C:R:shoulder"],"torso_yaw_rad":.15,"arm_swing_rad":.3,
+        "maximum_key_rotation_step_rad":.2,"maximum_profile_error_rad":.01}
+    lower_only,lower_clip=compile_procedural_walk_v1(upper_seed,rig=upper_rig,mechanics=upper_mech,
+        request=roll_request,mesh=upper_mesh,skin=upper_skin)
+    upper,upper_clip=compile_procedural_walk_v1(upper_seed,rig=upper_rig,mechanics=upper_mech,
+        request={**roll_request,"upper_body_plan":upper_plan},mesh=upper_mesh,skin=upper_skin)
+    upper_report=upper.metadata["procedural_walk_report"]
+    counter=upper_report["upper_body_counter_motion_report"]
+    assert counter["materialized_default_control_tracks"]==["C:spine","C:L:shoulder","C:R:shoulder"]
+    assert counter["maximum_protected_position_drift"]<=1e-6
+    assert counter["maximum_protected_rotation_drift"]<=1e-6
+    assert counter["maximum_segment_length_drift"]<=1e-6
+    assert counter["maximum_sampled_profile_error_rad"]<=.01
+    assert upper_report["ground_contact_gate_report"]["sampled_sole_pivot_pass"]
+    assert upper_report["deformation_gate_report"]["status"]=="PASS_EXPLICIT_SAMPLED_DEFORMATION_LIMITS"
+    for t in (0.,.125,.25,.5,.75,1.):
+        before=solve_motion_pose_v2(lower_clip,rig=upper_rig,mechanics=upper_mech,time_seconds=t)
+        after=solve_motion_pose_v2(upper_clip,rig=upper_rig,mechanics=upper_mech,time_seconds=t)
+        a={j.canonical_joint_id:j for j in before.joints};b={j.canonical_joint_id:j for j in after.joints}
+        phase=np.sin(2.*np.pi*t)
+        for jid in counter["protected_joint_ids"]:
+            np.testing.assert_allclose(b[jid].solved_P,a[jid].solved_P,atol=1e-8)
+            np.testing.assert_allclose(b[jid].rotation_basis,a[jid].rotation_basis,atol=1e-8)
+        for jid,parent,axis in (("spine","J0",[0.,-.15,0.]),
+            ("L:shoulder","spine",[.3,0.,0.]),("R:shoulder","spine",[-.3,0.,0.])):
+            local=np.asarray(b[parent].rotation_basis).T@np.asarray(b[jid].rotation_basis)
+            np.testing.assert_allclose(local,Rotation.from_rotvec(np.asarray(axis)*phase).as_matrix(),atol=1e-8)
+        if t==.25:
+            assert np.linalg.norm(np.asarray(b["L:elbow"].solved_P)-a["L:elbow"].solved_P)>.01
+            p0=np.asarray(deform_mesh_lbs_v1(upper_mesh,upper_rig,upper_skin,before).positions)
+            p1=np.asarray(deform_mesh_lbs_v1(upper_mesh,upper_rig,upper_skin,after).positions)
+            np.testing.assert_allclose(p0[:6],p1[:6],atol=1e-8)
+            assert np.max(np.linalg.norm(p0[6:]-p1[6:],axis=1))>.01
+    with pytest.raises(QualificationError,match="UPPER_BODY_ARM_FOOT_SIDE_ORDER_DOMAIN"):
+        compile_procedural_walk_v1(upper_seed,rig=upper_rig,mechanics=upper_mech,
+            request={**roll_request,"upper_body_plan":{**upper_plan,"arm_control_ids":list(reversed(upper_plan["arm_control_ids"]))}},
+            mesh=upper_mesh,skin=upper_skin)
+    with pytest.raises(QualificationError,match="UPPER_BODY_KEY_ROTATION_STEP_BOUND"):
+        compile_procedural_walk_v1(upper_seed,rig=upper_rig,mechanics=upper_mech,
+            request={**roll_request,"upper_body_plan":{**upper_plan,"maximum_key_rotation_step_rad":1e-6}},
+            mesh=upper_mesh,skin=upper_skin)
+
     adapt_selected,_=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
         request={**actual_request,"root_height_plan":adaptive_height},mesh=mesh,skin=skin)
     selection=adapt_selected.metadata["deformation_optimization_report"]

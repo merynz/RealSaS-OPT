@@ -138,7 +138,9 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
         selected_faces=int(selected.sum()),unselected_faces=int((~selected).sum()),
         indexed_shells=report["native_shells"],rows=rows,
         teacher_admission=False,model_batch_bound=False,
-        review_candidate=dict(native_face_ids=scope["native_face_ids"].tolist(),
+        review_candidate=dict(native_receipt_sha256=sha(actor/"RECEIPT.json"),
+            native_face_ids=scope["native_face_ids"].tolist(),
+            working_face_indices=mapped.tolist(),
             face_scope_ids=scope["scope_candidate"].tolist(),scope_ids=list(range(len(kinds))),
             scope_kind=kinds,canonical_from_reference_yup=frame["canonical_from_reference_yup"],
-            inventory_complete=False),working_faces=mapped)
+            inventory_complete=False))

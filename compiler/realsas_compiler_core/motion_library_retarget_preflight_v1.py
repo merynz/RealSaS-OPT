@@ -146,6 +146,7 @@ def preflight_motion_library_for_humanoid_v1(
                     loop=binding["loop"],
                     twist_distribution=binding.get("twist_distribution"),
                     control_frame_policy=binding.get("control_frame_policy"),
+                    segment_proportion_policy=binding.get("segment_proportion_policy"),
                 )
                 if semantic_report is not None:
                     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={

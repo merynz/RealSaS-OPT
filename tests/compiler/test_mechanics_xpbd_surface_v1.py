@@ -518,3 +518,38 @@ def test_indexed_independent_particle_phases_match_scalar_with_state_replay(thic
         state=batch.state
     with pytest.raises(ValueError):
         prepared.dynamic_mass_column.setflags(write=True)
+
+
+def test_indexed_constraint_kernels_keep_order_and_exact_addressed_state(monkeypatch):
+    from compiler.realsas_compiler_core import mechanics_xpbd_surface_v1 as surface
+    parents,domain,policy,primary=_setup(gravity_xyz=(.1,-.3,.2),
+        stretch_compliance=.0001,bend_compliance=.0003,area_compliance=.0002,
+        self_collision_thickness=.005)
+    prepared=surface.prepare_xpbd_surface_v1(domain,policy)
+    assert tuple(tuple(domain.vertex_ids[i] for i in f) for f in prepared.indexed_faces)==domain.selected_faces
+    calls=[]
+    pair=surface._distance_pair
+    area=surface._triangle_xpbd
+    def spy_pair(pos,a,b,*args,**kw):
+        calls.append(("pair",isinstance(pos,np.ndarray),a,b))
+        return pair(pos,a,b,*args,**kw)
+    def spy_area(pos,f,*args,**kw):
+        calls.append(("area",isinstance(pos,np.ndarray),tuple(f)))
+        return area(pos,f,*args,**kw)
+    monkeypatch.setattr(surface,"_distance_pair",spy_pair)
+    monkeypatch.setattr(surface,"_triangle_xpbd",spy_area)
+    state=_simulate(parents,domain,policy,primary).state
+    for dt in (1./120.,1./60.,1./30.):
+        calls.clear()
+        reference=_simulate(parents,domain,policy,primary,previous_state=state,dt_seconds=dt,
+            prepared=prepared,_reference_particle_scan=True)
+        reference_calls=list(calls);calls.clear()
+        indexed=_simulate(parents,domain,policy,primary,previous_state=state,dt_seconds=dt,
+            prepared=prepared)
+        assert indexed==reference
+        assert calls and all(row[1] for row in calls)
+        def decode(row):
+            return (row[0],False,*((domain.vertex_ids[row[2]],domain.vertex_ids[row[3]])
+                if row[0]=="pair" else (tuple(domain.vertex_ids[i] for i in row[2]),)))
+        assert [decode(row) for row in calls]==reference_calls
+        state=indexed.state

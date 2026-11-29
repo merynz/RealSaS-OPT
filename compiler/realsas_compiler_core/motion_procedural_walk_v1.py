@@ -32,7 +32,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     required={"policy","clip_id","display_name","root_control_id","legs","forward","up",
               "stride_distance","swing_height","duration_seconds","interval_count",
               "position_tolerance","maximum_rotation_correction_rad"}
-    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan","deformation_gate","deformation_optimization","foot_orientation_plan","ground_contact_gate"} or request["policy"]!=POLICY:
+    if not isinstance(request,Mapping) or not required<=set(request) or set(request)-required-{"root_height_plan","knee_plane_plan","deformation_gate","deformation_optimization","foot_orientation_plan","ground_contact_gate","sole_roll_plan"} or request["policy"]!=POLICY:
         fail("REQUEST_DOMAIN")
     if any(type(request[k]) is not str or not request[k].strip() for k in ("clip_id","display_name","root_control_id")):
         fail("REQUEST_DOMAIN")
@@ -58,6 +58,8 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     forward=axis("forward");up=axis("up")
     if abs(forward@up)>1e-8:fail("AXIS_DOMAIN")
     if rig.constraints:fail("CONSTRAINED_RIG_UNSUPPORTED")
+    if "sole_roll_plan" in request and not {"foot_orientation_plan","ground_contact_gate","root_height_plan","knee_plane_plan"}<=set(request):
+        fail("SOLE_ROLL_REQUIRED_PLANS")
     if "ground_contact_gate" in request and (mesh is None or skin is None):
         fail("GROUND_GATE_CANONICAL_MESH_SKIN_REQUIRED")
     if "deformation_gate" in request and (mesh is None or skin is None):
@@ -140,6 +142,14 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
             height=16.*u*u*(1.-u)*(1.-u)
             points.append(tuple(map(float,start+forward*stride*travel+up*lift*height)))
         targets.append({"joint_id":foot,"world_positions":points})
+    sole_roll_state=sole_roll_pivot=sole_roll_report=None
+    if "sole_roll_plan" in request:
+        from .walk_sole_roll_v1 import plan_sole_roll_v1
+        paths,sole_roll_state,sole_roll_pivot,sole_roll_report=plan_sole_roll_v1(mesh=mesh,skin=skin,
+            rig=rig,mechanics=mechanics,seed_joints=by,feet=feet,forward=forward,up=up,
+            stride=stride,lift=lift,duration=duration,times=times,request=request["sole_roll_plan"],
+            ground_request=request["ground_contact_gate"])
+        for row,path in zip(targets,paths):row["world_positions"]=path
     root_height_report=None;root_drops=np.zeros(n+1,dtype=float)
     if "root_height_plan" in request:
         config=request["root_height_plan"]
@@ -217,7 +227,8 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
     if "foot_orientation_plan" in request:
         from .motion_walk_foot_orientation_v1 import apply_walk_foot_orientation_v1
         corrected=apply_walk_foot_orientation_v1(corrected,seed=seed,rig=rig,mechanics=mechanics,
-            feet=feet,forward=forward,up=up,request=request["foot_orientation_plan"])
+            feet=feet,forward=forward,up=up,request=request["foot_orientation_plan"],
+            sole_roll_state=sole_roll_state)
         foot_orientation_report=corrected.metadata["foot_orientation_report"]
     if knee_plane_report is not None:
         candidate=mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
@@ -247,6 +258,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         "dynamic_balance_proven":False,"continuous_contact_proven":False,
         "automatic_anatomical_mapping_performed":False,"loop_seam_proven":False}
     if foot_orientation_report is not None:report["foot_orientation_report"]=foot_orientation_report
+    if sole_roll_report is not None:report["sole_roll_plan_report"]=sole_roll_report
     if root_height_report is not None:report["root_height_report"]=root_height_report
     if knee_plane_report is not None:
         report["knee_plane_report"]=knee_plane_report
@@ -260,7 +272,8 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request,mesh=None,skin=None)
         from .motion_walk_ground_contact_v1 import evaluate_walk_ground_contact_v1
         evaluated=mint_canonical_motion_v2(qualify_control_motion_v1(corrected,rig=rig,mechanics=mechanics))
         report["ground_contact_gate_report"]=evaluate_walk_ground_contact_v1(evaluated,mesh=mesh,rig=rig,
-            skin=skin,mechanics=mechanics,up=up,request=request["ground_contact_gate"])
+            skin=skin,mechanics=mechanics,up=up,request=request["ground_contact_gate"],
+            sole_roll_pivot=sole_roll_pivot,sole_roll_report=sole_roll_report)
     report["report_sha256"]=content_sha256(report)
     corrected=seal_control_motion_proposal_v1(replace(corrected,metadata={
         **corrected.metadata,"procedural_walk_report":report}))
@@ -312,6 +325,7 @@ def _compile_deformation_optimized_walk(seed,*,rig,mechanics,request,mesh,skin):
         "MOTION_WALK_GROUND_SAMPLED_PENETRATION",
         "MOTION_WALK_GROUND_SAMPLED_STANCE_BOUND",
         "MOTION_WALK_GROUND_MID_SWING_CLEARANCE",
+        "MOTION_WALK_GROUND_SOLE_PIVOT_ERROR",
     )
     evidence=[];best=None
     for floor in floors:

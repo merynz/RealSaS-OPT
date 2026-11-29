@@ -850,6 +850,7 @@ def step_declared_xpbd_surface_v1(
             for i,j in enumerate(dynamic):pos[j]=particle_positions[i].copy()
     swept_candidates=0
     swept_interval_visits=0
+    swept_broadphase_visits=0
     for sub in range(steps):
         sweep_start={j:p.copy() for j,p in pos.items()} if policy.self_collision_swept_guard else None
         fraction=(sub+1)/steps
@@ -1045,6 +1046,7 @@ def step_declared_xpbd_surface_v1(
                 max_pairs=policy.max_self_collision_pairs)
             swept_candidates+=sweep.candidate_pairs
             swept_interval_visits+=sweep.interval_visits
+            swept_broadphase_visits+=sweep.broadphase_visits
         if batch_particles:
             gather()
             particle_velocity[:]=(particle_positions-particle_before)/h
@@ -1180,6 +1182,7 @@ def step_declared_xpbd_surface_v1(
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,
+                "self_contact_sweep_broadphase_visits":swept_broadphase_visits,
                 "self_contact_continuous_projection_performed":False,
                 "self_contact_internal_iteration_trajectory_certified":False}
                 if policy.self_collision_swept_guard else {}),

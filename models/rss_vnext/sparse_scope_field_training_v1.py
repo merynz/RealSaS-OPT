@@ -202,3 +202,40 @@ def sparse_scope_field_objective_v1(*, model, state, teacher, registry,
         unknown_kind_scopes=int((~known).sum()),signed_scopes=int((sign_counts>0).sum()),
         stop_supervised=stop_known,production_admitted=False)
     return losses,report
+
+
+def load_materialized_scope_teacher_v1(path,*,admission_key,registry,
+        manifest_sha256,source_asset_sha256,source_qualification_key,
+        source_binding_sha256,generation_checkpoint_sha256,tensor_digest,
+        device="cpu"):
+    """Read materialized teacher arrays only under independent archive authority.
+
+    The producer report is not an admission receipt. The registry must
+    independently bind both the exact archive bytes and all loss tensors.
+    No dtype coercion, mask promotion or scope count adaptation is performed.
+    """
+    from pathlib import Path
+    import hashlib
+    import numpy as np
+    row=registry.get(admission_key)
+    if not isinstance(row,Mapping):
+        raise ValueError("SPARSE_SCOPE_ARCHIVE_NOT_ADMITTED")
+    with Path(path).open("rb") as fh:
+        digest=hashlib.file_digest(fh,"sha256").hexdigest()
+        if row.get("targets_archive_sha256")!=digest:
+            raise ValueError("SPARSE_SCOPE_ARCHIVE_HASH_DRIFT")
+        fh.seek(0)
+        with np.load(fh,allow_pickle=False) as archive:
+            names=("query_xyz","scope_ids","scope_kind","query_rows","scope_rows","udf","sdf","sdf_mask")
+            if set(archive.files)!=set(names)|{"inventory_complete"}:
+                raise ValueError("SPARSE_SCOPE_ARCHIVE_SCHEMA")
+            complete=archive["inventory_complete"]
+            if complete.shape!=() or complete.dtype!=np.bool_:
+                raise ValueError("SPARSE_SCOPE_ARCHIVE_INVENTORY")
+            teacher=SparseScopeFieldTeacherV1(
+                **{k:torch.from_numpy(archive[k].copy()).to(device) for k in names},
+                inventory_complete=bool(complete),admission_key=admission_key)
+    return teacher.qualify(registry,manifest_sha256=manifest_sha256,
+        source_asset_sha256=source_asset_sha256,source_qualification_key=source_qualification_key,
+        source_binding_sha256=source_binding_sha256,
+        generation_checkpoint_sha256=generation_checkpoint_sha256,tensor_digest=tensor_digest)

@@ -865,16 +865,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # M* components AND the selected four-role SLR head. Retain the old
         # parameter layout for explicit legacy model configurations.
         component_socket=(cfg.attachment_face_conditioning_policy=="COMPONENT_SLR_V2")
+        axis_coords=dict(coord_bins=self.axis.config.coord_bins,coord_min=self.axis.config.coord_min,coord_max=self.axis.config.coord_max)
         self.anchor_face_correspondence = RSSvNextSocketFaceCorrespondenceHeadV1(
             field_width=h, axis_width=cfg.control_hidden_dim,
             region_slots=cfg.region_slots, hidden_width=cfg.relation_width,
             surface_role_schema_id=(cfg.semantic_role_schema_id if component_socket else None),
             surface_role_count=cfg.semantic_evidence_channels,
-            max_faces=131072 if component_socket else 32768,
+            max_faces=131072 if component_socket else 32768,**axis_coords,
         )
         self.open_pin_vertex = OpenPinVertexHeadV1(
             field_width=h, axis_width=cfg.control_hidden_dim,
-            hidden_width=cfg.relation_width,
+            hidden_width=cfg.relation_width,**axis_coords,
         )
         self.mira = RSSvNextSkinCoupler(cfg)
         self.humanoid_auxiliary_joint_owner = (

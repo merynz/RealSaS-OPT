@@ -44,3 +44,47 @@ def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, max
         "maximum_key_distance":norm.max(axis=1).tolist(),"lower_reach":lower.tolist(),"upper_reach":upper.tolist(),
         "piecewise_linear_reach_envelope_pass":True,"seed_root_height_preserved":drop==0.,
         "joint_limits_or_balance_proven":False}
+
+
+def plan_fixed_seed_knee_targets_v1(seed_leg, hip_path, foot_path, forward):
+    """One fixed knee pole from the seed, projected onto each hip-foot axis.
+
+    Fail closed at ambiguous straight/folded targets or pole singularities.
+    This determines joint centers, not twist, limits, balance or contact.
+    """
+    seed=np.asarray(seed_leg,dtype=float)
+    hips=np.asarray(hip_path,dtype=float)
+    feet=np.asarray(foot_path,dtype=float)
+    forward=np.asarray(forward,dtype=float)
+    if (seed.shape!=(3,3) or hips.ndim!=2 or hips.shape[1]!=3 or feet.shape!=hips.shape
+        or not 2<=len(hips)<=129 or forward.shape!=(3,)
+        or not all(np.isfinite(x).all() for x in (seed,hips,feet,forward))
+        or abs(np.linalg.norm(forward)-1.)>1e-8):
+        raise ValueError("WALK_KNEE_PLANE_DOMAIN")
+    L1,L2=np.linalg.norm(np.diff(seed,axis=0),axis=1)
+    rest_axis=seed[2]-seed[0];rest_distance=np.linalg.norm(rest_axis)
+    if min(L1,L2,rest_distance)<=1e-10:
+        raise ValueError("WALK_KNEE_SEED_DEGENERATE")
+    rest_axis/=rest_distance
+    pole=seed[1]-seed[0]
+    pole-=rest_axis*(pole@rest_axis)
+    fallback=np.linalg.norm(pole)<=1e-7*max(L1,L2)
+    if fallback:pole=forward-rest_axis*(forward@rest_axis)
+    if np.linalg.norm(pole)<=1e-9:
+        raise ValueError("WALK_KNEE_SEED_POLE_UNDEFINED")
+    pole/=np.linalg.norm(pole)
+    result=[]
+    for h,f in zip(hips,feet):
+        delta=f-h;distance=np.linalg.norm(delta)
+        if not abs(L1-L2)<distance<L1+L2:
+            raise ValueError("WALK_KNEE_TARGET_SINGULAR_OR_UNREACHABLE")
+        axis=delta/distance
+        p=pole-axis*(pole@axis);norm=np.linalg.norm(p)
+        if norm<=1e-7:
+            raise ValueError("WALK_KNEE_POLE_SINGULAR")
+        along=(L1*L1+distance*distance-L2*L2)/(2.*distance)
+        height2=L1*L1-along*along
+        if height2<=1e-20:
+            raise ValueError("WALK_KNEE_TARGET_SINGULAR_OR_UNREACHABLE")
+        result.append(h+along*axis+math.sqrt(height2)*p/norm)
+    return np.asarray(result),{"seed_pole":pole.tolist(),"forward_fallback":bool(fallback)}

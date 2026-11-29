@@ -552,6 +552,40 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
     actual_gate=gate_module.evaluate_motion_deformation_v1(actual_motion,mesh=mesh,rig=rig,
         skin=skin,mechanics=mech,request=actual_request["deformation_gate"])
     assert actual_gate["maximum_edge_relative_change"]==pytest.approx(min(passed,key=lambda r:r["score"])["score"][0])
+
+    from compiler.realsas_compiler_core.walk_adaptive_root_height_v1 import POLICY as ADAPTIVE_POLICY
+    adaptive_height={"policy":ADAPTIVE_POLICY,"maximum_drop":.15,"reach_margin":.09,
+        "maximum_vertical_speed":.5,"maximum_key_acceleration":5.}
+    adaptive,adaptive_motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request={**knee_request,"root_height_plan":adaptive_height,"foot_orientation_plan":foot_plan,
+            "ground_contact_gate":ground,"deformation_gate":actual_request["deformation_gate"]},
+        mesh=sole_mesh,skin=sole_skin)
+    adaptive_report=adaptive.metadata["procedural_walk_report"]
+    height_path=adaptive_report["root_height_report"]
+    drops=np.asarray(height_path["root_drop_by_key"])
+    assert np.ptp(drops)>1e-4
+    assert height_path["maximum_actual_drop"]<=height["uniform_root_drop"]+1e-8
+    assert height_path["maximum_vertical_speed"]<=.5+1e-8
+    assert height_path["maximum_key_acceleration"]<=5.+1e-8
+    assert adaptive_report["ground_contact_gate_report"]["maximum_mesh_penetration"]<=.006
+    assert adaptive_report["deformation_gate_report"]["status"]=="PASS_EXPLICIT_SAMPLED_DEFORMATION_LIMITS"
+    for t in (0.,.125,.25,.5,.75,.875,1.):
+        p={j.canonical_joint_id:j for j in solve_motion_pose_v2(adaptive_motion,
+            rig=rig,mechanics=mech,time_seconds=t).joints}
+        np.testing.assert_allclose(p["J0"].solved_P,
+            [0.,-np.interp(t,height_path["sample_times_seconds"],drops),.15*t],atol=1e-8)
+        for side,(name,x) in enumerate((("L",-.2),("R",.2))):
+            u=min(1.,max(0.,2.*t-side))
+            np.testing.assert_allclose(p[name+":foot"].solved_P,
+                [x,-.9+.05*16*u*u*(1-u)*(1-u),.15*u*u*(3.-2*u)],atol=.005)
+    adapt_selected,_=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request={**actual_request,"root_height_plan":adaptive_height},mesh=mesh,skin=skin)
+    selection=adapt_selected.metadata["deformation_optimization_report"]
+    assert selection["root_height_policy"]==ADAPTIVE_POLICY
+    assert selection["actual_drop_metric"]=="MAXIMUM_KEY_DROP"
+    assert selection["selected_actual_drop"]==pytest.approx(
+        adapt_selected.metadata["procedural_walk_report"]["root_height_report"]["maximum_actual_drop"])
+
     monkeypatch.setattr(gate_module,"evaluate_motion_deformation_v1",controlled_gate)
     search={**knee_request,"deformation_gate":{"policy":gate_module.POLICY},
         "deformation_optimization":{"policy":DEFORMATION_SEARCH_POLICY,
@@ -627,3 +661,30 @@ def test_uniform_root_drop_floor_keeps_original_reach_margin_and_limits():
     with pytest.raises(ValueError,match="WALK_REACH_DOMAIN"):
         plan_uniform_root_drop_v1(hips,feet,[[.5,.5],[.5,.5]],[0.,1.,0.],
             maximum_drop=.2,reach_margin=.05,minimum_drop=.3)
+
+
+def test_adaptive_root_drop_reach_and_temporal_bounds():
+    from compiler.realsas_compiler_core.walk_adaptive_root_height_v1 import plan_adaptive_root_drop_v1
+    hips=np.array([[[0.,.9,0.],[0.,1.1,0.],[0.,.9,0.]]]*2)
+    feet=np.zeros_like(hips)
+    config=dict(times=[0.,.5,1.],maximum_drop=.3,reach_margin=.05,
+        maximum_vertical_speed=.5,maximum_key_acceleration=2.)
+    result=plan_adaptive_root_drop_v1(hips,feet,[[.5,.5]]*2,[0.,1.,0.],**config)
+    np.testing.assert_allclose(result["root_drop_by_key"],[0.,.15,0.],atol=1e-8)
+    assert result["piecewise_linear_reach_envelope_pass"]
+    assert result["continuous_acceleration_or_balance_proven"] is False
+    slower=plan_adaptive_root_drop_v1(hips,feet,[[.5,.5]]*2,[0.,1.,0.],
+        **{**config,"maximum_vertical_speed":.1})
+    np.testing.assert_allclose(slower["root_drop_by_key"],[.10,.15,.10],atol=1e-8)
+    accel=plan_adaptive_root_drop_v1(hips,feet,[[.5,.5]]*2,[0.,1.,0.],
+        **{**config,"maximum_key_acceleration":.2})
+    assert accel["maximum_key_acceleration"]<=.2+1e-8
+    assert min(accel["root_drop_by_key"])>=.10
+    with pytest.raises(ValueError,match="TRAJECTORY_INFEASIBLE"):
+        steep=np.array([[[0.,1.3,0.],[0.,.7,0.],[0.,.7,0.]]]*2)
+        plan_adaptive_root_drop_v1(steep,np.zeros_like(steep),[[.8,.2]]*2,[0.,1.,0.],
+            **{**config,"maximum_drop":.5,"maximum_vertical_speed":.01,"reach_margin":0.})
+    with pytest.raises(ValueError,match="ANNULUS_INFEASIBLE"):
+        crossing=np.array([[[-.8,.1,0.],[.8,.1,0.],[.8,.1,0.]]]*2)
+        plan_adaptive_root_drop_v1(crossing,np.zeros_like(crossing),[[.8,.2]]*2,[0.,1.,0.],
+            **{**config,"maximum_drop":.05,"reach_margin":0.})

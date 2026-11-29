@@ -218,3 +218,36 @@ def test_canonical_crossfade_derives_editable_clip_and_replays_actual_pose():
     with pytest.raises(QualificationError,match="PARENT_OR_CLIP_DRIFT"):
         compile_control_crossfade_v1(left,replace(right,motion_lineage_hash="0"*64),
             rig=rig,mechanics=mechanics,request=req)
+
+
+def test_crossfade_root_alignment_preserves_incoming_displacement_and_bounds_offset():
+    from compiler.realsas_compiler_core.motion_canonical_crossfade_v1 import POLICY,compile_control_crossfade_v1
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    def motion(name,offset):
+        q=seal_control_motion_proposal_v1(replace(p,proposal_clip_id=name,
+            tracks=(replace(p.tracks[0],keys=tuple(replace(k,
+                translation=(k.translation[0]+offset,0.,0.)) for k in p.tracks[0].keys)),)))
+        return mint_canonical_motion_v2(qualify_control_motion_v1(q,rig=rig,mechanics=mechanics))
+    left=motion("outgoing",10.);right=motion("incoming",0.)
+    req=dict(policy=POLICY,clip_id="aligned-transition",display_name="Aligned transition",
+        left_start_seconds=0.,right_start_seconds=0.,duration_seconds=1.,
+        sample_times_seconds=[0.,.25,.5,.75,1.],position_tolerance=1e-7,
+        rotation_matrix_tolerance=1e-7,
+        root_alignment={"policy":"MATCH_ENTRY_ROOT_TRANSLATION_V1",
+            "root_control_id":"C0","maximum_offset":11.})
+    proposal,clip=compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request=req)
+    receipt=proposal.metadata["crossfade_report"]
+    assert receipt["root_alignment_performed"] is True
+    alignment=receipt["root_alignment_report"]
+    assert alignment["translation_offset"]==[10.,0.,0.]
+    assert alignment["entry_root_position_error"]<1e-8
+    assert alignment["maximum_sampled_rigid_translation_drift"]<1e-8
+    assert alignment["root_orientation_alignment_performed"] is False
+    for t in (0.,.125,.5,.875,1.):
+        pose=solve_motion_pose_v2(clip,rig=rig,mechanics=mechanics,time_seconds=t)
+        np.testing.assert_allclose(pose.joints[0].solved_P,[10.+2.*t,0.,0.],atol=1e-8)
+    assert right.control_tracks[0].keys[0].translation==(0.,0.,0.)
+    with pytest.raises(QualificationError,match="ROOT_ALIGNMENT_OFFSET_BOUND"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
+            request={**req,"root_alignment":{**req["root_alignment"],"maximum_offset":1.}})

@@ -116,3 +116,53 @@ extern "C" RSS_EXPORT int rss_xpbd_area_sweep_v1(
     }
     return 0;
 }
+
+
+// Optional particle phases: 0 prediction, 1 follow, 2 velocity update.
+// All arrays are invocation-local. Each dynamic row has a distinct address.
+// Caller must discard scratch on failure, as with the constraint sweeps.
+extern "C" RSS_EXPORT int rss_xpbd_particle_phase_v1(
+    int phase,double* xyz,std::size_t vertices,const std::int64_t* ids,
+    std::size_t count,double* before,double* velocity,const double* primary,
+    double* lambda,const double* mass,const double* denominator,
+    const double* gravity,double h,double damping,double alpha) noexcept {
+    if(phase<0||phase>2||!xyz||!ids||!before||!velocity||!primary||!lambda||
+        !mass||!denominator||!gravity||!vertices||vertices>65536||
+        !count||count>vertices||!std::isfinite(h)||h<=0.||
+        !std::isfinite(damping)||damping<0.||damping>1.||
+        !std::isfinite(alpha)||alpha<0.) return 1;
+    unsigned char seen[65536]={};
+    for(int k=0;k<3;++k) if(!std::isfinite(gravity[k])) return 1;
+    for(std::size_t i=0;i<count;++i) {
+        const auto j=ids[i];
+        if(j<0||static_cast<std::size_t>(j)>=vertices||seen[j]++) return 1;
+        if(!std::isfinite(mass[i])||mass[i]<=0.||
+            !std::isfinite(denominator[i])||denominator[i]<=0.||
+            denominator[i]!=mass[i]+alpha) return 1;
+        for(int k=0;k<3;++k) {
+            const auto q=3*i+k;
+            if(!std::isfinite(xyz[3*j+k])||
+                (phase==0&&!std::isfinite(velocity[q]))||
+                (phase==1&&(!std::isfinite(primary[q])||!std::isfinite(lambda[q])))||
+                (phase==2&&!std::isfinite(before[q]))) return 1;
+        }
+    }
+    for(std::size_t i=0;i<count;++i) for(int k=0;k<3;++k) {
+        const auto q=3*i+k;
+        double& p=xyz[3*ids[i]+k];
+        if(phase==0) {
+            before[q]=p;
+            p=(p+(h*damping)*velocity[q])+(h*h)*gravity[k];
+        } else if(phase==1) {
+            const double dl=-(p-primary[q]+alpha*lambda[q])/denominator[i];
+            p=p+mass[i]*dl;
+            lambda[q]+=dl;
+            if(!std::isfinite(lambda[q])) return 4;
+        } else {
+            velocity[q]=(p-before[q])/h;
+            if(!std::isfinite(velocity[q])) return 4;
+        }
+        if(!std::isfinite(p)) return 4;
+    }
+    return 0;
+}

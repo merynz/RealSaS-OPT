@@ -23,7 +23,9 @@ class NativeDistanceRowsV1:
 
 
 class NativeDistanceKernelV1:
-    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False):
+    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False,enable_edge_contact=False):
+        if type(enable_edge_contact) is not bool:
+            raise QualificationError("XPBD_NATIVE_EDGE_CONTACT_POLICY_DOMAIN")
         if type(enable_particles) is not bool:
             raise QualificationError("XPBD_NATIVE_PARTICLE_POLICY_DOMAIN")
         if type(enable_area) is not bool:
@@ -57,6 +59,32 @@ class NativeDistanceKernelV1:
             self._particles.argtypes=[ct.c_int,_D,ct.c_size_t,_I,ct.c_size_t,
                 _D,_D,_D,_D,_D,_D,_D,ct.c_double,ct.c_double,ct.c_double]
             self._particles.restype=ct.c_int
+
+        self._closest_edges=None
+        if enable_edge_contact:
+            try:self._closest_edges=self._lib.rss_xpbd_closest_edges_v1
+            except AttributeError as exc:
+                raise QualificationError("XPBD_NATIVE_EDGE_CONTACT_ABI_DRIFT") from exc
+            self._closest_edges.argtypes=[_D,_D]
+            self._closest_edges.restype=ct.c_int
+
+    @property
+    def edge_contact_enabled(self):
+        return self._closest_edges is not None
+
+    def closest_edges(self,a,b,c,d):
+        if self._closest_edges is None:
+            raise QualificationError("XPBD_NATIVE_EDGE_CONTACT_NOT_ENABLED")
+        points=np.asarray((a,b,c,d),dtype=np.float64,order="C")
+        if points.shape!=(4,3):
+            raise QualificationError("XPBD_NATIVE_EDGE_CONTACT_BUFFER_DOMAIN")
+        result=np.empty(8,dtype=np.float64)
+        status=self._closest_edges(points.ctypes.data_as(_D),result.ctypes.data_as(_D))
+        if status:
+            raise QualificationError({1:"XPBD_NATIVE_EDGE_CONTACT_BUFFER_DOMAIN",
+                2:"XPBD_SELF_CONTACT_COLLAPSED_EDGE",4:"XPBD_SELF_CONTACT_NONFINITE"}.get(status,
+                "XPBD_NATIVE_EDGE_CONTACT_UNKNOWN_STATUS"))
+        return result[:3].copy(),result[3:6].copy(),float(result[6]),float(result[7])
 
     @property
     def particles_enabled(self):

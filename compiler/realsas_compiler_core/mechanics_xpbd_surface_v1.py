@@ -930,6 +930,15 @@ def step_declared_xpbd_surface_v1(
             particle_velocity,particle_primary,lambda_follow,prepared.dynamic_mass_column,
             prepared.follow_denominator_column,gravity,h=h,damping=damping,alpha=prepared.follow_alpha)
         native_particle_calls+=1
+    native_edge_calls=0
+    native_edge_kernel=(prepared.native_distance[0] if batch_particles and steps
+        and prepared.native_distance is not None and prepared.native_distance[0].edge_contact_enabled else None)
+    def native_edge_query(*args):
+        nonlocal native_edge_calls
+        result=native_edge_kernel.closest_edges(*args)
+        native_edge_calls+=1
+        return result
+    edge_query_kw={"edge_query":native_edge_query} if native_edge_kernel is not None else {}
     native_distance_calls=0
     native_area_calls=0
     swept_candidates=0
@@ -1112,7 +1121,7 @@ def step_declared_xpbd_surface_v1(
                     step_seconds=h,
                     max_pairs=policy.max_self_collision_pairs,
                     max_cells=policy.max_self_collision_cells,
-                    lambdas=lambda_self,project=True,
+                    lambdas=lambda_self,project=True,**edge_query_kw,
                 )
                 self_contact_projections+=self_result.projections
                 self_contact_max_candidates=max(
@@ -1146,7 +1155,7 @@ def step_declared_xpbd_surface_v1(
                     diagnostic=evaluate_surface_self_contacts_v1(candidate,mass,self_topology,
                         thickness=policy.self_collision_thickness,cell_size=self_cell_size,
                         max_pairs=policy.max_self_collision_pairs,max_cells=policy.max_self_collision_cells,
-                        project=False)
+                        project=False,**edge_query_kw)
                     if diagnostic.maximum_penetration>policy.max_contact_penetration:
                         return False
                     if policy.self_collision_swept_recovery_body_mesh:
@@ -1255,7 +1264,7 @@ def step_declared_xpbd_surface_v1(
             cell_size=self_cell_size,
             max_pairs=policy.max_self_collision_pairs,
             max_cells=policy.max_self_collision_cells,
-            project=False,
+            project=False,**edge_query_kw,
         )
         self_max_penetration=self_diagnostic.maximum_penetration
         self_contact_max_candidates=max(
@@ -1349,6 +1358,7 @@ def step_declared_xpbd_surface_v1(
                 if native_area_calls else {}),
             **({"native_particle_phase_calls":native_particle_calls,"native_particle_bitwise_parity_claimed":False}
                 if native_particle_calls else {}),
+            **({"native_edge_closest_calls":native_edge_calls} if native_edge_calls else {}),
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,

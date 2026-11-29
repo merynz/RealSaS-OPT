@@ -87,6 +87,20 @@ def measured_e_objectives_v1(result):
             add("native_axis_prefix."+key,value)
     elif prefix_parts is not None:
         raise ValueError("RSS_VNEXT_E_NATIVE_PREFIX_EVIDENCE_DRIFT")
+    early=getattr(result,"native_mira_independent_loss",None)
+    early_parts=getattr(result,"native_mira_independent_parts",None)
+    if early is not None:
+        if (not isinstance(early_parts,dict)
+            or type(early_parts.get("qualified_point_count")) is not int
+            or early_parts["qualified_point_count"]<=0
+            or "live_mstar_skin_observation" in early_parts):
+            raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_INDEPENDENT_EVIDENCE")
+        add("native_mira_independent_loss",early)
+        for key in ("kl","l1","chain_kl","probe_deformation","native_authored_pose","native_semantic"):
+            if key in early_parts:
+                add("native_mira_independent."+key,early_parts[key])
+    elif early_parts is not None:
+        raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_INDEPENDENT_EVIDENCE")
     native=getattr(result,"product_native_r3_parts",None) or {}
     for key in ("native_authored_pose","native_semantic","native_component_part",
                 "chain_kl","probe_deformation","live_mstar_observation_coverage",

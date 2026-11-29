@@ -302,6 +302,8 @@ class RSSvNextStructuralTrainingBatch:
     # Independent native JOINT/FRAME scaffold; never a full FSQ program.
     native_axis_prefix_sequence: AXISSequenceV6 | None = None
     native_axis_prefix_admission_key: str = ""
+    native_mira_final_sequence: AXISSequenceV6 | None = None
+    native_mira_field_teacher: object | None = None
 
 
 @dataclass(frozen=True)
@@ -432,6 +434,8 @@ class RSSvNextTrainingResult:
     component_recovery_reason: str = ""
     native_axis_prefix_loss: Tensor | None = None
     native_axis_prefix_parts: dict[str, Tensor] | None = None
+    native_mira_independent_loss: Tensor | None = None
+    native_mira_independent_parts: dict[str, Tensor | int] | None = None
     component_udf_loss_parts: dict[str, Tensor] | None = None
     eligible_component_udf_source_components: int = 0
     hybrid_open_model_slot_index: int | None = None
@@ -604,6 +608,8 @@ class RSSvNextStructuralTrainer:
         product_axis_mira_weights: ProductSeededAXISMIRAWeightsV1 = ProductSeededAXISMIRAWeightsV1(),
         product_anchor_face_weight: float = 0.0,
         native_axis_prefix_weight: float = 0.0,
+        native_mira_independent_weight: float = 0.0,
+        native_mira_authored_pose_weight: float = 0.0,
         allow_sparse_qualified_source_batches: bool = False,
         structural_precision_mode: str = "FP32",
         gradient_accumulation_steps: int = 1,
@@ -864,7 +870,7 @@ class RSSvNextStructuralTrainer:
                 and trusted_product_mstar_pose_raster_registry)
         ):
             raise ValueError("RSS_VNEXT_PRODUCT_MSTAR_POSE_RASTER_PHASE_POLICY")
-        from .product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1, PREFIX_SCHEMA
+        from .product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1, PREFIX_SCHEMA, NATIVE_MIRA_SCHEMA
         from .native_axis_prefix_objective_v1 import ADMISSION as PREFIX_ADMISSION
         if product_seeded_owner_policy is not None:
             if (
@@ -874,7 +880,7 @@ class RSSvNextStructuralTrainer:
             ):
                 raise ValueError('RSS_VNEXT_PRODUCT_PHASE_OWNER_CURRICULUM_MISMATCH')
             product_seeded_owner_policy.assert_qualified_optimizer(model,optimizer)
-        prefix_enabled=(getattr(product_seeded_owner_policy,"schema",None)==PREFIX_SCHEMA)
+        prefix_enabled=(getattr(product_seeded_owner_policy,"schema",None) in (PREFIX_SCHEMA,NATIVE_MIRA_SCHEMA))
         if (type(native_axis_prefix_weight) not in (float,int)
             or not math.isfinite(native_axis_prefix_weight) or native_axis_prefix_weight<0
             or prefix_enabled!=(native_axis_prefix_weight>0)
@@ -886,6 +892,22 @@ class RSSvNextStructuralTrainer:
                 or product_axis_mira_weights.enabled or phase_contract is not None))):
             raise ValueError("RSS_VNEXT_NATIVE_PREFIX_PHASE_POLICY")
         self.native_axis_prefix_weight=float(native_axis_prefix_weight)
+        native_enabled=getattr(product_seeded_owner_policy,"schema",None)==NATIVE_MIRA_SCHEMA
+        from .stationary_d_fsq_teacher_export_v1 import SCHEMA as D_SCHEMA
+        if (any(type(w) not in (int,float) or not math.isfinite(w) or w<0
+                for w in (native_mira_independent_weight,native_mira_authored_pose_weight))
+            or native_mira_authored_pose_weight>8
+            or native_enabled!=(native_mira_independent_weight>0)
+            or (not native_enabled and native_mira_authored_pose_weight>0)
+            or (native_enabled and (
+                not prefix_enabled or getattr(model.mira,"hierarchical_skin",None) is None
+                or not isinstance(trusted_native_skin_registry,Mapping)
+                or not any(str(k).endswith(":native_independent_d")
+                           and isinstance(row,Mapping) and row.get("schema")==D_SCHEMA
+                           for k,row in trusted_native_skin_registry.items())))):
+            raise ValueError("RSS_VNEXT_NATIVE_MIRA_INDEPENDENT_PHASE_POLICY")
+        self.native_mira_independent_weight=float(native_mira_independent_weight)
+        self.native_mira_authored_pose_weight=float(native_mira_authored_pose_weight)
         product_curriculum.validate(
             seeded_mode=seeded_mode,
             semantic_weights=product_semantic_weights,
@@ -1290,6 +1312,10 @@ class RSSvNextStructuralTrainer:
             **({"native_axis_prefix_weight":self.native_axis_prefix_weight,
                 "native_axis_prefix_contract":"EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"}
                if self.native_axis_prefix_weight>0 else {}),
+            **({"native_mira_independent_weight":self.native_mira_independent_weight,
+                "native_mira_authored_pose_weight":self.native_mira_authored_pose_weight,
+                "native_mira_contract":"NATIVE_R3_WITH_STATIONARY_D_NO_MSTAR_V1"}
+               if self.native_mira_independent_weight>0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
@@ -1678,6 +1704,11 @@ class RSSvNextStructuralTrainer:
                         or bool(batch.native_axis_prefix_admission_key))
         if prefix_present!=(self.native_axis_prefix_weight>0):
             raise ValueError("RSS_VNEXT_NATIVE_PREFIX_BATCH_POLICY")
+        native_d=self.trusted_native_skin_registry.get(batch.source_qualification_key+":native_independent_d")
+        native_expected=self.native_mira_independent_weight>0 and native_d is not None
+        native_fields=(batch.native_mira_final_sequence is not None,batch.native_mira_field_teacher is not None)
+        if native_fields!=(native_expected,native_expected):
+            raise ValueError("RSS_VNEXT_NATIVE_MIRA_INDEPENDENT_BATCH_POLICY")
         if batch.admission_status != "QUALIFIED_FOR_THIS_SUPERVISION_FAMILY":
             raise ValueError("RSS_VNEXT_TRAIN_ADMISSION_NOT_QUALIFIED")
         if not batch.source_qualification_key:
@@ -1859,6 +1890,30 @@ class RSSvNextStructuralTrainer:
                 result.native_axis_prefix_parts=parts
                 result.total_loss=result.total_loss+self.native_axis_prefix_weight*loss
                 result.axis_training_conditioning="NATIVE_PREFIX_EXISTING_MESH_OPTIONAL_MEMORY"
+            if native_expected:
+                from .native_mira_independent_objective_v1 import native_mira_independent_objective_v1
+                from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
+                field=batch.native_mira_field_teacher
+                if (not isinstance(field,SourceNativeR3SkinFieldTeacherV1)
+                    or field.source_qualification_key!=batch.source_qualification_key
+                    or field.source_face_witness.source_asset_sha256!=batch.seeded_tessa_source_teacher.source_asset_sha256):
+                    raise ValueError("RSS_VNEXT_NATIVE_MIRA_INDEPENDENT_ASSET_DRIFT")
+                loss,parts=native_mira_independent_objective_v1(
+                    model=self.model,state=state,prefix_sequence=batch.native_axis_prefix_sequence,
+                    prefix_admission_key=batch.native_axis_prefix_admission_key,
+                    final_sequence=batch.native_mira_final_sequence,stationary_receipt=native_d,
+                    teacher=field,axis_prefix_registry=self.trusted_axis_teacher_registry,
+                    native_skin_registry=self.trusted_native_skin_registry,
+                    dataset_manifest_sha256=self.dataset_manifest_sha256,
+                    source_binding_sha256=batch.product_source_binding_sha256,
+                    generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+                    native_probe_seed=self.global_step,
+                    native_authored_pose_weight=(self.native_mira_authored_pose_weight
+                        if field.native_authored_pose is not None else 0.))
+                result.native_mira_independent_loss=loss
+                result.native_mira_independent_parts={k:(v.detach() if isinstance(v,Tensor) else v)
+                                                       for k,v in parts.items()}
+                result.total_loss=result.total_loss+self.native_mira_independent_weight*loss
             return result
         if self.training_profile == "PRODUCT_COMPONENT_UDF_V1":
             self._reject_extra_component_udf_source_fields_v1(batch)
@@ -3219,6 +3274,8 @@ class RSSvNextStructuralTrainer:
             "source_qualification_key", "admission_status",
             *({"native_axis_prefix_sequence","native_axis_prefix_admission_key"}
                if self.native_axis_prefix_weight>0 else set()),
+            *({"native_mira_final_sequence","native_mira_field_teacher"}
+               if self.native_mira_independent_weight>0 else set()),
             *({"component_udf_source_teacher"}
                if self.component_udf_enabled else set()),
             *({
@@ -4425,6 +4482,8 @@ class RSSvNextStructuralTrainer:
             terms={"component_udf":(result.component_udf_loss,self.component_udf_weight)}
             if result.native_axis_prefix_loss is not None:
                 terms["native_axis_prefix"]=(result.native_axis_prefix_loss,self.native_axis_prefix_weight)
+            if result.native_mira_independent_loss is not None:
+                terms["native_mira_independent"]=(result.native_mira_independent_loss,self.native_mira_independent_weight)
             report=audit_rss_vnext_gradient_interference_v1(
                 named_parameters=tuple(self.model.named_parameters()),
                 loss_terms=terms,
@@ -4541,6 +4600,8 @@ class RSSvNextStructuralTrainer:
             add("source_native_open_pin_vertex",result.product_open_pin_vertex_loss,
                 self.product_open_pin_vertex_weight)
         add("native_axis_prefix",result.native_axis_prefix_loss,self.native_axis_prefix_weight)
+        if result.native_mira_independent_loss is not None:
+            add("native_mira_independent",result.native_mira_independent_loss,self.native_mira_independent_weight)
         if not admitted:
             raise RuntimeError("RSS_VNEXT_SEEDED_GRADIENT_AUDIT_NO_LIVE_OBJECTIVE")
         report = audit_rss_vnext_gradient_interference_v1(
@@ -4619,6 +4680,7 @@ class RSSvNextStructuralTrainer:
                 native_control_intervention_weight=self.product_native_control_intervention_weight,
                 open_pin_vertex_weight=self.product_open_pin_vertex_weight,
                 native_axis_prefix_weight=self.native_axis_prefix_weight,
+                native_mira_independent_weight=self.native_mira_independent_weight,
             )
             route = prepare_product_gradient_route_v1(
                 named_parameters=tuple(self.model.named_parameters()),
@@ -4669,6 +4731,12 @@ class RSSvNextStructuralTrainer:
                 required.extend((("AXIS_NATIVE_PREFIX",self.model.axis),
                                  ("CONTROL_CROSS",self.model.control_cross),
                                  ("CONTROL_NORM",self.model.control_norm)))
+            if result.native_mira_independent_loss is not None:
+                required.extend((("NATIVE_MIRA",self.model.mira),
+                    ("NATIVE_MIRA_HIERARCHY",self.model.mira.hierarchical_skin),
+                    ("NATIVE_MIRA_SURFACE_CONTEXT",self.model.surface_mechanics_context)))
+                if (result.native_mira_independent_parts or {}).get("native_semantic") is not None:
+                    required.append(("NATIVE_MIRA_SEMANTIC",self.model.humanoid_semantic_auxiliary))
             if result.product_axis_mira_loss is not None:
                 required.append(("AXIS",self.model.axis))
                 required.append(("AXIS_FACE_CONTEXT",self.model.mesh_face_to_control))
@@ -4838,6 +4906,10 @@ class RSSvNextStructuralTrainer:
                 "purpose":"Early AXIS skeleton supervision without FSQ or M*",
                 "required":True}}
                 if self.native_axis_prefix_weight>0 else {}),
+            **({"native_mira_independent_requirement":{
+                "authority":"SOURCE_NATIVE_R3_AND_STATIONARY_D",
+                "required_for_registered_sources":True}}
+                if self.native_mira_independent_weight>0 else {}),
             "compiler_acceptance_gaps": list(
                 self.product_curriculum.compiler_acceptance_gaps(
                     mstar_pose_raster_weight=self.product_mstar_pose_raster_weight,

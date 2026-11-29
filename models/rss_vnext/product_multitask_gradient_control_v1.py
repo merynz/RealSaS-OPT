@@ -80,6 +80,7 @@ def admitted_product_task_losses_v1(
     native_control_intervention_weight: float = 0.,
     open_pin_vertex_weight: float = 0.,
     native_axis_prefix_weight: float = 0.,
+    native_mira_independent_weight: float = 0.,
 ) -> dict[str, Tensor]:
     """Partition EXACTLY the qualified product total; never duplicate a subloss.
 
@@ -99,6 +100,16 @@ def admitted_product_task_losses_v1(
             or prefix.device!=total.device or not bool(torch.isfinite(prefix.detach()).all())))):
         raise RuntimeError("RSS_VNEXT_MULTITASK_NATIVE_PREFIX_DOMAIN")
     prefix_term=None if prefix is None else native_axis_prefix_weight*prefix
+    native=getattr(result,"native_mira_independent_loss",None)
+    if (type(native_mira_independent_weight) not in (float,int)
+        or not math.isfinite(native_mira_independent_weight) or native_mira_independent_weight<0
+        or (native is not None and (native_mira_independent_weight<=0
+            or not isinstance(native,Tensor) or native.shape!=total.shape
+            or native.device!=total.device or not bool(torch.isfinite(native.detach()).all())))):
+        raise RuntimeError("RSS_VNEXT_MULTITASK_NATIVE_MIRA_DOMAIN")
+    native_term=None if native is None else native_mira_independent_weight*native
+    if native_term is not None:
+        prefix_term=native_term if prefix_term is None else prefix_term+native_term
     if result.seeded_tessa_loss is None:
         if (getattr(result,"component_recovery_reason","")
             and result.component_udf_loss is not None

@@ -22,6 +22,7 @@ REQUIRED_CORE = frozenset({
 })
 OPTIONAL_TEACHERS = frozenset({
     "SOURCE_NATIVE_AXIS_PREFIX", # independently admitted JOINT/FRAME, not FSQ
+    "SOURCE_NATIVE_INDEPENDENT_MIRA", # native R3 plus full stationary D export
     "SOURCE_COMPONENT_INVENTORY", # complete indexed component UDF/kind, CLOSED signed masks
     "SOURCE_NATIVE_AUTHORED_POSE", # independent native posed vertex/matrix/mask receipts
     "NATIVE_POSE",  # optional per asset; missing is UNKNOWN, not negative

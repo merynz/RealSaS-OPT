@@ -23,8 +23,11 @@ from .training_optimizer_ownership_v1 import (
 
 SCHEMA="RealSaS.RSSvNext.ProductSeededPhaseOwnership.v1"
 PREFIX_SCHEMA="RealSaS.RSSvNext.ProductSeededPhaseOwnership.NativePrefix.v1"
+NATIVE_MIRA_SCHEMA="RealSaS.RSSvNext.ProductSeededPhaseOwnership.NativeMira.v1"
 PREFIX_STAGES=frozenset(("MSTAR_GEOMETRY_BOOTSTRAP","IRIS_GEOMETRY_SLR_GRAPHICS"))
 NATIVE_PREFIX_OWNERS=("axis.","control_cross.","control_norm.")
+NATIVE_MIRA_OWNERS=("mira.","surface_mechanics_context.")
+NATIVE_MIRA_OPTIONAL_OWNERS=("humanoid_semantic_auxiliary.",)
 PREFIXES_GEOMETRY=(
     "iris.","tessa_seeded_head.","surface_refine.",
     "udf.","sign_logit.","component_udf.",
@@ -99,7 +102,7 @@ class ProductSeededPhaseOwnerPolicyV1:
 
     @classmethod
     def standard(cls,stage:str,*,adapt_spatial_decoder:bool=False,
-                 native_axis_prefix:bool=False)->"ProductSeededPhaseOwnerPolicyV1":
+                 native_axis_prefix:bool=False,native_mira:bool=False)->"ProductSeededPhaseOwnerPolicyV1":
         if stage not in PHASES:
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_STAGE_UNRECOGNIZED")
         if type(adapt_spatial_decoder) is not bool or (
@@ -109,6 +112,12 @@ class ProductSeededPhaseOwnerPolicyV1:
         if type(native_axis_prefix) is not bool or (native_axis_prefix and (
             stage not in PREFIX_STAGES or adapt_spatial_decoder)):
             raise ValueError("RSS_VNEXT_NATIVE_PREFIX_OWNER_STAGE")
+        if type(native_mira) is not bool or (native_mira and not native_axis_prefix):
+            raise ValueError("RSS_VNEXT_NATIVE_MIRA_OWNER_STAGE")
+        if native_mira:
+            return cls(stage,PHASES[stage]+NATIVE_PREFIX_OWNERS+NATIVE_MIRA_OWNERS+NATIVE_MIRA_OPTIONAL_OWNERS,
+                       STAGE_REQUIRED_GRADIENTS[stage]+NATIVE_PREFIX_OWNERS+NATIVE_MIRA_OWNERS,
+                       PROTECTED,NATIVE_MIRA_SCHEMA)
         if native_axis_prefix:
             return cls(stage,PHASES[stage]+NATIVE_PREFIX_OWNERS,
                        STAGE_REQUIRED_GRADIENTS[stage]+NATIVE_PREFIX_OWNERS,
@@ -124,13 +133,17 @@ class ProductSeededPhaseOwnerPolicyV1:
         expected=STAGE_REQUIRED_GRADIENTS.get(self.stage,())+(
             ("mira.spatial_decoder.",) if adaptive else ()
         )
-        prefix=self.schema==PREFIX_SCHEMA
+        native_mira=self.schema==NATIVE_MIRA_SCHEMA
+        prefix=self.schema in (PREFIX_SCHEMA,NATIVE_MIRA_SCHEMA)
         expected_allowed=PHASES.get(self.stage,())
         if prefix:
             expected+=NATIVE_PREFIX_OWNERS
             expected_allowed+=NATIVE_PREFIX_OWNERS
+        if native_mira:
+            expected+=NATIVE_MIRA_OWNERS
+            expected_allowed+=NATIVE_MIRA_OWNERS+NATIVE_MIRA_OPTIONAL_OWNERS
         if (
-            self.schema not in (SCHEMA,PREFIX_SCHEMA) or self.stage not in PHASES
+            self.schema not in (SCHEMA,PREFIX_SCHEMA,NATIVE_MIRA_SCHEMA) or self.stage not in PHASES
             or (prefix and (self.stage not in PREFIX_STAGES or adaptive))
             or type(self.allowed_prefixes) is not tuple
             or type(self.required_gradient_prefixes) is not tuple
@@ -214,22 +227,28 @@ class ProductSeededPhaseOwnerPolicyV1:
         self.validate()
         if type(sparse) is not bool:
             raise TypeError("RSS_VNEXT_PRODUCT_PHASE_SPARSE_FLAG_INVALID")
+        native_active=getattr(result,"native_mira_independent_loss",None) is not None
+        if native_active and self.schema!=NATIVE_MIRA_SCHEMA:
+            raise RuntimeError("RSS_VNEXT_NATIVE_MIRA_OWNER_UNAUTHORIZED")
         if getattr(result,"component_recovery_reason",""):
             if self.stage!="MSTAR_GEOMETRY_BOOTSTRAP" or getattr(result,"seeded_tessa_loss",None) is not None:
                 raise RuntimeError("RSS_VNEXT_PRODUCT_PHASE_COMPONENT_RECOVERY_DOMAIN")
             return ("iris.",)+(
-                NATIVE_PREFIX_OWNERS if getattr(result,"native_axis_prefix_loss",None) is not None else ())
-        if self.schema==PREFIX_SCHEMA:
+                NATIVE_PREFIX_OWNERS if getattr(result,"native_axis_prefix_loss",None) is not None else ())+(
+                NATIVE_MIRA_OWNERS if native_active else ())
+        if self.schema in (PREFIX_SCHEMA,NATIVE_MIRA_SCHEMA):
             # Every opt-in early batch has an admitted native prefix.
             # A rejected/missing teacher cannot silently become geometry-only.
             if getattr(result,"native_axis_prefix_loss",None) is None:
                 raise RuntimeError("RSS_VNEXT_NATIVE_PREFIX_OWNER_LOSS_REQUIRED")
+            required=tuple(p for p in self.required_gradient_prefixes
+                           if native_active or p not in NATIVE_MIRA_OWNERS)
             if not sparse:
-                return self.required_gradient_prefixes
+                return required
             graphics=any(getattr(result,k,None) is not None for k in (
                 "graphics_source_rgb_loss","realsas_joint_slrm_loss",
                 "product_mstar_pose_raster_loss"))
-            return tuple(p for p in self.required_gradient_prefixes
+            return tuple(p for p in required
                          if p!="graphics." or graphics)
         if not sparse:
             return self.required_gradient_prefixes

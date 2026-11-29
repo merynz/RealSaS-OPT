@@ -679,7 +679,8 @@ def test_adaptive_root_drop_reach_and_temporal_bounds():
     accel=plan_adaptive_root_drop_v1(hips,feet,[[.5,.5]]*2,[0.,1.,0.],
         **{**config,"maximum_key_acceleration":.2})
     assert accel["maximum_key_acceleration"]<=.2+1e-8
-    assert min(accel["root_drop_by_key"])>=.10
+    # The LP may have several equally optimal endpoint distributions.
+    assert sum(accel["root_drop_by_key"])==pytest.approx(.40)
     with pytest.raises(ValueError,match="TRAJECTORY_INFEASIBLE"):
         steep=np.array([[[0.,1.3,0.],[0.,.7,0.],[0.,.7,0.]]]*2)
         plan_adaptive_root_drop_v1(steep,np.zeros_like(steep),[[.8,.2]]*2,[0.,1.,0.],

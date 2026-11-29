@@ -160,6 +160,16 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal(tmp_pat
         coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",source_rights_independently_verified=True,
         canonical_frame_independently_verified=True,native_rig_program_independently_verified=True,
         source_teacher_is_loss_only=True,student_mesh_required=False)
+    # Synthetic trusted D snapshot receipt for the optimizer fixture. The
+    # separate native D test executes real codec fit/export.
+    rig_row["stationary_d_fsq_teacher"]=dict(schema="RSSvNext.StationaryDFSQTeacher.v1",
+        dataset_manifest_sha256=manifest,source_asset_sha256=asset,
+        source_qualification_key="qualified",source_binding_sha256=source,
+        combined_generation_checkpoint_sha256=gen,
+        teacher_sequence_sha256=rig_row["teacher_sequence_sha256"],
+        mira_codec_state_sha256=rig_row["mira_codec_state_sha256"],
+        domain="D_QUALIFIED_NATIVE_INDEXED_H_ONLY_BASE_CODEC",
+        product_skin_qualified=False,d_step=1,d_handoff_sha256="f"*64)
     opt=torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),lr=1e-3)
     tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
         generated_registry={"conditioning":cond},

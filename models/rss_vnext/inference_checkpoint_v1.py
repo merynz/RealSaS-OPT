@@ -99,7 +99,7 @@ _GEODESIC_ADDED_CONFIG_DEFAULTS = {"surface_geodesic_policy": "VERTEX_EDGE_V1"}
 _MATERIAL_ADDED_CONFIG_DEFAULTS = {"material_address_policy": "GEOMETRIC_NEAREST_V1"}
 
 
-def _historical_config_defaults_v1():
+def _historical_config_defaults_without_axis_extent_v1():
     """Cumulative missing fields for exact released historical key sets."""
     # Independent candidate branches added false-default config fields.
     # Preserve both exact branch key sets and their common older history.
@@ -117,6 +117,14 @@ def _historical_config_defaults_v1():
         # material/geometry policies; accept the exact branch layout that
         # retains the explicit hybrid flag and lacks the older policy keys.
         yield {k:v for k,v in missing.items() if k!="hybrid_scoped_fields_v3"}
+
+
+def _historical_config_defaults_v1():
+    # The opt-in coordinate vocabulary changes parameter shapes. Historical
+    # configs may only acquire the identical old 256-bin vocabulary.
+    for old in _historical_config_defaults_without_axis_extent_v1():
+        yield old
+        yield {**old,"axis_coordinate_policy":"UNIT_256_V1"}
 
 
 def _load_config(value: Any) -> RSSvNextConfig:

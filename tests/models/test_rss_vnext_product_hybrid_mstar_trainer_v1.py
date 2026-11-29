@@ -200,15 +200,20 @@ def _case(monkeypatch):
         open_presentation_roles=cape.keep_roles,
         resolution=(12,12,12),query_chunk=256,
     )
-    def make(*,open_registry=None,policy_override=None,weights=None,bootstrap=False):
+    def make(*,open_registry=None,policy_override=None,weights=None,bootstrap=False,
+             prefix_registry=None):
         extra={}
         if bootstrap:
             from models.rss_vnext.product_multitask_curriculum_v1 import ProductSeededCurriculumV1
             from models.rss_vnext.product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1
-            owner=ProductSeededPhaseOwnerPolicyV1.standard("MSTAR_GEOMETRY_BOOTSTRAP")
+            owner=ProductSeededPhaseOwnerPolicyV1.standard("MSTAR_GEOMETRY_BOOTSTRAP",
+                native_axis_prefix=prefix_registry is not None)
             owner.activate_before_optimizer_v1(net)
             extra=dict(product_curriculum=ProductSeededCurriculumV1(owner.stage),
                        product_seeded_owner_policy=owner)
+            if prefix_registry is not None:
+                extra.update(native_axis_prefix_weight=.5,
+                             trusted_axis_teacher_registry=prefix_registry)
         return RSSvNextStructuralTrainer(
             net,torch.optim.AdamW((p for p in net.parameters() if p.requires_grad),lr=1e-3),
             **extra,
@@ -363,3 +368,67 @@ def test_hybrid_enabled_trainer_accepts_independently_closed_inventory(monkeypat
     tampered=replace(inventory,source_component_udf=inventory.source_component_udf+.01)
     with pytest.raises(ValueError,match="TRUSTED_SOURCE_RECEIPT_REQUIRED"):
         trainer.objective(replace(batch,component_udf_source_teacher=tampered))
+
+def test_native_prefix_real_trainer_update_during_admitted_extraction_recovery(monkeypatch):
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,AXIS_V6_PRODUCT_ARCHITECTURE_ID,
+        RigProgramEventV6 as E,RigTokenKindV6 as K,
+    )
+    from models.rss_vnext.native_axis_prefix_objective_v1 import SCHEMA,ADMISSION,MEMORY_ABI
+    from models.rss_vnext.training_engine import (
+        architecture_digest,axis_teacher_sequence_sha256_v6,
+        source_surface_tensor_sha256 as digest,
+    )
+    from models.rss_vnext.product_multitask_gradient_control_v1 import admitted_product_task_losses_v1
+    from models.rss_vnext.product_e_execution_evidence_v1 import measured_e_objectives_v1
+    net,batch,make,_,_=_case(monkeypatch)
+    monkeypatch.setattr(net,"query_component_topology_kind_logits",
+        lambda state:torch.tensor([[[12.,-9.,-9.],[12.,-9.,-9.]]]))
+    seq=AXISSequenceV6.from_events([
+        E(K.BOS),E(K.JOINT,pointer_a=-1,coord_indices=(1,2,3)),
+        E(K.JOINT,pointer_a=0,coord_indices=(4,5,6)),E(K.FRAMES_START),
+        E(K.FRAME,pointer_a=0,frame_6d=(1.,0.,0.,0.,1.,0.)),
+        E(K.FRAME,pointer_a=1,frame_6d=(1.,0.,0.,0.,1.,0.)),
+        E(K.CONTROLS_START),E(K.CHAINS_START),E(K.CONSTRAINTS_START),
+        E(K.ANCHORS_START),E(K.SKIN_START),
+        *[E(K.SKIN_CODE,skin_code_id=0) for _ in range(2*net.cfg.skin_tokens_per_joint)],
+        E(K.EOS)],device=batch.rgba.device)
+    row=dict(schema=SCHEMA,admission_status=ADMISSION,
+        dataset_manifest_sha256="f"*64,
+        source_asset_sha256=batch.seeded_tessa_source_teacher.source_asset_sha256,
+        source_qualification_key=batch.source_qualification_key,
+        source_binding_sha256=batch.product_source_binding_sha256,
+        combined_generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+        observed_rgba_sha256=digest(batch.rgba),
+        architecture_id=AXIS_V6_PRODUCT_ARCHITECTURE_ID,
+        architecture_sha256=architecture_digest(net.cfg),
+        teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(seq),
+        memory_abi=MEMORY_ABI,coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",
+        source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+        source_joint_frame_prefix_independently_verified=True,source_teacher_is_loss_only=True,
+        skin_codes_are_unqualified_placeholders=True,student_mesh_required=False)
+    batch=replace(batch,native_axis_prefix_sequence=seq,native_axis_prefix_admission_key="prefix")
+    trainer=make(bootstrap=True,prefix_registry={"prefix":row})
+    before={n:p.detach().clone() for n,p in net.axis.named_parameters()}
+    codec={n:p.detach().clone() for n,p in net.mira.codec.named_parameters()}
+    with pytest.raises(ValueError,match="NATIVE_PREFIX_BATCH_POLICY"):
+        trainer.train_step(replace(batch,native_axis_prefix_sequence=None,native_axis_prefix_admission_key=""))
+    with pytest.raises(ValueError,match="NATIVE_AXIS_PREFIX_RECEIPT_DRIFT"):
+        trainer.train_step(replace(batch,native_axis_prefix_admission_key="absent"))
+    assert trainer.global_step==0
+    result=trainer.train_step(batch)
+    assert result.component_recovery_reason and result.seeded_tessa_loss is None
+    assert result.native_axis_prefix_loss is not None
+    assert result.axis_training_conditioning=="NATIVE_PREFIX_EXISTING_MESH_OPTIONAL_MEMORY"
+    assert "skin_code_logits" not in result.native_axis_prefix_parts
+    assert trainer.global_step==1
+    assert any(not torch.equal(before[n],p) for n,p in net.axis.named_parameters())
+    assert all(torch.equal(codec[n],p) for n,p in net.mira.codec.named_parameters())
+    assert "AXIS_NATIVE_PREFIX" in result.measured_gradient_owners
+    tasks=admitted_product_task_losses_v1(result,component_udf_weight=.8,
+        graphics_rgb_weight=0.,graphics_joint_ray_weight=0.,anchor_face_weight=0.,
+        native_axis_prefix_weight=.5)
+    assert set(tasks)=={"GEOMETRY","MECHANICS"}
+    torch.testing.assert_close(sum(tasks.values()),result.total_loss)
+    measured=measured_e_objectives_v1(result)
+    assert "native_axis_prefix_loss" in measured and "seeded_tessa_loss" not in measured

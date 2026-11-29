@@ -361,7 +361,7 @@ def test_crossfade_phase_map_synchronizes_explicit_events_on_different_time_scal
                 {**anchors[1],"right_seconds":.8},anchors[2]]}})
 
 
-def test_procedural_walk_compiles_alternating_stance_swing_into_editable_controls():
+def test_procedural_walk_compiles_alternating_stance_swing_into_editable_controls(monkeypatch):
     from compiler.realsas_compiler_core.motion_procedural_walk_v1 import POLICY,compile_procedural_walk_v1
     rig=_rig()
     root=rig.joints[0];frame=rig.local_frames[0];control=rig.controls[0]
@@ -441,6 +441,85 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
             **req,"legs":[legs[0],{**legs[1],"fk_control_ids":legs[0]["fk_control_ids"]}]})
 
 
+    # Exercise the actual compiler, reach planner, knee solver and output
+    # replay with a controlled deformation scoring oracle. Real LBS metric
+    # evaluation is covered independently by test_motion_sampled_deformation_gate_v1.
+    from compiler.realsas_compiler_core import motion_sampled_deformation_gate_v1 as gate_module
+    from compiler.realsas_compiler_core.motion_procedural_walk_v1 import DEFORMATION_SEARCH_POLICY
+    def controlled_gate(clip,*,mesh,rig,skin,mechanics,request):
+        root=next(j for j in solve_motion_pose_v2(clip,rig=rig,mechanics=mechanics,time_seconds=0.).joints
+            if j.canonical_joint_id=="J0")
+        drop=-root.solved_P[1]
+        if drop<.06:
+            raise QualificationError("MOTION_DEFORMATION_SAMPLED_LIMIT:controlled")
+        edge=abs(.11-drop)
+        return {"maximum_edge_relative_change":edge,"maximum_frame_edge_p95":edge,
+            "minimum_area_ratio":1.,"maximum_area_ratio":1.,"report_sha256":"a"*64}
+    # Exercise the actual deformation consumer on a canonical-addressed
+    # mixed-weight triangle before replacing it with a controlled oracle.
+    from compiler.realsas_compiler_core.canonical_skin_ir_v2 import CanonicalSkinRowIRV2
+    from tests.compiler.test_mechanics_xpbd_product_bridge_v1 import _editor_bundle
+    fixture,_,_=_editor_bundle()
+    vids=("DV0","DV1","DV2")
+    points=((-0.2,-.2,.1),(-.12,-.4,.2),(-.28,-.5,.15))
+    mesh=replace(fixture.mesh,mesh_lineage_hash=rig.mesh_lineage_hash,
+        vertices=tuple(replace(fixture.mesh.vertices[0],canonical_mesh_vertex_id=v,
+            source_candidate_vertex_id=v,P=p) for v,p in zip(vids,points)),
+        faces=(vids,),edges=((vids[0],vids[1]),(vids[1],vids[2]),(vids[0],vids[2])))
+    skin=replace(fixture.skin,mesh_lineage_hash=rig.mesh_lineage_hash,
+        deform_structure_hash=rig.deform_structure_hash,skin_lineage_hash=mech.skin_lineage_hash,
+        rows=tuple(CanonicalSkinRowIRV2(v,(("L:hip",1.-w),("L:knee",w)),v)
+            for v,w in zip(vids,(.05,.1,.15))))
+    actual_request={**knee_request,"deformation_gate":{
+        "policy":gate_module.POLICY,"maximum_edge_relative_change":10.,
+        "maximum_frame_edge_p95":10.,"minimum_area_ratio":.001,"maximum_area_ratio":10.},
+        "deformation_optimization":{"policy":DEFORMATION_SEARCH_POLICY,
+            "minimum_drop_candidates":[0.,.08]}}
+    actual_proposal,actual_motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request=actual_request,mesh=mesh,skin=skin)
+    actual_selection=actual_proposal.metadata["deformation_optimization_report"]
+    passed=[r for r in actual_selection["candidate_evidence"] if r["status"]=="PASS"]
+    assert len(passed)==2
+    assert actual_selection["selected_minimum_drop"]==min(passed,key=lambda r:r["score"])["minimum_drop"]
+    actual_gate=gate_module.evaluate_motion_deformation_v1(actual_motion,mesh=mesh,rig=rig,
+        skin=skin,mechanics=mech,request=actual_request["deformation_gate"])
+    assert actual_gate["maximum_edge_relative_change"]==pytest.approx(min(passed,key=lambda r:r["score"])["score"][0])
+    monkeypatch.setattr(gate_module,"evaluate_motion_deformation_v1",controlled_gate)
+    search={**knee_request,"deformation_gate":{"policy":gate_module.POLICY},
+        "deformation_optimization":{"policy":DEFORMATION_SEARCH_POLICY,
+            "minimum_drop_candidates":[0.,.08,.11]}}
+    optimized,optimized_clip=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,
+        request=search,mesh=object(),skin=object())
+    selection=optimized.metadata["deformation_optimization_report"]
+    assert selection["selected_minimum_drop"]==.11
+    assert selection["selected_actual_drop"]==pytest.approx(.11)
+    assert [r["status"] for r in selection["candidate_evidence"]]==["REJECTED","PASS","PASS"]
+    assert selection["global_optimum_proven"] is False
+    for t in (0.,.25,.5,.75,1.):
+        pose={j.canonical_joint_id:j for j in solve_motion_pose_v2(optimized_clip,
+            rig=rig,mechanics=mech,time_seconds=t).joints}
+        for side,(name,x) in enumerate((("L",-.2),("R",.2))):
+            u=min(1.,max(0.,2.*t-side))
+            np.testing.assert_allclose(pose[name+":foot"].solved_P,
+                [x,-.9+.05*16*u*u*(1-u)*(1-u),.15*u*u*(3.-2*u)],atol=.005)
+    with pytest.raises(QualificationError,match="DEFORMATION_SEARCH_CANDIDATE_DOMAIN"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,mesh=object(),skin=object(),
+            request={**search,"deformation_optimization":{**search["deformation_optimization"],
+                "minimum_drop_candidates":[0.,.08,.08]}})
+    def reject_all(*args,**kwargs):
+        raise QualificationError("MOTION_DEFORMATION_SAMPLED_LIMIT:controlled")
+    monkeypatch.setattr(gate_module,"evaluate_motion_deformation_v1",reject_all)
+    with pytest.raises(QualificationError,match="DEFORMATION_SEARCH_NO_ADMISSIBLE_CANDIDATE"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,mesh=object(),skin=object(),
+            request={**search,"deformation_optimization":{**search["deformation_optimization"],
+                "minimum_drop_candidates":[0.,.08]}})
+    def reject_lineage(*args,**kwargs):
+        raise QualificationError("MOTION_DEFORMATION_PARENT_DRIFT")
+    monkeypatch.setattr(gate_module,"evaluate_motion_deformation_v1",reject_lineage)
+    with pytest.raises(QualificationError,match="MOTION_DEFORMATION_PARENT_DRIFT"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,mesh=object(),skin=object(),request=search)
+
+
 def test_uniform_root_drop_rejects_hidden_lower_reach_violation_between_keys():
     from compiler.realsas_compiler_core.walk_reach_envelope_v1 import plan_uniform_root_drop_v1
     hips=np.array([[[-.8,.1,0.],[.8,.1,0.]]]*2)
@@ -463,3 +542,20 @@ def test_fixed_seed_knee_plane_retains_segment_lengths_through_near_extension():
     assert np.max(np.linalg.norm(np.diff(knees,axis=0),axis=1))<.02
     with pytest.raises(ValueError,match="TARGET_SINGULAR_OR_UNREACHABLE"):
         plan_fixed_seed_knee_targets_v1(seed,hips+np.array([0.,2.,0.]),feet,[0.,0.,1.])
+
+
+def test_uniform_root_drop_floor_keeps_original_reach_margin_and_limits():
+    from compiler.realsas_compiler_core.walk_reach_envelope_v1 import plan_uniform_root_drop_v1
+    hips=np.array([[[0.,.9,0.],[0.,.9,.1]]]*2)
+    feet=np.zeros_like(hips)
+    base=plan_uniform_root_drop_v1(hips,feet,[[.5,.5],[.5,.5]],[0.,1.,0.],
+        maximum_drop=.2,reach_margin=.05)
+    deeper=plan_uniform_root_drop_v1(hips,feet,[[.5,.5],[.5,.5]],[0.,1.,0.],
+        maximum_drop=.2,reach_margin=.05,minimum_drop=.1)
+    assert base["uniform_root_drop"]==0.
+    assert deeper["uniform_root_drop"]==pytest.approx(.1)
+    assert deeper["upper_reach"]==base["upper_reach"]
+    assert deeper["lower_reach"]==base["lower_reach"]
+    with pytest.raises(ValueError,match="WALK_REACH_DOMAIN"):
+        plan_uniform_root_drop_v1(hips,feet,[[.5,.5],[.5,.5]],[0.,1.,0.],
+            maximum_drop=.2,reach_margin=.05,minimum_drop=.3)

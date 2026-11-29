@@ -16,6 +16,7 @@ from .premesh_axis_training_v1 import (
     PreMeshAxisTeacherV1,premesh_axis_objective_v1,premesh_native_mira_objective_v1,
 )
 from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
+from .premesh_slr_training_v1 import NativeSLRSurfaceTeacherV1,native_slr_surface_objective_v1
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 
 
@@ -39,6 +40,7 @@ class HybridFieldBootstrapBatchV3:
     premesh_axis_teacher:PreMeshAxisTeacherV1 | None=None
     generated_skeleton_feedback:bool=False
     native_skin_teacher:SourceNativeR3SkinFieldTeacherV1 | None=None
+    native_slr_teacher:NativeSLRSurfaceTeacherV1 | None=None
 
 
 class HybridFieldBootstrapTrainerV3:
@@ -77,6 +79,7 @@ class HybridFieldBootstrapTrainerV3:
                 type(batch.native_skin_teacher) is not SourceNativeR3SkinFieldTeacherV1
                 or batch.premesh_axis_teacher is None
                 or self.model.cfg.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"))
+            or (batch.native_slr_teacher is not None and type(batch.native_slr_teacher) is not NativeSLRSurfaceTeacherV1)
             or type(batch.generated_skeleton_feedback) is not bool
             or (batch.generated_skeleton_feedback and (batch.scoped_teacher is None or batch.premesh_axis_teacher is None))
             or not self.model.training or not torch.is_grad_enabled()
@@ -145,6 +148,16 @@ class HybridFieldBootstrapTrainerV3:
                 articulation_memory=articulation_memory)
             losses["total"]=losses["total"]+torch.stack(tuple(scoped.values())).sum()
             losses.update(scoped)
+        slr_report=None
+        if batch.native_slr_teacher is not None:
+            slr_loss,slr_report=native_slr_surface_objective_v1(
+                model=self.model,state=state,teacher=batch.native_slr_teacher,registry=self.field_registry,
+                manifest_sha256=self.manifest_sha256,source_asset_sha256=batch.source_asset_sha256,
+                source_qualification_key=batch.source_qualification_key,source_binding_sha256=batch.product_source_binding_sha256,
+                generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+                tensor_digest=self.tensor_digest,chunk_size=self.chunk_size)
+            losses["native_slr"]=slr_loss
+            losses["total"]=losses["total"]+slr_loss
         if not torch.isfinite(losses["total"]) or not losses["total"].requires_grad:
             raise RuntimeError("HYBRID_BOOTSTRAP_LOSS_NOT_LIVE")
         losses["total"].backward()
@@ -166,6 +179,7 @@ class HybridFieldBootstrapTrainerV3:
         if "premesh_axis_program" in losses:required["AXIS_PREMESH"]=self.model.axis
         if "premesh_body_alignment" in losses:required["AXIS_BODY_ALIGNMENT"]=self.model.humanoid_body_aligner
         if batch.generated_skeleton_feedback:required["PREMESH_JOINT_FEEDBACK"]=self.model.premesh_joint_to_axis
+        if slr_report is not None:required["SLR_NATIVE"]=self.model.presentation_role_head
         for name,module in required.items():
             if not any(p.requires_grad and p.grad is not None and bool(torch.isfinite(p.grad).all()) for p in module.parameters()):
                 raise RuntimeError("HYBRID_BOOTSTRAP_GRADIENT_MISSING:"+name)
@@ -180,4 +194,5 @@ class HybridFieldBootstrapTrainerV3:
                 "scoped_field_report":scope_report,
                 "premesh_axis_supervised":batch.premesh_axis_teacher is not None,
                 "native_skin_report":native_skin_report,
+                "native_slr_report":slr_report,
                 "generated_skeleton_feedback":batch.generated_skeleton_feedback}

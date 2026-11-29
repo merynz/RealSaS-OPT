@@ -321,6 +321,26 @@ def test_procedural_walk_compiles_alternating_stance_swing_into_editable_control
     assert height["uniform_root_drop"]>0.
     assert height["piecewise_linear_reach_envelope_pass"] is True
     assert height["seed_root_height_preserved"] is False
+    knee_request={**req,"root_height_plan":{"policy":"UNIFORM_ROOT_DROP_V1",
+        "maximum_drop":.15,"reach_margin":.09},
+        "knee_plane_plan":{"policy":"FIXED_SEED_KNEE_PLANE_V1","maximum_key_rotation_step_rad":.6}}
+    knee_proposal,knee_clip=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request=knee_request)
+    knee_receipt=knee_proposal.metadata["procedural_walk_report"]["knee_plane_report"]
+    assert knee_receipt["maximum_sampled_control_key_rotation_step_rad"]<=.6
+    assert knee_receipt["maximum_sampled_combined_knee_and_foot_target_error"]<=.005
+    assert len(knee_receipt["legs"])==2
+    for t in (0.,.25,.5,.75,1.):
+        pose={j.canonical_joint_id:j for j in solve_motion_pose_v2(knee_clip,
+            rig=rig,mechanics=mech,time_seconds=t).joints}
+        for side,(name,x) in enumerate((("L",-.2),("R",.2))):
+            u=min(1.,max(0.,2.*t-side))
+            np.testing.assert_allclose(pose[name+":foot"].solved_P,
+                [x,-.9+.05*16*u*u*(1-u)*(1-u),.15*u*u*(3.-2*u)],atol=.005)
+    with pytest.raises(QualificationError,match="KNEE_PLANE_ROTATION_STEP_BOUND"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={
+            **knee_request,"knee_plane_plan":{**knee_request["knee_plane_plan"],
+                "maximum_key_rotation_step_rad":1e-5}})
+
     for t in (0.,.25,.5,.75,1.):
         actual={j.canonical_joint_id:j for j in solve_motion_pose_v2(planned_clip,rig=rig,mechanics=mech,time_seconds=t).joints}
         np.testing.assert_allclose(actual["J0"].solved_P,[0.,-height["uniform_root_drop"],.15*t],atol=1e-8)
@@ -353,3 +373,18 @@ def test_uniform_root_drop_rejects_hidden_lower_reach_violation_between_keys():
     with pytest.raises(ValueError,match="WALK_REACH_ANNULUS_INFEASIBLE"):
         plan_uniform_root_drop_v1(hips,feet,[[.8,.2],[.8,.2]],[0.,1.,0.],
             maximum_drop=.1,reach_margin=0.)
+
+
+def test_fixed_seed_knee_plane_retains_segment_lengths_through_near_extension():
+    from compiler.realsas_compiler_core.walk_reach_envelope_v1 import plan_fixed_seed_knee_targets_v1
+    seed=np.array([[0.,1.,0.],[0.,.5,.05],[0.,0.,0.]])
+    hips=np.array([[0.,.97,t] for t in np.linspace(-.12,.12,33)])
+    feet=np.zeros_like(hips)
+    knees,evidence=plan_fixed_seed_knee_targets_v1(seed,hips,feet,[0.,0.,1.])
+    L1,L2=np.linalg.norm(np.diff(seed,axis=0),axis=1)
+    np.testing.assert_allclose(np.linalg.norm(knees-hips,axis=1),L1,rtol=0.,atol=1e-12)
+    np.testing.assert_allclose(np.linalg.norm(feet-knees,axis=1),L2,rtol=0.,atol=1e-12)
+    assert evidence["forward_fallback"] is False
+    assert np.max(np.linalg.norm(np.diff(knees,axis=0),axis=1))<.02
+    with pytest.raises(ValueError,match="TARGET_SINGULAR_OR_UNREACHABLE"):
+        plan_fixed_seed_knee_targets_v1(seed,hips+np.array([0.,2.,0.]),feet,[0.,0.,1.])

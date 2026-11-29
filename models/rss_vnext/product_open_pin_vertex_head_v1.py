@@ -93,10 +93,14 @@ class OpenPinVertexHeadV1(nn.Module):
     def __init__(
         self, *, field_width: int, axis_width: int, hidden_width: int,
         max_anchors: int = 64, max_vertices: int = 65536,
+        coord_bins:int=256,coord_min:float=-1.,coord_max:float=1.,
     ):
         super().__init__()
         if min(field_width,axis_width,hidden_width,max_anchors,max_vertices)<1:
             raise ValueError("RSS_VNEXT_PIN_VERTEX_HEAD_DIMENSIONS")
+        if type(coord_bins) is not int or coord_bins<2 or not math.isfinite(coord_min) or not math.isfinite(coord_max) or coord_max<=coord_min:
+            raise ValueError("RSS_VNEXT_PIN_COORDINATE_CONFIG")
+        self.coord_bins=coord_bins;self.coord_min=coord_min;self.coord_max=coord_max
         self.max_anchors=max_anchors
         self.max_vertices=max_vertices
         self.vertex=nn.Sequential(
@@ -120,7 +124,7 @@ class OpenPinVertexHeadV1(nn.Module):
         mesh.validate()
         indices,parents,_ = (
             RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(
-                axis_sequence
+                axis_sequence,coord_bins=self.coord_bins
             )
         )
         v=int(mesh.rest_vertices_iris.shape[1])
@@ -152,7 +156,7 @@ class OpenPinVertexHeadV1(nn.Module):
             parent=axis_hidden[0,list(parents)]
             coords=(
                 axis_sequence.coord_indices[0,list(indices)].to(anchor.dtype)
-                /255.*2.-1.
+                /(self.coord_bins-1)*(self.coord_max-self.coord_min)+self.coord_min
             )
             context=self.anchor(torch.cat((anchor,parent,coords),dim=-1))
             logits=(self.query(context) @ self.key(state).T)*self.scale

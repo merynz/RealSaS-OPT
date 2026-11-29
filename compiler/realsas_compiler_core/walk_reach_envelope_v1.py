@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 
-def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, maximum_drop, reach_margin):
+def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, maximum_drop, reach_margin, minimum_drop=0.):
     hips=np.asarray(hip_paths,dtype=float)
     feet=np.asarray(foot_paths,dtype=float)
     lengths=np.asarray(segment_lengths,dtype=float)
@@ -15,6 +15,7 @@ def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, max
         or not all(np.isfinite(a).all() for a in (hips,feet,lengths,up))
         or np.any(lengths<=1e-10) or abs(np.linalg.norm(up)-1.)>1e-8
         or type(maximum_drop) not in (int,float) or not math.isfinite(maximum_drop) or not 0<=maximum_drop<=100.
+        or type(minimum_drop) not in (int,float) or not math.isfinite(minimum_drop) or not 0<=minimum_drop<=maximum_drop
         or type(reach_margin) not in (int,float) or not math.isfinite(reach_margin) or reach_margin<0):
         raise ValueError("WALK_REACH_DOMAIN")
     d=hips-feet
@@ -27,7 +28,7 @@ def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, max
     cap=np.sqrt(np.maximum(0.,upper[:,None]**2-lateral**2))
     # Stay on the above-foot branch; this intentionally excludes inverted legs.
     # Upper bounds are convex along piecewise-linear target intervals.
-    drop=max(0.,float(np.max(vertical-cap)))
+    drop=max(float(minimum_drop),float(np.max(vertical-cap)))
     if drop>maximum_drop or np.any(vertical-drop<0.):
         raise ValueError("WALK_REACH_DROP_INFEASIBLE")
     adjusted=d-drop*up
@@ -40,7 +41,7 @@ def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, max
     if np.any(norm>upper[:,None]+eps) or np.any(min_segment<lower[:,None]-eps):
         raise ValueError("WALK_REACH_ANNULUS_INFEASIBLE")
     return {"uniform_root_drop":drop,"reach_margin":float(reach_margin),
-        "maximum_drop":float(maximum_drop),"minimum_segment_distance":min_segment.min(axis=1).tolist(),
+        "maximum_drop":float(maximum_drop),"minimum_requested_drop":float(minimum_drop),"minimum_segment_distance":min_segment.min(axis=1).tolist(),
         "maximum_key_distance":norm.max(axis=1).tolist(),"lower_reach":lower.tolist(),"upper_reach":upper.tolist(),
         "piecewise_linear_reach_envelope_pass":True,"seed_root_height_preserved":drop==0.,
         "joint_limits_or_balance_proven":False}

@@ -64,6 +64,25 @@ def premesh_axis_objective_v1(*,model,state,memory,alignment,teacher,registry,
     row=registry.get(teacher.admission_key)
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("PREMESH_AXIS_RECEIPT_DRIFT")
+    # A native rig receipt alone is NOT authority for skin-code CE.
+    # Require the derived frozen D label handoff on this exact program.
+    fixed=row.get("stationary_d_fsq_teacher")
+    fixed_expected=dict(schema="RSSvNext.StationaryDFSQTeacher.v1",
+        dataset_manifest_sha256=manifest_sha256,
+        source_asset_sha256=source_asset_sha256,
+        source_qualification_key=source_qualification_key,
+        source_binding_sha256=source_binding_sha256,
+        combined_generation_checkpoint_sha256=generation_checkpoint_sha256,
+        teacher_sequence_sha256=expected["teacher_sequence_sha256"],
+        mira_codec_state_sha256=expected["mira_codec_state_sha256"],
+        domain="D_QUALIFIED_NATIVE_INDEXED_H_ONLY_BASE_CODEC",
+        product_skin_qualified=False)
+    if (not isinstance(fixed,Mapping) or any(fixed.get(k)!=v for k,v in fixed_expected.items())
+        or type(fixed.get("d_step")) is not int or fixed["d_step"]<1
+        or not isinstance(fixed.get("d_handoff_sha256"),str)
+        or len(fixed["d_handoff_sha256"])!=64
+        or any(ch not in "0123456789abcdef" for ch in fixed["d_handoff_sha256"])):
+        raise ValueError("PREMESH_AXIS_STATIONARY_FSQ_HANDOFF_REQUIRED")
     body_requested=teacher.body_xyz is not None or teacher.body_mask is not None
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" and alignment is not None:

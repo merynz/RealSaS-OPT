@@ -21,7 +21,7 @@ ADMISSION = "QUALIFIED_NATIVE_AXIS_SKELETON_PREFIX"
 MEMORY_ABI = "EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"
 
 
-def native_axis_prefix_objective_v1(
+def validate_native_axis_prefix_teacher_v1(
     *, model, state, sequence: AXISSequenceV6, admission_key: str,
     registry: Mapping, manifest_sha256: str, source_asset_sha256: str,
     source_qualification_key: str, source_binding_sha256: str,
@@ -97,6 +97,23 @@ def native_axis_prefix_objective_v1(
             role_parents=model.cfg.humanoid_body_template_parents)
     elif bool((roles>=0).any()):
         raise ValueError("NATIVE_AXIS_PREFIX_UNQUALIFIED_ROLES")
+    return row, roles_qualified
+
+
+def native_axis_prefix_objective_v1(
+    *, model, state, sequence: AXISSequenceV6, admission_key: str,
+    registry: Mapping, manifest_sha256: str, source_asset_sha256: str,
+    source_qualification_key: str, source_binding_sha256: str,
+    generation_checkpoint_sha256: str,
+):
+    row, roles_qualified = validate_native_axis_prefix_teacher_v1(
+        model=model, state=state, sequence=sequence, admission_key=admission_key,
+        registry=registry, manifest_sha256=manifest_sha256,
+        source_asset_sha256=source_asset_sha256,
+        source_qualification_key=source_qualification_key,
+        source_binding_sha256=source_binding_sha256,
+        generation_checkpoint_sha256=generation_checkpoint_sha256)
+    seq=sequence
     # No source mesh, source rig, new attention bridge or hybrid flag.
     memory=model._control_memory(state,model._structural_memory(state,None),None)
     return qualified_axis_rig_skin_sequence_loss_v6(

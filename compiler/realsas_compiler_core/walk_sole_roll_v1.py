@@ -62,7 +62,7 @@ def plan_sole_roll_v1(*,mesh,skin,rig,mechanics,seed_joints,feet,forward,up,
             if type(vid) is not str or vid in used or vid not in vertices or vid not in weights:fail("SOLE_ADDRESS_DOMAIN")
             used.add(vid)
             w=weights[vid]
-            if len(w)!=1 or w[0][0]!=foot or abs(float(w[0][1])-1.)>1e-8:
+            if len(w)!=1 or w[0][0]!=foot or not math.isfinite(float(w[0][1])) or abs(float(w[0][1])-1.)>1e-8:
                 fail("RIGID_FOOT_WEIGHT_REQUIRED")
             p=vertices[vid]
             if p.shape!=(3,) or not np.isfinite(p).all():fail("SOLE_VERTEX_DOMAIN")

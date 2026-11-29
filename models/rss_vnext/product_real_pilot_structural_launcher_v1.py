@@ -254,8 +254,25 @@ def build_real_pilot_structural_e_phase_v1(
             d_handoff_sha256=d.output_checkpoint_sha256,
             dataset_manifest_sha256=cohort.cohort_sha256,d_step=d.trained_steps,
         )
+    prefix_weight=configured.get("native_axis_prefix_weight",0.)
+    if (type(prefix_weight) not in (int,float)
+        or not math.isfinite(prefix_weight) or prefix_weight<0):
+        raise ValueError("RSS_VNEXT_PILOT_NATIVE_PREFIX_WEIGHT")
+    if prefix_weight>0:
+        # The caller must supply the independently measured cohort coverage.
+        # Do not auto-enable prefix training from mere registry presence.
+        from .native_axis_prefix_objective_v1 import ADMISSION as PREFIX_ADMISSION
+        from .product_seeded_phase_ownership_v1 import PREFIX_STAGES
+        prefix_registry=configured.get("trusted_axis_teacher_registry")
+        if (plan.stage not in PREFIX_STAGES
+            or cohort.teacher_family_coverage_train.get("SOURCE_NATIVE_AXIS_PREFIX",0)!=cohort.train_assets
+            or not isinstance(prefix_registry,Mapping)
+            or not any(isinstance(row,Mapping) and row.get("admission_status")==PREFIX_ADMISSION
+                       for row in prefix_registry.values())):
+            raise ValueError("RSS_VNEXT_PILOT_NATIVE_PREFIX_COVERAGE_REQUIRED")
     owner=ProductSeededPhaseOwnerPolicyV1.standard(
         plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
+        native_axis_prefix=prefix_weight>0,
     )
     from .structural_precision_policy_v1 import validate_structural_precision_v1
     validate_structural_precision_v1(plan.structural_precision_mode,model)

@@ -6,6 +6,18 @@ option(REALSAS_BUILD_EXAMPLES "Build runtime examples" ON)
 option(REALSAS_BUILD_TESTS "Build runtime ABI smoke tests" ON)
 option(REALSAS_BUILD_RSS_VNEXT_GPU_PREVIEW "Build opt-in OpenGL 4.3 display candidate player" OFF)
 
+option(REALSAS_BUILD_RSS_VNEXT_XPBD_KERNEL "Build opt-in internal CPU XPBD distance kernel" OFF)
+if(REALSAS_BUILD_RSS_VNEXT_XPBD_KERNEL)
+  add_library(realsas_rss_vnext_xpbd_distance SHARED src/rss_vnext_xpbd_distance_kernel_v1.cpp)
+  target_compile_features(realsas_rss_vnext_xpbd_distance PRIVATE cxx_std_17)
+  if(MSVC)
+    target_compile_options(realsas_rss_vnext_xpbd_distance PRIVATE /fp:strict)
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(realsas_rss_vnext_xpbd_distance PRIVATE -ffp-contract=off)
+  endif()
+endif()
+
+
 if(REALSAS_BUILD_RSS_VNEXT_GPU_PREVIEW)
   find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
   add_executable(realsas_rss_vnext_gpu_preview src/rss_vnext_uv_presentation_player.cpp)

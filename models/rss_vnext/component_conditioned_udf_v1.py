@@ -254,6 +254,46 @@ def _hungarian_min_injective_v1(cost:Tensor)->tuple[int,...]:
     return tuple(assignment)
 
 
+@torch.no_grad()
+def bounded_component_pair_cost_v1(predicted:Tensor,target:Tensor,mask:Tensor,
+                                  *,pair_element_budget:int=1_048_576)->Tensor:
+    """Exact masked SmoothL1 pair cost [C,R], bounded temporary elements.
+
+    Query and row/slot blocks are resource scheduling, never a cardinality
+    cutoff. Sum in FP32 (FP64 for double input); absent signed rows contribute
+    no cost. Assignment alone is detached; callers replay matched gradients.
+    """
+    if (predicted.ndim!=2 or target.ndim!=2 or mask.shape!=target.shape
+        or predicted.shape[1]!=target.shape[1] or not predicted.numel() or not target.numel()
+        or mask.dtype!=torch.bool or predicted.dtype!=target.dtype
+        or not predicted.is_floating_point()
+        or any(x.device!=predicted.device for x in (target,mask))
+        or type(pair_element_budget) is not int or pair_element_budget<1
+        or not bool(torch.isfinite(predicted).all()) or not bool(torch.isfinite(target).all())):
+        raise ValueError("RSS_VNEXT_COMPONENT_PAIR_COST_DOMAIN")
+    c,q=target.shape
+    r=len(predicted)
+    dtype=torch.float64 if predicted.dtype==torch.float64 else torch.float32
+    out=torch.empty(c,r,dtype=dtype,device=predicted.device)
+    # Bound a block even for inventories larger than the original 64/256.
+    rb=min(r,max(1,math.isqrt(pair_element_budget)))
+    cb=min(c,max(1,pair_element_budget//rb))
+    qb=max(1,pair_element_budget//(cb*rb))
+    # Prefer larger query blocks when C/R are small; all pairs are replayed.
+    for ci in range(0,c,cb):
+        for ri in range(0,r,rb):
+            dst=out[ci:ci+cb,ri:ri+rb]
+            dst.zero_()
+            for qi in range(0,q,qb):
+                p=predicted[ri:ri+rb,qi:qi+qb].to(dtype)
+                t=target[ci:ci+cb,qi:qi+qb].to(dtype)
+                a,b=torch.broadcast_tensors(p[None],t[:,None])
+                delta=F.smooth_l1_loss(a,b,reduction="none")
+                dst.add_((delta*mask[ci:ci+cb,None,qi:qi+qb]).sum(-1))
+            dst.div_(mask[ci:ci+cb].sum(-1).clamp_min(1)[:,None])
+    return out
+
+
 def source_native_component_udf_objective_v1(
     *, predicted_distances:Tensor, predicted_kind_logits:Tensor,
     teacher:SourceNativeComponentUDFFitV1,
@@ -324,54 +364,40 @@ def source_native_component_udf_objective_v1(
         raise ValueError("RSS_VNEXT_COMPONENT_UDF_TRUSTED_SOURCE_RECEIPT_REQUIRED")
     c,q=teacher.source_component_udf.shape
     r=predicted_distances.shape[-1]
-    # Cost matrix [C,R] from source matched query locations. Even when
-    # two components overlap in XYZ their independently measured UDF targets
-    # remain distinct; no nearest-body label leaks into cape UDF.
-    # The two inputs intentionally form a [C,R,Q] candidate-vs-source
-    # pairwise cost, not a target batch shape. Broadcast explicitly so
-    # PyTorch never interprets this as an accidental mismatched target.
-    predicted_pair,teacher_pair=torch.broadcast_tensors(
-        predicted_distances[0].transpose(0,1).unsqueeze(0),
-        teacher.source_component_udf.unsqueeze(1),
-    )
-    if predicted_pair.shape!=(c,r,q) or teacher_pair.shape!=(c,r,q):
-        raise ValueError("RSS_VNEXT_COMPONENT_UDF_PAIRWISE_COST_SHAPE")
-    delta=F.smooth_l1_loss(
-        predicted_pair,teacher_pair,reduction="none",
-    )  # [C,R,Q]
-    valid=teacher.source_component_mask[:,None].to(delta.dtype)
-    geometric=(delta*valid).sum(-1)/valid.sum(-1).clamp_min(1)
-    log_probs=F.log_softmax(predicted_kind_logits[0],dim=-1)
-    classification= -log_probs[:,teacher.source_component_open_kind].transpose(0,1)
-    # [C,R] from source-known OPEN/CLOSED, not student slot labels.
-    pair=geometric+kind_cost_weight*classification
-    signed_cost=None
+    # Assignment is discrete: build detached pair costs in bounded query
+    # chunks, then evaluate the identical differentiable matched losses.
+    # Never keep a C*R*Q autograd tensor merely to choose a permutation.
+    ps=predicted_signed_distances
     if teacher.source_component_sdf is not None:
-        ps=predicted_signed_distances
         if (not isinstance(ps,Tensor) or ps.shape!=predicted_distances.shape
             or ps.device!=predicted_distances.device or ps.dtype!=predicted_distances.dtype
             or not bool(torch.isfinite(ps).all())):
             raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_PREDICTION_REQUIRED")
-        # Same assignment for UDF, kind AND SDF. No independent permutation
-        # or slot-name supervision. Masked OPEN rows have no sign target.
-        sm=teacher.source_component_sdf_mask
-        signed_rows=[]
-        for i in range(c):
-            if bool(sm[i].any()):
-                target=teacher.source_component_sdf[i,sm[i]].detach()
-                pred=ps[0,sm[i]].transpose(0,1)
-                signed_rows.append(F.smooth_l1_loss(
-                    pred,target[None].expand_as(pred),reduction="none",
-                ).mean(-1))
-            else:
-                signed_rows.append(ps.new_zeros(r))
-        signed_cost=torch.stack(signed_rows)
-        pair=pair+signed_cost
-    elif predicted_signed_distances is not None:
+    elif ps is not None:
         raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_UNCONSUMED_PREDICTION")
-    slots=_hungarian_min_injective_v1(pair)
-    ids=torch.tensor(slots,device=pair.device,dtype=torch.long)
-    selected=pair[torch.arange(c,device=pair.device),ids]
+    log_probs=F.log_softmax(predicted_kind_logits[0],dim=-1)
+    with torch.no_grad():
+        geometric_cost=bounded_component_pair_cost_v1(
+            predicted_distances[0].transpose(0,1),
+            teacher.source_component_udf,teacher.source_component_mask)
+        pair=geometric_cost+kind_cost_weight*(-log_probs[:,teacher.source_component_open_kind].transpose(0,1))
+        if ps is not None:
+            pair=pair+bounded_component_pair_cost_v1(
+                ps[0].transpose(0,1),teacher.source_component_sdf,teacher.source_component_sdf_mask)
+        slots=_hungarian_min_injective_v1(pair)
+    ids=torch.tensor(slots,device=predicted_distances.device,dtype=torch.long)
+    predicted=predicted_distances[0].transpose(0,1)[ids]
+    valid=teacher.source_component_mask
+    geometric=(F.smooth_l1_loss(predicted,teacher.source_component_udf,reduction="none")*
+               valid).sum(-1)/valid.sum(-1).clamp_min(1)
+    classification=-log_probs[ids,teacher.source_component_open_kind]
+    selected=geometric+kind_cost_weight*classification
+    signed_cost=None
+    if ps is not None:
+        sm=teacher.source_component_sdf_mask
+        signed_cost=(F.smooth_l1_loss(ps[0].transpose(0,1)[ids],teacher.source_component_sdf,
+                    reduction="none")*sm).sum(-1)/sm.sum(-1).clamp_min(1)
+        selected=selected+signed_cost
     target_unknown=predicted_kind_logits.new_zeros(())
     if teacher.independently_complete_inventory:
         unused=torch.tensor(
@@ -391,10 +417,10 @@ def source_native_component_udf_objective_v1(
         raise ValueError("RSS_VNEXT_COMPONENT_UDF_NONFINITE_LOSS")
     return {
         "total":total,
-        "field":geometric[torch.arange(c,device=pair.device),ids].mean(),
-        "kind":classification[torch.arange(c,device=pair.device),ids].mean(),
+        "field":geometric.mean(),
+        "kind":classification.mean(),
         "unmatched_unknown":target_unknown,
-        **({"signed_field":signed_cost[torch.arange(c,device=pair.device),ids].mean()}
+        **({"signed_field":signed_cost.mean()}
            if signed_cost is not None else {}),
         "matched_predicted_slots":slots,
         "qualified_source_component_count":predicted_distances.new_tensor(c),

@@ -877,7 +877,7 @@
       "output": "Per learned exchangeable H(x) region slot: component-specific nonnegative UDF [B,Q,R] and CLOSED/OPEN/UNKNOWN topology-kind logits [B,R,3]",
       "losses": "SourceNativeComponentUDFFitV1 + source_native_component_udf_objective_v1, weighted under versioned component_udf_weight (>0) in dedicated product UDF or joint seeded+UDF optimizer, SHA-bound to true source and generator",
       "state": "DIRECT_PRODUCT_COMPONENT_UDF_PHASE_SOURCE_QUALIFIED_CORPUS_UNVERIFIED",
-      "connection": "RSSvNextUnifiedCharacterModel.component_udf queries SAME IRIS H(x) + exchanged region slots; RSSvNextStructuralTrainer PRODUCT_COMPONENT_UDF_V1 trains source-native per-component distance/kind without signed shell; PRODUCT_SEEDED_IRIS_TESSA_V1 may jointly add it with signed TESSA gradients. No source teacher forwarded to neural scene; unknown slots only target when independently complete native inventory. No open extraction or unseen GPU proof."
+      "connection": "RSSvNextUnifiedCharacterModel.component_udf queries SAME IRIS H(x) + exchanged region slots; RSSvNextStructuralTrainer PRODUCT_COMPONENT_UDF_V1 trains source-native per-component distance/kind without signed shell; PRODUCT_SEEDED_IRIS_TESSA_V1 may jointly add it with signed TESSA gradients. No source teacher forwarded to neural scene; unknown slots only target when independently complete native inventory. No open extraction or unseen GPU proof. Hybrid candidate preserves sparse query-pair decoding, no dense native-shell binding. Inventory and association remain unqualified."
     },
     {
       "module": "sign_logit",

@@ -730,7 +730,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         if cfg.hybrid_scoped_fields_v3:
             from .hybrid_surface_field_v3 import HybridSurfaceFieldHeadsV3
             self.hybrid_fields_v3 = HybridSurfaceFieldHeadsV3(h)
-            self.component_udf = None
+            # Preserve local field representation, but not dense semantic-slot binding.
+            self.component_udf = RSSvNextComponentConditionedUDFV1(h,signed_enabled=True)
         else:
             self.hybrid_fields_v3 = None
             self.component_udf = RSSvNextComponentConditionedUDFV1(
@@ -1545,6 +1546,18 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         scene_h=state.local_features
         return self.hybrid_fields_v3(local,self.udf,scene_h)
 
+    def query_sparse_surface_fields_v4(self,state,xyz,student_field_contexts,query_rows,field_rows,*,signed=False):
+        """Candidate sparse decoder on the SAME H. Context proposal is external to this API."""
+        if (not self.cfg.hybrid_scoped_fields_v3 or not isinstance(state,RSSvNextSceneState)
+            or xyz.ndim!=3 or xyz.shape[0]!=1 or xyz.shape[-1]!=3
+            or state.scene_triplanes.shape[0]!=1 or xyz.dtype!=state.scene_triplanes.dtype
+            or xyz.device!=state.scene_triplanes.device or not torch.isfinite(xyz).all()
+            or (xyz.abs()>1).any()):
+            raise ValueError("RSS_VNEXT_SPARSE_FIELD_QUERY_DOMAIN")
+        h=self.iris.query(state.scene_triplanes,xyz)["H"][0]
+        return self.component_udf.query_sparse_pairs_v4(
+            h,student_field_contexts,query_rows,field_rows,signed=signed)
+
     def query_component_unsigned_distance(
         self,
         state: RSSvNextSceneState,
@@ -1558,6 +1571,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         persistent source identity until independently qualified matching,
         and cannot itself activate DCUDF2 product execution.
         """
+        if self.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_HYBRID_DENSE_COMPONENT_SLOT_FORBIDDEN")
         if (
             not isinstance(state,RSSvNextSceneState)
             or points_xyz.ndim!=3 or points_xyz.shape[-1]!=3
@@ -1574,6 +1589,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
 
     def propose_independent_closed_component_seed_v1(self,state,*,extractor,slot_indices):
         """Source-free explicit candidate extraction from predicted CLOSED slots."""
+        if self.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_HYBRID_DENSE_COMPONENT_SLOT_FORBIDDEN")
         from .component_signed_surface_seed_v1 import propose_independent_closed_component_seed_v1
         return propose_independent_closed_component_seed_v1(
             model=self,state=state,extractor=extractor,slot_indices=slot_indices,
@@ -1583,6 +1600,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self,state:RSSvNextSceneState,
     ) -> Tensor:
         """[B,R,{CLOSED,OPEN,UNKNOWN}] proposals, not Compiler admission."""
+        if self.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_HYBRID_DENSE_COMPONENT_SLOT_FORBIDDEN")
         if not isinstance(state,RSSvNextSceneState):
             raise ValueError("RSS_VNEXT_COMPONENT_UDF_STATE_REQUIRED")
         return self.component_udf.topology_kind_logits(

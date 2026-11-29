@@ -7,7 +7,7 @@ First97 native artifacts remain immutable. Compiler work on main is independent.
 ## Implemented
 
 - RSSvNextConfig.for_busted_hybrid_candidate_v3(): distinct explicit candidate
-  configuration, no native-component distance slots instantiated.
+  configuration, no mandatory native-component slot matching.
 - Same IRIS triplanes and H; existing global UDF and IRIS field head (now
   closed-domain SDF for this candidate), new complement UDF and two scene
   scope presence logits. Presence reads fixed model-grid H, not source queries.
@@ -109,3 +109,22 @@ python -m tools.truth_foundry.native_teacher_replay_batch_v3 \
 The output cache binds native receipt and operator bytes; each actor has
 a separate HOLD or ready record. READY means numeric source target replay
 only, not teacher admission. It is not yet a managed trainer adapter.
+
+## Count-independent field decoder and optimizer bootstrap
+
+The candidate retains an independent signed/unsigned conditional field decoder.
+`query_sparse_pairs_v4` evaluates explicit point/field pairs with no fixed
+semantic slot count or dense CxRxQ allocation. It does NOT generate field
+contexts or qualify source-to-student correspondence. The legacy dense slot
+query routes are forbidden in hybrid mode. No native identifiers are allowed
+as inference inputs. Global field remains the initial reconstruction target;
+separate fields remain representable, not a mandatory per-shell teacher.
+The hybrid candidate checkpoint layout changes before first release.
+
+`HybridFieldBootstrapTrainerV3` now calls the same factored, receipt-bound
+generated-conditioning path as the existing structural trainer, then performs
+a real field-only optimizer step with gradient checks. It does not require
+M0/M*, signed scope when unknown, native shell slots, or a fabricated source
+camera. This is not a managed joint trainer or a checkpoint resume contract.
+Field admission still requires independently verified rights, canonical frame,
+distance targets and generator receipt; native candidates cannot self-promote.

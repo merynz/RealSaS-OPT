@@ -1,0 +1,102 @@
+"""Qualified same-H field optimizer stage, before any student extraction.
+
+Only field objectives are active. Source distance samples and geometry never
+enter the encoder. This is a distinct bootstrap stage, not a joint trainer.
+"""
+from dataclasses import dataclass
+import json
+import math
+import torch
+from torch import Tensor
+from .qualified_generated_scene_v1 import encode_qualified_generated_scene_v1
+from .hybrid_surface_field_v3 import HybridSurfaceTeacherV3, hybrid_field_objective_v3
+from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
+
+
+@dataclass(frozen=True)
+class HybridFieldBootstrapBatchV3:
+    rgba:Tensor
+    product_generated_rgba:Tensor
+    product_generated_normals:Tensor
+    product_generated_cameras:Tensor
+    source_asset_sha256:str
+    source_qualification_key:str
+    product_source_binding_sha256:str
+    product_canonical_checkpoint_sha256:str
+    product_multiview_checkpoint_sha256:str
+    product_generation_checkpoint_sha256:str
+    product_conditioning_admission_key:str
+    teacher:HybridSurfaceTeacherV3
+    product_generation_abi:str="V2_SDXL_MVADAPTER"
+    product_pose_program_sha256:str=""
+
+
+class HybridFieldBootstrapTrainerV3:
+    """Real optimizer step with independent conditioning and field receipts."""
+    def __init__(self,model,optimizer,*,manifest_sha256,generated_registry,field_registry,
+                 clip_gradient_norm=1.,chunk_size=4096):
+        from .training_engine import architecture_digest,source_surface_tensor_sha256
+        if (not model.cfg.hybrid_scoped_fields_v3
+            or model.cfg.component_signed_field_enabled
+            or model.cfg.constructed_total_views!=0
+            or not generated_registry or not field_registry
+            or not isinstance(manifest_sha256,str) or len(manifest_sha256)!=64
+            or any(c not in "0123456789abcdef" for c in manifest_sha256)
+            or not math.isfinite(clip_gradient_norm) or clip_gradient_norm<=0
+            or type(chunk_size) is not int or not 1<=chunk_size<=65536):
+            raise ValueError("HYBRID_BOOTSTRAP_CONFIG")
+        self.model=model;self.optimizer=optimizer
+        self.manifest_sha256=manifest_sha256
+        self.generated_registry=json.loads(json.dumps({k:dict(v) for k,v in generated_registry.items()},allow_nan=False))
+        self.field_registry=json.loads(json.dumps({k:dict(v) for k,v in field_registry.items()},allow_nan=False))
+        self.ownership=qualify_rss_vnext_optimizer_ownership_v1(model,optimizer)
+        self.architecture_sha256=architecture_digest(model.cfg)
+        self.tensor_digest=source_surface_tensor_sha256
+        self.clip_gradient_norm=clip_gradient_norm;self.chunk_size=chunk_size
+        self.global_step=0
+
+    def step(self,batch:HybridFieldBootstrapBatchV3):
+        from .training_engine import architecture_digest
+        if (type(batch) is not HybridFieldBootstrapBatchV3
+            or type(batch.teacher) is not HybridSurfaceTeacherV3
+            or not self.model.training or not torch.is_grad_enabled()
+            or architecture_digest(self.model.cfg)!=self.architecture_sha256
+            or qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.ownership
+            or not isinstance(batch.source_asset_sha256,str)
+            or len(batch.source_asset_sha256)!=64
+            or any(c not in "0123456789abcdef" for c in batch.source_asset_sha256)
+            or not batch.source_qualification_key):
+            raise ValueError("HYBRID_BOOTSTRAP_STEP_DOMAIN")
+        self.optimizer.zero_grad(set_to_none=True)
+        for p in self.model.parameters():
+            if not p.requires_grad:p.grad=None
+        state=encode_qualified_generated_scene_v1(
+            model=self.model,batch=batch,manifest_sha256=self.manifest_sha256,
+            registry=self.generated_registry,tensor_digest=self.tensor_digest)
+        losses=hybrid_field_objective_v3(
+            model=self.model,state=state,teacher=batch.teacher,registry=self.field_registry,
+            source_asset_sha256=batch.source_asset_sha256,
+            source_qualification_key=batch.source_qualification_key,
+            manifest_sha256=self.manifest_sha256,
+            source_binding_sha256=batch.product_source_binding_sha256,
+            generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+            observed_rgba=batch.rgba,camera_features=None,tensor_digest=self.tensor_digest,
+            chunk_size=self.chunk_size)
+        if not torch.isfinite(losses["total"]) or not losses["total"].requires_grad:
+            raise RuntimeError("HYBRID_BOOTSTRAP_LOSS_NOT_LIVE")
+        losses["total"].backward()
+        required={"IRIS":self.model.iris,"GLOBAL_UDF":self.model.udf}
+        if "closed_sdf" in losses:required["CLOSED_SDF"]=self.model.iris.field.field_head
+        if "unsigned_complement_udf" in losses:required["COMPLEMENT"]=self.model.hybrid_fields_v3.complement
+        if "scope_presence" in losses:required["SCOPE_PRESENCE"]=self.model.hybrid_fields_v3.presence
+        for name,module in required.items():
+            if not any(p.requires_grad and p.grad is not None and bool(torch.isfinite(p.grad).all()) for p in module.parameters()):
+                raise RuntimeError("HYBRID_BOOTSTRAP_GRADIENT_MISSING:"+name)
+        norm=torch.nn.utils.clip_grad_norm_(
+            (p for p in self.model.parameters() if p.requires_grad),
+            self.clip_gradient_norm,error_if_nonfinite=True)
+        self.optimizer.step()
+        self.global_step+=1
+        return {"step":self.global_step,"losses":{k:float(v.detach()) for k,v in losses.items()},
+                "gradient_norm":float(norm),"gradient_owners":tuple(sorted(required)),
+                "student_mesh_required":False,"product_training_admitted":False}

@@ -122,6 +122,41 @@ class RSSvNextComponentConditionedUDFV1(nn.Module):
             pieces.append(self.signed_distance(torch.cat((hn,st,hn*st),dim=-1)).squeeze(-1))
         return torch.cat(pieces,dim=1)
 
+    def query_sparse_pairs_v4(
+        self, point_h:Tensor, field_h:Tensor, query_rows:Tensor,
+        field_rows:Tensor, *, signed:bool=False,
+    )->Tensor:
+        """One scene, ragged field contexts and explicit query-field pairs.
+
+        No fixed slot count or Q x R allocation. field_h must be STUDENT
+        contexts, not native shell embeddings. This method supplies decoding,
+        not a field inventory generator, association, or signed qualification.
+        """
+        if (
+            not all(isinstance(x,Tensor) for x in (point_h,field_h,query_rows,field_rows))
+            or point_h.ndim!=2 or field_h.ndim!=2
+            or point_h.shape[1]!=self.width or field_h.shape[1]!=self.width
+            or not len(point_h) or not len(field_h) or not len(query_rows)
+            or not point_h.is_floating_point() or point_h.dtype!=field_h.dtype
+            or query_rows.ndim!=1 or query_rows.shape!=field_rows.shape
+            or query_rows.dtype!=torch.long or field_rows.dtype!=torch.long
+            or any(x.device!=point_h.device for x in (field_h,query_rows,field_rows))
+            or not torch.isfinite(point_h).all() or not torch.isfinite(field_h).all()
+            or query_rows.min()<0 or query_rows.max()>=len(point_h)
+            or field_rows.min()<0 or field_rows.max()>=len(field_h)
+            or type(signed) is not bool or (signed and self.signed_distance is None)
+        ):
+            raise ValueError("RSS_VNEXT_SPARSE_FIELD_PAIR_DOMAIN")
+        outputs=[]
+        decoder=self.signed_distance if signed else self.distance
+        for start in range(0,len(query_rows),self.max_query_slot_pairs):
+            sl=slice(start,start+self.max_query_slot_pairs)
+            h=self.h_norm(point_h.index_select(0,query_rows[sl]))
+            z=self.slot_norm(field_h.index_select(0,field_rows[sl]))
+            value=decoder(torch.cat((h,z,h*z),dim=-1)).squeeze(-1)
+            outputs.append(value if signed else F.softplus(value))
+        return torch.cat(outputs)
+
     def query_all(self,point_h:Tensor,region_slots:Tensor)->Tensor:
         """[B,Q,R]. Chunked per slot to bound memory; no semantic argmax."""
         _,_,r,_=self._validate(point_h,region_slots)

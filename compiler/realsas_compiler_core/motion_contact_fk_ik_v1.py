@@ -50,15 +50,44 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         or len(set(selected))!=len(selected)):
         fail("CONTROL_DOMAIN")
     selected=tuple(sorted(selected))
-    roots=[]
+    roots=[];charts={};dofs=0
     for cid in selected:
         c=controls[cid]
         if c.control_kind!="FK" or len(c.target_canonical_joint_ids)!=1:
             fail("EXACT_FK_CONTROL_REQUIRED")
         jid=c.target_canonical_joint_ids[0];f=frames.get(jid)
-        if (jid not in joints or f is None or set(f.dof_labels)!={"RX","RY","RZ"}
-            or len(f.dof_labels)!=3 or f.metadata.get("rotation_limits_rad",{})
-            or joints[jid].parent_canonical_joint_id is None):
+        if jid not in joints or f is None or joints[jid].parent_canonical_joint_id is None:
+            fail("UNLIMITED_SPHERICAL_NONROOT_JOINT_REQUIRED")
+        labels=tuple(f.dof_labels);limits=f.metadata.get("rotation_limits_rad",{})
+        if len(labels)==3 and set(labels)=={"RX","RY","RZ"} and not limits:
+            charts[cid]=(slice(dofs,dofs+3),None,None)
+            dofs+=3
+        elif len(labels)==1 and labels[0] in ("RX","RY","RZ"):
+            label=labels[0]
+            if not isinstance(limits,Mapping) or set(limits)!={label}:
+                fail("HINGE_EXPLICIT_LIMIT_REQUIRED")
+            raw=limits[label]
+            if (not isinstance(raw,(tuple,list)) or len(raw)!=2
+                or any(type(v) not in (int,float) or not math.isfinite(v) for v in raw)
+                or not -math.pi<raw[0]<raw[1]<math.pi or raw[1]-raw[0]>=math.pi):
+                fail("HINGE_LIMIT_CHART_INVALID")
+            F=np.asarray(f.basis,dtype=float)
+            if (F.shape!=(3,3) or not np.isfinite(F).all()
+                or not np.allclose(F.T@F,np.eye(3),rtol=0.,atol=1e-8)
+                or np.linalg.det(F)<.999999):
+                fail("HINGE_BASIS_INVALID")
+            # Mechanics FK rotations live in parent-control rest object axes.
+            # Require exact deform-parent control ownership, with matching
+            # pivots; otherwise the local joint chart is not authoritative.
+            parent=joints[jid].parent_canonical_joint_id
+            pc=controls.get(c.parent_canonical_control_id)
+            if (pc is None or pc.control_kind not in ("ROOT","FK")
+                or pc.target_canonical_joint_ids!=(parent,)
+                or not np.allclose(pc.rest_P,joints[parent].P,rtol=0.,atol=1e-9)):
+                fail("HINGE_PARENT_CONTROL_CHART_UNSUPPORTED")
+            charts[cid]=(slice(dofs,dofs+1),F[:,("RX","RY","RZ").index(label)],tuple(raw))
+            dofs+=1
+        else:
             fail("UNLIMITED_SPHERICAL_NONROOT_JOINT_REQUIRED")
         if not np.allclose(c.rest_P,joints[jid].P,rtol=0.,atol=1e-9):
             fail("CONTROL_PIVOT_MISMATCH")
@@ -66,7 +95,6 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
     if len(set(roots))!=len(roots):fail("CONTROL_OWNERSHIP_COLLISION")
     tracks={t.canonical_control_id:t for t in proposal.tracks}
     times=tuple(k.time_seconds for k in proposal.tracks[0].keys) if proposal.tracks else ()
-    dofs=3*len(selected)
     if (not times or times[0]!=0. or times[-1]!=proposal.duration_seconds or len(times)>256
         or any(tuple(k.time_seconds for k in t.keys)!=times for t in proposal.tracks)
         or len(times)*len(joints)*(dofs+1)*MAX_NFEV>MAX_WORK):
@@ -107,20 +135,40 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         return Rotation.from_quat((q[1],q[2],q[3],q[0]))
     def modified(states,x):
         out=dict(states)
-        for i,cid in enumerate(selected):
+        for cid in selected:
             old=states.get(cid,ControlTransformIRV1(cid))
-            rot=qrot(old.rotation_quat_wxyz)*Rotation.from_rotvec(x[3*i:3*i+3])
+            span,axis,_=charts[cid]
+            delta=x[span] if axis is None else axis*x[span][0]
+            rot=qrot(old.rotation_quat_wxyz)*Rotation.from_rotvec(delta)
             q=rot.as_quat()
             out[cid]=replace(old,rotation_quat_wxyz=(float(q[3]),*map(float,q[:3])))
         return out
     # Component bounds are conservative: even the corner of the box is
     # within the requested geodesic correction cap.
     bound=cap/math.sqrt(3.)
+    def hinge_angle(state,axis,limits):
+        rv=qrot(state.rotation_quat_wxyz).as_rotvec()
+        angle=float(rv@axis)
+        if (np.linalg.norm(rv-axis*angle)>1e-8
+            or angle<limits[0]-1e-9 or angle>limits[1]+1e-9):
+            fail("HINGE_BASELINE_OR_REPLAY_LIMIT_DRIFT")
+        return min(limits[1],max(limits[0],angle))
+
+    def bounds(states):
+        lo=np.full(dofs,-bound);hi=np.full(dofs,bound)
+        for cid,(span,axis,limits) in charts.items():
+            if axis is None:continue
+            angle=hinge_angle(states.get(cid,ControlTransformIRV1(cid)),axis,limits)
+            lo[span]=max(-cap,limits[0]-angle)
+            hi[span]=min(cap,limits[1]-angle)
+        return lo,hi
+
     generated={c:[] for c in selected}
     max_before=0.;eval_count=0
     for t in times:
         states=sample(original,t);before=solve(states);goals=active(t)
         x=np.zeros(dofs)
+        lower,upper=bounds(states)
         if goals:
             max_before=max(max_before,max(float(np.linalg.norm(np.asarray(before[j].solved_P)-p))
                 for j,p in goals))
@@ -131,7 +179,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
                 pose=solve(modified(states,v))
                 return np.concatenate([*(np.asarray(pose[j].solved_P)-p for j,p in goals),
                     1e-6*v])
-            opt=least_squares(residual,x,bounds=(-bound,bound),method="trf",
+            opt=least_squares(residual,x,bounds=(lower,upper),method="trf",
                 max_nfev=MAX_NFEV,xtol=1e-11,ftol=1e-11,gtol=1e-11)
             x=opt.x
             after=solve(modified(states,x))
@@ -159,6 +207,10 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         for cid in selected:
             old=a_states.get(cid,ControlTransformIRV1(cid))
             new=b_states[cid]
+            _,axis,limits=charts[cid]
+            if axis is not None:
+                hinge_angle(old,axis,limits)
+                hinge_angle(new,axis,limits)
             max_angle=max(max_angle,float((qrot(old.rotation_quat_wxyz).inv()*qrot(new.rotation_quat_wxyz)).magnitude()))
         for jid,joint in joints.items():
             parent=joint.parent_canonical_joint_id
@@ -185,6 +237,10 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         "maximum_baseline_segment_length_drift":max_length,"maximum_protected_position_drift":max_protected,
         "maximum_protected_rotation_drift":max_protected_rotation,"maximum_rotation_correction_rad":max_angle,
         "root_track_modified":False,"continuous_contact_proven":False,
+        "optimization_dof_count":dofs,
+        "limited_hinge_controls":[{"canonical_control_id":cid,"axis_rest_object":axis.tolist(),
+            "limits_rad":list(limits)} for cid,(_,axis,limits) in charts.items() if axis is not None],
+        "hinge_limit_check_scope":"AUTHORED_KEYS_AND_INTERVAL_MIDPOINTS",
         "source_contact_inferred":False,"source_visual_parity_proven":False}
     report["report_sha256"]=content_sha256(report)
     return seal_control_motion_proposal_v1(replace(candidate,metadata={

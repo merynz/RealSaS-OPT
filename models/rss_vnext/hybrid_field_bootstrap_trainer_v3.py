@@ -1,7 +1,8 @@
 """Qualified same-H field optimizer stage, before any student extraction.
 
-Only field objectives are active. Source distance samples and geometry never
-enter the encoder. This is a distinct bootstrap stage, not a joint trainer.
+Field, premesh AXIS and native MIRA objectives may share one optimizer step.
+Source geometry is an admitted native query domain, never scene input.
+This is not the full generated-product joint trainer.
 """
 from dataclasses import dataclass
 import json
@@ -11,7 +12,10 @@ from torch import Tensor
 from .qualified_generated_scene_v1 import encode_qualified_generated_scene_v1
 from .hybrid_surface_field_v3 import HybridSurfaceTeacherV3, hybrid_field_objective_v3
 from .sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1,sparse_scope_field_objective_v1
-from .premesh_axis_training_v1 import PreMeshAxisTeacherV1,premesh_axis_objective_v1
+from .premesh_axis_training_v1 import (
+    PreMeshAxisTeacherV1,premesh_axis_objective_v1,premesh_native_mira_objective_v1,
+)
+from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 
 
@@ -34,6 +38,7 @@ class HybridFieldBootstrapBatchV3:
     scoped_teacher:SparseScopeFieldTeacherV1 | None=None
     premesh_axis_teacher:PreMeshAxisTeacherV1 | None=None
     generated_skeleton_feedback:bool=False
+    native_skin_teacher:SourceNativeR3SkinFieldTeacherV1 | None=None
 
 
 class HybridFieldBootstrapTrainerV3:
@@ -68,6 +73,9 @@ class HybridFieldBootstrapTrainerV3:
             or type(batch.teacher) is not HybridSurfaceTeacherV3
             or (batch.scoped_teacher is not None and type(batch.scoped_teacher) is not SparseScopeFieldTeacherV1)
             or (batch.premesh_axis_teacher is not None and type(batch.premesh_axis_teacher) is not PreMeshAxisTeacherV1)
+            or (batch.native_skin_teacher is not None and (
+                type(batch.native_skin_teacher) is not SourceNativeR3SkinFieldTeacherV1
+                or batch.premesh_axis_teacher is None))
             or type(batch.generated_skeleton_feedback) is not bool
             or (batch.generated_skeleton_feedback and (batch.scoped_teacher is None or batch.premesh_axis_teacher is None))
             or not self.model.training or not torch.is_grad_enabled()
@@ -94,6 +102,7 @@ class HybridFieldBootstrapTrainerV3:
             observed_rgba=batch.rgba,camera_features=None,tensor_digest=self.tensor_digest,
             chunk_size=self.chunk_size)
         scope_report=None
+        native_skin_report=None
         articulation_memory=None
         if batch.scoped_teacher is not None or batch.premesh_axis_teacher is not None:
             articulation_memory,alignment=self.model.premesh_articulation_v1(state)
@@ -108,8 +117,21 @@ class HybridFieldBootstrapTrainerV3:
                     tensor_digest=self.tensor_digest)
                 losses["total"]=losses["total"]+torch.stack(tuple(axis_losses.values())).sum()
                 losses.update(axis_losses)
+            base_axis_memory=articulation_memory
+            generated_sequence=None
             if batch.generated_skeleton_feedback:
-                articulation_memory,_=self.model.premesh_generated_skeleton_context_v1(articulation_memory,alignment)
+                articulation_memory,generated_sequence=self.model.premesh_generated_skeleton_context_v1(
+                    base_axis_memory,alignment)
+            if batch.native_skin_teacher is not None:
+                native_loss,native_skin_report=premesh_native_mira_objective_v1(
+                    model=self.model,state=state,memory=base_axis_memory,
+                    axis_teacher=batch.premesh_axis_teacher,skin_teacher=batch.native_skin_teacher,
+                    registry=self.field_registry,manifest_sha256=self.manifest_sha256,
+                    source_asset_sha256=batch.source_asset_sha256,
+                    source_qualification_key=batch.source_qualification_key,
+                    native_probe_seed=self.global_step,generated_sequence=generated_sequence)
+                losses["premesh_native_skin"]=native_loss
+                losses["total"]=losses["total"]+native_loss
         if batch.scoped_teacher is not None:
             scoped,scope_report=sparse_scope_field_objective_v1(
                 model=self.model,state=state,teacher=batch.scoped_teacher,
@@ -136,6 +158,7 @@ class HybridFieldBootstrapTrainerV3:
             required["PREMESH_CONTROL_MEMORY"]=self.model.control_cross
             if "scoped_sdf" in losses:
                 required["SCOPED_SDF"]=self.model.component_udf.signed_distance
+        if "premesh_native_skin" in losses:required["MIRA_NATIVE"]=self.model.mira
         if "premesh_axis_program" in losses:required["AXIS_PREMESH"]=self.model.axis
         if "premesh_body_alignment" in losses:required["AXIS_BODY_ALIGNMENT"]=self.model.humanoid_body_aligner
         if batch.generated_skeleton_feedback:required["PREMESH_JOINT_FEEDBACK"]=self.model.premesh_joint_to_axis
@@ -152,4 +175,5 @@ class HybridFieldBootstrapTrainerV3:
                 "student_mesh_required":False,"product_training_admitted":False,
                 "scoped_field_report":scope_report,
                 "premesh_axis_supervised":batch.premesh_axis_teacher is not None,
+                "native_skin_report":native_skin_report,
                 "generated_skeleton_feedback":batch.generated_skeleton_feedback}

@@ -502,11 +502,8 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
     from dataclasses import asdict
-    shape=asdict(cfg)
-    if not cfg.component_context_sequence_enabled:
-        shape.pop("component_context_sequence_enabled")  # historical disabled ABI
     value = json.dumps(
-        shape, sort_keys=True, separators=(",", ":"),
+        asdict(cfg), sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf8")
     return hashlib.sha256(value).hexdigest()
@@ -5109,8 +5106,17 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_SCHEMA_DRIFT")
         if data.get("architecture_id") != self.model.architecture_id:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_ARCHITECTURE_ID_DRIFT")
-        if data.get("architecture_digest") != architecture_digest(self.model.cfg):
-            raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_ARCHITECTURE_DIGEST_DRIFT")
+        digest=data.get("architecture_digest")
+        if digest!=architecture_digest(self.model.cfg):
+            # The only trainer-side migration here is the immediately
+            # preceding disabled context ABI. Other historical shape
+            # differences still require their own optimizer migration.
+            shape=asdict(self.model.cfg)
+            shape.pop("component_context_sequence_enabled")
+            prior=hashlib.sha256(json.dumps(shape,sort_keys=True,separators=(",",":"),
+                ensure_ascii=True).encode("utf8")).hexdigest()
+            if self.model.cfg.component_context_sequence_enabled or digest!=prior:
+                raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_ARCHITECTURE_DIGEST_DRIFT")
         if data.get("dataset_manifest_sha256") != self.dataset_manifest_sha256:
             raise ValueError("RSS_VNEXT_TRAIN_CHECKPOINT_DATASET_MANIFEST_DRIFT")
         if data.get("objective_policy_sha256") != self.objective_policy_sha256:

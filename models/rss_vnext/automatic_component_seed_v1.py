@@ -44,12 +44,28 @@ def select_component_inventory_v1(logits):
         raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INVENTORY_CAPACITY")
     return closed,opened
 
-def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_training=False):
+def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_training=False,context_step_budget=None):
     if (not model.cfg.component_signed_field_enabled or extractor is None
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
         or state.camera_features is not None):
         raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SCENE_REQUIRED")
-    closed,opened=select_component_inventory_v1(model.query_component_topology_kind_logits(state))
+    contexts=None
+    if getattr(model.cfg,"component_context_sequence_enabled",False):
+        # Inference cardinality is predicted by EMIT/STOP, never by the
+        # training inventory size or native component addresses.
+        if type(context_step_budget) is not int or context_step_budget<2:
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_BUDGET_REQUIRED")
+        proposal=model.propose_geometric_contexts_v1(state,step_budget=context_step_budget)
+        if (not proposal.stopped or len(proposal.kinds)!=proposal.contexts.shape[1]
+            or not proposal.kinds or any(k not in (KIND_OPEN,KIND_CLOSED) for k in proposal.kinds)):
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_UNKNOWN_KIND_ABSTAIN")
+        contexts=proposal.contexts
+        closed=tuple(i for i,k in enumerate(proposal.kinds) if k==KIND_CLOSED)
+        opened=tuple(i for i,k in enumerate(proposal.kinds) if k==KIND_OPEN)
+    else:
+        if context_step_budget is not None:
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_DISABLED")
+        closed,opened=select_component_inventory_v1(model.query_component_topology_kind_logits(state))
     scene=state.scene_triplanes
     scene_hash=tensor_bytes_sha256_v1(scene)
     xs=[];fs=[];cs=[];slots=[];kinds=[];hashes=[]
@@ -67,6 +83,7 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
         result=propose_independent_closed_component_seed_v1(
             model=model,state=state,extractor=extractor,slot_indices=closed,
             high_resolution_training=high_resolution_training,
+            **({"context_features":contexts} if contexts is not None else {}),
         )
         seed=result.seed
         if seed.scene_sha256!=scene_hash:
@@ -79,6 +96,10 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
     probe_fields=[]
     for slot in opened:
         def query(points,selected=slot):
+            if contexts is not None:
+                from .component_context_sequence_v1 import query_component_context_field_v1
+                h=model.iris.query(scene,points[None])["H"]
+                return query_component_context_field_v1(model.component_udf,h,contexts,index=selected)[0]
             return model.query_component_unsigned_distance(
                 state,points[None],slot_index=selected,
             )[0]

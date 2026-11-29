@@ -23,14 +23,21 @@ class IndependentClosedComponentSeedV1:
     field_sha256s:tuple[str,...]
     product_admission_claimed:bool=False
 
-def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_indices,high_resolution_training=False):
+def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_indices,high_resolution_training=False,context_features=None):
     if (not model.cfg.component_signed_field_enabled
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
         or state.camera_features is not None
-        or type(slot_indices) is not tuple or not 1<=len(slot_indices)<=32
+        or type(slot_indices) is not tuple or not slot_indices
+        or (context_features is None and len(slot_indices)>32)
         or len(set(slot_indices))!=len(slot_indices)):
         raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_SEED_POLICY")
-    logits=model.query_component_topology_kind_logits(state)
+    if context_features is not None:
+        if (not model.cfg.component_context_sequence_enabled or context_features.ndim!=3
+            or context_features.shape[0]!=1 or not bool(torch.isfinite(context_features).all())):
+            raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_CONTEXT_DOMAIN")
+        logits=model.component_udf.topology_kind_logits(context_features)
+    else:
+        logits=model.query_component_topology_kind_logits(state)
     if logits.ndim!=3 or logits.shape[0]!=1 or logits.shape[-1]!=3 or not bool(torch.isfinite(logits).all()):
         raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_KIND_DOMAIN")
     prob=logits[0].detach().float().softmax(-1)
@@ -43,6 +50,9 @@ def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_in
             or float(prob[slot,KIND_CLOSED]-prob[slot,1:].max())<.2):
             raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_KIND_ABSTAIN")
         def field(h,selected=slot):
+            if context_features is not None:
+                from .component_context_sequence_v1 import query_component_context_field_v1
+                return query_component_context_field_v1(model.component_udf,h,context_features,index=selected,signed=True)
             return model.component_udf.query_signed_slot(
                 h,state.region_slot_features,slot_index=selected,
             )

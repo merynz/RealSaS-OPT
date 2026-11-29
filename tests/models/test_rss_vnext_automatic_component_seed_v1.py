@@ -31,3 +31,36 @@ def test_component_court_rechecks_closed_and_open_without_semantic_layers():
         original_vertex_layers=ids[:4],layer_count=1,
         component_kinds=[CLOSED],component_inventory_mode=True,
     )["closed"]==1
+
+
+def test_context_inventory_unknown_never_becomes_absence_or_open():
+    from types import SimpleNamespace
+    from models.rss_vnext.automatic_component_seed_v1 import propose_automatic_component_seed_v1
+    from models.rss_vnext.component_conditioned_udf_v1 import KIND_UNKNOWN,KIND_OPEN
+    scene=SimpleNamespace(scene_conditioning_authority="GENERATED_SIX_VIEW_SHARED_SCENE",camera_features=None)
+    model=SimpleNamespace(cfg=SimpleNamespace(component_signed_field_enabled=True,component_context_sequence_enabled=True))
+    model.propose_geometric_contexts_v1=lambda state,step_budget: SimpleNamespace(
+        stopped=True,kinds=(KIND_UNKNOWN,KIND_OPEN),contexts=torch.zeros(1,2,8))
+    with pytest.raises(ValueError,match="BUDGET_REQUIRED"):
+        propose_automatic_component_seed_v1(model=model,state=scene,extractor=object())
+    with pytest.raises(ValueError,match="UNKNOWN_KIND_ABSTAIN"):
+        propose_automatic_component_seed_v1(model=model,state=scene,extractor=object(),context_step_budget=80)
+
+
+def test_context_config_identity_matches_compiler_and_exact_legacy_defaults():
+    from dataclasses import asdict,replace
+    from hashlib import sha256
+    import json
+    from models.rss_vnext import RSSvNextConfig
+    from models.rss_vnext.training_engine import architecture_digest
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+    cfg=replace(RSSvNextConfig.tiny_for_test(),component_signed_field_enabled=True)
+    prior=asdict(cfg);prior.pop("component_context_sequence_enabled")
+    digest=sha256(json.dumps(prior,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+    assert _load_config(prior)==cfg
+    assert matches_model_config_digest_v1(cfg,digest)
+    assert matches_model_config_digest_v1(cfg,architecture_digest(cfg))
+    enabled=replace(cfg,component_context_sequence_enabled=True)
+    assert not matches_model_config_digest_v1(enabled,digest)
+    assert matches_model_config_digest_v1(enabled,architecture_digest(enabled))

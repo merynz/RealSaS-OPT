@@ -56,3 +56,37 @@ No global-UDF-only promotion; no destructive rollback, no source modification.
 
 No real data, private locator, receipt, source asset or admission is
 published in this branch. No production PASS.
+
+## Pre-mesh articulation / geometry coupling
+Added in the same recovery branch, not a separate architecture:
+- Reuse TESSA structural memory and existing mesh-optional AXIS control
+  attention on fixed model-grid H. Existing body-role aligner and auxiliary
+  semantic classifier supply predicted role/category tokens (no source
+  mesh, source role labels or skeleton fed to geometry). Fixed anatomical
+  role slots are not physical joint count or geometry component count.
+- Spatial geometry queries and context proposal receive residual
+  cross-attention to the same premesh articulation memory. The original
+  independent signed and unsigned decoders remain the only scoped fields.
+- Optional independently qualified PreMeshAxisTeacherV1 uses the existing
+  AXIS causal rig/skin-program loss with pinned FSQ codec, native role
+  authority and optional existing body alignment loss. Requires no M0/M*.
+  ANCHOR events require later mesh-domain supervision; this route does not
+  claim full attachment/control/part/pose qualification. Existing grammar
+  keeps structural/constraint/absence qualification independent.
+- Optional generated skeleton feedback uses the actual AXIS grammar rollout
+  on predicted memory, then rescoring of its JOINT hidden states on the
+  live memory. Discrete token generation is not differentiable. Failed
+  rollout is explicit HOLD, never replaced by a teacher rig. Training and
+  research source-free proposal use the same context and field-query path.
+  This mode is opt-in because an untrained AXIS may not emit a valid program.
+- Bootstrap can combine scoped field and premesh AXIS loss in one optimizer
+  step; gradient ownership checks include premesh attention and AXIS.
+  Regression added for actual tiny AXIS program and field loss without
+  extracted mesh, plus independent receipt refusal. Not run in this session.
+
+Remaining: real data/codec/role teacher binding, free-running rollout quality,
+rig-conditioned extraction, final mesh-conditioned AXIS refinement, MIRA
+native surface and generated skin on the same rig, posed consequences,
+full joint trainer/Compiler parity. This removes the initial M* dependency
+for the candidate AXIS program objective, not the complete M* correspondence
+problem. No separate neural rig model and no new mechanical taxonomy.

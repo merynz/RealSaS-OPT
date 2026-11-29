@@ -180,3 +180,75 @@ def premesh_native_mira_objective_v1(*,model,state,memory,axis_teacher,skin_teac
         generated_rig_skin_supervised="native_rollout_skin" in parts,
         authored_pose_supervised="native_authored_pose" in parts,
         student_mesh_required=False)
+
+
+def build_native_axis_codec_scaffold_v1(*,model,rig_arrays,surface_arrays,
+                                      role_addresses_reviewed=False,device="cpu"):
+    """Loss-only candidate for stationary D, NOT an admitted AXIS CE teacher.
+
+    Match all palette columns by explicit native node address. Do not clip
+    joint coordinates, remove helpers, invent controls/DOF, or use zero skin
+    placeholders as learned targets. The native affine matrices remain in
+    the materialized source evidence; rotation tokens are proposals.
+    """
+    import numpy as np
+    from models.axis.rig_program_model_v6 import RigProgramEventV6 as Event
+    if type(role_addresses_reviewed) is not bool or not model.cfg.hybrid_scoped_fields_v3:
+        raise ValueError("NATIVE_AXIS_SCAFFOLD_POLICY")
+    cfg=model.axis.config
+    nodes=np.asarray(rig_arrays["native_node_ids"])
+    parents=np.asarray(rig_arrays["parent_joint_index"])
+    xyz=np.asarray(rig_arrays["joint_xyz"],np.float64)
+    frames=np.asarray(rig_arrays["joint_rotation_candidate"],np.float64)
+    valid=np.asarray(rig_arrays["joint_rotation_numeric_valid"])
+    roles=np.asarray(rig_arrays["joint_role_anchor_candidate"])
+    n=len(nodes)
+    if (nodes.ndim!=1 or nodes.dtype.kind not in "iu" or len(np.unique(nodes))!=n
+        or n<2 or n>cfg.max_pointer_entities
+        or parents.shape!=(n,) or parents.dtype.kind!="i"
+        or int((parents==-1).sum())!=1 or parents[0]!=-1
+        or any(not 0<=p<i for i,p in enumerate(parents[1:],1))
+        or xyz.shape!=(n,3) or not np.isfinite(xyz).all()
+        or frames.shape!=(n,6) or not np.isfinite(frames).all()
+        or valid.shape!=(n,) or valid.dtype!=np.bool_ or not valid.all()
+        or roles.shape!=(n,) or roles.dtype.kind!="i"):
+        raise ValueError("NATIVE_AXIS_SCAFFOLD_RIG_DOMAIN")
+    if (xyz<cfg.coord_min).any() or (xyz>cfg.coord_max).any():
+        raise ValueError("NATIVE_AXIS_SCAFFOLD_COORDINATE_RANGE_HOLD")
+    coords=np.rint((xyz-cfg.coord_min)/(cfg.coord_max-cfg.coord_min)*(cfg.coord_bins-1)).astype(np.int64)
+    if model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+        if not role_addresses_reviewed:
+            raise ValueError("NATIVE_AXIS_SCAFFOLD_ROLE_REVIEW_HOLD")
+        from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+        source_body_path_mask_v2(joint_parents=torch.from_numpy(parents.astype(np.int64)),
+            joint_roles=torch.from_numpy(roles.astype(np.int64)),
+            role_parents=model.cfg.humanoid_body_template_parents)
+    else:
+        # Generic codec-only scaffold carries no anatomical role claim.
+        roles=np.full(n,-1,np.int64)
+    palette=np.asarray(surface_arrays["native_palette_nodes"])
+    skin=np.asarray(surface_arrays["native_skin_palette_order"])
+    if (palette.ndim!=1 or palette.dtype.kind not in "iu" or len(np.unique(palette))!=len(palette)
+        or set(map(int,palette))!=set(map(int,nodes)) or skin.ndim!=2
+        or skin.shape[1]!=len(palette) or skin.dtype!=np.float32
+        or not np.isfinite(skin).all() or (skin<0).any()
+        or not np.allclose(skin.sum(1),1.,atol=1e-6,rtol=0)):
+        raise ValueError("NATIVE_AXIS_SCAFFOLD_SKIN_PALETTE_HOLD")
+    lookup={int(k):i for i,k in enumerate(palette)}
+    weights=torch.from_numpy(skin[:,[lookup[int(k)] for k in nodes]].copy()).to(device)[None]
+    events=[Event(RigTokenKindV6.BOS)]
+    events.extend(Event(RigTokenKindV6.JOINT,pointer_a=int(parents[i]),pointer_b=int(roles[i]),
+        coord_indices=tuple(map(int,coords[i]))) for i in range(n))
+    events.append(Event(RigTokenKindV6.FRAMES_START))
+    events.extend(Event(RigTokenKindV6.FRAME,pointer_a=i,frame_6d=tuple(map(float,frames[i]))) for i in range(n))
+    events.extend(Event(k) for k in (RigTokenKindV6.CONTROLS_START,RigTokenKindV6.CHAINS_START,
+        RigTokenKindV6.CONSTRAINTS_START,RigTokenKindV6.ANCHORS_START,RigTokenKindV6.SKIN_START))
+    events.extend(Event(RigTokenKindV6.SKIN_CODE,skin_code_id=0)
+        for _ in range(n*model.cfg.skin_tokens_per_joint))
+    events.append(Event(RigTokenKindV6.EOS))
+    seq=AXISSequenceV6.from_events(events,device=device)
+    seq.validate(cfg)
+    return seq,weights,dict(joint_count=n,source_palette_reindexed=True,
+        skin_codes_are_unqualified_placeholders=True,frame_rotations_are_proposals=True,
+        source_control_absence_qualified=False,source_chain_absence_qualified=False,
+        native_affine_parity_qualified=False,axis_ce_admitted=False)

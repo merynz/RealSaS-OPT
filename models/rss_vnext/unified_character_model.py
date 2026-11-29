@@ -1542,8 +1542,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         local=self.iris.query(state.scene_triplanes,xyz)
         # The scene-level presence head reads the same fixed model probe grid,
         # never the distribution of teacher query points.
-        grid=self._query_grid.to(state.scene_triplanes).expand(xyz.shape[0],-1,-1)
-        scene_h=self.iris.query(state.scene_triplanes,grid)["H"]
+        scene_h=state.local_features
         return self.hybrid_fields_v3(local,self.udf,scene_h)
 
     def query_component_unsigned_distance(

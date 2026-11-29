@@ -109,7 +109,10 @@ def hybrid_field_objective_v3(*,model,state,teacher,registry,source_asset_sha256
     teacher.validate()
     if (type(chunk_size) is not int or not 1<=chunk_size<=65536
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
-        or state.camera_features is not None
+        or state.camera_features is not None or camera_features is not None
+        or state.generated_view_count!=6
+        or state.generating_checkpoint_sha256!=generation_checkpoint_sha256
+        or tensor_digest(state.observed_rgba)!=tensor_digest(observed_rgba)
         or not getattr(model.cfg,"hybrid_scoped_fields_v3",False)
         or not model.training or not torch.is_grad_enabled()
         or teacher.query_xyz.device!=state.scene_triplanes.device

@@ -247,3 +247,39 @@ def test_embedding_explicit_work_hold_never_passes_partial_scan():
     assert not result["numeric_clear"] and "BUDGET_HOLD" in result["reason"]
     result=closed_scope_embedding_review_v1(v,f)
     assert result["numeric_clear"] and not result["exact_embedding_proven"]
+
+
+def test_rigid_native_owner_is_distinct_seam_witness_not_skin_teacher(tmp_path):
+    import json
+    import numpy as np
+    from tools.truth_foundry.native_surface_scope_v4 import build,sha
+    from tools.truth_foundry.native_scope_frame_review_v1 import scope_working_faces_v1
+    v=np.array([[0.,0,0],[1.,0,0],[0.,1,0],[1.,0,0],[0.,0,0],[0.,-1,0]])
+    f=np.array([[0,1,2],[3,4,5]],np.int64)
+    np.savez(tmp_path/"NATIVE_GEOMETRY.npz",vertices_reference_yup=v,triangles=f,
+        native_face_ids=np.array([10,20]),selected_face_ids=np.array([10,20]),
+        native_node_ids=np.array([7,9]),indexed_component=np.array([0,1]),
+        slr_candidate=np.array([-1,-1]))
+    np.savez(tmp_path/"NATIVE_SKIN.npz")
+    address=tmp_path/"ADDRESS_TABLE.json"
+    def prim(node,fs,fc,vs,vc):
+        return dict(node=node,skin=None,prefix=f"node{node}_p0",face_start=fs,face_count=fc,
+            vertex_start=vs,vertex_count=vc)
+    def run(owners,addresses):
+        address.write_text(json.dumps(addresses))
+        receipt=dict(schema="BUSTED.First97NativeFoundryReceipt.v2",teacher_admission=False,
+            vertices=6,faces=2,selected_faces=2,rigid_nodes=owners,files={n:sha(tmp_path/n) for n in
+            ("NATIVE_GEOMETRY.npz","NATIVE_SKIN.npz","ADDRESS_TABLE.json")})
+        (tmp_path/"RECEIPT.json").write_text(json.dumps(receipt))
+        return build(tmp_path)
+    a,r=run([], [prim(7,0,2,0,6)])
+    assert r["scope_candidates"]==2 and r["seam_counts"]["skin_unknown"]==1
+    a,r=run([7],[prim(7,0,2,0,6)])
+    assert r["scope_candidates"]==1 and r["seam_counts"]["compatible_rigid_unknown_slr"]==1
+    assert not r["rigid_witness_is_skin_teacher"] and not r["scope_join_authority"]
+    mapped,joined=scope_working_faces_v1(v,a,r)
+    assert joined==1 and np.array_equal(v[mapped],v[f]) and not a["trainer_mask"].any()
+    a,r=run([7,9],[prim(7,0,1,0,3),prim(9,1,1,3,3)])
+    assert r["scope_candidates"]==2 and r["seam_counts"]["different_primitive"]==1
+    with pytest.raises(ValueError,match="RIGID_NODE_DOMAIN"):
+        run([99],[prim(7,0,2,0,6)])

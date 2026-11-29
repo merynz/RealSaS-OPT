@@ -75,7 +75,9 @@ def scope_working_faces_v1(vertices,scope,report):
     need(len(ids)==len(f)==len(groups) and len(np.unique(ids))==len(ids)
         and seam.shape==(len(reason),6),"SCOPE_WORKING_DOMAIN")
     names=report["seam_reason_names"]
-    permitted={names.index("compatible"),names.index("compatible_unknown_slr")}
+    permitted={i for i,name in enumerate(names) if name in (
+        "compatible","compatible_unknown_slr","compatible_rigid","compatible_rigid_unknown_slr")}
+    need("compatible" in names and "compatible_unknown_slr" in names,"SCOPE_WORKING_REASON_NAMESPACE")
     lookup={int(n):i for i,n in enumerate(ids)}
     parent=np.arange(len(v),dtype=np.int64)
     def find(a):

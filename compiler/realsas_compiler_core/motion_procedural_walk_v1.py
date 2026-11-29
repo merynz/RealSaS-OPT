@@ -109,7 +109,7 @@ def compile_procedural_walk_v1(seed,*,rig,mechanics,request):
     # One explicit alternating finite walk: first foot advances in first
     # half while second is planted, second advances in the second half.
     # Each foot ends one stride ahead; the root follows a linear path.
-    times=tuple(duration*i/n for i in range(n+1))
+    times=tuple(duration*i/n for i in range(n))+(duration,)
     tracks=[]
     for cid,s in sorted(states.items()):
         keys=tuple(ControlMotionKeyProposalIRV1(t,

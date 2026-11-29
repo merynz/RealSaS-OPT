@@ -25,9 +25,44 @@ MAX_DEPTH=12
 class SweptSelfGuardV1:
     candidate_pairs: int
     interval_visits: int
+    broadphase_visits: int = 0
 
 
-def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopologyV1,*,max_pairs=16384):
+class _SweepBoundsIndex:
+    """Immutable median BVH; leaf checks preserve the exact reference AABB test."""
+    def __init__(self,lo,hi):
+        self.lo=lo;self.hi=hi;self.nodes=[]
+        self.root=self._build(np.arange(len(lo),dtype=np.int64)) if len(lo) else -1
+
+    def _build(self,indices):
+        lo=self.lo[indices].min(axis=0);hi=self.hi[indices].max(axis=0)
+        n=len(self.nodes)
+        self.nodes.append((lo,hi,indices,None,None))
+        if len(indices)>16:
+            axis=int(np.argmax(hi-lo))
+            centers=.5*self.lo[indices,axis]+.5*self.hi[indices,axis]
+            ordered=indices[np.argsort(centers,kind="stable")]
+            mid=len(ordered)//2
+            self.nodes[n]=(lo,hi,None,self._build(ordered[:mid]),self._build(ordered[mid:]))
+        return n
+
+    def query(self,low,high,eps,charge):
+        stack=[self.root] if self.root>=0 else [];out=[]
+        while stack:
+            charge(1)
+            lo,hi,indices,left,right=self.nodes[stack.pop()]
+            if not (np.all(hi+eps>=low) and np.all(lo-eps<=high)):continue
+            if indices is None:
+                stack.extend((left,right))
+            else:
+                charge(len(indices))
+                keep=np.all(self.hi[indices]+eps>=low,axis=1)&np.all(self.lo[indices]-eps<=high,axis=1)
+                out.extend(indices[keep].tolist())
+        return sorted(out)
+
+
+def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopologyV1,*,max_pairs=16384,
+                                    _reference_scan=False):
     if set(start)!=set(end) or not start or not 1<=max_pairs<=32768:
         raise QualificationError("XPBD_SELF_SWEEP_DOMAIN_INVALID")
     ids=sorted(start);index={j:i for i,j in enumerate(ids)}
@@ -41,9 +76,13 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
     lo=np.minimum(a,b);hi=np.maximum(a,b)
     faces=[tuple(index[j] for j in f) for f in topology.faces]
     edges=[tuple(index[j] for j in e) for e in topology.edges]
-    work=len(ids)*len(faces)+len(edges)*(len(edges)-1)//2
-    if work>MAX_BROADPHASE_VISITS:
-        raise QualificationError("XPBD_SELF_SWEEP_BROADPHASE_RESOURCE_BOUND")
+    work=0
+    def charge(n):
+        nonlocal work
+        work+=n
+        if work>MAX_BROADPHASE_VISITS:
+            raise QualificationError("XPBD_SELF_SWEEP_BROADPHASE_RESOURCE_BOUND")
+    vertex_index=None if _reference_scan else _SweepBoundsIndex(lo,hi)
     def adjacent(x,y):
         return x==y or ids[y] in topology.one_ring.get(ids[x],())
     pairs=[]
@@ -53,15 +92,24 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
             raise QualificationError("XPBD_SELF_SWEEP_CANDIDATE_RESOURCE_BOUND")
     for f in faces:
         low=np.min(lo[list(f)],axis=0);high=np.max(hi[list(f)],axis=0)
-        hits=np.flatnonzero(np.all(hi+eps>=low,axis=1)&np.all(lo-eps<=high,axis=1))
+        if _reference_scan:
+            charge(len(ids))
+            hits=np.flatnonzero(np.all(hi+eps>=low,axis=1)&np.all(lo-eps<=high,axis=1))
+        else:
+            hits=vertex_index.query(low,high,eps,charge)
         for v in hits:
             if not any(adjacent(v,j) for j in f):add((int(v),),f,"VT")
     if edges:
         ei=np.asarray(edges,dtype=np.int64)
         el=np.min(lo[ei],axis=1);eh=np.max(hi[ei],axis=1)
+        edge_index=None if _reference_scan else _SweepBoundsIndex(el,eh)
         for i,e in enumerate(edges):
-            hits=np.flatnonzero(np.all(eh[i+1:]+eps>=el[i],axis=1)&
-                np.all(el[i+1:]-eps<=eh[i],axis=1))+i+1
+            if _reference_scan:
+                charge(len(edges)-i-1)
+                hits=np.flatnonzero(np.all(eh[i+1:]+eps>=el[i],axis=1)&
+                    np.all(el[i+1:]-eps<=eh[i],axis=1))+i+1
+            else:
+                hits=(j for j in edge_index.query(el[i],eh[i],eps,charge) if j>i)
             for j in hits:
                 f=edges[j]
                 if not any(adjacent(x,y) for x in e for y in f):add(e,f,"EE")
@@ -109,4 +157,4 @@ def certify_linear_surface_sweep_v1(start,end,topology:SurfaceSelfContactTopolog
                 raise QualificationError("XPBD_SELF_SWEEP_UNRESOLVED:"+kind)
             stack.append((lm,l1,rm,r1,depth+1))
             stack.append((l0,lm,r0,rm,depth+1))
-    return SweptSelfGuardV1(len(pairs),visits)
+    return SweptSelfGuardV1(len(pairs),visits,work)

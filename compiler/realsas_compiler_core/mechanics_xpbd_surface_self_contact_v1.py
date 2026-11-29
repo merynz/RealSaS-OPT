@@ -240,6 +240,7 @@ def evaluate_surface_self_contacts_v1(
     lambdas: dict[tuple[str, int | str, int | None], float] | None = None,
     project: bool = False,
     edge_query=None,
+    triangle_query=None,
 ) -> SurfaceSelfContactStatsV1:
     """One deterministic broadphase/narrowphase/XPBD contact iteration.
 
@@ -257,7 +258,7 @@ def evaluate_surface_self_contacts_v1(
     accum=lambdas if lambdas is not None else {}
     for vid,fi in point_pairs:
         a,b,c=topology.faces[fi]
-        nearest,bary=_closest_triangle(positions[vid],positions[a],positions[b],positions[c])
+        nearest,bary=(_closest_triangle if triangle_query is None else triangle_query)(positions[vid],positions[a],positions[b],positions[c])
         normal,distance=_normal(positions[vid]-nearest,
                                 np.cross(positions[b]-positions[a],positions[c]-positions[a]))
         C=distance-thickness

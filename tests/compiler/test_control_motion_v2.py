@@ -284,3 +284,44 @@ def test_crossfade_rigid_alignment_rotates_incoming_path_and_matches_root_orient
     with pytest.raises(QualificationError,match="ROOT_ALIGNMENT_ROTATION_BOUND"):
         compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
             request={**req,"root_alignment":{**req["root_alignment"],"maximum_rotation_rad":.1}})
+
+
+def test_procedural_walk_compiles_alternating_stance_swing_into_editable_controls():
+    from compiler.realsas_compiler_core.motion_procedural_walk_v1 import POLICY,compile_procedural_walk_v1
+    rig=_rig()
+    root=rig.joints[0];frame=rig.local_frames[0];control=rig.controls[0]
+    js=[root];fs=[frame];cs=[control];legs=[]
+    for name,x in (("L",-.2),("R",.2)):
+        parent="J0";pc="C0";selected=[]
+        for label,y,z in (("hip",0.,0.),("knee",-.45,.2),("foot",-.9,0.)):
+            jid=name+":"+label;cid="C:"+jid;point=(x,y,z)
+            js.append(CanonicalDeformJointIRV2(jid,point,parent,"PJ:"+jid))
+            fs.append(CanonicalJointFrameIRV2(jid,frame.basis,("RX","RY","RZ")))
+            cs.append(CanonicalRigControlIRV2(cid,"FK",(jid,),pc,point,"PC:"+jid))
+            if label!="foot":selected.append(cid)
+            parent=jid;pc=cid
+        legs.append({"foot_joint_id":parent,"fk_control_ids":selected})
+    rig=replace(rig,joints=tuple(js),local_frames=tuple(fs),controls=tuple(cs))
+    mech=_mechanics(rig)
+    seed=mint_canonical_motion_v2(qualify_control_motion_v1(_proposal(rig,mech),rig=rig,mechanics=mech))
+    req=dict(policy=POLICY,clip_id="walk",display_name="Walk",root_control_id="C0",legs=legs,
+        forward=[0.,0.,1.],up=[0.,1.,0.],stride_distance=.15,swing_height=.05,
+        duration_seconds=1.,interval_count=32,position_tolerance=.005,maximum_rotation_correction_rad=1.5)
+    proposal,motion=compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request=req)
+    receipt=proposal.metadata["procedural_walk_report"]
+    assert motion.loop is False and motion.intent=="PROCEDURAL_WALK"
+    assert receipt["maximum_sampled_foot_target_error"]<=.005
+    assert receipt["maximum_sampled_segment_length_drift"]<1e-6
+    assert receipt["dynamic_balance_proven"] is False
+    for t in (0.,.25,.5,.75,1.):
+        p={j.canonical_joint_id:j for j in solve_motion_pose_v2(motion,rig=rig,mechanics=mech,time_seconds=t).joints}
+        np.testing.assert_allclose(p["J0"].solved_P,[0.,0.,.15*t],atol=1e-8)
+        for side,(name,x) in enumerate((("L",-.2),("R",.2))):
+            u=min(1.,max(0.,2.*t-side))
+            expected=[x,-.9+.05*16*u*u*(1-u)*(1-u),.15*u*u*(3.-2*u)]
+            np.testing.assert_allclose(p[name+":foot"].solved_P,expected,atol=.005)
+    with pytest.raises(QualificationError,match="CONTACT_TARGET_UNREACHABLE"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={**req,"stride_distance":10.})
+    with pytest.raises(QualificationError,match="LEG_DOMAIN|LEG_CONTROL_ANCESTRY"):
+        compile_procedural_walk_v1(seed,rig=rig,mechanics=mech,request={
+            **req,"legs":[legs[0],{**legs[1],"fk_control_ids":legs[0]["fk_control_ids"]}]})

@@ -224,3 +224,26 @@ def test_independent_signed_parity_replay_and_open_rejection():
         replay_signed_scope_v1(v,f[:,::-1],q,s)
     boundary,_=parity_v1(v[:1],v[f],pair_budget=1)
     assert boundary.tolist()==[-1]
+
+
+def test_boundary_witness_retains_cross_scope_seams_without_open_label():
+    import numpy as np
+    from tools.truth_foundry.native_scope_boundary_evidence_v1 import scope_boundary_evidence_v1
+    v=np.array([[0.,0,0],[1.,0,0],[0.,1,0],[1.,0,0],[0.,0,0],[0.,-1,0]])
+    f=np.array([[0,1,2],[3,4,5]])
+    rows=scope_boundary_evidence_v1(v,f,dict(scope_candidate=np.array([0,1]),native_face_ids=np.array([41,99])))
+    assert rows[0]["boundary_edges"]==3 and rows[0]["boundary_degree_two"]
+    assert rows[0]["cross_scope_boundary_edges"]==1
+    assert rows[0]["cross_scope_examples"][0]["neighbor_scope_faces"]==[[1,99]]
+    assert not rows[0]["open_domain_admission"] and not rows[0]["scope_join_authority"]
+
+
+def test_embedding_explicit_work_hold_never_passes_partial_scan():
+    import numpy as np
+    from tools.truth_foundry.closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
+    v=np.array([[0.,0.,.4],[-.3,-.2,-.2],[.3,-.2,-.2],[0.,.3,-.2]])
+    f=np.array([[0,1,2],[0,2,3],[0,3,1],[1,3,2]])
+    result=closed_scope_embedding_review_v1(v,f,max_candidate_pairs=1)
+    assert not result["numeric_clear"] and "BUDGET_HOLD" in result["reason"]
+    result=closed_scope_embedding_review_v1(v,f)
+    assert result["numeric_clear"] and not result["exact_embedding_proven"]

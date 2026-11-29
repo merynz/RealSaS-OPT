@@ -204,6 +204,7 @@ def unexpected_intersection_pairs(
     faces: np.ndarray,
     tolerance: float = 1.0e-9,
     shared_contact_exclusion_fraction: float = 1.0e-6,
+    max_candidate_pairs: int | None = None,
 ) -> tuple[tuple[int, int], ...]:
     """Return triangle pairs whose contact exceeds declared mesh adjacency.
 
@@ -216,6 +217,8 @@ def unexpected_intersection_pairs(
     xyz = np.asarray(vertices, dtype=np.float64)
     tri = np.asarray(faces, dtype=np.int64)
     fraction = float(shared_contact_exclusion_fraction)
+    if max_candidate_pairs is not None and (type(max_candidate_pairs) is not int or max_candidate_pairs<1):
+        raise QualificationError("DYNAMIC_GEOMETRY_INTERSECTION_BUDGET_INVALID")
     if (
         xyz.ndim != 2
         or xyz.shape[1] != 3
@@ -237,6 +240,8 @@ def unexpected_intersection_pairs(
     order = np.argsort(mins[:, 0], kind="mergesort")
     active: list[int] = []
     pairs: list[tuple[int, int]] = []
+    candidates=0
+    broad_checks=0
 
     for raw in order:
         i = int(raw)
@@ -248,6 +253,9 @@ def unexpected_intersection_pairs(
         ]
         face_i = set(map(int, tri[i]))
         for j in active:
+            broad_checks+=1
+            if max_candidate_pairs is not None and broad_checks>16*max_candidate_pairs:
+                raise QualificationError("DYNAMIC_GEOMETRY_INTERSECTION_WORK_BUDGET_HOLD")
             if (
                 float(maxs[i, 1]) < float(mins[j, 1]) - tolerance
                 or float(maxs[j, 1]) < float(mins[i, 1]) - tolerance
@@ -255,6 +263,9 @@ def unexpected_intersection_pairs(
                 or float(maxs[j, 2]) < float(mins[i, 2]) - tolerance
             ):
                 continue
+            candidates+=1
+            if max_candidate_pairs is not None and candidates>max_candidate_pairs:
+                raise QualificationError("DYNAMIC_GEOMETRY_INTERSECTION_WORK_BUDGET_HOLD")
             a = triangles[i]
             b = triangles[j]
             if not triangles_intersect_sat(

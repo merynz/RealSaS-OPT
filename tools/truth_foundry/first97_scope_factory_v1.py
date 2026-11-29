@@ -18,7 +18,8 @@ from .scoped_field_teacher_materialization_v1 import materialize_native_actor_v1
 SCHEMA="BUSTED.First97ScopeFactory.v1"
 OPERATORS=("native_surface_scope_v4.py","component_distance_measure_v2.py",
     "native_field_audit_v3.py","native_scope_frame_review_v1.py",
-    "closed_scope_embedding_review_v1.py","scoped_field_teacher_materialization_v1.py",
+    "closed_scope_embedding_review_v1.py","native_scope_boundary_evidence_v1.py",
+    "scoped_field_teacher_materialization_v1.py",
     "first97_component_census_v1.py","first97_scope_factory_v1.py")
 INPUTS=("NATIVE_GEOMETRY.npz","NATIVE_SKIN.npz","ADDRESS_TABLE.json","CAMERAS.json")
 
@@ -67,7 +68,8 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
         and global_probes>=8,"SCOPE_FACTORY_BUDGET")
     policy=dict(local_faces=local_faces,global_probes=global_probes,pair_budget=pair_budget,
         max_output_pairs=max_output_pairs,seed=0)
-    operator_hash=_json_digest({name:sha(Path(__file__).with_name(name)) for name in OPERATORS})
+    operator_hash=_json_digest({**{name:sha(Path(__file__).with_name(name)) for name in OPERATORS},
+        "compiler_intersection":sha(Path(__file__).resolve().parents[2]/"compiler/realsas_compiler_core/dynamic_geometry_integrity_v2.py")})
     out.mkdir(parents=True,exist_ok=True);rows=[]
     def summary():
         measured=[x for x in rows if x["state"]=="MEASURED_CANDIDATES"]

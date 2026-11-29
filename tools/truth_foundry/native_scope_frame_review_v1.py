@@ -110,6 +110,8 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
     v,f,ids,selected=selected_geometry(g,r)
     frame=display_frame_candidate_v1(v,f[selected],json.loads((actor/"CAMERAS.json").read_text()))
     mapped,joined=scope_working_faces_v1(v,scope,report)
+    from .native_scope_boundary_evidence_v1 import scope_boundary_evidence_v1
+    boundary=scope_boundary_evidence_v1(v,mapped,scope)
     rows=[];kinds=[]
     ptr,order=scope["scope_indptr"],scope["scope_face_rows"]
     for i in range(len(ptr)-1):
@@ -121,7 +123,9 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
             try:
                 from .closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
                 embedding=closed_scope_embedding_review_v1(v,mapped[ix])
-                need(embedding["numeric_clear"],"CLOSED_EMBEDDING_HOLD")
+                embedding["native_face_pair_examples"]=[[int(scope["native_face_ids"][ix[a]]),int(scope["native_face_ids"][ix[b]])]
+                    for a,b in embedding.get("face_pair_examples",[])]
+                need(embedding["numeric_clear"],"CLOSED_EMBEDDING_HOLD:"+embedding["state"])
                 p=signed_probe_candidate(v,mapped[ix],max_faces=sign_probe_faces,pair_budget=pair_budget)
                 kind=0;status="CLOSED_TOPOLOGY_EMBEDDING_AND_SIGN_NUMERIC_CANDIDATE"
             except (ValueError,RuntimeError) as e:status="CLOSED_SIGN_HOLD:"+str(e)
@@ -134,7 +138,7 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
             topology_watertight=bool(mesh.is_watertight),
             winding_consistent=bool(mesh.is_winding_consistent),
             status=status,slr_face_counts={str(int(k)):int(n) for k,n in zip(labels,counts)},
-            embedding_review=embedding,signed_field_admission=False))
+            embedding_review=embedding,boundary_evidence=boundary[i],signed_field_admission=False))
     return dict(schema="BUSTED.NativeScopeFrameReview.v1",
         native_receipt_sha256=sha(actor/"RECEIPT.json"),
         frame=frame,scope_candidates=len(kinds),seam_pair_candidates_joined=joined,

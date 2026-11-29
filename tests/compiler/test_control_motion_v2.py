@@ -175,3 +175,46 @@ def test_prepared_motion_rejects_rehashed_unordered_keys_and_handles_rest_hold()
     prepared=prepare_control_motion_v2(rest,rig=rig,mechanics=mechanics)
     assert sample_control_transforms_v2(rest,rig=rig,mechanics=mechanics,
         time_seconds=.5,prepared=prepared)==()
+
+
+def test_canonical_crossfade_derives_editable_clip_and_replays_actual_pose():
+    from compiler.realsas_compiler_core.motion_canonical_crossfade_v1 import POLICY,compile_control_crossfade_v1
+    from scipy.spatial.transform import Rotation
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    def constant(name,translation,rotation):
+        return mint_canonical_motion_v2(qualify_control_motion_v1(
+            seal_control_motion_proposal_v1(replace(p,proposal_clip_id=name,
+                tracks=(replace(p.tracks[0],keys=tuple(
+                    ControlMotionKeyProposalIRV1(t,translation=translation,
+                        rotation_quat_wxyz=rotation) for t in (0.,1.))),))),
+            rig=rig,mechanics=mechanics))
+    left=constant("idle",(0.,0.,0.),(1.,0.,0.,0.))
+    right=constant("step",(2.,0.,0.),(np.cos(.2),0.,0.,np.sin(.2)))
+    req=dict(policy=POLICY,clip_id="transition",display_name="Transition",
+        left_start_seconds=0.,right_start_seconds=0.,duration_seconds=1.,
+        sample_times_seconds=[i/16. for i in range(17)],
+        position_tolerance=.01,rotation_matrix_tolerance=.01)
+    proposal,clip=compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request=req)
+    report=proposal.metadata["crossfade_report"]
+    assert report["left_motion_lineage_hash"]==left.motion_lineage_hash
+    assert report["right_motion_lineage_hash"]==right.motion_lineage_hash
+    assert report["replay_probe_count"]==33
+    assert report["continuous_time_equivalence_proven"] is False
+    assert report["contact_preservation_proven"] is False
+    assert clip.loop is False and len(clip.control_tracks)==1
+    assert clip.source_proposal_hash==proposal.proposal_lineage_hash
+    for t,x,angle in ((0.,0.,0.),(.5,1.,.2),(1.,2.,.4)):
+        j=solve_motion_pose_v2(clip,rig=rig,mechanics=mechanics,time_seconds=t).joints[0]
+        np.testing.assert_allclose(j.solved_P,[x,0.,0.],atol=1e-9)
+        np.testing.assert_allclose(j.rotation_basis,Rotation.from_rotvec([0.,0.,angle]).as_matrix(),atol=1e-9)
+    assert compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,request=req)==(proposal,clip)
+    with pytest.raises(QualificationError,match="SAMPLED_BLEND_REPLAY_TOLERANCE"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
+            request={**req,"sample_times_seconds":[0.,.25,1.],"position_tolerance":1e-6})
+    with pytest.raises(QualificationError,match="WINDOW_OR_TOLERANCE_DOMAIN"):
+        compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
+            request={**req,"right_start_seconds":.1})
+    with pytest.raises(QualificationError,match="PARENT_OR_CLIP_DRIFT"):
+        compile_control_crossfade_v1(left,replace(right,motion_lineage_hash="0"*64),
+            rig=rig,mechanics=mechanics,request=req)

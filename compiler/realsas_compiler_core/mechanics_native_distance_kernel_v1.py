@@ -23,7 +23,9 @@ class NativeDistanceRowsV1:
 
 
 class NativeDistanceKernelV1:
-    def __init__(self,library_path,*,expected_sha256,enable_area=False):
+    def __init__(self,library_path,*,expected_sha256,enable_area=False,enable_particles=False):
+        if type(enable_particles) is not bool:
+            raise QualificationError("XPBD_NATIVE_PARTICLE_POLICY_DOMAIN")
         if type(enable_area) is not bool:
             raise QualificationError("XPBD_NATIVE_AREA_POLICY_DOMAIN")
         path=Path(library_path).resolve(strict=True)
@@ -46,6 +48,47 @@ class NativeDistanceKernelV1:
                 raise QualificationError("XPBD_NATIVE_AREA_ABI_DRIFT") from exc
             self._area.argtypes=self._sweep.argtypes
             self._area.restype=ct.c_int
+
+        self._particles=None
+        if enable_particles:
+            try:self._particles=self._lib.rss_xpbd_particle_phase_v1
+            except AttributeError as exc:
+                raise QualificationError("XPBD_NATIVE_PARTICLE_ABI_DRIFT") from exc
+            self._particles.argtypes=[ct.c_int,_D,ct.c_size_t,_I,ct.c_size_t,
+                _D,_D,_D,_D,_D,_D,_D,ct.c_double,ct.c_double,ct.c_double]
+            self._particles.restype=ct.c_int
+
+    @property
+    def particles_enabled(self):
+        return self._particles is not None
+
+    def particle_phase(self,phase,positions,indices,before,velocity,primary,lambdas,mass,denominator,gravity,*,h,damping,alpha):
+        if self._particles is None:
+            raise QualificationError("XPBD_NATIVE_PARTICLE_NOT_ENABLED")
+        def compatible(v,dtype,shape,write=False):
+            return (type(v) is np.ndarray and v.dtype==dtype and v.shape==shape
+                    and v.flags.c_contiguous and v.flags.aligned and (not write or v.flags.writeable))
+        if (type(phase) is not int or phase not in (0,1,2)
+            or type(positions) is not np.ndarray or positions.ndim!=2
+            or type(indices) is not np.ndarray or indices.ndim!=1):
+            raise QualificationError("XPBD_NATIVE_PARTICLE_BUFFER_DOMAIN")
+        n=len(positions);m=len(indices)
+        arrays=(positions,indices,before,velocity,primary,lambdas,mass,denominator,gravity)
+        if (not compatible(positions,np.float64,(n,3),True)
+            or not compatible(indices,np.int64,(m,))
+            or not all(compatible(v,np.float64,(m,3),write) for v,write in
+                ((before,True),(velocity,True),(primary,False),(lambdas,True)))
+            or not compatible(mass,np.float64,(m,1))
+            or not compatible(denominator,np.float64,(m,1))
+            or not compatible(gravity,np.float64,(3,))
+            or any(np.shares_memory(x,y) for i,x in enumerate(arrays) for y in arrays[i+1:])):
+            raise QualificationError("XPBD_NATIVE_PARTICLE_BUFFER_DOMAIN")
+        ptr=lambda v:v.ctypes.data_as(_D)
+        result=self._particles(phase,ptr(positions),n,indices.ctypes.data_as(_I),m,
+            ptr(before),ptr(velocity),ptr(primary),ptr(lambdas),ptr(mass),ptr(denominator),
+            ptr(gravity),h,damping,alpha)
+        if result:
+            raise QualificationError("XPBD_NATIVE_PARTICLE_"+("BUFFER_DOMAIN" if result==1 else "NONFINITE_STEP"))
 
     @property
     def area_enabled(self):

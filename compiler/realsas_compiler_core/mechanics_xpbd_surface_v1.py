@@ -921,6 +921,15 @@ def step_declared_xpbd_surface_v1(
         particle_velocity=np.asarray([velocity[j] for j in dynamic],dtype=np.float64)
         particle_primary=np.asarray([primary[j] for j in dynamic],dtype=np.float64)
         particle_before=np.empty_like(particle_velocity)
+    native_particle_calls=0
+    particle_kernel=(prepared.native_distance[0] if batch_particles and steps
+        and prepared.native_distance is not None and prepared.native_distance[0].particles_enabled else None)
+    def native_particle_phase(phase):
+        nonlocal native_particle_calls
+        particle_kernel.particle_phase(phase,constraint_positions,di,particle_before,
+            particle_velocity,particle_primary,lambda_follow,prepared.dynamic_mass_column,
+            prepared.follow_denominator_column,gravity,h=h,damping=damping,alpha=prepared.follow_alpha)
+        native_particle_calls+=1
     native_distance_calls=0
     native_area_calls=0
     swept_candidates=0
@@ -958,8 +967,11 @@ def step_declared_xpbd_surface_v1(
         }
         before={jid:pos[jid].copy() for jid in dynamic}
         if batch_particles:
-            particle_before[:]=constraint_positions[di]
-            constraint_positions[di]=particle_before+h*damping*particle_velocity+h*h*gravity
+            if particle_kernel is not None:
+                native_particle_phase(0)
+            else:
+                particle_before[:]=constraint_positions[di]
+                constraint_positions[di]=particle_before+h*damping*particle_velocity+h*h*gravity
         else:
             for jid in dynamic:
                 pos[jid]=pos[jid]+h*damping*velocity[jid]+h*h*gravity
@@ -1016,10 +1028,13 @@ def step_declared_xpbd_surface_v1(
                     )
             alpha=policy.follow_compliance/(h*h) if prepared is None else prepared.follow_alpha
             if batch_particles:
-                particle_positions=constraint_positions[di]
-                dl=-(particle_positions-particle_primary+alpha*lambda_follow)/prepared.follow_denominator_column
-                constraint_positions[di]=particle_positions+prepared.dynamic_mass_column*dl
-                lambda_follow+=dl
+                if particle_kernel is not None:
+                    native_particle_phase(1)
+                else:
+                    particle_positions=constraint_positions[di]
+                    dl=-(particle_positions-particle_primary+alpha*lambda_follow)/prepared.follow_denominator_column
+                    constraint_positions[di]=particle_positions+prepared.dynamic_mass_column*dl
+                    lambda_follow+=dl
             else:
                 for i,jid in enumerate(dynamic):
                     w=mass[jid]
@@ -1192,10 +1207,13 @@ def step_declared_xpbd_surface_v1(
             )
             body_contact_unresolved_sweeps+=body_final.unresolved_sweeps
         if batch_particles:
-            particle_positions=constraint_positions[di]
-            particle_velocity[:]=(particle_positions-particle_before)/h
-            if not np.isfinite(particle_positions).all() or not np.isfinite(particle_velocity).all():
-                raise QualificationError("XPBD_SURFACE_NONFINITE_STEP")
+            if particle_kernel is not None:
+                native_particle_phase(2)
+            else:
+                particle_positions=constraint_positions[di]
+                particle_velocity[:]=(particle_positions-particle_before)/h
+                if not np.isfinite(particle_positions).all() or not np.isfinite(particle_velocity).all():
+                    raise QualificationError("XPBD_SURFACE_NONFINITE_STEP")
             for i,jid in enumerate(dynamic):velocity[jid]=particle_velocity[i].copy()
         else:
             for jid in dynamic:
@@ -1329,6 +1347,8 @@ def step_declared_xpbd_surface_v1(
                 if native_distance_calls else {}),
             **({"native_area_sweep_calls":native_area_calls,"native_area_bitwise_parity_claimed":False}
                 if native_area_calls else {}),
+            **({"native_particle_phase_calls":native_particle_calls,"native_particle_bitwise_parity_claimed":False}
+                if native_particle_calls else {}),
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,

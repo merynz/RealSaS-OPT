@@ -237,6 +237,31 @@ def test_actual_hybrid_network_global_only_optimizer_and_receipt_refusal(tmp_pat
     assert result["scoped_field_report"]["stop_supervised"]
     assert result["native_skin_report"]["qualified_point_count"]==2
     assert {"scoped_udf","premesh_axis_program","premesh_native_skin"}<=set(result["losses"])
+    # Native SLR uses the same geometry address without forcing a complete
+    # semantic partition onto the native skin objective.
+    from models.rss_vnext.premesh_slr_training_v1 import NativeSLRSurfaceTeacherV1,SCHEMA as SLR_SCHEMA
+    slr_w=replace(witness,face_layer_ids=torch.tensor([-1,1]))
+    slr_t=NativeSLRSurfaceTeacherV1(slr_w,torch.tensor([False,True]),"slr")
+    schema=cfg.semantic_role_schema()
+    slr_row=dict(schema=SLR_SCHEMA,admission_status="QUALIFIED_NATIVE_PARTIAL_SLR_SURFACE",
+        dataset_manifest_sha256=manifest,source_asset_sha256=asset,
+        source_qualification_key="qualified",source_binding_sha256=source,
+        generation_checkpoint_sha256=gen,observed_rgba_sha256=digest(rgba),
+        role_schema_id=schema.schema_id,role_names=list(schema.roles),
+        layer_namespace_sha256=slr_w.layer_namespace_sha256,
+        native_face_witness_sha256=slr_w.receipt_sha256(),sample_mask_sha256=digest(slr_t.sample_mask),
+        coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",source_rights_independently_verified=True,
+        canonical_frame_independently_verified=True,native_role_labels_independently_reviewed=True,
+        source_geometry_as_encoder_input=False,generated_views_as_semantic_teacher=False)
+    tr=HybridFieldBootstrapTrainerV3(model,opt,manifest_sha256=manifest,
+        generated_registry={"conditioning":cond},field_registry=dict(registry,slr=slr_row),chunk_size=2)
+    result=tr.step(replace(joint_batch,scoped_teacher=bound,native_skin_teacher=native,native_slr_teacher=slr_t))
+    assert {"native_slr","premesh_native_skin","premesh_axis_program","scoped_udf"}<=set(result["losses"])
+    assert result["native_slr_report"]==dict(admitted_samples=1,unknown_samples=1,masked_samples=1,student_mesh_required=False)
+    assert "SLR_NATIVE" in result["gradient_owners"]
+    with pytest.raises(ValueError,match="NATIVE_SLR_SAMPLE_DOMAIN"):
+        tr.step(replace(joint_batch,native_slr_teacher=replace(slr_t,sample_mask=torch.ones(2,dtype=torch.bool))))
+    assert tr.global_step==1
     with archive.open("ab") as fh:fh.write(b"drift")
     with pytest.raises(ValueError,match="ARCHIVE_HASH_DRIFT"):
         load_materialized_scope_teacher_v1(archive,registry=registry,**args)

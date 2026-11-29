@@ -315,3 +315,27 @@ def test_native_semantics_receipt_and_component_part_without_candidate_map():
     assert n==2 and bad==1
     bad.backward()
     assert pred.grad.abs().sum()>0
+
+
+def test_native_skin_geometry_does_not_require_complete_slr_partition():
+    from dataclasses import replace
+    t,registry=_source()
+    w=replace(t.source_face_witness,face_layer_ids=torch.tensor([-1,1]))
+    t=replace(t,source_face_witness=w)
+    with pytest.raises(ValueError,match="BARYCENTRIC_DOMAIN"):
+        w.replay()
+    registry["qualified"].update(source_face_witness_sha256=w.receipt_sha256(),
+        teacher_receipt_sha256=t.receipt_sha256())
+    xyz,n,weights,mask=t.replay(trusted_registry=registry,
+        dataset_manifest_sha256="e"*64,expected_axis_sequence_sha256="c"*64)
+    assert mask.all() and weights.shape==(1,2,2)
+    assert torch.equal(weights[0],torch.eye(2))
+    # Mixed SLR at shared indexed vertices is legal for skin, not for the
+    # strict semantic-layer extraction court. Component partition stays strict.
+    w=replace(w,vertices=w.vertices[:4],faces=torch.tensor([[0,1,2],[0,1,3]]),
+        face_layer_ids=torch.tensor([0,1]),face_component_ids=torch.tensor([0,0]))
+    w.replay(require_layer_partition=False)
+    with pytest.raises(ValueError,match="CROSS_LAYER_OR_COMPONENT"):
+        w.replay()
+    with pytest.raises(ValueError,match="CROSS_LAYER_OR_COMPONENT"):
+        replace(w,face_component_ids=torch.tensor([0,1])).replay(require_layer_partition=False)

@@ -11,6 +11,7 @@ from torch import Tensor
 from .qualified_generated_scene_v1 import encode_qualified_generated_scene_v1
 from .hybrid_surface_field_v3 import HybridSurfaceTeacherV3, hybrid_field_objective_v3
 from .sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1,sparse_scope_field_objective_v1
+from .premesh_axis_training_v1 import PreMeshAxisTeacherV1,premesh_axis_objective_v1
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 
 
@@ -31,6 +32,8 @@ class HybridFieldBootstrapBatchV3:
     product_generation_abi:str="V2_SDXL_MVADAPTER"
     product_pose_program_sha256:str=""
     scoped_teacher:SparseScopeFieldTeacherV1 | None=None
+    premesh_axis_teacher:PreMeshAxisTeacherV1 | None=None
+    generated_skeleton_feedback:bool=False
 
 
 class HybridFieldBootstrapTrainerV3:
@@ -64,6 +67,9 @@ class HybridFieldBootstrapTrainerV3:
         if (type(batch) is not HybridFieldBootstrapBatchV3
             or type(batch.teacher) is not HybridSurfaceTeacherV3
             or (batch.scoped_teacher is not None and type(batch.scoped_teacher) is not SparseScopeFieldTeacherV1)
+            or (batch.premesh_axis_teacher is not None and type(batch.premesh_axis_teacher) is not PreMeshAxisTeacherV1)
+            or type(batch.generated_skeleton_feedback) is not bool
+            or (batch.generated_skeleton_feedback and (batch.scoped_teacher is None or batch.premesh_axis_teacher is None))
             or not self.model.training or not torch.is_grad_enabled()
             or architecture_digest(self.model.cfg)!=self.architecture_sha256
             or qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.ownership
@@ -88,6 +94,22 @@ class HybridFieldBootstrapTrainerV3:
             observed_rgba=batch.rgba,camera_features=None,tensor_digest=self.tensor_digest,
             chunk_size=self.chunk_size)
         scope_report=None
+        articulation_memory=None
+        if batch.scoped_teacher is not None or batch.premesh_axis_teacher is not None:
+            articulation_memory,alignment=self.model.premesh_articulation_v1(state)
+            if batch.premesh_axis_teacher is not None:
+                axis_losses=premesh_axis_objective_v1(model=self.model,state=state,
+                    memory=articulation_memory,alignment=alignment,teacher=batch.premesh_axis_teacher,
+                    registry=self.field_registry,manifest_sha256=self.manifest_sha256,
+                    source_asset_sha256=batch.source_asset_sha256,
+                    source_qualification_key=batch.source_qualification_key,
+                    source_binding_sha256=batch.product_source_binding_sha256,
+                    generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+                    tensor_digest=self.tensor_digest)
+                losses["total"]=losses["total"]+torch.stack(tuple(axis_losses.values())).sum()
+                losses.update(axis_losses)
+            if batch.generated_skeleton_feedback:
+                articulation_memory,_=self.model.premesh_generated_skeleton_context_v1(articulation_memory,alignment)
         if batch.scoped_teacher is not None:
             scoped,scope_report=sparse_scope_field_objective_v1(
                 model=self.model,state=state,teacher=batch.scoped_teacher,
@@ -96,7 +118,8 @@ class HybridFieldBootstrapTrainerV3:
                 source_qualification_key=batch.source_qualification_key,
                 source_binding_sha256=batch.product_source_binding_sha256,
                 generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
-                tensor_digest=self.tensor_digest,match_pair_budget=self.scope_match_pair_budget)
+                tensor_digest=self.tensor_digest,match_pair_budget=self.scope_match_pair_budget,
+                articulation_memory=articulation_memory)
             losses["total"]=losses["total"]+torch.stack(tuple(scoped.values())).sum()
             losses.update(scoped)
         if not torch.isfinite(losses["total"]) or not losses["total"].requires_grad:
@@ -109,8 +132,13 @@ class HybridFieldBootstrapTrainerV3:
         if scope_report is not None:
             required["SCOPED_UDF"]=self.model.component_udf.distance
             required["SCOPE_CONTEXT_PROPOSAL"]=self.model.component_context_proposal
+            required["PREMESH_AXIS_TO_FIELD"]=self.model.premesh_axis_to_field
+            required["PREMESH_CONTROL_MEMORY"]=self.model.control_cross
             if "scoped_sdf" in losses:
                 required["SCOPED_SDF"]=self.model.component_udf.signed_distance
+        if "premesh_axis_program" in losses:required["AXIS_PREMESH"]=self.model.axis
+        if "premesh_body_alignment" in losses:required["AXIS_BODY_ALIGNMENT"]=self.model.humanoid_body_aligner
+        if batch.generated_skeleton_feedback:required["PREMESH_JOINT_FEEDBACK"]=self.model.premesh_joint_to_axis
         for name,module in required.items():
             if not any(p.requires_grad and p.grad is not None and bool(torch.isfinite(p.grad).all()) for p in module.parameters()):
                 raise RuntimeError("HYBRID_BOOTSTRAP_GRADIENT_MISSING:"+name)
@@ -122,4 +150,6 @@ class HybridFieldBootstrapTrainerV3:
         return {"step":self.global_step,"losses":{k:float(v.detach()) for k,v in losses.items()},
                 "gradient_norm":float(norm),"gradient_owners":tuple(sorted(required)),
                 "student_mesh_required":False,"product_training_admitted":False,
-                "scoped_field_report":scope_report}
+                "scoped_field_report":scope_report,
+                "premesh_axis_supervised":batch.premesh_axis_teacher is not None,
+                "generated_skeleton_feedback":batch.generated_skeleton_feedback}

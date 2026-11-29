@@ -171,3 +171,58 @@ def test_opt_in_surface_self_contact_state_replay_and_fail_closed_policy():
     with pytest.raises(QualificationError,match="INACTIVE_COMPLIANCE"):
         _simulate(parents,domain,replace(policy,
             self_collision_thickness=0.,self_collision_compliance=.1),primary)
+
+
+def test_parallel_overlapping_edges_do_not_miss_contact_and_spatial_overflow_rejects():
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_self_contact_v1 import _closest_edges,_cells
+    p,q,s,t=_closest_edges(_v(0,0,0),_v(2,0,0),_v(1,.01,0),_v(3,.01,0))
+    assert np.linalg.norm(p-q)==pytest.approx(.01)
+    positions={"a":_v(0,0,0),"b":_v(2,0,0),"c":_v(1,.01,0),"d":_v(3,.01,0)}
+    topo=prepare_surface_self_contact_topology_v1((),(("a","b",2.),("c","d",2.)))
+    mass={j:1. for j in positions}
+    result=evaluate_surface_self_contacts_v1(positions,mass,topo,thickness=.05,cell_size=1.,project=False)
+    assert result.maximum_penetration==pytest.approx(.04)
+    projected=evaluate_surface_self_contacts_v1(positions,mass,topo,thickness=.05,cell_size=1.,project=True)
+    assert projected.projections==1
+    with pytest.raises(QualificationError,match="SPATIAL_RESOURCE_BOUND"):
+        list(_cells(_v(1e30,0,0),_v(1e30,1,1),1.,1024))
+
+
+def test_native_closest_edge_query_in_ordered_contact_projection(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from hashlib import sha256
+    from compiler.realsas_compiler_core.mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+    from compiler.realsas_compiler_core.mechanics_xpbd_surface_self_contact_v1 import _closest_edges
+    source=Path(__file__).resolve().parents[2]/"runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp"
+    library=tmp_path/"xpbd.so"
+    subprocess.run(["g++","-std=c++17","-O2","-shared","-fPIC","-ffp-contract=off",
+        str(source),"-o",str(library)],check=True,capture_output=True)
+    kernel=NativeDistanceKernelV1(library,expected_sha256=sha256(library.read_bytes()).hexdigest(),enable_edge_contact=True)
+    rng=np.random.default_rng(28)
+    for i in range(128):
+        a,b,c,d=rng.normal(size=(4,3))
+        if i%2==0:d=c+(b-a)*.7
+        p,q,s,t=_closest_edges(a,b,c,d)
+        x,y,u,v=kernel.closest_edges(a,b,c,d)
+        # Parallel ties may choose different parameter pairs; only distance
+        # and segment membership are invariant in that case.
+        assert np.linalg.norm(x-y)==pytest.approx(np.linalg.norm(p-q),abs=1e-12)
+        np.testing.assert_allclose(x,a+u*(b-a),rtol=0.,atol=1e-12)
+        np.testing.assert_allclose(y,c+v*(d-c),rtol=0.,atol=1e-12)
+    initial={"a":_v(-1,0,0),"b":_v(1,0,0),"c":_v(0,-1,.01),"d":_v(0,1,.01)}
+    topo=prepare_surface_self_contact_topology_v1((),(("a","b",2.),("c","d",2.)))
+    mass={j:1. for j in initial}
+    a={j:p.copy() for j,p in initial.items()};b={j:p.copy() for j,p in initial.items()}
+    la={};lb={};calls=[]
+    def query(*args):
+        calls.append(1)
+        return kernel.closest_edges(*args)
+    for _ in range(3):
+        x=evaluate_surface_self_contacts_v1(a,mass,topo,thickness=.05,cell_size=1.,lambdas=la,project=True)
+        y=evaluate_surface_self_contacts_v1(b,mass,topo,thickness=.05,cell_size=1.,lambdas=lb,project=True,edge_query=query)
+        assert x.projections==y.projections and x.candidate_pairs==y.candidate_pairs
+        assert x.maximum_penetration==pytest.approx(y.maximum_penetration,abs=1e-12)
+        np.testing.assert_allclose(list(a.values()),list(b.values()),rtol=0.,atol=1e-12)
+    assert calls and la.keys()==lb.keys()
+    np.testing.assert_allclose(list(la.values()),list(lb.values()),rtol=0.,atol=1e-12)

@@ -147,3 +147,33 @@ problem. No separate neural rig model and no new mechanical taxonomy.
   corpus numeric diagnostics remain private; full pose and source
   qualification, FSQ training, generated-view conditioning, and product
   joint trainer are not claimed here.
+
+
+## Native prefix -> stationary codec -> full program
+- A separately qualified joint/frame-only scaffold is now trainable using
+  the existing causal AXIS grammar loss. No skin-code, unobserved controls,
+  chain absence or EOS label is taken from the placeholder suffix. This
+  removes the bootstrap circular dependency between learned AXIS features
+  and trained FSQ labels. The codec is not optimized in this prefix phase.
+  Free-running full-program feedback and native skin objectives still
+  require the full frozen-FSQ program receipt.
+- The native codec materialized binder reads the exact surface and rig
+  archives under an independent review that binds source identity, frame,
+  namespace, joint roles, native skin coverage and architecture. Replays
+  face addresses, checks palette permutation, and returns the existing
+  NativeFaceLayerSamplesV1 / AXISSequenceV6 / D batch ABI. Numeric producer
+  reports never create review or D/E admissions. Pose parity remains a
+  separate qualification; native observed posed targets are not silently
+  replaced by an approximate common-rest LBS target.
+- Training, inference receipt, model config sidecar and embedded MIRA
+  config identity now share canonical architecture payload. The exact
+  default UNIT_256_V1 field may be omitted to preserve old digests, but the
+  extended profile may never be erased. Decode verifies the original raw
+  config digest and exact key migration.
+- Phase order: source/canonical and generated scene qualification; joint
+  geometry + skeleton-prefix fit; freeze the stationary feature producer;
+  native D codec training and verified hard-FSQ export; rebind the full
+  program and native R3 objectives; generated product consequences and
+  Compiler qualification. No corpus training or source admission claimed.
+  Need actual pinned generator outputs and compatible checkpoint, full
+  corpus review and runtime tests before starting real training.

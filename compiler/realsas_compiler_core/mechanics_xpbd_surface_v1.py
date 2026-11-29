@@ -528,15 +528,18 @@ def xpbd_surface_state_from_dict_v1(payload: Mapping[str, Any]) -> XPBDSurfaceSt
 
 def _distance_pair(pos: dict[str,np.ndarray], a: str,b: str,
                    rest: float,lam:float,compliance:float,
-                   h:float,inv_mass:dict[str,float]) -> float:
+                   h:float,inv_mass:dict[str,float], *, coefficients=None) -> float:
     d=pos[a]-pos[b]
     length=float(np.linalg.norm(d))
     if length<=1e-12:
         raise QualificationError("XPBD_SURFACE_DISTANCE_COLLAPSED")
     n=d/length
-    wa,wb=inv_mass[a],inv_mass[b]
-    alpha=compliance/(h*h)
-    denominator=wa+wb+alpha
+    if coefficients is None:
+        wa,wb=inv_mass[a],inv_mass[b]
+        alpha=compliance/(h*h)
+        denominator=wa+wb+alpha
+    else:
+        wa,wb,alpha,denominator=coefficients
     if denominator<=1e-18:
         # Two fixed vertices with zero compliance have no movable DOF.
         # If they already satisfy their constraint, it is a no-op;
@@ -590,6 +593,10 @@ class PreparedXPBDSurfaceV1:
     exclusions: Mapping[str,frozenset[str]]
     self_topology: SurfaceSelfContactTopologyV1 | None
     self_cell_size: float
+    stretch_coefficients: tuple
+    bend_coefficients: tuple
+    follow_alpha: float
+    follow_denominators: tuple
 
 
 def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
@@ -608,11 +615,19 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
         topology=replace(raw,one_ring=MappingProxyType(dict(raw.one_ring)))
         cell=max(2.*policy.self_collision_thickness,
             float(np.median([e[2] for e in domain.stretch_edges])))
+    mass={j:0. if j in pins else policy.inverse_mass for j in domain.vertex_ids}
+    h=policy.fixed_step_seconds
+    def pair_coefficients(edges,compliance):
+        alpha=compliance/(h*h)
+        return tuple((mass[a],mass[b],alpha,mass[a]+mass[b]+alpha) for a,b,_ in edges)
+    follow_alpha=policy.follow_compliance/(h*h)
     return PreparedXPBDSurfaceV1(domain,policy,signature,gravity,
         math.exp(-policy.damping_per_second*policy.fixed_step_seconds),
-        MappingProxyType({j:0. if j in pins else policy.inverse_mass for j in domain.vertex_ids}),
+        MappingProxyType(mass),
         MappingProxyType({c.collider_id:frozenset(c.excluded_vertex_ids) for c in policy.joint_spheres}),
-        topology,cell)
+        topology,cell,pair_coefficients(domain.stretch_edges,policy.stretch_compliance),
+        pair_coefficients(domain.bend_edges,policy.bend_compliance),follow_alpha,
+        tuple(mass[j]+follow_alpha for j in domain.dynamic_vertex_ids))
 
 
 def step_declared_xpbd_surface_v1(
@@ -799,6 +814,13 @@ def step_declared_xpbd_surface_v1(
     body_contact_max_candidates=0
     body_contact_unresolved_sweeps=0
     body_max_penetration=0.
+    # Scratch is local to this step, not shared by staged or concurrent sessions.
+    # Reset at each substep; XPBD multiplier lifetime is unchanged.
+    if prepared is not None and steps:
+        lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
+        lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
+        lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
+        lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
     for sub in range(steps):
         fraction=(sub+1)/steps
         for jid in pins:
@@ -823,10 +845,13 @@ def step_declared_xpbd_surface_v1(
         before={jid:pos[jid].copy() for jid in dynamic}
         for jid in dynamic:
             pos[jid]=pos[jid]+h*damping*velocity[jid]+h*h*gravity
-        lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
-        lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
-        lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
-        lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+        if prepared is None:
+            lambda_stretch=np.zeros(len(domain.stretch_edges),dtype=np.float64)
+            lambda_bend=np.zeros(len(domain.bend_edges),dtype=np.float64)
+            lambda_area=np.zeros(len(domain.selected_faces),dtype=np.float64)
+            lambda_follow=np.zeros((len(dynamic),3),dtype=np.float64)
+        else:
+            for scratch in (lambda_stretch,lambda_bend,lambda_area,lambda_follow):scratch.fill(0.)
         contact_normal_budget:dict[tuple[str,str],float]={}
         lambda_self:dict[tuple, float]={}
         for _ in range(policy.iterations):
@@ -834,21 +859,24 @@ def step_declared_xpbd_surface_v1(
                 lambda_stretch[index]=_distance_pair(
                     pos,a,b,rest,lambda_stretch[index],
                     policy.stretch_compliance,h,mass,
+                    coefficients=prepared.stretch_coefficients[index] if prepared is not None else None,
                 )
             for index,(a,b,rest) in enumerate(domain.bend_edges):
                 lambda_bend[index]=_distance_pair(
                     pos,a,b,rest,lambda_bend[index],
                     policy.bend_compliance,h,mass,
+                    coefficients=prepared.bend_coefficients[index] if prepared is not None else None,
                 )
             for index,face in enumerate(domain.selected_faces):
                 lambda_area[index]=_triangle_xpbd(
                     pos,face,domain.triangle_rest_areas[index],
                     lambda_area[index],policy.area_compliance,h,mass,
                 )
-            alpha=policy.follow_compliance/(h*h)
+            alpha=policy.follow_compliance/(h*h) if prepared is None else prepared.follow_alpha
             for i,jid in enumerate(dynamic):
                 w=mass[jid]
-                dl=-(pos[jid]-primary[jid]+alpha*lambda_follow[i])/(w+alpha)
+                denominator=w+alpha if prepared is None else prepared.follow_denominators[i]
+                dl=-(pos[jid]-primary[jid]+alpha*lambda_follow[i])/denominator
                 pos[jid]=pos[jid]+w*dl
                 lambda_follow[i]+=dl
             # Explicit world contacts are hard unilateral constraints. Since

@@ -213,7 +213,7 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
         ):
             raise ValueError("RSS_VNEXT_EMBEDDED_MIRA_CODEC_OPTIMIZER_SCOPE_DRIFT")
         self.skin_decoder_mode = mode
-        self.native_indexed_domain=bool(model.cfg.component_signed_field_enabled)
+        self.native_indexed_domain=bool(model.cfg.component_signed_field_enabled or model.cfg.hybrid_scoped_fields_v3)
         if self.native_indexed_domain and mode!="POINT_QUERY_CROSS_ATTENTION":
             raise ValueError("RSS_VNEXT_NATIVE_D_POINT_QUERY_REQUIRED")
         self._trainable_mira_names = frozenset(selected)
@@ -415,7 +415,7 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             }
             if pre_receipt is None or any(pre_receipt.get(k)!=v for k,v in expected_native.items()):
                 raise ValueError("RSS_VNEXT_NATIVE_D_SOURCE_ADMISSION_DRIFT")
-            w.replay()
+            w.replay(require_layer_partition=False)
             if (w.vertices.device!=state.scene_triplanes.device
                 or w.vertices.dtype!=state.scene_triplanes.dtype
                 or bool((w.vertices.abs()>1.+1.e-5).any())):
@@ -437,7 +437,14 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
                 structural=model._structural_memory(state,None)
                 if not torch.equal(structural,batch.structural_memory):
                     raise ValueError("RSS_VNEXT_NATIVE_D_FROZEN_MEMORY_DRIFT")
-                memory=model._control_memory(state,structural,None)
+                if model.cfg.hybrid_scoped_fields_v3:
+                    # Use precisely the pre-mesh memory consumed by the hybrid
+                    # AXIS/MIRA learner. Its frozen identity is separately pinned.
+                    memory,_=model.premesh_articulation_v1(state)
+                    if pre_receipt.get("premesh_axis_memory_sha256")!=source_surface_tensor_sha256(memory):
+                        raise ValueError("RSS_VNEXT_NATIVE_D_PREMESH_MEMORY_DRIFT")
+                else:
+                    memory=model._control_memory(state,structural,None)
                 joints_hidden=model.axis(memory,sequence)["hidden"][:,joints-1].detach()
             digest=w.receipt_sha256()
         else:

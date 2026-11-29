@@ -40,11 +40,13 @@ def plan_uniform_root_drop_v1(hip_paths, foot_paths, segment_lengths, up, *, max
     eps=1e-10*max(1.,float(np.max(lengths)))
     if np.any(norm>upper[:,None]+eps) or np.any(min_segment<lower[:,None]-eps):
         raise ValueError("WALK_REACH_ANNULUS_INFEASIBLE")
-    return {"uniform_root_drop":drop,"reach_margin":float(reach_margin),
-        "maximum_drop":float(maximum_drop),"minimum_requested_drop":float(minimum_drop),"minimum_segment_distance":min_segment.min(axis=1).tolist(),
+    report={"uniform_root_drop":drop,"reach_margin":float(reach_margin),
+        "maximum_drop":float(maximum_drop),"minimum_segment_distance":min_segment.min(axis=1).tolist(),
         "maximum_key_distance":norm.max(axis=1).tolist(),"lower_reach":lower.tolist(),"upper_reach":upper.tolist(),
         "piecewise_linear_reach_envelope_pass":True,"seed_root_height_preserved":drop==0.,
         "joint_limits_or_balance_proven":False}
+    if minimum_drop>0.:report["minimum_requested_drop"]=float(minimum_drop)
+    return report
 
 
 def plan_fixed_seed_knee_targets_v1(seed_leg, hip_path, foot_path, forward):

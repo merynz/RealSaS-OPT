@@ -14,6 +14,8 @@ from .open_udf_surface_v1 import extract_open_udf_surface_v1,tensor_bytes_sha256
 from .tessa_seeded_surface_v1 import TESSASeededSurfaceV1,build_tessa_seeded_surface_v1
 
 AUTHORITY="UNQUALIFIED_SAME_H_AUTOMATIC_COMPONENT_INVENTORY_V1"
+CONTEXT_AUTHORITY="UNQUALIFIED_SAME_H_STOP_TERMINATED_COMPONENT_CONTEXTS_V1"
+DEFAULT_CONTEXT_STEP_BUDGET=1024
 CLOSED="SIGNED_IRIS_H_CLOSED"
 OPEN="UDF_IRIS_H_OPEN"
 
@@ -24,6 +26,23 @@ class AutomaticComponentSeedV1:
     kinds:tuple[str,...]
     field_sha256s:tuple[str,...]
     product_admission_claimed:bool=False
+    authority:str=AUTHORITY
+
+def valid_component_inventory_addresses_v1(authority,slots):
+    """Legacy slots are bounded hypotheses; emitted contexts are a
+    complete permutation of STOP-terminated sequence addresses.
+    Physical mesh and extraction work budgets are checked separately.
+    """
+    if (type(slots) not in (tuple,list) or not slots
+        or any(type(i) is not int or i<0 for i in slots)
+        or len(set(slots))!=len(slots)):
+        return False
+    if authority==AUTHORITY:
+        return len(slots)<=32 and max(slots)<256
+    if authority==CONTEXT_AUTHORITY:
+        return max(slots)==len(slots)-1
+    return False
+
 
 def select_component_inventory_v1(logits):
     if (not isinstance(logits,torch.Tensor) or logits.ndim!=3
@@ -123,4 +142,5 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
             tensor_bytes_sha256_v1(x)+tensor_bytes_sha256_v1(f)+tensor_bytes_sha256_v1(c)
         ).encode()).hexdigest(),
     )
-    return AutomaticComponentSeedV1(seed,tuple(slots),tuple(kinds),tuple(hashes))
+    return AutomaticComponentSeedV1(seed,tuple(slots),tuple(kinds),tuple(hashes),
+        authority=CONTEXT_AUTHORITY if contexts is not None else AUTHORITY)

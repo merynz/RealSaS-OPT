@@ -1871,6 +1871,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         emit_unqualified_open_pin_research_candidate: bool = False,
         requested_auxiliary_labels: tuple[str,...] | None = None,
+        component_context_step_budget: int | None = None,
     ) -> dict:
         """Free-running constrained topology and mechanical proposal.
 
@@ -1932,8 +1933,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             and (flexicubes_extractor is None or flexicubes_layer is None)
         ):
             raise ValueError("RSS_VNEXT_TESSA_IRIS_SURFACE_REQUIRED")
+        from .automatic_component_seed_v1 import DEFAULT_CONTEXT_STEP_BUDGET
         if self.cfg.component_context_sequence_enabled:
-            raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_EXTRACTION_NOT_CONNECTED")
+            if component_context_step_budget is None:
+                component_context_step_budget=DEFAULT_CONTEXT_STEP_BUDGET
+            if type(component_context_step_budget) is not int or component_context_step_budget<2:
+                raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_BUDGET_REQUIRED")
+        elif component_context_step_budget is not None:
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_DISABLED")
         auto_components=self.cfg.component_signed_field_enabled
         if auto_components and (
             hybrid_open_policy is not None or flexicubes_layers is not None
@@ -1993,6 +2000,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
                     automatic_proposal=propose_automatic_component_seed_v1(
                         model=self,state=out.state,extractor=flexicubes_extractor,
+                        **({"context_step_budget":component_context_step_budget}
+                           if self.cfg.component_context_sequence_enabled else {}),
                     )
                     seed=automatic_proposal.seed
                 elif flexicubes_layers is not None:
@@ -2152,9 +2161,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             "hybrid_open_candidate_product_qualified": False,
         }
         if automatic_proposal is not None and mesh is not None:
-            from .automatic_component_seed_v1 import AUTHORITY
             result["automatic_component_inventory"]={
-                "authority":AUTHORITY,
+                "authority":automatic_proposal.authority,
                 "slots":automatic_proposal.slots,
                 "kinds":automatic_proposal.kinds,
                 "field_sha256s":automatic_proposal.field_sha256s,

@@ -22,6 +22,7 @@ for declared world and joint sphere contacts remain optional runtime policy.
 """
 
 from dataclasses import asdict, dataclass, field, replace
+from types import MappingProxyType
 import math
 from collections import deque
 from typing import Any, Mapping
@@ -45,7 +46,7 @@ from .mechanics_xpbd_secondary_v1 import (
 )
 from .types import QualificationError
 from .mechanics_xpbd_surface_self_contact_v1 import (
-    prepare_surface_self_contact_topology_v1,
+    prepare_surface_self_contact_topology_v1, SurfaceSelfContactTopologyV1,
     evaluate_surface_self_contacts_v1,
 )
 from .mechanics_xpbd_contact_friction_v1 import apply_xpbd_coulomb_friction_v1
@@ -577,14 +578,56 @@ def _triangle_xpbd(
     return lam+dl
 
 
+@dataclass(frozen=True,eq=False)
+class PreparedXPBDSurfaceV1:
+    """Session-local immutable topology/policy tables; no dynamic state cached."""
+    domain: XPBDSurfaceDomainV1
+    policy: XPBDSurfacePolicyV1
+    policy_hash: str
+    gravity: np.ndarray
+    damping: float
+    inverse_mass: Mapping[str,float]
+    exclusions: Mapping[str,frozenset[str]]
+    self_topology: SurfaceSelfContactTopologyV1 | None
+    self_cell_size: float
+
+
+def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
+                            policy: XPBDSurfacePolicyV1) -> PreparedXPBDSurfaceV1:
+    signature=_policy(domain,policy)
+    pins=frozenset(domain.pinned_vertex_ids)
+    dynamic=frozenset(domain.dynamic_vertex_ids)
+    if not dynamic or not pins or dynamic&pins or dynamic|pins!=set(domain.vertex_ids):
+        raise QualificationError("XPBD_SURFACE_PARTICLE_DOMAIN_INVALID")
+    gravity=np.frombuffer(_xyz(policy.gravity_xyz,"XPBD_SURFACE_GRAVITY_INVALID").tobytes(),
+        dtype=np.float64)
+    topology=None
+    cell=0.
+    if policy.self_collision_thickness>0.:
+        raw=prepare_surface_self_contact_topology_v1(domain.selected_faces,domain.stretch_edges)
+        topology=replace(raw,one_ring=MappingProxyType(dict(raw.one_ring)))
+        cell=max(2.*policy.self_collision_thickness,
+            float(np.median([e[2] for e in domain.stretch_edges])))
+    return PreparedXPBDSurfaceV1(domain,policy,signature,gravity,
+        math.exp(-policy.damping_per_second*policy.fixed_step_seconds),
+        MappingProxyType({j:0. if j in pins else policy.inverse_mass for j in domain.vertex_ids}),
+        MappingProxyType({c.collider_id:frozenset(c.excluded_vertex_ids) for c in policy.joint_spheres}),
+        topology,cell)
+
+
 def step_declared_xpbd_surface_v1(
     mesh: CanonicalMeshIR, primary_deformation: DeformedMeshIRV1,
     domain: XPBDSurfaceDomainV1, policy: XPBDSurfacePolicyV1,
     *, previous_state: XPBDSurfaceStateV1 | None = None,
     dt_seconds: float | None = None,
     joint_world_positions: Mapping[str, Vec3] | None = None,
+    prepared: PreparedXPBDSurfaceV1 | None = None,
 ) -> XPBDSurfaceResultV1:
     signature=_policy(domain,policy)
+    if prepared is not None and (type(prepared) is not PreparedXPBDSurfaceV1
+        or prepared.domain is not domain or prepared.policy is not policy
+        or prepared.policy_hash!=signature):
+        raise QualificationError("XPBD_SURFACE_PREPARED_DOMAIN_POLICY_DRIFT")
     required_joint_ids={c.canonical_joint_id for c in policy.joint_spheres}
     if (not isinstance(joint_world_positions, Mapping)
             and joint_world_positions is not None):
@@ -719,26 +762,34 @@ def step_declared_xpbd_surface_v1(
         ticks,frames=previous_state.ticks,previous_state.frames
 
     h=policy.fixed_step_seconds
-    gravity=_xyz(policy.gravity_xyz,"XPBD_SURFACE_GRAVITY_INVALID")
-    damping=math.exp(-policy.damping_per_second*h)
-    mass={jid:(0. if jid in pins else policy.inverse_mass)
-          for jid in domain.vertex_ids}
-    # The inner XPBD constraint loop may run many times per frame.
-    # A tuple search for every particle/collider pair scales quadratically
-    # with exclusion-mask size. Reuse immutable O(1) membership instead.
-    excluded_by_collider={
-        c.collider_id:frozenset(c.excluded_vertex_ids)
-        for c in policy.joint_spheres
-    }
-    self_topology=(
-        prepare_surface_self_contact_topology_v1(
-            domain.selected_faces,domain.stretch_edges,
-        ) if policy.self_collision_thickness>0. else None
-    )
-    self_cell_size=max(
-        2.*policy.self_collision_thickness,
-        float(np.median([e[2] for e in domain.stretch_edges])),
-    ) if self_topology is not None else 0.
+    if prepared is None:
+        gravity=_xyz(policy.gravity_xyz,"XPBD_SURFACE_GRAVITY_INVALID")
+        damping=math.exp(-policy.damping_per_second*h)
+        mass={jid:(0. if jid in pins else policy.inverse_mass)
+              for jid in domain.vertex_ids}
+        # The inner XPBD constraint loop may run many times per frame.
+        # A tuple search for every particle/collider pair scales quadratically
+        # with exclusion-mask size. Reuse immutable O(1) membership instead.
+        excluded_by_collider={
+            c.collider_id:frozenset(c.excluded_vertex_ids)
+            for c in policy.joint_spheres
+        }
+        self_topology=(
+            prepare_surface_self_contact_topology_v1(
+                domain.selected_faces,domain.stretch_edges,
+            ) if policy.self_collision_thickness>0. else None
+        )
+        self_cell_size=max(
+            2.*policy.self_collision_thickness,
+            float(np.median([e[2] for e in domain.stretch_edges])),
+        ) if self_topology is not None else 0.
+    else:
+        gravity=prepared.gravity
+        damping=prepared.damping
+        mass=prepared.inverse_mass
+        excluded_by_collider=prepared.exclusions
+        self_topology=prepared.self_topology
+        self_cell_size=prepared.self_cell_size
     touch_count=0
     friction_corrections=0
     self_contact_projections=0

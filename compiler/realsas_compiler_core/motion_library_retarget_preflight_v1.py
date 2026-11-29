@@ -150,6 +150,7 @@ def preflight_motion_library_for_humanoid_v1(
                     contact_root_correction=binding.get("contact_root_correction"),
                     contact_fk_ik=binding.get("contact_fk_ik"),
                     source_contact_request=binding.get("source_contact_request"),
+                    source_contact_binding=binding.get("source_contact_binding"),
                 )
                 if semantic_report is not None:
                     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={

@@ -76,6 +76,9 @@ def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind
         sign_status="NOT_REQUESTED"
         if k[row]==CLOSED:
             try:
+                from .closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
+                embedding=closed_scope_embedding_review_v1(v,f[face_rows])
+                need(embedding["numeric_clear"],"SCOPED_SIGN_EMBEDDING_HOLD")
                 cand=signed_probe_candidate(v,f[face_rows],max_faces=local_faces,pair_budget=pair_budget)
                 # Re-evaluate rounded canonical coordinates before signing.
                 sign_q=cand["query_reference_yup"].astype(np.float32)

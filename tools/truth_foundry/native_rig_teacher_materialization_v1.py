@@ -147,3 +147,20 @@ def build_native_rig_targets_v1(actor,*,role_names,role_parents,**policy):
     report.update(native_receipt_sha256=sha(actor/"RECEIPT.json"),input_sha256={n:sha(actor/n) for n in names},
         frame=frame)
     return arrays,report
+
+
+def materialize_native_rig_targets_v1(actor,output,**policy):
+    import os
+    import tempfile
+    actor,output=Path(actor).resolve(),Path(output).resolve()
+    need(os.environ.get("GITHUB_ACTIONS")!="true","NATIVE_RIG_PRIVATE_WORKER_ONLY")
+    need(not output.is_relative_to(actor) and not output.exists(),"NATIVE_RIG_OUTPUT_PATH")
+    arrays,report=build_native_rig_targets_v1(actor,**policy)
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".native-rig-",dir=output.parent) as tmp:
+        stage=Path(tmp)/"result";stage.mkdir()
+        np.savez_compressed(stage/"NATIVE_RIG_TARGETS.npz",**arrays)
+        report.update(targets_sha256=sha(stage/"NATIVE_RIG_TARGETS.npz"),operator_sha256=sha(__file__))
+        (stage/"REPORT.json").write_text(json.dumps(report,indent=2,sort_keys=True))
+        stage.rename(output)
+    return report

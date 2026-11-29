@@ -155,7 +155,17 @@ def materialize_native_actor_v1(actor,review,output,**sampling):
          and np.allclose(linear.T@linear,np.eye(3)*scale**2,atol=1e-10*scale**2,rtol=1e-8),
          "SCOPED_FRAME_SIMILARITY_REQUIRED")
     canonical=v@linear.T+transform[:3,3]
-    arrays,report=measure_scoped_targets_v1(canonical,f[ix],
+    working=f[ix]
+    if "working_face_indices" in review:
+        mapped=np.asarray(review["working_face_indices"])
+        need(mapped.shape==working.shape and mapped.dtype.kind in "iu"
+             and mapped.min()>=0 and mapped.max()<len(v)
+             and np.array_equal(v[mapped],v[working]),
+             "SCOPED_REVIEW_WORKING_FACE_COORDINATE_DRIFT")
+        # The working topology is numeric evidence only. The native
+        # indexed skin/appearance/face domain is never changed.
+        working=mapped
+    arrays,report=measure_scoped_targets_v1(canonical,working,
         np.asarray(review["face_scope_ids"]),np.asarray(review["scope_ids"]),
         np.asarray(review["scope_kind"]),inventory_complete=review["inventory_complete"],**sampling)
     output.parent.mkdir(parents=True,exist_ok=True)

@@ -137,6 +137,7 @@ def solve_declared_multi_goal_v1(
     singularity_recovery_mode: str = "DISABLED",
     jacobian_mode: str = "NUMERIC_V1",
     verify_analytic_jacobian: bool = False,
+    _reference_forward_scan: bool = False,
 ) -> MechanicsMultiGoalResultV1:
     for v, code, allow_zero in (
         (goal_tolerance, "MULTIGOAL_TOLERANCE_INVALID", False),
@@ -413,7 +414,26 @@ def solve_declared_multi_goal_v1(
             current = joint_by[current].parent_canonical_joint_id
         ancestor_sets[jid] = ancestors
 
+    # Fixed topology: pre-index exact ordered ancestor columns once.
+    ancestor_columns={jid:tuple(i for i,(pivot,_) in enumerate(param_schema)
+        if pivot in ancestors) for jid,ancestors in ancestor_sets.items()}
+    bridge_columns=[tuple(sorted(set(ancestor_columns[link.parent_a_id]) |
+                                 set(ancestor_columns[link.parent_b_id])))
+                    for link in prepared_bridges]
+    rest_offsets={jid:rest[jid]-rest[joint_by[jid].parent_canonical_joint_id]
+        for jid in topological if joint_by[jid].parent_canonical_joint_id is not None}
+    cached_q=None
+    cached_forward=None
+    forward_evaluations=0
+    forward_cache_hits=0
+
     def forward(q: np.ndarray) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray]:
+        nonlocal cached_q,cached_forward,forward_evaluations,forward_cache_hits
+        # Copy q because the optimizer may reuse its input buffer.
+        if not _reference_forward_scan and cached_q is not None and np.array_equal(q,cached_q):
+            forward_cache_hits+=1
+            return cached_forward
+        forward_evaluations+=1
         p_world: dict[str, np.ndarray] = {}
         rot_world: dict[str, np.ndarray] = {}
         world_axes = np.zeros((len(param_schema), 3), dtype=np.float64)
@@ -431,9 +451,13 @@ def solve_declared_multi_goal_v1(
             if parent is None:
                 p_world[jid] = rest[jid].copy()
             else:
-                p_world[jid] = p_world[parent] + parent_rotation @ (rest[jid] - rest[parent])
+                p_world[jid] = p_world[parent] + parent_rotation @ (rest[jid] - rest[parent] if _reference_forward_scan else rest_offsets[jid])
             rot_world[jid] = parent_rotation @ local_world
-        return p_world, rot_world, world_axes
+        result=(p_world,rot_world,world_axes)
+        if not _reference_forward_scan:
+            cached_q=q.copy()
+            cached_forward=result
+        return result
 
     def residual(q: np.ndarray) -> np.ndarray:
         p, world_rot, _ = forward(q)
@@ -472,8 +496,10 @@ def solve_declared_multi_goal_v1(
         out = np.zeros((rows, len(param_schema)), dtype=np.float64)
         for gi, (_, _, tip, _, kind) in enumerate(goals):
             weight = 10.0 if kind == "PIN" else 1.0
-            for index, (pivot, _) in enumerate(param_schema):
-                if pivot not in ancestor_sets[tip]:
+            columns=range(len(param_schema)) if _reference_forward_scan else ancestor_columns[tip]
+            for index in columns:
+                pivot=param_schema[index][0]
+                if _reference_forward_scan and pivot not in ancestor_sets[tip]:
                     continue
                 out[gi * 3:gi * 3 + 3, index] = (
                     weight * np.cross(world_axes[index], p[tip] - p[pivot])
@@ -481,8 +507,10 @@ def solve_declared_multi_goal_v1(
         for gi,(_,parent,local,_) in enumerate(attachment_position_goals):
             grip_position=p[parent]+forward_rot[parent]@local
             start=3*len(goals)+3*gi
-            for index,(pivot,_) in enumerate(param_schema):
-                if pivot not in ancestor_sets[parent]:
+            columns=range(len(param_schema)) if _reference_forward_scan else ancestor_columns[parent]
+            for index in columns:
+                pivot=param_schema[index][0]
+                if _reference_forward_scan and pivot not in ancestor_sets[parent]:
                     continue
                 out[start:start+3,index]=np.cross(
                     world_axes[index],grip_position-p[pivot]
@@ -490,8 +518,10 @@ def solve_declared_multi_goal_v1(
         for gi,(_, parent, local, _) in enumerate(orientation_goals):
             world_basis=forward_rot[parent]@local
             rowstart=3*len(goals)+3*len(attachment_position_goals)+9*gi
-            for index,(pivot,_) in enumerate(param_schema):
-                if pivot not in ancestor_sets[parent]:
+            columns=range(len(param_schema)) if _reference_forward_scan else ancestor_columns[parent]
+            for index in columns:
+                pivot=param_schema[index][0]
+                if _reference_forward_scan and pivot not in ancestor_sets[parent]:
                     continue
                 # Exact derivative of all world rotation basis columns:
                 # d(R @ local)/dtheta = [axis_world]x @ (R @ local).
@@ -509,7 +539,9 @@ def solve_declared_multi_goal_v1(
             grip_B=p[b]+Rb@link.local_b_P
             target_B_P=grip_A+A_R@link.a_to_b_local_P
             rowstart=bridge_start+12*gi
-            for index,(pivot,_) in enumerate(param_schema):
+            columns=range(len(param_schema)) if _reference_forward_scan else bridge_columns[gi]
+            for index in columns:
+                pivot=param_schema[index][0]
                 axis=world_axes[index]
                 derivative=np.zeros(3,dtype=np.float64)
                 dR=np.zeros((3,3),dtype=np.float64)
@@ -852,6 +884,9 @@ def solve_declared_multi_goal_v1(
         metadata={
             "solver_termination": str(opt.message),
             "jacobian_mode": jacobian_mode,
+            "forward_evaluations":forward_evaluations,
+            "forward_cache_hits":forward_cache_hits,
+            "prepared_ancestor_columns":not _reference_forward_scan,
             "analytic_jacobian_finite_difference_max_error": jacobian_debug_error,
             "optimization_converged": bool(opt.success),
             "declared_angle_limit_count": limits_present,

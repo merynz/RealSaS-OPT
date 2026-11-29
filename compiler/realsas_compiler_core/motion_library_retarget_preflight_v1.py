@@ -148,6 +148,7 @@ def preflight_motion_library_for_humanoid_v1(
                     control_frame_policy=binding.get("control_frame_policy"),
                     segment_proportion_policy=binding.get("segment_proportion_policy"),
                     contact_root_correction=binding.get("contact_root_correction"),
+                    contact_fk_ik=binding.get("contact_fk_ik"),
                 )
                 if semantic_report is not None:
                     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={

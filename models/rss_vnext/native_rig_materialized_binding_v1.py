@@ -27,10 +27,18 @@ class NativeRigInputsV1:
     source_asset_sha256: str
     source_qualification_key: str
     native_receipt_sha256: str
+    canonical_frame_sha256: str
 
 
 def _hex(x):
     return type(x) is str and len(x)==64 and all(c in "0123456789abcdef" for c in x)
+
+
+def frame_digest_v1(report):
+    transform=np.asarray(report["frame"]["canonical_from_reference_yup"],dtype=np.float64)
+    if transform.shape!=(4,4) or not np.isfinite(transform).all():
+        raise ValueError("NATIVE_RIG_MATERIALIZED_FRAME_DOMAIN")
+    return sha256(json.dumps(transform.tolist(),separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 
 def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=False,device="cpu"):
@@ -141,7 +149,8 @@ def load_native_rig_inputs_v1(*,model,rig_directory,registry,review_key,
     if report.get("joint_count")!=len(nodes):
         raise ValueError("NATIVE_RIG_MATERIALIZED_COUNT_DRIFT")
     return NativeRigInputsV1(seq,nodes,source_asset_sha256,
-                             source_qualification_key,row["native_receipt_sha256"])
+                             source_qualification_key,row["native_receipt_sha256"],
+                             frame_digest_v1(report))
 
 
 def bind_native_axis_prefix_batch_v1(batch,inputs,*,admission_key):

@@ -732,6 +732,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             self.hybrid_fields_v3 = HybridSurfaceFieldHeadsV3(h)
             # Preserve local field representation, but not dense semantic-slot binding.
             self.component_udf = RSSvNextComponentConditionedUDFV1(h,signed_enabled=True)
+            # Experimental producer only. Reuse the original independent decoder;
+            # no fixed native-shell slots or duplicate geometry head.
+            from .component_sequence_candidate_v2 import ComponentSequenceCandidateV2
+            self.component_context_proposal = ComponentSequenceCandidateV2(h,context_only=True)
         else:
             self.hybrid_fields_v3 = None
             self.component_udf = RSSvNextComponentConditionedUDFV1(

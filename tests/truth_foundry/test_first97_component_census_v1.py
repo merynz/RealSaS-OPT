@@ -155,3 +155,50 @@ def test_independent_udf_replay_small_triangles_and_corrupted_archive():
     assert replay_pairs_v1(v,f,np.array([17]),corrupted)["rows"][0]["state"]=="DISTANCE_DRIFT_HOLD"
     with pytest.raises(ValueError,match="ILL_CONDITIONED_HOLD"):
         normalized_triangle_union_reference_v1(q,np.array([[[0.,0,0],[1.,0,0],[2.,0,0]]]))
+
+
+
+def test_replay_factory_binds_exact_archive_and_resumes(tmp_path):
+    import json
+    from tools.truth_foundry.first97_scope_replay_factory_v1 import run_v1
+    from tools.truth_foundry.native_surface_scope_v4 import sha
+    native=tmp_path/"native";native.mkdir()
+    factory=tmp_path/"factory";factory.mkdir()
+    scope="s0";a=native/scope;a.mkdir()
+    names=("NATIVE_GEOMETRY.npz","NATIVE_SKIN.npz","ADDRESS_TABLE.json","CAMERAS.json")
+    for n in names:(a/n).write_bytes(b"fixture")
+    inputs={n:sha(a/n) for n in names}
+    rec=dict(schema="BUSTED.First97NativeFoundryReceipt.v2",record_id=scope,variant=None,
+        manual_complete=True,teacher_admission=False,model_batch_bound=False,files=inputs)
+    (a/"RECEIPT.json").write_text(json.dumps(rec))
+    h=sha(a/"RECEIPT.json")
+    plan=dict(expected_sources=97,expected_scopes=98,
+        protected_receipts={f"s{i}":h for i in range(96)},
+        pending=[{"scope":"legacy__airi__variant_A"},{"scope":"legacy__airi__variant_B"}],
+        source_locators={},blocked={})
+    f=factory/scope;(f/"fields").mkdir(parents=True)
+    names=("FRAME_REVIEW.json","fields/REPORT.json","fields/SCOPED_FIELD_TARGETS.npz")
+    for n in names:(f/n).write_bytes(b"fixture")
+    hashes={n:sha(f/n) for n in names}
+    (f/"FACTORY_RECEIPT.json").write_text(json.dumps(dict(
+        schema="BUSTED.First97ScopeFactory.v1",source_id=scope,scope=scope,
+        native_receipt_sha256=h,input_sha256=inputs,files=hashes,scope_count=2,pairs=8,
+        teacher_admission=False,model_batch_bound=False)))
+    calls=[]
+    def replay(actor,archive,**kw):
+        calls.append(actor)
+        return dict(schema="BUSTED.NativeScopeUnsignedReplay.v1",native_receipt_sha256=h,
+            archive_sha256=hashes["fields/SCOPED_FIELD_TARGETS.npz"],
+            materialization_report_sha256=hashes["fields/REPORT.json"],
+            teacher_admission=False,signed_field_independently_verified=False,model_batch_bound=False,
+            scope_count=2,verified_scopes=2,expected_query_pairs=8,verified_query_pairs=8,
+            all_unsigned_pairs_replayed=True)
+    out=tmp_path/"replay"
+    def run():
+        return run_v1(plan,native,factory,out,replay=replay)
+    first=run()
+    assert first["replayed_sources"]==1 and first["visited_scopes"]==98
+    assert first["verified_query_pairs"]==8 and not first["teacher_admission"]
+    assert run()["rows"][0]["publication"]=="REUSED" and len(calls)==1
+    (f/"fields"/"SCOPED_FIELD_TARGETS.npz").write_bytes(b"tampered")
+    assert run()["rows"][0]["state"]=="HOLD" and len(calls)==1

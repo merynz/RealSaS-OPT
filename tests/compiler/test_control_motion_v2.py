@@ -284,3 +284,38 @@ def test_crossfade_rigid_alignment_rotates_incoming_path_and_matches_root_orient
     with pytest.raises(QualificationError,match="ROOT_ALIGNMENT_ROTATION_BOUND"):
         compile_control_crossfade_v1(left,right,rig=rig,mechanics=mechanics,
             request={**req,"root_alignment":{**req["root_alignment"],"maximum_rotation_rad":.1}})
+
+
+def test_crossfade_explicit_contact_correction_preserves_entry_and_exit():
+    from compiler.realsas_compiler_core.motion_canonical_crossfade_v1 import POLICY,compile_control_crossfade_v1
+    from compiler.realsas_compiler_core.motion_contact_root_correction_v1 import POLICY as CONTACT
+    rig=_rig();mechanics=_mechanics(rig)
+    p=_proposal(rig,mechanics)
+    keys=tuple(ControlMotionKeyProposalIRV1(t,translation=(x,0.,0.))
+        for t,x in ((0.,0.),(.25,.1),(.5,.2),(.75,.1),(1.,0.)))
+    p=seal_control_motion_proposal_v1(replace(p,loop=False,tracks=(replace(p.tracks[0],keys=keys),)))
+    clip=mint_canonical_motion_v2(qualify_control_motion_v1(p,rig=rig,mechanics=mechanics))
+    req=dict(policy=POLICY,clip_id="planted-transition",display_name="Planted transition",
+        left_start_seconds=0.,right_start_seconds=0.,duration_seconds=1.,
+        sample_times_seconds=[0.,.25,.5,.75,1.],position_tolerance=1e-7,
+        rotation_matrix_tolerance=1e-7)
+    baseline,raw=compile_control_crossfade_v1(clip,clip,rig=rig,mechanics=mechanics,request=req)
+    assert solve_motion_pose_v2(raw,rig=rig,mechanics=mechanics,time_seconds=.5).joints[0].solved_P[0]==pytest.approx(.2)
+    contact=dict(policy=CONTACT,root_control_id="C0",position_tolerance=1e-7,
+        maximum_root_correction=.5,
+        contacts=[dict(joint_id="J0",start_seconds=0.,end_seconds=1.,world_position=[0.,0.,0.])])
+    proposal,corrected=compile_control_crossfade_v1(clip,clip,rig=rig,mechanics=mechanics,
+        request={**req,"contact_correction":contact})
+    receipt=proposal.metadata["contact_crossfade_report"]
+    assert receipt["explicit_contact_sampled_pass"] is True
+    assert receipt["continuous_contact_proven"] is False
+    assert receipt["maximum_sampled_contact_error_after"]<=1e-7
+    assert receipt["maximum_boundary_position_drift"]<=1e-7
+    assert receipt["maximum_sampled_position_change_from_baseline"]==pytest.approx(.2)
+    for t in (0.,.125,.5,.875,1.):
+        pose=solve_motion_pose_v2(corrected,rig=rig,mechanics=mechanics,time_seconds=t)
+        np.testing.assert_allclose(pose.joints[0].solved_P,[0.,0.,0.],atol=1e-9)
+    with pytest.raises(QualificationError,match="CONTACT_TRANSITION_BOUNDARY_DRIFT"):
+        compile_control_crossfade_v1(clip,clip,rig=rig,mechanics=mechanics,request={
+            **req,"contact_correction":{**contact,"contacts":[{**contact["contacts"][0],
+                "world_position":[.01,0.,0.]}]}})

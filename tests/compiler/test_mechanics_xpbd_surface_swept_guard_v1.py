@@ -67,3 +67,36 @@ def test_opt_in_guard_is_executed_in_surface_step_and_bound_to_policy(monkeypatc
     assert out.metadata["self_contact_continuous_projection_performed"] is False
     with pytest.raises(QualificationError,match="SWEEP_POLICY_INVALID"):
         _simulate(parents,domain,replace(enabled,self_collision_thickness=0.),primary)
+
+
+def test_swept_bvh_matches_reference_on_sparse_moving_mesh():
+    faces=[];edges=[];start={}
+    for i in range(32):
+        names=tuple(f"{i}:{j}" for j in range(3))
+        faces.append(names)
+        edges.extend((names[j],names[(j+1)%3],1.) for j in range(3))
+        for j,p in enumerate(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.))):
+            start[names[j]]=np.array(p)+np.array([4.*i,0.,0.])
+    topology=prepare_surface_self_contact_topology_v1(tuple(faces),tuple(edges))
+    end={j:p+np.array([.1,.2,.3]) for j,p in start.items()}
+    a=certify_linear_surface_sweep_v1(start,end,topology,_reference_scan=True)
+    b=certify_linear_surface_sweep_v1(start,end,topology)
+    assert a.candidate_pairs==b.candidate_pairs==0
+    assert a.interval_visits==b.interval_visits
+    assert b.broadphase_visits<a.broadphase_visits
+
+
+def test_swept_bvh_accepts_sparse_workload_above_old_quadratic_bound():
+    faces=[];edges=[];start={}
+    for i in range(600):
+        names=tuple(f"{i}:{j}" for j in range(3))
+        faces.append(names)
+        edges.extend((names[j],names[(j+1)%3],1.) for j in range(3))
+        for j,p in enumerate(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.))):
+            start[names[j]]=np.array(p)+np.array([4.*i,0.,0.])
+    topology=prepare_surface_self_contact_topology_v1(tuple(faces),tuple(edges))
+    with pytest.raises(QualificationError,match="BROADPHASE_RESOURCE_BOUND"):
+        certify_linear_surface_sweep_v1(start,start,topology,_reference_scan=True)
+    receipt=certify_linear_surface_sweep_v1(start,start,topology)
+    assert receipt.candidate_pairs==0
+    assert receipt.broadphase_visits<200_000

@@ -451,3 +451,29 @@ def test_joint_proxy_explicit_exclusion_protects_authored_cloth_root_region():
     with pytest.raises(QualificationError,match="JOINT_SPHERE_EXCLUSION_INVALID"):
         _simulate(parents,domain,bad,primary,
                   joint_world_positions={"J0":(0.,0.,0.)})
+
+
+@pytest.mark.parametrize("thickness",[0.,.005])
+def test_prepared_surface_exact_state_replay_and_no_topology_rebuild(thickness,monkeypatch):
+    from compiler.realsas_compiler_core import mechanics_xpbd_surface_v1 as surface
+    parents,domain,policy,primary=_setup(gravity_xyz=(0.,-.1,0.),
+        self_collision_thickness=thickness)
+    prepared=surface.prepare_xpbd_surface_v1(domain,policy)
+    reference=_simulate(parents,domain,policy,primary)
+    result=_simulate(parents,domain,policy,primary,prepared=prepared)
+    assert result==reference
+    for _ in range(3):
+        reference=_simulate(parents,domain,policy,primary,
+            previous_state=reference.state,dt_seconds=1./120.)
+        result=_simulate(parents,domain,policy,primary,
+            previous_state=result.state,dt_seconds=1./120.,prepared=prepared)
+        assert result==reference
+    def forbidden(*args,**kwargs):
+        pytest.fail("prepared surface must not rebuild self-contact topology")
+    monkeypatch.setattr(surface,"prepare_surface_self_contact_topology_v1",forbidden)
+    snapshot=_simulate(parents,domain,policy,primary,previous_state=result.state,prepared=prepared)
+    assert snapshot.state==result.state
+    with pytest.raises(ValueError):
+        prepared.gravity.setflags(write=True)
+    with pytest.raises(QualificationError,match="PREPARED_DOMAIN_POLICY_DRIFT"):
+        _simulate(parents,domain,replace(policy),primary,prepared=prepared)

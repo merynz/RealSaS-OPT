@@ -85,12 +85,13 @@ class SourceNativeR3SkinFieldTeacherV1:
         dataset_manifest_sha256: str,
         expected_axis_sequence_sha256: str,
         sample_indices: Tensor | None = None,
+        require_layer_partition: bool = True,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return teacher-only (xyz[1,M,3], normals[1,M,3],
         weights[1,M,J], qualified_mask[1,M]) in native AXIS joint order.
         """
         w = self.source_face_witness
-        xyz, _, _ = w.replay()
+        xyz, _, _ = w.replay(require_layer_partition=require_layer_partition)
         v = self.native_skin
         mask = self.sample_mask
         if (
@@ -175,6 +176,7 @@ def load_native_r3_sparse_teacher_v1(
     source_qualification_key:str, axis_teacher_sequence_sha256:str,
     native_skin_joint_order_sha256:str, dataset_manifest_sha256:str,
     trusted_registry:Mapping[str,Mapping[str,object]], max_samples_per_step:int=4096,
+    require_layer_partition:bool=True,
 )->SourceNativeR3SkinFieldTeacherV1:
     """Decode Foundry sparse native rows without an M0/M* correspondence.
 
@@ -217,7 +219,7 @@ def load_native_r3_sparse_teacher_v1(
         teacher.replay(trusted_registry=trusted_registry,
             dataset_manifest_sha256=dataset_manifest_sha256,
             expected_axis_sequence_sha256=axis_teacher_sequence_sha256,
-            sample_indices=idx)
+            sample_indices=idx,require_layer_partition=require_layer_partition)
     return teacher
 
 
@@ -485,6 +487,9 @@ def _native_indexed_mira_skin_loss_v1(
     _,_,target,qualified=teacher.replay(
         trusted_registry=registry,dataset_manifest_sha256=dataset_manifest_sha256,
         expected_axis_sequence_sha256=axis_sequence_sha256,sample_indices=idx,
+        # The native indexed query itself requires no complete SLR partition.
+        # Candidate transport retains the original strict layer contract.
+        require_layer_partition=live_mstar_mesh is not None,
     )
     if not bool(qualified.all()) or int((axis_teacher_sequence.kind_ids[0]==2).sum())!=j:
         raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_JOINT_ADDRESS")

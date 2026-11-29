@@ -939,6 +939,15 @@ def step_declared_xpbd_surface_v1(
         native_edge_calls+=1
         return result
     edge_query_kw={"edge_query":native_edge_query} if native_edge_kernel is not None else {}
+    native_triangle_calls=0
+    native_triangle_kernel=(prepared.native_distance[0] if batch_particles and steps
+        and prepared.native_distance is not None and prepared.native_distance[0].triangle_contact_enabled else None)
+    def native_triangle_query(*args):
+        nonlocal native_triangle_calls
+        result=native_triangle_kernel.closest_triangle(*args)
+        native_triangle_calls+=1
+        return result
+    if native_triangle_kernel is not None:edge_query_kw["triangle_query"]=native_triangle_query
     native_distance_calls=0
     native_area_calls=0
     swept_candidates=0
@@ -1359,6 +1368,7 @@ def step_declared_xpbd_surface_v1(
             **({"native_particle_phase_calls":native_particle_calls,"native_particle_bitwise_parity_claimed":False}
                 if native_particle_calls else {}),
             **({"native_edge_closest_calls":native_edge_calls} if native_edge_calls else {}),
+            **({"native_triangle_closest_calls":native_triangle_calls} if native_triangle_calls else {}),
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,

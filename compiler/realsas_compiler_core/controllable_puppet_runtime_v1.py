@@ -256,7 +256,14 @@ def _barycentric_2d(
 class ControllablePuppetSessionV1:
     """Mutable controls and selection; frozen mesh/rig/skin/source addresses."""
 
-    def __init__(self, bundle: ControllablePuppetBundleV1) -> None:
+    def __init__(self, bundle: ControllablePuppetBundleV1, *, native_distance_kernel=None) -> None:
+        # Trusted host injection only. Product data never chooses or loads
+        # executable code; default sessions retain the Python reference path.
+        if native_distance_kernel is not None:
+            from .mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+            if type(native_distance_kernel) is not NativeDistanceKernelV1:
+                raise QualificationError("PUPPET_NATIVE_SURFACE_KERNEL_DOMAIN")
+        self._native_surface_kernel=native_distance_kernel
         self.bundle = bundle
         self.cameras = bundle.validate()
         self.view_index = 0
@@ -516,7 +523,9 @@ class ControllablePuppetSessionV1:
             primary=snapshot.pose
             base=deform_mesh_lbs_v1(
                 self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary)
-        prepared_surface=prepare_xpbd_surface_v1(domain,policy)
+        prepared_surface=(prepare_xpbd_surface_v1(domain,policy)
+            if self._native_surface_kernel is None else
+            prepare_xpbd_surface_v1(domain,policy,native_distance_kernel=self._native_surface_kernel))
         initial=step_declared_xpbd_surface_v1(
             self.bundle.mesh,base,domain,policy,prepared=prepared_surface,
             joint_world_positions=resolve_declared_xpbd_surface_joint_positions_v1(

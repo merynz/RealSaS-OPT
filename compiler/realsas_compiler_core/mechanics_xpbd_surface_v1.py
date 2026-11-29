@@ -664,10 +664,11 @@ class PreparedXPBDSurfaceV1:
     indexed_inverse_mass: tuple
     vertex_address: Mapping[str,int]
     dynamic_indices: np.ndarray
+    native_distance: tuple | None = None
 
 
 def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
-                            policy: XPBDSurfacePolicyV1) -> PreparedXPBDSurfaceV1:
+                            policy: XPBDSurfacePolicyV1, *, native_distance_kernel=None) -> PreparedXPBDSurfaceV1:
     signature=_policy(domain,policy)
     pins=frozenset(domain.pinned_vertex_ids)
     dynamic=frozenset(domain.dynamic_vertex_ids)
@@ -689,7 +690,7 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
         return tuple((mass[a],mass[b],alpha,mass[a]+mass[b]+alpha) for a,b,_ in edges)
     follow_alpha=policy.follow_compliance/(h*h)
     address={j:i for i,j in enumerate(domain.vertex_ids)}
-    return PreparedXPBDSurfaceV1(domain,policy,signature,gravity,
+    prepared=PreparedXPBDSurfaceV1(domain,policy,signature,gravity,
         math.exp(-policy.damping_per_second*policy.fixed_step_seconds),
         MappingProxyType(mass),
         MappingProxyType({c.collider_id:frozenset(c.excluded_vertex_ids) for c in policy.joint_spheres}),
@@ -706,6 +707,14 @@ def prepare_xpbd_surface_v1(domain: XPBDSurfaceDomainV1,
         tuple(mass[j] for j in domain.vertex_ids),MappingProxyType(address),
         np.frombuffer(np.asarray([address[j] for j in domain.dynamic_vertex_ids],
             dtype=np.int64).tobytes(),dtype=np.int64))
+    if native_distance_kernel is not None:
+        from .mechanics_native_distance_kernel_v1 import NativeDistanceKernelV1
+        if type(native_distance_kernel) is not NativeDistanceKernelV1:
+            raise QualificationError("XPBD_NATIVE_DISTANCE_KERNEL_DOMAIN")
+        prepared=replace(prepared,native_distance=(native_distance_kernel,
+            native_distance_kernel.prepare_rows(prepared.indexed_stretch_edges,prepared.stretch_coefficients),
+            native_distance_kernel.prepare_rows(prepared.indexed_bend_edges,prepared.bend_coefficients)))
+    return prepared
 
 
 def step_declared_xpbd_surface_v1(
@@ -908,6 +917,7 @@ def step_declared_xpbd_surface_v1(
         particle_velocity=np.asarray([velocity[j] for j in dynamic],dtype=np.float64)
         particle_primary=np.asarray([primary[j] for j in dynamic],dtype=np.float64)
         particle_before=np.empty_like(particle_velocity)
+    native_distance_calls=0
     swept_candidates=0
     swept_interval_visits=0
     swept_broadphase_visits=0
@@ -959,14 +969,20 @@ def step_declared_xpbd_surface_v1(
         lambda_self:dict[tuple, float]={}
         for _ in range(policy.iterations):
             if batch_particles:
-                for index,(a,b,rest) in enumerate(prepared.indexed_stretch_edges):
-                    lambda_stretch[index]=_distance_pair(constraint_positions,a,b,rest,
-                        lambda_stretch[index],policy.stretch_compliance,h,prepared.indexed_inverse_mass,
-                        coefficients=prepared.stretch_coefficients[index])
-                for index,(a,b,rest) in enumerate(prepared.indexed_bend_edges):
-                    lambda_bend[index]=_distance_pair(constraint_positions,a,b,rest,
-                        lambda_bend[index],policy.bend_compliance,h,prepared.indexed_inverse_mass,
-                        coefficients=prepared.bend_coefficients[index])
+                if prepared.native_distance is not None:
+                    kernel,stretch_rows,bend_rows=prepared.native_distance
+                    kernel.sweep(constraint_positions,lambda_stretch,stretch_rows)
+                    kernel.sweep(constraint_positions,lambda_bend,bend_rows)
+                    native_distance_calls+=2
+                else:
+                    for index,(a,b,rest) in enumerate(prepared.indexed_stretch_edges):
+                        lambda_stretch[index]=_distance_pair(constraint_positions,a,b,rest,
+                            lambda_stretch[index],policy.stretch_compliance,h,prepared.indexed_inverse_mass,
+                            coefficients=prepared.stretch_coefficients[index])
+                    for index,(a,b,rest) in enumerate(prepared.indexed_bend_edges):
+                        lambda_bend[index]=_distance_pair(constraint_positions,a,b,rest,
+                            lambda_bend[index],policy.bend_compliance,h,prepared.indexed_inverse_mass,
+                            coefficients=prepared.bend_coefficients[index])
                 for index,face in enumerate(prepared.indexed_faces):
                     lambda_area[index]=_triangle_xpbd(constraint_positions,face,
                         domain.triangle_rest_areas[index],lambda_area[index],policy.area_compliance,h,
@@ -1298,6 +1314,10 @@ def step_declared_xpbd_surface_v1(
                 and status=="PASS_XPBD_SURFACE_RUNTIME"
             ),
             "self_collision_discrete_only":not policy.self_collision_swept_guard,
+            **({"native_distance_kernel_sha256":prepared.native_distance[0].library_sha256,
+                "native_distance_sweep_calls":native_distance_calls,
+                "native_distance_bitwise_parity_claimed":False}
+                if native_distance_calls else {}),
             **({"self_contact_linear_substep_sweep_guard_passed":steps>0,
                 "self_contact_sweep_candidate_pairs":swept_candidates,
                 "self_contact_sweep_interval_visits":swept_interval_visits,

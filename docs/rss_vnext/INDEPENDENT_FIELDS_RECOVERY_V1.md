@@ -90,3 +90,34 @@ native surface and generated skin on the same rig, posed consequences,
 full joint trainer/Compiler parity. This removes the initial M* dependency
 for the candidate AXIS program objective, not the complete M* correspondence
 problem. No separate neural rig model and no new mechanical taxonomy.
+
+## Native MIRA and source-free extraction candidate
+- Native R3 skin/deformation objective now shares premesh AXIS memory and the
+  same optimizer step as scoped field and rig program supervision. Reuses
+  existing indexed/geodesic MIRA, native barycentric and pose receipts;
+  no candidate vertex map required. Native query topology is still needed
+  for geodesic evaluation. Causal teacher-forced joint sequence is still
+  needed for the base native objective. Optional free-running rig uses
+  existing joint matching (partial correspondence is explicitly reported).
+  No new skin head, no source skeleton input to geometry, no claim that
+  topology or joint correspondence is fully solved.
+- Source-free inventory now separates existence from conditional domain
+  certainty at inference too. An uncertain kind can retain a field context
+  but extraction returns HOLD; absence is not inferred from unknown kind.
+- New scoped_hybrid_puppet_candidate_v1 connects predicted context fields
+  to the existing FlexiCubes and directional open UDF backends, TESSA seeded
+  refinement, final mesh-aware AXIS generation and emitted-code MIRA. No
+  mandatory one-shell-per-field rule. Independent indexed component IDs
+  and component-to-field lineage preserved, no XYZ weld. No source count
+  or component IDs in this route. This is explicitly a separate unqualified
+  candidate entrypoint, not replacement for the legacy product inference
+  or Compiler ABI. Existing open extraction limitations and dense FC grid
+  costs remain. Unknown kind, duplicate probes and resource failures HOLD.
+- Added regressions for native MIRA optimizer, ambiguous domain at inference,
+  and multi-shell field assembly. None establishes actual learned geometry
+  quality or a complete final joint trainer.
+- Next blockers: independently qualified real scopes and native teacher
+  batches; source-free proposal coverage and learned extraction on real
+  First97; SLR/render objectives in the same production training path;
+  generated mesh/rig/skin behavior losses, attachment and Compiler parity.
+  Signed teacher construction and SLR unknown labels remain separate work.

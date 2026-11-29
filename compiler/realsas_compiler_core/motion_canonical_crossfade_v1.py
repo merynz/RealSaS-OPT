@@ -9,6 +9,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import replace
 import numpy as np
+from scipy.spatial.transform import Rotation
 from .canonical_motion_ir_v2 import mint_canonical_motion_v2
 from .control_motion_ir_v1 import (
     ControlMotionClipProposalIRV1,ControlMotionTrackProposalIRV1,
@@ -77,6 +78,9 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
     ids=tuple(sorted(lc))
     graph=prepare_articulation_graph_v1(rig)
     root_id=None;root_offset=np.zeros(3);alignment_report=None
+    root_rotation=np.eye(3);entry_left=np.zeros(3);entry_right=np.zeros(3)
+    rigid_alignment=False
+    def rot(q):return Rotation.from_quat((q[1],q[2],q[3],q[0]))
     def sample_left(t):
         return {s.canonical_control_id:s for s in sample_control_transforms_v2(
             left,rig=rig,mechanics=mechanics,time_seconds=a+t,prepared=lp)}
@@ -85,8 +89,12 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
             right,rig=rig,mechanics=mechanics,time_seconds=b+t,prepared=rp)}
     if "root_alignment" in request:
         config=request["root_alignment"]
-        if (not isinstance(config,Mapping) or set(config)!={"policy","root_control_id","maximum_offset"}
-            or config["policy"]!="MATCH_ENTRY_ROOT_TRANSLATION_V1"
+        if not isinstance(config,Mapping):fail("ROOT_ALIGNMENT_DOMAIN")
+        rigid_alignment=config.get("policy")=="MATCH_ENTRY_ROOT_RIGID_V1"
+        fields={"policy","root_control_id","maximum_offset"}
+        if rigid_alignment:fields.add("maximum_rotation_rad")
+        if (set(config)!=fields
+            or config["policy"] not in ("MATCH_ENTRY_ROOT_TRANSLATION_V1","MATCH_ENTRY_ROOT_RIGID_V1")
             or type(config["root_control_id"]) is not str or config["root_control_id"] not in lc
             or type(config["maximum_offset"]) not in (int,float)
             or not math.isfinite(config["maximum_offset"]) or not 0.<config["maximum_offset"]<=1.e4):
@@ -103,15 +111,37 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
                 if cur is None or cur in seen or cur not in controls:
                     fail("ROOT_ALIGNMENT_DETACHED_CONTROL")
                 seen.add(cur);cur=controls[cur].parent_canonical_control_id
-        root_offset=np.asarray(sample_left(0.)[root_id].translation)-sample_right(0.)[root_id].translation
+        l0=sample_left(0.)[root_id];r0=sample_right(0.)[root_id]
+        entry_left=np.asarray(l0.translation);entry_right=np.asarray(r0.translation)
+        root_offset=entry_left-entry_right
+        if rigid_alignment:
+            cap=config["maximum_rotation_rad"]
+            if type(cap) not in (int,float) or not math.isfinite(cap) or not 0.<cap<=math.pi:
+                fail("ROOT_ALIGNMENT_ROTATION_BOUND_DOMAIN")
+            joint=next(j for j in rig.joints if j.canonical_joint_id==rig.deform_root_joint_ids[0])
+            if not np.allclose(root.rest_P,joint.P,rtol=0.,atol=1e-9):
+                fail("ROOT_ALIGNMENT_PIVOT_DRIFT")
+            delta=rot(l0.rotation_quat_wxyz)*rot(r0.rotation_quat_wxyz).inv()
+            if delta.magnitude()>cap:fail("ROOT_ALIGNMENT_ROTATION_BOUND")
+            root_rotation=delta.as_matrix()
         if not np.isfinite(root_offset).all() or np.linalg.norm(root_offset)>config["maximum_offset"]:
             fail("ROOT_ALIGNMENT_OFFSET_BOUND")
         alignment_report={"policy":config["policy"],"root_control_id":root_id,
-            "translation_offset":root_offset.tolist(),"root_orientation_alignment_performed":False}
+            "translation_offset":root_offset.tolist(),"root_orientation_alignment_performed":rigid_alignment}
+        if rigid_alignment:
+            alignment_report["rotation_matrix"]=root_rotation.tolist()
+            alignment_report["rotation_angle_rad"]=float(Rotation.from_matrix(root_rotation).magnitude())
     def aligned_right(y):
         if root_id is None:return y
         out=dict(y)
-        out[root_id]=replace(y[root_id],translation=tuple(map(float,np.asarray(y[root_id].translation)+root_offset)))
+        if rigid_alignment:
+            s=y[root_id]
+            q=(Rotation.from_matrix(root_rotation)*rot(s.rotation_quat_wxyz)).as_quat()
+            t=entry_left+root_rotation@(np.asarray(s.translation)-entry_right)
+            out[root_id]=replace(s,translation=tuple(map(float,t)),
+                rotation_quat_wxyz=(float(q[3]),*map(float,q[:3])))
+        else:
+            out[root_id]=replace(y[root_id],translation=tuple(map(float,np.asarray(y[root_id].translation)+root_offset)))
         return out
     def blend(t):
         x=sample_left(t)
@@ -155,6 +185,12 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
         if not math.isfinite(alignment_error) or alignment_error>1e-7:
             fail("ROOT_ALIGNMENT_ENTRY_REPLAY_DRIFT")
         alignment_report["entry_root_position_error"]=alignment_error
+        if rigid_alignment:
+            if not np.allclose(le[jid].rotation_basis,re[jid].rotation_basis,rtol=0.,atol=1e-7):
+                fail("ROOT_ALIGNMENT_ENTRY_ROTATION_DRIFT")
+            pivot_left=np.asarray(le[jid].solved_P)
+            raw_entry=solve_control_pose_v1(rig,tuple(sample_right(0.).values()),prepared_articulation=graph)
+            pivot_right=np.asarray(next(j.solved_P for j in raw_entry.joints if j.canonical_joint_id==jid))
     max_alignment_drift=0.
     for t in probes:
         if root_id is not None:
@@ -162,9 +198,12 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
             original=solve_control_pose_v1(rig,tuple(raw.values()),prepared_articulation=graph)
             shifted=solve_control_pose_v1(rig,tuple(aligned_right(raw).values()),prepared_articulation=graph)
             for x,y in zip(original.joints,shifted.joints):
-                drift=float(np.linalg.norm(np.asarray(x.solved_P)+root_offset-y.solved_P))
+                expected_p=(pivot_left+root_rotation@(np.asarray(x.solved_P)-pivot_right)
+                    if rigid_alignment else np.asarray(x.solved_P)+root_offset)
+                expected_r=root_rotation@np.asarray(x.rotation_basis) if rigid_alignment else x.rotation_basis
+                drift=float(np.linalg.norm(expected_p-y.solved_P))
                 if (x.canonical_joint_id!=y.canonical_joint_id or not math.isfinite(drift)
-                    or drift>1e-7 or not np.allclose(x.rotation_basis,y.rotation_basis,rtol=0.,atol=1e-7)
+                    or drift>1e-7 or not np.allclose(expected_r,y.rotation_basis,rtol=0.,atol=1e-7)
                     or not np.allclose(x.scale,y.scale,rtol=0.,atol=1e-8)):
                     fail("ROOT_ALIGNMENT_RIGID_REPLAY_DRIFT")
                 max_alignment_drift=max(max_alignment_drift,drift)
@@ -189,7 +228,7 @@ def compile_control_crossfade_v1(left,right,*,rig,mechanics,request):
         "continuous_time_equivalence_proven":False,"contact_preservation_proven":False,
         "root_alignment_performed":root_id is not None,"source_visual_parity_proven":False}
     if alignment_report is not None:
-        alignment_report["maximum_sampled_rigid_translation_drift"]=max_alignment_drift
+        alignment_report["maximum_sampled_rigid_translation_drift" if not rigid_alignment else "maximum_sampled_rigid_transform_position_drift"]=max_alignment_drift
         report["root_alignment_report"]=alignment_report
     report["report_sha256"]=content_sha256(report)
     proposal=seal_control_motion_proposal_v1(replace(proposal,metadata={"crossfade_report":report}))

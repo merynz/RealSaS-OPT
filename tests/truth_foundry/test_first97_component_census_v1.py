@@ -79,7 +79,10 @@ def test_scope_sign_candidates_require_both_sides_and_remain_unadmitted():
     import numpy as np
     from tools.truth_foundry.native_field_audit_v3 import signed_probe_candidate
     v=np.array([[0.,0.,.4],[-.3,-.2,-.2],[.3,-.2,-.2],[0.,.3,-.2]])
-    f=np.array([[0,2,1],[0,3,2],[0,1,3],[1,2,3]])
+    # Outward-oriented tetrahedron; inward winding must remain rejected.
+    f=np.array([[0,1,2],[0,2,3],[0,3,1],[1,3,2]])
+    with pytest.raises(ValueError,match="CLOSED_VOLUME_REQUIRED"):
+        signed_probe_candidate(v,f[:,::-1],max_faces=4)
     out=signed_probe_candidate(v,f,max_faces=4,pair_budget=3)
     valid=out["sdf_numeric_candidate"]
     assert valid.any() and not out["trainer_mask"].any()
@@ -87,3 +90,43 @@ def test_scope_sign_candidates_require_both_sides_and_remain_unadmitted():
     np.testing.assert_allclose(np.abs(out["sdf"][valid]),out["udf"][valid])
     with pytest.raises(ValueError,match="CLOSED_VOLUME_REQUIRED"):
         signed_probe_candidate(v,f[:1],max_faces=4)
+
+
+def test_first97_scope_factory_replays_only_missing_and_rejects_drift(tmp_path):
+    import json
+    from tools.truth_foundry.first97_scope_factory_v1 import run_v1
+    from tools.truth_foundry.native_surface_scope_v4 import sha
+    native=tmp_path/"native";native.mkdir()
+    scope="s0";folder=native/scope;folder.mkdir()
+    names=("NATIVE_GEOMETRY.npz","NATIVE_SKIN.npz","ADDRESS_TABLE.json","CAMERAS.json")
+    for name in names:(folder/name).write_bytes(b"fixture")
+    rec=dict(schema="BUSTED.First97NativeFoundryReceipt.v2",record_id=scope,
+        variant=None,manual_complete=True,teacher_admission=False,model_batch_bound=False,
+        files={name:sha(folder/name) for name in names})
+    (folder/"RECEIPT.json").write_text(json.dumps(rec))
+    h=sha(folder/"RECEIPT.json")
+    plan=dict(expected_sources=97,expected_scopes=98,
+        protected_receipts={**{f"s{i}":h for i in range(96)}},
+        pending=[{"scope":"legacy__airi__variant_A"},{"scope":"legacy__airi__variant_B"}],
+        source_locators={},blocked={})
+    calls=[]
+    def inspect(path,**kw):
+        calls.append(path)
+        return dict(native_receipt_sha256=h,teacher_admission=False,model_batch_bound=False,
+                    review_candidate={"inventory_complete":False})
+    def fields(path,review,out,**kw):
+        out.mkdir()
+        (out/"REPORT.json").write_text("{}")
+        (out/"SCOPED_FIELD_TARGETS.npz").write_bytes(b"fixture")
+        return dict(native_receipt_sha256=h,teacher_admission=False,model_batch_bound=False,
+                    scope_count=2,pairs=8,rows=[{"signed_pairs":0}])
+    out=tmp_path/"out"
+    def run():
+        return run_v1(plan,native,out,inspect_actor=inspect,materialize=fields)
+    first=run()
+    assert first["measured_scopes"]==1 and first["visited_scopes"]==98
+    assert first["rows"][0]["publication"]=="NEW"
+    assert run()["rows"][0]["publication"]=="REUSED" and len(calls)==1
+    (out/scope/"fields"/"SCOPED_FIELD_TARGETS.npz").write_bytes(b"drift")
+    assert run()["rows"][0]["state"]=="HOLD" and len(calls)==1
+    assert (folder/"NATIVE_GEOMETRY.npz").read_bytes()==b"fixture"

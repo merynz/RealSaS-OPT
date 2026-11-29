@@ -75,3 +75,56 @@ def test_sparse_scope_requires_exact_receipt_and_full_work_budget():
         sparse_scope_field_objective_v1(**{**args,"step_budget":4})
     with pytest.raises(ValueError,match="SIGN_AUTHORITY"):
         replace(args["teacher"],scope_kind=torch.full((4,),-1,dtype=torch.long)).validate()
+
+
+def test_materialized_scope_binder_binds_exact_review_partition(tmp_path):
+    import json
+    import hashlib
+    import numpy as np
+    from models.rss_vnext.native_scope_materialized_binding_v1 import bind_materialized_scope_batch_v1,REVIEW_SCHEMA,REPORT_SCHEMA
+    from models.rss_vnext.native_rig_materialized_binding_v1 import frame_digest_v1
+    from models.rss_vnext.training_engine import RSSvNextStructuralTrainingBatch
+    from types import SimpleNamespace
+    _,_,args=_case(4,True)
+    teacher=args["teacher"]
+    batch=RSSvNextStructuralTrainingBatch(rgba=args["state"].observed_rgba,camera_features=None,
+        source_qualification_key="native",product_source_binding_sha256="f"*64,
+        product_generation_checkpoint_sha256="e"*64,
+        seeded_tessa_source_teacher=SimpleNamespace(source_asset_sha256="b"*64))
+    targets=tmp_path/"SCOPED_FIELD_TARGETS.npz"
+    np.savez_compressed(targets,**{k:v.numpy() for k,v in teacher.tensor_fields().items()},
+        inventory_complete=np.asarray(True))
+    digest=hashlib.sha256(targets.read_bytes()).hexdigest()
+    transform=np.eye(4).tolist()
+    frame=frame_digest_v1({"frame":{"canonical_from_reference_yup":transform}})
+    review=dict(canonical_from_reference_yup=transform,scope_ids=teacher.scope_ids.tolist(),
+        scope_kind=teacher.scope_kind.tolist(),native_face_ids=list(range(4)),
+        face_scope_ids=teacher.scope_ids.tolist(),inventory_complete=True)
+    report=dict(schema=REPORT_SCHEMA,native_receipt_sha256="c"*64,source_asset_sha256="b"*64,
+        scene_sha256="d"*64,decision_sha256="1"*64,targets_sha256=digest,
+        teacher_admission=False,model_batch_bound=False,review=review)
+    rpath=tmp_path/"REPORT.json"
+    def write_report():
+        rpath.write_text(json.dumps(report))
+        return hashlib.sha256(rpath.read_bytes()).hexdigest()
+    row=dict(schema=REVIEW_SCHEMA,admission_status="QUALIFIED_NATIVE_SCOPE_MATERIALIZED_INPUTS",
+        dataset_manifest_sha256="a"*64,source_asset_sha256="b"*64,scene_sha256="d"*64,
+        decision_sha256="1"*64,source_qualification_key="native",native_receipt_sha256="c"*64,
+        canonical_frame_sha256=frame,source_rights_independently_verified=True,
+        canonical_frame_independently_verified=True,scope_partition_independently_verified=True,
+        exact_udf_independently_verified=True,source_geometry_as_encoder_input=False,
+        report_sha256=write_report(),targets_archive_sha256=digest,native_component_inventory_sha256="2"*64,
+        independently_complete_inventory=True,known_domain_labels_independently_verified=True,
+        signed_distance_independently_verified=True)
+    field=dict(args["registry"]["scope"],targets_archive_sha256=digest,
+        native_component_inventory_sha256="2"*64,observed_rgba_sha256=tensor_sha256_v1(batch.rgba))
+    def run():
+        return bind_materialized_scope_batch_v1(batch,directory=tmp_path,review_key="review",
+            review_registry={"review":row},admission_key="scope",teacher_registry={"scope":field},
+            manifest_sha256="a"*64,native_receipt_sha256="c"*64,source_asset_sha256="b"*64,
+            scene_sha256="d"*64,decision_sha256="1"*64,canonical_frame_sha256=frame)
+    assert torch.equal(run().sparse_scope_source_teacher.scope_ids,teacher.scope_ids)
+    review["scope_kind"][0]=-1
+    row["report_sha256"]=write_report()
+    with pytest.raises(ValueError,match="PARTITION_DRIFT"):
+        run()

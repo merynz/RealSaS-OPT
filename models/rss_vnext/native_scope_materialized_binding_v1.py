@@ -73,6 +73,20 @@ def bind_materialized_scope_batch_v1(batch,*,directory,review_key,review_registr
         source_binding_sha256=batch.product_source_binding_sha256,
         generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
         tensor_digest=tensor_sha256_v1,device=batch.rgba.device)
+    # The exact measured scope rows must also match the reviewed partition.
+    # A reviewed report is not permission to swap topology labels in NPZ.
+    ids=review.get("scope_ids")
+    kinds=review.get("scope_kind")
+    faces=review.get("native_face_ids")
+    owners=review.get("face_scope_ids")
+    if (not isinstance(ids,list) or not isinstance(kinds,list)
+        or not isinstance(faces,list) or not isinstance(owners,list)
+        or not faces or len(faces)!=len(owners) or len(set(faces))!=len(faces)
+        or any(type(x) is not int or x<0 for x in faces)
+        or set(owners)!=set(ids)
+        or ids!=teacher.scope_ids.tolist() or kinds!=teacher.scope_kind.tolist()
+        or review.get("inventory_complete") is not teacher.inventory_complete):
+        raise ValueError("NATIVE_SCOPE_BIND_PARTITION_DRIFT")
     if (teacher.inventory_complete!=row.get("independently_complete_inventory")
         or bool((teacher.scope_kind>=0).any())!=row.get("known_domain_labels_independently_verified")
         or bool(teacher.sdf_mask.any())!=row.get("signed_distance_independently_verified")):

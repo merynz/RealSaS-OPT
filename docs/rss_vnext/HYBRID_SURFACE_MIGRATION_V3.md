@@ -76,3 +76,36 @@ does not resolve coincident independent sheets from a scalar UDF.
 The GPU backend, actual region-pair retention through MIND postprocessing,
 and shared-H scoped extraction/merge remain to be connected. No new
 inference or training admission is enabled.
+
+## Scope decision: preserve representation, remove mandatory native-slot bijection
+
+The native indexed shell inventory, face/corner addresses, semantic roles,
+existing AXIS mechanical taxonomy and MIRA joint influences are distinct.
+No native component is deleted, merged, relabeled or capped to fit a model.
+The mandatory one-slot-per-native-shell training dependency is the migration
+target, not all component-conditioned representations. Dense per-shell
+fields remain derivable if a qualified learning route actually needs them.
+A coordinate-only field cannot distinguish exact coincident distinct
+surface addresses; this is still open, not solved by UDF or interface labels.
+Geometric chart junction evidence is not a new mechanical taxonomy or a
+source teacher admission prerequisite. It may still block unsafe product
+mechanics until the actual skin/constraint consequence is qualified.
+
+`tools/truth_foundry/native_teacher_replay_v3.py` replays native face+barycentric
+loss samples and exact sparse native joint influence rows, no neural slot,
+student mesh, top-K or coordinate welding. It preserves the original
+source files by hash; unknown skin remains unknown. Sample SLR remains
+candidate-only. This does not qualify canonical frame, rights, signed
+fields, model batch, geometry/skin identity at inference or product quality.
+Private real-source CPU replay verified 16,384/16,384 known sample skin
+rows on a 524-indexed-shell source, 33,325 selected triangles, XYZ replay
+max error 6.63e-8. No native source data is committed.
+
+Private cohort command (no GPU or source rerender required):
+```sh
+python -m tools.truth_foundry.native_teacher_replay_batch_v3 \
+  "$NATIVE_ROOT" "$NATIVE_ROOT/TRAINER_GATE.json" "$PRIVATE_OUTPUT"
+```
+The output cache binds native receipt and operator bytes; each actor has
+a separate HOLD or ready record. READY means numeric source target replay
+only, not teacher admission. It is not yet a managed trainer adapter.

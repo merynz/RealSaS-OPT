@@ -35,7 +35,7 @@ from compiler.realsas_compiler_core.mechanics_xpbd_surface_v1 import (
 )
 from compiler.realsas_compiler_core.types import QualificationError
 from .rss_vnext_live_mechanics_native_pose_v1 import (
-    encode_rss_vnext_live_mechanics_native_pose_v1,
+    encode_rss_vnext_live_mechanics_native_pose_v1, live_native_pose_layout_v1,
 )
 
 SCHEMA = "RealSaS.RSSvNext.CanonicalMotionLiveXPBDPreview.v1"
@@ -52,6 +52,7 @@ def compile_canonical_motion_live_native_pose_v1(
     secondary_policy: XPBDSecondaryPolicyV1 | None = None,
     surface_domain: XPBDSurfaceDomainV1 | None = None,
     surface_policy: XPBDSurfacePolicyV1 | None = None,
+    paged_texture_transport: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
     """Play one *qualified* control clip, optionally with declared XPBD.
 
@@ -98,6 +99,11 @@ def compile_canonical_motion_live_native_pose_v1(
     ):
         raise QualificationError("MOTION_LIVE_XPBD_TIMESTEP_SKIP_FORBIDDEN")
 
+    # Fail before allocating session state or solving potentially hundreds
+    # of frames if the requested native layout cannot be emitted.
+    live_native_pose_layout_v1(vertex_count=len(bundle.mesh.vertices),
+        face_count=len(bundle.mesh.faces),frame_count=len(times),cameras=cameras,
+        paged_texture_transport=paged_texture_transport)
     prepared=prepare_control_motion_v2(motion,rig=bundle.rig,mechanics=bundle.mechanics)
     session = ControllablePuppetSessionV1(bundle)
     if secondary_domain is not None:
@@ -126,6 +132,7 @@ def compile_canonical_motion_live_native_pose_v1(
     native, evidence = encode_rss_vnext_live_mechanics_native_pose_v1(
         mesh=bundle.mesh, rig=bundle.rig, skin=bundle.skin,
         frames=tuple(frames), frame_times_seconds=times, cameras=cameras,
+        paged_texture_transport=paged_texture_transport,
     )
     receipt = {
         **evidence,

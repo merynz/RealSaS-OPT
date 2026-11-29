@@ -37,7 +37,7 @@ def native_axis_prefix_objective_v1(
                 all(c in "0123456789abcdef" for c in h) for h in pins)
         or not source_qualification_key or not admission_key
         or not isinstance(sequence, AXISSequenceV6)
-        or not model.training or not torch.is_grad_enabled()
+        or model.training != torch.is_grad_enabled()
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
         or state.source_camera_authority!="UNKNOWN_NO_ORIGINAL_CAMERA_PROJECTION"
         or state.camera_features is not None or state.generated_view_count!=6

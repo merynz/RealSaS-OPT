@@ -16,6 +16,7 @@ import torch
 
 from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1, tensor_sha256_v1
 from .native_rig_materialized_binding_v1 import NativeRigInputsV1, bind_native_axis_prefix_batch_v1
+from .native_codec_materialized_binding_v1 import GEOMETRY_ONLY_NAMESPACE_SHA256
 from .native_source_skin_field_v1 import (
     ADMISSION, CSR_SCHEMA, load_native_r3_csr_teacher_v1,
 )
@@ -82,7 +83,9 @@ def load_structural_packet_r3_v1(
             raise ValueError("STRUCTURAL_PACKET_TENSOR_DTYPE:"+name)
         return value.to(device=device)
     nodes=t("axis_native_nodes",torch.long)
-    if tuple(nodes.tolist())!=rig_inputs.native_node_ids:
+    if (nodes.ndim!=1 or tuple(nodes.tolist())!=rig_inputs.native_node_ids
+        or sequence.kind_ids.device!=nodes.device
+        or rig_inputs.sequence.kind_ids.device!=nodes.device):
         raise ValueError("STRUCTURAL_PACKET_AXIS_ORDER_DRIFT")
     face_ids=t("native_face_ids",torch.long)
     sample_native=t("sample_face_ids",torch.long)
@@ -92,9 +95,17 @@ def load_structural_packet_r3_v1(
         or bool(((sample_rows<0)|(sample_rows>=len(face_ids))).any())
         or not torch.equal(face_ids[sample_rows],sample_native)):
         raise ValueError("STRUCTURAL_PACKET_NATIVE_FACE_ADDRESS_DRIFT")
+    layers=t("face_layer_ids",torch.long)
+    if bool((layers < -1).any()):
+        raise ValueError("STRUCTURAL_PACKET_LAYER_DOMAIN")
+    if layer_namespace_sha256==GEOMETRY_ONLY_NAMESPACE_SHA256:
+        layers=torch.full_like(layers,-1)
+    elif (row.get("source_slr_namespace_independently_verified") is not True
+            or row.get("layer_namespace_sha256")!=layer_namespace_sha256):
+        raise ValueError("STRUCTURAL_PACKET_SLR_REVIEW_REQUIRED")
     w=NativeFaceLayerSamplesV1(
         vertices=t("vertices",torch.float32),faces=t("faces",torch.long),
-        face_layer_ids=t("face_layer_ids",torch.long),
+        face_layer_ids=layers,
         face_component_ids=t("face_component_ids",torch.long),
         sample_face_ids=sample_rows,sample_barycentric=t("sample_barycentric",torch.float32),
         source_asset_sha256=rig_inputs.source_asset_sha256,

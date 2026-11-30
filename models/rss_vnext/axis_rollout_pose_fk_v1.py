@@ -116,7 +116,9 @@ def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,ro
         target=source_xyz[si].detach().float()
         hard=student_xyz[ti].detach().float()
         grid=config.coordinate_grid(device=logits.device,dtype=torch.float32)
-        span=float(config.coord_max-config.coord_min)
+        # Preserve canonical metric loss scale when the vocabulary grows.
+        # Tail range is not a change of physical units.
+        span=2. if config.coordinate_policy=="CORE_TAIL_V1" else float(config.coord_max-config.coord_min)
         # Expected metric distance, not distance to an expected coordinate:
         # two distant modes must not cancel to a seemingly correct pivot.
         distance=(grid[None,None,:]-target[...,None]).abs()/span

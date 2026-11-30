@@ -2,7 +2,7 @@ import numpy as np
 import torch
 import pytest
 from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
-from models.axis.rig_program_decode_v6 import _center
+from models.rss_vnext.experts.axis.rig_program_decode_v6 import _center
 from models.rss_vnext.experts.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
 from models.rss_vnext.humanoid_reciprocal_skin_v1 import axis_joint_geometry_v1
 

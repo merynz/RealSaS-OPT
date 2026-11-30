@@ -634,6 +634,10 @@ def _native_indexed_mira_skin_loss_v1(
                     if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else 0)
             student_pivots=rollout_pivots_source_order_v1(
                 generated,cfg,coord_logits,court,locked_count=locked)
+            if cfg.coordinate_policy!="LINEAR_V6":
+                # Nonuniform bins need a per-joint quantization witness.
+                # Do not use the average grid spacing to qualify FK actions.
+                raise ValueError("NATIVE_ROLLOUT_POSE_NONUNIFORM_METRIC_WITNESS_REQUIRED")
             tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5
             result,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
                 pose=teacher.native_authored_pose,witness=w,native_skin=teacher.native_skin,

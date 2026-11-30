@@ -44,9 +44,13 @@ def sample_linear_repeat(image, uv):
 def source_color_terms(mat):
     """Straight source color, never effective opacity or BRDF equivalence."""
     ext = mat.get('extensions', {})
-    require(isinstance(ext, dict) and set(ext) <= {'KHR_materials_specular', 'KHR_materials_pbrSpecularGlossiness'}, 'UNSUPPORTED_MATERIAL_EXTENSION')
+    require(isinstance(ext, dict) and set(ext) <= {'KHR_materials_specular', 'KHR_materials_pbrSpecularGlossiness', 'KHR_materials_unlit'}, 'UNSUPPORTED_MATERIAL_EXTENSION')
     require(mat.get('alphaMode', 'OPAQUE') in ('OPAQUE', 'BLEND'), 'UNSUPPORTED_ALPHA_MODE')
     require(all(isinstance(v, dict) for v in ext.values()), 'MATERIAL_EXTENSION_DOMAIN')
+    if 'KHR_materials_unlit' in ext:
+        require(ext == {'KHR_materials_unlit': {}}, 'CONFLICTING_OR_INVALID_UNLIT_POLICY')
+        p = mat.get('pbrMetallicRoughness', {})
+        return p.get('baseColorFactor', [1,1,1,1]), p.get('baseColorTexture'), 'KHR_MATERIALS_UNLIT_SOURCE_BASE_COLOR'
     if 'KHR_materials_pbrSpecularGlossiness' in ext:
         require('KHR_materials_specular' not in ext, 'CONFLICTING_MATERIAL_WORKFLOWS')
         p = ext['KHR_materials_pbrSpecularGlossiness']

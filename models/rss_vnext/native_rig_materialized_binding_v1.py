@@ -90,7 +90,14 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         raise ValueError("NATIVE_RIG_SCAFFOLD_ROTATION_HOLD")
     if (xyz<cfg.coord_min).any() or (xyz>cfg.coord_max).any():
         raise ValueError("NATIVE_RIG_SCAFFOLD_COORDINATE_RANGE_HOLD")
-    if cfg.coordinate_policy=="CORE_TAIL_V1":
+    fine_payload=np.zeros((n,4),np.float32)
+    if cfg.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        from .experts.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+        from .experts.axis.rig_coordinate_refinement_v1 import RigCoordinateRefinementV1
+        coords,fine=RigCoordinateRefinementV1(RigCoordinateLatticeV1().grid()).encode(xyz)
+        fine_payload[:,:3]=fine
+        fine_payload[:,3]=1.
+    elif cfg.coordinate_policy=="CORE_TAIL_V1":
         from .experts.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
         coords=RigCoordinateLatticeV1().encode(xyz)
     else:
@@ -110,7 +117,7 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         roles=np.full(n,-1,np.int64)
     events=[Event(K.BOS)]
     events.extend(Event(K.JOINT,pointer_a=int(parents[i]),pointer_b=int(roles[i]),
-        coord_indices=tuple(map(int,coords[i]))) for i in range(n))
+        coord_indices=tuple(map(int,coords[i])),scalar_params=tuple(map(float,fine_payload[i]))) for i in range(n))
     events.append(Event(K.FRAMES_START))
     events.extend(Event(K.FRAME,pointer_a=i,frame_6d=tuple(map(float,frames[i]))) for i in range(n))
     events.extend(Event(k) for k in (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,

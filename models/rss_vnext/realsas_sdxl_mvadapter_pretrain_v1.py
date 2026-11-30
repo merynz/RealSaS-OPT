@@ -17,6 +17,9 @@ import json
 
 BASE_REPO = "stabilityai/stable-diffusion-xl-base-1.0"
 BASE_LICENSE = "creativeml-openrail++-m"
+# New product training selection. Legacy BASE_REPO remains readable.
+PRODUCT_BASE_REPO = "cagliostrolab/animagine-xl-4.0"
+PRODUCT_BASE_REVISION = "2b7c1b397761bf5bd3cc42e5b39ec99314a75a96"
 ADAPTER_REPO = "huanngzh/mv-adapter"
 ADAPTER_CODE_REPO = "huanngzh/MV-Adapter"
 ADAPTER_LICENSE = "Apache-2.0"
@@ -117,7 +120,9 @@ class StrongSDXLMVAdapterPinV1:
         if (
             type(self) is not StrongSDXLMVAdapterPinV1
             or self.schema != SCHEMA
-            or self.base_repo != BASE_REPO
+            or self.base_repo not in (BASE_REPO, PRODUCT_BASE_REPO)
+            or (self.base_repo == PRODUCT_BASE_REPO
+                and self.base_revision != PRODUCT_BASE_REVISION)
             or self.base_license != BASE_LICENSE
             or self.adapter_repo != ADAPTER_REPO
             or self.adapter_code_repo != ADAPTER_CODE_REPO
@@ -194,7 +199,7 @@ def verify_strong_pretrained_snapshots_v1(
     return {
         "schema": SCHEMA,
         "authority": AUTHORITY,
-        "base_repo": BASE_REPO,
+        "base_repo": pin.base_repo,
         "adapter_repo": ADAPTER_REPO,
         "base_revision": pin.base_revision,
         "adapter_revision": pin.adapter_revision,
@@ -207,6 +212,22 @@ def verify_strong_pretrained_snapshots_v1(
         "trained_two_source_rgb_normal_multiview_proven": False,
         "product_release_qualified": False,
     }
+
+
+def select_product_pretrained_pin_v1(**snapshot_fields) -> StrongSDXLMVAdapterPinV1:
+    """New A/B training uses Animagine XL 4.0, not a silent SDXL fallback.
+
+    Snapshot paths, byte hashes, adapter/code revision and independent license
+    review must be supplied by the actual acquisition/qualification operator.
+    """
+    if set(snapshot_fields) & {"base_repo","base_revision","base_license"}:
+        raise ValueError("RSS_VNEXT_PRODUCT_BACKBONE_OVERRIDE")
+    pin = StrongSDXLMVAdapterPinV1(
+        **snapshot_fields, base_repo=PRODUCT_BASE_REPO,
+        base_revision=PRODUCT_BASE_REVISION, base_license=BASE_LICENSE,
+    )
+    pin.validate_metadata()
+    return pin
 
 
 def _verified_upstream_module(
@@ -483,7 +504,8 @@ def assert_pretrained_is_not_final_stage_ab_v1(
 
 
 __all__ = [
-    "SCHEMA", "BASE_REPO", "BASE_LICENSE", "ADAPTER_REPO",
+    "SCHEMA", "BASE_REPO", "BASE_LICENSE", "PRODUCT_BASE_REPO",
+    "PRODUCT_BASE_REVISION", "select_product_pretrained_pin_v1", "ADAPTER_REPO",
     "ADAPTER_LICENSE", "ADAPTER_WEIGHT", "AUTHORITY",
     "StrongSDXLMVAdapterPinV1", "pinned_source_tree_sha256_v1",
     "verify_strong_pretrained_snapshots_v1",

@@ -8,6 +8,10 @@ on:
       - 'models/rss_vnext/surface_base_color_phase_v1.py'
       - 'models/rss_vnext/realsas_slrm_training_driver_v1.py'
       - 'models/rss_vnext/product_real_pilot_slrm_launcher_v1.py'
+      - 'models/rss_vnext/product_seeded_phase_ownership_v1.py'
+      - 'models/rss_vnext/product_real_pilot_structural_launcher_v1.py'
+      - 'tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py'
+      - 'tests/models/test_rss_vnext_product_seeded_training_route_v1.py'
       - 'tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py'
       - 'models/rss_vnext/native_base_color_materialized_binding_v1.py'
       - 'models/rss_vnext/contracts.py'
@@ -51,4 +55,4 @@ jobs:
           MKL_NUM_THREADS: '2'
         run: |
           git rev-parse HEAD
-          python -m pytest -q tests/models/test_rss_vnext_base_color_registration_v1.py tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py tests/models/test_rss_vnext_surface_base_color_supervision_v1.py tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py tests/models/test_rss_vnext_native_stageab_batch_binding_v1.py tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py
+          python -m pytest -q tests/models/test_rss_vnext_base_color_registration_v1.py tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py tests/models/test_rss_vnext_surface_base_color_supervision_v1.py tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py tests/models/test_rss_vnext_native_stageab_batch_binding_v1.py tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py tests/models/test_rss_vnext_product_seeded_training_route_v1.py tests/models/test_rss_vnext_real_pilot_structural_launcher_v1.py

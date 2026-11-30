@@ -70,19 +70,28 @@ def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int,*,al
 
 def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         tri:Tensor,bary:Tensor,mass:Tensor,dense:Tensor,skin:Tensor,
-        native_skin:Tensor|NativeCSRSourceSkinRowsV1,pivots:Tensor,parents:tuple[int,...],seed:int,allow_forest=False):
+        native_skin:Tensor|NativeCSRSourceSkinRowsV1,pivots:Tensor,parents:tuple[int,...],seed:int,allow_forest=False,
+        student_vertex_ids:Tensor|None=None):
     """Chain KL at native barycentric addresses; LBS BEFORE interpolation."""
     with torch.autocast(device_type=xyz.device.type,enabled=False):
         groups=native_chain_groups_v1(parents,xyz.device,allow_forest=allow_forest)
         j=len(groups)
-        if (dense.shape!=skin.shape or skin.shape!=(1,xyz.shape[1],j)
+        ids,inverse=torch.unique(tri.reshape(-1),sorted=True,return_inverse=True)
+        inverse=inverse.reshape_as(tri)
+        if student_vertex_ids is not None and (
+            student_vertex_ids.dtype!=torch.long or student_vertex_ids.device!=xyz.device
+            or not torch.equal(student_vertex_ids,ids)):
+            raise ValueError("RSS_VNEXT_NATIVE_CHAIN_STUDENT_VERTEX_ADDRESS")
+        n_out=xyz.shape[1] if student_vertex_ids is None else len(ids)
+        student_tri=tri if student_vertex_ids is None else inverse
+        if (dense.shape!=skin.shape or skin.shape!=(1,n_out,j)
             or native_skin.shape!=(xyz.shape[1],j)):
             raise ValueError("RSS_VNEXT_NATIVE_CHAIN_DEFORMATION_DOMAIN")
-        def observe(values):
-            return sum(values[:,tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
+        def observe(values,addresses):
+            return sum(values[:,addresses[:,k]].float()*bary[None,:,k,None] for k in range(3))
         # Gather qualified triangle corners BEFORE any dtype conversion;
         # no full V x J copy merely for sampled chain supervision.
-        p=observe(dense)
+        p=observe(dense,student_tri)
         with torch.no_grad():
             if isinstance(native_skin,NativeCSRSourceSkinRowsV1):
                 gt,known=native_skin.barycentric(tri,bary.to(native_skin.weights.dtype))
@@ -90,7 +99,7 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
                     raise ValueError("RSS_VNEXT_NATIVE_CHAIN_UNSUPPORTED_TRIANGLE")
                 gt=gt[None].float()
             else:
-                gt=observe(native_skin.detach()[None])
+                gt=observe(native_skin.detach()[None],tri)
         k=int(groups.max())+1
         idx=groups.view(1,1,j).expand_as(p)
         pchain=p.new_zeros(1,p.shape[1],k).scatter_add_(2,idx,p)
@@ -99,8 +108,6 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
                                   pchain.clamp_min(1.e-8).log())).sum(-1)[0]).sum()
         # Select unique triangle corners to bound pose workspace. Applying
         # LBS after averaging skin/XYZ would be mathematically incorrect.
-        ids,inverse=torch.unique(tri.reshape(-1),sorted=True,return_inverse=True)
-        inverse=inverse.reshape_as(tri)
         m=native_rotation_probes_v1(pivots,parents,seed,allow_forest=allow_forest)
         x=xyz.detach().float()[:,ids]
         # Bound each source gather AND its paired student LBS workspace.
@@ -110,7 +117,8 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         for start in range(0,len(ids),chunk):
             subset=ids[start:start+chunk]
             points=x[:,start:start+chunk]
-            pred_parts.append(posed_lbs_from_joint_matrices(points,skin[:,subset].float(),m))
+            student_rows=skin[:,subset] if student_vertex_ids is None else skin[:,start:start+chunk]
+            pred_parts.append(posed_lbs_from_joint_matrices(points,student_rows.float(),m))
             with torch.no_grad():
                 weights=native_skin_rows_v1(native_skin,subset).detach()[None].float()
                 truth_parts.append(posed_lbs_from_joint_matrices(points,weights,m))

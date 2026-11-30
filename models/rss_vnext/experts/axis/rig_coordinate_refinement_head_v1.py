@@ -27,8 +27,6 @@ class AXISCoordinateRefinementHeadV1(nn.Module):
         if type(hidden_dim) is not int or hidden_dim<1:
             raise ValueError("AXIS_FINE_HIDDEN_DIM")
         self.hidden_dim=hidden_dim
-        self.register_buffer("grid",RigCoordinateLatticeV1().torch_grid(
-            device="cpu",dtype=torch.float64),persistent=False)
         self.cell_embedding=nn.Embedding(1024,hidden_dim)
         self.axis_embedding=nn.Embedding(3,hidden_dim)
         self.predictor=nn.Sequential(nn.LayerNorm(hidden_dim),nn.Linear(hidden_dim,hidden_dim),
@@ -111,7 +109,7 @@ class AXISCoordinateRefinementHeadV1(nn.Module):
 
     @torch.no_grad()
     def predict(self,result:ActiveCoordinateRefinementV1):
-        fine=torch.full_like(result.coarse,FINE_CENTER)
+        fine=torch.full(result.coarse.shape,FINE_CENTER,device=result.coarse.device,dtype=torch.long)
         rows,axes=result.positions.unbind(1)
         if len(rows):
             fine.reshape(-1,3)[rows,axes]=result.logits.argmax(-1)
@@ -135,3 +133,33 @@ class AXISCoordinateRefinementHeadV1(nn.Module):
         delta=torch.zeros_like(hard).reshape(-1,3)
         delta[rows,axes]=soft-soft.detach()
         return hard+delta.reshape_as(hard)
+
+
+def teacher_addressed_refinement_loss_v1(head,sequence,predictions,*,event_addresses,source_xyz):
+    """Connect independent source coordinates to the preceding AXIS hidden.
+
+    No source XYZ is inserted into the causal state. Explicit addresses
+    identify qualified JOINT/CONTROL/ANCHOR targets, never padded rows.
+    The caller must independently establish source identity and frame.
+    """
+    from .rig_program_model_v6 import RigTokenKindV6
+    kinds=sequence.kind_ids;hidden=predictions["hidden"]
+    if (hidden.shape!=(*kinds.shape,head.hidden_dim)
+        or event_addresses.ndim!=2 or event_addresses.shape[-1]!=2
+        or event_addresses.dtype!=torch.long or event_addresses.device!=kinds.device
+        or not len(event_addresses) or source_xyz.shape!=(len(event_addresses),3)
+        or source_xyz.device!=kinds.device or hidden.device!=kinds.device):
+        raise ValueError("AXIS_FINE_TEACHER_ADDRESS")
+    b,s=event_addresses.unbind(1)
+    if (bool(((b<0)|(b>=kinds.shape[0])|(s<=0)|(s>=kinds.shape[1])).any())
+        or len(torch.unique(event_addresses,dim=0))!=len(event_addresses)):
+        raise ValueError("AXIS_FINE_TEACHER_EVENT")
+    k=kinds[b,s]
+    valid=(k==int(RigTokenKindV6.JOINT))|(k==int(RigTokenKindV6.CONTROL))|(k==int(RigTokenKindV6.ANCHOR))
+    if not bool((valid&sequence.attention_mask[b,s].bool()&sequence.attention_mask[b,s-1].bool()).all()):
+        raise ValueError("AXIS_FINE_TEACHER_EVENT_KIND")
+    coarse,fine=head.encode(source_xyz)
+    if not torch.equal(coarse,sequence.coord_indices[b,s]):
+        raise ValueError("AXIS_FINE_TEACHER_COARSE_DRIFT")
+    result=head(hidden[b,s-1],coarse)
+    return head.loss(result,fine),result

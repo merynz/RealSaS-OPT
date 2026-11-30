@@ -39,7 +39,7 @@ SKIN_SCHEMA="BUSTED.HumanoidChainBoneReciprocalSkin.v1"
 def axis_joint_geometry_v1(
     *, coord_indices: Tensor, parents: Tensor | Sequence[int],
     coord_min: float, coord_max: float, coord_bins: int,
-    coordinate_config=None,
+    coordinate_config=None, fine_payload: Tensor | None=None,
 ) -> tuple[Tensor, tuple[int,...]]:
     if (
         not isinstance(coord_indices,Tensor)
@@ -67,8 +67,32 @@ def axis_joint_geometry_v1(
     if coordinate_config is not None:
         if (coordinate_config.coord_min,coordinate_config.coord_max,coordinate_config.coord_bins)!=(coord_min,coord_max,coord_bins):
             raise ValueError("HUMANOID_GEODESIC_COORDINATE_CONFIG_DRIFT")
-        xyz=coordinate_config.decode_coordinates(coord_indices)
+        if coordinate_config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+            if (fine_payload is None or fine_payload.shape!=(len(coord_indices),4)
+                or fine_payload.device!=coord_indices.device
+                or not bool(torch.isfinite(fine_payload).all())
+                or bool((fine_payload[:,3]!=1).any())
+                or bool((fine_payload[:,:3]!=fine_payload[:,:3].round()).any())
+                or bool(((fine_payload[:,:3]<0)|(fine_payload[:,:3]>1024)).any())):
+                raise ValueError("HUMANOID_GEODESIC_REFINED_COORDINATE_PAYLOAD")
+            grid=coordinate_config.coordinate_grid(device=coord_indices.device,dtype=torch.float64)
+            center=grid[coord_indices]
+            lo=.5*(center-grid[(coord_indices-1).clamp(min=0)])
+            hi=.5*(grid[(coord_indices+1).clamp(max=1023)]-center)
+            fine=fine_payload[:,:3].double()
+            active=torch.maximum(lo,hi)>1./255.+1e-12
+            if (bool((fine[~active]!=512).any()) or
+                bool((((fine<512)&(lo==0))|((fine>512)&(hi==0))).any())):
+                raise ValueError("HUMANOID_GEODESIC_REFINED_COORDINATE_CELL")
+            delta=(fine-512)/512
+            xyz=(center+delta*torch.where(delta<0,lo,hi)).float()
+        else:
+            if fine_payload is not None:
+                raise ValueError("HUMANOID_GEODESIC_UNEXPECTED_FINE_PAYLOAD")
+            xyz=coordinate_config.decode_coordinates(coord_indices)
     else:
+        if fine_payload is not None:
+            raise ValueError("HUMANOID_GEODESIC_UNEXPECTED_FINE_PAYLOAD")
         xyz=coord_min+coord_indices.to(torch.float32)/(
             coord_bins-1
         )*(coord_max-coord_min)
@@ -98,6 +122,8 @@ def axis_joint_rest_from_sequence_v1(
         parents=sequence.pointer_a[batch_index,index],
         coord_min=config.coord_min,coord_max=config.coord_max,
         coord_bins=config.coord_bins,coordinate_config=config,
+        fine_payload=sequence.scalar_params[batch_index,index]
+            if config.coordinate_policy=="CORE_TAIL_REFINED_V1" else None,
     )
 
 
@@ -118,13 +144,19 @@ def axis_joint_rest_from_cas_events_v1(
         for e in rows
     ):
         raise ValueError("HUMANOID_MIRA_CAUSAL_CAS_JOINT_INVALID")
+    fine_payload=None
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        if any(type(e.get("scalar_params")) not in (list,tuple) or len(e["scalar_params"])!=4
+               or any(type(v) not in (float,int) for v in e["scalar_params"]) for e in rows):
+            raise ValueError("HUMANOID_GEODESIC_REFINED_CAS_PAYLOAD")
+        fine_payload=torch.tensor([e["scalar_params"] for e in rows],dtype=torch.float64)
     return axis_joint_geometry_v1(
         coord_indices=torch.tensor(
             [e["coord_indices"] for e in rows],dtype=torch.long,
         ),
         parents=tuple(e["pointer_a"] for e in rows),
         coord_min=config.coord_min,coord_max=config.coord_max,
-        coord_bins=config.coord_bins,coordinate_config=config,
+        coord_bins=config.coord_bins,coordinate_config=config,fine_payload=fine_payload,
     )
 
 

@@ -37,17 +37,42 @@ def publish(root,stage,arrays,report):
     report["artifact_sha256"]=b.digest(path);write(root/"REPORT.json",report)
     return b.digest(root/"REPORT.json")
 
-def clip_address(root,receipt):
-    # Select a deterministic early-middle measured frame, never invent a
-    # pose or assume a clip's first frame is different from native rest.
+def clip_addresses(root,receipt,limit=16):
+    """Bounded deterministic, interleaved native clip samples, no synthetic pose."""
+    clips=[]
     for clip in sorted(receipt["clips"],key=lambda c:c["clip"]):
         i=clip["clip"];name=f"clips/{i:04d}/TIMES.npz"
         if name not in receipt["files"] or clip["samples"]<3:continue
         with np.load(b.pin(root,name,receipt["files"]),allow_pickle=False) as z:times=z["times_seconds"]
         need(times.shape==(clip["samples"],) and np.isfinite(times).all(),"CLIP_TIMES")
-        at=int(len(times)//3);chunk=(at//8)*8
-        if f"clips/{i:04d}/{chunk:06d}.npz" in receipt["files"]:return i,chunk,at-chunk
+        clips.append((i,len(times)))
+    seen=set()
+    for numerator,denominator in ((1,3),(1,2),(2,3),(1,6),(5,6)):
+        for i,n in clips:
+            at=min(n-1,n*numerator//denominator);chunk=(at//8)*8
+            address=(i,chunk,at-chunk)
+            if address in seen or f"clips/{i:04d}/{chunk:06d}.npz" not in receipt["files"]:continue
+            seen.add(address)
+            yield address
+            if len(seen)>=limit:return
+
+def clip_address(root,receipt):
+    for address in clip_addresses(root,receipt):return address
     raise ValueError("STAGE_AB_RENDER_BATCH_NO_NATIVE_CLIP")
+
+def build_stage_a(manifest,native_root,scope,stage_b,stage_b_sha,root,receipt):
+    attempts=[]
+    retryable={"STAGE_B_NATIVE_POSE_IS_REFERENCE","STAGE_B_NATIVE_POSE_IMAGE_UNCHANGED","STAGE_B_NATIVE_POSE_OUTSIDE_SOURCE_CAMERA","STAGE_B_NATIVE_POSE_CAMERA_REFIT","STAGE_B_NATIVE_POSE_EMPTY"}
+    for clip,chunk,index in clip_addresses(root,receipt):
+        try:
+            arr,rep=a.build(manifest,native_root,scope,stage_b,stage_b_sha,clip,chunk,index)
+        except ValueError as e:
+            if str(e) not in retryable:raise
+            attempts.append(dict(clip=clip,chunk=chunk,row=index,reason=str(e)))
+            continue
+        rep["previous_pose_attempts"]=attempts
+        return arr,rep
+    raise ValueError("STAGE_AB_RENDER_BATCH_NO_VALID_NATIVE_POSE:"+json.dumps(attempts,sort_keys=True))
 
 def run(*,manifest,native_root,baseline,recovery,output,scopes):
     manifest,native_root,baseline,recovery,output=map(lambda p:Path(p).resolve(),(manifest,native_root,baseline,recovery,output))
@@ -90,8 +115,7 @@ def run(*,manifest,native_root,baseline,recovery,output,scopes):
                     del arr
                     root=native_root/"actors"/scope
                     receipt=json.loads(b.pin(root,"RECEIPT.json",{"RECEIPT.json":by[scope]["native_receipt_sha256"]}).read_text())
-                    clip,chunk,index=clip_address(root,receipt)
-                    arr,rep=a.build(manifest,native_root,scope,stage/"B",row["stage_b_report_sha256"],clip,chunk,index)
+                    arr,rep=build_stage_a(manifest,native_root,scope,stage/"B",row["stage_b_report_sha256"],root,receipt)
                     row["stage_a_report_sha256"]=publish(stage/"A","A",arr,rep)
                     row["stage_a"]="NUMERIC_CANDIDATE"
                     del arr

@@ -24,6 +24,7 @@ from torch.nn import functional as F
 AXIS_V6_PRODUCT_ARCHITECTURE_ID = "RealSaS.AXIS.RigProgram.TypedCausal.ControlSkin.v6_0"
 AXIS_V6_COORD_BINS = 256
 AXIS_V6_SCALAR_COUNT = 4
+AXIS_REFINED_COORDINATE_POLICY_V1 = "CORE_TAIL_REFINED_V1"
 
 CONTROL_KINDS_V6 = (
     "GLOBAL",
@@ -102,7 +103,7 @@ class AXISRigProgramConfigV6:
     def __post_init__(self):
         if self.root_policy not in ("SINGLE_ROOT_V6","NATIVE_FOREST_V1"):
             raise ValueError("AXIS_ROOT_POLICY_UNKNOWN")
-        if self.coordinate_policy == "CORE_TAIL_V1":
+        if self.coordinate_policy in ("CORE_TAIL_V1", AXIS_REFINED_COORDINATE_POLICY_V1):
             from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
             lattice=RigCoordinateLatticeV1()
             if (self.coord_bins,self.coord_min,self.coord_max)!=(lattice.bins,-lattice.extent,lattice.extent):
@@ -111,7 +112,7 @@ class AXISRigProgramConfigV6:
             raise ValueError("AXIS_V6_COORDINATE_POLICY_UNKNOWN")
 
     def coordinate_grid(self, *, device, dtype):
-        if self.coordinate_policy=="CORE_TAIL_V1":
+        if self.coordinate_policy in ("CORE_TAIL_V1", AXIS_REFINED_COORDINATE_POLICY_V1):
             from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
             return RigCoordinateLatticeV1().torch_grid(device=device,dtype=dtype)
         return torch.linspace(self.coord_min,self.coord_max,self.coord_bins,device=device,dtype=dtype)
@@ -142,6 +143,8 @@ class AXISRigProgramConfigV6:
         return radius.norm(dim=-1)
 
     def decode_coordinates(self, indices):
+        if self.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1:
+            raise ValueError("AXIS_REFINED_COORDINATE_PAYLOAD_REQUIRED")
         if indices.dtype!=torch.long or bool(((indices<0)|(indices>=self.coord_bins)).any()):
             raise ValueError("AXIS_V6_COORDINATE_INDEX_RANGE")
         if self.coordinate_policy=="LINEAR_V6":
@@ -328,6 +331,9 @@ class AXISSequenceV6:
         if self.scalar_params.shape != (b, s, AXIS_V6_SCALAR_COUNT):
             raise ValueError("AXIS_V6_SEQUENCE_SCALAR_SHAPE")
 
+        if config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1:
+            refined_coordinate_payload_v1(self)
+
     @classmethod
     def from_events(cls, events: Sequence[RigProgramEventV6], *, device: torch.device) -> "AXISSequenceV6":
         if not events:
@@ -348,6 +354,39 @@ class AXISSequenceV6:
             anchor_parent_kind=torch.tensor([row("anchor_parent_kind")], device=device, dtype=torch.long),
             attention_mask=torch.ones((1, len(events)), device=device, dtype=torch.bool),
         )
+
+
+def refined_coordinate_payload_v1(seq: AXISSequenceV6):
+    """Typed union on existing four scalar slots, selected by new config.
+
+    JOINT/CONTROL/ANCHOR: [fine_x, fine_y, fine_z, 1], exact integers.
+    CONSTRAINT: original scalar payload; all other events: exact zero.
+    No extra causal events or change to the historical sequence wire shape.
+    """
+    from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+    mask=seq.attention_mask.bool() & (
+        (seq.kind_ids==int(RigTokenKindV6.JOINT)) |
+        (seq.kind_ids==int(RigTokenKindV6.CONTROL)) |
+        (seq.kind_ids==int(RigTokenKindV6.ANCHOR)))
+    payload=seq.scalar_params
+    p=payload[mask]
+    if (not bool(torch.isfinite(payload).all())
+        or bool((payload[~mask & (seq.kind_ids!=int(RigTokenKindV6.CONSTRAINT))]!=0).any())
+        or bool((p[:,3]!=1).any()) or bool((p[:,:3]!=p[:,:3].round()).any())
+        or bool(((p[:,:3]<0)|(p[:,:3]>1024)).any())):
+        raise ValueError("AXIS_REFINED_COORDINATE_PAYLOAD")
+    coarse=seq.coord_indices[mask]
+    if coarse.dtype!=torch.long or bool(((coarse<0)|(coarse>=1024)).any()):
+        raise ValueError("AXIS_REFINED_COORDINATE_COARSE")
+    grid=RigCoordinateLatticeV1().torch_grid(device=coarse.device,dtype=torch.float64)
+    lo=(grid[coarse]-grid[(coarse-1).clamp(min=0)])*.5
+    hi=(grid[(coarse+1).clamp(max=1023)]-grid[coarse])*.5
+    fine=p[:,:3].long()
+    active=torch.maximum(lo,hi)>1./255.+1e-12
+    if (bool((fine[~active]!=512).any()) or
+        bool((((fine<512)&(lo==0))|((fine>512)&(hi==0))).any())):
+        raise ValueError("AXIS_REFINED_COORDINATE_CELL")
+    return mask,fine
 
 
 def causal_chain_descendants_v6(
@@ -416,6 +455,10 @@ class AXISRigProgramModelV6(nn.Module):
         self.scalar_head = nn.Linear(h, AXIS_V6_SCALAR_COUNT)
         self.skin_code_head = nn.Linear(h, config.skin_vocab_size)
         self.anchor_parent_head = nn.Linear(h, 2)
+        if config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1:
+            from .rig_coordinate_refinement_head_v1 import AXISCoordinateRefinementHeadV1
+            self.coordinate_refinement=AXISCoordinateRefinementHeadV1(h)
+            self.fine_coordinate_projection=nn.Linear(3,h,bias=False)
 
     @staticmethod
     def _shift(values: Tensor, cap: int) -> Tensor:
@@ -448,7 +491,14 @@ class AXISRigProgramModelV6(nn.Module):
         x = x + self.anchor_parent_embedding(self._shift(seq.anchor_parent_kind, 2))
         x = x + self.dof_projection(seq.dof_masks.to(dtype=x.dtype))
         x = x + self.frame_projection(seq.frame_6d.to(dtype=x.dtype))
-        x = x + self.scalar_projection(seq.scalar_params.to(dtype=x.dtype))
+        if cfg.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1:
+            mask,fine=refined_coordinate_payload_v1(seq)
+            scalar=torch.where(mask[...,None],torch.zeros_like(seq.scalar_params),seq.scalar_params)
+            offset=torch.zeros_like(seq.coord_indices,dtype=x.dtype)
+            offset[mask]=(fine.to(x.dtype)-512)/512
+            x=x+self.scalar_projection(scalar.to(dtype=x.dtype))+self.fine_coordinate_projection(offset)
+        else:
+            x = x + self.scalar_projection(seq.scalar_params.to(dtype=x.dtype))
         return x
 
     def forward(
@@ -831,6 +881,16 @@ class AXISRigProgramModelV6(nn.Module):
             elif kind == RigTokenKindV6.SKIN_CODE:
                 code_id = int(torch.argmax(last["skin_code_logits"]).item())
 
+            if self.config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1 and kind in (
+                RigTokenKindV6.JOINT,RigTokenKindV6.CONTROL,RigTokenKindV6.ANCHOR):
+                if kind==RigTokenKindV6.JOINT and required_body_joints and state.joint_count<required_body_joints:
+                    coarse,fine=self.coordinate_refinement.encode(target)
+                    coord=tuple(coarse.tolist())
+                else:
+                    coarse=torch.tensor(coord,device=device,dtype=torch.long)[None]
+                    fine=self.coordinate_refinement.predict(
+                        self.coordinate_refinement(out["hidden"][0,-1][None],coarse))[0]
+                scalars=tuple(float(v) for v in fine.tolist())+(1.,)
             event = RigProgramEventV6(
                 kind=kind, coord_indices=coord, pointer_a=pa, pointer_b=pb, pointer_c=pc,
                 aux_type_id=aux, dof_mask=dof, frame_6d=frame, scalar_params=scalars,
@@ -928,6 +988,8 @@ def conditioned_axis_body_prefix_v1(
     ):
         raise ValueError("AXIS_V6_BODY_CONTEXT_SOURCE_OR_TEMPLATE_INVALID")
     updated=teacher.coord_indices.clone()
+    if config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1:
+        raise ValueError("AXIS_REFINED_LOCKED_BODY_CONDITIONING_NOT_MIGRATED")
     for bi in range(teacher.kind_ids.shape[0]):
         joint_positions=torch.where(
             teacher.kind_ids[bi]==int(RigTokenKindV6.JOINT)
@@ -980,6 +1042,10 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    refined=model.config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1
+    if refined and (locked_body_template_parents is not None or body_conditioning_sequence is not None
+                    or student_coordinate_prefix_mix!=0.):
+        raise ValueError("AXIS_REFINED_ALTERNATE_CONDITIONING_NOT_MIGRATED")
     if type(skeleton_prefix_only) is not bool:
         raise ValueError("AXIS_V6_SKELETON_PREFIX_POLICY")
     # Partial rotation evidence is currently a prefix-only training ABI.
@@ -1288,6 +1354,10 @@ def qualified_axis_rig_skin_sequence_loss_v6(
                 logits_by_target["coord_logits"][coord_mask].reshape(-1, model.config.coord_bins),
                 coords.reshape(-1),
             )
+            if refined:
+                fine=teacher.scalar_params[:,1:][coord_mask][:,:3].long()
+                result=model.coordinate_refinement(logits["hidden"][:,:-1][coord_mask],coords)
+                losses["coordinate_refinement"]=model.coordinate_refinement.loss(result,fine)
 
         pointer_a = positions(
             RigTokenKindV6.JOINT, RigTokenKindV6.FRAME,

@@ -17,7 +17,7 @@ UNKNOWN,CLOSED,OPEN=-1,0,1
 
 def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind,*,
         inventory_complete=False,local_faces=16,global_probes=16,
-        pair_budget=32768,max_output_pairs=2_000_000,seed=0):
+        pair_budget=32768,max_output_pairs=2_000_000,seed=0,backend='cpu'):
     """Return exact sparse UDF and independently reviewable local SDF candidates.
 
     Each field sees shared far anchors AND its own near-surface queries.
@@ -41,6 +41,15 @@ def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind
          and type(pair_budget) is int and pair_budget>=1
          and type(max_output_pairs) is int and max_output_pairs>=1
          and type(seed) is int and seed>=0,"SCOPED_MATERIALIZATION_DOMAIN")
+    need(backend in ('cpu','cuda'),'SCOPE_BACKEND')
+    from .native_field_audit_v3 import winding
+    udf_fn,wind_fn=triangle_union_udf,winding
+    if backend=='cuda':
+        from functools import partial
+        from .component_distance_cuda_v1 import triangle_union_udf_tensor_v1
+        from .scope_geometry_tensor_v1 import winding_tensor_v1
+        udf_fn=partial(triangle_union_udf_tensor_v1,device='cuda')
+        wind_fn=partial(winding_tensor_v1,device='cuda',pair_budget=pair_budget)
     rng=np.random.default_rng(seed)
     # Far anchors are shared across fields to constrain association, rather
     # than teaching a constant near-zero field everywhere.
@@ -77,24 +86,23 @@ def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind
         if k[row]==CLOSED:
             try:
                 from .closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
-                embedding=closed_scope_embedding_review_v1(v,f[face_rows])
+                embedding=closed_scope_embedding_review_v1(v,f[face_rows],backend=backend)
                 need(embedding["numeric_clear"],"SCOPED_SIGN_EMBEDDING_HOLD")
-                cand=signed_probe_candidate(v,f[face_rows],max_faces=local_faces,pair_budget=pair_budget)
+                cand=signed_probe_candidate(v,f[face_rows],max_faces=local_faces,pair_budget=pair_budget,backend=backend)
                 # Re-evaluate rounded canonical coordinates before signing.
                 sign_q=cand["query_reference_yup"].astype(np.float32)
                 mask=cand["sdf_numeric_candidate"] & (np.abs(sign_q)<=1).all(1)
                 sign_q=sign_q[mask]
                 signs=np.sign(cand["sdf"][mask])
-                from .native_field_audit_v3 import winding
                 blocks=[]
                 for p in sign_q:
-                    blocks.append(sum(float(winding(p[None].astype(np.float64),
+                    blocks.append(sum(float(wind_fn(p[None].astype(np.float64),
                         tri[j:j+pair_budget])[0]) for j in range(0,len(tri),pair_budget)))
                 wind=np.asarray(blocks)
                 valid_sign=((signs<0)&(np.abs(wind-1)<1e-5))|((signs>0)&(np.abs(wind)<1e-5))
                 sign_q,signs=sign_q[valid_sign],signs[valid_sign]
                 need((signs<0).any() and (signs>0).any(),"SCOPED_SIGN_BOTH_SIDES_HOLD")
-                sign_values=(triangle_union_udf(sign_q,tri,pair_budget=pair_budget)*signs).astype(np.float32)
+                sign_values=(udf_fn(sign_q,tri,pair_budget=pair_budget)*signs).astype(np.float32)
                 need((sign_values<0).any() and (sign_values>0).any(),"SCOPED_SIGN_ROUNDING_HOLD")
                 sign_status="NUMERIC_SIGN_CANDIDATE"
             except (ValueError,RuntimeError) as exc:
@@ -103,7 +111,7 @@ def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind
         q=np.concatenate((common,local,sign_q))
         count+=len(q)
         need(count<=max_output_pairs,"SCOPED_MATERIALIZATION_PAIR_BUDGET_HOLD")
-        d=triangle_union_udf(q,tri,pair_budget=pair_budget).astype(np.float32)
+        d=udf_fn(q,tri,pair_budget=pair_budget).astype(np.float32)
         s=np.zeros(len(q),np.float32);sm=np.zeros(len(q),bool)
         if len(sign_q):
             s[-len(sign_q):]=sign_values;sm[-len(sign_q):]=True

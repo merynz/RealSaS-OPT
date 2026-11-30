@@ -28,9 +28,17 @@ def winding(points, triangles):
     return (2*np.arctan2(num,den)).sum(1)/(4*np.pi)
 
 
-def signed_probe_candidate(vertices, faces, *, max_faces=64, pair_budget=32768):
+def signed_probe_candidate(vertices, faces, *, max_faces=64, pair_budget=32768, backend='cpu'):
     require(type(max_faces) is int and max_faces>0,"FIELD_SIGN_PROBE_BUDGET")
     require(type(pair_budget) is int and pair_budget>0,"FIELD_PAIR_BUDGET")
+    require(backend in ('cpu','cuda'),'SCOPE_BACKEND')
+    udf_fn,wind_fn=triangle_union_udf,winding
+    if backend=='cuda':
+        from functools import partial
+        from .component_distance_cuda_v1 import triangle_union_udf_tensor_v1
+        from .scope_geometry_tensor_v1 import winding_tensor_v1
+        udf_fn=partial(triangle_union_udf_tensor_v1,device='cuda')
+        wind_fn=partial(winding_tensor_v1,device='cuda',pair_budget=pair_budget)
     mesh=trimesh.Trimesh(vertices=vertices,faces=faces,process=False)
     mesh.remove_unreferenced_vertices()
     require(mesh.is_volume and np.isfinite(mesh.volume) and mesh.volume>0
@@ -43,10 +51,10 @@ def signed_probe_candidate(vertices, faces, *, max_faces=64, pair_budget=32768):
     p=np.concatenate((centers-normals*eps,centers+normals*eps))
     chunk=max(1,pair_budget//max(1,len(mesh.faces)))
     # Winding is evaluated in triangle blocks too; no shell-count budget.
-    wind=np.concatenate([sum((winding(p[i:i+chunk],mesh.triangles[j:j+pair_budget])
+    wind=np.concatenate([sum((wind_fn(p[i:i+chunk],mesh.triangles[j:j+pair_budget])
                                for j in range(0,len(mesh.faces),pair_budget)))
                          for i in range(0,len(p),chunk)])
-    d=triangle_union_udf(p,mesh.triangles,pair_budget=pair_budget)
+    d=udf_fn(p,mesh.triangles,pair_budget=pair_budget)
     inside=np.abs(wind-1)<1e-5
     outside=np.abs(wind)<1e-5
     valid=(inside|outside)&(d>1e-9*scale)

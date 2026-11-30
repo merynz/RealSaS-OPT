@@ -9,11 +9,16 @@ import trimesh
 from .native_surface_scope_v4 import need
 
 
-def closed_scope_embedding_review_v1(vertices,faces,*,max_faces=20000,max_candidate_pairs=2000000):
+def closed_scope_embedding_review_v1(vertices,faces,*,max_faces=20000,max_candidate_pairs=2000000,backend='cpu'):
     from compiler.realsas_compiler_core.dynamic_geometry_integrity_v2 import (
         unexpected_intersection_pairs,triangles_intersect_sat,
     )
     from compiler.realsas_compiler_core.types import QualificationError
+    need(backend in ('cpu','cuda'),'SCOPE_BACKEND')
+    if backend=='cuda':
+        from functools import partial
+        from .scope_intersection_tensor_v1 import unexpected_intersection_pairs_tensor_v1
+        unexpected_intersection_pairs=partial(unexpected_intersection_pairs_tensor_v1,device='cuda')
     v,f=np.asarray(vertices,dtype=np.float64),np.asarray(faces)
     need(v.ndim==2 and v.shape[1]==3 and np.isfinite(v).all()
          and f.ndim==2 and f.shape[1]==3 and f.dtype.kind in "iu"
@@ -60,7 +65,7 @@ def closed_scope_embedding_review_v1(vertices,faces,*,max_faces=20000,max_candid
                 ac,bc=a.mean(0),b.mean(0)
                 a=ac+(1-1e-6)*(a-ac);b=bc+(1-1e-6)*(b-bc)
             (zero if triangles_intersect_sat(a,b,tolerance=0.) else ambiguous).append((i,j))
-    except QualificationError as exc:
+    except (QualificationError,ValueError,RuntimeError) as exc:
         return dict(numeric_clear=False,state="INTERSECTION_NUMERIC_OR_BUDGET_HOLD",
             reason=str(exc),faces=len(f),teacher_admission=False,exact_embedding_proven=False)
     state=("NO_INTERSECTION_DETECTED" if not pairs else

@@ -58,7 +58,12 @@ def _native_identity(item,folder):
 
 def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
         pair_budget=32768,max_output_pairs=2000000,
-        inspect_actor=inspect_native_actor_v1,materialize=materialize_native_actor_v1):
+        inspect_actor=inspect_native_actor_v1,materialize=materialize_native_actor_v1,backend='cpu'):
+    need(backend in ('cpu','cuda'),'SCOPE_BACKEND')
+    backend_args={} if backend=='cpu' else dict(backend=backend)
+    if backend=='cuda':
+        import torch
+        need(torch.cuda.is_available(),'SCOPE_CUDA_REQUIRED')
     manifest=plan_manifest_v1(plan)
     need(len(manifest)==98 and len({x["scope"] for x in manifest})==98
         and len({x["source_id"] for x in manifest})==97,"SCOPE_FACTORY_EXACT_POPULATION")
@@ -68,7 +73,9 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
         and global_probes>=8,"SCOPE_FACTORY_BUDGET")
     policy=dict(local_faces=local_faces,global_probes=global_probes,pair_budget=pair_budget,
         max_output_pairs=max_output_pairs,seed=0)
-    operator_hash=_json_digest({**{name:sha(Path(__file__).with_name(name)) for name in OPERATORS},
+    if backend_args:policy.update(backend_args)
+    operators=OPERATORS+ (('component_distance_cuda_v1.py','scope_geometry_tensor_v1.py','scope_intersection_tensor_v1.py') if backend=='cuda' else ())
+    operator_hash=_json_digest({**{name:sha(Path(__file__).with_name(name)) for name in operators},
         "compiler_intersection":sha(Path(__file__).resolve().parents[2]/"compiler/realsas_compiler_core/dynamic_geometry_integrity_v2.py")})
     out.mkdir(parents=True,exist_ok=True);rows=[]
     def summary():
@@ -99,7 +106,7 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
             else:
                 with tempfile.TemporaryDirectory(prefix=".scope-",dir=out) as tmp:
                     stage=Path(tmp)/"result";stage.mkdir()
-                    review=inspect_actor(folder,sign_probe_faces=local_faces,pair_budget=pair_budget)
+                    review=inspect_actor(folder,sign_probe_faces=local_faces,pair_budget=pair_budget,**backend_args)
                     need(review.get("native_receipt_sha256")==digest and review.get("teacher_admission") is False
                         and review.get("model_batch_bound") is False,"SCOPE_FACTORY_REVIEW_AUTHORITY")
                     candidate=review["review_candidate"]
@@ -134,8 +141,9 @@ def main():
     p.add_argument("--output",required=True);p.add_argument("--local-faces",type=int,default=16)
     p.add_argument("--global-probes",type=int,default=16);p.add_argument("--pair-budget",type=int,default=32768)
     p.add_argument("--max-output-pairs",type=int,default=2000000)
+    p.add_argument('--backend',choices=('cpu','cuda'),default='cpu')
     a=p.parse_args()
     run_v1(json.loads(Path(a.plan).read_text()),a.native_root,a.output,local_faces=a.local_faces,
-        global_probes=a.global_probes,pair_budget=a.pair_budget,max_output_pairs=a.max_output_pairs)
+        global_probes=a.global_probes,pair_budget=a.pair_budget,max_output_pairs=a.max_output_pairs,backend=a.backend)
 if __name__=="__main__":
     main()

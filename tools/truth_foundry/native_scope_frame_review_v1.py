@@ -101,8 +101,9 @@ def scope_working_faces_v1(vertices,scope,report):
     return mapped,joined
 
 
-def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
+def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768,backend='cpu'):
     """Read immutable native evidence, derive reviewable field/domain candidates."""
+    need(backend in ('cpu','cuda'),'SCOPE_BACKEND')
     actor=Path(actor).resolve()
     scope,report=build(actor)
     r=json.loads((actor/"RECEIPT.json").read_text())
@@ -124,11 +125,11 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768):
         if mesh.is_volume and np.all(mesh.area_faces>0):
             try:
                 from .closed_scope_embedding_review_v1 import closed_scope_embedding_review_v1
-                embedding=closed_scope_embedding_review_v1(v,mapped[ix])
+                embedding=closed_scope_embedding_review_v1(v,mapped[ix],backend=backend)
                 embedding["native_face_pair_examples"]=[[int(scope["native_face_ids"][ix[a]]),int(scope["native_face_ids"][ix[b]])]
                     for a,b in embedding.get("face_pair_examples",[])]
                 need(embedding["numeric_clear"],"CLOSED_EMBEDDING_HOLD:"+embedding["state"])
-                p=signed_probe_candidate(v,mapped[ix],max_faces=sign_probe_faces,pair_budget=pair_budget)
+                p=signed_probe_candidate(v,mapped[ix],max_faces=sign_probe_faces,pair_budget=pair_budget,backend=backend)
                 kind=0;status="CLOSED_TOPOLOGY_EMBEDDING_AND_SIGN_NUMERIC_CANDIDATE"
             except (ValueError,RuntimeError) as e:status="CLOSED_SIGN_HOLD:"+str(e)
         # Do not label every indexed boundary OPEN: it can be a UV/primitive

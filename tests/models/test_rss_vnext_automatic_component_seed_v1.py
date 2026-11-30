@@ -58,6 +58,7 @@ def test_context_config_identity_matches_compiler_and_exact_legacy_defaults():
     cfg=replace(RSSvNextConfig.tiny_for_test(),component_signed_field_enabled=True)
     prior=asdict(cfg);prior.pop("component_context_sequence_enabled")
     prior.pop("axis_coordinate_policy");prior.pop("axis_root_policy")
+    prior.pop("surface_base_color_enabled")  # absent in the actual pre-context ABI
     digest=sha256(json.dumps(prior,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
     assert _load_config(prior)==cfg
     assert matches_model_config_digest_v1(cfg,digest)

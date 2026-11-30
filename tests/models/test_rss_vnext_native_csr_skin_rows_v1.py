@@ -46,3 +46,24 @@ def test_large_native_source_csr_remains_queryable_above_dense_student_limit():
     assert torch.equal(x.argmax(-1),j-1-rows%j)
     with pytest.raises(ValueError,match="QUERY_BUDGET"):
         src.dense_rows(torch.arange(4_000_000//j+1))
+
+
+def test_stationary_dense_digest_preserves_exact_legacy_bytes_and_axis_order():
+    from models.rss_vnext.native_csr_skin_rows_v1 import native_skin_stationary_dense_digest_v1
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    s=source()
+    dense=torch.tensor([[.75,.25,0.],[0.,0.,1.],[0.,0.,0.],[0.,.5,.5]])
+    expected=tensor_sha256_v1(dense[None])
+    assert native_skin_stationary_dense_digest_v1(s)==expected
+    assert native_skin_stationary_dense_digest_v1(dense)==expected
+    from dataclasses import replace
+    assert native_skin_stationary_dense_digest_v1(replace(s,axis_native_nodes=s.native_palette_nodes))!=expected
+
+def test_stationary_dense_digest_crosses_chunk_boundary():
+    from models.rss_vnext.native_csr_skin_rows_v1 import native_skin_stationary_dense_digest_v1
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    v,j=2051,3
+    s=NativeCSRSourceSkinRowsV1(torch.arange(v+1),torch.arange(v)%j,
+        torch.ones(v),torch.ones(v,dtype=torch.bool),torch.arange(j),torch.arange(j).flip(0))
+    expected=torch.nn.functional.one_hot(j-1-torch.arange(v)%j,j).float()
+    assert native_skin_stationary_dense_digest_v1(s)==tensor_sha256_v1(expected[None])

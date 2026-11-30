@@ -48,7 +48,7 @@ def fixture(stage='C_SLRM'):
     receipt = dict(schema=SCHEMA, admission_status='QUALIFIED_NATIVE_BASE_COLOR',
                    color_space='LINEAR_RGB', coordinate_authority='QUALIFIED_CANONICAL_REST',
                    address_policy='COORDINATE_FIELD_COMPATIBILITY_QUALIFIED',
-                   teacher_role='LOSS_ONLY', query_dtype=str(planes.dtype), **binding.fields(), **target.tensor_hashes())
+                   teacher_role='LOSS_ONLY', query_dtype='torch.float32', **binding.fields(), **target.tensor_hashes())
     args = dict(iris=iris,scene_triplanes=planes,projection=projection,target=target,
                 binding=binding,admission_key='r',receipt_registry={'r':receipt},weight=.25)
     return args
@@ -99,3 +99,14 @@ def test_unowned_projection_fails():
     a=fixture()
     with pytest.raises(ValueError,match='OPTIMIZER_OWNER'):
         assert_base_color_optimizer_owner_v1(a['projection'],torch.optim.SGD(a['iris'].parameters(),lr=.1))
+
+
+def test_low_precision_carrier_preserves_fp32_query_coordinates():
+    a = fixture()
+    a['scene_triplanes'] = nn.Parameter(a['scene_triplanes'].detach().bfloat16())
+    loss,n = surface_base_color_loss_v1(**a)
+    assert n == 2
+    assert a['iris'].queries[0].dtype == torch.float32
+    assert torch.equal(a['iris'].queries[0],a['target'].query_xyz[:,:2])
+    loss.backward()
+    assert a['scene_triplanes'].grad is not None

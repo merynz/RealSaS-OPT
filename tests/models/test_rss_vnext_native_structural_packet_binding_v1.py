@@ -107,3 +107,31 @@ def test_packet_rejects_missing_registry_mask_and_prefix_drift(tmp_path):
     rp=tmp_path/"REPORT.json";rp.write_text(rp.read_text()+" ")
     with pytest.raises(ValueError,match="REPORT_DRIFT"):
         load_structural_packet_r3_v1(**args)
+
+
+def test_packet_binds_existing_e_batch_without_mutating_conditioning(tmp_path):
+    from models.rss_vnext.training_engine import RSSvNextStructuralTrainingBatch
+    from models.rss_vnext.native_structural_packet_binding_v1 import bind_structural_packet_native_mira_v1
+    args,teacher=fixture(tmp_path)
+    rig=args["rig_inputs"]
+    # Synthetic source identity envelope only; the actual trainer separately
+    # verifies seeded TESSA, live A/B conditioning and stationary D receipts.
+    rgba=torch.rand(1,2,4,8,8)
+    generated=torch.rand(1,6,4,8,8)
+    batch=RSSvNextStructuralTrainingBatch(rgba=rgba,camera_features=None,
+        product_generated_rgba=generated,source_qualification_key=rig.source_qualification_key,
+        seeded_tessa_source_teacher=SimpleNamespace(source_asset_sha256=rig.source_asset_sha256))
+    kwargs={k:v for k,v in args.items() if k!="sequence"}
+    bound=bind_structural_packet_native_mira_v1(batch,**kwargs,
+        prefix_admission_key="prefix",final_sequence=rig.sequence)
+    assert bound.rgba is rgba and bound.product_generated_rgba is generated
+    assert bound.native_axis_prefix_sequence is rig.sequence
+    assert bound.native_mira_final_sequence is rig.sequence
+    assert bound.native_mira_field_teacher.receipt_sha256()==teacher.receipt_sha256()
+    assert batch.native_axis_prefix_sequence is None and batch.native_mira_field_teacher is None
+    with pytest.raises(ValueError,match="CODE_POLICY"):
+        bind_structural_packet_native_mira_v1(batch,**kwargs,
+            prefix_admission_key="prefix",final_sequence=None)
+    with pytest.raises(ValueError,match="ALREADY_BOUND"):
+        bind_structural_packet_native_mira_v1(bound,**kwargs,
+            prefix_admission_key="prefix",final_sequence=rig.sequence)

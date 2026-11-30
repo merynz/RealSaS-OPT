@@ -39,3 +39,23 @@ def test_disabled_architecture_digest_and_historical_config():
     assert _load_config(asdict(replace(cfg,surface_base_color_enabled=True))).surface_base_color_enabled is True
     with pytest.raises(ValueError,match='BASE_COLOR_POLICY'):
         replace(cfg,surface_base_color_enabled=1).validate()
+
+
+def test_e_appearance_owner_is_opt_in_and_forbidden_in_geometry_bootstrap():
+    from models.rss_vnext.product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1
+    stage="IRIS_GEOMETRY_SLR_GRAPHICS"
+    legacy=ProductSeededPhaseOwnerPolicyV1.standard(stage)
+    full=ProductSeededPhaseOwnerPolicyV1.standard(stage,base_color_enabled=True)
+    fields=asdict(legacy);fields.pop("base_color_enabled")
+    assert legacy.digest==sha256(json.dumps(fields,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    assert full.digest!=legacy.digest
+    cfg=replace(RSSvNextConfig.tiny_for_test(),surface_base_color_enabled=True)
+    net=make(cfg)
+    legacy.activate_before_optimizer_v1(net)
+    assert all(not p.requires_grad for p in net.graphics_base_color.parameters())
+    full.activate_before_optimizer_v1(net)
+    assert all(p.requires_grad for p in net.graphics_base_color.parameters())
+    assert "graphics_base_color." not in full.required_gradient_prefixes
+    full.assert_qualified_optimizer(net,torch.optim.AdamW([p for p in net.parameters() if p.requires_grad]))
+    with pytest.raises(ValueError,match="BASE_COLOR_OWNER_STAGE"):
+        ProductSeededPhaseOwnerPolicyV1.standard("MSTAR_GEOMETRY_BOOTSTRAP",base_color_enabled=True)

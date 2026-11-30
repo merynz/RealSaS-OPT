@@ -105,6 +105,21 @@ def qualify_stageab_training_source_v2(
     ).encode()).hexdigest()
 
 
+def require_same_appearance_domain_v1(receipt:Mapping[str,Any])->None:
+    """New product backbone learns pose/camera changes, not style conversion.
+
+    These are independently reviewed source-family labels in the existing
+    trusted tensor receipt, never inferred from pixels or model predictions.
+    """
+    domains=("BEAUTY","FLAT_UNLIT","CEL_TOON")
+    domain=receipt.get("appearance_input_domain")
+    if (domain not in domains
+        or receipt.get("appearance_target_domain")!=domain
+        or receipt.get("appearance_family_independently_verified") is not True
+        or not _hex(receipt.get("appearance_family_receipt_sha256"))):
+        raise ValueError("RSS_VNEXT_STAGE_AB_APPEARANCE_FAMILY_HOLD")
+
+
 def digest_stageab_registry_v2(
     registry:Mapping[str,Mapping[str,Any]],
 )->str:

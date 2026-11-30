@@ -87,6 +87,15 @@ def bind_materialized_scope_batch_v1(batch,*,directory,review_key,review_registr
         or ids!=teacher.scope_ids.tolist() or kinds!=teacher.scope_kind.tolist()
         or review.get("inventory_complete") is not teacher.inventory_complete):
         raise ValueError("NATIVE_SCOPE_BIND_PARTITION_DRIFT")
+    excluded=report.get("diagnostic_only_scope_ids",[])
+    active=set(teacher.scope_ids[teacher.scope_rows.unique()].tolist())
+    if (not isinstance(excluded,list) or any(type(i) is not int for i in excluded)
+        or len(set(excluded))!=len(excluded)
+        or excluded!=row.get("diagnostic_only_scope_ids",[])
+        or set(excluded)!=set(ids)-active
+        or (excluded and teacher.inventory_complete)
+        or any(kinds[ids.index(i)]!=-1 for i in excluded)):
+        raise ValueError("NATIVE_SCOPE_BIND_DIAGNOSTIC_EXCLUSION")
     if (teacher.inventory_complete!=row.get("independently_complete_inventory")
         or bool((teacher.scope_kind>=0).any())!=row.get("known_domain_labels_independently_verified")
         or bool(teacher.sdf_mask.any())!=row.get("signed_distance_independently_verified")):

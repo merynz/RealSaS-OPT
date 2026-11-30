@@ -28,7 +28,7 @@ def hex_digest(value):
     return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
 
 
-def apply_review_masks_v1(arrays,review,decision,unsigned_replay,signed_replay):
+def apply_review_masks_v1(arrays,review,decision,unsigned_replay,signed_replay,*,diagnostic_only_scope_ids=()):
     """Keep UDF pairs; only downgrade unaccepted domain/sign/STOP labels.
 
     All scope addresses must be independently accepted as a geometric
@@ -84,6 +84,13 @@ def apply_review_masks_v1(arrays,review,decision,unsigned_replay,signed_replay):
     ud=row_index(unsigned_replay.get("rows"))
     need(set(accepted)==set(ud)==set(ids.tolist()),"SCOPE_REVIEW_EXACT_COVERAGE")
     signed=row_index(signed_replay.get("rows",[])) if signed_replay is not None else {}
+    excluded=list(diagnostic_only_scope_ids)
+    need(all(type(x) is int for x in excluded) and len(set(excluded))==len(excluded)
+         and set(excluded)<=set(ids.tolist())
+         and decision.get("diagnostic_only_scope_ids",[])==excluded,
+         "SCOPE_REVIEW_DIAGNOSTIC_EXCLUSION_AUTHORITY")
+    need(not excluded or not decision["independently_complete_inventory"],
+         "SCOPE_REVIEW_DIAGNOSTIC_STOP_FORBIDDEN")
     kind=np.full_like(k,-1);mask=np.zeros_like(sm)
     for i,cid in enumerate(ids.tolist()):
         row=accepted[cid];ur=ud[cid];addr=sr==i
@@ -96,6 +103,10 @@ def apply_review_masks_v1(arrays,review,decision,unsigned_replay,signed_replay):
         # Known CLOSED/OPEN may only come from a matching measured/reviewed
         # topology candidate. OPEN changes require a new reviewed materialization,
         # not post-hoc relabeling of an UNKNOWN candidate.
+        if cid in excluded:
+            need(choice==-1 and not row["signed_accepted"] and int(k[i])==-1
+                 and not sm[addr].any(),"SCOPE_REVIEW_DIAGNOSTIC_LABEL_FORBIDDEN")
+            continue
         if choice!=-1:
             need(choice==int(k[i]) and hex_digest(row.get("domain_evidence_sha256")),
                  "SCOPE_REVIEW_KIND_PROMOTION_FORBIDDEN")
@@ -117,6 +128,12 @@ def apply_review_masks_v1(arrays,review,decision,unsigned_replay,signed_replay):
     a["sdf_mask"]=mask
     a["sdf"]=np.where(mask,s,0).astype(np.float32)
     a["inventory_complete"]=np.asarray(decision["independently_complete_inventory"],dtype=bool)
+    # Keep all native addresses, but remove diagnostic-only query pairs from
+    # the loss-side archive. The objective unrolls only observed scope rows.
+    keep=~np.isin(ids[sr],excluded)
+    need(keep.any(),"SCOPE_REVIEW_NO_SURFACE_SUPERVISION")
+    for name in ("query_rows","scope_rows","udf","sdf","sdf_mask"):
+        a[name]=a[name][keep]
     revised={**review,"scope_kind":kind.tolist(),"inventory_complete":bool(a["inventory_complete"])}
     return a,revised
 
@@ -163,15 +180,27 @@ def materialize_reviewed_scope_v1(directory,output,*,review_key,review_registry,
     need(frame.shape==(4,4) and np.isfinite(frame).all()
          and sha256(json.dumps(frame.tolist(),separators=(",",":"),allow_nan=False).encode()).hexdigest()
              ==row["canonical_frame_sha256"],"SCOPE_REVIEW_FRAME_DRIFT")
-    unsigned=json.loads(Path(unsigned_receipt).read_text())
-    if "result" in unsigned:
-        need(unsigned.get("result_sha256")==digest(unsigned["result"]),"SCOPE_REVIEW_REPLAY_ENVELOPE")
-        unsigned=unsigned["result"]
+    def unpack(path):
+        envelope=json.loads(Path(path).read_text())
+        if "result" not in envelope:return envelope
+        if "result_sha256" in envelope:
+            need(envelope["result_sha256"]==digest(envelope["result"]),"SCOPE_REVIEW_REPLAY_ENVELOPE")
+        else:
+            # Targeted repair/union refresh wrapper. Full receipt bytes are
+            # already independently pinned by the external review registry.
+            need(set(envelope)=={"replay_commit","factory_receipt_sha256","result"}
+                 and isinstance(envelope["replay_commit"],str)
+                 and len(envelope["replay_commit"])==40
+                 and all(c in "0123456789abcdef" for c in envelope["replay_commit"])
+                 and hex_digest(envelope["factory_receipt_sha256"]),
+                 "SCOPE_REVIEW_REPLAY_ENVELOPE")
+        return envelope["result"]
+    unsigned=unpack(unsigned_receipt)
     signed=None
     if signed_receipt is not None:
         need(hex_digest(row.get("signed_replay_receipt_sha256"))
              and sha(signed_receipt)==row["signed_replay_receipt_sha256"],"SCOPE_REVIEW_SIGN_RECEIPT_DRIFT")
-        signed=json.loads(Path(signed_receipt).read_text())
+        signed=unpack(signed_receipt)
         need(signed.get("schema")=="BUSTED.NativeScopeSignedReplay.v1"
              and signed.get("teacher_admission") is False,"SCOPE_REVIEW_SIGN_RECEIPT_DOMAIN")
     for replay in (unsigned,signed):
@@ -180,7 +209,13 @@ def materialize_reviewed_scope_v1(directory,output,*,review_key,review_registry,
              and replay.get("archive_sha256")==row["candidate_archive_sha256"]
              and replay.get("materialization_report_sha256")==row["candidate_report_sha256"],
              "SCOPE_REVIEW_REPLAY_LINEAGE")
-    arrays,revised=apply_review_masks_v1(load(archive),review,row,unsigned,signed)
+    excluded=report.get("degenerate_diagnostic_scope_ids",[])
+    need(isinstance(excluded,list) and excluded==[
+         r["scope_id"] for r in report.get("rows",[])
+         if r.get("surface_supervision_candidate") is False],
+         "SCOPE_REVIEW_DIAGNOSTIC_REPORT_DRIFT")
+    arrays,revised=apply_review_masks_v1(load(archive),review,row,unsigned,signed,
+        diagnostic_only_scope_ids=excluded)
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".review-",dir=out.parent) as tmp:
         stage=Path(tmp)/"result";stage.mkdir()
@@ -193,6 +228,9 @@ def materialize_reviewed_scope_v1(directory,output,*,review_key,review_registry,
                "model_batch_bound":False}
         # Retain candidate counts separately; update mask-derived summaries.
         final["candidate_rows"]=report.get("rows",[])
+        final["diagnostic_only_scope_ids"]=excluded
+        final["candidate_pairs"]=report.get("pairs",len(load(archive)["udf"]))
+        final["pairs"]=len(arrays["udf"])
         final["rows"]=[dict(scope_id=int(cid),kind=int(arrays["scope_kind"][i]),
             udf_pairs=int((arrays["scope_rows"]==i).sum()),
             signed_pairs=int((arrays["sdf_mask"]&(arrays["scope_rows"]==i)).sum()))
@@ -205,6 +243,7 @@ def materialize_reviewed_scope_v1(directory,output,*,review_key,review_registry,
             "source_geometry_as_encoder_input")}
         binding.update(schema=REVIEW_SCHEMA,admission_status=ADMISSION,report_sha256=sha(rp),
             targets_archive_sha256=sha(target),exact_udf_independently_verified=True,
+            diagnostic_only_scope_ids=excluded,
             independently_complete_inventory=bool(arrays["inventory_complete"]),
             known_domain_labels_independently_verified=bool((arrays["scope_kind"]>=0).any()),
             signed_distance_independently_verified=bool(arrays["sdf_mask"].any()),

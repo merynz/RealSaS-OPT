@@ -74,3 +74,20 @@ def test_reviewed_archive_requires_separate_authority_and_replay_lineage(tmp_pat
     assert receipt["exact_udf_independently_verified"] and not receipt["signed_distance_independently_verified"]
     assert receipt["targets_archive_sha256"]==sha(out/"SCOPED_FIELD_TARGETS.npz") and sha(target)==old
     assert not json.loads((out/"REPORT.json").read_text())["teacher_admission"]
+
+
+def test_diagnostic_only_scope_is_never_a_loss_or_stop_target():
+    a,r,d,u,s=fixture()
+    with pytest.raises(ValueError,match="DIAGNOSTIC_EXCLUSION_AUTHORITY"):
+        apply_review_masks_v1(a,r,d,u,s,diagnostic_only_scope_ids=[8])
+    d["diagnostic_only_scope_ids"]=[8]
+    out,revised=apply_review_masks_v1(a,r,d,u,s,diagnostic_only_scope_ids=[8])
+    assert out["scope_ids"].tolist()==[3,8]
+    assert revised["native_face_ids"]==[10,11]
+    assert out["scope_rows"].tolist()==[0,0]
+    assert out["udf"].tolist()==a["udf"][:2].tolist()
+    assert not out["inventory_complete"]
+    assert a["scope_rows"].tolist()==[0,0,1,1]
+    d["independently_complete_inventory"]=True
+    with pytest.raises(ValueError,match="DIAGNOSTIC_STOP_FORBIDDEN"):
+        apply_review_masks_v1(a,r,d,u,s,diagnostic_only_scope_ids=[8])

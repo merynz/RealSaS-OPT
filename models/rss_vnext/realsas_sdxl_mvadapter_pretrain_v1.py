@@ -17,6 +17,9 @@ import json
 
 BASE_REPO = "stabilityai/stable-diffusion-xl-base-1.0"
 BASE_LICENSE = "creativeml-openrail++-m"
+# New product training selection. Legacy BASE_REPO remains readable.
+PRODUCT_BASE_REPO = "cagliostrolab/animagine-xl-4.0"
+PRODUCT_BASE_REVISION = "2b7c1b397761bf5bd3cc42e5b39ec99314a75a96"
 ADAPTER_REPO = "huanngzh/mv-adapter"
 ADAPTER_CODE_REPO = "huanngzh/MV-Adapter"
 ADAPTER_LICENSE = "Apache-2.0"
@@ -117,7 +120,9 @@ class StrongSDXLMVAdapterPinV1:
         if (
             type(self) is not StrongSDXLMVAdapterPinV1
             or self.schema != SCHEMA
-            or self.base_repo != BASE_REPO
+            or self.base_repo not in (BASE_REPO, PRODUCT_BASE_REPO)
+            or (self.base_repo == PRODUCT_BASE_REPO
+                and self.base_revision != PRODUCT_BASE_REVISION)
             or self.base_license != BASE_LICENSE
             or self.adapter_repo != ADAPTER_REPO
             or self.adapter_code_repo != ADAPTER_CODE_REPO
@@ -194,7 +199,7 @@ def verify_strong_pretrained_snapshots_v1(
     return {
         "schema": SCHEMA,
         "authority": AUTHORITY,
-        "base_repo": BASE_REPO,
+        "base_repo": pin.base_repo,
         "adapter_repo": ADAPTER_REPO,
         "base_revision": pin.base_revision,
         "adapter_revision": pin.adapter_revision,
@@ -207,6 +212,22 @@ def verify_strong_pretrained_snapshots_v1(
         "trained_two_source_rgb_normal_multiview_proven": False,
         "product_release_qualified": False,
     }
+
+
+def select_product_pretrained_pin_v1(**snapshot_fields) -> StrongSDXLMVAdapterPinV1:
+    """New A/B training uses Animagine XL 4.0, not a silent SDXL fallback.
+
+    Snapshot paths, byte hashes, adapter/code revision and independent license
+    review must be supplied by the actual acquisition/qualification operator.
+    """
+    if set(snapshot_fields) & {"base_repo","base_revision","base_license"}:
+        raise ValueError("RSS_VNEXT_PRODUCT_BACKBONE_OVERRIDE")
+    pin = StrongSDXLMVAdapterPinV1(
+        **snapshot_fields, base_repo=PRODUCT_BASE_REPO,
+        base_revision=PRODUCT_BASE_REVISION, base_license=BASE_LICENSE,
+    )
+    pin.validate_metadata()
+    return pin
 
 
 def _verified_upstream_module(
@@ -241,9 +262,12 @@ def load_pinned_sdxl_stage_a_unet_v1(
         lora_rank=lora_rank,
         has_commercial_license_clearance=False,
     )
-    return attach_pinned_sdxl_lora_unet_v1(
+    unet = attach_pinned_sdxl_lora_unet_v1(
         local_model_directory=pin.base_snapshot_dir, binding=binding,
     )
+    unet._rss_vnext_pretrained_base_repo = pin.base_repo
+    unet._rss_vnext_pretrained_base_revision = pin.base_revision
+    return unet
 
 
 def verify_official_mvadapter_weight_transfer_v2(
@@ -342,6 +366,8 @@ def load_official_pretrained_i2mv_stage_b_v1(
     pipe._rss_vnext_pretrained_sdxl_unet_sha256=pin.base_unet_sha256
     pipe._rss_vnext_pretrained_mv_adapter_sha256=pin.adapter_weight_sha256
     pipe.unet._rss_vnext_pretrained_sdxl_unet_sha256=pin.base_unet_sha256
+    pipe.unet._rss_vnext_pretrained_base_repo = pin.base_repo
+    pipe.unet._rss_vnext_pretrained_base_revision = pin.base_revision
     pipe.enable_vae_slicing()
     pipe.unet.eval()
     return pipe
@@ -483,7 +509,8 @@ def assert_pretrained_is_not_final_stage_ab_v1(
 
 
 __all__ = [
-    "SCHEMA", "BASE_REPO", "BASE_LICENSE", "ADAPTER_REPO",
+    "SCHEMA", "BASE_REPO", "BASE_LICENSE", "PRODUCT_BASE_REPO",
+    "PRODUCT_BASE_REVISION", "select_product_pretrained_pin_v1", "ADAPTER_REPO",
     "ADAPTER_LICENSE", "ADAPTER_WEIGHT", "AUTHORITY",
     "StrongSDXLMVAdapterPinV1", "pinned_source_tree_sha256_v1",
     "verify_strong_pretrained_snapshots_v1",

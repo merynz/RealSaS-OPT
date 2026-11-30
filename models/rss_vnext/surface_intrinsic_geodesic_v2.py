@@ -28,7 +28,8 @@ EDGE_SUBDIVISIONS = 4
 @torch.no_grad()
 def surface_intrinsic_geodesic_v2(*, vertex_xyz: Tensor, faces: Tensor,
                                  joint_xyz: Tensor, joint_parents,
-                                 return_component_ids: bool = False, allow_forest: bool = False):
+                                 return_component_ids: bool = False, allow_forest: bool = False,
+                                 host_resident: bool = False):
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import connected_components, dijkstra
     from scipy.spatial import cKDTree
@@ -36,7 +37,7 @@ def surface_intrinsic_geodesic_v2(*, vertex_xyz: Tensor, faces: Tensor,
     if (not all(isinstance(x,Tensor) for x in (vertex_xyz,faces,joint_xyz))
             or not vertex_xyz.is_floating_point() or not joint_xyz.is_floating_point()
             or vertex_xyz.device!=faces.device or vertex_xyz.device!=joint_xyz.device
-            or type(return_component_ids) is not bool
+            or type(return_component_ids) is not bool or type(host_resident) is not bool
             or vertex_xyz.ndim!=2 or faces.ndim!=2 or joint_xyz.ndim!=2
             or faces.dtype!=torch.long
             or vertex_xyz.shape[0]>MAX_AUGMENTED_NODES
@@ -154,7 +155,7 @@ def surface_intrinsic_geodesic_v2(*, vertex_xyz: Tensor, faces: Tensor,
         if not np.isfinite(block).all():
             raise ValueError("RSS_VNEXT_INTRINSIC_UNREACHABLE_COMPONENT")
         out[:,start:stop] = block.T
-    result = torch.from_numpy(out).to(vertex_xyz.device)
+    result = torch.from_numpy(out).to("cpu" if host_resident else vertex_xyz.device)
     if return_component_ids:
         return result,torch.as_tensor(labels[:nv],dtype=torch.long,device=vertex_xyz.device)
     return result

@@ -101,7 +101,14 @@ _MATERIAL_ADDED_CONFIG_DEFAULTS = {"material_address_policy": "GEOMETRIC_NEAREST
 
 def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
-    missing={}
+    # A and B evolved from the same base. Both exact branch-local
+    # key sets are historical ABIs, not arbitrary missing-field subsets.
+    axis={"axis_coordinate_policy":"LINEAR_V6","axis_root_policy":"SINGLE_ROOT_V6"}
+    color={"surface_base_color_enabled":False}
+    yield {}
+    yield dict(axis)
+    yield dict(color)
+    missing={**axis,**color}
     yield dict(missing)
     for added in ({"component_context_sequence_enabled": False},
                   {"surface_material_opacity_enabled": False},

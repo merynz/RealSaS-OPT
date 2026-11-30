@@ -106,6 +106,9 @@ class RealSaSSLRMBatchV1:
     native_axis_prefix_sequence: AXISSequenceV6 | None = None
     native_axis_prefix_admission_key: str = ""
     native_axis_prefix_source_qualification_key: str = ""
+    native_base_color_target: object | None = None
+    native_base_color_binding: object | None = None
+    native_base_color_admission_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -154,6 +157,8 @@ class RealSaSSLRMTrainerV1:
         required_gradient_prefixes: tuple[str, ...] = (),
         native_axis_prefix_weight: float = 0.,
         trusted_native_axis_prefix_registry: Mapping[str,Mapping[str,object]] | None = None,
+        native_base_color_weight: float = 0.,
+        trusted_native_base_color_registry: Mapping[str,Mapping[str,object]] | None = None,
     ) -> None:
         weights.validate()
         if input_profile not in (
@@ -200,6 +205,13 @@ class RealSaSSLRMTrainerV1:
         self.optimizer_ownership=qualify_rss_vnext_optimizer_ownership_v1(
             self.model,self.optimizer,
         )
+        from .surface_base_color_phase_v1 import BaseColorPhaseV1
+        self.native_base_color_phase=BaseColorPhaseV1(stage="C_SLRM",
+            manifest_sha256=dataset_manifest_sha256,weight=native_base_color_weight,
+            registry=trusted_native_base_color_registry)
+        if self.native_base_color_phase.enabled and input_profile!=REALSAS_SIX_VIEW_TRAINING_PROFILE:
+            raise ValueError("RSS_VNEXT_SLRM_BASE_COLOR_PRODUCT_PROFILE_REQUIRED")
+        self.native_base_color_phase.assert_optimizer(model,optimizer)
         self.input_profile=input_profile
         self.stage3_raster_device_type=next(model.parameters()).device.type
         if self.stage3_raster_device_type not in ("cpu","cuda"):
@@ -249,7 +261,9 @@ class RealSaSSLRMTrainerV1:
              **({"native_axis_prefix_weight":self.native_axis_prefix_weight,
                  "native_axis_prefix_registry_sha256":self.native_axis_prefix_registry_sha256,
                  "native_axis_prefix_memory":"EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"}
-                if self.native_axis_prefix_weight>0 else {})},
+                if self.native_axis_prefix_weight>0 else {}),
+             **({"native_base_color_policy_sha256":self.native_base_color_phase.policy_sha256}
+                if self.native_base_color_phase.enabled else {})},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -755,6 +769,22 @@ class RealSaSSLRMTrainerV1:
             total=total+self.native_axis_prefix_weight*prefix_loss
             parts["native_axis_prefix_loss"]=prefix_loss
             parts.update({"native_axis_prefix."+k:v for k,v in prefix_parts.items()})
+        if batch.native_base_color_target is not None and (batch.original_observed_view_count!=2
+                or batch.conditioning_authority!=SIX_VIEW_PRIOR):
+            raise ValueError("RSS_VNEXT_SLRM_BASE_COLOR_PAIRED_SOURCE_REQUIRED")
+        render_row=self.trusted_source_3d_render_registry[batch.admitted_3d_render_key]
+        base_color_loss,base_color_count=self.native_base_color_phase.loss(
+            model=self.model,scene_triplanes=state.scene_triplanes,
+            target=batch.native_base_color_target,binding=batch.native_base_color_binding,
+            admission_key=batch.native_base_color_admission_key,
+            source_asset_sha256=render_row.get("source_asset_sha256"),
+            scope=render_row.get("scope"),native_receipt_sha256=render_row.get("native_receipt_sha256"),
+            observation_binding_sha256=batch.source_binding_sha256,
+            generation_checkpoint_sha256=batch.generating_checkpoint_sha256)
+        if base_color_loss is not None:
+            total=total+base_color_loss
+            parts["native_base_color_loss"]=base_color_loss
+            parts["native_base_color_query_count"]=total.new_tensor(base_color_count).detach()
         if not bool(torch.isfinite(total)):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_NONFINITE_LOSS")
         return {**parts,"total":total}
@@ -774,6 +804,7 @@ class RealSaSSLRMTrainerV1:
         self.optimizer.zero_grad(set_to_none=True)
         parts=self.objective(batch)
         parts["total"].backward()
+        self.native_base_color_phase.assert_backward(self.model,"native_base_color_loss" in parts)
         # Fail before optimizer.step, not afterwards: a disconnected shared-H
         # head must not allow the other task heads to update a bad checkpoint.
         for prefix in self.required_gradient_prefixes:

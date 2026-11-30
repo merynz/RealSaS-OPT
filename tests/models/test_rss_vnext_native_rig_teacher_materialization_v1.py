@@ -218,3 +218,57 @@ def test_independent_archive_binders_preserve_unknown_slr_and_palette(tmp_path):
     with (sd/"NATIVE_SURFACE_TARGETS.npz").open("ab") as fh:fh.write(b"drift")
     with pytest.raises(ValueError,match="ARCHIVE_DRIFT"):
         load_native_codec_inputs_v1(registry={"codec":crow},**args)
+
+
+def test_partial_native_frame_archive_binds_only_prefix_not_codec(tmp_path):
+    import json
+    from hashlib import sha256
+    from models.rss_vnext.native_rig_materialized_binding_v1 import (
+        load_native_rig_inputs_v1,NativePartialRigInputsV1,NativeRigInputsV1,
+        PARTIAL_SCHEMA,PARTIAL_ADMISSION,
+    )
+    from models.rss_vnext.training_engine import architecture_digest,source_surface_tensor_sha256
+    from models.axis.rig_program_model_v6 import RigTokenKindV6 as K
+    cfg=RSSvNextConfig.tiny_for_test()
+    model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
+    a,report=measure_native_rig_v1(**fixture())
+    # Fixture represents an unavailable rigid rotation label, not a source
+    # transform repair. The original native node remains in the graph.
+    a["joint_rotation_numeric_valid"][1]=False
+    a["joint_rotation_candidate"][1]=0.
+    with pytest.raises(ValueError,match="DOMAIN_HOLD"):
+        build_native_axis_scaffold_v1(model=model,rig_arrays=a)
+    seq,nodes=build_native_axis_scaffold_v1(model=model,rig_arrays=a,allow_partial_frames=True)
+    assert nodes==(10,20,30)
+    frames=seq.kind_ids==int(K.FRAME)
+    known=frames&(seq.frame_6d!=0).any(-1)
+    assert known[frames].tolist()==[True,False,True]
+    archive=tmp_path/"NATIVE_RIG_TARGETS.npz"
+    np.savez_compressed(archive,**a)
+    report.update(native_receipt_sha256="b"*64,source_asset_sha256="c"*64,
+        targets_sha256=sha256(archive.read_bytes()).hexdigest(),
+        frame={"canonical_from_reference_yup":np.eye(4).tolist()})
+    raw=json.dumps(report).encode()
+    (tmp_path/"REPORT.json").write_bytes(raw)
+    row=dict(schema=PARTIAL_SCHEMA,admission_status=PARTIAL_ADMISSION,
+        dataset_manifest_sha256="a"*64,source_asset_sha256="c"*64,
+        source_qualification_key="synthetic",architecture_sha256=architecture_digest(cfg),
+        source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+        native_joint_frame_prefix_independently_verified=False,
+        source_joint_graph_independently_verified=True,
+        source_known_rotation_rows_independently_verified=True,
+        source_rig_as_encoder_input=False,native_receipt_sha256="b"*64,
+        rig_report_sha256=sha256(raw).hexdigest(),rig_targets_sha256=report["targets_sha256"],
+        source_frame_known_event_mask_sha256=source_surface_tensor_sha256(known))
+    kw=dict(model=model,rig_directory=tmp_path,review_key="rig",manifest_sha256="a"*64,
+        source_asset_sha256="c"*64,source_qualification_key="synthetic")
+    with pytest.raises(ValueError,match="MASK_DRIFT"):
+        load_native_rig_inputs_v1(**kw,registry={"rig":dict(row,
+            source_frame_known_event_mask_sha256="f"*64)})
+    inputs=load_native_rig_inputs_v1(**kw,registry={"rig":row})
+    assert isinstance(inputs,NativePartialRigInputsV1)
+    assert not isinstance(inputs,NativeRigInputsV1)
+    assert torch.equal(inputs.frame_known_event_mask,known)
+    a["joint_rotation_candidate"][1,0]=1.
+    with pytest.raises(ValueError,match="PARTIAL_FRAME_SENTINEL"):
+        build_native_axis_scaffold_v1(model=model,rig_arrays=a,allow_partial_frames=True)

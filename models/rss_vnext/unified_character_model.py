@@ -328,6 +328,7 @@ class RSSvNextSkinCoupler(nn.Module):
         faces: Tensor | None, joint_xyz: Tensor | None,
         joint_parents: tuple[int,...] | None,
         geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
+        output_vertex_ids: Tensor | None = None,
     ) -> Tensor:
         if self.cfg.skin_group_mixture_policy=="AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1":
             if self.chain_mixture is None:
@@ -372,6 +373,7 @@ class RSSvNextSkinCoupler(nn.Module):
             joint_group_ids=joint_group_ids,
             bone_geodesic=geodesic,
             vertex_component_ids=components,vertex_mass=surface_mass,
+            **({} if output_vertex_ids is None else {"output_vertex_ids":output_vertex_ids}),
         )
 
     def forward(
@@ -387,6 +389,7 @@ class RSSvNextSkinCoupler(nn.Module):
         return_dense_weights: bool = False,
         geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
         use_emitted_skin_codes: bool = False,
+        output_vertex_ids: Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
         # Teacher forcing must predict code IDs; an independent rollout
         # must decode the IDs actually emitted by the deployed generator.
@@ -399,6 +402,18 @@ class RSSvNextSkinCoupler(nn.Module):
         if axis_hidden.shape[:2] != sequence.kind_ids.shape:
             raise ValueError("RSS_VNEXT_SKIN_CONTROL_DOMAIN_DRIFT")
         b, n, _ = local_features.shape
+        # Optional loss-only output address. Keep the full indexed domain
+        # for geometry, surface mass and reciprocal context. Hard replay
+        # and every historical caller still return the complete mesh.
+        if output_vertex_ids is not None and (
+            b!=1 or self.hierarchical_skin is None or faces is None
+            or output_vertex_ids.ndim!=1 or output_vertex_ids.dtype!=torch.long
+            or output_vertex_ids.device!=vertex_xyz.device or not output_vertex_ids.numel()
+            or bool(((output_vertex_ids<0)|(output_vertex_ids>=n)).any())
+            or bool((output_vertex_ids[1:]<=output_vertex_ids[:-1]).any())):
+            raise ValueError("RSS_VNEXT_MIRA_OUTPUT_VERTEX_ADDRESS")
+        def output_rows(t):
+            return t if output_vertex_ids is None else t.index_select(1,output_vertex_ids)
         joint_rows = []
         code_rows = []
         emitted_code_rows = []
@@ -439,7 +454,7 @@ class RSSvNextSkinCoupler(nn.Module):
         mask_rows = []
         vfeat = torch.cat((local_features, vertex_xyz), dim=-1)
         vertex_state = (
-            self.codec.vertex_decode(vfeat)
+            self.codec.vertex_decode(output_rows(vfeat))
             if self.cfg.skin_decoder_mode == "DOT_PRODUCT_BASELINE" else None
         )
         for bi, (jstate, codes) in enumerate(zip(joint_rows, code_rows)):
@@ -463,7 +478,7 @@ class RSSvNextSkinCoupler(nn.Module):
                     (1, jstate.shape[0]), device=jstate.device, dtype=torch.bool,
                 )
                 queried = self.spatial_decoder(
-                    local_features[bi:bi+1], vertex_xyz[bi:bi+1],
+                    output_rows(local_features[bi:bi+1]), output_rows(vertex_xyz[bi:bi+1]),
                     jstate[None],
                     hard_ste.reshape(
                         1, jstate.shape[0], self.cfg.skin_tokens_per_joint,
@@ -472,7 +487,7 @@ class RSSvNextSkinCoupler(nn.Module):
                     mask,
                     vertex_normals=(
                         None if vertex_normals is None
-                        else vertex_normals[bi:bi+1]
+                        else output_rows(vertex_normals[bi:bi+1])
                     ),
                     return_weights=False,
                 )
@@ -509,6 +524,7 @@ class RSSvNextSkinCoupler(nn.Module):
                 joint_xyz=source_joint_xyz,
                 joint_parents=source_joint_parents,
                 geodesic_workspace=geodesic_workspace,
+                **({} if output_vertex_ids is None else {"output_vertex_ids":output_vertex_ids}),
             )
             # Source KL is measured on the continuous distribution before
             # sparse hard export. Never calculate KL on a hard zero-influence
@@ -929,6 +945,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
         )
         self.register_buffer("_query_grid", self._make_query_grid(cfg.query_grid_side), persistent=False)
+        # Register before the first optimizer/checkpoint. Keep frozen until
+        # a stage-specific independently qualified appearance objective exists.
+        # At the end of construction to preserve legacy module initialization.
+        self.graphics_base_color = None
+        if cfg.surface_base_color_enabled:
+            from .surface_base_color_supervision_v1 import SurfaceBaseColorProjectionV1
+            self.graphics_base_color = SurfaceBaseColorProjectionV1(h)
+            self.graphics_base_color.requires_grad_(False)
+
 
     @staticmethod
     def _make_query_grid(side: int) -> Tensor:

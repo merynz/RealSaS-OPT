@@ -58,3 +58,32 @@ def test_chunk_policy_rejects_invalid(chunk):
 def test_oversized_actual_workload_is_not_admitted_by_claiming_sparse_weights():
     with pytest.raises(ValueError, match="CAPACITY_EXCEEDED"):
         plan_humanoid_skin_capacity_v2(vertex_count=70_000, joint_count=495)
+
+
+@pytest.mark.parametrize("v,j,output,pairs",[
+    (57484,742,6000,42653128),(36149,1207,6000,43631843),
+])
+def test_compact_native_output_does_not_forge_global_capacity_admission(v,j,output,pairs):
+    from models.rss_vnext.humanoid_skin_capacity_v1 import plan_native_student_skin_workload_v1
+    p=plan_native_student_skin_workload_v1(vertex_count=v,joint_count=j,
+        output_vertex_upper_bound=output,chain_count_upper_bound=j)
+    assert p.global_pairs==pairs
+    assert p.host_bone_geodesic_fp32_bytes==4*pairs
+    assert p.student_output_fp32_upper_bytes==4*output*j
+    assert p.student_three_output_tables_fp32_upper_bytes==12*output*j
+    assert p.one_device_distance_chunk_fp32_upper_bytes==512*j*4
+    assert p.global_capacity_state=="HOLD"
+    assert p.hold_reasons==("GLOBAL_VERTEX_JOINT_CAPACITY",)
+    assert not p.gpu_throughput_qualified and not p.training_admitted
+
+
+def test_native_student_static_bound_is_not_admission():
+    from models.rss_vnext.humanoid_skin_capacity_v1 import plan_native_student_skin_workload_v1
+    p=plan_native_student_skin_workload_v1(vertex_count=55794,joint_count=495,
+        output_vertex_upper_bound=10000,chain_count_upper_bound=32)
+    assert p.global_capacity_state=="STATIC_BOUND_ONLY"
+    assert p.chain_probability_fp32_upper_bytes==55794*32*4
+    assert not p.training_admitted
+    with pytest.raises(ValueError,match="WORKLOAD_DOMAIN"):
+        plan_native_student_skin_workload_v1(vertex_count=3,joint_count=2,
+            output_vertex_upper_bound=4,chain_count_upper_bound=2)

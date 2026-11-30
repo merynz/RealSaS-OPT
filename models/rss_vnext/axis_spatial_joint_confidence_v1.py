@@ -39,6 +39,7 @@ def source_spatial_joint_confidence_loss_v1(
     source_frame_independently_qualified: bool,
     max_query_points: int = 4096,
     confidence_threshold: float = .05,
+    coordinate_config=None,
 ) -> SourceSpatialJointConfidenceResultV1:
     """Differentiable expected-coordinate joint & parent offset supervision.
 
@@ -80,12 +81,17 @@ def source_spatial_joint_confidence_loss_v1(
     j = logits.shape[0]
     if any(int(par[i]) >= i for i in range(j)):
         raise ValueError("RSS_VNEXT_SOURCE_SPATIAL_JOINT_NONCAUSAL_PARENT")
-    if int((par == -1).sum()) != 1:
+    allow_forest=getattr(coordinate_config,"root_policy","SINGLE_ROOT_V6")=="NATIVE_FOREST_V1"
+    if not allow_forest and int((par == -1).sum()) != 1:
         raise ValueError("RSS_VNEXT_SOURCE_SPATIAL_JOINT_SINGLE_ROOT_REQUIRED")
-    coords = torch.linspace(
-        float(coord_min), float(coord_max), logits.shape[-1],
-        device=logits.device, dtype=logits.dtype,
-    )
+    if coordinate_config is not None:
+        if (coordinate_config.coord_min,coordinate_config.coord_max,coordinate_config.coord_bins)!=(
+                coord_min,coord_max,logits.shape[-1]):
+            raise ValueError("RSS_VNEXT_SOURCE_SPATIAL_JOINT_GRID_DRIFT")
+        coords=coordinate_config.coordinate_grid(device=logits.device,dtype=torch.float32)
+    else:
+        coords=torch.linspace(float(coord_min),float(coord_max),logits.shape[-1],
+                              device=logits.device,dtype=logits.dtype)
     source_joint_xyz = coords[true]                          # [J,3]
     predicted_joint_xyz = (
         torch.softmax(logits.float(), dim=-1)
@@ -94,7 +100,9 @@ def source_spatial_joint_confidence_loss_v1(
     # If the source asset uses a different normalization/center, the caller
     # must NOT set source_frame_independently_qualified. The range check
     # catches obvious datum mismatches, but cannot grant authority itself.
-    if bool((xyz[eligible].abs() > max(abs(coord_min),abs(coord_max)) * 1.25).any()):
+    # Tail pivot extent is not the canonical surface normalization range.
+    extent=1. if getattr(coordinate_config,"coordinate_policy","LINEAR_V6")=="CORE_TAIL_V1" else max(abs(coord_min),abs(coord_max))
+    if bool((xyz[eligible].abs() > extent * 1.25).any()):
         raise ValueError("RSS_VNEXT_SOURCE_SPATIAL_JOINT_FRAME_DRIFT")
     pos = xyz[eligible].detach()
     if len(pos) > max_query_points:

@@ -167,6 +167,14 @@ class SourceSDXLStageABOptimizerV2:
             str(k):MappingProxyType(dict(v))
             for k,v in trusted_source_registry.items()
         })
+        from .realsas_sdxl_mvadapter_pretrain_v1 import PRODUCT_BASE_REPO,PRODUCT_BASE_REVISION
+        self.product_appearance_backbone = getattr(unet,'_rss_vnext_pretrained_base_repo',None)==PRODUCT_BASE_REPO
+        if self.product_appearance_backbone:
+            if getattr(unet,'_rss_vnext_pretrained_base_revision',None)!=PRODUCT_BASE_REVISION:
+                raise ValueError('RSS_VNEXT_STAGE_AB_PRODUCT_BACKBONE_REVISION')
+            from .realsas_stageab_source_court_v2 import require_same_appearance_domain_v1
+            for row in self.trusted_source_registry.values():
+                require_same_appearance_domain_v1(row)
         self.source_registry_sha256=digest_stageab_registry_v2(
             trusted_source_registry
         )
@@ -332,6 +340,10 @@ class SourceSDXLStageABOptimizerV2:
             dataset_manifest_sha256=self.source_manifest_sha256,
             trusted_source_registry=self.trusted_source_registry,
         )
+        if self.product_appearance_backbone:
+            from .realsas_stageab_source_court_v2 import qualify_product_stageab_conditioning_v1
+            qualify_product_stageab_conditioning_v1(stage=self.stage,batch=batch,
+                receipt=self.trusted_source_registry[batch.source_render_qualification_key])
         self.unet.train()
         if self.conditioner is not None:self.conditioner.train()
         if self.alpha is not None:self.alpha.train()

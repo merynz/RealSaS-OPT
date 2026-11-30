@@ -6,6 +6,7 @@
 #include "rss_vnext_gpu_presentation_shader_v1.hpp"
 #include "rss_vnext_gpu_exterior_ink_shader_v1.hpp"
 #include "rss_vnext_gpu_texel_storage_v1.hpp"
+#include "rss_vnext_gpu_base_color_input_v1.hpp"
 #ifdef RSS_ENABLE_GL_COMPUTE
 #ifndef GL_GLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES 1
@@ -97,10 +98,10 @@ class Session {
     GLuint program_{},ink_program_{},ink_texture_{},ink_parents_{},published_rgba_{};
     std::size_t ink_capacity_{};
     std::uint32_t ink_width_{},ink_height_{};
-    std::array<GLuint,7> buffers_{};
-    std::array<std::size_t,7> capacities_{};
+    std::array<GLuint,8> buffers_{};
+    std::array<std::size_t,8> capacities_{};
     std::size_t max_block_{},static_bytes_{},dense_texel_bytes_{},resident_texel_bytes_{};
-    bool opaque_only_{true},order_enabled_{false};
+    bool opaque_only_{true},order_enabled_{false},base_color_{false};
     std::size_t order_fragments_{};
     std::vector<std::uint32_t> cached_face_fragments_;
     std::vector<std::uint8_t> cached_precedence_;
@@ -256,8 +257,9 @@ public:
     bool opaque_fast_path() const noexcept{return opaque_only_&&!order_enabled_;}
     bool explicit_order_enabled()const noexcept{return order_enabled_;}
     Session(const rss_uv_v1::Texture& texture,
-            const std::vector<std::array<std::uint32_t,3>>& faces):
-        faces_(faces),mesh_hash_(texture.mesh_hash){
+            const std::vector<std::array<std::uint32_t,3>>& faces,
+            const rss_gpu_base_color_v1::Input* base=nullptr):
+        base_color_(base!=nullptr),faces_(faces),mesh_hash_(texture.mesh_hash){
         if(faces.empty()||faces.size()>65536||texture.faces!=faces.size())
             throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
         GLint major=0,minor=0,bindings=0,compute_blocks=0,images=0;GLint64 block=0;
@@ -266,13 +268,53 @@ public:
         glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS,&compute_blocks);
         glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&block);
         glGetIntegerv(GL_MAX_COMPUTE_IMAGE_UNIFORMS,&images);
-        if(major<4||(major==4&&minor<3)||bindings<7||compute_blocks<7||images<3||block<1)
+        if(major<4||(major==4&&minor<3)||bindings<(base_color_?8:7)||compute_blocks<(base_color_?8:7)||images<3||block<1)
             throw std::runtime_error("RSS_GPU_GL43_CAPABILITY");
         max_block_=static_cast<std::size_t>(block);
         const auto* name=glGetString(GL_RENDERER);
         if(!name)throw std::runtime_error("RSS_GPU_GL_RENDERER");
         renderer=reinterpret_cast<const char*>(name);
         try{
+            if(base_color_){
+                rss_gpu_base_color_v1::validate(texture,*base);
+                opaque_only_=false;
+                std::vector<FaceMeta> metadata(faces.size());
+                std::size_t total_words=0;
+                for(const auto& entry:base->colors){
+                    const auto& p=entry.page;
+                    const auto offset=total_words;
+                    total_words+=3*std::size_t(p.width)*p.height;
+                    if(total_words>std::min(kTexBudget,max_block_)/4)
+                        throw std::runtime_error("RSS_GPU_BASE_COLOR_BUDGET");
+                    for(std::size_t f=0;f<p.face_uv.size();++f){
+                        auto& m=metadata[entry.first_global_face+f];
+                        m.page={static_cast<std::uint32_t>(offset),p.width,p.height,0};
+                        for(unsigned k=0;k<3;++k){
+                            m.vertex[k]=faces_[entry.first_global_face+f][k];
+                            m.uv[k]={p.face_uv[f][k][0],p.face_uv[f][k][1],0,0};
+                        }
+                    }
+                }
+                auto source=std::string(shader_source);
+                const auto version=source.find("#version 430 core\n");
+                if(version==std::string::npos)throw std::runtime_error("RSS_GPU_BASE_SHADER_VERSION");
+                source.insert(version+std::strlen("#version 430 core\n"),"#define RSS_BASE_COLOR 1\n");
+                program_=compile_program(source.c_str());
+                glGenBuffers(static_cast<GLsizei>(buffers_.size()),buffers_.data());
+                upload(1,metadata.data(),metadata.size()*sizeof(metadata[0]),GL_STATIC_DRAW);
+                dense_texel_bytes_=resident_texel_bytes_=total_words*4;
+                upload(2,nullptr,resident_texel_bytes_,GL_STATIC_DRAW);
+                std::size_t offset=0;
+                for(std::size_t i=0;i<base->colors.size();++i){
+                    const auto words=rss_gpu_base_color_v1::pack_page(base->colors[i],base->opacity[i]);
+                    glBufferSubData(GL_SHADER_STORAGE_BUFFER,static_cast<GLintptr>(offset*4),
+                        static_cast<GLsizeiptr>(words.size()*4),words.data());
+                    check_gl("base color page upload");offset+=words.size();
+                }
+                const std::uint32_t empty_order=0;
+                upload(6,&empty_order,sizeof(empty_order),GL_STATIC_DRAW);
+                static_bytes_=resident_texel_bytes_+metadata.size()*sizeof(metadata[0]);
+            }else{
             const auto plan=rss_uv_v1::plan_gpu_upload(texture,std::min(kTexBudget,max_block_));
             opaque_only_=plan.opaque;
             dense_texel_bytes_=plan.dense_words*4;
@@ -306,6 +348,7 @@ public:
             const std::uint32_t empty_order=0;
             upload(6,&empty_order,sizeof(empty_order),GL_STATIC_DRAW);
             static_bytes_=resident_texel_bytes_+metadata.size()*sizeof(metadata[0]);
+            }
         }catch(...){release();throw;}
     }
     Session(const Session&)=delete;
@@ -314,7 +357,9 @@ public:
     ResidentFrame dispatch_resident(
         const graphics_v1::State& graphics,const std::vector<rss_uv_v1::Projected>& pose,
         std::uint32_t width,std::uint32_t height,std::uint32_t view,
-        const rss_illustration_v1::Policy& policy,Metrics& metrics){
+        const rss_illustration_v1::Policy& policy,Metrics& metrics,
+        const rss_gpu_base_color_v1::base::PoseNormals* posed_normals=nullptr,
+        const rss_gpu_base_color_v1::shade::Policy* shading=nullptr){
         const auto start=Clock::now();
         published_=false;
         ++generation_;
@@ -323,6 +368,11 @@ public:
            !width||!height||width>2048||height>2048||pose.empty()||pose.size()>65536||
            (policy.samples_per_axis!=1&&policy.samples_per_axis!=2)||policy.exterior_ink_px>4)
             throw std::runtime_error("RSS_GPU_DISPLAY_DOMAIN");
+        if(base_color_ != (posed_normals!=nullptr&&shading!=nullptr) ||
+           (!base_color_&&(posed_normals||shading)) || (base_color_&&policy.preserve_virtual_source))
+            throw std::runtime_error("RSS_GPU_BASE_COLOR_MODE_BINDING");
+        std::vector<std::array<float,4>> normals;
+        if(base_color_)normals=rss_gpu_base_color_v1::normals(*posed_normals,faces_,pose.size(),*shading);
         const auto order_bytes=bind_precedence(graphics,view);
         const unsigned tx=(width+7)/8,ty=(height+7)/8;
         const std::size_t nt=static_cast<std::size_t>(tx)*ty;
@@ -382,8 +432,21 @@ public:
         glUseProgram(program_);
         uniform("width",width);uniform("height",height);uniform("tiles_x",tx);
         uniform("axis_samples",policy.samples_per_axis);
-        uniform("preserve_source",policy.preserve_virtual_source?1u:0u);
-        uniform("opaque_only",opaque_only_?1u:0u);
+        if(base_color_){
+            upload(7,normals.data(),normals.size()*sizeof(normals[0]),GL_DYNAMIC_DRAW);
+            const auto& p=*shading;
+            using M=rss_gpu_base_color_v1::shade::Mode;
+            uniform("shade_mode",p.mode==M::Flat?0u:p.mode==M::Cel?1u:2u);
+            uniform("shade_bands",p.bands);uniform("shade_two_sided",p.two_sided?1u:0u);
+            // Normalize in FP64 before float upload to avoid overflow.
+            const double ll=rss_gpu_base_color_v1::shade::length(p.light);
+            glUniform3f(glGetUniformLocation(program_,"shade_light"),
+                float(p.light[0]/ll),float(p.light[1]/ll),float(p.light[2]/ll));
+            glUniform1f(glGetUniformLocation(program_,"shade_ambient"),float(p.ambient));
+        }else{
+            uniform("preserve_source",policy.preserve_virtual_source?1u:0u);
+            uniform("opaque_only",opaque_only_?1u:0u);
+        }
         uniform("order_enabled",order_enabled_?1u:0u);
         uniform("order_face_count",static_cast<unsigned>(faces_.size()));
         uniform("order_stride",static_cast<unsigned>((order_fragments_+31)/32));
@@ -407,6 +470,7 @@ public:
                  positions_.size()*sizeof(positions_[0])+ranges.size()*sizeof(ranges[0])+
                  indices.size()*4+pixels*5+sizeof(status),sizeof(status),
                  positions_.size()*sizeof(positions_[0]),order_bytes,capacities_[6],dense_texel_bytes_,resident_texel_bytes_};
+        if(base_color_)metrics.dynamic_bytes+=normals.size()*sizeof(normals[0]);
         if(policy.exterior_ink_px)metrics.dynamic_bytes+=pixels*8+4;
         published_rgba_=policy.exterior_ink_px?ink_texture_:images_[0];
         published_=true;

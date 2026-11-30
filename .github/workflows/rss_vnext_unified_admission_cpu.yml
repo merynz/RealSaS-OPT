@@ -1,0 +1,67 @@
+name: First97 unified admission CPU regression
+on:
+  pull_request:
+    branches: [rss-vnext-p0-closure]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: first97-unified-admission-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    if: github.head_ref == 'rss-vnext-unified-training-admission'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install pytest numpy scipy pillow safetensors trimesh rtree
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Verify exact head and syntax
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          python -m compileall -q tools/truth_foundry models/rss_vnext
+      - name: First97 source contracts and recovery
+        run: |
+          python -m pytest -q \
+            tests/truth_foundry/test_first97_source_color_material_policy_v1.py \
+            tests/truth_foundry/test_first97_direct_surface_color_candidate_v1.py \
+            tests/truth_foundry/test_first97_base_color_surface_candidate_v1.py \
+            tests/truth_foundry/test_first97_appearance_batch_v1.py \
+            tests/truth_foundry/test_first97_stage_a_source_camera_v1.py
+      - name: Unified checkpoint and structural training regression
+        if: success() || failure()
+        run: |
+          python -m pytest -q \
+            tests/models/test_rss_vnext_unified_fork_config_v1.py \
+            tests/models/test_rss_vnext_base_color_registration_v1.py \
+            tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py \
+            tests/models/test_rss_vnext_surface_base_color_supervision_v1.py \
+            tests/models/test_rss_vnext_axis_numeric_config_v1.py \
+            tests/models/test_rss_vnext_axis_coordinate_refinement_v1.py \
+            tests/models/test_rss_vnext_axis_coordinate_refinement_head_v1.py \
+            tests/models/test_rss_vnext_axis_refined_sequence_v1.py \
+            tests/models/test_rss_vnext_native_rig_teacher_materialization_v1.py \
+            tests/models/test_rss_vnext_native_structural_packet_binding_v1.py \
+            tests/models/test_rss_vnext_native_r3_skin_field_v1.py \
+            tests/models/test_rss_vnext_native_csr_skin_rows_v1.py \
+            tests/models/test_rss_vnext_host_geodesic_workspace_v1.py \
+            tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py \
+            tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py \
+            tests/models/test_rss_vnext_native_stageab_batch_binding_v1.py \
+            tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py \
+            tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py \
+            tests/models/test_rss_vnext_product_seeded_training_route_v1.py \
+            tests/models/test_rss_vnext_real_pilot_structural_launcher_v1.py

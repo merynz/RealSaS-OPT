@@ -1,0 +1,55 @@
+name: Hat B appearance CPU court
+on:
+  push:
+    branches: [rss-vnext-appearance-closure-b]
+    paths:
+      - '.github/workflows/rss_vnext_hat_b_appearance_cpu.yml'
+      - 'runtime/realsas_cpp/src/rss_vnext_base_color_*.hpp'
+      - 'runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp'
+      - 'runtime/realsas_cpp/tests/rss_vnext_base_color_*'
+      - 'compiler/rss_vnext/workers/rss_vnext_base_color_*.py'
+      - 'tests/compiler/test_rss_vnext_base_color_*.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hat-b-appearance-cpu-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cpu:
+    if: github.ref == 'refs/heads/rss-vnext-appearance-closure-b'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Dependencies
+        run: |
+          required=(cmake g++ libarchive-dev libpng-dev zlib1g-dev)
+          missing=()
+          for package in "${required[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            sudo apt-get -o Acquire::Retries=2 update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
+          python -m pip install numpy scipy pytest pillow
+      - name: Exact head
+        run: git rev-parse HEAD
+      - name: Compiler sidecar and native bytes
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q tests/compiler/test_rss_vnext_base_color_uv_bake_v1.py tests/compiler/test_rss_vnext_base_color_native_transport_v1.py
+      - name: Build reference runtime
+        run: |
+          cmake -S runtime/realsas_cpp -B build/hat-b -DCMAKE_BUILD_TYPE=Release -DREALSAS_BUILD_TESTS=ON
+          cmake --build build/hat-b --parallel 2
+      - name: Native and legacy regression
+        env:
+          PYTHONPATH: .
+        run: ctest --test-dir build/hat-b --output-on-failure

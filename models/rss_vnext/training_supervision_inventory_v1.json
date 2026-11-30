@@ -938,6 +938,13 @@
       "connection": "Source RGB alone does not supervise density/alpha/hidden appearance; ray renderer couples density and semantic Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate."
     },
     {
+      "module": "graphics_base_color",
+      "output": "Optional straight linear RGB at canonical surface addresses sampled from the same shared H(x); not beauty, opacity or coverage",
+      "losses": "BaseColorPhaseV1 / surface_base_color_loss_v1; opt-in weighted qualified native base color in C_SLRM and E_STRUCTURAL",
+      "state": "OPTIONAL_SOURCE_QUALIFIED_ROUTE_NO_REAL_CORPUS_VERIFIED",
+      "connection": "Registered frozen before optimizer; enabled only by explicit stage ownership and independently qualified source address, rights, frame, observation and generation checkpoint lineage. Missing target contributes no color loss. No real corpus admission or GPU verification claimed."
+    },
+    {
       "module": "graphics_material_opacity",
       "output": "Optional separate surface material opacity logit at shared H(x), not volumetric density or silhouette coverage",
       "losses": "product_mstar_pose_raster_loss / material_hits: intrinsic RGB, opacity BCE, independently rendered complete ordered source-hit composite RGB and alpha; opt-in qualified student layered pose RGB/alpha/edge composite",

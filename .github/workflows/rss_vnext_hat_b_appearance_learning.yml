@@ -1,0 +1,58 @@
+name: Hat B appearance learning court
+on:
+  push:
+    branches: [rss-vnext-appearance-closure-b]
+    paths:
+      - '.github/workflows/rss_vnext_hat_b_appearance_learning.yml'
+      - 'models/rss_vnext/surface_base_color_supervision_v1.py'
+      - 'models/rss_vnext/surface_base_color_phase_v1.py'
+      - 'models/rss_vnext/realsas_slrm_training_driver_v1.py'
+      - 'models/rss_vnext/product_real_pilot_slrm_launcher_v1.py'
+      - 'models/rss_vnext/product_seeded_phase_ownership_v1.py'
+      - 'models/rss_vnext/product_real_pilot_structural_launcher_v1.py'
+      - 'tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py'
+      - 'tests/models/test_rss_vnext_product_seeded_training_route_v1.py'
+      - 'tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py'
+      - 'models/rss_vnext/native_base_color_materialized_binding_v1.py'
+      - 'models/rss_vnext/contracts.py'
+      - 'models/rss_vnext/unified_character_model.py'
+      - 'models/rss_vnext/inference_checkpoint_v1.py'
+      - 'models/rss_vnext/training_engine.py'
+      - 'models/rss_vnext/model_config_archive_v1.py'
+      - 'models/rss_vnext/inference_pipeline_v1.py'
+      - 'models/rss_vnext/realsas_sdxl_mvadapter_pretrain_v1.py'
+      - 'models/rss_vnext/realsas_stageab_source_court_v2.py'
+      - 'models/rss_vnext/product_native_stageab_batch_binding_v1.py'
+      - 'tests/models/test_rss_vnext_native_stageab_batch_binding_v1.py'
+      - 'models/rss_vnext/realsas_sdxl_mvadapter_stageab_trainer_v2.py'
+      - 'tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py'
+      - 'tests/models/test_rss_vnext_base_color_registration_v1.py'
+      - 'tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hat-b-appearance-learning-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cpu:
+    if: github.ref == 'refs/heads/rss-vnext-appearance-closure-b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install pytest numpy scipy pillow safetensors
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Exact head and checkpoint / teacher court
+        env:
+          PYTHONPATH: .
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: |
+          git rev-parse HEAD
+          python -m pytest -q tests/models/test_rss_vnext_base_color_registration_v1.py tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py tests/models/test_rss_vnext_surface_base_color_supervision_v1.py tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py tests/models/test_rss_vnext_native_stageab_batch_binding_v1.py tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py tests/models/test_rss_vnext_product_seeded_training_route_v1.py tests/models/test_rss_vnext_real_pilot_structural_launcher_v1.py

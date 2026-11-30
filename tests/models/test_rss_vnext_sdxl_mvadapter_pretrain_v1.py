@@ -251,3 +251,32 @@ def test_official_trained_mv_attention_replay_is_not_silent_non_strict(tmp_path)
         m.verify_official_mvadapter_weight_transfer_v2(
             pipe=pipe,checkpoint_file=missing,
         )
+
+
+def test_new_product_selects_only_pinned_animagine(tmp_path):
+    from dataclasses import asdict
+    legacy, _, _, _ = _fixture(tmp_path)
+    fields = asdict(legacy)
+    for name in ("base_repo","base_revision","base_license"):
+        fields.pop(name)
+    selected=m.select_product_pretrained_pin_v1(**fields)
+    assert selected.base_repo==m.PRODUCT_BASE_REPO
+    assert selected.base_revision==m.PRODUCT_BASE_REVISION
+    assert m.verify_strong_pretrained_snapshots_v1(selected)["base_repo"]==m.PRODUCT_BASE_REPO
+    with pytest.raises(ValueError,match="SOURCE_OR_LICENSE_PIN_INVALID"):
+        replace(selected,base_revision="a"*40).validate_metadata()
+    with pytest.raises(ValueError,match="PRODUCT_BACKBONE_OVERRIDE"):
+        m.select_product_pretrained_pin_v1(**fields,base_repo=m.BASE_REPO)
+
+
+def test_product_same_appearance_family():
+    from models.rss_vnext.realsas_stageab_source_court_v2 import require_same_appearance_domain_v1
+    for d in ("BEAUTY","FLAT_UNLIT","CEL_TOON"):
+        row=dict(appearance_input_domain=d,appearance_target_domain=d,
+            appearance_family_independently_verified=True,
+            appearance_family_receipt_sha256="a"*64)
+        require_same_appearance_domain_v1(row)
+        with pytest.raises(ValueError,match="APPEARANCE_FAMILY_HOLD"):
+            require_same_appearance_domain_v1(row|{"appearance_target_domain":"PBR_TO_ANIME"})
+        with pytest.raises(ValueError,match="APPEARANCE_FAMILY_HOLD"):
+            require_same_appearance_domain_v1(row|{"appearance_family_independently_verified":False})

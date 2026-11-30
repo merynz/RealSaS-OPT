@@ -9,6 +9,7 @@ no learned joint correspondence, no inferred legal DOF or control intent.
 import torch
 from torch import Tensor
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
+from .native_csr_skin_rows_v1 import NativeCSRSourceSkinRowsV1,native_skin_rows_v1
 
 SCHEMA="RSSvNext.NativeIndexedChainDeformation.v1"
 
@@ -69,7 +70,7 @@ def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int,*,al
 
 def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         tri:Tensor,bary:Tensor,mass:Tensor,dense:Tensor,skin:Tensor,
-        native_skin:Tensor,pivots:Tensor,parents:tuple[int,...],seed:int,allow_forest=False):
+        native_skin:Tensor|NativeCSRSourceSkinRowsV1,pivots:Tensor,parents:tuple[int,...],seed:int,allow_forest=False):
     """Chain KL at native barycentric addresses; LBS BEFORE interpolation."""
     with torch.autocast(device_type=xyz.device.type,enabled=False):
         groups=native_chain_groups_v1(parents,xyz.device,allow_forest=allow_forest)
@@ -82,7 +83,14 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         # Gather qualified triangle corners BEFORE any dtype conversion;
         # no full V x J copy merely for sampled chain supervision.
         p=observe(dense)
-        gt=observe(native_skin.detach()[None])
+        with torch.no_grad():
+            if isinstance(native_skin,NativeCSRSourceSkinRowsV1):
+                gt,known=native_skin.barycentric(tri,bary.to(native_skin.weights.dtype))
+                if not bool(known.all()):
+                    raise ValueError("RSS_VNEXT_NATIVE_CHAIN_UNSUPPORTED_TRIANGLE")
+                gt=gt[None].float()
+            else:
+                gt=observe(native_skin.detach()[None])
         k=int(groups.max())+1
         idx=groups.view(1,1,j).expand_as(p)
         pchain=p.new_zeros(1,p.shape[1],k).scatter_add_(2,idx,p)
@@ -95,9 +103,19 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         inverse=inverse.reshape_as(tri)
         m=native_rotation_probes_v1(pivots,parents,seed,allow_forest=allow_forest)
         x=xyz.detach().float()[:,ids]
-        pred=posed_lbs_from_joint_matrices(x,skin[:,ids].float(),m)
-        with torch.no_grad():
-            truth=posed_lbs_from_joint_matrices(x,native_skin.detach()[None,ids].float(),m)
+        # Bound each source gather AND its paired student LBS workspace.
+        # Concatenate only posed XYZ; do not retain a full source V x J tensor.
+        chunk=max(1,4_000_000//j)
+        pred_parts=[]; truth_parts=[]
+        for start in range(0,len(ids),chunk):
+            subset=ids[start:start+chunk]
+            points=x[:,start:start+chunk]
+            pred_parts.append(posed_lbs_from_joint_matrices(points,skin[:,subset].float(),m))
+            with torch.no_grad():
+                weights=native_skin_rows_v1(native_skin,subset).detach()[None].float()
+                truth_parts.append(posed_lbs_from_joint_matrices(points,weights,m))
+        pred=torch.cat(pred_parts,dim=2)
+        truth=torch.cat(truth_parts,dim=2)
         error=pred-truth
         samples=sum(error[:,:,inverse[:,i]]*bary[None,None,:,i,None] for i in range(3))
         scale=(xyz.detach().float().amax(1)-xyz.detach().float().amin(1)).norm().clamp_min(1.e-6)

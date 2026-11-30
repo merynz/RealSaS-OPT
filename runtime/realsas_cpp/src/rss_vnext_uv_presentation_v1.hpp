@@ -659,12 +659,13 @@ inline Color sample_texture(const Texture& tex,std::uint32_t face,
 // MUST be affine, never perspective-correct 1/z. The latter moves UV colors
 // across the mesh when joints change camera depth and breaks source pixel
 // correspondence. Different poses can change physical first-hit ordering.
-inline PixelImage render(const graphics_v1::State& graphics,const Texture& texture,
+template<class SampleColor,class EncodeRGB>
+inline PixelImage render_with_color_policy_v1(const graphics_v1::State& graphics,const Texture& texture,
                          const std::vector<std::array<std::uint32_t,3>>& faces,
                          const std::vector<Projected>& posed_vertices,
                          std::uint32_t width,std::uint32_t height,
-                         std::uint32_t view,int original_view_hint,
-                         int presentation_role_filter=-1,bool resolve_virtual_source=false){
+                         std::uint32_t view,int presentation_role_filter,
+                         SampleColor sample_color,EncodeRGB encode_rgb){
     if(
         texture.mesh_hash!=graphics.canonical_mesh_binding_hash
         ||texture.faces!=faces.size()
@@ -724,7 +725,7 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
             const double depth=w0*a.z+w1*b.z+w2*c.z;
             if(!(depth>0.)||!std::isfinite(depth))
                 throw std::runtime_error("RSS_UV_NATIVE_ORTHOGRAPHIC_DEPTH_DOMAIN");
-            const auto color=sample_texture(texture,f,bary,original_view_hint,resolve_virtual_source);
+            const auto color=sample_color(f,bary);
             // Missing RGB != alpha=0. Retain the triangle as an unresolved
             // occluder; a known transparent texel still contributes no hit.
             if(color.authority!=0 && color.rgba[3]<=1e-12)continue;
@@ -761,7 +762,7 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
             const auto& rgba=layer.color.rgba;
             if(selected && rgba[3]>1e-12){
                 for(unsigned ch=0;ch<3;++ch)
-                    output.rgba[4*pixel+ch]=q8((rgba[ch]*rgba[3])/rgba[3]);
+                    output.rgba[4*pixel+ch]=encode_rgb((rgba[ch]*rgba[3])/rgba[3]);
                 output.rgba[4*pixel+3]=q8(rgba[3]);
                 output.front_face[pixel]=static_cast<std::int32_t>(layer.face);
                 output.color_authority[pixel]=layer.color.authority;
@@ -819,9 +820,26 @@ inline PixelImage render(const graphics_v1::State& graphics,const Texture& textu
             ++output.uncolored_pixels;
         if(accum[3]>1e-12)
             for(int ch=0;ch<3;++ch)
-                output.rgba[4*pixel+ch]=q8(accum[ch]/accum[3]);
+                output.rgba[4*pixel+ch]=encode_rgb(accum[ch]/accum[3]);
         output.rgba[4*pixel+3]=q8(accum[3]);
     }
     return output;
+}
+// Original API and legacy quantization remain unchanged. The opt-in base-color
+// path supplies separate linear fragments and encodes only after composition.
+inline PixelImage render(const graphics_v1::State& graphics,const Texture& texture,
+                         const std::vector<std::array<std::uint32_t,3>>& faces,
+                         const std::vector<Projected>& posed_vertices,
+                         std::uint32_t width,std::uint32_t height,
+                         std::uint32_t view,int original_view_hint,
+                         int presentation_role_filter=-1,bool resolve_virtual_source=false){
+    const auto sample=[&](std::uint32_t f,const std::array<double,3>& bary){
+        return sample_texture(texture,f,bary,original_view_hint,resolve_virtual_source);
+    };
+    const auto q8=[](double x)->std::uint8_t{
+        return static_cast<std::uint8_t>(std::floor(std::max(0.,std::min(1.,x))*255.+.5));
+    };
+    return render_with_color_policy_v1(graphics,texture,faces,posed_vertices,width,height,view,
+        presentation_role_filter,sample,q8);
 }
 } // namespace realsas::rss_uv_v1

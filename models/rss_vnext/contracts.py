@@ -222,7 +222,7 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
-        if self.axis_coordinate_policy not in ("LINEAR_V6","CORE_TAIL_V1"):
+        if self.axis_coordinate_policy not in ("LINEAR_V6","CORE_TAIL_V1","CORE_TAIL_REFINED_V1"):
             raise ValueError("RSS_VNEXT_AXIS_COORDINATE_POLICY_INVALID")
         if self.axis_root_policy not in ("SINGLE_ROOT_V6","NATIVE_FOREST_V1"):
             raise ValueError("RSS_VNEXT_AXIS_ROOT_POLICY_INVALID")
@@ -291,7 +291,7 @@ class RSSvNextConfig:
         for level in self.skin_fsq_levels:
             vocab *= level
         coordinate_kwargs={}
-        if self.axis_coordinate_policy=="CORE_TAIL_V1":
+        if self.axis_coordinate_policy in ("CORE_TAIL_V1","CORE_TAIL_REFINED_V1"):
             from models.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
             lattice=RigCoordinateLatticeV1()
             coordinate_kwargs=dict(coord_bins=lattice.bins,coord_min=-lattice.extent,coord_max=lattice.extent)

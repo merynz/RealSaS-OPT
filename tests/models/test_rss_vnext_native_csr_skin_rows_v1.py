@@ -29,3 +29,20 @@ def test_receipt_and_bad_permutation():
         replace(s,axis_native_nodes=torch.tensor([10,20,40])).validate()
     with pytest.raises(ValueError,match="SUPPORT"):
         replace(s,support=torch.ones(4,dtype=torch.bool)).validate()
+
+
+def test_large_native_source_csr_remains_queryable_above_dense_student_limit():
+    from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    v,j=57484,1207
+    # All vertices have one exact native influence; no V x J allocation.
+    src=NativeCSRSourceSkinRowsV1(torch.arange(v+1),torch.arange(v)%j,
+        torch.ones(v),torch.ones(v,dtype=torch.bool),
+        torch.arange(j),torch.arange(j).flip(0)).validate()
+    with pytest.raises(ValueError,match="PAIR_CAPACITY_EXCEEDED"):
+        qualify_humanoid_skin_capacity_v1(vertex_count=v,joint_count=j)
+    rows=torch.tensor([0,17,57483,17])
+    x,known=src.dense_rows(rows)
+    assert x.shape==(4,j) and known.all()
+    assert torch.equal(x.argmax(-1),j-1-rows%j)
+    with pytest.raises(ValueError,match="QUERY_BUDGET"):
+        src.dense_rows(torch.arange(4_000_000//j+1))

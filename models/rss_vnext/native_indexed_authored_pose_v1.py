@@ -7,9 +7,11 @@ import torch
 from torch import Tensor
 from .native_face_layer_truth_v1 import tensor_sha256_v1
 from .animation_ready_mesh import posed_lbs_from_joint_matrices
+from .native_csr_skin_rows_v1 import NativeCSRSourceSkinRowsV1,native_skin_identity_v1
 
 SCHEMA="RealSaS.RSSvNext.NativeIndexedAuthoredPose.v1"
 ADMISSION="QUALIFIED_NATIVE_INDEXED_AUTHORED_LBS_POSE"
+CSR_SCHEMA="RealSaS.RSSvNext.NativeIndexedAuthoredPoseCSR.v1"
 
 @dataclass(frozen=True)
 class NativeIndexedAuthoredPoseV1:
@@ -35,12 +37,13 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
         or any(not t.is_floating_point() or not bool(torch.isfinite(t).all()) for t in (m,y))
         or type(step) is not int or step<0):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_DOMAIN")
+    csr=isinstance(native_skin,NativeCSRSourceSkinRowsV1)
     expected={
-        "schema":SCHEMA,"admission_status":ADMISSION,
+        "schema":CSR_SCHEMA if csr else SCHEMA,"admission_status":ADMISSION,
         "dataset_manifest_sha256":manifest,"source_qualification_key":source_key,
         "source_asset_sha256":witness.source_asset_sha256,
         "native_face_witness_sha256":witness.receipt_sha256(),
-        "native_skin_sha256":tensor_sha256_v1(native_skin),
+        "native_skin_sha256":native_skin_identity_v1(native_skin),
         "axis_teacher_sequence_sha256":axis_sequence_sha256,
         "native_skin_joint_order_sha256":native_joint_order_sha256,
         "source_matrices_sha256":tensor_sha256_v1(m),
@@ -51,7 +54,7 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
         "masked_vertices_lbs_comparable":True,
         "source_pose_loss_only":True,"rights_source_qualified":True,
     }
-    row=registry.get(source_key+":native_authored_pose")
+    row=registry.get(source_key+(":native_authored_pose_csr" if csr else ":native_authored_pose"))
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_RECEIPT_DRIFT")
     # Bound pose workspace; apply LBS at triangle corners BEFORE interpolation.
@@ -80,7 +83,10 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
             from .axis_rollout_pose_fk_v1 import replay_rotation_actions_on_student_v1
             actions=replay_rotation_actions_on_student_v1(
                 actions[0],source_pivots,student_pivots,parents)[None]
-        pred=posed_lbs_from_joint_matrices(x,student_skin[:,ids].float(),actions)
+        chunk=max(1,4_000_000//j)
+        pred=torch.cat([posed_lbs_from_joint_matrices(x[:,start:start+chunk],
+            student_skin[:,ids[start:start+chunk]].float(),actions)
+            for start in range(0,len(ids),chunk)],dim=2)
         target=y[0,chosen[:,None],ids[None,:]].detach().float()[None]
         delta=pred-target
         samples=sum(delta[:,:,inverse[:,k]]*bary[None,None,:,k,None].detach().float()

@@ -47,3 +47,41 @@ def decompose_native_affine_v1(world):
         max_relative_reconstruction_error=float(err.max()) if len(err) else None,
         teacher_admission=False,model_batch_bound=False,affine_execution_qualified=False)
     return arrays,report
+
+
+def inspect_verified_rig_v1(rig_folder,*,expected_report_sha256,expected_native_receipt_sha256):
+    """Verify the original rig archive before deriving loss-only frame evidence."""
+    import json
+    from pathlib import Path
+    from .native_teacher_replay_v3 import need,sha
+    folder=Path(rig_folder)
+    report_path=folder/"REPORT.json"
+    archive=folder/"NATIVE_RIG_TARGETS.npz"
+    need(sha(report_path)==expected_report_sha256,"NATIVE_AFFINE_RIG_REPORT_DRIFT")
+    report=json.loads(report_path.read_text())
+    need(report["native_receipt_sha256"]==expected_native_receipt_sha256
+        and report["targets_sha256"]==sha(archive)
+        and report["teacher_admission"] is False and report["model_batch_bound"] is False,
+        "NATIVE_AFFINE_RIG_LINEAGE")
+    with np.load(archive,allow_pickle=False) as z:
+        nodes=z["native_node_ids"]
+        world=z["joint_world_canonical"]
+        legacy=z["joint_rotation_numeric_valid"]
+        local=z["joint_local_gltf"]
+        parents=z["parent_joint_index"]
+    need(nodes.shape==parents.shape==legacy.shape==(len(world),)
+         and len(np.unique(nodes))==len(nodes) and legacy.dtype==np.bool_
+         and local.shape==world.shape,"NATIVE_AFFINE_RIG_ADDRESS")
+    arrays,evidence=decompose_native_affine_v1(world)
+    # Preserve native addresses and original world/local matrices. No new
+    # FRAME supervision mask or altered inverse-bind can be issued here.
+    arrays.update(native_node_ids=nodes,parent_joint_index=parents,
+                  joint_world_canonical=world,joint_local_gltf=local,
+                  legacy_rotation_numeric_valid=legacy)
+    evidence.update(native_receipt_sha256=expected_native_receipt_sha256,
+                    rig_report_sha256=expected_report_sha256,
+                    rig_archive_sha256=report["targets_sha256"],
+                    legacy_invalid_frames=int((~legacy).sum()),
+                    recovered_affine_numeric_frames=int((~legacy&arrays["affine_numeric_valid"]).sum()),
+                    recovered_frame_supervision=0)
+    return arrays,evidence

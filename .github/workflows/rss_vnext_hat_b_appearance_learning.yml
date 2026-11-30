@@ -10,6 +10,12 @@ on:
       - 'models/rss_vnext/unified_character_model.py'
       - 'models/rss_vnext/inference_checkpoint_v1.py'
       - 'models/rss_vnext/training_engine.py'
+      - 'models/rss_vnext/model_config_archive_v1.py'
+      - 'models/rss_vnext/inference_pipeline_v1.py'
+      - 'models/rss_vnext/realsas_sdxl_mvadapter_pretrain_v1.py'
+      - 'models/rss_vnext/realsas_stageab_source_court_v2.py'
+      - 'models/rss_vnext/realsas_sdxl_mvadapter_stageab_trainer_v2.py'
+      - 'tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py'
       - 'tests/models/test_rss_vnext_base_color_registration_v1.py'
       - 'tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py'
   workflow_dispatch:
@@ -30,7 +36,7 @@ jobs:
           python-version: '3.11'
       - name: Install CPU dependencies
         run: |
-          python -m pip install pytest numpy scipy pillow
+          python -m pip install pytest numpy scipy pillow safetensors
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Exact head and checkpoint / teacher court
         env:
@@ -39,4 +45,4 @@ jobs:
           MKL_NUM_THREADS: '2'
         run: |
           git rev-parse HEAD
-          python -m pytest -q tests/models/test_rss_vnext_base_color_registration_v1.py tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py tests/models/test_rss_vnext_surface_base_color_supervision_v1.py tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py
+          python -m pytest -q tests/models/test_rss_vnext_base_color_registration_v1.py tests/models/test_rss_vnext_native_base_color_materialized_binding_v1.py tests/models/test_rss_vnext_surface_base_color_supervision_v1.py tests/models/test_rss_vnext_inference_checkpoint_bridge_v1.py tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py

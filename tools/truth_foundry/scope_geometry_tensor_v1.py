@@ -49,6 +49,13 @@ def paired_sat_tensor_v1(triangles_a, triangles_b, *, tolerance=1e-9,
             or type(batch_size) is not int or batch_size < 1):
         raise ValueError('SAT_INPUT_DOMAIN')
     torch,dev = _device(device)
+    # Zero tolerance is a compiler-reference decision, not a floating point
+    # equivalence claim across architectures. Use the exact same scalar
+    # predicate for this explicit policy; positive tolerance stays on tensor.
+    if tolerance == 0.0:
+        from compiler.realsas_compiler_core.dynamic_geometry_integrity_v2 import triangles_intersect_sat
+        return np.asarray([triangles_intersect_sat(x,y,tolerance=0.0)
+                           for x,y in zip(a,b)],dtype=bool)
     result = np.empty(len(a), bool)
     cross = lambda x,y: torch.linalg.cross(x,y,dim=-1)
     with torch.inference_mode():

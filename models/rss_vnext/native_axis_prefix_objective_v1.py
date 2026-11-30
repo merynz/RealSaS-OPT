@@ -60,7 +60,8 @@ def validate_native_axis_prefix_teacher_v1(
     roles=seq.pointer_b[0,joint]
     parents=seq.pointer_a[0,joint]
     if (not joint.any() or int(parents[0])!=-1
-        or bool((parents[1:]<0).any())
+        or (model.axis.config.root_policy!="NATIVE_FOREST_V1" and bool((parents[1:]<0).any()))
+        or any(int(p)<-1 or int(p)>=i for i,p in enumerate(parents))
         or bool((seq.skin_code_ids[0,kinds==int(K.SKIN_CODE)]!=0).any())):
         raise ValueError("NATIVE_AXIS_PREFIX_SCAFFOLD")
     expected=dict(
@@ -94,7 +95,8 @@ def validate_native_axis_prefix_teacher_v1(
             raise ValueError("NATIVE_AXIS_PREFIX_ROLE_RECEIPT")
         from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
         source_body_path_mask_v2(joint_parents=parents,joint_roles=roles,
-            role_parents=model.cfg.humanoid_body_template_parents)
+            role_parents=model.cfg.humanoid_body_template_parents,
+            allow_forest=model.axis.config.root_policy=="NATIVE_FOREST_V1")
     elif bool((roles>=0).any()):
         raise ValueError("NATIVE_AXIS_PREFIX_UNQUALIFIED_ROLES")
     return row, roles_qualified

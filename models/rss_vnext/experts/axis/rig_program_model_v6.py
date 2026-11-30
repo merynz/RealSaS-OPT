@@ -97,8 +97,11 @@ class AXISRigProgramConfigV6:
     skin_vocab_size: int = 625
     dropout: float = 0.0
     coordinate_policy: str = "LINEAR_V6"
+    root_policy: str = "SINGLE_ROOT_V6"
 
     def __post_init__(self):
+        if self.root_policy not in ("SINGLE_ROOT_V6","NATIVE_FOREST_V1"):
+            raise ValueError("AXIS_ROOT_POLICY_UNKNOWN")
         if self.coordinate_policy == "CORE_TAIL_V1":
             from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
             lattice=RigCoordinateLatticeV1()
@@ -162,6 +165,8 @@ class AXISRigProgramConfigV6:
         }
         if self.coordinate_policy!="LINEAR_V6":
             result["coordinate_policy"]=self.coordinate_policy
+        if self.root_policy!="SINGLE_ROOT_V6":
+            result["root_policy"]=self.root_policy
         return result
 
     @classmethod
@@ -695,7 +700,7 @@ class AXISRigProgramModelV6(nn.Module):
                         # root. Detached props use typed ATTACHMENT/ANCHOR
                         # evidence; a second deform root is not an implied
                         # socket and would break single-humanoid MIRA geodesics.
-                        allow_null=not bool(required_body_joints or body_role_count),
+                        allow_null=(self.config.root_policy=="NATIVE_FOREST_V1" or not bool(required_body_joints or body_role_count)),
                     )
                 if body_role_count:
                     # A role ordinal is not a physical joint index. Role names
@@ -718,7 +723,7 @@ class AXISRigProgramModelV6(nn.Module):
                             role_parents=dynamic_body_role_parents,
                             joint_parents=tuple(e.pointer_a for e in prior),
                             joint_roles=tuple(e.pointer_b for e in prior),
-                            new_parent=pa,
+                            new_parent=pa,allow_forest=self.config.root_policy=="NATIVE_FOREST_V1",
                         )
                     else:
                         roles=tuple(role for role in range(body_role_count)

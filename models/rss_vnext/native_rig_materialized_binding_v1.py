@@ -59,7 +59,7 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         or n>cfg.max_pointer_entities
         or 8+n*(2+model.cfg.skin_tokens_per_joint)>cfg.max_sequence_length
         or parents.shape!=(n,) or parents.dtype.kind!="i"
-        or parents[0]!=-1 or any(not 0<=p<i for i,p in enumerate(parents[1:],1))
+        or parents[0]!=-1 or any(not (-1 if cfg.root_policy=="NATIVE_FOREST_V1" else 0)<=p<i for i,p in enumerate(parents[1:],1))
         or xyz.shape!=(n,3) or not np.isfinite(xyz).all()
         or frames.shape!=(n,6) or not np.isfinite(frames).all()
         or valid.shape!=(n,) or valid.dtype!=np.bool_ or not valid.all()
@@ -85,7 +85,8 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
         source_body_path_mask_v2(joint_parents=torch.from_numpy(parents.astype(np.int64)),
             joint_roles=torch.from_numpy(roles.astype(np.int64)),
-            role_parents=model.cfg.humanoid_body_template_parents)
+            role_parents=model.cfg.humanoid_body_template_parents,
+            allow_forest=cfg.root_policy=="NATIVE_FOREST_V1")
     else:
         # Unknown, not a reviewed non-role label. The objective must not
         # enable role CE for this scaffold.

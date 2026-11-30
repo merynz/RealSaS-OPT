@@ -64,7 +64,7 @@ def replay_native_archive_v1(native, rig, surface):
         expected.append(joint_lookup.get(p,-1))
     require(np.array_equal(a['parent_joint_index'],expected) and np.array_equal(a['joint_local_gltf'],g['local_gltf'][ix]) and np.array_equal(a['joint_world_gltf'],g['world_gltf'][ix]),'JOINT_ADDRESS_DRIFT')
     jw=t@g['source_to_reference']@g['world_gltf'][ix]
-    require(np.allclose(a['joint_world_canonical'],jw,atol=1e-9,rtol=1e-9) and np.allclose(a['joint_xyz'],jw[:,:3,3],atol=2e-6,rtol=0) and not a['joint_role_teacher_mask'].any(),'JOINT_VALUE_DRIFT')
+    require(np.allclose(a['joint_world_canonical'],jw,atol=1e-9,rtol=1e-9) and np.array_equal(a['joint_xyz'],jw[:,:3,3].astype(np.float32)) and not a['joint_role_teacher_mask'].any(),'JOINT_VALUE_DRIFT')
     # Independent polar witness: R must be proper, orthonormal and
     # R^T A symmetric positive definite for each valid native frame.
     m=jw[:,:3,:3];sv=np.linalg.svd(m,compute_uv=False)
@@ -82,17 +82,27 @@ def replay_native_archive_v1(native, rig, surface):
                 and (np.linalg.eigvalsh((polar+polar.transpose(0,2,1))*.5).min(1)>0).all(),
                 'JOINT_FRAME_POLAR_DRIFT')
     palette=b['native_palette_nodes'];require(set(map(int,palette))==set(map(int,node)),'PALETTE_RIG_MISMATCH')
-    palette_ix={int(n):i for i,n in enumerate(palette)}; local=np.full(len(g['vertices_reference_yup']),-1,np.int64);local[used]=np.arange(len(used)); expected_skin=np.zeros((len(used),len(palette)),np.float64)
-    for addr in addresses:
-        if addr.get('skin') in (None,-1):continue
-        prefix=addr['prefix']; start=addr['vertex_start'];count=addr['vertex_count']; dest=local[start:start+count]; keep=dest>=0
-        j=s[prefix+'_joint_native_nodes'][keep];w=s[prefix+'_weight_normalized'][keep]; valid=w>0; rows=np.broadcast_to(dest[keep,None],w.shape)
-        cols=np.array([palette_ix[int(n)] for n in j[valid]],np.int64);np.add.at(expected_skin,(rows[valid],cols),w[valid])
-    support=np.isclose(expected_skin.sum(1),1,atol=1e-6,rtol=0)
-    require(np.array_equal(support,b['native_vertex_skin_numeric_known']) and np.array_equal(expected_skin.astype(np.float32),b['native_skin_palette_order']),'SKIN_REPLAY_DRIFT')
-    sample_support=(support[f[ids]] | (bary==0)).all(1)
-    require(np.array_equal(sample_support,b['skin_numeric_known']),'SKIN_SAMPLE_SUPPORT_DRIFT')
-    return dict(schema='BUSTED.IndependentNativeRigSurfaceReplay.v1',native_receipt_sha256=digest(native/'RECEIPT.json'),source_asset_sha256=receipt['source_sha256'],rig_report_sha256=digest(rig/'REPORT.json'),surface_report_sha256=digest(surface/'REPORT.json'),joints=len(node),vertices=len(v),faces=len(f),samples=len(ids),known_slr_samples=int(b['slr_numeric_known'].sum()),supported_vertices=int(support.sum()),supported_samples=int(sample_support.sum()),max_sample_xyz_error=float(np.abs(xyz-b['sample_xyz']).max()),max_joint_xyz_error=float(np.abs(a['joint_xyz']-jw[:,:3,3]).max()),max_skin_error=float(np.abs(expected_skin-b['native_skin_palette_order']).max()),rig_state='NUMERIC_REPLAY_PASS',numeric_replay_pass=True,canonical_semantic_frame_admission=False,role_supervision_admitted=False,teacher_admission=False,model_batch_bound=False)
+    if reports[-1].get('skin_state')=='DENSE_SKIN_RESOURCE_HOLD':
+        from .native_sparse_skin_truth_v1 import replay_sparse_skin_v1
+        sparse,stats=replay_sparse_skin_v1(g,s,addresses,b)
+        support=stats.pop("vertex_support")
+        sample_support=stats.pop("sample_support")
+        max_skin_error=stats["max_sample_weight_error"]
+        skin_storage="SPARSE_NATIVE_NUMERIC_REPLAY"
+    else:
+        palette_ix={int(n):i for i,n in enumerate(palette)}; local=np.full(len(g['vertices_reference_yup']),-1,np.int64);local[used]=np.arange(len(used)); expected_skin=np.zeros((len(used),len(palette)),np.float64)
+        for addr in addresses:
+            if addr.get('skin') in (None,-1):continue
+            prefix=addr['prefix']; start=addr['vertex_start'];count=addr['vertex_count']; dest=local[start:start+count]; keep=dest>=0
+            j=s[prefix+'_joint_native_nodes'][keep];w=s[prefix+'_weight_normalized'][keep]; valid=w>0; rows=np.broadcast_to(dest[keep,None],w.shape)
+            cols=np.array([palette_ix[int(n)] for n in j[valid]],np.int64);np.add.at(expected_skin,(rows[valid],cols),w[valid])
+        support=np.isclose(expected_skin.sum(1),1,atol=1e-6,rtol=0)
+        require(np.array_equal(support,b['native_vertex_skin_numeric_known']) and np.array_equal(expected_skin.astype(np.float32),b['native_skin_palette_order']),'SKIN_REPLAY_DRIFT')
+        sample_support=(support[f[ids]] | (bary==0)).all(1)
+        require(np.array_equal(sample_support,b['skin_numeric_known']),'SKIN_SAMPLE_SUPPORT_DRIFT')
+        max_skin_error=float(np.abs(expected_skin-b['native_skin_palette_order']).max())
+        skin_storage="DENSE_NATIVE_NUMERIC_REPLAY"
+    return dict(schema='BUSTED.IndependentNativeRigSurfaceReplay.v1',native_receipt_sha256=digest(native/'RECEIPT.json'),source_asset_sha256=receipt['source_sha256'],rig_report_sha256=digest(rig/'REPORT.json'),surface_report_sha256=digest(surface/'REPORT.json'),joints=len(node),vertices=len(v),faces=len(f),samples=len(ids),known_slr_samples=int(b['slr_numeric_known'].sum()),supported_vertices=int(support.sum()),supported_samples=int(sample_support.sum()),max_sample_xyz_error=float(np.abs(xyz-b['sample_xyz']).max()),max_joint_xyz_error=float(np.abs(a['joint_xyz']-jw[:,:3,3]).max()),max_skin_error=max_skin_error,skin_storage=skin_storage,rig_state='NUMERIC_REPLAY_PASS',numeric_replay_pass=True,canonical_semantic_frame_admission=False,role_supervision_admitted=False,teacher_admission=False,model_batch_bound=False)
 
 def classify_review_readiness_v1(*,numeric_replay,frame_review,rig_abi):
     """Report gates only; never mint a trusted trainer registry receipt.

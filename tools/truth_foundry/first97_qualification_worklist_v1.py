@@ -81,6 +81,19 @@ def surface_abi_preflight_v1(arrays):
         slr_supervision_admitted=False,skin_supervision_admitted=False)
 
 
+def qualification_state_v1(row):
+    families=row["families"]
+    if set(families)!=set(FAMILIES) or any(x["state"] not in (
+        "NUMERIC_BYTES_AND_FRAME_VERIFIED","NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE")
+        for x in families.values()):
+        return "FAMILY_HOLD"
+    if row.get("independent_native_replay",{}).get("numeric_replay_pass") is not True:
+        return "NATIVE_REPLAY_HOLD"
+    if families["surface"].get("surface_abi",{}).get("geometry_witness_state")!="NUMERIC_ABI_CANDIDATE":
+        return "SURFACE_ABI_HOLD"
+    return "REVIEW_REQUIRED"
+
+
 def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None):
     row=dict(scope=i["scope"],record_id=i["record_id"],source_id=i["source_id"],
         native_receipt_sha256=i["native_receipt_sha256"],source_asset_sha256=i["source_asset_sha256"],
@@ -154,7 +167,7 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None)
             row["independent_native_replay"]=dict(numeric_replay_pass=False,reason=str(exc))
     else:
         row["independent_native_replay"]=dict(numeric_replay_pass=False,reason="NATIVE_REPLAY_NOT_EXECUTED")
-    row["state"]="REVIEW_REQUIRED" if all(x["state"] in ("NUMERIC_BYTES_AND_FRAME_VERIFIED","NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE") for x in row["families"].values()) else "FAMILY_HOLD"
+    row["state"]=qualification_state_v1(row)
     return row
 
 def run(union_path,inventory_path,baseline,recovery,out,allowed_roots,*,native_root=None):

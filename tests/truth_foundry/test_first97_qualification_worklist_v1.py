@@ -42,3 +42,18 @@ def test_surface_abi_separates_unknown_labels_and_degenerate_samples():
     assert r["geometry_witness_state"]=="NUMERIC_ABI_CANDIDATE"
     assert not r["strict_layer_partition_candidate"]
     assert r["positive_area_known_slr_samples"]==r["positive_area_full_corner_skin_samples"]==1
+
+
+def test_qualification_state_never_hides_replay_or_abi_holds():
+    from tools.truth_foundry.first97_qualification_worklist_v1 import qualification_state_v1
+    ok=dict(state="NUMERIC_BYTES_AND_FRAME_VERIFIED")
+    row=dict(families=dict(frame=ok,rig=dict(state="NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE"),
+        surface=dict(ok,surface_abi=dict(geometry_witness_state="NUMERIC_ABI_CANDIDATE"))),
+        independent_native_replay=dict(numeric_replay_pass=False))
+    assert qualification_state_v1(row)=="NATIVE_REPLAY_HOLD"
+    row["independent_native_replay"]["numeric_replay_pass"]=True
+    assert qualification_state_v1(row)=="REVIEW_REQUIRED"
+    row["families"]["surface"]["surface_abi"]["geometry_witness_state"]="HOLD"
+    assert qualification_state_v1(row)=="SURFACE_ABI_HOLD"
+    row["families"]["frame"]=dict(state="HOLD")
+    assert qualification_state_v1(row)=="FAMILY_HOLD"

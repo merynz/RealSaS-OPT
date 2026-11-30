@@ -970,6 +970,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     source_body_role_count: int = 0,
     student_coordinate_prefix_mix: float = 0.,
     skeleton_prefix_only: bool = False,
+    source_frame_known_mask: Tensor | None = None,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -981,6 +982,26 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     teacher.validate(model.config)
     if type(skeleton_prefix_only) is not bool:
         raise ValueError("AXIS_V6_SKELETON_PREFIX_POLICY")
+    # Partial rotation evidence is currently a prefix-only training ABI.
+    # Unknown FRAME payloads have a zero sentinel, not a rigid target.
+    if source_frame_known_mask is not None:
+        frame_events=(teacher.kind_ids==int(RigTokenKindV6.FRAME)) & teacher.attention_mask.bool()
+        mask=source_frame_known_mask
+        if (not skeleton_prefix_only or not isinstance(mask,Tensor)
+            or mask.shape!=frame_events.shape or mask.dtype!=torch.bool
+            or mask.device!=frame_events.device or bool((mask&~frame_events).any())
+            or not bool((frame_events&~mask).any())
+            or bool((teacher.frame_6d[frame_events&~mask]!=0).any())
+            or bool((teacher.dof_masks[frame_events&~mask]!=0).any())
+            or frame_dof_qualified):
+            raise ValueError("AXIS_V6_PARTIAL_FRAME_SUPERVISION_DOMAIN")
+        known=teacher.frame_6d[mask].float()
+        x,y=known[:,:3],known[:,3:]
+        if (not bool(torch.isfinite(known).all())
+            or bool(((x.norm(dim=-1)-1).abs()>2e-6).any())
+            or bool(((y.norm(dim=-1)-1).abs()>2e-6).any())
+            or bool(((x*y).sum(-1).abs()>2e-6).any())):
+            raise ValueError("AXIS_V6_PARTIAL_FRAME_KNOWN_ROTATION")
     if (type(student_coordinate_prefix_mix) not in (float,int)
             or not math.isfinite(student_coordinate_prefix_mix)
             or not 0. <= student_coordinate_prefix_mix <= 1.):
@@ -1305,6 +1326,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
         supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
         frame_mask = positions(RigTokenKindV6.FRAME)
+        if source_frame_known_mask is not None:
+            frame_mask &= source_frame_known_mask[:,1:]
         if bool(frame_mask.any()):
             truth_frame = teacher.frame_6d[:, 1:][frame_mask]
             truth_dof = teacher.dof_masks[:, 1:][frame_mask]

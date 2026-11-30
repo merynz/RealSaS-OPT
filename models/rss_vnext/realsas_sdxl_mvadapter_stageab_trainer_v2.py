@@ -167,6 +167,14 @@ class SourceSDXLStageABOptimizerV2:
             str(k):MappingProxyType(dict(v))
             for k,v in trusted_source_registry.items()
         })
+        from .realsas_sdxl_mvadapter_pretrain_v1 import PRODUCT_BASE_REPO,PRODUCT_BASE_REVISION
+        self.product_appearance_backbone = getattr(unet,'_rss_vnext_pretrained_base_repo',None)==PRODUCT_BASE_REPO
+        if self.product_appearance_backbone:
+            if getattr(unet,'_rss_vnext_pretrained_base_revision',None)!=PRODUCT_BASE_REVISION:
+                raise ValueError('RSS_VNEXT_STAGE_AB_PRODUCT_BACKBONE_REVISION')
+            from .realsas_stageab_source_court_v2 import require_same_appearance_domain_v1
+            for row in self.trusted_source_registry.values():
+                require_same_appearance_domain_v1(row)
         self.source_registry_sha256=digest_stageab_registry_v2(
             trusted_source_registry
         )

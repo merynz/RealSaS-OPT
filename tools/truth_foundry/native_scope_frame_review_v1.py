@@ -115,6 +115,8 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768,backen
     mapped,joined=scope_working_faces_v1(v,scope,report)
     from .native_scope_boundary_evidence_v1 import scope_boundary_evidence_v1
     boundary=scope_boundary_evidence_v1(v,mapped,scope)
+    tf=np.asarray(frame['canonical_from_reference_yup'],np.float64)
+    canonical=(v@tf[:3,:3].T+tf[:3,3]).astype(np.float32).astype(np.float64)
     rows=[];kinds=[]
     ptr,order=scope["scope_indptr"],scope["scope_face_rows"]
     for i in range(len(ptr)-1):
@@ -134,13 +136,21 @@ def inspect_native_actor_v1(actor,*,sign_probe_faces=16,pair_budget=32768,backen
             except (ValueError,RuntimeError) as e:status="CLOSED_SIGN_HOLD:"+str(e)
         # Do not label every indexed boundary OPEN: it can be a UV/primitive
         # seam or a missing face. OPEN requires independent sheet authority.
+        native_kind=kind
+        ct=canonical[mapped[ix]]
+        ca=np.linalg.norm(np.cross(ct[:,1]-ct[:,0],ct[:,2]-ct[:,0]),axis=1)
+        collapsed=int((ca==0).sum())
+        if kind==0 and collapsed:
+            kind=-1
+            status="CANONICAL_FP32_COLLAPSE_SIGN_HOLD"
         kinds.append(kind)
         labels,counts=np.unique(scope["slr_candidate"][ix],return_counts=True)
         rows.append(dict(scope_id=i,faces=len(ix),
             indexed_shells=len(np.unique(scope["native_shell"][ix])),
             topology_watertight=bool(mesh.is_watertight),
             winding_consistent=bool(mesh.is_winding_consistent),
-            status=status,slr_face_counts={str(int(k)):int(n) for k,n in zip(labels,counts)},
+            status=status,native_kind_candidate=native_kind,canonical_kind_candidate=kind,
+            canonical_fp32_zero_area_faces=collapsed,slr_face_counts={str(int(k)):int(n) for k,n in zip(labels,counts)},
             embedding_review=embedding,boundary_evidence=boundary[i],signed_field_admission=False))
     return dict(schema="BUSTED.NativeScopeFrameReview.v1",
         native_receipt_sha256=sha(actor/"RECEIPT.json"),

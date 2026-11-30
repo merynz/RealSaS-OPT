@@ -69,15 +69,25 @@ def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind
         cross=np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])
         area=np.linalg.norm(cross,axis=-1)
         valid=np.flatnonzero(area>1e-15)
-        need(len(valid)>0,"SCOPED_MATERIALIZATION_DEGENERATE_SCOPE_HOLD")
-        if len(valid)>local_faces:
-            valid=rng.choice(valid,size=local_faces,replace=False,p=area[valid]/area[valid].sum())
-        normals=cross[valid]/area[valid,None]
-        bary=rng.dirichlet(np.ones(3),size=len(valid))
-        surface=(tri[valid]*bary[:,:,None]).sum(1)
-        span=max(float(np.linalg.norm(tri.max((0,1))-tri.min((0,1)))),1e-6)
-        local=np.concatenate([surface]+[surface+normals*(sign*scale*span)
-            for scale in (.002,.02) for sign in (-1,1)]).astype(np.float32)
+        surface_supported=bool(len(valid))
+        if surface_supported:
+            if len(valid)>local_faces:
+                valid=rng.choice(valid,size=local_faces,replace=False,p=area[valid]/area[valid].sum())
+            normals=cross[valid]/area[valid,None]
+            bary=rng.dirichlet(np.ones(3),size=len(valid))
+            surface=(tri[valid]*bary[:,:,None]).sum(1)
+            span=max(float(np.linalg.norm(tri.max((0,1))-tri.min((0,1)))),1e-6)
+            local=np.concatenate([surface]+[surface+normals*(sign*scale*span)
+                for scale in (.002,.02) for sign in (-1,1)]).astype(np.float32)
+        else:
+            # A zero-area face is still a point/segment in the immutable
+            # geometric union. Measure diagnostic UDF, not surface targets.
+            need(k[row]==UNKNOWN,"SCOPED_DEGENERATE_SIGN_OR_OPEN_HOLD")
+            need(not (area>0).any(),"SCOPED_TINY_NONZERO_SURFACE_HOLD")
+            ix=np.linspace(0,len(tri)-1,min(local_faces,len(tri)),dtype=int)
+            selected_tri=tri[ix]
+            local=np.concatenate((selected_tri.reshape(-1,3),
+                ((selected_tri+np.roll(selected_tri,-1,axis=1))*.5).reshape(-1,3))).astype(np.float32)
         local=local[(np.abs(local)<=1).all(1)]
         local=np.unique(local,axis=0)
         need(len(local)>0,"SCOPED_MATERIALIZATION_LOCAL_QUERY_HOLD")
@@ -123,13 +133,16 @@ def measure_scoped_targets_v1(vertices,faces,face_scope_ids,scope_ids,scope_kind
         distances.append(d);signed.append(s);sign_masks.append(sm)
         report.append(dict(scope_id=int(cid),faces=len(face_rows),kind=int(k[row]),
             udf_pairs=len(q),signed_pairs=int(sm.sum()),sign_status=sign_status,
-            far_anchors=len(common),local_queries=len(local)))
+            far_anchors=len(common),local_queries=len(local),
+            surface_supervision_candidate=surface_supported,
+            support_state='SURFACE_CANDIDATE' if surface_supported else 'DEGENERATE_UNION_DIAGNOSTIC_ONLY'))
     arrays=dict(query_xyz=np.concatenate(queries),scope_ids=ids.astype(np.int64),
         scope_kind=k.astype(np.int64),query_rows=np.concatenate(query_rows).astype(np.int64),
         scope_rows=np.concatenate(scope_rows),udf=np.concatenate(distances),
         sdf=np.concatenate(signed),sdf_mask=np.concatenate(sign_masks),
         inventory_complete=np.asarray(inventory_complete,dtype=bool))
     return arrays,dict(schema=SCHEMA,scope_count=len(ids),pairs=count,rows=report,
+        degenerate_diagnostic_scope_ids=[r['scope_id'] for r in report if not r['surface_supervision_candidate']],
         teacher_admission=False,model_batch_bound=False)
 
 

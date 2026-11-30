@@ -11,7 +11,7 @@ from dataclasses import replace
 import torch
 
 from models.axis.rig_program_model_v6 import RigTokenKindV6, RigProgramEventV6
-from .native_axis_prefix_objective_v1 import validate_native_axis_prefix_teacher_v1
+from .native_axis_prefix_objective_v1 import validate_native_axis_prefix_teacher_v1, PARTIAL_SCHEMA
 from .native_source_skin_field_v1 import (
     SourceNativeR3SkinFieldTeacherV1, native_r3_mira_skin_loss_v1,
 )
@@ -109,13 +109,17 @@ def native_mira_independent_objective_v1(
     if partial!=(partial_code_receipt is not None) or (partial and (
         final_sequence is not None or stationary_receipt is not None)):
         raise ValueError("NATIVE_MIRA_INDEPENDENT_PARTIAL_REQUIRES_SEPARATE_CODE_POLICY")
-    validate_native_axis_prefix_teacher_v1(
+    prefix_row,_=validate_native_axis_prefix_teacher_v1(
         model=model,state=state,sequence=prefix_sequence,
         admission_key=prefix_admission_key,registry=axis_prefix_registry,
         manifest_sha256=dataset_manifest_sha256,source_asset_sha256=w.source_asset_sha256,
         source_qualification_key=teacher.source_qualification_key,
         source_binding_sha256=source_binding_sha256,
         generation_checkpoint_sha256=generation_checkpoint_sha256)
+    if prefix_row.get("schema")==PARTIAL_SCHEMA:
+        # Missing frame payloads are loss-only sentinels, not admitted
+        # conditioning for stationary codec D or MIRA suffix replay.
+        raise ValueError("NATIVE_MIRA_PARTIAL_FRAME_PREFIX_REQUIRES_CONDITIONING_BINDING")
     if partial:
         final_sequence=prefix_sequence
     final_sequence.validate(model.axis.config)

@@ -153,8 +153,12 @@ def test_independent_udf_replay_small_triangles_and_corrupted_archive():
     assert not replay_pairs_v1(v,f,np.array([17]),a,max_triangle_pairs=1)["all_unsigned_pairs_replayed"]
     corrupted={**a,"udf":udf+.01}
     assert replay_pairs_v1(v,f,np.array([17]),corrupted)["rows"][0]["state"]=="DISTANCE_DRIFT_HOLD"
-    with pytest.raises(ValueError,match="ILL_CONDITIONED_HOLD"):
-        normalized_triangle_union_reference_v1(q,np.array([[[0.,0,0],[1.,0,0],[2.,0,0]]]))
+    # Exact rational active-set fallback now verifies collapsed triangles as
+    # closed segments; unsigned distance does not assert a signed domain.
+    collapsed=np.array([[[0.,0,0],[1.,0,0],[2.,0,0]]])
+    points=np.array([[-1.,3.,4.],[.5,3.,4.],[3.,0.,0.],[1.,0.,0.]])
+    expected=np.array([np.sqrt(26.),5.,1.,0.])
+    np.testing.assert_allclose(normalized_triangle_union_reference_v1(points,collapsed),expected,rtol=0,atol=1e-14)
 
 
 

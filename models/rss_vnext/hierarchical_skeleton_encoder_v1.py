@@ -33,12 +33,12 @@ class HierarchicalSkeletonEncoderV1(nn.Module):
         nn.init.zeros_(self.fusion[-1].bias)
 
     def forward(self, joints: Tensor, parents: Sequence[int],
-                group_ids: Tensor | None = None) -> Tensor:
+                group_ids: Tensor | None = None, *, allow_forest: bool = False) -> Tensor:
         if (joints.ndim != 3 or joints.shape[1] != len(parents)
                 or joints.shape[-1] != self.width
                 or not bool(torch.isfinite(joints).all())):
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_DOMAIN")
-        graph = skeleton_topological_chains_v1(parents)
+        graph = skeleton_topological_chains_v1(parents,allow_forest=allow_forest)
         b, j, h = joints.shape
         # Linear in graph incidence, not a dense J x J attention matrix.
         js = torch.tensor([x for p in graph.paths for x in p],
@@ -62,7 +62,24 @@ class HierarchicalSkeletonEncoderV1(nn.Module):
                 raise ValueError("RSS_VNEXT_SKELETON_GROUP_DOMAIN")
             known = torch.where(group_ids >= 0)[0]
             if known.numel():
-                _, inv = torch.unique(group_ids[known],sorted=True,return_inverse=True)
+                if allow_forest:
+                    # Root identity is structural. Shared numeric group IDs
+                    # cannot pool unrelated physical trees.
+                    root_owner=[-1]*j
+                    children=[[] for _ in parents]
+                    roots=[]
+                    for i,p in enumerate(parents):
+                        if p==-1:roots.append(i)
+                        else:children[p].append(i)
+                    for root in roots:
+                        stack=[root]
+                        while stack:
+                            node=stack.pop();root_owner[node]=root;stack.extend(children[node])
+                    root_tensor=torch.tensor(root_owner,dtype=torch.long,device=joints.device)
+                    address=torch.stack((root_tensor[known],group_ids[known]),dim=-1)
+                    _,inv=torch.unique(address,dim=0,sorted=True,return_inverse=True)
+                else:
+                    _, inv = torch.unique(group_ids[known],sorted=True,return_inverse=True)
                 n = int(inv.max())+1
                 count_g = torch.bincount(inv,minlength=n).to(joints.dtype)
                 pooled = joints.new_zeros(b,n,h).index_add(1,inv,joints.index_select(1,known))

@@ -363,7 +363,8 @@ class RSSvNextSkinCoupler(nn.Module):
         if self.skeleton_context is not None:
             # Raw causal joint hidden states stay unchanged for FSQ, DynamicRefine
             # and exported replay. Both decoder paths apply this same context once.
-            joint_features=self.skeleton_context(joint_features[None],joint_parents,joint_group_ids)[0]
+            joint_features=self.skeleton_context(joint_features[None],joint_parents,joint_group_ids,
+                allow_forest=self.cfg.axis_config().root_policy=="NATIVE_FOREST_V1")[0]
         return self.hierarchical_skin(
             joint_logits=joint_logits,
             vertex_features=vertex_features,

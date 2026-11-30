@@ -10,6 +10,7 @@ not a replacement for independent native geometry/skin/pose supervision.
 """
 from dataclasses import dataclass
 import math
+from .axis_rollout_pose_fk_v1 import source_fk_quantization_tolerance_v1
 
 import torch
 from torch import Tensor
@@ -45,8 +46,7 @@ def student_axis_pivots_v1(*, coord_logits, sequence, config):
     logits=coord_logits[0,idx-1].float()
     if not bool(torch.isfinite(logits).all()):
         raise ValueError("RSS_VNEXT_STUDENT_PIVOT_LOGIT_NONFINITE")
-    grid=torch.linspace(config.coord_min,config.coord_max,config.coord_bins,
-                        device=logits.device,dtype=logits.dtype)
+    grid=config.coordinate_grid(device=logits.device,dtype=logits.dtype)
     soft=(logits.softmax(-1)*grid).sum(-1)
     hard=grid[logits.argmax(-1)]
     return hard+(soft-soft.detach())
@@ -65,7 +65,7 @@ def _skin_translation(*, pivots:Tensor, rotations:Tensor,
         x=pivots[j]
         rotated=torch.einsum("pab,b->pa",rotations[:,j],x)
         if parent==-1:
-            posed=x+root_delta
+            posed=x+(root_delta if root_delta.ndim==2 else root_delta[:,j])
         else:
             posed=torch.einsum("pab,b->pa",rotations[:,parent],x)+translations[parent]
         translations.append(posed-rotated)
@@ -106,25 +106,28 @@ def teacher_addressed_student_pivot_fk_v1(
             rigid=((r.transpose(-1,-2)@r-eye).abs().amax(dim=(-1,-2,-3))<1.e-4)
             rigid &= ((torch.linalg.det(r)-1).abs().amax(-1)<1.e-4)
             rigid &= ((m[:,:,3,:]-bottom).abs().amax(dim=(-1,-2))<1.e-5)
-            root_delta=torch.einsum("pab,b->pa",r[:,0]-eye,source_xyz[0])+t[:,0]
+            # Every root has its own measured source displacement.
+            root_delta=torch.einsum("pjab,jb->pja",r-eye,source_xyz)+t
             replay=_skin_translation(pivots=source_xyz,rotations=r,parents=parents,root_delta=root_delta)
             err=(replay-t).norm(dim=-1).amax(-1)
             # Bound local pivot quantization error without letting cumulative
             # hierarchy depth hide independently translated child joints.
-            local_error=[]
+            if config.coordinate_policy=="CORE_TAIL_V1":
+                tolerance,cell_eligible=source_fk_quantization_tolerance_v1(sequence,config)
+                # Wide tail cells do not relax the physical error budget.
+                if not bool(cell_eligible.all()):
+                    return StudentPivotFKResultV1(None,0,len(r),rest.new_zeros(()),err.amax())
+            else:
+                tolerance=math.sqrt(3)*(config.coord_max-config.coord_min)/(config.coord_bins-1)+1.e-5
+            local_valid=torch.ones(len(r),dtype=torch.bool,device=r.device)
             for k,parent in enumerate(parents):
                 if parent>=0:
                     x=source_xyz[k]
                     delta=(torch.einsum("pab,b->pa",r[:,parent]-r[:,k],x)
                            +t[:,parent]-t[:,k])
-                    local_error.append(delta.norm(dim=-1))
-            if local_error:
-                local=torch.stack(local_error,-1).amax(-1)
-            else:
-                local=torch.zeros_like(err)
-            tolerance=math.sqrt(3)*(config.coord_max-config.coord_min)/(config.coord_bins-1)+1.e-5
+                    local_valid &= delta.norm(dim=-1)<=(tolerance[k] if isinstance(tolerance,Tensor) else tolerance)
             mass=tessa_vertex_surface_mass_v1(rest,faces)[0]
-            eligible=rigid & (local<=tolerance) & ((mask[0]& (mass>0)[None]).any(-1))
+            eligible=rigid & local_valid & ((mask[0]& (mass>0)[None]).any(-1))
             pose_ids=torch.where(eligible)[0]
             count=int(pose_ids.numel())
             if not count:

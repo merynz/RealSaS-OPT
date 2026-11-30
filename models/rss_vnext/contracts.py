@@ -124,6 +124,7 @@ class RSSvNextConfig:
     # still NOT evidence that a full high-poly topology can be generated.
     topology_decode_cap: int = 4096
     component_context_sequence_enabled: bool = False  # opt-in geometry-only producer
+    surface_base_color_enabled: bool = False  # optional shared-H RGB projection; not beauty or opacity
 
     @property
     def uses_reciprocal_skin(self) -> bool:
@@ -173,6 +174,8 @@ class RSSvNextConfig:
             )
             if digest != self.humanoid_body_template_sha256:
                 raise ValueError("RSS_VNEXT_HUMANOID_BODY_TEMPLATE_HASH_DRIFT")
+        if type(self.surface_base_color_enabled) is not bool:
+            raise ValueError("RSS_VNEXT_SURFACE_BASE_COLOR_POLICY")
         if type(self.surface_material_opacity_enabled) is not bool:
             raise ValueError("RSS_VNEXT_SURFACE_MATERIAL_OPACITY_POLICY")
         if self.graphics_channels != 5:

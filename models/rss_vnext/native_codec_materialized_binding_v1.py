@@ -19,6 +19,8 @@ SCHEMA="RealSaS.RSSvNext.NativeCodecMaterializedInputs.v1"
 ADMISSION="QUALIFIED_NATIVE_CODEC_MATERIALIZED_INPUTS"
 PARTIAL_ARCHIVE_SCHEMA="RealSaS.RSSvNext.NativePartialSkinMaterializedInputs.v1"
 PARTIAL_ARCHIVE_ADMISSION="QUALIFIED_NATIVE_PARTIAL_SKIN_MATERIALIZED_INPUTS"
+GEOMETRY_ONLY_POLICY="GEOMETRY_ONLY_UNKNOWN_SLR_V1"
+GEOMETRY_ONLY_NAMESPACE_SHA256=sha256(GEOMETRY_ONLY_POLICY.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ def _load_native_skin_archive_v1(*,model,rig,surface_directory,registry,review_k
         raise ValueError("NATIVE_CODEC_MATERIALIZED_POLICY")
     schema=model.cfg.semantic_role_schema()
     row=registry.get(review_key)
+    geometry_only=isinstance(row,Mapping) and row.get("skin_witness_semantic_policy")==GEOMETRY_ONLY_POLICY
     expected=dict(schema=PARTIAL_ARCHIVE_SCHEMA if partial else SCHEMA,
         admission_status=PARTIAL_ARCHIVE_ADMISSION if partial else ADMISSION,
         dataset_manifest_sha256=manifest_sha256,
@@ -55,9 +58,13 @@ def _load_native_skin_archive_v1(*,model,rig,surface_directory,registry,review_k
         axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(rig.sequence),
         source_rights_independently_verified=True,
         canonical_frame_independently_verified=True,
-        source_slr_namespace_independently_verified=True,
-        role_schema_id=schema.schema_id,role_names=list(schema.roles),
         source_geometry_as_encoder_input=False)
+    if geometry_only:
+        expected.update(native_geometry_skin_witness_independently_verified=True,
+            layer_namespace_sha256=GEOMETRY_ONLY_NAMESPACE_SHA256)
+    else:
+        expected.update(source_slr_namespace_independently_verified=True,
+            role_schema_id=schema.schema_id,role_names=list(schema.roles))
     if partial:
         expected["native_skin_partial_support_independently_verified"]=True
     else:
@@ -90,7 +97,15 @@ def _load_native_skin_archive_v1(*,model,rig,surface_directory,registry,review_k
             arrays={k:archive[k].copy() for k in archive.files}
     fields=("vertices","faces","face_layer_ids","face_component_ids",
             "sample_face_ids","sample_barycentric")
-    witness=NativeFaceLayerSamplesV1(**{k:torch.from_numpy(arrays[k]).to(device) for k in fields},
+    # Replay raw archive labels as numeric provenance, not semantic truth.
+    raw_layers=arrays["face_layer_ids"]
+    if (raw_layers.dtype!=np.int64 or raw_layers.shape!=(len(arrays["faces"]),)
+        or (raw_layers < -1).any()):
+        raise ValueError("NATIVE_CODEC_MATERIALIZED_LAYER_DOMAIN")
+    tensors={k:torch.from_numpy(arrays[k]).to(device) for k in fields}
+    if geometry_only:
+        tensors["face_layer_ids"]=torch.full_like(tensors["face_layer_ids"],-1)
+    witness=NativeFaceLayerSamplesV1(**tensors,
         source_asset_sha256=rig.source_asset_sha256,
         layer_namespace_sha256=row["layer_namespace_sha256"])
     xyz,layers,_=witness.replay(require_layer_partition=False)
@@ -99,8 +114,8 @@ def _load_native_skin_archive_v1(*,model,rig,surface_directory,registry,review_k
     known=arrays["slr_numeric_known"]
     if (xyz.dtype!=torch.float32 or target.dtype!=xyz.dtype or target.shape!=xyz.shape
         or not torch.allclose(xyz,target,atol=2e-6,rtol=0)
-        or bool((witness.face_layer_ids>=len(schema.roles)).any())
-        or known.dtype!=np.bool_ or not np.array_equal(known,(layers>=0).cpu().numpy())
+        or (not geometry_only and bool((witness.face_layer_ids>=len(schema.roles)).any()))
+        or known.dtype!=np.bool_ or not np.array_equal(known,raw_layers[arrays["sample_face_ids"]]>=0)
         or mask.dtype!=np.bool_ or mask.shape!=(len(xyz),) or mask.any()):
         raise ValueError("NATIVE_CODEC_MATERIALIZED_SURFACE_REPLAY")
     palette=arrays["native_palette_nodes"]

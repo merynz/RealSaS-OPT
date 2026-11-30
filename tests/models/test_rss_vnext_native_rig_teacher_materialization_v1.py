@@ -130,6 +130,28 @@ def test_independent_archive_binders_preserve_unknown_slr_and_palette(tmp_path):
     bound=load_native_codec_inputs_v1(registry={"codec":crow},**args)
     assert bound.witness.face_layer_ids.tolist()==[-1]
     torch.testing.assert_close(bound.weights[0],torch.tensor([[.8,0,.2],[.4,0,.6],[0,0,1.]]))
+    from models.rss_vnext.native_codec_materialized_binding_v1 import (
+        GEOMETRY_ONLY_POLICY,GEOMETRY_ONLY_NAMESPACE_SHA256,
+    )
+    unreviewed_surface=dict(surface,face_layer_ids=np.array([1],np.int64),
+        slr_numeric_known=np.array([True]))
+    gd,gh,ga=save("geometry_only","NATIVE_SURFACE_TARGETS.npz",unreviewed_surface,sr)
+    grow=dict(crow,skin_witness_semantic_policy=GEOMETRY_ONLY_POLICY,
+        native_geometry_skin_witness_independently_verified=True,
+        layer_namespace_sha256=GEOMETRY_ONLY_NAMESPACE_SHA256,
+        surface_report_sha256=gh,surface_targets_sha256=ga)
+    for key in ("source_slr_namespace_independently_verified","role_schema_id","role_names"):
+        grow.pop(key)
+    gargs=dict(args,surface_directory=gd)
+    with pytest.raises(ValueError,match="REVIEW_REQUIRED"):
+        load_native_codec_inputs_v1(registry={"codec":dict(grow,native_geometry_skin_witness_independently_verified=False)},**gargs)
+    geo=load_native_codec_inputs_v1(registry={"codec":grow},**gargs)
+    assert geo.witness.face_layer_ids.tolist()==[-1]
+    assert geo.witness.layer_namespace_sha256==GEOMETRY_ONLY_NAMESPACE_SHA256
+    torch.testing.assert_close(geo.weights,bound.weights)
+    with pytest.raises(ValueError,match="BARYCENTRIC_DOMAIN"):
+        geo.witness.replay(require_layer_partition=True)
+
     _,cam=target_canonical_and_six_cameras_v1(1)
     with torch.no_grad():
         state=model.encode_generated_multiview(torch.rand(1,2,4,16,16),None,

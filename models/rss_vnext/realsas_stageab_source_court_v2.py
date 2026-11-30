@@ -120,6 +120,27 @@ def require_same_appearance_domain_v1(receipt:Mapping[str,Any])->None:
         raise ValueError("RSS_VNEXT_STAGE_AB_APPEARANCE_FAMILY_HOLD")
 
 
+def product_stageab_extra_tensor_digests_v1(stage:str,batch:Any)->dict[str,str]:
+    """Bind conditioning bytes omitted by the historical stage receipt."""
+    if stage not in STAGES:raise ValueError("RSS_VNEXT_STAGE_AB_TRUTH_STAGE_INVALID")
+    extra=("prompt_embeds","pooled_text_embeds","time_ids") if stage==STAGES[0] else ("time_ids",)
+    result={k+"_sha256":source_tensor_bytes_sha256_v2(getattr(batch,k)) for k in extra}
+    if stage==STAGES[0]:
+        t=batch.source_token_valid
+        if not isinstance(t,Tensor) or t.dtype!=torch.bool:
+            raise ValueError("RSS_VNEXT_STAGE_AB_TOKEN_MASK_DOMAIN")
+        cpu=t.detach().contiguous().cpu()
+        head=json.dumps({"shape":list(cpu.shape),"dtype":str(cpu.dtype)},sort_keys=True,separators=(",",":")).encode()
+        result["source_token_valid_sha256"]=sha256(head+b"\0"+cpu.numpy().tobytes()).hexdigest()
+    return result
+
+
+def qualify_product_stageab_conditioning_v1(*,stage:str,batch:Any,receipt:Mapping[str,Any])->None:
+    require_same_appearance_domain_v1(receipt)
+    if any(receipt.get(k)!=v for k,v in product_stageab_extra_tensor_digests_v1(stage,batch).items()):
+        raise ValueError("RSS_VNEXT_STAGE_AB_PRODUCT_CONDITIONING_DRIFT")
+
+
 def digest_stageab_registry_v2(
     registry:Mapping[str,Mapping[str,Any]],
 )->str:

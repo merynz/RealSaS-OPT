@@ -6,7 +6,7 @@ from hashlib import sha256
 from collections import Counter
 import numpy as np
 from .first97_scope_factory_v1 import _atomic_json,_json_digest
-from .first97_admission_inventory_v1 import verify_family_v1,_frame_digest,FAMILIES,SCHEMA as INVENTORY_SCHEMA
+from .first97_admission_inventory_v1 import verify_family_v1,_frame_digest,rig_abi_preflight_v1,FAMILIES,SCHEMA as INVENTORY_SCHEMA
 from .native_surface_scope_v4 import sha,need
 from .native_scope_review_materialization_v1 import digest
 
@@ -94,7 +94,7 @@ def qualification_state_v1(row):
     return "REVIEW_REQUIRED"
 
 
-def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None):
+def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None,axis_policy=None):
     row=dict(scope=i["scope"],record_id=i["record_id"],source_id=i["source_id"],
         native_receipt_sha256=i["native_receipt_sha256"],source_asset_sha256=i["source_asset_sha256"],
         license_receipt_sha256=i["license_receipt_sha256"],families={},teacher_admission=False)
@@ -141,7 +141,11 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None)
             need(_frame_digest(report)==frame,"QUALIFICATION_CROSS_FAMILY_FRAME")
             f=dict(state="NUMERIC_BYTES_AND_FRAME_VERIFIED",receipt_sha256=h)
             if arrays is not None:
-                if family=="rig":f.update(joints=len(arrays["native_node_ids"]),role_supervision_admitted=False)
+                if family=="rig":
+                    f.update(joints=len(arrays["native_node_ids"]),role_supervision_admitted=False)
+                    if axis_policy is not None:
+                        f["axis_numeric_preflight"]=rig_abi_preflight_v1(arrays,**axis_policy)
+                    else:f["axis_numeric_preflight"]=dict(state="HOLD",reasons=["ACTUAL_MODEL_POLICY_REQUIRED"])
                 if family=="surface":
                     known=arrays["slr_numeric_known"]
                     mask=arrays["trainer_mask"]
@@ -168,22 +172,25 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None)
     else:
         row["independent_native_replay"]=dict(numeric_replay_pass=False,reason="NATIVE_REPLAY_NOT_EXECUTED")
     row["state"]=qualification_state_v1(row)
+    row["axis_numeric_state"]=row["families"].get("rig",{}).get("axis_numeric_preflight",{}).get("state","NOT_APPLICABLE_OR_HOLD")
     return row
 
-def run(union_path,inventory_path,baseline,recovery,out,allowed_roots,*,native_root=None):
+def run(union_path,inventory_path,baseline,recovery,out,allowed_roots,*,native_root=None,axis_policy=None):
     union_path,inventory_path,baseline,recovery,out=map(lambda p:Path(p).resolve(),(union_path,inventory_path,baseline,recovery,out))
     allowed_roots=[Path(p).resolve() for p in allowed_roots]
     need(all(not out.is_relative_to(p) and not p.is_relative_to(out) for p in [baseline,recovery,*allowed_roots,*([Path(native_root).resolve()] if native_root else [])]),
          "QUALIFICATION_OUTPUT_OVERLAP")
     union=json.loads(union_path.read_text());inventory=json.loads(inventory_path.read_text())
     pairs=list(join_inventory_v1(union,inventory));out.mkdir(parents=True,exist_ok=True)
+    uh,ih=sha(union_path),sha(inventory_path)
     rows=[]
-    for u,i in pairs:
-        try:row=inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,native_root=native_root)
+    for index,(u,i) in enumerate(pairs,1):
+        print(f"QUALIFICATION_START {index}/98 {i['scope']}",flush=True)
+        try:row=inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,native_root=native_root,axis_policy=axis_policy)
         except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
             row=dict(scope=i["scope"],state="HOLD",reason=str(exc),teacher_admission=False)
         rows.append(row)
-        report=dict(schema=SCHEMA,union_manifest_sha256=sha(union_path),inventory_sha256=sha(inventory_path),
+        report=dict(schema=SCHEMA,union_manifest_sha256=uh,inventory_sha256=ih,axis_policy=axis_policy,
             expected_actors=98,visited_actors=len(rows),states=dict(Counter(x["state"] for x in rows)),
             teacher_admission=False,model_batch_bound=False,training_started=False,rows=rows)
         _atomic_json(out/"WORKLIST.json",report)
@@ -195,5 +202,6 @@ if __name__=="__main__":
     for n in ("union","inventory","baseline","recovery","out"):p.add_argument("--"+n,required=True)
     p.add_argument("--allowed-root",action="append",required=True)
     p.add_argument("--native-root")
+    p.add_argument("--axis-policy")
     a=p.parse_args()
-    run(a.union,a.inventory,a.baseline,a.recovery,a.out,a.allowed_root,native_root=a.native_root)
+    run(a.union,a.inventory,a.baseline,a.recovery,a.out,a.allowed_root,native_root=a.native_root,axis_policy=json.loads(Path(a.axis_policy).read_text()) if a.axis_policy else None)

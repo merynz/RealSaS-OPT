@@ -755,7 +755,8 @@ def _native_indexed_mira_skin_loss_v1(
             locked=(len(model.cfg.humanoid_body_template_joint_names)
                     if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else 0)
             student_pivots=rollout_pivots_source_order_v1(
-                generated,cfg,coord_logits,court,locked_count=locked)
+                generated,cfg,coord_logits,court,locked_count=locked,
+                refinement_head=getattr(model.axis,"coordinate_refinement",None),axis_hidden=hidden)
             fk_metric_ready=True
             if cfg.coordinate_policy=="LINEAR_V6":
                 tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5

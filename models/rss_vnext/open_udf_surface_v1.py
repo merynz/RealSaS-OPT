@@ -45,7 +45,7 @@ def tensor_bytes_sha256_v1(t: Tensor) -> str:
     return h.hexdigest()
 
 
-def _check_topology(faces: Tensor, vertex_count: int):
+def _check_topology(faces: Tensor, vertex_count: int, *, allow_closed: bool = False):
     if (faces.dtype != torch.long or faces.ndim != 2
             or faces.shape[-1] != 3 or not len(faces)
             or bool((faces<0).any()) or int(faces.max())>=vertex_count):
@@ -63,7 +63,7 @@ def _check_topology(faces: Tensor, vertex_count: int):
     if bool((incidence>2).any()):
         raise ValueError("RSS_VNEXT_UDF_NONMANIFOLD_EDGE")
     boundary=edge_keys[incidence==1]
-    if len(boundary)<3:
+    if len(boundary)<3 and (not allow_closed or len(boundary)!=0):
         raise ValueError("RSS_VNEXT_UDF_NOT_AN_OPEN_SHEET")
     # A successful DCUDF2 graph cut cannot hide closed double-cover remnants
     # by returning them alongside one otherwise valid open sheet. ALL
@@ -77,7 +77,7 @@ def _check_topology(faces: Tensor, vertex_count: int):
     hem_count=torch.bincount(
         hem_components,minlength=int(graph_components.max())+1,
     )
-    if bool((hem_count[face_components]==0).any()):
+    if not allow_closed and bool((hem_count[face_components]==0).any()):
         raise ValueError("RSS_VNEXT_UDF_CLOSED_COMPONENT_LEAK")
     # Every open border belongs to a closed boundary loop, not a dangling
     # crack or branched T-junction at a lone vertex.
@@ -189,6 +189,7 @@ def extract_open_udf_surface_v1(
     distance_gate_cells: float = 1.6,
     max_active_cubes: int = 100_000,
     max_output_vertices: int = 200_000,
+    _global_mixed_candidate: bool = False,
 ) -> OpenUDFSurfaceCandidateV1:
     """Source-free directional UDF mesher; not qualified as production backend.
 
@@ -200,6 +201,7 @@ def extract_open_udf_surface_v1(
     if (
         not isinstance(scene_triplanes,Tensor) or scene_triplanes.ndim!=5
         or scene_triplanes.shape[0]!=1
+        or type(_global_mixed_candidate) is not bool
         or not callable(query_unsigned_distance)
         or type(resolution) is not tuple or len(resolution)!=3
         or any(type(n) is not int or not 8<=n<=96 for n in resolution)
@@ -332,6 +334,8 @@ def extract_open_udf_surface_v1(
     dbl=torch.linalg.vector_norm(torch.cross(
         tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1,
     ),dim=-1)
+    if _global_mixed_candidate and bool((dbl<=1.e-10).any()):
+        raise ValueError("RSS_VNEXT_GLOBAL_UDF_DEGENERATE_EXTRACTION_ABSTAIN")
     face_tensor=face_tensor[dbl>1.e-10]
     if not len(face_tensor):
         raise ValueError("RSS_VNEXT_UDF_ONLY_DEGENERATE_FACES")
@@ -343,7 +347,7 @@ def extract_open_udf_surface_v1(
     positions=positions[used]
     faces=torch.tensor(_orient_consistently(faces.detach().cpu().tolist()),
                        dtype=torch.long,device=positions.device)
-    boundary=_check_topology(faces,len(positions))
+    boundary=_check_topology(faces,len(positions),allow_closed=_global_mixed_candidate)
     # A model-supplied UDF has NOT been independently proved as source
     # topology. Reject grossly misplaced extraction relative to field.
     with torch.no_grad():
@@ -360,6 +364,18 @@ def extract_open_udf_surface_v1(
     if max_residual>diag*.5:
         raise ValueError("RSS_VNEXT_UDF_OUTPUT_RESIDUAL_TOO_HIGH")
     components=_components(len(positions),faces)
+    if _global_mixed_candidate:
+        from .global_udf_surface_candidate_v2 import GlobalUDFSurfaceCandidateV2, classify_indexed_surfaces_v2
+        kinds=classify_indexed_surfaces_v2(faces,components)
+        candidate=GlobalUDFSurfaceCandidateV2(
+            xyz=positions.unsqueeze(0),faces=faces,component_ids=components,
+            boundary_edges=boundary,component_topology=kinds,
+            scene_sha256=tensor_bytes_sha256_v1(scene_triplanes),
+            sampled_udf_sha256=tensor_bytes_sha256_v1(volume),
+            extraction_resolution=resolution,field_max_residual=max_residual,
+        )
+        candidate.validate()
+        return candidate
     candidate=OpenUDFSurfaceCandidateV1(
         xyz=positions.unsqueeze(0),
         faces=faces,component_ids=components,

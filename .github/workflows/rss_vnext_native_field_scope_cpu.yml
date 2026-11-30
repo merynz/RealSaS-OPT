@@ -1,0 +1,58 @@
+name: RSS vNext native field and scope CPU regression
+on:
+  pull_request:
+    paths:
+      - 'tools/truth_foundry/**'
+      - 'tests/truth_foundry/**'
+      - 'models/rss_vnext/**'
+      - '.github/workflows/rss_vnext_native_field_scope_cpu.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-field-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU test dependencies
+        run: |
+          python -m pip install pytest numpy scipy pillow trimesh==4.11.1 rtree==1.4.1 safetensors==0.8.0
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Compile candidate modules
+        run: python -m compileall -q models/rss_vnext tools/truth_foundry
+      - name: Run native scope, hybrid field and optimizer regressions
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pytest -q -rs \
+            tests/models/test_rss_vnext_component_sequence_v2.py \
+            tests/models/test_rss_vnext_global_udf_m0_route_v2.py \
+            tests/models/test_rss_vnext_global_udf_support_v2.py \
+            tests/models/test_rss_vnext_global_udf_surface_v2.py \
+            tests/models/test_rss_vnext_hybrid_field_bootstrap_trainer_v3.py \
+            tests/models/test_rss_vnext_hybrid_surface_field_v3.py \
+            tests/models/test_rss_vnext_product_global_udf_supervision_v2.py \
+            tests/models/test_rss_vnext_product_global_udf_supervision_v3.py \
+            tests/models/test_rss_vnext_sparse_field_pairs_v4.py \
+            tests/models/test_rss_vnext_sparse_global_udf_v2.py \
+            tests/models/test_rss_vnext_surface_incidence_v2.py \
+            tests/truth_foundry/test_factory_domain_v2.py \
+            tests/truth_foundry/test_native_field_audit_v3.py \
+            tests/truth_foundry/test_native_hybrid_domain_v3.py \
+            tests/truth_foundry/test_source_mechanical_support_v3.py \
+            tests/truth_foundry/test_source_surface_v3.py \
+            tests/truth_foundry/test_sparse_native_scope_queries_v4.py \
+            tests/truth_foundry/test_surface_embedding_v2.py \
+            tests/truth_foundry/test_surface_fidelity_v2.py \
+            tests/truth_foundry/test_surface_identity_court_v1.py \
+            tests/truth_foundry/test_udf_coverage_v2.py \
+            tests/truth_foundry/test_native_teacher_replay_policy_v3.py

@@ -879,7 +879,7 @@
       "output": "Per learned exchangeable H(x) region slot: component-specific nonnegative UDF [B,Q,R] and CLOSED/OPEN/UNKNOWN topology-kind logits [B,R,3]",
       "losses": "SourceNativeComponentUDFFitV1 + source_native_component_udf_objective_v1, weighted under versioned component_udf_weight (>0) in dedicated product UDF or joint seeded+UDF optimizer, SHA-bound to true source and generator",
       "state": "DIRECT_PRODUCT_COMPONENT_UDF_PHASE_SOURCE_QUALIFIED_CORPUS_UNVERIFIED",
-      "connection": "RSSvNextUnifiedCharacterModel.component_udf queries SAME IRIS H(x) + exchanged region slots; RSSvNextStructuralTrainer PRODUCT_COMPONENT_UDF_V1 trains source-native per-component distance/kind without signed shell; PRODUCT_SEEDED_IRIS_TESSA_V1 may jointly add it with signed TESSA gradients. No source teacher forwarded to neural scene; unknown slots only target when independently complete native inventory. No open extraction or unseen GPU proof."
+      "connection": "RSSvNextUnifiedCharacterModel.component_udf queries SAME IRIS H(x) + exchanged region slots; RSSvNextStructuralTrainer PRODUCT_COMPONENT_UDF_V1 trains source-native per-component distance/kind without signed shell; PRODUCT_SEEDED_IRIS_TESSA_V1 may jointly add it with signed TESSA gradients. No source teacher forwarded to neural scene; unknown slots only target when independently complete native inventory. No open extraction or unseen GPU proof. Hybrid candidate preserves sparse query-pair decoding, no dense native-shell binding. Inventory and association remain unqualified."
     },
     {
       "module": "sign_logit",
@@ -1160,6 +1160,25 @@
       "losses": "native AXIS auxiliary kind/coord/parent next-token, chain/part and source-qualified native aux joint owner labels",
       "state": "INDIRECT_QUALIFIED_GRADIENT_UNVERIFIED_ON_REAL_CORPUS",
       "connection": "Same predicted final Mstar H and template-aligned body; artist mask is a control, not source classification; no source GT enters forward"
+    },
+    {
+      "module": "hybrid_fields_v3.complement",
+      "output": "Scoped unsigned complement distance, same H",
+      "losses": [
+        "hybrid_field_objective_v3:unsigned_complement_udf",
+        "union_consistency"
+      ],
+      "state": "CANDIDATE_BOOTSTRAP_NOT_MANAGED_OR_GPU_VERIFIED",
+      "connection": "Explicit hybrid candidate only; independently admitted native queries, not component slots."
+    },
+    {
+      "module": "hybrid_fields_v3.presence",
+      "output": "Scene-level signed/complement scope presence",
+      "losses": [
+        "hybrid_field_objective_v3:scope_presence"
+      ],
+      "state": "CANDIDATE_BOOTSTRAP_NOT_MANAGED_OR_GPU_VERIFIED",
+      "connection": "Fixed scene probe H; unknown scope masked, never source query count."
     }
   ],
   "model_head_catalog_scope": "Covers named expert outputs and internal context bridges in RSSvNextUnifiedCharacterModel.__init__; output existence does NOT prove source training. Static AST tests keep all assigned trainable module roots inventoried.",

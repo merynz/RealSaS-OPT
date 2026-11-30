@@ -96,6 +96,9 @@ def export_inference_evidence_v1(
     Caller must separately bind the exact source asset bytes and actual trained
     model checkpoint. Two observed source frames MUST match model state.
     """
+    if isinstance(result, Mapping) and ("global_udf_research_inventory" in result
+            or result.get("topology_candidate_abi")=="RESEARCH_GLOBAL_UDF_SEEDED_MESH_V2"):
+        raise ValueError("RSS_VNEXT_GLOBAL_UDF_RESEARCH_EXPORT_NOT_ADMITTED")
     if original_rgba.ndim != 5 or original_rgba.shape[0:3] != (1, 2, 4):
         raise ValueError("RSS_VNEXT_EXPORT_REQUIRES_TWO_RGBA")
     if original_camera_features.shape != (1, 2, 13):

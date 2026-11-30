@@ -194,6 +194,7 @@ class RSSvNextStructuralTrainingBatch:
     # IRIS query-address source geometry targets. UDF is admissible for an
     # open surface; inside/outside sign requires independently qualified
     # closed-solid topology and negative-inside sign convention.
+    source_udf_query_xyz: Tensor | None = None         # [B,Q,3] loss-only arbitrary addresses (v3)
     source_udf_target: Tensor | None = None            # [B,Q] nonnegative
     source_udf_mask: Tensor | None = None              # [B,Q] bool
     source_signed_sdf_target: Tensor | None = None
@@ -586,6 +587,7 @@ class RSSvNextStructuralTrainer:
         # the asset is a closed signed solid. For signed solids, joint UDF
         # evidence can also accompany the existing seeded TESSA stage.
         component_udf_weight: float = 0.0,
+        product_global_udf_weight: float = 0.0,
         trusted_component_udf_registry: Mapping[str, Mapping[str, object]] | None = None,
         # Optional source-native appearance and semantic losses, same H(x).
         product_graphics_rgb_weight: float = 0.0,
@@ -606,6 +608,8 @@ class RSSvNextStructuralTrainer:
         trusted_hybrid_open_source_registry:
             Mapping[str, Mapping[str, object]] | None = None,
     ):
+        if model.cfg.hybrid_scoped_fields_v3:
+            raise ValueError("RSS_VNEXT_HYBRID_PRODUCT_TRAINER_MIGRATION_NOT_ADMITTED")
         if not dataset_manifest_sha256 or len(dataset_manifest_sha256) != 64:
             raise ValueError("RSS_VNEXT_TRAIN_DATASET_MANIFEST_SHA_REQUIRED")
         try:
@@ -653,6 +657,16 @@ class RSSvNextStructuralTrainer:
             or (allow_sparse_qualified_source_batches and not seeded_mode)
         ):
             raise ValueError("RSS_VNEXT_SPARSE_SOURCE_BATCH_PHASE_POLICY")
+        # Opt-in existing-head experiment; do not bypass registered E-stage policy.
+        if (type(product_global_udf_weight) not in (int,float)
+            or not math.isfinite(product_global_udf_weight) or product_global_udf_weight<0
+            or (product_global_udf_weight>0 and (
+                not seeded_mode or not trusted_source_field_registry
+                or product_curriculum.stage!="COMPATIBILITY_UNSCHEDULED"
+                or product_seeded_owner_policy is not None
+                or product_gradient_route_policy.enabled or gradient_accumulation_steps!=1
+            ))):
+            raise ValueError("PRODUCT_GLOBAL_UDF_PHASE_POLICY")
         component_mode = training_profile == "PRODUCT_COMPONENT_UDF_V1"
         if type(component_udf_weight) not in (float,int):
             raise ValueError("RSS_VNEXT_PRODUCT_COMPONENT_UDF_PHASE_POLICY")
@@ -773,6 +787,8 @@ class RSSvNextStructuralTrainer:
                 if grounder is not None:
                     require_context_owner(weights.axis_program,
                         getattr(grounder,"skeleton_context",None),"AXIS_AUX_SKELETON_CONTEXT")
+        require_optimizer_owner(product_global_udf_weight,model.udf,"GLOBAL_UDF")
+        require_optimizer_owner(product_global_udf_weight,model.iris,"IRIS_GLOBAL_UDF")
         require_optimizer_owner(product_anchor_face_weight,
                                 getattr(model,"anchor_face_correspondence",None),"SOCKET")
         require_optimizer_owner(product_open_pin_vertex_weight,
@@ -1073,6 +1089,7 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_PRODUCT_AXIS_MESH_MATCHED_POLICY_REQUIRED")
         self.training_profile = training_profile
         self.seeded_tessa_weights = seeded_tessa_weights
+        self.product_global_udf_weight = float(product_global_udf_weight)
         self.component_udf_weight = float(component_udf_weight)
         self.component_udf_enabled = component_enabled
         self.product_hybrid_open_policy = product_hybrid_open_policy
@@ -1268,6 +1285,9 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"product_global_udf_weight":self.product_global_udf_weight,
+                "product_global_udf_contract":"INDEPENDENT_COMPLETE_NATIVE_FACE_UNION_V2_OR_RECEIPT_BOUND_QUERY_V3"}
+                if self.product_global_udf_weight>0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
@@ -1690,122 +1710,12 @@ class RSSvNextStructuralTrainer:
             batch.product_conditioning_admission_key,
         )
         if self.scene_conditioning_policy == "PRODUCT_GENERATED_SIX_VIEW":
-            if (
-                any(x is None or x == "" for x in product_fields[3:])
-                or any(x is None for x in product_fields[:3])
-            ):
-                raise ValueError("RSS_VNEXT_TRAIN_PRODUCT_GENERATED_SCENE_REQUIRED")
-            generated, normals, cameras = product_fields[:3]
-            if (
-                not isinstance(generated, Tensor)
-                or not isinstance(normals, Tensor)
-                or not isinstance(cameras, Tensor)
-                or batch.rgba.ndim != 5 or batch.rgba.shape[:3] != (1, 2, 4)
-                or generated.ndim != 5 or generated.shape[:3] != (1, 6, 4)
-                or normals.shape != (1, 6, 3, *generated.shape[-2:])
-                or cameras.shape != (1, 6, 13)
-                or any(t.device != batch.rgba.device for t in (generated, normals, cameras))
-            ):
-                raise ValueError("RSS_VNEXT_TRAIN_PRODUCT_GENERATED_SCENE_SHAPE")
-            from .realsas_virtual_camera_policy_v1 import (
-                target_canonical_and_six_cameras_v1,
+            from .qualified_generated_scene_v1 import encode_qualified_generated_scene_v1
+            state=encode_qualified_generated_scene_v1(
+                model=self.model,batch=batch,manifest_sha256=self.dataset_manifest_sha256,
+                registry=self.trusted_generated_conditioning_registry,
+                tensor_digest=source_surface_tensor_sha256,
             )
-            # The generation stage uses precisely these six virtual cameras.
-            # Model inputs must never receive measured source-camera labels.
-            _, fixed = target_canonical_and_six_cameras_v1(
-                1, device=str(cameras.device), dtype=cameras.dtype,
-            )
-            if not torch.allclose(cameras, fixed, atol=1.e-6, rtol=0):
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATOR_CAMERA_CONTRACT_DRIFT")
-            if batch.product_generation_abi not in (
-                "V1_LATENT_ROW","V2_SDXL_MVADAPTER",
-            ):
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATOR_ABI_UNKNOWN")
-            if (
-                batch.product_generation_abi=="V1_LATENT_ROW"
-                and batch.product_pose_program_sha256
-            ):
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATOR_V1_POSE_PIN_UNEXPECTED")
-            if (
-                batch.product_generation_abi=="V2_SDXL_MVADAPTER"
-                and (
-                    type(batch.product_pose_program_sha256) is not str
-                    or len(batch.product_pose_program_sha256)!=64
-                    or any(c not in "0123456789abcdef"
-                           for c in batch.product_pose_program_sha256)
-                )
-            ):
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATOR_V2_POSE_PIN_REQUIRED")
-            expected = {
-                "admission_status": "PINNED_GENERATOR_OUTPUT_NOT_SOURCE_TEACHER",
-                "dataset_manifest_sha256": self.dataset_manifest_sha256,
-                "source_qualification_key": batch.source_qualification_key,
-                "source_observed_rgba_sha256": source_surface_tensor_sha256(batch.rgba),
-                "original_camera_is_model_input": False,
-                "generated_rgba_sha256": source_surface_tensor_sha256(generated),
-                "generated_normals_sha256": source_surface_tensor_sha256(normals),
-                "generated_cameras_sha256": source_surface_tensor_sha256(cameras),
-                "source_binding_sha256": batch.product_source_binding_sha256,
-                "canonical_stage_checkpoint_sha256": batch.product_canonical_checkpoint_sha256,
-                "multiview_stage_checkpoint_sha256": batch.product_multiview_checkpoint_sha256,
-                "combined_generation_checkpoint_sha256": batch.product_generation_checkpoint_sha256,
-                "generated_views_are_observed_source": False,
-            }
-            if batch.product_generation_abi=="V2_SDXL_MVADAPTER":
-                expected.update({
-                    "generator_abi":
-                        "RealSaS.RSSvNext.SDXLMVAdapterPairedConstruction.v2",
-                    "canonical_pose_program_sha256":
-                        batch.product_pose_program_sha256,
-                })
-            if any(type(v) is not str or len(v) != 64 or any(
-                c not in "0123456789abcdef" for c in v
-            ) for v in (
-                batch.product_source_binding_sha256,
-                batch.product_canonical_checkpoint_sha256,
-                batch.product_multiview_checkpoint_sha256,
-                batch.product_generation_checkpoint_sha256,
-            )):
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATOR_CHECKPOINT_SHA_DOMAIN")
-            if batch.product_generation_abi=="V2_SDXL_MVADAPTER":
-                from .realsas_sdxl_mvadapter_construction_v2 import (
-                    two_stage_sdxl_mv_binding_v2,
-                )
-                expected_binding = two_stage_sdxl_mv_binding_v2(
-                    stage_a_checkpoint_sha256=batch.product_canonical_checkpoint_sha256,
-                    stage_b_checkpoint_sha256=batch.product_multiview_checkpoint_sha256,
-                    source_binding_sha256=batch.product_source_binding_sha256,
-                    pose_program_sha256=batch.product_pose_program_sha256,
-                )
-            else:
-                from .realsas_two_source_construction_v1 import (
-                    paired_generation_binding_sha256_v1,
-                )
-                expected_binding = paired_generation_binding_sha256_v1(
-                    canonical_checkpoint_sha256=batch.product_canonical_checkpoint_sha256,
-                    multiview_checkpoint_sha256=batch.product_multiview_checkpoint_sha256,
-                    source_binding_sha256=batch.product_source_binding_sha256,
-                )
-            if expected_binding != batch.product_generation_checkpoint_sha256:
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATOR_BINDING_RECOMPUTE_DRIFT")
-            receipt = self.trusted_generated_conditioning_registry.get(
-                batch.product_conditioning_admission_key
-            )
-            if receipt is None or any(receipt.get(k) != v for k,v in expected.items()):
-                raise ValueError("RSS_VNEXT_TRAIN_GENERATED_SCENE_RECEIPT_DRIFT")
-            state = self.model.encode_generated_multiview(
-                batch.rgba, None,
-                generated_rgba=generated, generated_cameras=cameras,
-                generated_normals=normals,
-                generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
-                source_binding_sha256=batch.product_source_binding_sha256,
-            )
-            if (
-                state.camera_features is not None
-                or state.scene_conditioning_authority != "GENERATED_SIX_VIEW_SHARED_SCENE"
-                or state.source_camera_authority != "UNKNOWN_NO_ORIGINAL_CAMERA_PROJECTION"
-            ):
-                raise RuntimeError("RSS_VNEXT_TRAIN_GENERATED_SCENE_PRODUCT_AUTHORITY_DRIFT")
             aux = None
         else:
             if any(x is not None for x in product_fields[:3]) or any(product_fields[3:]):
@@ -2372,6 +2282,8 @@ class RSSvNextStructuralTrainer:
         n_source_udf = 0
         n_source_inside_sign = 0
         n_source_signed_sdf = 0
+        if batch.source_udf_query_xyz is not None:
+            raise ValueError("PRODUCT_NATIVE_UDF_QUERY_REQUIRES_PRODUCT_OBJECTIVE_V3")
         field_items = (
             (batch.source_udf_target, batch.source_udf_mask),
             (batch.source_inside_sign_target, batch.source_inside_sign_mask),
@@ -3174,6 +3086,8 @@ class RSSvNextStructuralTrainer:
             "source_qualification_key", "admission_status",
             *({"component_udf_source_teacher"}
                if self.component_udf_enabled else set()),
+            *({"source_udf_query_xyz","source_udf_target","source_udf_mask","source_field_admission_key"}
+               if self.product_global_udf_weight>0 else set()),
             *({
                 "axis_teacher_sequence","axis_teacher_admission_key",
             } if self.product_axis_mira_weights.enabled else set()),
@@ -4142,10 +4056,24 @@ class RSSvNextStructuralTrainer:
             tensor_digest=source_surface_tensor_sha256,
             allow_absent_qualified_targets=self.allow_sparse_qualified_source_batches,
         )
+        global_udf_loss,n_global_udf=None,0
+        if self.product_global_udf_weight>0:
+            kwargs=dict(state=state,batch=batch,teacher=teacher,
+                registry=self.trusted_source_field_registry,
+                manifest_sha256=self.dataset_manifest_sha256,
+                tensor_digest=source_surface_tensor_sha256)
+            if batch.source_udf_query_xyz is None:
+                from .product_global_udf_supervision_v2 import product_global_udf_objective_v2
+                global_udf_loss,n_global_udf=product_global_udf_objective_v2(**kwargs)
+            else:
+                from .product_global_udf_supervision_v3 import product_global_udf_objective_v3
+                global_udf_loss,n_global_udf=product_global_udf_objective_v3(model=self.model,**kwargs)
         joint_total = losses["total"] + (
             self.component_udf_weight * component["total"]
             if component is not None else losses["total"].new_zeros(())
         )
+        if global_udf_loss is not None:
+            joint_total=joint_total+self.product_global_udf_weight*global_udf_loss
         if axis_mira.total is not None:
             joint_total=joint_total+axis_mira.total
         if anchor_loss is not None:
@@ -4192,6 +4120,8 @@ class RSSvNextStructuralTrainer:
             eligible_topology_examples=0,
             qualified_preference_pairs=0,
             seeded_tessa_loss=losses["total"],
+            source_udf_loss=global_udf_loss,
+            eligible_source_udf_queries=n_global_udf,
             product_axis_mira_loss=axis_mira.total,
             product_axis_mira_parts={
                 k:v for k,v in (
@@ -4470,6 +4400,8 @@ class RSSvNextStructuralTrainer:
         if result.anchor_face_correspondence_loss is not None:
             add("product_anchor_face",result.anchor_face_correspondence_loss,
                 self.product_anchor_face_weight)
+        if self.product_global_udf_weight>0:
+            add("product_global_udf",result.source_udf_loss,self.product_global_udf_weight)
         if result.component_udf_loss is not None or not self.allow_sparse_qualified_source_batches:
             add("component_udf", result.component_udf_loss,self.component_udf_weight)
         if result.graphics_source_rgb_loss is not None or not self.allow_sparse_qualified_source_batches:
@@ -4585,6 +4517,8 @@ class RSSvNextStructuralTrainer:
             ]
             if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1" and not result.component_recovery_reason:
                 required.append(("TESSA",self.model.tessa_seeded_head))
+            if result.source_udf_loss is not None and self.product_global_udf_weight>0:
+                required.append(("GLOBAL_UDF",self.model.udf))
             if result.component_udf_loss is not None:
                 required.extend((
                     ("COMPONENT_UDF",self.model.component_udf),
@@ -4775,7 +4709,10 @@ class RSSvNextStructuralTrainer:
                     native_layer_clearance_weight=self.product_native_layer_clearance_weight,
                     native_control_intervention_weight=self.product_native_control_intervention_weight,
                     open_pin_vertex_weight=self.product_open_pin_vertex_weight,
-                )
+                ),
+                **({"global_native_udf":{"authority":"INDEPENDENT_COMPLETE_NATIVE_FACE_UNION_V2",
+                    "purpose":"Existing same-H unsigned distance head; no component count or signed label"}}
+                    if self.product_global_udf_weight>0 else {}),
             ),
             "compiler_acceptance_gaps": list(
                 self.product_curriculum.compiler_acceptance_gaps(

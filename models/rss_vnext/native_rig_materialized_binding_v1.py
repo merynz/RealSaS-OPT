@@ -73,8 +73,12 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         raise ValueError("NATIVE_RIG_SCAFFOLD_ROTATION_HOLD")
     if (xyz<cfg.coord_min).any() or (xyz>cfg.coord_max).any():
         raise ValueError("NATIVE_RIG_SCAFFOLD_COORDINATE_RANGE_HOLD")
-    coords=np.rint((xyz-cfg.coord_min)/(cfg.coord_max-cfg.coord_min)*
-                   (cfg.coord_bins-1)).astype(np.int64)
+    if cfg.coordinate_policy=="CORE_TAIL_V1":
+        from .experts.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+        coords=RigCoordinateLatticeV1().encode(xyz)
+    else:
+        coords=np.rint((xyz-cfg.coord_min)/(cfg.coord_max-cfg.coord_min)*
+                       (cfg.coord_bins-1)).astype(np.int64)
     if role_addresses_reviewed:
         if model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
             raise ValueError("NATIVE_RIG_SCAFFOLD_ROLE_SCHEMA")

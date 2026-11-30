@@ -39,6 +39,7 @@ SKIN_SCHEMA="BUSTED.HumanoidChainBoneReciprocalSkin.v1"
 def axis_joint_geometry_v1(
     *, coord_indices: Tensor, parents: Tensor | Sequence[int],
     coord_min: float, coord_max: float, coord_bins: int,
+    coordinate_config=None,
 ) -> tuple[Tensor, tuple[int,...]]:
     if (
         not isinstance(coord_indices,Tensor)
@@ -63,9 +64,14 @@ def axis_joint_geometry_v1(
             for i,p in enumerate(parent_tuple))
     ):
         raise ValueError("HUMANOID_GEODESIC_PARENT_GRAPH_INVALID")
-    xyz=coord_min+coord_indices.to(torch.float32)/(
-        coord_bins-1
-    )*(coord_max-coord_min)
+    if coordinate_config is not None:
+        if (coordinate_config.coord_min,coordinate_config.coord_max,coordinate_config.coord_bins)!=(coord_min,coord_max,coord_bins):
+            raise ValueError("HUMANOID_GEODESIC_COORDINATE_CONFIG_DRIFT")
+        xyz=coordinate_config.decode_coordinates(coord_indices)
+    else:
+        xyz=coord_min+coord_indices.to(torch.float32)/(
+            coord_bins-1
+        )*(coord_max-coord_min)
     return xyz,parent_tuple
 
 
@@ -91,7 +97,7 @@ def axis_joint_rest_from_sequence_v1(
         coord_indices=sequence.coord_indices[batch_index,index],
         parents=sequence.pointer_a[batch_index,index],
         coord_min=config.coord_min,coord_max=config.coord_max,
-        coord_bins=config.coord_bins,
+        coord_bins=config.coord_bins,coordinate_config=config,
     )
 
 
@@ -118,7 +124,7 @@ def axis_joint_rest_from_cas_events_v1(
         ),
         parents=tuple(e["pointer_a"] for e in rows),
         coord_min=config.coord_min,coord_max=config.coord_max,
-        coord_bins=config.coord_bins,
+        coord_bins=config.coord_bins,coordinate_config=config,
     )
 
 

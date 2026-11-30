@@ -24,8 +24,7 @@ def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_c
     logits=coord_logits[0,idx-1].float()
     if not bool(torch.isfinite(logits).all()):
         raise ValueError("RSS_VNEXT_ROLLOUT_PIVOT_NONFINITE")
-    grid=torch.linspace(config.coord_min,config.coord_max,config.coord_bins,
-                        device=logits.device,dtype=logits.dtype)
+    grid=config.coordinate_grid(device=logits.device,dtype=logits.dtype)
     soft=(logits.softmax(-1)*grid).sum(-1)
     # Preserve the ACTUAL emitted coordinate even if training dropout changes
     # the re-scored argmax. Locked template joints have no causal-logit gradient.
@@ -116,8 +115,7 @@ def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,ro
     with torch.autocast(device_type=logits.device.type,enabled=False):
         target=source_xyz[si].detach().float()
         hard=student_xyz[ti].detach().float()
-        grid=torch.linspace(config.coord_min,config.coord_max,config.coord_bins,
-                            device=logits.device,dtype=torch.float32)
+        grid=config.coordinate_grid(device=logits.device,dtype=torch.float32)
         span=float(config.coord_max-config.coord_min)
         # Expected metric distance, not distance to an expected coordinate:
         # two distant modes must not cancel to a seemingly correct pivot.

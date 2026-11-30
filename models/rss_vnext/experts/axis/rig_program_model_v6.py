@@ -96,9 +96,43 @@ class AXISRigProgramConfigV6:
     coord_max: float = 1.0
     skin_vocab_size: int = 625
     dropout: float = 0.0
+    coordinate_policy: str = "LINEAR_V6"
+
+    def __post_init__(self):
+        if self.coordinate_policy == "CORE_TAIL_V1":
+            from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+            lattice=RigCoordinateLatticeV1()
+            if (self.coord_bins,self.coord_min,self.coord_max)!=(lattice.bins,-lattice.extent,lattice.extent):
+                raise ValueError("AXIS_V6_COORDINATE_POLICY_CONFIG")
+        elif self.coordinate_policy != "LINEAR_V6":
+            raise ValueError("AXIS_V6_COORDINATE_POLICY_UNKNOWN")
+
+    def coordinate_grid(self, *, device, dtype):
+        if self.coordinate_policy=="CORE_TAIL_V1":
+            from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+            return RigCoordinateLatticeV1().torch_grid(device=device,dtype=dtype)
+        return torch.linspace(self.coord_min,self.coord_max,self.coord_bins,device=device,dtype=dtype)
+
+    def quantize_coordinates(self, xyz):
+        if not bool(torch.isfinite(xyz).all()) or bool(((xyz<self.coord_min)|(xyz>self.coord_max)).any()):
+            raise ValueError("AXIS_V6_COORDINATE_RANGE")
+        if self.coordinate_policy=="LINEAR_V6":
+            return torch.round((xyz-self.coord_min)/(self.coord_max-self.coord_min)*(self.coord_bins-1)).long()
+        grid=self.coordinate_grid(device=xyz.device,dtype=torch.float64)
+        x=xyz.double().contiguous()
+        right=torch.searchsorted(grid,x).clamp(max=self.coord_bins-1)
+        left=(right-1).clamp(min=0)
+        return torch.where(x-grid[left]<=grid[right]-x,left,right).long()
+
+    def decode_coordinates(self, indices):
+        if indices.dtype!=torch.long or bool(((indices<0)|(indices>=self.coord_bins)).any()):
+            raise ValueError("AXIS_V6_COORDINATE_INDEX_RANGE")
+        if self.coordinate_policy=="LINEAR_V6":
+            return self.coord_min+indices.float()/(self.coord_bins-1)*(self.coord_max-self.coord_min)
+        return self.coordinate_grid(device=indices.device,dtype=torch.float32)[indices]
 
     def to_dict(self) -> dict:
-        return {
+        result = {
             "scene_dim": self.scene_dim,
             "hidden_dim": self.hidden_dim,
             "layers": self.layers,
@@ -112,6 +146,9 @@ class AXISRigProgramConfigV6:
             "skin_vocab_size": self.skin_vocab_size,
             "dropout": self.dropout,
         }
+        if self.coordinate_policy!="LINEAR_V6":
+            result["coordinate_policy"]=self.coordinate_policy
+        return result
 
     @classmethod
     def from_dict(cls, value: dict) -> "AXISRigProgramConfigV6":
@@ -632,12 +669,7 @@ class AXISRigProgramModelV6(nn.Module):
                     assert aligned_body_joint_xyz is not None
                     assert body_template_parents is not None
                     target=aligned_body_joint_xyz[0,state.joint_count]
-                    normalized=(target-self.config.coord_min)/(
-                        self.config.coord_max-self.config.coord_min
-                    )
-                    quantized=torch.round(
-                        normalized*(self.config.coord_bins-1)
-                    ).to(dtype=torch.long)
+                    quantized=self.config.quantize_coordinates(target)
                     if bool(((quantized<0)|(quantized>=self.config.coord_bins)).any()):
                         raise ValueError("AXIS_V6_BODY_ALIGN_QUANTIZATION_DOMAIN")
                     coord=tuple(int(x) for x in quantized.tolist())
@@ -891,10 +923,7 @@ def conditioned_axis_body_prefix_v1(
         ):
             raise ValueError("AXIS_V6_BODY_CONTEXT_PARENT_ORDER_DRIFT")
         predicted=aligned_body_joint_xyz[bi]
-        bins=torch.round(
-            (predicted-config.coord_min)/
-            (config.coord_max-config.coord_min) * (config.coord_bins-1)
-        ).to(torch.long)
+        bins=config.quantize_coordinates(predicted)
         if bool(((bins<0)|(bins>=config.coord_bins)).any()):
             raise ValueError("AXIS_V6_BODY_CONTEXT_QUANTIZATION_DRIFT")
         updated[bi,joint_positions[:len(template_parents)]]=bins

@@ -101,3 +101,45 @@ Remaining gates, do not mark complete:
    remain pending; registered head alone is not an active objective.
 4. Combined A+B court, GPU admission and real optimizer step.
 Training_started=false. No merged or production-qualified release claim.
+
+
+## Update: C/E appearance training integration
+
+Implementation HEAD c0ff4725f671293ccce8382931b22c3902f587f2.
+New `surface_base_color_phase_v1.BaseColorPhaseV1` snapshots the independently
+qualified loss registry and weight, binds the live observation, manifest,
+generation checkpoint, scope/source/native receipt identity, checks fresh
+optimizer ownership and per-batch gradient reachability. Disabled path keeps
+prior objective policy digest; a missing optional teacher is not a zero RGB label.
+
+- C: RealSaSSLRMBatchV1 receives target/binding/admission key; trainer uses
+  the same encoded scene_triplanes and adds weighted L1 after existing losses.
+  build_real_pilot_slrm_phase_v1 accepts native_base_color_weight and
+  trusted_native_base_color_registry, activates head only before fresh AdamW.
+  Active target requires paired original two-source product conditioning.
+  Independent render row must carry matching scope and native_receipt_sha256.
+- E: same fields on RSSvNextStructuralTrainingBatch, same weighted objective
+  on product state, per-microbatch gradient audit and checkpoint policy pin.
+  Independent generated conditioning receipt must carry matching scope and
+  native_receipt_sha256 in addition to existing source and checkpoint bindings.
+  The native source asset must match seeded TESSA source teacher.
+  E2-E5 opt-in only; E1 geometry bootstrap remains unchanged. Initially only
+  WEIGHTED_SUM (including existing per-microbatch accumulation) is supported
+  when this loss is active; nonlinear multitask routing must not silently omit
+  this loss. D codec unchanged. Per-asset missing color is allowed, but
+  provided unqualified / empty color is rejected.
+- No loss registry issuer is added. Do not derive a trusted receipt by
+  copying a candidate report's numeric mask. C/E head remains optional/frozen
+  until independent review is complete.
+- Legacy Stage C synthetic actual shared-model optimizer test passed in
+  run 46481084334 (103 passed, one constructor-bypass test fixture failed
+  due to missing disabled phase initialization). The fixture is updated.
+  Current combined C/E court run 46481809140; check actual conclusion.
+- Exact A/B common paths against shared base are still contracts.py,
+  inference_checkpoint_v1.py and unified_character_model.py. B also changes
+  training_engine.py; retain these C/E changes in coordinated merge and
+  recheck A's current head before merging. No writes to A or main.
+- Population preparation and independent reviews, actual pretrained acquisition,
+  actual GPU forward/backward and common cohort sealing are still required.
+  Appearance notebook had 47 published scope folders at the last check,
+  not 47 independently admitted teachers.

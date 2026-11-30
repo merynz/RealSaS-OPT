@@ -104,7 +104,7 @@ def surface_base_color_loss_v1(*, iris, scene_triplanes: Tensor, projection: Sur
     expected = dict(schema=SCHEMA, admission_status='QUALIFIED_NATIVE_BASE_COLOR',
                     color_space='LINEAR_RGB', coordinate_authority='QUALIFIED_CANONICAL_REST',
                     address_policy='COORDINATE_FIELD_COMPATIBILITY_QUALIFIED',
-                    teacher_role='LOSS_ONLY', query_dtype=str(scene_triplanes.dtype), **binding.fields(), **target.tensor_hashes())
+                    teacher_role='LOSS_ONLY', query_dtype='torch.float32', **binding.fields(), **target.tensor_hashes())
     receipt = receipt_registry.get(admission_key)
     _need(bool(admission_key) and isinstance(receipt, Mapping) and all(receipt.get(k) == v for k,v in expected.items()), 'RECEIPT_DRIFT')
     _need(isinstance(projection, SurfaceBaseColorProjectionV1), 'PROJECTION_ABI')
@@ -114,8 +114,10 @@ def surface_base_color_loss_v1(*, iris, scene_triplanes: Tensor, projection: Sur
     if weight == 0 or not count:
         return None, 0
     # Mask BEFORE query, so unqualified targets never influence H or the loss.
-    x = target.query_xyz[m].reshape(1, count, 3).to(scene_triplanes.dtype)
-    h = iris.query(scene_triplanes, x)['H']
+    # FP16/BF16 coordinate rounding merges distinct material addresses.
+    # Preserve the sampling grid in FP32, even when the carrier uses AMP.
+    x = target.query_xyz[m].reshape(1, count, 3)
+    h = iris.query(scene_triplanes.float(), x)['H']
     logits = projection(h)
     _need(logits.shape == (1,count,3) and torch.isfinite(logits).all(), 'PROJECTION_OUTPUT')
     rgb = torch.sigmoid(logits.float())[0]

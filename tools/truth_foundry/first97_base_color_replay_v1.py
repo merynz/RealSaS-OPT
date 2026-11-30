@@ -1,7 +1,7 @@
 """Independent base-level glTF material replay; candidate only, never admission.
 
-Accepts OPAQUE/BLEND straight source color, including reviewed glTF specular
-and specular-glossiness diffuse policies, with explicit bilinear repeat. Unsupported
+Accepts OPAQUE/BLEND/MASK straight source color, independent of alpha coverage,
+and selected glTF material policies with explicit bilinear repeat. Unsupported
 material policies HOLD. No mip/derivative, alpha coverage or canonical-frame
 claim is made. The original native artifacts are read-only.
 """
@@ -44,20 +44,76 @@ def sample_linear_repeat(image, uv):
 def source_color_terms(mat):
     """Straight source color, never effective opacity or BRDF equivalence."""
     ext = mat.get('extensions', {})
-    require(isinstance(ext, dict) and set(ext) <= {'KHR_materials_specular', 'KHR_materials_pbrSpecularGlossiness', 'KHR_materials_unlit'}, 'UNSUPPORTED_MATERIAL_EXTENSION')
-    require(mat.get('alphaMode', 'OPAQUE') in ('OPAQUE', 'BLEND'), 'UNSUPPORTED_ALPHA_MODE')
+    require(isinstance(ext, dict) and set(ext) <= {'KHR_materials_specular', 'KHR_materials_pbrSpecularGlossiness', 'KHR_materials_unlit', 'KHR_materials_clearcoat', 'KHR_materials_emissive_strength'}, 'UNSUPPORTED_MATERIAL_EXTENSION')
+    require(mat.get('alphaMode', 'OPAQUE') in ('OPAQUE', 'BLEND', 'MASK'), 'UNSUPPORTED_ALPHA_MODE')
     require(all(isinstance(v, dict) for v in ext.values()), 'MATERIAL_EXTENSION_DOMAIN')
+    if 'KHR_materials_emissive_strength' in ext:
+        strength=ext['KHR_materials_emissive_strength'].get('emissiveStrength',1)
+        require(type(strength) in (int,float) and np.isfinite(strength) and strength>=0,'EMISSIVE_STRENGTH_DOMAIN')
+    if mat.get('alphaMode','OPAQUE')=='MASK':
+        cutoff=mat.get('alphaCutoff',.5)
+        require(type(cutoff) in (int,float) and np.isfinite(cutoff) and cutoff>=0,'ALPHA_CUTOFF_DOMAIN')
     if 'KHR_materials_unlit' in ext:
-        require(ext == {'KHR_materials_unlit': {}}, 'CONFLICTING_OR_INVALID_UNLIT_POLICY')
+        require(set(ext)<={'KHR_materials_unlit','KHR_materials_emissive_strength'} and ext['KHR_materials_unlit']=={}, 'CONFLICTING_OR_INVALID_UNLIT_POLICY')
         p = mat.get('pbrMetallicRoughness', {})
         return p.get('baseColorFactor', [1,1,1,1]), p.get('baseColorTexture'), 'KHR_MATERIALS_UNLIT_SOURCE_BASE_COLOR'
     if 'KHR_materials_pbrSpecularGlossiness' in ext:
-        require('KHR_materials_specular' not in ext, 'CONFLICTING_MATERIAL_WORKFLOWS')
+        require(not ({'KHR_materials_specular','KHR_materials_clearcoat'} & set(ext)), 'CONFLICTING_MATERIAL_WORKFLOWS')
         p = ext['KHR_materials_pbrSpecularGlossiness']
         return p.get('diffuseFactor', [1,1,1,1]), p.get('diffuseTexture'), 'SPECULAR_GLOSSINESS_SOURCE_DIFFUSE'
     p = mat.get('pbrMetallicRoughness', {})
     return p.get('baseColorFactor', [1,1,1,1]), p.get('baseColorTexture'), 'METALLIC_ROUGHNESS_SOURCE_BASE_COLOR'
 
+
+def source_texcoord(scene,raw,prim,tex,corners,bary):
+    """Only repeat-invariant integer UV translations are supported for now."""
+    ext=tex.get('extensions',{})
+    require(isinstance(ext,dict) and set(ext)<={'KHR_texture_transform'},'UNSUPPORTED_TEXTURE_COORDINATE')
+    transform=ext.get('KHR_texture_transform',{})
+    require(isinstance(transform,dict) and set(transform)<={'offset','scale','rotation','texCoord'},'UNSUPPORTED_TEXTURE_COORDINATE')
+    offset=np.asarray(transform.get('offset',[0,0]),np.float64)
+    scale=np.asarray(transform.get('scale',[1,1]),np.float64)
+    require(offset.shape==(2,) and np.isfinite(offset).all() and np.array_equal(offset,np.round(offset))
+            and np.array_equal(scale,[1,1]) and transform.get('rotation',0)==0,'UNSUPPORTED_TEXTURE_COORDINATE')
+    index=transform.get('texCoord',tex.get('texCoord',0))
+    require(type(index) is int and index>=0,'UNSUPPORTED_TEXTURE_COORDINATE')
+    coords=raw['a'+str(prim['attributes']['TEXCOORD_'+str(index)])]
+    require(coords.dtype.kind=='f' and coords.ndim==2 and coords.shape[1]==2,'UNSUPPORTED_UV_ACCESSOR')
+    query=(coords[corners]*bary[:,:,None]).sum(1)
+    require(np.isfinite(query).all(),'NONFINITE_REPLAY_UV')
+    # The translation is exactly equivalent under REPEAT. Retain the native
+    # accessor UV address; optionally accept the declared translated witness.
+    return query,offset
+
+def source_vertex_color(scene,raw,prim,corners,bary):
+    """glTF COLOR_0 is linear RGB(A); normalized integer or float accessor."""
+    if 'COLOR_0' not in prim['attributes']:
+        return np.ones((len(corners),4),np.float64)
+    i=prim['attributes']['COLOR_0']; accessor=scene['accessors'][i]; data=raw['a'+str(i)]
+    width={'VEC3':3,'VEC4':4}.get(accessor['type'])
+    require(width in (3,4) and data.shape==(accessor['count'],width),'VERTEX_COLOR_LAYOUT')
+    component=accessor['componentType']
+    if component==5126:
+        require(data.dtype.kind=='f' and not accessor.get('normalized',False),'VERTEX_COLOR_ACCESSOR')
+        data=data.astype(np.float64)
+    else:
+        require(component in (5121,5123) and accessor.get('normalized') is True,'VERTEX_COLOR_ACCESSOR')
+        if data.dtype.kind=='u':
+            maximum=255 if component==5121 else 65535
+            require((data<=maximum).all(),'VERTEX_COLOR_ACCESSOR')
+            data=data.astype(np.float64)/maximum
+        else:
+            # The foundry can retain an already-decoded normalized accessor.
+            require(data.dtype.kind=='f','VERTEX_COLOR_ACCESSOR')
+            data=data.astype(np.float64)
+    require(np.isfinite(data).all() and ((data>=0)&(data<=1)).all(),'VERTEX_COLOR_DOMAIN')
+    value=(data[corners]*bary[:,:,None]).sum(1)
+    if width==3:value=np.concatenate((value,np.ones((len(value),1))),axis=1)
+    return value
+
+def supported_texture_encoding(im):
+    # PNG palette/grayscale expansion is deterministic and keeps alpha.
+    return (im.format=='PNG' and im.mode in ('RGB','RGBA','P','L','LA')) or (im.format=='JPEG' and im.mode in ('RGB','L'))
 
 def replay(root, receipt, angle, camera):
     inventory = audit_view(root, receipt, angle, camera)
@@ -91,7 +147,7 @@ def replay(root, receipt, angle, camera):
                 require(mid == address['material'] and mid >= 0, 'MATERIAL_ADDRESS')
                 material_ids[sel] = mid
                 mat = scene['materials'][mid]
-                require(prim.get('mode', 4) == 4 and not prim.get('extensions') and 'COLOR_0' not in prim['attributes'], 'UNSUPPORTED_PRIMITIVE')
+                require(prim.get('mode', 4) == 4 and not prim.get('extensions'), 'UNSUPPORTED_PRIMITIVE')
                 factor_value, tex, color_policy = source_color_terms(mat)
                 report.update(source_color_policy=color_policy, alpha_mode=mat.get('alphaMode','OPAQUE'), opacity_authority=False)
                 tri = raw['a'+str(prim['indices'])].reshape(-1,3)
@@ -106,17 +162,13 @@ def replay(root, receipt, angle, camera):
                 if tex is None:
                     pred = np.broadcast_to(factor, (len(sel),4))
                 else:
-                    require(not tex.get('extensions') and tex.get('texCoord', 0) == 0, 'UNSUPPORTED_TEXTURE_COORDINATE')
                     texture = scene['textures'][tex['index']]
                     require(not texture.get('extensions'), 'UNSUPPORTED_TEXTURE_EXTENSION')
                     sampler = scene['samplers'][texture['sampler']]
                     require(sampler.get('magFilter') == 9729 and sampler.get('wrapS',10497) == sampler.get('wrapT',10497) == 10497, 'UNSUPPORTED_BASE_LEVEL_SAMPLER')
-                    uv_accessor = prim['attributes']['TEXCOORD_0']
-                    source_uv = raw['a'+str(uv_accessor)]
-                    require(source_uv.dtype.kind == 'f' and source_uv.ndim == 2 and source_uv.shape[1] == 2, 'UNSUPPORTED_UV_ACCESSOR')
-                    query_uv = (source_uv[corners] * bary[sel,:,None]).sum(1)
-                    require(np.isfinite(query_uv).all(), 'NONFINITE_REPLAY_UV')
-                    uv_delta = np.max(np.abs(query_uv-uv[sel]), axis=1)
+                    query_uv,offset=source_texcoord(scene,raw,prim,tex,corners,bary[sel])
+                    uv_delta=np.minimum(np.max(np.abs(query_uv-uv[sel]),axis=1),
+                                        np.max(np.abs(query_uv+offset-uv[sel]),axis=1))
                     valid &= hit['uv_valid'][sel] & (uv_delta <= UV_TOL)
                     uv_error = float(uv_delta[hit['uv_valid'][sel]].max()) if hit['uv_valid'][sel].any() else None
                     image_id = texture['source']
@@ -125,11 +177,12 @@ def replay(root, receipt, angle, camera):
                         file = checked(root, 'resources/'+entry['file'], hashes)
                         require(entry['sha256'] == hashes['resources/'+entry['file']], 'RESOURCE_INDEX_DRIFT')
                         with Image.open(file) as im:
-                            require(im.format in ('PNG','JPEG') and im.mode in ('RGB','RGBA'), 'UNSUPPORTED_TEXTURE_ENCODING')
+                            require(supported_texture_encoding(im), 'UNSUPPORTED_TEXTURE_ENCODING')
                             image = np.asarray(im.convert('RGBA'), dtype=np.float64)/255
                         image[:,:,:3] = srgb_to_linear(image[:,:,:3])
                         cache[image_id] = image
                     pred = sample_linear_repeat(cache[image_id], query_uv) * factor
+                pred=pred*source_vertex_color(scene,raw,prim,corners,bary[sel])
                 delta = np.max(np.abs(pred-base[sel]),axis=1)
                 valid &= np.isfinite(delta) & (delta <= RGB_TOL)
                 chosen = sel[valid]

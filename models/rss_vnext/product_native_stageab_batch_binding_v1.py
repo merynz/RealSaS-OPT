@@ -111,3 +111,54 @@ def bind_native_stage_a_v1(*,original_rgba,target_canonical_rgba,target_valid,
         time_ids=time_ids(h,w,original_rgba.device),source_render_qualification_key=qualification_key)
     batch.validate(conditioner)
     return validate(batch,A,dataset_manifest_sha256,trusted_source_registry)
+
+
+def read_materialized_stage_a_v1(*,directory,reviewed_mask_path,qualification_key,
+        dataset_manifest_sha256,trusted_source_registry,device="cpu"):
+    """Read the exact native clip -> canonical candidate after independent review.
+
+    Review must cover original pose pair, canonical frame, rights and the
+    qualified target mask. No all-true default, no self-admission.
+    """
+    r=review(trusted_source_registry,qualification_key,A,dataset_manifest_sha256)
+    need(r.get("original_pose_pair_independently_verified") is True,"ORIGINAL_POSE_PAIR")
+    root=Path(directory)
+    report=json.loads(pinned(root/"REPORT.json",r.get("appearance_family_receipt_sha256"),2*1024*1024))
+    need(report.get("schema")=="BUSTED.First97StageAPosedRenderCandidate.v1"
+        and report.get("appearance_input_domain")=="FLAT_UNLIT"
+        and report.get("appearance_target_domain")=="FLAT_UNLIT"
+        and all(report.get(k) is False for k in ("teacher_admission","model_batch_bound","training_started","original_camera_conditioned","original_pose_conditioned"))
+        and all(report.get(k)==r.get(k) for k in ("scope","source_asset_sha256","native_receipt_sha256","canonical_frame_sha256","appearance_input_domain","appearance_target_domain","stage_b_report_sha256","clip_sha256","clip_times_sha256","clip","chunk","row"))
+        and report.get("manifest_sha256")==r.get("native_manifest_sha256")
+        and report.get("artifact_sha256")==r.get("native_render_artifact_sha256")
+        and report.get("max_pose_displacement",0)>1e-4,"POSE_REPORT_IDENTITY")
+    raw=pinned(root/"STAGE_A_POSED_CANDIDATE.npz",r["native_render_artifact_sha256"],32*1024*1024)
+    with np.load(io.BytesIO(raw),allow_pickle=False) as z:
+        arrays={k:z[k] for k in ("original_rgba_u8","target_canonical_rgba_u8","target_numeric_candidate_mask","trainer_mask")}
+    rgba_shape=(1,2,4,1024,1024);mask_shape=(1,2,1,1024,1024)
+    need(all(arrays[k].shape==rgba_shape and arrays[k].dtype==np.uint8 for k in ("original_rgba_u8","target_canonical_rgba_u8"))
+        and all(arrays[k].shape==mask_shape and arrays[k].dtype==np.bool_ for k in ("target_numeric_candidate_mask","trainer_mask"))
+        and not arrays["trainer_mask"].any()
+        and not np.array_equal(arrays["original_rgba_u8"],arrays["target_canonical_rgba_u8"]),"POSE_ARRAY_DOMAIN")
+    mask=np.load(io.BytesIO(pinned(reviewed_mask_path,r.get("qualified_pixel_mask_sha256"),2*1024*1024+4096)),allow_pickle=False)
+    need(isinstance(mask,np.ndarray) and mask.dtype==np.bool_ and mask.shape==mask_shape and mask.any()
+        and not (mask&~arrays["target_numeric_candidate_mask"]).any(),"POSE_REVIEW_MASK")
+    src=torch.from_numpy(arrays["original_rgba_u8"]).to(device=device,dtype=torch.float32)/255.
+    target=torch.from_numpy(arrays["target_canonical_rgba_u8"]).to(device=device,dtype=torch.float32)/255.
+    valid=torch.from_numpy(mask).to(device=device,dtype=torch.float32)
+    need(r.get("original_two_rgba_sha256")==source_tensor_bytes_sha256_v2(src),"ORIGINAL_RGBA_DRIFT")
+    need(r.get("target_canonical_rgba_sha256")==source_tensor_bytes_sha256_v2(target)
+        and r.get("target_valid_sha256")==source_tensor_bytes_sha256_v2(valid),"CANONICAL_TARGET_DRIFT")
+    return src,target,valid
+
+
+def bind_materialized_stage_a_v1(*,directory,reviewed_mask_path,qualification_key,
+        dataset_manifest_sha256,trusted_source_registry,vision_encoder,conditioner,
+        canonical_pose_queries,prompt_embeds,pooled_text_embeds,device="cpu"):
+    src,target,valid=read_materialized_stage_a_v1(directory=directory,reviewed_mask_path=reviewed_mask_path,
+        qualification_key=qualification_key,dataset_manifest_sha256=dataset_manifest_sha256,
+        trusted_source_registry=trusted_source_registry,device=device)
+    return bind_native_stage_a_v1(original_rgba=src,target_canonical_rgba=target,target_valid=valid,
+        canonical_pose_queries=canonical_pose_queries,vision_encoder=vision_encoder,conditioner=conditioner,
+        prompt_embeds=prompt_embeds,pooled_text_embeds=pooled_text_embeds,qualification_key=qualification_key,
+        dataset_manifest_sha256=dataset_manifest_sha256,trusted_source_registry=trusted_source_registry)

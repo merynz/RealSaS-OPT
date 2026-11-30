@@ -31,7 +31,7 @@ class StudentPivotFKResultV1:
     native_replay_max_translation_error: Tensor
 
 
-def student_axis_pivots_v1(*, coord_logits, sequence, config):
+def student_axis_pivots_v1(*, coord_logits, sequence, config, refinement_head=None, axis_hidden=None):
     """Hard argmax forward, soft coordinate expectation backward.
 
     Use preceding causal position, not the position containing the JOINT.
@@ -48,7 +48,14 @@ def student_axis_pivots_v1(*, coord_logits, sequence, config):
         raise ValueError("RSS_VNEXT_STUDENT_PIVOT_LOGIT_NONFINITE")
     grid=config.coordinate_grid(device=logits.device,dtype=logits.dtype)
     soft=(logits.softmax(-1)*grid).sum(-1)
-    hard=grid[logits.argmax(-1)]
+    coarse=logits.argmax(-1)
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        if refinement_head is None or axis_hidden is None or axis_hidden.shape[:2]!=sequence.kind_ids.shape:
+            raise ValueError("RSS_VNEXT_REFINED_STUDENT_PIVOT_HEAD_REQUIRED")
+        result=refinement_head(axis_hidden[0,idx-1],coarse)
+        hard=refinement_head.straight_through_decode(result).float()
+    else:
+        hard=grid[coarse]
     return hard+(soft-soft.detach())
 
 
@@ -75,6 +82,7 @@ def _skin_translation(*, pivots:Tensor, rotations:Tensor,
 def teacher_addressed_student_pivot_fk_v1(
     *, coord_logits:Tensor, sequence, config, rest:Tensor, faces:Tensor,
     native_skin:Tensor, matrices:Tensor, mask:Tensor,
+    refinement_head=None, axis_hidden=None,
 )->StudentPivotFKResultV1:
     """Reuse admitted source matrices, on the exact live candidate address.
 
@@ -96,7 +104,8 @@ def teacher_addressed_student_pivot_fk_v1(
         or not bool(((native_skin.sum(-1)-1).abs()<1.e-4).all())):
         raise ValueError("RSS_VNEXT_STUDENT_PIVOT_FK_DOMAIN")
     with torch.autocast(device_type=rest.device.type,enabled=False):
-        pivots=student_axis_pivots_v1(coord_logits=coord_logits,sequence=sequence,config=config)
+        pivots=student_axis_pivots_v1(coord_logits=coord_logits,sequence=sequence,config=config,
+            refinement_head=refinement_head,axis_hidden=axis_hidden)
         with torch.no_grad():
             m=matrices.detach()[0].float()
             r=m[:,:,:3,:3]
@@ -112,7 +121,7 @@ def teacher_addressed_student_pivot_fk_v1(
             err=(replay-t).norm(dim=-1).amax(-1)
             # Bound local pivot quantization error without letting cumulative
             # hierarchy depth hide independently translated child joints.
-            if config.coordinate_policy=="CORE_TAIL_V1":
+            if config.coordinate_policy in ("CORE_TAIL_V1","CORE_TAIL_REFINED_V1"):
                 tolerance,cell_eligible=source_fk_quantization_tolerance_v1(sequence,config)
                 # Wide tail cells do not relax the physical error budget.
                 if not bool(cell_eligible.all()):

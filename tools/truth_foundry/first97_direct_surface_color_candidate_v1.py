@@ -12,10 +12,10 @@ import numpy as np
 from PIL import Image
 
 if __package__:
-    from .first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear, source_color_terms
+    from .first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear, source_color_terms, source_texcoord, source_vertex_color, supported_texture_encoding
     from .first97_base_color_surface_candidate_v1 import sha, need, read, load
 else:
-    from first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear, source_color_terms
+    from first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear, source_color_terms, source_texcoord, source_vertex_color, supported_texture_encoding
     from first97_base_color_surface_candidate_v1 import sha, need, read, load
 
 SCHEMA = 'BUSTED.First97DirectSurfaceColorCandidate.v1'
@@ -48,7 +48,7 @@ class NativeMaterialSampler:
             p=pinned(self.root,name,self.hashes)
             need(entry['sha256']==self.hashes[name],'DIRECT_RESOURCE_HASH')
             with Image.open(p) as im:
-                need(im.format in ('PNG','JPEG') and im.mode in ('RGB','RGBA'),'DIRECT_TEXTURE_ENCODING')
+                need(supported_texture_encoding(im),'DIRECT_TEXTURE_ENCODING')
                 image=np.asarray(im.convert('RGBA'),np.float64)/255
             image[:,:,:3]=srgb_to_linear(image[:,:,:3]); self.cache[image_id]=image
         return self.cache[image_id]
@@ -68,7 +68,7 @@ class NativeMaterialSampler:
                 prim=self.scene['meshes'][self.scene['nodes'][a['node']]['mesh']]['primitives'][a['primitive']]
                 mid=prim.get('material',-1); need(mid==a['material'] and mid>=0,'DIRECT_MATERIAL')
                 mat=self.scene['materials'][mid]
-                need(prim.get('mode',4)==4 and not prim.get('extensions') and 'COLOR_0' not in prim['attributes'],'DIRECT_UNSUPPORTED_POLICY')
+                need(prim.get('mode',4)==4 and not prim.get('extensions'),'DIRECT_UNSUPPORTED_POLICY')
                 tri=self.raw['a'+str(prim['indices'])].reshape(-1,3)
                 need(tri.dtype.kind in 'iu' and len(tri)==a['face_count'],'DIRECT_INDEX_DOMAIN')
                 corners=tri[face[sel]-a['face_start']]
@@ -79,17 +79,14 @@ class NativeMaterialSampler:
                 if tex is None:
                     color=np.broadcast_to(factor[:3],(len(sel),3))
                 else:
-                    need(not tex.get('extensions') and tex.get('texCoord',0)==0,'DIRECT_TEXCOORD')
                     texture=self.scene['textures'][tex['index']]
                     need(not texture.get('extensions'),'DIRECT_TEXTURE_EXTENSION')
                     sampler=self.scene['samplers'][texture['sampler']]
                     need(sampler.get('magFilter')==9729 and sampler.get('wrapS',10497)==sampler.get('wrapT',10497)==10497,'DIRECT_SAMPLER')
-                    coords=self.raw['a'+str(prim['attributes']['TEXCOORD_0'])]
-                    need(coords.ndim==2 and coords.shape[1]==2 and coords.dtype.kind=='f','DIRECT_UV_ACCESSOR')
-                    q=(coords[corners]*bary[sel,:,None]).sum(1)
-                    need(np.isfinite(q).all(),'DIRECT_UV')
+                    q,offset=source_texcoord(self.scene,self.raw,prim,tex,corners,bary[sel])
                     color=(sample_linear_repeat(self.image(texture['source']),q)*factor)[:,:3]
                     uv[sel]=q; uv_valid[sel]=True
+                color=color*source_vertex_color(self.scene,self.raw,prim,corners,bary[sel])[:,:3]
                 need(np.isfinite(color).all() and ((color>=0)&(color<=1)).all(),'DIRECT_COLOR')
                 rgb[sel]=color; mat_ids[sel]=mid; valid[sel]=True
                 report.update(status='NUMERIC_CANDIDATE',material_id=mid)

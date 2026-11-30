@@ -929,6 +929,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
         )
         self.register_buffer("_query_grid", self._make_query_grid(cfg.query_grid_side), persistent=False)
+        # Register before the first optimizer/checkpoint. Keep frozen until
+        # a stage-specific independently qualified appearance objective exists.
+        # At the end of construction to preserve legacy module initialization.
+        self.graphics_base_color = None
+        if cfg.surface_base_color_enabled:
+            from .surface_base_color_supervision_v1 import SurfaceBaseColorProjectionV1
+            self.graphics_base_color = SurfaceBaseColorProjectionV1(h)
+            self.graphics_base_color.requires_grad_(False)
 
     @staticmethod
     def _make_query_grid(side: int) -> Tensor:

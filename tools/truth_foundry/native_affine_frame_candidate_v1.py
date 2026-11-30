@@ -18,26 +18,16 @@ def decompose_native_affine_v1(world):
         or not np.allclose(m[:,3,:],[0.,0.,0.,1.],atol=1e-10,rtol=0)):
         raise ValueError("NATIVE_AFFINE_MATRIX_DOMAIN")
     a=m[:,:3,:3].astype(np.float64)
-    u,sv,vt=np.linalg.svd(a)
-    parity=np.linalg.det(u@vt)<0
-    valid=(sv[:,-1]>1e-12)&(sv[:,-1]/np.maximum(sv[:,0],1e-300)>1e-10)
-    f=np.repeat(np.eye(3)[None],len(a),axis=0)
-    f[parity,0,0]=-1.
-    r=np.zeros_like(a);s=np.zeros_like(a)
-    if valid.any():
-        b=a[valid]@f[valid]
-        u,d,vt=np.linalg.svd(b)
-        r[valid]=u@vt
-        s[valid]=(vt.transpose(0,2,1)*d[:,None,:])@vt
-        recovered=r[valid]@s[valid]@f[valid]
-        err=np.linalg.norm(recovered-a[valid],axis=(1,2))/np.linalg.norm(a[valid],axis=(1,2))
-        if (not (err<=1e-10).all()
-            or not np.allclose(r[valid].transpose(0,2,1)@r[valid],np.eye(3),atol=1e-10,rtol=0)
-            or not np.allclose(np.linalg.det(r[valid]),1.,atol=1e-10,rtol=0)
-            or not (np.linalg.eigvalsh(s[valid])>0).all()):
-            raise ValueError("NATIVE_AFFINE_RECONSTRUCTION_DRIFT")
-    else:
-        err=np.empty(0,np.float64)
+    # One factorization owner: reuse the AXIS numeric witness instead of
+    # maintaining a second SVD/reflection convention in the foundry.
+    from models.axis.rig_affine_frame_factor_v1 import factor_affine_frames_v1
+    fact=factor_affine_frames_v1(a)
+    sv=fact["singular_values"]
+    valid=fact["factor_numeric_valid"]&(sv[:,-1]/np.maximum(sv[:,0],1e-300)>1e-10)
+    parity=fact["parity"]<0
+    r=fact["rotation"].copy();s=fact["stretch"].copy();f=fact["reflection"].copy()
+    r[~valid]=0.;s[~valid]=0.;f[~valid]=0.
+    err=fact["relative_reconstruction_error"][valid]
     # Existing FRAME_6D represents proper rotation only. Reflections and
     # shear/anisotropy are preserved in this evidence, NOT encoded as R.
     diag=np.diagonal(s,axis1=1,axis2=2)

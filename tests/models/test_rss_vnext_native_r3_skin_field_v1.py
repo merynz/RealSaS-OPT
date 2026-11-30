@@ -285,6 +285,26 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     b=torch.autograd.grad(csr_loss,params,retain_graph=True)
     for x,y in zip(a,b):
         torch.testing.assert_close(x,y,atol=1e-6,rtol=1e-5)
+    # Only the SECOND triangle is supervised. The first component must
+    # remain in reciprocal context, but its three output rows are omitted.
+    partial=replace(teacher,sample_mask=torch.tensor([False,True]))
+    partial_registry={"qualified":dict(registry["qualified"],
+        teacher_receipt_sha256=partial.receipt_sha256())}
+    compact,compact_registry=_csr_teacher(partial,partial_registry)
+    full_loss,full_parts=native_r3_mira_skin_loss_v1(
+        **{**kwargs,"teacher":partial,"registry":partial_registry})
+    compact_loss,compact_parts=native_r3_mira_skin_loss_v1(
+        **{**kwargs,"teacher":compact,"registry":compact_registry})
+    assert full_parts["native_student_output_vertices"]==6
+    assert compact_parts["native_student_output_vertices"]==3
+    assert compact_parts["qualified_point_count"]==1
+    for term in ("kl","l1","chain_kl","probe_deformation"):
+        torch.testing.assert_close(full_parts[term],compact_parts[term],atol=1e-6,rtol=1e-5)
+    torch.testing.assert_close(full_loss,compact_loss,atol=1e-6,rtol=1e-5)
+    a=torch.autograd.grad(full_loss,params,retain_graph=True)
+    b=torch.autograd.grad(compact_loss,params,retain_graph=True)
+    for x,y in zip(a,b):
+        torch.testing.assert_close(x,y,atol=1e-6,rtol=1e-5)
     if native_only:
         assert candidate is None
     else:

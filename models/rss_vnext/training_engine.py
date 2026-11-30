@@ -306,6 +306,9 @@ class RSSvNextStructuralTrainingBatch:
     native_axis_prefix_admission_key: str = ""
     native_mira_final_sequence: AXISSequenceV6 | None = None
     native_mira_field_teacher: object | None = None
+    native_base_color_target: object | None = None
+    native_base_color_binding: object | None = None
+    native_base_color_admission_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -454,6 +457,8 @@ class RSSvNextTrainingResult:
     product_native_r3_parts: dict[str, Tensor | int] | None = None
     # Ephemeral live graph nodes for scheduled read-only gradient audit.
     product_native_r3_gradient_terms: dict[str, tuple[Tensor,float]] | None = None
+    native_base_color_loss: Tensor | None = None
+    native_base_color_query_count: int = 0
 
 
 def axis_mesh_teacher_address_digest_v1(mesh) -> str:
@@ -619,6 +624,8 @@ class RSSvNextStructuralTrainer:
         native_axis_prefix_weight: float = 0.0,
         native_mira_independent_weight: float = 0.0,
         native_mira_authored_pose_weight: float = 0.0,
+        native_base_color_weight: float = 0.0,
+        trusted_native_base_color_registry: Mapping[str, Mapping[str, object]] | None = None,
         allow_sparse_qualified_source_batches: bool = False,
         structural_precision_mode: str = "FP32",
         gradient_accumulation_steps: int = 1,
@@ -1301,6 +1308,17 @@ class RSSvNextStructuralTrainer:
         self.optimizer_ownership = qualify_rss_vnext_optimizer_ownership_v1(
             self.model, self.optimizer,
         )
+        from .surface_base_color_phase_v1 import BaseColorPhaseV1
+        self.native_base_color_phase=BaseColorPhaseV1(stage="E_STRUCTURAL",manifest_sha256=dataset_manifest_sha256,
+            weight=native_base_color_weight,registry=trusted_native_base_color_registry)
+        if self.native_base_color_phase.enabled and (
+            not seeded_mode or scene_conditioning_policy!="PRODUCT_GENERATED_SIX_VIEW"
+            or product_gradient_route_policy.enabled or product_seeded_owner_policy is None
+            or not product_seeded_owner_policy.base_color_enabled):
+            raise ValueError("RSS_VNEXT_E_BASE_COLOR_PRODUCT_WEIGHTED_SUM_POLICY")
+        if product_seeded_owner_policy is not None and product_seeded_owner_policy.base_color_enabled!=self.native_base_color_phase.enabled:
+            raise ValueError("RSS_VNEXT_E_BASE_COLOR_OWNER_POLICY_DRIFT")
+        self.native_base_color_phase.assert_optimizer(model,optimizer)
         self.seeded_tessa_driver = (
             RSSvNextSeededTESSATrainerV1(
                 model, optimizer, weights=seeded_tessa_weights,
@@ -1334,6 +1352,8 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"native_base_color_policy_sha256":self.native_base_color_phase.policy_sha256}
+               if self.native_base_color_phase.enabled else {}),
             **({"native_axis_prefix_weight":self.native_axis_prefix_weight,
                 "native_axis_prefix_contract":"EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"}
                if self.native_axis_prefix_weight>0 else {}),
@@ -1729,6 +1749,9 @@ class RSSvNextStructuralTrainer:
         return self.objective(batch,_validation=True)
 
     def objective(self, batch: RSSvNextStructuralTrainingBatch, *, _validation:bool=False) -> RSSvNextTrainingResult:
+        appearance_present=(batch.native_base_color_target is not None or batch.native_base_color_binding is not None or bool(batch.native_base_color_admission_key))
+        if appearance_present and not self.native_base_color_phase.enabled:
+            raise ValueError("RSS_VNEXT_E_BASE_COLOR_UNEXPECTED_TARGET")
         if ((batch.sparse_scope_source_teacher is not None)!=self.model.cfg.component_context_sequence_enabled
             or (batch.sparse_scope_source_teacher is not None and batch.component_udf_source_teacher is not None)):
             raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_BATCH_POLICY")
@@ -1952,6 +1975,19 @@ class RSSvNextStructuralTrainer:
                 result.native_mira_independent_parts={k:(v.detach() if isinstance(v,Tensor) else v)
                                                        for k,v in parts.items()}
                 result.total_loss=result.total_loss+self.native_mira_independent_weight*loss
+            if self.native_base_color_phase.enabled:
+                source_row=self.trusted_generated_conditioning_registry[batch.product_conditioning_admission_key]
+                loss,count=self.native_base_color_phase.loss(model=self.model,scene_triplanes=state.scene_triplanes,
+                    target=batch.native_base_color_target,binding=batch.native_base_color_binding,
+                    admission_key=batch.native_base_color_admission_key,
+                    source_asset_sha256=batch.seeded_tessa_source_teacher.source_asset_sha256,
+                    scope=source_row.get("scope"),native_receipt_sha256=source_row.get("native_receipt_sha256"),
+                    observation_binding_sha256=batch.product_source_binding_sha256,
+                    generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256)
+                if loss is not None:
+                    result.total_loss=result.total_loss+loss
+                    result.native_base_color_loss=loss
+                    result.native_base_color_query_count=count
             return result
         if self.training_profile == "PRODUCT_COMPONENT_UDF_V1":
             self._reject_extra_component_udf_source_fields_v1(batch)
@@ -4781,6 +4817,7 @@ class RSSvNextStructuralTrainer:
                 global_step=self.global_step,
             )
         result.total_loss.backward()
+        self.native_base_color_phase.assert_backward(self.model,result.native_base_color_loss is not None)
         if route is not None:
             result.product_gradient_route_report = route.apply_after_backward()
         if self.training_profile in (

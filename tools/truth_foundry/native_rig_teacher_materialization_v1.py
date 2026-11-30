@@ -180,6 +180,80 @@ def measure_native_rig_v1(*,node_ids,parent_ids,local,world,source_to_canonical,
     return arr,report
 
 
+def adapt_native_mechanical_recipe_v1(recipe,node_ids,parent_ids,palette_nodes):
+    """Preserve historical role groups without converting them to joint anchors.
+
+    Legacy exact anchors retain their existing path. Group/palette recipes
+    support numeric joint/frame candidates only; no role CE, control or
+    semantic absence is inferred from a broad anatomical group.
+    """
+    if not isinstance(recipe,dict):
+        raise ValueError("NATIVE_MECHANICAL_RECIPE_DOMAIN")
+    if "joint_decisions" in recipe or "anchor_decisions" in recipe:
+        need(isinstance(recipe.get("joint_decisions"),list)
+             and isinstance(recipe.get("anchor_decisions"),list),
+             "NATIVE_MECHANICAL_LEGACY_LAYOUT")
+        return recipe["joint_decisions"],recipe["anchor_decisions"],{
+            "source_recipe_layout":"EXACT_LEGACY_JOINT_ANCHOR_RECIPE",
+            "group_to_anchor_inference":False}
+    node_ids,parent_ids,palette_nodes=map(np.asarray,(node_ids,parent_ids,palette_nodes))
+    need(node_ids.ndim==parent_ids.ndim==palette_nodes.ndim==1
+         and node_ids.shape==parent_ids.shape and len(np.unique(node_ids))==len(node_ids)
+         and len(np.unique(palette_nodes))==len(palette_nodes)
+         and np.isin(palette_nodes,node_ids).all(),"NATIVE_MECHANICAL_ADDRESS_DOMAIN")
+    parents={int(k):int(p) for k,p in zip(node_ids,parent_ids)}
+    groups={}
+    if "palette_roles" in recipe:
+        layout="SOURCE_PALETTE_ROLE_GROUPS"
+        need(isinstance(recipe.get("body_roles"),dict)
+             and isinstance(recipe["palette_roles"],list)
+             and isinstance(recipe.get("typed_role_abstentions"),list),
+             "NATIVE_MECHANICAL_PALETTE_LAYOUT")
+        group_keys=("body_roles",)
+    else:
+        layout="SOURCE_BODY_AUXILIARY_GROUPS"
+        group_keys=("body_role_candidates","auxiliary_role_candidates")
+        need(all(isinstance(recipe.get(k),dict) for k in group_keys),
+             "NATIVE_MECHANICAL_GROUP_LAYOUT")
+    for key in group_keys:
+        groups[key]={}
+        for role,members in recipe[key].items():
+            need(isinstance(role,str) and bool(role) and isinstance(members,list)
+                 and all(type(n) is int and n in parents for n in members)
+                 and len(set(members))==len(members),"NATIVE_MECHANICAL_GROUP_ADDRESS")
+            groups[key][role]=list(members)
+    rows={}
+    for row in recipe.get("palette_roles",[]):
+        need(isinstance(row,dict) and type(row.get("node")) is int
+             and row["node"] in parents and row["node"] not in rows
+             and type(row.get("parent")) is int and row["parent"]==parents[row["node"]]
+             and isinstance(row.get("role"),str) and bool(row["role"]),
+             "NATIVE_MECHANICAL_PALETTE_ROW_DRIFT")
+        rows[row["node"]]=row
+    abstain=set()
+    for row in recipe.get("typed_role_abstentions",[]):
+        need(isinstance(row,dict) and type(row.get("node")) is int
+             and row["node"] in parents
+             and row.get("parent")==parents[row["node"]],
+             "NATIVE_MECHANICAL_ABSTENTION_ADDRESS")
+        abstain.add(row["node"])
+    decisions=[]
+    for value in palette_nodes:
+        node=int(value)
+        memberships=[role for g in groups.values() for role,members in g.items() if node in members]
+        explicit=rows.get(node,{}).get("role")
+        held=node in abstain or (explicit is not None and "HOLD" in explicit.upper())
+        decisions.append(dict(node=node,parent=parents[node],
+            state="SOURCE_ROLE_UNRESOLVED" if held or not (explicit or memberships)
+                  else "SOURCE_ROLE_GROUP_CANDIDATE_ONLY",
+            role_candidate=None if held else explicit if explicit is not None else
+                           memberships[0] if len(memberships)==1 else None))
+    return decisions,[],dict(source_recipe_layout=layout,
+        source_role_groups=groups,source_palette_role_rows=list(rows.values()),
+        source_typed_role_abstentions=recipe.get("typed_role_abstentions",[]),
+        group_to_anchor_inference=False,role_anchor_supervision=False)
+
+
 def build_native_rig_targets_v1(actor,*,role_names,role_parents,**policy):
     actor=Path(actor).resolve()
     r=json.loads((actor/"RECEIPT.json").read_text())
@@ -210,12 +284,13 @@ def build_native_rig_targets_v1(actor,*,role_names,role_parents,**policy):
     selected=np.isin(g["native_face_ids"],g["selected_face_ids"])
     frame=display_frame_candidate_v1(v,f[selected],json.loads((actor/"CAMERAS.json").read_text()))
     t=np.asarray(frame["canonical_from_reference_yup"])@g["source_to_reference"]
+    decisions,anchors,recipe_report=adapt_native_mechanical_recipe_v1(rec,g["native_node_ids"],g["native_parent_ids"],palette)
     arrays,report=measure_native_rig_v1(node_ids=g["native_node_ids"],parent_ids=g["native_parent_ids"],
         local=g["local_gltf"],world=g["world_gltf"],source_to_canonical=t,palette_nodes=palette,
-        joint_decisions=rec["joint_decisions"],anchor_decisions=rec["anchor_decisions"],
+        joint_decisions=decisions,anchor_decisions=anchors,
         role_names=role_names,role_parents=role_parents,**policy)
     report.update(source_asset_sha256=r["source_sha256"],native_receipt_sha256=sha(actor/"RECEIPT.json"),input_sha256={n:sha(actor/n) for n in names},
-        frame=frame)
+        frame=frame,**recipe_report)
     return arrays,report
 
 

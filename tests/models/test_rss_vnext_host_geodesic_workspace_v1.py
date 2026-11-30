@@ -63,3 +63,37 @@ def test_full_hierarchy_host_distance_and_global_chain_chunk_gradient_parity(dev
     with torch.no_grad():
         replay=streamed(**kw,bone_geodesic=geo.cpu())
     torch.testing.assert_close(replay,got,atol=1e-10,rtol=1e-9)
+
+
+def test_selected_final_rows_keep_all_vertices_in_reciprocal_context():
+    torch.manual_seed(1934)
+    n,j=17,7
+    model=HumanoidReciprocalChainBoneSkinV1(
+        vertex_feature_dim=5,joint_feature_dim=6,hidden_dim=8,
+        coarse_rounds=2,fine_rounds=2,chunk=4,
+    ).double()
+    ids=torch.tensor([1,6,13,16])
+    base=torch.randn(n,j,dtype=torch.float64,requires_grad=True)
+    v=torch.randn(n,5,dtype=torch.float64,requires_grad=True)
+    bones=torch.randn(j,6,dtype=torch.float64,requires_grad=True)
+    geo=torch.rand(n,j,dtype=torch.float64)
+    groups=torch.tensor([3,0,2,0,3,1,2])
+    kw=dict(vertex_features=v,joint_features=bones,joint_group_ids=groups,
+            bone_geodesic=geo,vertex_component_ids=torch.arange(n)%3,
+            vertex_mass=torch.linspace(.2,1.,n,dtype=torch.float64))
+    full=model(joint_logits=base,**kw)
+    selected=model(joint_logits=base[ids],output_vertex_ids=ids,**kw)
+    assert selected.shape==(len(ids),j)
+    torch.testing.assert_close(full[ids],selected,atol=1e-10,rtol=1e-9)
+    probe=torch.randn_like(selected)
+    inputs=(base,v,bones,*model.parameters())
+    a=torch.autograd.grad((full[ids]*probe).sum(),inputs,retain_graph=True)
+    b=torch.autograd.grad((selected*probe).sum(),inputs)
+    for x,y in zip(a,b):
+        torch.testing.assert_close(x,y,atol=1e-9,rtol=1e-8)
+    outside=torch.ones(n,dtype=torch.bool)
+    outside[ids]=False
+    assert b[0][outside].abs().sum()==0  # final base logits are local
+    assert b[1][outside].abs().sum()>0   # global geometry context survives
+    with pytest.raises(ValueError,match="OUTPUT_VERTEX_ADDRESS"):
+        model(joint_logits=base[ids],output_vertex_ids=ids.flip(0),**kw)

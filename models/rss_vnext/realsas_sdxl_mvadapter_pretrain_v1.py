@@ -262,9 +262,12 @@ def load_pinned_sdxl_stage_a_unet_v1(
         lora_rank=lora_rank,
         has_commercial_license_clearance=False,
     )
-    return attach_pinned_sdxl_lora_unet_v1(
+    unet = attach_pinned_sdxl_lora_unet_v1(
         local_model_directory=pin.base_snapshot_dir, binding=binding,
     )
+    unet._rss_vnext_pretrained_base_repo = pin.base_repo
+    unet._rss_vnext_pretrained_base_revision = pin.base_revision
+    return unet
 
 
 def verify_official_mvadapter_weight_transfer_v2(
@@ -363,6 +366,8 @@ def load_official_pretrained_i2mv_stage_b_v1(
     pipe._rss_vnext_pretrained_sdxl_unet_sha256=pin.base_unet_sha256
     pipe._rss_vnext_pretrained_mv_adapter_sha256=pin.adapter_weight_sha256
     pipe.unet._rss_vnext_pretrained_sdxl_unet_sha256=pin.base_unet_sha256
+    pipe.unet._rss_vnext_pretrained_base_repo = pin.base_repo
+    pipe.unet._rss_vnext_pretrained_base_revision = pin.base_revision
     pipe.enable_vae_slicing()
     pipe.unet.eval()
     return pipe

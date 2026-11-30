@@ -12,10 +12,10 @@ import numpy as np
 from PIL import Image
 
 if __package__:
-    from .first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear
+    from .first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear, source_color_terms
     from .first97_base_color_surface_candidate_v1 import sha, need, read, load
 else:
-    from first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear
+    from first97_base_color_replay_v1 import sample_linear_repeat, srgb_to_linear, source_color_terms
     from first97_base_color_surface_candidate_v1 import sha, need, read, load
 
 SCHEMA = 'BUSTED.First97DirectSurfaceColorCandidate.v1'
@@ -68,14 +68,14 @@ class NativeMaterialSampler:
                 prim=self.scene['meshes'][self.scene['nodes'][a['node']]['mesh']]['primitives'][a['primitive']]
                 mid=prim.get('material',-1); need(mid==a['material'] and mid>=0,'DIRECT_MATERIAL')
                 mat=self.scene['materials'][mid]
-                need(prim.get('mode',4)==4 and not prim.get('extensions') and 'COLOR_0' not in prim['attributes'] and mat.get('alphaMode','OPAQUE')=='OPAQUE' and not mat.get('extensions'),'DIRECT_UNSUPPORTED_POLICY')
+                need(prim.get('mode',4)==4 and not prim.get('extensions') and 'COLOR_0' not in prim['attributes'],'DIRECT_UNSUPPORTED_POLICY')
                 tri=self.raw['a'+str(prim['indices'])].reshape(-1,3)
                 need(tri.dtype.kind in 'iu' and len(tri)==a['face_count'],'DIRECT_INDEX_DOMAIN')
                 corners=tri[face[sel]-a['face_start']]
                 need(np.array_equal(self.g['triangles'][face[sel]]-a['vertex_start'],corners),'DIRECT_INDEX_REPLAY')
-                pbr=mat.get('pbrMetallicRoughness',{}); factor=np.asarray(pbr.get('baseColorFactor',[1,1,1,1]),np.float64)
+                factor_value,tex,color_policy=source_color_terms(mat); factor=np.asarray(factor_value,np.float64)
+                report.update(source_color_policy=color_policy,alpha_mode=mat.get('alphaMode','OPAQUE'),opacity_authority=False)
                 need(factor.shape==(4,) and np.isfinite(factor).all() and ((factor>=0)&(factor<=1)).all(),'DIRECT_FACTOR')
-                tex=pbr.get('baseColorTexture')
                 if tex is None:
                     color=np.broadcast_to(factor[:3],(len(sel),3))
                 else:

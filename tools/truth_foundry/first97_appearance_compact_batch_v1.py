@@ -17,9 +17,11 @@ import tempfile
 
 import numpy as np
 if __package__:
+    from .first97_unified_family_resolver_v1 import resolve_family,resolution_pins
     from . import first97_appearance_batch_v1 as batch
     from . import first97_direct_surface_color_candidate_v1 as direct
 else:
+    from first97_unified_family_resolver_v1 import resolve_family,resolution_pins
     import first97_appearance_batch_v1 as batch
     import first97_direct_surface_color_candidate_v1 as direct
 
@@ -49,7 +51,7 @@ def run(manifest, native_root, baseline, recovery, output, scratch, *, scopes, b
     b=json.loads(base.read_text()); br={x['scope']:x for x in b['rows']}; rr=json.loads(rec.read_text())
     need(len(br)==len(b['rows'])==98 and set(br)==set(by) and all(br[k]['source_id']==v['source_id'] for k,v in by.items()) and rr['baseline_summary_sha256']==sha(base) and rr['baseline_untouched'] is True and rr['teacher_admission'] is False and rr['model_batch_bound'] is False,'COMPACT_FAMILY_POPULATION')
     operators=[batch,batch.binder,batch.material,batch.inventory,direct]
-    identity=dict(schema=SCHEMA,manifest_sha256=sha(manifest),factory_summary_sha256=sha(base),recovery_summary_sha256=sha(rec),budget=budget,worker_sha256=sha(__file__),operators={Path(x.__file__).name:sha(x.__file__) for x in operators},numpy_version=np.__version__,replay_retention='RECEIPTS_ONLY_REPLAY_ARRAYS_EPHEMERAL')
+    identity=dict(schema=SCHEMA,manifest_sha256=sha(manifest),factory_summary_sha256=sha(base),recovery_summary_sha256=sha(rec),budget=budget,worker_sha256=sha(__file__),operators={Path(x.__file__).name:sha(x.__file__) for x in operators},numpy_version=np.__version__,replay_retention='RECEIPTS_ONLY_REPLAY_ARRAYS_EPHEMERAL',**resolution_pins(baseline,recovery,output,scratch))
     output.mkdir(parents=True,exist_ok=True); scratch.mkdir(parents=True,exist_ok=True)
     plan=output/'PLAN.json'
     if plan.exists(): need(json.loads(plan.read_text())==identity,'COMPACT_PLAN_DRIFT')
@@ -68,6 +70,7 @@ def run(manifest, native_root, baseline, recovery, output, scratch, *, scopes, b
             else:
                 with tempfile.TemporaryDirectory(prefix='appearance-',dir=scratch) as tmp, tempfile.TemporaryDirectory(prefix='.publish-',dir=output) as pub:
                     work=Path(tmp)/'batch'; stage=Path(pub)/'actor'; stage.mkdir()
+                    print('APPEARANCE_SCOPE_START',scope,flush=True)
                     result=batch.run(manifest,native_root,baseline,recovery,work,scopes=[scope],budget=budget)
                     row=result['rows'][0]; need(row['state']!='HOLD','COMPACT_REPLAY_HOLD:'+row.get('reason',''))
                     witness=work/scope; wr=json.loads((witness/'REPORT.json').read_text())
@@ -79,7 +82,7 @@ def run(manifest, native_root, baseline, recovery, output, scratch, *, scopes, b
                     for p in sorted((witness/'replays').glob('AZ*/REPLAY_RECEIPT.json')):
                         shutil.copyfile(p,receipts/(p.parent.name+'.json'))
                     write(dest/'EPHEMERAL_REPLAY_SEAL.json',wseal)
-                    folders={family:(baseline if br[scope]['families'][family]['state']=='NUMERIC_CANDIDATE' else recovery)/family/scope for family in ('frame','surface')}
+                    folders={family:resolve_family(baseline,recovery,scope,family)[0] for family in ('frame','surface')}
                     dr=None; direct_hold=None
                     try:
                         a,dr=direct.build(native_root/'actors'/scope,manifest,scope,folders['frame']/'REPORT.json',folders['surface']/'REPORT.json',folders['surface']/'NATIVE_SURFACE_TARGETS.npz',witness,sha(witness/'REPORT.json'),budget=budget)

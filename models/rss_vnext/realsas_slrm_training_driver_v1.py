@@ -769,6 +769,9 @@ class RealSaSSLRMTrainerV1:
             total=total+self.native_axis_prefix_weight*prefix_loss
             parts["native_axis_prefix_loss"]=prefix_loss
             parts.update({"native_axis_prefix."+k:v for k,v in prefix_parts.items()})
+        if batch.native_base_color_target is not None and (batch.original_observed_view_count!=2
+                or batch.conditioning_authority!=SIX_VIEW_PRIOR):
+            raise ValueError("RSS_VNEXT_SLRM_BASE_COLOR_PAIRED_SOURCE_REQUIRED")
         render_row=self.trusted_source_3d_render_registry[batch.admitted_3d_render_key]
         base_color_loss,base_color_count=self.native_base_color_phase.loss(
             model=self.model,scene_triplanes=state.scene_triplanes,

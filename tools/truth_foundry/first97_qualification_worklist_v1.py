@@ -81,7 +81,7 @@ def surface_abi_preflight_v1(arrays):
         slr_supervision_admitted=False,skin_supervision_admitted=False)
 
 
-def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots):
+def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None):
     row=dict(scope=i["scope"],record_id=i["record_id"],source_id=i["source_id"],
         native_receipt_sha256=i["native_receipt_sha256"],source_asset_sha256=i["source_asset_sha256"],
         license_receipt_sha256=i["license_receipt_sha256"],families={},teacher_admission=False)
@@ -141,19 +141,32 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots):
             row["families"][family]=f
         except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
             row["families"][family]=dict(state="HOLD",reason=str(exc))
+    if native_root is not None and all(x["state"] in ("NUMERIC_BYTES_AND_FRAME_VERIFIED","NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE") for x in row["families"].values()):
+        from .independent_native_rig_surface_replay_v1 import replay_native_archive_v1
+        def family_path(name):
+            return Path(baseline if i["families"][name]["origin"]=="baseline" else recovery)/name/i["scope"]
+        rig=None if i["families"]["rig"]["state"]=="NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE" else family_path("rig")
+        try:
+            replay=replay_native_archive_v1(Path(native_root)/i["scope"],rig,family_path("surface"))
+            need(replay["native_receipt_sha256"]==i["native_receipt_sha256"] and replay["source_asset_sha256"]==i["source_asset_sha256"] and replay["numeric_replay_pass"] is True,"QUALIFICATION_NATIVE_REPLAY_IDENTITY")
+            row["independent_native_replay"]=replay
+        except (OSError,ValueError,TypeError,KeyError,IndexError,np.linalg.LinAlgError) as exc:
+            row["independent_native_replay"]=dict(numeric_replay_pass=False,reason=str(exc))
+    else:
+        row["independent_native_replay"]=dict(numeric_replay_pass=False,reason="NATIVE_REPLAY_NOT_EXECUTED")
     row["state"]="REVIEW_REQUIRED" if all(x["state"] in ("NUMERIC_BYTES_AND_FRAME_VERIFIED","NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE") for x in row["families"].values()) else "FAMILY_HOLD"
     return row
 
-def run(union_path,inventory_path,baseline,recovery,out,allowed_roots):
+def run(union_path,inventory_path,baseline,recovery,out,allowed_roots,*,native_root=None):
     union_path,inventory_path,baseline,recovery,out=map(lambda p:Path(p).resolve(),(union_path,inventory_path,baseline,recovery,out))
     allowed_roots=[Path(p).resolve() for p in allowed_roots]
-    need(all(not out.is_relative_to(p) and not p.is_relative_to(out) for p in [baseline,recovery,*allowed_roots]),
+    need(all(not out.is_relative_to(p) and not p.is_relative_to(out) for p in [baseline,recovery,*allowed_roots,*([Path(native_root).resolve()] if native_root else [])]),
          "QUALIFICATION_OUTPUT_OVERLAP")
     union=json.loads(union_path.read_text());inventory=json.loads(inventory_path.read_text())
     pairs=list(join_inventory_v1(union,inventory));out.mkdir(parents=True,exist_ok=True)
     rows=[]
     for u,i in pairs:
-        try:row=inspect_v1(u,i,inventory,baseline,recovery,allowed_roots)
+        try:row=inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,native_root=native_root)
         except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
             row=dict(scope=i["scope"],state="HOLD",reason=str(exc),teacher_admission=False)
         rows.append(row)
@@ -168,5 +181,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for n in ("union","inventory","baseline","recovery","out"):p.add_argument("--"+n,required=True)
     p.add_argument("--allowed-root",action="append",required=True)
+    p.add_argument("--native-root")
     a=p.parse_args()
-    run(a.union,a.inventory,a.baseline,a.recovery,a.out,a.allowed_root)
+    run(a.union,a.inventory,a.baseline,a.recovery,a.out,a.allowed_root,native_root=a.native_root)

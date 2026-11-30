@@ -99,10 +99,12 @@ class ProductSeededPhaseOwnerPolicyV1:
     required_gradient_prefixes:tuple[str,...]
     protected_prefixes:tuple[str,...]=PROTECTED
     schema:str=SCHEMA
+    base_color_enabled:bool=False
 
     @classmethod
     def standard(cls,stage:str,*,adapt_spatial_decoder:bool=False,
-                 native_axis_prefix:bool=False,native_mira:bool=False)->"ProductSeededPhaseOwnerPolicyV1":
+                 native_axis_prefix:bool=False,native_mira:bool=False,
+                 base_color_enabled:bool=False)->"ProductSeededPhaseOwnerPolicyV1":
         if stage not in PHASES:
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_STAGE_UNRECOGNIZED")
         if type(adapt_spatial_decoder) is not bool or (
@@ -114,19 +116,22 @@ class ProductSeededPhaseOwnerPolicyV1:
             raise ValueError("RSS_VNEXT_NATIVE_PREFIX_OWNER_STAGE")
         if type(native_mira) is not bool or (native_mira and not native_axis_prefix):
             raise ValueError("RSS_VNEXT_NATIVE_MIRA_OWNER_STAGE")
+        if type(base_color_enabled) is not bool or (base_color_enabled and stage=="MSTAR_GEOMETRY_BOOTSTRAP"):
+            raise ValueError("RSS_VNEXT_BASE_COLOR_OWNER_STAGE")
+        allowed=PHASES[stage]+(("graphics_base_color.",) if base_color_enabled else ())
         if native_mira:
-            return cls(stage,PHASES[stage]+NATIVE_PREFIX_OWNERS+NATIVE_MIRA_OWNERS+NATIVE_MIRA_OPTIONAL_OWNERS,
+            return cls(stage,allowed+NATIVE_PREFIX_OWNERS+NATIVE_MIRA_OWNERS+NATIVE_MIRA_OPTIONAL_OWNERS,
                        STAGE_REQUIRED_GRADIENTS[stage]+NATIVE_PREFIX_OWNERS+NATIVE_MIRA_OWNERS,
-                       PROTECTED,NATIVE_MIRA_SCHEMA)
+                       PROTECTED,NATIVE_MIRA_SCHEMA,base_color_enabled)
         if native_axis_prefix:
-            return cls(stage,PHASES[stage]+NATIVE_PREFIX_OWNERS,
+            return cls(stage,allowed+NATIVE_PREFIX_OWNERS,
                        STAGE_REQUIRED_GRADIENTS[stage]+NATIVE_PREFIX_OWNERS,
-                       PROTECTED,PREFIX_SCHEMA)
+                       PROTECTED,PREFIX_SCHEMA,base_color_enabled)
         if adapt_spatial_decoder:
-            return cls(stage,PHASES[stage],
+            return cls(stage,allowed,
                        STAGE_REQUIRED_GRADIENTS[stage]+("mira.spatial_decoder.",),
-                       ADAPTIVE_SPATIAL_PROTECTED)
-        return cls(stage,PHASES[stage],STAGE_REQUIRED_GRADIENTS[stage])
+                       ADAPTIVE_SPATIAL_PROTECTED,SCHEMA,base_color_enabled)
+        return cls(stage,allowed,STAGE_REQUIRED_GRADIENTS[stage],base_color_enabled=base_color_enabled)
 
     def validate(self)->None:
         adaptive=self.protected_prefixes==ADAPTIVE_SPATIAL_PROTECTED
@@ -135,7 +140,7 @@ class ProductSeededPhaseOwnerPolicyV1:
         )
         native_mira=self.schema==NATIVE_MIRA_SCHEMA
         prefix=self.schema in (PREFIX_SCHEMA,NATIVE_MIRA_SCHEMA)
-        expected_allowed=PHASES.get(self.stage,())
+        expected_allowed=PHASES.get(self.stage,())+(("graphics_base_color.",) if self.base_color_enabled else ())
         if prefix:
             expected+=NATIVE_PREFIX_OWNERS
             expected_allowed+=NATIVE_PREFIX_OWNERS
@@ -144,6 +149,8 @@ class ProductSeededPhaseOwnerPolicyV1:
             expected_allowed+=NATIVE_MIRA_OWNERS+NATIVE_MIRA_OPTIONAL_OWNERS
         if (
             self.schema not in (SCHEMA,PREFIX_SCHEMA,NATIVE_MIRA_SCHEMA) or self.stage not in PHASES
+            or type(self.base_color_enabled) is not bool
+            or (self.base_color_enabled and self.stage=="MSTAR_GEOMETRY_BOOTSTRAP")
             or (prefix and (self.stage not in PREFIX_STAGES or adaptive))
             or type(self.allowed_prefixes) is not tuple
             or type(self.required_gradient_prefixes) is not tuple
@@ -165,7 +172,9 @@ class ProductSeededPhaseOwnerPolicyV1:
     @property
     def digest(self)->str:
         self.validate()
-        return sha256(json.dumps(asdict(self),sort_keys=True,
+        payload=asdict(self)
+        if not self.base_color_enabled:payload.pop("base_color_enabled")
+        return sha256(json.dumps(payload,sort_keys=True,
                                  separators=(",",":")).encode()).hexdigest()
 
     def _authorized(self,name:str)->bool:
@@ -205,6 +214,8 @@ class ProductSeededPhaseOwnerPolicyV1:
         live={n for n,p in model.named_parameters() if p.requires_grad}
         if not live:
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_NO_ACTIVE_OWNERS")
+        if self.base_color_enabled and not any(n.startswith("graphics_base_color.") for n in live):
+            raise ValueError("RSS_VNEXT_PRODUCT_PHASE_BASE_COLOR_OWNER_NOT_TRAINABLE")
         if any(not self._authorized(n) for n in live):
             raise ValueError("RSS_VNEXT_PRODUCT_PHASE_UNAUTHORIZED_TRAINABLE_OWNER")
         if any(

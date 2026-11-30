@@ -21,7 +21,8 @@ inline bc::Page decode(const std::vector<std::uint8_t>& bytes,const Identity& ex
     auto version=u32(),w=u32(),h=u32(),n=u32(),first=u32();
     if(version!=1||!w||w>2048||!h||h>2048||!n||n>4096||first>65536u-n||w!=expected.width||h!=expected.height||n!=expected.faces||first!=expected.first||parent_uv.size()!=n)throw std::runtime_error("BASE_COLOR_NATIVE_DOMAIN");
     for(const auto* d:{&expected.mesh,&expected.parent,&expected.scene,&expected.checkpoint}){
-        if(!digest_ok(*d)||std::memcmp(bytes.data()+off,d->data(),64)!=0)throw std::runtime_error("BASE_COLOR_NATIVE_BINDING");off+=64;
+        if(!digest_ok(*d)||std::memcmp(bytes.data()+off,d->data(),64)!=0)throw std::runtime_error("BASE_COLOR_NATIVE_BINDING");
+        off+=64;
     }
     auto pixels=std::size_t(w)*h;
     if(bytes.size()!=header+7*pixels)throw std::runtime_error("BASE_COLOR_NATIVE_SIZE");

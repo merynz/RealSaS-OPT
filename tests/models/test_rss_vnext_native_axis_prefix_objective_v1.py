@@ -77,3 +77,45 @@ def test_native_prefix_reuses_main_memory_without_mesh_or_fsq_authority():
     assert all(p.grad is None for p in model.mira.codec.parameters())
     # No code/constraint/termination target is authorized by the scaffold.
     assert "skin_code_logits" not in parts and "dof" not in parts
+
+    # Partial-frame authority is a different receipt. Keep FRAME kind and
+    # owner addresses, but the zero sentinel never becomes a rotation target.
+    from models.rss_vnext.native_axis_prefix_objective_v1 import (
+        PARTIAL_SCHEMA,PARTIAL_ADMISSION,
+    )
+    frames=seq.kind_ids==int(K.FRAME)
+    known=frames.clone()
+    known[0,5]=False
+    payload=seq.frame_6d.clone()
+    payload[0,5]=0
+    partial=replace(seq,frame_6d=payload)
+    partial_row=dict(row,schema=PARTIAL_SCHEMA,admission_status=PARTIAL_ADMISSION,
+        teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(partial),
+        source_joint_frame_prefix_independently_verified=False,
+        source_joint_graph_independently_verified=True,
+        source_known_rotation_rows_independently_verified=True,
+        source_frame_known_event_mask_sha256=digest(known),
+        unknown_frame_payload_policy="ZERO_SENTINEL_NOT_A_ROTATION_TARGET_V1")
+    pkw={**kwargs,"sequence":partial,"registry":{"prefix":partial_row}}
+    with pytest.raises(ValueError,match="PARTIAL_FRAME_RECEIPT"):
+        native_axis_prefix_objective_v1(**{**pkw,"registry":{"prefix":{
+            **partial_row,"source_frame_known_event_mask_sha256":"f"*64}}})
+    # Independent forward on detached source images, avoiding reuse of the
+    # first backward's graph. Inspect exact gradient of the FRAME head.
+    fresh=model.encode_generated_multiview(
+        rgba,None,generated_rgba=generated,generated_cameras=cam,
+        generated_normals=torch.zeros(1,6,3,16,16),
+        generation_checkpoint_sha256=gen,source_binding_sha256=source)
+    pkw["state"]=fresh
+    model.zero_grad(set_to_none=True)
+    loss,parts=native_axis_prefix_objective_v1(**pkw)
+    assert set(parts)=={"token_kind","coordinate","pointer_a_logits","frame"}
+    with torch.no_grad():
+        memory=model._control_memory(fresh,model._structural_memory(fresh,None),None)
+        prediction=model.axis(memory,partial)["frame_6d"][0,3]
+        expected=torch.nn.functional.smooth_l1_loss(prediction,partial.frame_6d[0,4])
+        torch.testing.assert_close(parts["frame"],expected)
+    loss.backward()
+    assert model.axis.frame_6d_head.weight.grad.abs().sum()>0
+    assert model.axis.coord_head.weight.grad.abs().sum()>0
+

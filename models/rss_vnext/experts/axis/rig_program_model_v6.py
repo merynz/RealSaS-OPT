@@ -495,7 +495,7 @@ class AXISRigProgramModelV6(nn.Module):
             mask,fine=refined_coordinate_payload_v1(seq)
             scalar=torch.where(mask[...,None],torch.zeros_like(seq.scalar_params),seq.scalar_params)
             offset=torch.zeros_like(seq.coord_indices,dtype=x.dtype)
-            offset[mask]=(fine.to(x.dtype)-512)/512
+            offset[mask]=((fine.float()-512.)/512.).to(x.dtype)
             x=x+self.scalar_projection(scalar.to(dtype=x.dtype))+self.fine_coordinate_projection(offset)
         else:
             x = x + self.scalar_projection(seq.scalar_params.to(dtype=x.dtype))

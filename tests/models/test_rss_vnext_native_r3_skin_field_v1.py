@@ -64,6 +64,85 @@ def _source(*, overlap=False):
     return teacher,{"qualified":receipt}
 
 
+def _csr_teacher(teacher,registry):
+    """Synthetic independent-registry fixture only; never production admission."""
+    from dataclasses import replace
+    from models.rss_vnext.native_csr_skin_rows_v1 import NativeCSRSourceSkinRowsV1
+    from models.rss_vnext.native_source_skin_field_v1 import CSR_SCHEMA
+    dense=teacher.native_skin
+    n,j=dense.shape
+    # Native palette order is reversed relative to actual AXIS.
+    native=dense.flip(-1)
+    indices=native.nonzero()
+    counts=(native>0).sum(-1)
+    support=counts>0
+    csr=NativeCSRSourceSkinRowsV1(
+        torch.cat((counts.new_zeros(1),counts.cumsum(0))),indices[:,1],
+        native[indices[:,0],indices[:,1]],support,
+        torch.arange(j),torch.arange(j).flip(0))
+    w=teacher.source_face_witness
+    numeric=(support[w.faces[w.sample_face_ids]] | (w.sample_barycentric==0)).all(-1)
+    field=replace(teacher,native_skin=csr,native_vertex_skin_mask=support,
+        native_source_receipt_sha256="1"*64,native_skin_archive_sha256="2"*64,
+        native_surface_report_sha256="3"*64,native_vertex_rows=torch.arange(n),
+        native_sample_skin_numeric_known=numeric)
+    row=dict(registry["qualified"],schema=CSR_SCHEMA,
+        teacher_receipt_sha256=field.receipt_sha256(),
+        native_skin_sha256=csr.receipt_sha256(),
+        native_vertex_skin_mask_sha256=tensor_sha256_v1(support),
+        native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1",
+        **field.csr_evidence_fields())
+    return field,{"qualified:native_r3_csr":row}
+
+
+def test_csr_r3_replay_and_loader_reject_legacy_or_wrong_provenance():
+    from dataclasses import replace
+    from models.rss_vnext.native_source_skin_field_v1 import load_native_r3_csr_teacher_v1
+    dense,reg=_source()
+    field,csr_reg=_csr_teacher(dense,reg)
+    kwargs=dict(dataset_manifest_sha256="e"*64,expected_axis_sequence_sha256="c"*64)
+    for a,b in zip(dense.replay(trusted_registry=reg,**kwargs),
+                   field.replay(trusted_registry=csr_reg,**kwargs)):
+        torch.testing.assert_close(a,b)
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        field.replay(trusted_registry=reg,**kwargs)
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        replace(field,native_vertex_rows=field.native_vertex_rows.flip(0)).replay(
+            trusted_registry=csr_reg,**kwargs)
+    s=field.native_skin
+    loaded=load_native_r3_csr_teacher_v1(witness=field.source_face_witness,
+        vertex_skin_indptr=s.indptr,vertex_skin_palette_column=s.columns,
+        vertex_skin_weight=s.weights,native_vertex_skin_numeric_known=s.support,
+        native_palette_nodes=s.native_palette_nodes,axis_native_nodes=s.axis_native_nodes,
+        native_vertex_rows=field.native_vertex_rows,
+        sample_skin_numeric_known=field.native_sample_skin_numeric_known,
+        sample_mask=field.sample_mask,source_qualification_key="qualified",
+        native_source_receipt_sha256="1"*64,native_skin_archive_sha256="2"*64,
+        native_surface_report_sha256="3"*64,axis_teacher_sequence_sha256="c"*64,
+        native_skin_joint_order_sha256="d"*64,dataset_manifest_sha256="e"*64,
+        trusted_registry=csr_reg)
+    assert loaded.receipt_sha256()==field.receipt_sha256()
+
+
+def test_csr_r3_unknown_zero_bary_corner_is_not_lbs_authority():
+    from dataclasses import replace
+    dense,reg=_source()
+    w=replace(dense.source_face_witness,
+        sample_barycentric=torch.tensor([[0.,.5,.5],[.2,.3,.5]]))
+    skin=dense.native_skin.clone()
+    skin[0]=0
+    dense=replace(dense,native_skin=skin,source_face_witness=w,
+                  sample_mask=torch.tensor([False,True]))
+    reg={"qualified":dict(reg["qualified"],source_face_witness_sha256=w.receipt_sha256())}
+    field,csr_reg=_csr_teacher(dense,reg)
+    assert field.native_sample_skin_numeric_known.tolist()==[True,True]
+    kw=dict(trusted_registry=csr_reg,dataset_manifest_sha256="e"*64,
+            expected_axis_sequence_sha256="c"*64)
+    assert field.replay(**kw)[-1].tolist()==[[False,True]]
+    with pytest.raises(ValueError,match="SAMPLE_SKIN_SUPPORT_DRIFT"):
+        replace(field,sample_mask=torch.ones(2,dtype=torch.bool)).replay(**kw)
+
+
 class _IRIS(nn.Module):
     def __init__(self):
         super().__init__()
@@ -193,6 +272,19 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
                 axis_teacher_sequence=seq,teacher=teacher,registry=registry,
                 dataset_manifest_sha256="e"*64,axis_sequence_sha256="c"*64)
     loss,parts=native_r3_mira_skin_loss_v1(**kwargs)
+    csr_teacher,csr_registry=_csr_teacher(teacher,registry)
+    csr_loss,csr_parts=native_r3_mira_skin_loss_v1(
+        **{**kwargs,"teacher":csr_teacher,"registry":csr_registry})
+    for term in ("kl","l1","chain_kl","probe_deformation"):
+        torch.testing.assert_close(parts[term],csr_parts[term],atol=1e-6,rtol=1e-5)
+    torch.testing.assert_close(loss,csr_loss,atol=1e-6,rtol=1e-5)
+    params=(net.mira.hierarchical_skin.bone_scorer.weight,
+            net.surface_mechanics_context.conditioner[-1].weight,
+            net.iris.scene.scene_queries)
+    a=torch.autograd.grad(loss,params,retain_graph=True)
+    b=torch.autograd.grad(csr_loss,params,retain_graph=True)
+    for x,y in zip(a,b):
+        torch.testing.assert_close(x,y,atol=1e-6,rtol=1e-5)
     if native_only:
         assert candidate is None
     else:

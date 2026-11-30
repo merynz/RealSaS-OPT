@@ -9,8 +9,11 @@ from collections import Counter
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ("plan","rights-zip","union","baseline","recovery","native-root","out"):
+    for name in ("plan","union","baseline","recovery","native-root","out"):
         p.add_argument("--"+name,required=True)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--rights-zip")
+    mode.add_argument("--numeric-only",action="store_true")
     p.add_argument("--allowed-root",action="append",required=True)
     a=p.parse_args()
     out=Path(a.out).resolve()
@@ -29,7 +32,7 @@ def main():
         coord_min=axis.coord_min,coord_max=axis.coord_max)
     out.mkdir(parents=True,exist_ok=True)
     print("ACTUAL_PRODUCT_AXIS_POLICY",json.dumps(policy),flush=True)
-    inventory=build_inventory_v1(a.plan,Path(a.baseline)/"SUMMARY.json",Path(a.recovery)/"SUMMARY.json",a.rights_zip)
+    inventory=build_inventory_v1(a.plan,Path(a.baseline)/"SUMMARY.json",Path(a.recovery)/"SUMMARY.json",a.rights_zip,numeric_native_root=a.native_root if a.numeric_only else None)
     _atomic_json(out/"INVENTORY.json",inventory)
     result=run(a.union,out/"INVENTORY.json",a.baseline,a.recovery,out/"worklist",a.allowed_root,
         native_root=a.native_root,axis_policy=policy)
@@ -39,6 +42,7 @@ def main():
     summary=dict(schema="BUSTED.First97CPUQualificationSummary.v1",worklist_sha256=sha(out/"worklist"/"WORKLIST.json"),
         visited_actors=len(rows),states=result["states"],axis_states=dict(axis_states),
         skin_states=dict(surface_states),axis_policy=policy,
+        rights_receipts_verified=inventory["rights_receipts_verified"],numeric_only=a.numeric_only,
         native_replay_pass=sum(r.get("independent_native_replay",{}).get("numeric_replay_pass") is True for r in rows),
         teacher_admission=False,model_batch_bound=False,training_started=False)
     _atomic_json(out/"SUMMARY.json",summary)

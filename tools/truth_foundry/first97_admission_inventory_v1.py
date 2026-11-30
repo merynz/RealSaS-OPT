@@ -19,7 +19,7 @@ from hashlib import sha256
 SCHEMA="BUSTED.First97AdmissionCandidateInventory.v1"
 FAMILIES=("frame","rig","surface")
 
-def build_inventory_v1(plan_path,baseline_path,recovery_path,rights_zip):
+def build_inventory_v1(plan_path,baseline_path,recovery_path,rights_zip,*,numeric_native_root=None):
     plan_path,baseline_path,recovery_path=map(Path,(plan_path,baseline_path,recovery_path))
     plan,base,rec=[json.loads(p.read_text()) for p in (plan_path,baseline_path,recovery_path)]
     manifest=plan_manifest_v1(plan); scopes={x["scope"]:x for x in manifest}
@@ -31,34 +31,56 @@ def build_inventory_v1(plan_path,baseline_path,recovery_path,rights_zip):
          and rec.get("baseline_summary_sha256")==sha(baseline_path)
          and rec.get("teacher_admission") is False and rec.get("baseline_untouched") is True,
          "INVENTORY_BASELINE_RECOVERY")
-    with zipfile.ZipFile(rights_zip) as z:
-        index_raw=z.read("SOURCE_RIGHTS_INDEX.json")
-        index=json.loads(index_raw)
-        approved=json.loads(z.read("APPROVED_SOURCES.json"))
-        decision=json.loads(z.read("CURATOR_DECISION.json"))
-        rights={x["record_id"]:x for x in index["rows"]}
-        need(len(index["rows"])==len(rights)==len(approved)==97
-             and set(rights)=={x["source_id"] for x in manifest}
-             and decision.get("approved_sources_sha256")==digest(approved)
-             and decision.get("policy")=="CURATOR_REVIEWED_TRAINING_ONLY_V1"
-             and decision.get("commercial_training_approved") is True
-             and decision.get("explicit_noai_excluded") is True,"INVENTORY_RIGHTS_DOMAIN")
-        for x in rights.values():
-            sid=x["source_id"]
-            need(sid=="src_"+x["source_asset_sha256"]
-                 and x["state"]=="CURATOR_TRAINING_RIGHTS_APPROVED" and not x["known_conflicts"],
-                 "INVENTORY_RIGHTS_SOURCE")
-            raw=z.read("receipts/"+sid+"/license.json"); row=json.loads(raw)
-            need(sha256(raw).hexdigest()==x["license_receipt_sha256"]
-                 and row.get("source_id")==sid
-                 and row.get("source_asset_sha256")==x["source_asset_sha256"]==approved[sid]
-                 and row.get("curator_decision_sha256")==digest(decision)
-                 and row.get("approved_sources_sha256")==digest(approved)
-                 and row.get("decision")=="APPROVED_SOURCE_VERIFICATION"
-                 and row.get("license_decision")=="COMMERCIAL_TRAINING_APPROVED"
-                 and row.get("noai_review")=="NO_EXPLICIT_NOAI_CONFIRMED"
-                 and row.get("motion_library_distribution_authorized") is False
-                 and row.get("technical_teacher_admission") is False,"INVENTORY_RIGHTS_RECEIPT")
+    rights_verified=rights_zip is not None
+    if rights_verified:
+        with zipfile.ZipFile(rights_zip) as z:
+            index_raw=z.read("SOURCE_RIGHTS_INDEX.json")
+            index=json.loads(index_raw)
+            approved=json.loads(z.read("APPROVED_SOURCES.json"))
+            decision=json.loads(z.read("CURATOR_DECISION.json"))
+            rights={x["record_id"]:x for x in index["rows"]}
+            need(len(index["rows"])==len(rights)==len(approved)==97
+                 and set(rights)=={x["source_id"] for x in manifest}
+                 and decision.get("approved_sources_sha256")==digest(approved)
+                 and decision.get("policy")=="CURATOR_REVIEWED_TRAINING_ONLY_V1"
+                 and decision.get("commercial_training_approved") is True
+                 and decision.get("explicit_noai_excluded") is True,"INVENTORY_RIGHTS_DOMAIN")
+            for x in rights.values():
+                sid=x["source_id"]
+                need(sid=="src_"+x["source_asset_sha256"]
+                     and x["state"]=="CURATOR_TRAINING_RIGHTS_APPROVED" and not x["known_conflicts"],
+                     "INVENTORY_RIGHTS_SOURCE")
+                raw=z.read("receipts/"+sid+"/license.json"); row=json.loads(raw)
+                need(sha256(raw).hexdigest()==x["license_receipt_sha256"]
+                     and row.get("source_id")==sid
+                     and row.get("source_asset_sha256")==x["source_asset_sha256"]==approved[sid]
+                     and row.get("curator_decision_sha256")==digest(decision)
+                     and row.get("approved_sources_sha256")==digest(approved)
+                     and row.get("decision")=="APPROVED_SOURCE_VERIFICATION"
+                     and row.get("license_decision")=="COMMERCIAL_TRAINING_APPROVED"
+                     and row.get("noai_review")=="NO_EXPLICIT_NOAI_CONFIRMED"
+                     and row.get("motion_library_distribution_authorized") is False
+                     and row.get("technical_teacher_admission") is False,"INVENTORY_RIGHTS_RECEIPT")
+    else:
+        # Numeric inspection only: native identities are pinned by the plan.
+        # Do not manufacture license receipts or claim a new rights review.
+        need(numeric_native_root is not None,"INVENTORY_NUMERIC_NATIVE_ROOT_REQUIRED")
+        root=Path(numeric_native_root).resolve()
+        rights={};index_raw=None
+        for item in manifest:
+            folder=root/item["scope"]
+            path=folder/"RECEIPT.json"
+            need(folder.resolve().is_relative_to(root) and not folder.is_symlink()
+                 and not path.is_symlink() and sha(path)==item["native_receipt_sha256"],
+                 "INVENTORY_NUMERIC_NATIVE_DRIFT")
+            r=json.loads(path.read_text())
+            h=r["source_sha256"];key=item["source_id"]
+            need(isinstance(h,str) and len(h)==64 and all(c in "0123456789abcdef" for c in h)
+                 and r.get("record_id")==key and r.get("variant")==item["expected_variant"]
+                 and r.get("teacher_admission") is False and r.get("model_batch_bound") is False,
+                 "INVENTORY_NUMERIC_NATIVE_IDENTITY")
+            entry=dict(source_id="src_"+h,source_asset_sha256=h,license_receipt_sha256=None)
+            need(rights.setdefault(key,entry)==entry,"INVENTORY_NUMERIC_SOURCE_DRIFT")
     recovered={(x["scope"],x["family"]):x for x in rec["rows"]}
     old={x["scope"]:x for x in base["rows"]}
     need(len(base["rows"])==len(old)==98 and set(old)==set(scopes)
@@ -87,7 +109,8 @@ def build_inventory_v1(plan_path,baseline_path,recovery_path,rights_zip):
     need(used==set(recovered),"INVENTORY_UNUSED_RECOVERY")
     return dict(schema=SCHEMA,baseline_summary_sha256=sha(baseline_path),
         recovery_summary_sha256=sha(recovery_path),plan_sha256=sha(plan_path),
-        rights_index_sha256=sha256(index_raw).hexdigest(),expected_sources=97,expected_scopes=98,
+        rights_index_sha256=sha256(index_raw).hexdigest() if rights_verified else None,
+        rights_receipts_verified=rights_verified,expected_sources=97,expected_scopes=98,
         teacher_admission=False,model_batch_bound=False,split_assigned=False,
         all_archive_bytes_verified=False,rows=rows)
 

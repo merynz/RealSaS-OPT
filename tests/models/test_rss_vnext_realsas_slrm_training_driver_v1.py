@@ -483,3 +483,51 @@ def test_c_native_axis_prefix_updates_before_d_on_one_shared_scene(tmp_path,monk
     trainer.save_checkpoint(path,sampler_cursor=1)
     with pytest.raises(ValueError,match="OBJECTIVE_POLICY_DRIFT"):
         make(.25).load_checkpoint(path)
+
+
+def test_native_base_color_joins_existing_c_optimizer_and_shared_h():
+    from models.rss_vnext.surface_base_color_supervision_v1 import (
+        BaseColorBindingV1,NativeBaseColorTargetV1,SCHEMA,
+    )
+    net,batch,receipt=_batch(STAGE_1,6)
+    cfg=replace(net.cfg,surface_base_color_enabled=True)
+    net=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim)).train()
+    original=torch.rand(1,2,4,16,16)
+    batch=replace(batch,original_observed_view_count=2,original_source_rgba=original)
+    receipt.update(original_observed_view_count=2,original_source_rgba_sha256=_digest(original),
+                   scope="synthetic",source_asset_sha256="a"*64,native_receipt_sha256="d"*64)
+    target=NativeBaseColorTargetV1(
+        query_xyz=torch.tensor([[[.1,.2,.3],[.2,.3,.4]]]),
+        native_face=torch.tensor([[0,1]]),
+        barycentric=torch.tensor([[[1.,0.,0.],[.2,.3,.5]]]),
+        material_id=torch.tensor([[0,1]]),
+        rgb_linear=torch.tensor([[[.1,.2,.9],[.8,.3,.2]]]),
+        valid=torch.tensor([[True,True]]))
+    binding=BaseColorBindingV1("C_SLRM","synthetic","a"*64,"f"*64,"d"*64,
+        "e"*64,"1"*64,"2"*64,"3"*64,batch.source_binding_sha256,batch.generating_checkpoint_sha256)
+    row=dict(schema=SCHEMA,admission_status="QUALIFIED_NATIVE_BASE_COLOR",
+        color_space="LINEAR_RGB",coordinate_authority="QUALIFIED_CANONICAL_REST",
+        address_policy="COORDINATE_FIELD_COMPATIBILITY_QUALIFIED",teacher_role="LOSS_ONLY",
+        query_dtype="torch.float32",**binding.fields(),**target.tensor_hashes())
+    batch=replace(batch,native_base_color_target=target,native_base_color_binding=binding,
+                  native_base_color_admission_key="color")
+    net.graphics_base_color.requires_grad_(True)
+    trainer=RealSaSSLRMTrainerV1(net,torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=.001),
+        dataset_manifest_sha256="f"*64,weights=RealSaSSLRMTrainingLossWeightsV1(lpips=0.),
+        trusted_source_3d_render_registry={"admitted":receipt},native_base_color_weight=.25,
+        trusted_native_base_color_registry={"color":row})
+    before=net.graphics_base_color[-1].weight.detach().clone()
+    losses=trainer.train_step(batch)
+    assert trainer.global_step==1 and losses["native_base_color_query_count"]==2
+    assert losses["native_base_color_loss"].item()>0
+    assert not torch.equal(before,net.graphics_base_color[-1].weight)
+    assert net.iris.view_bank.image_projection.weight.grad.abs().sum()>0
+    assert net.graphics[-1].weight.grad.abs().sum()>0
+    with pytest.raises(ValueError,match="LIVE_BATCH_IDENTITY"):
+        trainer.train_step(replace(batch,native_base_color_binding=replace(binding,scope="another")))
+    assert trainer.global_step==1
+    sparse=replace(batch,native_base_color_target=None,native_base_color_binding=None,native_base_color_admission_key="")
+    before=net.graphics_base_color[-1].weight.detach().clone()
+    result=trainer.train_step(sparse)
+    assert "native_base_color_loss" not in result
+    assert torch.equal(before,net.graphics_base_color[-1].weight)

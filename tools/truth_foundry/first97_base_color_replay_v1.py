@@ -108,6 +108,10 @@ def source_vertex_color(scene,raw,prim,corners,bary):
             data=data.astype(np.float64)
     require(np.isfinite(data).all() and ((data>=0)&(data<=1)).all(),'VERTEX_COLOR_DOMAIN')
     value=(data[corners]*bary[:,:,None]).sum(1)
+    # Only correct interpolation roundoff at the closed color-domain boundary.
+    # Source accessor values have already passed exact [0,1] validation.
+    require(np.isfinite(value).all() and ((value>=-1e-6)&(value<=1+1e-6)).all(),'VERTEX_COLOR_INTERPOLATION_DOMAIN')
+    value=np.clip(value,0,1)
     if width==3:value=np.concatenate((value,np.ones((len(value),1))),axis=1)
     return value
 

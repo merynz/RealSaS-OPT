@@ -241,6 +241,8 @@ def test_slrm_owner_gradient_gate_runs_before_optimizer_step():
     trainer.global_step = 0
     trainer.clip_gradient_norm = 1.
     trainer.required_gradient_prefixes = ("iris.",)
+    from models.rss_vnext.surface_base_color_phase_v1 import BaseColorPhaseV1
+    trainer.native_base_color_phase=BaseColorPhaseV1(stage="C_SLRM",manifest_sha256="a"*64)
     trainer._assert_optimizer_ownership = lambda: None
     trainer.objective = lambda batch: {
         "total": model.unrelated.weight.square().sum()

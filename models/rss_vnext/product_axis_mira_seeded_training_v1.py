@@ -1038,6 +1038,7 @@ def product_seeded_axis_mira_objective_v1(
                     coord_logits=controls["coord_logits"],sequence=seq,
                     config=model.axis.config,rest=mesh.rest_vertices_iris,faces=mesh.faces,
                     native_skin=source_skin,matrices=teacher.source_pose_matrices,mask=mask,
+                    refinement_head=getattr(model.axis,"coordinate_refinement",None),axis_hidden=controls["hidden"],
                 )
                 if pivot_fk.loss is not None:
                     total=total+weights.student_pivot_fk*pivot_fk.loss
@@ -1147,6 +1148,7 @@ def product_seeded_axis_mira_objective_v1(
                         rollout_role_pivot,role_report=role_addressed_rollout_pivot_loss_v1(
                             seq,generated,model.axis.config,predicted["coord_logits"],
                             role_parents=model.cfg.humanoid_body_template_parents,
+                            refinement_head=getattr(model.axis,"coordinate_refinement",None),axis_hidden=predicted["hidden"],
                         )
                         rollout_report.update(role_report)
                     if court.matched_joint_count>0:

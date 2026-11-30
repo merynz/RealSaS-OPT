@@ -31,6 +31,56 @@ def join_inventory_v1(union,inventory):
              and u["state"]=="NUMERIC_COMPLETE","QUALIFICATION_ACTOR_IDENTITY:"+key)
         yield u,i
 
+def surface_abi_preflight_v1(arrays):
+    """Report the actual NativeFaceLayerSamplesV1 numeric domain.
+
+    This is not SLR authority. Keep source face IDs and all support
+    separately; never turn unknown semantic labels into background.
+    """
+    a=arrays
+    v,f,l,c,ids,b=(a[k] for k in ("vertices","faces","face_layer_ids",
+        "face_component_ids","sample_face_ids","sample_barycentric"))
+    need(v.ndim==2 and v.shape[1]==3 and len(v)>0 and v.dtype==np.float32
+         and np.isfinite(v).all() and f.ndim==2 and f.shape[1]==3 and len(f)>0
+         and f.dtype==np.int64 and f.min()>=0 and f.max()<len(v)
+         and l.shape==c.shape==(len(f),) and l.dtype==c.dtype==np.int64
+         and (l>=-1).all() and (c>=0).all()
+         and ids.ndim==1 and len(ids)>0 and ids.dtype==np.int64
+         and ids.min()>=0 and ids.max()<len(f) and b.shape==(len(ids),3)
+         and b.dtype==v.dtype and np.isfinite(b).all()
+         and (b>=-1e-7).all() and (b<=1+1e-7).all()
+         and np.allclose(b.sum(1),1.,atol=1e-6,rtol=0),"QUALIFICATION_SURFACE_ABI")
+    repeated=(f[:,0]==f[:,1])|(f[:,1]==f[:,2])|(f[:,2]==f[:,0])
+    tri=v[f[ids]]
+    area=np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]),axis=-1)
+    positive=area>1e-11
+    coverage=np.zeros(len(v),bool);coverage[f]=True
+    def conflict(values):
+        lo=np.full(len(v),np.iinfo(np.int64).max,np.int64);hi=np.full(len(v),-1,np.int64)
+        np.minimum.at(lo,f.ravel(),np.repeat(values,3))
+        np.maximum.at(hi,f.ravel(),np.repeat(values,3))
+        return int((coverage&(lo!=hi)).sum())
+    component_conflicts=conflict(c);layer_conflicts=conflict(l)
+    reasons=[]
+    if repeated.any():reasons.append("REPEATED_FACE_INDEX")
+    if not positive.all():reasons.append("SAMPLE_AREA_THRESHOLD")
+    if not coverage.all():reasons.append("VERTEX_COVERAGE")
+    if component_conflicts:reasons.append("INDEXED_COMPONENT_CONFLICT")
+    slr=positive&(l[ids]>=0)
+    support=a.get("native_vertex_skin_numeric_known")
+    skin_samples=0
+    if support is not None:
+        need(support.dtype==np.bool_ and support.shape==(len(v),),"QUALIFICATION_SKIN_SUPPORT")
+        skin_samples=int((positive&support[f[ids]].all(1)).sum())
+    return dict(geometry_witness_state="NUMERIC_ABI_CANDIDATE" if not reasons else "HOLD",
+        geometry_witness_reasons=reasons,strict_layer_partition_candidate=not reasons and not layer_conflicts and bool((l>=0).all()),
+        repeated_index_faces=int(repeated.sum()),sample_area_holds=int((~positive).sum()),
+        uncovered_vertices=int((~coverage).sum()),component_conflict_vertices=component_conflicts,
+        layer_conflict_vertices=layer_conflicts,positive_area_known_slr_samples=int(slr.sum()),
+        positive_area_full_corner_skin_samples=skin_samples,
+        slr_supervision_admitted=False,skin_supervision_admitted=False)
+
+
 def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots):
     row=dict(scope=i["scope"],record_id=i["record_id"],source_id=i["source_id"],
         native_receipt_sha256=i["native_receipt_sha256"],source_asset_sha256=i["source_asset_sha256"],
@@ -68,6 +118,13 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots):
     for family in FAMILIES:
         try:
             report,arrays,h=verify_family_v1(inventory,i,family,baseline,recovery)
+            candidate_state=i["families"][family]["state"]
+            if family=="rig" and candidate_state=="NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE":
+                need(arrays is None and report.get("reason")==candidate_state,
+                     "QUALIFICATION_NO_RIG_RECEIPT")
+                row["families"][family]=dict(state="NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE",
+                    receipt_sha256=h,independent_no_palette_replay_required=True)
+                continue
             need(_frame_digest(report)==frame,"QUALIFICATION_CROSS_FAMILY_FRAME")
             f=dict(state="NUMERIC_BYTES_AND_FRAME_VERIFIED",receipt_sha256=h)
             if arrays is not None:
@@ -78,13 +135,13 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots):
                     need(known.dtype==mask.dtype==np.bool_ and known.shape==mask.shape and not mask.any(),
                          "QUALIFICATION_SURFACE_AUTHORITY")
                     f.update(surface_samples=len(known),slr_numeric_samples=int(known.sum()),
-                         skin_state=report["skin_state"])
+                         skin_state=report["skin_state"],surface_abi=surface_abi_preflight_v1(arrays))
             else:
                 f["candidate_state"]=i["families"][family]["state"]
             row["families"][family]=f
         except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:
             row["families"][family]=dict(state="HOLD",reason=str(exc))
-    row["state"]="REVIEW_REQUIRED" if all(x["state"]=="NUMERIC_BYTES_AND_FRAME_VERIFIED" for x in row["families"].values()) else "FAMILY_HOLD"
+    row["state"]="REVIEW_REQUIRED" if all(x["state"] in ("NUMERIC_BYTES_AND_FRAME_VERIFIED","NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE") for x in row["families"].values()) else "FAMILY_HOLD"
     return row
 
 def run(union_path,inventory_path,baseline,recovery,out,allowed_roots):

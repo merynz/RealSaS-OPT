@@ -652,9 +652,15 @@ def _native_indexed_mira_skin_loss_v1(
         afford=model.affordance(h),vertex_component_ids=component,
         face_component_ids=w.face_component_ids,
     )
+    # Source-indexed supervision may keep detached geodesic cues on CPU.
+    # The same MIRA probability kernels consume exact per-chunk distances.
+    # This is a workspace policy, not a change to the learned field or cap.
+    from .humanoid_reciprocal_skin_v1 import ExactGeodesicReplayWorkspaceV1
+    source_geodesic_workspace=ExactGeodesicReplayWorkspaceV1(host_resident=xyz.is_cuda)
     skin,valid,_,dense=model.mira(
         context,xyz,axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
         vertex_normals=normals,faces=faces,return_dense_weights=True,
+        geodesic_workspace=source_geodesic_workspace,
         use_emitted_skin_codes=native_predicted_code_replay,
     )
     if (skin.shape!=(1,len(w.vertices),j) or dense.shape!=skin.shape
@@ -707,6 +713,7 @@ def _native_indexed_mira_skin_loss_v1(
         rs,rv,_,rd=model.mira(
             context,xyz,hidden,code_logits,generated,
             vertex_normals=normals,faces=faces,return_dense_weights=True,
+            geodesic_workspace=source_geodesic_workspace,
             use_emitted_skin_codes=True,
         )
         if (rs.shape!=(1,len(w.vertices),court.student_joint_count)

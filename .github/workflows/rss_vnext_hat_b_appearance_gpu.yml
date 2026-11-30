@@ -1,0 +1,43 @@
+name: Hat B appearance GPU court
+on:
+  push:
+    branches: [rss-vnext-appearance-closure-b]
+    paths:
+      - '.github/workflows/rss_vnext_hat_b_appearance_gpu.yml'
+      - 'runtime/realsas_cpp/src/rss_vnext_gpu_base_color_input_v1.hpp'
+      - 'runtime/realsas_cpp/src/rss_vnext_gpu_presentation*.hpp'
+      - 'runtime/realsas_cpp/tests/rss_vnext_gpu_base_color_presentation_v1.cpp'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hat-b-appearance-gpu-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gl43:
+    if: github.ref == 'refs/heads/rss-vnext-appearance-closure-b'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: GL development packages
+        run: |
+          required=(g++ libegl1-mesa-dev libgl-dev libarchive-dev libpng-dev zlib1g-dev libgl1-mesa-dri)
+          missing=()
+          for package in "${required[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            sudo apt-get -o Acquire::Retries=2 update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
+      - name: Compile and run GL43 exact-head court
+        run: |
+          git rev-parse HEAD
+          g++ -std=c++17 -O2 runtime/realsas_cpp/tests/rss_vnext_gpu_base_color_presentation_v1.cpp -o /tmp/hat-b-gl -lGL -lEGL -larchive -lpng -lz
+          /tmp/hat-b-gl

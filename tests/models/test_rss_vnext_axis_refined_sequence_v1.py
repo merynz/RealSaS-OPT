@@ -60,11 +60,12 @@ def test_refined_native_scaffold_and_qualified_causal_loss():
         replace(seq,scalar_params=bad).validate(cfg)
     with pytest.raises(ValueError,match="PAYLOAD_REQUIRED"):
         cfg.decode_coordinates(seq.coord_indices[mask])
-    with pytest.raises(ValueError,match="ALTERNATE_CONDITIONING_NOT_MIGRATED"):
-        qualified_axis_rig_skin_sequence_loss_v6(model,scene,seq,
-            tokens_per_joint=1,executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
-            control_intervention_qualified=False,skeleton_prefix_only=True,
-            student_coordinate_prefix_mix=.5)
+    mixed,mixed_parts=qualified_axis_rig_skin_sequence_loss_v6(model,scene,seq,
+        tokens_per_joint=1,executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
+        control_intervention_qualified=False,skeleton_prefix_only=True,
+        student_coordinate_prefix_mix=.5)
+    assert torch.isfinite(mixed)
+    assert torch.isfinite(mixed_parts["coordinate_refinement"])
 
 @torch.no_grad()
 def test_refined_generated_payload_kv_and_persisted_decode_agree():

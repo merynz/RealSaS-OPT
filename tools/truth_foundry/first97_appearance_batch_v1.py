@@ -9,10 +9,12 @@ from collections import Counter
 import numpy as np
 
 if __package__:
+    from .first97_unified_family_resolver_v1 import resolve_family,resolution_pins
     from . import first97_base_color_surface_candidate_v1 as binder
     from . import first97_base_color_replay_v1 as material
     from . import first97_appearance_inventory_v1 as inventory
 else:
+    from first97_unified_family_resolver_v1 import resolve_family,resolution_pins
     import first97_base_color_surface_candidate_v1 as binder
     import first97_base_color_replay_v1 as material
     import first97_appearance_inventory_v1 as inventory
@@ -38,7 +40,7 @@ def run(manifest, native_root, baseline, recovery, output, scopes=(), budget=655
     need(len(br)==len(b['rows'])==98 and set(br)==set(by) and all(br[k]['source_id']==v['source_id'] for k,v in by.items()),'BASELINE_POPULATION')
     need(r['baseline_summary_sha256']==sha(base) and r['baseline_untouched'] is True and r['teacher_admission'] is False and r['model_batch_bound'] is False,'RECOVERY_IDENTITY')
     need(set(scopes)<=set(by),'UNKNOWN_SCOPE')
-    identity=dict(schema=SCHEMA,manifest_sha256=sha(manifest),factory_summary_sha256=sha(base),recovery_summary_sha256=sha(rec),budget=budget,angles=list(ANGLES),operators={Path(x.__file__).name:sha(x.__file__) for x in (binder,material,inventory)},worker_sha256=sha(__file__))
+    identity=dict(schema=SCHEMA,manifest_sha256=sha(manifest),factory_summary_sha256=sha(base),recovery_summary_sha256=sha(rec),budget=budget,angles=list(ANGLES),operators={Path(x.__file__).name:sha(x.__file__) for x in (binder,material,inventory)},worker_sha256=sha(__file__),**resolution_pins(baseline,recovery,output))
     output.mkdir(parents=True,exist_ok=True); pin=output/'PLAN.json'
     if pin.exists(): need(json.loads(pin.read_text())==identity,'PLAN_DRIFT')
     else: write(pin,identity)
@@ -60,11 +62,14 @@ def run(manifest, native_root, baseline, recovery, output, scopes=(), budget=655
                     stage=Path(tmp)/'result'; stage.mkdir(); replay_dir=stage/'replays'; replay_dir.mkdir()
                     nr=binder.read(actor/'RECEIPT.json',row['native_receipt_sha256']); cam=binder.read(actor/'CAMERAS.json',nr['files']['CAMERAS.json'])
                     need(tuple(cam['view_angles'])==ANGLES and len(cam['camera_13'])==8,'CAMERA_CENSUS')
-                    folders={family:(baseline if br[scope]['families'][family]['state']=='NUMERIC_CANDIDATE' else recovery)/family/scope for family in ('frame','surface')}
+                    resolved={family:resolve_family(baseline,recovery,scope,family) for family in ('frame','surface')}
+                    folders={family:x[0] for family,x in resolved.items()}
                     replays=[]; holds=[]; hit_total=hit_valid=0
                     for angle,camera in zip(ANGLES,cam['camera_13']):
                         try:
+                            print('APPEARANCE_VIEW_START',scope,angle,flush=True)
                             report,arrays=material.replay(actor,nr,angle,camera)
+                            print('APPEARANCE_VIEW_END',scope,angle,report['replay_valid_hits'],flush=True)
                             p=replay_dir/f'AZ{angle:03d}'; p.mkdir(); artifact=p/'BASE_COLOR_HIT_REPLAY.npz'; np.savez_compressed(artifact,**arrays)
                             report.update(scope=scope,source_id=row['source_id'],archive_sha256=row['archive_sha256'],source_sha256=nr['source_sha256'],native_receipt_sha256=row['native_receipt_sha256'],manifest_sha256=identity['manifest_sha256'],reference_pose=nr['reference_pose'],camera_sha256=nr['files']['CAMERAS.json'],artifact_sha256=sha(artifact))
                             write(p/'REPLAY_RECEIPT.json',report); replays.append((p,sha(p/'REPLAY_RECEIPT.json')))
@@ -74,6 +79,7 @@ def run(manifest, native_root, baseline, recovery, output, scopes=(), budget=655
                             holds.append(dict(angle=angle,reason=str(e)))
                     need(bool(replays),'NO_REPLAY_VIEWS:'+json.dumps(holds))
                     arrays,report=binder.bind(manifest,actor,base,folders['frame'],folders['surface'],replays,scope,budget,recovery_summary=rec)
+                    report['family_origins']={family:x[2] for family,x in resolved.items()}
                     artifact=stage/'BASE_COLOR_SURFACE_CANDIDATE.npz'; np.savez_compressed(artifact,**arrays)
                     report.update(artifact_sha256=sha(artifact),view_holds=holds,view_count=len(replays),replay_total_hits=hit_total,replay_valid_hits=hit_valid,state='NUMERIC_CANDIDATE' if len(replays)==8 and hit_valid==hit_total and report['query_count']>0 else 'PARTIAL_OR_HOLD')
                     write(stage/'REPORT.json',report)

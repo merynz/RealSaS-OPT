@@ -16,13 +16,53 @@ else:
     from first97_direct_surface_color_candidate_v1 import NativeMaterialSampler
 from compiler.realsas_compiler_core.single_m_caa_v1 import rasterize
 
+def projected(verts,camera):
+    d=verts-camera[:3]
+    extent=camera[12]
+    return np.stack(((d@camera[3:6]/extent+1)*512,
+                     (1-d@camera[6:9]/extent)*512,d@camera[9:12]),axis=1)
+
+def fits(points,camera):
+    p=projected(points,camera)
+    return bool(np.isfinite(p).all() and (p[:,2]>0).all()
+                and (p[:,:2]>=0).all() and (p[:,:2]<=1024).all())
+
+def fit_source_camera_pair(points,cameras):
+    """Preserve native front/back axes; fit a shared orthographic source frame.
+
+    Original inputs have no camera conditioning. Canonical target cameras are
+    unchanged. Fit only selected source geometry, not excluded native vertices.
+    """
+    points=np.asarray(points,np.float64); cameras=np.asarray(cameras,np.float64)
+    need(points.ndim==2 and points.shape[1]==3 and len(points)>0
+         and np.isfinite(points).all() and cameras.shape==(2,13)
+         and np.isfinite(cameras).all() and (cameras[:,12]>0).all(),"POSE_CAMERA_DOMAIN")
+    for cam in cameras:
+        axes=cam[3:12].reshape(3,3)
+        need(np.allclose(axes@axes.T,np.eye(3),atol=1e-8,rtol=0),"POSE_CAMERA_AXES")
+    if all(fits(points,cam) for cam in cameras):
+        return cameras.copy(),"NATIVE_SOURCE_CAMERA"
+    center=(points.min(0)+points.max(0))*.5
+    delta=points-center
+    extent=max(float(np.max(np.abs(delta@cam[3:9].reshape(2,3).T))) for cam in cameras)
+    extent=max(extent/0.90,float(cameras[:,12].max()))
+    depth=max(float(np.max(np.abs(delta@cam[9:12]))) for cam in cameras)
+    distance=depth+max(extent,1e-6)
+    out=cameras.copy()
+    for cam in out:
+        cam[:3]=center-cam[9:12]*distance
+        cam[12]=extent
+        need(fits(points,cam),"POSE_CAMERA_REFIT")
+    return out,"SHARED_ORTHOGRAPHIC_SOURCE_REFIT"
+
 def render(verts,faces,selected,camera,sampler):
     d=verts-camera[:3]
     extent=camera[12]
     p=np.stack(((d@camera[3:6]/extent+1)*512,
                 (1-d@camera[6:9]/extent)*512,d@camera[9:12]),axis=1)
-    need(np.isfinite(p).all() and (p[:,2]>0).all() and (p[:,:2]>=0).all()
-         and (p[:,:2]<=1024).all(),"POSE_OUTSIDE_SOURCE_CAMERA")
+    used=np.unique(faces[selected])
+    need(np.isfinite(p).all() and (p[used,2]>0).all() and (p[used,:2]>=0).all()
+         and (p[used,:2]<=1024).all(),"POSE_OUTSIDE_SOURCE_CAMERA")
     owner,depth,bary=rasterize(p,faces[selected],1024)
     fg=owner>=0
     native=np.full(owner.shape,-1,np.int32);native[fg]=selected[owner[fg]]
@@ -74,9 +114,11 @@ def build(manifest,native_root,scope,stage_b_dir,stage_b_report_sha256,clip,chun
     need(posed.ndim==3 and posed.shape[1:]==v.shape and posed.dtype==np.float32 and row<len(posed)
          and times.shape==(len(posed),) and chunk+row<len(all_times) and times[row]==all_times[chunk+row]
          and np.isfinite(posed[row]).all(),"POSE_CLIP_ARRAY")
-    displacement=float(np.max(np.linalg.norm(posed[row]-v,axis=-1)))
+    used=np.unique(faces[selected])
+    displacement=float(np.max(np.linalg.norm(posed[row,used]-v[used],axis=-1)))
     need(displacement>1e-4,"POSE_IS_REFERENCE")
     cameras=np.asarray(json.loads(pin(root,"CAMERAS.json",hashes).read_text())["camera_13"],np.float64)
+    source_cameras,camera_policy=fit_source_camera_pair(posed[row,used],cameras[[0,4]])
     images=[];checks=[]
     for i,angle in enumerate((0,180)):
         cam=cameras[angle//45]
@@ -86,9 +128,10 @@ def build(manifest,native_root,scope,stage_b_dir,stage_b_report_sha256,clip,chun
         with np.load(pin(root,pre,hashes),allow_pickle=False) as z:expected_owner=z["native_face_owner"]
         err=int(np.max(np.abs(rest.astype(np.int16)-target.astype(np.int16))))
         need(np.array_equal(owner,expected_owner) and err<=1,"POSE_REFERENCE_RENDER_PARITY")
-        image,powner=render(posed[row],faces,selected,cam,sampler)
+        image,powner=render(posed[row],faces,selected,source_cameras[i],sampler)
         images.append(image.transpose(2,0,1));checks.append(dict(angle=angle,reference_owner_exact=True,
-            reference_rgba_max_u8_error=err,posed_foreground_pixels=int((powner>=0).sum())))
+            reference_rgba_max_u8_error=err,posed_foreground_pixels=int((powner>=0).sum()),
+            source_camera_13=source_cameras[i].tolist(),reference_camera_13=cam.tolist()))
     source=np.stack(images)[None]
     need(not np.array_equal(source,canonical),"POSE_IMAGE_UNCHANGED")
     arrays=dict(original_rgba_u8=source,target_canonical_rgba_u8=canonical,
@@ -99,6 +142,7 @@ def build(manifest,native_root,scope,stage_b_dir,stage_b_report_sha256,clip,chun
         clip=clip,chunk=chunk,row=row,time_seconds=float(times[row]),clip_sha256=hashes[name],clip_times_sha256=hashes[times_name],
         max_pose_displacement=displacement,views=checks,appearance_input_domain="FLAT_UNLIT",appearance_target_domain="FLAT_UNLIT",
         original_camera_conditioned=False,original_pose_conditioned=False,source_numeric_candidate=True,
+        source_camera_policy=camera_policy,
         teacher_admission=False,model_batch_bound=False,training_started=False)
     return arrays,out
 

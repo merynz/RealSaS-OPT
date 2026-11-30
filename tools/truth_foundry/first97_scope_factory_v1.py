@@ -58,7 +58,7 @@ def _native_identity(item,folder):
 
 def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
         pair_budget=32768,max_output_pairs=2000000,
-        inspect_actor=inspect_native_actor_v1,materialize=materialize_native_actor_v1,backend='cpu'):
+        inspect_actor=inspect_native_actor_v1,materialize=materialize_native_actor_v1,backend='cpu',legacy_cpu_root=None,legacy_checkout=None):
     need(backend in ('cpu','cuda'),'SCOPE_BACKEND')
     backend_args={} if backend=='cpu' else dict(backend=backend)
     if backend=='cuda':
@@ -73,10 +73,19 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
         and global_probes>=8,"SCOPE_FACTORY_BUDGET")
     policy=dict(local_faces=local_faces,global_probes=global_probes,pair_budget=pair_budget,
         max_output_pairs=max_output_pairs,seed=0)
+    legacy_policy=dict(policy)
     if backend_args:policy.update(backend_args)
-    operators=OPERATORS+ (('component_distance_cuda_v1.py','scope_geometry_tensor_v1.py','scope_intersection_tensor_v1.py') if backend=='cuda' else ())
+    operators=OPERATORS+ (('component_distance_cuda_v1.py','scope_geometry_tensor_v1.py','scope_intersection_tensor_v1.py','scope_cpu_resume_bridge_v1.py') if backend=='cuda' else ())
     operator_hash=_json_digest({**{name:sha(Path(__file__).with_name(name)) for name in operators},
         "compiler_intersection":sha(Path(__file__).resolve().parents[2]/"compiler/realsas_compiler_core/dynamic_geometry_integrity_v2.py")})
+    legacy=None;legacy_hash=None
+    if legacy_cpu_root is not None or legacy_checkout is not None:
+        from .scope_cpu_resume_bridge_v1 import legacy_operator_hash_v1
+        need(backend=='cuda' and legacy_cpu_root is not None and legacy_checkout is not None,'SCOPE_IMPORT_CONFIG')
+        legacy=Path(legacy_cpu_root).resolve()
+        need(legacy.is_dir() and all(not a.is_relative_to(b) and not b.is_relative_to(a)
+            for a,b in ((legacy,out),(legacy,root))),'SCOPE_IMPORT_ROOT_OVERLAP')
+        legacy_hash=legacy_operator_hash_v1(legacy_checkout,OPERATORS)
     out.mkdir(parents=True,exist_ok=True);rows=[]
     def summary():
         measured=[x for x in rows if x["state"]=="MEASURED_CANDIDATES"]
@@ -86,7 +95,7 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
                 other["scope"] in {m["scope"] for m in measured}
                 for other in manifest if other["source_id"]==r["source_id"])}),
             operator_sha256=operator_hash,plan_sha256=_json_digest(plan),
-            policy=policy,teacher_admission=False,model_batch_bound=False,rows=rows)
+            policy=policy,legacy_cpu_operator_sha256=legacy_hash,teacher_admission=False,model_batch_bound=False,rows=rows)
     for item in manifest:
         scope=item["scope"];folder=root/scope;target=out/scope
         row=dict(source_id=item["source_id"],scope=scope)
@@ -96,13 +105,27 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
             digest,hashes=_native_identity(item,folder)
             key=dict(schema=SCHEMA,native_receipt_sha256=digest,input_sha256=hashes,
                 operator_sha256=operator_hash,policy=policy,source_id=item["source_id"],scope=scope)
+            old_key=dict(key,operator_sha256=legacy_hash,policy=legacy_policy)
+            imported=False
+            if legacy is not None and not target.exists() and (legacy/scope).is_dir():
+                from .scope_cpu_resume_bridge_v1 import import_candidate_v1
+                try:
+                    receipt=import_candidate_v1(legacy/scope,target,old_key)
+                    imported=True
+                except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+                    row['legacy_import_rejection']=str(exc)
             if target.exists():
                 stored=json.loads((target/"FACTORY_RECEIPT.json").read_text())
-                need(all(stored.get(k)==v for k,v in key.items()),"SCOPE_FACTORY_STALE_OUTPUT_HOLD")
-                for name in ("FRAME_REVIEW.json","fields/REPORT.json","fields/SCOPED_FIELD_TARGETS.npz"):
-                    need(sha(target/name)==stored["files"].get(name),"SCOPE_FACTORY_OUTPUT_DRIFT")
-                state="REUSED"
-                receipt=stored
+                if legacy_hash is not None and stored.get('operator_sha256')==legacy_hash:
+                    from .scope_cpu_resume_bridge_v1 import validate_candidate_v1
+                    receipt=validate_candidate_v1(target,old_key)
+                    state='IMPORTED_CPU' if imported else 'REUSED_CPU'
+                else:
+                    need(all(stored.get(k)==v for k,v in key.items()),"SCOPE_FACTORY_STALE_OUTPUT_HOLD")
+                    for name in ("FRAME_REVIEW.json","fields/REPORT.json","fields/SCOPED_FIELD_TARGETS.npz"):
+                        need(sha(target/name)==stored["files"].get(name),"SCOPE_FACTORY_OUTPUT_DRIFT")
+                    state="REUSED"
+                    receipt=stored
             else:
                 with tempfile.TemporaryDirectory(prefix=".scope-",dir=out) as tmp:
                     stage=Path(tmp)/"result";stage.mkdir()
@@ -126,7 +149,8 @@ def run_v1(plan,native_root,output_root,*,local_faces=16,global_probes=16,
             need(receipt.get("teacher_admission") is False and receipt.get("model_batch_bound") is False,
                  "SCOPE_FACTORY_RECEIPT_AUTHORITY")
             row.update(state="MEASURED_CANDIDATES",publication=state,
-                native_receipt_sha256=digest,scope_count=receipt["scope_count"],
+                native_receipt_sha256=digest,producer_operator_sha256=receipt["operator_sha256"],
+                producer_backend=receipt["policy"].get("backend","cpu"),scope_count=receipt["scope_count"],
                 pairs=receipt["pairs"],signed_candidate_pairs=receipt["signed_candidate_pairs"])
         except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
             row.update(state="HOLD",reason=str(exc))
@@ -142,8 +166,9 @@ def main():
     p.add_argument("--global-probes",type=int,default=16);p.add_argument("--pair-budget",type=int,default=32768)
     p.add_argument("--max-output-pairs",type=int,default=2000000)
     p.add_argument('--backend',choices=('cpu','cuda'),default='cpu')
+    p.add_argument('--legacy-cpu-root');p.add_argument('--legacy-checkout')
     a=p.parse_args()
     run_v1(json.loads(Path(a.plan).read_text()),a.native_root,a.output,local_faces=a.local_faces,
-        global_probes=a.global_probes,pair_budget=a.pair_budget,max_output_pairs=a.max_output_pairs,backend=a.backend)
+        global_probes=a.global_probes,pair_budget=a.pair_budget,max_output_pairs=a.max_output_pairs,backend=a.backend,legacy_cpu_root=a.legacy_cpu_root,legacy_checkout=a.legacy_checkout)
 if __name__=="__main__":
     main()

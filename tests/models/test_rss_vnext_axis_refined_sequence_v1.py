@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
-from models.rss_vnext.experts.axis.rig_program_model_v6 import (
+from models.axis.rig_program_model_v6 import (
     AXISRigProgramConfigV6, AXISRigProgramModelV6, AXISSequenceV6,
     RigProgramEventV6, RigTokenKindV6 as K,
     qualified_axis_rig_skin_sequence_loss_v6, refined_coordinate_payload_v1,
 )
-from models.rss_vnext.experts.axis.rig_program_decode_v6 import _event_point
+from models.axis.rig_program_decode_v6 import _event_point
 from models.rss_vnext.axis_causal_kv_cache_v1 import AXISV6CausalKVCacheV1
 from models.rss_vnext.humanoid_reciprocal_skin_v1 import (
     axis_joint_rest_from_sequence_v1,axis_joint_rest_from_cas_events_v1,

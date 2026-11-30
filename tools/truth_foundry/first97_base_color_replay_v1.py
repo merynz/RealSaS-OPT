@@ -1,7 +1,7 @@
 """Independent base-level glTF material replay; candidate only, never admission.
 
-V1 accepts opaque, ordinary glTF materials with constant color or explicit
-bilinear repeat sampling of an 8-bit PNG/JPEG base-color texture. Unsupported
+Accepts OPAQUE/BLEND straight source color, including reviewed glTF specular
+and specular-glossiness diffuse policies, with explicit bilinear repeat. Unsupported
 material policies HOLD. No mip/derivative, alpha coverage or canonical-frame
 claim is made. The original native artifacts are read-only.
 """
@@ -41,6 +41,20 @@ def sample_linear_repeat(image, uv):
             + image[(y+1) % h, (x+1) % w] * fx*fy)
 
 
+def source_color_terms(mat):
+    """Straight source color, never effective opacity or BRDF equivalence."""
+    ext = mat.get('extensions', {})
+    require(isinstance(ext, dict) and set(ext) <= {'KHR_materials_specular', 'KHR_materials_pbrSpecularGlossiness'}, 'UNSUPPORTED_MATERIAL_EXTENSION')
+    require(mat.get('alphaMode', 'OPAQUE') in ('OPAQUE', 'BLEND'), 'UNSUPPORTED_ALPHA_MODE')
+    require(all(isinstance(v, dict) for v in ext.values()), 'MATERIAL_EXTENSION_DOMAIN')
+    if 'KHR_materials_pbrSpecularGlossiness' in ext:
+        require('KHR_materials_specular' not in ext, 'CONFLICTING_MATERIAL_WORKFLOWS')
+        p = ext['KHR_materials_pbrSpecularGlossiness']
+        return p.get('diffuseFactor', [1,1,1,1]), p.get('diffuseTexture'), 'SPECULAR_GLOSSINESS_SOURCE_DIFFUSE'
+    p = mat.get('pbrMetallicRoughness', {})
+    return p.get('baseColorFactor', [1,1,1,1]), p.get('baseColorTexture'), 'METALLIC_ROUGHNESS_SOURCE_BASE_COLOR'
+
+
 def replay(root, receipt, angle, camera):
     inventory = audit_view(root, receipt, angle, camera)
     hashes = receipt['files']
@@ -74,16 +88,15 @@ def replay(root, receipt, angle, camera):
                 material_ids[sel] = mid
                 mat = scene['materials'][mid]
                 require(prim.get('mode', 4) == 4 and not prim.get('extensions') and 'COLOR_0' not in prim['attributes'], 'UNSUPPORTED_PRIMITIVE')
-                require(mat.get('alphaMode', 'OPAQUE') == 'OPAQUE' and not mat.get('extensions'), 'UNSUPPORTED_MATERIAL_POLICY')
+                factor_value, tex, color_policy = source_color_terms(mat)
+                report.update(source_color_policy=color_policy, alpha_mode=mat.get('alphaMode','OPAQUE'), opacity_authority=False)
                 tri = raw['a'+str(prim['indices'])].reshape(-1,3)
                 require(len(tri) == count and tri.dtype.kind in 'iu', 'INDEX_DOMAIN')
                 local_face = face[sel]-start
                 corners = tri[local_face]
                 require(np.array_equal(geom['native_face_ids'][face[sel]], face[sel]) and np.array_equal(geom['triangles'][face[sel]]-address['vertex_start'], corners), 'FACE_INDEX_REPLAY')
-                pbr = mat.get('pbrMetallicRoughness', {})
-                factor = np.asarray(pbr.get('baseColorFactor', [1,1,1,1]), dtype=np.float64)
+                factor = np.asarray(factor_value, dtype=np.float64)
                 require(factor.shape == (4,) and np.isfinite(factor).all() and np.all((factor >= 0) & (factor <= 1)), 'BASE_FACTOR_DOMAIN')
-                tex = pbr.get('baseColorTexture')
                 valid = source_mask[sel].copy()
                 uv_error = None
                 if tex is None:

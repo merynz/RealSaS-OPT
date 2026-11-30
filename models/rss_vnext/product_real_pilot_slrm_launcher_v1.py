@@ -262,6 +262,8 @@ def build_real_pilot_slrm_phase_v1(
     lpips_loss_fn: Callable[[Tensor, Tensor], Tensor] | None = None,
     native_axis_prefix_weight: float = 0.,
     trusted_native_axis_prefix_registry: Mapping[str, Mapping[str, object]] | None = None,
+    native_base_color_weight: float = 0.,
+    trusted_native_base_color_registry: Mapping[str, Mapping[str, object]] | None = None,
 ) -> PreparedPilotSLRMPhaseV1:
     plan.validate()
     ledger.validate()
@@ -320,7 +322,13 @@ def build_real_pilot_slrm_phase_v1(
         or any(not isinstance(row,Mapping) or row.get("admission_status")!=PREFIX_ADMISSION
                for row in trusted_native_axis_prefix_registry.values())):
         raise ValueError("RSS_VNEXT_PILOT_SLRM_NATIVE_PREFIX_COVERAGE")
-    trainable=_C_TRAINABLE+(NATIVE_PREFIX_OWNERS if prefix_enabled else ())
+    from .surface_base_color_phase_v1 import BaseColorPhaseV1,PREFIX as BASE_COLOR_PREFIX
+    base_color=BaseColorPhaseV1(stage="C_SLRM",manifest_sha256=cohort.cohort_sha256,
+        weight=native_base_color_weight,registry=trusted_native_base_color_registry)
+    if base_color.enabled and (not model.cfg.surface_base_color_enabled
+        or model.graphics_base_color is None):
+        raise ValueError("RSS_VNEXT_PILOT_SLRM_BASE_COLOR_CONFIG_REQUIRED")
+    trainable=_C_TRAINABLE+(NATIVE_PREFIX_OWNERS if prefix_enabled else ())+( (BASE_COLOR_PREFIX,) if base_color.enabled else ())
     protected=tuple(p for p in _C_PROTECTED if not(prefix_enabled and p=="axis."))
     selected = []
     for name, param in model.named_parameters():
@@ -364,6 +372,8 @@ def build_real_pilot_slrm_phase_v1(
         required_gradient_prefixes=("iris.",)+(NATIVE_PREFIX_OWNERS if prefix_enabled else ()),
         native_axis_prefix_weight=native_axis_prefix_weight,
         trusted_native_axis_prefix_registry=trusted_native_axis_prefix_registry,
+        native_base_color_weight=native_base_color_weight,
+        trusted_native_base_color_registry=trusted_native_base_color_registry,
     )
     return PreparedPilotSLRMPhaseV1(
         trainer=_ProvenanceBoundSLRMTrainerV1(

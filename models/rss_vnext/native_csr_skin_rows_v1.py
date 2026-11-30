@@ -103,3 +103,25 @@ def native_skin_identity_v1(skin):
     if isinstance(skin,NativeCSRSourceSkinRowsV1):
         return skin.receipt_sha256()
     return tensor_sha256_v1(skin)
+
+
+@torch.no_grad()
+def native_skin_stationary_dense_digest_v1(skin):
+    """Exact historical [1,V,J] tensor digest without a global dense CSR target.
+
+    D's existing dense export remains the authority. This computes the
+    equivalent byte stream in AXIS order, not a new stationary receipt.
+    """
+    if not isinstance(skin,NativeCSRSourceSkinRowsV1):
+        return tensor_sha256_v1(skin[None])
+    skin.validate()
+    v,j=skin.shape
+    header=json.dumps({"dtype":str(skin.weights.dtype),"shape":[1,v,j]},
+        sort_keys=True,separators=(",",":")).encode()
+    h=sha256(header+b"\x00")
+    chunk=min(1024,4_000_000//j)
+    for start in range(0,v,chunk):
+        rows=torch.arange(start,min(v,start+chunk),device=skin.weights.device)
+        values,_=skin.dense_rows(rows)
+        h.update(values.detach().contiguous().cpu().reshape(-1).view(torch.uint8).numpy().tobytes())
+    return h.hexdigest()

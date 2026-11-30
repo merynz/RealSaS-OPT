@@ -72,6 +72,9 @@ class RSSvNextConfig:
     # anatomical role addresses on JOINT.pointer_b; intermediary joints
     # remain free to vary in number and never need Compiler reparenting.
     axis_body_role_policy: str = "LOCKED_PREFIX_V1"
+    # Opt-in numeric ABIs. Existing checkpoints retain linear/single-root semantics.
+    axis_coordinate_policy: str = "LINEAR_V6"
+    axis_root_policy: str = "SINGLE_ROOT_V6"
     surface_conditioning_policy: str = "TOKEN_COUNT_V1"
     skeleton_context_policy: str = "LOCAL_JOINT_V1"
     # Candidate solver is explicitly selected until real-rig cost/parity admission.
@@ -222,6 +225,13 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
+        if self.axis_coordinate_policy not in ("LINEAR_V6","CORE_TAIL_V1","CORE_TAIL_REFINED_V1"):
+            raise ValueError("RSS_VNEXT_AXIS_COORDINATE_POLICY_INVALID")
+        if self.axis_root_policy not in ("SINGLE_ROOT_V6","NATIVE_FOREST_V1"):
+            raise ValueError("RSS_VNEXT_AXIS_ROOT_POLICY_INVALID")
+        # Locked body prefix assumes all auxiliary joints attach to its tree.
+        if self.axis_root_policy=="NATIVE_FOREST_V1" and self.axis_body_role_policy=="LOCKED_PREFIX_V1":
+            raise ValueError("RSS_VNEXT_AXIS_FOREST_REQUIRES_DYNAMIC_ROLE_GRAPH")
         if self.axis_body_role_policy not in (
             "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
         ):
@@ -283,6 +293,11 @@ class RSSvNextConfig:
         vocab = 1
         for level in self.skin_fsq_levels:
             vocab *= level
+        coordinate_kwargs={}
+        if self.axis_coordinate_policy in ("CORE_TAIL_V1","CORE_TAIL_REFINED_V1"):
+            from models.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+            lattice=RigCoordinateLatticeV1()
+            coordinate_kwargs=dict(coord_bins=lattice.bins,coord_min=-lattice.extent,coord_max=lattice.extent)
         return AXISRigProgramConfigV6(
             scene_dim=self.tessa.d_model,
             hidden_dim=self.control_hidden_dim,
@@ -291,6 +306,8 @@ class RSSvNextConfig:
             max_sequence_length=self.control_max_seq,
             max_pointer_entities=self.control_max_pointer_entities,
             skin_vocab_size=vocab,
+            coordinate_policy=self.axis_coordinate_policy,root_policy=self.axis_root_policy,
+            **coordinate_kwargs,
         )
 
     def with_dense_auxiliary_capacity(

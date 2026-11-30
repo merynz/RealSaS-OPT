@@ -116,12 +116,18 @@ def decode_rss_vnext_unified_model_config_v1(
     # _load_config has already admitted exact historical key sets only.
     legacy=type(raw_cfg) is dict and set(raw_cfg)!=set(asdict(cfg))
     if legacy:
-        effective_digest=sha256(json.dumps(
-            raw_cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-        ).encode("utf8")).hexdigest()
+        def raw_digest(value):
+            return sha256(json.dumps(value,sort_keys=True,separators=(",",":"),
+                ensure_ascii=True).encode("utf8")).hexdigest()
+        candidates={raw_digest(raw_cfg)}
+        # Hat B emitted an exact config with a disabled appearance flag but
+        # its digest intentionally omitted that default. Preserve those bytes
+        # after adding Hat A's fields; never erase an enabled flag.
+        if raw_cfg.get("surface_base_color_enabled") is False:
+            candidates.add(raw_digest({k:v for k,v in raw_cfg.items() if k!="surface_base_color_enabled"}))
     else:
-        effective_digest=_digest(cfg)
-    if effective_digest != expected_config_sha256:
+        candidates={_digest(cfg)}
+    if expected_config_sha256 not in candidates:
         raise RuntimeError("RSS_VNEXT_CONFIG_ARCHIVE_CONFIG_DIGEST_DRIFT")
     return cfg
 

@@ -107,6 +107,7 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
     cfg=RSSvNextConfig.tiny_for_test()
     legacy=asdict(cfg)
     for key in (
+        "axis_coordinate_policy","axis_root_policy",
         "axis_dense_joint_structure_boost",
         "axis_dense_joint_threshold",
         "axis_body_role_policy",
@@ -199,6 +200,7 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     from models.rss_vnext.inference_checkpoint_v1 import _load_config
     current=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     raw=asdict(current)
+    raw.pop("axis_coordinate_policy");raw.pop("axis_root_policy")
     raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
     for key in ("attachment_face_conditioning_policy","surface_conditioning_policy",
                 "skeleton_context_policy","surface_geodesic_policy","material_address_policy",
@@ -273,6 +275,7 @@ def test_surface_material_opacity_config_is_explicit_and_legacy_checkpoint_has_n
     import hashlib,json
     cfg=RSSvNextConfig.tiny_for_test()
     raw=asdict(cfg)
+    raw.pop("axis_coordinate_policy");raw.pop("axis_root_policy")
     raw.pop("surface_material_opacity_enabled")
     raw.pop("component_context_sequence_enabled")
     old=_load_config(raw)

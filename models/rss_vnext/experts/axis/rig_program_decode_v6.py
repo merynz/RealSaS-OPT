@@ -56,6 +56,8 @@ def _center(config: AXISRigProgramConfigV6, index: int) -> float:
         raise ValueError("AXIS_V6_COORD_INDEX_OUT_OF_RANGE")
     if config.coord_bins < 2:
         raise ValueError("AXIS_V6_COORD_BIN_DOMAIN_INVALID")
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        raise ValueError("AXIS_REFINED_COORDINATE_PAYLOAD_REQUIRED")
     if config.coordinate_policy=="CORE_TAIL_V1":
         from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
         return float(RigCoordinateLatticeV1().grid()[index])
@@ -63,13 +65,26 @@ def _center(config: AXISRigProgramConfigV6, index: int) -> float:
     return float(config.coord_min + alpha * (config.coord_max - config.coord_min))
 
 
-def _world_point(config, indices, *, center, scale):
-    p = tuple(_center(config, int(v)) for v in indices)
+def _event_point(config, event):
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+        from .rig_coordinate_refinement_v1 import RigCoordinateRefinementV1
+        import numpy as np
+        p=event.scalar_params
+        if len(p)!=4 or p[3]!=1 or any(not math.isfinite(x) or x!=int(x) for x in p[:3]):
+            raise ValueError("AXIS_REFINED_COORDINATE_PAYLOAD")
+        codec=RigCoordinateRefinementV1(RigCoordinateLatticeV1().grid())
+        return tuple(map(float,codec.decode(np.asarray(event.coord_indices),np.asarray(p[:3],dtype=np.int64))))
+    return tuple(_center(config,int(v)) for v in event.coord_indices)
+
+
+def _world_point(config, event, *, center, scale):
+    p = _event_point(config,event)
     return tuple(float(center[i]) + float(scale) * p[i] for i in range(3))
 
 
-def _local_vector(config, indices, *, scale):
-    p = tuple(_center(config, int(v)) for v in indices)
+def _local_vector(config, event, *, scale):
+    p = _event_point(config,event)
     return tuple(float(scale) * p[i] for i in range(3))
 
 
@@ -213,6 +228,8 @@ def validate_axis_v6_product_event_stream(
         decode_axis_mechanical_part_graph_v1,
     )
     sequence=AXISSequenceV6.from_events(events,device=torch.device("cpu"))
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        sequence.validate(config)
     decode_axis_mechanical_part_graph_v1(sequence)
 
 
@@ -262,7 +279,7 @@ def decode_axis_v6_events(
             parent = None if event.pointer_a < 0 else _at(joint_ids, event.pointer_a, "AXIS_V6_JOINT_PARENT_POINTER_INVALID")
             joints.append(RigProgramJointProposalIR(
                 proposal_joint_id=jid,
-                P=_world_point(config, event.coord_indices, center=center, scale=scale),
+                P=_world_point(config, event, center=center, scale=scale),
                 parent_proposal_joint_id=parent,
                 support_evidence_ids=(),
                 sequence_index=len(joint_ids),
@@ -295,7 +312,7 @@ def decode_axis_v6_events(
                 "id": cid,
                 "kind": CONTROL_KINDS_V6[event.aux_type_id],
                 "parent": parent_control,
-                "rest_P": _world_point(config, event.coord_indices, center=center, scale=scale),
+                "rest_P": _world_point(config, event, center=center, scale=scale),
                 "targets": [],
             })
             control_ids.append(cid)
@@ -361,7 +378,7 @@ def decode_axis_v6_events(
                 proposal_anchor_id=aid,
                 parent_proposal_joint_id=pj,
                 parent_proposal_control_id=pc,
-                local_P=_local_vector(config, event.coord_indices, scale=scale),
+                local_P=_local_vector(config, event, scale=scale),
                 metadata={"mechanical_attachment_anchor": True},
             ))
         elif kind == RigTokenKindV6.SKIN_CODE:

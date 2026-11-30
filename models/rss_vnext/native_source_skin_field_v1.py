@@ -30,6 +30,7 @@ from .native_face_layer_truth_v1 import (
     NativeFaceLayerSamplesV1, tensor_sha256_v1,
 )
 
+from .native_csr_skin_rows_v1 import NativeCSRSourceSkinRowsV1,native_skin_identity_v1
 from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
 from .native_indexed_authored_pose_v1 import (
     NativeIndexedAuthoredPoseV1,native_indexed_authored_pose_loss_v1,
@@ -38,6 +39,7 @@ from .seeded_surface_sampling_v1 import component_spatial_sample_indices_v1
 
 SCHEMA = "RealSaS.RSSvNext.SourceNativeR3SurfaceSkinField.v1"
 ADMISSION = "QUALIFIED_NATIVE_R3_SKIN_FIELD_TEACHER"
+CSR_SCHEMA = "RealSaS.RSSvNext.SourceNativeR3SurfaceSkinFieldCSR.v1"
 
 
 def _sha64(x: object) -> bool:
@@ -51,7 +53,7 @@ class SourceNativeR3SkinFieldTeacherV1:
     """One registered source geometry + rig + skin, same source identity."""
 
     source_face_witness: NativeFaceLayerSamplesV1
-    native_skin: Tensor                        # [N_source, J_source]
+    native_skin: Tensor | NativeCSRSourceSkinRowsV1  # source rows in verified AXIS order
     source_qualification_key: str
     axis_teacher_sequence_sha256: str
     native_skin_joint_order_sha256: str
@@ -63,15 +65,46 @@ class SourceNativeR3SkinFieldTeacherV1:
     # None preserves the historical full-simplex receipt ABI. Explicit support
     # is independently reviewed; unknown rows are never normalized or imputed.
     native_vertex_skin_mask: Tensor | None = None
+    # CSR-specific evidence. The independent receipt binds the archive's
+    # native row order to the witness's local vertex order and AXIS sequence.
+    native_source_receipt_sha256: str | None = None
+    native_skin_archive_sha256: str | None = None
+    native_surface_report_sha256: str | None = None
+    native_vertex_rows: Tensor | None = None
+    native_sample_skin_numeric_known: Tensor | None = None
+
+    def csr_evidence_fields(self) -> dict:
+        if not isinstance(self.native_skin,NativeCSRSourceSkinRowsV1):
+            return {}
+        hashes=(self.native_source_receipt_sha256,self.native_skin_archive_sha256,
+                self.native_surface_report_sha256)
+        if not all(_sha64(x) for x in hashes):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_CSR_PROVENANCE")
+        rows=self.native_vertex_rows
+        known=self.native_sample_skin_numeric_known
+        w=self.source_face_witness
+        if (not isinstance(rows,Tensor) or rows.dtype!=torch.long
+            or rows.shape!=(len(w.vertices),) or rows.device!=w.vertices.device
+            or bool((rows<0).any()) or len(torch.unique(rows))!=len(rows)
+            or not isinstance(known,Tensor) or known.dtype!=torch.bool
+            or known.shape!=w.sample_face_ids.shape or known.device!=w.vertices.device):
+            raise ValueError("RSS_VNEXT_SOURCE_R3_CSR_ADDRESS")
+        return dict(native_source_receipt_sha256=hashes[0],
+                    native_skin_archive_sha256=hashes[1],
+                    native_surface_report_sha256=hashes[2],
+                    native_vertex_rows_sha256=tensor_sha256_v1(rows),
+                    native_sample_skin_numeric_known_sha256=tensor_sha256_v1(known),
+                    native_skin_storage_policy="NATIVE_CSR_AXIS_PERMUTATION_V1",
+                    native_vertex_order_matches_source_witness=True)
 
     def receipt_sha256(self) -> str:
         payload = {
-            "schema": SCHEMA,
+            "schema": CSR_SCHEMA if isinstance(self.native_skin,NativeCSRSourceSkinRowsV1) else SCHEMA,
             "source_face_witness_sha256":
                 self.source_face_witness.receipt_sha256(),
             "source_asset_sha256":
                 self.source_face_witness.source_asset_sha256,
-            "native_skin_sha256": tensor_sha256_v1(self.native_skin),
+            "native_skin_sha256": native_skin_identity_v1(self.native_skin),
             "sample_mask_sha256": tensor_sha256_v1(self.sample_mask),
             "axis_teacher_sequence_sha256":
                 self.axis_teacher_sequence_sha256,
@@ -80,6 +113,7 @@ class SourceNativeR3SkinFieldTeacherV1:
         }
         if self.native_vertex_skin_mask is not None:
             payload["native_vertex_skin_mask_sha256"]=tensor_sha256_v1(self.native_vertex_skin_mask)
+        payload.update(self.csr_evidence_fields())
         return sha256(json.dumps(
             payload, sort_keys=True, separators=(",", ":"),
         ).encode()).hexdigest()
@@ -98,30 +132,45 @@ class SourceNativeR3SkinFieldTeacherV1:
         w = self.source_face_witness
         xyz, _, _ = w.replay(require_layer_partition=require_layer_partition)
         v = self.native_skin
+        csr=isinstance(v,NativeCSRSourceSkinRowsV1)
+        storage=v.weights if csr else v
         mask = self.sample_mask
         if (
             not _sha64(dataset_manifest_sha256)
             or not _sha64(self.axis_teacher_sequence_sha256)
             or not _sha64(self.native_skin_joint_order_sha256)
             or self.axis_teacher_sequence_sha256 != expected_axis_sequence_sha256
-            or v.ndim != 2 or v.shape[0] != len(w.vertices)
-            or v.shape[1] < 1 or v.dtype != w.vertices.dtype
-            or v.device != w.vertices.device
+            or len(v.shape) != 2 or v.shape[0] != len(w.vertices)
+            or v.shape[1] < 1 or storage.dtype != w.vertices.dtype
+            or storage.device != w.vertices.device
             or mask.shape != (len(xyz),) or mask.dtype != torch.bool
-            or mask.device != v.device or not bool(mask.any())
+            or mask.device != storage.device or not bool(mask.any())
             or type(self.max_samples_per_step) is not int
             or not 1 <= self.max_samples_per_step <= 65536
-            or not bool(torch.isfinite(v).all())
-            or bool((v < -1.e-7).any())
+            or (not csr and (not bool(torch.isfinite(v).all())
+                             or bool((v < -1.e-7).any())))
         ):
             raise ValueError("RSS_VNEXT_SOURCE_R3_SKIN_DOMAIN")
         vertex_mask=self.native_vertex_skin_mask
+        if csr:
+            # Direct construction and tensor mutation must not bypass domain
+            # checks. Linear in NNZ; never expand the native source matrix.
+            v.validate()
+            self.csr_evidence_fields()
+            if vertex_mask is None or not torch.equal(vertex_mask,v.support):
+                raise ValueError("RSS_VNEXT_SOURCE_R3_CSR_VERTEX_SUPPORT")
+            # Foundry numeric support permits zero-weight unknown corners.
+            # R3/LBS uses the stronger full-corner policy below.
+            numeric=(v.support[w.faces[w.sample_face_ids]] |
+                     (w.sample_barycentric==0)).all(-1)
+            if not torch.equal(numeric,self.native_sample_skin_numeric_known):
+                raise ValueError("RSS_VNEXT_SOURCE_R3_CSR_NUMERIC_SUPPORT_DRIFT")
         if vertex_mask is None:
-            vertex_mask=torch.ones(len(v),dtype=torch.bool,device=v.device)
-        elif (vertex_mask.dtype!=torch.bool or vertex_mask.shape!=(len(v),)
-            or vertex_mask.device!=v.device or not bool(vertex_mask.any())):
+            vertex_mask=torch.ones(v.shape[0],dtype=torch.bool,device=storage.device)
+        elif (vertex_mask.dtype!=torch.bool or vertex_mask.shape!=(v.shape[0],)
+            or vertex_mask.device!=storage.device or not bool(vertex_mask.any())):
             raise ValueError("RSS_VNEXT_SOURCE_R3_VERTEX_SKIN_MASK_DOMAIN")
-        if not bool(torch.allclose(v[vertex_mask].sum(-1),
+        if not csr and not bool(torch.allclose(v[vertex_mask].sum(-1),
             torch.ones_like(v[vertex_mask,0]),atol=1.e-5,rtol=0.)):
             raise ValueError("RSS_VNEXT_SOURCE_R3_SKIN_DOMAIN")
         # Conservative full-triangle support: the same mask serves skin,
@@ -130,15 +179,16 @@ class SourceNativeR3SkinFieldTeacherV1:
             raise ValueError("RSS_VNEXT_SOURCE_R3_SAMPLE_SKIN_SUPPORT_DRIFT")
         # Independent native-query and candidate-transport receipts may coexist.
         scoped_key=self.source_qualification_key+":native_r3"
-        receipt = trusted_registry.get(scoped_key, trusted_registry.get(self.source_qualification_key))
+        receipt = (trusted_registry.get(self.source_qualification_key+":native_r3_csr")
+                   if csr else trusted_registry.get(scoped_key, trusted_registry.get(self.source_qualification_key)))
         expected = {
-            "schema": SCHEMA,
+            "schema": CSR_SCHEMA if csr else SCHEMA,
             "admission_status": ADMISSION,
             "dataset_manifest_sha256": dataset_manifest_sha256,
             "source_asset_sha256": w.source_asset_sha256,
             "source_face_witness_sha256": w.receipt_sha256(),
             "teacher_receipt_sha256": self.receipt_sha256(),
-            "native_skin_sha256": tensor_sha256_v1(v),
+            "native_skin_sha256": native_skin_identity_v1(v),
             "axis_teacher_sequence_sha256": expected_axis_sequence_sha256,
             "native_skin_joint_order_sha256":
                 self.native_skin_joint_order_sha256,
@@ -147,6 +197,7 @@ class SourceNativeR3SkinFieldTeacherV1:
             "source_skin_visible_only_to_loss": True,
             "rights_source_qualified": True,
         }
+        expected.update(self.csr_evidence_fields())
         if self.native_vertex_skin_mask is not None:
             expected.update(native_vertex_skin_mask_sha256=tensor_sha256_v1(vertex_mask),
                             native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1")
@@ -159,7 +210,7 @@ class SourceNativeR3SkinFieldTeacherV1:
         barycentric=w.sample_barycentric
         if sample_indices is not None:
             if (sample_indices.ndim!=1 or sample_indices.dtype!=torch.long
-                or sample_indices.device!=v.device or not sample_indices.numel()
+                or sample_indices.device!=storage.device or not sample_indices.numel()
                 or bool((sample_indices<0).any())
                 or int(sample_indices.max())>=len(ids)
                 or not bool(mask[sample_indices].all())
@@ -171,9 +222,15 @@ class SourceNativeR3SkinFieldTeacherV1:
             mask=mask[sample_indices]
         triangles=w.faces[ids]
         # Avoid allocating [sample,3,joint] on dense rigs.
-        target_skin=sum(
-            v[triangles[:,k]]*barycentric[:,k,None] for k in range(3)
-        )
+        if csr:
+            # A caller must select bounded admitted samples before replay.
+            target_skin,known=v.barycentric(triangles,barycentric)
+            if bool((mask & ~known).any()):
+                raise ValueError("RSS_VNEXT_SOURCE_R3_CSR_QUERY_SUPPORT")
+        else:
+            target_skin=sum(
+                v[triangles[:,k]]*barycentric[:,k,None] for k in range(3)
+            )
         area = torch.cross(
             w.vertices[triangles[:, 1]] - w.vertices[triangles[:, 0]],
             w.vertices[triangles[:, 2]] - w.vertices[triangles[:, 0]],
@@ -249,6 +306,49 @@ def load_native_r3_sparse_teacher_v1(
     return teacher
 
 
+def load_native_r3_csr_teacher_v1(
+    *, witness:NativeFaceLayerSamplesV1,
+    vertex_skin_indptr:Tensor,vertex_skin_palette_column:Tensor,
+    vertex_skin_weight:Tensor,native_vertex_skin_numeric_known:Tensor,
+    native_palette_nodes:Tensor,axis_native_nodes:Tensor,
+    native_vertex_rows:Tensor,sample_skin_numeric_known:Tensor,
+    sample_mask:Tensor,source_qualification_key:str,
+    native_source_receipt_sha256:str,native_skin_archive_sha256:str,
+    native_surface_report_sha256:str,axis_teacher_sequence_sha256:str,
+    native_skin_joint_order_sha256:str,dataset_manifest_sha256:str,
+    trusted_registry:Mapping[str,Mapping[str,object]],max_samples_per_step:int=4096,
+    require_layer_partition:bool=True,
+)->SourceNativeR3SkinFieldTeacherV1:
+    """Load exact Foundry CSR keys; no dense source allocation or admission issuance.
+
+    The independently reviewed registry must bind source-native archive hashes,
+    local vertex addresses, source witness, AXIS sequence and palette ordering.
+    sample_mask is the independently qualified full-corner coverage, not simply
+    the Foundry numeric sample mask. No unknown row is imputed.
+    """
+    csr=NativeCSRSourceSkinRowsV1(vertex_skin_indptr,vertex_skin_palette_column,
+        vertex_skin_weight,native_vertex_skin_numeric_known,native_palette_nodes,
+        axis_native_nodes)
+    teacher=SourceNativeR3SkinFieldTeacherV1(
+        source_face_witness=witness,native_skin=csr,
+        source_qualification_key=source_qualification_key,
+        axis_teacher_sequence_sha256=axis_teacher_sequence_sha256,
+        native_skin_joint_order_sha256=native_skin_joint_order_sha256,
+        sample_mask=sample_mask,max_samples_per_step=max_samples_per_step,
+        native_vertex_skin_mask=native_vertex_skin_numeric_known,
+        native_source_receipt_sha256=native_source_receipt_sha256,
+        native_skin_archive_sha256=native_skin_archive_sha256,
+        native_surface_report_sha256=native_surface_report_sha256,
+        native_vertex_rows=native_vertex_rows,
+        native_sample_skin_numeric_known=sample_skin_numeric_known)
+    teacher.replay(trusted_registry=trusted_registry,
+        dataset_manifest_sha256=dataset_manifest_sha256,
+        expected_axis_sequence_sha256=axis_teacher_sequence_sha256,
+        sample_indices=torch.where(sample_mask)[0][:1],
+        require_layer_partition=require_layer_partition)
+    return teacher
+
+
 def native_r3_mira_skin_loss_v1(
     *, model, state, axis_hidden: Tensor,
     axis_skin_code_logits: Tensor, axis_teacher_sequence,
@@ -307,6 +407,8 @@ def native_r3_mira_skin_loss_v1(
             student_rollout_pose_weight=student_rollout_pose_weight,
             native_predicted_code_replay=native_predicted_code_replay,
         )
+    if isinstance(teacher.native_skin,NativeCSRSourceSkinRowsV1):
+        raise ValueError("RSS_VNEXT_SOURCE_R3_CSR_REQUIRES_INDEXED_HIERARCHY")
     if live_mstar_mesh is not None or student_rollout is not None:
         raise ValueError("RSS_VNEXT_LIVE_MSTAR_REQUIRES_INDEXED_HIERARCHY")
     if (teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None
@@ -550,21 +652,38 @@ def _native_indexed_mira_skin_loss_v1(
         afford=model.affordance(h),vertex_component_ids=component,
         face_component_ids=w.face_component_ids,
     )
-    skin,valid,_,dense=model.mira(
-        context,xyz,axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
-        vertex_normals=normals,faces=faces,return_dense_weights=True,
-        use_emitted_skin_codes=native_predicted_code_replay,
-    )
-    if (skin.shape!=(1,len(w.vertices),j) or dense.shape!=skin.shape
-        or valid.shape!=(1,j) or not bool(valid.all())):
-        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_SKIN_DOMAIN")
+    # Source-indexed supervision may keep detached geodesic cues on CPU.
+    # The same MIRA probability kernels consume exact per-chunk distances.
+    # This is a workspace policy, not a change to the learned field or cap.
+    from .humanoid_reciprocal_skin_v1 import ExactGeodesicReplayWorkspaceV1
+    source_geodesic_workspace=ExactGeodesicReplayWorkspaceV1(host_resident=xyz.is_cuda)
     face_ids=w.sample_face_ids[idx]
     tri=faces[face_ids]
     bary=w.sample_barycentric[idx].detach().float()
+    # Only output addresses shrink; the full native graph still supplies
+    # global reciprocal context. Keep the legacy dense teacher route intact.
+    output_ids=None
+    student_tri=tri
+    if isinstance(teacher.native_skin,NativeCSRSourceSkinRowsV1):
+        unique,inverse=torch.unique(tri.flatten(),sorted=True,return_inverse=True)
+        if len(unique)<len(w.vertices):
+            output_ids=unique
+            student_tri=inverse.reshape_as(tri)
+    output_count=len(w.vertices) if output_ids is None else len(output_ids)
+    output_kw={} if output_ids is None else {"output_vertex_ids":output_ids}
+    skin,valid,_,dense=model.mira(
+        context,xyz,axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
+        vertex_normals=normals,faces=faces,return_dense_weights=True,
+        geodesic_workspace=source_geodesic_workspace,
+        use_emitted_skin_codes=native_predicted_code_replay,**output_kw,
+    )
+    if (skin.shape!=(1,output_count,j) or dense.shape!=skin.shape
+        or valid.shape!=(1,j) or not bool(valid.all())):
+        raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_SKIN_DOMAIN")
     # Reconstruct the field on exact native sample addresses, not nearest
     # student vertices, and integrate per sampled source-face area.
     def observe(values):
-        return sum(values[:,tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
+        return sum(values[:,student_tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
     p=observe(dense)
     q=observe(skin)
     gt=target.detach().float().clamp_min(0)
@@ -589,6 +708,7 @@ def _native_indexed_mira_skin_loss_v1(
         xyz=xyz,faces=faces,tri=tri,bary=bary,mass=mass,dense=dense,skin=skin,
         native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
         allow_forest=model.axis.config.root_policy=="NATIVE_FOREST_V1",
+        student_vertex_ids=output_ids,
     )
     total=kl_weight*kl+l1_weight*l1+chain+deform
     # The base is a real graph node, not a detached or reconstructed scalar.
@@ -596,7 +716,7 @@ def _native_indexed_mira_skin_loss_v1(
     from .native_indexed_semantic_part_v1 import (
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
-    extra={"native_base_skin":base_skin}
+    extra={"native_base_skin":base_skin,"native_student_output_vertices":output_count}
     if student_rollout is not None:
         from .axis_rollout_skin_correspondence_v1 import (
             rollout_skin_column_view_v1,partial_rollout_skin_loss_v1,
@@ -605,9 +725,10 @@ def _native_indexed_mira_skin_loss_v1(
         rs,rv,_,rd=model.mira(
             context,xyz,hidden,code_logits,generated,
             vertex_normals=normals,faces=faces,return_dense_weights=True,
-            use_emitted_skin_codes=True,
+            geodesic_workspace=source_geodesic_workspace,
+            use_emitted_skin_codes=True,**output_kw,
         )
-        if (rs.shape!=(1,len(w.vertices),court.student_joint_count)
+        if (rs.shape!=(1,output_count,court.student_joint_count)
             or rd.shape!=rs.shape or rv.shape!=(1,court.student_joint_count)
             or not bool(rv.all())):
             raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_DOMAIN")
@@ -634,7 +755,8 @@ def _native_indexed_mira_skin_loss_v1(
             locked=(len(model.cfg.humanoid_body_template_joint_names)
                     if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else 0)
             student_pivots=rollout_pivots_source_order_v1(
-                generated,cfg,coord_logits,court,locked_count=locked)
+                generated,cfg,coord_logits,court,locked_count=locked,
+                refinement_head=getattr(model.axis,"coordinate_refinement",None),axis_hidden=hidden)
             fk_metric_ready=True
             if cfg.coordinate_policy=="LINEAR_V6":
                 tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5
@@ -653,6 +775,7 @@ def _native_indexed_mira_skin_loss_v1(
                     axis_sequence_sha256=axis_sequence_sha256,
                     native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
                     step=native_probe_seed,student_fk=(pivots,student_pivots,parents,tolerance),
+                    student_vertex_ids=output_ids,
                 )
             extra.update(native_rollout_pose_count=n_poses,
                          native_rollout_pose_samples=n_samples)
@@ -711,7 +834,7 @@ def _native_indexed_mira_skin_loss_v1(
             manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
             axis_sequence_sha256=axis_sequence_sha256,
             native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
-            step=native_probe_seed,
+            step=native_probe_seed,student_vertex_ids=output_ids,
         )
         total=total+native_authored_pose_weight*authored
         extra.update(native_authored_pose=authored,
@@ -742,6 +865,7 @@ def _native_indexed_mira_skin_loss_v1(
 __all__ = [
     "SCHEMA", "ADMISSION", "SourceNativeR3SkinFieldTeacherV1",
     "native_r3_mira_skin_loss_v1", "load_native_r3_sparse_teacher_v1",
+    "CSR_SCHEMA", "load_native_r3_csr_teacher_v1",
 ]
 
 

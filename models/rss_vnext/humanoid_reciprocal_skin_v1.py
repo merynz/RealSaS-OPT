@@ -39,7 +39,7 @@ SKIN_SCHEMA="BUSTED.HumanoidChainBoneReciprocalSkin.v1"
 def axis_joint_geometry_v1(
     *, coord_indices: Tensor, parents: Tensor | Sequence[int],
     coord_min: float, coord_max: float, coord_bins: int,
-    coordinate_config=None,
+    coordinate_config=None, fine_payload: Tensor | None=None,
 ) -> tuple[Tensor, tuple[int,...]]:
     if (
         not isinstance(coord_indices,Tensor)
@@ -67,8 +67,32 @@ def axis_joint_geometry_v1(
     if coordinate_config is not None:
         if (coordinate_config.coord_min,coordinate_config.coord_max,coordinate_config.coord_bins)!=(coord_min,coord_max,coord_bins):
             raise ValueError("HUMANOID_GEODESIC_COORDINATE_CONFIG_DRIFT")
-        xyz=coordinate_config.decode_coordinates(coord_indices)
+        if coordinate_config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+            if (fine_payload is None or fine_payload.shape!=(len(coord_indices),4)
+                or fine_payload.device!=coord_indices.device
+                or not bool(torch.isfinite(fine_payload).all())
+                or bool((fine_payload[:,3]!=1).any())
+                or bool((fine_payload[:,:3]!=fine_payload[:,:3].round()).any())
+                or bool(((fine_payload[:,:3]<0)|(fine_payload[:,:3]>1024)).any())):
+                raise ValueError("HUMANOID_GEODESIC_REFINED_COORDINATE_PAYLOAD")
+            grid=coordinate_config.coordinate_grid(device=coord_indices.device,dtype=torch.float64)
+            center=grid[coord_indices]
+            lo=.5*(center-grid[(coord_indices-1).clamp(min=0)])
+            hi=.5*(grid[(coord_indices+1).clamp(max=1023)]-center)
+            fine=fine_payload[:,:3].double()
+            active=torch.maximum(lo,hi)>1./255.+1e-12
+            if (bool((fine[~active]!=512).any()) or
+                bool((((fine<512)&(lo==0))|((fine>512)&(hi==0))).any())):
+                raise ValueError("HUMANOID_GEODESIC_REFINED_COORDINATE_CELL")
+            delta=(fine-512)/512
+            xyz=(center+delta*torch.where(delta<0,lo,hi)).float()
+        else:
+            if fine_payload is not None:
+                raise ValueError("HUMANOID_GEODESIC_UNEXPECTED_FINE_PAYLOAD")
+            xyz=coordinate_config.decode_coordinates(coord_indices)
     else:
+        if fine_payload is not None:
+            raise ValueError("HUMANOID_GEODESIC_UNEXPECTED_FINE_PAYLOAD")
         xyz=coord_min+coord_indices.to(torch.float32)/(
             coord_bins-1
         )*(coord_max-coord_min)
@@ -98,6 +122,8 @@ def axis_joint_rest_from_sequence_v1(
         parents=sequence.pointer_a[batch_index,index],
         coord_min=config.coord_min,coord_max=config.coord_max,
         coord_bins=config.coord_bins,coordinate_config=config,
+        fine_payload=sequence.scalar_params[batch_index,index]
+            if config.coordinate_policy=="CORE_TAIL_REFINED_V1" else None,
     )
 
 
@@ -118,13 +144,19 @@ def axis_joint_rest_from_cas_events_v1(
         for e in rows
     ):
         raise ValueError("HUMANOID_MIRA_CAUSAL_CAS_JOINT_INVALID")
+    fine_payload=None
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        if any(type(e.get("scalar_params")) not in (list,tuple) or len(e["scalar_params"])!=4
+               or any(type(v) not in (float,int) for v in e["scalar_params"]) for e in rows):
+            raise ValueError("HUMANOID_GEODESIC_REFINED_CAS_PAYLOAD")
+        fine_payload=torch.tensor([e["scalar_params"] for e in rows],dtype=torch.float64)
     return axis_joint_geometry_v1(
         coord_indices=torch.tensor(
             [e["coord_indices"] for e in rows],dtype=torch.long,
         ),
         parents=tuple(e["pointer_a"] for e in rows),
         coord_min=config.coord_min,coord_max=config.coord_max,
-        coord_bins=config.coord_bins,coordinate_config=config,
+        coord_bins=config.coord_bins,coordinate_config=config,fine_payload=fine_payload,
     )
 
 
@@ -135,6 +167,7 @@ def surface_bone_segment_geodesic_v1(
     maximum_pairs: int = MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS,
     return_component_ids: bool = False,
     allow_forest: bool = False,
+    host_resident: bool = False,
 ) -> Tensor | tuple[Tensor,Tensor]:
     """Shortest mesh-edge paths, not Euclidean shortcut across garments.
 
@@ -154,6 +187,7 @@ def surface_bone_segment_geodesic_v1(
         or len(joint_parents)!=joint_xyz.shape[0]
         or maximum_pairs != MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
         or type(return_component_ids) is not bool or type(allow_forest) is not bool
+        or type(host_resident) is not bool
         or vertex_xyz.shape[0]*joint_xyz.shape[0]>maximum_pairs
         or max(vertex_xyz.shape[0],faces.shape[0],joint_xyz.shape[0])>1_000_000
         or bool((faces<0).any()) or bool((faces>=vertex_xyz.shape[0]).any())
@@ -258,7 +292,7 @@ def surface_bone_segment_geodesic_v1(
     distance_dtype=(torch.float64 if vertex_xyz.dtype==torch.float64
                     else torch.float32)
     result=torch.from_numpy(distances).to(
-        device=vertex_xyz.device,dtype=distance_dtype,
+        device="cpu" if host_resident else vertex_xyz.device,dtype=distance_dtype,
     )
     if return_component_ids:
         components=torch.as_tensor(
@@ -284,24 +318,29 @@ class ExactGeodesicReplayWorkspaceV1:
     causal parents. A changed coordinate (even on the same topology)
     invalidates reuse. No state_dict entries or cross-step lifetime.
     """
-    def __init__(self):
+    def __init__(self,*,host_resident:bool=False):
+        if type(host_resident) is not bool:
+            raise ValueError("RSS_VNEXT_GEODESIC_STORAGE_POLICY")
+        self._host_resident=host_resident
         self._entry=None
 
     @torch.no_grad()
     def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents,policy="VERTEX_EDGE_V1",allow_forest=False):
         inputs=(vertex_xyz,faces,joint_xyz)
         if self._entry is not None:
-            old,parents,old_policy,old_forest,result=self._entry
-            if (old_policy==policy and old_forest==allow_forest and parents==tuple(joint_parents)
+            old,parents,old_policy,old_forest,old_host,result=self._entry
+            if (old_policy==policy and old_forest==allow_forest and old_host==self._host_resident
+                and parents==tuple(joint_parents)
                 and all(a.shape==b.shape and a.dtype==b.dtype and a.device==b.device
                         and torch.equal(a,b) for a,b in zip(old,inputs))):
                 return result
         result=surface_bone_geodesic_for_policy_v1(
             policy=policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
             joint_parents=joint_parents,return_component_ids=True,allow_forest=allow_forest,
+            host_resident=self._host_resident,
         )
         self._entry=(tuple(t.detach().clone() for t in inputs),
-                     tuple(joint_parents),policy,allow_forest,result)
+                     tuple(joint_parents),policy,allow_forest,self._host_resident,result)
         return result
 
     def clear(self):
@@ -322,6 +361,8 @@ def chunked_bone_distribution_v1(*,vertex_queries,joint_features,joint_logits,
     groups=[torch.where(group_ids==g)[0] for g in range(chain_prob.shape[1])]
     reorder=torch.argsort(torch.cat(groups))
     def evaluate(q,keys,base,dist,prob,bs,ds,cp,owner):
+        # Copy only this detached host distance block, inside checkpoint.
+        dist=dist.to(device=q.device,dtype=q.dtype)
         logits=bs.exp()*base+(q@keys.T)/math.sqrt(q.shape[-1])-torch.nn.functional.softplus(ds)*dist
         if cp is not None:
             logits=logits+cp.index_select(0,owner)
@@ -385,6 +426,7 @@ class _ReciprocalLayer(nn.Module):
 
         def reduce_chunk(query, structure, distance, temperature, prior, measure, joint_groups):
             scores=query@structure.transpose(0,1)/math.sqrt(d)
+            distance=distance.to(device=query.device,dtype=query.dtype)
             scores=scores-F.softplus(temperature)*distance
             if prior is not None:
                 scores=scores+(prior if joint_groups is None else prior.index_select(1,joint_groups))
@@ -472,6 +514,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         bone_geodesic: Tensor,
         vertex_component_ids: Tensor | None = None,
         vertex_mass: Tensor | None = None,
+        output_vertex_ids: Tensor | None = None,
     ) -> Tensor:
         # The reciprocal mass denominators, log-chain prior and final
         # simplex are probability arithmetic. In FP16, 1e-8 and 1e-9
@@ -494,7 +537,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 joint_group_ids=joint_group_ids,
                 bone_geodesic=bone_geodesic.to(dtype),
                 vertex_component_ids=vertex_component_ids,
-                vertex_mass=vertex_mass,
+                vertex_mass=vertex_mass,output_vertex_ids=output_vertex_ids,
             )
 
     def _forward_probability_v1(
@@ -503,35 +546,46 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         bone_geodesic: Tensor,
         vertex_component_ids: Tensor | None = None,
         vertex_mass: Tensor | None = None,
+        output_vertex_ids: Tensor | None = None,
     ) -> Tensor:
+        n=vertex_features.shape[0]
+        if output_vertex_ids is not None and (
+            output_vertex_ids.ndim!=1 or output_vertex_ids.dtype!=torch.long
+            or output_vertex_ids.device!=joint_logits.device or not output_vertex_ids.numel()
+            or bool(((output_vertex_ids<0)|(output_vertex_ids>=n)).any())
+            or bool((output_vertex_ids[1:]<=output_vertex_ids[:-1]).any())):
+            raise ValueError("HUMANOID_HIERARCHICAL_OUTPUT_VERTEX_ADDRESS")
+        output_count=n if output_vertex_ids is None else len(output_vertex_ids)
         if (
             joint_logits.ndim!=2 or not joint_logits.numel()
             or vertex_features.ndim!=2 or joint_features.ndim!=2
-            or vertex_features.shape[0]!=joint_logits.shape[0]
+            or output_count!=joint_logits.shape[0]
             or joint_features.shape[0]!=joint_logits.shape[1]
             or vertex_features.shape[1]!=self.vertex_in[0].normalized_shape[0]
             or joint_features.shape[1]!=self.joint_in[0].normalized_shape[0]
-            or bone_geodesic.shape!=joint_logits.shape
+            or bone_geodesic.shape!=(n,joint_logits.shape[1])
             or joint_group_ids.shape!=(joint_logits.shape[1],)
             or joint_group_ids.dtype!=torch.long
             or bool((joint_group_ids<-1).any())
             or any(x.device!=joint_logits.device for x in (
-                vertex_features,joint_features,joint_group_ids,bone_geodesic,
+                vertex_features,joint_features,joint_group_ids,
             ))
+            or (bone_geodesic.device!=joint_logits.device and (
+                bone_geodesic.device.type!="cpu" or joint_logits.device.type!="cuda"
+                or bone_geodesic.requires_grad))
             or not all(bool(torch.isfinite(t).all()) for t in (
                 joint_logits,vertex_features,joint_features,bone_geodesic,
             ))
             or bool((bone_geodesic<0).any())
             or (
                 vertex_component_ids is not None
-                and (vertex_component_ids.shape!=(joint_logits.shape[0],)
+                and (vertex_component_ids.shape!=(n,)
                      or vertex_component_ids.dtype!=torch.long
                      or vertex_component_ids.device!=joint_logits.device
                      or bool((vertex_component_ids<0).any()))
             )
         ):
             raise ValueError("HUMANOID_HIERARCHICAL_SKIN_MSTAR_DOMAIN_INVALID")
-        n=joint_logits.shape[0]
         if vertex_mass is None:
             vertex_mass=joint_logits.new_ones(n)
         if (not isinstance(vertex_mass,Tensor) or vertex_mass.shape!=(n,)
@@ -580,20 +634,40 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                         support.index_select(1,group),dim=1,
                     )-math.log(len(group))
                     for group in indices
-                ],dim=1).index_select(0,owners)
+                ],dim=1)
         ch=torch.stack([jh.index_select(0,group).mean(0) for group in indices])
-        gd=torch.stack([
-            bone_geodesic.index_select(1,group).amin(dim=1)
-            for group in indices
-        ],dim=1)
+        # Reduce all bones of a chain, preserving the original min and order.
+        # Host geodesic mode keeps both V x J and V x K distances on CPU;
+        # group addresses move once, not once for each surface chunk.
+        geo_groups=[ix.to(bone_geodesic.device) for ix in indices]
+        geo_chunk=self.coarse[0].chunk
+        gd=torch.cat([
+            torch.stack([bone_geodesic[start:start+geo_chunk].index_select(1,ix).amin(dim=1)
+                         for ix in geo_groups],dim=1)
+            for start in range(0,n,geo_chunk)
+        ],dim=0)
         for layer in self.coarse:
             vh,ch=layer(vh,ch,gd,self.coarse_scale,vertex_mass=vertex_mass)
-        scores=(self.chain_scorer(vh)@ch.T)/math.sqrt(vh.shape[-1])
-        if component_chain_prior is not None:
-            scores=scores+component_chain_prior
-        chain_prob=torch.softmax(
-            scores-F.softplus(self.coarse_scale)*gd,dim=-1,
-        )
+        # Global chain softmax over ALL K groups per vertex. Component
+        # permissions remain C x K; never expand them across the full V.
+        # Checkpoint retains the host distance slices, not GPU copies.
+        from torch.utils.checkpoint import checkpoint
+        def chain_chunk(q,keys,dist,scale,component_prior,owner):
+            scores=(q@keys.T)/math.sqrt(q.shape[-1])
+            if component_prior is not None:
+                scores=scores+component_prior.index_select(0,owner)
+            return torch.softmax(scores-F.softplus(scale)*dist.to(
+                device=q.device,dtype=q.dtype),dim=-1)
+        queries=self.chain_scorer(vh)
+        probs=[]
+        for start in range(0,n,geo_chunk):
+            stop=start+geo_chunk
+            args=(queries[start:stop],ch,gd[start:stop],self.coarse_scale,
+                  component_chain_prior,
+                  None if component_chain_prior is None else component_owners[start:stop])
+            probs.append(checkpoint(chain_chunk,*args,use_reentrant=False)
+                if torch.is_grad_enabled() and n>geo_chunk else chain_chunk(*args))
+        chain_prob=torch.cat(probs,dim=0)
         # Continuous coarse chain mass is explicitly passed to the
         # bone refinement stages as log(P(chain|vertex)).
         # Expand the chain prior to joint columns only inside each chunk.
@@ -603,6 +677,15 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
                 vertex_mass=vertex_mass,group_prior_joint_ids=inverse,
             )
+        # The global reciprocal state above still includes every vertex.
+        # Base spatial logits are consumed only here, so their row domain
+        # can be restricted to exact output addresses without altering context.
+        if output_vertex_ids is not None:
+            vh=vh.index_select(0,output_vertex_ids)
+            chain_prob=chain_prob.index_select(0,output_vertex_ids)
+            bone_geodesic=bone_geodesic.index_select(0,output_vertex_ids.to(bone_geodesic.device))
+            if component_owners is not None:
+                component_owners=component_owners.index_select(0,output_vertex_ids)
         out=chunked_bone_distribution_v1(
             vertex_queries=self.bone_scorer(vh),joint_features=jh,
             joint_logits=joint_logits,bone_geodesic=bone_geodesic,

@@ -340,6 +340,10 @@ class SourceSDXLStageABOptimizerV2:
             dataset_manifest_sha256=self.source_manifest_sha256,
             trusted_source_registry=self.trusted_source_registry,
         )
+        if self.product_appearance_backbone:
+            from .realsas_stageab_source_court_v2 import qualify_product_stageab_conditioning_v1
+            qualify_product_stageab_conditioning_v1(stage=self.stage,batch=batch,
+                receipt=self.trusted_source_registry[batch.source_render_qualification_key])
         self.unet.train()
         if self.conditioner is not None:self.conditioner.train()
         if self.alpha is not None:self.alpha.train()

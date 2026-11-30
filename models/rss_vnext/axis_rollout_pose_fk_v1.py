@@ -34,12 +34,41 @@ def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_c
 
 
 @torch.no_grad()
+def source_fk_quantization_tolerance_v1(sequence,config):
+    """Bound rotation-action residual from pivot representation uncertainty.
+
+    A difference of two proper rotations has operator norm <=2. Preserve
+    the legacy canonical error budget; a wide tail cell does not grant
+    permission for a larger mechanical error. Wide-cell joints require
+    a finer coordinate witness before this pose loss can be used.
+    """
+    if sequence.kind_ids.shape[0]!=1:
+        raise ValueError("RSS_VNEXT_FK_QUANTIZATION_BATCH")
+    idx=torch.where(sequence.attention_mask[0].bool()&
+                    (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+    if not len(idx):
+        raise ValueError("RSS_VNEXT_FK_QUANTIZATION_EMPTY")
+    radius=config.coordinate_cell_radius(sequence.coord_indices[0,idx])
+    budget=2.*math.sqrt(3.)/255.+1.e-5
+    bound=2.*radius+1.e-5
+    parents=sequence.pointer_a[0,idx]
+    # A root has no parent continuity equation. Other wide cells are not
+    # treated as invalid native data; this particular FK loss stays held.
+    eligible=(bound<=budget+1.e-10)|(parents==-1)
+    return bound.clamp(max=budget),eligible
+
+@torch.no_grad()
 def qualified_rotation_pose_mask_v1(matrices,source_pivots,parents,*,tolerance):
     if (matrices.ndim!=4 or matrices.shape[1:]!=(len(parents),4,4)
         or source_pivots.shape!=(len(parents),3) or not parents
-        or any(p < -1 or p>=i for i,p in enumerate(parents))
-        or not math.isfinite(tolerance) or tolerance<=0):
+        or any(p < -1 or p>=i for i,p in enumerate(parents))):
         raise ValueError("RSS_VNEXT_ROLLOUT_FK_DOMAIN")
+    if isinstance(tolerance,Tensor):
+        if (tolerance.shape!=(len(parents),) or tolerance.device!=matrices.device
+            or not bool(torch.isfinite(tolerance).all()) or bool((tolerance<=0).any())):
+            raise ValueError("RSS_VNEXT_ROLLOUT_FK_TOLERANCE_DOMAIN")
+    elif not math.isfinite(tolerance) or tolerance<=0:
+        raise ValueError("RSS_VNEXT_ROLLOUT_FK_TOLERANCE_DOMAIN")
     m=matrices.detach().float()
     x=source_pivots.detach().float()
     r,t=m[...,:3,:3],m[...,:3,3]
@@ -50,7 +79,7 @@ def qualified_rotation_pose_mask_v1(matrices,source_pivots,parents,*,tolerance):
     for j,p in enumerate(parents):
         if p>=0:
             error=torch.einsum("pab,b->pa",r[:,p]-r[:,j],x[j])+t[:,p]-t[:,j]
-            valid &= error.norm(dim=-1)<=tolerance
+            valid &= error.norm(dim=-1)<=(tolerance[j] if isinstance(tolerance,Tensor) else tolerance)
     return valid
 
 

@@ -124,6 +124,20 @@ class AXISRigProgramConfigV6:
         left=(right-1).clamp(min=0)
         return torch.where(x-grid[left]<=grid[right]-x,left,right).long()
 
+    def coordinate_cell_radius(self, indices):
+        """Per-pivot L2 radius of the nearest-center quantization cell.
+
+        A radius bounds representation uncertainty, not mechanical validity.
+        The two sides of a nonuniform cell are independently bounded.
+        """
+        if indices.dtype!=torch.long or indices.ndim<1 or indices.shape[-1]!=3 or bool(((indices<0)|(indices>=self.coord_bins)).any()):
+            raise ValueError("AXIS_V6_COORDINATE_CELL_ADDRESS")
+        grid=self.coordinate_grid(device=indices.device,dtype=torch.float64)
+        left=(indices-1).clamp(min=0)
+        right=(indices+1).clamp(max=self.coord_bins-1)
+        radius=.5*torch.maximum(grid[indices]-grid[left],grid[right]-grid[indices])
+        return radius.norm(dim=-1)
+
     def decode_coordinates(self, indices):
         if indices.dtype!=torch.long or bool(((indices<0)|(indices>=self.coord_bins)).any()):
             raise ValueError("AXIS_V6_COORDINATE_INDEX_RANGE")

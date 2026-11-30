@@ -634,20 +634,25 @@ def _native_indexed_mira_skin_loss_v1(
                     if model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1" else 0)
             student_pivots=rollout_pivots_source_order_v1(
                 generated,cfg,coord_logits,court,locked_count=locked)
-            if cfg.coordinate_policy!="LINEAR_V6":
-                # Nonuniform bins need a per-joint quantization witness.
-                # Do not use the average grid spacing to qualify FK actions.
-                raise ValueError("NATIVE_ROLLOUT_POSE_NONUNIFORM_METRIC_WITNESS_REQUIRED")
-            tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5
-            result,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
-                pose=teacher.native_authored_pose,witness=w,native_skin=teacher.native_skin,
-                student_skin=rollout_skin_column_view_v1(rs,court),
-                tri=tri,bary=bary,mass=mass,registry=registry,
-                manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
-                axis_sequence_sha256=axis_sequence_sha256,
-                native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
-                step=native_probe_seed,student_fk=(pivots,student_pivots,parents,tolerance),
-            )
+            fk_metric_ready=True
+            if cfg.coordinate_policy=="LINEAR_V6":
+                tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5
+            else:
+                from .axis_rollout_pose_fk_v1 import source_fk_quantization_tolerance_v1
+                tolerance,eligible=source_fk_quantization_tolerance_v1(probe_seq,cfg)
+                fk_metric_ready=bool(eligible.all())
+                extra["native_rollout_fk_wide_cell_holds"]=int((~eligible).sum())
+            result,n_poses,n_samples=None,0,0
+            if fk_metric_ready:
+                result,n_poses,n_samples=native_indexed_authored_pose_loss_v1(
+                    pose=teacher.native_authored_pose,witness=w,native_skin=teacher.native_skin,
+                    student_skin=rollout_skin_column_view_v1(rs,court),
+                    tri=tri,bary=bary,mass=mass,registry=registry,
+                    manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
+                    axis_sequence_sha256=axis_sequence_sha256,
+                    native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+                    step=native_probe_seed,student_fk=(pivots,student_pivots,parents,tolerance),
+                )
             extra.update(native_rollout_pose_count=n_poses,
                          native_rollout_pose_samples=n_samples)
             if result is not None:

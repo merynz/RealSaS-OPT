@@ -18,6 +18,25 @@ from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAI
 
 SCHEMA = "RealSaS.RSSvNext.NativeAxisPrefixTeacher.v1"
 ADMISSION = "QUALIFIED_NATIVE_AXIS_SKELETON_PREFIX"
+PARTIAL_SCHEMA = "RealSaS.RSSvNext.NativeAxisPartialFramePrefixTeacher.v1"
+PARTIAL_ADMISSION = "QUALIFIED_NATIVE_AXIS_PREFIX_WITH_MASKED_FRAME_PAYLOADS"
+
+def native_prefix_frame_mask_v1(sequence,row):
+    if row.get("schema")!=PARTIAL_SCHEMA:
+        return None
+    from .training_engine import source_surface_tensor_sha256 as digest
+    frames=(sequence.kind_ids==int(K.FRAME))&sequence.attention_mask.bool()
+    known=frames&(sequence.frame_6d!=0).any(-1)
+    if (not bool((frames&~known).any())
+        or row.get("source_frame_known_event_mask_sha256")!=digest(known)
+        or row.get("unknown_frame_payload_policy")!="ZERO_SENTINEL_NOT_A_ROTATION_TARGET_V1"
+        or row.get("source_joint_frame_prefix_independently_verified") is not False
+        or row.get("source_joint_graph_independently_verified") is not True
+        or row.get("source_known_rotation_rows_independently_verified") is not True
+        or row.get("source_joint_dof_qualification_status")=="QUALIFIED_SOURCE_JOINT_DOF_LIMITS"
+        or bool((sequence.dof_masks[frames&~known]!=0).any())):
+        raise ValueError("NATIVE_AXIS_PREFIX_PARTIAL_FRAME_RECEIPT")
+    return known
 MEMORY_ABI = "EXISTING_STRUCTURAL_CONTROL_MEMORY_WITHOUT_MESH_V1"
 
 
@@ -84,6 +103,10 @@ def validate_native_axis_prefix_teacher_v1(
         skin_codes_are_unqualified_placeholders=True,
         student_mesh_required=False)
     row=registry.get(admission_key)
+    if isinstance(row,Mapping) and row.get("schema")==PARTIAL_SCHEMA:
+        expected.update(schema=PARTIAL_SCHEMA,admission_status=PARTIAL_ADMISSION,
+                        source_joint_frame_prefix_independently_verified=False)
+        native_prefix_frame_mask_v1(seq,row)
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("NATIVE_AXIS_PREFIX_RECEIPT_DRIFT")
     roles_qualified=(row.get("joint_role_bindings_source_reviewed") is True
@@ -130,4 +153,4 @@ def native_axis_prefix_objective_v1(
         source_body_roles_qualified=roles_qualified,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names)
             if roles_qualified else 0,
-        skeleton_prefix_only=True)
+        skeleton_prefix_only=True,source_frame_known_mask=native_prefix_frame_mask_v1(seq,row))

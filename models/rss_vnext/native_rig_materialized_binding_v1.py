@@ -18,6 +18,8 @@ from models.axis.rig_program_model_v6 import (
 
 SCHEMA = "RealSaS.RSSvNext.NativeRigMaterializedInputs.v1"
 ADMISSION = "QUALIFIED_NATIVE_RIG_MATERIALIZED_INPUTS"
+PARTIAL_SCHEMA = "RealSaS.RSSvNext.NativePartialRigMaterializedInputs.v1"
+PARTIAL_ADMISSION = "QUALIFIED_NATIVE_JOINT_GRAPH_AND_MASKED_ROTATION_ROWS"
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,18 @@ class NativeRigInputsV1:
     source_qualification_key: str
     native_receipt_sha256: str
     canonical_frame_sha256: str
+
+
+@dataclass(frozen=True)
+class NativePartialRigInputsV1:
+    # Deliberately NOT a subclass of the fully qualified codec input type.
+    sequence: AXISSequenceV6
+    native_node_ids: tuple[int, ...]
+    source_asset_sha256: str
+    source_qualification_key: str
+    native_receipt_sha256: str
+    canonical_frame_sha256: str
+    frame_known_event_mask: torch.Tensor
 
 
 def _hex(x):
@@ -41,10 +55,11 @@ def frame_digest_v1(report):
     return sha256(json.dumps(transform.tolist(),separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 
-def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=False,device="cpu"):
+def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=False,device="cpu",
+                                  allow_partial_frames=False):
     """Tokenize native joint/frame targets only; a full grammar scaffold is
     necessary for the old decoder, but its zero FSQ suffix has NO authority."""
-    if type(role_addresses_reviewed) is not bool:
+    if type(role_addresses_reviewed) is not bool or type(allow_partial_frames) is not bool:
         raise ValueError("NATIVE_RIG_SCAFFOLD_ROLE_POLICY")
     cfg=model.axis.config
     nodes=np.asarray(rig_arrays["native_node_ids"])
@@ -62,18 +77,27 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         or parents[0]!=-1 or any(not (-1 if cfg.root_policy=="NATIVE_FOREST_V1" else 0)<=p<i for i,p in enumerate(parents[1:],1))
         or xyz.shape!=(n,3) or not np.isfinite(xyz).all()
         or frames.shape!=(n,6) or not np.isfinite(frames).all()
-        or valid.shape!=(n,) or valid.dtype!=np.bool_ or not valid.all()
+        or valid.shape!=(n,) or valid.dtype!=np.bool_ or (not allow_partial_frames and not valid.all())
         or roles.shape!=(n,) or roles.dtype.kind!="i"):
         raise ValueError("NATIVE_RIG_SCAFFOLD_DOMAIN_HOLD")
     # The candidate must carry a genuine proper orthonormal pair.
-    a,b=frames[:,:3],frames[:,3:]
+    if allow_partial_frames and (valid.all() or np.any(frames[~valid]!=0)):
+        raise ValueError("NATIVE_RIG_SCAFFOLD_PARTIAL_FRAME_SENTINEL")
+    a,b=frames[valid,:3],frames[valid,3:]
     if (not np.allclose(np.linalg.norm(a,axis=1),1.,atol=2e-6,rtol=0)
         or not np.allclose(np.linalg.norm(b,axis=1),1.,atol=2e-6,rtol=0)
         or not np.allclose((a*b).sum(1),0.,atol=2e-6,rtol=0)):
         raise ValueError("NATIVE_RIG_SCAFFOLD_ROTATION_HOLD")
     if (xyz<cfg.coord_min).any() or (xyz>cfg.coord_max).any():
         raise ValueError("NATIVE_RIG_SCAFFOLD_COORDINATE_RANGE_HOLD")
-    if cfg.coordinate_policy=="CORE_TAIL_V1":
+    fine_payload=np.zeros((n,4),np.float32)
+    if cfg.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        from .experts.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+        from .experts.axis.rig_coordinate_refinement_v1 import RigCoordinateRefinementV1
+        coords,fine=RigCoordinateRefinementV1(RigCoordinateLatticeV1().grid()).encode(xyz)
+        fine_payload[:,:3]=fine
+        fine_payload[:,3]=1.
+    elif cfg.coordinate_policy=="CORE_TAIL_V1":
         from .experts.axis.rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
         coords=RigCoordinateLatticeV1().encode(xyz)
     else:
@@ -93,7 +117,7 @@ def build_native_axis_scaffold_v1(*,model,rig_arrays,role_addresses_reviewed=Fal
         roles=np.full(n,-1,np.int64)
     events=[Event(K.BOS)]
     events.extend(Event(K.JOINT,pointer_a=int(parents[i]),pointer_b=int(roles[i]),
-        coord_indices=tuple(map(int,coords[i]))) for i in range(n))
+        coord_indices=tuple(map(int,coords[i])),scalar_params=tuple(map(float,fine_payload[i]))) for i in range(n))
     events.append(Event(K.FRAMES_START))
     events.extend(Event(K.FRAME,pointer_a=i,frame_6d=tuple(map(float,frames[i]))) for i in range(n))
     events.extend(Event(k) for k in (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,
@@ -119,6 +143,12 @@ def load_native_rig_inputs_v1(*,model,rig_directory,registry,review_key,
         source_rights_independently_verified=True,canonical_frame_independently_verified=True,
         native_joint_frame_prefix_independently_verified=True,
         source_rig_as_encoder_input=False)
+    partial=isinstance(row,Mapping) and row.get("schema")==PARTIAL_SCHEMA
+    if partial:
+        expected.update(schema=PARTIAL_SCHEMA,admission_status=PARTIAL_ADMISSION,
+                        native_joint_frame_prefix_independently_verified=False,
+                        source_joint_graph_independently_verified=True,
+                        source_known_rotation_rows_independently_verified=True)
     if (not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items())
         or any(not _hex(row.get(k)) for k in ("native_receipt_sha256","rig_report_sha256",
                                                "rig_targets_sha256"))):
@@ -150,9 +180,17 @@ def load_native_rig_inputs_v1(*,model,rig_directory,registry,review_key,
     if reviewed and row.get("template_sha256")!=model.cfg.humanoid_body_template_sha256:
         raise ValueError("NATIVE_RIG_MATERIALIZED_ROLE_NAMESPACE")
     seq,nodes=build_native_axis_scaffold_v1(model=model,rig_arrays=arrays,
-                        role_addresses_reviewed=reviewed,device=device)
+                        role_addresses_reviewed=reviewed,device=device,allow_partial_frames=partial)
     if report.get("joint_count")!=len(nodes):
         raise ValueError("NATIVE_RIG_MATERIALIZED_COUNT_DRIFT")
+    if partial:
+        from .training_engine import source_surface_tensor_sha256 as digest
+        frames=seq.kind_ids==int(K.FRAME)
+        known=frames&(seq.frame_6d!=0).any(-1)
+        if row.get("source_frame_known_event_mask_sha256")!=digest(known):
+            raise ValueError("NATIVE_RIG_MATERIALIZED_PARTIAL_FRAME_MASK_DRIFT")
+        return NativePartialRigInputsV1(seq,nodes,source_asset_sha256,
+            source_qualification_key,row["native_receipt_sha256"],frame_digest_v1(report),known)
     return NativeRigInputsV1(seq,nodes,source_asset_sha256,
                              source_qualification_key,row["native_receipt_sha256"],
                              frame_digest_v1(report))
@@ -161,7 +199,7 @@ def load_native_rig_inputs_v1(*,model,rig_directory,registry,review_key,
 def bind_native_axis_prefix_batch_v1(batch,inputs,*,admission_key):
     """Bind addresses only; the actual trainer verifies its independent loss receipt."""
     from dataclasses import replace
-    if (not isinstance(inputs,NativeRigInputsV1)
+    if (not isinstance(inputs,(NativeRigInputsV1,NativePartialRigInputsV1))
         or not isinstance(admission_key,str) or not admission_key
         or batch.source_qualification_key!=inputs.source_qualification_key
         or batch.seeded_tessa_source_teacher is None
@@ -181,7 +219,7 @@ def bind_native_axis_prefix_slrm_batch_v1(batch,inputs,*,admission_key,render_re
     """
     from dataclasses import replace
     from .realsas_slrm_training_driver_v1 import RealSaSSLRMBatchV1
-    if not isinstance(batch,RealSaSSLRMBatchV1) or not isinstance(inputs,NativeRigInputsV1):
+    if not isinstance(batch,RealSaSSLRMBatchV1) or not isinstance(inputs,(NativeRigInputsV1,NativePartialRigInputsV1)):
         raise ValueError("NATIVE_RIG_PREFIX_SLRM_BATCH_BINDING")
     render=render_registry.get(batch.admitted_3d_render_key)
     if (not isinstance(render,Mapping)

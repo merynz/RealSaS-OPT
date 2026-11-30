@@ -14,7 +14,21 @@ from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 from .axis_rollout_skin_correspondence_v1 import rollout_skin_column_view_v1
 
 
-def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_count=0):
+def refined_pivot_local_gradient_v1(*,refinement_head,causal_hidden,coarse):
+    """Local STE derivative, zero in forward; coarse choice remains discrete.
+
+    The same sparse head sees the preceding causal state and emitted coarse
+    cell. Re-scoring must never change an already emitted program.
+    """
+    if refinement_head is None or causal_hidden is None:
+        raise ValueError("RSS_VNEXT_REFINED_PIVOT_HEAD_REQUIRED")
+    result=refinement_head(causal_hidden,coarse)
+    value=refinement_head.straight_through_decode(result).float()
+    return value-value.detach()
+
+
+def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_count=0,
+                                   refinement_head=None,axis_hidden=None):
     hard,_=axis_joint_rest_from_sequence_v1(sequence,config)
     idx=torch.where(sequence.attention_mask[0].bool() &
                     (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
@@ -29,7 +43,13 @@ def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_c
     # Preserve the ACTUAL emitted coordinate even if training dropout changes
     # the re-scored argmax. Locked template joints have no causal-logit gradient.
     active=(torch.arange(len(idx),device=logits.device)>=locked_count)[:,None]
-    student=hard.float()+active*(soft-soft.detach())
+    delta=soft-soft.detach()
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        if axis_hidden is None or axis_hidden.shape[:2]!=sequence.kind_ids.shape:
+            raise ValueError("RSS_VNEXT_REFINED_ROLLOUT_HIDDEN_ADDRESS")
+        delta=delta+refined_pivot_local_gradient_v1(refinement_head=refinement_head,
+            causal_hidden=axis_hidden[0,idx-1],coarse=sequence.coord_indices[0,idx])
+    student=hard.float()+active*delta
     return rollout_skin_column_view_v1(student.T,court).T
 
 
@@ -48,7 +68,17 @@ def source_fk_quantization_tolerance_v1(sequence,config):
                     (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
     if not len(idx):
         raise ValueError("RSS_VNEXT_FK_QUANTIZATION_EMPTY")
-    radius=config.coordinate_cell_radius(sequence.coord_indices[0,idx])
+    coarse=sequence.coord_indices[0,idx]
+    if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+        from models.axis.rig_program_model_v6 import refined_coordinate_payload_v1
+        refined_coordinate_payload_v1(sequence)
+        grid=config.coordinate_grid(device=coarse.device,dtype=torch.float64)
+        lo=.5*(grid[coarse]-grid[(coarse-1).clamp(min=0)])
+        hi=.5*(grid[(coarse+1).clamp(max=config.coord_bins-1)]-grid[coarse])
+        half=torch.maximum(lo,hi)
+        radius=torch.where(half>1./255.+1e-12,half/1024.,half).norm(dim=-1)
+    else:
+        radius=config.coordinate_cell_radius(coarse)
     budget=2.*math.sqrt(3.)/255.+1.e-5
     bound=2.*radius+1.e-5
     parents=sequence.pointer_a[0,idx]
@@ -104,7 +134,8 @@ def replay_rotation_actions_on_student_v1(matrices,source_pivots,student_pivots,
     return torch.cat((upper,m[...,3:4,:]),dim=-2)
 
 
-def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,role_parents):
+def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,role_parents,
+                                         refinement_head=None,axis_hidden=None):
     """Loss-only metric supervision on independently reviewed source roles.
 
     Unlike the geometric skin court, the hypothesized role match deliberately
@@ -148,12 +179,22 @@ def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,ro
         grid=config.coordinate_grid(device=logits.device,dtype=torch.float32)
         # Preserve canonical metric loss scale when the vocabulary grows.
         # Tail range is not a change of physical units.
-        span=2. if config.coordinate_policy=="CORE_TAIL_V1" else float(config.coord_max-config.coord_min)
+        span=2. if config.coordinate_policy in ("CORE_TAIL_V1","CORE_TAIL_REFINED_V1") else float(config.coord_max-config.coord_min)
         # Expected metric distance, not distance to an expected coordinate:
         # two distant modes must not cancel to a seemingly correct pivot.
         distance=(grid[None,None,:]-target[...,None]).abs()/span
         expected=(logits.softmax(-1)*distance).sum(-1).mean(-1)
         loss=expected.sum()/len(src)
+        if config.coordinate_policy=="CORE_TAIL_REFINED_V1":
+            if axis_hidden is None or axis_hidden.shape[:2]!=student.kind_ids.shape:
+                raise ValueError("RSS_VNEXT_REFINED_ROLE_HIDDEN_ADDRESS")
+            coarse=student.coord_indices[0,positions[ti]]
+            delta=refined_pivot_local_gradient_v1(refinement_head=refinement_head,
+                causal_hidden=axis_hidden[0,positions[ti]-1],coarse=coarse)
+            # Keep the coarse expected absolute-distance loss. The fine
+            # term has only local-head gradient around the actual emission.
+            fine_metric=((hard+delta-target).abs()/span).mean(-1).sum()/len(src)
+            loss=loss+fine_metric
         report["rollout_role_emitted_pivot_mean_error"]=float(
             (hard-target).norm(dim=-1).mean())
         report["rollout_role_emitted_pivot_max_error"]=float(

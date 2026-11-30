@@ -108,3 +108,50 @@ def test_old_policy_has_no_new_parameter_keys():
     assert not any("refinement" in k or "fine_coordinate" in k for k in old.state_dict())
     refined=AXISRigProgramModelV6(config())
     assert set(old.state_dict())<set(refined.state_dict())
+
+
+def test_refined_fk_and_rollout_preserve_emitted_pivots_and_gradient():
+    from models.rss_vnext.axis_rollout_pose_fk_v1 import (
+        source_fk_quantization_tolerance_v1,rollout_pivots_source_order_v1,
+    )
+    from models.rss_vnext.teacher_addressed_student_pivot_fk_v1 import student_axis_pivots_v1
+    from models.rss_vnext.axis_rollout_skin_correspondence_v1 import RolloutJointCourtV1
+    torch.manual_seed(19)
+    cfg=config();model=AXISRigProgramModelV6(cfg)
+    wrapped=SimpleNamespace(axis=model,cfg=SimpleNamespace(skin_tokens_per_joint=1))
+    seq,_=build_native_axis_scaffold_v1(model=wrapped,rig_arrays=native_arrays())
+    idx=torch.where(seq.kind_ids[0]==int(K.JOINT))[0]
+    tolerance,eligible=source_fk_quantization_tolerance_v1(seq,cfg)
+    assert bool(eligible.all())
+    assert float(tolerance.max())<=2*3**.5/255.+1e-5
+    # Make the student coarse prediction equal the native address, then
+    # permit its learned fine token to differ from the native fine label.
+    logits=torch.zeros(*seq.kind_ids.shape,3,cfg.coord_bins)
+    logits[0,idx-1]=torch.nn.functional.one_hot(seq.coord_indices[0,idx],cfg.coord_bins).float()*3
+    logits.requires_grad_()
+    hidden=torch.randn(*seq.kind_ids.shape,cfg.hidden_dim,requires_grad=True)
+    head=model.coordinate_refinement
+    pred=student_axis_pivots_v1(coord_logits=logits,sequence=seq,config=cfg,
+        refinement_head=head,axis_hidden=hidden)
+    with torch.no_grad():
+        result=head(hidden[0,idx-1],seq.coord_indices[0,idx])
+        expected=head.decode(result.coarse,head.predict(result)).float()
+    torch.testing.assert_close(pred,expected,atol=0,rtol=0)
+    pred.sum().backward()
+    assert logits.grad[0,idx-1].abs().sum()>0
+    assert hidden.grad[0,idx-1].abs().sum()>0
+    assert head.predictor[-1].weight.grad.abs().sum()>0
+    logits.grad=None;hidden.grad=None;head.zero_grad()
+    court=RolloutJointCourtV1((0,1),2,2,2,((0,0),(1,1)))
+    out=rollout_pivots_source_order_v1(seq,cfg,logits,court,locked_count=1,
+        refinement_head=head,axis_hidden=hidden)
+    emitted,_=axis_joint_rest_from_sequence_v1(seq,cfg)
+    torch.testing.assert_close(out,emitted,atol=0,rtol=0)
+    out.sum().backward()
+    assert logits.grad[0,idx[0]-1].count_nonzero()==0
+    assert hidden.grad[0,idx[0]-1].count_nonzero()==0
+    assert logits.grad[0,idx[1]-1].abs().sum()>0
+    assert hidden.grad[0,idx[1]-1].abs().sum()>0
+    with pytest.raises(ValueError,match="HEAD_REQUIRED"):
+        student_axis_pivots_v1(coord_logits=logits,sequence=seq,config=cfg,
+            axis_hidden=hidden)

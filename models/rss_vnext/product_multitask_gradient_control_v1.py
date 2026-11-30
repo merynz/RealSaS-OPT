@@ -79,6 +79,8 @@ def admitted_product_task_losses_v1(
     native_layer_clearance_weight: float = 0.,
     native_control_intervention_weight: float = 0.,
     open_pin_vertex_weight: float = 0.,
+    native_axis_prefix_weight: float = 0.,
+    native_mira_independent_weight: float = 0.,
 ) -> dict[str, Tensor]:
     """Partition EXACTLY the qualified product total; never duplicate a subloss.
 
@@ -89,6 +91,25 @@ def admitted_product_task_losses_v1(
     total = result.total_loss
     if not isinstance(total, Tensor) or total.numel() != 1:
         raise RuntimeError("RSS_VNEXT_MULTITASK_TOTAL_LOSS_INVALID")
+    prefix=getattr(result,"native_axis_prefix_loss",None)
+    if (type(native_axis_prefix_weight) not in (int,float)
+        or not math.isfinite(native_axis_prefix_weight) or native_axis_prefix_weight<0
+        or (prefix is not None)!=(native_axis_prefix_weight>0)
+        or (prefix is not None and (
+            not isinstance(prefix,Tensor) or prefix.shape!=total.shape
+            or prefix.device!=total.device or not bool(torch.isfinite(prefix.detach()).all())))):
+        raise RuntimeError("RSS_VNEXT_MULTITASK_NATIVE_PREFIX_DOMAIN")
+    prefix_term=None if prefix is None else native_axis_prefix_weight*prefix
+    native=getattr(result,"native_mira_independent_loss",None)
+    if (type(native_mira_independent_weight) not in (float,int)
+        or not math.isfinite(native_mira_independent_weight) or native_mira_independent_weight<0
+        or (native is not None and (native_mira_independent_weight<=0
+            or not isinstance(native,Tensor) or native.shape!=total.shape
+            or native.device!=total.device or not bool(torch.isfinite(native.detach()).all())))):
+        raise RuntimeError("RSS_VNEXT_MULTITASK_NATIVE_MIRA_DOMAIN")
+    native_term=None if native is None else native_mira_independent_weight*native
+    if native_term is not None:
+        prefix_term=native_term if prefix_term is None else prefix_term+native_term
     if result.seeded_tessa_loss is None:
         if (getattr(result,"component_recovery_reason","")
             and result.component_udf_loss is not None
@@ -96,8 +117,12 @@ def admitted_product_task_losses_v1(
             and math.isfinite(component_udf_weight) and component_udf_weight>0
             and bool(torch.isfinite(total.detach()).all())
             and bool(torch.allclose(total.detach(),
-                (component_udf_weight*result.component_udf_loss).detach()))):
-            return {"GEOMETRY":component_udf_weight*result.component_udf_loss}
+                (component_udf_weight*result.component_udf_loss+
+                 (0 if prefix_term is None else prefix_term)).detach()))):
+            groups={"GEOMETRY":component_udf_weight*result.component_udf_loss}
+            if prefix_term is not None:
+                groups["MECHANICS"]=prefix_term
+            return groups
         raise RuntimeError("RSS_VNEXT_MULTITASK_PRODUCT_SEEDED_SOURCE_REQUIRED")
     if any(
         type(weight) not in (int, float) or not math.isfinite(weight)
@@ -188,6 +213,8 @@ def admitted_product_task_losses_v1(
         )
 
     mechanical = []
+    if prefix_term is not None:
+        mechanical.append(prefix_term)
     if result.product_axis_mira_loss is not None:
         mechanical.append(checked(result.product_axis_mira_loss, "axis_mira"))
     if result.anchor_face_correspondence_loss is not None:

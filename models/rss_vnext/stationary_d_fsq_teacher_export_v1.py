@@ -28,6 +28,7 @@ def derive_stationary_d_fsq_teacher_v1(*,trainer,batch,
     # Same trained D forward, with its independently registered exact source
     # mesh/joint alignment. Do NOT pretend a native-domain encoder was fitted.
     trainer._assert_scope()
+    trainer._assert_frozen_state_identity()
     result=trainer.objective(batch)
     seq=batch.axis_teacher_sequence
     kinds=seq.kind_ids[0]
@@ -60,6 +61,10 @@ def derive_stationary_d_fsq_teacher_v1(*,trainer,batch,
         "d_handoff_sha256":d_handoff_sha256,
         "d_step":trainer.step,
         "mira_codec_state_sha256":frozen_mira_codec_state_sha256_v6(trainer.model),
+        # Distinguish frozen D feature authority from the codec itself.
+        # E may change H/AXIS; this digest is evidence, not a promise that
+        # the live E encoder would reproduce these labels.
+        "d_frozen_upstream_state_sha256":trainer.frozen_upstream_state_sha256,
         "input_rig_sequence_sha256":axis_teacher_sequence_sha256_v6(seq),
         "teacher_sequence_sha256":axis_teacher_sequence_sha256_v6(final),
         "source_dense_weights_sha256":source_surface_tensor_sha256(batch.source_dense_weights),
@@ -73,6 +78,7 @@ def derive_stationary_d_fsq_teacher_v1(*,trainer,batch,
         "domain":result.source_codec_domain,
         "product_skin_qualified":False,
     }
+    trainer._assert_frozen_state_identity()
     return final,row
 
 

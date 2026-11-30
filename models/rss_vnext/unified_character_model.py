@@ -348,6 +348,7 @@ class RSSvNextSkinCoupler(nn.Module):
             geodesic,components=surface_bone_geodesic_for_policy_v1(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
                 joint_parents=joint_parents,return_component_ids=True,
+                allow_forest=self.cfg.axis_config().root_policy=="NATIVE_FOREST_V1",
             )
         else:
             if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
@@ -355,13 +356,15 @@ class RSSvNextSkinCoupler(nn.Module):
             geodesic,components=geodesic_workspace.evaluate(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
                 joint_parents=joint_parents,
+                allow_forest=self.cfg.axis_config().root_policy=="NATIVE_FOREST_V1",
             )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]
         if self.skeleton_context is not None:
             # Raw causal joint hidden states stay unchanged for FSQ, DynamicRefine
             # and exported replay. Both decoder paths apply this same context once.
-            joint_features=self.skeleton_context(joint_features[None],joint_parents,joint_group_ids)[0]
+            joint_features=self.skeleton_context(joint_features[None],joint_parents,joint_group_ids,
+                allow_forest=self.cfg.axis_config().root_policy=="NATIVE_FOREST_V1")[0]
         return self.hierarchical_skin(
             joint_logits=joint_logits,
             vertex_features=vertex_features,
@@ -730,6 +733,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.component_udf = RSSvNextComponentConditionedUDFV1(
             h,signed_enabled=cfg.component_signed_field_enabled,
         )
+        if cfg.component_context_sequence_enabled:
+            from .component_context_sequence_v1 import ComponentContextSequenceV1
+            # Geometry optimizer ownership remains under component_udf.
+            self.component_udf.context_sequence=ComponentContextSequenceV1(h)
         self.sign_logit = nn.Linear(h, 1)  # a proposal, not global-sign qualification
         self.semantic = nn.Linear(h, cfg.region_slots + 1)  # final = UNKNOWN
         self.semantic_structure = RSSvNextGenericRegionStructure(
@@ -1535,6 +1542,15 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             flexicubes_sparse_resolution=flexicubes_sparse_resolution,
         )
 
+    def propose_geometric_contexts_v1(self,state,*,step_budget,confidence=.75,margin=.2):
+        """Source-free geometry contexts, not a released indexed mesh."""
+        if (not self.cfg.component_context_sequence_enabled
+            or not isinstance(state,RSSvNextSceneState)):
+            raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_DISABLED")
+        return self.component_udf.context_sequence.propose(
+            state.local_features,field_head=self.component_udf,
+            step_budget=step_budget,confidence=confidence,margin=margin)
+
     def query_component_unsigned_distance(
         self,
         state: RSSvNextSceneState,
@@ -1858,6 +1874,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         hybrid_open_policy: ProductHybridOpenM0PolicyV1 | None = None,
         emit_unqualified_open_pin_research_candidate: bool = False,
         requested_auxiliary_labels: tuple[str,...] | None = None,
+        component_context_step_budget: int | None = None,
     ) -> dict:
         """Free-running constrained topology and mechanical proposal.
 
@@ -1919,6 +1936,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             and (flexicubes_extractor is None or flexicubes_layer is None)
         ):
             raise ValueError("RSS_VNEXT_TESSA_IRIS_SURFACE_REQUIRED")
+        from .automatic_component_seed_v1 import DEFAULT_CONTEXT_STEP_BUDGET
+        if self.cfg.component_context_sequence_enabled:
+            if component_context_step_budget is None:
+                component_context_step_budget=DEFAULT_CONTEXT_STEP_BUDGET
+            if type(component_context_step_budget) is not int or component_context_step_budget<2:
+                raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_BUDGET_REQUIRED")
+        elif component_context_step_budget is not None:
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_DISABLED")
         auto_components=self.cfg.component_signed_field_enabled
         if auto_components and (
             hybrid_open_policy is not None or flexicubes_layers is not None
@@ -1978,6 +2003,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     from .automatic_component_seed_v1 import propose_automatic_component_seed_v1
                     automatic_proposal=propose_automatic_component_seed_v1(
                         model=self,state=out.state,extractor=flexicubes_extractor,
+                        **({"context_step_budget":component_context_step_budget}
+                           if self.cfg.component_context_sequence_enabled else {}),
                     )
                     seed=automatic_proposal.seed
                 elif flexicubes_layers is not None:
@@ -2137,9 +2164,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             "hybrid_open_candidate_product_qualified": False,
         }
         if automatic_proposal is not None and mesh is not None:
-            from .automatic_component_seed_v1 import AUTHORITY
             result["automatic_component_inventory"]={
-                "authority":AUTHORITY,
+                "authority":automatic_proposal.authority,
                 "slots":automatic_proposal.slots,
                 "kinds":automatic_proposal.kinds,
                 "field_sha256s":automatic_proposal.field_sha256s,

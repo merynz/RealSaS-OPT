@@ -151,6 +151,7 @@ def _validate_model_hybrid_m0_boundary_v1(
     component_kinds: list[str],
     open_layer_indices: tuple[int, ...] | None = None,
     component_inventory_mode:bool=False,
+    variable_context_mode:bool=False,
 ) -> dict[str, int]:
     """Topology-only court; not a source garment or material certificate.
 
@@ -163,7 +164,11 @@ def _validate_model_hybrid_m0_boundary_v1(
     opened="UDF_IRIS_H_OPEN"
     if (
         not isinstance(component_kinds,list)
-        or not (1 if component_inventory_mode else 2) <= len(component_kinds) <= 256
+        or type(variable_context_mode) is not bool
+        or (variable_context_mode and not component_inventory_mode)
+        or not (1 if component_inventory_mode else 2) <= len(component_kinds)
+        or (not variable_context_mode and len(component_kinds)>256)
+        or len(component_kinds)>len(original_faces)
         or (not set(component_kinds).issubset({closed,opened}) if component_inventory_mode
             else set(component_kinds)!={closed,opened})
         or original_faces.ndim!=2 or original_faces.shape[1]!=3
@@ -201,9 +206,15 @@ def _validate_model_hybrid_m0_boundary_v1(
     face_components=original_vertex_components[original_faces]
     if not np.all(face_components == face_components[:,:1]):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_CROSS_COMPONENT_FACE")
+    # Sort once rather than scan all V and F for every component.
+    # Stable sorting preserves original indexed addresses and winding.
+    vertex_order=np.argsort(original_vertex_components,kind="stable")
+    face_order=np.argsort(face_components[:,0],kind="stable")
+    vertex_offsets=np.r_[0,np.cumsum(np.bincount(original_vertex_components,minlength=len(component_kinds)))]
+    face_offsets=np.r_[0,np.cumsum(np.bincount(face_components[:,0],minlength=len(component_kinds)))]
     for component,kind in enumerate(component_kinds):
-        owned=np.flatnonzero(original_vertex_components==component)
-        tris=original_faces[face_components[:,0]==component]
+        owned=vertex_order[vertex_offsets[component]:vertex_offsets[component+1]]
+        tris=original_faces[face_order[face_offsets[component]:face_offsets[component+1]]]
         if not len(tris) or not np.array_equal(np.unique(tris),owned):
             raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_ORPHAN_OR_MIXED_VERTEX")
         layer=np.unique(original_vertex_layers[owned])
@@ -232,11 +243,8 @@ def _validate_model_hybrid_m0_boundary_v1(
         else:
             if len(border)<3:
                 raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_OPEN_HEM_MISSING")
-            degree=np.bincount(
-                border.reshape(-1),
-                minlength=len(original_vertex_components),
-            )
-            if not bool(np.all(degree[degree>0]==2)):
+            _,degree=np.unique(border.reshape(-1),return_counts=True)
+            if not bool(np.all(degree==2)):
                 raise RuntimeError("RSS_VNEXT_RAW_MESH_HYBRID_OPEN_HEM_BRANCH")
             counts["open"]+=1
             counts["open_boundary_edges"]+=len(border)
@@ -443,14 +451,12 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
         hybrid_topology=None
         auto=receipt.get("tessa_seed_automatic_component_inventory")
         if auto is not None:
-            from models.rss_vnext.automatic_component_seed_v1 import AUTHORITY,CLOSED,OPEN
+            from models.rss_vnext.automatic_component_seed_v1 import CONTEXT_AUTHORITY,CLOSED,OPEN,valid_component_inventory_addresses_v1
             if (hybrid_present or has_layer or type(auto) is not dict
                 or set(auto)!={"authority","slots","kinds","field_sha256s","product_admission_claimed"}
-                or auto["authority"]!=AUTHORITY or auto["product_admission_claimed"] is not False
+                or auto["product_admission_claimed"] is not False
                 or any(type(auto[k]) is not list for k in ("slots","kinds","field_sha256s"))
-                or not 1<=len(auto["slots"])<=32
-                or any(type(i) is not int or not 0<=i<256 for i in auto["slots"])
-                or len(set(auto["slots"]))!=len(auto["slots"])
+                or not valid_component_inventory_addresses_v1(auto["authority"],auto["slots"])
                 or len(auto["kinds"])!=len(auto["slots"])
                 or not set(auto["kinds"]).issubset({CLOSED,OPEN})
                 or len(auto["field_sha256s"])!=len(auto["slots"])
@@ -460,6 +466,7 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
                 original_faces=src_faces,original_vertex_components=original_components,
                 original_vertex_layers=original_components,layer_count=len(auto["slots"]),
                 component_kinds=auto["kinds"],component_inventory_mode=True,
+                variable_context_mode=auto["authority"]==CONTEXT_AUTHORITY,
             )
         if hybrid_present:
             from models.rss_vnext.product_hybrid_open_seed_v1 import (

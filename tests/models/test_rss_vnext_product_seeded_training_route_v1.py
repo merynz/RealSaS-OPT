@@ -40,12 +40,13 @@ from models.rss_vnext.realsas_two_source_construction_v1 import (
 )
 
 
-def _scenario(monkeypatch):
+def _scenario(monkeypatch, **config_overrides):
     torch.manual_seed(20261117)
     torch.set_num_threads(1)
     cfg=replace(
         RSSvNextConfig.tiny_for_test(),
         tessa_surface_requirement="REQUIRE_SIGNED_IRIS_SURFACE",
+        **config_overrides,
     )
     net=RSSvNextUnifiedCharacterModel(
         cfg,vision_encoder=RSSvNextPatchEncoderForTests(

@@ -101,3 +101,29 @@ def test_provenance_sampling_retains_gradient_on_independent_3d_source_only():
     xyz.square().sum().backward()
     assert v.grad is not None
     assert bool(v.grad.abs().sum()>0)
+
+@pytest.mark.parametrize("layers", [[-1,1],[0,1]])
+def test_geometry_replay_does_not_require_slr_partition(layers):
+    w,*_=_proof()
+    w=replace(w,vertices=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[1.,1.,0.]]),
+        faces=torch.tensor([[0,1,2],[1,3,2]]),face_layer_ids=torch.tensor(layers),
+        face_component_ids=torch.tensor([7,7]))
+    xyz,roles,components=w.replay(require_layer_partition=False)
+    torch.testing.assert_close(xyz,(w.vertices[w.faces[w.sample_face_ids]]*
+                                    w.sample_barycentric[...,None]).sum(1))
+    assert roles.tolist()==[layers[0],layers[1],layers[0],layers[1]]
+    assert components.tolist()==[7,7,7,7]
+    with pytest.raises(ValueError):
+        w.replay()
+    # Mixed component ownership, orphan vertices and invalid labels are
+    # not justified by incomplete SLR.
+    for invalid in (
+        replace(w,face_component_ids=torch.tensor([7,9])),
+        replace(w,vertices=torch.cat((w.vertices,torch.zeros(1,3)))),
+        replace(w,face_layer_ids=torch.tensor([-2,1])),
+        replace(w,sample_barycentric=w.sample_barycentric+0.1),
+    ):
+        with pytest.raises(ValueError):
+            invalid.replay(require_layer_partition=False)
+    with pytest.raises(ValueError,match="LAYER_POLICY"):
+        w.replay(require_layer_partition=None)

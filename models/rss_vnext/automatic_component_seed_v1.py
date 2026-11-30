@@ -14,6 +14,8 @@ from .open_udf_surface_v1 import extract_open_udf_surface_v1,tensor_bytes_sha256
 from .tessa_seeded_surface_v1 import TESSASeededSurfaceV1,build_tessa_seeded_surface_v1
 
 AUTHORITY="UNQUALIFIED_SAME_H_AUTOMATIC_COMPONENT_INVENTORY_V1"
+CONTEXT_AUTHORITY="UNQUALIFIED_SAME_H_STOP_TERMINATED_COMPONENT_CONTEXTS_V1"
+DEFAULT_CONTEXT_STEP_BUDGET=1024
 CLOSED="SIGNED_IRIS_H_CLOSED"
 OPEN="UDF_IRIS_H_OPEN"
 
@@ -24,6 +26,23 @@ class AutomaticComponentSeedV1:
     kinds:tuple[str,...]
     field_sha256s:tuple[str,...]
     product_admission_claimed:bool=False
+    authority:str=AUTHORITY
+
+def valid_component_inventory_addresses_v1(authority,slots):
+    """Legacy slots are bounded hypotheses; emitted contexts are a
+    complete permutation of STOP-terminated sequence addresses.
+    Physical mesh and extraction work budgets are checked separately.
+    """
+    if (type(slots) not in (tuple,list) or not slots
+        or any(type(i) is not int or i<0 for i in slots)
+        or len(set(slots))!=len(slots)):
+        return False
+    if authority==AUTHORITY:
+        return len(slots)<=32 and max(slots)<256
+    if authority==CONTEXT_AUTHORITY:
+        return max(slots)==len(slots)-1
+    return False
+
 
 def select_component_inventory_v1(logits):
     if (not isinstance(logits,torch.Tensor) or logits.ndim!=3
@@ -44,12 +63,44 @@ def select_component_inventory_v1(logits):
         raise ValueError("RSS_VNEXT_AUTO_COMPONENT_INVENTORY_CAPACITY")
     return closed,opened
 
-def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_training=False):
+def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_training=False,context_step_budget=None):
     if (not model.cfg.component_signed_field_enabled or extractor is None
         or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
         or state.camera_features is not None):
         raise ValueError("RSS_VNEXT_AUTO_COMPONENT_SCENE_REQUIRED")
-    closed,opened=select_component_inventory_v1(model.query_component_topology_kind_logits(state))
+    contexts=None
+    if getattr(model.cfg,"component_context_sequence_enabled",False):
+        # Inference cardinality is predicted by EMIT/STOP, never by the
+        # training inventory size or native component addresses.
+        if type(context_step_budget) is not int or context_step_budget<2:
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_BUDGET_REQUIRED")
+        # In training the discrete proposal must use eval-mode recurrence,
+        # not the GT-sized loss unroll. Restore all nested training flags.
+        # Re-evaluate the predicted count through live H for extraction.
+        if high_resolution_training or getattr(model,"training",False):
+            sequence=model.component_udf.context_sequence
+            flags=[(m,m.training) for m in model.component_udf.modules()]
+            try:
+                model.component_udf.eval()
+                proposal=model.propose_geometric_contexts_v1(state,step_budget=context_step_budget)
+            finally:
+                for m,flag in flags:
+                    m.training=flag
+        else:
+            proposal=model.propose_geometric_contexts_v1(state,step_budget=context_step_budget)
+        if (not proposal.stopped or len(proposal.kinds)!=proposal.contexts.shape[1]
+            or not proposal.kinds or any(k not in (KIND_OPEN,KIND_CLOSED) for k in proposal.kinds)):
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_UNKNOWN_KIND_ABSTAIN")
+        contexts=proposal.contexts
+        if getattr(model,"training",False):
+            contexts,_=model.component_udf.context_sequence.unroll(
+                state.local_features,steps=len(proposal.kinds),step_budget=context_step_budget)
+        closed=tuple(i for i,k in enumerate(proposal.kinds) if k==KIND_CLOSED)
+        opened=tuple(i for i,k in enumerate(proposal.kinds) if k==KIND_OPEN)
+    else:
+        if context_step_budget is not None:
+            raise ValueError("RSS_VNEXT_CONTEXT_EXTRACTION_DISABLED")
+        closed,opened=select_component_inventory_v1(model.query_component_topology_kind_logits(state))
     scene=state.scene_triplanes
     scene_hash=tensor_bytes_sha256_v1(scene)
     xs=[];fs=[];cs=[];slots=[];kinds=[];hashes=[]
@@ -67,6 +118,7 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
         result=propose_independent_closed_component_seed_v1(
             model=model,state=state,extractor=extractor,slot_indices=closed,
             high_resolution_training=high_resolution_training,
+            **({"context_features":contexts} if contexts is not None else {}),
         )
         seed=result.seed
         if seed.scene_sha256!=scene_hash:
@@ -79,6 +131,10 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
     probe_fields=[]
     for slot in opened:
         def query(points,selected=slot):
+            if contexts is not None:
+                from .component_context_sequence_v1 import query_component_context_field_v1
+                h=model.iris.query(scene,points[None])["H"]
+                return query_component_context_field_v1(model.component_udf,h,contexts,index=selected)[0]
             return model.query_component_unsigned_distance(
                 state,points[None],slot_index=selected,
             )[0]
@@ -102,4 +158,5 @@ def propose_automatic_component_seed_v1(*,model,state,extractor,high_resolution_
             tensor_bytes_sha256_v1(x)+tensor_bytes_sha256_v1(f)+tensor_bytes_sha256_v1(c)
         ).encode()).hexdigest(),
     )
-    return AutomaticComponentSeedV1(seed,tuple(slots),tuple(kinds),tuple(hashes))
+    return AutomaticComponentSeedV1(seed,tuple(slots),tuple(kinds),tuple(hashes),
+        authority=CONTEXT_AUTHORITY if contexts is not None else AUTHORITY)

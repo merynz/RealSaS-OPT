@@ -56,6 +56,9 @@ def _center(config: AXISRigProgramConfigV6, index: int) -> float:
         raise ValueError("AXIS_V6_COORD_INDEX_OUT_OF_RANGE")
     if config.coord_bins < 2:
         raise ValueError("AXIS_V6_COORD_BIN_DOMAIN_INVALID")
+    if config.coordinate_policy=="CORE_TAIL_V1":
+        from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+        return float(RigCoordinateLatticeV1().grid()[index])
     alpha = float(index) / float(config.coord_bins - 1)
     return float(config.coord_min + alpha * (config.coord_max - config.coord_min))
 

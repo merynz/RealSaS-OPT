@@ -25,11 +25,11 @@ def _ancestors(parents,start):
     return out
 
 
-def _reviewed_role_map(role_parents,joint_parents,joint_roles):
+def _reviewed_role_map(role_parents,joint_parents,joint_roles,*,allow_forest=False):
     validate_body_role_template_v2(role_parents)
     if len(joint_roles)!=len(joint_parents) or any(
         type(p) is not int or (i==0 and p!=-1)
-        or (i>0 and not 0<=p<i) for i,p in enumerate(joint_parents)
+        or (i>0 and not (-1 if allow_forest else 0)<=p<i) for i,p in enumerate(joint_parents)
     ):
         raise ValueError("AXIS_V2_ROLE_PHYSICAL_TREE")
     found={}
@@ -40,6 +40,15 @@ def _reviewed_role_map(role_parents,joint_parents,joint_roles):
             if role in found:
                 raise ValueError("AXIS_V2_ROLE_DUPLICATE")
             found[role]=j
+    if allow_forest and found:
+        # The reviewed anatomical role catalog is one connected anatomical
+        # tree; independent physical roots may contain non-role helpers.
+        def root(j):
+            while joint_parents[j]>=0:
+                j=joint_parents[j]
+            return j
+        if len({root(j) for j in found.values()})!=1:
+            raise ValueError("AXIS_V2_ROLE_CROSS_ROOT")
     for role,j in found.items():
         actual=_ancestors(joint_parents,j)
         for parent in _ancestors(role_parents,role_parents[role]):
@@ -50,17 +59,25 @@ def _reviewed_role_map(role_parents,joint_parents,joint_roles):
 
 def candidate_dynamic_body_roles_v2(
     *,role_parents:Sequence[int],joint_parents:Sequence[int],
-    joint_roles:Sequence[int],new_parent:int,
+    joint_roles:Sequence[int],new_parent:int,allow_forest:bool=False,
 )->tuple[int,...]:
-    found=_reviewed_role_map(role_parents,joint_parents,joint_roles)
+    found=_reviewed_role_map(role_parents,joint_parents,joint_roles,allow_forest=allow_forest)
     if (
         type(new_parent) is not int
         or (not joint_parents and new_parent!=-1)
-        or (joint_parents and not 0<=new_parent<len(joint_parents))
+        or (joint_parents and not (-1 if allow_forest else 0)<=new_parent<len(joint_parents))
     ):
         raise ValueError("AXIS_V2_ROLE_NEW_PARENT")
     physical_ancestors=_ancestors(joint_parents,new_parent)
     permitted=[-1]
+    if allow_forest and found:
+        # A role is allowed only in the already established anatomy tree.
+        anchor=next(iter(found.values()))
+        root=anchor
+        while joint_parents[root]>=0:
+            root=joint_parents[root]
+        if root not in physical_ancestors:
+            return tuple(permitted)
     for role in range(len(role_parents)):
         if role in found:
             continue
@@ -79,7 +96,7 @@ def candidate_dynamic_body_roles_v2(
 
 
 def source_body_path_mask_v2(
-    *,joint_parents:Tensor,joint_roles:Tensor,role_parents:Sequence[int],
+    *,joint_parents:Tensor,joint_roles:Tensor,role_parents:Sequence[int],allow_forest:bool=False,
 )->Tensor:
     if (
         joint_parents.ndim!=1 or joint_roles.shape!=joint_parents.shape
@@ -88,7 +105,7 @@ def source_body_path_mask_v2(
     ):
         raise ValueError("AXIS_V2_ROLE_SOURCE_ADDRESS")
     parents=joint_parents.tolist()
-    found=_reviewed_role_map(role_parents,parents,joint_roles.tolist())
+    found=_reviewed_role_map(role_parents,parents,joint_roles.tolist(),allow_forest=allow_forest)
     body=set()
     for j in found.values():
         body.update(_ancestors(parents,j))

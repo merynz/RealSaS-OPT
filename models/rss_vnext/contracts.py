@@ -123,6 +123,7 @@ class RSSvNextConfig:
     # Incremental V3.1 decoding permits a bounded larger hypothesis; this is
     # still NOT evidence that a full high-poly topology can be generated.
     topology_decode_cap: int = 4096
+    component_context_sequence_enabled: bool = False  # opt-in geometry-only producer
 
     @property
     def uses_reciprocal_skin(self) -> bool:
@@ -134,6 +135,9 @@ class RSSvNextConfig:
     def validate(self) -> None:
         self.iris.validate()
         self.tessa.validate()
+        if (type(self.component_context_sequence_enabled) is not bool
+            or (self.component_context_sequence_enabled and not self.component_signed_field_enabled)):
+            raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_CONFIG")
         if type(self.component_signed_field_enabled) is not bool:
             raise ValueError("RSS_VNEXT_COMPONENT_SIGNED_FIELD_CONFIG")
         if self.typed_region_relation_policy not in (

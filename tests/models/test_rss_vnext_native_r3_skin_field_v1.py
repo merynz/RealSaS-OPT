@@ -144,7 +144,8 @@ def test_missing_external_source_admission_rejected():
         )
 
 
-def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topology():
+@pytest.mark.parametrize("native_only", [False,True])
+def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topology(native_only):
     from dataclasses import replace
     from models.rss_vnext import (
         RSSvNextConfig,RSSvNextPatchEncoderForTests,RSSvNextUnifiedCharacterModel,
@@ -162,7 +163,8 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     state=_state(net)
     # Product candidate has 4 vertices; native query has 6 surface vertices
     # in two distinct disconnected shells. No M* receipt is used.
-    candidate=net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"]
+    candidate=(None if native_only else
+        net.build_seeded_mechanics_candidate_v1(state,_seed())["mesh_candidate"])
     memory=net._control_memory(state,net._structural_memory(state,None),candidate)
     from models.axis.rig_program_model_v6 import RigTokenKindV6
     seq=sequence_two_joints()
@@ -177,12 +179,24 @@ def test_native_indexed_domain_uses_real_shared_model_and_separate_source_topolo
     seq=replace(seq,coord_indices=coord_indices,pointer_a=pointer_a)
     controls=net.axis(memory,seq)
     teacher,registry=_source(overlap=False)
+    if native_only:
+        teacher=replace(teacher,source_face_witness=replace(
+            teacher.source_face_witness,face_layer_ids=torch.tensor([-1,1])))
+        registry={"qualified":{**registry["qualified"],
+            "source_face_witness_sha256":teacher.source_face_witness.receipt_sha256(),
+            "teacher_receipt_sha256":teacher.receipt_sha256()}}
+        with pytest.raises(ValueError,match="BARYCENTRIC_DOMAIN"):
+            teacher.replay(trusted_registry=registry,dataset_manifest_sha256="e"*64,
+                           expected_axis_sequence_sha256="c"*64)
     kwargs=dict(model=net,state=state,axis_hidden=controls["hidden"],
                 axis_skin_code_logits=controls["skin_code_logits"],
                 axis_teacher_sequence=seq,teacher=teacher,registry=registry,
                 dataset_manifest_sha256="e"*64,axis_sequence_sha256="c"*64)
     loss,parts=native_r3_mira_skin_loss_v1(**kwargs)
-    assert candidate.rest_vertices_iris.shape[1]==4
+    if native_only:
+        assert candidate is None
+    else:
+        assert candidate.rest_vertices_iris.shape[1]==4
     assert parts["qualified_point_count"]==2
     assert parts["chain_kl"].isfinite() and parts["probe_deformation"].isfinite()
     torch.testing.assert_close(parts["source_sampled_area_fraction"],torch.tensor(1.))
@@ -315,3 +329,36 @@ def test_native_semantics_receipt_and_component_part_without_candidate_map():
     assert n==2 and bad==1
     bad.backward()
     assert pred.grad.abs().sum()>0
+
+
+def test_partial_native_skin_preserves_unknown_rows_and_requires_triangle_support():
+    from dataclasses import replace
+    teacher,registry=_source()
+    v=teacher.native_skin.clone()
+    v[4]=0.
+    support=torch.tensor([True,True,True,True,False,True])
+    mask=torch.tensor([True,False])
+    partial=replace(teacher,native_skin=v,sample_mask=mask,native_vertex_skin_mask=support)
+    row=dict(registry["qualified"],teacher_receipt_sha256=partial.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(v),
+        native_vertex_skin_mask_sha256=tensor_sha256_v1(support),
+        native_skin_coverage_policy="QUALIFIED_VERTEX_AND_TRIANGLE_MASK_V1")
+    kwargs=dict(dataset_manifest_sha256="e"*64,expected_axis_sequence_sha256="c"*64,
+                trusted_registry={"qualified":row})
+    _,_,gt,valid=partial.replay(**kwargs)
+    assert valid.tolist()==[[True,False]]
+    torch.testing.assert_close(gt[0,0],torch.tensor([1.,0.]))
+    assert v[4].sum()==0 and partial.native_skin[4].sum()==0
+    with pytest.raises(ValueError,match="SAMPLE_SKIN_SUPPORT_DRIFT"):
+        replace(partial,sample_mask=torch.ones(2,dtype=torch.bool)).replay(**kwargs)
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        partial.replay(**{**kwargs,"trusted_registry":registry})
+    from models.rss_vnext.native_source_skin_field_v1 import load_native_r3_sparse_teacher_v1
+    weights,indices=v.max(-1,keepdim=True)
+    loaded=load_native_r3_sparse_teacher_v1(witness=teacher.source_face_witness,
+        native_joint_indices=indices,native_joint_weights=weights,native_joint_count=2,
+        sample_mask=mask,native_vertex_skin_mask=support,source_qualification_key="qualified",
+        axis_teacher_sequence_sha256="c"*64,native_skin_joint_order_sha256="d"*64,
+        dataset_manifest_sha256="e"*64,trusted_registry={"qualified":row})
+    assert loaded.receipt_sha256()==partial.receipt_sha256()
+    torch.testing.assert_close(loaded.native_skin,v)

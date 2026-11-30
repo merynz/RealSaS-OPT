@@ -189,3 +189,37 @@ def test_qmas_measured_area_partition_is_reported_and_validated():
     parts["live_mstar_observation_coverage"]=torch.tensor(.8)
     with pytest.raises(ValueError,match="PARTITION_DRIFT"):
         measured_e_objectives_v1(result)
+
+
+def test_sparse_component_population_and_execution_are_separate_gates():
+    from models.rss_vnext.product_real_pilot_structural_launcher_v1 import preflight_sparse_component_population_v1
+    from models.rss_vnext.sparse_scope_field_training_v1 import SCHEMA
+    ids,train,val=fixture()
+    for a in ids.values():
+        a.teacher_families=("SOURCE_COMPONENT_INVENTORY","SOURCE_SPARSE_COMPONENT_FIELDS")
+    registry={k:dict(schema=SCHEMA,admission_status="QUALIFIED_SPARSE_GEOMETRIC_SCOPE_FIELDS",
+        dataset_manifest_sha256="f"*64,source_asset_sha256=a.source_asset_sha256,
+        independently_complete_inventory=True,geometric_scope_addresses_independently_verified=True,
+        exact_udf_independently_verified=True,known_domain_labels_independently_verified=True,
+        source_geometry_as_encoder_input=False) for k,a in ids.items() if a.split in ("TRAIN","VAL")}
+    def preflight(reg=registry,enabled=True):
+        return preflight_sparse_component_population_v1(enabled=enabled,registry=reg,
+            source_index=ids,cohort_sha256="f"*64)
+    preflight()
+    with pytest.raises(ValueError,match="ABI_COVERAGE"):
+        preflight(enabled=False)
+    with pytest.raises(ValueError,match="POPULATION"):
+        preflight({**registry,"a":dict(registry["a"],independently_complete_inventory=False)})
+    with pytest.raises(ValueError,match="POPULATION"):
+        preflight({k:v for k,v in registry.items() if k!="c"})
+    def measured():
+        return qualify_e1_measured_rows_v1(source_index=ids,train_rows=train,val_rows=val,trained_steps=2)
+    with pytest.raises(ValueError,match="SPARSE_COMPONENT_EXPOSURE"):
+        measured()
+    for row in train+val:
+        row["objectives"].update({"component.field":.01,"component.existence":.1})
+    with pytest.raises(ValueError,match="SPARSE_COMPONENT_GRADIENT"):
+        measured()
+    for row in train:
+        row["gradient_owners"]=["IRIS","COMPONENT_CONTEXT_SEQUENCE"]
+    assert measured()["train_indexed_unique_sources"]==2

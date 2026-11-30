@@ -204,3 +204,45 @@ def test_unified_model_component_udf_requeries_same_H_and_receives_gradients():
     assert net.semantic_structure.learned_region_queries.grad.abs().sum()>0
     assert net.iris.scene.scene_queries.grad is not None
     assert net.iris.scene.scene_queries.grad.abs().sum()>0
+
+
+
+@pytest.mark.parametrize("budget",[1,17,4096])
+def test_bounded_pair_cost_exact_masked_smooth_l1_and_no_autograd(budget):
+    from models.rss_vnext.component_conditioned_udf_v1 import bounded_component_pair_cost_v1
+    torch.manual_seed(73)
+    p=torch.randn(9,13,requires_grad=True)
+    target=torch.randn(7,13)
+    mask=torch.rand(7,13)>.4
+    mask[0]=False
+    a,b=torch.broadcast_tensors(p[None],target[:,None])
+    oracle=(torch.nn.functional.smooth_l1_loss(a,b,reduction="none")*
+            mask[:,None]).sum(-1)/mask.sum(-1).clamp_min(1)[:,None]
+    actual=bounded_component_pair_cost_v1(p,target,mask,pair_element_budget=budget)
+    torch.testing.assert_close(actual,oracle.detach(),atol=2e-6,rtol=2e-6)
+    assert not actual.requires_grad and not actual[0].any()
+
+
+def test_bounded_assignment_retains_signed_loss_and_selected_gradients():
+    teacher,receipt=_teacher()
+    sdf=torch.zeros_like(teacher.source_component_udf)
+    sdf[1]=torch.tensor([-1.,0.,2.,1.])
+    sm=torch.zeros_like(sdf,dtype=torch.bool)
+    sm[1]=True
+    teacher=replace(teacher,source_component_sdf=sdf,source_component_sdf_mask=sm)
+    receipt.update(source_component_sdf_sha256=tensor_sha256_v1(sdf),
+        source_component_sdf_mask_sha256=tensor_sha256_v1(sm),
+        component_signed_distance_scope="INDEPENDENT_CLOSED_COMPONENT_NEGATIVE_INSIDE")
+    dist,kind=_predictions()
+    signed=torch.zeros_like(dist)
+    signed[0,:,0]=sdf[1]+.2
+    signed.requires_grad_()
+    out=source_native_component_udf_objective_v1(predicted_distances=dist,
+        predicted_kind_logits=kind,predicted_signed_distances=signed,
+        teacher=teacher,trusted_source_registry={teacher.source_qualification_key:receipt},
+        source_query_xyz=teacher.original_query_xyz)
+    assert out["matched_predicted_slots"]==(2,0)
+    torch.testing.assert_close(out["signed_field"],torch.tensor(.01))
+    out["total"].backward()
+    assert signed.grad[0,:,0].abs().sum()>0
+    assert not signed.grad[0,:,1:].any()

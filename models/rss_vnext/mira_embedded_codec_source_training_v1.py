@@ -415,7 +415,9 @@ class RSSvNextEmbeddedMIRASourceCodecTrainerV1:
             }
             if pre_receipt is None or any(pre_receipt.get(k)!=v for k,v in expected_native.items()):
                 raise ValueError("RSS_VNEXT_NATIVE_D_SOURCE_ADMISSION_DRIFT")
-            w.replay()
+            # Native D is a geometry/skin evaluation domain, not a layered
+            # TESSA target. Receipt and weight/pose checks remain unchanged.
+            w.replay(require_layer_partition=False)
             if (w.vertices.device!=state.scene_triplanes.device
                 or w.vertices.dtype!=state.scene_triplanes.dtype
                 or bool((w.vertices.abs()>1.+1.e-5).any())):

@@ -251,7 +251,7 @@ def export_real_pilot_stationary_fsq_teachers_v1(
         or not isinstance(source_index,Mapping)
         or any(type(item) is not RealPilotAssetV1 or key!=item.source_id
                for key,item in source_index.items())
-        or qualify_real_pilot_cohort_v1(tuple(source_index.values())).cohort_sha256
+        or qualify_real_pilot_cohort_v1(tuple(source_index.values()),schema=cohort.schema).cohort_sha256
            !=cohort.cohort_sha256):
         raise ValueError("RSS_VNEXT_PILOT_STATIONARY_D_NOT_ADMITTED")
     path=Path(handoff_path)

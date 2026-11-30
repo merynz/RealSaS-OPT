@@ -74,6 +74,37 @@ def measured_e_objectives_v1(result):
                 if type(count) is not int or count<=0:
                     raise ValueError("RSS_VNEXT_E_MEASURED_OBJECTIVE_NO_QUALIFIED_SUPPORT:"+prefix+name)
             supported(prefix+name,value)
+    prefix=getattr(result,"native_axis_prefix_loss",None)
+    prefix_parts=getattr(result,"native_axis_prefix_parts",None)
+    if prefix is not None:
+        if (not isinstance(prefix_parts,dict) or not prefix_parts
+            or not {"token_kind","coordinate","pointer_a_logits","frame"}.issubset(prefix_parts)
+            or "skin_code_logits" in prefix_parts
+            or getattr(result,"axis_training_conditioning","")!="NATIVE_PREFIX_EXISTING_MESH_OPTIONAL_MEMORY"):
+            raise ValueError("RSS_VNEXT_E_NATIVE_PREFIX_EVIDENCE_DRIFT")
+        add("native_axis_prefix_loss",prefix)
+        for key,value in prefix_parts.items():
+            add("native_axis_prefix."+key,value)
+    elif prefix_parts is not None:
+        raise ValueError("RSS_VNEXT_E_NATIVE_PREFIX_EVIDENCE_DRIFT")
+    early=getattr(result,"native_mira_independent_loss",None)
+    early_parts=getattr(result,"native_mira_independent_parts",None)
+    if early is not None:
+        if (not isinstance(early_parts,dict)
+            or type(early_parts.get("qualified_point_count")) is not int
+            or early_parts["qualified_point_count"]<=0
+            or "live_mstar_skin_observation" in early_parts):
+            raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_INDEPENDENT_EVIDENCE")
+        add("native_mira_independent_loss",early)
+        mode=early_parts.get("partial_code_replay",0)
+        if type(mode) is not int or mode not in (0,1):
+            raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_CODE_POLICY_DRIFT")
+        add("native_mira_partial_loss" if mode else "native_mira_stationary_loss",early)
+        for key in ("kl","l1","chain_kl","probe_deformation","native_authored_pose","native_semantic"):
+            if key in early_parts:
+                add("native_mira_independent."+key,early_parts[key])
+    elif early_parts is not None:
+        raise ValueError("RSS_VNEXT_E_NATIVE_MIRA_INDEPENDENT_EVIDENCE")
     native=getattr(result,"product_native_r3_parts",None) or {}
     for key in ("native_authored_pose","native_semantic","native_component_part",
                 "chain_kl","probe_deformation","live_mstar_observation_coverage",
@@ -156,6 +187,11 @@ def qualify_e1_measured_rows_v1(*,source_index,train_rows,val_rows,trained_steps
             or row["indexed_mstar_loss_available"]!=("seeded_tessa_loss" in row["objectives"])
             or row["indexed_mstar_loss_available"]==bool(row["component_recovery_reason"])):
             raise ValueError("RSS_VNEXT_E1_ROW_SOURCE_OR_OBJECTIVE_DRIFT")
+        if "SOURCE_SPARSE_COMPONENT_FIELDS" in getattr(asset,"teacher_families",()):
+            if "component.existence" not in row["objectives"] or "component.field" not in row["objectives"]:
+                raise ValueError("RSS_VNEXT_E_SPARSE_COMPONENT_EXPOSURE_REQUIRED")
+            if split=="TRAIN" and "COMPONENT_CONTEXT_SEQUENCE" not in row.get("gradient_owners",()):
+                raise ValueError("RSS_VNEXT_E_SPARSE_COMPONENT_GRADIENT_REQUIRED")
         return asset
     for row in train_rows:
         asset=check(row,"TRAIN")
@@ -217,7 +253,7 @@ def requalify_e1_measured_validation_v1(validation,*,receipt,cohort):
         }) for x in ev["source_manifest"])
     except (KeyError,TypeError,ValueError) as exc:
         raise ValueError("RSS_VNEXT_E1_MEASURED_MANIFEST_INVALID") from exc
-    if qualify_real_pilot_cohort_v1(assets).cohort_sha256!=cohort.cohort_sha256:
+    if qualify_real_pilot_cohort_v1(assets,schema=cohort.schema).cohort_sha256!=cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_E1_MEASURED_MANIFEST_DRIFT")
     index={x.source_id:x for x in assets}
     if any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
@@ -399,7 +435,7 @@ def requalify_later_e_measured_validation_v1(validation,*,receipt,cohort):
                      for x in ev["source_manifest"])
     except (KeyError,TypeError,ValueError) as exc:
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_MANIFEST_INVALID") from exc
-    if qualify_real_pilot_cohort_v1(assets).cohort_sha256!=cohort.cohort_sha256:
+    if qualify_real_pilot_cohort_v1(assets,schema=cohort.schema).cohort_sha256!=cohort.cohort_sha256:
         raise ValueError("RSS_VNEXT_E_LATER_MEASURED_MANIFEST_DRIFT")
     if any("SOURCE_COMPONENT_INVENTORY" not in x.teacher_families
            for x in assets if x.split in ("TRAIN","VAL")):

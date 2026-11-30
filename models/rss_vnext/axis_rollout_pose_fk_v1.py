@@ -24,8 +24,7 @@ def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_c
     logits=coord_logits[0,idx-1].float()
     if not bool(torch.isfinite(logits).all()):
         raise ValueError("RSS_VNEXT_ROLLOUT_PIVOT_NONFINITE")
-    grid=torch.linspace(config.coord_min,config.coord_max,config.coord_bins,
-                        device=logits.device,dtype=logits.dtype)
+    grid=config.coordinate_grid(device=logits.device,dtype=logits.dtype)
     soft=(logits.softmax(-1)*grid).sum(-1)
     # Preserve the ACTUAL emitted coordinate even if training dropout changes
     # the re-scored argmax. Locked template joints have no causal-logit gradient.
@@ -35,12 +34,41 @@ def rollout_pivots_source_order_v1(sequence,config,coord_logits,court,*,locked_c
 
 
 @torch.no_grad()
+def source_fk_quantization_tolerance_v1(sequence,config):
+    """Bound rotation-action residual from pivot representation uncertainty.
+
+    A difference of two proper rotations has operator norm <=2. Preserve
+    the legacy canonical error budget; a wide tail cell does not grant
+    permission for a larger mechanical error. Wide-cell joints require
+    a finer coordinate witness before this pose loss can be used.
+    """
+    if sequence.kind_ids.shape[0]!=1:
+        raise ValueError("RSS_VNEXT_FK_QUANTIZATION_BATCH")
+    idx=torch.where(sequence.attention_mask[0].bool()&
+                    (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+    if not len(idx):
+        raise ValueError("RSS_VNEXT_FK_QUANTIZATION_EMPTY")
+    radius=config.coordinate_cell_radius(sequence.coord_indices[0,idx])
+    budget=2.*math.sqrt(3.)/255.+1.e-5
+    bound=2.*radius+1.e-5
+    parents=sequence.pointer_a[0,idx]
+    # A root has no parent continuity equation. Other wide cells are not
+    # treated as invalid native data; this particular FK loss stays held.
+    eligible=(bound<=budget+1.e-10)|(parents==-1)
+    return bound.clamp(max=budget),eligible
+
+@torch.no_grad()
 def qualified_rotation_pose_mask_v1(matrices,source_pivots,parents,*,tolerance):
     if (matrices.ndim!=4 or matrices.shape[1:]!=(len(parents),4,4)
         or source_pivots.shape!=(len(parents),3) or not parents
-        or any(p < -1 or p>=i for i,p in enumerate(parents))
-        or not math.isfinite(tolerance) or tolerance<=0):
+        or any(p < -1 or p>=i for i,p in enumerate(parents))):
         raise ValueError("RSS_VNEXT_ROLLOUT_FK_DOMAIN")
+    if isinstance(tolerance,Tensor):
+        if (tolerance.shape!=(len(parents),) or tolerance.device!=matrices.device
+            or not bool(torch.isfinite(tolerance).all()) or bool((tolerance<=0).any())):
+            raise ValueError("RSS_VNEXT_ROLLOUT_FK_TOLERANCE_DOMAIN")
+    elif not math.isfinite(tolerance) or tolerance<=0:
+        raise ValueError("RSS_VNEXT_ROLLOUT_FK_TOLERANCE_DOMAIN")
     m=matrices.detach().float()
     x=source_pivots.detach().float()
     r,t=m[...,:3,:3],m[...,:3,3]
@@ -51,7 +79,7 @@ def qualified_rotation_pose_mask_v1(matrices,source_pivots,parents,*,tolerance):
     for j,p in enumerate(parents):
         if p>=0:
             error=torch.einsum("pab,b->pa",r[:,p]-r[:,j],x[j])+t[:,p]-t[:,j]
-            valid &= error.norm(dim=-1)<=tolerance
+            valid &= error.norm(dim=-1)<=(tolerance[j] if isinstance(tolerance,Tensor) else tolerance)
     return valid
 
 
@@ -94,7 +122,8 @@ def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,ro
             raise ValueError("RSS_VNEXT_ROLLOUT_ROLE_PIVOT_ADDRESS")
         roles=seq.pointer_b[0,idx]
         source_body_path_mask_v2(joint_parents=seq.pointer_a[0,idx],
-                                 joint_roles=roles,role_parents=role_parents)
+                                 joint_roles=roles,role_parents=role_parents,
+                                 allow_forest=config.root_policy=="NATIVE_FOREST_V1")
         xyz,_=axis_joint_rest_from_sequence_v1(seq,config)
         return idx,xyz,{int(role):i for i,role in enumerate(roles.tolist()) if role>=0}
     _,source_xyz,src=read(source)
@@ -116,9 +145,10 @@ def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,ro
     with torch.autocast(device_type=logits.device.type,enabled=False):
         target=source_xyz[si].detach().float()
         hard=student_xyz[ti].detach().float()
-        grid=torch.linspace(config.coord_min,config.coord_max,config.coord_bins,
-                            device=logits.device,dtype=torch.float32)
-        span=float(config.coord_max-config.coord_min)
+        grid=config.coordinate_grid(device=logits.device,dtype=torch.float32)
+        # Preserve canonical metric loss scale when the vocabulary grows.
+        # Tail range is not a change of physical units.
+        span=2. if config.coordinate_policy=="CORE_TAIL_V1" else float(config.coord_max-config.coord_min)
         # Expected metric distance, not distance to an expected coordinate:
         # two distant modes must not cancel to a seemingly correct pivot.
         distance=(grid[None,None,:]-target[...,None]).abs()/span

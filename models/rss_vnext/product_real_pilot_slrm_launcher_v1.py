@@ -260,6 +260,8 @@ def build_real_pilot_slrm_phase_v1(
         Mapping[str, Mapping[str, object]] | None = None,
     weights: RealSaSSLRMTrainingLossWeightsV1,
     lpips_loss_fn: Callable[[Tensor, Tensor], Tensor] | None = None,
+    native_axis_prefix_weight: float = 0.,
+    trusted_native_axis_prefix_registry: Mapping[str, Mapping[str, object]] | None = None,
 ) -> PreparedPilotSLRMPhaseV1:
     plan.validate()
     ledger.validate()
@@ -306,11 +308,25 @@ def build_real_pilot_slrm_phase_v1(
     # Real S-LRM C changes the SAME H(x), Geometry and Graphics that D/E
     # will inherit. B's SDXL UNet is a conditioning dependency, not a
     # transplant of unrelated diffusion weights into this student.
+    from .product_seeded_phase_ownership_v1 import NATIVE_PREFIX_OWNERS
+    from .native_axis_prefix_objective_v1 import ADMISSION as PREFIX_ADMISSION
+    if (type(native_axis_prefix_weight) not in (int,float)
+        or not math.isfinite(native_axis_prefix_weight) or native_axis_prefix_weight<0
+        or bool(trusted_native_axis_prefix_registry)!=(native_axis_prefix_weight>0)):
+        raise ValueError("RSS_VNEXT_PILOT_SLRM_NATIVE_PREFIX_POLICY")
+    prefix_enabled=native_axis_prefix_weight>0
+    if prefix_enabled and (
+        cohort.teacher_family_coverage_train.get("SOURCE_NATIVE_AXIS_PREFIX",0)!=cohort.train_assets
+        or any(not isinstance(row,Mapping) or row.get("admission_status")!=PREFIX_ADMISSION
+               for row in trusted_native_axis_prefix_registry.values())):
+        raise ValueError("RSS_VNEXT_PILOT_SLRM_NATIVE_PREFIX_COVERAGE")
+    trainable=_C_TRAINABLE+(NATIVE_PREFIX_OWNERS if prefix_enabled else ())
+    protected=tuple(p for p in _C_PROTECTED if not(prefix_enabled and p=="axis."))
     selected = []
     for name, param in model.named_parameters():
         allowed = (
-            name.startswith(_C_TRAINABLE)
-            and not name.startswith(_C_PROTECTED)
+            name.startswith(trainable)
+            and not name.startswith(protected)
         )
         param.requires_grad_(allowed)
         param.grad = None
@@ -324,7 +340,8 @@ def build_real_pilot_slrm_phase_v1(
     model.train()
     model.vision.eval()
     model.mira.eval()
-    model.axis.eval()
+    if not prefix_enabled:
+        model.axis.eval()
     optimizer = torch.optim.AdamW(
         selected, lr=float(plan.learning_rate),
         betas=(0.9, 0.999), weight_decay=0.01,
@@ -344,7 +361,9 @@ def build_real_pilot_slrm_phase_v1(
         lpips_loss_fn=lpips_loss_fn,
         clip_gradient_norm=plan.clip_gradient_norm,
         input_profile=REALSAS_SIX_VIEW_TRAINING_PROFILE,
-        required_gradient_prefixes=("iris.",),
+        required_gradient_prefixes=("iris.",)+(NATIVE_PREFIX_OWNERS if prefix_enabled else ()),
+        native_axis_prefix_weight=native_axis_prefix_weight,
+        trusted_native_axis_prefix_registry=trusted_native_axis_prefix_registry,
     )
     return PreparedPilotSLRMPhaseV1(
         trainer=_ProvenanceBoundSLRMTrainerV1(

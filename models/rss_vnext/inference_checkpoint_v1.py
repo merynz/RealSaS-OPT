@@ -103,7 +103,8 @@ def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
     missing={}
     yield dict(missing)
-    for added in ({"surface_material_opacity_enabled": False},
+    for added in ({"component_context_sequence_enabled": False},
+                  {"surface_material_opacity_enabled": False},
                   _MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
                   _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):

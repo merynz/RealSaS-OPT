@@ -354,3 +354,48 @@ def test_every_e_phase_protects_both_fsq_and_deployed_point_query_decoder():
     owner=ProductSeededPhaseOwnerPolicyV1.standard("FULL_SHARED_H_FINETUNE")
     with pytest.raises(ValueError,match="OWNER_POLICY_INVALID"):
         replace(owner,protected_prefixes=("vision.","mira.codec.")).validate()
+
+
+
+def test_first97_explicit_cohort_receipts_and_runner_population(tmp_path):
+    from models.rss_vnext.product_real_pilot_cohort_v1 import FIRST97_SCHEMA
+    assets,root=fixture_assets(tmp_path,n=97)
+    with pytest.raises(ValueError,match="300_TO_400"):
+        qualify_real_pilot_cohort_v1(assets)
+    with pytest.raises(ValueError,match="EXACTLY_97"):
+        qualify_real_pilot_cohort_v1(assets[:-1],schema=FIRST97_SCHEMA)
+    with pytest.raises(ValueError,match="SPLIT_REQUIRED_NONEMPTY"):
+        qualify_real_pilot_cohort_v1(tuple(replace(x,split="TRAIN") for x in assets),
+                                    schema=FIRST97_SCHEMA)
+    cohort=qualify_real_pilot_cohort_v1(assets,schema=FIRST97_SCHEMA)
+    verified=verify_pilot_source_evidence_v1(assets,root,cohort)
+    assert verified.schema==FIRST97_SCHEMA
+    assert verified.total_assets==97 and verified.source_evidence_bytes_verified
+    assert not verified.full_pilot_launch_qualified
+    assert empty_pilot_ledger_v1(verified).cohort_sha256==verified.cohort_sha256
+    with pytest.raises(ValueError,match="SOURCE_LICENSE_NATIVE"):
+        qualify_real_pilot_cohort_v1((replace(assets[0],noai_review="PENDING"),*assets[1:]),
+                                    schema=FIRST97_SCHEMA)
+    class Trainer:
+        dataset_manifest_sha256=verified.cohort_sha256
+        step=0
+        def assert_pilot_batch_source_asset_v1(self,batch,asset_sha):
+            assert batch==asset_sha
+        def train_step(self,batch):
+            self.step+=1
+            return type("Loss",(),{"total_loss":torch.tensor(1.)})()
+    trainer=Trainer()
+    source_index={a.source_id:a for a in assets}
+    a=assets[0]
+    batch=RealPilotTrainingEnvelopeV1(a.source_id,a.source_asset_sha256,a.source_asset_sha256)
+    with pytest.raises(ValueError,match="EXACTLY_97"):
+        run_source_qualified_pilot_updates_v1(trainer=trainer,staged_examples=[batch],
+            source_index={a.source_id:a},cohort=verified,max_steps=1)
+    assert trainer.step==0
+    result=run_source_qualified_pilot_updates_v1(trainer=trainer,staged_examples=[batch],
+        source_index=source_index,cohort=verified,max_steps=1)
+    assert trainer.step==1 and len(result)==1
+    path=root/a.source_id/"native.json"
+    path.write_bytes(b"{}")
+    with pytest.raises(ValueError,match="EVIDENCE_SHA_DRIFT"):
+        verify_pilot_source_evidence_v1(assets,root,cohort)

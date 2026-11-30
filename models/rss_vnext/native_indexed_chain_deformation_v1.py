@@ -13,18 +13,18 @@ from .animation_ready_mesh import posed_lbs_from_joint_matrices
 SCHEMA="RSSvNext.NativeIndexedChainDeformation.v1"
 
 
-def native_chain_groups_v1(parents:tuple[int,...],device)->Tensor:
+def native_chain_groups_v1(parents:tuple[int,...],device,*,allow_forest=False)->Tensor:
     if not parents or parents[0]!=-1 or any(
-        p<0 or p>=i for i,p in enumerate(parents) if i>0
+        p<(-1 if allow_forest else 0) or p>=i for i,p in enumerate(parents) if i>0
     ):
         raise ValueError("RSS_VNEXT_NATIVE_CHAIN_PARENT_DOMAIN")
     children=[0]*len(parents)
     for p in parents[1:]:
-        children[p]+=1
+        if p>=0:children[p]+=1
     groups=[0]
     next_id=1
     for p in parents[1:]:
-        if p==0 or children[p]!=1:
+        if p==-1 or parents[p]==-1 or children[p]!=1:
             groups.append(next_id)
             next_id+=1
         else:
@@ -32,12 +32,12 @@ def native_chain_groups_v1(parents:tuple[int,...],device)->Tensor:
     return torch.tensor(groups,device=device,dtype=torch.long)
 
 
-def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int)->Tensor:
+def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int,*,allow_forest=False)->Tensor:
     # Three random small axis-angle poses, deterministic CPU RNG for resume.
     # Axis-angle uses canonical bind basis, NOT source authored control frames.
     if type(seed) is not int or seed<0:
         raise ValueError("RSS_VNEXT_NATIVE_PROBE_SEED")
-    native_chain_groups_v1(parents,pivots.device)
+    native_chain_groups_v1(parents,pivots.device,allow_forest=allow_forest)
     if pivots.shape!=(len(parents),3) or not bool(torch.isfinite(pivots).all()):
         raise ValueError("RSS_VNEXT_NATIVE_PROBE_PIVOTS")
     with torch.no_grad(),torch.autocast(device_type=pivots.device.type,enabled=False):
@@ -69,10 +69,10 @@ def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int)->Te
 
 def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         tri:Tensor,bary:Tensor,mass:Tensor,dense:Tensor,skin:Tensor,
-        native_skin:Tensor,pivots:Tensor,parents:tuple[int,...],seed:int):
+        native_skin:Tensor,pivots:Tensor,parents:tuple[int,...],seed:int,allow_forest=False):
     """Chain KL at native barycentric addresses; LBS BEFORE interpolation."""
     with torch.autocast(device_type=xyz.device.type,enabled=False):
-        groups=native_chain_groups_v1(parents,xyz.device)
+        groups=native_chain_groups_v1(parents,xyz.device,allow_forest=allow_forest)
         j=len(groups)
         if (dense.shape!=skin.shape or skin.shape!=(1,xyz.shape[1],j)
             or native_skin.shape!=(xyz.shape[1],j)):
@@ -93,7 +93,7 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         # LBS after averaging skin/XYZ would be mathematically incorrect.
         ids,inverse=torch.unique(tri.reshape(-1),sorted=True,return_inverse=True)
         inverse=inverse.reshape_as(tri)
-        m=native_rotation_probes_v1(pivots,parents,seed)
+        m=native_rotation_probes_v1(pivots,parents,seed,allow_forest=allow_forest)
         x=xyz.detach().float()[:,ids]
         pred=posed_lbs_from_joint_matrices(x,skin[:,ids].float(),m)
         with torch.no_grad():

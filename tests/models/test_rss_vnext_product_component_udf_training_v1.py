@@ -26,8 +26,8 @@ from tests.models.test_rss_vnext_product_seeded_training_route_v1 import (
 )
 
 
-def _scenario_udf(monkeypatch):
-    net,batch,make_seeded,native,generated=_scenario(monkeypatch)
+def _scenario_udf(monkeypatch, **config_overrides):
+    net,batch,make_seeded,native,generated=_scenario(monkeypatch, **config_overrides)
     x=torch.tensor([
         [0.,0.,0.],[0.,.4,.3],[.3,-.2,0.],[.2,.2,.4],
     ],dtype=batch.rgba.dtype)
@@ -189,3 +189,104 @@ def test_joint_seeded_tessa_and_component_udf_both_get_gradient(monkeypatch):
     assert result.eligible_component_udf_source_components==2
     assert not torch.equal(before_t,net.tessa_seeded_head[-1].weight.detach())
     assert not torch.equal(before_c,net.component_udf.distance[0].weight.detach())
+
+
+def test_sparse_context_uses_real_structural_optimizer_and_checkpoint(monkeypatch,tmp_path):
+    from models.rss_vnext.sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1,SCHEMA
+    from models.rss_vnext.training_engine import architecture_digest
+    net,batch,make,*_=_scenario_udf(monkeypatch,
+        component_signed_field_enabled=True,component_context_sequence_enabled=True)
+    dense=batch.component_udf_source_teacher
+    n=65
+    sr=torch.arange(n).repeat_interleave(2)
+    qr=torch.tensor([0,1]).repeat(n)
+    u=torch.linspace(.01,.9,len(sr))
+    k=torch.full((n,),-1,dtype=torch.long);k[0]=KIND_CLOSED;k[1]=KIND_OPEN
+    sm=sr==0
+    s=torch.zeros_like(u);s[0]=-u[0];s[1]=u[1]
+    teacher=SparseScopeFieldTeacherV1(dense.original_query_xyz,torch.arange(n),k,qr,sr,u,s,sm,True,"sparse")
+    row=dict(schema=SCHEMA,admission_status="QUALIFIED_SPARSE_GEOMETRIC_SCOPE_FIELDS",
+        dataset_manifest_sha256="f"*64,source_asset_sha256=dense.source_asset_sha256,
+        source_qualification_key=batch.source_qualification_key,
+        source_binding_sha256=batch.product_source_binding_sha256,
+        generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+        observed_rgba_sha256=source_surface_tensor_sha256(batch.rgba),
+        coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",independently_complete_inventory=True,
+        source_rights_independently_verified=True,canonical_frame_independently_verified=True,
+        geometric_scope_addresses_independently_verified=True,exact_udf_independently_verified=True,
+        known_domain_labels_independently_verified=True,signed_distance_independently_verified=True,
+        native_shell_bijection_required=False,source_geometry_as_encoder_input=False,
+        tensor_sha256={k:source_surface_tensor_sha256(v) for k,v in teacher.tensor_fields().items()})
+    sparse=replace(batch,component_udf_source_teacher=None,sparse_scope_source_teacher=teacher)
+    policy=dict(component_context_step_budget=80,component_context_match_pair_budget=100000)
+    trainer=make(reg={"sparse":row},extra=policy)
+    before=net.component_udf.context_sequence.recurrent.weight_hh.detach().clone()
+    semantic=net.semantic_structure.learned_region_queries.detach().clone()
+    with pytest.raises(ValueError,match="CONTEXT_BATCH_POLICY"):
+        trainer.objective(batch)
+    result=trainer.train_step(sparse)
+    assert trainer.global_step==1 and result.eligible_component_udf_source_components==n
+    assert "existence" in result.component_udf_loss_parts
+    assert "COMPONENT_CONTEXT_SEQUENCE" in result.measured_gradient_owners
+    assert "REGION_STRUCTURE" not in result.measured_gradient_owners
+    assert not torch.equal(before,net.component_udf.context_sequence.recurrent.weight_hh)
+    assert torch.equal(semantic,net.semantic_structure.learned_region_queries)
+    where=tmp_path/"sparse.pt"
+    trainer.save_checkpoint(where,sampler_cursor=9)
+    assert trainer.load_checkpoint(where)==9
+    assert architecture_digest(net.cfg)!=architecture_digest(replace(net.cfg,component_context_sequence_enabled=False))
+
+
+def test_sparse_context_e1_partial_inventory_updates_without_mstar(monkeypatch):
+    from models.rss_vnext.sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1,SCHEMA
+    from models.rss_vnext.product_multitask_curriculum_v1 import ProductSeededCurriculumV1
+    from models.rss_vnext.product_seeded_phase_ownership_v1 import ProductSeededPhaseOwnerPolicyV1
+    net,batch,_,native,generated=_scenario(monkeypatch,component_signed_field_enabled=True,
+                                          component_context_sequence_enabled=True)
+    q=batch.seeded_tessa_source_teacher.source_xyz
+    n=65
+    sr=torch.arange(n)
+    qr=torch.arange(n)%len(q)
+    u=torch.linspace(.01,.3,n)
+    teacher=SparseScopeFieldTeacherV1(q,torch.arange(n),torch.full((n,),-1,dtype=torch.long),
+        qr,sr,u,torch.zeros_like(u),torch.zeros(n,dtype=torch.bool),False,"sparse")
+    digest=source_surface_tensor_sha256
+    row=dict(schema=SCHEMA,admission_status="QUALIFIED_SPARSE_GEOMETRIC_SCOPE_FIELDS",
+        dataset_manifest_sha256="f"*64,source_asset_sha256=batch.seeded_tessa_source_teacher.source_asset_sha256,
+        source_qualification_key=batch.source_qualification_key,
+        source_binding_sha256=batch.product_source_binding_sha256,
+        generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+        observed_rgba_sha256=digest(batch.rgba),coordinate_system="IRIS_NORMALIZED_SOURCE_XYZ",
+        independently_complete_inventory=False,source_rights_independently_verified=True,
+        canonical_frame_independently_verified=True,geometric_scope_addresses_independently_verified=True,
+        exact_udf_independently_verified=True,known_domain_labels_independently_verified=False,
+        signed_distance_independently_verified=False,native_shell_bijection_required=False,
+        source_geometry_as_encoder_input=False,native_component_inventory_sha256="5"*64,
+        tensor_sha256={k:digest(v) for k,v in teacher.tensor_fields().items()})
+    key=batch.seeded_tessa_source_teacher.source_qualification_key
+    native[key].update(source_geometry_contract="INDEPENDENT_INDEXED_COMPONENT_FIELDS_V1",
+        source_native_component_inventory_sha256="5"*64,
+        source_native_scope_ids_sha256=digest(teacher.scope_ids))
+    batch=replace(batch,flexicubes_layer=None,flexicubes_signed_source_admission_key="",
+                  sparse_scope_source_teacher=teacher)
+    owner=ProductSeededPhaseOwnerPolicyV1.standard("MSTAR_GEOMETRY_BOOTSTRAP")
+    owner.activate_before_optimizer_v1(net)
+    trainer=RSSvNextStructuralTrainer(net,torch.optim.AdamW(
+        (p for p in net.parameters() if p.requires_grad),lr=1.e-3),
+        dataset_manifest_sha256="f"*64,training_profile="PRODUCT_SEEDED_IRIS_TESSA_V1",
+        scene_conditioning_policy="PRODUCT_GENERATED_SIX_VIEW",
+        seeded_tessa_weights=replace(SeededTESSALossWeightsV1(),boundary=0.),
+        trusted_seeded_tessa_registry=native,trusted_generated_conditioning_registry=generated,
+        product_curriculum=ProductSeededCurriculumV1(owner.stage),product_seeded_owner_policy=owner,
+        component_udf_weight=.8,trusted_component_udf_registry={"sparse":row},
+        component_context_step_budget=80,component_context_match_pair_budget=100000)
+    before=net.component_udf.context_sequence.recurrent.weight_hh.detach().clone()
+    def forbidden(*args,**kwargs):
+        raise AssertionError("incomplete scope inventory cannot enter Mstar")
+    monkeypatch.setattr(net,"build_seeded_mechanics_candidate_v1",forbidden)
+    result=trainer.train_step(batch)
+    assert trainer.global_step==1 and result.seeded_tessa_loss is None
+    assert result.component_recovery_reason=="RSS_VNEXT_SPARSE_SCOPE_INCOMPLETE_MSTAR_HOLD"
+    assert result.eligible_component_udf_source_components==65
+    assert "existence" in result.component_udf_loss_parts
+    assert not torch.equal(before,net.component_udf.context_sequence.recurrent.weight_hh)

@@ -13,6 +13,9 @@ except ModuleNotFoundError as e:
 
 @pytest.fixture
 def fixture(tmp_path, monkeypatch):
+    # Only this synthetic fixture executes the private worker in CI.
+    # Production entrypoints retain their fail-closed Actions guard.
+    monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
     rows=[dict(scope=f's{i:03d}',source_id=f'source{min(i,96)}',archive_sha256='a'*64,native_receipt_sha256='b'*64) for i in range(98)]
     manifest=tmp_path/'MANIFEST.json'; w.write(manifest,dict(rows=rows,expected_actors=98,expected_sources=97))
     native=tmp_path/'native'; base=tmp_path/'baseline'; rec=tmp_path/'recovery'; out=tmp_path/'output'
@@ -57,3 +60,11 @@ def test_partial_material_not_complete(fixture, monkeypatch):
 def test_unknown_scope(fixture):
     args,_=fixture
     with pytest.raises(ValueError,match='UNKNOWN_SCOPE'): w.run(*args,scopes=['missing'])
+
+
+def test_private_worker_rejects_ci(fixture, monkeypatch):
+    args,calls=fixture
+    monkeypatch.setenv('GITHUB_ACTIONS','true')
+    with pytest.raises(ValueError,match='PRIVATE_WORKER_ONLY'):
+        w.run(*args,scopes=['s000'])
+    assert not calls and not args[-1].exists()

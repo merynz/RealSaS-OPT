@@ -55,3 +55,42 @@ def test_binding_and_product_conditioning_firewall(tmp_path):
         bind_native_stage_b_v1(**(args|{"trusted_source_registry":{"q":row|{"time_ids_sha256":"0"*64}}}))
     with pytest.raises(ValueError,match="APPEARANCE_FAMILY_HOLD"):
         bind_native_stage_b_v1(**(args|{"trusted_source_registry":{"q":row|{"appearance_target_domain":"BEAUTY"}}}))
+
+
+def test_read_qualified_pose_pair_and_reject_drift(tmp_path):
+    from models.rss_vnext.product_native_stageab_batch_binding_v1 import read_materialized_stage_a_v1,A
+    from models.rss_vnext.realsas_stageab_source_court_v2 import source_tensor_bytes_sha256_v2 as td
+    shape=(1,2,4,1024,1024)
+    src=np.zeros(shape,np.uint8);dst=np.zeros(shape,np.uint8)
+    src[:,:,3,100:200,100:200]=255;dst[:,:,3,200:300,200:300]=255
+    mask=np.ones((1,2,1,1024,1024),bool);mask[:,:,0,0,0]=False
+    p=tmp_path/"STAGE_A_POSED_CANDIDATE.npz"
+    np.savez_compressed(p,original_rgba_u8=src,target_canonical_rgba_u8=dst,target_numeric_candidate_mask=mask,trainer_mask=np.zeros_like(mask))
+    m=tmp_path/"MASK.npy";np.save(m,mask)
+    digest=lambda p:sha256(p.read_bytes()).hexdigest()
+    common=dict(scope="fixture",source_asset_sha256="a"*64,native_receipt_sha256="b"*64,canonical_frame_sha256="c"*64,
+        stage_b_report_sha256="d"*64,clip_sha256="1"*64,clip_times_sha256="2"*64,clip=0,chunk=40,row=0,
+        appearance_input_domain="FLAT_UNLIT",appearance_target_domain="FLAT_UNLIT")
+    report=dict(**common,schema="BUSTED.First97StageAPosedRenderCandidate.v1",manifest_sha256="3"*64,artifact_sha256=digest(p),
+        max_pose_displacement=.1,teacher_admission=False,model_batch_bound=False,training_started=False,
+        original_camera_conditioned=False,original_pose_conditioned=False)
+    rp=tmp_path/"REPORT.json";rp.write_text(json.dumps(report))
+    row=dict(**common,stage=A,dataset_manifest_sha256="4"*64,native_manifest_sha256="3"*64,
+        appearance_family_independently_verified=True,appearance_family_receipt_sha256=digest(rp),
+        native_render_artifact_sha256=digest(p),qualified_pixel_mask_sha256=digest(m),
+        original_pose_pair_independently_verified=True,canonical_pose_independently_verified=True,
+        canonical_frame_independently_verified=True,source_rights_independently_verified=True,
+        original_two_rgba_sha256=td(torch.from_numpy(src).float()/255),
+        target_canonical_rgba_sha256=td(torch.from_numpy(dst).float()/255),
+        target_valid_sha256=td(torch.from_numpy(mask).float()))
+    args=dict(directory=tmp_path,reviewed_mask_path=m,qualification_key="q",dataset_manifest_sha256="4"*64,
+        trusted_source_registry={"q":row})
+    x,y,v=read_materialized_stage_a_v1(**args)
+    assert not torch.equal(x,y) and v.sum()==2*1024*1024-2
+    with pytest.raises(ValueError,match="ORIGINAL_POSE_PAIR"):
+        read_materialized_stage_a_v1(**(args|{"trusted_source_registry":{"q":row|{"original_pose_pair_independently_verified":False}}}))
+    with pytest.raises(ValueError,match="POSE_REPORT_IDENTITY"):
+        read_materialized_stage_a_v1(**(args|{"trusted_source_registry":{"q":row|{"clip":1}}}))
+    np.save(m,np.ones_like(mask))
+    with pytest.raises(ValueError,match="ARTIFACT_HASH"):
+        read_materialized_stage_a_v1(**args)

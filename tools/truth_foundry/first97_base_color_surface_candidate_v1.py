@@ -45,7 +45,7 @@ def select_queries(xyz, rgb, face, budget):
     return selected, dict(exact_conflicting_groups=int(conflict.sum()), exact_conflicting_hits=int(counts[conflict].sum()), unique_compatible_points=len(keep))
 
 
-def bind(manifest, native, summary, frame_dir, surface_dir, replays, scope, budget=65536):
+def bind(manifest, native, summary, frame_dir, surface_dir, replays, scope, budget=65536, *, recovery_summary=None):
     need(type(budget) is int and 1 <= budget <= 65536, 'BUDGET')
     m = json.loads(manifest.read_text())
     rows = [r for r in m['rows'] if r['scope'] == scope]
@@ -56,11 +56,30 @@ def bind(manifest, native, summary, frame_dir, surface_dir, replays, scope, budg
     need(sm['schema'] == 'BUSTED.First97NativeTeacherFactory.v1' and sm['teacher_admission'] is False, 'FACTORY_SUMMARY')
     sr = [r for r in sm['rows'] if r['scope'] == scope]
     need(len(sr) == 1 and sr[0]['source_id'] == row['source_id'], 'FACTORY_SCOPE')
-    reports = {}
+    reports = {}; family_origins = {}; report_hashes = {}
+    recovery = None
+    if recovery_summary is not None:
+        recovery = json.loads(recovery_summary.read_text())
+        need(recovery['schema'] == 'BUSTED.First97NativeTeacherHoldRecovery.v1' and recovery['baseline_summary_sha256'] == sha(summary) and recovery['baseline_untouched'] is True and recovery['teacher_admission'] is False and recovery['model_batch_bound'] is False, 'RECOVERY_SUMMARY')
     for family, folder in [('frame', frame_dir), ('surface', surface_dir)]:
         meta = sr[0]['families'][family]
-        need(meta['state'] == 'NUMERIC_CANDIDATE', 'FAMILY_HOLD:' + family)
+        if meta['state'] == 'NUMERIC_CANDIDATE':
+            origin = 'baseline'
+            receipt = json.loads((folder/'FACTORY_RECEIPT.json').read_text())
+            need(receipt['family'] == family and receipt['state'] == 'NUMERIC_CANDIDATE' and receipt['identity']['source_asset_sha256'] == nr['source_sha256'], 'BASELINE_RECEIPT')
+        else:
+            need(meta['state'] == 'HOLD' and recovery is not None, 'FAMILY_HOLD:' + family)
+            recovered = [x for x in recovery['rows'] if x['scope'] == scope and x['family'] == family]
+            need(len(recovered) == 1 and recovered[0]['baseline_reason'] == meta['reason'] and recovered[0]['state'] == 'NUMERIC_CANDIDATE', 'RECOVERY_ROW')
+            meta = recovered[0]; origin = 'recovery'
+            receipt = json.loads((folder/'RECOVERY_RECEIPT.json').read_text())
+            identity = receipt['identity']
+            need(identity['scope'] == scope and identity['family'] == family and identity['baseline_summary_sha256'] == sha(summary), 'RECOVERY_RECEIPT')
+        need(receipt['teacher_admission'] is False and receipt['identity']['native_receipt_sha256'] == row['native_receipt_sha256'] and receipt['files']['REPORT.json'] == meta['report_sha256'], 'FAMILY_RECEIPT')
         r = read(folder/'REPORT.json', meta['report_sha256'])
+        if family == 'surface':
+            need(receipt['files']['NATIVE_SURFACE_TARGETS.npz'] == r['targets_sha256'], 'SURFACE_RECEIPT')
+        family_origins[family] = origin; report_hashes[family] = meta['report_sha256']
         need(r['native_receipt_sha256'] == row['native_receipt_sha256'] and r['source_asset_sha256'] == nr['source_sha256'] and r['teacher_admission'] is False and r['model_batch_bound'] is False, 'FAMILY_IDENTITY')
         reports[family] = r
     fr, sf = reports['frame'], reports['surface']
@@ -100,15 +119,15 @@ def bind(manifest, native, summary, frame_dir, surface_dir, replays, scope, budg
     out = {k:v[ix][None] for k,v in a.items()}
     out['numeric_candidate_mask'] = np.ones((1,len(ix)), bool)
     out['trainer_mask'] = np.zeros((1,len(ix)), bool)
-    return out, dict(schema='BUSTED.First97BaseColorSurfaceCandidate.v1', scope=scope, source_id=row['source_id'], source_asset_sha256=nr['source_sha256'], native_receipt_sha256=row['native_receipt_sha256'], manifest_sha256=sha(manifest), factory_summary_sha256=sha(summary), frame_report_sha256=sr[0]['families']['frame']['report_sha256'], surface_report_sha256=sr[0]['families']['surface']['report_sha256'], canonical_frame_sha256=digest, input_views=sources, selected_surface_faces=len(face_ids), observed_faces=int(len(np.unique(a['native_face']))), sampled_faces=int(len(np.unique(out['native_face']))), query_count=len(ix), input_queries=len(a['native_face']), vertex_transport_max_abs=err, **stats, coordinate_authority='NUMERIC_DISPLAY_FRAME_CANDIDATE', near_surface_compatibility_verified=False, teacher_admission=False, model_batch_bound=False, training_started=False)
+    return out, dict(schema='BUSTED.First97BaseColorSurfaceCandidate.v1', scope=scope, source_id=row['source_id'], source_asset_sha256=nr['source_sha256'], native_receipt_sha256=row['native_receipt_sha256'], manifest_sha256=sha(manifest), factory_summary_sha256=sha(summary), frame_report_sha256=report_hashes['frame'], surface_report_sha256=report_hashes['surface'], family_origins=family_origins, recovery_summary_sha256=sha(recovery_summary) if recovery_summary is not None else None, canonical_frame_sha256=digest, input_views=sources, selected_surface_faces=len(face_ids), observed_faces=int(len(np.unique(a['native_face']))), sampled_faces=int(len(np.unique(out['native_face']))), query_count=len(ix), input_queries=len(a['native_face']), vertex_transport_max_abs=err, **stats, coordinate_authority='NUMERIC_DISPLAY_FRAME_CANDIDATE', near_surface_compatibility_verified=False, teacher_admission=False, model_batch_bound=False, training_started=False)
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('manifest','native','summary','frame-dir','surface-dir','output'):
         p.add_argument('--'+name,type=Path,required=True)
-    p.add_argument('--scope',required=True); p.add_argument('--replay',nargs=2,action='append',required=True,metavar=('DIR','REPORT_SHA256')); p.add_argument('--budget',type=int,default=65536)
-    a=p.parse_args(); out,r=bind(a.manifest,a.native,a.summary,a.frame_dir,a.surface_dir,[(Path(d),h) for d,h in a.replay],a.scope,a.budget)
+    p.add_argument('--recovery-summary',type=Path); p.add_argument('--scope',required=True); p.add_argument('--replay',nargs=2,action='append',required=True,metavar=('DIR','REPORT_SHA256')); p.add_argument('--budget',type=int,default=65536)
+    a=p.parse_args(); out,r=bind(a.manifest,a.native,a.summary,a.frame_dir,a.surface_dir,[(Path(d),h) for d,h in a.replay],a.scope,a.budget,recovery_summary=a.recovery_summary)
     a.output.mkdir(parents=True,exist_ok=False); artifact=a.output/'BASE_COLOR_SURFACE_CANDIDATE.npz'; np.savez_compressed(artifact,**out); r['artifact_sha256']=sha(artifact)
     (a.output/'REPORT.json').write_text(json.dumps(r,indent=2,allow_nan=False)+'\n'); print(json.dumps(r,indent=2))
 

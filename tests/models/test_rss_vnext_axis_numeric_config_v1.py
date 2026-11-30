@@ -53,3 +53,25 @@ def test_native_forest_opt_in_requires_dynamic_graph_and_dense_capacity():
     assert cfg.axis_config().root_policy=="SINGLE_ROOT_V6"
     with pytest.raises(ValueError,match="FOREST_REQUIRES_DYNAMIC_ROLE_GRAPH"):
         replace(RSSvNextConfig.tiny_for_test(),axis_root_policy="NATIVE_FOREST_V1").validate()
+
+
+def test_refined_product_config_checkpoint_identity_and_capacity():
+    from models.rss_vnext.training_engine import architecture_digest
+    from models.axis.rig_program_model_v6 import AXISRigProgramModelV6
+    base=RSSvNextConfig.for_busted_product_v2()
+    cfg=replace(base,axis_coordinate_policy="CORE_TAIL_REFINED_V1",
+        axis_root_policy="NATIVE_FOREST_V1").with_dense_auxiliary_capacity(joint_count=1207)
+    cfg.validate()
+    assert _load_config(asdict(cfg))==cfg
+    assert architecture_digest(cfg)!=architecture_digest(base)
+    a=cfg.axis_config()
+    assert a.coordinate_policy=="CORE_TAIL_REFINED_V1"
+    assert a.max_pointer_entities>=1207
+    assert a.max_sequence_length>=7754
+    assert (a.coord_bins,a.coord_min,a.coord_max)==(1024,-256.,256.)
+    # Construct a lightweight instance using the same policy/registration ABI.
+    tiny=replace(RSSvNextConfig.tiny_for_test(),axis_coordinate_policy="CORE_TAIL_REFINED_V1")
+    model=AXISRigProgramModelV6(tiny.axis_config())
+    assert model.coordinate_refinement is not None
+    assert any(k.startswith("coordinate_refinement.") for k in model.state_dict())
+    assert _load_config(asdict(tiny))==tiny

@@ -94,7 +94,8 @@ def qualification_state_v1(row):
     return "REVIEW_REQUIRED"
 
 
-def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None,axis_policy=None):
+def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None,axis_policy=None,restored_root=None,restored_families=None):
+    restored_families=restored_families or {}
     row=dict(scope=i["scope"],record_id=i["record_id"],source_id=i["source_id"],
         native_receipt_sha256=i["native_receipt_sha256"],source_asset_sha256=i["source_asset_sha256"],
         license_receipt_sha256=i["license_receipt_sha256"],families={},teacher_admission=False)
@@ -130,7 +131,17 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None,
         row[stage+"_replay_receipt_sha256"]=entry["sha256"]
     for family in FAMILIES:
         try:
-            report,arrays,h=verify_family_v1(inventory,i,family,baseline,recovery)
+            restored=restored_families.get(family)
+            if restored is None:
+                report,arrays,h=verify_family_v1(inventory,i,family,baseline,recovery)
+            else:
+                original=i["families"][family]
+                need(original["origin"]=="baseline" and restored_root is not None
+                     and restored["original_report_sha256"]==original["report_sha256"]
+                     and restored["state"]=="RESTORED_NUMERIC_CANDIDATE","QUALIFICATION_RESTORE_LINEAGE")
+                substituted={**i,"families":{**i["families"],family:{**original,"report_sha256":restored["report_sha256"]}}}
+                report,arrays,h=verify_family_v1(inventory,substituted,family,restored_root,recovery)
+                need(h==restored["receipt_sha256"],"QUALIFICATION_RESTORE_RECEIPT_DRIFT")
             candidate_state=i["families"][family]["state"]
             if family=="rig" and candidate_state=="NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE":
                 need(arrays is None and report.get("reason")==candidate_state,
@@ -161,7 +172,8 @@ def inspect_v1(u,i,inventory,baseline,recovery,allowed_roots,*,native_root=None,
     if native_root is not None and all(x["state"] in ("NUMERIC_BYTES_AND_FRAME_VERIFIED","NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE") for x in row["families"].values()):
         from .independent_native_rig_surface_replay_v1 import replay_native_archive_v1
         def family_path(name):
-            return Path(baseline if i["families"][name]["origin"]=="baseline" else recovery)/name/i["scope"]
+            root=restored_root if name in restored_families else baseline if i["families"][name]["origin"]=="baseline" else recovery
+            return Path(root)/name/i["scope"]
         rig=None if i["families"]["rig"]["state"]=="NOT_APPLICABLE_NO_NATIVE_SKIN_PALETTE" else family_path("rig")
         try:
             replay=replay_native_archive_v1(Path(native_root)/i["scope"],rig,family_path("surface"))

@@ -120,10 +120,64 @@ def restore_v1(plan_path,inventory_path,worklist_path,native_root,baseline,recov
         rows.append(r);publish();print(json.dumps(r,sort_keys=True),flush=True)
     return publish()
 
+
+def requalify_restored_v1(*,inventory_path,worklist_path,union_path,native_root,baseline,recovery,restored_root,allowed_roots):
+    """Reinspect only the restored actors. Prior PASS rows remain pinned evidence."""
+    from .first97_qualification_worklist_v1 import inspect_v1,join_inventory_v1,SCHEMA as WORKLIST_SCHEMA
+    from collections import defaultdict
+    inv=json.loads(Path(inventory_path).read_text());prior=json.loads(Path(worklist_path).read_text())
+    union=json.loads(Path(union_path).read_text())
+    root=Path(restored_root).resolve()
+    restore_path=root/"SUMMARY.json";restore=json.loads(restore_path.read_text())
+    ih,wh,uh=map(sha,(inventory_path,worklist_path,union_path))
+    need(restore["schema"]==SCHEMA and restore["inventory_sha256"]==ih and restore["worklist_sha256"]==wh
+         and prior["inventory_sha256"]==ih and prior["union_manifest_sha256"]==uh
+         and restore["teacher_admission"] is False and prior["teacher_admission"] is False,
+         "RESTORE_REQUALIFY_LINEAGE")
+    expected={(a["scope"],f) for a,f in select_missing_v1(inv,prior)}
+    rr={(r["scope"],r["family"]):r for r in restore["rows"]}
+    need(set(rr)==expected and len(rr)==len(restore["rows"])
+         and restore["processed_families"]==len(expected),"RESTORE_REQUALIFY_COVERAGE")
+    pairs=list(join_inventory_v1(union,inv))
+    old={r["scope"]:r for r in prior["rows"]};targets={s for s,f in expected}
+    by=defaultdict(dict)
+    for (scope,family),r in rr.items():
+        if r["state"]=="RESTORED_NUMERIC_CANDIDATE":
+            saved=json.loads((root/family/scope/"FACTORY_RECEIPT.json").read_text())
+            need(saved["identity"]["policy"]==restore["policy"] and
+                 saved["files"]["REPORT.json"]==r["report_sha256"],"RESTORE_REQUALIFY_PROVENANCE")
+            by[scope][family]=r
+    rows=[];allowed=[Path(p).resolve() for p in allowed_roots]
+    for u,i in pairs:
+        scope=i["scope"]
+        if scope not in targets:
+            rows.append(old[scope]);continue
+        print("REQUALIFY_RESTORED",scope,flush=True)
+        try:
+            row=inspect_v1(u,i,inv,baseline,recovery,allowed,native_root=native_root,
+                axis_policy=prior["axis_policy"],restored_root=root,restored_families=by[scope])
+        except (OSError,ValueError,KeyError,TypeError,IndexError) as exc:
+            row=dict(scope=scope,state="HOLD",reason=str(exc),teacher_admission=False)
+        rows.append(row)
+        _atomic_json(root/"REQUALIFIED_PROGRESS.json",dict(processed=len(rows),rows=rows,teacher_admission=False))
+    final=dict(schema=WORKLIST_SCHEMA,union_manifest_sha256=uh,inventory_sha256=ih,
+        prior_worklist_sha256=wh,restore_summary_sha256=sha(restore_path),axis_policy=prior["axis_policy"],
+        expected_actors=98,visited_actors=len(rows),states=dict(Counter(r["state"] for r in rows)),
+        teacher_admission=False,model_batch_bound=False,training_started=False,rows=rows)
+    _atomic_json(root/"REQUALIFIED_WORKLIST.json",final)
+    return final
+
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for n in ("plan","inventory","worklist","native-root","baseline","recovery","out"):
         p.add_argument("--"+n,required=True)
+    p.add_argument("--union")
+    p.add_argument("--allowed-root",action="append",default=[])
     a=p.parse_args()
     result=restore_v1(a.plan,a.inventory,a.worklist,a.native_root,a.baseline,a.recovery,a.out)
     print(json.dumps({k:v for k,v in result.items() if k!="rows"},indent=2))
+    if a.union:
+        need(bool(a.allowed_root),"RESTORE_REQUALIFY_ALLOWED_ROOTS")
+        final=requalify_restored_v1(inventory_path=a.inventory,worklist_path=a.worklist,union_path=a.union,
+            native_root=a.native_root,baseline=a.baseline,recovery=a.recovery,restored_root=a.out,allowed_roots=a.allowed_root)
+        print("REQUALIFIED",json.dumps(final["states"],sort_keys=True),flush=True)

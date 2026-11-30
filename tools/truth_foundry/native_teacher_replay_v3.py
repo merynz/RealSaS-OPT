@@ -49,8 +49,23 @@ def replay(root):
     if policy_layout == 'FLAT_FACE':
         need(np.array_equal(p['native_face_ids'],ids) and np.array_equal(p['triangles'],f) and
              np.array_equal(p['slr_candidate'],g['slr_candidate']), 'NATIVE_REPLAY_POLICY')
+    elif 'primitive_index' in p and 'native_face_index' in p:
+        # Historical compact flat policy addresses are (primitive ordinal,
+        # primitive-local face index), not global native IDs.
+        policy_layout = 'COMPACT_FLAT_PRIMITIVE_ADDRESS'
+        need('triangles' not in p and np.array_equal(ids,np.arange(len(f)))
+             and all(k in p and k in g and np.array_equal(p[k],g[k])
+                     for k in ('slr_candidate','scope_candidate','domain_candidate'))
+             and p['slr_candidate_valid'].dtype==np.bool_
+             and np.array_equal(p['slr_candidate_valid'],p['slr_candidate']>=0)
+             and p['trainer_mask'].dtype==np.bool_
+             and p['trainer_mask'].shape==(len(f),) and not p['trainer_mask'].any()
+             and all(p[k].shape==(len(f),) and p[k].dtype.kind in 'iu'
+                     for k in ('primitive_index','native_face_index')),
+             'NATIVE_REPLAY_COMPACT_POLICY_DRIFT')
     else:
-        need(not any(k in p for k in ('triangles','slr_candidate')),'NATIVE_REPLAY_MIXED_POLICY')
+        need(not any(k in p for k in ('triangles','slr_candidate','primitive_index','native_face_index')),
+             'NATIVE_REPLAY_MIXED_POLICY')
     selected = g['selected_face_ids']
     need(selected.ndim == 1 and len(np.unique(selected)) == len(selected) == r['selected_faces'] and
          np.isin(selected,ids).all(), 'NATIVE_REPLAY_SCOPE')
@@ -77,7 +92,7 @@ def replay(root):
     weights = [None]*len(v)
     seen = np.zeros(len(v),bool)
     face_seen = np.zeros(len(f),bool)
-    for a in json.loads((root/INPUTS[2]).read_text()):
+    for primitive_ordinal,a in enumerate(json.loads((root/INPUTS[2]).read_text())):
         start,count,fs,fc = (a[k] for k in ('vertex_start','vertex_count','face_start','face_count'))
         sl = slice(start,start+count); fl = slice(fs,fs+fc)
         need(start >= 0 and count >= 0 and start+count <= len(v) and fs >= 0 and fc >= 0 and
@@ -91,6 +106,10 @@ def replay(root):
             mask=p[prefix+'_trainer_mask']
             need(mask.shape==(fc,) and mask.dtype==np.bool_ and not mask.any(),
                  'NATIVE_REPLAY_PRIMITIVE_POLICY_AUTHORITY')
+        if policy_layout == 'COMPACT_FLAT_PRIMITIVE_ADDRESS':
+            need(np.array_equal(p['primitive_index'][fl],np.full(fc,primitive_ordinal))
+                 and np.array_equal(p['native_face_index'][fl],np.arange(fc)),
+                 'NATIVE_REPLAY_COMPACT_FACE_ADDRESS_DRIFT')
         if a.get('skin') in (None,-1):
             continue
         prefix = a['prefix']

@@ -141,10 +141,22 @@ def measure_native_rig_v1(*,node_ids,parent_ids,local,world,source_to_canonical,
     quant[inrange]=np.rint((xyz[inrange]-coord_min)/(coord_max-coord_min)*(coord_bins-1)).astype(np.int64)
     role=np.full(len(ordered),-1,np.int64)
     anchors={}
+    anchor_abstentions=[]
+    seen_roles=set()
     for a in anchor_decisions:
-        name=a["role"];node=int(a["node"])
-        need(name not in anchors and name in role_names and node in address
-             and role[address[node]]<0 and a["ancestry_evidence_pass"] is True,"NATIVE_RIG_ANCHOR_REVIEW")
+        name=a["role"]
+        need(name in role_names and name not in seen_roles
+             and type(a["ancestry_evidence_pass"]) is bool,"NATIVE_RIG_ANCHOR_REVIEW")
+        seen_roles.add(name)
+        if a["ancestry_evidence_pass"] is False:
+            # Explicit historical rejection is not a missing numeric rig.
+            # Preserve the decision byte-for-byte in the report; never use
+            # its address as a positive role or as a negative role label.
+            anchor_abstentions.append(a)
+            continue
+        need(type(a["node"]) is int and a["node"] in address
+             and role[address[a["node"]]]<0,"NATIVE_RIG_ANCHOR_REVIEW")
+        node=a["node"]
         anchors[name]=node;role[address[node]]=role_names.index(name)
     role_errors=[]
     for i,name in enumerate(role_names):
@@ -167,7 +179,7 @@ def measure_native_rig_v1(*,node_ids,parent_ids,local,world,source_to_canonical,
         joint_role_anchor_candidate=role,joint_role_teacher_mask=np.zeros(len(role),bool))
     report=dict(schema=SCHEMA,joint_count=len(ordered),root_count=roots,
         world_matrix_replay_max_abs=error,anchor_candidates=len(anchors),
-        anchor_ancestry_holds=role_errors,
+        anchor_ancestry_holds=role_errors,source_anchor_abstentions=anchor_abstentions,
         outside_coordinate_domain=[int(ordered[i]) for i in np.flatnonzero(~inrange)],
         nonuniform_affine_nodes=[int(ordered[i]) for i in np.flatnonzero(ratio>1.00001)],
         improper_or_singular_frames=[int(ordered[i]) for i in np.flatnonzero(~proper)],

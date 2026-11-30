@@ -502,8 +502,13 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
     from dataclasses import asdict
+    fields = asdict(cfg)
+    # Disabled optional projection has no parameters or execution difference.
+    # Preserve the old structural/SLRM architecture identity in that case.
+    if fields.get("surface_base_color_enabled") is False:
+        fields.pop("surface_base_color_enabled")
     value = json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"),
+        fields, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf8")
     return hashlib.sha256(value).hexdigest()

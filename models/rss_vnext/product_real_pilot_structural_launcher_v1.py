@@ -335,9 +335,17 @@ def build_real_pilot_structural_e_phase_v1(
         if any(k.endswith((":native_independent_d",":native_independent_partial")) for k in registry):
             raise ValueError("RSS_VNEXT_PILOT_NATIVE_MIRA_RESERVED_REGISTRY_KEYS")
         configured["trusted_native_skin_registry"]={**registry,**rows,**partial_rows}
+    from .surface_base_color_phase_v1 import BaseColorPhaseV1
+    appearance=BaseColorPhaseV1(stage="E_STRUCTURAL",manifest_sha256=cohort.cohort_sha256,
+        weight=configured.get("native_base_color_weight",0.),
+        registry=configured.get("trusted_native_base_color_registry"))
+    if appearance.enabled and (plan.gradient_mode!="WEIGHTED_SUM"
+        or not model.cfg.surface_base_color_enabled or model.graphics_base_color is None):
+        raise ValueError("RSS_VNEXT_PILOT_E_BASE_COLOR_WEIGHTED_SUM_POLICY")
     owner=ProductSeededPhaseOwnerPolicyV1.standard(
         plan.stage,adapt_spatial_decoder=bool(adapt_spatial),
         native_axis_prefix=prefix_weight>0,native_mira=native_weight>0,
+        base_color_enabled=appearance.enabled,
     )
     from .structural_precision_policy_v1 import validate_structural_precision_v1
     validate_structural_precision_v1(plan.structural_precision_mode,model)

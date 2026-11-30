@@ -482,6 +482,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         bone_geodesic: Tensor,
         vertex_component_ids: Tensor | None = None,
         vertex_mass: Tensor | None = None,
+        output_vertex_ids: Tensor | None = None,
     ) -> Tensor:
         # The reciprocal mass denominators, log-chain prior and final
         # simplex are probability arithmetic. In FP16, 1e-8 and 1e-9
@@ -504,7 +505,7 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 joint_group_ids=joint_group_ids,
                 bone_geodesic=bone_geodesic.to(dtype),
                 vertex_component_ids=vertex_component_ids,
-                vertex_mass=vertex_mass,
+                vertex_mass=vertex_mass,output_vertex_ids=output_vertex_ids,
             )
 
     def _forward_probability_v1(
@@ -513,15 +514,24 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         bone_geodesic: Tensor,
         vertex_component_ids: Tensor | None = None,
         vertex_mass: Tensor | None = None,
+        output_vertex_ids: Tensor | None = None,
     ) -> Tensor:
+        n=vertex_features.shape[0]
+        if output_vertex_ids is not None and (
+            output_vertex_ids.ndim!=1 or output_vertex_ids.dtype!=torch.long
+            or output_vertex_ids.device!=joint_logits.device or not output_vertex_ids.numel()
+            or bool(((output_vertex_ids<0)|(output_vertex_ids>=n)).any())
+            or bool((output_vertex_ids[1:]<=output_vertex_ids[:-1]).any())):
+            raise ValueError("HUMANOID_HIERARCHICAL_OUTPUT_VERTEX_ADDRESS")
+        output_count=n if output_vertex_ids is None else len(output_vertex_ids)
         if (
             joint_logits.ndim!=2 or not joint_logits.numel()
             or vertex_features.ndim!=2 or joint_features.ndim!=2
-            or vertex_features.shape[0]!=joint_logits.shape[0]
+            or output_count!=joint_logits.shape[0]
             or joint_features.shape[0]!=joint_logits.shape[1]
             or vertex_features.shape[1]!=self.vertex_in[0].normalized_shape[0]
             or joint_features.shape[1]!=self.joint_in[0].normalized_shape[0]
-            or bone_geodesic.shape!=joint_logits.shape
+            or bone_geodesic.shape!=(n,joint_logits.shape[1])
             or joint_group_ids.shape!=(joint_logits.shape[1],)
             or joint_group_ids.dtype!=torch.long
             or bool((joint_group_ids<-1).any())
@@ -537,14 +547,13 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
             or bool((bone_geodesic<0).any())
             or (
                 vertex_component_ids is not None
-                and (vertex_component_ids.shape!=(joint_logits.shape[0],)
+                and (vertex_component_ids.shape!=(n,)
                      or vertex_component_ids.dtype!=torch.long
                      or vertex_component_ids.device!=joint_logits.device
                      or bool((vertex_component_ids<0).any()))
             )
         ):
             raise ValueError("HUMANOID_HIERARCHICAL_SKIN_MSTAR_DOMAIN_INVALID")
-        n=joint_logits.shape[0]
         if vertex_mass is None:
             vertex_mass=joint_logits.new_ones(n)
         if (not isinstance(vertex_mass,Tensor) or vertex_mass.shape!=(n,)
@@ -636,6 +645,15 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
                 vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
                 vertex_mass=vertex_mass,group_prior_joint_ids=inverse,
             )
+        # The global reciprocal state above still includes every vertex.
+        # Base spatial logits are consumed only here, so their row domain
+        # can be restricted to exact output addresses without altering context.
+        if output_vertex_ids is not None:
+            vh=vh.index_select(0,output_vertex_ids)
+            chain_prob=chain_prob.index_select(0,output_vertex_ids)
+            bone_geodesic=bone_geodesic.index_select(0,output_vertex_ids.to(bone_geodesic.device))
+            if component_owners is not None:
+                component_owners=component_owners.index_select(0,output_vertex_ids)
         out=chunked_bone_distribution_v1(
             vertex_queries=self.bone_scorer(vh),joint_features=jh,
             joint_logits=joint_logits,bone_geodesic=bone_geodesic,

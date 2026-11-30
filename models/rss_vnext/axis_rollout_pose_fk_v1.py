@@ -122,7 +122,8 @@ def role_addressed_rollout_pivot_loss_v1(source,student,config,coord_logits,*,ro
             raise ValueError("RSS_VNEXT_ROLLOUT_ROLE_PIVOT_ADDRESS")
         roles=seq.pointer_b[0,idx]
         source_body_path_mask_v2(joint_parents=seq.pointer_a[0,idx],
-                                 joint_roles=roles,role_parents=role_parents)
+                                 joint_roles=roles,role_parents=role_parents,
+                                 allow_forest=config.root_policy=="NATIVE_FOREST_V1")
         xyz,_=axis_joint_rest_from_sequence_v1(seq,config)
         return idx,xyz,{int(role):i for i,role in enumerate(roles.tolist()) if role>=0}
     _,source_xyz,src=read(source)

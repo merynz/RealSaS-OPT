@@ -348,6 +348,7 @@ class RSSvNextSkinCoupler(nn.Module):
             geodesic,components=surface_bone_geodesic_for_policy_v1(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
                 joint_parents=joint_parents,return_component_ids=True,
+                allow_forest=self.cfg.axis_config().root_policy=="NATIVE_FOREST_V1",
             )
         else:
             if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
@@ -355,6 +356,7 @@ class RSSvNextSkinCoupler(nn.Module):
             geodesic,components=geodesic_workspace.evaluate(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
                 joint_parents=joint_parents,
+                allow_forest=self.cfg.axis_config().root_policy=="NATIVE_FOREST_V1",
             )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]

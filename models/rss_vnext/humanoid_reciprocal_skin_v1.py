@@ -60,7 +60,7 @@ def axis_joint_geometry_v1(
         len(parent_tuple)!=coord_indices.shape[0]
         or any(type(p) is not int or p< -1 or p>=i or (
             i==0 and p!=-1
-        ) or (i>0 and p<0)
+        ) or (i>0 and p<0 and getattr(coordinate_config,"root_policy","SINGLE_ROOT_V6")!="NATIVE_FOREST_V1")
             for i,p in enumerate(parent_tuple))
     ):
         raise ValueError("HUMANOID_GEODESIC_PARENT_GRAPH_INVALID")
@@ -134,6 +134,7 @@ def surface_bone_segment_geodesic_v1(
     joint_parents: Sequence[int],
     maximum_pairs: int = MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS,
     return_component_ids: bool = False,
+    allow_forest: bool = False,
 ) -> Tensor | tuple[Tensor,Tensor]:
     """Shortest mesh-edge paths, not Euclidean shortcut across garments.
 
@@ -152,7 +153,7 @@ def surface_bone_segment_geodesic_v1(
         or vertex_xyz.shape[0]<3 or faces.shape[0]<1 or joint_xyz.shape[0]<1
         or len(joint_parents)!=joint_xyz.shape[0]
         or maximum_pairs != MAX_HUMANOID_SKIN_VERTEX_JOINT_PAIRS
-        or type(return_component_ids) is not bool
+        or type(return_component_ids) is not bool or type(allow_forest) is not bool
         or vertex_xyz.shape[0]*joint_xyz.shape[0]>maximum_pairs
         or max(vertex_xyz.shape[0],faces.shape[0],joint_xyz.shape[0])>1_000_000
         or bool((faces<0).any()) or bool((faces>=vertex_xyz.shape[0]).any())
@@ -160,7 +161,7 @@ def surface_bone_segment_geodesic_v1(
         or not bool(torch.isfinite(joint_xyz).all())
         or any(type(p) is not int or p< -1 or p>=i or (
             i==0 and p!=-1
-        ) or (i>0 and p<0)
+        ) or (i>0 and p<0 and not allow_forest)
             for i,p in enumerate(joint_parents))
     ):
         raise ValueError("HUMANOID_GEODESIC_MSTAR_OR_BONE_INVALID")
@@ -287,20 +288,20 @@ class ExactGeodesicReplayWorkspaceV1:
         self._entry=None
 
     @torch.no_grad()
-    def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents,policy="VERTEX_EDGE_V1"):
+    def evaluate(self,*,vertex_xyz,faces,joint_xyz,joint_parents,policy="VERTEX_EDGE_V1",allow_forest=False):
         inputs=(vertex_xyz,faces,joint_xyz)
         if self._entry is not None:
-            old,parents,old_policy,result=self._entry
-            if (old_policy==policy and parents==tuple(joint_parents)
+            old,parents,old_policy,old_forest,result=self._entry
+            if (old_policy==policy and old_forest==allow_forest and parents==tuple(joint_parents)
                 and all(a.shape==b.shape and a.dtype==b.dtype and a.device==b.device
                         and torch.equal(a,b) for a,b in zip(old,inputs))):
                 return result
         result=surface_bone_geodesic_for_policy_v1(
             policy=policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-            joint_parents=joint_parents,return_component_ids=True,
+            joint_parents=joint_parents,return_component_ids=True,allow_forest=allow_forest,
         )
         self._entry=(tuple(t.detach().clone() for t in inputs),
-                     tuple(joint_parents),policy,result)
+                     tuple(joint_parents),policy,allow_forest,result)
         return result
 
     def clear(self):

@@ -588,6 +588,7 @@ def _native_indexed_mira_skin_loss_v1(
     chain,deform=native_indexed_chain_deformation_v1(
         xyz=xyz,faces=faces,tri=tri,bary=bary,mass=mass,dense=dense,skin=skin,
         native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
+        allow_forest=model.axis.config.root_policy=="NATIVE_FOREST_V1",
     )
     total=kl_weight*kl+l1_weight*l1+chain+deform
     # The base is a real graph node, not a detached or reconstructed scalar.

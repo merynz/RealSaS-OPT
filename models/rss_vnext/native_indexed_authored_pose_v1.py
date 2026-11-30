@@ -22,17 +22,24 @@ class NativeIndexedAuthoredPoseV1:
 def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin,
         tri,bary,mass,registry:Mapping,manifest:str,source_key:str,
         axis_sequence_sha256:str,native_joint_order_sha256:str,step:int,
-        student_fk=None):
+        student_fk=None,student_vertex_ids:Tensor|None=None):
     if not isinstance(pose,NativeIndexedAuthoredPoseV1):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_TYPE")
     m,y,mask=pose.matrices,pose.posed_vertices,pose.vertex_mask
     n=len(witness.vertices)
     j=native_skin.shape[-1]
+    ids,inverse=torch.unique(tri.flatten(),sorted=True,return_inverse=True)
+    inverse=inverse.reshape_as(tri)
+    if student_vertex_ids is not None and (
+        student_vertex_ids.dtype!=torch.long or student_vertex_ids.device!=tri.device
+        or not torch.equal(student_vertex_ids,ids)):
+        raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_STUDENT_VERTEX_ADDRESS")
+    n_out=n if student_vertex_ids is None else len(ids)
     p=m.shape[1] if m.ndim==5 else 0
     if (not 1<=p<=4096 or m.shape!=(1,p,j,4,4)
         or y.shape!=(1,p,n,3) or mask.shape!=(1,p,n)
         or mask.dtype!=torch.bool or not bool(mask.any())
-        or student_skin.shape!=(1,n,j)
+        or student_skin.shape!=(1,n_out,j)
         or any(t.device!=student_skin.device for t in (m,y,mask,tri,bary,mass))
         or any(not t.is_floating_point() or not bool(torch.isfinite(t).all()) for t in (m,y))
         or type(step) is not int or step<0):
@@ -73,8 +80,6 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
             if not len(eligible):
                 return None,0,0
         chosen=eligible[(torch.arange(min(8,len(eligible)),device=m.device)+step)%len(eligible)]
-        ids,inverse=torch.unique(tri.flatten(),sorted=True,return_inverse=True)
-        inverse=inverse.reshape_as(tri)
         x=witness.vertices.detach()[None,ids].float()
         scale=(witness.vertices.detach().float().amax(0)-witness.vertices.detach().float().amin(0)).norm().clamp_min(1.e-6)
     with torch.autocast(device_type=student_skin.device.type,enabled=False):
@@ -84,8 +89,11 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
             actions=replay_rotation_actions_on_student_v1(
                 actions[0],source_pivots,student_pivots,parents)[None]
         chunk=max(1,4_000_000//j)
+        def student_rows(start):
+            return (student_skin[:,ids[start:start+chunk]] if student_vertex_ids is None
+                    else student_skin[:,start:start+chunk])
         pred=torch.cat([posed_lbs_from_joint_matrices(x[:,start:start+chunk],
-            student_skin[:,ids[start:start+chunk]].float(),actions)
+            student_rows(start).float(),actions)
             for start in range(0,len(ids),chunk)],dim=2)
         target=y[0,chosen[:,None],ids[None,:]].detach().float()[None]
         delta=pred-target

@@ -2,7 +2,7 @@
 // Optional CPU reference integration; not loaded by the legacy player.
 // The caller must authenticate sidecar bytes, checkpoint and pose provenance.
 #include "rss_vnext_uv_presentation_v1.hpp"
-#include "rss_vnext_base_color_fragment_v1.hpp"
+#include "rss_vnext_base_color_native_transport_v1.hpp"
 
 namespace realsas::rss_base_color_presentation_v1 {
 namespace uv = rss_uv_v1;
@@ -13,6 +13,17 @@ struct BoundPage {
     std::uint32_t first_global_face{};
     bc::Page page;
 };
+// The caller verifies the native blob SHA256 against its authenticated receipt
+// before this adapter. The native decoder then checks all four identity fields.
+inline BoundPage decode_bound_page(const uv::Texture& parent_page,
+    std::uint32_t first,const std::string& scene,const std::string& checkpoint,
+    const std::vector<std::uint8_t>& authenticated_bytes){
+    if(!parent_page.pages.empty())throw std::runtime_error("BASE_COLOR_PRESENTATION_LEAF_REQUIRED");
+    const rss_base_color_native_v1::Identity id{parent_page.mesh_hash,
+        parent_page.atlas_cas_sha256,scene,checkpoint,first,parent_page.faces,
+        parent_page.width,parent_page.height};
+    return {id.parent,first,rss_base_color_native_v1::decode(authenticated_bytes,id,parent_page.face_uv)};
+}
 struct PoseNormals {
     // Posed XYZ and projected vertices must come from the same pose/camera.
     std::vector<bc::Vec3> posed_xyz;

@@ -988,8 +988,13 @@ def conditioned_axis_body_prefix_v1(
     ):
         raise ValueError("AXIS_V6_BODY_CONTEXT_SOURCE_OR_TEMPLATE_INVALID")
     updated=teacher.coord_indices.clone()
-    if config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1:
-        raise ValueError("AXIS_REFINED_LOCKED_BODY_CONDITIONING_NOT_MIGRATED")
+    refined=config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1
+    scalar=teacher.scalar_params.clone()
+    if refined:
+        import numpy as np
+        from .rig_coordinate_refinement_v1 import RigCoordinateRefinementV1
+        from .rig_coordinate_lattice_v1 import RigCoordinateLatticeV1
+        codec=RigCoordinateRefinementV1(RigCoordinateLatticeV1().grid())
     for bi in range(teacher.kind_ids.shape[0]):
         joint_positions=torch.where(
             teacher.kind_ids[bi]==int(RigTokenKindV6.JOINT)
@@ -1007,8 +1012,17 @@ def conditioned_axis_body_prefix_v1(
         bins=config.quantize_coordinates(predicted)
         if bool(((bins<0)|(bins>=config.coord_bins)).any()):
             raise ValueError("AXIS_V6_BODY_CONTEXT_QUANTIZATION_DRIFT")
-        updated[bi,joint_positions[:len(template_parents)]]=bins
-    return replace(teacher,coord_indices=updated)
+        positions=joint_positions[:len(template_parents)]
+        updated[bi,positions]=bins
+        if refined:
+            coarse,fine=codec.encode(predicted.detach().double().cpu().numpy())
+            if not np.array_equal(coarse,bins.detach().cpu().numpy()):
+                raise ValueError("AXIS_REFINED_BODY_CONTEXT_COARSE_DRIFT")
+            scalar[bi,positions,:3]=torch.as_tensor(fine,device=scalar.device,dtype=scalar.dtype)
+            scalar[bi,positions,3]=1.
+    result=replace(teacher,coord_indices=updated,scalar_params=scalar)
+    result.validate(config)
+    return result
 
 
 def qualified_axis_rig_skin_sequence_loss_v6(
@@ -1043,9 +1057,6 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     """
     teacher.validate(model.config)
     refined=model.config.coordinate_policy==AXIS_REFINED_COORDINATE_POLICY_V1
-    if refined and (locked_body_template_parents is not None or body_conditioning_sequence is not None
-                    or student_coordinate_prefix_mix!=0.):
-        raise ValueError("AXIS_REFINED_ALTERNATE_CONDITIONING_NOT_MIGRATED")
     if type(skeleton_prefix_only) is not bool:
         raise ValueError("AXIS_V6_SKELETON_PREFIX_POLICY")
     # Partial rotation evidence is currently a prefix-only training ABI.
@@ -1251,9 +1262,9 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         body_conditioning_sequence.validate(model.config)
         for field in (
             "kind_ids","pointer_a","pointer_b","pointer_c",
-            "aux_type_ids","dof_masks","frame_6d","scalar_params",
+            "aux_type_ids","dof_masks","frame_6d",
             "skin_code_ids","anchor_parent_kind","attention_mask",
-        ):
+        ) + (() if refined else ("scalar_params",)):
             if not torch.equal(
                 getattr(teacher,field),getattr(body_conditioning_sequence,field)
             ):
@@ -1265,6 +1276,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
                 teacher.kind_ids[bi]==int(RigTokenKindV6.JOINT)
             )[0][:len(locked_body_template_parents)]
             allowed[bi,positions]=True
+        if refined:
+            offset |= (teacher.scalar_params!=body_conditioning_sequence.scalar_params).any(-1)
         if bool((offset & ~allowed).any()):
             raise ValueError("AXIS_V6_BODY_CONDITIONING_NONBODY_COORD_DRIFT")
     conditioning = body_conditioning_sequence if body_conditioning_sequence is not None else teacher
@@ -1446,7 +1459,18 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         coords = conditioning.coord_indices.clone()
         predicted = logits["coord_logits"][:, :-1].detach().argmax(dim=-1)
         coords[:, 1:] = torch.where(eligible[..., None], predicted, coords[:, 1:])
-    student_conditioning = replace(conditioning, coord_indices=coords)
+        if refined:
+            scalar=conditioning.scalar_params.clone()
+            coarse=predicted[eligible]
+            fine=model.coordinate_refinement.predict(
+                model.coordinate_refinement(logits["hidden"][:,:-1][eligible],coarse))
+            payload=scalar[:,1:].clone()
+            payload[eligible]=torch.cat((fine.to(payload.dtype),
+                torch.ones((len(fine),1),device=payload.device,dtype=payload.dtype)),dim=-1)
+            scalar[:,1:]=payload
+        else:
+            scalar=conditioning.scalar_params
+    student_conditioning = replace(conditioning, coord_indices=coords,scalar_params=scalar)
     robust_total, robust_parts = loss_from_logits(model(scene_memory, student_conditioning))
     mix = student_coordinate_prefix_mix
     total = (1. - mix) * clean_total + mix * robust_total

@@ -43,7 +43,7 @@ def build(manifest_path,native_root,scope,frame_path,frame_sha256):
     row=rows[0];root=native_root/"actors"/scope
     rp=pin(root,"RECEIPT.json",{"RECEIPT.json":row["native_receipt_sha256"]})
     receipt=json.loads(rp.read_text());h=receipt["files"]
-    need(receipt["record_id"]==scope and receipt["schema"]=="BUSTED.First97NativeFoundryReceipt.v2","RECEIPT")
+    need(receipt["record_id"] in (scope,row["source_id"]) and receipt["schema"]=="BUSTED.First97NativeFoundryReceipt.v2","RECEIPT")
     cp=pin(root,"CAMERAS.json",h);camera=json.loads(cp.read_text())
     need(camera["material"]=="SOURCE_UNLIT_POINT_SAMPLED_NOT_DCC_PARITY" and camera["view_angles"]==list(range(0,360,45)),"CAMERA_DOMAIN")
     need(digest(frame_path)==frame_sha256,"FRAME_REPORT_HASH")

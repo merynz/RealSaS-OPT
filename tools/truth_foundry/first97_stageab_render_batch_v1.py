@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import tempfile
 import numpy as np
+from .first97_unified_family_resolver_v1 import resolve_family,resolution_pins
 from . import first97_stage_b_render_candidate_v1 as b
 from . import first97_stage_a_posed_candidate_v1 as a
 
@@ -87,7 +88,7 @@ def run(*,manifest,native_root,baseline,recovery,output,scopes):
         and rr["baseline_untouched"] is True and rr["teacher_admission"] is False,"FRAME_SUMMARY")
     identity=dict(schema=SCHEMA,manifest_sha256=b.digest(manifest),baseline_sha256=b.digest(bs),recovery_sha256=b.digest(rs),
                   operators={Path(x.__file__).name:b.digest(x.__file__) for x in (a,b)},
-                  worker_sha256=b.digest(__file__),numpy_version=np.__version__,teacher_admission=False,model_batch_bound=False,training_started=False)
+                  worker_sha256=b.digest(__file__),**resolution_pins(baseline,recovery,output),numpy_version=np.__version__,teacher_admission=False,model_batch_bound=False,training_started=False)
     output.mkdir(parents=True,exist_ok=True)
     plan=output/"PLAN.json"
     if plan.exists():need(json.loads(plan.read_text())==identity,"PLAN_DRIFT")
@@ -105,11 +106,10 @@ def run(*,manifest,native_root,baseline,recovery,output,scopes):
             with tempfile.TemporaryDirectory(prefix=".publish-",dir=output) as tmp:
                 stage=Path(tmp)/"actor";stage.mkdir()
                 try:
-                    f=bi[scope]["families"]["frame"];frame_root=baseline
-                    if f["state"]!="NUMERIC_CANDIDATE":f=ri[(scope,"frame")];frame_root=recovery
-                    need(f["state"]=="NUMERIC_CANDIDATE","FRAME_HOLD")
-                    frame=frame_root/"frame"/scope/"REPORT.json"
-                    arr,rep=b.build(manifest,native_root,scope,frame,f["report_sha256"])
+                    folder,frame_hash,origin=resolve_family(baseline,recovery,scope,"frame")
+                    frame=folder/"REPORT.json"
+                    print("STAGEAB_SCOPE_START",scope,origin,flush=True)
+                    arr,rep=b.build(manifest,native_root,scope,frame,frame_hash)
                     row["stage_b_report_sha256"]=publish(stage/"B","B",arr,rep)
                     row["stage_b"]="NUMERIC_CANDIDATE"
                     del arr

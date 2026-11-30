@@ -14,6 +14,41 @@ from .native_surface_scope_v4 import sha,load,need
 from .native_field_audit_v3 import selected_geometry
 
 
+def _rational_triangle_reference(points, triangle):
+    """Exact binary-input rational squared distance, including collapsed faces.
+
+    Only used on ill-conditioned faces. No producer kernel or region tolerance.
+    Final sqrt is rounded to float64; all active-set decisions are rational.
+    """
+    from fractions import Fraction
+    from math import sqrt
+    vec=lambda x: tuple(Fraction(float(y)) for y in x)
+    sub=lambda a,b: tuple(x-y for x,y in zip(a,b))
+    dot=lambda a,b: sum(x*y for x,y in zip(a,b))
+    a,b,c=map(vec,triangle)
+    e,f=sub(b,a),sub(c,a)
+    ee,ef,ff=dot(e,e),dot(e,f),dot(f,f)
+    det=ee*ff-ef*ef
+    edges=[(x,sub(y,x)) for x,y in ((a,b),(b,c),(c,a))]
+    result=[]
+    for raw in points:
+        q=vec(raw);w=sub(q,a);ww=dot(w,w)
+        candidates=[]
+        for origin,d in edges:
+            z=sub(q,origin);dd=dot(d,d)
+            t=max(Fraction(0),min(Fraction(1),dot(z,d)/dd)) if dd else Fraction(0)
+            r=tuple(x-t*y for x,y in zip(z,d))
+            candidates.append(dot(r,r))
+        if det>0:
+            we,wf=dot(w,e),dot(w,f)
+            u=(we*ff-wf*ef)/det
+            v=(wf*ee-we*ef)/det
+            if u>=0 and v>=0 and u+v<=1:
+                candidates.append(ww-u*we-v*wf)
+        result.append(sqrt(float(min(candidates))))
+    return np.asarray(result,np.float64)
+
+
 def normalized_triangle_union_reference_v1(points,triangles,*,pair_budget=32768):
     q,t=np.asarray(points,np.float64),np.asarray(triangles,np.float64)
     need(q.ndim==2 and q.shape[1]==3 and len(q)>0
@@ -25,12 +60,15 @@ def normalized_triangle_union_reference_v1(points,triangles,*,pair_budget=32768)
     for j in range(0,len(t),ts):
         tri=t[j:j+ts];origin=tri[:,0];delta=tri-origin[:,None]
         scale=np.linalg.norm(delta,axis=-1).max(1)
-        need((scale>0).all(),"UDF_REFERENCE_DEGENERATE_HOLD")
-        unit=delta/scale[:,None,None]
-        # This oracle deliberately abstains on unresolved numerical
-        # conditioning; the production UDF can still measure segments.
-        need((np.linalg.norm(np.cross(unit[:,1],unit[:,2]),axis=1)>=1e-10).all(),
-             "UDF_REFERENCE_ILL_CONDITIONED_HOLD")
+        unit=delta/np.where(scale>0,scale,1.)[:,None,None]
+        good=(scale>0)&(np.linalg.norm(np.cross(unit[:,1],unit[:,2]),axis=1)>=1e-10)
+        # Preserve all native faces. Resolve difficult active-set predicates
+        # independently with exact rational arithmetic on the binary inputs.
+        for bad in tri[~good]:
+            out=np.minimum(out,_rational_triangle_reference(q,bad))
+        if not good.any():
+            continue
+        tri,origin,scale,unit=tri[good],origin[good],scale[good],unit[good]
         chunk=max(1,pair_budget//len(tri))
         for i in range(0,len(q),chunk):
             x=q[i:i+chunk];point=(x[:,None]-origin)/scale[None,:,None]

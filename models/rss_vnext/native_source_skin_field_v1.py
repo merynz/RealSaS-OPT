@@ -657,22 +657,33 @@ def _native_indexed_mira_skin_loss_v1(
     # This is a workspace policy, not a change to the learned field or cap.
     from .humanoid_reciprocal_skin_v1 import ExactGeodesicReplayWorkspaceV1
     source_geodesic_workspace=ExactGeodesicReplayWorkspaceV1(host_resident=xyz.is_cuda)
+    face_ids=w.sample_face_ids[idx]
+    tri=faces[face_ids]
+    bary=w.sample_barycentric[idx].detach().float()
+    # Only output addresses shrink; the full native graph still supplies
+    # global reciprocal context. Keep the legacy dense teacher route intact.
+    output_ids=None
+    student_tri=tri
+    if isinstance(teacher.native_skin,NativeCSRSourceSkinRowsV1):
+        unique,inverse=torch.unique(tri.flatten(),sorted=True,return_inverse=True)
+        if len(unique)<len(w.vertices):
+            output_ids=unique
+            student_tri=inverse.reshape_as(tri)
+    output_count=len(w.vertices) if output_ids is None else len(output_ids)
+    output_kw={} if output_ids is None else {"output_vertex_ids":output_ids}
     skin,valid,_,dense=model.mira(
         context,xyz,axis_hidden,axis_skin_code_logits,axis_teacher_sequence,
         vertex_normals=normals,faces=faces,return_dense_weights=True,
         geodesic_workspace=source_geodesic_workspace,
-        use_emitted_skin_codes=native_predicted_code_replay,
+        use_emitted_skin_codes=native_predicted_code_replay,**output_kw,
     )
-    if (skin.shape!=(1,len(w.vertices),j) or dense.shape!=skin.shape
+    if (skin.shape!=(1,output_count,j) or dense.shape!=skin.shape
         or valid.shape!=(1,j) or not bool(valid.all())):
         raise ValueError("RSS_VNEXT_SOURCE_R3_INDEXED_SKIN_DOMAIN")
-    face_ids=w.sample_face_ids[idx]
-    tri=faces[face_ids]
-    bary=w.sample_barycentric[idx].detach().float()
     # Reconstruct the field on exact native sample addresses, not nearest
     # student vertices, and integrate per sampled source-face area.
     def observe(values):
-        return sum(values[:,tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
+        return sum(values[:,student_tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
     p=observe(dense)
     q=observe(skin)
     gt=target.detach().float().clamp_min(0)
@@ -697,6 +708,7 @@ def _native_indexed_mira_skin_loss_v1(
         xyz=xyz,faces=faces,tri=tri,bary=bary,mass=mass,dense=dense,skin=skin,
         native_skin=teacher.native_skin,pivots=pivots,parents=parents,seed=native_probe_seed,
         allow_forest=model.axis.config.root_policy=="NATIVE_FOREST_V1",
+        student_vertex_ids=output_ids,
     )
     total=kl_weight*kl+l1_weight*l1+chain+deform
     # The base is a real graph node, not a detached or reconstructed scalar.
@@ -704,7 +716,7 @@ def _native_indexed_mira_skin_loss_v1(
     from .native_indexed_semantic_part_v1 import (
         native_indexed_semantic_loss_v1,native_sampled_component_part_loss_v1,
     )
-    extra={"native_base_skin":base_skin}
+    extra={"native_base_skin":base_skin,"native_student_output_vertices":output_count}
     if student_rollout is not None:
         from .axis_rollout_skin_correspondence_v1 import (
             rollout_skin_column_view_v1,partial_rollout_skin_loss_v1,
@@ -714,9 +726,9 @@ def _native_indexed_mira_skin_loss_v1(
             context,xyz,hidden,code_logits,generated,
             vertex_normals=normals,faces=faces,return_dense_weights=True,
             geodesic_workspace=source_geodesic_workspace,
-            use_emitted_skin_codes=True,
+            use_emitted_skin_codes=True,**output_kw,
         )
-        if (rs.shape!=(1,len(w.vertices),court.student_joint_count)
+        if (rs.shape!=(1,output_count,court.student_joint_count)
             or rd.shape!=rs.shape or rv.shape!=(1,court.student_joint_count)
             or not bool(rv.all())):
             raise ValueError("RSS_VNEXT_NATIVE_ROLLOUT_SKIN_DOMAIN")
@@ -762,6 +774,7 @@ def _native_indexed_mira_skin_loss_v1(
                     axis_sequence_sha256=axis_sequence_sha256,
                     native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
                     step=native_probe_seed,student_fk=(pivots,student_pivots,parents,tolerance),
+                    student_vertex_ids=output_ids,
                 )
             extra.update(native_rollout_pose_count=n_poses,
                          native_rollout_pose_samples=n_samples)
@@ -820,7 +833,7 @@ def _native_indexed_mira_skin_loss_v1(
             manifest=dataset_manifest_sha256,source_key=teacher.source_qualification_key,
             axis_sequence_sha256=axis_sequence_sha256,
             native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
-            step=native_probe_seed,
+            step=native_probe_seed,student_vertex_ids=output_ids,
         )
         total=total+native_authored_pose_weight*authored
         extra.update(native_authored_pose=authored,

@@ -1500,7 +1500,7 @@ class RSSvNextStructuralTrainer:
                if product_gradient_route_policy.enabled else {}),
             **({"product_curriculum": asdict(product_curriculum)}
                if product_curriculum.stage != "COMPATIBILITY_UNSCHEDULED" else {}),
-            **({"product_seeded_owner_policy": asdict(product_seeded_owner_policy)}
+            **({"product_seeded_owner_policy": {k:v for k,v in asdict(product_seeded_owner_policy).items() if k!="base_color_enabled" or v is True}}
                if product_seeded_owner_policy is not None else {}),
             **({"phase_contract": asdict(phase_contract)} if phase_contract is not None else {}),
             **({"axis_skin_code_warmup": asdict(axis_skin_code_warmup)} if axis_skin_code_warmup.enabled else {}),
@@ -4704,6 +4704,8 @@ class RSSvNextStructuralTrainer:
                 add(namespace+key,observed.get(key),float(coefficient))
         # Source attachment labels may be absent on a perfectly valid
         # geometry/rig asset. Audit only terms admitted by THIS batch.
+        if result.native_base_color_loss is not None:
+            add("native_base_color",result.native_base_color_loss,1.)
         if result.anchor_face_correspondence_loss is not None:
             add("product_anchor_face",result.anchor_face_correspondence_loss,
                 self.product_anchor_face_weight)
@@ -4914,6 +4916,8 @@ class RSSvNextStructuralTrainer:
                     raise RuntimeError(
                         "RSS_VNEXT_PRODUCT_SEEDED_GRADIENT_OWNER_MISSING:"+label
                     )
+            if result.native_base_color_loss is not None:
+                required.append(("BASE_COLOR",self.model.graphics_base_color))
             result.measured_gradient_owners=tuple(sorted({label for label,_ in required}))
         if self.phase_contract is not None:
             self.phase_contract.assert_required_gradients(self.model)

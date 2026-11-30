@@ -22,8 +22,11 @@ MAX_BYTES = 64 * 1024
 
 
 def _digest(cfg: RSSvNextConfig) -> str:
+    payload=asdict(cfg)
+    if payload.get("surface_base_color_enabled") is False:
+        payload.pop("surface_base_color_enabled")
     return sha256(json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("utf8")).hexdigest()
 
 

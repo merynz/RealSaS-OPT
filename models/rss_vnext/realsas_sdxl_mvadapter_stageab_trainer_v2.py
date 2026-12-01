@@ -431,6 +431,7 @@ class SourceSDXLStageABOptimizerV2:
             "training_noise_schedule_sha256":self.training_noise_schedule_sha256,
             "guidance_policy_sha256":self.guidance_policy_sha256,
             "semantic_policy_sha256":self.heads.semantic_policy_sha256 if self.heads is not None else None,
+            "cross_domain_profile_sha256":self.heads.cross_domain_profile_sha256 if self.heads is not None else None,
             "optimizer_binding":self.optimizer_binding,
             "base_learning_rate":self.base_learning_rate,
             "warmup_steps":self.warmup_steps,
@@ -487,6 +488,7 @@ class SourceSDXLStageABOptimizerV2:
             or data.get("guidance_policy_sha256")
                 !=self.guidance_policy_sha256
             or data.get("semantic_policy_sha256")!=(self.heads.semantic_policy_sha256 if self.heads is not None else None)
+            or data.get("cross_domain_profile_sha256")!=(self.heads.cross_domain_profile_sha256 if self.heads is not None else None)
             or data.get("optimizer_binding")!=self.optimizer_binding
             or data.get("base_learning_rate")!=self.base_learning_rate
             or data.get("warmup_steps")!=self.warmup_steps

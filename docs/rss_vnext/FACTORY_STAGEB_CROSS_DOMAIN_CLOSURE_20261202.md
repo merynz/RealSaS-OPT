@@ -19,11 +19,13 @@ bypasses CD, including activation checkpoint recomputation.
 [B,2,6,T,C], RGB then NORMAL; group by [B,V], concatenate tokens of both modalities.
 Same subject, camera, pixel frame, level, and timestep; independent noise draws.
 No actor identity labels in inference. Native ref cache, _mv and _ref preserved.
-The level policy digest binds exact CD operator and layer addresses if enabled.
+The separate cross_domain_profile_sha256 binds exact CD operator and layer
+addresses. Semantic keep-set digest stays model-independent and unchanged.
 Legacy (no CD) profiles retain their original digest and are not represented as
 CD-trained. Trainer installs before optimizer, loader before strict key comparison;
-_cd is exported and has its own optimizer owner. Resume pins policy digest.
-Factory source receipt already pins semantic policy and the relevant raw tensors.
+_cd is exported and has its own optimizer owner. Resume pins both digests.
+Factory source receipt pins only semantic data policy and relevant raw tensors.
+A model CD layer choice never forces re-rendering or re-admitting native truth.
 Factory must supply paired RGB+normal maps with shared pose/camera/level/coverage.
 Do not generate a normal supervision map from diffusion predictions.
 

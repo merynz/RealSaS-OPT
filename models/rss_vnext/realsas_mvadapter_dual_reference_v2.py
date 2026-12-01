@@ -180,7 +180,6 @@ class StageBSemanticLevelPolicyV1:
     schema_id: str
     roles: tuple[str,...]
     keep_roles: tuple[tuple[str,...],...]
-    cross_domain_layers: tuple[str,...]=()
 
     def validate(self)->None:
         if (not isinstance(self.schema_id,str) or not self.schema_id
@@ -194,10 +193,6 @@ class StageBSemanticLevelPolicyV1:
             if (type(keep) is not tuple or not keep
                 or tuple(x for x in self.roles if x in keep)!=keep):
                 raise ValueError("RSS_VNEXT_STAGE_B_LAYER_ROLE_ORDER")
-        if (type(self.cross_domain_layers) is not tuple
-            or any(type(k) is not str or not k.endswith(".attn1.processor") for k in self.cross_domain_layers)
-            or self.cross_domain_layers!=tuple(sorted(set(self.cross_domain_layers)))):
-            raise ValueError("RSS_VNEXT_STAGE_B_CD_LAYER_POLICY")
         if not (set(self.keep_roles[2])<set(self.keep_roles[1])<set(self.keep_roles[0])):
             raise ValueError("RSS_VNEXT_STAGE_B_LAYER_NESTING")
 
@@ -206,9 +201,7 @@ class StageBSemanticLevelPolicyV1:
         self.validate()
         return sha256(json.dumps(
             {"schema":"RSSvNext.StageBSemanticLevelPolicy.v1",
-             "schema_id":self.schema_id,"roles":self.roles,"keep_roles":self.keep_roles,
-             **({"cross_domain_operator":"SAME_SUBJECT_SAME_CAMERA_JOINT_KV_V1",
-                 "cross_domain_layers":self.cross_domain_layers} if self.cross_domain_layers else {})},
+             "schema_id":self.schema_id,"roles":self.roles,"keep_roles":self.keep_roles},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
 
@@ -226,11 +219,18 @@ class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
     alpha head is trained against genuine rendered source masks; RGB checkpoints
     by themselves do not generate reliable alpha or normal maps.
     """
-    def __init__(self, hidden_dim: int=2048, *, semantic_policy:StageBSemanticLevelPolicyV1|None=None):
+    def __init__(self, hidden_dim: int=2048, *, semantic_policy:StageBSemanticLevelPolicyV1|None=None,
+                 cross_domain_layers:tuple[str,...]=()):
         super().__init__()
         if hidden_dim != 2048:
             raise ValueError("RSS_VNEXT_MVADAPTER_REQUIRES_SDXL_CONTEXT_2048")
         self.semantic_policy=semantic_policy
+        if (type(cross_domain_layers) is not tuple
+            or any(type(k) is not str or not k.endswith(".attn1.processor") for k in cross_domain_layers)
+            or cross_domain_layers!=tuple(sorted(set(cross_domain_layers)))
+            or (cross_domain_layers and semantic_policy is None)):
+            raise ValueError("RSS_VNEXT_STAGE_B_CD_LAYER_POLICY")
+        self._cross_domain_layers=cross_domain_layers
         if semantic_policy is not None:
             semantic_policy.validate()
             self.semantic_level_token=nn.Embedding(3,hidden_dim)
@@ -259,7 +259,16 @@ class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
 
     @property
     def cross_domain_layers(self)->tuple[str,...]:
-        return () if self.semantic_policy is None else self.semantic_policy.cross_domain_layers
+        return self._cross_domain_layers
+
+    @property
+    def cross_domain_profile_sha256(self)->str|None:
+        if not self.cross_domain_layers:
+            return None
+        return sha256(json.dumps(
+            {"operator":"SAME_SUBJECT_SAME_CAMERA_JOINT_KV_V1","layers":self.cross_domain_layers},
+            sort_keys=True,separators=(",",":"),
+        ).encode()).hexdigest()
 
     def bind_cross_domain(self,unet)->None:
         if self.cross_domain_layers:

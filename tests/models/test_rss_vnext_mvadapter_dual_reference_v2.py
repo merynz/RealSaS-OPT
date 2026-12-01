@@ -229,3 +229,16 @@ def test_single_front_cache_and_layered_denoise_are_subject_isolated():
     args["task_heads"]=MVAdapterRGBNormalTaskHeadsV2()
     with pytest.raises(ValueError,match="LEGACY_PROFILE"):
         native_mv_adapter_rgb_normal_denoise_v2(**args)
+
+
+def test_factory_semantic_policy_is_independent_of_cross_domain_model_configuration():
+    from models.rss_vnext.realsas_mvadapter_dual_reference_v2 import StageBSemanticLevelPolicyV1
+    policy=StageBSemanticLevelPolicyV1("test",("a","b","c"),(("a","b","c"),("a","b"),("a",)))
+    heads=MVAdapterRGBNormalTaskHeadsV2(semantic_policy=policy)
+    coupled=MVAdapterRGBNormalTaskHeadsV2(semantic_policy=policy,
+        cross_domain_layers=("down.0.attn1.processor",))
+    assert heads.semantic_policy_sha256==coupled.semantic_policy_sha256
+    assert heads.cross_domain_profile_sha256 is None
+    assert len(coupled.cross_domain_profile_sha256)==64
+    with pytest.raises(ValueError,match="CD_LAYER_POLICY"):
+        MVAdapterRGBNormalTaskHeadsV2(cross_domain_layers=("down.0.attn1.processor",))

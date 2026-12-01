@@ -63,6 +63,7 @@ class MVAdapterPairedTaskCheckpointV2:
     schema:str=SCHEMA
     semantic_policy_sha256:str|None=None
     canonical_reference_count:int=2
+    cross_domain_profile_sha256:str|None=None
 
     def validate(self)->None:
         if (
@@ -80,6 +81,8 @@ class MVAdapterPairedTaskCheckpointV2:
             or self.source_pair_trained is not (self.canonical_reference_count==2)
             or (self.canonical_reference_count==1 and not _sha(self.semantic_policy_sha256))
             or (self.canonical_reference_count==2 and self.semantic_policy_sha256 is not None)
+            or (self.cross_domain_profile_sha256 is not None and (
+                not _sha(self.cross_domain_profile_sha256) or self.canonical_reference_count!=1))
             or self.rgb_normal_pair_trained is not True
             or self.alpha_trained is not True
             or not Path(self.checkpoint_file).is_file()
@@ -104,13 +107,15 @@ def load_exact_stage_b_task_checkpoint_v2(
             !=receipt.pretrained_mv_adapter_sha256
     ):
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_VERIFIED_ANCESTOR_REQUIRED")
-    if task_heads.semantic_policy_sha256!=receipt.semantic_policy_sha256:
+    if (task_heads.semantic_policy_sha256!=receipt.semantic_policy_sha256
+        or task_heads.cross_domain_profile_sha256!=receipt.cross_domain_profile_sha256):
         raise RuntimeError("RSS_VNEXT_STAGE_B_LAYER_CHECKPOINT_POLICY_DRIFT")
     data=torch.load(receipt.checkpoint_file,map_location="cpu",weights_only=True)
     if (
         type(data) is not dict or data.get("schema")!=SCHEMA
         or data.get("trained_steps")!=receipt.trained_steps
         or data.get("semantic_policy_sha256")!=receipt.semantic_policy_sha256
+        or data.get("cross_domain_profile_sha256")!=receipt.cross_domain_profile_sha256
         or data.get("canonical_reference_count",2)!=receipt.canonical_reference_count
         or data.get("pretrained_base_unet_sha256")
             !=receipt.pretrained_base_unet_sha256
@@ -188,6 +193,7 @@ def write_stage_b_task_weights_v2(
     payload={
         "schema":SCHEMA,
         "semantic_policy_sha256":task_heads.semantic_policy_sha256,
+        "cross_domain_profile_sha256":task_heads.cross_domain_profile_sha256,
         "canonical_reference_count":ref_count,
         "trained_steps":trained_steps,
         "pretrained_base_unet_sha256":pretrained_base_unet_sha256,
@@ -231,6 +237,7 @@ def write_stage_b_task_weights_v2(
         qualified_corpus_sha256=qualified_corpus_sha256,
         trained_steps=trained_steps,
         semantic_policy_sha256=task_heads.semantic_policy_sha256,
+        cross_domain_profile_sha256=task_heads.cross_domain_profile_sha256,
         canonical_reference_count=ref_count,source_pair_trained=ref_count==2,
     )
 
@@ -265,7 +272,8 @@ def sample_stage_b_paired_rgb_normal_v2(
     hypotheses, never native teachers.
     """
     receipt.validate()
-    if task_heads.semantic_policy_sha256!=receipt.semantic_policy_sha256:
+    if (task_heads.semantic_policy_sha256!=receipt.semantic_policy_sha256
+        or task_heads.cross_domain_profile_sha256!=receipt.cross_domain_profile_sha256):
         raise RuntimeError("RSS_VNEXT_STAGE_B_LAYER_CHECKPOINT_POLICY_DRIFT")
     task_heads.require_semantic_level(semantic_level,receipt.canonical_reference_count)
     task_heads.require_all_semantic_levels_trained()

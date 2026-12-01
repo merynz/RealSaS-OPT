@@ -40,7 +40,10 @@ class Tok:
     def __call__(self,prompts,**kw):
         return NS(input_ids=torch.tensor([[int(bool(p))]*2 for p in prompts]))
 class Scheduler:
-    config=NS(num_train_timesteps=100,prediction_type="epsilon")
+    class Config(dict):
+        __getattr__=dict.__getitem__
+    config=Config(num_train_timesteps=100,prediction_type="epsilon")
+    betas=torch.linspace(.001,.02,100)
     init_noise_sigma=1.
     def add_noise(self,z,n,t):return z+n
     def set_timesteps(self,steps,device):self.timesteps=torch.arange(steps-1,-1,-1,device=device)
@@ -96,3 +99,65 @@ def test_native_source_court_single_input_and_pixels():
     assert len(qualify_stageab_training_source_v2(**kw))==64
     r["source_back_used_as_student_input"]=True
     with pytest.raises(ValueError):qualify_stageab_training_source_v2(**kw)
+
+
+def test_native_pilot_optimizer_resume_and_exact_task_export(tmp_path):
+    # Controlled tiny fixture, not a real SD2.1/GPU admission.
+    from models.rss_vnext.realsas_single_reference_stage_a_v1 import scheduler_identity_v1
+    from models.rss_vnext.realsas_single_reference_stage_a_trainer_v1 import (
+        NativeStageAOptimizerV1,NativeStageACurriculumV1,load_native_stage_a_task_v1)
+    import torch.nn.functional as F
+    from dataclasses import replace
+    from models.rss_vnext.realsas_stageab_source_court_v2 import source_stageab_tensor_digests_v2
+
+    # Fixture VAE's latent size stays small at production pixel resolution.
+    class TinyVAE(VAE):
+        def encode(self,x):
+            return super().encode(F.adaptive_avg_pool2d(x,(8,8)))
+    model,b=fixture()
+    model.vae=TinyVAE().requires_grad_(False).eval()
+    schedule=Scheduler()
+    model._verified_native_stage_a_ancestor_sha256="b"*64
+    model._verified_native_training_scheduler_sha256=scheduler_identity_v1(schedule)
+    rows={};batches=[]
+    for res in (512,768,1024):
+        x=F.interpolate(b.source_rgba,size=(res,res),mode="nearest").clone()
+        x[:,:3]=.8
+        y=F.interpolate(b.target_canonical_rgba,size=(res,res),mode="nearest")
+        mask=torch.ones(1,1,res,res)
+        batch=replace(b,source_rgba=x,target_canonical_rgba=y,source_valid=mask,
+                      target_valid=mask,source_render_qualification_key=str(res))
+        row=dict(schema=SCHEMA,admission_status=AUTHORITY,stage=STAGE,dataset_manifest_sha256="a"*64,
+            source_render_qualification_key=str(res),generated_model_prediction_as_teacher=False,
+            source_3d_renders_independently_audited=True,original_observed_view_count=1,
+            canonical_reference_count=1,source_pose_independently_replayed=True,
+            canonical_pose_independently_replayed=True,source_appearance_independently_reviewed=True,
+            source_back_used_as_student_input=False,source_missing_geometry_synthesized_as_truth=False,
+            **source_stageab_tensor_digests_v2(STAGE,batch))
+        for k in ("source_pose_state_sha256","canonical_state_sha256","source_render_recipe_sha256",
+            "canonical_render_recipe_sha256","stage_a_pretrained_graph_sha256","source_asset_sha256",
+            "native_source_receipt_sha256"):row[k]="b"*64
+        rows[str(res)]=row;batches.append(batch)
+    plan=NativeStageACurriculumV1((1,1,1),.1,(.9,.999),.01,1e-8,42,"FP32","c"*64)
+    def make(m):
+        return NativeStageAOptimizerV1(model=m,training_scheduler=schedule,
+            source_manifest_sha256="a"*64,trusted_source_registry=rows,curriculum=plan)
+    t=make(model)
+    with pytest.raises(ValueError,match="RESOLUTION_DRIFT"):t.train_step(batches[1])
+    first=t.train_step(batches[0])
+    assert first.resolution==512 and first.learning_rate==5e-5
+    with pytest.raises(ValueError,match="INCOMPLETE"):t.export_trained_task_weights(tmp_path/"early.pt")
+    saved=t.save_resume_checkpoint(tmp_path/"resume.pt")
+    from copy import deepcopy
+    resumed=make(deepcopy(model))
+    resumed.load_resume_checkpoint(tmp_path/"resume.pt",expected_sha256=saved)
+    assert resumed.step==1
+    # Same next noise and dropout from the saved local generator.
+    a=t.train_step(batches[1]);z=resumed.train_step(batches[1])
+    torch.testing.assert_close(a.total_loss,z.total_loss,rtol=0,atol=0)
+    resumed.train_step(batches[2])
+    out=tmp_path/"task.pt";h=resumed.export_trained_task_weights(out)
+    restored=deepcopy(model)
+    receipt=load_native_stage_a_task_v1(model=restored,path=out,expected_sha256=h,
+        expected_curriculum_sha256=plan.digest,expected_corpus_sha256="a"*64)
+    assert receipt["trained_steps"]==3 and not receipt["product_release_qualified"]

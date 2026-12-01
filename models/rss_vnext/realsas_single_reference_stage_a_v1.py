@@ -168,7 +168,10 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         rgb=composite_white(rgba).to(next(self.vae.parameters()).dtype)
         if abs(float(self.vae.config.scaling_factor)-.18215)>1e-8:
             raise ValueError("STAGE_A_REFERENCE_VAE_SCALE")
-        z=self.vae.encode(rgb*2-1).latent_dist.mode()*self.vae.config.scaling_factor
+        # Frozen VAE must produce identical target latents for noise creation
+        # and objective evaluation, independent of denoiser AMP context.
+        with torch.autocast(device_type=rgb.device.type,enabled=False):
+            z=self.vae.encode(rgb*2-1).latent_dist.mode()*self.vae.config.scaling_factor
         if z.ndim!=4 or z.shape[1]!=4 or not bool(torch.isfinite(z).all()):
             raise ValueError("STAGE_A_NATIVE_LATENT")
         return z.unsqueeze(2)

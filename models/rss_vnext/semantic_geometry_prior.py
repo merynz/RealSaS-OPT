@@ -40,6 +40,7 @@ class RSSvNextSemanticRoleSchema:
 class RSSvNextSemanticLayerSpec:
     name: str
     keep_roles: tuple[str, ...]
+    isolated_role_grid_halo: bool = False
 
     def validate(self, schema: RSSvNextSemanticRoleSchema) -> None:
         schema.validate()
@@ -47,6 +48,8 @@ class RSSvNextSemanticLayerSpec:
             raise ValueError("RSS_VNEXT_SEMANTIC_LAYER_EMPTY")
         if len(set(self.keep_roles)) != len(self.keep_roles):
             raise ValueError("RSS_VNEXT_SEMANTIC_LAYER_DUPLICATE_ROLE")
+        if type(self.isolated_role_grid_halo) is not bool or (self.isolated_role_grid_halo and len(self.keep_roles)!=1):
+            raise ValueError("RSS_VNEXT_SEMANTIC_ISOLATED_GRID_POLICY")
         if not set(self.keep_roles).issubset(set(schema.roles)):
             raise ValueError("RSS_VNEXT_SEMANTIC_LAYER_UNKNOWN_ROLE")
 
@@ -77,9 +80,39 @@ def realsas_style_layers(schema: RSSvNextSemanticRoleSchema) -> tuple[RSSvNextSe
         RSSvNextSemanticLayerSpec("all", r),
         RSSvNextSemanticLayerSpec("without_secondary", r[1:]),
         RSSvNextSemanticLayerSpec("without_secondary_or_covering", r[1:3]),
-        RSSvNextSemanticLayerSpec("isolated_covering", (r[3],)),
-        RSSvNextSemanticLayerSpec("isolated_secondary", (r[0],)),
+        RSSvNextSemanticLayerSpec("isolated_covering", (r[3],), isolated_role_grid_halo=True),
+        RSSvNextSemanticLayerSpec("isolated_secondary", (r[0],), isolated_role_grid_halo=True),
     )
+
+
+def isolated_role_grid_halo_v1(signed_field:Tensor, semantic_logits:Tensor,
+                               *, role_index:int, grid_shape:tuple[int,int,int])->Tensor:
+    """Reference single-role signed extraction: six-neighbor argmax dilation.
+
+    grid_shape counts vertices, in lexicographic XYZ order. This is a
+    predicted extraction heuristic, never a source geometry/semantic label.
+    """
+    if (type(grid_shape) is not tuple or len(grid_shape)!=3
+        or any(type(n) is not int or n<2 for n in grid_shape)
+        or signed_field.ndim!=2 or semantic_logits.ndim!=3
+        or semantic_logits.shape[:2]!=signed_field.shape
+        or signed_field.shape[1]!=grid_shape[0]*grid_shape[1]*grid_shape[2]
+        or type(role_index) is not int or not 0<=role_index<semantic_logits.shape[-1]
+        or semantic_logits.shape[-1]<2
+        or not bool(torch.isfinite(signed_field).all() and torch.isfinite(semantic_logits).all())):
+        raise ValueError("RSS_VNEXT_SEMANTIC_ISOLATED_GRID_DOMAIN")
+    p=F.softmax(semantic_logits,dim=-1)
+    excluded=[i for i in range(p.shape[-1]) if i!=role_index]
+    clipped=torch.maximum(signed_field,p[...,excluded].amax(-1)-p[...,role_index])
+    mask=(p.argmax(-1)==role_index).reshape(signed_field.shape[0],*grid_shape)
+    halo=mask.clone()
+    halo[:,1:] |= mask[:,:-1]
+    halo[:,:-1] |= mask[:,1:]
+    halo[:,:,1:] |= mask[:,:,:-1]
+    halo[:,:,:-1] |= mask[:,:,1:]
+    halo[:,:,:,1:] |= mask[:,:,:,:-1]
+    halo[:,:,:,:-1] |= mask[:,:,:,1:]
+    return torch.where(halo.reshape_as(signed_field),signed_field,clipped)
 
 
 def semantic_equivalent_signed_field(
@@ -89,6 +122,7 @@ def semantic_equivalent_signed_field(
     schema: RSSvNextSemanticRoleSchema,
     layer: RSSvNextSemanticLayerSpec,
     qualified_signed_domain: bool,
+    grid_shape: tuple[int,int,int] | None = None,
 ) -> Tensor:
     """Generalization of published RealSaS semantic SDF levels to any K.
 
@@ -112,6 +146,9 @@ def semantic_equivalent_signed_field(
     excluded = [i for i in range(schema.count) if i not in keep]
     if not excluded:
         return signed_field
+    if layer.isolated_role_grid_halo:
+        return isolated_role_grid_halo_v1(signed_field,semantic_logits,
+            role_index=keep[0],grid_shape=grid_shape)
     # No hard argmax or detached class label: gradients flow to role logits
     # and shared geometry through the softmax-based suppression boundary.
     p = F.softmax(semantic_logits, dim=-1)
@@ -127,13 +164,14 @@ def all_semantic_equivalent_layers(
     schema: RSSvNextSemanticRoleSchema,
     layers: tuple[RSSvNextSemanticLayerSpec, ...],
     qualified_signed_domain: bool,
+    grid_shape: tuple[int,int,int] | None = None,
 ) -> dict[str, Tensor]:
     if len({x.name for x in layers}) != len(layers) or not layers:
         raise ValueError("RSS_VNEXT_SEMANTIC_LAYER_NAMES_NOT_UNIQUE")
     return {
         layer.name: semantic_equivalent_signed_field(
             signed_field, semantic_logits, schema=schema, layer=layer,
-            qualified_signed_domain=qualified_signed_domain,
+            qualified_signed_domain=qualified_signed_domain,grid_shape=grid_shape,
         )
         for layer in layers
     }
@@ -211,5 +249,6 @@ __all__ = [
     "RSSvNextSemanticRoleSchema", "RSSvNextSemanticLayerSpec",
     "realsas_style_generic_schema", "realsas_style_layers",
     "semantic_equivalent_signed_field", "all_semantic_equivalent_layers",
+    "isolated_role_grid_halo_v1",
     "masked_visible_surface_role_loss", "masked_qualified_surface_role_loss",
 ]

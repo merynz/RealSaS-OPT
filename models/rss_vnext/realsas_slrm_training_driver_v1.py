@@ -420,6 +420,7 @@ class RealSaSSLRMTrainerV1:
                 "stage3_visibility_convention":"SOURCE_3D_ZBUFFER_VISIBLE_ONLY",
                 "stage3_semantic_role_schema_id":self.model.cfg.semantic_role_schema_id,
                 "stage3_layer_keep_roles":list(layer.keep_roles),
+                **({"stage3_isolated_role_grid_halo":True} if getattr(layer,"isolated_role_grid_halo",False) else {}),
             })
         elif any(x is not None for x in (
             batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,
@@ -433,7 +434,7 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_RENDER_RECEIPT_DRIFT")
         if t.stage==STAGE_1 and not bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_STAGE1_MUST_KEEP_ALL_ROLES")
-        if t.stage in (STAGE_2,STAGE_3) and bool(batch.keep_roles.all()):
+        if t.stage==STAGE_2 and bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_PEELED_STAGE_MUST_REMOVE_OUTER_ROLE")
         # Samples have no source 3D mesh at inference. Teacher arrays are
         # compared with independently verified bytes; *only* this step reads

@@ -47,6 +47,7 @@ class RSSvNextFlexiCubesSurfaceEvidence:
     sparse_global_vertex_ids: Tensor | None = None
     sparse_global_cube_ids: Tensor | None = None
     sparse_sign_sha256: str | None = None
+    isolated_role_grid_halo: bool = False
 
     def validate(self, *, carrier_dim: int, role_count: int) -> None:
         if self.xyz.ndim != 3 or self.xyz.shape[0] != 1 or self.xyz.shape[-1] != 3:
@@ -69,6 +70,8 @@ class RSSvNextFlexiCubesSurfaceEvidence:
             self.regularizer, self.signed_field_grid, self.cube_parameters,
         )):
             raise ValueError("RSS_VNEXT_FC_WITNESS_NONFINITE")
+        if type(self.isolated_role_grid_halo) is not bool or (self.isolated_role_grid_halo and self.sparse_product_resolution is not None):
+            raise ValueError("RSS_VNEXT_FC_ISOLATED_HALO_WITNESS_POLICY")
         if self.sparse_product_resolution is None:
             if any(x is not None for x in (
                 self.sparse_global_vertex_ids, self.sparse_global_cube_ids,
@@ -325,6 +328,8 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             raise ValueError("RSS_VNEXT_FC_PINNED_ADAPTER_INTERFACE_REQUIRED")
         if signed_field_from_h is not None and not callable(signed_field_from_h):
             raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_QUERY")
+        if layer.isolated_role_grid_halo and (sparse_product_resolution is not None or signed_field_from_h is not None):
+            raise ValueError("RSS_VNEXT_FC_ISOLATED_HALO_DENSE_GLOBAL_FIELD_ONLY")
         if sparse_product_resolution is not None:
             if signed_field_from_h is not None:
                 raise ValueError("RSS_VNEXT_FC_COMPONENT_SPARSE_NOT_QUALIFIED")
@@ -399,10 +404,23 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             grid_delta = observations["extraction_delta"][0]
         if role_logits.shape != (1, grid.shape[0], schema.count):
             raise ValueError("RSS_VNEXT_FC_ROLE_HEAD_WIDTH")
+        grid_shape=None
+        if layer.isolated_role_grid_halo:
+            grid_shape=tuple(n+1 for n in (resolution if isinstance(resolution,tuple) else (resolution,)*3))
+            # Reference dilation is defined on a lexicographic XYZ lattice,
+            # not arbitrary sampled points or compact surface indices.
+            if grid.shape[0]!=grid_shape[0]*grid_shape[1]*grid_shape[2]:
+                raise ValueError("RSS_VNEXT_FC_ISOLATED_HALO_GRID_ORDER")
+            g=grid.reshape(*grid_shape,3)
+            axes=(g[:,0,0,0],g[0,:,0,1],g[0,0,:,2])
+            for axis,values in enumerate(axes):
+                shape=[1,1,1]; shape[axis]=-1
+                if not bool((values[1:]>values[:-1]).all()) or not torch.equal(g[...,axis],values.reshape(shape).expand(grid_shape)):
+                    raise ValueError("RSS_VNEXT_FC_ISOLATED_HALO_GRID_ORDER")
         field_layer = (semantic_equivalent_signed_field(
             field, role_logits, schema=schema, layer=layer,
             # Allow hypothesis computation, never SOURCE qualification by fiat:
-            qualified_signed_domain=True,
+            qualified_signed_domain=True,grid_shape=grid_shape,
         ) if signed_field_from_h is None else field)
         if field_layer.shape!=grid_xyz.shape[:2]:
             raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_FIELD_SHAPE")
@@ -498,6 +516,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             cube_parameters=raw_for_operator,
             source_policy=field_policy,
             layer_name=layer.name,
+            isolated_role_grid_halo=layer.isolated_role_grid_halo,
         )
         result.validate(
             carrier_dim=local.shape[-1],

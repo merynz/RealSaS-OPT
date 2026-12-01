@@ -4634,10 +4634,13 @@ class RSSvNextStructuralTrainer:
             if self.training_profile == "PRODUCT_SEEDED_IRIS_TESSA_V1" and not result.component_recovery_reason:
                 required.append(("TESSA",self.model.tessa_seeded_head))
             if result.component_udf_loss is not None:
-                required.extend((
-                    ("COMPONENT_UDF",self.model.component_udf),
-                    ("REGION_STRUCTURE",self.model.semantic_structure),
-                ))
+                required.append(("COMPONENT_UDF",self.model.component_udf))
+                if self.model.cfg.component_context_sequence_enabled:
+                    # The new field route does not consume semantic slots.
+                    # Do not require a gradient on an unrelated owner.
+                    required.append(("COMPONENT_CONTEXT_SEQUENCE",self.model.component_udf.context_sequence))
+                else:
+                    required.append(("REGION_STRUCTURE",self.model.semantic_structure))
             if (result.component_udf_loss_parts or {}).get("signed_field") is not None:
                 required.append(("COMPONENT_SIGNED_FIELD",self.model.component_udf.signed_distance))
             if (result.product_native_r3_parts or {}).get("native_semantic") is not None:

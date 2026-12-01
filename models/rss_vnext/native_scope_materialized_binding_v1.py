@@ -32,7 +32,6 @@ def bind_materialized_scope_batch_v1(batch,*,directory,review_key,review_registr
     if (batch.sparse_scope_source_teacher is not None or batch.component_udf_source_teacher is not None
         or (batch.seeded_tessa_source_teacher is not None
             and batch.seeded_tessa_source_teacher.source_asset_sha256!=source_asset_sha256)):
-
         raise ValueError("NATIVE_SCOPE_BIND_BATCH")
     row=review_registry.get(review_key)
     field=teacher_registry.get(admission_key)

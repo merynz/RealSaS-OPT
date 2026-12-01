@@ -83,7 +83,6 @@ def test_materialized_scope_binder_binds_exact_review_partition(tmp_path):
     import hashlib
     import numpy as np
     from models.rss_vnext.native_scope_materialized_binding_v1 import bind_materialized_scope_batch_v1,REVIEW_SCHEMA,REPORT_SCHEMA
-    from models.rss_vnext.native_rig_materialized_binding_v1 import frame_digest_v1
     from models.rss_vnext.training_engine import RSSvNextStructuralTrainingBatch
     from types import SimpleNamespace
     _,_,args=_case(4,True)
@@ -91,13 +90,13 @@ def test_materialized_scope_binder_binds_exact_review_partition(tmp_path):
     batch=RSSvNextStructuralTrainingBatch(rgba=args["state"].observed_rgba,camera_features=None,
         source_qualification_key="native",product_source_binding_sha256="f"*64,
         product_generation_checkpoint_sha256="e"*64,
-        seeded_tessa_source_teacher=SimpleNamespace(source_asset_sha256="b"*64))
+        seeded_tessa_source_teacher=None)
     targets=tmp_path/"SCOPED_FIELD_TARGETS.npz"
     np.savez_compressed(targets,**{k:v.numpy() for k,v in teacher.tensor_fields().items()},
         inventory_complete=np.asarray(True))
     digest=hashlib.sha256(targets.read_bytes()).hexdigest()
     transform=np.eye(4).tolist()
-    frame=frame_digest_v1({"frame":{"canonical_from_reference_yup":transform}})
+    frame=hashlib.sha256(json.dumps(transform,separators=(",",":"),allow_nan=False).encode()).hexdigest()
     review=dict(canonical_from_reference_yup=transform,scope_ids=teacher.scope_ids.tolist(),
         scope_kind=teacher.scope_kind.tolist(),native_face_ids=list(range(4)),
         face_scope_ids=teacher.scope_ids.tolist(),inventory_complete=True)
@@ -124,7 +123,9 @@ def test_materialized_scope_binder_binds_exact_review_partition(tmp_path):
             review_registry={"review":row},admission_key="scope",teacher_registry={"scope":field},
             manifest_sha256="a"*64,native_receipt_sha256="c"*64,source_asset_sha256="b"*64,
             scene_sha256="d"*64,decision_sha256="1"*64,canonical_frame_sha256=frame)
-    assert torch.equal(run().sparse_scope_source_teacher.scope_ids,teacher.scope_ids)
+    bound=run()
+    assert bound.seeded_tessa_source_teacher is None
+    assert torch.equal(bound.sparse_scope_source_teacher.scope_ids,teacher.scope_ids)
     review["scope_kind"][0]=-1
     row["report_sha256"]=write_report()
     with pytest.raises(ValueError,match="PARTITION_DRIFT"):

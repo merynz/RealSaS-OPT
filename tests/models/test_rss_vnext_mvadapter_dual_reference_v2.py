@@ -198,3 +198,34 @@ def test_semantic_policy_refuses_unordered_or_nonnested_keep_sets():
         StageBSemanticLevelPolicyV1("test",("a","b","c"),(("a","b","c"),("a","b"),("c",))).validate()
     with pytest.raises(ValueError,match="LAYER_ROLE_ORDER"):
         StageBSemanticLevelPolicyV1("test",("a","b","c"),(("a","b","c"),("b","a"),("a",))).validate()
+
+
+def test_single_front_cache_and_layered_denoise_are_subject_isolated():
+    from models.rss_vnext.realsas_mvadapter_dual_reference_v2 import StageBSemanticLevelPolicyV1
+    pipe=native_pipeline()
+    refs=torch.stack((torch.ones(1,4,4,4),torch.full((1,4,4,4),3.)))
+    text,pooled,ts=prompt(2)
+    cache=capture_native_two_reference_cache_v2(
+        unet=pipe.unet,canonical_latents=refs,
+        prompt_embeds=text,pooled_text_embeds=pooled,time_ids=ts,reference_count=1,
+    )
+    assert cache.reference_count==1
+    assert cache.features["layer0"].shape==(24,1,4)
+    assert (cache.features["layer0"][:12]==1).all()
+    assert (cache.features["layer0"][12:]==3).all()
+    policy=StageBSemanticLevelPolicyV1("test",("a","b","c"),(("a","b","c"),("a","b"),("a",)))
+    heads=MVAdapterRGBNormalTaskHeadsV2(semantic_policy=policy)
+    args=dict(pipe=pipe,task_heads=heads,noisy_latents=torch.zeros(2,2,6,4,4,4),
+        timesteps=torch.zeros(2,2,6,dtype=torch.long),cache=cache,
+        prompt_embeds=text,pooled_text_embeds=pooled,time_ids=ts,
+        control_plucker=torch.zeros(2,2,6,6,4,4))
+    x=native_mv_adapter_rgb_normal_denoise_v2(**args,semantic_level=0)
+    y=native_mv_adapter_rgb_normal_denoise_v2(**args,semantic_level=2)
+    assert x.shape==y.shape==(2,2,6,4,4,4)
+    assert not torch.equal(x,y)
+    y.sum().backward()
+    assert heads.semantic_level_token.weight.grad[2].abs().sum()>0
+    assert not heads.semantic_level_token.weight.grad[:2].any()
+    args["task_heads"]=MVAdapterRGBNormalTaskHeadsV2()
+    with pytest.raises(ValueError,match="LEGACY_PROFILE"):
+        native_mv_adapter_rgb_normal_denoise_v2(**args)

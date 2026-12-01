@@ -318,7 +318,7 @@ def sample_stage_b_paired_rgb_normal_v2(
     cache=capture_native_two_reference_cache_v2(
         unet=pipe.unet,canonical_latents=ref.reshape(b,ref_count,4,h//8,w//8),
         prompt_embeds=prompt_embeds,pooled_text_embeds=pooled_text_embeds,
-        time_ids=time_ids,modalities=2,
+        time_ids=time_ids,modalities=2,reference_count=ref_count,
     )
     generator=torch.Generator(device=canonical_rgba.device).manual_seed(seed)
     latent=torch.randn(

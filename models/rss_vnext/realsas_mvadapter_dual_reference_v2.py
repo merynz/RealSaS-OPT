@@ -101,7 +101,7 @@ def official_mv_adapter_trainable_parameters_v2(
 def capture_native_two_reference_cache_v2(
     *, unet: nn.Module, canonical_latents: Tensor,
     prompt_embeds: Tensor, pooled_text_embeds: Tensor,
-    time_ids: Tensor, modalities: int = 2,
+    time_ids: Tensor, modalities: int = 2, reference_count:int=2,
 ) -> PairedReferenceCacheV2:
     """Native reference capture: one canonical front, or legacy two views.
 
@@ -113,7 +113,8 @@ def capture_native_two_reference_cache_v2(
     if (
         not isinstance(unet, nn.Module)
         or not isinstance(canonical_latents, Tensor)
-        or canonical_latents.ndim != 5 or canonical_latents.shape[1] not in (1,2)
+        or type(reference_count) is not int or reference_count not in (1,2)
+        or canonical_latents.ndim != 5 or canonical_latents.shape[1]!=reference_count
         or canonical_latents.shape[2]!=4
         or modalities not in (1,2)
         or prompt_embeds.ndim != 3

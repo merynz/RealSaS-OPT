@@ -204,7 +204,7 @@ def mv_adapter_stage_b_loss_v2(
         unet=pipe.unet,canonical_latents=ref_latents,
         prompt_embeds=reference_prompt,
         pooled_text_embeds=reference_pooled,
-        time_ids=source.time_ids,modalities=2,
+        time_ids=source.time_ids,modalities=2,reference_count=ref_count,
     )
     target=torch.stack(
         (source.rgb,source.normal_encoded_rgb),dim=1,

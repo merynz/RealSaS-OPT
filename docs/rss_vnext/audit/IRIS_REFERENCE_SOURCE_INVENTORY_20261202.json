@@ -1,0 +1,1781 @@
+{
+  "schema": "BUSTED.ReferenceAuditSourceInventory.v1",
+  "status": "OPEN_FULL_AUDIT_NOT_COMPLETE",
+  "stdgen_commit": "f1b0c822689dc2539c774bb73090a67c66e2e766",
+  "stdgen_paper": "https://arxiv.org/html/2411.05738",
+  "stdgen_plus_paper": "https://arxiv.org/html/2601.07660v1",
+  "stdgen_plus_public_code": "NOT_VERIFIED",
+  "main_commit": "c0d52dfc4149a3dab97f89c37cd11ba8d805666e",
+  "branch_commit": "c4557fef945b85067c294167d54b695b9cbb18b0",
+  "counts": {
+    "INVENTORY_ONLY": 52,
+    "SOURCE_INSPECTED_PARTIAL_MECHANISMS": 25,
+    "EMPTY_MODULE_MARKER": 5
+  },
+  "reference": [
+    {
+      "path": ".gitignore",
+      "blob_sha": "f7b7fdaf626cca929814464dbaa4611a07b9bfdd",
+      "size": 62,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "LICENSE",
+      "blob_sha": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "size": 11357,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "README.md",
+      "blob_sha": "a9830626dbaeabd7d595ae654065c6f0b6000116",
+      "size": 6819,
+      "domain": "PACKAGE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "blender/blender_lrm_script.py",
+      "blob_sha": "68d11591e0b118c902bfbdcb4823b07a3fc9716d",
+      "size": 53218,
+      "domain": "FACTORY",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "blender/distributed_uniform_lrm.py",
+      "blob_sha": "e8719d854a333041b50f4309e0c5149ac27dbf9c",
+      "size": 4295,
+      "domain": "FACTORY",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "blender/install_addon.py",
+      "blob_sha": "245f7db99ea4f431fc30b09955d74371d7654c64",
+      "size": 483,
+      "domain": "FACTORY",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/__init__.py",
+      "blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "size": 0,
+      "domain": "A_CANONICALIZE",
+      "coverage": "EMPTY_MODULE_MARKER",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/attention.py",
+      "blob_sha": "e4be16c609d63b2d2f9541e124c03cb572dfc736",
+      "size": 14324,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/imageproj.py",
+      "blob_sha": "63e20527154594ef7a207b81c6520af2b07b8e50",
+      "size": 3552,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/refunet.py",
+      "blob_sha": "361bf0fe75be622d08cc1c45e005054056ed1f9b",
+      "size": 5673,
+      "domain": "A_CANONICALIZE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/resnet.py",
+      "blob_sha": "dece4326514c4da95868ae4838bc48383f2bbb7b",
+      "size": 7243,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/transformer_mv2d.py",
+      "blob_sha": "56eaf39375c83d7e686de4dc1b9baf301bf77550",
+      "size": 43243,
+      "domain": "A_CANONICALIZE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/unet.py",
+      "blob_sha": "594482d4e666d6ac937b3e7d3fe65784b37f708e",
+      "size": 19884,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/unet_blocks.py",
+      "blob_sha": "ac9b78d42fbd35261c23775e54cfa88f6507925d",
+      "size": 21460,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/unet_mv2d_blocks.py",
+      "blob_sha": "114ee2649231e73e1137f37c474a0e73dc000a55",
+      "size": 37530,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/unet_mv2d_condition.py",
+      "blob_sha": "ce21ab09a76b04c681063bfda02a65d50ed0d9aa",
+      "size": 76687,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/models/unet_mv2d_ref.py",
+      "blob_sha": "c94c09ed1f1d11c22f68b0a760dbeb9cfd0b9e4f",
+      "size": 78323,
+      "domain": "A_CANONICALIZE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/pipeline_canonicalize.py",
+      "blob_sha": "1c0351d5977693300aa371c1f82fbe52e79c5a88",
+      "size": 25172,
+      "domain": "A_CANONICALIZE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "canonicalize/util.py",
+      "blob_sha": "3c4daa393169f319084632b4a1f172d8ba981bfc",
+      "size": 5079,
+      "domain": "A_CANONICALIZE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "configs/canonicalization-infer.yaml",
+      "blob_sha": "f62906ef7cdb0c06cb542bea8aa473ee35819b71",
+      "size": 516,
+      "domain": "A_CANONICALIZE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "configs/mesh-slrm-infer.yaml",
+      "blob_sha": "08b86c8639eb1457d5ed552c2271fedc6ed43ff3",
+      "size": 579,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "data/test_list.json",
+      "blob_sha": "ac63066798e5294542ee481d6e942de6e8cfe156",
+      "size": 3152,
+      "domain": "FACTORY",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "data/train_list.json",
+      "blob_sha": "69578f9738ee76847acd671952480353d6ac7c94",
+      "size": 309149,
+      "domain": "FACTORY",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "infer_canonicalize.py",
+      "blob_sha": "73b0ab7c087e58f858f2cea22a7b50321faf1eca",
+      "size": 8454,
+      "domain": "A_CANONICALIZE",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "infer_multiview.py",
+      "blob_sha": "94c13a4900b2da9edc2e14882322a16503d4e25b",
+      "size": 9811,
+      "domain": "B_MULTIVIEW",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "infer_refine.py",
+      "blob_sha": "9429285815a9d618155dd6185699db87219a064c",
+      "size": 16533,
+      "domain": "D_REFINEMENT",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "infer_slrm.py",
+      "blob_sha": "6447ca305f9bb3ef8be9de9e728527cc10eb7efe",
+      "size": 6965,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/1.png",
+      "blob_sha": "9abaaecbe13f5c7647a0b409b448d881be6ab910",
+      "size": 194490,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/2.png",
+      "blob_sha": "511cac94662b2a1e4cf43d8e2cbad84d039337ef",
+      "size": 199207,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/3.png",
+      "blob_sha": "26fdb01dbd8e5de37e08f51adf68e307d4fe936e",
+      "size": 274053,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/4.png",
+      "blob_sha": "826855e7b8371a8dd07a4d010597ff320bd0cfbd",
+      "size": 219008,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/ayaka.png",
+      "blob_sha": "36290b287174c2ba775c0191279f16511012e965",
+      "size": 240980,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/belle.png",
+      "blob_sha": "572c450728d795dc7edced90b3899ec4ca7edbd5",
+      "size": 252730,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "input_cases/firefly.png",
+      "blob_sha": "44732e471b7d99f55a9463c721f562f0e362bdb5",
+      "size": 383511,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/__init__.py",
+      "blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "size": 0,
+      "domain": "B_MULTIVIEW",
+      "coverage": "EMPTY_MODULE_MARKER",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/fixed_prompt_embeds_6view/clr_embeds.pt",
+      "blob_sha": "6d7331b2b0907c185c189cbfcc74b6893a3131cf",
+      "size": 946932,
+      "domain": "B_MULTIVIEW",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/fixed_prompt_embeds_6view/normal_embeds.pt",
+      "blob_sha": "a469093fd0e90823423644d4b9175026e132461f",
+      "size": 946941,
+      "domain": "B_MULTIVIEW",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/models/transformer_mv2d_image.py",
+      "blob_sha": "15699b51f3ada18dd39e51fb9a4d70a1a62496dc",
+      "size": 43914,
+      "domain": "B_MULTIVIEW",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/models/transformer_mv2d_rowwise.py",
+      "blob_sha": "87efbe481be99e2a2a9936a983695b32c7051543",
+      "size": 43229,
+      "domain": "B_MULTIVIEW",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/models/transformer_mv2d_self_rowwise.py",
+      "blob_sha": "3f728ad904bee17be8cec32905eb1aa665488f26",
+      "size": 46734,
+      "domain": "B_MULTIVIEW",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/models/unet_mv2d_blocks.py",
+      "blob_sha": "9f0ee5afa33cc85246b045b2de2a70dff3220d6d",
+      "size": 39787,
+      "domain": "B_MULTIVIEW",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/models/unet_mv2d_condition.py",
+      "blob_sha": "0a8b13df7c0768d9d45c8b91a62f91c190b5d59f",
+      "size": 85539,
+      "domain": "B_MULTIVIEW",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "multiview/pipeline_multiclass.py",
+      "blob_sha": "e1ca2dad8756f61b32efff69a727cfddc2af02c0",
+      "size": 32809,
+      "domain": "B_MULTIVIEW",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "refine/func.py",
+      "blob_sha": "8cf06edfd58d480df00bf0ee049b228f5921edcb",
+      "size": 19660,
+      "domain": "D_REFINEMENT",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "refine/mesh_refine.py",
+      "blob_sha": "7a55add24f8199436e76e436765ed06a36b68dda",
+      "size": 13847,
+      "domain": "D_REFINEMENT",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "refine/opt.py",
+      "blob_sha": "06f7160b6fac281dc6de40acc871403cd2b10636",
+      "size": 7958,
+      "domain": "D_REFINEMENT",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "refine/remesh.py",
+      "blob_sha": "4aca51e300a77e6528fd5eaa234a0dbc3be44529",
+      "size": 15711,
+      "domain": "D_REFINEMENT",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "refine/render.py",
+      "blob_sha": "0ae06c7a74d48cd9511011739180c67039b403fa",
+      "size": 7701,
+      "domain": "D_REFINEMENT",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "requirements.txt",
+      "blob_sha": "95a006c5ef93ddbe04b076ed3506b97361f0f4c6",
+      "size": 445,
+      "domain": "PACKAGE",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/__init__.py",
+      "blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "size": 0,
+      "domain": "C_SLRM",
+      "coverage": "EMPTY_MODULE_MARKER",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/cameras.npy",
+      "blob_sha": "1017ebff683fdeaf6bcab5c56c3828473eee633a",
+      "size": 320,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/decoder/__init__.py",
+      "blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "size": 0,
+      "domain": "C_SLRM",
+      "coverage": "EMPTY_MODULE_MARKER",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/decoder/transformer.py",
+      "blob_sha": "a2d57acdc1fd0e697a90b389f221bb1cca7766d4",
+      "size": 4449,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/encoder/__init__.py",
+      "blob_sha": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "size": 0,
+      "domain": "C_SLRM",
+      "coverage": "EMPTY_MODULE_MARKER",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/encoder/dino.py",
+      "blob_sha": "684444cab2a13979bcd5688069e9f7729d4ca784",
+      "size": 23584,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/encoder/dino_wrapper.py",
+      "blob_sha": "e84fd51e7dfcfd1a969b763f5a49aeb7f608e6f9",
+      "size": 3197,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/__init__.py",
+      "blob_sha": "89e9a6c2fffe82a55693885dae78c1a630924389",
+      "size": 465,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/camera/__init__.py",
+      "blob_sha": "c5c7082e47c65a08e25489b3c3fd010d07ad9758",
+      "size": 603,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/camera/perspective_camera.py",
+      "blob_sha": "dc84d91ec006f894a5a7c06e84d5a02a63483138",
+      "size": 2167,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/render/__init__.py",
+      "blob_sha": "483cfabbf395853f1ca3e67b856d5f17b9889d1b",
+      "size": 105,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/render/neural_render.py",
+      "blob_sha": "bcf3e03a61d79f1562acf0300ef7f12587de33f4",
+      "size": 5325,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/__init__.py",
+      "blob_sha": "a3d5628a8433298477d1963f92578d47106b4a0f",
+      "size": 592,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/dmtet.py",
+      "blob_sha": "b6a709380abac0bbf66fd1c8582485f3982223e4",
+      "size": 21902,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/dmtet_utils.py",
+      "blob_sha": "8d466a9e78c49d947c115707693aa18d759885ad",
+      "size": 888,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/extract_texture_map.py",
+      "blob_sha": "a5d62bb5a6c5cdf632fb504db3d2dfa99a3abbd3",
+      "size": 1774,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/flexicubes.py",
+      "blob_sha": "8e612430ea422cfe915b45136bd34fd7843bd691",
+      "size": 34237,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/flexicubes_geometry.py",
+      "blob_sha": "e2028360d434d5544178bd123d396bdf55920e97",
+      "size": 5669,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/geometry/rep_3d/tables.py",
+      "blob_sha": "5873e7727b5595a1e4fbc3bd10ae5be8f3d06cca",
+      "size": 40809,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/lrm.py",
+      "blob_sha": "ec0fc1b80766fdecb024c5d5abb4ff2328c7188f",
+      "size": 9041,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/lrm_mesh.py",
+      "blob_sha": "036686148b99d9a8afe1aea7fc1f714412201627",
+      "size": 27148,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/__init__.py",
+      "blob_sha": "2c772e4fa331c678cfff50884be94d7d31835b34",
+      "size": 553,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/synthesizer.py",
+      "blob_sha": "5255ce48c565ca59026abe2032061652c8c49be4",
+      "size": 8864,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/synthesizer_mesh.py",
+      "blob_sha": "48ee4a221eea3526413b468561b8c9da9a693a7f",
+      "size": 6189,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/utils/__init__.py",
+      "blob_sha": "2c772e4fa331c678cfff50884be94d7d31835b34",
+      "size": 553,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/utils/math_utils.py",
+      "blob_sha": "4cf9d2b811e0acbc7923bc9126e010b52cb1a8af",
+      "size": 4708,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/utils/ray_marcher.py",
+      "blob_sha": "0dbe78bad1ea4fc7ae5c9fbabd10ef77715a7a86",
+      "size": 4696,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/utils/ray_sampler.py",
+      "blob_sha": "372cace75423124fdade7ef09376c3d7c6b449b7",
+      "size": 5681,
+      "domain": "C_SLRM",
+      "coverage": "SOURCE_INSPECTED_PARTIAL_MECHANISMS",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/models/renderer/utils/renderer.py",
+      "blob_sha": "a20aa6300eb062a79efaf269b89b6b193724faa0",
+      "size": 16645,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/utils/camera_util.py",
+      "blob_sha": "952d6acbc16548514db58cf56de5e8039910c60a",
+      "size": 4133,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/utils/infer_util.py",
+      "blob_sha": "f2faf2bf3b12d4af7b33cb2292da2b5ed62eb52e",
+      "size": 2878,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/utils/mesh_util.py",
+      "blob_sha": "0ec4663eeaa5c54209e08771969ec4f2a739c0b4",
+      "size": 6137,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    },
+    {
+      "path": "slrm/utils/train_util.py",
+      "blob_sha": "2e65421bffa8cc42c1517e86f2dfd8183caf52ab",
+      "size": 857,
+      "domain": "C_SLRM",
+      "coverage": "INVENTORY_ONLY",
+      "behavioral_parity": false
+    }
+  ],
+  "busted_candidate_consumers": [
+    {
+      "path": "models/rss_vnext/busted_humanoid_taxonomy_v2.py",
+      "branch_blob": "a0ed0bd944ae0ac8a4784787ef95972254405abd",
+      "main_blob": "a0ed0bd944ae0ac8a4784787ef95972254405abd",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/component_conditioned_udf_v1.py",
+      "branch_blob": "8e54731ac13e52cc0873eb12a9602ebb642228b0",
+      "main_blob": "8e54731ac13e52cc0873eb12a9602ebb642228b0",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/component_context_sequence_v1.py",
+      "branch_blob": "82509eba58cc07f2aebcb67033888db5a8ab0a35",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/contracts.py",
+      "branch_blob": "732d862e46730c072a3439d63a0e8bb49b9f8f45",
+      "main_blob": "66a42f3864a2d2f047c61e58f4c49c368662f36b",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/__init__.py",
+      "branch_blob": "b30ef8b4df5449d21fc9cf9275e37580807fedbc",
+      "main_blob": "b30ef8b4df5449d21fc9cf9275e37580807fedbc",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/boundary_causality_v1.py",
+      "branch_blob": "44dde89a8cd6bf10a49eba6f58d4ed364ef26c65",
+      "main_blob": "44dde89a8cd6bf10a49eba6f58d4ed364ef26c65",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/checkpoint_v1.py",
+      "branch_blob": "c5b2d1b45cd689d6e7b22942156dd432f6ac0b42",
+      "main_blob": "c5b2d1b45cd689d6e7b22942156dd432f6ac0b42",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/contracts_v1.py",
+      "branch_blob": "ffd59b265d32d30b922cc77df5e4723918842f82",
+      "main_blob": "45915b4a4548f3c1b6f6dbb10e3af53fe89ec620",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/coordinate_contract_v1.py",
+      "branch_blob": "76a684126cbf9b2799ed9b06bc4d7efa1155bd7f",
+      "main_blob": "76a684126cbf9b2799ed9b06bc4d7efa1155bd7f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/evidence_heads_v3.py",
+      "branch_blob": "f55f5327ffd256f8db04caa8aa5e4ac7b4f715ae",
+      "main_blob": "f55f5327ffd256f8db04caa8aa5e4ac7b4f715ae",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/flexicubes_sparse_v1.py",
+      "branch_blob": "e0c5814345113d52e87fee2ef5d2b2c58692a21f",
+      "main_blob": "e0c5814345113d52e87fee2ef5d2b2c58692a21f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/flexicubes_v1.py",
+      "branch_blob": "d689d8dfffca81000787f127fba673cc165fa9c9",
+      "main_blob": "d689d8dfffca81000787f127fba673cc165fa9c9",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/graphics_truth_v2.py",
+      "branch_blob": "909d40886277de39d5ceaca63123ab0f23d4dfe6",
+      "main_blob": "909d40886277de39d5ceaca63123ab0f23d4dfe6",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/graphics_truth_v3.py",
+      "branch_blob": "854336e1362fa4faa368f32a5e66a98b2e54afad",
+      "main_blob": "854336e1362fa4faa368f32a5e66a98b2e54afad",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/heads_v3.py",
+      "branch_blob": "22b27cdf794764a196a02fdcd2315157872db76f",
+      "main_blob": "22b27cdf794764a196a02fdcd2315157872db76f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/inference_input_v1.py",
+      "branch_blob": "3fcb949e9ff8988f863511c5672b08f5db278a00",
+      "main_blob": "3fcb949e9ff8988f863511c5672b08f5db278a00",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/model_v3.py",
+      "branch_blob": "2ae0ef4f3f3bd775e685b6ef858667861bb186d7",
+      "main_blob": "2ae0ef4f3f3bd775e685b6ef858667861bb186d7",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/presentation_evidence_v1.py",
+      "branch_blob": "d27628e2746fbfafcb881b49ebc19a5931e1f3dd",
+      "main_blob": "d27628e2746fbfafcb881b49ebc19a5931e1f3dd",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/quality_policy_v1.py",
+      "branch_blob": "3693a9a3ef666db43f5f0390c89225150884cab6",
+      "main_blob": "3693a9a3ef666db43f5f0390c89225150884cab6",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/relation_support_v2.py",
+      "branch_blob": "45a7f5da99dbed2cbfe9cf63f3ee66a25ca089f5",
+      "main_blob": "45a7f5da99dbed2cbfe9cf63f3ee66a25ca089f5",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/relation_truth_v3_adapter_v1.py",
+      "branch_blob": "c4e8b4b3f5422368f33dc4ec1428a8c288a9bfab",
+      "main_blob": "c4e8b4b3f5422368f33dc4ec1428a8c288a9bfab",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/scene_core_v1.py",
+      "branch_blob": "e9006a06b08315cd48c72e75241593cf5c090ef5",
+      "main_blob": "85c20c406d0385dcc0a0cbabeaee653240f806c4",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/structure_v3.py",
+      "branch_blob": "79976f72710f05af9a235cf0ead00b165387c310",
+      "main_blob": "79976f72710f05af9a235cf0ead00b165387c310",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/structure_v4.py",
+      "branch_blob": "2cf2e55fe752515247192d25bdbc9f513f9be613",
+      "main_blob": "2cf2e55fe752515247192d25bdbc9f513f9be613",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/structure_v5.py",
+      "branch_blob": "25bffc901dd2c07002ce4d4d7b432c28d9fe78c9",
+      "main_blob": "25bffc901dd2c07002ce4d4d7b432c28d9fe78c9",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/surface_v1.py",
+      "branch_blob": "3a96f2f1e59ba82514b1b5fc34b58ca78168ee93",
+      "main_blob": "3a96f2f1e59ba82514b1b5fc34b58ca78168ee93",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/experts/iris/vnext/training_v3.py",
+      "branch_blob": "4170e3ce3fd319640e6a20836aadd3905462dde8",
+      "main_blob": "4170e3ce3fd319640e6a20836aadd3905462dde8",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/flexicubes_surface_evidence.py",
+      "branch_blob": "ea9e6b0e2a90f7ebd5a142df669c34a624920deb",
+      "main_blob": "a9dfeb56badb4d3e9444e4465894b37b7619efea",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/foundry_component_field_bridge_v1.py",
+      "branch_blob": "7aa77a88fc28f9a8708e9a10f449d9df60336c58",
+      "main_blob": "bf9eed68803085921e328fa444110bc4c876d430",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/inference_checkpoint_v1.py",
+      "branch_blob": "d61a8ce608d36b32f6ad5d3e5b90246cc175a250",
+      "main_blob": "028a83097bdfeeb4afe3d7c72a174c380afc9969",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/layered_iris_seed_v1.py",
+      "branch_blob": "97380d17e76edebf7554bb28cc3d329cad0c0ff9",
+      "main_blob": "97380d17e76edebf7554bb28cc3d329cad0c0ff9",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/native_component_source_court_v1.py",
+      "branch_blob": "20403c630ff83385e7a112fffbb783695056911c",
+      "main_blob": "6d6529f6aacb33dd91203a9b6a5ebd4e0103b4f8",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/native_face_layer_truth_v1.py",
+      "branch_blob": "36cbb3487cc5d6885b8c0bdebafd1776ba70fe65",
+      "main_blob": "fee087824b6e4888ba63609ed0aefc89d1e2e037",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/native_layer_open_boundary_v1.py",
+      "branch_blob": "602904d6975a1cba882401a4d42e2b6bfcf0b5d9",
+      "main_blob": "294e3d5a98229d6528f3c1f4c1786c37ce31437b",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/native_scope_materialized_binding_v1.py",
+      "branch_blob": "156284f2575a2188142e3cda606f97d57fe0dd31",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/product_graphics_supervision_v1.py",
+      "branch_blob": "5bb55bd260d656b1207b2d9fd257d8b2a85e6f19",
+      "main_blob": "5bb55bd260d656b1207b2d9fd257d8b2a85e6f19",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/product_hybrid_open_seed_v1.py",
+      "branch_blob": "53abce67ec2665d7b76f573bec062011b0cf52b2",
+      "main_blob": "53abce67ec2665d7b76f573bec062011b0cf52b2",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/product_real_pilot_slrm_launcher_v1.py",
+      "branch_blob": "69f6048d46fcfd5d7c76edd252993a0dccb32edd",
+      "main_blob": "69f6048d46fcfd5d7c76edd252993a0dccb32edd",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_cleanroom_diffusion_training_v1.py",
+      "branch_blob": "fa19059cf2112bbaec3c8bd9325864094632bd1a",
+      "main_blob": "fa19059cf2112bbaec3c8bd9325864094632bd1a",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_cleanroom_render_dataset_v1.py",
+      "branch_blob": "54320d0c264c66ceb8c40e351bd8eb4fd23ae344",
+      "main_blob": "54320d0c264c66ceb8c40e351bd8eb4fd23ae344",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_cleanroom_stage_batch_v1.py",
+      "branch_blob": "e218fc7d735fdc65da8d19c4ea1c8b0511e5a198",
+      "main_blob": "e218fc7d735fdc65da8d19c4ea1c8b0511e5a198",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_denoiser_architecture_v1.py",
+      "branch_blob": "0f5cb534e1feab315d94486cb3322e928325e954",
+      "main_blob": "0f5cb534e1feab315d94486cb3322e928325e954",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_era3d_unclip_microstep_v1.py",
+      "branch_blob": "0a74e00b5156fbb0a71867d32388d4eee5fcd2ed",
+      "main_blob": "0a74e00b5156fbb0a71867d32388d4eee5fcd2ed",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_era3d_unet_row_attention_v1.py",
+      "branch_blob": "e04a7c8209eb0b339b1a3d9d28ba60719d38cc3b",
+      "main_blob": "e04a7c8209eb0b339b1a3d9d28ba60719d38cc3b",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_flexicubes_mesh_render_v1.py",
+      "branch_blob": "cecc53eb952891ccc8ad397d6ef9235640c4f274",
+      "main_blob": "cecc53eb952891ccc8ad397d6ef9235640c4f274",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_inside_out_refinement_v1.py",
+      "branch_blob": "fbb3b0822500528b4650b613cc2cb61f2c351807",
+      "main_blob": "fbb3b0822500528b4650b613cc2cb61f2c351807",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_instantnerf_pretrain_court_v1.py",
+      "branch_blob": "86fb74368c863d088f67aef5d592f4efb0c876e2",
+      "main_blob": "86fb74368c863d088f67aef5d592f4efb0c876e2",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_joint_slrm_render_v1.py",
+      "branch_blob": "0b60e090f917c6f5be4cf7437382220cfe05a840",
+      "main_blob": "bcf354ab11af86e511f3aa90ac054278a4a1ca21",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_camera_bridge_v2.py",
+      "branch_blob": "bdc9e0560c58f958f3d58f00f3a205ab04c2d1c7",
+      "main_blob": "bdc9e0560c58f958f3d58f00f3a205ab04c2d1c7",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_dual_reference_v2.py",
+      "branch_blob": "6790d10e6aab05e97d7f4beee09a90c654f030e5",
+      "main_blob": "daa73aa36bad083b38cc4ac9a873c57d1be3c3d0",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_guidance_policy_v1.py",
+      "branch_blob": "a0fc8fdb1c1a1f3f08a1bad36463ed9c38f2ca0c",
+      "main_blob": "a0fc8fdb1c1a1f3f08a1bad36463ed9c38f2ca0c",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_sdxl_vae_pin_v1.py",
+      "branch_blob": "dce9773bcb0362ad95df71d8cf6937561bbf50a0",
+      "main_blob": "dce9773bcb0362ad95df71d8cf6937561bbf50a0",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_shift_snr_training_v2.py",
+      "branch_blob": "771753a005be8f0da559fc3ca802c6bfa03e3f17",
+      "main_blob": "771753a005be8f0da559fc3ca802c6bfa03e3f17",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_source_training_v2.py",
+      "branch_blob": "13601e8958a49cae3acd4391aed64aa5e2cb97a8",
+      "main_blob": "2606dea9301c99a3fdfbdf9627a5855d357f2cc5",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_mvadapter_stage_b_sampler_v2.py",
+      "branch_blob": "77f13702f4f17a1182466c53e94a5110aa7be436",
+      "main_blob": "1378017a126356cbf2dd9911c05247918e8a9fb9",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_observed_source_ray_tether_v1.py",
+      "branch_blob": "f0023d5ea2b8165bcefeca619fd1277cf5a857a4",
+      "main_blob": "f0023d5ea2b8165bcefeca619fd1277cf5a857a4",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_product_neural_bundle_v1.py",
+      "branch_blob": "9865688c0790b12b24503e896297b2b5ba3348ca",
+      "main_blob": "9865688c0790b12b24503e896297b2b5ba3348ca",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_product_neural_bundle_v2.py",
+      "branch_blob": "a29b180202dc3074e4d550551c517d9abcd207c6",
+      "main_blob": "a29b180202dc3074e4d550551c517d9abcd207c6",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_raw_two_image_inference_v1.py",
+      "branch_blob": "628b5e53be75b3b0c91abd06b9b31924802c7696",
+      "main_blob": "628b5e53be75b3b0c91abd06b9b31924802c7696",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_scene_conditioning_v1.py",
+      "branch_blob": "0076ac8cd1ff2f9a9aa4bea058f5caeacd2ab1ae",
+      "main_blob": "0076ac8cd1ff2f9a9aa4bea058f5caeacd2ab1ae",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_sdxl_mvadapter_construction_v2.py",
+      "branch_blob": "4129fd1294e91c0ed380e429188337e2e65d996e",
+      "main_blob": "4129fd1294e91c0ed380e429188337e2e65d996e",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_sdxl_mvadapter_pretrain_v1.py",
+      "branch_blob": "da4ab7055e69d1da6743760099643ee004a479a6",
+      "main_blob": "da4ab7055e69d1da6743760099643ee004a479a6",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_sdxl_mvadapter_stageab_trainer_v2.py",
+      "branch_blob": "0ae25caaf7027ce5e839cb044080ab800ac097a1",
+      "main_blob": "ceaea03b1af7556db0f3c917ff936b7005f456e2",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_sdxl_stage_a_sampler_v2.py",
+      "branch_blob": "0199f9dee7198651673b6cda7f5ba50e855c5610",
+      "main_blob": "0199f9dee7198651673b6cda7f5ba50e855c5610",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_sdxl_stage_a_source_training_v2.py",
+      "branch_blob": "ca1a8adb65dfa807ccbbb3ccbcec78d88bae5499",
+      "main_blob": "ca1a8adb65dfa807ccbbb3ccbcec78d88bae5499",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_slrm_stage1_lora_v1.py",
+      "branch_blob": "83dabb1c55b4ba21d6aa1c284d1b2f52bee36038",
+      "main_blob": "83dabb1c55b4ba21d6aa1c284d1b2f52bee36038",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_slrm_training_driver_v1.py",
+      "branch_blob": "e69cd118c5521bad7d2f4435dd81a8c19e12668c",
+      "main_blob": "c4470f8a720cc5f8e49047376791994aee321cb5",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_source_layer_truth_v1.py",
+      "branch_blob": "849c079a42a9d28b23dede36588ea8350e541b55",
+      "main_blob": "849c079a42a9d28b23dede36588ea8350e541b55",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_stageab_source_court_v2.py",
+      "branch_blob": "1261fd527e43cc7dc4864ddfe9406dcc4ab2bcd8",
+      "main_blob": "694c161ee87b14dcc7364f9f83f1b773bd832917",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_two_source_construction_v1.py",
+      "branch_blob": "dd3bc1bc796d508a57ad33a502d66977c4af37ad",
+      "main_blob": "dd3bc1bc796d508a57ad33a502d66977c4af37ad",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_two_stage_sampler_v1.py",
+      "branch_blob": "a6ea5dce4bb35b5750608adb7af5b858e7db2899",
+      "main_blob": "a6ea5dce4bb35b5750608adb7af5b858e7db2899",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_upstream_backbone_v1.py",
+      "branch_blob": "4c0c75887f5e8f3044a460fef5dc2f7f4c084fc9",
+      "main_blob": "4c0c75887f5e8f3044a460fef5dc2f7f4c084fc9",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/realsas_virtual_camera_policy_v1.py",
+      "branch_blob": "f2ef9d120b29847d5aaf86e4ee50d7ec05dee583",
+      "main_blob": "f2ef9d120b29847d5aaf86e4ee50d7ec05dee583",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/semantic_geometry_prior.py",
+      "branch_blob": "24feecbcec5b3c163c425c83dc4f33b2effb4845",
+      "main_blob": "16d75bffd0df88d2f8a90d1d3cdd60105675f3a0",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/sparse_layer_sign_scan_v1.py",
+      "branch_blob": "bdad58701ae1fdd0bd9cbf68e94fec979e909754",
+      "main_blob": "bdad58701ae1fdd0bd9cbf68e94fec979e909754",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/sparse_scope_field_training_v1.py",
+      "branch_blob": "3efe41648111b5d8585ff9a575aa22072a010574",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/stage_b_cross_domain_attention_v1.py",
+      "branch_blob": "9ce35db61d87d41cdd02e7eb77003dc9de63f8f9",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/training_engine.py",
+      "branch_blob": "635a5cd3d81c411b0dd9e9ae2da15314a1d0c979",
+      "main_blob": "dccb31e7fca013e1e3e20ef1a89862feac4cf204",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "models/rss_vnext/unified_character_model.py",
+      "branch_blob": "89c840e24a0fbf29ad9510b48487f8ec062a4944",
+      "main_blob": "8e48393266fc5cdb747fa8c8d72e0a86bccc5503",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_component_context_sequence_v1.py",
+      "branch_blob": "a0e3aa4d4bd51a8c04d67bd492787abc0956fdc8",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_flexicubes_animation.py",
+      "branch_blob": "e5cb248709f17b037ab184a001a94abb3aa6250e",
+      "main_blob": "e5cb248709f17b037ab184a001a94abb3aa6250e",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_flexicubes_bridge.py",
+      "branch_blob": "041a89ba16246f7a4daac81b67eaabfa37927388",
+      "main_blob": "041a89ba16246f7a4daac81b67eaabfa37927388",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_iris_tessa_stdgen_integration_v1.py",
+      "branch_blob": "01ee7135c185087243d2e145d98bb6bab912486f",
+      "main_blob": "01ee7135c185087243d2e145d98bb6bab912486f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_multi_component_iris_seed_v1.py",
+      "branch_blob": "a779cf2f104b57563ebb68235eed72fa246a5010",
+      "main_blob": "a779cf2f104b57563ebb68235eed72fa246a5010",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_mvadapter_dual_reference_v2.py",
+      "branch_blob": "2dc9a4540dabfc5366341fe20a0170677683d706",
+      "main_blob": "7015f4f8099ea8c659e475fca79f4a80b5607d7e",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_mvadapter_guidance_policy_v1.py",
+      "branch_blob": "6361d177baac60eab3a8eac6fca65870634a987f",
+      "main_blob": "6361d177baac60eab3a8eac6fca65870634a987f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_mvadapter_sdxl_vae_pin_v1.py",
+      "branch_blob": "de78d20bbdd9cc3b20e87b62314a76418496349c",
+      "main_blob": "de78d20bbdd9cc3b20e87b62314a76418496349c",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_native_incidence_authority_v1.py",
+      "branch_blob": "8dfd0d462d25a2d9831a21d1c59f0ad03b670652",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_real_pilot_slrm_launcher_v1.py",
+      "branch_blob": "5758d2cfa818433c070101ed71f36f4bf6017813",
+      "main_blob": "5758d2cfa818433c070101ed71f36f4bf6017813",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_cleanroom_diffusion_training_v1.py",
+      "branch_blob": "3d9a5d8eb6eaa1d7259db06762b37ab54399b647",
+      "main_blob": "3d9a5d8eb6eaa1d7259db06762b37ab54399b647",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_cleanroom_render_dataset_v1.py",
+      "branch_blob": "2d1c178ab16610367e4a91727f9c8f9158c4608f",
+      "main_blob": "2d1c178ab16610367e4a91727f9c8f9158c4608f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_era3d_unclip_microstep_v1.py",
+      "branch_blob": "d5fc1349eed12ae76f6ea45ee47dfb85e77d5dd6",
+      "main_blob": "d5fc1349eed12ae76f6ea45ee47dfb85e77d5dd6",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_era3d_unet_row_attention_v1.py",
+      "branch_blob": "15f67071923537aaa5539af83d1fb75954f7d8c0",
+      "main_blob": "15f67071923537aaa5539af83d1fb75954f7d8c0",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_flexicubes_mesh_render_v1.py",
+      "branch_blob": "1ac21eae1361ecc50d131f7f44d97587634f9509",
+      "main_blob": "1ac21eae1361ecc50d131f7f44d97587634f9509",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_inside_out_refinement_v1.py",
+      "branch_blob": "6070f0b3601635a169ed60c51864ad7ce89d06f2",
+      "main_blob": "6070f0b3601635a169ed60c51864ad7ce89d06f2",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_instantnerf_pretrain_court_v1.py",
+      "branch_blob": "2f71521c4d898a930b8da93495b1ab9291ba9cc2",
+      "main_blob": "2f71521c4d898a930b8da93495b1ab9291ba9cc2",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_joint_slrm_render_v1.py",
+      "branch_blob": "c6826768688602425d1c0b49fd7396aa20cba528",
+      "main_blob": "f59396aa467aaf6419c214389d159ad79915fe86",
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_joint_slrm_trainer_v1.py",
+      "branch_blob": "aa82be106832f372fb9ce6bbc57dab38db33185f",
+      "main_blob": "aa82be106832f372fb9ce6bbc57dab38db33185f",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_observed_source_ray_tether_v1.py",
+      "branch_blob": "4d9d0e37d9e70f65c5b6da764a76c183ada09f05",
+      "main_blob": "4d9d0e37d9e70f65c5b6da764a76c183ada09f05",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_scene_conditioning_v1.py",
+      "branch_blob": "6695a82d0e9aa06c4b72054f339f30b36b72ab16",
+      "main_blob": "6695a82d0e9aa06c4b72054f339f30b36b72ab16",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_slrm_stage1_lora_v1.py",
+      "branch_blob": "c2ea14559117603323a4ca61153beee2469d5ca9",
+      "main_blob": "c2ea14559117603323a4ca61153beee2469d5ca9",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_slrm_training_driver_v1.py",
+      "branch_blob": "e9e71c6dfc75323b65a4e7735c99f186437ada0a",
+      "main_blob": "e9e71c6dfc75323b65a4e7735c99f186437ada0a",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_source_layer_truth_v1.py",
+      "branch_blob": "12f1a8664fe0e342b5b9fb0725e83718ced04dc5",
+      "main_blob": "12f1a8664fe0e342b5b9fb0725e83718ced04dc5",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_realsas_upstream_backbone_v1.py",
+      "branch_blob": "5ac06f0b527a0a9a9f62f2cc5d211c686b232b87",
+      "main_blob": "5ac06f0b527a0a9a9f62f2cc5d211c686b232b87",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_reference_slrm_operator_parity_v1.py",
+      "branch_blob": "2b07ff23d351e86f214fde7f0c0b6bf86918beb4",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_sdxl_mvadapter_generated_training_binding_v2.py",
+      "branch_blob": "56e9a77414496fb52b3e6bc47f27cffccf748ab3",
+      "main_blob": "56e9a77414496fb52b3e6bc47f27cffccf748ab3",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_sdxl_mvadapter_pretrain_v1.py",
+      "branch_blob": "ba1558e27918a06ba753526d068eca2e4d0b54c0",
+      "main_blob": "ba1558e27918a06ba753526d068eca2e4d0b54c0",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_sdxl_mvadapter_stageab_trainer_resume_v2.py",
+      "branch_blob": "185b00a704b30c15b5d2ce30764f31a7a3df7cef",
+      "main_blob": "185b00a704b30c15b5d2ce30764f31a7a3df7cef",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_sdxl_mvadapter_stageab_training_v2.py",
+      "branch_blob": "279abef69bee2ce0c0189773a15132f5fdebb8e6",
+      "main_blob": "279abef69bee2ce0c0189773a15132f5fdebb8e6",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_semantic_isolated_halo_v1.py",
+      "branch_blob": "58e8b6848943871dc17195e14f0d1454ade1c4b1",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_sparse_flexicubes_global_parity_v1.py",
+      "branch_blob": "76d6b6a90059209dbdfafb9107e45c00c76d2d8a",
+      "main_blob": "76d6b6a90059209dbdfafb9107e45c00c76d2d8a",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tests/models/test_rss_vnext_sparse_scope_field_training_v1.py",
+      "branch_blob": "fa9c445cb5d4d8a6fef091d7d149ed756defe98a",
+      "main_blob": null,
+      "changed_since_main": true,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_fit8_existing_v1.py",
+      "branch_blob": "fa319f525fe27c4e92c51e9aea4f79d30a7cbdc7",
+      "main_blob": "fa319f525fe27c4e92c51e9aea4f79d30a7cbdc7",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_mechanics_oracle_v1.py",
+      "branch_blob": "bae2d105bf122caa8603afb0712fa22c7fe61c18",
+      "main_blob": "bae2d105bf122caa8603afb0712fa22c7fe61c18",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_motion_temporal_static_policy_oracle_v1.py",
+      "branch_blob": "db3946f465ebfc05220acf3c8c08af090204b465",
+      "main_blob": "db3946f465ebfc05220acf3c8c08af090204b465",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_motion_truth_availability_v1.py",
+      "branch_blob": "48fded398764dd8b6e498b2270978137638d5b9c",
+      "main_blob": "48fded398764dd8b6e498b2270978137638d5b9c",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_native_teacher_bytes_v1.py",
+      "branch_blob": "513df1506de9c5af38039069674d971fe82eb49c",
+      "main_blob": "513df1506de9c5af38039069674d971fe82eb49c",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_native_temporal_response_candidates_v1.py",
+      "branch_blob": "3dc7d9f02edcf60dfacfd84dddab226d0c86d4a7",
+      "main_blob": "3dc7d9f02edcf60dfacfd84dddab226d0c86d4a7",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_native_temporal_timebase_v1.py",
+      "branch_blob": "6c3eb798ede759355962b153536ce77bf49c1453",
+      "main_blob": "6c3eb798ede759355962b153536ce77bf49c1453",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_source_appearance_geometry_lane_v1.py",
+      "branch_blob": "63d4a1259ed852458b0883f6bb45b7678c391f7c",
+      "main_blob": "63d4a1259ed852458b0883f6bb45b7678c391f7c",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_source_appearance_replay_v1.py",
+      "branch_blob": "5bc46adeefa6d45263358ee0deee3698e8bac873",
+      "main_blob": "5bc46adeefa6d45263358ee0deee3698e8bac873",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_source_observation_authority_v1.py",
+      "branch_blob": "9576c92a47fc0b203d10195d29dd686350b9f3d7",
+      "main_blob": "9576c92a47fc0b203d10195d29dd686350b9f3d7",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_source_ray_appearance_source_equivalence_v1.py",
+      "branch_blob": "1abd510b2a1d2a11f0f7a6bbda521107fe8eb34e",
+      "main_blob": "1abd510b2a1d2a11f0f7a6bbda521107fe8eb34e",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_teacher_scene_v1.py",
+      "branch_blob": "7bc9d1d41a56f575a5c5365a1c88f5d931c14435",
+      "main_blob": "7bc9d1d41a56f575a5c5365a1c88f5d931c14435",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/audit_teacher_scene_v2.py",
+      "branch_blob": "56acbcebf7ce77f966244480c6ba65e95d2fe4dd",
+      "main_blob": "56acbcebf7ce77f966244480c6ba65e95d2fe4dd",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_native_timebase_probe_v1.py",
+      "branch_blob": "e955a7734d82016e6fea9a1c810b691aed6d435d",
+      "main_blob": "e955a7734d82016e6fea9a1c810b691aed6d435d",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_packed_rest_geometry_export_v1.py",
+      "branch_blob": "ca5762b1b5e8ccb8e03e225b31948b0e4bb9ebd1",
+      "main_blob": "ca5762b1b5e8ccb8e03e225b31948b0e4bb9ebd1",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_presentation_ray_measure_v1.py",
+      "branch_blob": "5829fdfa7142daa356b7cd010aff910bb631f468",
+      "main_blob": "5829fdfa7142daa356b7cd010aff910bb631f468",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_source_alpha_parity_v1.py",
+      "branch_blob": "643bb0decdf36b777c8739d4b0bc730e21aa3b90",
+      "main_blob": "643bb0decdf36b777c8739d4b0bc730e21aa3b90",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_source_appearance_policy_replay_v1.py",
+      "branch_blob": "89f9a1ccd81b4cf86cc9a6ec4459aedf3e0dcf78",
+      "main_blob": "89f9a1ccd81b4cf86cc9a6ec4459aedf3e0dcf78",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_source_raster_inventory_v1.py",
+      "branch_blob": "45797918e18c3227ee0aed6cb3660100b6cada79",
+      "main_blob": "45797918e18c3227ee0aed6cb3660100b6cada79",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_source_ray_appearance_measure_v1.py",
+      "branch_blob": "4cc940ffd9a8c12f607258b6f3eb4bccbb4baa60",
+      "main_blob": "4cc940ffd9a8c12f607258b6f3eb4bccbb4baa60",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_source_ray_appearance_reference_v1.py",
+      "branch_blob": "f7faa2d533147886f2f023ca1cf9cd5ded1cd18a",
+      "main_blob": "f7faa2d533147886f2f023ca1cf9cd5ded1cd18a",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_source_ray_appearance_reference_v2.py",
+      "branch_blob": "4d4936c1d0067e57e9b65ab0a08e31f1972f8823",
+      "main_blob": "4d4936c1d0067e57e9b65ab0a08e31f1972f8823",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_teacher_scene_v1.py",
+      "branch_blob": "0fff953752b718365166a13108ba0315930769b8",
+      "main_blob": "0fff953752b718365166a13108ba0315930769b8",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/blender_teacher_scene_v2.py",
+      "branch_blob": "2d5e89a576a5d52661c2afd8d3de9a1bd129c063",
+      "main_blob": "2d5e89a576a5d52661c2afd8d3de9a1bd129c063",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_fit8_presentation_truth_bundle_v1.py",
+      "branch_blob": "f62ba55662d39ee6ff69e05cb41cb560070763ff",
+      "main_blob": "f62ba55662d39ee6ff69e05cb41cb560070763ff",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_fit8_presentation_truth_bundle_v2.py",
+      "branch_blob": "68a97f07b4ca752413ba3120468eed95f85fab37",
+      "main_blob": "68a97f07b4ca752413ba3120468eed95f85fab37",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_fit8_presentation_truth_bundle_v3.py",
+      "branch_blob": "b653b0615efa5163590eab64cee94a54795b4ad2",
+      "main_blob": "b653b0615efa5163590eab64cee94a54795b4ad2",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_fit8_presentation_truth_bundle_v4.py",
+      "branch_blob": "038bd687bdc5477e752baf76fff43f00aa13d550",
+      "main_blob": "038bd687bdc5477e752baf76fff43f00aa13d550",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_humanoid_taxonomy_census_v1.py",
+      "branch_blob": "cae97d35f8f0da927b6b91361523f3f4d7a1ab84",
+      "main_blob": "cae97d35f8f0da927b6b91361523f3f4d7a1ab84",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_native_temporal_response_candidates_v1.py",
+      "branch_blob": "f28801b77f1b0cb80b7676ad856a3877d886ba7c",
+      "main_blob": "f28801b77f1b0cb80b7676ad856a3877d886ba7c",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/build_source_ray_appearance_platform_bundle_v1.py",
+      "branch_blob": "da643e329d31522402b5b8a24d102619c41ee135",
+      "main_blob": "da643e329d31522402b5b8a24d102619c41ee135",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/continue_corpus370_isolated_truth_v1.py",
+      "branch_blob": "2cffa0b26cdb5d01e254761b591bff2359a10238",
+      "main_blob": "2cffa0b26cdb5d01e254761b591bff2359a10238",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/download_pinned_appearance_court_v1.js",
+      "branch_blob": "4de27ae365810e2f09ff4109bbc4d88df1b0acfe",
+      "main_blob": "4de27ae365810e2f09ff4109bbc4d88df1b0acfe",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/drain_failed_calibration_v1.py",
+      "branch_blob": "fac9395a2ae6beb0bf64c6592f9f97163473708a",
+      "main_blob": "fac9395a2ae6beb0bf64c6592f9f97163473708a",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/image_buffer_contract_v1.py",
+      "branch_blob": "e2848b85f5388d6e3ed34d8958d0bcc90c485dfc",
+      "main_blob": "e2848b85f5388d6e3ed34d8958d0bcc90c485dfc",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/observation_rest_contract_v2.py",
+      "branch_blob": "822b079a6bfcae53c11f53f109db388710830b45",
+      "main_blob": "822b079a6bfcae53c11f53f109db388710830b45",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/observe_calibration_v1.py",
+      "branch_blob": "985c9d504e938af9f9e50aac321413ae1f0b70de",
+      "main_blob": "985c9d504e938af9f9e50aac321413ae1f0b70de",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/observe_corpus370_truth_v1.py",
+      "branch_blob": "1002fd4230f3970ac2caa107778750af322f12aa",
+      "main_blob": "1002fd4230f3970ac2caa107778750af322f12aa",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/observe_presentation_truth_v1.py",
+      "branch_blob": "fb07fad32f22bd8f7712f775cfa70a1f13ac3887",
+      "main_blob": "fb07fad32f22bd8f7712f775cfa70a1f13ac3887",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/platform_calibration_operator_v1.py",
+      "branch_blob": "051d7137bb5ffe39f05d9d1aaca48ea8c7313693",
+      "main_blob": "051d7137bb5ffe39f05d9d1aaca48ea8c7313693",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/platform_corpus370_truth_operator_v1.py",
+      "branch_blob": "dd043b7e9851cf72248756ccf0c8c4d2a0c899b0",
+      "main_blob": "dd043b7e9851cf72248756ccf0c8c4d2a0c899b0",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/platform_presentation_truth_operator_v1.py",
+      "branch_blob": "625a926a9b9d815dd8f796a5199adb002f9d81aa",
+      "main_blob": "625a926a9b9d815dd8f796a5199adb002f9d81aa",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/replay_admitted_imports_v1.py",
+      "branch_blob": "1b2330647cc3345fd076060817eb9b0f1e836a87",
+      "main_blob": "1b2330647cc3345fd076060817eb9b0f1e836a87",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/replay_native_teacher_v1.py",
+      "branch_blob": "096dd9c748bbc1b8d93d5230ebf48b5abed5c4e0",
+      "main_blob": "096dd9c748bbc1b8d93d5230ebf48b5abed5c4e0",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/retire_completed_measurement_campaign_v1.py",
+      "branch_blob": "e7aacd996c9a23a3798ec2eb92afba8d57d537ce",
+      "main_blob": "e7aacd996c9a23a3798ec2eb92afba8d57d537ce",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    },
+    {
+      "path": "tools/truth_foundry/source_ray_admission_activation_v1.py",
+      "branch_blob": "150c8e451951caf48f84eddb1e6419c802c3bae5",
+      "main_blob": "150c8e451951caf48f84eddb1e6419c802c3bae5",
+      "changed_since_main": false,
+      "behavioral_parity": false
+    }
+  ]
+}

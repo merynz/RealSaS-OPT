@@ -116,12 +116,13 @@ class SharedSceneTriplaneVNextV1(nn.Module):
                     dropout=cfg.dropout,bias=False,batch_first=True)
             return layer
         layer=make_layer()
-        self.decoder=nn.TransformerDecoder(layer,num_layers=cfg.scene_layers,
+        self.decoder=nn.TransformerDecoder(layer,num_layers=0 if reference_order else cfg.scene_layers,
             norm=nn.LayerNorm(d,eps=1.e-6 if reference_order else 1.e-5))
         if reference_order:
             # The reference constructs independent transformer blocks.
             # nn.TransformerDecoder otherwise deep-copies one initial block.
             self.decoder.layers=nn.ModuleList([layer]+[make_layer() for _ in range(cfg.scene_layers-1)])
+            self.decoder.num_layers=cfg.scene_layers
         self.upsample = nn.ConvTranspose2d(d, cfg.plane_channels, kernel_size=2, stride=2)
 
     def forward(self, memory: torch.Tensor) -> torch.Tensor:

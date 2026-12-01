@@ -101,6 +101,9 @@ class RealSaSSLRMBatchV1:
     # qualified. The six constructed views are NEVER their replacement.
     source_observed_rays: RSSvNextOriginalObservedRayBatchV1 | None = None
     source_observed_admission_key: str = ""
+    # Explicit native full-raster image layout for NeRF LPIPS; row-major per view.
+    # Historical one-square-image receipts may omit it. New Factory receipts pin it.
+    lpips_image_hw: tuple[int,int] | None = None
 
 
 @dataclass(frozen=True)
@@ -346,6 +349,14 @@ class RealSaSSLRMTrainerV1:
             "source_rights_independently_admitted":True,
             "role_visibility_from_source_3d":True,
         }
+        if batch.lpips_image_hw is not None:
+            hw=batch.lpips_image_hw
+            if (type(hw) is not tuple or len(hw)!=2
+                or any(type(x) is not int or x<1 for x in hw)
+                or t.rgb_white.shape[1]%(hw[0]*hw[1])
+                or (t.stage==STAGE_3 and hw!=batch.stage3_hw)):
+                raise ValueError("RSS_VNEXT_REALSAS_SLRM_LPIPS_IMAGE_LAYOUT")
+            inputs["lpips_image_hw"]=list(hw)
         if t.stage==STAGE_3:
             stage3=(
                 batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,
@@ -595,7 +606,9 @@ class RealSaSSLRMTrainerV1:
                 qualified_depth_mask=batch.stage3_depth_mask,
             )
         parts=realsas_joint_stage_loss_v1(
-            pred,teacher,lpips_loss_fn=self.lpips_loss_fn,**extra,
+            pred,teacher,lpips_loss_fn=self.lpips_loss_fn,
+            lpips_image_hw=(batch.stage3_hw if teacher.stage==STAGE_3
+                            else batch.lpips_image_hw),**extra,
         )
         if batch.source_observed_rays is not None:
             # Full source photographs are rendered with ALL roles, even

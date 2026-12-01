@@ -93,6 +93,7 @@ from .seeded_layer_source_court_v1 import (
 )
 from .training_seeded_tessa_v1 import _digest as seeded_source_tensor_digest_v1
 from .tessa_seeded_surface_v1 import tessa_seed_from_flexicubes_v1
+from .sparse_scope_field_training_v1 import SparseScopeFieldTeacherV1, sparse_scope_field_objective_v1
 from .component_conditioned_udf_v1 import (
     KIND_OPEN, SourceNativeComponentUDFFitV1,
     source_native_component_udf_objective_v1,
@@ -287,6 +288,7 @@ class RSSvNextStructuralTrainingBatch:
     # Source-native component-specific unsigned fields, never the global
     # nearest-surface distance or a semantic "cape" pseudo-label.
     component_udf_source_teacher: SourceNativeComponentUDFFitV1 | None = None
+    sparse_scope_source_teacher: SparseScopeFieldTeacherV1 | None = None
     # Source-qualified signed shells, never infer garment presence merely
     # from four-way presentation role. No imaginary/open cloth shell.
     flexicubes_layers: tuple[RSSvNextSemanticLayerSpec,...] | None = None
@@ -491,8 +493,13 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
     from dataclasses import asdict
+    payload=asdict(cfg)
+    # A disabled feature has no parameters or execution effect. Preserve
+    # historical architecture digests, while binding the opt-in profile.
+    if payload.get("component_context_sequence_enabled") is False:
+        payload.pop("component_context_sequence_enabled")
     value = json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"),
+        payload, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf8")
     return hashlib.sha256(value).hexdigest()
@@ -587,6 +594,8 @@ class RSSvNextStructuralTrainer:
         # evidence can also accompany the existing seeded TESSA stage.
         component_udf_weight: float = 0.0,
         trusted_component_udf_registry: Mapping[str, Mapping[str, object]] | None = None,
+        component_context_step_budget: int = 0,
+        component_context_match_pair_budget: int = 0,
         # Optional source-native appearance and semantic losses, same H(x).
         product_graphics_rgb_weight: float = 0.0,
         product_joint_ray_weight: float = 0.0,
@@ -654,6 +663,14 @@ class RSSvNextStructuralTrainer:
         ):
             raise ValueError("RSS_VNEXT_SPARSE_SOURCE_BATCH_PHASE_POLICY")
         component_mode = training_profile == "PRODUCT_COMPONENT_UDF_V1"
+        context_enabled=model.cfg.component_context_sequence_enabled
+        if (type(component_context_step_budget) is not int or type(component_context_match_pair_budget) is not int
+            or (context_enabled and (not component_mode or component_context_step_budget<2
+                or component_context_match_pair_budget<1))
+            or (not context_enabled and (component_context_step_budget!=0 or component_context_match_pair_budget!=0))):
+            raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_FIELD_ONLY_POLICY")
+        self.component_context_step_budget=component_context_step_budget
+        self.component_context_match_pair_budget=component_context_match_pair_budget
         if type(component_udf_weight) not in (float,int):
             raise ValueError("RSS_VNEXT_PRODUCT_COMPONENT_UDF_PHASE_POLICY")
         component_enabled = component_mode or (
@@ -1289,10 +1306,15 @@ class RSSvNextStructuralTrainer:
                 "component_udf_registry_sha256":
                     self.component_udf_registry_sha256,
                 "component_udf_teacher_schema":
-                    "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1",
+                    ("RealSaS.RSSvNext.SparseScopeFieldTeacher.v1" if context_enabled
+                     else "RealSaS.RSSvNext.SourceNativeComponentUDFAssignment.v1"),
+                **({"component_context_step_budget":self.component_context_step_budget,
+                    "component_context_match_pair_budget":self.component_context_match_pair_budget,
+                    "component_context_scope_contract":"VARIABLE_SCOPE_FIELD_ONLY_EMIT_STOP_V1"}
+                   if context_enabled else {}),
                 **({"component_signed_field_contract":"INDEPENDENT_CLOSED_COMPONENT_SDF_V1",
                     "component_extraction_training_contract":"AUTOMATIC_COMPONENT_MSTAR_NATIVE_SLOT_MATCH_V3_LIVE_NATIVE_OBSERVATION"}
-                   if model.cfg.component_signed_field_enabled else {}),
+                   if model.cfg.component_signed_field_enabled and not context_enabled else {}),
             } if component_enabled else {}),
             **({
                 "product_semantic_weights":asdict(self.product_semantic_weights),
@@ -1656,6 +1678,9 @@ class RSSvNextStructuralTrainer:
             raise ValueError("RSS_VNEXT_TRAIN_ADMISSION_NOT_QUALIFIED")
         if not batch.source_qualification_key:
             raise ValueError("RSS_VNEXT_TRAIN_SOURCE_QUALIFICATION_KEY_MISSING")
+        if ((batch.sparse_scope_source_teacher is not None)!=self.model.cfg.component_context_sequence_enabled
+            or (batch.sparse_scope_source_teacher is not None and batch.component_udf_source_teacher is not None)):
+            raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_TEACHER_PROFILE_DRIFT")
         if _validation:
             if (self.training_profile!="PRODUCT_SEEDED_IRIS_TESSA_V1"
                 or torch.is_grad_enabled() or any(m.training for m in self.model.modules())):
@@ -1829,7 +1854,7 @@ class RSSvNextStructuralTrainer:
                 component_udf_loss=out["total"],
                 component_udf_loss_parts={
                     k:v for k,v in out.items() if k in
-                    ("field","kind","unmatched_unknown","signed_field")
+                    ("field","kind","unmatched_unknown","signed_field","existence")
                 },
                 eligible_component_udf_source_components=int(
                     out["qualified_source_component_count"].item()
@@ -3001,7 +3026,7 @@ class RSSvNextStructuralTrainer:
             # Generator ABI metadata is validated in objective() before this
             # source-only UDF whitelist; it is not a teacher input.
             "product_generation_abi","product_pose_program_sha256",
-            "component_udf_source_teacher",
+            "component_udf_source_teacher","sparse_scope_source_teacher",
             "source_qualification_key","admission_status",
         }
         unexpected=[]
@@ -3029,6 +3054,29 @@ class RSSvNextStructuralTrainer:
         as a student neural input. Hungarian matches the *predicted* slots
         to the independently qualified native component set at loss time.
         """
+        if self.model.cfg.component_context_sequence_enabled:
+            teacher=batch.sparse_scope_source_teacher
+            if not self.component_udf_enabled or not isinstance(teacher,SparseScopeFieldTeacherV1):
+                raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_TEACHER_REQUIRED")
+            row=self.trusted_component_udf_registry.get(teacher.admission_key)
+            asset=row.get("source_asset_sha256") if isinstance(row,Mapping) else None
+            if (not isinstance(asset,str) or len(asset)!=64 or any(x not in "0123456789abcdef" for x in asset)
+                or row.get("observed_rgba_sha256")!=source_surface_tensor_sha256(batch.rgba)):
+                raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_SOURCE_IDENTITY")
+            losses,report=sparse_scope_field_objective_v1(
+                model=self.model,state=state,context_sequence=self.model.component_udf.context_sequence,
+                teacher=teacher,registry=self.trusted_component_udf_registry,
+                manifest_sha256=self.dataset_manifest_sha256,source_asset_sha256=asset,
+                source_qualification_key=batch.source_qualification_key,
+                source_binding_sha256=batch.product_source_binding_sha256,
+                generation_checkpoint_sha256=batch.product_generation_checkpoint_sha256,
+                tensor_digest=source_surface_tensor_sha256,
+                step_budget=self.component_context_step_budget,
+                match_pair_budget=self.component_context_match_pair_budget)
+            return {**losses,"qualified_source_component_count":losses["total"].new_tensor(report["observed_scopes"]),
+                    "matched_predicted_slots":report["matched_predicted_contexts"],
+                    "matched_native_scope_ids":report["matched_native_scope_ids"],
+                    "stop_supervised":report["stop_supervised"]}
         teacher=batch.component_udf_source_teacher
         if not self.component_udf_enabled or not isinstance(
             teacher,SourceNativeComponentUDFFitV1

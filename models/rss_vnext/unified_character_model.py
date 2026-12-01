@@ -730,6 +730,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.component_udf = RSSvNextComponentConditionedUDFV1(
             h,signed_enabled=cfg.component_signed_field_enabled,
         )
+        if cfg.component_context_sequence_enabled:
+            from .component_context_sequence_v1 import ComponentContextSequenceV1
+            # Reuse the component decoder's established optimizer ownership.
+            self.component_udf.context_sequence=ComponentContextSequenceV1(h)
         self.sign_logit = nn.Linear(h, 1)  # a proposal, not global-sign qualification
         self.semantic = nn.Linear(h, cfg.region_slots + 1)  # final = UNKNOWN
         self.semantic_structure = RSSvNextGenericRegionStructure(
@@ -1535,6 +1539,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             flexicubes_sparse_resolution=flexicubes_sparse_resolution,
         )
 
+    def propose_geometric_contexts_v1(self,state,*,step_budget,confidence=.75,margin=.2):
+        """Source-free variable geometric contexts, not a released indexed mesh."""
+        if (not self.cfg.component_context_sequence_enabled
+            or not isinstance(state,RSSvNextSceneState)
+            or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
+            or state.camera_features is not None):
+            raise ValueError("RSS_VNEXT_COMPONENT_CONTEXT_DISABLED_OR_SCENE")
+        return self.component_udf.context_sequence.propose(
+            state.local_features,field_head=self.component_udf,
+            step_budget=step_budget,confidence=confidence,margin=margin)
+
     def query_component_unsigned_distance(
         self,
         state: RSSvNextSceneState,
@@ -1867,6 +1882,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         """
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
+        if self.cfg.component_context_sequence_enabled:
+            # Never fall back from a variable-context checkpoint to the
+            # old fixed slot mesh/Compiler route. That migration is separate.
+            raise RuntimeError("RSS_VNEXT_COMPONENT_CONTEXT_FULL_M0_ROUTE_NOT_QUALIFIED")
         if requested_auxiliary_labels is not None and (
             type(requested_auxiliary_labels) is not tuple
             or self.humanoid_body_aligner is None

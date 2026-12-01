@@ -19,7 +19,8 @@ import json
 import torch
 from torch import Tensor
 
-STAGES=("A_CANONICAL_SDXL","B_PAIRED_RGB_NORMAL_MVADAPTER")
+SINGLE_A="A_SINGLE_REFERENCE_CANONICALIZATION_V1"
+STAGES=("A_CANONICAL_SDXL","B_PAIRED_RGB_NORMAL_MVADAPTER",SINGLE_A)
 SCHEMA="RealSaS.RSSvNext.SourceQualifiedSDXLMVAdapterStageAB.v2"
 AUTHORITY="QUALIFIED_INDEPENDENT_NATIVE_3D_RENDER_NOT_GENERATED"
 
@@ -45,6 +46,9 @@ def source_tensor_bytes_sha256_v2(t:Tensor)->str:
 def source_stageab_tensor_digests_v2(stage:str,batch:Any)->dict[str,str]:
     if stage not in STAGES:
         raise ValueError("RSS_VNEXT_STAGE_AB_TRUTH_STAGE_INVALID")
+    if stage==SINGLE_A:
+        return {k+"_sha256":source_tensor_bytes_sha256_v2(getattr(batch,k)) for k in (
+            "source_rgba","target_canonical_rgba","source_valid","target_valid")}
     fields=(
         (
             "source_tokens","target_canonical_rgba","target_valid",
@@ -100,6 +104,19 @@ def qualify_stageab_training_source_v2(
             canonical_reference_is_full_front=True,
             source_layer_selection_independently_audited=True,
         )
+    if stage==SINGLE_A:
+        required.update(original_observed_view_count=1,canonical_reference_count=1,
+            source_pose_independently_replayed=True,canonical_pose_independently_replayed=True,
+            source_appearance_independently_reviewed=True,source_back_used_as_student_input=False,
+            source_missing_geometry_synthesized_as_truth=False)
+        if any(not _hex(receipt.get(k)) for k in (
+            "source_pose_state_sha256","canonical_state_sha256","source_render_recipe_sha256",
+            "canonical_render_recipe_sha256","stage_a_pretrained_graph_sha256",
+            "source_asset_sha256","native_source_receipt_sha256")):
+            raise ValueError("STAGE_A_NATIVE_SOURCE_RECEIPT_DRIFT")
+        if any(receipt.get(k)!=v for k,v in required.items()):
+            raise ValueError("STAGE_A_NATIVE_SOURCE_RECEIPT_DRIFT")
+        return sha256(json.dumps(dict(receipt),sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
     if (
         any(receipt.get(k)!=v for k,v in required.items())
         or not _hex(receipt.get("source_asset_sha256"))

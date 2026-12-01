@@ -498,6 +498,8 @@ def architecture_digest(cfg: RSSvNextConfig) -> str:
     # historical architecture digests, while binding the opt-in profile.
     if payload.get("component_context_sequence_enabled") is False:
         payload.pop("component_context_sequence_enabled")
+    if payload["iris"].get("scene_attention_order")=="SELF_CROSS_LEGACY_V1":
+        payload["iris"].pop("scene_attention_order")
     value = json.dumps(
         payload, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,

@@ -82,6 +82,17 @@ class CameraAwareViewBankVNextV1(nn.Module):
         return self.norm(z).reshape(b, v * t, self.cfg.scene_dim)
 
 
+class CrossFirstDecoderLayerV1(nn.TransformerDecoderLayer):
+    """Reference cross attention -> self attention -> FFN, all pre-norm."""
+    def forward(self,tgt,memory,tgt_mask=None,memory_mask=None,tgt_key_padding_mask=None,
+                memory_key_padding_mask=None,tgt_is_causal=False,memory_is_causal=False):
+        if not self.norm_first:
+            raise ValueError('IRIS_REFERENCE_PRENORM_REQUIRED')
+        x=tgt+self._mha_block(self.norm1(tgt),memory,memory_mask,memory_key_padding_mask,memory_is_causal)
+        x=x+self._sa_block(self.norm2(x),tgt_mask,tgt_key_padding_mask,tgt_is_causal)
+        return x+self._ff_block(self.norm3(x))
+
+
 class SharedSceneTriplaneVNextV1(nn.Module):
     def __init__(self, cfg: IRISVNextConfigV1):
         super().__init__()
@@ -89,7 +100,9 @@ class SharedSceneTriplaneVNextV1(nn.Module):
         p, d = cfg.plane_size, cfg.scene_dim
         self.scene_queries = nn.Parameter(torch.randn(3, p, p, d) / math.sqrt(d))
         self.query_position = nn.Sequential(nn.Linear(5, d), nn.GELU(), nn.Linear(d, d))
-        layer = nn.TransformerDecoderLayer(d_model=d, nhead=cfg.attention_heads, dim_feedforward=d * cfg.feedforward_multiplier, dropout=cfg.dropout, batch_first=True, norm_first=True, activation="gelu")
+        layer_class=(CrossFirstDecoderLayerV1 if cfg.scene_attention_order=="CROSS_SELF_PRENORM_V1"
+                     else nn.TransformerDecoderLayer)
+        layer = layer_class(d_model=d, nhead=cfg.attention_heads, dim_feedforward=d * cfg.feedforward_multiplier, dropout=cfg.dropout, batch_first=True, norm_first=True, activation="gelu")
         self.decoder = nn.TransformerDecoder(layer, num_layers=cfg.scene_layers, norm=nn.LayerNorm(d))
         self.upsample = nn.ConvTranspose2d(d, cfg.plane_channels, kernel_size=2, stride=2)
 

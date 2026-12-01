@@ -131,6 +131,9 @@ def _load_config(value: Any) -> RSSvNextConfig:
     if not isinstance(payload["iris"], Mapping):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG")
     iris = dict(payload["iris"])
+    # Narrow historical migration: old weights retain old execution order.
+    if set(iris)=={f.name for f in fields(IRISVNextConfigV1)}-{"scene_attention_order"}:
+        iris["scene_attention_order"]="SELF_CROSS_LEGACY_V1"
     resolution = iris.get("extraction_inference_resolution")
     if not isinstance(resolution, (list, tuple)):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_RESOLUTION_SEQUENCE")

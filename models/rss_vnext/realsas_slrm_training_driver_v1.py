@@ -111,10 +111,11 @@ class RealSaSSLRMTrainingLossWeightsV1:
     rgb: float=1.
     alpha: float=1.
     semantic: float=1.
-    lpips: float=1.
-    mesh_normal: float=1.
-    mesh_depth: float=1.
-    flexicubes_deformation: float=1.
+    lpips: float=2.
+    mesh_normal: float=.2
+    mesh_depth: float=.5
+    flexicubes_deformation: float=.5
+    flexicubes_weight_l2: float=.1
     observed_source_rgb: float=0.
     observed_source_alpha: float=0.
 
@@ -150,6 +151,7 @@ class RealSaSSLRMTrainerV1:
         clip_gradient_norm: float=1.,
         input_profile: str=REALSAS_SIX_VIEW_TRAINING_PROFILE,
         required_gradient_prefixes: tuple[str, ...] = (),
+        semantic_class_weights: tuple[float,...] | None = None,
     ) -> None:
         weights.validate()
         if input_profile not in (
@@ -169,6 +171,18 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_REQUIRED_GRADIENT_POLICY_INVALID")
         self.required_gradient_prefixes = required_gradient_prefixes
         self.model=model;self.optimizer=optimizer;self.weights=weights
+        # The published class weights attach to role semantics, never to
+        # coincidentally equal cardinality of the broad product taxonomy.
+        from .semantic_geometry_prior import realsas_style_generic_schema
+        roles=model.cfg.semantic_role_schema().roles
+        if semantic_class_weights is None and roles==realsas_style_generic_schema().roles:
+            semantic_class_weights=(1.255,1.758,.913,.650)
+        if semantic_class_weights is not None:
+            import math
+            if (type(semantic_class_weights) is not tuple or len(semantic_class_weights)!=len(roles)
+                or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in semantic_class_weights)):
+                raise ValueError("RSS_VNEXT_SLRM_SEMANTIC_CLASS_WEIGHTS")
+        self.semantic_class_weights=semantic_class_weights
         # Same architecture identity as the structural trainer. An S-LRM
         # checkpoint with the same tensor SHAPES but different semantics may
         # not be silently resumed.
@@ -221,6 +235,7 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_ORIGINAL_SOURCE_REGISTRY_REQUIRED")
         self.policy_sha256=sha256(json.dumps(
             {"weights":asdict(weights),"input_profile":input_profile,
+             "semantic_class_weights":self.semantic_class_weights,
              "required_gradient_prefixes":list(required_gradient_prefixes),
              "stage3_raster_backend":self.stage3_raster_backend_id,
              "stage3_device":self.stage3_raster_device_type},
@@ -609,8 +624,16 @@ class RealSaSSLRMTrainerV1:
         parts=realsas_joint_stage_loss_v1(
             pred,teacher,lpips_loss_fn=self.lpips_loss_fn,
             lpips_image_hw=(batch.stage3_hw if teacher.stage==STAGE_3
-                            else batch.lpips_image_hw),**extra,
+                            else batch.lpips_image_hw),
+            semantic_class_weights=self.semantic_class_weights,**extra,
         )
+        if teacher.stage==STAGE_3 and self.weights.flexicubes_weight_l2>0:
+            # Raw extraction parameters actually passed into FlexiCubes;
+            # never regularize MIRA skin weights or normalized beta/alpha.
+            raw=witness.cube_parameters
+            if raw.ndim!=2 or raw.shape[-1]!=21 or raw.numel()==0 or not bool(torch.isfinite(raw).all()):
+                raise ValueError("RSS_VNEXT_SLRM_FC_WEIGHT_REGULARIZER_DOMAIN")
+            parts["flexicubes_weight_l2"]=raw.float().square().mean()
         if batch.source_observed_rays is not None:
             # Full source photographs are rendered with ALL roles, even
             # while the independent 3D teacher peels outer layers in Stage2.
@@ -689,6 +712,7 @@ class RealSaSSLRMTrainerV1:
             "semantic_ce":self.weights.semantic,"lpips":self.weights.lpips,
             "normal_cosine":self.weights.mesh_normal,"depth_l1":self.weights.mesh_depth,
             "flexicubes_deformation":self.weights.flexicubes_deformation,
+            "flexicubes_weight_l2":self.weights.flexicubes_weight_l2,
             "observed_source_rgb_mse":self.weights.observed_source_rgb,
             "observed_source_alpha_mse":self.weights.observed_source_alpha,
         }

@@ -21,6 +21,7 @@ not an invented rigid limb/attachment/drawable ontology.
 from dataclasses import dataclass
 from typing import Callable
 
+import math
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
@@ -232,11 +233,17 @@ def qualified_image_lpips_v1(active_rgb: Tensor, target_rgb: Tensor, valid: Tens
     return loss_fn(a*2.-1.,z*2.-1.).mean()
 
 
+def semantic_weighted_nll_v1(prob,labels,class_weights=None):
+    weights=None if class_weights is None else prob.new_tensor(class_weights)
+    return torch.nn.functional.nll_loss(prob.clamp_min(1.e-8).log(),labels,weight=weights)
+
+
 def realsas_joint_stage_loss_v1(
     predicted: RealSaSJointRayOutputV1 | None, target: RealSaSJointTargetV1,
     *,
     lpips_loss_fn: Callable[[Tensor,Tensor],Tensor] | None = None,
     lpips_image_hw: tuple[int,int] | None = None,
+    semantic_class_weights: tuple[float,...] | None = None,
     mesh_raster: RealSaSFlexiCubesLayerRasterV1 | None = None,
     target_normal: Tensor | None = None,
     target_depth: Tensor | None = None,
@@ -334,7 +341,11 @@ def realsas_joint_stage_loss_v1(
         if bool(((y<0)|(y>=k)).any()):
             raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_LABEL_INVALID")
         sem_prob=active_sem[labelled].float()
-        semantic_ce=F.nll_loss(sem_prob.clamp_min(1.e-8).log(),y)
+        if semantic_class_weights is not None and (
+            type(semantic_class_weights) is not tuple or len(semantic_class_weights)!=k
+            or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in semantic_class_weights)):
+            raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_WEIGHT_DOMAIN")
+        semantic_ce=semantic_weighted_nll_v1(sem_prob,y,semantic_class_weights)
     else:
         semantic_ce=zero
     terms={"rgb_mse":rgb_mse,"mask_mse":mask_mse,"semantic_ce":semantic_ce}

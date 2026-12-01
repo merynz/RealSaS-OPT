@@ -11,6 +11,7 @@ class Net(nn.Module):
     def __init__(self,ref):
         super().__init__();self.w=nn.Parameter(torch.tensor(.4));self.ref=ref
         self.attn_processors={"layer.attn1.processor":None};self.calls=[]
+        self.config=NS(cross_attention_dim=768)
     def forward(self,x,t,encoder_hidden_states,cross_attention_kwargs):
         self.calls.append((x.detach().clone(),t,encoder_hidden_states.detach().clone()))
         bank=cross_attention_kwargs["ref_dict"]

@@ -130,6 +130,10 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         if not r or r!=d:
             raise ValueError("STAGE_A_REFERENCE_LAYER_ADDRESS")
         self.expected=frozenset(r)
+        self.image_context_dim=denoiser.config.cross_attention_dim
+        self.text_context_dim=reference.config.cross_attention_dim
+        if any(type(x) is not int or x<1 for x in (self.image_context_dim,self.text_context_dim)):
+            raise ValueError("STAGE_A_NATIVE_CONTEXT_CONFIG")
 
     def train(self,mode=True):
         super().train(mode)
@@ -155,7 +159,7 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         std=rgb.new_tensor(self.clip_processor.image_std,dtype=torch.float32)[None,:,None,None]
         pixels=((resized-mean)/std).to(next(self.image_encoder.parameters()).dtype)
         image=self.image_encoder(pixels).image_embeds.unsqueeze(1)
-        if image.shape!=(rgba.shape[0],1,768):
+        if image.shape!=(rgba.shape[0],1,self.image_context_dim):
             raise ValueError("STAGE_A_CLIP_PROJECTED_IMAGE_DOMAIN")
         return self.latent(rgba),image
 
@@ -171,8 +175,8 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
 
     def predict(self,*,clean_ref,noisy,timestep,text,image,cfg=False):
         if (clean_ref.ndim!=5 or noisy.ndim!=5 or clean_ref.shape[:3]!=noisy.shape[:3]
-            or clean_ref.shape[1:3]!=(4,1) or image.shape!=(noisy.shape[0],1,768)
-            or text.ndim!=3 or text.shape[0]!=noisy.shape[0] or text.shape[-1]!=768):
+            or clean_ref.shape[1:3]!=(4,1) or image.shape!=(noisy.shape[0],1,self.image_context_dim)
+            or text.ndim!=3 or text.shape[0]!=noisy.shape[0] or text.shape[-1]!=self.text_context_dim):
             raise ValueError("STAGE_A_NATIVE_FORWARD_ABI")
         # Native graph owns the final reference block simplification, Q/K/V
         # projections, residuals and internal frame flattening. Per-step bank.
@@ -214,6 +218,10 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
     def sample_rgb(self,source_rgba,*,scheduler,generator,height=1024,width=640,steps=40,guidance=5.):
         if self.training or height%8 or width%8 or steps<1 or guidance<=1:
             raise ValueError("STAGE_A_NATIVE_SAMPLER_PROFILE")
+        if (not isinstance(source_rgba,Tensor) or source_rgba.ndim!=4 or source_rgba.shape[:2]!=(1,4)
+            or not source_rgba.is_floating_point() or not bool(torch.isfinite(source_rgba).all())
+            or bool(((source_rgba<0)|(source_rgba>1)).any()) or any(n<8 or n%8 for n in source_rgba.shape[-2:])):
+            raise ValueError("STAGE_A_NATIVE_SOURCE_PIXELS")
         ref,image=self.encode(source_rgba)
         text=self.text_context([""]*len(ref)+[PROMPT]*len(ref),ref.device)
         image=torch.cat((torch.zeros_like(image),image))
@@ -243,7 +251,8 @@ def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,nois
     # fixtures and arbitrary nn.Modules cannot use this update seam.
     pin=getattr(model,"_verified_native_stage_a_ancestor_sha256",None)
     row=registry[batch.source_render_qualification_key]
-    if not _sha(pin) or row.get("stage_a_pretrained_graph_sha256")!=pin:
+    if (not _sha(pin) or row.get("stage_a_pretrained_graph_sha256")!=pin
+        or getattr(model,"_verified_native_training_scheduler_sha256",None)!=scheduler_identity_v1(scheduler)):
         raise RuntimeError("STAGE_A_NATIVE_ANCESTRY_NOT_QUALIFIED")
     expected={id(p) for m in (model.reference,model.denoiser) for p in m.parameters() if p.requires_grad}
     actual=[id(p) for g in optimizer.param_groups for p in g["params"]]
@@ -262,3 +271,123 @@ def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,nois
             raise RuntimeError("STAGE_A_NATIVE_GRADIENT_OWNERSHIP")
     optimizer.step()
     return loss.detach()
+
+# The original Stage A released dependency set is intentionally isolated from
+# the SDXL/MVAdapter experiment. Load only local safetensors snapshots.
+def scheduler_identity_v1(scheduler):
+    config=dict(scheduler.config)
+    betas=scheduler.betas.detach().float().cpu().contiguous()
+    return sha256(json.dumps(config,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+                  +b"\0"+betas.numpy().tobytes()).hexdigest()
+
+@dataclass(frozen=True)
+class NativeStageABootstrapPinV1:
+    base_repo: str
+    base_revision: str
+    base_tree_sha256: str
+    clip_projection_tree_sha256: str
+    scheduler_tree_sha256: str
+    commercial_review_record_sha256: str
+    reference_code_commit: str=UPSTREAM_COMMIT
+
+    def validate(self):
+        if (self.base_repo not in ("stabilityai/stable-diffusion-2-1","stabilityai/stable-diffusion-2-1-base")
+            or type(self.base_revision) is not str or len(self.base_revision)!=40
+            or any(c not in "0123456789abcdef" for c in self.base_revision)
+            or self.reference_code_commit!=UPSTREAM_COMMIT
+            or any(not _sha(x) for x in (self.base_tree_sha256,self.clip_projection_tree_sha256,
+                self.scheduler_tree_sha256,self.commercial_review_record_sha256))):
+            raise ValueError("STAGE_A_NATIVE_BOOTSTRAP_PIN")
+
+def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,code_root,device="cpu"):
+    """Load the reference-shaped SD2.1 initialization, not a trained task.
+
+    Pin metadata must come from the independent source/rights review. The
+    local snapshot digest authenticates bytes against that decision.
+    The actual training schedule is derived from the verified scheduler
+    config; exact upstream training noise/dropout remains an open audit row.
+    """
+    from .realsas_sdxl_mvadapter_pretrain_v1 import pinned_source_tree_sha256_v1
+    if type(pin) is not NativeStageABootstrapPinV1:
+        raise ValueError("STAGE_A_NATIVE_BOOTSTRAP_PIN")
+    pin.validate()
+    roots=[Path(x).resolve(strict=True) for x in (base_root,clip_root,scheduler_root)]
+    for root,expected in zip(roots,(pin.base_tree_sha256,pin.clip_projection_tree_sha256,pin.scheduler_tree_sha256)):
+        # Never fall back to pickle or auto-download from Hub.
+        if any(p.is_symlink() or p.suffix.lower() in (".bin",".pt",".pth",".ckpt",".pkl")
+               for p in root.rglob("*")):
+            raise ValueError("STAGE_A_NATIVE_SNAPSHOT_UNSAFE")
+        if pinned_source_tree_sha256_v1(root,suffixes=(".json",".safetensors",".txt",".md",".model"))!=expected:
+            raise ValueError("STAGE_A_NATIVE_SNAPSHOT_DRIFT")
+    base,clip,schedule=roots
+    rclass,dclass=native_classes_v1(code_root)
+    from diffusers import AutoencoderKL, DDIMScheduler, DDPMScheduler
+    from transformers import CLIPTextModel, CLIPTokenizer, CLIPVisionModelWithProjection, CLIPImageProcessor
+    from safetensors.torch import load_file
+    unet_file=base/"unet"/"diffusion_pytorch_model.safetensors"
+    if not unet_file.is_file():
+        raise ValueError("STAGE_A_NATIVE_UNET_SAFE_WEIGHTS")
+    source=load_file(str(unet_file),device="cpu")
+    cfg=json.loads((base/"unet"/"config.json").read_text())
+    if cfg.get("in_channels")!=4 or cfg.get("out_channels")!=4 or type(cfg.get("cross_attention_dim")) is not int:
+        raise ValueError("STAGE_A_NATIVE_BASE_GRAPH")
+    common=dict(camera_embedding_type="e_de_da_sincos",num_views=1,sample_size=96,
+        zero_init_conv_in=False,zero_init_camera_projection=False,
+        projection_class_embeddings_input_dim=10,joint_attention=False,in_channels=4,
+        out_channels=4,local_crossattn=True,use_safetensors=True,local_files_only=True,
+        output_loading_info=True,low_cpu_mem_usage=False)
+    reference,ri=rclass.from_pretrained_2d(str(base),subfolder="unet",**common)
+    denoiser,di=dclass.from_pretrained_2d(str(base),subfolder="unet",**common)
+    # All live inherited parameters must actually equal the original bytes.
+    # Projection class conditioning exists but is unused in reference A;
+    # the last reference block deliberately has a reduced parameter set.
+    # Do not accept arbitrary missing keys or shape mismatches.
+    tail="up_blocks.3.attentions.2."
+    for net,info,is_ref in ((reference,ri,True),(denoiser,di,False)):
+        if (info.get("mismatched_keys") or info.get("error_msgs")
+            or any(not k.startswith("class_embedding.") for k in info.get("missing_keys",()))
+            or any(not (is_ref and k.startswith(tail)) for k in info.get("unexpected_keys",()))):
+            raise ValueError("STAGE_A_NATIVE_BASE_TRANSFER_REPORT")
+        copied=0
+        for name,p in net.named_parameters():
+            if name.startswith("class_embedding."):
+                p.requires_grad_(False)
+                continue
+            v=source.get(name)
+            if v is None or p.shape!=v.shape or not torch.equal(p.detach().cpu(),v.to(p.dtype)):
+                raise ValueError("STAGE_A_NATIVE_BASE_TRANSFER:"+name)
+            copied+=p.numel()
+        if copied==0:raise ValueError("STAGE_A_NATIVE_EMPTY_TRANSFER")
+    del source
+    vae=AutoencoderKL.from_pretrained(str(base),subfolder="vae",local_files_only=True,use_safetensors=True)
+    text=CLIPTextModel.from_pretrained(str(base/"text_encoder"),local_files_only=True,use_safetensors=True)
+    tokenizer=CLIPTokenizer.from_pretrained(str(base/"tokenizer"),local_files_only=True)
+    image=CLIPVisionModelWithProjection.from_pretrained(str(clip),local_files_only=True,use_safetensors=True)
+    processor=CLIPImageProcessor() # released inference uses default processor
+    if (text.config.hidden_size!=reference.config.cross_attention_dim
+        or image.config.projection_dim!=denoiser.config.cross_attention_dim
+        or reference.config.cross_attention_dim!=cfg["cross_attention_dim"]
+        or denoiser.config.cross_attention_dim!=cfg["cross_attention_dim"]):
+        raise ValueError("STAGE_A_NATIVE_CLIP_ANCESTRY_CONTEXT")
+    ddim=DDIMScheduler.from_pretrained(str(schedule),local_files_only=True)
+    # Verify zero terminal cumulative SNR from the loaded bytes. Do not
+    # silently rescale a different scheduler.
+    if not bool(ddim.alphas_cumprod[-1]<=1.e-7):
+        raise ValueError("STAGE_A_NATIVE_ZERO_TERMINAL_SNR_REQUIRED")
+    train=DDPMScheduler.from_config(ddim.config)
+    if not torch.equal(train.betas,ddim.betas):
+        raise ValueError("STAGE_A_NATIVE_TRAIN_SAMPLER_BETA_DRIFT")
+    model=NativeSingleReferenceCanonicalizerV1(reference=reference,denoiser=denoiser,
+        vae=vae,image_encoder=image,text_encoder=text,tokenizer=tokenizer,clip_processor=processor).to(device)
+    # Keep the training graph in FP32 until a separately qualified AMP
+    # policy is selected; paper does not publish the full optimizer recipe.
+    from dataclasses import asdict
+    ancestry=sha256(json.dumps({"pin":asdict(pin),"native_context_dim":cfg["cross_attention_dim"],
+        "training_scheduler":scheduler_identity_v1(train),"sampling_scheduler":scheduler_identity_v1(ddim),
+        "initialization":"SD21_NATIVE_REFERENCE_GRAPH_NOT_TRAINED",
+        "trainability":"FULL_INHERITED_UNETS_EXCEPT_UNUSED_CLASS_EMBEDDING_CANDIDATE"},
+        sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    model._verified_native_stage_a_ancestor_sha256=ancestry
+    model._verified_native_training_scheduler_sha256=scheduler_identity_v1(train)
+    model.eval()
+    return model,train,ddim

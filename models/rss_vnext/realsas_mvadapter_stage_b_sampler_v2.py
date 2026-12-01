@@ -128,8 +128,9 @@ def load_exact_stage_b_task_checkpoint_v2(
         or type(data.get("task_heads")) is not dict
     ):
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_CHECKPOINT_CONTENT_DRIFT")
+    task_heads.bind_cross_domain(pipe.unet)
     native=dict(pipe.unet.named_parameters())
-    trainable={k for k in native if "_mv" in k or "_ref" in k}
+    trainable={k for k in native if "_mv" in k or "_ref" in k or "_cd" in k}
     actual=set(data["mv_ref_adapter"])
     if not trainable or trainable!=actual:
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_ATTENTION_KEY_DRIFT")
@@ -174,10 +175,11 @@ def write_stage_b_task_weights_v2(
         ))
     ):
         raise ValueError("RSS_VNEXT_MVADAPTER_STAGE_B_UNTRAINED_SAVE_FORBIDDEN")
+    task_heads.require_cross_domain(pipe.unet)
     native={
         name:parameter.detach().cpu().contiguous()
         for name,parameter in pipe.unet.named_parameters()
-        if "_mv" in name or "_ref" in name
+        if "_mv" in name or "_ref" in name or "_cd" in name
     }
     if not native:
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_NO_REAL_ADAPTER")

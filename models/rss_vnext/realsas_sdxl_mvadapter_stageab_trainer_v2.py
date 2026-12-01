@@ -236,6 +236,7 @@ class SourceSDXLStageABOptimizerV2:
                 or conditioner is not None or task_a_alpha is not None
             ):
                 raise ValueError("RSS_VNEXT_STAGE_AB_B_MODULE_DOMAIN")
+            self.heads.bind_cross_domain(self.unet)
             official_mv_adapter_trainable_parameters_v2(mv_pipeline)
             self.heads.requires_grad_(True)
             self.groups={
@@ -248,6 +249,10 @@ class SourceSDXLStageABOptimizerV2:
                     self.pipeline.cond_encoder.parameters()),
                 "rgb_normal_task_heads":tuple(self.heads.parameters()),
             }
+            if self.heads.cross_domain_layers:
+                self.groups["rgb_normal_cross_domain"]=tuple(
+                    p for n,p in self.unet.named_parameters() if "_cd" in n and p.requires_grad
+                )
         if any(not ps or any(not p.requires_grad for p in ps)
                for ps in self.groups.values()):
             raise RuntimeError("RSS_VNEXT_STAGE_AB_OPTIMIZER_OWNER_MISSING")

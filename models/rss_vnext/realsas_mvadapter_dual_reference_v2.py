@@ -23,6 +23,10 @@ import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
 
+from .stage_b_cross_domain_attention_v1 import (
+    install_stage_b_cd_layers_v1, installed_stage_b_cd_layers_v1,
+)
+
 SCHEMA = "RealSaS.RSSvNext.NativeMVAdapterDualReferenceRGBNormal.v2"
 MODALITIES = ("RGB", "NORMAL")
 VIEWS = 6
@@ -73,7 +77,7 @@ def official_mv_adapter_trainable_parameters_v2(
         raise TypeError("RSS_VNEXT_MVADAPTER_OFFICIAL_MODULES_REQUIRED")
     result: list[tuple[str, nn.Parameter]] = []
     for name, parameter in pipe.unet.named_parameters():
-        enabled = "_mv" in name or (train_reference and "_ref" in name)
+        enabled = "_mv" in name or "_cd" in name or (train_reference and "_ref" in name)
         parameter.requires_grad_(enabled)
         parameter.grad = None
         if enabled:
@@ -176,6 +180,7 @@ class StageBSemanticLevelPolicyV1:
     schema_id: str
     roles: tuple[str,...]
     keep_roles: tuple[tuple[str,...],...]
+    cross_domain_layers: tuple[str,...]=()
 
     def validate(self)->None:
         if (not isinstance(self.schema_id,str) or not self.schema_id
@@ -189,6 +194,10 @@ class StageBSemanticLevelPolicyV1:
             if (type(keep) is not tuple or not keep
                 or tuple(x for x in self.roles if x in keep)!=keep):
                 raise ValueError("RSS_VNEXT_STAGE_B_LAYER_ROLE_ORDER")
+        if (type(self.cross_domain_layers) is not tuple
+            or any(type(k) is not str or not k.endswith(".attn1.processor") for k in self.cross_domain_layers)
+            or self.cross_domain_layers!=tuple(sorted(set(self.cross_domain_layers)))):
+            raise ValueError("RSS_VNEXT_STAGE_B_CD_LAYER_POLICY")
         if not (set(self.keep_roles[2])<set(self.keep_roles[1])<set(self.keep_roles[0])):
             raise ValueError("RSS_VNEXT_STAGE_B_LAYER_NESTING")
 
@@ -197,7 +206,9 @@ class StageBSemanticLevelPolicyV1:
         self.validate()
         return sha256(json.dumps(
             {"schema":"RSSvNext.StageBSemanticLevelPolicy.v1",
-             "schema_id":self.schema_id,"roles":self.roles,"keep_roles":self.keep_roles},
+             "schema_id":self.schema_id,"roles":self.roles,"keep_roles":self.keep_roles,
+             **({"cross_domain_operator":"SAME_SUBJECT_SAME_CAMERA_JOINT_KV_V1",
+                 "cross_domain_layers":self.cross_domain_layers} if self.cross_domain_layers else {})},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
 
@@ -245,6 +256,19 @@ class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
             self.semantic_policy.keep(level)
             if reference_count!=1:
                 raise ValueError("RSS_VNEXT_STAGE_B_SINGLE_FRONT_REQUIRED")
+
+    @property
+    def cross_domain_layers(self)->tuple[str,...]:
+        return () if self.semantic_policy is None else self.semantic_policy.cross_domain_layers
+
+    def bind_cross_domain(self,unet)->None:
+        if self.cross_domain_layers:
+            install_stage_b_cd_layers_v1(unet,self.cross_domain_layers)
+        self.require_cross_domain(unet)
+
+    def require_cross_domain(self,unet)->None:
+        if installed_stage_b_cd_layers_v1(unet)!=self.cross_domain_layers:
+            raise RuntimeError("RSS_VNEXT_STAGE_B_CD_PROFILE_DRIFT")
 
     @torch.no_grad()
     def mark_semantic_level_step(self,level:int|None)->None:
@@ -327,6 +351,11 @@ def native_mv_adapter_rgb_normal_denoise_v2(
         ))
     ):
         raise ValueError("RSS_VNEXT_MVADAPTER_PAIRED_RGB_NORMAL_BATCH_ABI")
+    task_heads.require_cross_domain(pipe.unet)
+    if task_heads.cross_domain_layers:
+        if (m!=2 or not bool((timesteps==timesteps[:,:1,:1]).all())
+            or not torch.equal(control_plucker[:,0],control_plucker[:,1])):
+            raise ValueError("RSS_VNEXT_STAGE_B_CD_MODALITY_CAMERA_OR_TIMESTEP_DRIFT")
     latent=noisy_latents.reshape(b*m*VIEWS,*noisy_latents.shape[-3:])
     steps=timesteps.reshape(b*m*VIEWS)
     controls=control_plucker.reshape(

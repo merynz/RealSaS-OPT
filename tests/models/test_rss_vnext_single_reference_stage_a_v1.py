@@ -18,7 +18,7 @@ class Net(nn.Module):
         if self.ref:
             bank["layer.attn1.processor"]=x.mean()*self.w
             return NS(sample=x)
-        return NS(sample=x*self.w+bank.pop("layer.attn1.processor")+encoder_hidden_states.mean())
+        return NS(sample=(x*self.w+bank.pop("layer.attn1.processor")+encoder_hidden_states.mean()).squeeze(2))
 
 class VAE(nn.Module):
     def __init__(self):

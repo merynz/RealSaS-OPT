@@ -187,9 +187,11 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
             raise RuntimeError("STAGE_A_NATIVE_WRITE_COVERAGE")
         out=self.denoiser(noisy,timestep,encoder_hidden_states=image,
                           cross_attention_kwargs={"mode":"r","ref_dict":bank,"is_cfg_guidance":cfg}).sample
-        if bank or out.shape!=noisy.shape or not bool(torch.isfinite(out).all()):
+        # Native UNet flattens frame into batch and returns (B*F,C,H,W).
+        # F=1 is explicit here. Scheduler and objective retain B,C,F,H,W.
+        if bank or out.shape!=noisy.squeeze(2).shape or not bool(torch.isfinite(out).all()):
             raise RuntimeError("STAGE_A_NATIVE_READ_COVERAGE_OR_OUTPUT")
-        return out
+        return out.unsqueeze(2)
 
     def objective(self,batch,*,scheduler,timesteps,noise,drop_image=None):
         batch.validate()
@@ -241,7 +243,7 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         return rgb.clamp(0,1) # RGB white composite, NOT fabricated RGBA
 
 def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,noise,
-                                manifest_sha256,registry,drop_image=None):
+                                manifest_sha256,registry,drop_image=None,amp_dtype=None,return_gradient_audit=False):
     """Actual optimizer seam. No self-admission, no paired SDXL checkpoint reuse."""
     from .realsas_stageab_source_court_v2 import qualify_stageab_training_source_v2
     batch.validate()
@@ -262,15 +264,27 @@ def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,nois
     if any(getattr(m,"is_gradient_checkpointing",False) for m in (model.reference,model.denoiser)):
         raise ValueError("STAGE_A_NATIVE_REFERENCE_RECOMPUTE_UNQUALIFIED")
     optimizer.zero_grad(set_to_none=True)
-    loss=model.objective(batch,scheduler=scheduler,timesteps=timesteps,noise=noise,drop_image=drop_image)
+    if amp_dtype not in (None,torch.bfloat16) or (amp_dtype is not None and batch.source_rgba.device.type!="cuda"):
+        raise ValueError("STAGE_A_NATIVE_AMP_POLICY")
+    with torch.autocast(device_type=batch.source_rgba.device.type,dtype=amp_dtype or torch.bfloat16,enabled=amp_dtype is not None):
+        loss=model.objective(batch,scheduler=scheduler,timesteps=timesteps,noise=noise,drop_image=drop_image)
+    if not bool(torch.isfinite(loss)):
+        raise RuntimeError("STAGE_A_NATIVE_NONFINITE_LOSS")
     loss.backward()
-    for m in (model.reference,model.denoiser):
+    audit={}
+    for name,m in (("reference",model.reference),("denoiser",model.denoiser)):
         grads=[p.grad for p in m.parameters() if p.requires_grad and p.grad is not None]
-        if not grads or not all(bool(torch.isfinite(g).all()) for g in grads) or not any(bool(g.abs().sum()>0) for g in grads):
+        if not grads or not all(bool(torch.isfinite(g).all()) for g in grads):
             optimizer.zero_grad(set_to_none=True)
             raise RuntimeError("STAGE_A_NATIVE_GRADIENT_OWNERSHIP")
+        norm=sum(float(g.detach().float().norm())**2 for g in grads)**.5
+        import math
+        if not math.isfinite(norm) or norm<=0:
+            optimizer.zero_grad(set_to_none=True)
+            raise RuntimeError("STAGE_A_NATIVE_GRADIENT_OWNERSHIP")
+        audit[name]=norm
     optimizer.step()
-    return loss.detach()
+    return (loss.detach(),audit) if return_gradient_audit else loss.detach()
 
 # The original Stage A released dependency set is intentionally isolated from
 # the SDXL/MVAdapter experiment. Load only local safetensors snapshots.

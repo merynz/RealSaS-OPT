@@ -157,7 +157,7 @@ class SourceNativeCandidatePoseTransportV1:
             raise ValueError("RSS_VNEXT_NATIVE_POSE_TRANSPORT_TENSOR_DOMAIN")
         # The source face graph is authoritative, but this candidate M* graph
         # must be independently qualified before exact pose transport.
-        exact_open_boundary_edges_v1(witness.faces)
+        exact_open_boundary_edges_v1(witness.incidence_faces())
         if not bool(self.candidate_pose_mask.any(dim=-1).all()):
             raise ValueError("RSS_VNEXT_NATIVE_POSE_TRANSPORT_UNOBSERVED_POSE")
 
@@ -174,6 +174,7 @@ class SourceNativeCandidatePoseTransportV1:
             "source_rights_independently_verified":True,
             "generated_views_as_source_pose_truth":False,
             "source_skin_is_native_vertex_order":True,
+            **witness.incidence_receipt_fields(),
         }
         if not isinstance(row,Mapping) or any(
             row.get(k)!=value for k,value in expected.items()

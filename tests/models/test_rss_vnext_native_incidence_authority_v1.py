@@ -1,0 +1,106 @@
+import pytest
+import torch
+from dataclasses import replace
+from models.rss_vnext.native_face_layer_truth_v1 import (
+    NativeFaceLayerSamplesV1, qualified_incidence_faces_v1, validate_native_face_samples_v1,
+)
+from models.rss_vnext.native_layer_open_boundary_v1 import (
+    NativeLayerOpenBoundaryV1, exact_open_boundary_edges_v1, SCHEMA, DERIVATION,
+    validate_native_open_boundary_v1,
+)
+
+def split_tetra():
+    v=torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.],[0.,0.,.5]])
+    f=torch.tensor([[0,2,1],[0,1,3],[0,3,2],[1,2,3]])
+    split=v[f].reshape(-1,3)
+    raw=torch.arange(12).reshape(-1,3)
+    reps=torch.tensor([0,2,1,5])[f.flatten()]
+    return NativeFaceLayerSamplesV1(split,raw,torch.zeros(4,dtype=torch.long),
+        torch.zeros(4,dtype=torch.long),torch.arange(4),torch.full((4,3),1/3),
+        "a"*64,"b"*64,reps,"c"*64)
+
+def test_split_tetrahedron_restores_incidence_without_rewriting_geometry():
+    w=split_tetra()
+    assert len(exact_open_boundary_edges_v1(w.faces))==12
+    assert len(exact_open_boundary_edges_v1(w.incidence_faces()))==0
+    assert torch.equal(w.vertices[w.incidence_faces()],w.vertices[w.faces])
+    assert torch.equal(w.faces,torch.arange(12).reshape(-1,3))
+    raw=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert torch.equal(raw.replay()[0],w.replay()[0])
+    assert raw.receipt_sha256()!=w.receipt_sha256()
+
+def test_coincident_components_never_weld():
+    v=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]).repeat(2,1)
+    f=torch.arange(6).reshape(2,3)
+    c=torch.tensor([4,9])
+    with pytest.raises(ValueError,match='CROSS_COMPONENT'):
+        qualified_incidence_faces_v1(v,f,c,torch.tensor([0,1,2,0,1,2]))
+    assert len(exact_open_boundary_edges_v1(qualified_incidence_faces_v1(v,f,c,torch.arange(6))))==6
+
+@pytest.mark.parametrize('reps',[[1,1,2],[0,1,4],[1,0,2]])
+def test_invalid_representatives(reps):
+    v=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    with pytest.raises(ValueError,match='REPRESENTATIVE_DOMAIN'):
+        qualified_incidence_faces_v1(v,torch.tensor([[0,1,2]]),torch.tensor([0]),torch.tensor(reps))
+
+def test_degenerate_mapping_rejected():
+    v=torch.tensor([[0.,0.,0.],[0.,0.,0.],[0.,1.,0.]])
+    with pytest.raises(ValueError,match='DEGENERATE_FACE'):
+        qualified_incidence_faces_v1(v,torch.tensor([[0,1,2]]),torch.tensor([0]),torch.tensor([0,0,2]))
+
+def test_boundary_replays_only_geometric_edges_and_pins_independent_evidence():
+    v=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    w=NativeFaceLayerSamplesV1(v,torch.arange(6).reshape(2,3),torch.tensor([7,7]),
+        torch.tensor([0,0]),torch.arange(2),torch.full((2,3),1/3),"a"*64,"b"*64,
+        torch.tensor([0,1,2,1,4,2]),"c"*64)
+    e=exact_open_boundary_edges_v1(w.incidence_faces())
+    ids=e.unique(sorted=True)
+    h=NativeLayerOpenBoundaryV1(e,ids,torch.tensor([7]),"a"*64,"b"*64)
+    xyz,role=h.replay(w)
+    assert e.shape==(4,2) and role.tolist()==[7]*4
+    row=dict(source_native_open_boundary_schema=SCHEMA,
+        source_native_open_boundary_sha256=h.receipt_sha256(),
+        source_native_open_boundary_derivation=DERIVATION)
+    args=dict(witness=h,native_faces=w,source_boundary_xyz=xyz,
+        source_boundary_mask=torch.ones(len(xyz),dtype=torch.bool),
+        source_asset_sha256="a"*64,layer_namespace_sha256="b"*64)
+    with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
+        validate_native_open_boundary_v1(**args,receipt=row)
+    validate_native_open_boundary_v1(**args,receipt={**row,**w.incidence_receipt_fields()})
+    with pytest.raises(ValueError,match="ROLE_AMBIGUOUS"):
+        h.replay(replace(w,face_layer_ids=torch.tensor([7,8])))
+
+def test_face_court_requires_explicit_independent_incidence_approval():
+    from models.rss_vnext.native_face_layer_truth_v1 import SCHEMA as FACE_SCHEMA
+    w=split_tetra()
+    xyz,l,c=w.replay()
+    row=dict(source_native_face_witness_schema=FACE_SCHEMA,
+        source_native_face_witness_sha256=w.receipt_sha256(),
+        source_native_face_witness_derivation="SOURCE_NATIVE_INDEXED_TRIANGLE_BARYCENTRIC_NOT_STUDENT")
+    args=dict(witness=w,source_xyz=xyz,source_layer_ids=l,source_component_ids=c,
+        source_asset_sha256="a"*64,layer_namespace_sha256="b"*64)
+    with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
+        validate_native_face_samples_v1(**args,receipt=row)
+    validate_native_face_samples_v1(**args,receipt={**row,**w.incidence_receipt_fields()})
+
+def test_foundry_closed_field_on_split_tetrahedron():
+    pytest.importorskip("trimesh")
+    pytest.importorskip("rtree")
+    from models.rss_vnext.foundry_component_field_bridge_v1 import INVENTORY_SCHEMA,measure_foundry_component_field_v1
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    w=split_tetra()
+    r=dict(schema=INVENTORY_SCHEMA,
+        admission_status="QUALIFIED_COMPLETE_NATIVE_INDEXED_COMPONENT_INVENTORY",
+        source_asset_sha256=w.source_asset_sha256,native_face_witness_sha256=w.receipt_sha256(),
+        native_component_ids_sha256=tensor_sha256_v1(w.face_component_ids.unique(sorted=True)),
+        independently_complete_inventory=True,source_rights_independently_verified=True,
+        canonical_frame="RSS_CANONICAL_NORMALIZED_MINUS_ONE_TO_ONE",
+        source_geometry_independently_verified=True)
+    with pytest.raises(ValueError,match="INDEPENDENT_INVENTORY_REQUIRED"):
+        measure_foundry_component_field_v1(w,trusted_complete_inventory_receipt=r,source_qualification_key="fixture")
+    a=measure_foundry_component_field_v1(w,trusted_complete_inventory_receipt={**r,**w.incidence_receipt_fields()},
+        source_qualification_key="fixture",seed=11)
+    t=a.teacher
+    assert t.source_component_open_kind.tolist()==[0]
+    signed=t.source_component_sdf[t.source_component_sdf_mask]
+    assert (signed<0).any() and (signed>0).any()

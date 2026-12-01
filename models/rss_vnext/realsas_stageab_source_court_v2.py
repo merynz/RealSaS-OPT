@@ -58,10 +58,13 @@ def source_stageab_tensor_digests_v2(stage:str,batch:Any)->dict[str,str]:
             "empty_prompt_embeds","empty_pooled_text_embeds",
         )
     )
-    return {
+    result={
         field+"_sha256":source_tensor_bytes_sha256_v2(getattr(batch,field))
         for field in fields
     }
+    if stage=="B_PAIRED_RGB_NORMAL_MVADAPTER" and getattr(batch,"semantic_level",None) is not None:
+        result["time_ids_sha256"]=source_tensor_bytes_sha256_v2(batch.time_ids)
+    return result
 
 
 def qualify_stageab_training_source_v2(
@@ -88,10 +91,22 @@ def qualify_stageab_training_source_v2(
         "source_3d_renders_independently_audited":True,
         **source_stageab_tensor_digests_v2(stage,batch),
     }
+    layered=stage=="B_PAIRED_RGB_NORMAL_MVADAPTER" and getattr(batch,"semantic_level",None) is not None
+    if layered:
+        required.update(
+            semantic_level=batch.semantic_level,
+            semantic_policy_sha256=batch.semantic_policy_sha256,
+            canonical_reference_count=1,
+            canonical_reference_is_full_front=True,
+            source_layer_selection_independently_audited=True,
+        )
     if (
         any(receipt.get(k)!=v for k,v in required.items())
         or not _hex(receipt.get("source_asset_sha256"))
-        or not _hex(receipt.get("original_two_rgba_sha256"))
+        or not _hex(receipt.get("original_front_rgba_sha256" if layered else "original_two_rgba_sha256"))
+        or (layered and any(not _hex(receipt.get(k)) for k in (
+            "canonical_state_sha256","source_layer_render_recipe_sha256","semantic_policy_sha256",
+        )))
         or not _hex(receipt.get("native_source_receipt_sha256"))
         or (
             stage=="A_CANONICAL_SDXL" and

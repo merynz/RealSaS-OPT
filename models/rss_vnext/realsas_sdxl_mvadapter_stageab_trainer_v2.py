@@ -372,6 +372,8 @@ class SourceSDXLStageABOptimizerV2:
         self.scaler.update()
         self.lr_scheduler.step()
         self.step+=1
+        if self.stage=="B_PAIRED_RGB_NORMAL_MVADAPTER":
+            self.heads.mark_semantic_level_step(batch.semantic_level)
         return StageABStepV2(
             total_loss=output.total_loss.detach(),
             rgb_epsilon_loss=output.rgb_epsilon_loss.detach(),
@@ -423,6 +425,7 @@ class SourceSDXLStageABOptimizerV2:
             "source_registry_sha256":self.source_registry_sha256,
             "training_noise_schedule_sha256":self.training_noise_schedule_sha256,
             "guidance_policy_sha256":self.guidance_policy_sha256,
+            "semantic_policy_sha256":self.heads.semantic_policy_sha256 if self.heads is not None else None,
             "optimizer_binding":self.optimizer_binding,
             "base_learning_rate":self.base_learning_rate,
             "warmup_steps":self.warmup_steps,
@@ -478,6 +481,7 @@ class SourceSDXLStageABOptimizerV2:
                 !=self.training_noise_schedule_sha256
             or data.get("guidance_policy_sha256")
                 !=self.guidance_policy_sha256
+            or data.get("semantic_policy_sha256")!=(self.heads.semantic_policy_sha256 if self.heads is not None else None)
             or data.get("optimizer_binding")!=self.optimizer_binding
             or data.get("base_learning_rate")!=self.base_learning_rate
             or data.get("warmup_steps")!=self.warmup_steps

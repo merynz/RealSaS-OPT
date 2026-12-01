@@ -16,6 +16,8 @@ is falsely claimed to have already learned normal maps.
 
 from dataclasses import dataclass
 from typing import Any, Mapping
+from hashlib import sha256
+import json
 
 import torch
 from torch import Tensor, nn
@@ -40,7 +42,7 @@ class PairedReferenceCacheV2:
             type(self.features) is not dict or not self.features
             or type(self.batch_size) is not int or self.batch_size < 1
             or self.modalities not in (1, 2) or self.num_views != VIEWS
-            or self.reference_count != 2
+            or self.reference_count not in (1,2)
         ):
             raise ValueError("RSS_VNEXT_MVADAPTER_PAIRED_CACHE_DOMAIN")
         expected = self.batch_size * self.modalities * self.num_views
@@ -48,8 +50,8 @@ class PairedReferenceCacheV2:
             if (
                 type(key) is not str or not key
                 or not isinstance(x, Tensor) or x.ndim != 3
-                or x.shape[0] != expected or x.shape[1] < 2
-                or x.shape[1] % 2 != 0 or x.shape[-1] < 1
+                or x.shape[0] != expected or x.shape[1] < self.reference_count
+                or x.shape[1] % self.reference_count != 0 or x.shape[-1] < 1
                 or not bool(torch.isfinite(x).all())
             ):
                 raise ValueError("RSS_VNEXT_MVADAPTER_PAIRED_CACHE_FEATURE_DOMAIN")
@@ -101,7 +103,7 @@ def capture_native_two_reference_cache_v2(
     prompt_embeds: Tensor, pooled_text_embeds: Tensor,
     time_ids: Tensor, modalities: int = 2,
 ) -> PairedReferenceCacheV2:
-    """Native official reference feature capture with TWO canonical views.
+    """Native reference capture: one canonical front, or legacy two views.
 
     The actual upstream attention processor writes to cache_hidden_states.
     Concatenation along the TOKEN dimension preserves both image histories,
@@ -111,7 +113,8 @@ def capture_native_two_reference_cache_v2(
     if (
         not isinstance(unet, nn.Module)
         or not isinstance(canonical_latents, Tensor)
-        or canonical_latents.ndim != 5 or canonical_latents.shape[1:3] != (2,4)
+        or canonical_latents.ndim != 5 or canonical_latents.shape[1] not in (1,2)
+        or canonical_latents.shape[2]!=4
         or modalities not in (1,2)
         or prompt_embeds.ndim != 3
         or prompt_embeds.shape[0] != canonical_latents.shape[0]
@@ -124,19 +127,19 @@ def capture_native_two_reference_cache_v2(
         ))
     ):
         raise ValueError("RSS_VNEXT_MVADAPTER_DUAL_REF_SOURCE_ABI_INVALID")
-    b = canonical_latents.shape[0]
+    b,ref_count = canonical_latents.shape[:2]
     unet_dtype=next(unet.parameters()).dtype
     native: dict[str, Tensor] = {}
     timesteps = torch.zeros(
-        b*2, device=canonical_latents.device, dtype=torch.long,
+        b*ref_count, device=canonical_latents.device, dtype=torch.long,
     )
     unet(
-        canonical_latents.reshape(b*2,*canonical_latents.shape[2:]).to(unet_dtype),
+        canonical_latents.reshape(b*ref_count,*canonical_latents.shape[2:]).to(unet_dtype),
         timesteps,
-        encoder_hidden_states=prompt_embeds.repeat_interleave(2,dim=0).to(unet_dtype),
+        encoder_hidden_states=prompt_embeds.repeat_interleave(ref_count,dim=0).to(unet_dtype),
         added_cond_kwargs={
-            "text_embeds":pooled_text_embeds.repeat_interleave(2,dim=0).to(unet_dtype),
-            "time_ids":time_ids.repeat_interleave(2,dim=0),
+            "text_embeds":pooled_text_embeds.repeat_interleave(ref_count,dim=0).to(unet_dtype),
+            "time_ids":time_ids.repeat_interleave(ref_count,dim=0),
         },
         cross_attention_kwargs={
             "cache_hidden_states":native,
@@ -151,18 +154,57 @@ def capture_native_two_reference_cache_v2(
     for name, hidden in native.items():
         if (
             not isinstance(hidden, Tensor) or hidden.ndim != 3
-            or hidden.shape[0] != b*2 or hidden.shape[1] < 1
+            or hidden.shape[0] != b*ref_count or hidden.shape[1] < 1
             or not bool(torch.isfinite(hidden).all())
         ):
             raise RuntimeError("RSS_VNEXT_MVADAPTER_REF_FEATURE_DIMENSIONS_DRIFT")
         # [B,2,T,C] -> [B,2T,C] -> [B,M,6,2T,C] -> [B*M*6,2T,C].
-        paired=hidden.reshape(b,2,*hidden.shape[1:]).flatten(1,2)
+        paired=hidden.reshape(b,ref_count,*hidden.shape[1:]).flatten(1,2)
         features[name]=paired.repeat_interleave(modalities*VIEWS,dim=0)
     out=PairedReferenceCacheV2(
         features=features,batch_size=b,modalities=modalities,num_views=VIEWS,
+        reference_count=ref_count,
     )
     out.validate()
     return out
+
+
+@dataclass(frozen=True)
+class StageBSemanticLevelPolicyV1:
+    """Three cumulative source-render questions. Ordered roles are global, not per actor."""
+    schema_id: str
+    roles: tuple[str,...]
+    keep_roles: tuple[tuple[str,...],...]
+
+    def validate(self)->None:
+        if (not isinstance(self.schema_id,str) or not self.schema_id
+            or type(self.roles) is not tuple or not 3<=len(self.roles)<=16
+            or any(type(x) is not str or not x or x.strip()!=x for x in self.roles)
+            or len(set(self.roles))!=len(self.roles)
+            or type(self.keep_roles) is not tuple or len(self.keep_roles)!=3
+            or self.keep_roles[0]!=self.roles):
+            raise ValueError("RSS_VNEXT_STAGE_B_LAYER_SCHEMA")
+        for keep in self.keep_roles:
+            if (type(keep) is not tuple or not keep
+                or tuple(x for x in self.roles if x in keep)!=keep):
+                raise ValueError("RSS_VNEXT_STAGE_B_LAYER_ROLE_ORDER")
+        if not (set(self.keep_roles[2])<set(self.keep_roles[1])<set(self.keep_roles[0])):
+            raise ValueError("RSS_VNEXT_STAGE_B_LAYER_NESTING")
+
+    @property
+    def digest(self)->str:
+        self.validate()
+        return sha256(json.dumps(
+            {"schema":"RSSvNext.StageBSemanticLevelPolicy.v1",
+             "schema_id":self.schema_id,"roles":self.roles,"keep_roles":self.keep_roles},
+            sort_keys=True,separators=(",",":"),
+        ).encode()).hexdigest()
+
+    def keep(self,level:int)->tuple[str,...]:
+        self.validate()
+        if type(level) is not int or not 0<=level<3:
+            raise ValueError("RSS_VNEXT_STAGE_B_LAYER_INDEX")
+        return self.keep_roles[level]
 
 
 class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
@@ -172,10 +214,16 @@ class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
     alpha head is trained against genuine rendered source masks; RGB checkpoints
     by themselves do not generate reliable alpha or normal maps.
     """
-    def __init__(self, hidden_dim: int=2048):
+    def __init__(self, hidden_dim: int=2048, *, semantic_policy:StageBSemanticLevelPolicyV1|None=None):
         super().__init__()
         if hidden_dim != 2048:
             raise ValueError("RSS_VNEXT_MVADAPTER_REQUIRES_SDXL_CONTEXT_2048")
+        self.semantic_policy=semantic_policy
+        if semantic_policy is not None:
+            semantic_policy.validate()
+            self.semantic_level_token=nn.Embedding(3,hidden_dim)
+            nn.init.normal_(self.semantic_level_token.weight,std=.02)
+            self.register_buffer('semantic_level_steps',torch.zeros(3,dtype=torch.long))
         self.modality_token=nn.Embedding(2,hidden_dim)
         nn.init.zeros_(self.modality_token.weight)
         self.alpha_head=nn.Sequential(
@@ -184,8 +232,31 @@ class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
             nn.Conv2d(32,1,3,padding=1),
         )
 
+    @property
+    def semantic_policy_sha256(self)->str|None:
+        return None if self.semantic_policy is None else self.semantic_policy.digest
+
+    def require_semantic_level(self,level:int|None,reference_count:int)->None:
+        if self.semantic_policy is None:
+            if level is not None or reference_count!=2:
+                raise ValueError("RSS_VNEXT_STAGE_B_LEGACY_PROFILE")
+        else:
+            self.semantic_policy.keep(level)
+            if reference_count!=1:
+                raise ValueError("RSS_VNEXT_STAGE_B_SINGLE_FRONT_REQUIRED")
+
+    @torch.no_grad()
+    def mark_semantic_level_step(self,level:int|None)->None:
+        if self.semantic_policy is not None:
+            self.semantic_policy.keep(level)
+            self.semantic_level_steps[level]+=1
+
+    def require_all_semantic_levels_trained(self)->None:
+        if self.semantic_policy is not None and not bool((self.semantic_level_steps>0).all()):
+            raise RuntimeError("RSS_VNEXT_STAGE_B_LAYER_TRAINING_COVERAGE_MISSING")
+
     def context_for_modalities(
-        self,prompt_embeds:Tensor,*,modalities:int=2,
+        self,prompt_embeds:Tensor,*,modalities:int=2,semantic_level:int|None=None,
     )->Tensor:
         """B x text tokens -> (B*M*6) x (tokens+1) x 2048."""
         if (
@@ -200,8 +271,13 @@ class MVAdapterRGBNormalTaskHeadsV2(nn.Module):
         labels=torch.arange(modalities,device=prompt_embeds.device)
         embed=self.modality_token(labels).to(prompt_embeds.dtype)
         new_token=embed[None,:,None,None,:].expand(b,-1,VIEWS,1,-1)
-        return torch.cat((repeated,new_token),dim=-2).reshape(
-            b*modalities*VIEWS,prompt_embeds.shape[1]+1,2048,
+        self.require_semantic_level(semantic_level,1 if self.semantic_policy is not None else 2)
+        tokens=[repeated,new_token]
+        if self.semantic_policy is not None:
+            level=self.semantic_level_token.weight[semantic_level].to(prompt_embeds.dtype)
+            tokens.append(level.reshape(1,1,1,1,-1).expand(b,modalities,VIEWS,1,-1))
+        return torch.cat(tokens,dim=-2).reshape(
+            b*modalities*VIEWS,prompt_embeds.shape[1]+len(tokens)-1,2048,
         )
 
     def alpha_logits(self,estimated_clean_latents:Tensor,
@@ -224,7 +300,7 @@ def native_mv_adapter_rgb_normal_denoise_v2(
     noisy_latents:Tensor,timesteps:Tensor,
     cache:PairedReferenceCacheV2,prompt_embeds:Tensor,
     pooled_text_embeds:Tensor,time_ids:Tensor,
-    control_plucker:Tensor,
+    control_plucker:Tensor,semantic_level:int|None=None,
 ) -> Tensor:
     """Exact upstream MV row-attn + _ref + T2IAdapter; two modalities grouped.
 
@@ -234,6 +310,7 @@ def native_mv_adapter_rgb_normal_denoise_v2(
     """
     cache.validate()
     b,m,v=cache.batch_size,cache.modalities,cache.num_views
+    task_heads.require_semantic_level(semantic_level,cache.reference_count)
     if (
         type(task_heads) is not MVAdapterRGBNormalTaskHeadsV2
         or noisy_latents.ndim!=6
@@ -255,7 +332,7 @@ def native_mv_adapter_rgb_normal_denoise_v2(
         b*m*VIEWS,*control_plucker.shape[-3:],
     )
     target_context=task_heads.context_for_modalities(
-        prompt_embeds,modalities=m,
+        prompt_embeds,modalities=m,semantic_level=semantic_level,
     )
     pooled=pooled_text_embeds.repeat_interleave(m*VIEWS,dim=0).to(latent.dtype)
     times=time_ids.repeat_interleave(m*VIEWS,dim=0)
@@ -281,6 +358,6 @@ __all__=[
     "SCHEMA","MODALITIES","VIEWS","PairedReferenceCacheV2",
     "official_mv_adapter_trainable_parameters_v2",
     "capture_native_two_reference_cache_v2",
-    "MVAdapterRGBNormalTaskHeadsV2",
+    "MVAdapterRGBNormalTaskHeadsV2","StageBSemanticLevelPolicyV1",
     "native_mv_adapter_rgb_normal_denoise_v2",
 ]

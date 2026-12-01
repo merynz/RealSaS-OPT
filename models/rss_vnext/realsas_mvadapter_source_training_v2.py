@@ -55,6 +55,8 @@ class MVAdapterSourceStageBBatchV2:
     time_ids: Tensor             # B,6 SDXL actual 6 scalar time/size ids
     source_render_qualification_key: str
     evidence_authority: str = AUTHORITY
+    semantic_level: int | None = None
+    semantic_policy_sha256: str | None = None
 
     def validate(self) -> None:
         source=self.canonical_rgba
@@ -62,7 +64,7 @@ class MVAdapterSourceStageBBatchV2:
             raise ValueError("RSS_VNEXT_MVADAPTER_STAGE_B_SOURCE_RGBA_REQUIRED")
         b,v,c,h,w=source.shape
         if (
-            b < 1 or v!=2 or c!=4 or h%8 or w%8 or min(h,w)<64
+            b < 1 or v!=(1 if self.semantic_level is not None else 2) or c!=4 or h%8 or w%8 or min(h,w)<64
             or self.rgb.shape!=(b,6,3,h,w)
             or self.normal_encoded_rgb.shape!=(b,6,3,h,w)
             or self.alpha.shape!=(b,6,1,h,w)
@@ -81,6 +83,15 @@ class MVAdapterSourceStageBBatchV2:
             or self.evidence_authority!=AUTHORITY
         ):
             raise ValueError("RSS_VNEXT_MVADAPTER_STAGE_B_SOURCE_RENDER_ABI")
+        if self.semantic_level is not None:
+            if (type(self.semantic_level) is not int or not 0<=self.semantic_level<3
+                or type(self.semantic_policy_sha256) is not str
+                or len(self.semantic_policy_sha256)!=64
+                or any(c not in "0123456789abcdef" for c in self.semantic_policy_sha256)
+                or not bool((self.valid==1).all())):
+                raise ValueError("RSS_VNEXT_STAGE_B_LAYER_TRUTH_NOT_QUALIFIED")
+        elif self.semantic_policy_sha256 is not None:
+            raise ValueError("RSS_VNEXT_STAGE_B_LAYER_PROFILE_DRIFT")
         tensors=(
             source,self.rgb,self.normal_encoded_rgb,self.alpha,self.valid,
             self.plucker_controls,self.target_cameras,
@@ -164,7 +175,10 @@ def mv_adapter_stage_b_loss_v2(
         or getattr(noise_scheduler.config,"prediction_type",None)!="epsilon"
     ):
         raise ValueError("RSS_VNEXT_MVADAPTER_STAGE_B_TRAINING_POLICY")
-    b=source.canonical_rgba.shape[0]
+    b,ref_count=source.canonical_rgba.shape[:2]
+    task_heads.require_semantic_level(source.semantic_level,ref_count)
+    if source.semantic_policy_sha256!=task_heads.semantic_policy_sha256:
+        raise ValueError('RSS_VNEXT_STAGE_B_LAYER_PROFILE_DRIFT')
     h,w=source.canonical_rgba.shape[-2:]
     # Upstream encodes the reference UNet with the SAME prompt dropout mask
     # used by target denoising. Dropping the target text but encoding
@@ -184,8 +198,8 @@ def mv_adapter_stage_b_loss_v2(
     rgba=source.canonical_rgba
     canonical_rgb=rgba[:,:,:3]*rgba[:,:,3:4]+.5*(1.-rgba[:,:,3:4])
     ref_latents=_encode_rgb_to_vae_latents(
-        pipe.vae,canonical_rgb.reshape(b*2,3,h,w)
-    ).reshape(b,2,4,h//8,w//8)
+        pipe.vae,canonical_rgb.reshape(b*ref_count,3,h,w)
+    ).reshape(b,ref_count,4,h//8,w//8)
     cache=capture_native_two_reference_cache_v2(
         unet=pipe.unet,canonical_latents=ref_latents,
         prompt_embeds=reference_prompt,
@@ -205,7 +219,7 @@ def mv_adapter_stage_b_loss_v2(
         # Same noise level across the SIX views in each row-wise group.
         schedule=torch.randint(
             0,int(noise_scheduler.config.num_train_timesteps),
-            (b,2,1),device=clean.device,
+            (b,1 if source.semantic_level is not None else 2,1),device=clean.device,
         )
         timesteps=schedule.expand(b,2,6).clone()
     if (
@@ -213,6 +227,7 @@ def mv_adapter_stage_b_loss_v2(
         or bool((timesteps<0).any())
         or bool((timesteps>=noise_scheduler.config.num_train_timesteps).any())
         or not bool((timesteps==timesteps[:,:,:1]).all())
+        or (source.semantic_level is not None and not bool((timesteps==timesteps[:,:1,:1]).all()))
     ):
         raise ValueError("RSS_VNEXT_MVADAPTER_STAGE_B_GROUP_TIMESTEP_DRIFT")
     noisy=noise_scheduler.add_noise(
@@ -238,7 +253,7 @@ def mv_adapter_stage_b_loss_v2(
         cache=conditioned_cache,prompt_embeds=text,
         pooled_text_embeds=pooled,
         time_ids=source.time_ids,
-        control_plucker=cameras,
+        control_plucker=cameras,semantic_level=source.semantic_level,
     )
     mask=F.interpolate(
         source.valid.reshape(b*6,1,h,w),size=(h//8,w//8),

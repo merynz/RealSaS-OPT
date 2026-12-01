@@ -61,6 +61,8 @@ class MVAdapterPairedTaskCheckpointV2:
     rgb_normal_pair_trained:bool=True
     alpha_trained:bool=True
     schema:str=SCHEMA
+    semantic_policy_sha256:str|None=None
+    canonical_reference_count:int=2
 
     def validate(self)->None:
         if (
@@ -74,7 +76,10 @@ class MVAdapterPairedTaskCheckpointV2:
             ))
             or self.teacher_scope!="SOURCE_3D_RENDERED_NOT_GENERATED_TEACHER"
             or type(self.trained_steps) is not int or self.trained_steps<=0
-            or self.source_pair_trained is not True
+            or self.canonical_reference_count not in (1,2)
+            or self.source_pair_trained is not (self.canonical_reference_count==2)
+            or (self.canonical_reference_count==1 and not _sha(self.semantic_policy_sha256))
+            or (self.canonical_reference_count==2 and self.semantic_policy_sha256 is not None)
             or self.rgb_normal_pair_trained is not True
             or self.alpha_trained is not True
             or not Path(self.checkpoint_file).is_file()
@@ -99,10 +104,14 @@ def load_exact_stage_b_task_checkpoint_v2(
             !=receipt.pretrained_mv_adapter_sha256
     ):
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_VERIFIED_ANCESTOR_REQUIRED")
+    if task_heads.semantic_policy_sha256!=receipt.semantic_policy_sha256:
+        raise RuntimeError("RSS_VNEXT_STAGE_B_LAYER_CHECKPOINT_POLICY_DRIFT")
     data=torch.load(receipt.checkpoint_file,map_location="cpu",weights_only=True)
     if (
         type(data) is not dict or data.get("schema")!=SCHEMA
         or data.get("trained_steps")!=receipt.trained_steps
+        or data.get("semantic_policy_sha256")!=receipt.semantic_policy_sha256
+        or data.get("canonical_reference_count",2)!=receipt.canonical_reference_count
         or data.get("pretrained_base_unet_sha256")
             !=receipt.pretrained_base_unet_sha256
         or data.get("pretrained_mv_adapter_sha256")
@@ -134,6 +143,7 @@ def load_exact_stage_b_task_checkpoint_v2(
     pipe.unet.load_state_dict(data["mv_ref_adapter"],strict=False)
     pipe.cond_encoder.load_state_dict(data["cond_encoder"],strict=True)
     task_heads.load_state_dict(data["task_heads"],strict=True)
+    task_heads.require_all_semantic_levels_trained()
     pipe.unet.eval()
     pipe.cond_encoder.eval()
     task_heads.eval()
@@ -171,8 +181,12 @@ def write_stage_b_task_weights_v2(
     }
     if not native:
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_NO_REAL_ADAPTER")
+    task_heads.require_all_semantic_levels_trained()
+    ref_count=1 if task_heads.semantic_policy is not None else 2
     payload={
         "schema":SCHEMA,
+        "semantic_policy_sha256":task_heads.semantic_policy_sha256,
+        "canonical_reference_count":ref_count,
         "trained_steps":trained_steps,
         "pretrained_base_unet_sha256":pretrained_base_unet_sha256,
         "pretrained_mv_adapter_sha256":pretrained_mv_adapter_sha256,
@@ -214,6 +228,8 @@ def write_stage_b_task_weights_v2(
         guidance_policy_sha256=guidance_policy_sha256,
         qualified_corpus_sha256=qualified_corpus_sha256,
         trained_steps=trained_steps,
+        semantic_policy_sha256=task_heads.semantic_policy_sha256,
+        canonical_reference_count=ref_count,source_pair_trained=ref_count==2,
     )
 
 
@@ -227,6 +243,8 @@ class MVAdapterPairedGeneratedSceneV2:
     observation_authority:bool=False
     source_teacher_authority:bool=False
     schema:str=SCHEMA
+    semantic_level:int|None=None
+    semantic_policy_sha256:str|None=None
 
 
 @torch.no_grad()
@@ -236,7 +254,7 @@ def sample_stage_b_paired_rgb_normal_v2(
     canonical_rgba:Tensor,plucker_controls:Tensor,
     prompt_embeds:Tensor,pooled_text_embeds:Tensor,time_ids:Tensor,
     empty_prompt_embeds:Tensor,empty_pooled_text_embeds:Tensor,
-    steps:int,seed:int,
+    steps:int,seed:int,semantic_level:int|None=None,
 ) -> MVAdapterPairedGeneratedSceneV2:
     """Native paired MV-Adapter inference, with separately learned alpha.
 
@@ -245,6 +263,10 @@ def sample_stage_b_paired_rgb_normal_v2(
     hypotheses, never native teachers.
     """
     receipt.validate()
+    if task_heads.semantic_policy_sha256!=receipt.semantic_policy_sha256:
+        raise RuntimeError("RSS_VNEXT_STAGE_B_LAYER_CHECKPOINT_POLICY_DRIFT")
+    task_heads.require_semantic_level(semantic_level,receipt.canonical_reference_count)
+    task_heads.require_all_semantic_levels_trained()
     guidance=OfficialMVAdapterGuidancePolicyV1()
     if receipt.guidance_policy_sha256!=guidance.digest:
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_GUIDANCE_POLICY_DRIFT")
@@ -265,13 +287,13 @@ def sample_stage_b_paired_rgb_normal_v2(
     ):
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_EXACT_TASK_WEIGHTS_NOT_LOADED")
     if (
-        canonical_rgba.ndim!=5 or canonical_rgba.shape[1:3]!=(2,4)
+        canonical_rgba.ndim!=5 or canonical_rgba.shape[1:3]!=(receipt.canonical_reference_count,4)
         or not 1<=steps<=100 or not 0<=seed<2**63
         or not bool(torch.isfinite(canonical_rgba).all())
         or bool(((canonical_rgba<0)|(canonical_rgba>1)).any())
     ):
         raise ValueError("RSS_VNEXT_MVADAPTER_STAGE_B_INFERENCE_SOURCE")
-    b=canonical_rgba.shape[0]
+    b,ref_count=canonical_rgba.shape[:2]
     h,w=canonical_rgba.shape[-2:]
     if (
         h%8 or w%8
@@ -291,10 +313,10 @@ def sample_stage_b_paired_rgb_normal_v2(
     vae=pipe.vae
     with torch.no_grad():
         ref=vae.encode(
-            reference_rgb.reshape(b*2,3,h,w).to(vae.dtype)*2.-1.
+            reference_rgb.reshape(b*ref_count,3,h,w).to(vae.dtype)*2.-1.
         ).latent_dist.mode()*float(vae.config.scaling_factor)
     cache=capture_native_two_reference_cache_v2(
-        unet=pipe.unet,canonical_latents=ref.reshape(b,2,4,h//8,w//8),
+        unet=pipe.unet,canonical_latents=ref.reshape(b,ref_count,4,h//8,w//8),
         prompt_embeds=prompt_embeds,pooled_text_embeds=pooled_text_embeds,
         time_ids=time_ids,modalities=2,
     )
@@ -324,14 +346,14 @@ def sample_stage_b_paired_rgb_normal_v2(
             noisy_latents=input_latents,timesteps=t,
             cache=no_reference_cache,prompt_embeds=empty_prompt_embeds,
             pooled_text_embeds=empty_pooled_text_embeds,time_ids=time_ids,
-            control_plucker=controls,
+            control_plucker=controls,semantic_level=semantic_level,
         )
         conditional=native_mv_adapter_rgb_normal_denoise_v2(
             pipe=pipe,task_heads=task_heads,
             noisy_latents=input_latents,timesteps=t,
             cache=cache,prompt_embeds=prompt_embeds,
             pooled_text_embeds=pooled_text_embeds,time_ids=time_ids,
-            control_plucker=controls,
+            control_plucker=controls,semantic_level=semantic_level,
         )
         prediction=negative+guidance.inference_guidance_scale*(
             conditional-negative
@@ -360,9 +382,19 @@ def sample_stage_b_paired_rgb_normal_v2(
         raise RuntimeError("RSS_VNEXT_MVADAPTER_STAGE_B_GENERATED_SCENE_NONFINITE")
     return MVAdapterPairedGeneratedSceneV2(
         rgba=rgba,normals=normal,
-        canonical_reference_count=2,constructed_view_count=VIEWS,
+        canonical_reference_count=ref_count,constructed_view_count=VIEWS,
         trained_checkpoint_sha256=receipt.checkpoint_sha256,
+        semantic_level=semantic_level,semantic_policy_sha256=receipt.semantic_policy_sha256,
     )
+
+
+@torch.no_grad()
+def sample_stage_b_three_semantic_levels_v1(**kwargs)->tuple[MVAdapterPairedGeneratedSceneV2,...]:
+    """All three levels start with identical initial latent seed; never teacher truth."""
+    if kwargs.get("semantic_level") is not None or kwargs["receipt"].canonical_reference_count!=1:
+        raise ValueError("RSS_VNEXT_STAGE_B_LAYER_INFERENCE_PROFILE")
+    kwargs.pop("semantic_level",None)
+    return tuple(sample_stage_b_paired_rgb_normal_v2(**kwargs,semantic_level=i) for i in range(3))
 
 
 __all__=[
@@ -370,5 +402,5 @@ __all__=[
     "load_exact_stage_b_task_checkpoint_v2",
     "write_stage_b_task_weights_v2",
     "MVAdapterPairedGeneratedSceneV2",
-    "sample_stage_b_paired_rgb_normal_v2",
+    "sample_stage_b_paired_rgb_normal_v2","sample_stage_b_three_semantic_levels_v1",
 ]

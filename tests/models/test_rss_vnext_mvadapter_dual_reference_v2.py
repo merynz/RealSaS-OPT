@@ -163,3 +163,38 @@ def test_alpha_head_is_trainable_and_is_not_a_synthetic_normal_teacher():
     alpha_logits.mean().backward()
     assert heads.alpha_head[0].weight.grad is not None
     assert noisy.grad is not None
+
+
+def test_single_front_semantic_level_condition_and_coverage():
+    from models.rss_vnext.realsas_mvadapter_dual_reference_v2 import (
+        StageBSemanticLevelPolicyV1, MVAdapterRGBNormalTaskHeadsV2,
+    )
+    policy=StageBSemanticLevelPolicyV1("test",("hair","face","body","cloth"),
+        (("hair","face","body","cloth"),("face","body","cloth"),("face","body")))
+    heads=MVAdapterRGBNormalTaskHeadsV2(semantic_policy=policy)
+    prompt=torch.zeros(2,3,2048)
+    a=heads.context_for_modalities(prompt,semantic_level=0)
+    b=heads.context_for_modalities(prompt,semantic_level=1)
+    assert a.shape==b.shape==(24,5,2048)
+    assert torch.equal(a[:,:-1],b[:,:-1])
+    assert not torch.equal(a[:,-1],b[:,-1])
+    a[:,-1].sum().backward()
+    assert heads.semantic_level_token.weight.grad[0].abs().sum()>0
+    assert not heads.semantic_level_token.weight.grad[1:].any()
+    with pytest.raises(ValueError,match="SINGLE_FRONT_REQUIRED"):
+        heads.require_semantic_level(0,2)
+    with pytest.raises(RuntimeError,match="COVERAGE_MISSING"):
+        heads.require_all_semantic_levels_trained()
+    for level in range(3):
+        heads.mark_semantic_level_step(level)
+    heads.require_all_semantic_levels_trained()
+    assert heads.semantic_level_steps.tolist()==[1,1,1]
+    assert heads.semantic_policy_sha256==policy.digest
+
+
+def test_semantic_policy_refuses_unordered_or_nonnested_keep_sets():
+    from models.rss_vnext.realsas_mvadapter_dual_reference_v2 import StageBSemanticLevelPolicyV1
+    with pytest.raises(ValueError,match="LAYER_NESTING"):
+        StageBSemanticLevelPolicyV1("test",("a","b","c"),(("a","b","c"),("a","b"),("c",))).validate()
+    with pytest.raises(ValueError,match="LAYER_ROLE_ORDER"):
+        StageBSemanticLevelPolicyV1("test",("a","b","c"),(("a","b","c"),("b","a"),("a",))).validate()

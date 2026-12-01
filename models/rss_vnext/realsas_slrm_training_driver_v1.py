@@ -447,6 +447,19 @@ class RealSaSSLRMTrainerV1:
         receipt=self.trusted_source_3d_render_registry.get(batch.admitted_3d_render_key)
         if receipt is None or any(receipt.get(key)!=value for key,value in inputs.items()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_RENDER_RECEIPT_DRIFT")
+        if receipt.get("factory_render_contract_schema") is not None:
+            from .factory_reference_layer_bank_v1 import verify_factory_layer_row_v1
+            keep=verify_factory_layer_row_v1(receipt)
+            policy=receipt["factory_semantic_policy"]
+            schema=self.model.cfg.semantic_role_schema()
+            if (tuple(policy["roles"])!=schema.roles or policy["schema_id"]!=schema.schema_id
+                or batch.original_observed_view_count!=1):
+                raise ValueError("FACTORY_SLRM_ROLE_OR_INPUT_PROFILE_DRIFT")
+            expected=torch.tensor([r in keep for r in schema.roles],device=batch.keep_roles.device,dtype=torch.bool)
+            if not torch.equal(batch.keep_roles,expected[None,None,:].expand_as(batch.keep_roles)):
+                raise ValueError("FACTORY_SLRM_LAYER_SELECTION_DRIFT")
+            if batch.lpips_image_hw is None and t.stage!=STAGE_3:
+                raise ValueError("FACTORY_SLRM_EXPLICIT_IMAGE_LAYOUT_REQUIRED")
         if t.stage==STAGE_1 and not bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_STAGE1_MUST_KEEP_ALL_ROLES")
         if t.stage==STAGE_2 and bool(batch.keep_roles.all()):

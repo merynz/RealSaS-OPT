@@ -114,6 +114,11 @@ def qualify_stageab_training_source_v2(
         )
     ):
         raise ValueError("RSS_VNEXT_STAGE_AB_NATIVE_TEACHER_RECEIPT_DRIFT")
+    if layered:
+        from .factory_reference_layer_bank_v1 import qualify_stage_b_factory_bank_v1
+        if batch.canonical_rgba.shape[0]!=1:
+            raise ValueError("FACTORY_LAYER_BANK_SINGLE_ACTOR_RECEIPT_REQUIRED")
+        qualify_stage_b_factory_bank_v1(key=key,registry=trusted_source_registry)
     return sha256(json.dumps(
         dict(receipt),sort_keys=True,separators=(",",":"),
         allow_nan=False,

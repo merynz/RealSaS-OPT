@@ -115,9 +115,9 @@ class RealSaSSLRMTrainingLossWeightsV1:
     mesh_normal: float=.2
     mesh_depth: float=.5
     flexicubes_deformation: float=.5
-    flexicubes_weight_l2: float=.1
     observed_source_rgb: float=0.
     observed_source_alpha: float=0.
+    flexicubes_weight_l2: float=.1
 
     def validate(self) -> None:
         import math

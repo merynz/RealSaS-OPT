@@ -99,11 +99,29 @@ class SharedSceneTriplaneVNextV1(nn.Module):
         self.cfg = cfg
         p, d = cfg.plane_size, cfg.scene_dim
         self.scene_queries = nn.Parameter(torch.randn(3, p, p, d) / math.sqrt(d))
-        self.query_position = nn.Sequential(nn.Linear(5, d), nn.GELU(), nn.Linear(d, d))
-        layer_class=(CrossFirstDecoderLayerV1 if cfg.scene_attention_order=="CROSS_SELF_PRENORM_V1"
-                     else nn.TransformerDecoderLayer)
-        layer = layer_class(d_model=d, nhead=cfg.attention_heads, dim_feedforward=d * cfg.feedforward_multiplier, dropout=cfg.dropout, batch_first=True, norm_first=True, activation="gelu")
-        self.decoder = nn.TransformerDecoder(layer, num_layers=cfg.scene_layers, norm=nn.LayerNorm(d))
+        reference_order=cfg.scene_attention_order=="CROSS_SELF_PRENORM_V1"
+        self.query_position = (None if reference_order else
+            nn.Sequential(nn.Linear(5, d), nn.GELU(), nn.Linear(d, d)))
+        def make_layer():
+            layer_class=CrossFirstDecoderLayerV1 if reference_order else nn.TransformerDecoderLayer
+            layer=layer_class(d_model=d,nhead=cfg.attention_heads,
+                dim_feedforward=d*cfg.feedforward_multiplier,dropout=cfg.dropout,
+                batch_first=True,norm_first=True,activation="gelu")
+            if reference_order:
+                # Reference attention projections have no bias; layer norms
+                # and FFN retain their normal affine/bias terms.
+                layer.self_attn=nn.MultiheadAttention(d,cfg.attention_heads,
+                    dropout=cfg.dropout,bias=False,batch_first=True)
+                layer.multihead_attn=nn.MultiheadAttention(d,cfg.attention_heads,
+                    dropout=cfg.dropout,bias=False,batch_first=True)
+            return layer
+        layer=make_layer()
+        self.decoder=nn.TransformerDecoder(layer,num_layers=cfg.scene_layers,
+            norm=nn.LayerNorm(d,eps=1.e-6 if reference_order else 1.e-5))
+        if reference_order:
+            # The reference constructs independent transformer blocks.
+            # nn.TransformerDecoder otherwise deep-copies one initial block.
+            self.decoder.layers=nn.ModuleList([layer]+[make_layer() for _ in range(cfg.scene_layers-1)])
         self.upsample = nn.ConvTranspose2d(d, cfg.plane_channels, kernel_size=2, stride=2)
 
     def forward(self, memory: torch.Tensor) -> torch.Tensor:
@@ -111,8 +129,10 @@ class SharedSceneTriplaneVNextV1(nn.Module):
             raise ValueError("IRIS_VNEXT_SCENE_MEMORY_SHAPE_INVALID")
         b = memory.shape[0]
         p, d = self.cfg.plane_size, self.cfg.scene_dim
-        pos = _plane_coordinates(p, device=memory.device, dtype=memory.dtype)
-        q = self.scene_queries.to(memory) + self.query_position(pos)
+        q=self.scene_queries.to(memory)
+        if self.query_position is not None:
+            pos=_plane_coordinates(p,device=memory.device,dtype=memory.dtype)
+            q=q+self.query_position(pos)
         q = q.reshape(1, 3 * p * p, d).expand(b, -1, -1)
         # Identical weights/decoder order in training and inference.  Recompute
         # attention activations rather than retaining all sixteen layers.

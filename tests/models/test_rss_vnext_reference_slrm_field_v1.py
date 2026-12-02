@@ -73,3 +73,23 @@ def test_ray_samples_and_gradient():
     torch.testing.assert_close(result["rgb"][0,1],torch.ones(3))
     result["rgb"].sum().backward()
     assert planes.grad is not None and planes.grad.abs().sum()>0
+
+
+def test_native_isolated_halo_matches_dense_reference():
+    from models.rss_vnext.reference_slrm_field_v1 import reference_grid_signed_query_v1
+    from models.rss_vnext.semantic_geometry_prior import isolated_role_grid_halo_v1
+    grid=ReferenceGridV1((4,4,4),(2.,2.,2.))
+    xyz=grid.xyz(torch.arange(125))[None]
+    class Field:
+        def __call__(self,planes,x):
+            role=(x.abs().amax(-1)<.01)
+            logits=x.new_zeros(*x.shape[:-1],4)
+            logits[...,2]=4.
+            logits[...,3]=role.float()*8.
+            return dict(field=x.new_full(x.shape[:-1],-.4),semantic=logits.softmax(-1),logits=logits)
+    field=Field()
+    p=field(None,xyz)
+    expected=isolated_role_grid_halo_v1(p["field"],p["logits"],role_index=3,grid_shape=(5,5,5))
+    got=reference_grid_signed_query_v1(field,None,xyz,grid,3)
+    torch.testing.assert_close(got,expected)
+    assert int((got<0).sum())==7

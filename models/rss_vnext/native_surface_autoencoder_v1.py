@@ -33,7 +33,7 @@ class NativeSurfaceConfig:
     fourier_bands: int = 10
 
     def __post_init__(self):
-        if min(vars(self).values()) <= 0 or self.width % self.heads:
+        if min(vars(self).values()) <= 0 or self.width % self.heads or self.width % 2:
             raise ValueError("NATIVE_SURFACE_CONFIG")
 
 
@@ -150,6 +150,40 @@ def validate_mesh(xyz,faces):
 def mesh_edges(faces):
     return torch.unique(torch.cat((faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]))
                         .sort(dim=-1).values,dim=0)
+
+
+@torch.no_grad()
+def sample_native_surface(xyz,faces,*,count,edge_fraction,generator=None):
+    """Area-uniform face samples plus length-weighted face-side edge samples.
+    The edge ratio is an explicit configuration because the public paper
+    does not provide all preprocessing details. Preserve oriented normals.
+    """
+    validate_mesh(xyz,faces)
+    if count<1 or not 0<=edge_fraction<=1:
+        raise ValueError("SURFACE_SAMPLING_CONFIG")
+    tri=xyz[faces]
+    cross=torch.linalg.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])
+    area=cross.norm(dim=-1)
+    if bool((area<1.e-12).any()):
+        raise ValueError("SURFACE_SAMPLING_DEGENERATE_FACE")
+    normal=cross/area[:,None]
+    e=int(round(count*edge_fraction));n=count-e
+    out=[]
+    if n:
+        ids=torch.multinomial(area,n,replacement=True,generator=generator)
+        u=torch.rand(n,2,device=xyz.device,dtype=xyz.dtype,generator=generator)
+        r=u[:,0].sqrt()
+        w=torch.stack((1-r,r*(1-u[:,1]),r*u[:,1]),-1)
+        p=(tri[ids]*w[...,None]).sum(1)
+        out.append(torch.cat((p,normal[ids]),-1))
+    if e:
+        length=(tri-tri.roll(-1,1)).norm(dim=-1)
+        side=torch.multinomial(length.flatten(),e,replacement=True,generator=generator)
+        ids=side//3;k=side%3
+        t=torch.rand(e,1,device=xyz.device,dtype=xyz.dtype,generator=generator)
+        p=(1-t)*tri[ids,k]+t*tri[ids,(k+1)%3]
+        out.append(torch.cat((p,normal[ids]),-1))
+    return torch.cat(out,0)
 
 
 def _segment_mean(x,counts):

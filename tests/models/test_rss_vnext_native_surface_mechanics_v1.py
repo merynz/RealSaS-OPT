@@ -253,14 +253,24 @@ def test_native_ae_and_flow_are_different_stages():
             native_bone_endpoints=rig.bone_endpoints.detach(),native_group_ids=torch.tensor([0,1]))
     assert torch.isfinite(report["topology"]["loss"])
     assert torch.isfinite(report["skin"]["skin"])
+    assert torch.isfinite(report["skin"]["vertex_skin"])
+    assert report["skin"]["vertex_weights"].shape==target.shape
     img=torch.randn(4,12);ip=torch.randn(4,3)
     args=dict(z=report["latent"],xyz=report["vertices"],slot_count=8,image=img,image_xyz=ip,max_cost_elements=100)
     with pytest.raises(ValueError,match="FROZEN"):
         model.flow_objective(ctx,**args)
-    model.tessa.requires_grad_(False)
-    f=model.flow_objective(ctx,**args,generator=torch.Generator().manual_seed(3))
+    groups=model.configure_flow_training(base_lr=1.e-4)
+    assert [g["lr"] for g in groups]==[1.e-4,2.5e-5]
+    assert not model.axis.training and not model.tessa.training and model.flow.training
+    f=model.native_flow_training_objective(planes,SurfaceFrame(),teacher_sequence=seq,
+             xyz=xyz,faces=faces,samples=samples,weights=target,slot_count=8,
+             image=img,image_xyz=ip,max_cost_elements=100,generator=torch.Generator().manual_seed(3))
     f["loss"].backward()
     assert model.flow.out[-1].weight.grad.abs().sum()>0
+    assert model.flow.rig.weight.grad is not None
+    assert model.iris.voxel_vae.posterior.weight.grad is not None
+    assert model.tessa.to_latent[-1].weight.grad is None
+    assert not f["latent"].requires_grad
 
 
 def test_surface_sampler_and_finite_default_time_embedding():
@@ -360,3 +370,47 @@ def test_native_autoencoder_integrates_fan_partition_and_preserves_corner_addres
     assert report["mechanical_attachment_admission"] is False
     (report["topology"]["loss"]+report["skin"]["skin"]).backward()
     assert model.tessa.native_mechanics_proj.weight.grad.abs().sum()>0
+
+
+def test_ot_mechanical_tie_invariance_and_reference_voxel_statistics():
+    from models.rss_vnext.native_surface_stage_policy_v1 import VoxelLatentStats
+    torch.manual_seed(42)
+    xyz,faces,_=two_sheets()
+    z=torch.randn(6,32)
+    r=exact_slot_targets(z,xyz,8,max_cost_elements=100)
+    for i in range(5):
+        p=torch.randperm(len(z))
+        result=exact_slot_targets(z[p],xyz[p],8,max_cost_elements=100)
+        torch.testing.assert_close(result.clean,r.clean,atol=0,rtol=0)
+    x=torch.randn(4,8,2,2,2)
+    stats=VoxelLatentStats.fit([x[:1],x[1:]])
+    flat=x.movedim(1,-1).reshape(-1,8)
+    torch.testing.assert_close(stats.restore(stats.standardize(flat)),flat)
+    torch.testing.assert_close(stats.standardize(flat).std(0,unbiased=False),torch.ones(8))
+    stage1=ScaffoldFlow(12,width=32,layers=1,heads=4,time_dim=16)
+    p=grid_xyz(2,x.device,x.dtype)
+    img=torch.randn(4,12)
+    loss=stage1.loss(flat[:8],p,img,stats=stats,generator=torch.Generator().manual_seed(4))
+    loss.backward()
+    assert stage1.out[-1].weight.grad.abs().sum()>0
+    assert stage1.generate(p,img,stats=stats,steps=2,guidance=2).shape==(8,8)
+
+
+def test_stage2_rig_condition_is_used_and_required():
+    fc=FlowConfig(width=32,heads=4,layers=2,max_slots=16,padding_ratio=.5,time_dim=16)
+    flow=SurfaceLatentFlow(fc,12,249,rig_dim=16)
+    x=torch.randn(8,33);p=torch.rand(8,3)*2-1
+    rig=torch.randn(3,16)
+    rp=torch.randn(3,3)
+    # AdaLN gates are zero initialized by design. Set a nonzero gate only
+    # for this operator fixture to measure conditioning sensitivity.
+    with torch.no_grad():
+        for block in flow.blocks:
+            block.mod[-1].bias.fill_(.1)
+    y=flow(x,p,torch.tensor(.5),rig=rig,rig_xyz=rp)
+    u=flow(x,p,torch.tensor(.5),count=False)
+    assert (y-u).abs().max()>1.e-5
+    y.square().mean().backward()
+    assert flow.rig.weight.grad.abs().sum()>0
+    with pytest.raises(ValueError,match="RIG_CONTEXT_REQUIRED"):
+        flow.generate(8,image=None,image_xyz=None,voxel=None,voxel_xyz=None,steps=2,guidance=1)

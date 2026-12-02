@@ -152,6 +152,7 @@ class RealSaSSLRMTrainerV1:
         input_profile: str=REALSAS_SIX_VIEW_TRAINING_PROFILE,
         required_gradient_prefixes: tuple[str, ...] = (),
         semantic_class_weights: tuple[float,...] | None = None,
+        reference_hole_role_sets: tuple[tuple[str,...],...] = (),
     ) -> None:
         weights.validate()
         if input_profile not in (
@@ -183,6 +184,14 @@ class RealSaSSLRMTrainerV1:
                 or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in semantic_class_weights)):
                 raise ValueError("RSS_VNEXT_SLRM_SEMANTIC_CLASS_WEIGHTS")
         self.semantic_class_weights=semantic_class_weights
+        # Eq.14 is opt-in until signed representation and role eligibility are qualified.
+        if (type(reference_hole_role_sets) is not tuple
+            or any(type(k) is not tuple or not k or len(set(k))!=len(k)
+                   or k!=tuple(role for role in roles if role in k)
+                   for k in reference_hole_role_sets)
+            or len(set(reference_hole_role_sets))!=len(reference_hole_role_sets)):
+            raise ValueError("REFERENCE_HOLE_ROLE_POLICY")
+        self.reference_hole_role_sets=reference_hole_role_sets
         # Same architecture identity as the structural trainer. An S-LRM
         # checkpoint with the same tensor SHAPES but different semantics may
         # not be silently resumed.
@@ -238,7 +247,10 @@ class RealSaSSLRMTrainerV1:
              "semantic_class_weights":self.semantic_class_weights,
              "required_gradient_prefixes":list(required_gradient_prefixes),
              "stage3_raster_backend":self.stage3_raster_backend_id,
-             "stage3_device":self.stage3_raster_device_type},
+             "stage3_device":self.stage3_raster_device_type,
+             **({"reference_hole_policy":"EQ14_DIRECTED_AXIS_EDGES_SIGN_TO_BINARY_SUM_V1",
+                 "reference_hole_role_sets":reference_hole_role_sets,
+                 "reference_hole_weight":1e-4} if reference_hole_role_sets else {})},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -640,6 +652,15 @@ class RealSaSSLRMTrainerV1:
                             else batch.lpips_image_hw),
             semantic_class_weights=self.semantic_class_weights,**extra,
         )
+        if teacher.stage==STAGE_3 and tuple(batch.stage3_semantic_layer.keep_roles) in self.reference_hole_role_sets:
+            from .reference_signed_geometry_v1 import HOLE_POLICY, signed_grid_shape_v1, signed_hole_loss_v1
+            receipt=self.trusted_source_3d_render_registry[batch.admitted_3d_render_key]
+            if receipt.get("reference_hole_policy")!=HOLE_POLICY or receipt.get("reference_hole_role_set_independently_qualified") is not True:
+                raise ValueError("REFERENCE_HOLE_ROLE_RECEIPT_HOLD")
+            if getattr(witness,"sparse_product_resolution",None) is not None:
+                raise ValueError("REFERENCE_HOLE_SPARSE_ADJACENCY_UNQUALIFIED")
+            shape=signed_grid_shape_v1(witness.sample_grid_xyz)
+            parts["reference_signed_hole"]=signed_hole_loss_v1(witness.signed_field_grid.reshape(1,*shape))
         if teacher.stage==STAGE_3 and self.weights.flexicubes_weight_l2>0:
             # Raw extraction parameters actually passed into FlexiCubes;
             # never regularize MIRA skin weights or normalized beta/alpha.
@@ -726,6 +747,7 @@ class RealSaSSLRMTrainerV1:
             "normal_cosine":self.weights.mesh_normal,"depth_l1":self.weights.mesh_depth,
             "flexicubes_deformation":self.weights.flexicubes_deformation,
             "flexicubes_weight_l2":self.weights.flexicubes_weight_l2,
+            **({"reference_signed_hole":1e-4} if self.reference_hole_role_sets else {}),
             "observed_source_rgb_mse":self.weights.observed_source_rgb,
             "observed_source_alpha_mse":self.weights.observed_source_alpha,
         }

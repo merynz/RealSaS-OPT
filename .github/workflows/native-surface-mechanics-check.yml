@@ -1,5 +1,11 @@
 name: Native surface mechanics check
 on:
+  push:
+    branches: [busted/native-surface-mechanics-20261202]
+    paths:
+      - 'models/rss_vnext/native_*.py'
+      - 'tests/models/test_rss_vnext_native_surface_mechanics_v1.py'
+      - '.github/workflows/native-surface-mechanics-check.yml'
   pull_request:
     branches: [busted/factory-mainline-closure-20261201]
     paths:
@@ -9,7 +15,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-surface-${{ github.event.pull_request.number }}
+  group: native-surface-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   native-operators:

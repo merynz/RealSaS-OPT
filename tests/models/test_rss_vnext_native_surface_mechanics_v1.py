@@ -254,7 +254,7 @@ def test_native_ae_and_flow_are_different_stages():
     assert torch.isfinite(report["topology"]["loss"])
     assert torch.isfinite(report["skin"]["skin"])
     img=torch.randn(4,12);ip=torch.randn(4,3)
-    args=dict(z=report["latent"],xyz=xyz,slot_count=8,image=img,image_xyz=ip,max_cost_elements=100)
+    args=dict(z=report["latent"],xyz=report["vertices"],slot_count=8,image=img,image_xyz=ip,max_cost_elements=100)
     with pytest.raises(ValueError,match="FROZEN"):
         model.flow_objective(ctx,**args)
     model.tessa.requires_grad_(False)
@@ -339,4 +339,24 @@ def test_native_mechanics_breaks_geometric_encoder_symmetry():
     z=model.encode_mechanical_native(rig,xyz=xyz,faces=faces,samples=samples,weights=weights)
     assert (z[:3]-z[3:]).abs().max()>1.e-4
     z.square().mean().backward()
+    assert model.tessa.native_mechanics_proj.weight.grad.abs().sum()>0
+
+
+def test_native_autoencoder_integrates_fan_partition_and_preserves_corner_addresses():
+    model,seq=make_graph()
+    ctx,ac=model.condition(torch.randn(1,3,80,4,4),SurfaceFrame())
+    rig=model.axis.teacher_forced(ac,seq)
+    xyz=torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.],[-.5,0.,0.],[0.,-.5,0.]])
+    faces=torch.tensor([[0,1,2],[0,3,4]])
+    samples=sample_native_surface(xyz,faces,count=32,edge_fraction=.25)
+    weights=torch.tensor([[1.,0.],[1.,0.],[1.,0.],[0.,1.],[0.,1.]])
+    report=model.native_autoencoder(ctx,rig,xyz=xyz,faces=faces,samples=samples,
+            weights=weights,query_faces=torch.tensor([0,1]),barycentric=torch.full((2,3),1/3),
+            native_bone_endpoints=rig.bone_endpoints.detach(),native_group_ids=torch.tensor([0,1]))
+    assert report["split_count"]==1
+    assert report["latent"].shape==(6,32)
+    assert torch.equal(report["source_vertex"][report["faces"]],faces)
+    torch.testing.assert_close(report["vertices"][report["faces"]],xyz[faces],rtol=0,atol=0)
+    assert report["mechanical_attachment_admission"] is False
+    (report["topology"]["loss"]+report["skin"]["skin"]).backward()
     assert model.tessa.native_mechanics_proj.weight.grad.abs().sum()>0

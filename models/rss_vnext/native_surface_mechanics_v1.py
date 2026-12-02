@@ -24,7 +24,7 @@ from .native_surface_flow_v1 import (
 )
 from .native_skin_query_v1 import (
     NativePointBoneSkin, SkinQueryConfig, native_surface_queries, soft_skin_loss,
-    indexed_vertex_normals, linear_blend_deform,
+    indexed_vertex_normals, linear_blend_deform, native_geodesic_context,
 )
 
 
@@ -235,7 +235,7 @@ class NativeSurfaceMechanics(nn.Module):
     Both use the same TESSA decoder and native point-bone MIRA field.
     """
     def __init__(self,*,field,axis_bridge,surface_cfg,skin_cfg,flow_cfg,image_dim,
-                 voxel_widths,voxel_resolution=64):
+                 voxel_widths,voxel_resolution=64,reciprocal_skin=False):
         super().__init__()
         if (surface_cfg.latent!=skin_cfg.surface_dim or surface_cfg.latent!=flow_cfg.latent
             or skin_cfg.carrier_dim!=240
@@ -245,7 +245,7 @@ class NativeSurfaceMechanics(nn.Module):
                                   resolution=voxel_resolution))
         self.axis=axis_bridge
         self.tessa=NativeSurfaceAutoencoder(surface_cfg,rig_dim=skin_cfg.rig_dim)
-        self.mira=NativePointBoneSkin(skin_cfg)
+        self.mira=NativePointBoneSkin(skin_cfg,reciprocal=reciprocal_skin)
         self.flow=SurfaceLatentFlow(flow_cfg,image_dim,249)
 
     def condition(self,planes,frame,*,requested_auxiliary_labels=None):
@@ -253,23 +253,29 @@ class NativeSurfaceMechanics(nn.Module):
         axis=self.axis.prepare(context,requested_auxiliary_labels=requested_auxiliary_labels)
         return context,axis
 
-    def _skin(self,ctx,rig,xyz,normals,identity,z,zpos,*,bone_endpoints=None,group_ids=None):
+    def _skin(self,ctx,rig,xyz,normals,identity,z,zpos,*,bone_endpoints=None,group_ids=None,geodesic=None):
         return self.mira(xyz=xyz,normals=normals,identity=identity,
              carrier=self.iris.query(ctx.planes,ctx.frame,xyz),
              surface_latent=z,surface_pos=zpos,
              rig_latent=rig.rig_latent,rig_pos=rig.rig_pos,
              bone_endpoints=rig.bone_endpoints if bone_endpoints is None else bone_endpoints,
-             bone_group_ids=rig.group_ids if group_ids is None else group_ids)
+             bone_group_ids=rig.group_ids if group_ids is None else group_ids,
+             **({} if geodesic is None else geodesic))
 
     def native_skin_objective(self,ctx,rig,*,xyz,faces,z,weights,query_faces,barycentric,
                               native_bone_endpoints,native_group_ids,
-                              deformation_transforms=None,posed_queries=None):
+                              deformation_transforms=None,posed_queries=None,native_parents=None):
         # The only lookup is exact source face/corner addressing. No student
         # decoded positions, faces, BVH, nearest points or M* appear here.
         q=native_surface_queries(vertices=xyz,faces=faces,latent=z,vertex_weights=weights,
                                  face_indices=query_faces,barycentric=barycentric)
+        geo=None
+        if self.mira.reciprocal is not None:
+            if native_parents is None:raise ValueError('NATIVE_BONE_PARENT_AUTHORITY_REQUIRED')
+            geo=native_geodesic_context(xyz,faces,native_bone_endpoints[:,1],native_parents,
+                                        query_faces=query_faces,barycentric=barycentric)
         pred=self._skin(ctx,rig,q.xyz,q.normals,q.identity,z,xyz,
-                        bone_endpoints=native_bone_endpoints,group_ids=native_group_ids)
+                        bone_endpoints=native_bone_endpoints,group_ids=native_group_ids,geodesic=geo)
         skin=soft_skin_loss(pred,q.weights)
         result=dict(skin=skin,weights=pred.weights)
         if (deformation_transforms is None)!=(posed_queries is None):
@@ -286,7 +292,7 @@ class NativeSurfaceMechanics(nn.Module):
 
     def native_autoencoder(self,ctx,rig,*,xyz,faces,samples,weights,query_faces,barycentric,
                            native_bone_endpoints,native_group_ids,
-                           deformation_transforms=None,posed_queries=None):
+                           deformation_transforms=None,posed_queries=None,native_parents=None):
         z=self.tessa.encode(xyz,faces,samples)
         # Independent objectives share the exact same latent tensor.
         geometry=self.tessa.decode(z,rig.rig_latent)
@@ -294,7 +300,7 @@ class NativeSurfaceMechanics(nn.Module):
         skin=self.native_skin_objective(ctx,rig,xyz=xyz,faces=faces,z=z,weights=weights,
                 query_faces=query_faces,barycentric=barycentric,
                 native_bone_endpoints=native_bone_endpoints,native_group_ids=native_group_ids,
-                deformation_transforms=deformation_transforms,posed_queries=posed_queries)
+                deformation_transforms=deformation_transforms,posed_queries=posed_queries,native_parents=native_parents)
         # Deliberately return separate loss domains until the teacher and
         # optimizer policy is signed. No hidden weighting/admission.
         return dict(topology=result,skin=skin,latent=z,decoded=geometry)
@@ -329,7 +335,11 @@ class NativeSurfaceMechanics(nn.Module):
         xyz=surf["vertices"]
         if bool((xyz.abs()>1.00001).any()):raise ValueError("NATIVE_SURFACE_FRAME_ESCAPE")
         normals=indexed_vertex_normals(xyz,surf["faces"])
-        skin=self._skin(ctx,rig,xyz,normals,z,z,xyz)
+        geo=None
+        if self.mira.reciprocal is not None:
+            joint_xyz,parents=axis_joint_rest_from_sequence_v1(rig.sequence,self.axis.axis.config)
+            geo=native_geodesic_context(xyz,surf['faces'],joint_xyz,parents)
+        skin=self._skin(ctx,rig,xyz,normals,z,z,xyz,geodesic=geo)
         field=self.iris.field(planes,frame.to_iris(xyz)[None])
         return dict(surface=surf,slot_ids=g["slot_ids"],axis_sequence=rig.sequence,
                     skin_weights=skin.weights,rgb=field["rgb"][0],semantic=field["semantic"][0],

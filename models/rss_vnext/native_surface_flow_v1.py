@@ -215,19 +215,23 @@ class ScaffoldFlow(nn.Module):
 
 class SurfaceLatentFlow(nn.Module):
     """Single-stream Stage II: existence, count, 3D RoPE, image/scaffold CFG."""
-    def __init__(self,cfg,image_dim,voxel_dim):
+    def __init__(self,cfg,image_dim,voxel_dim,*,rig_dim=None):
         super().__init__()
         self.cfg=cfg
         d=cfg.width
         self.inp=nn.Linear(cfg.latent+1,d)
         self.img=nn.Linear(image_dim,d)
         self.voxel=nn.Linear(voxel_dim,d)
+        # First-party rig conditioning: same predicted pre-mesh AXIS context
+        # at training and inference. Never feed teacher-forced JOINT tokens
+        # or native skin weights into the generative flow.
+        self.rig=nn.Linear(rig_dim,d) if rig_dim is not None else None
         self.time=nn.Sequential(nn.Linear(cfg.time_dim,d),nn.SiLU(),nn.Linear(d,d))
         self.count=nn.Sequential(nn.Linear(cfg.time_dim,d),nn.SiLU(),nn.Linear(d,d))
         self.blocks=nn.ModuleList(AdaptiveBlock(d,cfg.heads,cfg.mlp_ratio) for _ in range(cfg.layers))
         self.out=nn.Sequential(nn.LayerNorm(d),nn.Linear(d,cfg.latent+1))
 
-    def forward(self,x,xyz,t,*,image=None,image_xyz=None,voxel=None,voxel_xyz=None,count=True):
+    def forward(self,x,xyz,t,*,image=None,image_xyz=None,voxel=None,voxel_xyz=None,rig=None,rig_xyz=None,count=True):
         n=len(x)
         if (x.shape!=(n,self.cfg.latent+1) or xyz.shape!=(n,3)
             or not 1<=n<=self.cfg.max_slots):
@@ -240,13 +244,25 @@ class SurfaceLatentFlow(nn.Module):
         if voxel is not None:
             if voxel_xyz is None or voxel_xyz.shape!=(len(voxel),3):raise ValueError("VOXEL_PE")
             h.append(self.voxel(voxel));pos.append(voxel_xyz)
+        if rig is not None:
+            if (self.rig is None or rig.ndim!=2 or not len(rig)
+                or rig.shape[-1]!=self.rig.in_features or rig_xyz is None
+                or rig_xyz.shape!=(len(rig),3)
+                or rig.device!=x.device or rig_xyz.device!=x.device
+                or not bool(torch.isfinite(rig).all()) or not bool(torch.isfinite(rig_xyz).all())):
+                raise ValueError("FLOW_RIG_CONTEXT_DOMAIN")
+            h.append(self.rig(rig));pos.append(rig_xyz)
+        elif rig_xyz is not None:
+            raise ValueError("FLOW_RIG_POSITION_WITHOUT_TOKENS")
         h=torch.cat(h,0);pos=torch.cat(pos,0)
         c=self.time(scalar_embed(t,self.cfg.time_dim))
         if count:c=c+self.count(scalar_embed(x.new_tensor(n/self.cfg.max_slots),self.cfg.time_dim))
         for b in self.blocks:h=b(h,pos,c)
         return self.out(h[:n])
 
-    def loss(self,targets,*,image,image_xyz,voxel,voxel_xyz,generator=None):
+    def loss(self,targets,*,image,image_xyz,voxel,voxel_xyz,rig=None,rig_xyz=None,generator=None):
+        if self.rig is not None and (rig is None or rig_xyz is None):
+            raise ValueError("FLOW_PREDICTED_RIG_CONTEXT_REQUIRED")
         clean=targets.clean
         noise=torch.randn(clean.shape,device=clean.device,dtype=clean.dtype,generator=generator)
         # t=0 clean, t=1 noise. One logit-normal timestep per asset.
@@ -256,21 +272,28 @@ class SurfaceLatentFlow(nn.Module):
         all_drop=bool(mask[3]<.05)
         im=image if not all_drop and bool(mask[0]>=.2) else None
         vox=voxel if not all_drop and bool(mask[1]>=.3) else None
+        # Keep the pre-mesh rig context for conditional examples; the
+        # jointly unconditional branch drops all conditions including rig.
+        # No additional unreported independent dropout probability.
         out=self(x,targets.slot_xyz,t,image=im,image_xyz=image_xyz,voxel=vox,
-                 voxel_xyz=voxel_xyz,count=not all_drop and bool(mask[2]>=.2))
+                 voxel_xyz=voxel_xyz,rig=None if all_drop else rig,
+                 rig_xyz=None if all_drop else rig_xyz,count=not all_drop and bool(mask[2]>=.2))
         return F.mse_loss(out,noise-clean)
 
     @torch.no_grad()
-    def generate(self,n,*,image,image_xyz,voxel,voxel_xyz,steps,guidance,generator=None):
+    def generate(self,n,*,image,image_xyz,voxel,voxel_xyz,steps,guidance,rig=None,rig_xyz=None,generator=None):
         if not 1<=n<=self.cfg.max_slots or steps<1:
             raise ValueError("GENERATION_POLICY")
+        if self.rig is not None and (rig is None or rig_xyz is None):
+            raise ValueError("FLOW_PREDICTED_RIG_CONTEXT_REQUIRED")
         p=next(self.parameters())
         xyz=sobol_slots(n,p.device,p.dtype)
         x=torch.randn(n,self.cfg.latent+1,device=p.device,dtype=p.dtype,generator=generator)
         # Explicit first-party Euler solver: no unpublished solver claim.
         for i in range(steps):
             t=x.new_tensor(1-i/steps)
-            v=self(x,xyz,t,image=image,image_xyz=image_xyz,voxel=voxel,voxel_xyz=voxel_xyz)
+            v=self(x,xyz,t,image=image,image_xyz=image_xyz,voxel=voxel,voxel_xyz=voxel_xyz,
+                   rig=rig,rig_xyz=rig_xyz)
             if guidance!=1.:
                 u=self(x,xyz,t,count=False)
                 v=u+guidance*(v-u)

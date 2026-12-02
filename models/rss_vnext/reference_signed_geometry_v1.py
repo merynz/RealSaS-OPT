@@ -77,3 +77,98 @@ def signed_hole_loss_v1(field: Tensor, *, eligible: Tensor | None = None) -> Ten
             b = b & valid
         total = total + F.softplus(lo[a].float()).sum() + F.softplus(hi[b].float()).sum()
     return total
+
+
+@torch.no_grad()
+def proposal_surface_cube_ids_v1(negative: Tensor, observed: Tensor, *,
+                                 resolution: tuple[int, int, int]):
+    """Crossing cells with eight actually evaluated vertices, in XYZ order.
+
+    Unknown vertices are never exterior evidence. Reject an observed negative
+    corner adjoining an incompletely sampled cell (possible clipped surface).
+    A fully missed disconnected object remains possible; this is not a proof
+    of exhaustive fine-grid coverage.
+    """
+    from .sparse_layer_sign_scan_v1 import qualify_sparse_resolution_v1
+    nx, ny, nz = qualify_sparse_resolution_v1(resolution)
+    shape = (nx+1, ny+1, nz+1)
+    if (negative.shape != shape or observed.shape != shape
+        or negative.dtype != torch.bool or observed.dtype != torch.bool
+        or negative.device != observed.device or bool((negative & ~observed).any())):
+        raise ValueError("REFERENCE_PROPOSAL_SIGN_DOMAIN")
+    ids = []
+    for start in range(0, nx, 8):
+        stop = min(nx, start+8)
+        n, o = negative[start:stop+1], observed[start:stop+1]
+        def corners(g):
+            return [g[i:i+stop-start,j:j+ny,k:k+nz]
+                    for i in (0,1) for j in (0,1) for k in (0,1)]
+        nc, oc = corners(n), corners(o)
+        complete = oc[0].clone()
+        has_negative = nc[0].clone()
+        has_positive = (oc[0] & ~nc[0]).clone()
+        for ni, oi in zip(nc[1:], oc[1:]):
+            complete &= oi
+            has_negative |= ni
+            has_positive |= oi & ~ni
+        if bool((has_negative & ~complete).any()):
+            raise ValueError("REFERENCE_PROPOSAL_NEGATIVE_FRONTIER_HOLD")
+        x,y,z = torch.nonzero(complete & has_negative & has_positive, as_tuple=True)
+        ids.append(((x+start)*ny+y)*nz+z)
+    result = torch.cat(ids).long()
+    if not len(result):
+        raise ValueError("REFERENCE_PROPOSAL_NO_OBSERVED_SURFACE")
+    return result
+
+
+@torch.no_grad()
+def scan_reference_proposal_v1(query_signed_field, *, coarse_resolution,
+                                resolution, device, scene_dtype, query_chunk):
+    """Paper Eq.4/5 evaluation on selected vertices only; explicit unknown mask."""
+    from .sparse_layer_sign_scan_v1 import (
+        qualify_sparse_resolution_v1, global_grid_xyz_v1,
+        scan_exhaustive_signed_grid_v1,
+    )
+    coarse_resolution = qualify_sparse_resolution_v1(coarse_resolution)
+    resolution = qualify_sparse_resolution_v1(resolution)
+    if any(a >= b for a,b in zip(coarse_resolution,resolution)):
+        raise ValueError("REFERENCE_PROPOSAL_COARSE_RESOLUTION")
+    coarse_neg = scan_exhaustive_signed_grid_v1(
+        query_signed_field, resolution=coarse_resolution, device=device,
+        scene_dtype=scene_dtype, query_chunk=query_chunk)
+    coarse_sign = 1.-2.*coarse_neg.float()
+    observed = coarse_to_fine_proposal_v1(
+        coarse_sign[None], tuple(x+1 for x in resolution))[0].contiguous()
+    flat = observed.reshape(-1)
+    negative = torch.zeros_like(flat)
+    # Slabbed address discovery avoids allocating all active point coordinates.
+    for start in range(0, flat.numel(), query_chunk):
+        ids = flat[start:start+query_chunk].nonzero().flatten()+start
+        if not len(ids):
+            continue
+        xyz = global_grid_xyz_v1(ids.to(device), resolution=resolution,
+                                 dtype=scene_dtype)[None]
+        field = query_signed_field(xyz)
+        if (field.shape != (1,len(ids)) or field.device != device
+            or not bool(torch.isfinite(field).all())):
+            raise ValueError("REFERENCE_PROPOSAL_FIELD_DOMAIN")
+        negative[ids] = (field[0]<0).cpu()
+    negative = negative.reshape_as(observed)
+    cube_ids = proposal_surface_cube_ids_v1(negative, observed, resolution=resolution)
+    return negative, observed, cube_ids
+
+
+@torch.no_grad()
+def compare_reference_proposal_coverage_v1(*, negative, observed, exhaustive_negative, resolution):
+    """Diagnostic: same actual fine field, missing crossing cubes and query fraction."""
+    from .experts.iris.vnext.flexicubes_sparse_v1 import exhaustive_surface_cube_ids_v1
+    if (exhaustive_negative.shape != negative.shape
+        or exhaustive_negative.dtype != torch.bool or exhaustive_negative.device != negative.device
+        or not torch.equal(negative[observed], exhaustive_negative[observed])):
+        raise ValueError("REFERENCE_PROPOSAL_REPLAY_SIGN_DRIFT")
+    proposal = proposal_surface_cube_ids_v1(negative, observed, resolution=resolution)
+    full = exhaustive_surface_cube_ids_v1(exhaustive_negative, resolution=resolution)
+    missed = full[~torch.isin(full, proposal)]
+    return dict(fine_vertex_count=observed.numel(), evaluated_vertex_count=int(observed.sum()),
+                exhaustive_crossing_cube_count=len(full), proposal_crossing_cube_count=len(proposal),
+                missed_crossing_cube_count=len(missed), missed_cube_ids=missed)

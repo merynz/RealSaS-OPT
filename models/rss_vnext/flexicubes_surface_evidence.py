@@ -48,6 +48,9 @@ class RSSvNextFlexiCubesSurfaceEvidence:
     sparse_global_cube_ids: Tensor | None = None
     sparse_sign_sha256: str | None = None
     isolated_role_grid_halo: bool = False
+    proposal_observed_sign_sha256: str | None = None
+    proposal_coarse_resolution: tuple[int,int,int] | None = None
+    proposal_evaluated_vertices: int | None = None
 
     def validate(self, *, carrier_dim: int, role_count: int) -> None:
         if self.xyz.ndim != 3 or self.xyz.shape[0] != 1 or self.xyz.shape[-1] != 3:
@@ -72,6 +75,22 @@ class RSSvNextFlexiCubesSurfaceEvidence:
             raise ValueError("RSS_VNEXT_FC_WITNESS_NONFINITE")
         if type(self.isolated_role_grid_halo) is not bool or (self.isolated_role_grid_halo and self.sparse_product_resolution is not None):
             raise ValueError("RSS_VNEXT_FC_ISOLATED_HALO_WITNESS_POLICY")
+        proposal = self.proposal_coarse_resolution is not None
+        if proposal:
+            from .sparse_layer_sign_scan_v1 import qualify_sparse_resolution_v1
+            coarse=qualify_sparse_resolution_v1(self.proposal_coarse_resolution)
+            if (self.sparse_product_resolution is None
+                or any(a>=b for a,b in zip(coarse,self.sparse_product_resolution))
+                or self.sparse_sign_sha256 is not None
+                or not isinstance(self.proposal_observed_sign_sha256,str)
+                or len(self.proposal_observed_sign_sha256)!=64
+                or any(ch not in "0123456789abcdef" for ch in self.proposal_observed_sign_sha256)
+                or type(self.proposal_evaluated_vertices) is not int
+                or not self.sample_grid_xyz.shape[1]<=self.proposal_evaluated_vertices
+                <= (self.sparse_product_resolution[0]+1)*(self.sparse_product_resolution[1]+1)*(self.sparse_product_resolution[2]+1)):
+                raise ValueError("REFERENCE_PROPOSAL_WITNESS_METADATA")
+        elif self.proposal_observed_sign_sha256 is not None or self.proposal_evaluated_vertices is not None:
+            raise ValueError("REFERENCE_PROPOSAL_WITNESS_METADATA")
         if self.sparse_product_resolution is None:
             if any(x is not None for x in (
                 self.sparse_global_vertex_ids, self.sparse_global_cube_ids,
@@ -104,10 +123,11 @@ class RSSvNextFlexiCubesSurfaceEvidence:
                 or int(cube_ids.max()) >= (
                     resolution[0]*resolution[1]*resolution[2]
                 )
-                or not isinstance(self.sparse_sign_sha256,str)
-                or len(self.sparse_sign_sha256) != 64
-                or any(ch not in "0123456789abcdef"
-                       for ch in self.sparse_sign_sha256)
+                or (not proposal and (
+                    not isinstance(self.sparse_sign_sha256,str)
+                    or len(self.sparse_sign_sha256) != 64
+                    or any(ch not in "0123456789abcdef" for ch in self.sparse_sign_sha256)
+                ))
             ):
                 raise ValueError("RSS_VNEXT_FC_SPARSE_GLOBAL_ADDRESS_DRIFT")
         if self.evidence_authority != "UNQUALIFIED_FLEXICUBES_SURFACE_WITNESS":
@@ -173,6 +193,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         schema: RSSvNextSemanticRoleSchema,
         layer: RSSvNextSemanticLayerSpec,
         field_policy: str, resolution: tuple[int,int,int],
+        reference_coarse_resolution: tuple[int,int,int] | None = None,
     ) -> RSSvNextFlexiCubesSurfaceEvidence:
         """Exhaustive sparse inference using SAME IRIS H(x) and pinned FC.
 
@@ -205,14 +226,24 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
                 out["field"], role_head(out["H"]),
                 schema=schema, layer=layer, qualified_signed_domain=True,
             )
-        negative_grid = scan_exhaustive_signed_grid_v1(
-            signed_query, resolution=resolution,
-            device=scene_triplanes.device,scene_dtype=scene_triplanes.dtype,
-            query_chunk=self.field_query_chunk,
-        )
-        global_cube_ids=exhaustive_surface_cube_ids_v1(
-            negative_grid,resolution=resolution,
-        ).to(scene_triplanes.device)
+        observed_grid=None
+        if reference_coarse_resolution is None:
+            negative_grid = scan_exhaustive_signed_grid_v1(
+                signed_query, resolution=resolution,
+                device=scene_triplanes.device,scene_dtype=scene_triplanes.dtype,
+                query_chunk=self.field_query_chunk,
+            )
+            global_cube_ids=exhaustive_surface_cube_ids_v1(
+                negative_grid,resolution=resolution,
+            )
+        else:
+            from .reference_signed_geometry_v1 import scan_reference_proposal_v1
+            negative_grid,observed_grid,global_cube_ids=scan_reference_proposal_v1(
+                signed_query,coarse_resolution=reference_coarse_resolution,
+                resolution=resolution,device=scene_triplanes.device,
+                scene_dtype=scene_triplanes.dtype,query_chunk=self.field_query_chunk,
+            )
+        global_cube_ids=global_cube_ids.to(scene_triplanes.device)
         if global_cube_ids.numel() > 2_000_000:
             raise ValueError("RSS_VNEXT_FC_SPARSE_ACTIVE_CUBE_BUDGET")
         global_vertex_ids,cubes,grid=compact_active_grid_v1(
@@ -264,7 +295,9 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             cubes=cubes,raw_parameters=raw,
             global_cube_ids=global_cube_ids,
             global_vertex_ids=global_vertex_ids,
-            exhaustive_negative_grid=negative_grid,
+            exhaustive_negative_grid=negative_grid if observed_grid is None else None,
+            **({} if observed_grid is None else dict(
+                proposal_negative_grid=negative_grid,proposal_observed_grid=observed_grid)),
             resolution=resolution,training=False,
         )
         if len(xyz)>self.inference_max_output_vertices:
@@ -276,9 +309,10 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             )["H"]
             local_chunks.append(part)
         local=torch.cat(local_chunks,dim=1)
-        sign_hash=sha256(
-            negative_grid.contiguous().numpy().tobytes(),
-        ).hexdigest()
+        sign_bytes=negative_grid.contiguous().numpy().tobytes()
+        sign_hash=sha256(sign_bytes).hexdigest() if observed_grid is None else None
+        proposal_hash=(None if observed_grid is None else sha256(
+            observed_grid.contiguous().numpy().tobytes()+sign_bytes).hexdigest())
         result=RSSvNextFlexiCubesSurfaceEvidence(
             xyz=xyz[None],faces=faces,local_features=local,
             presentation_role_logits=role_head(local),
@@ -289,6 +323,9 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             sparse_global_vertex_ids=global_vertex_ids,
             sparse_global_cube_ids=global_cube_ids,
             sparse_sign_sha256=sign_hash,
+            proposal_coarse_resolution=reference_coarse_resolution,
+            proposal_observed_sign_sha256=proposal_hash,
+            proposal_evaluated_vertices=None if observed_grid is None else int(observed_grid.sum()),
         )
         result.validate(
             carrier_dim=local.shape[-1],role_count=schema.count,
@@ -307,6 +344,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         high_resolution_training: bool = False,
         sparse_product_resolution: tuple[int,int,int] | None = None,
         signed_field_from_h=None,
+        reference_coarse_resolution: tuple[int,int,int] | None = None,
     ) -> RSSvNextFlexiCubesSurfaceEvidence:
         """Surface evidence from existing Z/H, with no teacher geometry inputs.
 
@@ -330,6 +368,8 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_QUERY")
         if layer.isolated_role_grid_halo and (sparse_product_resolution is not None or signed_field_from_h is not None):
             raise ValueError("RSS_VNEXT_FC_ISOLATED_HALO_DENSE_GLOBAL_FIELD_ONLY")
+        if reference_coarse_resolution is not None and sparse_product_resolution is None:
+            raise ValueError("REFERENCE_PROPOSAL_FINE_RESOLUTION_REQUIRED")
         if sparse_product_resolution is not None:
             if signed_field_from_h is not None:
                 raise ValueError("RSS_VNEXT_FC_COMPONENT_SPARSE_NOT_QUALIFIED")
@@ -339,6 +379,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
                 scene_triplanes,extractor=extractor,role_head=role_head,
                 schema=schema,layer=layer,field_policy=field_policy,
                 resolution=sparse_product_resolution,
+                reference_coarse_resolution=reference_coarse_resolution,
             )
         if type(high_resolution_training) is not bool:
             raise ValueError("RSS_VNEXT_FC_HIGHRES_TRAIN_PROFILE_TYPE")

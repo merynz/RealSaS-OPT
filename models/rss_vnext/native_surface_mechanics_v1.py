@@ -303,10 +303,27 @@ class NativeSurfaceMechanics(nn.Module):
             result["posed_queries"]=replay
         return result
 
+    def encode_mechanical_native(self,rig,*,xyz,faces,samples,weights):
+        """Native AE only; columns must be qualified in the causal JOINT order.
+
+        Weighted joint-token pooling encodes mechanical identity without a
+        student mesh or a cross-surface lookup. Stage II learns these latent
+        targets from image/IRIS conditions; inference never receives weights.
+        """
+        j=len(rig.bone_endpoints)
+        if (weights.shape!=(len(xyz),j) or len(rig.rig_latent)<j
+            or weights.device!=xyz.device or not bool(torch.isfinite(weights).all())
+            or bool((weights<0).any())
+            or not torch.allclose(weights.sum(-1),torch.ones_like(weights[:,0]),atol=1.e-5,rtol=0)):
+            raise ValueError("NATIVE_MECHANICAL_VERTEX_JOINT_ADDRESS")
+        joint_tokens=rig.rig_latent[-j:]
+        mechanics=weights.to(joint_tokens.dtype)@joint_tokens
+        return self.tessa.encode(xyz,faces,samples,vertex_mechanics=mechanics)
+
     def native_autoencoder(self,ctx,rig,*,xyz,faces,samples,weights,query_faces,barycentric,
                            native_bone_endpoints,native_group_ids,
                            deformation_transforms=None,posed_queries=None,native_parents=None):
-        z=self.tessa.encode(xyz,faces,samples)
+        z=self.encode_mechanical_native(rig,xyz=xyz,faces=faces,samples=samples,weights=weights)
         # Independent objectives share the exact same latent tensor.
         geometry=self.tessa.decode(z,rig.rig_latent)
         result=vae_loss(self.tessa,geometry,xyz,faces)

@@ -459,7 +459,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 2
     },
     {
       "id": "mesh_normal",
@@ -474,7 +474,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.2
     },
     {
       "id": "mesh_depth",
@@ -489,7 +489,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.5
     },
     {
       "id": "flexicubes_deformation",
@@ -504,7 +504,7 @@
       "source_truth_status": "SOURCE_SIGNED_PROOF_REQUIRED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.5
     },
     {
       "id": "observed_source_rgb",
@@ -535,6 +535,21 @@
       "real_corpus_verified": false,
       "gpu_verified": false,
       "default_weight": 0
+    },
+    {
+      "id": "flexicubes_weight_l2",
+      "owner": "IRIS FlexiCubes cube weight decoder",
+      "prediction": "raw cube parameters",
+      "objective": "mean squared raw cube weights",
+      "teacher_target": "zero regularization prior, not source labels",
+      "qualification_mask": "qualified Stage3 signed surface witness",
+      "trusted_receipt": "trusted_source_3d_render_registry",
+      "preparation": "Use live predicted cube weights from the same H; no native source pseudo weights",
+      "preparation_route": "MODEL_REGULARIZATION",
+      "source_truth_status": "NO_SOURCE_LABEL_REQUIRED",
+      "real_corpus_verified": false,
+      "gpu_verified": false,
+      "default_weight": 0.1
     }
   ],
   "mira": [

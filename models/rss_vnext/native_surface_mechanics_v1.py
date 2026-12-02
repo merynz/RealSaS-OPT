@@ -24,7 +24,7 @@ from .native_surface_flow_v1 import (
 )
 from .native_skin_query_v1 import (
     NativePointBoneSkin, SkinQueryConfig, native_surface_queries, soft_skin_loss,
-    indexed_vertex_normals, linear_blend_deform, native_geodesic_context,
+    indexed_vertex_normals, indexed_triangle_pose_replay, native_geodesic_context,
 )
 
 
@@ -284,8 +284,21 @@ class NativeSurfaceMechanics(nn.Module):
             if (deformation_transforms.ndim!=4 or posed_queries.shape!=
                 (len(deformation_transforms),len(q.xyz),3)):
                 raise ValueError("NATIVE_POSE_QUERY_DOMAIN")
-            replay=torch.stack([linear_blend_deform(q.xyz,pred.weights,t)
-                                for t in deformation_transforms])
+            # Vertex-domain weights are the actual indexed puppet contract.
+            # Surface-query weights supervise the continuous field, but LBS
+            # of an interpolated weight and an interpolated point is NOT the
+            # deformed triangle's barycentric point.
+            vertex_geo=None
+            if self.mira.reciprocal is not None:
+                vertex_geo=native_geodesic_context(xyz,faces,native_bone_endpoints[:,1],
+                                                  native_parents)
+            vertex_pred=self._skin(ctx,rig,xyz,indexed_vertex_normals(xyz,faces),z,z,xyz,
+                        bone_endpoints=native_bone_endpoints,group_ids=native_group_ids,
+                        geodesic=vertex_geo)
+            replay=indexed_triangle_pose_replay(xyz,vertex_pred.weights,deformation_transforms,
+                                               faces[query_faces],barycentric)
+            result["vertex_skin"]=soft_skin_loss(vertex_pred,weights)
+            result["vertex_weights"]=vertex_pred.weights
             result["deformation"]=F.smooth_l1_loss(replay,posed_queries)
             result["posed_queries"]=replay
         return result

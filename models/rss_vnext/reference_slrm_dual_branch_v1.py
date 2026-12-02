@@ -27,7 +27,7 @@ SCHEMA="BUSTED.ReferenceDualBranch.v1"
 HEAD_CELLS=(180,180,180)
 # Paper reports .25 on all axes, but does not settle full vs half extent.
 HEAD_SCALE_POLICIES={"PAPER_HEAD_025_FULL_EXTENT":(.25,.25,.25),
-                     "STDGEn_HALF_EXTENT_INTERPRETATION":(.5,.5,.5)}
+                     "STDGEN_HALF_EXTENT_INTERPRETATION":(.5,.5,.5)}
 FRAME_POLICY="AXIS_PRESERVING_POSITIVE_SIMILARITY_V1"
 
 
@@ -243,3 +243,119 @@ def measure_branch_overlap_v1(body_field,head_field,state,xyz_body,*,inner_half_
         semantic_disagreement=float((a["semantic"].argmax(-1)!=b["semantic"].argmax(-1))[band].float().mean()),
         body_abs_field_mean=float(a["field"][band].abs().mean()),
         head_abs_field_mean=float(b["field"][band].abs().mean()))
+
+
+@dataclass(frozen=True)
+class DualOverlapConfigV1:
+    grid: ReferenceGridV1
+    head_scale_policy: str
+    inner_half_extent: float
+    outer_half_extent: float
+    head_to_body_field_scale: float
+
+    def validate(self):
+        import math
+        self.grid.validate()
+        if (self.head_scale_policy not in HEAD_SCALE_POLICIES
+            or not all(math.isfinite(x) for x in (self.inner_half_extent,self.outer_half_extent,
+                                                 self.head_to_body_field_scale))
+            or not 0<self.inner_half_extent<self.outer_half_extent
+            <=min(HEAD_SCALE_POLICIES[self.head_scale_policy])/2
+            or self.head_to_body_field_scale<=0):
+            raise ValueError("DUAL_BRANCH_FUSION_CONFIG")
+        return self
+
+
+@torch.no_grad()
+def query_dual_overlap_v1(body_field,head_field,state,xyz,config,*,level):
+    """Compose predictions in body coordinates without mixing carrier channels."""
+    from .reference_slrm_field_v1 import reference_semantic_signed_v1, DEFORMATION_MULTIPLIER
+    w=overlap_weight_v1(xyz,state.frame,inner_half_extent=config.inner_half_extent,
+                         outer_half_extent=config.outer_half_extent)
+    a=body_field(state.body_planes,xyz)
+    f=reference_semantic_signed_v1(a["field"],a["semantic"],level)
+    delta=a["deformation_raw"].tanh()/(config.grid.cells[2]*DEFORMATION_MULTIPLIER)
+    rgb=a["rgb"].clone()
+    semantic=a["semantic"].clone()
+    if xyz.shape[0]!=1:
+        raise ValueError("DUAL_BRANCH_SINGLE_ACTOR")
+    use=w[0]>0
+    if bool(use.any()):
+        b=head_field(state.head_planes,state.frame.body_to_head(xyz[:,use]))
+        head_f=reference_semantic_signed_v1(b["field"],b["semantic"],level)
+        f=f.clone()
+        f[:,use]=blend_signed_overlap_v1(f[:,use],head_f,w[:,use],
+                            head_to_body_field_scale=config.head_to_body_field_scale)
+        # Transform displacement as a vector, without translating it.
+        hd=b["deformation_raw"].tanh()*state.frame.body_units_per_head_unit/(HEAD_CELLS[2]*DEFORMATION_MULTIPLIER)
+        delta[:,use]=torch.lerp(delta[:,use],hd,w[:,use,None])
+        rgb[:,use]=torch.lerp(rgb[:,use],b["rgb"],w[:,use,None])
+        semantic[:,use]=torch.lerp(semantic[:,use],b["semantic"],w[:,use,None])
+    return dict(field=f,delta_body=delta,rgb=rgb,semantic=semantic,head_weight=w)
+
+
+@torch.no_grad()
+def extract_dual_overlap_mesh_v1(dual: NativeDualBranchV1,state,extractor,*,
+                                 config:DualOverlapConfigV1,level=0,query_chunk=16384):
+    """Research seam candidate: one shared lattice, one FC surface.
+
+    Exhaustive scan isolates merge error from proposal misses. A global lattice
+    cannot promise the facial branch's native sampling density. Adaptive local
+    refinement and neck seam/mechanics validation remain separate open work.
+    """
+    from .reference_slrm_field_v1 import sample_reference_carrier_v1
+    from .sparse_layer_sign_scan_v1 import scan_exhaustive_signed_grid_v1
+    from .experts.iris.vnext.flexicubes_sparse_v1 import (
+        exhaustive_surface_cube_ids_v1,compact_active_grid_v1,PinnedSparseFlexiCubesV1)
+    from models.iris.vnext.flexicubes_v1 import PinnedFlexiCubesV1
+    config.validate()
+    grid=config.grid
+    device=state.body_planes.device
+    if (state.body_checkpoint_sha256!=dual.body_sha or state.head_checkpoint_sha256!=dual.head_sha
+        or not isinstance(extractor,PinnedFlexiCubesV1) or extractor.device!=device
+        or extractor.weight_scale!=.5 or state.head_planes.device!=device):
+        raise ValueError("DUAL_BRANCH_FUSION_IDENTITY")
+    def metric(x):
+        return (torch.round((x.float()+1)*.5*1e5)/1e5-.5)*x.new_tensor(grid.extent)
+    def query(x):
+        return query_dual_overlap_v1(dual.body.field,dual.head.field,state,x,config,level=level)
+    signs=scan_exhaustive_signed_grid_v1(lambda x:query(metric(x))["field"],
+                resolution=grid.cells,device=device,scene_dtype=torch.float32,query_chunk=query_chunk)
+    global_cubes=exhaustive_surface_cube_ids_v1(signs,resolution=grid.cells).to(device)
+    if len(global_cubes)>2_000_000:
+        raise ValueError("DUAL_BRANCH_FUSION_CUBE_BUDGET")
+    ids,cubes,_=compact_active_grid_v1(global_cubes,grid.cells)
+    xyz=grid.xyz(ids)
+    rows=[query(x[None]) for x in xyz.split(query_chunk)]
+    field=torch.cat([x["field"][0] for x in rows]).float()
+    delta=torch.cat([x["delta_body"][0] for x in rows]).float()
+    raw=[]
+    for c in cubes.split(2048):
+        points=xyz[c]
+        a=sample_reference_carrier_v1(state.body_planes,points.reshape(1,-1,3))
+        p=dual.body.field.cube_parameters(a.reshape(1,len(c),8,240))[0]
+        # Entire cube readout stays branch-specific. Blend only 21 predictions.
+        w=overlap_weight_v1(points.mean(1),state.frame,
+               inner_half_extent=config.inner_half_extent,outer_half_extent=config.outer_half_extent)
+        use=w>0
+        if bool(use.any()):
+            h=sample_reference_carrier_v1(state.head_planes,
+                   state.frame.body_to_head(points[use]).reshape(1,-1,3))
+            q=dual.head.field.cube_parameters(h.reshape(1,int(use.sum()),8,240))[0]
+            p[use]=torch.lerp(p[use],q,w[use,None])
+        raw.append(p)
+    params=torch.cat(raw).float()
+    v,faces,reg=PinnedSparseFlexiCubesV1(extractor).extract(
+        vertices_iris=xyz+delta,field=field,cubes=cubes,raw_parameters=params,
+        global_cube_ids=global_cubes,global_vertex_ids=ids,
+        exhaustive_negative_grid=signs,resolution=grid.cells,training=False)
+    colors,roles,weights=[],[],[]
+    for points in v.split(query_chunk):
+        out=query(points[None])
+        colors.append(out["rgb"][0]);roles.append(out["semantic"][0]);weights.append(out["head_weight"][0])
+    return dict(xyz=v,faces=faces,rgb=torch.cat(colors),semantic=torch.cat(roles),
+                head_weight=torch.cat(weights),regularizer=reg,
+                conditioning_sha256=state.conditioning_sha256,
+                body_checkpoint_sha256=state.body_checkpoint_sha256,
+                head_checkpoint_sha256=state.head_checkpoint_sha256,
+                authority="UNQUALIFIED_DUAL_BRANCH_FIELD_FUSION_EXPERIMENT")

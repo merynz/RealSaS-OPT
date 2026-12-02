@@ -87,10 +87,10 @@ class OccupancyVoxelVAE(nn.Module):
 
 def scalar_embed(x,dim):
     n=dim//2
-    f=(2.**torch.arange(n,device=x.device,dtype=x.dtype))*math.pi
-    a=x.reshape(1,1)*f.reshape(1,-1)
+    f=torch.exp(-math.log(10000.)*torch.arange(n,device=x.device,dtype=torch.float32)/max(n-1,1))
+    a=x.float().reshape(1,1)*f.reshape(1,-1)
     out=torch.cat((a.sin(),a.cos()),-1)
-    return F.pad(out,(0,dim-out.shape[-1]))
+    return F.pad(out,(0,dim-out.shape[-1])).to(x.dtype)
 
 
 class AdaptiveBlock(nn.Module):
@@ -191,6 +191,26 @@ class ScaffoldFlow(nn.Module):
         ctx=self.img(image) if image is not None else None
         for b in self.blocks:h=b(h,xyz,e,ctx)
         return self.out(h)
+
+    def loss(self,clean,xyz,image,*,generator=None,drop_image=.2):
+        if not 0<=drop_image<=1:raise ValueError("SCAFFOLD_CFG")
+        noise=torch.randn(clean.shape,device=clean.device,dtype=clean.dtype,generator=generator)
+        t=torch.randn((),device=clean.device,dtype=clean.dtype,generator=generator).sigmoid()
+        image=image if bool(torch.rand((),device=clean.device,generator=generator)>=drop_image) else None
+        return F.mse_loss(self((1-t)*clean+t*noise,xyz,t,image),noise-clean)
+
+    @torch.no_grad()
+    def generate(self,xyz,image,*,steps,guidance,generator=None):
+        if steps<1:raise ValueError("SCAFFOLD_STEPS")
+        x=torch.randn((len(xyz),self.latent),device=xyz.device,dtype=xyz.dtype,generator=generator)
+        for i in range(steps):
+            t=x.new_tensor(1-i/steps)
+            v=self(x,xyz,t,image)
+            if guidance!=1:
+                u=self(x,xyz,t,None)
+                v=u+guidance*(v-u)
+            x=x-v/steps
+        return x
 
 
 class SurfaceLatentFlow(nn.Module):

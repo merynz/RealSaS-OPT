@@ -264,3 +264,28 @@ def native_geodesic_context(vertices,faces,joint_xyz,parents,*,query_faces=None,
     mass=vertices.new_zeros(len(vertices))
     for k in range(3):mass.index_add_(0,faces[:,k],area)
     return dict(bone_geodesic=d,component_ids=c,query_mass=mass)
+
+
+def indexed_triangle_pose_replay(xyz,weights,transforms,faces,barycentric):
+    """Interpolate deformed CORNERS, not weights and rest position separately.
+
+    xyz and weights share one indexed vertex domain. transforms are
+    rest-to-posed joint transforms in that same coordinate frame.
+    faces are query triangle indices into the supplied vertex domain.
+    """
+    if (xyz.ndim!=2 or xyz.shape[-1]!=3 or weights.ndim!=2
+        or transforms.ndim!=4 or transforms.shape[1:]!=(weights.shape[1],4,4)
+        or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+        or not len(faces) or not len(transforms)
+        or int(faces.min())<0 or int(faces.max())>=len(xyz)
+        or len(weights)!=len(xyz) or barycentric.shape!=(len(faces),3)
+        or not all(bool(torch.isfinite(x).all()) for x in (xyz,weights,transforms,barycentric))
+        or bool((barycentric<0).any()) or bool((weights<0).any())
+        or not torch.allclose(barycentric.sum(-1),torch.ones_like(barycentric[:,0]),atol=1.e-5,rtol=0)
+        or not torch.allclose(weights.sum(-1),torch.ones_like(weights[:,0]),atol=1.e-5,rtol=0)):
+        raise ValueError("INDEXED_POSE_QUERY_DOMAIN")
+    posed=[]
+    for t in transforms:
+        corners=linear_blend_deform(xyz,weights,t)[faces]
+        posed.append((corners*barycentric[...,None]).sum(1))
+    return torch.stack(posed)

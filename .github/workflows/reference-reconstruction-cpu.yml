@@ -8,6 +8,8 @@ on:
       - 'models/rss_vnext/reference_slrm_representation_v1.py'
       - 'models/rss_vnext/reference_slrm_field_v1.py'
       - 'models/rss_vnext/reference_slrm_nerf_trainer_v1.py'
+      - 'models/rss_vnext/reference_slrm_mesh_trainer_v1.py'
+      - 'tests/models/test_rss_vnext_reference_slrm_mesh_trainer_v1.py'
       - 'tests/models/test_rss_vnext_reference_slrm_nerf_trainer_v1.py'
       - 'tests/models/test_rss_vnext_reference_slrm_field_v1.py'
       - 'models/rss_vnext/reference_signed_geometry_v1.py'
@@ -32,4 +34,4 @@ jobs:
           python -m pip install pytest numpy scipy trimesh rtree safetensors einops pyyaml pillow
       - name: Reference regression fixtures (not GPU or checkpoint qualification)
         run: |
-          python -m pytest -q tests/models/test_rss_vnext_reference_slrm_nerf_trainer_v1.py tests/models/test_rss_vnext_reference_slrm_field_v1.py tests/models/test_rss_vnext_reference_slrm_representation_v1.py tests/models/test_rss_vnext_reference_signed_geometry_v1.py tests/models/test_rss_vnext_native_stage_b_reference_v1.py
+          python -m pytest -q tests/models/test_rss_vnext_reference_slrm_mesh_trainer_v1.py tests/models/test_rss_vnext_reference_slrm_nerf_trainer_v1.py tests/models/test_rss_vnext_reference_slrm_field_v1.py tests/models/test_rss_vnext_reference_slrm_representation_v1.py tests/models/test_rss_vnext_reference_signed_geometry_v1.py tests/models/test_rss_vnext_native_stage_b_reference_v1.py

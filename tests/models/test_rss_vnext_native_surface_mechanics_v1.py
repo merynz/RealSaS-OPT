@@ -264,7 +264,7 @@ def test_native_ae_and_flow_are_different_stages():
     assert not model.axis.training and not model.tessa.training and model.flow.training
     f=model.native_flow_training_objective(planes,SurfaceFrame(),teacher_sequence=seq,
              xyz=xyz,faces=faces,samples=samples,weights=target,slot_count=8,
-             image=img,image_xyz=ip,max_cost_elements=100,generator=torch.Generator().manual_seed(3))
+             image=img,image_xyz=ip,max_cost_elements=100,generator=torch.Generator().manual_seed(8))
     f["loss"].backward()
     assert model.flow.out[-1].weight.grad.abs().sum()>0
     assert model.flow.rig.weight.grad is not None

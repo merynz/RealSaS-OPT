@@ -30,6 +30,9 @@ jobs:
             requirements/mainline-ci.txt
             requirements/torch-cpu.txt
       - run: pip install -r requirements/mainline-ci.txt -r requirements/torch-cpu.txt
+      # The reference OPT projection test must not silently skip in CI.
+      - run: pip install transformers==4.57.1
+      - run: python -c "from transformers import OPTForCausalLM; print(OPTForCausalLM.__name__)"
       - name: Native graph and mechanical regression
         run: |
           python -m pytest -q -ra \

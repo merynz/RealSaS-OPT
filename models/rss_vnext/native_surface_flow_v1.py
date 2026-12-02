@@ -13,6 +13,7 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 from .native_surface_autoencoder_v1 import SetAttention, fourier_xyz
 from .native_surface_slot_targets_v1 import SlotTargets, sobol_slots, exact_slot_targets
+from .native_surface_stage_policy_v1 import VoxelLatentStats
 
 
 def grid_xyz(res,device,dtype):
@@ -156,7 +157,9 @@ class ScaffoldFlow(nn.Module):
         for b in self.blocks:h=b(h,xyz,e,ctx)
         return self.out(h)
 
-    def loss(self,clean,xyz,image,*,generator=None,drop_image=.2):
+    def loss(self,clean,xyz,image,*,stats:VoxelLatentStats,generator=None,drop_image=.2):
+        # Reference Stage I learns standardized posterior-mean tokens.
+        clean=stats.standardize(clean)
         if not 0<=drop_image<=1:raise ValueError("SCAFFOLD_CFG")
         noise=torch.randn(clean.shape,device=clean.device,dtype=clean.dtype,generator=generator)
         t=torch.randn((),device=clean.device,dtype=clean.dtype,generator=generator).sigmoid()
@@ -164,7 +167,7 @@ class ScaffoldFlow(nn.Module):
         return F.mse_loss(self((1-t)*clean+t*noise,xyz,t,image),noise-clean)
 
     @torch.no_grad()
-    def generate(self,xyz,image,*,steps,guidance,generator=None):
+    def generate(self,xyz,image,*,stats:VoxelLatentStats,steps,guidance,generator=None):
         if steps<1:raise ValueError("SCAFFOLD_STEPS")
         x=torch.randn((len(xyz),self.latent),device=xyz.device,dtype=xyz.dtype,generator=generator)
         for i in range(steps):
@@ -174,7 +177,7 @@ class ScaffoldFlow(nn.Module):
                 u=self(x,xyz,t,None)
                 v=u+guidance*(v-u)
             x=x-v/steps
-        return x
+        return stats.restore(x)
 
 
 class SurfaceLatentFlow(nn.Module):

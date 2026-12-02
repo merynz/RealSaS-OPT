@@ -15,7 +15,7 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 from .native_surface_autoencoder_v1 import SetAttention
 from .hierarchical_skin_field_v1 import RSSvNextLearnedChainMixtureV1
-from .humanoid_reciprocal_skin_v1 import HumanoidReciprocalChainBoneSkinV1, surface_bone_segment_geodesic_v1
+from .humanoid_reciprocal_skin_v1 import HumanoidReciprocalChainBoneSkinV1, surface_bone_geodesic_for_policy_v1
 
 
 @dataclass(frozen=True)
@@ -245,13 +245,13 @@ def linear_blend_deform(xyz,weights,transforms):
     return torch.einsum("vj,jab,vb->va",weights,transforms,p)[:,:3]
 
 @torch.no_grad()
-def native_geodesic_context(vertices,faces,joint_xyz,parents,*,query_faces=None,barycentric=None):
+def native_geodesic_context(vertices,faces,joint_xyz,parents,*,policy="VERTEX_EDGE_V1",query_faces=None,barycentric=None):
     """One actual indexed surface. Native training uses its own source
     triangles; inference uses decoded triangles. No cross-mesh matching.
     Barycentric interpolation is an approximation of graph distance.
     Native query sampling must be area-uniform for equal query masses.
     """
-    d,c=surface_bone_segment_geodesic_v1(vertex_xyz=vertices,faces=faces,
+    d,c=surface_bone_geodesic_for_policy_v1(policy=policy,vertex_xyz=vertices,faces=faces,
         joint_xyz=joint_xyz,joint_parents=parents,return_component_ids=True)
     if query_faces is not None:
         ix=faces[query_faces]

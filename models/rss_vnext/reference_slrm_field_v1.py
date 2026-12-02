@@ -274,15 +274,23 @@ def extract_reference_dense_mesh_v1(field: ReferenceMeshFieldV1, planes, extract
     _,cubes=extractor.construct_iris_grid(grid.cells)
     ids=torch.arange((nx+1)*(ny+1)*(nz+1),device=planes.device)
     xyz=grid.xyz(ids)
-    sampled=[]
-    for part in xyz.split(query_chunk):
-        sampled.append(field(planes,part[None]))
-    h=torch.cat([p["H"] for p in sampled],1)
-    f=torch.cat([reference_semantic_signed_v1(p["field"],p["semantic"],level) for p in sampled],1)[0]
-    raw_delta=torch.cat([p["deformation_raw"] for p in sampled],1)[0]
+    from torch.utils.checkpoint import checkpoint
+    def vertex_query(pl,pts):
+        out=field(pl,pts[None])
+        return reference_semantic_signed_v1(out["field"],out["semantic"],level)[0],out["deformation_raw"][0]
+    def cube_query(pl,pts,indices):
+        h=sample_reference_carrier_v1(pl,pts[indices.flatten()][None])
+        return field.cube_parameters(h.reshape(1,len(indices),8,240))[0]
+    def execute(fn,*args):
+        return checkpoint(fn,*args,use_reentrant=False) if training else fn(*args)
+    sampled=[execute(vertex_query,planes,part) for part in xyz.split(query_chunk)]
+    f=torch.cat([p[0] for p in sampled],0)
+    raw_delta=torch.cat([p[1] for p in sampled],0)
     if not bool((f<0).any() and (f>=0).any()):
         raise ValueError("REFERENCE_MESH_NO_SIGN_CROSSING")
-    raw=torch.cat([field.cube_parameters(h[:,c])[0] for c in cubes.split(2048)],0)
+    # Compute the same dense cube weights in chunks, without storing a
+    # full-grid 240D carrier or the entire per-cube hidden activation tape.
+    raw=torch.cat([execute(cube_query,planes,xyz,indices) for indices in cubes.split(2048)],0)
     vertices,faces,l_dev=extractor.extract(vertices_iris=grid.deform(xyz,raw_delta),
                 field=f,cubes=cubes,raw_parameters=raw,resolution=grid.cells,training=training)
     return dict(xyz=vertices,faces=faces,regularizer=l_dev,field=f,

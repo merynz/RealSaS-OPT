@@ -247,7 +247,7 @@ class NativeSurfaceMechanics(nn.Module):
         self.axis=axis_bridge
         self.tessa=NativeSurfaceAutoencoder(surface_cfg,rig_dim=skin_cfg.rig_dim)
         self.mira=NativePointBoneSkin(skin_cfg,reciprocal=reciprocal_skin)
-        self.flow=SurfaceLatentFlow(flow_cfg,image_dim,249)
+        self.flow=SurfaceLatentFlow(flow_cfg,image_dim,249,rig_dim=skin_cfg.rig_dim)
 
     def condition(self,planes,frame,*,requested_auxiliary_labels=None):
         context=self.iris(planes,frame)
@@ -286,36 +286,36 @@ class NativeSurfaceMechanics(nn.Module):
         result=dict(skin=skin,weights=pred.weights)
         if (deformation_transforms is None)!=(posed_queries is None):
             raise ValueError("PARTIAL_NATIVE_POSE_TEACHER")
+        # Vertex-domain weights are the actual indexed puppet contract.
+        # Surface-query weights supervise the continuous field, but LBS
+        # of an interpolated weight and an interpolated point is NOT the
+        # deformed triangle's barycentric point.
+        vertex_geo=None
+        if self.mira.reciprocal is not None:
+            vertex_geo=native_geodesic_context(gx,gf,native_bone_endpoints[:,1],
+                                              native_parents)
+            if source_vertex is not None:
+                # Distances and component IDs retain source graph
+                # identity. Area mass is recomputed on the actual fan
+                # domain (duplicated vertices must not duplicate mass).
+                tri=xyz[faces]
+                area=torch.linalg.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]).norm(dim=-1)/6
+                mass=xyz.new_zeros(len(xyz))
+                for k in range(3):mass.index_add_(0,faces[:,k],area)
+                vertex_geo=dict(bone_geodesic=vertex_geo["bone_geodesic"][source_vertex],
+                                component_ids=vertex_geo["component_ids"][source_vertex],
+                                query_mass=mass)
+        vertex_pred=self._skin(ctx,rig,xyz,indexed_vertex_normals(xyz,faces),z,z,xyz,
+                    bone_endpoints=native_bone_endpoints,group_ids=native_group_ids,
+                    geodesic=vertex_geo)
+        result["vertex_skin"]=soft_skin_loss(vertex_pred,weights)
+        result["vertex_weights"]=vertex_pred.weights
         if deformation_transforms is not None:
             if (deformation_transforms.ndim!=4 or posed_queries.shape!=
                 (len(deformation_transforms),len(q.xyz),3)):
                 raise ValueError("NATIVE_POSE_QUERY_DOMAIN")
-            # Vertex-domain weights are the actual indexed puppet contract.
-            # Surface-query weights supervise the continuous field, but LBS
-            # of an interpolated weight and an interpolated point is NOT the
-            # deformed triangle's barycentric point.
-            vertex_geo=None
-            if self.mira.reciprocal is not None:
-                vertex_geo=native_geodesic_context(gx,gf,native_bone_endpoints[:,1],
-                                                  native_parents)
-                if source_vertex is not None:
-                    # Distances and component IDs retain source graph
-                    # identity. Area mass is recomputed on the actual fan
-                    # domain (duplicated vertices must not duplicate mass).
-                    tri=xyz[faces]
-                    area=torch.linalg.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]).norm(dim=-1)/6
-                    mass=xyz.new_zeros(len(xyz))
-                    for k in range(3):mass.index_add_(0,faces[:,k],area)
-                    vertex_geo=dict(bone_geodesic=vertex_geo["bone_geodesic"][source_vertex],
-                                    component_ids=vertex_geo["component_ids"][source_vertex],
-                                    query_mass=mass)
-            vertex_pred=self._skin(ctx,rig,xyz,indexed_vertex_normals(xyz,faces),z,z,xyz,
-                        bone_endpoints=native_bone_endpoints,group_ids=native_group_ids,
-                        geodesic=vertex_geo)
             replay=indexed_triangle_pose_replay(xyz,vertex_pred.weights,deformation_transforms,
                                                faces[query_faces],barycentric)
-            result["vertex_skin"]=soft_skin_loss(vertex_pred,weights)
-            result["vertex_weights"]=vertex_pred.weights
             result["deformation"]=F.smooth_l1_loss(replay,posed_queries)
             result["posed_queries"]=replay
         return result
@@ -366,15 +366,26 @@ class NativeSurfaceMechanics(nn.Module):
                     unused_source_vertices=lineage['unused_source_vertices'],
                     mechanical_attachment_admission=False)
 
-    def flow_objective(self,ctx,*,z,xyz,slot_count,image,image_xyz,max_cost_elements,generator=None):
+    def flow_objective(self,ctx,*,z,xyz,slot_count,image,image_xyz,max_cost_elements,
+                       requested_auxiliary_labels=None,generator=None):
         # AE must be frozen for Stage-II latent targets, as in the reference.
         if any(p.requires_grad for p in self.tessa.parameters()):
             raise ValueError("FLOW_REQUIRES_FROZEN_AE")
+        # AE latent targets depend on the upstream AXIS joint-token bank.
+        # Freezing only TESSA is not enough; changing AXIS changes that
+        # target coordinate system. Require a frozen eval-mode AXIS here.
+        if self.axis.training or any(p.requires_grad for p in self.axis.parameters()):
+            raise ValueError("FLOW_REQUIRES_FROZEN_EVAL_AXIS")
         if not len(z)<=slot_count<=int(len(z)*(1+self.flow.cfg.padding_ratio)):
             raise ValueError("FLOW_PADDING_DOMAIN")
         targets=exact_slot_targets(z.detach(),xyz,slot_count,max_cost_elements=max_cost_elements)
+        # Same pre-mesh, predicted-only conditioning as propose(). No
+        # teacher-forced sequence is accepted by the flow objective.
+        with torch.no_grad():
+            axis_context=self.axis.prepare(ctx,requested_auxiliary_labels=requested_auxiliary_labels)
         loss=self.flow.loss(targets,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
-                         voxel_xyz=ctx.voxel_xyz,generator=generator)
+                         voxel_xyz=ctx.voxel_xyz,rig=axis_context.rig_latent,
+                         rig_xyz=axis_context.rig_pos,generator=generator)
         return dict(loss=loss,targets=targets)
 
     @torch.no_grad()
@@ -386,7 +397,8 @@ class NativeSurfaceMechanics(nn.Module):
         rig=self.axis.generate(a,max_steps=axis_max_steps,
                                allowed_constraint_operators=allowed_constraint_operators)
         g=self.flow.generate(slot_count,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
-                          voxel_xyz=ctx.voxel_xyz,steps=flow_steps,guidance=guidance,generator=generator)
+                          voxel_xyz=ctx.voxel_xyz,steps=flow_steps,guidance=guidance,
+                          rig=a.rig_latent,rig_xyz=a.rig_pos,generator=generator)
         z=g["latent"]
         if len(z)<3:raise ValueError("NATIVE_FLOW_INSUFFICIENT_VERTICES")
         decoded=self.tessa.decode(z,rig.rig_latent)

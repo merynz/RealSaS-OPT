@@ -50,7 +50,9 @@ def reference_camera_rays_v1(c2w, intrinsics, size):
     eye=torch.eye(3,device=c2w.device).expand_as(rotation)
     if (not torch.allclose(rotation.transpose(-1,-2)@rotation,eye,atol=1e-4,rtol=1e-4)
         or not torch.allclose(torch.linalg.det(rotation),torch.ones(len(rotation),device=c2w.device),atol=1e-4)
-        or not torch.allclose(c2w[:,3],c2w.new_tensor([0,0,0,1]).expand(len(c2w),4))):
+        or not torch.allclose(c2w[:,3],c2w.new_tensor([0,0,0,1]).expand(len(c2w),4))
+        or not torch.allclose(intrinsics[:,2],intrinsics.new_tensor([0,0,1]).expand(len(c2w),3))
+        or not bool((intrinsics[:,1,0]==0).all())):
         raise ValueError("REFERENCE_NERF_CAMERA_NOT_RIGID")
     a=(torch.arange(size,device=c2w.device,dtype=c2w.dtype)+.5)/size
     y,x=torch.meshgrid(a,a,indexing="ij")
@@ -146,6 +148,17 @@ def reference_nerf_losses_v1(pred, batch, *, lpips, branch):
     return parts
 
 
+def qualify_vgg_lpips_v1(lpips, expected_sha256):
+    """Pin the actual VGG LPIPS weights; no MSE surrogate in the trainer."""
+    if (type(lpips).__module__!="lpips.lpips" or type(lpips).__name__!="LPIPS"
+        or getattr(lpips,"pnet_type",None)!="vgg" or getattr(lpips,"lpips",False) is not True):
+        raise ValueError("REFERENCE_NERF_REAL_VGG_LPIPS_REQUIRED")
+    actual=digest_json({k:source_tensor_bytes_sha256_v2(v)
+                        for k,v in sorted(lpips.state_dict().items())})
+    if actual!=expected_sha256:
+        raise ValueError("REFERENCE_NERF_LPIPS_WEIGHT_DRIFT")
+
+
 class NativeNeRFTrainerV1:
     def __init__(self, model, config, *, conditioning_registry, source_registry,
                  dataset_manifest_sha256, lpips, lpips_identity_sha256,
@@ -158,6 +171,7 @@ class NativeNeRFTrainerV1:
         self.conditioning=copy.deepcopy(dict(conditioning_registry))
         self.sources=copy.deepcopy(dict(source_registry))
         self.manifest=dataset_manifest_sha256
+        qualify_vgg_lpips_v1(lpips,lpips_identity_sha256)
         self.lpips=lpips.eval().requires_grad_(False)
         self.device=next(model.parameters()).device
         self.lpips.to(self.device)
@@ -166,6 +180,7 @@ class NativeNeRFTrainerV1:
             manifest=self.manifest,conditioning=digest_json(self.conditioning),sources=digest_json(self.sources),
             lpips=lpips_identity_sha256,semantic_policy=SEMANTIC_POLICY,optimizer_policy=OPTIMIZER_POLICY)
         self.identity_sha256=digest_json(self.identity)
+        self.model.train()
         self.step=0
         self.generator=torch.Generator(device=self.device).manual_seed(seed)
         if self.cfg.phase==2:
@@ -254,15 +269,12 @@ class NativeNeRFTrainerV1:
                 # Recompute field activations on backward, preserving random samples.
                 # Explicit local generator state is restored within recompute.
                 from torch.utils.checkpoint import checkpoint
-                state=self.generator.get_state()
-                def query(p,oo,dd,seed_state=state):
-                    g=torch.Generator(device=p.device)
-                    g.set_state(seed_state)
+                seed=int(torch.randint(0,2**63-1,(),device=self.device,generator=self.generator).item())
+                def query(p,oo,dd,seed_value=seed):
+                    g=torch.Generator(device=p.device).manual_seed(seed_value)
                     out=render_reference_rays_v1(self.model.field,p,oo,dd,level=b.level,generator=g)
                     return out["rgb"],out["alpha"],out["semantic"]
                 out=checkpoint(query,planes,o[None,start:stop],d[None,start:stop],use_reentrant=False)
-                # Advance trainer RNG independently of checkpoint replay.
-                torch.rand((),device=self.device,generator=self.generator)
                 parts.append(out)
             views.append(tuple(torch.cat([p[i] for p in parts],1)[0].reshape(size,size,-1)
                                for i in range(3)))
@@ -305,6 +317,7 @@ class NativeNeRFTrainerV1:
         state=torch.load(path,map_location=self.device,weights_only=True)
         if state.get("identity_sha256")!=self.identity_sha256 or state.get("identity")!=self.identity:
             raise ValueError("REFERENCE_NERF_RESUME_IDENTITY_DRIFT")
+        self.model.train()
         self.model.load_state_dict(state["model"],strict=True)
         self.optimizer.load_state_dict(state["optimizer"])
         self.generator.set_state(state["rng"].cpu())

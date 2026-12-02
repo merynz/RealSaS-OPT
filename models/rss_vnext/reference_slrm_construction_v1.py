@@ -171,3 +171,65 @@ def project_head_boxes_v1(frame,*,scale_policy,c2w,ortho_extent,image_size):
     if bool((boxes<0).any() or (boxes>image_size).any() or (boxes[:,2:]<=boxes[:,:2]).any()):
         raise ValueError("REFERENCE_HEAD_CROP_OUTSIDE_HOLD")
     return boxes[None]
+
+
+@dataclass(frozen=True)
+class NativeHeadInferencePlanV1:
+    task_sha256:str
+    conditioning_camera16_sha256:str
+    guidance_camera_sha256:str
+    scale_policy:str
+    face_probability:float
+    margin:float
+    coarse_cells:tuple[int,int,int]
+
+
+@torch.no_grad()
+def construct_reference_head_candidate_v1(construction,result,head,*,checkpoint,
+        plan:NativeHeadInferencePlanV1,head_camera16,body_c2w,body_ortho_extent):
+    """Actual head branch from generated views and predicted body, without native GT."""
+    from .reference_slrm_dual_branch_v1 import HEAD_CELLS,DualBranchStateV1
+    from .sparse_layer_sign_scan_v1 import qualify_sparse_resolution_v1
+    qualify_sparse_resolution_v1(plan.coarse_cells)
+    if (not isinstance(construction,NativeReferenceConstructionV1)
+        or result.get("authority")!="NATIVE_REFERENCE_CONSTRUCTION_CANDIDATE_NOT_RELEASED"
+        or result.get("plan_sha256")!=digest_json(asdict(construction.plan))
+        or head.representation.branch!="HEAD"
+        or head.representation.ancestor_sha256!=construction.body.representation.ancestor_sha256
+        or plan.task_sha256==construction.plan.body_task_sha256
+        or not _sha(plan.task_sha256)
+        or head_camera16.shape!=(1,6,16)
+        or native_render_tensor_sha256_v1(head_camera16)!=plan.conditioning_camera16_sha256
+        or digest_json({"c2w":native_render_tensor_sha256_v1(body_c2w),
+                        "extent":native_render_tensor_sha256_v1(body_ortho_extent)})!=plan.guidance_camera_sha256
+        or any(a>=b for a,b in zip(plan.coarse_cells,HEAD_CELLS))):
+        raise ValueError("REFERENCE_HEAD_CONSTRUCTION_IDENTITY")
+    mesh=result["surfaces"].get(2,{})
+    if "xyz" not in mesh:
+        raise ValueError("REFERENCE_HEAD_BODY_SURFACE_HOLD")
+    verts=mesh["xyz"]
+    planes=result["body_planes"]
+    prob=torch.cat([construction.body.field(planes,x[None])["semantic"][0]
+                    for x in verts.split(16384)],0)
+    frame=predicted_head_frame_v1(verts,prob,scale_policy=plan.scale_policy,
+                    face_probability=plan.face_probability,margin=plan.margin)
+    boxes=project_head_boxes_v1(frame,scale_policy=plan.scale_policy,c2w=body_c2w,
+                    ortho_extent=body_ortho_extent,image_size=1024)
+    restore_mesh_branch_v1(head,checkpoint,expected_sha256=plan.task_sha256,
+                          manifest_sha256=construction.plan.manifest_sha256)
+    dev=next(head.parameters()).device
+    if dev!=planes.device:
+        raise ValueError("REFERENCE_HEAD_DEVICE")
+    crop=prepare_reference_head_rgb_v1(result["generated_levels"][0][0],boxes).to(dev)
+    head_planes=head(crop,head_camera16.to(dev,dtype=crop.dtype))
+    surface=extract_reference_proposal_mesh_v1(head.field,head_planes,construction.extractor,
+           coarse_cells=plan.coarse_cells,grid=ReferenceGridV1(HEAD_CELLS,HEAD_SCALE_POLICIES[plan.scale_policy]),
+           level=2)
+    conditioning=digest_json({"construction":result["plan_sha256"],"source":result["source_sha256"],
+        "head_plan":asdict(plan),"crop":native_render_tensor_sha256_v1(crop),"frame":frame.identity(),
+        "generated_bank":native_render_tensor_sha256_v1(result["generated_levels"][0][0]),
+        "boxes":native_render_tensor_sha256_v1(boxes)})
+    return dict(state=DualBranchStateV1(planes,head_planes,frame,conditioning,
+                  construction.plan.body_task_sha256,plan.task_sha256),
+                head_crop_boxes=boxes,head_surface=surface,head_xyz_body=frame.head_to_body(surface["xyz"]),
+                authority="UNQUALIFIED_PREDICTED_HEAD_CANDIDATE")

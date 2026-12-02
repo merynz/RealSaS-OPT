@@ -2,16 +2,10 @@ name: Native surface mechanics check
 on:
   push:
     branches: [busted/native-surface-mechanics-20261202]
-    paths:
-      - 'models/rss_vnext/native_*.py'
-      - 'tests/models/test_rss_vnext_native_surface_mechanics_v1.py'
-      - '.github/workflows/native-surface-mechanics-check.yml'
   pull_request:
     branches: [busted/factory-mainline-closure-20261201]
-    paths:
-      - 'models/rss_vnext/native_*.py'
-      - 'tests/models/test_rss_vnext_native_surface_mechanics_v1.py'
-      - '.github/workflows/native-surface-mechanics-check.yml'
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -20,15 +14,29 @@ concurrency:
 jobs:
   native-operators:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       OMP_NUM_THREADS: '2'
       MKL_NUM_THREADS: '2'
     steps:
       - uses: actions/checkout@v4
+      - name: Record tested revision
+        run: git rev-parse HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
+          cache-dependency-path: |
+            requirements/mainline-ci.txt
+            requirements/torch-cpu.txt
       - run: pip install -r requirements/mainline-ci.txt -r requirements/torch-cpu.txt
-      - run: python -m pytest -q tests/models/test_rss_vnext_native_surface_mechanics_v1.py
+      - name: Native graph and mechanical regression
+        run: |
+          python -m pytest -q -ra \
+            tests/models/test_rss_vnext_native_surface_mechanics_v1.py \
+            tests/models/test_rss_vnext_premesh_surface_bank_v1.py \
+            tests/models/test_rss_vnext_latent_domain_readout_v1.py \
+            tests/models/test_rss_vnext_reference_mechanical_operators_v1.py \
+            tests/models/test_rss_vnext_reference_auxiliary_ar_v1.py \
+            tests/models/test_rss_vnext_reference_skin_geometry_v1.py \
+            tests/models/test_rss_vnext_reference_mesh_field_v1.py

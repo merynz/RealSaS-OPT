@@ -94,10 +94,11 @@ def resize_reference_rgb(rgb):
         or not rgb.is_floating_point() or not bool(torch.isfinite(rgb).all())
         or not bool(((rgb>=0)&(rgb<=1)).all())):
         raise ValueError("NATIVE_SLRM_RGB_INPUT")
-    from torchvision.transforms import v2, InterpolationMode
-    return v2.functional.resize(rgb, (320,320),
-                                  interpolation=InterpolationMode.BICUBIC,
-                                  antialias=True).clamp(0,1)
+    import torch.nn.functional as F
+    # torchvision tensor resize delegates to this same antialiased bicubic kernel.
+    b,v,c,h,w=rgb.shape
+    return F.interpolate(rgb.reshape(b*v,c,h,w),(320,320),mode="bicubic",
+                         align_corners=False,antialias=True).reshape(b,v,c,320,320).clamp(0,1)
 
 
 def restore_ancestor_representation(module: nn.Module, checkpoint: Mapping):
@@ -273,15 +274,15 @@ def prepare_reference_head_rgb_v1(full_rgb: Tensor, boxes: Tensor):
         or not bool(((full_rgb>=0)&(full_rgb<=1)).all())):
         raise ValueError("NATIVE_SLRM_HEAD_CROP_DOMAIN")
     h,w=full_rgb.shape[-2:]
-    from torchvision.transforms import v2, InterpolationMode
+    import torch.nn.functional as F
     out=[]
     for image_set, box_set in zip(full_rgb,boxes.detach().cpu().tolist()):
         per_view=[]
         for image, (left,top,right,bottom) in zip(image_set,box_set):
             if not (0<=left<right<=w and 0<=top<bottom<=h):
                 raise ValueError("NATIVE_SLRM_HEAD_CROP_BOUNDS")
-            per_view.append(v2.functional.resize(image[:,top:bottom,left:right],
-                (320,320),interpolation=InterpolationMode.BICUBIC,antialias=True).clamp(0,1))
+            per_view.append(F.interpolate(image[None,:,top:bottom,left:right],
+                (320,320),mode="bicubic",align_corners=False,antialias=True)[0].clamp(0,1))
         out.append(torch.stack(per_view))
     return torch.stack(out)
 

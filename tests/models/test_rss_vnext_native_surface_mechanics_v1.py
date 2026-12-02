@@ -170,7 +170,7 @@ def test_voxel_vae_and_both_flows():
     assert generated["latent"].shape[1]==32
 
 
-def make_graph():
+def make_graph(*,generated_surface_readout=False):
     names=("root","spine")
     parents=(-1,0)
     joints=((0.,0.,0.),(0.,0.,.6))
@@ -183,9 +183,12 @@ def make_graph():
     ground=HumanoidLabelAwareAuxiliaryGrounderV1(hidden_width=32,heads=4)
     axis=AXISRigProgramModelV6(AXISRigProgramConfigV6(scene_dim=32,hidden_dim=32,
                  layers=1,heads=4,max_sequence_length=64,max_pointer_entities=16))
+    from models.rss_vnext.latent_domain_readout_v1 import LatentDomainReadout
+    readout=LatentDomainReadout(query_dim=32,surface_dim=32,
+                     articulation_dim=16,width=32,heads=4) if generated_surface_readout else None
     bridge=NativeAxisBridge(axis=axis,body_aligner=align,semantic_aux=semantic,
                       grounder=ground,body_xyz_projection=nn.Linear(3,32,bias=False),
-                      rig_dim=16,tokens_per_joint=1)
+                      rig_dim=16,tokens_per_joint=1,generated_surface_readout=readout)
     model=NativeSurfaceMechanics(field=ReferenceMeshFieldV1(),axis_bridge=bridge,
              surface_cfg=config(),skin_cfg=SkinQueryConfig(width=32,context_width=24,
                  heads=4,layers=1,point_embed_dim=24,rig_dim=16),
@@ -435,3 +438,66 @@ def test_native_maximal_bone_chain_domain_and_coarse_supervision():
     assert logits.grad.abs().sum()>0
     with pytest.raises(ValueError,match="DISCONNECTED"):
         bone_chain_ids((-1,2,1))
+
+def test_native_axis_joint_memory_matches_existing_causal_address():
+    torch.manual_seed(29)
+    model,seq=make_graph()
+    model.eval()
+    planes=torch.randn(1,3,80,4,4)
+    _,prior=model.condition(planes,SurfaceFrame())
+    rig=model.axis.teacher_forced(prior,seq)
+    ids=torch.where(rig.sequence.attention_mask[0].bool()&
+                    (rig.sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+    expected=model.axis.joint_projection(rig.logits["hidden"][0,ids-1])
+    torch.testing.assert_close(rig.rig_latent[-len(ids):],expected)
+    # Verify the exact causal rows, independently of a coincidental equality
+    # in the model output: use a known row-coded hidden tensor.
+    hidden=torch.arange(rig.logits["hidden"].numel(),dtype=planes.dtype).reshape_as(rig.logits["hidden"])
+    actual=model.axis._complete(prior,rig.sequence,{"hidden":hidden})
+    torch.testing.assert_close(actual.rig_latent[-len(ids):],
+                               model.axis.joint_projection(hidden[0,ids-1]))
+    assert not torch.allclose(actual.rig_latent[-len(ids):],
+                              model.axis.joint_projection(hidden[0,ids]))
+
+
+def test_generated_surface_conditioning_reuses_existing_graph(monkeypatch):
+    torch.manual_seed(29)
+    model,_=make_graph(generated_surface_readout=True)
+    model.eval()
+    # Fixture existence policy only; this is not a qualified generator.
+    with torch.no_grad():
+        model.flow.out[-1].weight[-1].zero_()
+        model.flow.out[-1].bias[-1].fill_(-4.)
+    planes=torch.randn(1,3,80,4,4,requires_grad=True)
+    image=torch.randn(4,12); image_xyz=torch.randn(4,3)
+    def forbidden(*a,**kw):raise AssertionError("FINAL_DECODER_OR_TEACHER_USED")
+    monkeypatch.setattr(model.axis,"teacher_forced",forbidden)
+    monkeypatch.setattr(model.axis,"generate",forbidden)
+    monkeypatch.setattr(model.tessa,"decode",forbidden)
+    calls=[]
+    hook=model.axis.body.register_forward_hook(lambda *a:calls.append(1))
+    try:
+        ctx,refined,g=model.prepare_generated_axis(planes,SurfaceFrame(),image=image,image_xyz=image_xyz,
+              slot_count=8,flow_steps=2,guidance=1.,generator=torch.Generator().manual_seed(5))
+    finally:hook.remove()
+    assert calls==[1,1] # same existing body aligner, not two encoder instances
+    assert len(g["latent"])>=3 and refined.rig_latent.shape[-1]==16
+    loss=refined.alignment.aligned_joint_xyz.square().mean()+refined.scene_memory.square().mean()
+    grads=torch.autograd.grad(loss,(model.flow.out[-1].weight,
+                                  model.axis.generated_surface_readout.surface.weight,planes))
+    assert all(torch.isfinite(x).all() and x.norm()>0 for x in grads)
+    # The baseline prepare() remains independent of the readout.
+    with torch.no_grad():
+        before=model.axis.prepare(ctx)
+        monkeypatch.setattr(model.axis.generated_surface_readout,"forward",forbidden)
+        after=model.axis.prepare(ctx)
+        torch.testing.assert_close(before.scene_memory,after.scene_memory,atol=0,rtol=0)
+
+
+def test_generated_surface_conditioning_requires_opt_in():
+    model,_=make_graph()
+    assert model.axis.generated_surface_readout is None
+    assert not any("generated_surface_readout" in k for k in model.state_dict())
+    with pytest.raises(ValueError,match="READOUT_DISABLED"):
+        model.prepare_generated_axis(torch.randn(1,3,80,4,4),SurfaceFrame(),image=None,
+                image_xyz=None,slot_count=8,flow_steps=2,guidance=1.)

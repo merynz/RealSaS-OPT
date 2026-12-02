@@ -16,6 +16,7 @@ from models.axis.rig_program_model_v6 import (
 from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
 from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 from .reference_slrm_field_v1 import sample_reference_carrier_v1
+from .native_fan_partition_v1 import partition_native_fans
 from .native_surface_autoencoder_v1 import (
     NativeSurfaceAutoencoder, NativeSurfaceConfig, vae_loss, assemble_surface,
 )
@@ -264,7 +265,8 @@ class NativeSurfaceMechanics(nn.Module):
 
     def native_skin_objective(self,ctx,rig,*,xyz,faces,z,weights,query_faces,barycentric,
                               native_bone_endpoints,native_group_ids,
-                              deformation_transforms=None,posed_queries=None,native_parents=None):
+                              deformation_transforms=None,posed_queries=None,native_parents=None,
+                              native_graph=None):
         # The only lookup is exact source face/corner addressing. No student
         # decoded positions, faces, BVH, nearest points or M* appear here.
         q=native_surface_queries(vertices=xyz,faces=faces,latent=z,vertex_weights=weights,
@@ -272,7 +274,11 @@ class NativeSurfaceMechanics(nn.Module):
         geo=None
         if self.mira.reciprocal is not None:
             if native_parents is None:raise ValueError('NATIVE_BONE_PARENT_AUTHORITY_REQUIRED')
-            geo=native_geodesic_context(xyz,faces,native_bone_endpoints[:,1],native_parents,
+            # Fan partition is a representation transform, not a mechanical
+            # detachment. Retain the original indexed source graph for the
+            # native geodesic cue. Its physical qualification is separate.
+            gx,gf,source_vertex=(xyz,faces,None) if native_graph is None else native_graph
+            geo=native_geodesic_context(gx,gf,native_bone_endpoints[:,1],native_parents,
                                         query_faces=query_faces,barycentric=barycentric)
         pred=self._skin(ctx,rig,q.xyz,q.normals,q.identity,z,xyz,
                         bone_endpoints=native_bone_endpoints,group_ids=native_group_ids,geodesic=geo)
@@ -290,8 +296,19 @@ class NativeSurfaceMechanics(nn.Module):
             # deformed triangle's barycentric point.
             vertex_geo=None
             if self.mira.reciprocal is not None:
-                vertex_geo=native_geodesic_context(xyz,faces,native_bone_endpoints[:,1],
+                vertex_geo=native_geodesic_context(gx,gf,native_bone_endpoints[:,1],
                                                   native_parents)
+                if source_vertex is not None:
+                    # Distances and component IDs retain source graph
+                    # identity. Area mass is recomputed on the actual fan
+                    # domain (duplicated vertices must not duplicate mass).
+                    tri=xyz[faces]
+                    area=torch.linalg.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]).norm(dim=-1)/6
+                    mass=xyz.new_zeros(len(xyz))
+                    for k in range(3):mass.index_add_(0,faces[:,k],area)
+                    vertex_geo=dict(bone_geodesic=vertex_geo["bone_geodesic"][source_vertex],
+                                    component_ids=vertex_geo["component_ids"][source_vertex],
+                                    query_mass=mass)
             vertex_pred=self._skin(ctx,rig,xyz,indexed_vertex_normals(xyz,faces),z,z,xyz,
                         bone_endpoints=native_bone_endpoints,group_ids=native_group_ids,
                         geodesic=vertex_geo)
@@ -323,6 +340,15 @@ class NativeSurfaceMechanics(nn.Module):
     def native_autoencoder(self,ctx,rig,*,xyz,faces,samples,weights,query_faces,barycentric,
                            native_bone_endpoints,native_group_ids,
                            deformation_transforms=None,posed_queries=None,native_parents=None):
+        # Native face order and per-corner lineage remain exact. No
+        # generated surface, nearest point or physical weld is inferred.
+        lineage=partition_native_fans(faces.detach().cpu().numpy(),len(xyz))
+        source=torch.as_tensor(lineage["source_vertex"],device=xyz.device,dtype=torch.long)
+        nf=torch.as_tensor(lineage["faces"],device=faces.device,dtype=torch.long)
+        if not torch.equal(source[nf],faces):
+            raise RuntimeError("NATIVE_FAN_LINEAGE_DRIFT")
+        original_graph=(xyz,faces,source)
+        xyz,faces,weights=xyz[source],nf,weights[source]
         z=self.encode_mechanical_native(rig,xyz=xyz,faces=faces,samples=samples,weights=weights)
         # Independent objectives share the exact same latent tensor.
         geometry=self.tessa.decode(z,rig.rig_latent)
@@ -330,10 +356,15 @@ class NativeSurfaceMechanics(nn.Module):
         skin=self.native_skin_objective(ctx,rig,xyz=xyz,faces=faces,z=z,weights=weights,
                 query_faces=query_faces,barycentric=barycentric,
                 native_bone_endpoints=native_bone_endpoints,native_group_ids=native_group_ids,
-                deformation_transforms=deformation_transforms,posed_queries=posed_queries,native_parents=native_parents)
+                deformation_transforms=deformation_transforms,posed_queries=posed_queries,native_parents=native_parents,
+                native_graph=original_graph)
         # Deliberately return separate loss domains until the teacher and
         # optimizer policy is signed. No hidden weighting/admission.
-        return dict(topology=result,skin=skin,latent=z,decoded=geometry)
+        return dict(topology=result,skin=skin,latent=z,decoded=geometry,
+                    vertices=xyz,faces=faces,source_vertex=source,
+                    split_count=lineage['split_count'],
+                    unused_source_vertices=lineage['unused_source_vertices'],
+                    mechanical_attachment_admission=False)
 
     def flow_objective(self,ctx,*,z,xyz,slot_count,image,image_xyz,max_cost_elements,generator=None):
         # AE must be frozen for Stage-II latent targets, as in the reference.

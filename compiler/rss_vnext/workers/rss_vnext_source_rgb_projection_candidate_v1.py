@@ -33,6 +33,7 @@ from compiler.rss_vnext.workers.rss_vnext_raw_mesh_admission_v1 import (
 )
 
 SCHEMA = "RealSaS.RSSvNext.SourceRGBImagePlaneCandidates.v1"
+SINGLE_FRONT_SCHEMA = "RealSaS.RSSvNext.SingleFrontRGBImagePlaneCandidates.v1"
 ARTIFACT_TYPE = "RealSaS.RSSvNextSourceRGBImagePlaneCandidates"
 MAX_PER_VIEW = 65536
 MAX_ARTIFACT_BYTES = 12 * 1024 * 1024
@@ -240,6 +241,67 @@ def build_raw_source_rgb_image_plane_candidates_v1(
     return _encode_npz_deterministic(arrays), manifest
 
 
+def build_single_front_rgb_candidates_v1(*, original_file:bytes, mesh:CanonicalMeshIR):
+    """One original FRONT observation; never manufacture a BACK record."""
+    validate_canonical_mesh_domain_v1(mesh)
+    if (type(original_file) is not bytes or not original_file
+        or mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
+        or not 1<=len(mesh.faces)<=65536 or len(mesh.vertices)>65536):
+        raise RuntimeError("SOURCE_RGB_SINGLE_FRONT_DOMAIN")
+    with Image.open(io.BytesIO(original_file)) as im:
+        if "A" not in im.getbands() and "transparency" not in im.info:
+            raise RuntimeError("SOURCE_RGB_SINGLE_FRONT_OBSERVED_ALPHA_REQUIRED")
+        im=im.convert("RGBA")
+        w,h=im.size
+        factor=min(1.,_MAX_VIEW_SIDE/max(w,h))
+        im=im.resize((max(16,round(w*factor)),max(16,round(h*factor))),Image.Resampling.NEAREST)
+        rgba=np.asarray(im,dtype=np.uint8)
+    alpha=rgba[...,3]>=128
+    h,w=alpha.shape
+    if not 20<=int(alpha.sum())<=alpha.size*.95:
+        raise RuntimeError("SOURCE_RGB_SINGLE_FRONT_ALPHA_DOMAIN")
+    vertices=np.asarray([v.P for v in mesh.vertices],dtype=np.float64)
+    idx={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    faces=np.asarray([[idx[i] for i in face] for face in mesh.faces],dtype=np.int32)
+    projected,camera=_project_fitted(vertices,alpha,0)
+    owners,bary=_owner_map(projected,faces,width=w,height=h)
+    interior=_interior(alpha)&(rgba[...,3]==255)
+    eligible=interior&(owners>=0)
+    pixels=np.argwhere(eligible)
+    stride=max(1,math.ceil(len(pixels)/MAX_PER_VIEW))
+    yy,xx=pixels[::stride].T
+    original_sha=sha256(original_file).hexdigest()
+    source_binding=sha256(json.dumps({"schema":SINGLE_FRONT_SCHEMA,"view":"FRONT",
+            "original_file_sha256":original_sha},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    summary=dict(view_index=0,source_file_sha256=original_sha,
+                 derived_nearest_rgba_sha256=sha256(rgba.tobytes(order="C")).hexdigest(),
+                 alpha_interior_opaque_pixel_count=int(interior.sum()),
+                 fitted_unique_face_pixel_count=int(eligible.sum()),
+                 fitted_overlap_ambiguous_pixel_count=int((interior&(owners==-2)).sum()),
+                 fitted_uncovered_pixel_count=int((interior&(owners==-1)).sum()),
+                 stored_sample_count=len(xx),deterministic_sample_stride=stride,
+                 raster_width=w,raster_height=h,projection=camera,
+                 source_camera_observed=False,source_depth_observed=False,
+                 source_visible_surface_id_known=False)
+    manifest=dict(schema=SINGLE_FRONT_SCHEMA,source_binding_sha256=source_binding,
+        mesh_lineage_hash=mesh.mesh_lineage_hash,mesh_face_count=len(mesh.faces),
+        view_summaries=[summary],source_view_count=1,
+        source_original_rgb_observation=True,rgb_values_are_nearest_resampled_original_pixels=True,
+        face_correspondence_is_hypothesis_conditioned=True,
+        overlapping_face_pixel_ownership_unqualified=True,unobserved_hidden_surfaces_color_unqualified=True,
+        source_rgb_surface_ownership_qualified=False,source_camera_observed=False,source_depth_observed=False,
+        pose_conditioned_source_visibility_qualified=False,native_source_rgb_render_parity_qualified=False,
+        product_revision_minted=False,sample_count=len(xx),max_samples_per_original_view=MAX_PER_VIEW)
+    arrays=dict(manifest_utf8=np.frombuffer(json.dumps(manifest,sort_keys=True,separators=(",",":"),
+                       allow_nan=False).encode(),dtype=np.uint8).copy(),
+        view_index_u8=np.zeros(len(xx),dtype=np.uint8),pixel_xy_u16=np.column_stack((xx,yy)).astype(np.uint16),
+        face_index_i32=owners[yy,xx].astype(np.int32),barycentric_f32=bary[yy,xx].astype(np.float32),
+        source_rgba_u8=rgba[yy,xx].astype(np.uint8))
+    data=_encode_npz_deterministic(arrays)
+    decode_raw_source_rgb_image_plane_candidates_v1(data)
+    return data,manifest
+
+
 def decode_raw_source_rgb_image_plane_candidates_v1(
     data: bytes,
 ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
@@ -264,10 +326,13 @@ def decode_raw_source_rgb_image_plane_candidates_v1(
     except (ValueError, OSError, KeyError, UnicodeDecodeError, BadZipFile, EOFError, zlib.error) as exc:
         raise RuntimeError("SOURCE_RGB_REOPEN_INVALID_ARCHIVE") from exc
     count = manifest.get("sample_count") if type(manifest) is dict else None
+    single=type(manifest) is dict and manifest.get("schema")==SINGLE_FRONT_SCHEMA
+    view_count=1 if single else 2
     if (
         type(manifest) is not dict
-        or manifest.get("schema") != SCHEMA
-        or type(count) is not int or not 0 <= count <= 2 * MAX_PER_VIEW
+        or manifest.get("schema") not in (SCHEMA,SINGLE_FRONT_SCHEMA)
+        or (single and manifest.get("source_view_count")!=1)
+        or type(count) is not int or not 0 <= count <= view_count * MAX_PER_VIEW
         or type(manifest.get("mesh_face_count")) is not int
         or not 1 <= manifest["mesh_face_count"] <= 65536
         or arrays["view_index_u8"].shape != (count,)
@@ -282,10 +347,10 @@ def decode_raw_source_rgb_image_plane_candidates_v1(
         or arrays["barycentric_f32"].dtype != np.float32
         or arrays["source_rgba_u8"].shape != (count, 4)
         or arrays["source_rgba_u8"].dtype != np.uint8
-        or not np.isin(arrays["view_index_u8"], [0, 1]).all()
+        or not np.isin(arrays["view_index_u8"], list(range(view_count))).all()
         or (arrays["source_rgba_u8"][:, 3] != 255).any()
         or type(manifest.get("view_summaries")) is not list
-        or len(manifest["view_summaries"]) != 2
+        or len(manifest["view_summaries"]) != view_count
         or not np.isfinite(arrays["barycentric_f32"]).all()
         or not np.allclose(arrays["barycentric_f32"].sum(axis=1), 1., atol=5.e-5)
         or manifest.get("source_rgb_surface_ownership_qualified") is not False
@@ -299,5 +364,6 @@ def decode_raw_source_rgb_image_plane_candidates_v1(
 __all__ = [
     "SCHEMA", "ARTIFACT_TYPE", "MAX_ARTIFACT_BYTES",
     "build_raw_source_rgb_image_plane_candidates_v1",
+    "build_single_front_rgb_candidates_v1", "SINGLE_FRONT_SCHEMA",
     "decode_raw_source_rgb_image_plane_candidates_v1",
 ]

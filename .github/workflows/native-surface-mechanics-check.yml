@@ -1,0 +1,28 @@
+name: Native surface mechanics check
+on:
+  pull_request:
+    branches: [busted/factory-mainline-closure-20261201]
+    paths:
+      - 'models/rss_vnext/native_*.py'
+      - 'tests/models/test_rss_vnext_native_surface_mechanics_v1.py'
+      - '.github/workflows/native-surface-mechanics-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-surface-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native-operators:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements/mainline-ci.txt -r requirements/torch-cpu.txt
+      - run: python -m pytest -q tests/models/test_rss_vnext_native_surface_mechanics_v1.py

@@ -40,7 +40,7 @@ def run(name,ts,ns,cuts=None):
     d=smt.subgrid_dual(POS,list(range(4)),ts,ns,reg_alpha=.1,project_duals=True)
     out=dict(name=name,events=sum(map(len,ts)),primal=topology(p.vertices,p.faces),
              dual=topology(d.vertices,d.faces),dual_points=len(d.dual_positions),
-             non_even=p.non_even,non_normal=p.non_normal)
+             non_even=p.non_even,non_normal=d.non_normal)
     if cuts:
         out["max_plane_residual"]=max((min(abs(sum(xyz(v))-c) for c in cuts) for v in p.vertices),default=None)
     return out

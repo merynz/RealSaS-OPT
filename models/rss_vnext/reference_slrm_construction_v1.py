@@ -33,7 +33,6 @@ def _tensor_rgb(im,like):
 def stage_b_input_from_canonical_v1(rgb,*,height=1024,width=576):
     """Released infer_multiview PIL RGB quantization, height fit, white canvas, crop."""
     from PIL import Image
-    from torchvision.transforms import functional as TF
     if rgb.ndim!=4 or rgb.shape[:2]!=(1,3) or min(rgb.shape[-2:])<1 or height<8 or width<8 or height%8 or width%8:
         raise ValueError("REFERENCE_CONSTRUCTION_CANONICAL_RGB")
     im=_pil_rgb(rgb[0],False)
@@ -43,7 +42,10 @@ def stage_b_input_from_canonical_v1(rgb,*,height=1024,width=576):
         raise ValueError("REFERENCE_CONSTRUCTION_EMPTY_CANONICAL")
     canvas=Image.new("RGB",(1024,1024),"white")
     canvas.paste(im.resize((nw,1024)),((1024-nw)//2,0))
-    canvas=TF.center_crop(TF.resize(canvas,max(height,width)),(height,width))
+    size=max(height,width)
+    canvas=canvas.resize((size,size),Image.Resampling.BILINEAR)
+    left,top=round((size-width)/2),round((size-height)/2)
+    canvas=canvas.crop((left,top,left+width,top+height))
     return _tensor_rgb(canvas,rgb)[None]
 
 

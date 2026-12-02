@@ -258,3 +258,64 @@ def load_reference_camera16_v1(code_root):
     if cameras.shape!=(1,6,16) or not bool(torch.isfinite(cameras).all()):
         raise ValueError("NATIVE_SLRM_REFERENCE_CAMERA_BANK")
     return cameras
+
+
+def prepare_reference_head_rgb_v1(full_rgb: Tensor, boxes: Tensor):
+    """Crop six supplied, independently qualified head ROIs; no guessed detector.
+
+    Integer [left,top,right,bottom] half-open rectangles. Camera16 after
+    head normalization remains a separately qualified input; resizing alone
+    cannot establish camera correctness.
+    """
+    if (full_rgb.ndim!=5 or full_rgb.shape[1:3]!=(6,3)
+        or boxes.shape!=(*full_rgb.shape[:2],4) or boxes.dtype!=torch.long
+        or not full_rgb.is_floating_point() or not bool(torch.isfinite(full_rgb).all())
+        or not bool(((full_rgb>=0)&(full_rgb<=1)).all())):
+        raise ValueError("NATIVE_SLRM_HEAD_CROP_DOMAIN")
+    h,w=full_rgb.shape[-2:]
+    from torchvision.transforms import v2, InterpolationMode
+    out=[]
+    for image_set, box_set in zip(full_rgb,boxes.detach().cpu().tolist()):
+        per_view=[]
+        for image, (left,top,right,bottom) in zip(image_set,box_set):
+            if not (0<=left<right<=w and 0<=top<bottom<=h):
+                raise ValueError("NATIVE_SLRM_HEAD_CROP_BOUNDS")
+            per_view.append(v2.functional.resize(image[:,top:bottom,left:right],
+                (320,320),interpolation=InterpolationMode.BICUBIC,antialias=True).clamp(0,1))
+        out.append(torch.stack(per_view))
+    return torch.stack(out)
+
+
+def qualify_reference_slrm_conditioning_v1(*, rgb, cameras, branch, key,
+                                            registry, generating_checkpoint_sha256):
+    """Consumer receipt for GENERATED conditioning, never a source GT grant."""
+    from .realsas_stageab_source_court_v2 import source_tensor_bytes_sha256_v2
+    import re
+    qualify_reference_inputs(rgb,cameras)
+    if branch not in BRANCHES or rgb.shape[0]!=1:
+        raise ValueError("NATIVE_SLRM_CONDITIONING_ACTOR_OR_BRANCH")
+    row=registry.get(key)
+    if not isinstance(row,Mapping):
+        raise ValueError("NATIVE_SLRM_CONDITIONING_NOT_REGISTERED")
+    required=dict(schema="BUSTED.ReferenceSLRMConditioning.v1", profile=PROFILE,
+        branch=branch, source_binding_key=key,
+        conditioning_authority="GENERATED_SIX_VIEW_LEVEL0_NOT_SOURCE_TRUTH",
+        generated_model_prediction_as_teacher=False,
+        original_observed_view_count=1, semantic_level=0,
+        camera16_independently_qualified=True,
+        generating_checkpoint_sha256=generating_checkpoint_sha256,
+        rgb_sha256=source_tensor_bytes_sha256_v2(rgb),
+        camera16_sha256=source_tensor_bytes_sha256_v2(cameras))
+    hashes=["source_asset_sha256","canonical_state_sha256","factory_actor_truth_sha256",
+            "dataset_manifest_sha256","generating_checkpoint_sha256",
+            "reference_camera_policy_sha256","image_preprocess_sha256"]
+    if branch=="HEAD":
+        required["head_crop_and_camera_transform_independently_qualified"]=True
+        hashes.extend(("head_crop_boxes_sha256","head_normalization_sha256",
+                       "full_body_conditioning_sha256"))
+    if (any(row.get(k)!=v for k,v in required.items())
+        or any(not isinstance(row.get(k),str) or not re.fullmatch("[0-9a-f]{64}",row[k])
+               for k in hashes)):
+        raise ValueError("NATIVE_SLRM_CONDITIONING_RECEIPT_DRIFT")
+    return sha256(json.dumps(dict(row),sort_keys=True,separators=(",",":"),
+                             allow_nan=False).encode()).hexdigest()

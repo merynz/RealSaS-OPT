@@ -88,6 +88,10 @@ def test_native_skin_gradient_from_generated_memory():
     weights=torch.rand(1,7,3).softmax(-1)
     transforms=random_skin_poses(joints,parents,max_angle_degrees=15,generator=torch.Generator().manual_seed(9))
     terms=skin_losses(out,weights,v,transforms,torch.zeros(1,7,dtype=torch.long),weights=dict(skin=1.,deformation=1.,chain=1.,semantic=1.))
+    for name in ('skin','deformation','chain','semantic'):
+        grad,=torch.autograd.grad(terms[name],flow.out[-1].weight,retain_graph=True)
+        print('INDIVIDUAL',name,float(grad.norm()))
+        assert grad.norm()>0 and torch.isfinite(grad).all()
     terms['total'].backward()
     vals=dict(active=len(b.slot_ids),skin_kl=float(terms['skin'].detach()),deformation=float(terms['deformation'].detach()),flow_output=float(flow.out[-1].weight.grad.norm()),flow_rig=float(flow.rig.weight.grad.norm()),flow_image=float(flow.img.weight.grad.norm()),flow_voxel=float(flow.voxel.weight.grad.norm()),native_local=float(native_id.grad.norm()))
     print('SKIN',vals)

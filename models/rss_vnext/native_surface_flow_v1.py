@@ -12,6 +12,7 @@ import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
 from .native_surface_autoencoder_v1 import SetAttention, fourier_xyz
+from .native_surface_slot_targets_v1 import SlotTargets, sobol_slots, exact_slot_targets
 
 
 def grid_xyz(res,device,dtype):
@@ -134,43 +135,6 @@ class FlowConfig:
         if (min(self.width,self.heads,self.layers,self.max_slots,self.mlp_ratio,self.latent,self.time_dim)<1
             or self.width%self.heads or not 0<=self.padding_ratio<1):
             raise ValueError("FLOW_CONFIG")
-
-
-def sobol_slots(n,device,dtype):
-    if n<1:raise ValueError("SOBOL_SLOT_COUNT")
-    return (torch.quasirandom.SobolEngine(3,scramble=False).draw(n)*2-1).to(device=device,dtype=dtype)
-
-
-@dataclass(frozen=True)
-class SlotTargets:
-    clean: Tensor
-    slot_xyz: Tensor
-    vertex_to_slot: Tensor
-
-
-def exact_slot_targets(z,xyz,n,*,max_cost_elements):
-    """Minimum squared distance assignment. Offline preprocessing only.
-    No nearest-neighbor GT/student surface transfer. Assignment is made to
-    fixed Sobol addresses before the student is evaluated. Explicit resource
-    bound: large production OT backend must replace this CPU implementation.
-    """
-    import numpy as np
-    from scipy.optimize import linear_sum_assignment
-    if xyz.shape!=(len(z),3) or n<len(z) or n*len(z)>max_cost_elements:
-        raise ValueError("OT_ADDRESS_OR_WORKSPACE_EXCEEDED")
-    if not len(z) or not bool(torch.isfinite(xyz).all()):
-        raise ValueError("OT_SOURCE_DOMAIN")
-    slot=sobol_slots(n,z.device,z.dtype)
-    with torch.no_grad():
-        a=xyz.detach().double().cpu().numpy()
-        b=slot.detach().double().cpu().numpy()
-        cost=(a*a).sum(1)[:,None]+(b*b).sum(1)[None]-2*a@b.T
-        rows,cols=linear_sum_assignment(cost)
-        if not np.array_equal(rows,np.arange(len(z))):raise RuntimeError("OT_NOT_INJECTIVE")
-        ix=torch.tensor(cols,device=z.device,dtype=torch.long)
-    clean=torch.cat((z.new_zeros(n,z.shape[-1]),z.new_full((n,1),-1.)),1)
-    clean=clean.index_copy(0,ix,torch.cat((z,z.new_ones(len(z),1)),1))
-    return SlotTargets(clean,slot,ix)
 
 
 class ScaffoldFlow(nn.Module):

@@ -242,6 +242,7 @@ class NativeSurfaceAutoencoder(nn.Module):
         self.to_latent=nn.Sequential(nn.LayerNorm(d),nn.Linear(d,cfg.latent))
         self.from_latent=nn.Linear(cfg.latent,d)
         self.rig_proj=nn.Linear(rig_dim,d) if rig_dim is not None else None
+        self.native_mechanics_proj=nn.Linear(rig_dim,d,bias=False) if rig_dim is not None else None
         self.trunk=nn.ModuleList(SetBlock(cfg,rig_cross=rig_dim is not None)
                                  for _ in range(cfg.trunk_blocks))
         self.vertex=nn.ModuleList(SetBlock(cfg,rig_cross=rig_dim is not None)
@@ -253,11 +254,19 @@ class NativeSurfaceAutoencoder(nn.Module):
         self.face_head=nn.Sequential(nn.LayerNorm(d),nn.Linear(d,3*cfg.face_dim))
         self.null_face=nn.Parameter(torch.zeros(3,cfg.face_dim))
 
-    def encode(self,xyz,faces,samples):
+    def encode(self,xyz,faces,samples,*,vertex_mechanics=None):
         validate_mesh(xyz,faces)
         edges=mesh_edges(faces)
         ctx,pos=self.context(samples)
         h=self.query(fourier_xyz(xyz,self.cfg.fourier_bands))
+        # Native-only AE input. A pure geometry encoder cannot distinguish
+        # coincident isomorphic disconnected sheets with identical features.
+        # The generated latent must learn this information in Stage II.
+        if vertex_mechanics is not None:
+            if (self.native_mechanics_proj is None or vertex_mechanics.shape!=(len(xyz),self.native_mechanics_proj.in_features)
+                or vertex_mechanics.device!=xyz.device or not bool(torch.isfinite(vertex_mechanics).all())):
+                raise ValueError('NATIVE_VERTEX_MECHANICS_ADDRESS')
+            h=h+self.native_mechanics_proj(vertex_mechanics)
         h=h+self.context_attn(h,ctx,xyz,pos)
         for g,s in zip(self.graph,self.global_blocks):
             h=s(g(h,xyz,edges),xyz)

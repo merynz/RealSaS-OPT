@@ -247,8 +247,12 @@ class SurfaceLatentFlow(nn.Module):
                  rig_xyz=None if all_drop else rig_xyz,count=not all_drop and bool(mask[2]>=.2))
         return F.mse_loss(out,noise-clean)
 
-    @torch.no_grad()
-    def generate(self,n,*,image,image_xyz,voxel,voxel_xyz,steps,guidance,rig=None,rig_xyz=None,generator=None):
+    def rollout(self,n,*,image,image_xyz,voxel,voxel_xyz,steps,guidance,rig=None,rig_xyz=None,generator=None):
+        """Same pure-noise Euler/CFG trajectory as generate, with autograd.
+
+        Hard existence selection is unchanged; slot membership itself is not
+        differentiable. Training callers own gradient/resource policy.
+        """
         if not 1<=n<=self.cfg.max_slots or steps<1:
             raise ValueError("GENERATION_POLICY")
         if self.rig is not None and (rig is None or rig_xyz is None):
@@ -268,3 +272,8 @@ class SurfaceLatentFlow(nn.Module):
         active=x[:,-1]>0
         return dict(latent=x[active,:-1],slot_ids=torch.where(active)[0],
                     existence=x[:,-1],slot_xyz=xyz)
+
+    @torch.no_grad()
+    def generate(self,n,*,image,image_xyz,voxel,voxel_xyz,steps,guidance,rig=None,rig_xyz=None,generator=None):
+        return self.rollout(n,image=image,image_xyz=image_xyz,voxel=voxel,voxel_xyz=voxel_xyz,
+                            steps=steps,guidance=guidance,rig=rig,rig_xyz=rig_xyz,generator=generator)

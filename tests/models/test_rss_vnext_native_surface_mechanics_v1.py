@@ -501,3 +501,23 @@ def test_generated_surface_conditioning_requires_opt_in():
     with pytest.raises(ValueError,match="READOUT_DISABLED"):
         model.prepare_generated_axis(torch.randn(1,3,80,4,4),SurfaceFrame(),image=None,
                 image_xyz=None,slot_count=8,flow_steps=2,guidance=1.)
+
+@pytest.mark.parametrize("policy",["VERTEX_EDGE_V1","TRIANGLE_STEINER_V2"])
+def test_native_geodesic_policy_matches_existing_main_operator(policy):
+    from models.rss_vnext.humanoid_reciprocal_skin_v1 import surface_bone_geodesic_for_policy_v1
+    xyz,faces,_=two_sheets()
+    joints=torch.tensor([[0.,0.,0.],[0.,0.,.6]])
+    parents=(-1,0)
+    distances,components=surface_bone_geodesic_for_policy_v1(
+        policy=policy,vertex_xyz=xyz,faces=faces,joint_xyz=joints,
+        joint_parents=parents,return_component_ids=True)
+    actual=native_geodesic_context(xyz,faces,joints,parents,policy=policy)
+    torch.testing.assert_close(actual["bone_geodesic"],distances,atol=0,rtol=0)
+    assert torch.equal(actual["component_ids"],components)
+    q=native_geodesic_context(xyz,faces,joints,parents,policy=policy,
+                             query_faces=torch.tensor([0,1]),
+                             barycentric=torch.full((2,3),1/3))
+    torch.testing.assert_close(q["bone_geodesic"],distances[faces].mean(1))
+    assert len(torch.unique(q["component_ids"]))==2
+    with pytest.raises(ValueError,match="POLICY_INVALID"):
+        native_geodesic_context(xyz,faces,joints,parents,policy="UNKNOWN")

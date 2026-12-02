@@ -103,13 +103,14 @@ def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
     missing={}
     yield dict(missing)
-    for added in ({"component_context_sequence_enabled": False},
-                  {"surface_material_opacity_enabled": False},
+    yield {"component_context_sequence_enabled":False}
+    for added in ({"surface_material_opacity_enabled": False},
                   _MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
                   _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):
         missing.update(added)
         yield dict(missing)
+        yield {"component_context_sequence_enabled":False,**missing}
 
 
 def _load_config(value: Any) -> RSSvNextConfig:
@@ -122,6 +123,8 @@ def _load_config(value: Any) -> RSSvNextConfig:
     # omitted fields, and no silently upgraded architecture policy.
     for defaults in _historical_config_defaults_v1():
         if keys==expected-set(defaults):
+            if defaults and payload.get("component_context_sequence_enabled",False) is not False:
+                raise RuntimeError("RSS_VNEXT_CHECKPOINT_CONFIG_KEYS")
             payload.update(defaults)
             break
     else:

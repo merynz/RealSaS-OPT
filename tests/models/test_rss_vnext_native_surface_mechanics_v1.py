@@ -414,3 +414,24 @@ def test_stage2_rig_condition_is_used_and_required():
     assert flow.rig.weight.grad.abs().sum()>0
     with pytest.raises(ValueError,match="RIG_CONTEXT_REQUIRED"):
         flow.generate(8,image=None,image_xyz=None,voxel=None,voxel_xyz=None,steps=2,guidance=1)
+
+
+def test_native_maximal_bone_chain_domain_and_coarse_supervision():
+    from models.rss_vnext.native_bone_chain_domain_v1 import bone_chain_ids,chain_distribution,chain_kl
+    parents=(-1,0,1,1,2,3)
+    groups=bone_chain_ids(parents)
+    assert groups[0]!=groups[1]
+    assert groups[1]!=groups[2] and groups[2]!=groups[3]
+    assert groups[2]==groups[4] and groups[3]==groups[5]
+    # A branch joint contributes its incoming edge to only one chain.
+    w=torch.tensor([[0.,.1,.2,.3,.1,.3]])
+    p=chain_distribution(w,groups)
+    torch.testing.assert_close(p.sum(-1),torch.ones(1))
+    torch.testing.assert_close(p[0,groups[2]],torch.tensor(.3))
+    torch.testing.assert_close(p[0,groups[3]],torch.tensor(.6))
+    logits=torch.randn(1,6,requires_grad=True)
+    loss=chain_kl(logits.softmax(-1),w,groups)
+    loss.backward()
+    assert logits.grad.abs().sum()>0
+    with pytest.raises(ValueError,match="DISCONNECTED"):
+        bone_chain_ids((-1,2,1))

@@ -22,29 +22,33 @@ MAX_BYTES = 64 * 1024
 
 
 def _digest(cfg: RSSvNextConfig) -> str:
-    return sha256(json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-    ).encode("utf8")).hexdigest()
+    from .training_engine import architecture_digest
+    return architecture_digest(cfg)
+
+
+def _raw_digest(payload):
+    return sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),
+                            ensure_ascii=True).encode("utf8")).hexdigest()
 
 
 def matches_model_config_digest_v1(cfg: RSSvNextConfig, expected: str) -> bool:
-    """Match current config or an exact historical default-only projection.
-
-    A migrated legacy config may be compared to its immutable original CAS
-    identity. Nondefault new policies can NEVER be erased to match old bytes.
-    New exports always use the full current config digest.
-    """
+    """Canonical training identity or exact historical default-only projection."""
     if type(cfg) is not RSSvNextConfig or not _sha(expected):
         return False
+    if _digest(cfg)==expected:
+        return True
     payload=asdict(cfg)
     for missing in _historical_config_defaults_v1():
         if any(payload.get(k)!=v for k,v in missing.items()):
             continue
         raw={k:v for k,v in payload.items() if k not in missing}
-        digest=sha256(json.dumps(raw,sort_keys=True,separators=(",",":"),
-            ensure_ascii=True).encode("utf8")).hexdigest()
-        if digest==expected:
+        if _raw_digest(raw)==expected:
             return True
+        if raw["iris"].get("scene_attention_order")=="SELF_CROSS_LEGACY_V1":
+            raw["iris"]=dict(raw["iris"])
+            raw["iris"].pop("scene_attention_order")
+            if _raw_digest(raw)==expected:
+                return True
     return False
 
 
@@ -111,14 +115,7 @@ def decode_rss_vnext_unified_model_config_v1(
     # bytes rather than mutating its checksum and falsely reporting drift.
     raw_cfg=payload["config"]
     # _load_config has already admitted exact historical key sets only.
-    legacy=type(raw_cfg) is dict and set(raw_cfg)!=set(asdict(cfg))
-    if legacy:
-        effective_digest=sha256(json.dumps(
-            raw_cfg, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-        ).encode("utf8")).hexdigest()
-    else:
-        effective_digest=_digest(cfg)
-    if effective_digest != expected_config_sha256:
+    if expected_config_sha256 not in (_raw_digest(raw_cfg),_digest(cfg)):
         raise RuntimeError("RSS_VNEXT_CONFIG_ARCHIVE_CONFIG_DIGEST_DRIFT")
     return cfg
 

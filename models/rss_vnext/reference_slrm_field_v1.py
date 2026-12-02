@@ -173,3 +173,117 @@ def render_reference_midpoints_v1(*, rgb, sigma, probability, depth, level):
     return dict(rgb=(weights*mid(rgb)).sum(-2)+1-opacity,
                 depth=d.clamp(depth.min(),depth.max()),
                 semantic=(weights*p).sum(-2),alpha=opacity,weights=weights)
+
+
+def reference_ray_bounds_v1(origin, direction):
+    """Slab intersection of the reference [-1,1]^3 box."""
+    if (origin.shape!=direction.shape or origin.ndim!=3 or origin.shape[-1]!=3
+        or not bool(torch.isfinite(origin).all() and torch.isfinite(direction).all())
+        or not bool((direction.norm(dim=-1)>0).all())):
+        raise ValueError("REFERENCE_RAY_DOMAIN")
+    parallel=direction==0
+    safe=torch.where(parallel,torch.ones_like(direction),direction)
+    a=(-1-origin)/safe
+    b=(1-origin)/safe
+    inside=(origin>=-1)&(origin<=1)
+    near=torch.where(parallel,torch.where(inside,-torch.inf,torch.inf),torch.minimum(a,b)).amax(-1,keepdim=True)
+    far=torch.where(parallel,torch.where(inside,torch.inf,-torch.inf),torch.maximum(a,b)).amin(-1,keepdim=True)
+    valid=far>near
+    # Reference code uses min valid start and max valid start for misses.
+    # Entirely missed batches have a separate explicit white result.
+    if bool(valid.any()):
+        lo,hi=near[valid].min(),near[valid].max()
+        near=torch.where(valid,near,lo)
+        far=torch.where(valid,far,hi)
+    else:
+        near=torch.zeros_like(near)
+        far=torch.ones_like(far)
+    return near,far,valid
+
+
+@torch.no_grad()
+def reference_importance_depths_v1(depth, weights, *, generator=None, count=64):
+    if depth.ndim!=4 or depth.shape[-1]!=1 or depth.shape[-2]<4 or weights.shape!=(*depth.shape[:-2],depth.shape[-2]-1,1):
+        raise ValueError("REFERENCE_IMPORTANCE_SHAPE")
+    b,r,s,_=depth.shape
+    # Max/average smoothing, then discard endpoint intervals as in released code.
+    w=weights.reshape(b*r,1,s-1)
+    w=F.avg_pool1d(F.max_pool1d(w,2,1,padding=1),2,1).reshape(b*r,s-1)
+    w=w[:,1:-1]+.01+1e-5
+    pdf=w/w.sum(-1,keepdim=True)
+    cdf=torch.cat((torch.zeros_like(pdf[:,:1]),pdf.cumsum(-1)),dim=-1)
+    bins=((depth[...,1:,:]+depth[...,:-1,:])*.5).reshape(b*r,s-1)
+    u=torch.rand((b*r,count),device=depth.device,generator=generator).contiguous()
+    i=torch.searchsorted(cdf.contiguous(),u,right=True)
+    l=(i-1).clamp(0,w.shape[-1])
+    h=i.clamp(0,w.shape[-1])
+    cl,ch=cdf.gather(1,l),cdf.gather(1,h)
+    bl,bh=bins.gather(1,l),bins.gather(1,h)
+    width=ch-cl
+    t=(u-cl)/torch.where(width<1e-5,torch.ones_like(width),width)
+    return (bl+t*(bh-bl)).reshape(b,r,count,1)
+
+
+def render_reference_rays_v1(field: ReferenceNeRFFieldV1, planes, origin, direction,
+                             *, level, generator=None):
+    """64 stratified + 64 inverse-CDF samples; gradients through both queries."""
+    near,far,valid=reference_ray_bounds_v1(origin,direction)
+    b,r,_=origin.shape
+    frac=torch.linspace(0,1,64,device=origin.device,dtype=origin.dtype).view(1,1,64,1)
+    interval=(far-near).unsqueeze(-2)
+    jitter=torch.rand((b,r,64,1),device=origin.device,dtype=origin.dtype,generator=generator)/63
+    z=near.unsqueeze(-2)+(frac+jitter)*interval
+    def query(depth):
+        xyz=origin.unsqueeze(-2)+direction.unsqueeze(-2)*depth
+        inside=((xyz>=-1)&(xyz<=1)).all(-1,keepdim=True)&valid.unsqueeze(-2)
+        out=field(planes,xyz.reshape(b,-1,3))
+        result={}
+        for key in ("rgb","sigma","semantic"):
+            value=out[key].reshape(b,r,depth.shape[-2],-1)
+            fill=torch.finfo(value.dtype).min/3 if key=="sigma" else 0.
+            result[key]=torch.where(inside,value,fill)
+        return result
+    coarse=query(z)
+    m=render_reference_midpoints_v1(rgb=coarse["rgb"],sigma=coarse["sigma"],
+                                    probability=coarse["semantic"],depth=z,level=level)
+    fine_z=reference_importance_depths_v1(z,m["weights"],generator=generator)
+    fine=query(fine_z)
+    depths,order=torch.cat((z,fine_z),-2).sort(dim=-2)
+    merged={}
+    for k in coarse:
+        v=torch.cat((coarse[k],fine[k]),-2)
+        merged[k]=v.gather(-2,order.expand(*order.shape[:-1],v.shape[-1]))
+    result=render_reference_midpoints_v1(rgb=merged["rgb"],sigma=merged["sigma"],
+                                        probability=merged["semantic"],depth=depths,level=level)
+    result["sample_depths"]=depths
+    return result
+
+
+def extract_reference_dense_mesh_v1(field: ReferenceMeshFieldV1, planes, extractor, *,
+                                     grid: ReferenceGridV1=ReferenceGridV1(), level=0,
+                                     training=False, query_chunk=16384):
+    """Native coordinate/field adapter to pinned FC, no fabricated zero crossings."""
+    from models.iris.vnext.flexicubes_v1 import PinnedFlexiCubesV1
+    grid.validate()
+    if (not isinstance(extractor,PinnedFlexiCubesV1) or extractor.weight_scale!=FC_WEIGHT_SCALE
+        or extractor.device!=planes.device or planes.shape[0]!=1):
+        raise ValueError("REFERENCE_MESH_PINNED_FC_SCALE")
+    nx,ny,nz=grid.cells
+    if nx*ny*nz>1_500_000:
+        raise ValueError("REFERENCE_MESH_DENSE_BUDGET_USE_PROPOSAL")
+    _,cubes=extractor.construct_iris_grid(grid.cells)
+    ids=torch.arange((nx+1)*(ny+1)*(nz+1),device=planes.device)
+    xyz=grid.xyz(ids)
+    sampled=[]
+    for part in xyz.split(query_chunk):
+        sampled.append(field(planes,part[None]))
+    h=torch.cat([p["H"] for p in sampled],1)
+    f=torch.cat([reference_semantic_signed_v1(p["field"],p["semantic"],level) for p in sampled],1)[0]
+    raw_delta=torch.cat([p["deformation_raw"] for p in sampled],1)[0]
+    if not bool((f<0).any() and (f>=0).any()):
+        raise ValueError("REFERENCE_MESH_NO_SIGN_CROSSING")
+    raw=torch.cat([field.cube_parameters(h[:,c])[0] for c in cubes.split(2048)],0)
+    vertices,faces,l_dev=extractor.extract(vertices_iris=grid.deform(xyz,raw_delta),
+                field=f,cubes=cubes,raw_parameters=raw,resolution=grid.cells,training=training)
+    return dict(xyz=vertices,faces=faces,regularizer=l_dev,field=f,
+                grid_xyz=xyz,cube_parameters=raw,carrier=field(planes,vertices[None])["H"])

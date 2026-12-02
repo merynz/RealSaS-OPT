@@ -15,6 +15,7 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 from .native_surface_autoencoder_v1 import SetAttention
 from .hierarchical_skin_field_v1 import RSSvNextLearnedChainMixtureV1
+from .humanoid_reciprocal_skin_v1 import HumanoidReciprocalChainBoneSkinV1, surface_bone_segment_geodesic_v1
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ class SkinQueryResult:
 
 
 class NativePointBoneSkin(nn.Module):
-    def __init__(self,cfg=SkinQueryConfig()):
+    def __init__(self,cfg=SkinQueryConfig(),*,reciprocal=False):
         super().__init__()
         self.cfg=cfg
         d,c=cfg.width,cfg.context_width
@@ -138,9 +139,12 @@ class NativePointBoneSkin(nn.Module):
         # post-hoc weight-transfer stage.
         self.chain=RSSvNextLearnedChainMixtureV1(vertex_feature_dim=d,
                  joint_feature_dim=d,hidden_dim=d)
+        self.reciprocal=HumanoidReciprocalChainBoneSkinV1(vertex_feature_dim=d,
+                 joint_feature_dim=d,hidden_dim=d,coarse_rounds=4,fine_rounds=8) if reciprocal else None
 
     def forward(self,*,xyz,normals,identity,carrier,surface_latent,surface_pos,
-                rig_latent,rig_pos,bone_endpoints,bone_group_ids):
+                rig_latent,rig_pos,bone_endpoints,bone_group_ids,
+                bone_geodesic=None,component_ids=None,query_mass=None):
         n=len(xyz);j=len(bone_endpoints)
         c=self.cfg
         if (xyz.shape!=(n,3) or normals.shape!=xyz.shape or identity.shape!=(n,c.surface_dim)
@@ -167,8 +171,16 @@ class NativePointBoneSkin(nn.Module):
         # Released code uses normalized cosine and a learned absolute scale,
         # not the paper's unnormalized dot / sqrt(D) formula.
         logits=(self.scale.float().abs()+1.e-9)*(F.normalize(p,dim=-1)@F.normalize(b,dim=-1).T)
-        weights=self.chain(joint_logits=logits,vertex_features=p,joint_features=b,
-                           joint_group_ids=bone_group_ids)
+        if self.reciprocal is None:
+            if bone_geodesic is not None:raise ValueError('RECIPROCAL_NOT_CONFIGURED')
+            weights=self.chain(joint_logits=logits,vertex_features=p,joint_features=b,
+                               joint_group_ids=bone_group_ids)
+        else:
+            if bone_geodesic is None or component_ids is None or query_mass is None:
+                raise ValueError('RECIPROCAL_NATIVE_GEODESIC_REQUIRED')
+            weights=self.reciprocal(joint_logits=logits,vertex_features=p,joint_features=b,
+                    joint_group_ids=bone_group_ids,bone_geodesic=bone_geodesic,
+                    vertex_component_ids=component_ids,vertex_mass=query_mass)
         return SkinQueryResult(weights,logits,p,b)
 
 
@@ -231,3 +243,24 @@ def linear_blend_deform(xyz,weights,transforms):
         raise ValueError("DEFORM_ADDRESS")
     p=torch.cat((xyz,torch.ones_like(xyz[:,:1])),-1)
     return torch.einsum("vj,jab,vb->va",weights,transforms,p)[:,:3]
+
+@torch.no_grad()
+def native_geodesic_context(vertices,faces,joint_xyz,parents,*,query_faces=None,barycentric=None):
+    """One actual indexed surface. Native training uses its own source
+    triangles; inference uses decoded triangles. No cross-mesh matching.
+    Barycentric interpolation is an approximation of graph distance.
+    Native query sampling must be area-uniform for equal query masses.
+    """
+    d,c=surface_bone_segment_geodesic_v1(vertex_xyz=vertices,faces=faces,
+        joint_xyz=joint_xyz,joint_parents=parents,return_component_ids=True)
+    if query_faces is not None:
+        ix=faces[query_faces]
+        if barycentric is None or not bool((c[ix]==c[ix][:,:1]).all()):
+            raise ValueError("NATIVE_GEODESIC_QUERY_DOMAIN")
+        return dict(bone_geodesic=(d[ix]*barycentric[...,None]).sum(1),
+                    component_ids=c[ix[:,0]],query_mass=vertices.new_ones(len(ix)))
+    tri=vertices[faces]
+    area=torch.linalg.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]).norm(dim=-1)/6
+    mass=vertices.new_zeros(len(vertices))
+    for k in range(3):mass.index_add_(0,faces[:,k],area)
+    return dict(bone_geodesic=d,component_ids=c,query_mass=mass)

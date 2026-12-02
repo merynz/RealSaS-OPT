@@ -1,0 +1,337 @@
+from __future__ import annotations
+
+"""Integration candidate: one reference carrier, explicit surface latents and
+pre-mesh AXIS/MIRA. Legacy product dispatcher remains unchanged until evidence
+and teacher admission close. This module does not create a compiler receipt.
+"""
+from dataclasses import dataclass
+import copy
+import torch
+from torch import Tensor, nn
+import torch.nn.functional as F
+
+from models.axis.rig_program_model_v6 import (
+    AXISSequenceV6, RigTokenKindV6, conditioned_axis_body_prefix_v1,
+)
+from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
+from .reference_slrm_field_v1 import sample_reference_carrier_v1
+from .native_surface_autoencoder_v1 import (
+    NativeSurfaceAutoencoder, NativeSurfaceConfig, vae_loss, assemble_surface,
+)
+from .native_surface_flow_v1 import (
+    OccupancyVoxelVAE, SurfaceLatentFlow, FlowConfig, grid_xyz, exact_slot_targets,
+)
+from .native_skin_query_v1 import (
+    NativePointBoneSkin, SkinQueryConfig, native_surface_queries, soft_skin_loss,
+    indexed_vertex_normals, linear_blend_deform,
+)
+
+
+@dataclass(frozen=True)
+class SurfaceFrame:
+    """Positive similarity mapping normalized explicit coordinates -> IRIS.
+    No anisotropic normalization; normals and triangle quality preserved.
+    """
+    origin: tuple[float,float,float]=(0.,0.,0.)
+    scale: float=1.05
+
+    def __post_init__(self):
+        import math
+        if (len(self.origin)!=3 or not all(math.isfinite(v) for v in self.origin)
+            or not math.isfinite(self.scale) or self.scale<=0):
+            raise ValueError("SURFACE_FRAME")
+
+    def to_iris(self,x):
+        return x*self.scale+x.new_tensor(self.origin)
+
+    def from_iris(self,x):
+        return (x-x.new_tensor(self.origin))/self.scale
+
+
+@dataclass
+class IrisSurfaceContext:
+    planes: Tensor
+    frame: SurfaceFrame
+    support_logits: Tensor
+    occupancy: Tensor
+    voxel_tokens: Tensor
+    voxel_xyz: Tensor
+    anchor_xyz: Tensor
+    anchor_h: Tensor
+    anchor_mass: Tensor
+
+
+class IrisSurfaceConditioner(nn.Module):
+    """Trainable *surface occupancy*, not inside/outside occupancy.
+    Evaluates the actual reference H240/SDF/semantic field. Open sheets may
+    occupy cells without enclosing a volume. Mesh extraction is unnecessary.
+    The support head is a new hypothesis, requiring its own native targets.
+    """
+    def __init__(self,field,voxel_vae,*,chunk=8192):
+        super().__init__()
+        self.field=field
+        self.voxel_vae=voxel_vae
+        self.chunk=chunk
+        self.support=nn.Sequential(nn.LayerNorm(245),nn.Linear(245,256),
+                                   nn.GELU(),nn.Linear(256,1))
+
+    def query(self,planes,frame,xyz):
+        return sample_reference_carrier_v1(planes,frame.to_iris(xyz)[None])[0]
+
+    def support_logits(self,planes,frame):
+        if planes.ndim!=5 or tuple(planes.shape[:3])!=(1,3,80):
+            raise ValueError("NATIVE_H240_CARRIER_REQUIRED")
+        from torch.utils.checkpoint import checkpoint
+        n=self.voxel_vae.resolution
+        xyz=grid_xyz(n,planes.device,planes.dtype)
+        def part(p,q):
+            a=self.field(p,frame.to_iris(q)[None])
+            return self.support(torch.cat((a["H"],a["field"][...,None],
+                                           a["semantic_logits"]),-1)).reshape(-1)
+        rows=[]
+        for q in xyz.split(self.chunk):
+            rows.append(checkpoint(part,planes,q,use_reentrant=False))
+        return torch.cat(rows).reshape(1,1,n,n,n)
+
+    def forward(self,planes,frame):
+        logits=self.support_logits(planes,frame)
+        occ=(logits>0).to(planes.dtype)
+        if not bool(occ.any()):
+            raise ValueError("IRIS_NO_SURFACE_SUPPORT")
+        mean,_=self.voxel_vae.encode(occ)
+        res=mean.shape[-1]
+        pos=grid_xyz(res,planes.device,planes.dtype)
+        h=self.query(planes,frame,pos)
+        active=F.max_pool3d(occ,kernel_size=4,stride=4).reshape(-1)>0
+        mass=F.avg_pool3d(logits.sigmoid(),kernel_size=4,stride=4).reshape(-1)
+        vox=torch.cat((mean[0].permute(1,2,3,0).reshape(len(pos),-1),h,mass[:,None]),-1)
+        return IrisSurfaceContext(planes,frame,logits,occ,vox,pos,
+                                  pos[active],h[active],mass[active][None])
+
+    def loss(self,planes,frame,native_occupancy):
+        logits=self.support_logits(planes,frame)
+        if native_occupancy.shape!=logits.shape or bool(((native_occupancy!=0)&(native_occupancy!=1)).any()):
+            raise ValueError("NATIVE_SURFACE_OCCUPANCY_TARGET")
+        return F.binary_cross_entropy_with_logits(logits,native_occupancy.to(logits))
+
+
+@dataclass
+class AxisContext:
+    scene_memory: Tensor
+    rig_latent: Tensor
+    rig_pos: Tensor
+    alignment: object
+    category_logits: Tensor
+
+
+@dataclass
+class RigContext:
+    sequence: AXISSequenceV6
+    logits: dict
+    rig_latent: Tensor
+    rig_pos: Tensor
+    bone_endpoints: Tensor
+    group_ids: Tensor
+
+
+class NativeAxisBridge(nn.Module):
+    """Reuse the actual existing body template, semantic label and AXIS
+    causal program. No second skeleton generator. Pre-mesh support anchors
+    replace legacy final-indexed mesh input; new projections are trainable.
+    """
+    def __init__(self,*,axis,body_aligner,semantic_aux,grounder,body_xyz_projection,
+                 rig_dim,tokens_per_joint):
+        super().__init__()
+        if any(v is None for v in (body_aligner,semantic_aux,grounder,body_xyz_projection)):
+            raise ValueError("NATIVE_AXIS_TEMPLATE_AND_AUX_REQUIRED")
+        self.axis=axis
+        self.body=body_aligner
+        self.semantic=semantic_aux
+        self.ground=grounder
+        self.body_xyz=body_xyz_projection
+        self.tokens_per_joint=tokens_per_joint
+        h=body_aligner.vertex_width
+        if body_aligner.hidden_width!=h or semantic_aux.vertex_width!=h:
+            raise ValueError("NATIVE_AXIS_WIDTH")
+        self.carrier_projection=nn.Sequential(nn.LayerNorm(240),nn.Linear(240,h))
+        self.scene_projection=nn.Linear(h,axis.config.scene_dim)
+        self.rig_projection=nn.Linear(h,rig_dim)
+        self.joint_projection=nn.Linear(axis.config.hidden_dim,rig_dim)
+
+    @classmethod
+    def from_existing(cls,model,*,rig_dim):
+        # Reuse architecture and any existing weights without sharing module
+        # ownership with the deprecated legacy model's optimizer.
+        return cls(axis=copy.deepcopy(model.axis),
+                   body_aligner=copy.deepcopy(model.humanoid_body_aligner),
+                   semantic_aux=copy.deepcopy(model.humanoid_semantic_auxiliary),
+                   grounder=copy.deepcopy(model.humanoid_label_aware_grounding),
+                   body_xyz_projection=copy.deepcopy(model.body_aligned_xyz_to_control),
+                   rig_dim=rig_dim,tokens_per_joint=model.cfg.skin_tokens_per_joint)
+
+    def prepare(self,ctx,*,requested_auxiliary_labels=None):
+        h=self.carrier_projection(ctx.anchor_h)[None]
+        xyz=ctx.anchor_xyz[None]
+        mass=ctx.anchor_mass
+        align=self.body(vertex_xyz=xyz,vertex_features=h,vertex_mass=mass)
+        aux=self.semantic(h,requested_auxiliary_labels=requested_auxiliary_labels,
+                          vertex_mass=mass)
+        ground=self.ground(mesh_h=h,aligned_body_h=align.body_joint_tokens,
+                 predicted_category_h=aux.category_context,category_mass=aux.category_mass,
+                 category_control_mask=aux.category_control_mask,vertex_mass=mass,
+                 body_parents=align.parents)
+        body=ground.body_tokens+self.body_xyz(align.aligned_joint_xyz)
+        active=aux.category_control_mask
+        cat=ground.category_tokens[:,active]
+        # Position of each semantic context is the predicted mass centroid,
+        # not a GT region coordinate or inferred mechanical attachment.
+        w=aux.vertex_logits.softmax(-1)[0,:,:-1]*mass[0,:,None]
+        centers=(w.T@xyz[0])/w.sum(0)[:,None].clamp_min(1.e-12)
+        memory=torch.cat((h,body,cat),1)
+        latent=self.rig_projection(torch.cat((body,cat),1)[0])
+        pos=torch.cat((align.aligned_joint_xyz[0],centers[active]),0)
+        return AxisContext(self.scene_projection(memory),latent,pos,align,aux.vertex_logits)
+
+    def _complete(self,ctx,sequence,logits):
+        xyz,parents=axis_joint_rest_from_sequence_v1(sequence,self.axis.config)
+        idx=torch.where(sequence.attention_mask[0].bool()&
+                        (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        # The program's joint-order is the explicit weight-column authority.
+        # Parent -> joint segments; root uses its own point at both ends.
+        # Teacher must independently qualify this convention before admission.
+        parent=torch.tensor([i if p<0 else p for i,p in enumerate(parents)],device=xyz.device)
+        endpoints=torch.stack((xyz[parent],xyz),1)
+        rig=torch.cat((ctx.rig_latent,self.joint_projection(logits["hidden"][0,idx])),0)
+        pos=torch.cat((ctx.rig_pos,xyz),0)
+        groups=axis_joint_group_ids_v1(sequence)
+        return RigContext(sequence,logits,rig,pos,endpoints,groups)
+
+    def teacher_forced(self,ctx,teacher):
+        conditioned=conditioned_axis_body_prefix_v1(teacher,
+                    aligned_body_joint_xyz=ctx.alignment.aligned_joint_xyz,
+                    template_parents=ctx.alignment.parents,config=self.axis.config)
+        return self._complete(ctx,conditioned,self.axis(ctx.scene_memory,conditioned))
+
+    @torch.no_grad()
+    def generate(self,ctx,*,max_steps,allowed_constraint_operators,
+                 allow_additional_joints=True,emit_mechanical_parts=True):
+        events=self.axis.generate_events(ctx.scene_memory,tokens_per_joint=self.tokens_per_joint,
+                  max_steps=max_steps,allowed_constraint_operators=allowed_constraint_operators,
+                  emit_mechanical_parts=emit_mechanical_parts,
+                  aligned_body_joint_xyz=ctx.alignment.aligned_joint_xyz,
+                  body_template_parents=ctx.alignment.parents,
+                  allow_additional_joints=allow_additional_joints)
+        if not events or events[-1].kind!=RigTokenKindV6.EOS:
+            raise ValueError("AXIS_INCOMPLETE_NATIVE_SURFACE_PROGRAM")
+        seq=AXISSequenceV6.from_events(events,device=ctx.scene_memory.device)
+        return self._complete(ctx,seq,self.axis(ctx.scene_memory,seq))
+
+
+class NativeSurfaceMechanics(nn.Module):
+    """Explicit candidate graph. This is not the old seeded mesh refinement.
+    Stage AE: native indexed source only in encoder and native targets.
+    Stage generation: image/IRIS -> fixed Sobol addresses -> explicit mesh.
+    Both use the same TESSA decoder and native point-bone MIRA field.
+    """
+    def __init__(self,*,field,axis_bridge,surface_cfg,skin_cfg,flow_cfg,image_dim,
+                 voxel_widths,voxel_resolution=64):
+        super().__init__()
+        if (surface_cfg.latent!=skin_cfg.surface_dim or surface_cfg.latent!=flow_cfg.latent
+            or skin_cfg.carrier_dim!=240
+            or axis_bridge.rig_projection.out_features!=skin_cfg.rig_dim):
+            raise ValueError("NATIVE_GRAPH_LATENT_ABI")
+        self.iris=IrisSurfaceConditioner(field,OccupancyVoxelVAE(voxel_widths,
+                                  resolution=voxel_resolution))
+        self.axis=axis_bridge
+        self.tessa=NativeSurfaceAutoencoder(surface_cfg,rig_dim=skin_cfg.rig_dim)
+        self.mira=NativePointBoneSkin(skin_cfg)
+        self.flow=SurfaceLatentFlow(flow_cfg,image_dim,249)
+
+    def condition(self,planes,frame,*,requested_auxiliary_labels=None):
+        context=self.iris(planes,frame)
+        axis=self.axis.prepare(context,requested_auxiliary_labels=requested_auxiliary_labels)
+        return context,axis
+
+    def _skin(self,ctx,rig,xyz,normals,identity,z,zpos,*,bone_endpoints=None,group_ids=None):
+        return self.mira(xyz=xyz,normals=normals,identity=identity,
+             carrier=self.iris.query(ctx.planes,ctx.frame,xyz),
+             surface_latent=z,surface_pos=zpos,
+             rig_latent=rig.rig_latent,rig_pos=rig.rig_pos,
+             bone_endpoints=rig.bone_endpoints if bone_endpoints is None else bone_endpoints,
+             bone_group_ids=rig.group_ids if group_ids is None else group_ids)
+
+    def native_skin_objective(self,ctx,rig,*,xyz,faces,z,weights,query_faces,barycentric,
+                              native_bone_endpoints,native_group_ids,
+                              deformation_transforms=None,posed_queries=None):
+        # The only lookup is exact source face/corner addressing. No student
+        # decoded positions, faces, BVH, nearest points or M* appear here.
+        q=native_surface_queries(vertices=xyz,faces=faces,latent=z,vertex_weights=weights,
+                                 face_indices=query_faces,barycentric=barycentric)
+        pred=self._skin(ctx,rig,q.xyz,q.normals,q.identity,z,xyz,
+                        bone_endpoints=native_bone_endpoints,group_ids=native_group_ids)
+        skin=soft_skin_loss(pred,q.weights)
+        result=dict(skin=skin,weights=pred.weights)
+        if (deformation_transforms is None)!=(posed_queries is None):
+            raise ValueError("PARTIAL_NATIVE_POSE_TEACHER")
+        if deformation_transforms is not None:
+            if (deformation_transforms.ndim!=4 or posed_queries.shape!=
+                (len(deformation_transforms),len(q.xyz),3)):
+                raise ValueError("NATIVE_POSE_QUERY_DOMAIN")
+            replay=torch.stack([linear_blend_deform(q.xyz,pred.weights,t)
+                                for t in deformation_transforms])
+            result["deformation"]=F.smooth_l1_loss(replay,posed_queries)
+            result["posed_queries"]=replay
+        return result
+
+    def native_autoencoder(self,ctx,rig,*,xyz,faces,samples,weights,query_faces,barycentric,
+                           native_bone_endpoints,native_group_ids,
+                           deformation_transforms=None,posed_queries=None):
+        z=self.tessa.encode(xyz,faces,samples)
+        # Independent objectives share the exact same latent tensor.
+        geometry=self.tessa.decode(z,rig.rig_latent)
+        result=vae_loss(self.tessa,geometry,xyz,faces)
+        skin=self.native_skin_objective(ctx,rig,xyz=xyz,faces=faces,z=z,weights=weights,
+                query_faces=query_faces,barycentric=barycentric,
+                native_bone_endpoints=native_bone_endpoints,native_group_ids=native_group_ids,
+                deformation_transforms=deformation_transforms,posed_queries=posed_queries)
+        # Deliberately return separate loss domains until the teacher and
+        # optimizer policy is signed. No hidden weighting/admission.
+        return dict(topology=result,skin=skin,latent=z,decoded=geometry)
+
+    def flow_objective(self,ctx,*,z,xyz,slot_count,image,image_xyz,max_cost_elements,generator=None):
+        # AE must be frozen for Stage-II latent targets, as in the reference.
+        if any(p.requires_grad for p in self.tessa.parameters()):
+            raise ValueError("FLOW_REQUIRES_FROZEN_AE")
+        if not len(z)<=slot_count<=int(len(z)*(1+self.flow.cfg.padding_ratio)):
+            raise ValueError("FLOW_PADDING_DOMAIN")
+        targets=exact_slot_targets(z.detach(),xyz,slot_count,max_cost_elements=max_cost_elements)
+        loss=self.flow.loss(targets,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
+                         voxel_xyz=ctx.voxel_xyz,generator=generator)
+        return dict(loss=loss,targets=targets)
+
+    @torch.no_grad()
+    def propose(self,planes,frame,*,image,image_xyz,slot_count,flow_steps,guidance,
+                axis_max_steps,allowed_constraint_operators,requested_auxiliary_labels=None,
+                generator=None):
+        if self.training:raise ValueError("NATIVE_PROPOSAL_REQUIRES_EVAL")
+        ctx,a=self.condition(planes,frame,requested_auxiliary_labels=requested_auxiliary_labels)
+        rig=self.axis.generate(a,max_steps=axis_max_steps,
+                               allowed_constraint_operators=allowed_constraint_operators)
+        g=self.flow.generate(slot_count,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
+                          voxel_xyz=ctx.voxel_xyz,steps=flow_steps,guidance=guidance,generator=generator)
+        z=g["latent"]
+        if len(z)<3:raise ValueError("NATIVE_FLOW_INSUFFICIENT_VERTICES")
+        decoded=self.tessa.decode(z,rig.rig_latent)
+        surf=assemble_surface(self.tessa,decoded)
+        if not len(surf["faces"]):raise ValueError("NATIVE_SURFACE_NO_FACES")
+        # Refuse to fabricate skin normals or fill missing face incidence.
+        xyz=surf["vertices"]
+        if bool((xyz.abs()>1.00001).any()):raise ValueError("NATIVE_SURFACE_FRAME_ESCAPE")
+        normals=indexed_vertex_normals(xyz,surf["faces"])
+        skin=self._skin(ctx,rig,xyz,normals,z,z,xyz)
+        field=self.iris.field(planes,frame.to_iris(xyz)[None])
+        return dict(surface=surf,slot_ids=g["slot_ids"],axis_sequence=rig.sequence,
+                    skin_weights=skin.weights,rgb=field["rgb"][0],semantic=field["semantic"][0],
+                    frame=frame,compiler_admission=False,training_admission=False,
+                    authority="NATIVE_SURFACE_MECHANICS_PROPOSAL")

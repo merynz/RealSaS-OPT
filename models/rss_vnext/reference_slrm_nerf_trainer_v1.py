@@ -37,6 +37,20 @@ def _sha(x):
     return isinstance(x,str) and len(x)==64 and all(c in "0123456789abcdef" for c in x)
 
 
+def native_render_tensor_sha256_v1(t):
+    """Preserve typed labels and masks; never coerce semantic IDs to floats."""
+    if not isinstance(t,Tensor):
+        raise ValueError("REFERENCE_NERF_TENSOR_REQUIRED")
+    if torch.is_floating_point(t):
+        return source_tensor_bytes_sha256_v2(t)
+    if t.dtype not in (torch.long,torch.bool):
+        raise ValueError("REFERENCE_NERF_TENSOR_DTYPE")
+    raw=t.detach().contiguous().cpu()
+    head=json.dumps({"shape":list(raw.shape),"dtype":str(raw.dtype)},
+                    sort_keys=True,separators=(",",":")).encode()
+    return sha256(head+b"\0"+raw.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()
+
+
 def reference_camera_rays_v1(c2w, intrinsics, size):
     """Pixel-center normalized intrinsics, Blender c2w, OpenCV lift convention."""
     if (c2w.ndim!=3 or c2w.shape[-2:]!=(4,4)
@@ -248,7 +262,7 @@ class NativeNeRFTrainerV1:
                       split="TRAIN",conditioning_key=b.conditioning_key)
         for k in ("source_asset_sha256","canonical_state_sha256","factory_actor_truth_sha256"):
             required[k]=conditioning[k]
-        required.update({k+"_sha256":source_tensor_bytes_sha256_v2(t) for k,t in tensors.items()})
+        required.update({k+"_sha256":native_render_tensor_sha256_v1(t) for k,t in tensors.items()})
         if self.branch=="HEAD":
             required["head_normalization_sha256"]=conditioning["head_normalization_sha256"]
         if (conditioning.get("dataset_manifest_sha256")!=self.manifest

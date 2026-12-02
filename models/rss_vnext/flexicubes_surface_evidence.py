@@ -242,6 +242,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
                 signed_query,coarse_resolution=reference_coarse_resolution,
                 resolution=resolution,device=scene_triplanes.device,
                 scene_dtype=scene_triplanes.dtype,query_chunk=self.field_query_chunk,
+                coarse_query_signed_field=lambda xyz: self.iris.query(scene_triplanes,xyz)["field"],
             )
         global_cube_ids=global_cube_ids.to(scene_triplanes.device)
         if global_cube_ids.numel() > 2_000_000:

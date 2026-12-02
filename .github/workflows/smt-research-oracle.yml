@@ -1,5 +1,10 @@
 name: SMT isolated research oracle
 on:
+  pull_request:
+    branches: ['busted/factory-mainline-closure-20261201']
+    paths:
+      - 'research/smt_oracle_v6.py'
+      - '.github/workflows/smt-research-oracle.yml'
   push:
     branches: ['research/smt-oracle-v6-20261202']
     paths:

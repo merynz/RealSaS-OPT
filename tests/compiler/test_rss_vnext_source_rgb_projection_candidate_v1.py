@@ -101,3 +101,31 @@ def test_missing_real_alpha_is_not_silently_promoted_to_rgb_surface_support():
         build_raw_source_rgb_image_plane_candidates_v1(
             source=changed, mesh=mesh,
         )
+
+
+def test_single_front_atlas_retains_only_one_measured_source():
+    from compiler.rss_vnext.workers.rss_vnext_source_rgb_projection_candidate_v1 import build_single_front_rgb_candidates_v1
+    from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
+        compile_rss_vnext_uv_texture_atlas_v1,reopen_rss_vnext_uv_texture_atlas_v1)
+    source,scene,receipt=_triangle_source_and_scene()
+    mesh,_,_=admit_raw_two_view_mesh_v1(source=source,scene=scene,receipt=receipt,scene_digest="c"*64)
+    raw,manifest=build_single_front_rgb_candidates_v1(original_file=source.original_files[0],mesh=mesh)
+    samples,opened=decode_raw_source_rgb_image_plane_candidates_v1(raw)
+    assert opened==manifest and len(manifest["view_summaries"])==1
+    assert manifest["sample_count"]>50 and set(samples["view_index_u8"])=={0}
+    atlas,meta=compile_rss_vnext_uv_texture_atlas_v1(mesh=mesh,source_rgb_candidates=raw)
+    a,opened=reopen_rss_vnext_uv_texture_atlas_v1(atlas)
+    assert meta["source_view_count"]==1 and opened==meta
+    assert a["texture_source_sample_mask_u8"][0].any()
+    assert not a["texture_source_sample_mask_u8"][1].any()
+    assert not a["source_view_conflict_u8"].any()
+
+
+def test_reference_generated_support_is_inferred_eroded_normal_mask():
+    from compiler.rss_vnext.workers.reference_slrm_generated_uv_bridge_v1 import generated_normal_support_v1
+    n=np.ones((6,3,8,8),dtype=np.float32)
+    n[:,:,2:6,2:6]=0.
+    mask=generated_normal_support_v1(n)
+    assert mask.shape==(6,1,8,8)
+    assert mask.sum()==24
+    assert mask[:,:,3:5,3:5].all()

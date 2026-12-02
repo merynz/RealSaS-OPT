@@ -17,6 +17,7 @@ from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
 from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 from .reference_slrm_field_v1 import sample_reference_carrier_v1
 from .native_fan_partition_v1 import partition_native_fans
+from .latent_domain_readout_v1 import LatentBanks, LatentDomainReadout
 from .native_bone_chain_domain_v1 import bone_chain_ids, chain_kl
 from .native_surface_stage_policy_v1 import stage2_parameter_groups
 from .native_surface_autoencoder_v1 import (
@@ -145,7 +146,7 @@ class NativeAxisBridge(nn.Module):
     replace legacy final-indexed mesh input; new projections are trainable.
     """
     def __init__(self,*,axis,body_aligner,semantic_aux,grounder,body_xyz_projection,
-                 rig_dim,tokens_per_joint):
+                 rig_dim,tokens_per_joint,generated_surface_readout=None):
         super().__init__()
         if any(v is None for v in (body_aligner,semantic_aux,grounder,body_xyz_projection)):
             raise ValueError("NATIVE_AXIS_TEMPLATE_AND_AUX_REQUIRED")
@@ -162,9 +163,18 @@ class NativeAxisBridge(nn.Module):
         self.scene_projection=nn.Linear(h,axis.config.scene_dim)
         self.rig_projection=nn.Linear(h,rig_dim)
         self.joint_projection=nn.Linear(axis.config.hidden_dim,rig_dim)
+        # Opt-in qualification of the existing AXIS bridge. No second
+        # articulation encoder; old checkpoint keys are unchanged by default.
+        if generated_surface_readout is not None:
+            if (not isinstance(generated_surface_readout,LatentDomainReadout)
+                or generated_surface_readout.query.in_features!=h
+                or generated_surface_readout.query.out_features!=h
+                or generated_surface_readout.articulation.in_features!=rig_dim):
+                raise ValueError("NATIVE_AXIS_SURFACE_READOUT_ABI")
+        self.generated_surface_readout=generated_surface_readout
 
     @classmethod
-    def from_existing(cls,model,*,rig_dim):
+    def from_existing(cls,model,*,rig_dim,generated_surface_readout=None):
         # Reuse architecture and any existing weights without sharing module
         # ownership with the deprecated legacy model's optimizer.
         return cls(axis=copy.deepcopy(model.axis),
@@ -172,10 +182,27 @@ class NativeAxisBridge(nn.Module):
                    semantic_aux=copy.deepcopy(model.humanoid_semantic_auxiliary),
                    grounder=copy.deepcopy(model.humanoid_label_aware_grounding),
                    body_xyz_projection=copy.deepcopy(model.body_aligned_xyz_to_control),
-                   rig_dim=rig_dim,tokens_per_joint=model.cfg.skin_tokens_per_joint)
+                   rig_dim=rig_dim,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+                   generated_surface_readout=generated_surface_readout)
 
     def prepare(self,ctx,*,requested_auxiliary_labels=None):
         h=self.carrier_projection(ctx.anchor_h)[None]
+        return self._prepare_features(ctx,h,requested_auxiliary_labels=requested_auxiliary_labels)
+
+    def refine_generated_surface(self,ctx,prior,surface_latent,*,requested_auxiliary_labels=None):
+        """One feed-forward refinement using the SAME body/category operators.
+        prior is the image-conditioned prepare() output, not a teacher rig.
+        No decoder, native skin weights, native slot assignment or Sobol xyz.
+        """
+        if self.generated_surface_readout is None:
+            raise ValueError("NATIVE_AXIS_SURFACE_READOUT_DISABLED")
+        h=self.carrier_projection(ctx.anchor_h)[None]
+        if surface_latent.ndim!=2 or not len(surface_latent):
+            raise ValueError("NATIVE_AXIS_GENERATED_SURFACE_DOMAIN")
+        h=self.generated_surface_readout(h,LatentBanks(surface_latent[None],prior.rig_latent[None]))
+        return self._prepare_features(ctx,h,requested_auxiliary_labels=requested_auxiliary_labels)
+
+    def _prepare_features(self,ctx,h,*,requested_auxiliary_labels):
         xyz=ctx.anchor_xyz[None]
         mass=ctx.anchor_mass
         align=self.body(vertex_xyz=xyz,vertex_features=h,vertex_mass=mass)
@@ -206,7 +233,11 @@ class NativeAxisBridge(nn.Module):
         # Teacher must independently qualify this convention before admission.
         parent=torch.tensor([i if p<0 else p for i,p in enumerate(parents)],device=xyz.device)
         endpoints=torch.stack((xyz[parent],xyz),1)
-        rig=torch.cat((ctx.rig_latent,self.joint_projection(logits["hidden"][0,idx])),0)
+        # Match the existing RSSvNextSkinCoupler causal address: predict
+        # the joint from the preceding state, not its own teacher embedding.
+        if len(idx)!=len(xyz) or bool((idx==0).any()) or not bool(sequence.attention_mask[0,idx-1].all()):
+            raise ValueError("NATIVE_AXIS_JOINT_PREDICTION_ADDRESS")
+        rig=torch.cat((ctx.rig_latent,self.joint_projection(logits["hidden"][0,idx-1])),0)
         pos=torch.cat((ctx.rig_pos,xyz),0)
         groups=axis_joint_group_ids_v1(sequence)
         chains=bone_chain_ids(parents,device=xyz.device)
@@ -252,11 +283,29 @@ class NativeSurfaceMechanics(nn.Module):
         self.tessa=NativeSurfaceAutoencoder(surface_cfg,rig_dim=skin_cfg.rig_dim)
         self.mira=NativePointBoneSkin(skin_cfg,reciprocal=reciprocal_skin)
         self.flow=SurfaceLatentFlow(flow_cfg,image_dim,249,rig_dim=skin_cfg.rig_dim)
+        if (self.axis.generated_surface_readout is not None
+            and self.axis.generated_surface_readout.surface.in_features!=flow_cfg.latent):
+            raise ValueError("NATIVE_GRAPH_SURFACE_READOUT_ABI")
 
     def condition(self,planes,frame,*,requested_auxiliary_labels=None):
         context=self.iris(planes,frame)
         axis=self.axis.prepare(context,requested_auxiliary_labels=requested_auxiliary_labels)
         return context,axis
+
+    def prepare_generated_axis(self,planes,frame,*,image,image_xyz,slot_count,flow_steps,guidance,
+                               requested_auxiliary_labels=None,generator=None):
+        """Qualification path: existing predicted prior -> pure-noise flow
+        -> existing AXIS refinement. Not a new optimizer or admission policy.
+        """
+        if self.axis.generated_surface_readout is None:
+            raise ValueError("NATIVE_AXIS_SURFACE_READOUT_DISABLED")
+        ctx,prior=self.condition(planes,frame,requested_auxiliary_labels=requested_auxiliary_labels)
+        g=self.flow.rollout(slot_count,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
+                            voxel_xyz=ctx.voxel_xyz,steps=flow_steps,guidance=guidance,
+                            rig=prior.rig_latent,rig_xyz=prior.rig_pos,generator=generator)
+        a=self.axis.refine_generated_surface(ctx,prior,g["latent"],
+                                             requested_auxiliary_labels=requested_auxiliary_labels)
+        return ctx,a,g
 
     def _skin(self,ctx,rig,xyz,normals,identity,z,zpos,*,bone_endpoints=None,group_ids=None,geodesic=None):
         ids=(rig.chain_ids if self.mira.reciprocal is not None else rig.group_ids) if group_ids is None else group_ids
@@ -445,12 +494,19 @@ class NativeSurfaceMechanics(nn.Module):
                 generator=None):
         if self.training or any(m.training for m in (self.flow,self.axis,self.tessa,self.mira,self.iris.voxel_vae.enc)):
             raise ValueError("NATIVE_PROPOSAL_REQUIRES_EVAL")
-        ctx,a=self.condition(planes,frame,requested_auxiliary_labels=requested_auxiliary_labels)
-        rig=self.axis.generate(a,max_steps=axis_max_steps,
-                               allowed_constraint_operators=allowed_constraint_operators)
-        g=self.flow.generate(slot_count,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
-                          voxel_xyz=ctx.voxel_xyz,steps=flow_steps,guidance=guidance,
-                          rig=a.rig_latent,rig_xyz=a.rig_pos,generator=generator)
+        if self.axis.generated_surface_readout is None:
+            ctx,a=self.condition(planes,frame,requested_auxiliary_labels=requested_auxiliary_labels)
+            rig=self.axis.generate(a,max_steps=axis_max_steps,
+                                   allowed_constraint_operators=allowed_constraint_operators)
+            g=self.flow.generate(slot_count,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
+                              voxel_xyz=ctx.voxel_xyz,steps=flow_steps,guidance=guidance,
+                              rig=a.rig_latent,rig_xyz=a.rig_pos,generator=generator)
+        else:
+            ctx,a,g=self.prepare_generated_axis(planes,frame,image=image,image_xyz=image_xyz,
+                           slot_count=slot_count,flow_steps=flow_steps,guidance=guidance,
+                           requested_auxiliary_labels=requested_auxiliary_labels,generator=generator)
+            rig=self.axis.generate(a,max_steps=axis_max_steps,
+                                   allowed_constraint_operators=allowed_constraint_operators)
         z=g["latent"]
         if len(z)<3:raise ValueError("NATIVE_FLOW_INSUFFICIENT_VERTICES")
         decoded=self.tessa.decode(z,rig.rig_latent)

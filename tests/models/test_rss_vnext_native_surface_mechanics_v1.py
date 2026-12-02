@@ -22,14 +22,14 @@ from models.rss_vnext.reference_slrm_field_v1 import ReferenceMeshFieldV1
 from models.rss_vnext.native_surface_autoencoder_v1 import (
     NativeSurfaceConfig, NativeSurfaceAutoencoder, SurfaceDecode,
     mesh_edges, fan_targets, assemble_surface, balanced_edge_loss, edge_logits,
-    vae_loss, log_sinkhorn,
+    vae_loss, log_sinkhorn, sample_native_surface,
 )
 from models.rss_vnext.native_surface_flow_v1 import (
     FlowConfig, SurfaceLatentFlow, OccupancyVoxelVAE, ScaffoldFlow,
-    exact_slot_targets, grid_xyz,
+    exact_slot_targets, grid_xyz, scalar_embed,
 )
 from models.rss_vnext.native_skin_query_v1 import (
-    SkinQueryConfig, native_surface_queries, linear_blend_deform,
+    SkinQueryConfig, NativePointBoneSkin, native_surface_queries, linear_blend_deform, native_geodesic_context,
 )
 from models.rss_vnext.native_surface_mechanics_v1 import (
     NativeSurfaceMechanics, NativeAxisBridge, SurfaceFrame,
@@ -260,3 +260,33 @@ def test_native_ae_and_flow_are_different_stages():
     f=model.flow_objective(ctx,**args,generator=torch.Generator().manual_seed(3))
     f["loss"].backward()
     assert model.flow.out[-1].weight.grad.abs().sum()>0
+
+
+def test_surface_sampler_and_finite_default_time_embedding():
+    xyz,faces,_=two_sheets()
+    samples=sample_native_surface(xyz,faces,count=128,edge_fraction=.25,
+                                  generator=torch.Generator().manual_seed(15))
+    assert samples.shape==(128,6)
+    torch.testing.assert_close(samples[:,3:],torch.tensor([[0.,0.,1.]]).expand(128,3))
+    assert torch.isfinite(scalar_embed(torch.tensor(.5),256)).all()
+
+
+def test_reciprocal_native_queries_and_components():
+    xyz,faces,_=two_sheets()
+    joints=torch.tensor([[0.,0.,0.],[0.,0.,.6]])
+    ctx=native_geodesic_context(xyz,faces,joints,(-1,0),
+                 query_faces=torch.tensor([0,1]),barycentric=torch.full((2,3),1/3))
+    assert ctx["bone_geodesic"].shape==(2,2)
+    assert len(torch.unique(ctx["component_ids"]))==2
+    model=NativePointBoneSkin(SkinQueryConfig(width=32,context_width=24,heads=4,
+          layers=1,point_embed_dim=24,rig_dim=16),reciprocal=True)
+    q=torch.randn(2,32,requires_grad=True)
+    result=model(xyz=xyz[::3],normals=torch.tensor([[0.,0.,1.]]).repeat(2,1),
+        identity=q,carrier=torch.randn(2,240),surface_latent=torch.randn(6,32),
+        surface_pos=xyz,rig_latent=torch.randn(2,16),rig_pos=joints,
+        bone_endpoints=torch.stack((joints[[0,0]],joints),1),
+        bone_group_ids=torch.tensor([0,1]),**ctx)
+    assert len(model.reciprocal.coarse)==4 and len(model.reciprocal.fine)==8
+    torch.testing.assert_close(result.weights.sum(-1),torch.ones(2))
+    (-result.weights.diag().log().mean()).backward()
+    assert q.grad is not None and q.grad.abs().sum()>0

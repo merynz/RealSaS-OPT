@@ -297,6 +297,33 @@ def extract_reference_dense_mesh_v1(field: ReferenceMeshFieldV1, planes, extract
                 grid_xyz=xyz,cube_parameters=raw,carrier=field(planes,vertices[None])["H"])
 
 
+def reference_grid_signed_query_v1(field,planes,xyz,grid,level):
+    """Released isolated cloth/hair halo on the actual extraction lattice."""
+    p=field(planes,xyz)
+    if level in (0,1,2):
+        return reference_semantic_signed_v1(p["field"],p["semantic"],level)
+    if type(level) is not int or level not in (3,4):
+        raise ValueError("REFERENCE_FIELD_EXTRACTION_LEVEL")
+    role=3 if level==3 else 0
+    indices=torch.round((xyz/xyz.new_tensor(grid.extent)+.5)*xyz.new_tensor(grid.cells)).long()
+    limits=indices.new_tensor(grid.cells)
+    if bool(((indices<0)|(indices>limits)).any()):
+        raise ValueError("REFERENCE_FIELD_HALO_GRID_DOMAIN")
+    halo=p["semantic"].argmax(-1)==role
+    for axis in range(3):
+        for step in (-1,1):
+            shifted=indices.clone()
+            shifted[...,axis]+=step
+            valid=((shifted>=0)&(shifted<=limits)).all(-1)
+            shifted=torch.minimum(torch.maximum(shifted,torch.zeros_like(shifted)),limits)
+            pos=(torch.round(shifted.float()/limits.float()*1e5)/1e5-.5)*xyz.new_tensor(grid.extent)
+            q=field(planes,pos)["semantic"].argmax(-1)==role
+            halo=halo|(valid&q)
+    excluded=[i for i in range(4) if i!=role]
+    clipped=torch.maximum(p["field"],p["semantic"][...,excluded].amax(-1)-p["semantic"][...,role])
+    return torch.where(halo,p["field"],clipped)
+
+
 @torch.no_grad()
 def extract_reference_proposal_mesh_v1(field: ReferenceMeshFieldV1, planes, extractor, *,
     coarse_cells, grid: ReferenceGridV1=ReferenceGridV1(HIGHRES_BODY_CELLS),
@@ -321,8 +348,7 @@ def extract_reference_proposal_mesh_v1(field: ReferenceMeshFieldV1, planes, extr
     def coarse_query(x):
         return field(planes,metric(x))["field"]
     def fine_query(x):
-        p=field(planes,metric(x))
-        return reference_semantic_signed_v1(p["field"],p["semantic"],level)
+        return reference_grid_signed_query_v1(field,planes,metric(x),grid,level)
     negative,observed,global_cubes=scan_reference_proposal_v1(
         fine_query,coarse_resolution=coarse_cells,resolution=grid.cells,
         device=planes.device,scene_dtype=torch.float32,query_chunk=query_chunk,
@@ -335,7 +361,7 @@ def extract_reference_proposal_mesh_v1(field: ReferenceMeshFieldV1, planes, extr
     fs,ds=[],[]
     for part in xyz.split(query_chunk):
         p=field(planes,part[None])
-        fs.append(reference_semantic_signed_v1(p["field"],p["semantic"],level)[0])
+        fs.append(reference_grid_signed_query_v1(field,planes,part[None],grid,level)[0])
         ds.append(p["deformation_raw"][0])
     f=torch.cat(fs).float()
     delta=torch.cat(ds).float()

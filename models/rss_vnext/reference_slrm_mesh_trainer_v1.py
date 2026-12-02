@@ -12,7 +12,7 @@ import torch.nn.functional as F
 
 from .reference_slrm_field_v1 import (
     ReferenceMeshFieldV1, ReferenceGridV1, extract_reference_dense_mesh_v1,
-    reference_semantic_signed_v1,
+    ROLE_ORDER,
 )
 from .reference_slrm_nerf_trainer_v1 import (
     NativeNeRFBatchV1, NativeNeRFTrainerV1, SCHEMA as NERF_SCHEMA,
@@ -126,7 +126,7 @@ def render_native_mesh_v1(field,planes,mesh,c2w,intrinsics,size,*,query_chunk=16
 @dataclass(frozen=True)
 class NativeMeshConfigV1:
     grid: ReferenceGridV1
-    hole_levels: tuple[int,...]
+    hole_role_sets: tuple[tuple[str,...],...]
     weight_l2: float=0.
     phase:int=3
     size:int=512
@@ -136,8 +136,10 @@ class NativeMeshConfigV1:
         self.grid.validate()
         if (self.phase!=3 or self.size!=512 or self.learning_rate!=4e-5
             or self.trainability!=TRAINABILITY or self.weight_l2 not in (0.,.1)
-            or type(self.hole_levels) is not tuple or len(set(self.hole_levels))!=len(self.hole_levels)
-            or any(type(k) is not int or k not in (0,1,2) for k in self.hole_levels)):
+            or type(self.hole_role_sets) is not tuple
+            or any(type(k) is not tuple or not k or len(k)>=len(ROLE_ORDER)
+                   or k!=tuple(r for r in ROLE_ORDER if r in k) for k in self.hole_role_sets)
+            or len(set(self.hole_role_sets))!=len(self.hole_role_sets)):
             raise ValueError("REFERENCE_MESH_CONFIG")
         return self
 
@@ -174,6 +176,10 @@ class NativeMeshTrainerV1(NativeNeRFTrainerV1):
         self.conditioning=copy.deepcopy(dict(conditioning_registry))
         self.sources=copy.deepcopy(dict(source_registry))
         self.extractor=extractor
+        from models.iris.vnext.flexicubes_v1 import PinnedFlexiCubesV1
+        if (not isinstance(extractor,PinnedFlexiCubesV1) or extractor.device!=self.device
+            or extractor.weight_scale!=.5):
+            raise ValueError("REFERENCE_MESH_EXTRACTOR_POLICY")
         self.model.train()
         prior=torch.load(stage2_checkpoint,map_location=self.device,weights_only=True)
         identity=prior.get("identity",{})
@@ -190,7 +196,9 @@ class NativeMeshTrainerV1(NativeNeRFTrainerV1):
             representation=model.representation.branch_identity(),manifest=self.manifest,
             conditioning=digest_json(self.conditioning),sources=digest_json(self.sources),
             stage2_checkpoint_sha256=file_sha256(stage2_checkpoint),
-            lpips=lpips_identity_sha256,transfer=TRANSFER,raster=RASTER_POLICY)
+            lpips=lpips_identity_sha256,transfer=TRANSFER,raster=RASTER_POLICY,
+            raster_backend=stage3_default_raster_backend_v1(self.device).__name__,
+            extractor_identity=extractor.identity,optimizer_policy="CANDIDATE_ADAMW_FIXED_LR_V1")
         self.identity_sha256=digest_json(self.identity)
         for n,p in model.named_parameters():
             p.requires_grad_(n.startswith("field.") or
@@ -225,7 +233,8 @@ class NativeMeshTrainerV1(NativeNeRFTrainerV1):
         required.update({k+"_sha256":native_render_tensor_sha256_v1(t) for k,t in tensors.items()})
         if any(source.get(k)!=v for k,v in required.items()):
             raise ValueError("REFERENCE_MESH_TEACHER_RECEIPT")
-        if b.level in self.cfg.hole_levels and source.get("reference_hole_role_set_independently_qualified") is not True:
+        if self.cfg.hole_role_sets and (source.get("reference_hole_role_set_independently_qualified") is not True
+            or source.get("reference_hole_role_sets")!=[list(k) for k in self.cfg.hole_role_sets]):
             raise ValueError("REFERENCE_MESH_HOLE_POLICY_HOLD")
 
     def objective(self,b):
@@ -248,7 +257,20 @@ class NativeMeshTrainerV1(NativeNeRFTrainerV1):
         parts["depth"]=dloss
         parts["deviation"]=mesh["regularizer"].float().mean()
         parts["cube_weight_l2"]=mesh["cube_parameters"].float().square().mean()
-        parts["hole"]=signed_hole_loss_v1(mesh["field"].reshape(1,*[n+1 for n in self.cfg.grid.cells])) if b.level in self.cfg.hole_levels else mesh["field"].sum()*0.
+        # P' is an explicit subset independent of the rendered cumulative P.
+        parts["hole"]=mesh["field"].sum()*0.
+        for roles in self.cfg.hole_role_sets:
+            from torch.utils.checkpoint import checkpoint
+            keep=[i for i,r in enumerate(ROLE_ORDER) if r in roles]
+            excluded=[i for i,r in enumerate(ROLE_ORDER) if r not in roles]
+            def query(pl,xyz,keep_ids=keep,drop_ids=excluded):
+                q=self.model.field(pl,xyz)
+                return torch.maximum(q["field"],q["semantic"][...,drop_ids].amax(-1)-
+                                     q["semantic"][...,keep_ids].amax(-1))
+            chunks=[checkpoint(query,planes,x[None],use_reentrant=False)
+                    for x in mesh["grid_xyz"].split(16384)]
+            equiv=torch.cat(chunks,1).reshape(1,*[n+1 for n in self.cfg.grid.cells])
+            parts["hole"]=parts["hole"]+signed_hole_loss_v1(equiv)
         parts["total"]=parts["total"]+.2*nloss+.5*dloss+.5*parts["deviation"]+self.cfg.weight_l2*parts["cube_weight_l2"]+1e-4*parts["hole"]
         return parts
 

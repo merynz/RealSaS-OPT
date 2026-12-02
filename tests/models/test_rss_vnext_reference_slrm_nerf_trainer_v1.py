@@ -4,7 +4,7 @@ from torch import nn
 from models.rss_vnext.reference_slrm_nerf_trainer_v1 import (
     reference_camera_rays_v1, reference_nerf_losses_v1, NativeNeRFBatchV1,
     NativeNeRFModelV1, NativeNeRFTrainerV1, NativeNeRFConfigV1,
-    PHASE2_CONTINUE, RENDER_SCHEMA, AUTHORITY,
+    PHASE2_CONTINUE, RENDER_SCHEMA, AUTHORITY, native_render_tensor_sha256_v1,
 )
 from models.rss_vnext.reference_slrm_representation_v1 import (
     NativeSLRMRepresentationV1,PAPER_STAGE1,PROFILE,
@@ -106,7 +106,7 @@ def batch_and_registries(phase):
         reference_camera_convention="BLENDER_C2W_NORMALIZED_INTRINSICS",
         dataset_manifest_sha256=sha,split="TRAIN",conditioning_key="actor",
         reference_frame_sha256=sha,source_layer_render_recipe_sha256=sha)
-    source.update({name+"_sha256":digest(value) for name,value in tensors.items()})
+    source.update({name+"_sha256":native_render_tensor_sha256_v1(value) for name,value in tensors.items()})
     b=NativeNeRFBatchV1(rgb,cam,"actor",sha,"render",level,**tensors)
     return b,{"actor":conditioning},{"render":source}
 

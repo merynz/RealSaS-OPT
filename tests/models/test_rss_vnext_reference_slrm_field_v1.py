@@ -83,7 +83,7 @@ def test_native_isolated_halo_matches_dense_reference():
     class Field:
         def __call__(self,planes,x):
             role=(x.abs().amax(-1)<.01)
-            logits=x.new_zeros(*x.shape[:-1],4)
+            logits=x.new_zeros((*x.shape[:-1],4))
             logits[...,2]=4.
             logits[...,3]=role.float()*8.
             return dict(field=x.new_full(x.shape[:-1],-.4),semantic=logits.softmax(-1),logits=logits)

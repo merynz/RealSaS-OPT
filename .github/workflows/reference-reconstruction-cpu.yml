@@ -1,0 +1,31 @@
+name: Reference reconstruction CPU regression
+on:
+  push:
+    branches:
+      - busted/factory-mainline-closure-20261201
+    paths:
+      - '.github/workflows/reference-reconstruction-cpu.yml'
+      - 'models/rss_vnext/reference_slrm_representation_v1.py'
+      - 'models/rss_vnext/reference_signed_geometry_v1.py'
+      - 'models/rss_vnext/realsas_native_stage_b_reference_v1.py'
+      - 'tests/models/test_rss_vnext_reference_slrm_representation_v1.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  reference-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: CPU fixture dependencies
+        run: |
+          python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install pytest numpy scipy trimesh rtree safetensors einops pyyaml pillow
+      - name: Reference regression fixtures (not GPU or checkpoint qualification)
+        run: |
+          python -m pytest -q tests/models/test_rss_vnext_reference_slrm_representation_v1.py tests/models/test_rss_vnext_reference_signed_geometry_v1.py tests/models/test_rss_vnext_native_stage_b_reference_v1.py

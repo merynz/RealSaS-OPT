@@ -1,0 +1,30 @@
+name: SMT isolated research oracle
+on:
+  push:
+    branches: ['research/smt-oracle-v6-20261202']
+    paths:
+      - 'research/smt_oracle_v6.py'
+      - '.github/workflows/smt-research-oracle.yml'
+permissions:
+  contents: read
+concurrency:
+  group: smt-oracle-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact public MIT upstream
+        run: |
+          git clone https://github.com/hbaktash/subgrid-marching.git /tmp/smt
+          git -C /tmp/smt checkout 5adb254491eccefcf8442d8619111e372f99030c
+          test "$(git -C /tmp/smt rev-parse HEAD)" = 5adb254491eccefcf8442d8619111e372f99030c
+          test "$(git -C /tmp/smt hash-object standalone/python/subgrid_mt.py)" = efed5deda28a6c97616829b050d695ba0d3e36d0
+      - name: Run native Python reference
+        run: python research/smt_oracle_v6.py /tmp/smt/standalone/python
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smt-oracle-results
+          path: smt_oracle_results.json

@@ -7,9 +7,10 @@ full-volume cube address; its dual vertices, crossing edges, QEF and triangle
 weights already operate on the supplied indexed cube set. This adapter
 replaces only that lookup with an indexed global-address equivalent.
 
-Nonzero inactive cubes are not fabricated. The caller MUST supply the
-exhaustive set of active sign-changing fine-grid cubes; coarse-only guesses
-are not accepted as coverage proof. Training gradients remain inside the
+Nonzero inactive cubes are not fabricated. The default caller MUST supply the
+exhaustive set of active sign-changing fine-grid cubes. An explicit research
+proposal route instead admits only fully sampled cells and does not certify
+complete coverage. Training gradients remain inside the
 original Apache-2.0 FlexiCubes implementation and the same IRIS H(x).
 """
 from dataclasses import dataclass
@@ -231,9 +232,11 @@ class PinnedSparseFlexiCubesV1:
         raw_parameters: Tensor,
         global_cube_ids: Tensor,
         global_vertex_ids: Tensor,
-        exhaustive_negative_grid: Tensor,
+        exhaustive_negative_grid: Tensor | None,
         resolution: tuple[int,int,int],
         training: bool,
+        proposal_negative_grid: Tensor | None = None,
+        proposal_observed_grid: Tensor | None = None,
     ) -> tuple[Tensor,Tensor,Tensor]:
         nx,ny,nz=_resolution_v1(resolution)
         n=vertices_iris.shape[0]
@@ -263,9 +266,23 @@ class PinnedSparseFlexiCubesV1:
         # Fail closed on omitted crossing cells AND on forged local shared
         # vertex addresses. The exhaustive sign bitfield may remain on CPU;
         # only the compact selected global IDs need to be transferred.
-        expected_cubes=exhaustive_surface_cube_ids_v1(
-            exhaustive_negative_grid,resolution=resolution,
-        ).to(global_cube_ids.device)
+        if proposal_observed_grid is None:
+            if exhaustive_negative_grid is None or proposal_negative_grid is not None:
+                raise ValueError("RSS_VNEXT_SPARSE_FC_EXHAUSTIVE_REQUIRED")
+            sign_grid=exhaustive_negative_grid
+            expected_cubes=exhaustive_surface_cube_ids_v1(
+                sign_grid,resolution=resolution,
+            ).to(global_cube_ids.device)
+        else:
+            # Separate research ABI. Never reinterpret a partial sign scan as
+            # the existing exhaustive certificate.
+            if exhaustive_negative_grid is not None or proposal_negative_grid is None or training:
+                raise ValueError("RSS_VNEXT_SPARSE_FC_PROPOSAL_POLICY")
+            from models.rss_vnext.reference_signed_geometry_v1 import proposal_surface_cube_ids_v1
+            sign_grid=proposal_negative_grid
+            expected_cubes=proposal_surface_cube_ids_v1(
+                sign_grid,proposal_observed_grid,resolution=resolution,
+            ).to(global_cube_ids.device)
         vertex_ids,local_cubes,_=compact_active_grid_v1(
             global_cube_ids,resolution,
         )
@@ -275,8 +292,8 @@ class PinnedSparseFlexiCubesV1:
             or not torch.equal(local_cubes,cubes)
             or not torch.equal(
                 field.detach()<0,
-                exhaustive_negative_grid.reshape(-1)[
-                    global_vertex_ids.to(exhaustive_negative_grid.device)
+                sign_grid.reshape(-1)[
+                    global_vertex_ids.to(sign_grid.device)
                 ].to(field.device)
             )
         ):

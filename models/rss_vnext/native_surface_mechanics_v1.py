@@ -271,7 +271,8 @@ class NativeSurfaceMechanics(nn.Module):
     Both use the same TESSA decoder and native point-bone MIRA field.
     """
     def __init__(self,*,field,axis_bridge,surface_cfg,skin_cfg,flow_cfg,image_dim,
-                 voxel_widths,voxel_resolution=64,reciprocal_skin=False):
+                 voxel_widths,voxel_resolution=64,reciprocal_skin=False,
+                 surface_geodesic_policy="VERTEX_EDGE_V1"):
         super().__init__()
         if (surface_cfg.latent!=skin_cfg.surface_dim or surface_cfg.latent!=flow_cfg.latent
             or skin_cfg.carrier_dim!=240
@@ -281,6 +282,11 @@ class NativeSurfaceMechanics(nn.Module):
                                   resolution=voxel_resolution))
         self.axis=axis_bridge
         self.tessa=NativeSurfaceAutoencoder(surface_cfg,rig_dim=skin_cfg.rig_dim)
+        if surface_geodesic_policy not in ("VERTEX_EDGE_V1","TRIANGLE_STEINER_V2"):
+            raise ValueError("RSS_VNEXT_SURFACE_GEODESIC_POLICY_INVALID")
+        if surface_geodesic_policy!="VERTEX_EDGE_V1" and not reciprocal_skin:
+            raise ValueError("NATIVE_GEODESIC_REQUIRES_RECIPROCAL_SKIN")
+        self.surface_geodesic_policy=surface_geodesic_policy
         self.mira=NativePointBoneSkin(skin_cfg,reciprocal=reciprocal_skin)
         self.flow=SurfaceLatentFlow(flow_cfg,image_dim,249,rig_dim=skin_cfg.rig_dim)
         if (self.axis.generated_surface_readout is not None
@@ -336,6 +342,7 @@ class NativeSurfaceMechanics(nn.Module):
             # native geodesic cue. Its physical qualification is separate.
             gx,gf,source_vertex=(xyz,faces,None) if native_graph is None else native_graph
             geo=native_geodesic_context(gx,gf,native_bone_endpoints[:,1],native_parents,
+                                        policy=self.surface_geodesic_policy,
                                         query_faces=query_faces,barycentric=barycentric)
         pred=self._skin(ctx,rig,q.xyz,q.normals,q.identity,z,xyz,
                         bone_endpoints=native_bone_endpoints,group_ids=skin_groups,geodesic=geo)
@@ -353,7 +360,7 @@ class NativeSurfaceMechanics(nn.Module):
         vertex_geo=None
         if self.mira.reciprocal is not None:
             vertex_geo=native_geodesic_context(gx,gf,native_bone_endpoints[:,1],
-                                              native_parents)
+                                              native_parents,policy=self.surface_geodesic_policy)
             if source_vertex is not None:
                 # Distances and component IDs retain source graph
                 # identity. Area mass is recomputed on the actual fan
@@ -519,7 +526,8 @@ class NativeSurfaceMechanics(nn.Module):
         geo=None
         if self.mira.reciprocal is not None:
             joint_xyz,parents=axis_joint_rest_from_sequence_v1(rig.sequence,self.axis.axis.config)
-            geo=native_geodesic_context(xyz,surf['faces'],joint_xyz,parents)
+            geo=native_geodesic_context(xyz,surf['faces'],joint_xyz,parents,
+                                        policy=self.surface_geodesic_policy)
         skin=self._skin(ctx,rig,xyz,normals,z,z,xyz,geodesic=geo)
         field=self.iris.field(planes,frame.to_iris(xyz)[None])
         return dict(surface=surf,slot_ids=g["slot_ids"],axis_sequence=rig.sequence,

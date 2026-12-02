@@ -287,3 +287,63 @@ def extract_reference_dense_mesh_v1(field: ReferenceMeshFieldV1, planes, extract
                 field=f,cubes=cubes,raw_parameters=raw,resolution=grid.cells,training=training)
     return dict(xyz=vertices,faces=faces,regularizer=l_dev,field=f,
                 grid_xyz=xyz,cube_parameters=raw,carrier=field(planes,vertices[None])["H"])
+
+
+@torch.no_grad()
+def extract_reference_proposal_mesh_v1(field: ReferenceMeshFieldV1, planes, extractor, *,
+    coarse_cells, grid: ReferenceGridV1=ReferenceGridV1(HIGHRES_BODY_CELLS),
+    level=0, query_chunk=16384):
+    """Paper proposal with reference metric grid and pinned sparse FlexiCubes.
+
+    Independent of the legacy [-1,1] geometry ABI. Never an exhaustive proof.
+    """
+    from models.iris.vnext.flexicubes_v1 import PinnedFlexiCubesV1
+    from .experts.iris.vnext.flexicubes_sparse_v1 import (
+        compact_active_grid_v1, PinnedSparseFlexiCubesV1,
+    )
+    from .reference_signed_geometry_v1 import scan_reference_proposal_v1
+    from hashlib import sha256
+    grid.validate()
+    if (not isinstance(extractor,PinnedFlexiCubesV1) or extractor.weight_scale!=FC_WEIGHT_SCALE
+        or extractor.device!=planes.device or planes.shape[0]!=1):
+        raise ValueError("REFERENCE_MESH_PINNED_FC_SCALE")
+    def metric(normalized):
+        unit=torch.round((normalized.float()+1)*.5*1e5)/1e5-.5
+        return unit*unit.new_tensor(grid.extent)
+    def coarse_query(x):
+        return field(planes,metric(x))["field"]
+    def fine_query(x):
+        p=field(planes,metric(x))
+        return reference_semantic_signed_v1(p["field"],p["semantic"],level)
+    negative,observed,global_cubes=scan_reference_proposal_v1(
+        fine_query,coarse_resolution=coarse_cells,resolution=grid.cells,
+        device=planes.device,scene_dtype=torch.float32,query_chunk=query_chunk,
+        coarse_query_signed_field=coarse_query)
+    global_cubes=global_cubes.to(planes.device)
+    if len(global_cubes)>2_000_000:
+        raise ValueError("REFERENCE_MESH_PROPOSAL_BUDGET")
+    ids,cubes,_=compact_active_grid_v1(global_cubes,grid.cells)
+    xyz=grid.xyz(ids)
+    fs,ds=[],[]
+    for part in xyz.split(query_chunk):
+        p=field(planes,part[None])
+        fs.append(reference_semantic_signed_v1(p["field"],p["semantic"],level)[0])
+        ds.append(p["deformation_raw"][0])
+    f=torch.cat(fs).float()
+    delta=torch.cat(ds).float()
+    params=[]
+    for part in cubes.split(2048):
+        h=sample_reference_carrier_v1(planes,xyz[part.flatten()][None])
+        params.append(field.cube_parameters(h.reshape(1,len(part),8,240))[0])
+    raw=torch.cat(params).float()
+    vertices,faces,reg=PinnedSparseFlexiCubesV1(extractor).extract(
+        vertices_iris=grid.deform(xyz,delta),field=f,cubes=cubes,
+        raw_parameters=raw,global_cube_ids=global_cubes,global_vertex_ids=ids,
+        exhaustive_negative_grid=None,proposal_negative_grid=negative,
+        proposal_observed_grid=observed,resolution=grid.cells,training=False)
+    return dict(xyz=vertices,faces=faces,regularizer=reg,field=f,grid_xyz=xyz,
+                cube_parameters=raw,global_vertex_ids=ids,global_cube_ids=global_cubes,
+                proposal_evaluated_vertices=int(observed.sum()),
+                proposal_observed_sign_sha256=sha256(observed.numpy().tobytes()+
+                                                   negative.numpy().tobytes()).hexdigest(),
+                authority="UNQUALIFIED_REFERENCE_PROPOSAL_MESH")

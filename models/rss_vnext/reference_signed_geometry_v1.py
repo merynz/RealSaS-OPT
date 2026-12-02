@@ -123,7 +123,8 @@ def proposal_surface_cube_ids_v1(negative: Tensor, observed: Tensor, *,
 
 @torch.no_grad()
 def scan_reference_proposal_v1(query_signed_field, *, coarse_resolution,
-                                resolution, device, scene_dtype, query_chunk):
+                                resolution, device, scene_dtype, query_chunk,
+                                coarse_query_signed_field=None):
     """Paper Eq.4/5 evaluation on selected vertices only; explicit unknown mask."""
     from .sparse_layer_sign_scan_v1 import (
         qualify_sparse_resolution_v1, global_grid_xyz_v1,
@@ -134,7 +135,8 @@ def scan_reference_proposal_v1(query_signed_field, *, coarse_resolution,
     if any(a >= b for a,b in zip(coarse_resolution,resolution)):
         raise ValueError("REFERENCE_PROPOSAL_COARSE_RESOLUTION")
     coarse_neg = scan_exhaustive_signed_grid_v1(
-        query_signed_field, resolution=coarse_resolution, device=device,
+        query_signed_field if coarse_query_signed_field is None else coarse_query_signed_field,
+        resolution=coarse_resolution, device=device,
         scene_dtype=scene_dtype, query_chunk=query_chunk)
     coarse_sign = 1.-2.*coarse_neg.float()
     observed = coarse_to_fine_proposal_v1(

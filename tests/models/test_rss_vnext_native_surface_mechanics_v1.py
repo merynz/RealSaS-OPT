@@ -28,8 +28,9 @@ from models.rss_vnext.native_surface_flow_v1 import (
     FlowConfig, SurfaceLatentFlow, OccupancyVoxelVAE, ScaffoldFlow,
     exact_slot_targets, grid_xyz, scalar_embed,
 )
+from models.rss_vnext.native_fan_partition_v1 import partition_native_fans
 from models.rss_vnext.native_skin_query_v1 import (
-    SkinQueryConfig, NativePointBoneSkin, native_surface_queries, linear_blend_deform, native_geodesic_context,
+    SkinQueryConfig, NativePointBoneSkin, native_surface_queries, linear_blend_deform, native_geodesic_context, indexed_triangle_pose_replay,
 )
 from models.rss_vnext.native_surface_mechanics_v1 import (
     NativeSurfaceMechanics, NativeAxisBridge, SurfaceFrame,
@@ -290,3 +291,52 @@ def test_reciprocal_native_queries_and_components():
     torch.testing.assert_close(result.weights.sum(-1),torch.ones(2))
     (-result.weights.diag().log().mean()).backward()
     assert q.grad is not None and q.grad.abs().sum()>0
+
+
+def test_native_fan_split_preserves_face_corner_authority():
+    f=torch.tensor([[0,1,2],[0,3,4]])
+    result=partition_native_fans(f.numpy(),5)
+    nf=torch.as_tensor(result["faces"])
+    source=torch.as_tensor(result["source_vertex"])
+    assert result["split_count"]==1
+    assert len(source)==6
+    assert torch.equal(source[nf],f)
+    fan_targets(nf,len(source))
+    xyz=torch.randn(5,3)
+    w=torch.softmax(torch.randn(5,3),-1)
+    pose=torch.randn(7,5,3)
+    torch.testing.assert_close(xyz[source][nf],xyz[f],rtol=0,atol=0)
+    torch.testing.assert_close(w[source][nf],w[f],rtol=0,atol=0)
+    torch.testing.assert_close(pose[:,source][:,nf],pose[:,f],rtol=0,atol=0)
+
+
+def test_indexed_pose_replay_not_point_lbs():
+    x=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    weights=torch.tensor([[1.,0.],[0.,1.],[1.,0.]],requires_grad=True)
+    f=torch.tensor([[0,1,2]])
+    bary=torch.full((1,3),1/3)
+    t=torch.eye(4).repeat(1,2,1,1)
+    t[0,1,:2,:2]=torch.tensor([[0.,-1.],[1.,0.]])
+    expected=(linear_blend_deform(x,weights,t[0])[f]*bary[...,None]).sum(1)
+    out=indexed_triangle_pose_replay(x,weights,t,f,bary)
+    torch.testing.assert_close(out[0],expected)
+    point=x[f].mean(1)
+    naive=linear_blend_deform(point,weights[f].mean(1),t[0])
+    assert (naive-expected).abs().max()>.1
+    out.square().sum().backward()
+    assert weights.grad is not None and weights.grad.abs().sum()>0
+
+
+def test_native_mechanics_breaks_geometric_encoder_symmetry():
+    torch.manual_seed(42)
+    model,seq=make_graph()
+    ctx,ac=model.condition(torch.randn(1,3,80,4,4),SurfaceFrame())
+    rig=model.axis.teacher_forced(ac,seq)
+    xyz,faces,samples=two_sheets()
+    base=model.tessa.encode(xyz,faces,samples)
+    torch.testing.assert_close(base[:3],base[3:],atol=1.e-5,rtol=1.e-5)
+    weights=torch.tensor([[1.,0.]]*3+[[0.,1.]]*3)
+    z=model.encode_mechanical_native(rig,xyz=xyz,faces=faces,samples=samples,weights=weights)
+    assert (z[:3]-z[3:]).abs().max()>1.e-4
+    z.square().mean().backward()
+    assert model.tessa.native_mechanics_proj.weight.grad.abs().sum()>0

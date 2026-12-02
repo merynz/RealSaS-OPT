@@ -1,0 +1,262 @@
+"""Focused CPU operator and integration tests. Small profiles are not a
+production training qualification. No downloaded/private data required.
+"""
+import math
+import pytest
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from models.axis.rig_program_model_v6 import (
+    AXISRigProgramModelV6, AXISRigProgramConfigV6, AXISSequenceV6,
+    RigProgramEventV6, RigTokenKindV6,
+)
+from models.rss_vnext.humanoid_body_template_alignment_v1 import (
+    HumanoidBodyTemplateV1, HumanoidBodyTemplateAlignerV1, template_identity_v1,
+)
+from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
+    HumanoidAuxiliarySemanticFieldV1, humanoid_taxonomy_sha256_v1,
+)
+from models.rss_vnext.humanoid_label_aware_grounding_v1 import HumanoidLabelAwareAuxiliaryGrounderV1
+from models.rss_vnext.reference_slrm_field_v1 import ReferenceMeshFieldV1
+from models.rss_vnext.native_surface_autoencoder_v1 import (
+    NativeSurfaceConfig, NativeSurfaceAutoencoder, SurfaceDecode,
+    mesh_edges, fan_targets, assemble_surface, balanced_edge_loss, edge_logits,
+    vae_loss, log_sinkhorn,
+)
+from models.rss_vnext.native_surface_flow_v1 import (
+    FlowConfig, SurfaceLatentFlow, OccupancyVoxelVAE, ScaffoldFlow,
+    exact_slot_targets, grid_xyz,
+)
+from models.rss_vnext.native_skin_query_v1 import (
+    SkinQueryConfig, native_surface_queries, linear_blend_deform,
+)
+from models.rss_vnext.native_surface_mechanics_v1 import (
+    NativeSurfaceMechanics, NativeAxisBridge, SurfaceFrame,
+)
+
+
+def config(**kw):
+    args=dict(width=32,heads=4,latent=32,edge_dim=4,face_dim=24,
+              graph_pairs=1,trunk_blocks=1,branch_blocks=1,
+              voxel_resolution=8,surface_samples=32,edge_chunk=2,
+              fourier_bands=3)
+    args.update(kw)
+    return NativeSurfaceConfig(**args)
+
+
+def two_sheets():
+    xyz=torch.tensor([[-.5,-.5,0.],[.5,-.5,0.],[0.,.5,0.]]).repeat(2,1)
+    # Intentionally coincident geometry but two distinct indexed triangles.
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    samples=torch.cat((xyz,torch.tensor([[0.,0.,1.]]).repeat(len(xyz),1)),1)
+    return xyz,faces,samples
+
+
+def test_reference_defaults():
+    c=NativeSurfaceConfig()
+    assert (c.width,c.heads,c.latent,c.edge_dim,c.face_dim)==(1024,16,32,16,16)
+    assert (c.graph_pairs,c.trunk_blocks,c.branch_blocks,c.voxel_resolution,c.surface_samples,c.sinkhorn_steps)==(6,12,4,256,204800,10)
+
+
+def test_analytic_open_coincident_sheets_not_welded():
+    xyz,faces,_=two_sheets()
+    m=NativeSurfaceAutoencoder(config())
+    # Two disjoint K3 graphs via the signed difference of squared distances.
+    theta=torch.arange(3)*2*math.pi/3
+    temporal=torch.stack((theta.cos(),theta.sin(),torch.zeros(3),torch.zeros(3)),1).repeat(2,1)
+    spatial=torch.zeros(6,4)
+    spatial[3:,0]=10
+    edge=torch.cat((spatial,temporal),1)
+    face=torch.zeros(6,3,m.cfg.face_dim)
+    null=torch.zeros_like(m.null_face)
+    k=0
+    for roots,nb,tgt in fan_targets(faces,len(xyz)).groups.values():
+        for i,neighbors,targets in zip(roots.tolist(),nb.tolist(),tgt.tolist()):
+            for p,q in zip(neighbors,[neighbors[a] for a in targets]):
+                face[i,0,k]=3.
+                if p==len(xyz):null[1,k]=3.
+                else:face[p,1,k]=3.
+                if q==len(xyz):null[2,k]=3.
+                else:face[q,2,k]=3.
+                k+=1
+    with torch.no_grad():m.null_face.copy_(null)
+    out=assemble_surface(m,SurfaceDecode(xyz,edge,face,torch.zeros(6,32)))
+    assert torch.equal(out["vertices"],xyz)
+    assert torch.equal(out["faces"],faces)
+    assert torch.equal(out["realized_edges"],mesh_edges(faces))
+    assert len(out["predicted_edges"])==6
+
+
+def test_closed_and_multifan_contract():
+    f=torch.tensor([[0,2,1],[0,1,3],[0,3,2],[1,2,3]])
+    t=fan_targets(f,4)
+    assert list(t.groups)==[4]
+    assert bool((t.groups[4][2][:,-1]==3).all())
+    with pytest.raises(ValueError,match="NONMANIFOLD"):
+        fan_targets(torch.tensor([[0,1,2],[0,3,4]]),5)
+
+
+def test_block_edge_loss_matches_dense_and_gradients():
+    torch.manual_seed(4)
+    e=torch.randn(6,8,requires_grad=True)
+    _,f,_=two_sheets()
+    pos=mesh_edges(f)
+    a=edge_logits(e,e)
+    upper=torch.triu(torch.ones_like(a,dtype=torch.bool),diagonal=1)
+    truth=torch.zeros_like(upper)
+    truth[pos[:,0],pos[:,1]]=True
+    dense=(F.softplus(-a[truth]).mean()+F.softplus(a[upper&~truth]).mean())/2
+    block=balanced_edge_loss(e,pos,2)
+    torch.testing.assert_close(dense,block)
+    gd=torch.autograd.grad(dense,e,retain_graph=True)[0]
+    gb=torch.autograd.grad(block,e)[0]
+    torch.testing.assert_close(gd,gb,atol=1.e-6,rtol=1.e-5)
+
+
+def test_autoencoder_actual_backward_and_set_permutation():
+    torch.manual_seed(5)
+    xyz,faces,samples=two_sheets()
+    model=NativeSurfaceAutoencoder(config(),rig_dim=16)
+    rig=torch.randn(3,16,requires_grad=True)
+    z,out=model(xyz,faces,samples,rig)
+    losses=vae_loss(model,out,xyz,faces)
+    losses["loss"].backward()
+    assert model.graph[0].qkv.weight.grad.abs().sum()>0
+    assert model.edge_head[-1].weight.grad.abs().sum()>0
+    assert model.face_head[-1].weight.grad.abs().sum()>0
+    assert rig.grad.abs().sum()>0
+    p=torch.tensor([3,1,5,0,2,4])
+    other=model.decode(z.detach()[p],rig.detach())
+    torch.testing.assert_close(other.xyz,out.xyz.detach()[p],atol=1.e-5,rtol=1.e-5)
+    torch.testing.assert_close(other.edge,out.edge.detach()[p],atol=1.e-5,rtol=1.e-5)
+    torch.testing.assert_close(other.face,out.face.detach()[p],atol=1.e-5,rtol=1.e-5)
+
+
+def test_voxel_vae_and_both_flows():
+    vae=OccupancyVoxelVAE((4,8,8),resolution=8)
+    occ=torch.zeros(1,1,8,8,8)
+    occ[:,:,2:6,2:6,3]=1
+    v=vae.loss(occ)
+    assert v["logits"].shape==occ.shape
+    v["loss"].backward()
+    assert vae.posterior.weight.grad is not None
+    mean,_=vae.encode(occ)
+    assert mean.shape==(1,8,2,2,2)
+    stage1=ScaffoldFlow(12,width=32,layers=1,heads=4,time_dim=16)
+    m=mean[0].permute(1,2,3,0).reshape(-1,8)
+    img=torch.randn(4,12)
+    y=stage1(m,grid_xyz(2,m.device,m.dtype),torch.tensor(.5),img)
+    assert y.shape==m.shape
+    fc=FlowConfig(width=32,heads=4,layers=2,max_slots=16,padding_ratio=.5,time_dim=16)
+    flow=SurfaceLatentFlow(fc,12,249)
+    x,_,_=two_sheets()
+    z=torch.randn(6,32)
+    target=exact_slot_targets(z,x,8,max_cost_elements=128)
+    assert len(torch.unique(target.vertex_to_slot))==6
+    assert (target.clean[:,-1]>0).sum()==6
+    torch.testing.assert_close(target.clean[target.vertex_to_slot,:-1],z)
+    vox=torch.randn(8,249)
+    vpos=grid_xyz(2,vox.device,vox.dtype)
+    ipos=torch.randn(4,3)
+    loss=flow.loss(target,image=img,image_xyz=ipos,voxel=vox,voxel_xyz=vpos,
+                   generator=torch.Generator().manual_seed(3))
+    loss.backward()
+    assert flow.out[-1].weight.grad.abs().sum()>0
+    generated=flow.generate(8,image=img,image_xyz=ipos,voxel=vox,voxel_xyz=vpos,
+                             steps=2,guidance=2,generator=torch.Generator().manual_seed(8))
+    assert generated["existence"].shape==(8,)
+    assert generated["latent"].shape[1]==32
+
+
+def make_graph():
+    names=("root","spine")
+    parents=(-1,0)
+    joints=((0.,0.,0.),(0.,0.,.6))
+    template=HumanoidBodyTemplateV1(names,parents,joints,template_identity_v1(names,parents,joints))
+    align=HumanoidBodyTemplateAlignerV1(template=template,vertex_width=32,
+                                        hidden_width=32,heads=4,layers=1)
+    labels=("body","cape");kinds=("BODY","AUXILIARY")
+    semantic=HumanoidAuxiliarySemanticFieldV1(vertex_width=32,hidden_width=32,
+                 labels=labels,kinds=kinds,taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    ground=HumanoidLabelAwareAuxiliaryGrounderV1(hidden_width=32,heads=4)
+    axis=AXISRigProgramModelV6(AXISRigProgramConfigV6(scene_dim=32,hidden_dim=32,
+                 layers=1,heads=4,max_sequence_length=64,max_pointer_entities=16))
+    bridge=NativeAxisBridge(axis=axis,body_aligner=align,semantic_aux=semantic,
+                      grounder=ground,body_xyz_projection=nn.Linear(3,32,bias=False),
+                      rig_dim=16,tokens_per_joint=1)
+    model=NativeSurfaceMechanics(field=ReferenceMeshFieldV1(),axis_bridge=bridge,
+             surface_cfg=config(),skin_cfg=SkinQueryConfig(width=32,context_width=24,
+                 heads=4,layers=1,point_embed_dim=24,rig_dim=16),
+             flow_cfg=FlowConfig(width=32,heads=4,layers=1,max_slots=16,
+                 padding_ratio=.5,time_dim=16),image_dim=12,voxel_widths=(4,8,8),
+                 voxel_resolution=8)
+    # This is a wiring fixture only, not a learned occupancy result.
+    with torch.no_grad():
+        model.iris.support[-1].weight.zero_()
+        model.iris.support[-1].bias.fill_(2.)
+    seq=AXISSequenceV6.from_events([
+        RigProgramEventV6(RigTokenKindV6.BOS),
+        RigProgramEventV6(RigTokenKindV6.JOINT,coord_indices=(128,128,128),pointer_a=-1),
+        RigProgramEventV6(RigTokenKindV6.JOINT,coord_indices=(128,128,204),pointer_a=0),
+        RigProgramEventV6(RigTokenKindV6.EOS)],device=torch.device("cpu"))
+    return model,seq
+
+
+def test_h240_axis_native_query_graph_without_mesh_decoder(monkeypatch):
+    torch.manual_seed(11)
+    model,seq=make_graph()
+    planes=torch.randn(1,3,80,4,4,requires_grad=True)
+    ctx,ac=model.condition(planes,SurfaceFrame(),requested_auxiliary_labels=("cape",))
+    assert ctx.voxel_tokens.shape==(8,249)
+    rig=model.axis.teacher_forced(ac,seq)
+    assert rig.bone_endpoints.shape==(2,2,3)
+    xyz,faces,samples=two_sheets()
+    z=model.tessa.encode(xyz,faces,samples)
+    weights=torch.tensor([[1.,0.]]*3+[[0.,1.]]*3)
+    query_faces=torch.tensor([0,1])
+    bary=torch.tensor([[.2,.3,.5],[.2,.3,.5]])
+    native=native_surface_queries(vertices=xyz,faces=faces,latent=z,vertex_weights=weights,
+                                  face_indices=query_faces,barycentric=bary)
+    torch.testing.assert_close(native.xyz[0],native.xyz[1])
+    assert not torch.equal(native.weights[0],native.weights[1])
+    bone=torch.tensor([[[0.,0.,0.],[0.,0.,.1]],[[0.,0.,0.],[0.,0.,.6]]])
+    groups=torch.tensor([0,1])
+    transforms=torch.eye(4).repeat(1,2,1,1)
+    transforms[0,1,0,3]=.25
+    posed=linear_blend_deform(native.xyz,native.weights,transforms[0])[None]
+    def forbidden(*a,**kw):raise AssertionError("STUDENT_MESH_DECODER_USED")
+    monkeypatch.setattr(model.tessa,"decode",forbidden)
+    result=model.native_skin_objective(ctx,rig,xyz=xyz,faces=faces,z=z,weights=weights,
+            query_faces=query_faces,barycentric=bary,native_bone_endpoints=bone,
+            native_group_ids=groups,deformation_transforms=transforms,posed_queries=posed)
+    torch.testing.assert_close(result["weights"].sum(-1),torch.ones(2))
+    (result["skin"]+result["deformation"]).backward()
+    assert model.tessa.to_latent[-1].weight.grad.abs().sum()>0
+    assert model.mira.point.proj.weight.grad.abs().sum()>0
+    assert planes.grad.abs().sum()>0
+    assert model.tessa.xyz_head[-1].weight.grad is None
+    assert model.tessa.edge_head[-1].weight.grad is None
+    assert model.tessa.face_head[-1].weight.grad is None
+
+
+def test_native_ae_and_flow_are_different_stages():
+    model,seq=make_graph()
+    planes=torch.randn(1,3,80,4,4)
+    ctx,ac=model.condition(planes,SurfaceFrame())
+    rig=model.axis.teacher_forced(ac,seq)
+    xyz,faces,samples=two_sheets()
+    target=torch.tensor([[1.,0.]]*3+[[0.,1.]]*3)
+    report=model.native_autoencoder(ctx,rig,xyz=xyz,faces=faces,samples=samples,
+            weights=target,query_faces=torch.tensor([0,1]),barycentric=torch.full((2,3),1/3),
+            native_bone_endpoints=rig.bone_endpoints.detach(),native_group_ids=torch.tensor([0,1]))
+    assert torch.isfinite(report["topology"]["loss"])
+    assert torch.isfinite(report["skin"]["skin"])
+    img=torch.randn(4,12);ip=torch.randn(4,3)
+    args=dict(z=report["latent"],xyz=xyz,slot_count=8,image=img,image_xyz=ip,max_cost_elements=100)
+    with pytest.raises(ValueError,match="FROZEN"):
+        model.flow_objective(ctx,**args)
+    model.tessa.requires_grad_(False)
+    f=model.flow_objective(ctx,**args,generator=torch.Generator().manual_seed(3))
+    f["loss"].backward()
+    assert model.flow.out[-1].weight.grad.abs().sum()>0

@@ -17,6 +17,7 @@ from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
 from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
 from .reference_slrm_field_v1 import sample_reference_carrier_v1
 from .native_fan_partition_v1 import partition_native_fans
+from .native_surface_stage_policy_v1 import stage2_parameter_groups
 from .native_surface_autoencoder_v1 import (
     NativeSurfaceAutoencoder, NativeSurfaceConfig, vae_loss, assemble_surface,
 )
@@ -366,6 +367,41 @@ class NativeSurfaceMechanics(nn.Module):
                     unused_source_vertices=lineage['unused_source_vertices'],
                     mechanical_attachment_admission=False)
 
+    def configure_flow_training(self,*,base_lr):
+        """Explicit Stage-II optimizer ownership; upstream IRIS producer
+        must separately be frozen by the training launcher."""
+        return stage2_parameter_groups(self,base_lr=base_lr)
+
+    def _require_flow_target_freeze(self):
+        for module in (self.tessa,self.axis,self.mira,self.iris.field,self.iris.support):
+            if module.training or any(p.requires_grad for p in module.parameters()):
+                raise ValueError("FLOW_REQUIRES_FROZEN_TARGET_GRAPH")
+
+    def native_flow_training_objective(self,planes,frame,*,teacher_sequence,
+                       xyz,faces,samples,weights,slot_count,image,image_xyz,
+                       max_cost_elements,requested_auxiliary_labels=None,generator=None):
+        """Build targets under frozen native AE + AXIS, conditions from
+        predicted IRIS context only. Teacher sequence is NOT a flow input.
+        This is a model entry point, not a teacher-admission certificate.
+        """
+        self._require_flow_target_freeze()
+        ctx=self.iris(planes.detach(),frame)
+        with torch.no_grad():
+            ac=self.axis.prepare(ctx,requested_auxiliary_labels=requested_auxiliary_labels)
+            rig=self.axis.teacher_forced(ac,teacher_sequence)
+            lineage=partition_native_fans(faces.detach().cpu().numpy(),len(xyz))
+            source=torch.as_tensor(lineage["source_vertex"],device=xyz.device,dtype=torch.long)
+            nf=torch.as_tensor(lineage["faces"],device=faces.device,dtype=torch.long)
+            if not torch.equal(source[nf],faces):
+                raise RuntimeError("NATIVE_FLOW_FAN_LINEAGE_DRIFT")
+            vx=xyz[source]
+            z=self.encode_mechanical_native(rig,xyz=vx,faces=nf,samples=samples,weights=weights[source])
+        result=self.flow_objective(ctx,z=z,xyz=vx,slot_count=slot_count,image=image,
+                     image_xyz=image_xyz,max_cost_elements=max_cost_elements,
+                     requested_auxiliary_labels=requested_auxiliary_labels,generator=generator)
+        result.update(source_vertex=source,vertices=vx,faces=nf,latent=z)
+        return result
+
     def flow_objective(self,ctx,*,z,xyz,slot_count,image,image_xyz,max_cost_elements,
                        requested_auxiliary_labels=None,generator=None):
         # AE must be frozen for Stage-II latent targets, as in the reference.
@@ -376,6 +412,9 @@ class NativeSurfaceMechanics(nn.Module):
         # target coordinate system. Require a frozen eval-mode AXIS here.
         if self.axis.training or any(p.requires_grad for p in self.axis.parameters()):
             raise ValueError("FLOW_REQUIRES_FROZEN_EVAL_AXIS")
+        self._require_flow_target_freeze()
+        if ctx.planes.requires_grad or ctx.support_logits.requires_grad:
+            raise ValueError("FLOW_REQUIRES_FROZEN_IRIS_CONDITION")
         if not len(z)<=slot_count<=int(len(z)*(1+self.flow.cfg.padding_ratio)):
             raise ValueError("FLOW_PADDING_DOMAIN")
         targets=exact_slot_targets(z.detach(),xyz,slot_count,max_cost_elements=max_cost_elements)
@@ -383,7 +422,7 @@ class NativeSurfaceMechanics(nn.Module):
         # teacher-forced sequence is accepted by the flow objective.
         with torch.no_grad():
             axis_context=self.axis.prepare(ctx,requested_auxiliary_labels=requested_auxiliary_labels)
-        loss=self.flow.loss(targets,image=image,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
+        loss=self.flow.loss(targets,image=image.detach() if image is not None else None,image_xyz=image_xyz,voxel=ctx.voxel_tokens,
                          voxel_xyz=ctx.voxel_xyz,rig=axis_context.rig_latent,
                          rig_xyz=axis_context.rig_pos,generator=generator)
         return dict(loss=loss,targets=targets)
@@ -392,7 +431,8 @@ class NativeSurfaceMechanics(nn.Module):
     def propose(self,planes,frame,*,image,image_xyz,slot_count,flow_steps,guidance,
                 axis_max_steps,allowed_constraint_operators,requested_auxiliary_labels=None,
                 generator=None):
-        if self.training:raise ValueError("NATIVE_PROPOSAL_REQUIRES_EVAL")
+        if self.training or any(m.training for m in (self.flow,self.axis,self.tessa,self.mira,self.iris.voxel_vae.enc)):
+            raise ValueError("NATIVE_PROPOSAL_REQUIRES_EVAL")
         ctx,a=self.condition(planes,frame,requested_auxiliary_labels=requested_auxiliary_labels)
         rig=self.axis.generate(a,max_steps=axis_max_steps,
                                allowed_constraint_operators=allowed_constraint_operators)

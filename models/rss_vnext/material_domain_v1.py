@@ -124,7 +124,8 @@ def oriented_triangle_targets_v1(faces:Tensor,edges:Tensor,vertex_count:int,*,ma
 
 def directed_face_logits_v1(embedding:Tensor,triangles:Tensor)->Tensor:
     """Cyclic orientation score; odd permutations swap the two face logits."""
-    z=embedding[0,triangles].float() # [F,3,3,D]
+    z=embedding[0,triangles] # [F,3,3,D]
+    z=z if z.dtype==torch.float64 else z.float()
     def score(p):
         return sum((z[:,p[i],0]*z[:,p[(i+1)%3],1]*z[:,p[(i+2)%3],2]).sum(-1)
                    for i in range(3))/(3*math.sqrt(z.shape[-1]))

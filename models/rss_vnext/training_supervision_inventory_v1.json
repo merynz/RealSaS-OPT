@@ -833,7 +833,16 @@
       "losses": "SLRM renderer and all downstream experts via single H(x)",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
       "connection": "Generated virtual view cameras are never original measured cameras",
-      "single_source_memory_contract": {"product_original_observations":1,"source_pixels":"[B,1,4,H,W]; camera and pose unknown","generated_views":"6, distinct virtual cameras; not originals; native Stage B level0 bank required in C pilot; named image/camera permutation shared, RGB transport alpha=1 is not silhouette or opacity evidence; normal RGB signed affine encoding only, not world normal GT","owner":"Existing camera-free view bank + same shared decoder, no duplicated image or back slot token","factory":"C receipts bind original_source_rgba_sha256, exact observation count, native A/B task pair, pose program and generated RGB/normal/camera bytes. Native C bank receipt also binds original native-order RGB/normal/camera tensors, camera frame evidence SHA and independently qualified frame, replayed derived tensors and explicit transport-only alpha; no guessed physical camera conjugacy. Old generated-only C batches HOLD; calibrated two-view ray teacher remains distinct diagnostic.","open_problem":"Reference generated-only versus direct arbitrary-pose source-memory conditioning: quantify canonical pose fidelity and attachment preservation; not a proof of reference equivalence.","real_corpus_verified":false,"gpu_verified":false}
+      "single_source_memory_contract": {
+        "product_original_observations": 1,
+        "source_pixels": "[B,1,4,H,W]; camera and pose unknown",
+        "generated_views": "6, distinct virtual cameras; not originals; native Stage B level0 bank required in C pilot; named image/camera permutation shared, RGB transport alpha=1 is not silhouette or opacity evidence; normal RGB signed affine encoding only, not world normal GT",
+        "owner": "Existing camera-free view bank + same shared decoder, no duplicated image or back slot token",
+        "factory": "C receipts bind original_source_rgba_sha256, exact observation count, native A/B task pair, pose program and generated RGB/normal/camera bytes. Native C bank receipt also binds original native-order RGB/normal/camera tensors, camera frame evidence SHA and independently qualified frame, replayed derived tensors and explicit transport-only alpha; no guessed physical camera conjugacy. Old generated-only C batches HOLD; calibrated two-view ray teacher remains distinct diagnostic.",
+        "open_problem": "Reference generated-only versus direct arbitrary-pose source-memory conditioning: quantify canonical pose fidelity and attachment preservation; not a proof of reference equivalence.",
+        "real_corpus_verified": false,
+        "gpu_verified": false
+      }
     },
     {
       "module": "iris.scene",
@@ -841,7 +850,16 @@
       "losses": "SLRM RGB/alpha/semantic, signed field, FC, TESSA/AXIS/MIRA consequences",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
       "connection": "One carrier for Geometry/Semantic/Graphics and Mechanics; not three independently predicted scenes",
-      "triplane_address_contract": {"policy":"XY_XZ_YZ_BORDER_CELL_CENTER_ADDRESSED_SCENE_FP32_PROBES_V2","plane_uv":"XY, XZ, YZ (column, row); plane-major row-major values","sampling":"bilinear align_corners=false border extension; finite query XYZ; at least FP32 interpolation; canonical FP32 endpoint probe grid independent of carrier dtype; no source truth outside domain","active_structural_scene_input":"plane_channels + 2 cell-centre UV in TESSA units + 3 one-hot plane identity; optional aux has zero address sentinel","factory_native_teacher_change":"NONE; source mesh/rig/skin/SLR/raster coordinate frame unchanged","derived_materialization_change":"Architecture digest and TESSA scene projection shape change; regenerate H-dependent structural memory and native D/E derived witnesses/checkpoints; no old raw-token projection or receipt relabel","gpu_verified":false,"real_corpus_verified":false},
+      "triplane_address_contract": {
+        "policy": "XY_XZ_YZ_BORDER_CELL_CENTER_ADDRESSED_SCENE_FP32_PROBES_V2",
+        "plane_uv": "XY, XZ, YZ (column, row); plane-major row-major values",
+        "sampling": "bilinear align_corners=false border extension; finite query XYZ; at least FP32 interpolation; canonical FP32 endpoint probe grid independent of carrier dtype; no source truth outside domain",
+        "active_structural_scene_input": "plane_channels + 2 cell-centre UV in TESSA units + 3 one-hot plane identity; optional aux has zero address sentinel",
+        "factory_native_teacher_change": "NONE; source mesh/rig/skin/SLR/raster coordinate frame unchanged",
+        "derived_materialization_change": "Architecture digest and TESSA scene projection shape change; regenerate H-dependent structural memory and native D/E derived witnesses/checkpoints; no old raw-token projection or receipt relabel",
+        "gpu_verified": false,
+        "real_corpus_verified": false
+      },
       "scene_attention_contract": {
         "owner": "models/rss_vnext/experts/iris/vnext/scene_core_v1.py",
         "active_order": "CROSS_SELF_PRENORM_V1",
@@ -859,12 +877,45 @@
     },
     {
       "module": "iris.field.field_head",
-      "edge_event_research_contract":{"owner":"native_face_layer_truth_v1.measure_native_edge_events_v1","state":"BOUNDED_SOURCE_DIAGNOSTIC_ONLY_NOT_ACTIVE_ADMISSION","source_truth":"Independent raw indexed faces, canonical edge endpoints, sorted FP64 t, source face/barycentric/component/layer; exact equal-t retained; boundary ambiguity explicit","factory":"No native teacher schema change yet. Future production requires complete admitted source inventory, scalable intersection, incidence/attachment and tet interior coverage evidence, generated address provenance, no student mesh lookup.","tet_patch_oracle":"Bounded CPU FP64 native face/tet clipping in original barycentric address. Detect interior and face-only positive-area fragments invisible to edges; local fragment connectivity only through matched positive-length qualified source edge intervals inside a cell, same component and layer. Same global component, XYZ or external common edge is insufficient. Nonmanifold interval support, coplanar/contact ambiguity or ill-conditioned cells HOLD. Not complete mesh or production BVH.","derived_skin_audit":"Compare exact indexed LBS then barycentric interpolation against ordinary interpolated-weight LBS using per-bone homogeneous first moments. Nonzero residual may require refinement or a different assembly decision. No new runtime skin representation or source/student transfer.","native_bone_pool":"surface_conditioning_measure_v1.native_bone_surface_pool_v1: exact P1 feature times native skin integral, fixed source area/skin; feature gradients; unsupported columns retained; native AE target only, not inference memory or teacher admission.","explicit_topology_candidate":"raw oriented faces and distinct raw/qualified-incidence edges from existing NativeFaceLayerSamples witness; exact complement-rank negative sampling preserves expected balanced edge BCE; FP64 bounded spacetime-score inference retrieves all positives or HOLD, not yet production TESSA/AE. No dense pair table in Factory.","material_stage_contract":"EXPLICIT_INDEXED_MATERIAL_V1: actor-local raw indexed vertex and joint sets; native codec receipt and frozen stage-II target, no source/student mesh transport. Initial direct oriented-clique decoder with sampled balanced edge objective; same AXIS/MIRA; new trainer API not migrated release worker. Appearance/corner, hard-topology diffusion, native FSQ refit and full Factory materialization remain gates.","sdf_udf_final_authority":"OPEN_R13","gpu_verified":false,"real_corpus_verified":false},
+      "edge_event_research_contract": {
+        "owner": "native_face_layer_truth_v1.measure_native_edge_events_v1",
+        "state": "BOUNDED_SOURCE_DIAGNOSTIC_ONLY_NOT_ACTIVE_ADMISSION",
+        "source_truth": "Independent raw indexed faces, canonical edge endpoints, sorted FP64 t, source face/barycentric/component/layer; exact equal-t retained; boundary ambiguity explicit",
+        "factory": "No native teacher schema change yet. Future production requires complete admitted source inventory, scalable intersection, incidence/attachment and tet interior coverage evidence, generated address provenance, no student mesh lookup.",
+        "tet_patch_oracle": "Bounded CPU FP64 native face/tet clipping in original barycentric address. Detect interior and face-only positive-area fragments invisible to edges; local fragment connectivity only through matched positive-length qualified source edge intervals inside a cell, same component and layer. Same global component, XYZ or external common edge is insufficient. Nonmanifold interval support, coplanar/contact ambiguity or ill-conditioned cells HOLD. Not complete mesh or production BVH.",
+        "derived_skin_audit": "Compare exact indexed LBS then barycentric interpolation against ordinary interpolated-weight LBS using per-bone homogeneous first moments. Nonzero residual may require refinement or a different assembly decision. No new runtime skin representation or source/student transfer.",
+        "native_bone_pool": "surface_conditioning_measure_v1.native_bone_surface_pool_v1: exact P1 feature times native skin integral, fixed source area/skin; feature gradients; unsupported columns retained; native AE target only, not inference memory or teacher admission.",
+        "explicit_topology_candidate": "raw oriented faces and distinct raw/qualified-incidence edges from existing NativeFaceLayerSamples witness; exact complement-rank negative sampling preserves expected balanced edge BCE; FP64 bounded spacetime-score inference retrieves all positives or HOLD, not yet production TESSA/AE. No dense pair table in Factory.",
+        "material_stage_contract": "EXPLICIT_INDEXED_MATERIAL_V1: actor-local raw indexed vertex and joint sets; native codec receipt and frozen stage-II target, no source/student mesh transport. Initial direct oriented-clique decoder with sampled balanced edge objective; same AXIS/MIRA; new trainer API not migrated release worker. Appearance/corner, hard-topology diffusion, native FSQ refit and full Factory materialization remain gates.",
+        "sdf_udf_final_authority": "OPEN_R13",
+        "gpu_verified": false,
+        "real_corpus_verified": false
+      },
       "output": "field (signed-solid hypothesis and FC extraction field)",
       "losses": "source_signed_sdf; S-LRM Stage3 and flexicubes_surface",
       "state": "DIRECT_AND_INDIRECT",
       "connection": "Closed-solid source signed distance required; open/UDF cannot supply global sign. NeRF graphics density does not directly train this independent field readout in C1/C2; shared H is not a density-to-SDF transfer. Source-calibrated signed initialization/phase transition remains OPEN R9; no arbitrary raw threshold or invented sign repair.",
-      "extraction_resolution_contract":{"base_training_cells":[24,24,24],"dense_refinement_cells":[100,100,150],"fine_inference_cells":[256,256,384],"coordinate_domain":"Existing IRIS normalized XYZ, not reference metric extent","fine_inference":"Existing exhaustive sparse sign scan; compact active cube replay; no dense fallback. Closed component slot queries use same H and full-grid boundary proof.","factory":"Stage3 refinement and signed hole receipts pin extraction_refinement_resolution, not inference grid. Native source truth unchanged; recompute extracted candidate topology, M* and downstream witness identity. No high-res GPU or corpus verification.","coarse_proposal_research_open":true}
+      "extraction_resolution_contract": {
+        "base_training_cells": [
+          24,
+          24,
+          24
+        ],
+        "dense_refinement_cells": [
+          100,
+          100,
+          150
+        ],
+        "fine_inference_cells": [
+          256,
+          256,
+          384
+        ],
+        "coordinate_domain": "Existing IRIS normalized XYZ, not reference metric extent",
+        "fine_inference": "Existing exhaustive sparse sign scan; compact active cube replay; no dense fallback. Closed component slot queries use same H and full-grid boundary proof.",
+        "factory": "Stage3 refinement and signed hole receipts pin extraction_refinement_resolution, not inference grid. Native source truth unchanged; recompute extracted candidate topology, M* and downstream witness identity. No high-res GPU or corpus verification.",
+        "coarse_proposal_research_open": true
+      }
     },
     {
       "module": "iris.field.uncertainty_head",
@@ -907,7 +958,15 @@
       "losses": "surface_roles; S-LRM semantic_ce; realsas_joint_slrm",
       "state": "DIRECT_AND_INDIRECT",
       "connection": "Source qualified 3D semantic layer render; unknown/occluded separately masked Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate.",
-      "reference_isolated_role_contract": {"policy":"REFERENCE_ISOLATED_ROLE_SIX_NEIGHBOR_HALO_V1","scope":"Exact FourWayResearch schema singleton secondary_form or outer_covering only","operator":"Predicted dominant role six-neighbor XYZ dilation; raw signed field inside halo, semantic-clipped field elsewhere. Same dense and exhaustive sparse extraction.","factory_receipt":"stage3_isolated_role_policy; existing exact role-set signed proof, source render and hole eligibility are unchanged. No source semantic labels dilated. Regenerate student witnesses; no stale optimizer resume.","open_udf":"Not eligible; no source closure or component correspondence authority.","real_corpus_verified":false,"gpu_verified":false}
+      "reference_isolated_role_contract": {
+        "policy": "REFERENCE_ISOLATED_ROLE_SIX_NEIGHBOR_HALO_V1",
+        "scope": "Exact FourWayResearch schema singleton secondary_form or outer_covering only",
+        "operator": "Predicted dominant role six-neighbor XYZ dilation; raw signed field inside halo, semantic-clipped field elsewhere. Same dense and exhaustive sparse extraction.",
+        "factory_receipt": "stage3_isolated_role_policy; existing exact role-set signed proof, source render and hole eligibility are unchanged. No source semantic labels dilated. Regenerate student witnesses; no stale optimizer resume.",
+        "open_udf": "Not eligible; no source closure or component correspondence authority.",
+        "real_corpus_verified": false,
+        "gpu_verified": false
+      }
     },
     {
       "module": "presentation_roles_to_memory",
@@ -1058,7 +1117,16 @@
     },
     {
       "module": "axis",
-      "conditioning_contract": {"policy":"LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2","surface":"fixed TESSA budget + area-aware actual surface fusion","articulation":"separate projected image-conditioned H prior; body/global auxiliary tokens use premesh cell-center H with detached soft UDF support (temperature half cell diagonal); exact component/category tokens remain mesh-dependent","decoder":"causal SA then separate surface CA and articulation CA then FFN per layer; same full-prefix/KV operators; last pre-articulation query owns component loss; bias-free linear articulation input projection preserves support amplitude before later attention (not a hard artist-key mask)","factory":"Native rig, skin, role, chain masks and source truth unchanged; regenerate architecture-bound D/E codec, AXIS/MIRA witnesses/checkpoints and optimizer state. Current seeded M* still required; no final surface representation or source/student correspondence solution claimed.","standalone":"single measured surface adapter uses same layer order, no post-stack fallback","gpu_verified":false,"real_corpus_verified":false},
+      "conditioning_contract": {
+        "policy": "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2",
+        "surface": "fixed TESSA budget + area-aware actual surface fusion",
+        "articulation": "separate projected image-conditioned H prior; body/global auxiliary tokens use premesh cell-center H with detached soft UDF support (temperature half cell diagonal); exact component/category tokens remain mesh-dependent",
+        "decoder": "causal SA then separate surface CA and articulation CA then FFN per layer; same full-prefix/KV operators; last pre-articulation query owns component loss; bias-free linear articulation input projection preserves support amplitude before later attention (not a hard artist-key mask)",
+        "factory": "Native rig, skin, role, chain masks and source truth unchanged; regenerate architecture-bound D/E codec, AXIS/MIRA witnesses/checkpoints and optimizer state. Current seeded M* still required; no final surface representation or source/student correspondence solution claimed.",
+        "standalone": "single measured surface adapter uses same layer order, no post-stack fallback",
+        "gpu_verified": false,
+        "real_corpus_verified": false
+      },
       "output": "Causal rig token kinds, joint frame/position, constraints, FSQ skin-code logits",
       "losses": "axis_rig_skin_codes, axis_posed_surface, anchor_face_correspondence",
       "state": "DIRECT_AND_INDIRECT",
@@ -1210,6 +1278,13 @@
       "losses": "native AXIS auxiliary kind/coord/parent next-token, chain/part and source-qualified native aux joint owner labels",
       "state": "INDIRECT_QUALIFIED_GRADIENT_UNVERIFIED_ON_REAL_CORPUS",
       "connection": "Same predicted final Mstar H and template-aligned body; artist mask is a control, not source classification; no source GT enters forward"
+    },
+    {
+      "module": "tessa.material_domain",
+      "output": "Actor-local explicit surface + articulation latents; decoded continuous XYZ, directed indexed connectivity, AXIS memory, coupled flow velocities and predicted counts",
+      "losses": "NativeMaterialWeightsV1: position, edge, face, axis, skin, influence, chain, deformation, authored_pose; Stage II surface_flow, articulation_flow, count",
+      "state": "IMPLEMENTED_STAGE_API_SOURCE_ADMISSION_REQUIRED",
+      "connection": "Native codec only admits separately qualified full source mesh, hierarchy, frame, pinned FSQ and skin; source-only encoder -> shared TESSA/AXIS/MIRA. Stage II frozen exact target, independent Gaussian sets, H only. Legacy worker migration and learned quality not complete."
     }
   ],
   "model_head_catalog_scope": "Covers named expert outputs and internal context bridges in RSSvNextUnifiedCharacterModel.__init__; output existence does NOT prove source training. Static AST tests keep all assigned trainable module roots inventoried.",
@@ -1589,5 +1664,31 @@
     "shared_H": true,
     "teacher_forcing_does_not_qualify_free_running": true,
     "checkpoint_policy_sealed": true
+  },
+  "material_domain_training_contract": {
+    "schema": "RSSvNext.MaterialTwoStageTraining.v1",
+    "owner": "models/rss_vnext/native_material_training_v1.py",
+    "native_stage": "NATIVE_MATERIAL_RECONSTRUCTION_V1",
+    "flow_stage": "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
+    "source_preparation": "tools/truth_foundry/material_native_payload_v1.py",
+    "default_weights": {
+      "position": 100,
+      "edge": 10,
+      "face": 10,
+      "axis": 1,
+      "skin": 1,
+      "influence": 1,
+      "chain": 1,
+      "deformation": 1,
+      "authored_pose": 1
+    },
+    "native_input": "Raw indexed source geometry + reviewed joint sequence + normalized native skin; explicit separate encoder permission; no M* candidate correspondence.",
+    "topology": "All positives / uniform complement sampling, oriented clique classification, hard bounded candidate assembly. Raw corner addresses retained; qualified incidence map is distinct and not yet decoded.",
+    "stage_ii": "Frozen exact Stage-I and IRIS parameter-state hash; H only condition; source latent endpoints only. Counts explicit variable budgets, no Hungarian assignment or fixed vertex positional index.",
+    "native_appearance_corner_decoder_integrated": false,
+    "full_factory_materialization_verified": false,
+    "product_worker_migrated": false,
+    "source_corpus_verified": false,
+    "gpu_verified": false
   }
 }

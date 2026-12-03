@@ -43,12 +43,19 @@ def material_teacher_fields_v1(model,teacher,sequence,manifest):
         mira_codec_state_sha256=frozen_mira_codec_state_sha256_v6(model),
         full_native_topology_qualified=True,full_native_skin_qualified=True,
         native_geometry_rig_skin_ae_input_permitted=True,
+        native_material_fsq_teacher_qualified=True,
+        source_native_frame_basis_qualified=True,
         independent_material_component_partition_qualified=True,
         rights_source_qualified=True)
 
 
 def _admit(model,teacher,sequence,manifest,registry):
     expected=material_teacher_fields_v1(model,teacher,sequence,manifest)
+    from tools.truth_foundry.material_native_payload_v1 import prepare_native_material_payload_v1
+    payload=prepare_native_material_payload_v1(teacher.source_face_witness,manifest=manifest,
+        source_key=teacher.source_qualification_key,registry=registry)
+    if payload["source_witness_sha256"]!=expected["source_face_witness_sha256"]:
+        raise ValueError("MATERIAL_FACTORY_WITNESS_DRIFT")
     row=registry.get(teacher.source_qualification_key+":material_codec")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_NATIVE_CODEC_NOT_ADMITTED")
@@ -65,6 +72,8 @@ def _admit(model,teacher,sequence,manifest,registry):
         raise ValueError("MATERIAL_NATIVE_AXIS_BATCH")
     xyz,parents=axis_joint_rest_from_sequence_v1(sequence,model.axis.config)
     j=len(xyz)
+    from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    qualify_humanoid_skin_capacity_v1(vertex_count=len(teacher.source_face_witness.vertices),joint_count=j)
     if teacher.native_skin.shape[1]!=j:
         raise ValueError("MATERIAL_NATIVE_JOINT_ORDER")
     roles=sequence.pointer_b[0,sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)]
@@ -245,6 +254,22 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                 authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
 
 
+def frozen_material_stage_state_sha256_v1(model):
+    """Exact frozen target encoder, decoder and carrier weights for Stage II.
+
+    Flow weights are excluded. For production launcher cache the digest only
+    under a verified immutable checkpoint; this baseline recomputes it.
+    """
+    from .training_engine import source_surface_tensor_sha256,content_fields_sha256
+    names=("tessa.material_domain.","axis.","mira.","iris.",
+           "surface_mechanics_context.","presentation_role_head.","semantic.",
+           "affordance.","vision.","early_semantics.","normal_condition_proj.")
+    return content_fields_sha256({
+        n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
+        if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
+    })
+
+
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
     return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v1",
@@ -258,6 +283,7 @@ def material_flow_fields_v1(model,teacher,state,manifest):
         scene_conditioning_authority=state.scene_conditioning_authority,
         generation_checkpoint_sha256=state.generating_checkpoint_sha256,
         architecture_sha256=architecture_digest(model.cfg),
+        frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model),
         same_actor_independently_qualified=True,
         native_latent_target_only_not_flow_condition=True)
 
@@ -356,6 +382,10 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         body_role_count=roles if dynamic else 0,
         dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None)
     seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
+    # A decoded skeleton cannot silently use a different set cardinality.
+    # Count-constrained causal generation is a later hard-decoder gate.
+    if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
+        raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
     control=model.axis(memory,seq)
     skin,_,normals,components=_skin(model,out,faces,seq,control,emitted=True)
     return dict(vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,

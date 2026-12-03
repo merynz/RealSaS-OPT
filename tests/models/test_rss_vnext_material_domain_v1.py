@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from dataclasses import replace
+import pytest
+import torch
+from models.axis.rig_program_model_v6 import AXISSequenceV6,RigProgramEventV6,RigTokenKindV6
+from models.rss_vnext.material_domain_v1 import (
+    MaterialLatentsV1,directed_face_logits_v1,oriented_triangle_targets_v1,
+)
+from models.rss_vnext.native_material_training_v1 import (
+    NATIVE_STAGE,FLOW_STAGE,NativeMaterialTrainerV1,
+    configure_material_stage_v1,material_teacher_fields_v1,material_flow_fields_v1,
+)
+from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+from tools.truth_foundry.material_native_payload_v1 import (
+    native_material_source_fields_v1,prepare_native_material_payload_v1,
+)
+from tests.models.test_rss_vnext_native_r3_skin_field_v1 import _source
+from tests.models.test_rss_vnext_unified_character_model import model,sample
+from models.rss_vnext import RSSvNextConfig
+
+
+def _case():
+    torch.manual_seed(47)
+    torch.set_num_threads(1)
+    net=model(replace(RSSvNextConfig.tiny_for_test(),
+        skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION"))
+    K=RigTokenKindV6
+    ev=[RigProgramEventV6(K.BOS),
+        RigProgramEventV6(K.JOINT,coord_indices=(128,128,128)),
+        RigProgramEventV6(K.JOINT,coord_indices=(128,180,128),pointer_a=0),
+        RigProgramEventV6(K.FRAMES_START)]
+    ev.extend(RigProgramEventV6(K.FRAME,pointer_a=j,
+        dof_mask=(0.,0.,0.,1.,1.,1.,0.,0.,0.),frame_6d=(1.,0.,0.,0.,1.,0.)) for j in range(2))
+    ev.extend(RigProgramEventV6(k) for k in
+        (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
+    ev.extend(RigProgramEventV6(K.SKIN_CODE,skin_code_id=i) for i in range(8))
+    ev.append(RigProgramEventV6(K.EOS))
+    seq=AXISSequenceV6.from_events(ev,device=torch.device("cpu"))
+    teacher,registry=_source(overlap=True)
+    digest=axis_teacher_sequence_sha256_v6(seq)
+    teacher=replace(teacher,axis_teacher_sequence_sha256=digest)
+    registry["qualified"].update(axis_teacher_sequence_sha256=digest,
+        teacher_receipt_sha256=teacher.receipt_sha256())
+    registry["qualified:native_material_source"]=native_material_source_fields_v1(
+        teacher.source_face_witness,manifest="e"*64,source_key="qualified")
+    registry["qualified:material_codec"]={**material_teacher_fields_v1(net,teacher,seq,"e"*64),
+        "frame_dof_qualified":True}
+    return net,teacher,seq,registry
+
+
+def test_factory_material_payload_preserves_overlapping_raw_addresses_and_requires_source_receipt():
+    net,teacher,seq,registry=_case()
+    w=teacher.source_face_witness
+    p=prepare_native_material_payload_v1(w,manifest="e"*64,source_key="qualified",registry=registry)
+    assert torch.equal(p["tensors"]["vertices"][:3],p["tensors"]["vertices"][3:])
+    assert len(p["tensors"]["corner_ids"].unique())==6
+    assert len(p["tensors"]["raw_edges"])==6
+    assert not p["qualified_incidence_present"]
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        prepare_native_material_payload_v1(w,manifest="e"*64,source_key="qualified",registry={})
+
+
+def test_vertex_and_joint_sets_are_independently_permutation_equivariant():
+    net,teacher,seq,registry=_case()
+    d=net.tessa.material_domain
+    w=teacher.source_face_witness
+    # Encoder primitive uses graph-addressed parents, not ordinal embedding.
+    x=torch.tensor([[0.,0.,0.],[0.,.5,0.]])
+    parents=torch.tensor([-1,0])
+    frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]).repeat(2,1)
+    roles=torch.full((2,),-1,dtype=torch.long)
+    dof=torch.zeros(2,9)
+    p=torch.tensor([4,0,5,1,3,2]);ip=p.argsort()
+    q=torch.tensor([1,0]);iq=q.argsort()
+    a=d.encode_native(witness=w,skin=teacher.native_skin,joint_xyz=x,
+        parents=parents,role_ids=roles,frames=frames,dof=dof)
+    wp=replace(w,vertices=w.vertices[p],faces=ip[w.faces])
+    par=parents[q]
+    par=torch.where(par<0,par,iq[par.clamp_min(0)])
+    b=d.encode_native(witness=wp,skin=teacher.native_skin[p][:,q],
+        joint_xyz=x[q],parents=par,role_ids=roles[q],frames=frames[q],dof=dof[q])
+    torch.testing.assert_close(a.surface[:,p],b.surface,atol=3e-5,rtol=2e-4)
+    torch.testing.assert_close(a.articulation[:,q],b.articulation,atol=3e-5,rtol=2e-4)
+    assert not torch.allclose(a.surface[:,:3,3:],a.surface[:,3:,3:])
+    da,db=d.decode(a),d.decode(b)
+    torch.testing.assert_close(da.xyz[:,p],db.xyz)
+    torch.testing.assert_close(da.surface_h[:,p],db.surface_h,atol=3e-5,rtol=2e-4)
+    torch.testing.assert_close(da.surface_memory,db.surface_memory,atol=3e-5,rtol=2e-4)
+    h=torch.randn(1,7,net.cfg.iris.local_feature_dim)
+    va=d.flow.velocity(a,torch.tensor(.3),h)
+    vb=d.flow.velocity(b,torch.tensor(.3),h)
+    torch.testing.assert_close(va.surface[:,p],vb.surface,atol=3e-5,rtol=2e-4)
+    torch.testing.assert_close(va.articulation[:,q],vb.articulation,atol=3e-5,rtol=2e-4)
+    f=torch.tensor([[0,1,2]])
+    logits=directed_face_logits_v1(da.face_embedding,f)
+    torch.testing.assert_close(logits,directed_face_logits_v1(da.face_embedding,f[:,[1,2,0]]))
+    torch.testing.assert_close(logits[:,[0,2,1]],directed_face_logits_v1(da.face_embedding,f[:,[0,2,1]]))
+
+
+def test_real_unified_native_step_then_frozen_image_conditioned_flow():
+    net,teacher,seq,registry=_case()
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    opt=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
+    trainer=NativeMaterialTrainerV1(net,opt,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+    with pytest.raises(ValueError,match="NATIVE_CODEC_NOT_ADMITTED"):
+        net.native_material_objective_v1(**{**kw,"registry":{
+            k:v for k,v in registry.items() if not k.endswith(":material_codec")}})
+    a=trainer.train_step(**kw,negative_budget=64,seed=1)
+    assert a["skin"].shape==(1,6,2)
+    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation"}
+    assert net.axis.coord_head.weight.grad is not None
+    assert net.tessa.material_domain.face_head.weight.grad is not None
+    assert net.mira.spatial_decoder is not None
+    assert any(p.grad is not None for p in net.mira.spatial_decoder.parameters())
+    assert all(p.grad is None for p in net.mira.codec.parameters())
+    configure_material_stage_v1(net,FLOW_STAGE)
+    image,camera=sample()
+    with torch.no_grad():
+        state,_,_=net.encode_observations(image,camera)
+    registry["qualified:material_flow"]=material_flow_fields_v1(net,teacher,state,"e"*64)
+    opt2=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
+    trainer2=NativeMaterialTrainerV1(net,opt2,FLOW_STAGE)
+    before=net.tessa.material_domain.surface_code[-1].weight.detach().clone()
+    b=trainer2.train_step(state=state,**kw,generator=torch.Generator().manual_seed(1))
+    assert torch.isfinite(b["loss"])
+    assert torch.equal(before,net.tessa.material_domain.surface_code[-1].weight)
+    assert net.tessa.material_domain.flow.s_out.weight.grad is not None
+    assert net.tessa.material_domain.flow.a_out.weight.grad is not None
+    assert all(p.grad is None for p in net.axis.parameters())
+    net.eval()
+    z=net.tessa.material_domain.flow.generate(state.local_features,steps=2,
+        vertex_count=6,joint_count=2,generator=torch.Generator().manual_seed(1))
+    assert z.surface.shape==(1,6,net.tessa.material_domain.latent)
+    assert z.articulation.shape==(1,2,net.tessa.material_domain.latent)

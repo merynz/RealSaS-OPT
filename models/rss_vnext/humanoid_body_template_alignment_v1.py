@@ -190,6 +190,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
     def forward(
         self, *, vertex_xyz: Tensor, vertex_features: Tensor,
         vertex_mass: Tensor | None = None,
+        material_role_alignment: bool = False,
     ) -> HumanoidBodyAlignmentPredictionV1:
         if (
             vertex_xyz.ndim!=3 or vertex_xyz.shape[-1]!=3
@@ -216,9 +217,12 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
         for layer in self.layers:
             joints=layer(joints,mesh,self.template.parents,vertex_mass)
         # Bound the aligned joints to AXIS's canonical [-1,1] coord bins.
-        aligned=torch.tanh(
-            ref+0.4*torch.tanh(self.xyz_head(joints))
-        )
+        if material_role_alignment:
+            # Exact zero-residual identity; full interior coordinate range.
+            u=torch.tanh(self.xyz_head(joints))
+            aligned=ref+torch.where(u>=0,1-ref,1+ref)*u
+        else:
+            aligned=torch.tanh(ref+0.4*torch.tanh(self.xyz_head(joints)))
         return HumanoidBodyAlignmentPredictionV1(
             aligned_joint_xyz=aligned,
             body_joint_tokens=joints,

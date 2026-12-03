@@ -22,7 +22,7 @@ from tests.models.test_rss_vnext_unified_character_model import model,sample
 from models.rss_vnext import RSSvNextConfig
 
 
-def _case(*,auxiliary=False):
+def _case(*,auxiliary=False,body=False):
     torch.manual_seed(47)
     torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
@@ -32,10 +32,16 @@ def _case(*,auxiliary=False):
         cfg=replace(cfg,humanoid_auxiliary_class_labels=labels,
             humanoid_auxiliary_class_kinds=kinds,
             humanoid_auxiliary_taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    if body:
+        from models.rss_vnext.humanoid_body_template_alignment_v1 import template_identity_v1
+        names=("pelvis",); parents=(-1,); xyz=((0.,-.17,0.),)
+        cfg=replace(cfg,humanoid_body_template_joint_names=names,
+            humanoid_body_template_parents=parents,humanoid_body_template_reference_xyz=xyz,
+            humanoid_body_template_sha256=template_identity_v1(names,parents,xyz))
     net=model(cfg)
     K=RigTokenKindV6
     ev=[RigProgramEventV6(K.BOS),
-        RigProgramEventV6(K.JOINT,coord_indices=(128,128,128)),
+        RigProgramEventV6(K.JOINT,coord_indices=(128,128,128),pointer_b=0 if body else -1),
         RigProgramEventV6(K.JOINT,coord_indices=(128,180,128),pointer_a=0),
         RigProgramEventV6(K.FRAMES_START)]
     ev.extend(RigProgramEventV6(K.FRAME,pointer_a=j,
@@ -54,6 +60,8 @@ def _case(*,auxiliary=False):
         teacher.source_face_witness,manifest="e"*64,source_key="qualified")
     registry["qualified:material_codec"]={**material_teacher_fields_v1(net,teacher,seq,"e"*64),
         "frame_dof_qualified":True}
+    if body:
+        registry["qualified:material_codec"]["body_roles_qualified"]=True
     return net,teacher,seq,registry
 
 
@@ -254,3 +262,33 @@ def test_material_auxiliary_semantics_accept_coincident_distinct_sheet_labels_an
     with pytest.raises(ValueError,match="ALIAS_CONFLICT"):
         native_indexed_semantic_loss_v1(head=head,h=out.surface_h,witness=w,labels=labels,
             mask=mask,receipt=registry["qualified:native_semantic"],manifest="e"*64,source_key="qualified")
+
+
+def test_material_template_is_reference_not_fixed_deform_skeleton_and_has_gradient():
+    from models.rss_vnext.native_material_training_v1 import _material_body_alignment,_memory
+    net,teacher,seq,registry=_case(body=True)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    aligner=net.humanoid_body_aligner
+    with torch.no_grad():
+        aligner.xyz_head[-1].weight.zero_()
+        aligner.xyz_head[-1].bias.zero_()
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,
+        registry=registry,negative_budget=64)
+    out=a["decoded"]
+    faces=teacher.source_face_witness.faces
+    aligned=_material_body_alignment(net,out,faces)
+    torch.testing.assert_close(aligned.aligned_joint_xyz,aligner.template_xyz[None])
+    assert aligned.aligned_joint_xyz.shape[1]==1 and out.articulation_h.shape[1]==2
+    assert _memory(net,out,faces).shape[1]==out.surface_memory.shape[1]+3
+    g=torch.autograd.grad(a["terms"]["body_alignment"],aligner.xyz_head[-1].bias,
+        retain_graph=True)[0]
+    assert bool(torch.isfinite(g).all()) and g.norm()>0
+    g=torch.autograd.grad(a["terms"]["axis"],aligner.template_proj[0].weight)[0]
+    assert bool(torch.isfinite(g).all()) and g.norm()>0
+    with torch.no_grad():
+        aligner.xyz_head[-1].bias.fill_(8.)
+        upper=_material_body_alignment(net,out,faces).aligned_joint_xyz
+        aligner.xyz_head[-1].bias.fill_(-8.)
+        lower=_material_body_alignment(net,out,faces).aligned_joint_xyz
+        assert bool((upper>.999).all() and (upper<=1.).all())
+        assert bool((lower<-.999).all() and (lower>=-1.).all())

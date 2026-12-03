@@ -120,12 +120,43 @@ def _material_semantic_context(model,out,faces):
     return pred,component
 
 
-def _memory(model,out,faces,*,semantic_context=None):
+def _material_body_alignment(model,out,faces):
+    aligner=model.humanoid_body_aligner
+    if aligner is None:
+        return None
+    return aligner(vertex_xyz=out.xyz,vertex_features=out.surface_h,
+        vertex_mass=tessa_vertex_surface_mass_v1(out.xyz,faces),material_role_alignment=True)
+
+
+def _material_role_alignment_loss(model,alignment,sequence,pivots):
+    from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+    from .humanoid_body_template_alignment_v1 import qualified_body_alignment_losses_v1
+    jp=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+    role=sequence.pointer_b[0,jp]
+    source_body_path_mask_v2(joint_parents=sequence.pointer_a[0,jp],
+        joint_roles=role,role_parents=alignment.parents)
+    known=role>=0
+    if not bool(known.any()):
+        raise ValueError("MATERIAL_REVIEWED_BODY_ROLES_EMPTY")
+    target=torch.zeros_like(alignment.aligned_joint_xyz)
+    mask=torch.zeros(target.shape[:2],device=target.device,dtype=torch.bool)
+    target[0,role[known]]=pivots.detach()[known].to(target)
+    mask[0,role[known]]=True
+    return qualified_body_alignment_losses_v1(alignment,source_body_joint_xyz=target,
+        source_joint_mask=mask,template=model.humanoid_body_aligner.template)["total"]
+
+
+def _memory(model,out,faces,*,semantic_context=None,body_alignment=None):
     # Existing AXIS uses a fixed surface bank plus a variable articulation
     # bank. No teacher category, source joint label or source ordinal in keys.
     pred,component=(_material_semantic_context(model,out,faces)
                     if semantic_context is None else semantic_context)
     banks=[out.articulation_h]
+    alignment=(_material_body_alignment(model,out,faces)
+               if body_alignment is None else body_alignment)
+    if alignment is not None:
+        banks.append(alignment.body_joint_tokens+
+                     model.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
     if pred is not None:
         banks.extend((pred.category_context,component))
     return torch.cat((out.surface_memory,
@@ -255,6 +286,7 @@ class NativeMaterialWeightsV1:
     authored_pose:float=1.
     quantization:float=.05
     native_semantic:float=1.
+    body_alignment:float=1.
 
     def validate(self):
         import math
@@ -276,7 +308,10 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     w=teacher.source_face_witness
     terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
     semantic_context=_material_semantic_context(model,out,w.faces)
-    memory=_memory(model,out,w.faces,semantic_context=semantic_context)
+    alignment=_material_body_alignment(model,out,w.faces)
+    memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
+    if alignment is not None and row.get("body_roles_qualified") is True:
+        terms["body_alignment"]=_material_role_alignment_loss(model,alignment,sequence,pivots)
     if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
         from .native_indexed_semantic_part_v1 import native_material_semantic_loss_v1
         terms["native_semantic"],_,_=native_material_semantic_loss_v1(
@@ -365,7 +400,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     names=("tessa.material_domain.","axis.","mira.","iris.",
            "surface_mechanics_context.","presentation_role_head.","semantic.",
            "affordance.","vision.","early_semantics.","normal_condition_proj.",
-           "humanoid_semantic_auxiliary.")
+           "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
+           "body_aligned_xyz_to_control.")
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
@@ -482,8 +518,10 @@ def configure_material_stage_v1(model,stage):
     if stage==NATIVE_STAGE:
         for m in (domain,model.axis,model.mira,model.surface_mechanics_context):
             m.train();m.requires_grad_(True)
-        if model.humanoid_semantic_auxiliary is not None:
-            model.humanoid_semantic_auxiliary.train();model.humanoid_semantic_auxiliary.requires_grad_(True)
+        for m in (model.humanoid_semantic_auxiliary,model.humanoid_body_aligner,
+                  model.body_aligned_xyz_to_control):
+            if m is not None:
+                m.train();m.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
     elif stage==TOKEN_STAGE:
         model.axis.skin_embedding.requires_grad_(True)
@@ -504,7 +542,8 @@ class NativeMaterialTrainerV1:
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
-                          "humanoid_semantic_auxiliary."),
+                          "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
+                          "body_aligned_xyz_to_control."),
         }[stage]
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
@@ -551,7 +590,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)
     semantic_context=_material_semantic_context(model,out,faces)
-    memory=_memory(model,out,faces,semantic_context=semantic_context)
+    alignment=_material_body_alignment(model,out,faces)
+    memory=_memory(model,out,faces,semantic_context=semantic_context,body_alignment=alignment)
     roles=len(model.cfg.humanoid_body_template_joint_names)
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:
@@ -571,5 +611,6 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     skin,_,normals,components=_skin(model,out,faces,seq,control,emitted=True)
     return dict(vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,
         humanoid_semantic_prediction=semantic_context[0],
+        body_alignment_proposal=alignment,
         rig_sequence=seq,skin=skin,latent=z,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)

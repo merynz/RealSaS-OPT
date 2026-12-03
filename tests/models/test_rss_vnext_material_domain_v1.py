@@ -6,6 +6,7 @@ import torch
 from models.axis.rig_program_model_v6 import AXISSequenceV6,RigProgramEventV6,RigTokenKindV6
 from models.rss_vnext.material_domain_v1 import (
     MaterialLatentsV1,directed_face_logits_v1,oriented_triangle_targets_v1,
+    augment_oriented_triangle_targets_v1,directed_face_loss_v1,
 )
 from models.rss_vnext.native_material_training_v1 import (
     NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,NativeMaterialTrainerV1,
@@ -145,3 +146,36 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
         vertex_count=6,joint_count=2,generator=torch.Generator().manual_seed(1))
     assert z.surface.shape==(1,6,net.tessa.material_domain.latent)
     assert z.articulation.shape==(1,2,net.tessa.material_domain.latent)
+
+
+def test_face_training_rejects_cross_sheet_triangles_outside_native_cliques():
+    # Two disconnected coincident sheets: the old native-clique objective
+    # had only positive examples and never saw false inter-sheet faces.
+    _,teacher,_,_=_case()
+    w=teacher.source_face_witness
+    edges=w.explicit_topology_targets_v1()["raw_edges"]
+    tri,target=oriented_triangle_targets_v1(w.faces,edges,len(w.vertices),max_wedges=64)
+    assert len(tri)==2 and bool((target>0).all())
+    t,y=augment_oriented_triangle_targets_v1(tri,target,edges,6,negative_budget=64,seed=3)
+    assert len(t)==20 and len(t.unique(dim=0))==20
+    assert torch.equal(t[:2],tri) and torch.equal(y[:2],target)
+    assert int((y==0).sum())==18
+    assert bool(((t[y==0].min(-1).values<3)&(t[y==0].max(-1).values>=3)).all())
+    embedding=torch.randn(1,6,3,16,requires_grad=True)
+    loss=directed_face_loss_v1(embedding,t,y)
+    loss.backward()
+    assert bool(torch.isfinite(embedding.grad).all()) and embedding.grad.norm()>0
+
+
+def test_face_negative_sampling_is_bounded_and_does_not_overwrite_native_labels():
+    n=64
+    faces=torch.arange(63).reshape(-1,3)
+    edges=torch.cat((faces[:,[0,1]],faces[:,[0,2]],faces[:,[1,2]]))
+    tri,target=oriented_triangle_targets_v1(faces,edges,n,max_wedges=256)
+    a,b=augment_oriented_triangle_targets_v1(tri,target,edges,n,negative_budget=24,seed=42)
+    c,d=augment_oriented_triangle_targets_v1(tri,target,edges,n,negative_budget=24,seed=42)
+    assert torch.equal(a,c) and torch.equal(b,d)
+    assert len(tri)<len(a)<=len(tri)+24
+    assert len(a.unique(dim=0))==len(a)
+    assert torch.equal(a[:len(tri)],tri) and torch.equal(b[:len(tri)],target)
+    assert bool((b[len(tri):]==0).all())

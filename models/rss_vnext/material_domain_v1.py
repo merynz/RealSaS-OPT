@@ -122,6 +122,49 @@ def oriented_triangle_targets_v1(faces:Tensor,edges:Tensor,vertex_count:int,*,ma
     return candidates,target
 
 
+def augment_oriented_triangle_targets_v1(triangles:Tensor,targets:Tensor,edges:Tensor,
+        vertex_count:int,*,negative_budget:int,seed:int):
+    """Teach rejection beyond cliques of the teacher-forced native graph.
+
+    Every native face and native clique label is retained. Additional
+    triples are sampled from an edge plus a third vertex, and uniformly
+    from all vertices; neither XYZ proximity nor component IDs define
+    negatives. An exact native-clique lookup excludes every existing
+    candidate, so no true face can be mislabeled. For small graphs use
+    the exact complement when the budget permits. Sampling is bounded,
+    CPU-seeded and may return fewer negatives than requested.
+    """
+    if (type(vertex_count) is not int or not 3<=vertex_count<=1_000_000
+        or type(negative_budget) is not int or not 1<=negative_budget<=262144
+        or type(seed) is not int or not 0<=seed<2**63
+        or not len(edges) or not len(triangles) or targets.shape!=(len(triangles),)):
+        raise ValueError("MATERIAL_FACE_NEGATIVE_POLICY")
+    n=vertex_count
+    device=triangles.device
+    rng=torch.Generator(device="cpu").manual_seed(seed)
+    def rank(x):
+        return (x[:,0]*n+x[:,1])*n+x[:,2]
+    if n<=32:
+        candidates=torch.combinations(torch.arange(n,dtype=torch.long),r=3)
+    else:
+        source=edges.detach().cpu()
+        a=negative_budget//2
+        sampled=source[torch.randint(len(source),(a,),generator=rng)]
+        edge_third=torch.cat((sampled,torch.randint(n,(a,1),generator=rng)),dim=1)
+        uniform=torch.randint(n,(negative_budget-a,3),generator=rng)
+        candidates=torch.cat((edge_third,uniform)).sort(dim=-1).values
+        candidates=candidates[(candidates[:,0]<candidates[:,1])&
+                              (candidates[:,1]<candidates[:,2])]
+    keys=torch.unique(rank(candidates),sorted=True)
+    existing=rank(triangles.detach().cpu()).sort().values
+    ix=torch.searchsorted(existing,keys)
+    keys=keys[(ix==len(existing))|(existing[ix.clamp_max(len(existing)-1)]!=keys)]
+    if len(keys)>negative_budget:
+        keys=keys[torch.randperm(len(keys),generator=rng)[:negative_budget]]
+    extra=torch.stack((keys//(n*n),keys//n%n,keys%n),dim=-1).to(device)
+    return torch.cat((triangles,extra)),torch.cat((targets,targets.new_zeros(len(extra))))
+
+
 def directed_face_logits_v1(embedding:Tensor,triangles:Tensor)->Tensor:
     """Cyclic orientation score; odd permutations swap the two face logits."""
     z=embedding[0,triangles] # [F,3,3,D]
@@ -322,6 +365,8 @@ class MaterialDomainV1(nn.Module):
             negative_budget=negative_budget,seed=seed)
         tri,target=oriented_triangle_targets_v1(witness.faces,edges,len(witness.vertices),
             max_wedges=max_wedges)
+        tri,target=augment_oriented_triangle_targets_v1(tri,target,edges,len(witness.vertices),
+            negative_budget=min(negative_budget,262144),seed=seed)
         fl=directed_face_loss_v1(out.face_embedding,tri,target)
         return dict(position=F.mse_loss(out.xyz.float(),witness.vertices[None].float()),
                     edge=el["loss"],face=fl)

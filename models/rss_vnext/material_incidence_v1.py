@@ -258,6 +258,8 @@ def audit_material_seam_skin_v1(xyz:Tensor,skin:Tensor,representatives:Tensor):
     max_gap=0.
     equal=True
     for ix in ids.split(1024):
+        if not len(ix):
+            continue
         other=representatives[ix]
         a,b=skin[0,ix],skin[0,other]
         equal=equal and torch.equal(a,b)

@@ -1000,3 +1000,14 @@ def test_native_material_common_rest_uses_same_projection_in_stationary_helper()
     assert torch.equal(projected.xyz,projected.xyz[:,w.incidence_vertex_representatives])
     assert projected.surface_h is out.surface_h and projected.edge_embedding is out.edge_embedding
     assert not torch.equal(projected.xyz,raw)
+
+
+def test_material_seam_audit_identity_map_has_no_measured_seam():
+    from models.rss_vnext.material_incidence_v1 import audit_material_seam_skin_v1
+    xyz=torch.zeros(1,3,3)
+    skin=torch.full((1,3,2),.5)
+    a=audit_material_seam_skin_v1(xyz,skin,torch.arange(3))
+    assert a["shared_class_count"]==0
+    assert a["exact_common_rest"] and a["exact_shared_skin"]
+    assert not a["algebraic_lbs_identity_sufficient"]
+    assert a["max_representative_skin_l1"]==0.

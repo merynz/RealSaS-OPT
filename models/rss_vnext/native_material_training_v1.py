@@ -305,7 +305,7 @@ class MaterialJointSelectorV1:
             or bool((xyz>cfg.coord_max).any())):
             raise ValueError("MATERIAL_ARTICULATION_PIVOT_DOMAIN_HOLD")
         self.domain,self.out,self.cfg=domain,out,cfg
-        self.bins=torch.round((xyz[0].float()-cfg.coord_min)/
+        self.bins=torch.round((xyz[0].double()-cfg.coord_min)/
             (cfg.coord_max-cfg.coord_min)*(cfg.coord_bins-1)).long()
         self.used=torch.zeros(len(self.bins),device=xyz.device,dtype=torch.bool)
         self.addresses=[]

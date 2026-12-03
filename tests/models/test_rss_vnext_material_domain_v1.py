@@ -660,3 +660,27 @@ def test_material_joint_selector_is_causal_bijective_and_row_equivariant():
     assert d.joint_binding_query.weight.grad is not None
     assert d.joint_binding_key.weight.grad is not None
     assert d.joint_binding_value.weight.grad is not None
+
+
+def test_material_compiler_joint_binding_rejects_reorder_duplicate_and_pivot_drift():
+    import numpy as np
+    from compiler.rss_vnext.core.rss_vnext_material_joint_binding_v1 import (
+        validate_material_joint_binding_v1,
+    )
+    xyz=np.array([[[.25,.5,-.125],[-.5,.125,.75],[0.,0.,0.]]],dtype=np.float32)
+    order=np.array([2,0,1],dtype=np.int64)
+    bins=np.rint((xyz[0].astype(np.float64)+1)*127.5).astype(np.int64)
+    events=[{"kind":1}]+[{"kind":2,"coord_indices":bins[k].tolist()} for k in order]
+    arrays=dict(material_articulation_xyz=xyz,material_joint_addresses=order)
+    proof=validate_material_joint_binding_v1(arrays,events,joint_count=3)
+    assert proof["material_joint_binding_count"]==3
+    with pytest.raises(RuntimeError,match="PROOF_PIVOT_DRIFT"):
+        validate_material_joint_binding_v1({**arrays,"material_joint_addresses":order[::-1]},
+            events,joint_count=3)
+    with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
+        validate_material_joint_binding_v1({**arrays,"material_joint_addresses":np.array([0,0,1])},
+            events,joint_count=3)
+    with pytest.raises(RuntimeError,match="PROOF_MISSING"):
+        validate_material_joint_binding_v1({},events,joint_count=3)
+    with pytest.raises(RuntimeError,match="PROOF_EVENT_COUNT"):
+        validate_material_joint_binding_v1(arrays,events[:-1],joint_count=3)

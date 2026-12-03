@@ -44,6 +44,10 @@ def query_surface_appearance_lattice_v1(
         or faces.device!=rest_xyz.device or scene_triplanes.device!=rest_xyz.device
         or not torch.isfinite(rest_xyz).all()):
         raise ValueError("RSS_APPEARANCE_SURFACE_DOMAIN")
+    if (type(material_opacity) is not bool or
+        (material_query is not None and (not callable(material_query) or material_opacity_head is not None))
+        or (material_opacity and material_query is None)):
+        raise ValueError("RSS_MATERIAL_APPEARANCE_POLICY_DOMAIN")
     n=lattice_subdivision_v1(int(faces.shape[0]))
     if int(faces.min())<0 or int(faces.max())>=rest_xyz.shape[1]:
         raise ValueError("RSS_APPEARANCE_FACE_ADDRESS")

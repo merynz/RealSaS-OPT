@@ -99,12 +99,16 @@ def native_material_appearance_context_v1(witness,appearance):
         return out
     moment=out[:,:4].clone()
     mass=out[:,4].clone()
+    total=appearance.mass.detach().double().sum()
+    if not bool(torch.isfinite(total)) or not bool(total>0):
+        raise ValueError("NATIVE_MATERIAL_APPEARANCE_MASS_DOMAIN")
     for start in range(0,len(appearance.face_ids),8192):
         sl=slice(start,start+8192)
         ids=witness.faces[appearance.face_ids[sl]].reshape(-1)
         rgba=appearance.rgba[sl].detach().float()
         rgba=torch.cat((rgba[:,:3]*rgba[:,3:],rgba[:,3:]),-1)
-        measure=(appearance.barycentric[sl].detach().float()*appearance.mass[sl,None].detach().float()).reshape(-1)
+        measure=(appearance.barycentric[sl].detach().float()*
+                 (appearance.mass[sl,None].detach().double()/total).float()).reshape(-1)
         moment.index_add_(0,ids,(rgba[:,None,:]*measure.reshape(-1,3,1)).reshape(-1,4))
         mass.index_add_(0,ids,measure)
     known=mass>0
@@ -118,9 +122,12 @@ def native_material_appearance_context_v1(witness,appearance):
 def native_material_appearance_loss_v1(domain,out,witness,appearance):
     """Native face+barycentric reconstruction; no generated-mesh matcher."""
     total=out.surface_h.new_zeros((),dtype=torch.float32)
-    mass=appearance.mass.detach().float()
+    mass=appearance.mass.detach().double()
+    scale=mass.sum()
+    if not bool(torch.isfinite(scale)) or not bool(scale>0):
+        raise ValueError("NATIVE_MATERIAL_APPEARANCE_MASS_DOMAIN")
+    mass=(mass/scale).float()
     alpha=appearance.rgba[:,3].detach().float()
-    mass=mass/mass.sum()
     rgb_mass=mass*alpha
     rgb_denom=rgb_mass.sum().clamp_min(1.e-12)
     from torch.utils.checkpoint import checkpoint

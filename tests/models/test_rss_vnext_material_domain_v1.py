@@ -22,7 +22,7 @@ from tests.models.test_rss_vnext_unified_character_model import model,sample
 from models.rss_vnext import RSSvNextConfig
 
 
-def _case(*,auxiliary=False,body=False,parts=False,reciprocal=False):
+def _case(*,auxiliary=False,body=False,parts=False,reciprocal=False,part_start=0):
     torch.manual_seed(47)
     torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
@@ -53,7 +53,7 @@ def _case(*,auxiliary=False,body=False,parts=False,reciprocal=False):
         dof_mask=(0.,0.,0.,1.,1.,1.,0.,0.,0.),frame_6d=(1.,0.,0.,0.,1.,0.)) for j in range(2))
     ev.extend(RigProgramEventV6(k) for k in (K.CONTROLS_START,K.CHAINS_START))
     if parts:
-        ev.append(RigProgramEventV6(K.CHAIN,pointer_a=0,pointer_b=1,pointer_c=0))
+        ev.append(RigProgramEventV6(K.CHAIN,pointer_a=part_start,pointer_b=1,pointer_c=0))
     ev.extend(RigProgramEventV6(k) for k in (K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
     ev.extend(RigProgramEventV6(K.SKIN_CODE,skin_code_id=0) for _ in range(8))
     ev.append(RigProgramEventV6(K.EOS))
@@ -447,10 +447,9 @@ def test_material_native_auxiliary_owner_and_part_objectives_share_actual_axis_a
     a=net.native_material_objective_v1(**kw)
     assert a["component_part_status"]=="NATIVE_INFLUENCE_CONDITIONAL_ATTENTION_NOT_OWNERSHIP"
     assert a["part_surface_support_count"]==1
-    part_support=a["terms"]["part_surface_support"]
-    support_grad=torch.autograd.grad(part_support,(net.tessa.material_domain.surface_decode.weight,
-        net.axis.material_joint_value.weight,net.mira.codec.latent_head.weight),retain_graph=True)
-    assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in support_grad)
+    # This fixture's single PART contains every joint, so both support
+    # fields are the unit simplex sum. Nonzero gradient is not expected.
+    assert a["terms"]["part_surface_support"].item()<1.e-10
     grounding=a["terms"]["component_part_attention"]
     g_ground=torch.autograd.grad(grounding,(net.axis.scene_cross_attention.in_proj_weight,
         net.tessa.material_domain.surface_decode.weight),retain_graph=True)
@@ -840,3 +839,18 @@ def test_part_support_is_not_dominated_by_large_surface_or_shared_residual():
     value,count=native_material_part_support_loss_v1(predicted=pred[None],target=residual,
         witness=witness,part_graph=graph)
     assert value is None and count==0
+
+
+def test_native_part_support_reaches_material_axis_and_mira_for_nontrivial_partition():
+    # A one-joint CHAIN is a legal parent-contiguous path in AXIS.
+    # Joint 0 remains residual, and only joint 1 belongs to PART 0.
+    net,teacher,seq,registry=_case(auxiliary=True,body=True,parts=True,part_start=1)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,
+        registry=registry,negative_budget=64)
+    assert a["part_surface_support_count"]==1
+    support=a["terms"]["part_surface_support"]
+    assert support.item()>0.
+    grads=torch.autograd.grad(support,(net.tessa.material_domain.surface_decode.weight,
+        net.axis.material_joint_value.weight,net.mira.codec.latent_head.weight))
+    assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in grads)

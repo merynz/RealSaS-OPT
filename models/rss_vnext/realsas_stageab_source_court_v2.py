@@ -90,6 +90,7 @@ def qualify_stageab_training_source_v2(
         batch.validate()
         required.update(
             original_observed_view_count=1,canonical_reference_count=1,
+            split="TRAIN",
             pose_policy=POSE_POLICY,canonical_pose_kind="A_POSE",
             source_pose_independently_replayed=True,canonical_pose_independently_replayed=True,
             same_native_rig_and_actor_independently_verified=True,

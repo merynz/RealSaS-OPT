@@ -67,7 +67,7 @@ def fixture_bank():
     rows = []
     for level, key in enumerate(keys):
         row = {k: "a"*64 for k in NATIVE_SHARED_FIELDS + NATIVE_LEVEL_FIELDS}
-        row.update(schema=SCHEMA, stage=STAGE, admission_status=AUTHORITY,
+        row.update(schema=SCHEMA, stage=STAGE, admission_status=AUTHORITY, split="TRAIN",
                    factory_render_contract_schema=FACTORY_SCHEMA,
                    factory_semantic_policy=policy,
                    semantic_policy_sha256=semantic_policy_digest(policy),
@@ -108,3 +108,14 @@ def test_factory_native_bank_does_not_require_sdxl_controls_and_rejects_changed_
     registry["body"]["view_order"] = VIEWS[::-1]
     with pytest.raises(ValueError, match="AUTHORITY_DRIFT"):
         qualify_native_stage_b_bank_v1(registry=registry, key="all", **tensors)
+
+
+def test_reference_layer_bank_rejects_mixed_train_validation_even_if_resealed():
+    registry,tensors=fixture_bank()
+    registry["body"]["split"]="VAL"
+    members=list(registry.values())
+    digest=native_bank_digest(members)
+    for row in members:
+        row["factory_layer_bank_sha256"]=digest
+    with pytest.raises(ValueError,match="BANK_AUTHORITY_DRIFT"):
+        qualify_native_stage_b_bank_v1(registry=registry,key="all",**tensors)

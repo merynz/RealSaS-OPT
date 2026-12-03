@@ -85,7 +85,7 @@ def test_cfg_keeps_reference_in_both_branches():
 
 def test_native_source_court_single_input_and_pixels():
     m,b=fixture()
-    r=dict(schema=SCHEMA,admission_status=AUTHORITY,stage=STAGE,dataset_manifest_sha256="a"*64,
+    r=dict(schema=SCHEMA,admission_status=AUTHORITY,stage=STAGE,split="TRAIN",dataset_manifest_sha256="a"*64,
         source_render_qualification_key="a",generated_model_prediction_as_teacher=False,
         source_3d_renders_independently_audited=True,original_observed_view_count=1,
         canonical_reference_count=1,source_pose_independently_replayed=True,
@@ -106,6 +106,11 @@ def test_native_source_court_single_input_and_pixels():
         qualify_stageab_training_source_v2(**{**kw,"batch":replace(b,target_canonical_rgba=b.target_canonical_rgba*.9)})
     with pytest.raises(ValueError,match="SOURCE_TRUTH_NOT_REGISTERED"):
         qualify_stageab_training_source_v2(**{**kw,"trusted_source_registry":{}})
+    for split in ("VAL","UNSEEN_TEST",None):
+        r["split"]=split
+        with pytest.raises(ValueError,match="NATIVE_SOURCE_RECEIPT_DRIFT"):
+            qualify_stageab_training_source_v2(**kw)
+    r["split"]="TRAIN"
     r["canonical_pose_state_sha256"]=r["source_pose_state_sha256"]
     with pytest.raises(ValueError,match="POSE_RELATION_DRIFT"):qualify_stageab_training_source_v2(**kw)
     r["canonical_pose_state_sha256"]="c"*64
@@ -139,7 +144,7 @@ def test_native_pilot_optimizer_resume_and_exact_task_export(tmp_path):
         mask=torch.ones(1,1,res,res)
         batch=replace(b,source_rgba=x,target_canonical_rgba=y,source_valid=mask,
                       target_valid=mask,source_render_qualification_key=str(res))
-        row=dict(schema=SCHEMA,admission_status=AUTHORITY,stage=STAGE,dataset_manifest_sha256="a"*64,
+        row=dict(schema=SCHEMA,admission_status=AUTHORITY,stage=STAGE,split="TRAIN",dataset_manifest_sha256="a"*64,
             source_render_qualification_key=str(res),generated_model_prediction_as_teacher=False,
             source_3d_renders_independently_audited=True,original_observed_view_count=1,
             canonical_reference_count=1,source_pose_independently_replayed=True,
@@ -158,13 +163,31 @@ def test_native_pilot_optimizer_resume_and_exact_task_export(tmp_path):
     def make(m):
         return NativeStageAOptimizerV1(model=m,training_scheduler=schedule,
             source_manifest_sha256="a"*64,trusted_source_registry=rows,curriculum=plan)
+    from copy import deepcopy
+    # Direct optimizer entry point must reject evaluation assets, not merely
+    # rely on the surrounding pilot iterator to filter them.
+    rows["validation"]={**rows["512"],"source_render_qualification_key":"validation","split":"VAL"}
     t=make(model)
+    before={n:p.detach().clone() for n,p in model.named_parameters()}
+    with pytest.raises(ValueError,match="NATIVE_SOURCE_RECEIPT_DRIFT"):
+        t.train_step(replace(batches[0],source_render_qualification_key="validation"))
+    assert t.step==0 and not t.optimizer.state
+    for n,p in model.named_parameters():
+        torch.testing.assert_close(p,before[n],rtol=0,atol=0)
     with pytest.raises(ValueError,match="RESOLUTION_DRIFT"):t.train_step(batches[1])
     first=t.train_step(batches[0])
     assert first.resolution==512 and first.learning_rate==5e-5
     with pytest.raises(ValueError,match="INCOMPLETE"):t.export_trained_task_weights(tmp_path/"early.pt")
     saved=t.save_resume_checkpoint(tmp_path/"resume.pt")
-    from copy import deepcopy
+    forged=torch.load(tmp_path/"resume.pt",map_location="cpu",weights_only=True)
+    forged["nonidentity_pose_steps"]={512:0,768:1,1024:0}
+    wrong=tmp_path/"wrong-coverage.pt"
+    torch.save(forged,wrong)
+    from hashlib import sha256
+    rejected=make(deepcopy(model))
+    with pytest.raises(ValueError,match="RESUME_POSE_COVERAGE_DRIFT"):
+        rejected.load_resume_checkpoint(wrong,expected_sha256=sha256(wrong.read_bytes()).hexdigest())
+    assert rejected.step==0 and not rejected.optimizer.state
     resumed=make(deepcopy(model))
     resumed.load_resume_checkpoint(tmp_path/"resume.pt",expected_sha256=saved)
     assert resumed.step==1

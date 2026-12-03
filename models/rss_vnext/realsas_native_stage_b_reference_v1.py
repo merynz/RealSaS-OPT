@@ -267,6 +267,8 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_rgb, rgb,
             or member.get("admission_status") != AUTHORITY or member.get("semantic_level") != i
             or member.get("source_render_qualification_key") != member_key
             or tuple(member.get("factory_layer_bank_member_keys", ())) != tuple(keys)
+            or member.get("split") not in ("TRAIN","VAL","UNSEEN_TEST")
+            or member.get("split") != row.get("split")
             or member.get("canonical_reference_count") != 1
             or member.get("canonical_reference_is_full_front") is not True
             or member.get("canonical_pose_kind")!="A_POSE"

@@ -149,6 +149,8 @@ class NativeStageAOptimizerV1:
         self.source_registry_sha256=digest_stageab_registry_v2(rows)
         from .realsas_stageab_source_court_v2 import POSE_POLICY
         if not any(v.get("stage")==STAGE and v.get("pose_policy")==POSE_POLICY
+                   and v.get("split")=="TRAIN"
+                   and v.get("dataset_manifest_sha256")==source_manifest_sha256
                    and v.get("source_to_canonical_pose_relation")=="NONIDENTITY_POSE_TRANSFER"
                    for v in rows.values()):
             raise ValueError("NATIVE_A_NO_NONIDENTITY_POSE_TRAINING_SOURCE")
@@ -180,7 +182,7 @@ class NativeStageAOptimizerV1:
         if (not _sha(expected_source_asset_sha256) or row is None
             or row.get("source_asset_sha256")!=expected_source_asset_sha256
             or row.get("dataset_manifest_sha256")!=self.dataset_manifest_sha256
-            or row.get("stage")!=STAGE):
+            or row.get("stage")!=STAGE or row.get("split")!="TRAIN"):
             raise ValueError("NATIVE_A_PILOT_ASSET_DRIFT")
 
     def train_step(self,batch):
@@ -249,9 +251,15 @@ class NativeStageAOptimizerV1:
                 if not isinstance(v,torch.Tensor) or v.shape!=by_id[k].shape or not bool(torch.isfinite(v).all()):
                     raise ValueError("NATIVE_A_RESUME_OPTIMIZER_TENSOR")
         coverage=data.get("nonidentity_pose_steps")
+        # A completed optimizer step can attest pose transfer at its own
+        # curriculum resolution only, never at a later resolution.
+        remaining=step
+        consumed={}
+        for resolution,duration in zip((512,768,1024),self.curriculum.steps_at_resolution):
+            consumed[resolution]=min(remaining,duration)
+            remaining-=consumed[resolution]
         if (type(coverage) is not dict or set(coverage)!={512,768,1024}
-            or any(type(v) is not int or v<0 for v in coverage.values())
-            or sum(coverage.values())>step):
+            or any(type(v) is not int or not 0<=v<=consumed[k] for k,v in coverage.items())):
             raise ValueError("NATIVE_A_RESUME_POSE_COVERAGE_DRIFT")
         _load_task_tensors(self.model,data["tensors"])
         self.optimizer.load_state_dict(opt)

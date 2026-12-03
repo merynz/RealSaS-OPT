@@ -22,7 +22,7 @@ from tests.models.test_rss_vnext_unified_character_model import model,sample
 from models.rss_vnext import RSSvNextConfig
 
 
-def _case(*,auxiliary=False,body=False):
+def _case(*,auxiliary=False,body=False,parts=False):
     torch.manual_seed(47)
     torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
@@ -38,6 +38,9 @@ def _case(*,auxiliary=False,body=False):
         cfg=replace(cfg,humanoid_body_template_joint_names=names,
             humanoid_body_template_parents=parents,humanoid_body_template_reference_xyz=xyz,
             humanoid_body_template_sha256=template_identity_v1(names,parents,xyz))
+    if parts:
+        assert auxiliary and body
+        cfg=replace(cfg,axis_mechanical_part_policy="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1")
     net=model(cfg)
     K=RigTokenKindV6
     ev=[RigProgramEventV6(K.BOS),
@@ -46,8 +49,10 @@ def _case(*,auxiliary=False,body=False):
         RigProgramEventV6(K.FRAMES_START)]
     ev.extend(RigProgramEventV6(K.FRAME,pointer_a=j,
         dof_mask=(0.,0.,0.,1.,1.,1.,0.,0.,0.),frame_6d=(1.,0.,0.,0.,1.,0.)) for j in range(2))
-    ev.extend(RigProgramEventV6(k) for k in
-        (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
+    ev.extend(RigProgramEventV6(k) for k in (K.CONTROLS_START,K.CHAINS_START))
+    if parts:
+        ev.append(RigProgramEventV6(K.CHAIN,pointer_a=0,pointer_b=1,pointer_c=0))
+    ev.extend(RigProgramEventV6(k) for k in (K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
     ev.extend(RigProgramEventV6(K.SKIN_CODE,skin_code_id=0) for _ in range(8))
     ev.append(RigProgramEventV6(K.EOS))
     seq=AXISSequenceV6.from_events(ev,device=torch.device("cpu"))
@@ -62,6 +67,9 @@ def _case(*,auxiliary=False,body=False):
         "frame_dof_qualified":True}
     if body:
         registry["qualified:material_codec"]["body_roles_qualified"]=True
+    if parts:
+        registry["qualified:material_codec"].update(structural_chains_qualified=True,
+            mechanical_part_graph_qualified=True)
     return net,teacher,seq,registry
 
 
@@ -401,3 +409,49 @@ def test_material_hard_assembly_rejects_vertex_fan_conflict_without_welding():
         torch.zeros(1,2,codec.width),edge,face,torch.zeros(1,1,codec.width))
     with pytest.raises(ValueError,match="DISCONNECTED_VERTEX_FAN"):
         codec.assemble(decoded,max_candidates=64,max_wedges=64)
+
+
+def test_material_native_auxiliary_owner_and_part_objectives_share_actual_axis_and_codec():
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import SEMANTIC_SCHEMA,SEMANTIC_ADMISSION
+    from models.rss_vnext.training_engine import source_surface_tensor_sha256
+    net,teacher,seq,registry=_case(auxiliary=True,body=True,parts=True)
+    w=teacher.source_face_witness
+    labels=torch.tensor([0,0,0,1,1,1]); mask=torch.ones(6,dtype=torch.bool)
+    teacher=replace(teacher,native_humanoid_labels=labels,native_humanoid_mask=mask)
+    taxonomy=net.cfg.humanoid_auxiliary_taxonomy_sha256
+    registry["qualified:native_semantic"]=dict(schema=SEMANTIC_SCHEMA,
+        admission_status=SEMANTIC_ADMISSION,dataset_manifest_sha256="e"*64,
+        source_qualification_key="qualified",source_asset_sha256=w.source_asset_sha256,
+        source_face_witness_sha256=w.receipt_sha256(),taxonomy_sha256=taxonomy,
+        native_vertex_labels_sha256=tensor_sha256_v1(labels),
+        native_vertex_mask_sha256=tensor_sha256_v1(mask),source_teacher_is_loss_only=True)
+    jl=torch.tensor([[-1,1]]); jm=torch.tensor([[False,True]])
+    key="qualified:auxiliary_joint_owner"
+    registry[key]=dict(admission_status="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS",
+        dataset_manifest_sha256="e"*64,source_qualification_key="qualified",
+        source_asset_sha256=w.source_asset_sha256,source_face_witness_sha256=w.receipt_sha256(),
+        taxonomy_sha256=taxonomy,axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(seq),
+        native_joint_labels_sha256=source_surface_tensor_sha256(jl),
+        native_joint_mask_sha256=source_surface_tensor_sha256(jm),
+        source_teacher_is_loss_only=True,semantic_label_authority="REVIEWED_NATIVE_AUXILIARY_JOINT",
+        mechanical_part_graph_qualified=True)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,
+        negative_budget=64,auxiliary_joint_owner_fields=(jl,jm,key))
+    a=net.native_material_objective_v1(**kw)
+    loss=a["terms"]["aux_joint_owner"]+a["terms"]["aux_part_category"]
+    g=torch.autograd.grad(loss,(net.humanoid_auxiliary_joint_owner.joint_query[-1].weight,
+        net.humanoid_semantic_auxiliary.classifier[-1].weight,
+        net.tessa.material_domain.articulation_decode.weight))
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+    with pytest.raises(ValueError,match="AUXILIARY_SOURCE_RECEIPT_DRIFT"):
+        net.native_material_objective_v1(**{**kw,"registry":{
+            k:v for k,v in registry.items() if k!=key}})
+    bad_mask=torch.tensor([[True,True]]); bad_labels=torch.tensor([[1,1]])
+    bad_registry={**registry,key:{**registry[key],
+        "native_joint_labels_sha256":source_surface_tensor_sha256(bad_labels),
+        "native_joint_mask_sha256":source_surface_tensor_sha256(bad_mask)}}
+    with pytest.raises(ValueError,match="AUXILIARY_BODY_PATH_CONFLICT"):
+        net.native_material_objective_v1(**{**kw,"registry":bad_registry,
+            "auxiliary_joint_owner_fields":(bad_labels,bad_mask,key)})

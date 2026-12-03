@@ -163,6 +163,71 @@ def _memory(model,out,faces,*,semantic_context=None,body_alignment=None):
         model.axis.project_articulation_v1(torch.cat(banks,dim=1))),dim=1)
 
 
+def _material_auxiliary_ownership(model,control,sequence,semantic_context):
+    head=model.humanoid_auxiliary_joint_owner
+    if head is None:
+        return None
+    pred=semantic_context[0]
+    positions=torch.where(sequence.attention_mask[0].bool() &
+                          (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+    if pred is None or not len(positions) or bool((positions==0).any()):
+        raise ValueError("MATERIAL_AUXILIARY_CAUSAL_CONTEXT_REQUIRED")
+    return head(joint_hidden=control["hidden"][:,positions-1],
+                predicted_category_context=pred.category_context)
+
+
+def _material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
+        semantic_context,control,fields):
+    """Reuse the existing independently reviewed native joint receipt.
+    Native causal joint order is an actor-local AE address; no M* mapping.
+    """
+    from .training_engine import axis_teacher_sequence_sha256_v6,source_surface_tensor_sha256
+    from .axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+    from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
+    from .humanoid_auxiliary_chain_owner_v1 import qualified_humanoid_part_category_loss_v1
+    if (not isinstance(fields,(tuple,list)) or len(fields)!=3
+        or row.get("body_roles_qualified") is not True
+        or row.get("mechanical_part_graph_qualified") is not True
+        or row.get("structural_chains_qualified") is not True
+        or teacher.native_humanoid_labels is None or teacher.native_humanoid_mask is None
+        or not model.cfg.humanoid_body_template_parents
+        or model.humanoid_auxiliary_joint_owner is None):
+        raise ValueError("MATERIAL_AUXILIARY_SOURCE_GRAPH_REQUIRED")
+    labels,mask,key=fields
+    if (not isinstance(labels,Tensor) or not isinstance(mask,Tensor)
+        or not isinstance(key,str) or not key):
+        raise ValueError("MATERIAL_AUXILIARY_SOURCE_DOMAIN")
+    expected=dict(admission_status="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS",
+        dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
+        source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
+        source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
+        taxonomy_sha256=model.cfg.humanoid_auxiliary_taxonomy_sha256,
+        axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
+        native_joint_labels_sha256=source_surface_tensor_sha256(labels),
+        native_joint_mask_sha256=source_surface_tensor_sha256(mask),
+        source_teacher_is_loss_only=True,
+        semantic_label_authority="REVIEWED_NATIVE_AUXILIARY_JOINT",
+        mechanical_part_graph_qualified=True)
+    receipt=registry.get(key)
+    if not isinstance(receipt,Mapping) or any(receipt.get(k)!=v for k,v in expected.items()):
+        raise ValueError("MATERIAL_AUXILIARY_SOURCE_RECEIPT_DRIFT")
+    jp=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+    body=source_body_path_mask_v2(joint_parents=sequence.pointer_a[0,jp],
+        joint_roles=sequence.pointer_b[0,jp],role_parents=model.cfg.humanoid_body_template_parents)[None]
+    if (not bool(body.any()) or mask.dtype!=torch.bool or mask.shape!=body.shape
+        or mask.device!=body.device or bool((mask & body).any())):
+        raise ValueError("MATERIAL_AUXILIARY_BODY_PATH_CONFLICT")
+    owner=model.humanoid_auxiliary_joint_owner
+    pred=_material_auxiliary_ownership(model,control,sequence,semantic_context)
+    joint=owner.qualified_joint_label_loss(pred,source_auxiliary_joint_category_ids=labels,
+                                          source_auxiliary_joint_mask=mask)
+    part=qualified_humanoid_part_category_loss_v1(category_logits=pred.category_logits,
+        source_joint_category_ids=labels,source_joint_category_mask=mask,
+        part_graph=decode_axis_mechanical_part_graph_v1(sequence),body_joint_count=None,
+        body_role_joint_mask=body,category_count=owner.category_count)
+    return dict(aux_joint_owner=joint,aux_part_category=part.loss)
+
+
 def _component_ids(faces,n):
     # Raw indexed identity only. Independently qualified seam incidence
     # must be modeled separately before release, never inferred from XYZ.
@@ -287,6 +352,8 @@ class NativeMaterialWeightsV1:
     quantization:float=.05
     native_semantic:float=1.
     body_alignment:float=1.
+    aux_joint_owner:float=1.
+    aux_part_category:float=1.
 
     def validate(self):
         import math
@@ -297,7 +364,7 @@ class NativeMaterialWeightsV1:
 
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
-        max_wedges:int=2_000_000):
+        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -334,6 +401,9 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if roles else 0,
         skin_codes_qualified=False)
     control=model.axis(memory,sequence)
+    if auxiliary_joint_owner_fields is not None:
+        terms.update(_material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
+            semantic_context,control,auxiliary_joint_owner_fields))
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
     # separately; never report teacher-forced skin as generated topology.
@@ -401,7 +471,7 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
            "surface_mechanics_context.","presentation_role_head.","semantic.",
            "affordance.","vision.","early_semantics.","normal_condition_proj.",
            "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
-           "body_aligned_xyz_to_control.")
+           "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.")
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
@@ -537,7 +607,7 @@ def configure_material_stage_v1(model,stage):
         for m in (domain,model.axis,model.mira,model.surface_mechanics_context):
             m.train();m.requires_grad_(True)
         for m in (model.humanoid_semantic_auxiliary,model.humanoid_body_aligner,
-                  model.body_aligned_xyz_to_control):
+                  model.body_aligned_xyz_to_control,model.humanoid_auxiliary_joint_owner):
             if m is not None:
                 m.train();m.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
@@ -561,7 +631,7 @@ class NativeMaterialTrainerV1:
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
                           "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
-                          "body_aligned_xyz_to_control."),
+                          "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner."),
         }[stage]
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
@@ -630,5 +700,6 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     return dict(vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,
         humanoid_semantic_prediction=semantic_context[0],
         body_alignment_proposal=alignment,
+        auxiliary_joint_category_proposal=_material_auxiliary_ownership(model,control,seq,semantic_context),
         rig_sequence=seq,skin=skin,latent=z,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)

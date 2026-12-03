@@ -22,11 +22,17 @@ from tests.models.test_rss_vnext_unified_character_model import model,sample
 from models.rss_vnext import RSSvNextConfig
 
 
-def _case():
+def _case(*,auxiliary=False):
     torch.manual_seed(47)
     torch.set_num_threads(1)
-    net=model(replace(RSSvNextConfig.tiny_for_test(),
-        skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION"))
+    cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
+    if auxiliary:
+        from models.rss_vnext.humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
+        labels=("body","wing"); kinds=("BODY","AUXILIARY")
+        cfg=replace(cfg,humanoid_auxiliary_class_labels=labels,
+            humanoid_auxiliary_class_kinds=kinds,
+            humanoid_auxiliary_taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    net=model(cfg)
     K=RigTokenKindV6
     ev=[RigProgramEventV6(K.BOS),
         RigProgramEventV6(K.JOINT,coord_indices=(128,128,128)),
@@ -212,3 +218,39 @@ def test_material_native_pose_loss_reaches_existing_axis_and_tessa_geometry_owne
     g=torch.autograd.grad(a["terms"]["deformation"],
         (net.axis.coord_head.weight,net.tessa.material_domain.xyz_delta.weight))
     assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+
+
+def test_material_auxiliary_semantics_accept_coincident_distinct_sheet_labels_and_condition_axis():
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import (
+        SEMANTIC_SCHEMA,SEMANTIC_ADMISSION,native_indexed_semantic_loss_v1,
+    )
+    from models.rss_vnext.native_material_training_v1 import _memory
+    net,teacher,seq,registry=_case(auxiliary=True)
+    w=teacher.source_face_witness
+    labels=torch.tensor([0,0,0,1,1,1])
+    mask=torch.ones(6,dtype=torch.bool)
+    teacher=replace(teacher,native_humanoid_labels=labels,native_humanoid_mask=mask)
+    head=net.humanoid_semantic_auxiliary
+    registry["qualified:native_semantic"]=dict(schema=SEMANTIC_SCHEMA,
+        admission_status=SEMANTIC_ADMISSION,dataset_manifest_sha256="e"*64,
+        source_qualification_key="qualified",source_asset_sha256=w.source_asset_sha256,
+        source_face_witness_sha256=w.receipt_sha256(),taxonomy_sha256=head.taxonomy_sha256,
+        native_vertex_labels_sha256=tensor_sha256_v1(labels),
+        native_vertex_mask_sha256=tensor_sha256_v1(mask),source_teacher_is_loss_only=True)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    result=net.native_material_objective_v1(teacher=teacher,sequence=seq,
+        manifest="e"*64,registry=registry,negative_budget=64)
+    assert "native_semantic" in result["terms"]
+    out=result["decoded"]
+    mem=_memory(net,out,w.faces)
+    assert mem.shape[1]==out.surface_memory.shape[1]+2+2+2
+    g=torch.autograd.grad(result["terms"]["native_semantic"],
+        (head.classifier[-1].weight,net.tessa.material_domain.surface_decode.weight),
+        retain_graph=True)
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+    g=torch.autograd.grad(result["terms"]["axis"],head.classifier[-1].weight)[0]
+    assert bool(torch.isfinite(g).all()) and g.norm()>0
+    with pytest.raises(ValueError,match="ALIAS_CONFLICT"):
+        native_indexed_semantic_loss_v1(head=head,h=out.surface_h,witness=w,labels=labels,
+            mask=mask,receipt=registry["qualified:native_semantic"],manifest="e"*64,source_key="qualified")

@@ -14,6 +14,26 @@ SEMANTIC_ADMISSION="QUALIFIED_SOURCE_NATIVE_INDEXED_HUMANOID_SEMANTICS"
 
 def native_indexed_semantic_loss_v1(*,head,h:Tensor,witness,labels:Tensor,
         mask:Tensor,receipt,manifest:str,source_key:str):
+    """Spatial H(x) caller; equal XYZ must have compatible labels."""
+    return _native_semantic_loss(head=head,h=h,witness=witness,labels=labels,mask=mask,
+        receipt=receipt,manifest=manifest,source_key=source_key,material_indexed=False)
+
+
+def native_material_semantic_loss_v1(*,head,decoded,witness,labels:Tensor,mask:Tensor,
+        receipt,manifest:str,source_key:str):
+    """Actor-local decoded vertex bank; coincident raw indices remain distinct.
+
+    Source-index association exists ONLY within native codec reconstruction.
+    Never apply this to an unrelated image-generated mesh or spatial H(x).
+    """
+    from .material_domain_v1 import MaterialDecodeV1
+    if not isinstance(decoded,MaterialDecodeV1) or decoded.xyz.shape!=(1,len(witness.vertices),3):
+        raise ValueError("RSS_VNEXT_NATIVE_MATERIAL_SEMANTIC_ADDRESS")
+    return _native_semantic_loss(head=head,h=decoded.surface_h,witness=witness,labels=labels,mask=mask,
+        receipt=receipt,manifest=manifest,source_key=source_key,material_indexed=True)
+
+
+def _native_semantic_loss(*,head,h,witness,labels,mask,receipt,manifest,source_key,material_indexed):
     n=len(witness.vertices)
     if (head is None or not isinstance(labels,Tensor) or not isinstance(mask,Tensor)
         or labels.shape!=(n,) or mask.shape!=(n,) or labels.dtype!=torch.long
@@ -46,7 +66,7 @@ def native_indexed_semantic_loss_v1(*,head,h:Tensor,witness,labels:Tensor,
         high=torch.full_like(low,-1)
         low.scatter_reduce_(0,inverse,known,reduce="amin",include_self=True)
         high.scatter_reduce_(0,inverse,known,reduce="amax",include_self=True)
-        if bool((low!=high).any()):
+        if not material_indexed and bool((low!=high).any()):
             raise ValueError("RSS_VNEXT_NATIVE_INDEXED_SEMANTIC_ALIAS_CONFLICT")
         mass=tessa_vertex_surface_mass_v1(witness.vertices[None],witness.faces)[0]
         area=mass[mask].sum()

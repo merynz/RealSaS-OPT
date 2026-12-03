@@ -104,11 +104,32 @@ def _encode(model,teacher,sequence,manifest,registry):
     return z,row,xyz,parents
 
 
-def _memory(model,out):
-    # Preserve the exact surface bank count contract and actual articulation
-    # projection; no separately trained AXIS clone or hidden source rig.
+def _material_semantic_context(model,out,faces):
+    head=model.humanoid_semantic_auxiliary
+    if head is None:
+        return None,None
+    mass=tessa_vertex_surface_mass_v1(out.xyz,faces)
+    pred=head(out.surface_h,vertex_mass=mass)
+    # Raw decoded connectivity, not a source semantic instance label.
+    # Both native reconstruction and source-free assembly call this owner.
+    ids=_component_ids(faces,out.xyz.shape[1])
+    aux_count=sum(k=="AUXILIARY" for k in head.kinds)
+    if int(ids.max()+1)*aux_count>8192:
+        raise ValueError("MATERIAL_AUXILIARY_CONTEXT_BUDGET_HOLD")
+    component,_,_=head.component_auxiliary_context_v1(pred,out.surface_h,ids,vertex_mass=mass)
+    return pred,component
+
+
+def _memory(model,out,faces,*,semantic_context=None):
+    # Existing AXIS uses a fixed surface bank plus a variable articulation
+    # bank. No teacher category, source joint label or source ordinal in keys.
+    pred,component=(_material_semantic_context(model,out,faces)
+                    if semantic_context is None else semantic_context)
+    banks=[out.articulation_h]
+    if pred is not None:
+        banks.extend((pred.category_context,component))
     return torch.cat((out.surface_memory,
-        model.axis.project_articulation_v1(out.articulation_h)),dim=1)
+        model.axis.project_articulation_v1(torch.cat(banks,dim=1))),dim=1)
 
 
 def _component_ids(faces,n):
@@ -233,6 +254,7 @@ class NativeMaterialWeightsV1:
     deformation:float=1.
     authored_pose:float=1.
     quantization:float=.05
+    native_semantic:float=1.
 
     def validate(self):
         import math
@@ -253,7 +275,15 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     out=codec.decode(z)
     w=teacher.source_face_witness
     terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
-    memory=_memory(model,out)
+    semantic_context=_material_semantic_context(model,out,w.faces)
+    memory=_memory(model,out,w.faces,semantic_context=semantic_context)
+    if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
+        from .native_indexed_semantic_part_v1 import native_material_semantic_loss_v1
+        terms["native_semantic"],_,_=native_material_semantic_loss_v1(
+            head=model.humanoid_semantic_auxiliary,decoded=out,witness=w,
+            labels=teacher.native_humanoid_labels,mask=teacher.native_humanoid_mask,
+            receipt=registry.get(teacher.source_qualification_key+":native_semantic"),
+            manifest=manifest,source_key=teacher.source_qualification_key)
     # Existing source-qualified causal objective, no invented absence/DOF.
     roles=row.get("body_roles_qualified") is True
     axis,_=qualified_axis_rig_skin_sequence_loss_v6(
@@ -334,7 +364,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     from .training_engine import source_surface_tensor_sha256,content_fields_sha256
     names=("tessa.material_domain.","axis.","mira.","iris.",
            "surface_mechanics_context.","presentation_role_head.","semantic.",
-           "affordance.","vision.","early_semantics.","normal_condition_proj.")
+           "affordance.","vision.","early_semantics.","normal_condition_proj.",
+           "humanoid_semantic_auxiliary.")
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
@@ -370,7 +401,7 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
     with torch.no_grad():
         z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
         out=model.tessa.material_domain.decode(z)
-        memory=_memory(model,out)
+        memory=_memory(model,out,teacher.source_face_witness.faces)
         control=model.axis(memory,sequence)
         fit=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents)
         # Same deployed discrete decoder: hard FSQ IDs, native decoded
@@ -451,6 +482,8 @@ def configure_material_stage_v1(model,stage):
     if stage==NATIVE_STAGE:
         for m in (domain,model.axis,model.mira,model.surface_mechanics_context):
             m.train();m.requires_grad_(True)
+        if model.humanoid_semantic_auxiliary is not None:
+            model.humanoid_semantic_auxiliary.train();model.humanoid_semantic_auxiliary.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
     elif stage==TOKEN_STAGE:
         model.axis.skin_embedding.requires_grad_(True)
@@ -470,7 +503,8 @@ class NativeMaterialTrainerV1:
         expected_prefixes={
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
-            NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context."),
+            NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
+                          "humanoid_semantic_auxiliary."),
         }[stage]
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
@@ -516,7 +550,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)
-    memory=_memory(model,out)
+    semantic_context=_material_semantic_context(model,out,faces)
+    memory=_memory(model,out,faces,semantic_context=semantic_context)
     roles=len(model.cfg.humanoid_body_template_joint_names)
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:
@@ -535,5 +570,6 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     control=model.axis(memory,seq)
     skin,_,normals,components=_skin(model,out,faces,seq,control,emitted=True)
     return dict(vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,
+        humanoid_semantic_prediction=semantic_context[0],
         rig_sequence=seq,skin=skin,latent=z,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)

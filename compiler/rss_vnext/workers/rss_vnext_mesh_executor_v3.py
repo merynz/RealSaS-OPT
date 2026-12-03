@@ -61,6 +61,8 @@ SEEDED_EXTRA_KEYS = {
 MATERIAL_EXTRA_KEYS = {
     "tessa_candidate_mechanics_local_features",
     "tessa_material_edge_embedding","tessa_material_face_embedding",
+    "tessa_material_raw_rest_xyz","tessa_material_incidence_embedding",
+    "tessa_material_incidence_representatives",
 }
 SURFACE_EXTRA_KEYS = SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS | MATERIAL_EXTRA_KEYS
 
@@ -249,10 +251,10 @@ def _validate_model_hybrid_m0_boundary_v1(
     return counts
 
 
-def _replay_material_topology(arrays:dict[str,np.ndarray],receipt:dict)->None:
+def _replay_material_topology(arrays:dict[str,np.ndarray],receipt:dict)->dict:
     """Replay model-produced indexed topology without a second neural model."""
     import torch
-    from models.rss_vnext.material_domain_v1 import assemble_material_surface_v1
+    from models.rss_vnext.material_incidence_v1 import replay_material_incidence_geometry_v1
     from models.rss_vnext.native_material_training_v1 import _component_ids
     if (receipt.get("topology_candidate_abi")!="EXPLICIT_MATERIAL_MESH_V1"
         or receipt.get("tessa_mesh_candidate_authority")!="UNQUALIFIED_EXPLICIT_MATERIAL_SURFACE_ONLY"
@@ -269,17 +271,25 @@ def _replay_material_topology(arrays:dict[str,np.ndarray],receipt:dict)->None:
     h=arrays["tessa_candidate_mechanics_local_features"]
     if h.shape!=arrays["tessa_candidate_local_features"].shape or not np.isfinite(h).all():
         raise RuntimeError("MATERIAL_COMPILER_MECHANICS_CONTEXT_DRIFT")
+    f=torch.as_tensor(arrays["tessa_candidate_faces"])
     try:
-        f=assemble_material_surface_v1(xyz,edge,face,
-            max_candidates=receipt.get("tessa_material_max_candidates"),
+        replay=replay_material_incidence_geometry_v1(
+            raw_xyz=torch.as_tensor(arrays["tessa_material_raw_rest_xyz"]),
+            rest_xyz=xyz,edge_embedding=edge,face_embedding=face,
+            incidence_embedding=torch.as_tensor(arrays["tessa_material_incidence_embedding"]),
+            representatives=torch.as_tensor(arrays["tessa_material_incidence_representatives"]),
+            faces=f,max_candidates=receipt.get("tessa_material_max_candidates"),
             max_wedges=receipt.get("tessa_material_max_wedges"))
     except ValueError as exc:
-        raise RuntimeError("MATERIAL_COMPILER_HARD_TOPOLOGY_REPLAY_FAILED") from exc
+        raise RuntimeError("MATERIAL_COMPILER_HARD_TOPOLOGY_REPLAY_FAILED:"+str(exc)) from exc
+    if replay!=receipt.get("tessa_material_incidence_replay"):
+        raise RuntimeError("MATERIAL_COMPILER_INCIDENCE_RECEIPT_DRIFT")
     ids=_component_ids(f,xyz.shape[1])
     if (not np.array_equal(f.numpy(),arrays["tessa_candidate_faces"])
         or not np.array_equal(ids.numpy(),arrays["tessa_candidate_vertex_components"])
         or not np.array_equal(ids[f[:,0]].numpy(),arrays["tessa_candidate_face_components"])):
         raise RuntimeError("MATERIAL_COMPILER_TOPOLOGY_REPLAY_DRIFT")
+    return replay
 
 
 def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[str, Any]:
@@ -361,8 +371,9 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_INDEXED_TOPOLOGY_DOMAIN_DRIFT")
     n = xyz.shape[1]
+    material_incidence=None
     if material_abi:
-        _replay_material_topology(arrays,receipt)
+        material_incidence=_replay_material_topology(arrays,receipt)
     elif seeded_abi:
         from hashlib import sha256 as _sha
         if not SEEDED_EXTRA_KEYS <= set(arrays):
@@ -652,6 +663,7 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
         ),
         "candidate_vertices": int(n),
         "candidate_faces": int(faces.shape[0]),
+        **({"material_incidence_replay":material_incidence} if material_abi else {}),
         "nondegenerate_faces": int(np.count_nonzero(area2 > 1e-12)),
         "component_id_continuity": component_continuity,
         "geometric_face_area_positive": legal,

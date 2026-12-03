@@ -500,18 +500,38 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
             topology_candidate_abi="EXPLICIT_MATERIAL_MESH_V1",
             structural_token_proposal=torch.empty(1,0,dtype=torch.long),
             material_topology_evidence=dict(edge_embedding=edge,face_embedding=face,
-                max_candidates=64,max_wedges=64))
+                max_candidates=64,max_wedges=64,raw_rest_xyz=xyz,
+                incidence_embedding=2.*torch.eye(3,16),
+                incidence_representatives=torch.arange(3)))
         arrays,receipt=_tessa_candidate_tensors_v1(proposal)
     receipt["mesh_status"]="UNQUALIFIED_MESH_CANDIDATE"
     with np.load(io.BytesIO(_tensor_archive(**arrays)),allow_pickle=False) as z:
         a={k:z[k] for k in z.files}
     result=_validate_candidate(a,receipt)
+    from compiler.rss_vnext.workers.rss_vnext_raw_mesh_admission_v1 import _candidate_from_tessa
+    from compiler.realsas_compiler_core.canonical_material_incidence_v1 import REPRESENTATIVE_KEY
+    candidate,*_=_candidate_from_tessa(xyz=a["tessa_candidate_rest_vertices"][0],
+        faces=a["tessa_candidate_faces"],component_ids=a["tessa_candidate_vertex_components"],
+        receipt={**receipt,"source_binding_sha256":"a"*64,"checkpoint_sha256":"b"*64},
+        scene_digest="c"*64,incidence_representatives=a["tessa_material_incidence_representatives"])
+    assert all(v.metadata[REPRESENTATIVE_KEY]==v.candidate_vertex_id for v in candidate.vertices)
     assert result["topology_candidate_abi"]=="EXPLICIT_MATERIAL_MESH_V1"
     assert result["candidate_vertices"]==3 and result["candidate_faces"]==1
     assert result["topology_token_count"]==0
     _replay_tessa(a,receipt)
+    assert result["material_incidence_replay"]["quotient_vertex_count"]==3
+    for key in ("tessa_material_raw_rest_xyz","tessa_material_incidence_embedding",
+                "tessa_material_incidence_representatives"):
+        missing={k:v for k,v in a.items() if k!=key}
+        with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
+            _replay_material_topology(missing,receipt)
+    with pytest.raises(RuntimeError,match="INCIDENCE_RECEIPT_DRIFT"):
+        _replay_material_topology(a,{**receipt,"tessa_material_incidence_replay":{}})
+    changed={**a,"tessa_material_incidence_representatives":np.array([0,0,2],dtype=np.int64)}
+    with pytest.raises(RuntimeError,match="REPRESENTATIVE_REPLAY_DRIFT"):
+        _replay_material_topology(changed,receipt)
     changed={**a,"tessa_candidate_faces":a["tessa_candidate_faces"][:,[0,2,1]].copy()}
-    with pytest.raises(RuntimeError,match="TOPOLOGY_REPLAY_DRIFT"):
+    with pytest.raises(RuntimeError,match="RAW_FACE_REPLAY_DRIFT"):
         _replay_material_topology(changed,receipt)
     changed={**a,"tessa_material_face_embedding":np.zeros_like(a["tessa_material_face_embedding"])}
     with pytest.raises(RuntimeError,match="HARD_TOPOLOGY_REPLAY_FAILED"):
@@ -711,6 +731,9 @@ def test_material_joint_content_readout_equivariance_and_exact_consumption():
     assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
     with pytest.raises(ValueError,match="ADDRESS_TIE_HOLD"):
         axis.read_material_joint_v1(query[:1],rows[:1].expand(2,-1),torch.ones(1,2,dtype=torch.bool),reject_ties=True)
+    with pytest.raises(ValueError,match="ADDRESS_TIE_HOLD"):
+        axis.read_material_joint_v1(query[:1],rows[:1].expand(2,-1).contiguous(),
+                                    torch.ones(1,2,dtype=torch.bool),reject_ties=True)
     with pytest.raises(ValueError,match="ADDRESS_UNAVAILABLE"):
         axis.read_material_joint_v1(query,rows,available,selected=torch.zeros(3,dtype=torch.long))
 
@@ -854,3 +877,188 @@ def test_native_part_support_reaches_material_axis_and_mira_for_nontrivial_parti
     grads=torch.autograd.grad(support,(net.tessa.material_domain.surface_decode.weight,
         net.axis.material_joint_value.weight,net.mira.codec.latent_head.weight))
     assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in grads)
+
+
+def test_material_incidence_metric_recovers_split_tetra_without_raw_weld():
+    from tests.models.test_rss_vnext_native_incidence_authority_v1 import split_tetra
+    from models.rss_vnext.material_incidence_v1 import propose_material_incidence_v1,native_incidence_relation_loss_v1
+    w=split_tetra()
+    reps=w.incidence_vertex_representatives
+    _,ids=torch.unique(reps,return_inverse=True)
+    embedding=(2.*torch.nn.functional.one_hot(ids).float()).requires_grad_()
+    a=propose_material_incidence_v1(embedding,w.vertices[None],w.faces,max_pairs=100)
+    assert a["status"]=="UNQUALIFIED_INCIDENCE_PROPOSAL"
+    assert a["quotient_vertex_count"]==4 and a["raw_vertex_count"]==12
+    assert a["quotient_fan"]["boundary_edge_count"]==0 and a["exact_coordinate_agreement"]
+    assert torch.equal(a["representatives"][:,None]==a["representatives"][None,:],
+                       reps[:,None]==reps[None,:])
+    assert torch.equal(w.faces,torch.arange(12).reshape(4,3))
+    # Same relation under reindexing, with no source representative ordinal.
+    perm=torch.randperm(12,generator=torch.Generator().manual_seed(2))
+    b=propose_material_incidence_v1(embedding[perm],w.vertices[None,perm],
+        perm.argsort()[w.faces],max_pairs=100)
+    assert torch.equal(b["representatives"][:,None]==b["representatives"][None,:],
+                       reps[perm,None]==reps[None,perm])
+    loss=native_incidence_relation_loss_v1(embedding,w,negative_budget=100,seed=0)
+    assert loss["positive_count"]==12
+    unknown=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert native_incidence_relation_loss_v1(embedding,unknown,negative_budget=100,seed=0) is None
+
+
+def test_material_incidence_coincident_negative_and_nontransitive_hold():
+    from types import SimpleNamespace
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    from models.rss_vnext.material_incidence_v1 import native_incidence_relation_loss_v1,propose_material_incidence_v1
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]).repeat(2,1)
+    faces=torch.arange(6).reshape(2,3)
+    w=NativeFaceLayerSamplesV1(xyz,faces,torch.zeros(2,dtype=torch.long),torch.arange(2),
+        torch.arange(2),torch.full((2,3),1/3),"a"*64,"b"*64,torch.arange(6),"c"*64)
+    e=(2.*torch.eye(6)).requires_grad_()
+    a=native_incidence_relation_loss_v1(e,w,negative_budget=64,seed=2)
+    assert a["positive_count"]==0 and a["coincident_negative_count"]==3
+    a["loss"].backward()
+    assert e.grad.norm()>0
+    p=propose_material_incidence_v1(e.detach(),xyz[None],faces,max_pairs=64)
+    assert p["quotient_vertex_count"]==6
+    bad=torch.tensor([[0.],[.75],[1.5],[4.],[6.],[8.]])
+    assert propose_material_incidence_v1(bad,xyz[None],faces,max_pairs=64)["status"]=="INCIDENCE_NONTRANSITIVE_HOLD"
+    assert propose_material_incidence_v1(torch.zeros_like(bad),xyz[None],faces,max_pairs=2)["status"]=="INCIDENCE_PAIR_BUDGET_HOLD"
+    collapsed=torch.tensor([[0.],[0.],[3.],[5.],[7.],[9.]])
+    assert propose_material_incidence_v1(collapsed,xyz[None],faces,max_pairs=64)["status"].startswith("INCIDENCE_QUOTIENT_HOLD")
+
+
+def test_material_incidence_native_codec_actual_encoder_decoder_gradients():
+    from tests.models.test_rss_vnext_native_incidence_authority_v1 import split_tetra
+    net,_,_,_=_case()
+    domain=net.tessa.material_domain
+    w=split_tetra()
+    z=domain.encode_native(witness=w,skin=torch.full((12,2),.5),
+        joint_xyz=torch.tensor([[0.,0.,0.],[0.,.5,0.]]),parents=torch.tensor([-1,0]),
+        role_ids=torch.tensor([-1,-1]),frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]*2),
+        dof=torch.zeros(2,9))
+    out=domain.decode(z)
+    terms=domain.topology_loss(out,w,negative_budget=64,seed=0,max_wedges=2048)
+    g=torch.autograd.grad(terms["incidence_relation"],(domain.incidence_head.weight,
+        domain.incidence_graph.weight,domain.surface_code[-1].weight))
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+    raw=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert "incidence_relation" not in domain.topology_loss(out,raw,negative_budget=64,seed=0,max_wedges=2048)
+
+
+def test_material_incidence_vectorized_pair_enumeration_matches_exhaustive():
+    from models.rss_vnext.material_incidence_v1 import _within_groups
+    gen=torch.Generator().manual_seed(13)
+    for ids in (torch.arange(7),torch.zeros(7,dtype=torch.long),
+                torch.randint(0,5,(37,),generator=gen)):
+        p=torch.triu_indices(len(ids),len(ids),1).T
+        expected=p[ids[p[:,0]]==ids[p[:,1]]]
+        actual=_within_groups(ids,max_pairs=1000)
+        assert torch.equal((actual[:,0]*len(ids)+actual[:,1]).sort().values,
+                           expected[:,0]*len(ids)+expected[:,1])
+    with pytest.raises(ValueError,match="PAIR_BUDGET_HOLD"):
+        _within_groups(torch.zeros(100,dtype=torch.long),max_pairs=20)
+
+
+def test_material_common_rest_lifts_class_mean_and_preserves_raw_gradient():
+    from models.rss_vnext.material_incidence_v1 import material_common_rest_v1
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[.2,0.,0.],[1.,1.,0.]]],requires_grad=True)
+    reps=torch.tensor([0,1,0,3])
+    rest=material_common_rest_v1(xyz,reps)
+    torch.testing.assert_close(rest,torch.tensor([[[.1,0.,0.],[1.,0.,0.],[.1,0.,0.],[1.,1.,0.]]]))
+    assert torch.equal(rest[:,0],rest[:,2])
+    assert rest.shape==xyz.shape and torch.equal(xyz.detach()[0,2],torch.tensor([.2,0.,0.]))
+    rest[0,0,0].backward()
+    torch.testing.assert_close(xyz.grad[0,:,0],torch.tensor([.5,0.,.5,0.]))
+    perm=torch.tensor([2,3,0,1])
+    q=material_common_rest_v1(xyz.detach()[:,perm],perm.argsort()[reps[perm]])
+    torch.testing.assert_close(q,rest.detach()[:,perm])
+
+
+def test_material_seam_skin_contrast_preserves_source_disagreement_and_audits_lbs():
+    from models.rss_vnext.material_incidence_v1 import (
+        material_common_rest_v1,native_material_seam_skin_loss_v1,audit_material_seam_skin_v1)
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],
+        [1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    faces=torch.arange(6).reshape(2,3)
+    reps=torch.tensor([0,1,2,1,4,2])
+    w=NativeFaceLayerSamplesV1(xyz,faces,torch.zeros(2,dtype=torch.long),
+        torch.zeros(2,dtype=torch.long),torch.arange(2),torch.full((2,3),1/3),
+        "a"*64,"b"*64,reps,"c"*64)
+    gt=torch.tensor([[.5,.5],[1.,0.],[.5,.5],[0.,1.],[.5,.5],[.5,.5]],requires_grad=True)
+    correct,n=native_material_seam_skin_loss_v1(predicted=gt.detach()[None],target=gt,witness=w)
+    assert n==2 and correct.item()==0.
+    # Blindly averaging a measured skin discontinuity would corrupt truth.
+    averaged=torch.full((1,6,2),.5,requires_grad=True)
+    loss,n=native_material_seam_skin_loss_v1(predicted=averaged,target=gt,witness=w)
+    torch.testing.assert_close(loss,torch.tensor(.25))
+    loss.backward()
+    assert averaged.grad.norm()>0 and gt.grad is None
+    a=audit_material_seam_skin_v1(xyz[None],gt.detach()[None],reps)
+    assert a["exact_common_rest"] and not a["exact_shared_skin"]
+    assert a["max_representative_skin_l1"]==2.
+    assert not a["algebraic_lbs_identity_sufficient"]
+    b=audit_material_seam_skin_v1(xyz[None],averaged.detach(),reps)
+    assert b["algebraic_lbs_identity_sufficient"]
+    # Equality of rest and skin rows is sufficient even with different
+    # arbitrary joint matrices, without a finite pose-sampling claim.
+    from models.rss_vnext.animation_ready_mesh import posed_lbs_from_joint_matrices
+    matrices=torch.randn(1,4,2,4,4,generator=torch.Generator().manual_seed(8))
+    matrices[...,3,:]=torch.tensor([0.,0.,0.,1.])
+    posed=posed_lbs_from_joint_matrices(xyz[None],averaged.detach(),matrices)
+    assert torch.equal(posed,posed[:,:,reps])
+    raw=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert native_material_seam_skin_loss_v1(predicted=averaged,target=gt,witness=raw)==(None,0)
+
+
+def test_native_material_common_rest_uses_same_projection_in_stationary_helper():
+    from tests.models.test_rss_vnext_native_incidence_authority_v1 import split_tetra
+    from models.rss_vnext.native_material_training_v1 import _material_native_common_rest_v1
+    from models.rss_vnext.material_domain_v1 import MaterialDecodeV1
+    w=split_tetra()
+    raw=w.vertices[None]+torch.arange(12).view(1,12,1)*.001
+    out=MaterialDecodeV1(raw,torch.zeros(1,12,8),torch.zeros(1,2,8),
+        torch.zeros(12,32),torch.zeros(1,12,3,16),torch.zeros(1,1,8))
+    projected=_material_native_common_rest_v1(out,w)
+    assert torch.equal(projected.xyz,projected.xyz[:,w.incidence_vertex_representatives])
+    assert projected.surface_h is out.surface_h and projected.edge_embedding is out.edge_embedding
+    assert not torch.equal(projected.xyz,raw)
+
+
+def test_material_seam_audit_identity_map_has_no_measured_seam():
+    from models.rss_vnext.material_incidence_v1 import audit_material_seam_skin_v1
+    xyz=torch.zeros(1,3,3)
+    skin=torch.full((1,3,2),.5)
+    a=audit_material_seam_skin_v1(xyz,skin,torch.arange(3))
+    assert a["shared_class_count"]==0
+    assert a["exact_common_rest"] and a["exact_shared_skin"]
+    assert not a["algebraic_lbs_identity_sufficient"]
+    assert a["max_representative_skin_l1"]==0.
+
+
+def test_material_compiler_quotient_replay_binds_raw_and_common_geometry():
+    from models.rss_vnext.material_incidence_v1 import (
+        replay_material_incidence_geometry_v1,material_common_rest_v1)
+    # Two raw triangles, shared quotient edge; disconnected raw graph.
+    raw=torch.tensor([[[0.,0.,0.],[.4,0.,0.],[0.,.4,0.],
+                       [.42,0.,0.],[.4,.4,0.],[0.,.42,0.]]])
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    reps=torch.tensor([0,1,2,1,4,2])
+    edge=torch.zeros(6,32)
+    edge[3:,:16]=10.
+    edge[:,16]=torch.arange(6.)
+    face=torch.zeros(1,6,3,16)
+    for j in range(6):
+        face[0,j,j%3,0]=4.
+    inc=2.*torch.nn.functional.one_hot(reps,num_classes=16).float()
+    common=material_common_rest_v1(raw,reps)
+    kw=dict(raw_xyz=raw,rest_xyz=common,edge_embedding=edge,face_embedding=face,
+        incidence_embedding=inc,representatives=reps,faces=faces,max_candidates=64,max_wedges=64)
+    result=replay_material_incidence_geometry_v1(**kw)
+    assert result["raw_vertex_count"]==6 and result["quotient_vertex_count"]==4
+    assert result["quotient_fan"]["boundary_edge_count"]==4
+    assert result["max_projection_displacement"]>0 and result["exact_common_rest"]
+    with pytest.raises(ValueError,match="COMMON_REST_REPLAY_DRIFT"):
+        replay_material_incidence_geometry_v1(**{**kw,"rest_xyz":raw})
+    with pytest.raises(ValueError,match="REPRESENTATIVE_REPLAY_DRIFT"):
+        replay_material_incidence_geometry_v1(**{**kw,"representatives":torch.arange(6)})

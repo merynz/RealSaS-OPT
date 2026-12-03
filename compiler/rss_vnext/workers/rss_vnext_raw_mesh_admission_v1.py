@@ -57,11 +57,10 @@ _THRESHOLDS = {
 }
 
 
-def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> None:
+def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> dict | None:
     if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1":
         from .rss_vnext_mesh_executor_v3 import _replay_material_topology
-        _replay_material_topology(scene,receipt)
-        return
+        return _replay_material_topology(scene,receipt)
     # The seeded v1 candidate's exact IRIS scene hash, parent support,
     # component incidence and geometry were already measured by Mesh court.
     # There is NO independent TESSA triangle token sequence to replay.
@@ -279,6 +278,7 @@ def _quality_metrics(xyz: np.ndarray, faces: np.ndarray) -> dict[str, Any]:
 def _candidate_from_tessa(
     *, xyz: np.ndarray, faces: np.ndarray, component_ids: np.ndarray,
     receipt: dict[str, Any], scene_digest: str,
+    incidence_representatives: np.ndarray | None = None,
 ) -> tuple[Any, Any, Any, Any]:
     # The source of this geometric mesh is the learned TESSA proposal, not a
     # source-ray reconstruction. The screen-space court alone decides admission.
@@ -293,6 +293,16 @@ def _candidate_from_tessa(
     })
     n = xyz.shape[0]
     vertex_ids = tuple("RSSV:%08d" % i for i in range(n))
+    from compiler.realsas_compiler_core.canonical_material_incidence_v1 import REPRESENTATIVE_KEY
+    material=receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    if material!=(incidence_representatives is not None):
+        raise RuntimeError("MATERIAL_CANONICAL_INCIDENCE_PRESENCE_DRIFT")
+    if material:
+        reps=incidence_representatives
+        if (reps.shape!=(n,) or reps.dtype!=np.int64 or np.any(reps<0)
+            or np.any(reps>=n) or not np.array_equal(reps[reps],reps)
+            or not np.array_equal(xyz[reps],xyz)):
+            raise RuntimeError("MATERIAL_CANONICAL_INCIDENCE_DOMAIN")
     surface_ids = tuple("RSSS:%s:%08d" % (identity[:16], i) for i in range(n))
     component_names = {
         int(comp): "RSSC:%s:%d" % (identity[:16], int(comp))
@@ -349,7 +359,8 @@ def _candidate_from_tessa(
             ),
             component_id=component_names[int(component_ids[i])],
             P=tuple(float(v) for v in xyz[i]),
-            metadata={"vertex_index": i, "model_generated_geometry": True},
+            metadata={"vertex_index": i, "model_generated_geometry": True,
+                **({REPRESENTATIVE_KEY:vertex_ids[int(reps[i])]} if material else {})},
         )
         for i in range(n)
     )
@@ -397,7 +408,7 @@ def admit_raw_two_view_mesh_v1(
         scene["tessa_candidate_faces"].shape[0] > _MAX_FACES
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_STATIC_RESOURCE_LIMIT")
-    _replay_tessa(scene, receipt)
+    material_incidence=_replay_tessa(scene, receipt)
     xyz = scene["tessa_candidate_rest_vertices"][0].astype(np.float64)
     faces = scene["tessa_candidate_faces"].astype(np.int64)
     components = scene["tessa_candidate_vertex_components"].astype(np.int64)
@@ -420,11 +431,19 @@ def admit_raw_two_view_mesh_v1(
         "source_static_silhouette_qualified": bool(qualified),
         "product_revision_minted": False,
     }
+    if material_incidence is not None:
+        # Scene CAS binds the exact raw-address relation. Canonical mesh
+        # retains raw vertex/face IDs; no mechanical component merge.
+        witness["material_incidence_replay"]=material_incidence
+        witness["material_incidence_representatives"]=scene[
+            "tessa_material_incidence_representatives"].tolist()
     if not qualified:
         return None, None, witness
     candidate, _, _, _ = _candidate_from_tessa(
         xyz=xyz, faces=faces, component_ids=components,
         receipt=receipt, scene_digest=scene_digest,
+        incidence_representatives=scene["tessa_material_incidence_representatives"]
+            if material_incidence is not None else None,
     )
     addresses = build_surface_addressing(candidate)
     static = StaticCanonicalMeshQualificationIR(

@@ -35,6 +35,7 @@ class MaterialDecodeV1:
     edge_embedding: Tensor
     face_embedding: Tensor
     surface_memory: Tensor
+    incidence_embedding: Tensor | None = None
 
 
 def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
@@ -308,6 +309,8 @@ class MaterialDomainV1(nn.Module):
         self.joint_in=nn.Linear(22,width) # xyz, parent offset, root, frame6d, DOF9
         self.role_embedding=nn.Embedding(role_count+1,width)
         self.surface_graph=nn.Linear(2*width,width)
+        self.incidence_graph=nn.Linear(width,width,bias=False)
+        self.incidence_head=nn.Linear(width,16)
         self.joint_graph=nn.Linear(3*width,width)
         self.skin_to_surface=nn.Linear(width,width,bias=False)
         self.surface_to_bone=nn.Linear(width+3,width,bias=False)
@@ -361,6 +364,16 @@ class MaterialDomainV1(nn.Module):
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
+        # Optional independently reviewed quotient context. Missing maps
+        # supply no identity labels or ordinal embedding. Raw rows survive.
+        rep=witness.incidence_vertex_representatives
+        if rep is not None:
+            witness.incidence_faces()
+            total=torch.zeros_like(s).index_add(1,rep,s)
+            count=s.new_zeros(n).index_add(0,rep,s.new_ones(n))
+            local=count[rep]
+            pooled=total[:,rep]/local.clamp_min(1)[None,:,None]
+            s=s+self.incidence_graph(pooled)*(local>1)[None,:,None]
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
         pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
@@ -384,7 +397,8 @@ class MaterialDomainV1(nn.Module):
         relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
         mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
         return MaterialDecodeV1(xyz,sh,ah,self.edge_head(sh)[0],
-                               self.face_head(sh).reshape(1,s.shape[1],3,16),mem)
+                               self.face_head(sh).reshape(1,s.shape[1],3,16),mem,
+                               self.incidence_head(sh)[0])
 
     def topology_loss(self,out:MaterialDecodeV1,witness,*,negative_budget:int,seed:int,max_wedges:int):
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
@@ -395,8 +409,16 @@ class MaterialDomainV1(nn.Module):
         tri,target=augment_oriented_triangle_targets_v1(tri,target,edges,len(witness.vertices),
             negative_budget=min(negative_budget,262144),seed=seed)
         fl=directed_face_loss_v1(out.face_embedding,tri,target)
-        return dict(position=F.mse_loss(out.xyz.float(),witness.vertices[None].float()),
+        losses=dict(position=F.mse_loss(out.xyz.float(),witness.vertices[None].float()),
                     edge=el["loss"],face=fl)
+        if witness.incidence_vertex_representatives is not None:
+            from .material_incidence_v1 import native_incidence_relation_loss_v1
+            if out.incidence_embedding is None:
+                raise ValueError("MATERIAL_INCIDENCE_EMBEDDING_REQUIRED")
+            relation=native_incidence_relation_loss_v1(out.incidence_embedding,witness,
+                negative_budget=negative_budget,seed=seed)
+            losses["incidence_relation"]=relation["loss"]
+        return losses
 
     @torch.no_grad()
     def assemble(self,out:MaterialDecodeV1,*,max_candidates:int,max_wedges:int):

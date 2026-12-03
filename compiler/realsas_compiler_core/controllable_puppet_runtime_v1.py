@@ -266,6 +266,12 @@ class ControllablePuppetSessionV1:
         self._native_surface_kernel=native_distance_kernel
         self.bundle = bundle
         self.cameras = bundle.validate()
+        # Session geometry is immutable; prepare incidence once, not a
+        # full quotient face scan in each interactive frame.
+        from types import MappingProxyType
+        from .canonical_material_incidence_v1 import canonical_material_representatives_v1
+        relation=canonical_material_representatives_v1(bundle.mesh)
+        self._material_incidence_relation=None if relation is None else MappingProxyType(relation)
         self.view_index = 0
         self.control_states: dict[str, ControlTransformIRV1] = {}
         self.active_attachments = {
@@ -920,6 +926,12 @@ class ControllablePuppetSessionV1:
             v.canonical_mesh_vertex_id for v in self.bundle.mesh.vertices
         ):
             raise QualificationError("PUPPET_RUNTIME_DEFORM_VERTEX_ID_DRIFT")
+        # Optional diagnostic; no physical seam constraint or repair.
+        if self._material_incidence_relation is not None:
+            from .canonical_material_incidence_v1 import canonical_material_pose_gap_v1
+            seam_gap=canonical_material_pose_gap_v1(self.bundle.mesh,deform,
+                relation=self._material_incidence_relation)
+            deform=replace(deform,metadata={**deform.metadata,"material_incidence_pose_gap":seam_gap})
         rigid_socket_residuals={}
         if self._rigid_socket_activations:
             from .mechanics_rigid_socket_authority_v1 import verify_rigid_socket_frame_v1

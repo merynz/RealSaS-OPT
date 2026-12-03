@@ -292,15 +292,23 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     mesh.validate()
     if material_abi:
         proof=proposal.get("material_topology_evidence")
-        if (not isinstance(proof,dict) or set(proof)!={"edge_embedding","face_embedding",
-                "max_candidates","max_wedges"} or mesh.mechanics_local_features is None
-            or any(not isinstance(proof[k],torch.Tensor) for k in ("edge_embedding","face_embedding"))):
+        tensor_fields=("edge_embedding","face_embedding","raw_rest_xyz",
+            "incidence_embedding","incidence_representatives")
+        if (not isinstance(proof,dict) or set(proof)!=set(tensor_fields)|{"max_candidates","max_wedges"}
+            or mesh.mechanics_local_features is None
+            or any(not isinstance(proof[k],torch.Tensor) for k in tensor_fields)):
             raise RuntimeError("MATERIAL_SHAPE_TOPOLOGY_EVIDENCE_REQUIRED")
-        from models.rss_vnext.material_domain_v1 import assemble_material_surface_v1
-        decoded=assemble_material_surface_v1(mesh.rest_vertices_iris,proof["edge_embedding"],
-            proof["face_embedding"],max_candidates=proof["max_candidates"],max_wedges=proof["max_wedges"])
-        if not torch.equal(decoded,mesh.faces):
-            raise RuntimeError("MATERIAL_SHAPE_TOPOLOGY_REPLAY_DRIFT")
+        from models.rss_vnext.material_incidence_v1 import replay_material_incidence_geometry_v1
+        replay=replay_material_incidence_geometry_v1(raw_xyz=proof["raw_rest_xyz"],
+            rest_xyz=mesh.rest_vertices_iris,edge_embedding=proof["edge_embedding"],
+            face_embedding=proof["face_embedding"],incidence_embedding=proof["incidence_embedding"],
+            representatives=proof["incidence_representatives"],faces=mesh.faces,
+            max_candidates=proof["max_candidates"],max_wedges=proof["max_wedges"])
+        tensors.update(tessa_material_raw_rest_xyz=proof["raw_rest_xyz"],
+            tessa_material_incidence_embedding=proof["incidence_embedding"].to(
+                torch.float64 if proof["incidence_embedding"].dtype==torch.float64 else torch.float32),
+            tessa_material_incidence_representatives=proof["incidence_representatives"])
+        receipt["tessa_material_incidence_replay"]=replay
         tensors.update(tessa_material_edge_embedding=proof["edge_embedding"].float(),
             tessa_material_face_embedding=proof["face_embedding"].float(),
             tessa_candidate_mechanics_local_features=mesh.mechanics_local_features)

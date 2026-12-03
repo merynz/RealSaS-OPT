@@ -420,17 +420,28 @@ class AXISRigProgramModelV6(nn.Module):
             or not bool(available.any(-1).all()) or query.device!=rows.device
             or available.device!=query.device):
             raise ValueError("AXIS_MATERIAL_JOINT_READOUT_DOMAIN")
-        q=self.material_joint_query(query).float()
-        k=self.material_joint_key(rows).float()
         with torch.autocast(device_type=query.device.type,enabled=False):
+            q=F.linear(query.float(),self.material_joint_query.weight.float())
+            k=F.linear(rows.float(),self.material_joint_key.weight.float())
             logits=(q@k.T)/math.sqrt(self.config.hidden_dim)
         if not bool(torch.isfinite(logits).all()):
             raise ValueError("AXIS_MATERIAL_JOINT_READOUT_NONFINITE")
         logits=logits.masked_fill(~available,float("-inf"))
         if selected is None:
-            if reject_ties and bool(((logits==logits.max(-1,keepdim=True).values)&available).sum(-1).gt(1).any()):
-                raise ValueError("AXIS_MATERIAL_JOINT_ADDRESS_TIE_HOLD")
             selected=logits.argmax(-1)
+            if reject_ties:
+                # A bitwise score comparison is not invariant to GEMM
+                # accumulation order (even duplicate input rows may differ).
+                # Conservative numerical indistinguishability guard, not
+                # a learned confidence threshold. No arbitrary ordinal tie.
+                with torch.autocast(device_type=query.device.type,enabled=False):
+                    scale=(q.abs()@k.abs().T)/math.sqrt(self.config.hidden_dim)
+                    guard=32*torch.finfo(torch.float32).eps*scale.clamp_min(1.)
+                    best=logits.gather(1,selected[:,None])
+                    uncertainty=guard+guard.gather(1,selected[:,None])
+                    ambiguous=available & ((best-logits)<=uncertainty)
+                if bool(ambiguous.sum(-1).gt(1).any()):
+                    raise ValueError("AXIS_MATERIAL_JOINT_ADDRESS_TIE_HOLD")
         if (selected.shape!=(len(query),) or selected.dtype!=torch.long
             or selected.device!=query.device or bool(((selected<0)|(selected>=len(rows))).any())
             or not bool(available.gather(1,selected[:,None]).all())):

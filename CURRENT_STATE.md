@@ -830,3 +830,11 @@ R14p: content-addressed material row consumption inside existing AXIS pre-JOINT 
 R14q: existing component/PART attention now learns native raw-address P1 skin influence distributions and emits the same full-bank observable on material candidates. Architecture V6, stationary V5, flow V7; native source unchanged. Connected-surface instance identity, incidence, attachment, dispatcher, GPU and admission open. Exact-head CI pending.
 
 R14r: connected-surface mechanical PART field uses the existing hard MIRA skin and declared AXIS membership; exact P1 part-balanced support loss independent of raw connectivity or category keys. Native source unchanged; derived material V7, stationary V6, flow V8. Local mechanical support supervision only; generated semantics/quality/appearance/attachment/dispatcher open. Exact-head CI pending.
+
+R14s: material TESSA reads optional independently qualified incidence relation and learns a separate bounded metric quotient proposal; unknown map no negatives, coincident distinct classes hard negatives. Clique/fan HOLD, no weld or authority. Architecture V8/stationary V7/flow V9. Actual physical incidence transport and seam deformation/appearance closure remain open.
+
+R14t: material quotient class-mean rest lift is now shared by native reconstruction, stationary FSQ and generated AXIS/MIRA replay; raw XYZ loss retained. Measured seam skin contrast supervision and algebraic LBS audit without weight averaging. Generated invalid relation/degenerate projected face HOLD. V9/V8/V10 derived policy; compiler incidence transport and real actor validation open.
+
+R14u: fix numerical articulation tie HOLD regression; explicit material archive now carries and independently replays raw topology, incidence descriptors/representatives, common rest and projected topology; static witness binds relation, Skin worker measures proposal seam after FSQ replay. V10/V9/V11. No old archive fallback, no canonical skin continuity or runtime physical seam authority. Exact-head CI pending.
+
+R14v: canonical raw representative IDs, deployed sparse skin seam evidence, Python final-frame gap diagnostics. No model/source policy change, no weld, repair or physics claim. Native C++ relation consumer, appearance, attachment/physics and admission open. CI pending.

@@ -40,7 +40,8 @@ from .realsas_joint_slrm_render_v1 import (
     STAGE_1,STAGE_2,STAGE_3,RealSaSJointTargetV1,
     render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,RAY_CHUNK_POLICY_V1,
     qualify_joint_teacher_role_support_v1,TEACHER_ROLE_SUPPORT_POLICY_V1,
-    JOINT_OPTICAL_DEPTH_POLICY_V1,
+    JOINT_OPTICAL_DEPTH_POLICY_V1,NATIVE_NERF_RAY_POLICY_V1,
+    qualify_native_nerf_ray_replay_v1,
 )
 from .realsas_flexicubes_mesh_render_v1 import (
     RASTER_ID as STAGE3_CPU_REFERENCE_ID,
@@ -112,6 +113,8 @@ class RealSaSSLRMBatchV1:
     # Mandatory on NeRF stages when LPIPS is active; Stage3 already pins its raster.
     lpips_image_hw: tuple[int,int] | None = None
     native_stage_b_bank: NativeStageBConditioningBankV1 | None = None
+    # Independent source render camera(s), NOT generated B conditioning rows.
+    native_nerf_render_cameras: Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +255,7 @@ class RealSaSSLRMTrainerV1:
              "ray_execution_policy":RAY_CHUNK_POLICY_V1,
              "teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1,
              "joint_optical_depth_policy":JOINT_OPTICAL_DEPTH_POLICY_V1,
+             "native_nerf_ray_policy":NATIVE_NERF_RAY_POLICY_V1,
              "extraction_lattice_policy":model.cfg.iris.extraction_lattice_policy,
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
              "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
@@ -266,7 +270,7 @@ class RealSaSSLRMTrainerV1:
         return (tuple(cfg.extraction_refinement_resolution) if batch.stage3_high_resolution_training
                 else (cfg.extraction_training_resolution,)*3)
 
-    def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> None:
+    def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> Tensor | None:
         t=batch.source_3d_render_target
         # Published CVPR 2025 baseline: ONE input -> canonicalization ->
         # SIX generated orthographic RGBs -> S-LRM. Direct one-view
@@ -415,6 +419,18 @@ class RealSaSSLRMTrainerV1:
                 "native_stage_b_alpha_is_transport_only":True,
                 "native_stage_b_normal_rgb_is_geometric_teacher":False,
             })
+        native_nerf=(batch.native_stage_b_bank is not None and t.stage in (STAGE_1,STAGE_2))
+        if native_nerf:
+            if not isinstance(batch.native_nerf_render_cameras,Tensor) or batch.lpips_image_hw is None:
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_SOURCE_RASTER_CAMERA_REQUIRED")
+            inputs.update({
+                "native_nerf_render_camera_sha256":_digest(batch.native_nerf_render_cameras),
+                "native_nerf_render_hw":list(batch.lpips_image_hw),
+                "native_nerf_ray_policy":NATIVE_NERF_RAY_POLICY_V1,
+                "native_nerf_camera_frame_independently_qualified":True,
+            })
+        elif batch.native_nerf_render_cameras is not None:
+            raise ValueError("RSS_VNEXT_NATIVE_NERF_CAMERA_ON_NON_NATIVE_RAY_STAGE")
         if t.stage==STAGE_3:
             stage3=(
                 batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,
@@ -491,6 +507,21 @@ class RealSaSSLRMTrainerV1:
         receipt=self.trusted_source_3d_render_registry.get(batch.admitted_3d_render_key)
         if receipt is None or any(receipt.get(key)!=value for key,value in inputs.items()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_RENDER_RECEIPT_DRIFT")
+        native_hits=None
+        if native_nerf:
+            if not _sha(receipt.get("native_nerf_camera_frame_evidence_sha256")):
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_CAMERA_FRAME_RECEIPT_REQUIRED")
+            native_hits=qualify_native_nerf_ray_replay_v1(
+                cameras=batch.native_nerf_render_cameras,image_hw=batch.lpips_image_hw,
+                sample_xyz=batch.ray_xyz,ray_delta=batch.ray_deltas,
+                ray_depth=batch.ray_depths,ray_direction=batch.ray_directions)
+            if (t.alpha.shape!=(*native_hits.shape,1)
+                or t.qualified_mask_mask.shape!=native_hits.shape
+                or t.qualified_role_mask.shape!=native_hits.shape
+                or bool(((~native_hits)&((t.qualified_mask_mask&(t.alpha[...,0]>0))|t.qualified_role_mask)).any())):
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_SOURCE_FOREGROUND_OUTSIDE_CUBE")
+            if not torch.equal(batch.keep_roles,batch.keep_roles[:,:1].expand_as(batch.keep_roles)):
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_SOURCE_LAYER_ROLE_DRIFT")
         if t.stage==STAGE_3 and self.weights.signed_hole>0:
             # Admission applies to the EXACT peeled role set in the signed
             # render receipt, not a generic whole-actor watertight claim.
@@ -564,11 +595,12 @@ class RealSaSSLRMTrainerV1:
             # Camera consistency and two-source pixel coverage are asserted
             # *after* cryptographic source binding, before student forward.
             construct_original_observed_ray_samples_v1(source)
+        return native_hits
 
     def objective(self,batch:RealSaSSLRMBatchV1) -> dict[str,Tensor]:
         if not self.model.training:
             raise RuntimeError("RSS_VNEXT_REALSAS_SLRM_REQUIRES_MODEL_TRAIN_MODE")
-        self._verify_receipt(batch)
+        native_hits=self._verify_receipt(batch)
         # Product-style source-bound S-LRM can no longer train a
         # generated-only scene: the independently received original photos
         # are CAMERA-FREE scene-memory inputs alongside virtual-camera views.
@@ -607,6 +639,7 @@ class RealSaSSLRMTrainerV1:
                 keep_roles=batch.keep_roles,
                 shared_graphics_head=self.model.graphics,
                 shared_semantic_role_head=self.model.presentation_role_head,
+                **({"adaptive_hit_mask":native_hits} if native_hits is not None else {}),
             )
         mesh=None
         extra={}

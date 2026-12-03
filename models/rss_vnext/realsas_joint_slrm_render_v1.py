@@ -34,6 +34,9 @@ _SOURCE_TRUTH = "ADMITTED_SOURCE_3D_RENDER_NOT_GENERATED_COMPLETION"
 RAY_CHUNK_POLICY_V1 = "CONTIGUOUS_COMPLETE_RAYS_RECOMPUTE_65536_POINTS_V1"
 TEACHER_ROLE_SUPPORT_POLICY_V1 = "QUALIFIED_LABEL_MUST_BELONG_TO_RETAINED_ROLE_SET_V1"
 JOINT_OPTICAL_DEPTH_POLICY_V1 = "RETAINED_ROLE_CONTINUOUS_EXTINCTION_FP32_V1"
+NATIVE_NERF_RAY_POLICY_V1 = "CAMERA13_CUBE64_PROPOSAL128_ADAPTIVE_MIDPOINT_V1"
+_NATIVE_COARSE_CELLS=64
+_NATIVE_FINE_CELLS=128
 _MAX_RAY_CHUNK_POINTS=65536
 
 
@@ -134,11 +137,125 @@ def render_realsas_joint_rays_v1(
     )
 
 
+@torch.no_grad()
+def native_nerf_raster_rays_v1(cameras: Tensor, image_hw: tuple[int,int]):
+    """Native source raster pixel centres in normalized IRIS coordinates.
+
+    Camera rows are independently qualified by Factory, never substituted
+    by generated conditioning cameras. Intersect the forward half-ray
+    with [-1,1]^3. A miss carries explicit false support; its safe dummy
+    interval is not a source depth or surface.
+    """
+    if (
+        not isinstance(cameras,Tensor) or cameras.ndim!=3
+        or cameras.shape[-1]!=13 or not 1<=cameras.shape[0]<=8
+        or not 1<=cameras.shape[1]<=8 or cameras.dtype!=torch.float32
+        or cameras.device.type not in ("cpu","cuda")
+        or not bool(torch.isfinite(cameras).all())
+        or bool((cameras[...,12]<=0).any())
+        or type(image_hw) is not tuple or len(image_hw)!=2
+        or any(type(v) is not int or not 8<=v<=1024 for v in image_hw)
+    ):
+        raise ValueError("RSS_VNEXT_NATIVE_NERF_RASTER_CAMERA_DOMAIN")
+    b,v,_=cameras.shape
+    h,w=image_hw
+    axes=cameras[...,3:12].reshape(b,v,3,3)
+    with torch.autocast(device_type=cameras.device.type,enabled=False):
+        gram=axes@axes.transpose(-1,-2)
+        eye=torch.eye(3,device=cameras.device,dtype=torch.float32)
+        if not torch.allclose(gram,eye,atol=1.e-4,rtol=0.) or bool((torch.linalg.det(axes)<.999).any()):
+            raise ValueError("RSS_VNEXT_NATIVE_NERF_RASTER_CAMERA_BASIS")
+    y,x=torch.meshgrid(torch.arange(h,device=cameras.device,dtype=torch.float32),
+                       torch.arange(w,device=cameras.device,dtype=torch.float32),indexing="ij")
+    u=((x.reshape(-1)+.5)*(2./w)-1.)[None,None,:,None]
+    vv=(1.-(y.reshape(-1)+.5)*(2./h))[None,None,:,None]
+    scale=cameras[...,12,None,None]
+    origin=(cameras[...,None,:3]+scale*(u*cameras[...,None,3:6]+vv*cameras[...,None,6:9])).reshape(b,v*h*w,3)
+    direction=cameras[...,None,9:12].expand(b,v,h*w,3).reshape(b,v*h*w,3)
+    parallel=direction==0.
+    denom=torch.where(parallel,torch.ones_like(direction),direction)
+    lo=(-1.-origin)/denom
+    hi=(1.-origin)/denom
+    outside_parallel=(parallel & (origin.abs()>1.)).any(-1)
+    near=torch.where(parallel,torch.full_like(lo,-torch.inf),torch.minimum(lo,hi)).amax(-1).clamp_min(0.)
+    far=torch.where(parallel,torch.full_like(hi,torch.inf),torch.maximum(lo,hi)).amin(-1)
+    hit=(~outside_parallel)&torch.isfinite(near)&torch.isfinite(far)&(far>near)
+    return origin,direction,torch.where(hit,near,torch.zeros_like(near)),torch.where(hit,far,torch.ones_like(far)),hit
+
+
+@torch.no_grad()
+def native_nerf_uniform_cells_v1(origin:Tensor,direction:Tensor,near:Tensor,far:Tensor):
+    """64 uniform midpoint cells over the admitted forward ray support."""
+    delta=(far-near)[...,None]/_NATIVE_COARSE_CELLS
+    index=torch.arange(_NATIVE_COARSE_CELLS,device=origin.device,dtype=torch.float32)+.5
+    depth=near[...,None]+delta*index
+    xyz=origin[...,None,:]+direction[...,None,:]*depth[...,None]
+    return xyz,delta.expand_as(depth).contiguous(),depth
+
+
+@torch.no_grad()
+def qualify_native_nerf_ray_replay_v1(*,cameras:Tensor,image_hw:tuple[int,int],
+    sample_xyz:Tensor,ray_delta:Tensor,ray_depth:Tensor,ray_direction:Tensor)->Tensor:
+    """Replay actual camera/pixel geometry, not merely a hash of arbitrary XYZ."""
+    origin,direction,near,far,hit=native_nerf_raster_rays_v1(cameras,image_hw)
+    b,r,_=origin.shape
+    if (
+        sample_xyz.shape!=(b,r,_NATIVE_COARSE_CELLS,3)
+        or ray_delta.shape!=(b,r,_NATIVE_COARSE_CELLS)
+        or ray_depth.shape!=ray_delta.shape or ray_direction.shape!=direction.shape
+        or any(t.device!=origin.device or t.dtype!=torch.float32
+               for t in (sample_xyz,ray_delta,ray_depth,ray_direction))
+        or not torch.allclose(ray_direction,direction,atol=2.e-6,rtol=0.)
+    ):
+        raise ValueError("RSS_VNEXT_NATIVE_NERF_RAY_REPLAY_DOMAIN")
+    chunk=max(1,_MAX_RAY_CHUNK_POINTS//(b*_NATIVE_COARSE_CELLS))
+    for start in range(0,r,chunk):
+        sl=slice(start,min(start+chunk,r))
+        expected=native_nerf_uniform_cells_v1(origin[:,sl],direction[:,sl],near[:,sl],far[:,sl])
+        if any(not torch.allclose(got[:,sl],want,atol=2.e-6,rtol=0.)
+               for got,want in zip((sample_xyz,ray_delta,ray_depth),expected)):
+            raise ValueError("RSS_VNEXT_NATIVE_NERF_RAY_REPLAY_DRIFT")
+    return hit
+
+
+@torch.no_grad()
+def native_nerf_adaptive_midpoints_v1(depth:Tensor,delta:Tensor,weights:Tensor):
+    """Allocate 64 extra cells by deterministic inverse-CDF quantiles.
+
+    Preserve all coarse cells; split each into equal subcells, then evaluate
+    the actual 128 midpoint locations. No teacher-depth proposal, duplicate
+    depths, gaps, or reuse of a coarse value at a new point.
+    64 no-grad proposal + 128 differentiable evaluations, not the
+    reference's 128 total evaluations.
+    """
+    if (depth.shape!=delta.shape or depth.shape!=weights.shape
+        or depth.ndim!=3 or depth.shape[-1]!=_NATIVE_COARSE_CELLS):
+        raise ValueError("RSS_VNEXT_NATIVE_NERF_ADAPTIVE_CELL_DOMAIN")
+    mass=weights.float().clamp_min(0.)
+    total=mass.sum(-1,keepdim=True)
+    pdf=torch.where(total>0.,mass/total.clamp_min(torch.finfo(torch.float32).tiny),
+                    torch.full_like(mass,1./_NATIVE_COARSE_CELLS))
+    pdf=.95*pdf+.05/_NATIVE_COARSE_CELLS
+    cdf=(pdf/pdf.sum(-1,keepdim=True)).cumsum(-1)
+    cdf[...,-1]=1.
+    quantiles=(torch.arange(_NATIVE_COARSE_CELLS,device=depth.device,dtype=torch.float32)+.5)/_NATIVE_COARSE_CELLS
+    selected=torch.searchsorted(cdf.contiguous(),quantiles.expand_as(cdf).contiguous(),right=True)
+    counts=torch.ones_like(selected).scatter_add_(-1,selected,torch.ones_like(selected))
+    end=counts.cumsum(-1)
+    j=torch.arange(_NATIVE_FINE_CELLS,device=depth.device,dtype=torch.long).expand(*depth.shape[:-1],_NATIVE_FINE_CELLS)
+    cell=torch.searchsorted(end.contiguous(),j.contiguous(),right=True)
+    local=j-(end-counts).gather(-1,cell)
+    length=delta.float().gather(-1,cell)/counts.gather(-1,cell)
+    left=(depth.float()-.5*delta.float()).gather(-1,cell)
+    return left+(local.float()+.5)*length,length
+
+
 def render_realsas_joint_from_shared_scene_v1(
     *, iris: nn.Module, scene_triplanes: Tensor,
     sample_xyz: Tensor, ray_delta: Tensor, ray_depth: Tensor,
     ray_direction: Tensor, keep_roles: Tensor,
     shared_graphics_head: nn.Module, shared_semantic_role_head: nn.Module,
+    adaptive_hit_mask: Tensor | None = None,
 ) -> RealSaSJointRayOutputV1:
     """Live model path, not synthetic logits: query the exact IRIS H(x).
 
@@ -160,11 +277,23 @@ def render_realsas_joint_from_shared_scene_v1(
         or ray_delta.shape!=(b,r,s) or ray_depth.shape!=(b,r,s)
         or keep_roles.ndim!=3 or keep_roles.shape[:2]!=(b,r)):
         raise ValueError("RSS_VNEXT_REALSAS_JOINT_RAY_GEOMETRY_OR_ROLE_DOMAIN")
-    # Chunk whole rays, never depth samples. Transmittance, visibility,
-    # semantic posterior and raster order remain identical. Do not reduce
-    # per chunk: the caller computes one full-image LPIPS/global loss.
-    chunk=max(1,_MAX_RAY_CHUNK_POINTS//(b*s))
-    def evaluate(planes,xyz,delta,depth,keep):
+    # Native C uses verified camera-derived coarse cells. Other callers
+    # supply independently admitted fixed quadrature (structural and
+    # calibrated diagnostic photometry), not an alternate C product route.
+    adaptive=adaptive_hit_mask is not None
+    if adaptive and (s!=_NATIVE_COARSE_CELLS
+        or adaptive_hit_mask.shape!=(b,r) or adaptive_hit_mask.dtype!=torch.bool
+        or adaptive_hit_mask.device!=sample_xyz.device
+        or any(t.dtype!=torch.float32 for t in (sample_xyz,ray_delta,ray_depth,ray_direction))):
+        raise ValueError("RSS_VNEXT_NATIVE_NERF_ADAPTIVE_REPLAY_REQUIRED")
+    hits=adaptive_hit_mask if adaptive else torch.ones((b,r),dtype=torch.bool,device=sample_xyz.device)
+    live_samples=_NATIVE_FINE_CELLS if adaptive else s
+    if b*live_samples>_MAX_RAY_CHUNK_POINTS:
+        raise ValueError("RSS_VNEXT_REALSAS_JOINT_RAY_CHUNK_BUDGET")
+    # Chunk whole rays, never depth samples; preserve raster order and
+    # perform global loss reduction only after reassembly.
+    chunk=max(1,_MAX_RAY_CHUNK_POINTS//(b*live_samples))
+    def query(planes,xyz,delta,depth,keep,hit):
         br,n,ns,_=xyz.shape
         h=iris.query(planes,xyz.reshape(br,n*ns,3))["H"]
         graphics=shared_graphics_head(h).reshape(br,n,ns,-1)
@@ -176,17 +305,27 @@ def render_realsas_joint_from_shared_scene_v1(
         out=render_realsas_joint_rays_v1(
             density_logit=graphics[...,3],rgb_logit=graphics[...,:3],
             role_logits=semantic,ray_delta=delta,ray_depth=depth,
-            inside_cube=(xyz.abs()<=1.).all(-1),keep_roles=keep)
+            inside_cube=(xyz.abs()<=1.).all(-1)&hit[...,None],keep_roles=keep)
+        return out
+    def evaluate(planes,xyz,delta,depth,keep,direction,hit):
+        if adaptive:
+            with torch.no_grad():
+                coarse=query(planes,xyz,delta,depth,keep,hit)
+                fine_depth,fine_delta=native_nerf_adaptive_midpoints_v1(depth,delta,coarse.weights)
+                origin=xyz[:,:,0,:]-direction*depth[:,:,0,None]
+                xyz=origin[:,:,None,:]+direction[:,:,None,:]*fine_depth[...,None]
+                delta,depth=fine_delta,fine_depth
+        out=query(planes,xyz,delta,depth,keep,hit)
         return (out.rgb_premultiplied,out.rgb_white_composite,out.alpha,
                 out.semantic_mass,out.semantic_posterior,out.expected_depth,out.weights)
     if r<=chunk:
-        return RealSaSJointRayOutputV1(*evaluate(scene_triplanes,sample_xyz,ray_delta,ray_depth,keep_roles), keep_roles=keep_roles)
+        return RealSaSJointRayOutputV1(*evaluate(scene_triplanes,sample_xyz,ray_delta,ray_depth,keep_roles,ray_direction,hits), keep_roles=keep_roles)
     from torch.utils.checkpoint import checkpoint
     parts=[]
     for lo in range(0,r,chunk):
         hi=min(lo+chunk,r)
         args=(scene_triplanes,sample_xyz[:,lo:hi],ray_delta[:,lo:hi],
-              ray_depth[:,lo:hi],keep_roles[:,lo:hi])
+              ray_depth[:,lo:hi],keep_roles[:,lo:hi],ray_direction[:,lo:hi],hits[:,lo:hi])
         result=(checkpoint(evaluate,*args,use_reentrant=False)
                 if torch.is_grad_enabled() else evaluate(*args))
         parts.append(result)

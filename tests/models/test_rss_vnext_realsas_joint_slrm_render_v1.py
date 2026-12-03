@@ -353,3 +353,38 @@ def test_continuous_peeling_preserves_all_roles_and_masks_outside_cube():
     assert out.weights[0,0,1].item()==0.
     out.alpha.sum().backward()
     assert raw.grad[0,0,1].item()==0.
+
+
+def test_native_camera_replay_adaptive_partition_and_shared_renderer():
+    from models.rss_vnext import realsas_joint_slrm_render_v1 as owner
+    camera=torch.tensor([0.,0.,-2.,1.,0.,0.,0.,1.,0.,0.,0.,1.,2.]).reshape(1,1,13)
+    origin,direction,near,far,hit=owner.native_nerf_raster_rays_v1(camera,(8,8))
+    assert hit.sum().item()==16
+    xyz,delta,depth=owner.native_nerf_uniform_cells_v1(origin,direction,near,far)
+    assert torch.equal(owner.qualify_native_nerf_ray_replay_v1(cameras=camera,image_hw=(8,8),
+        sample_xyz=xyz,ray_delta=delta,ray_depth=depth,ray_direction=direction),hit)
+    with pytest.raises(ValueError,match="RAY_REPLAY_DRIFT"):
+        owner.qualify_native_nerf_ray_replay_v1(cameras=camera,image_hw=(8,8),
+            sample_xyz=xyz+.01,ray_delta=delta,ray_depth=depth,ray_direction=direction)
+    weights=torch.zeros_like(depth); weights[...,10]=1.
+    z,ds=owner.native_nerf_adaptive_midpoints_v1(depth,delta,weights)
+    assert z.shape[-1]==128
+    assert bool((ds>0).all())
+    torch.testing.assert_close(ds.sum(-1),far-near)
+    torch.testing.assert_close(z[...,0]-.5*ds[...,0],near)
+    torch.testing.assert_close(z[...,-1]+.5*ds[...,-1],far)
+    torch.testing.assert_close(z[...,1:]-.5*ds[...,1:],z[...,:-1]+.5*ds[...,:-1])
+    assert bool(((z[...,1:]-z[...,:-1])>0).all())
+    assert bool((ds.amin(-1)<delta[...,0]).all())
+    graphics=torch.nn.Linear(3,5); roles=torch.nn.Linear(3,2)
+    keep=torch.ones(1,64,2,dtype=torch.bool)
+    out=owner.render_realsas_joint_from_shared_scene_v1(iris=_MiniIRIS(),
+        scene_triplanes=torch.zeros(1,3,2,2,2),
+        sample_xyz=xyz,ray_delta=delta,ray_depth=depth,ray_direction=direction,
+        keep_roles=keep,shared_graphics_head=graphics,shared_semantic_role_head=roles,
+        adaptive_hit_mask=hit)
+    assert out.weights.shape==(1,64,128)
+    assert not bool(out.alpha[~hit].any())
+    assert bool((out.alpha[hit]>0).all())
+    out.rgb_white_composite.sum().backward()
+    assert graphics.weight.grad.abs().sum()>0

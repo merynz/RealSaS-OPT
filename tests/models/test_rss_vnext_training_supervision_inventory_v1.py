@@ -81,7 +81,7 @@ def test_rendered_slrm_inventory_matches_the_actual_stage_loss_weights():
         "models/rss_vnext/realsas_slrm_training_driver_v1.py",
         "RealSaSSLRMTrainingLossWeightsV1",
     )
-    assert len(ids)==len(set(ids))==9
+    assert len(ids)==len(set(ids))==10
     assert set(ids)==weights
 
 

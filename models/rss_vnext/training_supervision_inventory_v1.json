@@ -439,7 +439,7 @@
       "teacher_target": "source_3d_render_target.role_indices",
       "qualification_mask": "qualified_role_mask",
       "trusted_receipt": "trusted_source_3d_render_registry",
-      "preparation": "Source semantic 3D face labels with inside-out peeled layers, not generated segmentation",
+      "preparation": "Source semantic 3D face labels with inside-out peeled layers, not generated segmentation. Exact four-way reference schema uses class weights [1.255,1.758,0.913,0.650]; other schemas require explicitly qualified weights or unweighted loss. Class weights are model policy, not teacher labels.",
       "preparation_route": "SOURCE_RENDER",
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
@@ -452,14 +452,14 @@
       "prediction": "joint_rgb_white",
       "objective": "lpips",
       "teacher_target": "source_3d_render_target.rgb_white",
-      "qualification_mask": "qualified_rgb_mask and admitted paired pixels",
+      "qualification_mask": "qualified_rgb_mask; unknown pixels identically neutral in both LPIPS inputs; entirely unknown views excluded",
       "trusted_receipt": "trusted_source_3d_render_registry",
-      "preparation": "Source renderer photometric raster plus matching perceptual readout; Stage1/2",
+      "preparation": "Preserve exact source render and per-pixel validity. For Stage1/2 LPIPS record lpips_image_hw [H,W] and lpips_image_layout VIEW_MAJOR_ROW_MAJOR_V1 in trusted receipt; Stage3 uses existing source camera and H/W. Re-materialize flattened raster order if unproven; never infer layout from ray count.",
       "preparation_route": "SOURCE_RENDER",
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 2
     },
     {
       "id": "mesh_normal",
@@ -474,7 +474,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.2
     },
     {
       "id": "mesh_depth",
@@ -489,7 +489,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.5
     },
     {
       "id": "flexicubes_deformation",
@@ -504,7 +504,7 @@
       "source_truth_status": "SOURCE_SIGNED_PROOF_REQUIRED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.5
     },
     {
       "id": "observed_source_rgb",
@@ -535,6 +535,21 @@
       "real_corpus_verified": false,
       "gpu_verified": false,
       "default_weight": 0
+    },
+    {
+      "id": "flexicubes_weight_l2",
+      "owner": "IRIS FlexiCubes cube weight decoder",
+      "prediction": "raw cube parameters",
+      "objective": "mean squared raw cube weights",
+      "teacher_target": "zero regularization prior, not source labels",
+      "qualification_mask": "qualified Stage3 signed surface witness",
+      "trusted_receipt": "trusted_source_3d_render_registry",
+      "preparation": "Use live predicted cube weights from the same H; no native source pseudo weights",
+      "preparation_route": "MODEL_REGULARIZATION",
+      "source_truth_status": "NO_SOURCE_LABEL_REQUIRED",
+      "real_corpus_verified": false,
+      "gpu_verified": false,
+      "default_weight": 0.1
     }
   ],
   "mira": [

@@ -204,3 +204,62 @@ def test_realsas_stage3_mesh_semantic_graphics_must_not_use_nerf_color():
     assert mesh.rgb_white_composite.grad.abs().sum()>0
     assert mesh.alpha.grad.abs().sum()>0
     assert mesh.semantic_posterior.grad.abs().sum()>0
+
+
+def test_lpips_unknown_pixels_are_not_perceptual_supervision():
+    from models.rss_vnext.realsas_joint_slrm_render_v1 import qualified_image_lpips_v1
+    def proxy(a,b):
+        return torch.nn.functional.avg_pool2d(a-b,2).square().mean()
+    a=torch.rand(1,32,3,requires_grad=True)
+    z=torch.rand_like(a)
+    valid=torch.ones(1,32,dtype=torch.bool)
+    valid[:,3:8]=False
+    changed=z.clone()
+    changed[~valid]=1-changed[~valid]
+    loss=qualified_image_lpips_v1(a,z,valid,proxy,(4,4))
+    assert torch.equal(loss,qualified_image_lpips_v1(a,changed,valid,proxy,(4,4)))
+    loss.backward()
+    assert not a.grad[~valid].any()
+    assert a.grad[valid].abs().sum()>0
+
+
+def test_lpips_explicit_views_preserve_known_image_inputs():
+    from models.rss_vnext.realsas_joint_slrm_render_v1 import qualified_image_lpips_v1
+    a=torch.rand(1,32,3)
+    z=torch.rand_like(a)
+    valid=torch.ones(1,32,dtype=torch.bool)
+    def proxy(x,y):
+        assert x.shape==y.shape==(2,3,4,4)
+        return (x-y).square().mean()
+    loss=qualified_image_lpips_v1(a,z,valid,proxy,(4,4))
+    expected=proxy(a.reshape(2,4,4,3).permute(0,3,1,2)*2-1,
+                   z.reshape(2,4,4,3).permute(0,3,1,2)*2-1)
+    assert torch.equal(loss,expected)
+    with pytest.raises(ValueError,match="LPIPS_IMAGE_LAYOUT"):
+        qualified_image_lpips_v1(a,z,valid,proxy,(3,3))
+
+
+def test_lpips_empty_view_never_contributes():
+    from models.rss_vnext.realsas_joint_slrm_render_v1 import qualified_image_lpips_v1
+    a=torch.rand(1,32,3,requires_grad=True)
+    z=torch.rand_like(a)
+    valid=torch.ones(1,32,dtype=torch.bool)
+    valid[:,:16]=False
+    def proxy(x,y):
+        assert x.shape==y.shape==(1,3,4,4)
+        return (x-y).square().mean()
+    loss=qualified_image_lpips_v1(a,z,valid,proxy,(4,4))
+    loss.backward()
+    assert not a.grad[:,:16].any()
+    assert qualified_image_lpips_v1(a,z,torch.zeros_like(valid),proxy,(4,4)).item()==0
+
+
+def test_reference_semantic_weights_preserve_class_order_and_gradient():
+    from models.rss_vnext.realsas_joint_slrm_render_v1 import semantic_weighted_nll_v1, qualified_image_lpips_v1
+    p=torch.tensor([[.4,.3,.2,.1],[.1,.2,.6,.1],[.2,.4,.1,.3]],requires_grad=True)
+    y=torch.tensor([1,2,3]); w=torch.tensor([1.255,1.758,.913,.650])
+    actual=semantic_weighted_nll_v1(p,y,tuple(w.tolist()))
+    torch.testing.assert_close(actual,-(w[y]*p[torch.arange(3),y].log()).sum()/w[y].sum())
+    actual.backward(); assert p.grad.abs().sum()>0
+    with pytest.raises(ValueError,match="EXPLICIT_IMAGE_LAYOUT_REQUIRED"):
+        qualified_image_lpips_v1(torch.zeros(1,16,3),torch.zeros(1,16,3),torch.ones(1,16,dtype=torch.bool),lambda a,b:(a-b).square().mean())

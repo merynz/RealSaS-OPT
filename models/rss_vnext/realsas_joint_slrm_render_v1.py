@@ -21,6 +21,7 @@ not an invented rigid limb/attachment/drawable ontology.
 from dataclasses import dataclass
 from typing import Callable
 
+import math
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
@@ -201,10 +202,45 @@ class RealSaSFlexiCubesLayerRasterV1:
     authority: str = "PREDICTED_FLEXICUBES_MESH_RASTER_NOT_SOURCE_OBSERVATION"
 
 
+def qualified_image_lpips_v1(active_rgb: Tensor, target_rgb: Tensor, valid: Tensor,
+                             loss_fn: Callable[[Tensor,Tensor],Tensor],
+                             image_hw: tuple[int,int] | None = None) -> Tensor:
+    """Per-view LPIPS. Unknown pixels are identical neutral input in both maps."""
+    b,r,c=active_rgb.shape
+    if target_rgb.shape != (b,r,c) or c != 3 or valid.shape != (b,r) or valid.dtype != torch.bool:
+        raise ValueError("RSS_VNEXT_REALSAS_JOINT_LPIPS_TARGET_DOMAIN")
+    if image_hw is None:
+        raise ValueError("RSS_VNEXT_REALSAS_JOINT_LPIPS_EXPLICIT_IMAGE_LAYOUT_REQUIRED")
+    if (type(image_hw) is not tuple or len(image_hw)!=2
+        or any(type(x) is not int or x<1 for x in image_hw)
+        or r%(image_hw[0]*image_hw[1])):
+        raise ValueError("RSS_VNEXT_REALSAS_JOINT_LPIPS_IMAGE_LAYOUT")
+    h,w=image_hw
+    mask=valid.reshape(-1,h,w)
+    eligible=mask.flatten(1).any(1)
+    if not bool(eligible.any()):
+        return active_rgb.sum()*0.
+    mask=mask[eligible,None]
+    a=active_rgb.reshape(-1,h,w,3).permute(0,3,1,2)[eligible]
+    z=target_rgb.reshape(-1,h,w,3).permute(0,3,1,2)[eligible]
+    # Neutral white is not asserted as target truth: both branches receive it.
+    # Unknown values and gradients cannot leak through the perceptual network.
+    a=torch.where(mask,a,torch.ones_like(a))
+    z=torch.where(mask,z,torch.ones_like(z))
+    return loss_fn(a*2.-1.,z*2.-1.).mean()
+
+
+def semantic_weighted_nll_v1(prob,labels,class_weights=None):
+    weights=None if class_weights is None else prob.new_tensor(class_weights)
+    return torch.nn.functional.nll_loss(prob.clamp_min(1.e-8).log(),labels,weight=weights)
+
+
 def realsas_joint_stage_loss_v1(
     predicted: RealSaSJointRayOutputV1 | None, target: RealSaSJointTargetV1,
     *,
     lpips_loss_fn: Callable[[Tensor,Tensor],Tensor] | None = None,
+    lpips_image_hw: tuple[int,int] | None = None,
+    semantic_class_weights: tuple[float,...] | None = None,
     mesh_raster: RealSaSFlexiCubesLayerRasterV1 | None = None,
     target_normal: Tensor | None = None,
     target_depth: Tensor | None = None,
@@ -302,19 +338,19 @@ def realsas_joint_stage_loss_v1(
         if bool(((y<0)|(y>=k)).any()):
             raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_LABEL_INVALID")
         sem_prob=active_sem[labelled].float()
-        semantic_ce=F.nll_loss(sem_prob.clamp_min(1.e-8).log(),y)
+        if semantic_class_weights is not None and (
+            type(semantic_class_weights) is not tuple or len(semantic_class_weights)!=k
+            or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in semantic_class_weights)):
+            raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_WEIGHT_DOMAIN")
+        semantic_ce=semantic_weighted_nll_v1(sem_prob,y,semantic_class_weights)
     else:
         semantic_ce=zero
     terms={"rgb_mse":rgb_mse,"mask_mse":mask_mse,"semantic_ce":semantic_ce}
     if lpips_loss_fn is not None:
-        # LPIPS applies to image maps; scalar-ray microbatches cannot
-        # invent a 2D layout. Caller must provide a conforming image layout.
-        if int(r**.5)**2!=r:
-            raise ValueError("RSS_VNEXT_REALSAS_JOINT_LPIPS_REQUIRES_SQUARE_RAY_GRID")
-        hw=int(r**.5)
-        a=active_rgb.permute(0,2,1).reshape(b,3,hw,hw)
-        z=target.rgb_white.permute(0,2,1).reshape(b,3,hw,hw)
-        terms["lpips"]=lpips_loss_fn(a*2.-1.,z*2.-1.)
+        terms["lpips"]=qualified_image_lpips_v1(
+            active_rgb,target.rgb_white,target.qualified_rgb_mask,
+            lpips_loss_fn,lpips_image_hw,
+        )
     if target.stage==STAGE_3:
         if any(x is None for x in (
             target_normal,target_depth,qualified_normal_mask,qualified_depth_mask,
@@ -363,5 +399,5 @@ __all__=[
     "RealSaSFlexiCubesLayerRasterV1",
     "render_realsas_joint_rays_v1",
     "render_realsas_joint_from_shared_scene_v1",
-    "realsas_joint_stage_loss_v1",
+    "realsas_joint_stage_loss_v1","qualified_image_lpips_v1",
 ]

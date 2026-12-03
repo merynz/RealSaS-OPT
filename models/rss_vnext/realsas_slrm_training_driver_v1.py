@@ -101,6 +101,9 @@ class RealSaSSLRMBatchV1:
     # qualified. The six constructed views are NEVER their replacement.
     source_observed_rays: RSSvNextOriginalObservedRayBatchV1 | None = None
     source_observed_admission_key: str = ""
+    # Explicit native full-raster image layout for NeRF LPIPS; row-major per view.
+    # Mandatory on NeRF stages when LPIPS is active; Stage3 already pins its raster.
+    lpips_image_hw: tuple[int,int] | None = None
 
 
 @dataclass(frozen=True)
@@ -108,12 +111,13 @@ class RealSaSSLRMTrainingLossWeightsV1:
     rgb: float=1.
     alpha: float=1.
     semantic: float=1.
-    lpips: float=1.
-    mesh_normal: float=1.
-    mesh_depth: float=1.
-    flexicubes_deformation: float=1.
+    lpips: float=2.
+    mesh_normal: float=.2
+    mesh_depth: float=.5
+    flexicubes_deformation: float=.5
     observed_source_rgb: float=0.
     observed_source_alpha: float=0.
+    flexicubes_weight_l2: float=.1
 
     def validate(self) -> None:
         import math
@@ -147,6 +151,7 @@ class RealSaSSLRMTrainerV1:
         clip_gradient_norm: float=1.,
         input_profile: str=REALSAS_SIX_VIEW_TRAINING_PROFILE,
         required_gradient_prefixes: tuple[str, ...] = (),
+        semantic_class_weights: tuple[float,...] | None = None,
     ) -> None:
         weights.validate()
         if input_profile not in (
@@ -166,6 +171,18 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_REQUIRED_GRADIENT_POLICY_INVALID")
         self.required_gradient_prefixes = required_gradient_prefixes
         self.model=model;self.optimizer=optimizer;self.weights=weights
+        # The published class weights attach to role semantics, never to
+        # coincidentally equal cardinality of the broad product taxonomy.
+        from .semantic_geometry_prior import realsas_style_generic_schema
+        roles=model.cfg.semantic_role_schema().roles
+        if semantic_class_weights is None and model.cfg.semantic_role_schema()==realsas_style_generic_schema():
+            semantic_class_weights=(1.255,1.758,.913,.650)
+        if semantic_class_weights is not None:
+            import math
+            if (type(semantic_class_weights) is not tuple or len(semantic_class_weights)!=len(roles)
+                or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in semantic_class_weights)):
+                raise ValueError("RSS_VNEXT_SLRM_SEMANTIC_CLASS_WEIGHTS")
+        self.semantic_class_weights=semantic_class_weights
         # Same architecture identity as the structural trainer. An S-LRM
         # checkpoint with the same tensor SHAPES but different semantics may
         # not be silently resumed.
@@ -218,9 +235,11 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_ORIGINAL_SOURCE_REGISTRY_REQUIRED")
         self.policy_sha256=sha256(json.dumps(
             {"weights":asdict(weights),"input_profile":input_profile,
+             "semantic_class_weights":self.semantic_class_weights,
              "required_gradient_prefixes":list(required_gradient_prefixes),
              "stage3_raster_backend":self.stage3_raster_backend_id,
-             "stage3_device":self.stage3_raster_device_type},
+             "stage3_device":self.stage3_raster_device_type,
+             "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1"},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -346,6 +365,17 @@ class RealSaSSLRMTrainerV1:
             "source_rights_independently_admitted":True,
             "role_visibility_from_source_3d":True,
         }
+        if self.weights.lpips>0 and t.stage!=STAGE_3 and batch.lpips_image_hw is None:
+            raise ValueError("RSS_VNEXT_REALSAS_SLRM_EXPLICIT_LPIPS_IMAGE_LAYOUT_REQUIRED")
+        if batch.lpips_image_hw is not None:
+            hw=batch.lpips_image_hw
+            if (type(hw) is not tuple or len(hw)!=2
+                or any(type(x) is not int or x<1 for x in hw)
+                or t.rgb_white.shape[1]%(hw[0]*hw[1])
+                or (t.stage==STAGE_3 and hw!=batch.stage3_hw)):
+                raise ValueError("RSS_VNEXT_REALSAS_SLRM_LPIPS_IMAGE_LAYOUT")
+            inputs["lpips_image_hw"]=list(hw)
+            inputs["lpips_image_layout"]="VIEW_MAJOR_ROW_MAJOR_V1"
         if t.stage==STAGE_3:
             stage3=(
                 batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,
@@ -595,8 +625,18 @@ class RealSaSSLRMTrainerV1:
                 qualified_depth_mask=batch.stage3_depth_mask,
             )
         parts=realsas_joint_stage_loss_v1(
-            pred,teacher,lpips_loss_fn=self.lpips_loss_fn,**extra,
+            pred,teacher,lpips_loss_fn=self.lpips_loss_fn if self.weights.lpips>0 else None,
+            lpips_image_hw=(batch.stage3_hw if teacher.stage==STAGE_3
+                            else batch.lpips_image_hw),
+            semantic_class_weights=self.semantic_class_weights,**extra,
         )
+        if teacher.stage==STAGE_3 and self.weights.flexicubes_weight_l2>0:
+            # Raw extraction parameters actually passed into FlexiCubes;
+            # never regularize MIRA skin weights or normalized beta/alpha.
+            raw=witness.cube_parameters
+            if raw.ndim!=2 or raw.shape[-1]!=21 or raw.numel()==0 or not bool(torch.isfinite(raw).all()):
+                raise ValueError("RSS_VNEXT_SLRM_FC_WEIGHT_REGULARIZER_DOMAIN")
+            parts["flexicubes_weight_l2"]=raw.float().square().mean()
         if batch.source_observed_rays is not None:
             # Full source photographs are rendered with ALL roles, even
             # while the independent 3D teacher peels outer layers in Stage2.
@@ -675,6 +715,7 @@ class RealSaSSLRMTrainerV1:
             "semantic_ce":self.weights.semantic,"lpips":self.weights.lpips,
             "normal_cosine":self.weights.mesh_normal,"depth_l1":self.weights.mesh_depth,
             "flexicubes_deformation":self.weights.flexicubes_deformation,
+            "flexicubes_weight_l2":self.weights.flexicubes_weight_l2,
             "observed_source_rgb_mse":self.weights.observed_source_rgb,
             "observed_source_alpha_mse":self.weights.observed_source_alpha,
         }

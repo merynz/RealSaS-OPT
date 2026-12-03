@@ -400,3 +400,18 @@ def test_slrm_mesh_only_stage3_allowed_but_ray_stage_requires_real_ray_objective
     )
     with pytest.raises(ValueError,match="MESH_STAGE_SUPERVISION_REQUIRED"):
         no_mesh.objective(batch)
+
+
+def test_reference_loss_defaults_and_explicit_factory_layout_gate():
+    from dataclasses import replace
+    w=RealSaSSLRMTrainingLossWeightsV1()
+    assert (w.lpips,w.mesh_normal,w.mesh_depth,w.flexicubes_deformation,w.flexicubes_weight_l2)==(2.,.2,.5,.5,.1)
+    net,batch,receipt=_batch(STAGE_1,6)
+    trainer=RealSaSSLRMTrainerV1(net,torch.optim.AdamW(net.parameters()),
+        dataset_manifest_sha256="f"*64, trusted_source_3d_render_registry={"admitted":receipt},
+        lpips_loss_fn=lambda a,b:(a-b).square().mean())
+    with pytest.raises(ValueError,match="EXPLICIT_LPIPS_IMAGE_LAYOUT_REQUIRED"):
+        trainer.objective(batch)
+    layout=(1,batch.source_3d_render_target.rgb_white.shape[1])
+    with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
+        trainer.objective(replace(batch,lpips_image_hw=layout))

@@ -260,7 +260,7 @@ def _real_stage3_source_case():
         batch.source_3d_render_target,
         rgb_white=torch.rand((1,count,3)),
         alpha=torch.ones((1,count,1)),
-        role_indices=torch.zeros((1,count),dtype=torch.long),
+        role_indices=torch.ones((1,count),dtype=torch.long),
         qualified_rgb_mask=torch.ones((1,count),dtype=torch.bool),
         qualified_mask_mask=torch.ones((1,count),dtype=torch.bool),
         qualified_role_mask=torch.ones((1,count),dtype=torch.bool),
@@ -391,7 +391,7 @@ def test_product_two_originals_hard_fail_when_missing_or_byte_modified():
         "original_source_rgba_sha256":_digest(originals),
     }
     trainer = _trainer(net,receipt)
-    with pytest.raises(ValueError,match="TWO_CAMERA_FREE_SOURCE_PIXELS_REQUIRED"):
+    with pytest.raises(ValueError,match="CAMERA_FREE_SOURCE_PIXELS_REQUIRED"):
         trainer.objective(replace(batch,original_source_rgba=None))
     tampered=originals.clone()
     tampered[0,1,0,0,0]+=.02

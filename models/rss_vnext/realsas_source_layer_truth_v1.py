@@ -22,6 +22,7 @@ import torch
 
 from .realsas_joint_slrm_render_v1 import (
     RealSaSJointTargetV1,STAGE_1,STAGE_2,STAGE_3,
+    native_nerf_raster_rays_v1,native_nerf_uniform_cells_v1,
 )
 
 _SCHEMA="RealSaS.RSSvNext.RealSaSSource3DLayerRaster.v1"
@@ -116,6 +117,17 @@ class RealSaSSourceOpaqueLayerRasterV1:
     render_contract:str=_SCHEMA
     is_generated_diffusion_prediction:bool=False
     source_is_watertight_signed_mesh:bool=False
+
+    def as_nerf_coarse_rays(self):
+        """Factory opaque-source subset: exact camera/pixel ray replay.
+
+        Return camera, XYZ, interval length, midpoint depth, direction,
+        hit mask. No use of source hit depth to propose model samples.
+        """
+        camera=torch.tensor(self.camera_13d,dtype=torch.float32).reshape(1,1,13)
+        o,d,n,f,hit=native_nerf_raster_rays_v1(camera,self.role_indices.shape)
+        xyz,delta,depth=native_nerf_uniform_cells_v1(o,d,n,f)
+        return camera,xyz,delta,depth,d,hit
 
     def as_training_target(
         self,*,stage:str,layer_name:str,

@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+"""Actor-local explicit material and articulation latents, owned by TESSA.
+
+Native encoding is privileged ONLY in the native representation stage.
+Generation uses independent Gaussian sets and image-conditioned H. Neither
+the native nor generated set receives an arbitrary vertex/joint ordinal
+embedding. The same decoder is used in both stages. This is not Compiler
+admission and does not replace the old product worker until release courts
+are migrated. Budgets fail closed; there is no nearest-source transfer.
+"""
+from dataclasses import dataclass
+import math
+import torch
+from torch import Tensor, nn
+import torch.nn.functional as F
+from .surface_topology_context_v1 import (
+    iris_surface_incidence_v1, balanced_sampled_explicit_edge_loss_v1,
+    bounded_explicit_edge_inference_v1,validate_material_surface_fans_v1,
+)
+from .surface_conditioning_measure_v1 import native_bone_surface_pool_v1
+
+
+@dataclass(frozen=True)
+class MaterialLatentsV1:
+    surface: Tensor  # [1,V,3+D], xyz state + learned material code
+    articulation: Tensor  # [1,J,3+D], pivot state + learned mechanics code
+
+
+@dataclass(frozen=True)
+class MaterialDecodeV1:
+    xyz: Tensor
+    surface_h: Tensor
+    articulation_h: Tensor
+    edge_embedding: Tensor
+    face_embedding: Tensor
+    surface_memory: Tensor
+
+
+def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
+    src,dst=edges.unbind(-1)
+    if not directed:
+        src,dst=torch.cat((src,dst)),torch.cat((dst,src))
+    total=torch.zeros_like(x).index_add(1,dst,x[:,src])
+    count=x.new_zeros(x.shape[1]).index_add(0,dst,x.new_ones(len(dst)))
+    return total/count.clamp_min(1)[None,:,None]
+
+
+class _SetExchange(nn.Module):
+    """Fixed-size global relay, not VxV attention or fixed vertex slots.
+
+    All outputs are equivariant under independent row permutations of the
+    two banks. Learned relay queries are aggregate memory, never source
+    vertex addresses. Both banks read the same pre-exchange summaries.
+    """
+    def __init__(self,h,heads,slots):
+        super().__init__()
+        self.s_queries=nn.Parameter(torch.randn(1,slots,h)/math.sqrt(h))
+        self.a_queries=nn.Parameter(torch.randn(1,slots,h)/math.sqrt(h))
+        self.s_pool=nn.MultiheadAttention(h,heads,batch_first=True)
+        self.a_pool=nn.MultiheadAttention(h,heads,batch_first=True)
+        self.s_read=nn.MultiheadAttention(h,heads,batch_first=True)
+        self.a_read=nn.MultiheadAttention(h,heads,batch_first=True)
+        self.s_norm=nn.LayerNorm(h)
+        self.a_norm=nn.LayerNorm(h)
+        self.s_ff=nn.Sequential(nn.LayerNorm(h),nn.Linear(h,4*h),nn.GELU(),nn.Linear(4*h,h))
+        self.a_ff=nn.Sequential(nn.LayerNorm(h),nn.Linear(h,4*h),nn.GELU(),nn.Linear(4*h,h))
+
+    def forward(self,s,a):
+        sn,an=self.s_norm(s),self.a_norm(a)
+        sp=self.s_pool(self.s_queries,sn,sn,need_weights=False)[0]
+        ap=self.a_pool(self.a_queries,an,an,need_weights=False)[0]
+        bank=torch.cat((sp,ap),dim=1)
+        s=s+self.s_read(sn,bank,bank,need_weights=False)[0]
+        a=a+self.a_read(an,bank,bank,need_weights=False)[0]
+        return s+self.s_ff(s),a+self.a_ff(a)
+
+
+def oriented_triangle_candidates_v1(edges:Tensor,vertex_count:int,*,max_wedges:int)->Tensor:
+    """Enumerate exactly the three-cliques of a bounded indexed edge graph.
+
+    No geometry proximity or position welding. Source true faces are a
+    subset of the native graph's cliques. Learned edges can propose spurious
+    cliques; the directed face head must distinguish them. Explicit HOLD for
+    a graph that exceeds the wedge work budget.
+    """
+    if (edges.ndim!=2 or edges.shape[-1]!=2 or edges.dtype!=torch.long
+        or type(vertex_count) is not int or vertex_count<3
+        or type(max_wedges) is not int or max_wedges<1
+        or bool((edges<0).any()) or bool((edges>=vertex_count).any())
+        or bool((edges[:,0]>=edges[:,1]).any())):
+        raise ValueError("MATERIAL_FACE_CANDIDATE_DOMAIN")
+    adj=[set() for _ in range(vertex_count)]
+    for i,j in edges.detach().cpu().tolist():
+        if j in adj[i]:
+            raise ValueError("MATERIAL_DUPLICATE_EDGE")
+        adj[i].add(j);adj[j].add(i)
+    if sum(len(x)*(len(x)-1)//2 for x in adj)>max_wedges:
+        raise ValueError("MATERIAL_FACE_WEDGE_BUDGET_HOLD")
+    rows=[]
+    for i,ns in enumerate(adj):
+        for j in sorted(k for k in ns if k>i):
+            rows.extend((i,j,k) for k in sorted(ns & adj[j]) if k>j)
+    return torch.tensor(rows,device=edges.device,dtype=torch.long).reshape(-1,3)
+
+
+def oriented_triangle_targets_v1(faces:Tensor,edges:Tensor,vertex_count:int,*,max_wedges:int):
+    candidates=oriented_triangle_candidates_v1(edges,vertex_count,max_wedges=max_wedges)
+    # Canonical unordered triple is a lookup ADDRESS only, not learned input.
+    # Class 1: even orientation. Class 2: odd orientation. 0: no face.
+    truth={}
+    for row in faces.detach().cpu().tolist():
+        key=tuple(sorted(row))
+        if key in truth:
+            raise ValueError("MATERIAL_DUPLICATE_UNORDERED_FACE_HOLD")
+        odd=sum(row[i]>row[j] for i in range(3) for j in range(i+1,3))%2
+        truth[key]=1+odd
+    rows=candidates.cpu().tolist()
+    target=torch.tensor([truth.get(tuple(x),0) for x in rows],device=faces.device,dtype=torch.long)
+    if int((target>0).sum())!=len(faces):
+        raise ValueError("MATERIAL_NATIVE_FACE_NOT_IN_EDGE_GRAPH")
+    return candidates,target
+
+
+def augment_oriented_triangle_targets_v1(triangles:Tensor,targets:Tensor,edges:Tensor,
+        vertex_count:int,*,negative_budget:int,seed:int):
+    """Teach rejection beyond cliques of the teacher-forced native graph.
+
+    Every native face and native clique label is retained. Additional
+    triples are sampled from an edge plus a third vertex, and uniformly
+    from all vertices; neither XYZ proximity nor component IDs define
+    negatives. An exact native-clique lookup excludes every existing
+    candidate, so no true face can be mislabeled. For small graphs use
+    the exact complement when the budget permits. Sampling is bounded,
+    CPU-seeded and may return fewer negatives than requested.
+    """
+    if (type(vertex_count) is not int or not 3<=vertex_count<=1_000_000
+        or type(negative_budget) is not int or not 1<=negative_budget<=262144
+        or type(seed) is not int or not 0<=seed<2**63
+        or not len(edges) or not len(triangles) or targets.shape!=(len(triangles),)):
+        raise ValueError("MATERIAL_FACE_NEGATIVE_POLICY")
+    n=vertex_count
+    device=triangles.device
+    rng=torch.Generator(device="cpu").manual_seed(seed)
+    def rank(x):
+        return (x[:,0]*n+x[:,1])*n+x[:,2]
+    if n<=32:
+        candidates=torch.combinations(torch.arange(n,dtype=torch.long),r=3)
+    else:
+        source=edges.detach().cpu()
+        a=negative_budget//2
+        sampled=source[torch.randint(len(source),(a,),generator=rng)]
+        edge_third=torch.cat((sampled,torch.randint(n,(a,1),generator=rng)),dim=1)
+        uniform=torch.randint(n,(negative_budget-a,3),generator=rng)
+        candidates=torch.cat((edge_third,uniform)).sort(dim=-1).values
+        candidates=candidates[(candidates[:,0]<candidates[:,1])&
+                              (candidates[:,1]<candidates[:,2])]
+    keys=torch.unique(rank(candidates),sorted=True)
+    existing=rank(triangles.detach().cpu()).sort().values
+    ix=torch.searchsorted(existing,keys)
+    keys=keys[(ix==len(existing))|(existing[ix.clamp_max(len(existing)-1)]!=keys)]
+    if len(keys)>negative_budget:
+        keys=keys[torch.randperm(len(keys),generator=rng)[:negative_budget]]
+    extra=torch.stack((keys//(n*n),keys//n%n,keys%n),dim=-1).to(device)
+    return torch.cat((triangles,extra)),torch.cat((targets,targets.new_zeros(len(extra))))
+
+
+def directed_face_logits_v1(embedding:Tensor,triangles:Tensor)->Tensor:
+    """Cyclic orientation score; odd permutations swap the two face logits."""
+    z=embedding[0,triangles] # [F,3,3,D]
+    z=z if z.dtype==torch.float64 else z.float()
+    def score(p):
+        return sum((z[:,p[i],0]*z[:,p[(i+1)%3],1]*z[:,p[(i+2)%3],2]).sum(-1)
+                   for i in range(3))/(3*math.sqrt(z.shape[-1]))
+    even,odd=score((0,1,2)),score((0,2,1))
+    return torch.stack((torch.zeros_like(even),even,odd),-1)
+
+
+def directed_face_loss_v1(embedding,triangles,target,*,chunk=8192):
+    from torch.utils.checkpoint import checkpoint
+    if not len(triangles) or target.shape!=(len(triangles),):
+        raise ValueError("MATERIAL_FACE_LOSS_DOMAIN")
+    # Equal existing-face / nonface mass. Orientation remains categorical.
+    counts=torch.stack(((target==0).sum(),(target>0).sum()))
+    if not bool(counts[1]>0):
+        raise ValueError("MATERIAL_FACE_NO_SOURCE_POSITIVE")
+    sums=[]
+    for c,t in zip(triangles.split(chunk),target.split(chunk)):
+        def block(e,c=c,t=t):
+            loss=F.cross_entropy(directed_face_logits_v1(e,c),t,reduction="none")
+            return torch.stack((loss[t==0].sum(),loss[t>0].sum()))
+        sums.append(checkpoint(block,embedding,use_reentrant=False))
+    total=torch.stack(sums).sum(0)
+    active=counts>0
+    return (total[active]/counts[active]).mean()
+
+
+class MaterialJointFlowV1(nn.Module):
+    """Joint rectified flow in two exchangeable, variable-cardinality sets."""
+    def __init__(self,*,width,latent,heads,slots,layers,vertex_cap,joint_cap):
+        super().__init__()
+        self.vertex_cap=vertex_cap
+        self.joint_cap=joint_cap
+        self.latent=latent
+        self.s_in=nn.Linear(latent,width)
+        self.a_in=nn.Linear(latent,width)
+        self.time=nn.Sequential(nn.Linear(3,width),nn.SiLU(),nn.Linear(width,width))
+        self.s_image=nn.MultiheadAttention(width,heads,batch_first=True)
+        self.a_image=nn.MultiheadAttention(width,heads,batch_first=True)
+        self.blocks=nn.ModuleList(_SetExchange(width,heads,slots) for _ in range(layers))
+        self.s_out=nn.Linear(width,latent)
+        self.a_out=nn.Linear(width,latent)
+        self.count=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.GELU(),nn.Linear(width,2))
+
+    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor)->MaterialLatentsV1:
+        s,a=z.surface,z.articulation
+        if (s.ndim!=3 or a.ndim!=3 or s.shape[0]!=1 or a.shape[0]!=1
+            or s.shape[-1]!=self.latent or a.shape[-1]!=self.latent
+            or not 3<=s.shape[1]<=self.vertex_cap or not 1<=a.shape[1]<=self.joint_cap
+            or condition.ndim!=3 or condition.shape[0]!=1 or not condition.shape[1]
+            or t.numel()!=1 or not bool(torch.isfinite(t).all())
+            or bool((t<0).any()) or bool((t>1).any())):
+            raise ValueError("MATERIAL_FLOW_STATE")
+        time=self.time(torch.stack((t.reshape(()),torch.sin(math.pi*t.reshape(())),
+                                    torch.cos(math.pi*t.reshape(()))))[None,None].to(s))
+        s,a=self.s_in(s)+time,self.a_in(a)+time
+        s=s+self.s_image(s,condition,condition,need_weights=False)[0]
+        a=a+self.a_image(a,condition,condition,need_weights=False)[0]
+        for block in self.blocks:
+            s,a=block(s,a)
+        return MaterialLatentsV1(self.s_out(s),self.a_out(a))
+
+    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,generator=None):
+        s,a=clean.surface.detach(),clean.articulation.detach()
+        e=torch.randn(s.shape,device=s.device,dtype=s.dtype,generator=generator)
+        f=torch.randn(a.shape,device=a.device,dtype=a.dtype,generator=generator)
+        t=torch.rand((),device=s.device,dtype=s.dtype,generator=generator)
+        pred=self.velocity(MaterialLatentsV1((1-t)*e+t*s,(1-t)*f+t*a),t,condition)
+        ls=F.mse_loss(pred.surface.float(),(s-e).float())
+        la=F.mse_loss(pred.articulation.float(),(a-f).float())
+        count=self.count(condition.mean(1))
+        lc=F.smooth_l1_loss(count.float(),count.new_tensor(
+            [[math.log(s.shape[1]),math.log(a.shape[1])]]).float())
+        return dict(loss=ls+la+lc,surface_flow=ls,articulation_flow=la,count=lc)
+
+    @torch.no_grad()
+    def generate(self,condition:Tensor,*,steps:int,vertex_count=None,joint_count=None,generator=None):
+        if type(steps) is not int or not 1<=steps<=256:
+            raise ValueError("MATERIAL_FLOW_STEPS")
+        predicted=self.count(condition.mean(1))[0].float()
+        if not bool(torch.isfinite(predicted).all()):
+            raise ValueError("MATERIAL_FLOW_COUNT_NONFINITE")
+        # Fail closed outside trained capacity, not silent clipping.
+        if vertex_count is None:
+            vertex_count=round(math.exp(float(predicted[0].clamp(max=math.log(self.vertex_cap)+1))))
+        if joint_count is None:
+            joint_count=round(math.exp(float(predicted[1].clamp(max=math.log(self.joint_cap)+1))))
+        if (type(vertex_count) is not int or not 3<=vertex_count<=self.vertex_cap
+            or type(joint_count) is not int or not 1<=joint_count<=self.joint_cap):
+            raise ValueError("MATERIAL_FLOW_COUNT_BUDGET_HOLD")
+        s=torch.randn((1,vertex_count,self.latent),device=condition.device,dtype=condition.dtype,generator=generator)
+        a=torch.randn((1,joint_count,self.latent),device=condition.device,dtype=condition.dtype,generator=generator)
+        for i in range(steps):
+            v=self.velocity(MaterialLatentsV1(s,a),s.new_tensor(i/steps),condition)
+            s=s+v.surface/steps
+            a=a+v.articulation/steps
+        return MaterialLatentsV1(s,a)
+
+
+class MaterialDomainV1(nn.Module):
+    """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
+    def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
+                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap):
+        super().__init__()
+        self.width=width
+        self.latent=latent_width+3
+        self.vertex_cap=vertex_cap
+        self.joint_cap=joint_cap
+        self.role_count=role_count
+        self.surface_in=nn.Linear(11,width)
+        self.joint_in=nn.Linear(22,width) # xyz, parent offset, root, frame6d, DOF9
+        self.role_embedding=nn.Embedding(role_count+1,width)
+        self.surface_graph=nn.Linear(2*width,width)
+        self.joint_graph=nn.Linear(3*width,width)
+        self.skin_to_surface=nn.Linear(width,width,bias=False)
+        self.surface_to_bone=nn.Linear(width+3,width,bias=False)
+        self.encode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
+        self.surface_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
+        self.articulation_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
+        self.surface_decode=nn.Linear(self.latent,width)
+        self.articulation_decode=nn.Linear(self.latent,width)
+        self.decode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
+        self.xyz_delta=nn.Linear(width,3)
+        nn.init.zeros_(self.xyz_delta.weight);nn.init.zeros_(self.xyz_delta.bias)
+        self.edge_head=nn.Linear(width,32)
+        self.face_head=nn.Linear(width,48)
+        self.axis_pool_queries=nn.Parameter(torch.randn(1,axis_surface_tokens,width)/math.sqrt(width))
+        self.axis_relay_queries=nn.Parameter(torch.randn(1,pool_tokens,width)/math.sqrt(width))
+        self.axis_relay=nn.MultiheadAttention(width,heads,batch_first=True)
+        self.axis_pool=nn.MultiheadAttention(width,heads,batch_first=True)
+        self.axis_projection=nn.Linear(width,axis_width)
+        self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
+            slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap)
+
+    def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
+                      parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor)->MaterialLatentsV1:
+        v=witness.vertices.detach()
+        native_skin=skin.detach()
+        f=witness.faces
+        n,j=len(v),len(joint_xyz)
+        if (not 3<=n<=self.vertex_cap or not 1<=j<=self.joint_cap
+            or skin.shape!=(n,j) or parents.shape!=(j,) or role_ids.shape!=(j,)
+            or frames.shape!=(j,6) or dof.shape!=(j,9)
+            or parents.dtype!=torch.long or role_ids.dtype!=torch.long
+            or bool(((parents< -1)|(parents>=j)).any())
+            or int((parents==-1).sum())!=1
+            or bool((parents==torch.arange(j,device=parents.device)).any())
+            or bool(((role_ids< -1)|(role_ids>=self.role_count)).any())):
+            raise ValueError("MATERIAL_NATIVE_ENCODER_DOMAIN")
+        dtype=self.surface_in.weight.dtype
+        v=v.to(dtype)
+        joint_xyz=joint_xyz.detach().to(dtype)
+        skin=skin.detach().to(dtype)
+        roots=parents<0
+        relative=(joint_xyz-joint_xyz[parents.clamp_min(0)])*(~roots)[:,None]
+        a=self.joint_in(torch.cat((joint_xyz,relative,roots[:,None].to(dtype),
+                                  frames.detach().to(dtype),dof.detach().to(dtype)),dim=-1))[None]
+        a=a+self.role_embedding(role_ids+1)[None]
+        children=torch.where(~roots)[0]
+        e=torch.stack((parents[children],children),dim=-1)
+        a=a+self.joint_graph(torch.cat((a,_mean_messages(a,e,directed=True),
+                                      _mean_messages(a,e.flip(-1),directed=True)),dim=-1))
+        incidence,_=iris_surface_incidence_v1(witness.vertices.detach()[None].float(),f)
+        s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
+        edges=witness.explicit_topology_targets_v1()["raw_edges"]
+        s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
+        s=s+self.skin_to_surface((skin@a[0])[None])
+        # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
+        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
+        a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
+        for block in self.encode_blocks:
+            s,a=block(s,a)
+        return MaterialLatentsV1(torch.cat((v[None],self.surface_code(s)),dim=-1),
+                                torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
+
+    def decode(self,z:MaterialLatentsV1)->MaterialDecodeV1:
+        s,a=z.surface,z.articulation
+        if (s.ndim!=3 or a.ndim!=3 or s.shape[0]!=1 or a.shape[0]!=1
+            or s.shape[-1]!=self.latent or a.shape[-1]!=self.latent
+            or not 3<=s.shape[1]<=self.vertex_cap or not 1<=a.shape[1]<=self.joint_cap
+            or not bool(torch.isfinite(s).all()) or not bool(torch.isfinite(a).all())):
+            raise ValueError("MATERIAL_DECODER_DOMAIN")
+        sh,ah=self.surface_decode(s),self.articulation_decode(a)
+        for block in self.decode_blocks:
+            sh,ah=block(sh,ah)
+        xyz=s[...,:3]+.05*torch.tanh(self.xyz_delta(sh))
+        relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
+        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
+        return MaterialDecodeV1(xyz,sh,ah,self.edge_head(sh)[0],
+                               self.face_head(sh).reshape(1,s.shape[1],3,16),mem)
+
+    def topology_loss(self,out:MaterialDecodeV1,witness,*,negative_budget:int,seed:int,max_wedges:int):
+        edges=witness.explicit_topology_targets_v1()["raw_edges"]
+        el=balanced_sampled_explicit_edge_loss_v1(out.edge_embedding,edges,
+            negative_budget=negative_budget,seed=seed,native_xyz=witness.vertices)
+        tri,target=oriented_triangle_targets_v1(witness.faces,edges,len(witness.vertices),
+            max_wedges=max_wedges)
+        tri,target=augment_oriented_triangle_targets_v1(tri,target,edges,len(witness.vertices),
+            negative_budget=min(negative_budget,262144),seed=seed)
+        fl=directed_face_loss_v1(out.face_embedding,tri,target)
+        return dict(position=F.mse_loss(out.xyz.float(),witness.vertices[None].float()),
+                    edge=el["loss"],face=fl)
+
+    @torch.no_grad()
+    def assemble(self,out:MaterialDecodeV1,*,max_candidates:int,max_wedges:int):
+        return assemble_material_surface_v1(out.xyz,out.edge_embedding,out.face_embedding,
+            max_candidates=max_candidates,max_wedges=max_wedges)
+
+
+MATERIAL_MESH_ABI_V1="EXPLICIT_MATERIAL_MESH_V1"
+MATERIAL_MESH_AUTHORITY_V1="EXPLICIT_MATERIAL_DECODED_TOPOLOGY"
+
+
+@torch.no_grad()
+def assemble_material_surface_v1(xyz:Tensor,edge_embedding:Tensor,face_embedding:Tensor,
+        *,max_candidates:int,max_wedges:int)->Tensor:
+    """The sole deterministic material hard decoder, also used by Compiler.
+
+    CPU FP64 scores remove device-dependent FP32 face decisions from the
+    serialized discrete topology contract. No checkpoint inference occurs
+    in Compiler; the exact model-produced edge and face embeddings are replayed.
+    """
+    n=xyz.shape[1] if xyz.ndim==3 else 0
+    if (xyz.shape!=(1,n,3) or n<3 or edge_embedding.ndim!=2
+        or edge_embedding.shape[0]!=n or face_embedding.shape!=(1,n,3,16)
+        or any(not q.is_floating_point() or not bool(torch.isfinite(q).all())
+               for q in (xyz,edge_embedding,face_embedding))
+        or any(q.device!=xyz.device for q in (edge_embedding,face_embedding))
+        or type(max_candidates) is not int or not 1<=max_candidates<=2_000_000
+        or type(max_wedges) is not int or not 1<=max_wedges<=2_000_000):
+        raise ValueError("MATERIAL_HARD_DECODER_DOMAIN")
+    if bool((xyz.abs()>1.00001).any()):
+        raise ValueError("MATERIAL_DECODED_FRAME_HOLD")
+    cpu_edge=edge_embedding.detach().double().cpu()
+    cpu_face=face_embedding.detach().double().cpu()
+    edges=bounded_explicit_edge_inference_v1(cpu_edge,max_candidates=max_candidates,regional_fallback=True)
+    tri=oriented_triangle_candidates_v1(edges,n,max_wedges=max_wedges)
+    if not len(tri):
+        raise ValueError("MATERIAL_NO_TRIANGLE_HOLD")
+    labels=torch.cat([directed_face_logits_v1(cpu_face,x).argmax(-1) for x in tri.split(8192)])
+    f=tri[labels>0].clone()
+    if not len(f):
+        raise ValueError("MATERIAL_EMPTY_FACE_HOLD")
+    odd=labels[labels>0]==2
+    f[odd]=f[odd][:,[0,2,1]]
+    if torch.unique(f).numel()!=n:
+        raise ValueError("MATERIAL_UNREFERENCED_VERTEX_HOLD")
+    x=xyz.detach().double().cpu()[0,f]
+    if bool((torch.cross(x[:,1]-x[:,0],x[:,2]-x[:,0],dim=-1).norm(dim=-1)<=1.e-10).any()):
+        raise ValueError("MATERIAL_DEGENERATE_FACE_HOLD")
+    validate_material_surface_fans_v1(f,n)
+    return f.to(xyz.device)

@@ -45,8 +45,13 @@ def test_srlm_single_and_six_view_reuse_same_iris_H_graphics_semantic_weights(vi
     net=model()
     images=torch.rand((1,views,4,16,16))
     cams=camera_bank(views)
+    source_memory={}
+    if views==6:
+        _,xy,early=net._observed_pixel_tokens_without_camera(torch.rand((1,1,4,16,16)))
+        source_memory=dict(original_source_tokens=early.conditioned_image_tokens,original_source_xy=xy)
     result=encode_realsas_conditioning_into_shared_H_v1(
         net,conditioning_rgba=images,conditioning_cameras=cams,
+        **source_memory,
         source_binding_sha256="a"*64,original_observed_view_count=1,
         conditioning_authority=auth,generating_checkpoint_sha256="b"*64,
     )
@@ -135,3 +140,35 @@ def test_single_reference_rejects_invalid_camera_and_fake_source_count():
             source_binding_sha256="a"*64,original_observed_view_count=2,
             conditioning_authority=ONE_MEASURED_SOURCE,
         )
+
+
+def test_native_b_to_h_reorders_all_modalities_without_inventing_alpha():
+    from models.rss_vnext.realsas_scene_conditioning_v1 import (
+        NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,
+    )
+    from dataclasses import replace
+    rgb=(torch.arange(6,dtype=torch.float32)/8).view(1,6,1,1,1).expand(1,6,3,16,16)
+    normal=1-rgb
+    cameras=camera_bank(6)
+    bank=NativeStageBConditioningBankV1(rgb,normal,cameras,"a"*64)
+    rgba,cams,signed=native_stage_b_to_shared_conditioning_v1(bank)
+    order=[4,5,0,1,2,3]
+    torch.testing.assert_close(rgba[:,:,:3],rgb[:,order],rtol=0,atol=0)
+    torch.testing.assert_close(cams,cameras[:,order],rtol=0,atol=0)
+    torch.testing.assert_close(signed,2*normal[:,order]-1,rtol=0,atol=0)
+    assert bool((rgba[:,:,3]==1).all())
+    with pytest.raises(ValueError,match="LEVEL0_REQUIRED"):
+        native_stage_b_to_shared_conditioning_v1(replace(bank,level=1))
+    with pytest.raises(ValueError,match="BANK_DOMAIN"):
+        native_stage_b_to_shared_conditioning_v1(replace(bank,camera_frame_evidence_sha256=""))
+    net=model()
+    _,xy,early=net._observed_pixel_tokens_without_camera(torch.rand(1,1,4,16,16))
+    result=encode_realsas_conditioning_into_shared_H_v1(net,
+        conditioning_rgba=rgba,conditioning_cameras=cams,conditioning_normals=signed,
+        source_binding_sha256="b"*64,original_observed_view_count=1,
+        conditioning_authority=SIX_VIEW_PRIOR,generating_checkpoint_sha256="c"*64,
+        original_source_tokens=early.conditioned_image_tokens,original_source_xy=xy)
+    assert not result.source_camera_calibration_minted
+    assert not result.conditioning_images_are_3d_teacher_targets
+    result.scene_triplanes.square().mean().backward()
+    assert net.normal_condition_proj.weight.grad is not None

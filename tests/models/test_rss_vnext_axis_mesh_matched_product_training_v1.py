@@ -171,7 +171,10 @@ def test_axis_face_conditioning_gradients_reach_tessa_surface_and_shared_iris():
     structural = net._structural_memory(state, aux)
     face_tokens = net._mesh_face_context(mesh)
     output = net._control_memory(state, structural, mesh)
-    assert output.shape == structural.shape
+    assert output.shape[:1]==structural.shape[:1]
+    assert output.shape[-1]==structural.shape[-1]
+    assert output.shape[1]==structural.shape[1]+state.local_features.shape[1]
+    assert net.axis.component_memory_v1(output).shape[1]==state.local_features.shape[1]
     assert torch.isfinite(output).all()
     assert face_tokens.requires_grad
     assert output.requires_grad

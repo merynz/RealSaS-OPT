@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-"""Real A/B task-training pilot lifecycle over existing pretrained SDXL/MV.
+"""Real pilot lifecycle: native single-image canonical pose Stage A and reference Stage B.
 
-All native SDXL/MV-Adapter forward, backward, source authority, optimizer,
-scheduler and trained-weight serialization live in SourceSDXLStageABOptimizerV2.
+Forward, backward, source authority and checkpoint ownership are in the native trainers.
 This launcher adds the missing *cohort-stage order*, immutable planned steps,
 source identity, exact restart sampler cursor, and refusal of early release.
 
 Neither source splits nor canonical/multiview teachers are synthesized here.
-A is the paired SDXL canonicalizer. B uses its own actual pretrained native
-MV-Adapter and receives A's already-trained weights only as a dependency,
-not as a transplanted UNet or a teacher image.
+The paired A/B optimizers are not pilot routes. Native B uses the three-level
+reference comparison profile, not a qualified final product SLR contract.
 """
 
 from dataclasses import asdict, dataclass, replace
@@ -31,13 +29,13 @@ from .product_real_pilot_execution_v1 import (
     requalify_pilot_ledger_artifacts_v1,
 )
 from .product_real_pilot_resume_v1 import pilot_phase_plan_sha256_v1
-from .realsas_sdxl_mvadapter_stageab_trainer_v2 import (
-    SourceSDXLStageABOptimizerV2,
-)
+from .realsas_single_reference_stage_a_trainer_v1 import NativeStageAOptimizerV1
+from .realsas_stageab_source_court_v2 import SINGLE_A
+from .realsas_native_stage_b_trainer_v1 import NativeStageBOptimizerV1
+from .realsas_native_stage_b_reference_v1 import STAGE as _B
 
 SCHEMA = "RealSaS.RSSvNext.PilotABStageResume.v1"
-_A = "A_CANONICAL_SDXL"
-_B = "B_PAIRED_RGB_NORMAL_MVADAPTER"
+_A = SINGLE_A
 
 
 def _sha(v: object) -> bool:
@@ -57,7 +55,7 @@ class PilotABPhasePlanV1:
     stage: str
     optimizer_steps: int
     learning_rate: float
-    warmup_steps: int = 2000
+    warmup_steps: int = 0
     amp_dtype: str = "BF16"
 
     def validate(self) -> None:
@@ -77,7 +75,7 @@ class PilotABPhasePlanV1:
 
 @dataclass(frozen=True)
 class PreparedPilotABPhaseV1:
-    trainer: SourceSDXLStageABOptimizerV2
+    trainer: NativeStageAOptimizerV1 | NativeStageBOptimizerV1
     plan: PilotABPhasePlanV1
     source_cohort_sha256: str
     previous_stage_task_sha256: str | None
@@ -86,25 +84,22 @@ class PreparedPilotABPhaseV1:
     verified_resume_cursor: int = 0
 
 
-def _actual_trainer_identity_v1(trainer: SourceSDXLStageABOptimizerV2) -> str:
+def _actual_trainer_identity_v1(trainer: NativeStageAOptimizerV1 | NativeStageBOptimizerV1) -> str:
     return _digest({
         "stage": trainer.stage,
         "dataset_manifest_sha256": trainer.dataset_manifest_sha256,
         "source_registry_sha256": trainer.source_registry_sha256,
         "pretrained_source_sha256": trainer.pretrained_source_sha256,
-        "pretrained_mv_adapter_sha256": trainer.pretrained_mv_adapter_sha256,
-        "source_vae_sha256": trainer.source_vae_sha256,
+        "curriculum_sha256": trainer.curriculum.digest if type(trainer) is NativeStageAOptimizerV1 else _digest(asdict(trainer.plan)),
+        "objective_policy_sha256": trainer.objective_policy_sha256,
         "optimizer_binding": trainer.optimizer_binding,
         "training_noise_schedule_sha256": trainer.training_noise_schedule_sha256,
-        "guidance_policy_sha256": trainer.guidance_policy_sha256,
-        "base_learning_rate": trainer.base_learning_rate,
-        "warmup_steps": trainer.warmup_steps,
         "amp_dtype": trainer.amp_dtype,
     })
 
 
 def build_real_pilot_ab_phase_v1(
-    *, trainer: SourceSDXLStageABOptimizerV2,
+    *, trainer: NativeStageAOptimizerV1 | NativeStageBOptimizerV1,
     plan: PilotABPhasePlanV1,
     cohort: RealPilotCohortReceiptV1,
     ledger: PilotLedgerV1,
@@ -113,8 +108,9 @@ def build_real_pilot_ab_phase_v1(
     """Admit a REAL pretrained, registry-bound stage trainer once per phase."""
     plan.validate()
     ledger.validate()
+    expected_type=NativeStageAOptimizerV1 if plan.stage==_A else NativeStageBOptimizerV1
     if (
-        type(trainer) is not SourceSDXLStageABOptimizerV2
+        type(trainer) is not expected_type
         or trainer.stage != plan.stage
         or trainer.dataset_manifest_sha256 != cohort.cohort_sha256
         or not cohort.source_evidence_bytes_verified
@@ -122,8 +118,9 @@ def build_real_pilot_ab_phase_v1(
         or ledger.next_stage != plan.stage
         or trainer.step != 0
         or trainer.optimizer.state
-        or trainer.base_learning_rate != float(plan.learning_rate)
-        or trainer.warmup_steps != plan.warmup_steps
+        or (trainer.curriculum.total_steps if plan.stage==_A else sum(trainer.plan.steps)) != plan.optimizer_steps
+        or plan.learning_rate != 5e-5
+        or plan.warmup_steps != 0
         or trainer.amp_dtype != plan.amp_dtype
         or not _sha(trainer.optimizer_binding)
         or not _sha(trainer.source_registry_sha256)
@@ -245,7 +242,7 @@ def load_real_pilot_ab_resume_v1(
         raise ValueError("RSS_VNEXT_PILOT_AB_RESUME_PROVENANCE_DRIFT")
     # Native optimizer loader separately confirms exact in-memory ancestor,
     # training-noise schedule, CFG policy and all trainable module names.
-    phase.trainer.load_resume_checkpoint(checkpoint)
+    phase.trainer.load_resume_checkpoint(checkpoint,expected_sha256=data["checkpoint_sha256"])
     if phase.trainer.step != data["step"]:
         raise RuntimeError("RSS_VNEXT_PILOT_AB_RESUME_STEP_DRIFT")
     return replace(

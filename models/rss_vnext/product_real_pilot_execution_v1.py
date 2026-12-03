@@ -24,8 +24,8 @@ from .product_real_pilot_cohort_v1 import (
 
 SCHEMA = "RealSaS.RSSvNext.Real400PilotPhaseLedger.v1"
 STAGES = (
-    "A_CANONICAL_SDXL",
-    "B_PAIRED_RGB_NORMAL_MVADAPTER",
+    "A_SINGLE_REFERENCE_CANONICALIZATION_V1",
+    "B_NATIVE_UNCLIP_SIX_VIEW_V1",
     "C_SLRM",
     "D_EMBEDDED_MIRA_CODEC",
     "E_MSTAR_GEOMETRY_BOOTSTRAP",

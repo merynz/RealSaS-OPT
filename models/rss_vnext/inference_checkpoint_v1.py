@@ -134,6 +134,13 @@ def _load_config(value: Any) -> RSSvNextConfig:
     # pinned source commit, not as a second executable path in this model.
     if iris.get("scene_attention_order") != "CROSS_SELF_PRENORM_V1":
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG_RETIRED_ATTENTION_ABI")
+    # New extraction behavior changes the same-shape delta interpretation.
+    # Archived checkpoints must replay with their exact source revision.
+    if iris.get("extraction_lattice_policy") != "CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1":
+        raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG_RETIRED_LATTICE_ABI")
+    from models.iris.vnext.coordinate_contract_v1 import TRIPLANE_ADDRESS_POLICY_V1
+    if iris.get("triplane_address_policy") != TRIPLANE_ADDRESS_POLICY_V1:
+        raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG_RETIRED_ADDRESS_ABI")
     for key in ("extraction_inference_resolution","extraction_refinement_resolution"):
         resolution=iris.get(key)
         if not isinstance(resolution,(list,tuple)):

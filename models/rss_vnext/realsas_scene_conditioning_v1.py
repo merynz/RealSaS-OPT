@@ -10,11 +10,13 @@ diffusion model. This module instead handles:
 The common IRIS 3D triplane and existing geometry/Graphics/semantic heads
 are reused, not duplicated. An input produced by diffusion is a hypothesis.
 
-This is not yet product capability for arbitrary real one-image uploads:
-source pose/camera normalization, 3D quality and training remain separate.
+Six generated views require actual original-source memory of the declared
+count. Raw CAS dispatch and exact task release qualification are separate.
 """
 
 from dataclasses import dataclass
+from hashlib import sha256
+import json
 from typing import Any
 import torch
 from torch import Tensor
@@ -24,6 +26,47 @@ CANONICAL_REFERENCE="REALSAS_SINGLE_CANONICAL_REFERENCE_PREDICTION"
 SIX_VIEW_PRIOR="REALSAS_SIX_PREDICTED_RGB_VIEWS"
 ONE_MEASURED_SOURCE="REALSAS_SINGLE_MEASURED_SOURCE_CAMERA"
 _SIX_AZIMUTH=(-90,-45,0,45,90,180)
+NATIVE_SINGLE_GENERATION_ABI="RealSaS.RSSvNext.NativeSingleReferenceConstruction.v1"
+NATIVE_B_TO_H_POLICY="NATIVE_B_LEVEL0_NAMED_VIEW_REORDER_RGB_TRANSPORT_V1"
+H_VIEW_NAMES=("left","front_left","front","front_right","right","back")
+
+
+@dataclass(frozen=True)
+class NativeStageBConditioningBankV1:
+    """Generated level0 RGB/encoded-normal bank and virtual camera rows.
+
+    Camera rows use native image order. Their physical interpretation must
+    be independently qualified. Normal RGB is an image-token modality.
+    """
+    rgb: Tensor
+    normal_rgb: Tensor
+    virtual_cameras: Tensor
+    camera_frame_evidence_sha256: str
+    level: int=0
+
+
+def native_stage_b_to_shared_conditioning_v1(bank:NativeStageBConditioningBankV1):
+    from .realsas_native_stage_b_reference_v1 import VIEWS
+    if type(bank) is not NativeStageBConditioningBankV1 or type(bank.level) is not int or bank.level!=0:
+        raise ValueError("RSS_VNEXT_NATIVE_B_H_LEVEL0_REQUIRED")
+    rgb,n,cam=bank.rgb,bank.normal_rgb,bank.virtual_cameras
+    if (not all(isinstance(x,Tensor) for x in (rgb,n,cam))
+        or rgb.ndim!=5 or rgb.shape[:3]!=(1,6,3) or n.shape!=rgb.shape
+        or rgb.shape[-2]!=rgb.shape[-1] or not 14<=rgb.shape[-1]<=2048
+        or cam.shape!=(1,6,13) or rgb.dtype!=torch.float32
+        or n.dtype!=rgb.dtype or cam.dtype!=rgb.dtype
+        or n.device!=rgb.device or cam.device!=rgb.device
+        or not all(bool(torch.isfinite(x).all()) for x in (rgb,n,cam))
+        or any(not bool(((x>=0)&(x<=1)).all()) for x in (rgb,n))
+        or not _hash(bank.camera_frame_evidence_sha256)):
+        raise ValueError("RSS_VNEXT_NATIVE_B_H_BANK_DOMAIN")
+    # Label permutation only. Do not manufacture camera geometry.
+    index=[VIEWS.index(name) for name in H_VIEW_NAMES]
+    rgb=rgb[:,index].contiguous();n=n[:,index].contiguous();cam=cam[:,index].contiguous()
+    # Constant transport channel preserves RGB through the RGBA encoder.
+    # It is NOT silhouette, opacity, support, ray, or material evidence.
+    rgba=torch.cat((rgb,torch.ones_like(rgb[:,:,:1])),dim=2)
+    return rgba,cam,(2*n-1).contiguous()
 
 
 @dataclass(frozen=True)
@@ -43,6 +86,19 @@ class RealSaSSceneConditioningV1:
 
 def _hash(value: str) -> bool:
     return type(value) is str and len(value)==64 and all(x in "0123456789abcdef" for x in value)
+
+
+def native_single_generation_binding_v1(*,stage_a_checkpoint_sha256:str,
+        stage_b_checkpoint_sha256:str,source_binding_sha256:str,pose_program_sha256:str)->str:
+    """Exact native task pair + canonical pose program, not a source proof."""
+    fields=dict(schema=NATIVE_SINGLE_GENERATION_ABI,original_observation_count=1,
+        stage_a_checkpoint_sha256=stage_a_checkpoint_sha256,
+        stage_b_checkpoint_sha256=stage_b_checkpoint_sha256,
+        source_binding_sha256=source_binding_sha256,pose_program_sha256=pose_program_sha256)
+    if (not all(_hash(v) for k,v in fields.items() if k.endswith("_sha256"))
+        or stage_a_checkpoint_sha256==stage_b_checkpoint_sha256):
+        raise ValueError("RSS_VNEXT_NATIVE_SINGLE_GENERATION_BINDING_DOMAIN")
+    return sha256(json.dumps(fields,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
 def encode_realsas_conditioning_into_shared_H_v1(
@@ -152,8 +208,7 @@ def encode_realsas_conditioning_into_shared_H_v1(
     source_fields = (original_source_tokens, original_source_xy)
     source_supplied = any(value is not None for value in source_fields)
     source_required = (
-        v == 6 and original_observed_view_count == 2
-        and conditioning_authority == SIX_VIEW_PRIOR
+        v == 6 and conditioning_authority == SIX_VIEW_PRIOR
     )
     if (
         source_supplied != source_required
@@ -163,7 +218,7 @@ def encode_realsas_conditioning_into_shared_H_v1(
     if source_required:
         if (
             original_source_tokens.ndim != 4
-            or original_source_tokens.shape[:2] != (b, 2)
+            or original_source_tokens.shape[:2] != (b, original_observed_view_count)
             or original_source_tokens.shape[-1] != model.cfg.iris.image_token_dim
             or original_source_xy.shape != (*original_source_tokens.shape[:3], 2)
             or any(value.device != tokens.device for value in source_fields)
@@ -197,4 +252,5 @@ def encode_realsas_conditioning_into_shared_H_v1(
 __all__=[
     "CANONICAL_REFERENCE","SIX_VIEW_PRIOR","ONE_MEASURED_SOURCE",
     "RealSaSSceneConditioningV1","encode_realsas_conditioning_into_shared_H_v1",
+    "NativeStageBConditioningBankV1","native_stage_b_to_shared_conditioning_v1","NATIVE_B_TO_H_POLICY",
 ]

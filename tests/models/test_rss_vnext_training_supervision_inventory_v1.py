@@ -144,9 +144,10 @@ def test_stage_a_and_b_have_distinct_paired_source_roles_and_teacher_domains():
         "STAGE_CANONICAL","STAGE_MULTIVIEW","ALPHA_HEAD",
     }
     a,b=stages["STAGE_CANONICAL"],stages["STAGE_MULTIVIEW"]
-    assert "Two arbitrary" in a["preparation"]
-    assert "Two independently rendered canonical" in b["preparation"]
-    assert "canonical_target_rgb_sha256[2]" in a["teacher_target"]
+    assert "One arbitrary" in a["preparation"]
+    assert "One independently rendered canonical" in b["preparation"]
+    assert "canonical_pose_state_sha256" in a["teacher_target"]
+    assert "NOT BUSTED" in b["preparation"]
     assert "multiview_target_normal_sha256[6]" in b["teacher_target"]
 
 

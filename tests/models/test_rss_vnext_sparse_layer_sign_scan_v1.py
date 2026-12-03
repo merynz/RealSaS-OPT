@@ -91,7 +91,7 @@ class _IRIS(nn.Module):
         h=torch.cat((xyz,xyz.square(),xyz[...,:2]),dim=-1)
         return dict(
             H=h,field=xyz.norm(dim=-1)-0.62,
-            extraction_delta=torch.zeros_like(xyz),
+            extraction_delta=.02*torch.tanh(xyz+.1),
         )
 
 

@@ -56,7 +56,7 @@ def _raw_two_image_graphics_v1(
     )
     from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import (
         RAW_SOURCE, RAW_SCENE, RAW_RECEIPT, RAW_VIEWS, RAW_CONFIG, RAW_DECODER,
-        SCENE_REQUIRED, MESH_KEYS, AXIS_MIRA_KEYS, RAW_GRAPHICS_KEYS,
+        SCENE_REQUIRED, MESH_KEYS, AXIS_MIRA_KEYS, RAW_GRAPHICS_KEYS, SURFACE_EXTRA_KEYS,
         _archive, _validate_candidate,
     )
     from compiler.rss_vnext.workers.rss_vnext_raw_mesh_admission_v1 import (
@@ -107,7 +107,7 @@ def _raw_two_image_graphics_v1(
     scene = _archive(
         _cas(scene_ref, read_object),
         required=SCENE_REQUIRED | {"region_relation_valid_mask"},
-        allowed=SCENE_REQUIRED | MESH_KEYS | AXIS_MIRA_KEYS | RAW_GRAPHICS_KEYS,
+        allowed=SCENE_REQUIRED | MESH_KEYS | AXIS_MIRA_KEYS | RAW_GRAPHICS_KEYS | SURFACE_EXTRA_KEYS,
     )
     measured = _validate_candidate(scene, receipt)
     if measured["mesh_state"] != "UNQUALIFIED_MESH_CANDIDATE":

@@ -66,7 +66,8 @@ from .multiview_construction import qualified_novel_view_loss
 from .realsas_joint_slrm_render_v1 import (
     STAGE_1, STAGE_2, STAGE_3, RealSaSJointTargetV1,
     render_realsas_joint_from_shared_scene_v1,
-    realsas_joint_stage_loss_v1,
+    realsas_joint_stage_loss_v1, TEACHER_ROLE_SUPPORT_POLICY_V1,
+    JOINT_OPTICAL_DEPTH_POLICY_V1, RAY_CHUNK_POLICY_V1,
 )
 from .eight_way_teacher_court_v1 import (
     RSSvNextEightWayTeacherReceiptV1,
@@ -1268,6 +1269,11 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
+            **({"joint_teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1,
+                "joint_optical_depth_policy":JOINT_OPTICAL_DEPTH_POLICY_V1,
+                "joint_ray_execution_policy":RAY_CHUNK_POLICY_V1}
+               if self.weights.realsas_joint_slrm > 0
+               or self.product_joint_ray_weight > 0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,
@@ -3964,10 +3970,7 @@ class RSSvNextStructuralTrainer:
             # attachment/pin supervision on extra/helper joints.
             if (self.model.humanoid_body_aligner is not None
                 and self.model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
-                aligned=self.model.humanoid_body_aligner(
-                    vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,vertex_mass=self.model._surface_conditioning_mass(mesh)[0],
-                )
+                aligned,_,_=self.model.premesh_articulation_context_v1(state)
                 anchor_context_sequence=conditioned_axis_body_prefix_v1(
                     seq,aligned_body_joint_xyz=aligned.aligned_joint_xyz,
                     template_parents=aligned.parents,

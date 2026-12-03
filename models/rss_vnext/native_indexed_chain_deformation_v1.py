@@ -69,14 +69,26 @@ def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int)->Te
 
 def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         tri:Tensor,bary:Tensor,mass:Tensor,dense:Tensor,skin:Tensor,
-        native_skin:Tensor,pivots:Tensor,parents:tuple[int,...],seed:int):
-    """Chain KL at native barycentric addresses; LBS BEFORE interpolation."""
+        native_skin:Tensor,pivots:Tensor,parents:tuple[int,...],seed:int,
+        student_xyz:Tensor|None=None,student_pivots:Tensor|None=None):
+    """Chain KL and pose replay on actor-local addresses; LBS BEFORE interpolation.
+
+    Optional decoded rest XYZ and predicted pivots couple geometry/rig/skin.
+    Source topology and rotation actions remain teacher-forced. Historical
+    skin-only callers omit both optional arguments and retain their behavior.
+    """
     with torch.autocast(device_type=xyz.device.type,enabled=False):
         groups=native_chain_groups_v1(parents,xyz.device)
         j=len(groups)
         if (dense.shape!=skin.shape or skin.shape!=(1,xyz.shape[1],j)
             or native_skin.shape!=(xyz.shape[1],j)):
             raise ValueError("RSS_VNEXT_NATIVE_CHAIN_DEFORMATION_DOMAIN")
+        if student_xyz is not None and (student_xyz.shape!=xyz.shape or
+                student_xyz.device!=xyz.device or not bool(torch.isfinite(student_xyz).all())):
+            raise ValueError("RSS_VNEXT_NATIVE_STUDENT_XYZ_DOMAIN")
+        if student_pivots is not None and (student_pivots.shape!=pivots.shape or
+                student_pivots.device!=pivots.device or not bool(torch.isfinite(student_pivots).all())):
+            raise ValueError("RSS_VNEXT_NATIVE_STUDENT_PIVOT_DOMAIN")
         def observe(values):
             return sum(values[:,tri[:,k]].float()*bary[None,:,k,None] for k in range(3))
         # Gather qualified triangle corners BEFORE any dtype conversion;
@@ -95,7 +107,13 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         inverse=inverse.reshape_as(tri)
         m=native_rotation_probes_v1(pivots,parents,seed)
         x=xyz.detach().float()[:,ids]
-        pred=posed_lbs_from_joint_matrices(x,skin[:,ids].float(),m)
+        predicted_x=x if student_xyz is None else student_xyz[:,ids].float()
+        predicted_m=m
+        if student_pivots is not None:
+            from .axis_rollout_pose_fk_v1 import replay_rotation_actions_on_student_v1
+            predicted_m=replay_rotation_actions_on_student_v1(
+                m[0],pivots,student_pivots,parents)[None]
+        pred=posed_lbs_from_joint_matrices(predicted_x,skin[:,ids].float(),predicted_m)
         with torch.no_grad():
             truth=posed_lbs_from_joint_matrices(x,native_skin.detach()[None,ids].float(),m)
         error=pred-truth

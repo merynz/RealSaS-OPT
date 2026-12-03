@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from models.tessa.v1.model_v1 import TESSAConfigV1
+from .coordinate_contract_v1 import TRIPLANE_ADDRESS_POLICY_V1
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class IRISVNextConfigV1:
     scene_gradient_checkpointing: bool = True
     # Exact learned graph identity, not an alternative selectable implementation.
     scene_attention_order: str = "CROSS_SELF_PRENORM_V1"
+    triplane_address_policy: str = TRIPLANE_ADDRESS_POLICY_V1
     feedforward_multiplier: int = 4
     dropout: float = 0.0
 
@@ -42,6 +44,8 @@ class IRISVNextConfigV1:
     appearance_descriptor_dim: int = 64
     relation_embedding_dim: int = 64
     maximum_extraction_delta: float = 0.03
+    # Product lattice only; the shared local/scaffold delta retains its ABI.
+    extraction_lattice_policy: str = "CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1"
 
     # Training uses a bounded dense FlexiCubes court.  Product inference may use
     # a separately sealed coarse-to-fine resolution policy; this value is not a
@@ -86,6 +90,8 @@ class IRISVNextConfigV1:
             raise ValueError("IRIS_VNEXT_CONFIG_DIMENSION_INVALID")
         if self.scene_attention_order != "CROSS_SELF_PRENORM_V1":
             raise ValueError("IRIS_VNEXT_SCENE_ATTENTION_ORDER_INVALID")
+        if self.triplane_address_policy != TRIPLANE_ADDRESS_POLICY_V1:
+            raise ValueError("IRIS_VNEXT_TRIPLANE_ADDRESS_POLICY_INVALID")
         if type(self.scene_gradient_checkpointing) is not bool:
             raise ValueError("IRIS_VNEXT_SCENE_CHECKPOINTING_MUST_BE_BOOL")
         if self.scene_dim % self.attention_heads:
@@ -98,6 +104,8 @@ class IRISVNextConfigV1:
             raise ValueError("IRIS_VNEXT_DROPOUT_INVALID")
         if not (0.0 < float(self.maximum_extraction_delta) <= 0.25):
             raise ValueError("IRIS_VNEXT_EXTRACTION_DELTA_INVALID")
+        if self.extraction_lattice_policy != "CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1":
+            raise ValueError("IRIS_VNEXT_EXTRACTION_LATTICE_POLICY_INVALID")
         if self.extraction_training_resolution < 2:
             raise ValueError("IRIS_VNEXT_EXTRACTION_RESOLUTION_INVALID")
         resolution = self.extraction_inference_resolution

@@ -34,10 +34,14 @@ from torch import Tensor,nn
 from .realsas_scene_conditioning_v1 import (
     encode_realsas_conditioning_into_shared_H_v1,
     CANONICAL_REFERENCE,SIX_VIEW_PRIOR,ONE_MEASURED_SOURCE,
+    NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,NATIVE_B_TO_H_POLICY,
 )
 from .realsas_joint_slrm_render_v1 import (
     STAGE_1,STAGE_2,STAGE_3,RealSaSJointTargetV1,
-    render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,
+    render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,RAY_CHUNK_POLICY_V1,
+    qualify_joint_teacher_role_support_v1,TEACHER_ROLE_SUPPORT_POLICY_V1,
+    JOINT_OPTICAL_DEPTH_POLICY_V1,NATIVE_NERF_RAY_POLICY_V1,
+    qualify_native_nerf_ray_replay_v1,
 )
 from .realsas_flexicubes_mesh_render_v1 import (
     RASTER_ID as STAGE3_CPU_REFERENCE_ID,
@@ -88,7 +92,7 @@ class RealSaSSLRMBatchV1:
     keep_roles: Tensor          # [B,R,K]
     source_3d_render_target: RealSaSJointTargetV1
     admitted_3d_render_key: str
-    # The two real user/source images condition H(x) WITHOUT calibrated
+    # Actual original user/source images condition H(x) WITHOUT calibrated
     # cameras. This is independent of the optional camera-qualified ray teacher.
     original_source_rgba: Tensor | None = None
     stage3_flexicubes_extractor: object | None = None
@@ -108,6 +112,9 @@ class RealSaSSLRMBatchV1:
     # Explicit native full-raster image layout for NeRF LPIPS; row-major per view.
     # Mandatory on NeRF stages when LPIPS is active; Stage3 already pins its raster.
     lpips_image_hw: tuple[int,int] | None = None
+    native_stage_b_bank: NativeStageBConditioningBankV1 | None = None
+    # Independent source render camera(s), NOT generated B conditioning rows.
+    native_nerf_render_cameras: Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -245,8 +252,14 @@ class RealSaSSLRMTrainerV1:
              "stage3_raster_backend":self.stage3_raster_backend_id,
              "stage3_device":self.stage3_raster_device_type,
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
+             "ray_execution_policy":RAY_CHUNK_POLICY_V1,
+             "teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1,
+             "joint_optical_depth_policy":JOINT_OPTICAL_DEPTH_POLICY_V1,
+             "native_nerf_ray_policy":NATIVE_NERF_RAY_POLICY_V1,
+             "extraction_lattice_policy":model.cfg.iris.extraction_lattice_policy,
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
-             "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1},
+             "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
+             "source_memory_contract":"EXACT_OBSERVATION_COUNT_CAMERA_FREE_V1"},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -257,7 +270,7 @@ class RealSaSSLRMTrainerV1:
         return (tuple(cfg.extraction_refinement_resolution) if batch.stage3_high_resolution_training
                 else (cfg.extraction_training_resolution,)*3)
 
-    def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> None:
+    def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> Tensor | None:
         t=batch.source_3d_render_target
         # Published CVPR 2025 baseline: ONE input -> canonicalization ->
         # SIX generated orthographic RGBs -> S-LRM. Direct one-view
@@ -274,20 +287,18 @@ class RealSaSSLRMTrainerV1:
             ))
         ):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_SIX_VIEW_BASELINE_VS_ONE_VIEW_ABLATION")
-        # Independently admitted 3D renders are supervision; ORIGINAL two
+        # Independently admitted 3D renders are supervision; ORIGINAL
         # images are camera-free conditioning, and never require a 3D ray
         # calibration receipt. This separation is required for product input.
         original_rgba = batch.original_source_rgba
-        paired_source = (
-            self.input_profile == REALSAS_SIX_VIEW_TRAINING_PROFILE
-            and batch.original_observed_view_count == 2
-        )
-        if paired_source:
+        generated_source = self.input_profile == REALSAS_SIX_VIEW_TRAINING_PROFILE
+        if generated_source:
             if (
                 not isinstance(original_rgba, Tensor)
                 or original_rgba.ndim != 5
                 or original_rgba.shape[0] != batch.conditioning_rgba.shape[0]
-                or original_rgba.shape[1:3] != (2, 4)
+                or batch.original_observed_view_count not in (1,2)
+                or original_rgba.shape[1:3] != (batch.original_observed_view_count, 4)
                 or original_rgba.dtype != batch.conditioning_rgba.dtype
                 or original_rgba.device != batch.conditioning_rgba.device
                 or min(original_rgba.shape[-2:]) < 8
@@ -295,10 +306,10 @@ class RealSaSSLRMTrainerV1:
                 or not bool(torch.isfinite(original_rgba).all())
                 or bool(((original_rgba < 0) | (original_rgba > 1)).any())
             ):
-                raise ValueError("RSS_VNEXT_SLRM_TWO_CAMERA_FREE_SOURCE_PIXELS_REQUIRED")
+                raise ValueError("RSS_VNEXT_SLRM_CAMERA_FREE_SOURCE_PIXELS_REQUIRED")
         elif original_rgba is not None:
             raise ValueError("RSS_VNEXT_SLRM_ORIGINAL_PIXEL_PROFILE_DRIFT")
-        if batch.original_observed_view_count == 2 and not paired_source:
+        if batch.original_observed_view_count == 2 and not generated_source:
             raise ValueError("RSS_VNEXT_SLRM_TWO_ORIGINALS_REQUIRE_SIX_VIEW_PROFILE")
         # Six generated RGB views without their normal-map partner are not
         # the joint RGB+normal construction prescribed for this product
@@ -347,7 +358,7 @@ class RealSaSSLRMTrainerV1:
             "original_source_binding_sha256":batch.source_binding_sha256,
             "original_observed_view_count":batch.original_observed_view_count,
             **({"original_source_rgba_sha256":_digest(original_rgba)}
-               if paired_source else {}),
+               if generated_source else {}),
             "conditioning_authority":batch.conditioning_authority,
             "conditioning_checkpoint_sha256":batch.generating_checkpoint_sha256,
             "conditioning_rgba_sha256":_digest(batch.conditioning_rgba),
@@ -388,6 +399,38 @@ class RealSaSSLRMTrainerV1:
                 raise ValueError("RSS_VNEXT_REALSAS_SLRM_LPIPS_IMAGE_LAYOUT")
             inputs["lpips_image_hw"]=list(hw)
             inputs["lpips_image_layout"]="VIEW_MAJOR_ROW_MAJOR_V1"
+        if batch.native_stage_b_bank is not None:
+            bank=batch.native_stage_b_bank
+            if not generated_source or batch.original_observed_view_count!=1:
+                raise ValueError("RSS_VNEXT_NATIVE_B_H_SOURCE_PROFILE_DRIFT")
+            expected=native_stage_b_to_shared_conditioning_v1(bank)
+            actual=(batch.conditioning_rgba,batch.conditioning_cameras,batch.conditioning_normals)
+            if any(not isinstance(a,Tensor) or a.dtype!=v.dtype or a.device!=v.device
+                   or not torch.equal(a,v) for a,v in zip(actual,expected)):
+                raise ValueError("RSS_VNEXT_NATIVE_B_H_REPLAY_DRIFT")
+            inputs.update({
+                "native_stage_b_to_h_policy":NATIVE_B_TO_H_POLICY,
+                "native_stage_b_level":0,
+                "native_stage_b_rgb_sha256":_digest(bank.rgb),
+                "native_stage_b_normal_rgb_sha256":_digest(bank.normal_rgb),
+                "native_stage_b_virtual_cameras_sha256":_digest(bank.virtual_cameras),
+                "native_stage_b_camera_frame_evidence_sha256":bank.camera_frame_evidence_sha256,
+                "native_stage_b_camera_frame_independently_qualified":True,
+                "native_stage_b_alpha_is_transport_only":True,
+                "native_stage_b_normal_rgb_is_geometric_teacher":False,
+            })
+        native_nerf=(batch.native_stage_b_bank is not None and t.stage in (STAGE_1,STAGE_2))
+        if native_nerf:
+            if not isinstance(batch.native_nerf_render_cameras,Tensor) or batch.lpips_image_hw is None:
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_SOURCE_RASTER_CAMERA_REQUIRED")
+            inputs.update({
+                "native_nerf_render_camera_sha256":_digest(batch.native_nerf_render_cameras),
+                "native_nerf_render_hw":list(batch.lpips_image_hw),
+                "native_nerf_ray_policy":NATIVE_NERF_RAY_POLICY_V1,
+                "native_nerf_camera_frame_independently_qualified":True,
+            })
+        elif batch.native_nerf_render_cameras is not None:
+            raise ValueError("RSS_VNEXT_NATIVE_NERF_CAMERA_ON_NON_NATIVE_RAY_STAGE")
         if t.stage==STAGE_3:
             stage3=(
                 batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,
@@ -464,6 +507,21 @@ class RealSaSSLRMTrainerV1:
         receipt=self.trusted_source_3d_render_registry.get(batch.admitted_3d_render_key)
         if receipt is None or any(receipt.get(key)!=value for key,value in inputs.items()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_RENDER_RECEIPT_DRIFT")
+        native_hits=None
+        if native_nerf:
+            if not _sha(receipt.get("native_nerf_camera_frame_evidence_sha256")):
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_CAMERA_FRAME_RECEIPT_REQUIRED")
+            native_hits=qualify_native_nerf_ray_replay_v1(
+                cameras=batch.native_nerf_render_cameras,image_hw=batch.lpips_image_hw,
+                sample_xyz=batch.ray_xyz,ray_delta=batch.ray_deltas,
+                ray_depth=batch.ray_depths,ray_direction=batch.ray_directions)
+            if (t.alpha.shape!=(*native_hits.shape,1)
+                or t.qualified_mask_mask.shape!=native_hits.shape
+                or t.qualified_role_mask.shape!=native_hits.shape
+                or bool(((~native_hits)&((t.qualified_mask_mask&(t.alpha[...,0]>0))|t.qualified_role_mask)).any())):
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_SOURCE_FOREGROUND_OUTSIDE_CUBE")
+            if not torch.equal(batch.keep_roles,batch.keep_roles[:,:1].expand_as(batch.keep_roles)):
+                raise ValueError("RSS_VNEXT_NATIVE_NERF_SOURCE_LAYER_ROLE_DRIFT")
         if t.stage==STAGE_3 and self.weights.signed_hole>0:
             # Admission applies to the EXACT peeled role set in the signed
             # render receipt, not a generic whole-actor watertight claim.
@@ -476,6 +534,13 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_STAGE1_MUST_KEEP_ALL_ROLES")
         if t.stage==STAGE_2 and bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_PEELED_STAGE_MUST_REMOVE_OUTER_ROLE")
+        # Stage3 ray payload is provenance, not the raster pixel layout.
+        # Expand its already-qualified layer role set on actual raster pixels.
+        if t.stage == STAGE_3:
+            raster_keep = expected_keep[:, :1, :].expand(-1, t.role_indices.shape[1], -1)
+            qualify_joint_teacher_role_support_v1(t, raster_keep)
+        else:
+            qualify_joint_teacher_role_support_v1(t, batch.keep_roles)
         # Samples have no source 3D mesh at inference. Teacher arrays are
         # compared with independently verified bytes; *only* this step reads
         # privileged rendering target data.
@@ -485,7 +550,7 @@ class RealSaSSLRMTrainerV1:
         # A calibrated source-ray teacher may exist as an ADDITIONAL loss.
         # Its original pixels must match the camera-free source tokens byte
         # for byte, never a different pair with a valid camera receipt.
-        if paired_source and source is not None and not torch.equal(
+        if generated_source and source is not None and not torch.equal(
             original_rgba.detach(), source.original_linear_rgba.detach(),
         ):
             raise ValueError("RSS_VNEXT_SLRM_SOURCE_PIXEL_IDENTITY_DRIFT")
@@ -530,22 +595,22 @@ class RealSaSSLRMTrainerV1:
             # Camera consistency and two-source pixel coverage are asserted
             # *after* cryptographic source binding, before student forward.
             construct_original_observed_ray_samples_v1(source)
+        return native_hits
 
     def objective(self,batch:RealSaSSLRMBatchV1) -> dict[str,Tensor]:
         if not self.model.training:
             raise RuntimeError("RSS_VNEXT_REALSAS_SLRM_REQUIRES_MODEL_TRAIN_MODE")
-        self._verify_receipt(batch)
-        # Product-style paired-source S-LRM can no longer train a
+        native_hits=self._verify_receipt(batch)
+        # Product-style source-bound S-LRM can no longer train a
         # generated-only scene: the independently received original photos
         # are CAMERA-FREE scene-memory inputs alongside virtual-camera views.
         # Calibrated rays remain a SEPARATE source photometric teacher.
         original_tokens = original_xy = None
         if (
             batch.conditioning_authority == SIX_VIEW_PRIOR
-            and batch.original_observed_view_count == 2
         ):
             if batch.original_source_rgba is None:
-                raise ValueError("RSS_VNEXT_SLRM_TWO_ORIGINAL_PIXELS_REQUIRED_FOR_H")
+                raise ValueError("RSS_VNEXT_SLRM_ORIGINAL_PIXELS_REQUIRED_FOR_H")
             raw_source = batch.original_source_rgba.detach()
             _, original_xy, original_early = (
                 self.model._observed_pixel_tokens_without_camera(raw_source)
@@ -574,6 +639,7 @@ class RealSaSSLRMTrainerV1:
                 keep_roles=batch.keep_roles,
                 shared_graphics_head=self.model.graphics,
                 shared_semantic_role_head=self.model.presentation_role_head,
+                **({"adaptive_hit_mask":native_hits} if native_hits is not None else {}),
             )
         mesh=None
         extra={}

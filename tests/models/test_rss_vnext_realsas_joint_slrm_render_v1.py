@@ -263,3 +263,128 @@ def test_reference_semantic_weights_preserve_class_order_and_gradient():
     actual.backward(); assert p.grad.abs().sum()>0
     with pytest.raises(ValueError,match="EXPLICIT_IMAGE_LAYOUT_REQUIRED"):
         qualified_image_lpips_v1(torch.zeros(1,16,3),torch.zeros(1,16,3),torch.ones(1,16,dtype=torch.bool),lambda a,b:(a-b).square().mean())
+
+
+def test_full_raster_chunk_recompute_preserves_shared_h_outputs_and_gradients(monkeypatch):
+    import copy
+    import models.rss_vnext.realsas_joint_slrm_render_v1 as owner
+    from torch import nn
+    class LiveIRIS(nn.Module):
+        def __init__(self):
+            super().__init__();self.proj=nn.Linear(3,3)
+        def query(self,planes,xyz):
+            return {"H":self.proj(xyz)+planes.mean((1,2,3,4))[:,None,None]}
+    torch.manual_seed(17)
+    iris=LiveIRIS();graphics=nn.Linear(3,5);roles=nn.Linear(3,3)
+    other=tuple(copy.deepcopy(x) for x in (iris,graphics,roles))
+    pl=torch.randn(1,3,2,2,2,requires_grad=True)
+    pl2=pl.detach().clone().requires_grad_()
+    xyz=torch.rand(1,13,4,3)*1.6-.8
+    delta=torch.full((1,13,4),.2)
+    depth=torch.arange(4).float()[None,None].expand(1,13,4)
+    keep=torch.tensor([True,False,True])[None,None].expand(1,13,3)
+    def run(modules,planes):
+        i,g,s=modules
+        out=owner.render_realsas_joint_from_shared_scene_v1(
+            iris=i,scene_triplanes=planes,sample_xyz=xyz,ray_delta=delta,
+            ray_depth=depth,ray_direction=torch.ones(1,13,3),keep_roles=keep,
+            shared_graphics_head=g,shared_semantic_role_head=s)
+        loss=(out.rgb_white_composite.square().mean()+out.alpha.mean()
+              +out.semantic_posterior[...,0].mean()+out.expected_depth.mean())
+        loss.backward()
+        return out
+    expected=run((iris,graphics,roles),pl)
+    monkeypatch.setattr(owner,"_MAX_RAY_CHUNK_POINTS",12)
+    actual=run(other,pl2)
+    for name in ("rgb_premultiplied","rgb_white_composite","alpha","semantic_mass",
+                 "semantic_posterior","expected_depth","weights"):
+        torch.testing.assert_close(getattr(actual,name),getattr(expected,name),rtol=1e-5,atol=1e-6)
+    torch.testing.assert_close(pl2.grad,pl.grad,rtol=1e-5,atol=1e-6)
+    for a,m in zip((iris,graphics,roles),other):
+        for x,y in zip(a.parameters(),m.parameters()):
+            torch.testing.assert_close(x.grad,y.grad,rtol=1e-5,atol=1e-6)
+
+
+def test_peeled_role_support_rejects_contradictory_labels_but_preserves_unknown():
+    from dataclasses import replace
+    render,*_=_rays(remove_cover=True)
+    contradictory=replace(_target(STAGE_2),role_indices=torch.zeros((1,1),dtype=torch.long))
+    with pytest.raises(ValueError,match="TEACHER_REMOVED_ROLE_LABEL"):
+        realsas_joint_stage_loss_v1(render,contradictory)
+    unknown=replace(contradictory,qualified_role_mask=torch.zeros((1,1),dtype=torch.bool))
+    assert realsas_joint_stage_loss_v1(render,unknown)["semantic_ce"].item()==0.
+
+
+@pytest.mark.parametrize("n",[2,8,64,128])
+def test_continuous_peeling_is_invariant_under_homogeneous_ray_subdivision(n):
+    import torch.nn.functional as F
+    raw=torch.tensor(2.,requires_grad=True)
+    role=torch.tensor([0.,.6190392],requires_grad=True)
+    out=render_realsas_joint_rays_v1(
+        density_logit=raw.expand(1,1,n),
+        rgb_logit=torch.zeros(1,1,n,3),
+        role_logits=role.expand(1,1,n,2),
+        ray_delta=torch.full((1,1,n),1./n),
+        ray_depth=(torch.arange(n).float()+.5).reshape(1,1,n)/n,
+        inside_cube=torch.ones(1,1,n,dtype=torch.bool),
+        keep_roles=torch.tensor([[[True,False]]]),
+    )
+    exact=-torch.expm1(-F.softplus(raw)*role.softmax(0)[0])
+    torch.testing.assert_close(out.alpha.squeeze(),exact,rtol=1e-6,atol=1e-7)
+    torch.testing.assert_close(out.rgb_white_composite.squeeze(),
+                               (1.-.5*exact).expand(3),rtol=1e-6,atol=1e-7)
+    torch.testing.assert_close(out.semantic_posterior.squeeze(),role.softmax(0),rtol=1e-6,atol=1e-7)
+    actual=torch.autograd.grad(out.alpha.sum(),(raw,role))
+    expected=torch.autograd.grad(exact,(raw,role))
+    for x,y in zip(actual,expected):
+        torch.testing.assert_close(x,y,rtol=1e-6,atol=1e-7)
+
+
+def test_continuous_peeling_preserves_all_roles_and_masks_outside_cube():
+    raw=torch.tensor([[[1.,100.,1.]]],requires_grad=True)
+    out=render_realsas_joint_rays_v1(
+        density_logit=raw,rgb_logit=torch.zeros(1,1,3,3),
+        role_logits=torch.zeros(1,1,3,2),ray_delta=torch.ones(1,1,3),
+        ray_depth=torch.arange(3.).reshape(1,1,3),
+        inside_cube=torch.tensor([[[True,False,True]]]),
+        keep_roles=torch.ones(1,1,2,dtype=torch.bool))
+    expected=-torch.expm1(-2*torch.nn.functional.softplus(raw[0,0,0]))
+    torch.testing.assert_close(out.alpha.squeeze(),expected)
+    assert out.weights[0,0,1].item()==0.
+    out.alpha.sum().backward()
+    assert raw.grad[0,0,1].item()==0.
+
+
+def test_native_camera_replay_adaptive_partition_and_shared_renderer():
+    from models.rss_vnext import realsas_joint_slrm_render_v1 as owner
+    camera=torch.tensor([0.,0.,-2.,1.,0.,0.,0.,1.,0.,0.,0.,1.,2.]).reshape(1,1,13)
+    origin,direction,near,far,hit=owner.native_nerf_raster_rays_v1(camera,(8,8))
+    assert hit.sum().item()==16
+    xyz,delta,depth=owner.native_nerf_uniform_cells_v1(origin,direction,near,far)
+    assert torch.equal(owner.qualify_native_nerf_ray_replay_v1(cameras=camera,image_hw=(8,8),
+        sample_xyz=xyz,ray_delta=delta,ray_depth=depth,ray_direction=direction),hit)
+    with pytest.raises(ValueError,match="RAY_REPLAY_DRIFT"):
+        owner.qualify_native_nerf_ray_replay_v1(cameras=camera,image_hw=(8,8),
+            sample_xyz=xyz+.01,ray_delta=delta,ray_depth=depth,ray_direction=direction)
+    weights=torch.zeros_like(depth); weights[...,10]=1.
+    z,ds=owner.native_nerf_adaptive_midpoints_v1(depth,delta,weights)
+    assert z.shape[-1]==128
+    assert bool((ds>0).all())
+    torch.testing.assert_close(ds.sum(-1),far-near)
+    torch.testing.assert_close(z[...,0]-.5*ds[...,0],near)
+    torch.testing.assert_close(z[...,-1]+.5*ds[...,-1],far)
+    torch.testing.assert_close(z[...,1:]-.5*ds[...,1:],z[...,:-1]+.5*ds[...,:-1])
+    assert bool(((z[...,1:]-z[...,:-1])>0).all())
+    assert bool((ds.amin(-1)<delta[...,0]).all())
+    graphics=torch.nn.Linear(3,5); roles=torch.nn.Linear(3,2)
+    keep=torch.ones(1,64,2,dtype=torch.bool)
+    out=owner.render_realsas_joint_from_shared_scene_v1(iris=_MiniIRIS(),
+        scene_triplanes=torch.zeros(1,3,2,2,2),
+        sample_xyz=xyz,ray_delta=delta,ray_depth=depth,ray_direction=direction,
+        keep_roles=keep,shared_graphics_head=graphics,shared_semantic_role_head=roles,
+        adaptive_hit_mask=hit)
+    assert out.weights.shape==(1,64,128)
+    assert not bool(out.alpha[~hit].any())
+    assert bool((out.alpha[hit]>0).all())
+    out.rgb_white_composite.sum().backward()
+    assert graphics.weight.grad.abs().sum()>0

@@ -100,6 +100,14 @@ class RSSvNextStructuralMeshCandidate:
         # the existing model/Compiler callers.  A source-neutral test/CAS
         # carrier can intentionally omit that court; do not retroactively
         # break the old proposal ABI while migrating to seeded topology.
+        if self.source_authority=="EXPLICIT_MATERIAL_DECODED_TOPOLOGY" and (
+            self.topology_token_ids or self.topology_court is not None
+            or self.seeded_surface is not None or self.mechanics_local_features is None
+            or not torch.equal(self.base_vertices_iris,self.rest_vertices_iris)
+            or not torch.equal(self.vertex_component_ids[self.faces],
+                               self.face_component_ids[:,None].expand(-1,3))
+        ):
+            raise ValueError("MATERIAL_MESH_RAW_ADDRESS_DRIFT")
         if self.tessa_metric_logits is not None and (
             self.tessa_metric_logits.shape != (1, v)
             or self.tessa_metric_logits.device != xyz.device

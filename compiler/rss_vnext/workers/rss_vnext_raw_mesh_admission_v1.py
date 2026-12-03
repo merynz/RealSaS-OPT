@@ -58,6 +58,10 @@ _THRESHOLDS = {
 
 
 def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> None:
+    if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1":
+        from .rss_vnext_mesh_executor_v3 import _replay_material_topology
+        _replay_material_topology(scene,receipt)
+        return
     # The seeded v1 candidate's exact IRIS scene hash, parent support,
     # component incidence and geometry were already measured by Mesh court.
     # There is NO independent TESSA triangle token sequence to replay.

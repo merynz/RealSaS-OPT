@@ -216,7 +216,7 @@ def _raw_same_h_graphics_vertex_logits_v1(
     )
     from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import (
         RAW_SCENE, RAW_RECEIPT, SCENE_REQUIRED, MESH_KEYS, AXIS_MIRA_KEYS,
-        RAW_GRAPHICS_KEYS, SEEDED_EXTRA_KEYS, LAYER_EXTRA_KEYS, _archive,
+        RAW_GRAPHICS_KEYS, SURFACE_EXTRA_KEYS, _archive,
     )
     refs = request.get("input_artifacts") or ()
     scenes = [
@@ -253,7 +253,7 @@ def _raw_same_h_graphics_vertex_logits_v1(
             scene_ref, read_object, limit=256 * 1024 * 1024,
         ),
         required=SCENE_REQUIRED | {"tessa_candidate_graphics_logits"},
-        allowed=SCENE_REQUIRED | MESH_KEYS | AXIS_MIRA_KEYS | RAW_GRAPHICS_KEYS | SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS,
+        allowed=SCENE_REQUIRED | MESH_KEYS | AXIS_MIRA_KEYS | RAW_GRAPHICS_KEYS | SURFACE_EXTRA_KEYS,
     )
     field = scene["tessa_candidate_graphics_logits"]
     roles = scene["tessa_candidate_presentation_role_logits"]

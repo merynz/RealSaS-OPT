@@ -145,73 +145,10 @@ def _batch_b():
     )
 
 
-def test_stage_a_task_fit_checkpoint_resume_and_two_canonical_sampler(tmp_path):
-    torch.manual_seed(30)
-    unet,conditioner,head=_stage_a()
-    vae=VAE()
-    vae._rss_vnext_vae_ancestor_sha256="d"*64
-    batch=_batch_a()
-    optimizer=SourceSDXLStageABOptimizerV2(
-        stage="A_CANONICAL_SDXL",unet=unet,vae=vae,
-        noise_scheduler=Scheduler(),
-        source_manifest_sha256="a"*64,
-        pretrained_source_sha256="b"*64,
-        source_vae_sha256="d"*64,
-        trusted_source_registry=_source_registry("A_CANONICAL_SDXL",batch),
-        conditioner=conditioner,task_a_alpha=head,
-        warmup_steps=2,
-    )
-    assert optimizer.dataset_manifest_sha256=="a"*64
-    first=optimizer.train_step(batch)
-    assert first.step==1
-    assert set(first.gradient_norms)=={
-        "sdxl_lora","paired_conditioner","canonical_alpha",
-    }
-    resume=tmp_path/"a-resume.pt"
-    optimizer.save_resume_checkpoint(resume)
-    ckpt=optimizer.export_trained_task_weights(tmp_path/"trained-a.pt")
-    assert ckpt.trained_steps==1
-    u2,c2,h2=_stage_a()
-    load_exact_stage_a_task_weights_v2(
-        unet=u2,conditioner=c2,alpha_head=h2,receipt=ckpt,
-    )
-    predicted=sample_trained_stage_a_canonical_v2(
-        unet=u2,vae=vae,scheduler=Scheduler(),
-        conditioner=c2,alpha_head=h2,receipt=ckpt,
-        observed_tokens=batch.source_tokens,
-        observed_token_valid=batch.source_token_valid,
-        target_cameras=batch.target_cameras,
-        canonical_pose_queries=batch.canonical_pose_queries,
-        prompt_embeds=batch.prompt_embeds,
-        pooled_text_embeds=batch.pooled_text_embeds,
-        time_ids=batch.time_ids,height=64,width=64,steps=2,seed=5,
-    )
-    assert predicted.rgba.shape==(1,2,4,64,64)
-    assert not predicted.original_observation_authority
-    assert not predicted.source_teacher_authority
-    with pytest.raises(RuntimeError,match="UNTRAINED_MODEL_NOT_ADMITTED"):
-        sample_trained_stage_a_canonical_v2(
-            unet=FakeSDXLUnet(),vae=vae,scheduler=Scheduler(),
-            conditioner=c2,alpha_head=h2,receipt=ckpt,
-            observed_tokens=batch.source_tokens,
-            observed_token_valid=batch.source_token_valid,
-            target_cameras=batch.target_cameras,
-            canonical_pose_queries=batch.canonical_pose_queries,
-            prompt_embeds=batch.prompt_embeds,
-            pooled_text_embeds=batch.pooled_text_embeds,
-            time_ids=batch.time_ids,height=64,width=64,steps=2,seed=5,
-        )
-    new_u,new_c,new_h=_stage_a()
-    resumed=SourceSDXLStageABOptimizerV2(
-        stage="A_CANONICAL_SDXL",unet=new_u,vae=vae,
-        noise_scheduler=Scheduler(),
-        source_manifest_sha256="a"*64,pretrained_source_sha256="b"*64,
-        source_vae_sha256="d"*64,
-        trusted_source_registry=_source_registry("A_CANONICAL_SDXL",batch),
-        conditioner=new_c,task_a_alpha=new_h,warmup_steps=2,
-    )
-    resumed.load_resume_checkpoint(resume)
-    assert resumed.step==1
+def test_paired_stage_a_source_court_retired():
+    from models.rss_vnext.realsas_stageab_source_court_v2 import source_stageab_tensor_digests_v2
+    with pytest.raises(ValueError,match="TRUTH_STAGE_INVALID"):
+        source_stageab_tensor_digests_v2("A_CANONICAL_SDXL",_batch_a())
 
 
 def test_stage_b_task_fit_exact_native_weights_and_six_rgb_normals(tmp_path,monkeypatch):
@@ -314,35 +251,6 @@ def test_stage_b_task_fit_exact_native_weights_and_six_rgb_normals(tmp_path,monk
     restored.load_resume_checkpoint(resume)
     assert restored.step==1
 
-def test_independent_source_truth_must_match_actual_loss_tensor_bytes():
-    from dataclasses import replace
-    from models.rss_vnext.realsas_stageab_source_court_v2 import (
-        qualify_stageab_training_source_v2,
-    )
-    stage="A_CANONICAL_SDXL"
-    batch=_batch_a()
-    registry=_source_registry(stage,batch)
-    assert len(qualify_stageab_training_source_v2(
-        stage=stage,batch=batch,
-        dataset_manifest_sha256="a"*64,
-        trusted_source_registry=registry,
-    ))==64
-    tampered=batch.target_canonical_rgba.clone()
-    tampered[0,0,0,0,0]=1-tampered[0,0,0,0,0]
-    with pytest.raises(ValueError,match="NATIVE_TEACHER_RECEIPT_DRIFT"):
-        qualify_stageab_training_source_v2(
-            stage=stage,
-            batch=replace(batch,target_canonical_rgba=tampered),
-            dataset_manifest_sha256="a"*64,
-            trusted_source_registry=registry,
-        )
-    with pytest.raises(ValueError,match="SOURCE_TRUTH_NOT_REGISTERED"):
-        qualify_stageab_training_source_v2(
-            stage=stage,batch=batch,
-            dataset_manifest_sha256="a"*64,
-            trusted_source_registry={},
-        )
-
 def test_native_reference_unet_uses_same_dropped_text_as_guided_target(monkeypatch):
     from dataclasses import replace
     from models.rss_vnext import (
@@ -388,39 +296,3 @@ def test_native_reference_unet_uses_same_dropped_text_as_guided_target(monkeypat
     assert result.prompt_dropped_subjects==1
     assert result.reference_dropped_subjects==0
 
-def test_stage_a_resume_rejects_changed_warmup_lr_and_amp(tmp_path):
-    # Same source/trainer topology but different LambdaLR closure MUST NOT
-    # resume the already-trained AdamW state at another learning rate.
-    torch.manual_seed(109)
-    batch=_batch_a()
-    vae=VAE()
-    vae._rss_vnext_vae_ancestor_sha256="d"*64
-    def make(*,warmup_steps=2,lr=5e-5,amp_dtype="BF16"):
-        unet,conditioner,alpha=_stage_a()
-        return SourceSDXLStageABOptimizerV2(
-            stage="A_CANONICAL_SDXL",
-            unet=unet,vae=vae,noise_scheduler=Scheduler(),
-            source_manifest_sha256="a"*64,
-            pretrained_source_sha256="b"*64,
-            source_vae_sha256="d"*64,
-            trusted_source_registry=_source_registry(
-                "A_CANONICAL_SDXL",batch,
-            ),
-            conditioner=conditioner,task_a_alpha=alpha,
-            warmup_steps=warmup_steps,lr=lr,amp_dtype=amp_dtype,
-        )
-    trained=make()
-    trained.train_step(batch)
-    checkpoint=tmp_path/"a-resume.pt"
-    trained.save_resume_checkpoint(checkpoint)
-    good=make()
-    good.load_resume_checkpoint(checkpoint)
-    assert good.step==1
-    for policy in (
-        {"warmup_steps":3},
-        {"lr":1e-4},
-        {"amp_dtype":"FP16"},
-    ):
-        invalid=make(**policy)
-        with pytest.raises(RuntimeError,match="RESUME_IDENTITY_DRIFT"):
-            invalid.load_resume_checkpoint(checkpoint)

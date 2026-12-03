@@ -160,7 +160,7 @@ def product_source_joint_ray_loss_v1(
     b,r,s,_=ray_xyz.shape if ray_xyz.ndim==4 else (0,0,0,0)
     k=model.cfg.semantic_role_schema().count
     if (
-        b!=1 or r<1 or s<2 or r*s>65536
+        b!=1 or r<1 or s<2 or s>65536
         or ray_delta.shape!=(b,r,s)
         or ray_depth.shape!=(b,r,s)
         or ray_direction.shape!=(b,r,3)

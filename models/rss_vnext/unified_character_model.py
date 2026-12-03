@@ -19,6 +19,9 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 
 from models.iris.vnext.scene_core_v1 import IRISVNextSceneCoreV1
+from models.iris.vnext.coordinate_contract_v1 import (
+    TRIPLANE_ADDRESS_CHANNELS_V1, triplane_addressed_scene_tokens_v1,
+)
 from models.tessa.v31.model_v31 import TESSAStructuralizerV31
 from models.axis.rig_program_model_v6 import (
     AXISRigProgramModelV6,
@@ -781,10 +784,21 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             self.aux_to_scene = nn.Linear(cfg.iris.image_token_dim, cfg.iris.plane_channels)
 
         self.tessa = TESSAStructuralizerV31(
-            scene_input_dim=cfg.iris.plane_channels,
+            scene_input_dim=cfg.iris.plane_channels+TRIPLANE_ADDRESS_CHANNELS_V1,
             surface_input_dim=h,
             presentation_input_dim=h,
             config=cfg.tessa,
+        )
+        # Material representation belongs to the existing TESSA owner.
+        # No copied scene encoder, AXIS or MIRA. Legacy seeded worker is
+        # retained during migration, not admitted as the new representation.
+        from .material_domain_v1 import MaterialDomainV1
+        self.tessa.material_domain=MaterialDomainV1(
+            width=h,latent_width=cfg.material_latent_width,heads=cfg.control_heads,
+            pool_tokens=cfg.material_pool_tokens,layers=cfg.material_layers,
+            axis_width=cfg.tessa.d_model,axis_surface_tokens=cfg.tessa.total_conditioning_tokens,
+            role_count=len(cfg.humanoid_body_template_joint_names),
+            vertex_cap=cfg.material_vertex_cap,joint_cap=cfg.control_max_pointer_entities,
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(
@@ -897,6 +911,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             field_query_chunk=cfg.iris.extraction_field_query_chunk,
             cube_query_chunk=cfg.iris.extraction_cube_query_chunk,
             surface_query_chunk=cfg.iris.extraction_surface_query_chunk,
+            maximum_extraction_delta=cfg.iris.maximum_extraction_delta,
         )
         self.fc_surface_position = nn.Linear(3, h, bias=False)
         # Predicted FlexiCubes face incidence is part of TESSA conditioning,
@@ -922,29 +937,35 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 layers=3,
             )
         )
-        self.register_buffer("_query_grid", self._make_query_grid(cfg.query_grid_side), persistent=False)
+        # The probe grid is deterministic apparatus, not a floating model
+        # buffer: model.to(bfloat16) must not round its physical addresses.
 
     @staticmethod
     def _make_query_grid(side: int) -> Tensor:
-        axis = torch.linspace(-1, 1, side)
+        axis = torch.linspace(-1, 1, side, dtype=torch.float32, device="cpu")
         xx, yy, zz = torch.meshgrid(axis, axis, axis, indexing="ij")
         return torch.stack((xx, yy, zz), dim=-1).reshape(1, -1, 3)
 
     def _observed_pixel_tokens_without_camera(self, rgba: Tensor):
-        """Encode only original pixels, with no unmeasured camera features."""
-        if rgba.ndim != 5 or rgba.shape[1] != 2 or rgba.shape[2] != 4:
-            raise ValueError("RSS_VNEXT_ONLY_TWO_SOURCE_RGBA_VIEWS")
+        """Encode actual original pixels, without inferred camera or pose."""
+        if rgba.ndim != 5 or rgba.shape[1] not in (1,2) or rgba.shape[2] != 4:
+            raise ValueError("RSS_VNEXT_ORIGINAL_RGBA_VIEW_COUNT")
         if not torch.is_floating_point(rgba) or not bool(torch.isfinite(rgba).all()):
             raise ValueError("RSS_VNEXT_SOURCE_RGBA_NUMERIC")
         if bool((rgba < 0).any() or (rgba > 1).any()):
             raise ValueError("RSS_VNEXT_SOURCE_RGBA_RANGE")
-        tokens, token_xy = self.vision(rgba)
-        b = rgba.shape[0]
-        if tokens.ndim != 4 or tokens.shape[:2] != (b, 2) or tokens.shape[-1] != self.cfg.iris.image_token_dim:
+        b,v = rgba.shape[:2]
+        # One actual observation; do not duplicate it to fit a pair ABI.
+        tokens, token_xy = (self.vision.forward_variable_views(rgba)
+                            if v==1 else self.vision(rgba))
+        if tokens.ndim != 4 or tokens.shape[:2] != (b, v) or tokens.shape[-1] != self.cfg.iris.image_token_dim:
             raise ValueError("RSS_VNEXT_VISION_TOKEN_CONTRACT")
         if token_xy.shape != (*tokens.shape[:3], 2):
             raise ValueError("RSS_VNEXT_VISION_XY_CONTRACT")
-        return tokens, token_xy, self.early_semantics(tokens)
+        early=(self.early_semantics.forward_variable_views(tokens) if v==1 else self.early_semantics(tokens))
+        if v==1:
+            early.authority="SINGLE_ORIGINAL_SOURCE_SEMANTIC_PREDICTION"
+        return tokens, token_xy, early
 
     def _original_source_tokens(self, rgba: Tensor, camera_features: Tensor):
         if rgba.ndim != 5 or rgba.shape[1] != 2 or rgba.shape[2] != 4:
@@ -966,7 +987,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
     ) -> RSSvNextSceneState:
         """Single H(x) construction consumed by training and product inference."""
         b = rgba.shape[0]
-        xyz = self._query_grid.to(planes).expand(b, -1, -1)
+        # Generate the canonical endpoint grid before transferring it. Do
+        # not cast physical addresses to the carrier activation dtype.
+        # This preserves the historic FP32 grid even after a model dtype cast.
+        coord_dtype = torch.float64 if planes.dtype == torch.float64 else torch.float32
+        xyz = self._make_query_grid(self.cfg.query_grid_side).to(
+            device=planes.device, dtype=coord_dtype,
+        ).expand(b, -1, -1)
         local = self.iris.query(planes, xyz)
         h = local["H"]
         local = {
@@ -1000,7 +1027,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             source_view_authority=(
                 ("SOURCE_OBSERVED_FRONT", "SOURCE_OBSERVED_BACK")
                 if camera_features is not None else
-                ("SOURCE_OBSERVED_UNCALIBRATED_0", "SOURCE_OBSERVED_UNCALIBRATED_1")
+                tuple(f"SOURCE_OBSERVED_UNCALIBRATED_{i}" for i in range(rgba.shape[1]))
             ),
             source_camera_authority=(
                 "ADMITTED_SOURCE_CAMERA_13D" if camera_features is not None
@@ -1087,7 +1114,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             conditioning_cameras=generated_cameras,
             conditioning_normals=generated_normals,
             source_binding_sha256=source_binding_sha256,
-            original_observed_view_count=2,
+            original_observed_view_count=observed_rgba.shape[1],
             conditioning_authority=SIX_VIEW_PRIOR,
             generating_checkpoint_sha256=generation_checkpoint_sha256,
             # Source pixels reach the SAME trainable H(x) as generated views.
@@ -1138,10 +1165,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes: RSSvNextFlexiCubesSurfaceEvidence | None = None,
     ) -> Tensor:
         planes = state.scene_triplanes
-        b, p, c, h, w = planes.shape
-        scene_src = planes.permute(0, 1, 3, 4, 2).reshape(b, p * h * w, c)
+        scene_src = triplane_addressed_scene_tokens_v1(planes)
         if auxiliary is not None:
-            scene_src = torch.cat((scene_src, self.aux_to_scene(auxiliary)), dim=1)
+            # Auxiliary view latents have no physical plane address. The
+            # all-zero plane-id sentinel distinguishes them from every cell;
+            # do not invent a location or mark them as measured observations.
+            aux=self.aux_to_scene(auxiliary)
+            aux=torch.cat((aux,aux.new_zeros((*aux.shape[:-1],TRIPLANE_ADDRESS_CHANNELS_V1))),dim=-1)
+            scene_src = torch.cat((scene_src,aux),dim=1)
         surface_evidence = (
             state.local_features
             + self.articulation_prior(state.local_features)
@@ -1297,6 +1328,71 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .surface_conditioning_measure_v1 import surface_conditioning_masses_v1
         return surface_conditioning_masses_v1(mesh.rest_vertices_iris,mesh.faces)
 
+    def native_material_objective_v1(self,**kwargs):
+        """Stage I: native reconstruction through this model's real experts."""
+        from .native_material_training_v1 import native_material_objective_v1
+        return native_material_objective_v1(self,**kwargs)
+
+    def material_token_objective_v1(self,**kwargs):
+        """Stationary source-code fitting; frozen native feature owners."""
+        from .native_material_training_v1 import material_token_objective_v1
+        return material_token_objective_v1(self,**kwargs)
+
+    def material_flow_objective_v1(self,**kwargs):
+        """Stage II: same-actor source latent, image H, no M* transport."""
+        from .native_material_training_v1 import material_flow_objective_v1
+        return material_flow_objective_v1(self,**kwargs)
+
+    @torch.no_grad()
+    def propose_material_candidate_v1(self,state,**kwargs):
+        """Pure-noise explicit topology, real AXIS and MIRA, proposal only."""
+        from .native_material_training_v1 import propose_material_candidate_v1
+        return propose_material_candidate_v1(self,state,**kwargs)
+
+    def premesh_articulation_context_v1(
+        self,state:RSSvNextSceneState,*,
+        requested_auxiliary_labels:tuple[str,...]|None=None,
+    ):
+        """Image-conditioned body/category readout, before mesh assembly.
+
+        UDF supplies a soft quadrature proposal, NOT surface identity,
+        solid occupancy or extraction authority. Native joint/role labels
+        never enter this forward. The measure is detached as in existing
+        surface attention; UDF retains its independently qualified loss.
+        """
+        if self.humanoid_body_aligner is None and self.humanoid_semantic_auxiliary is None:
+            return None,None,None
+        n=self.cfg.articulation_probe_side
+        # Equal-volume cell centers. Half-cell diagonal is an explicit
+        # candidate bandwidth, not a validated optimum. No hard threshold.
+        a=(torch.arange(n,device=state.scene_triplanes.device,dtype=torch.float32)+.5)*(2./n)-1.
+        xyz=torch.stack(torch.meshgrid(a,a,a,indexing="ij"),-1).reshape(1,-1,3)
+        xyz=xyz.expand(state.scene_triplanes.shape[0],-1,-1)
+        h=self.iris.query(state.scene_triplanes,xyz)["H"]
+        with torch.no_grad(),torch.autocast(device_type=h.device.type,enabled=False):
+            udf=F.softplus(self.udf(h.detach().to(self.udf.weight.dtype)).float()).squeeze(-1)
+            mass=torch.softmax(-udf/(3.**.5/n),dim=-1)
+        if not bool(torch.isfinite(mass).all()):
+            raise ValueError("RSS_VNEXT_PREMESH_ARTICULATION_MEASURE")
+        alignment=(self.humanoid_body_aligner(
+            vertex_xyz=xyz.to(h.dtype),vertex_features=h,vertex_mass=mass,
+        ) if self.humanoid_body_aligner is not None else None)
+        semantic=(self.humanoid_semantic_auxiliary(
+            h,vertex_mass=mass,requested_auxiliary_labels=requested_auxiliary_labels,
+        ) if self.humanoid_semantic_auxiliary is not None else None)
+        category=None if semantic is None else semantic.category_context
+        if self.humanoid_label_aware_grounding is not None:
+            if alignment is None or semantic is None or semantic.category_control_mask is None:
+                raise RuntimeError("RSS_VNEXT_PREMESH_ARTICULATION_GROUNDING_DOMAIN")
+            grounded=self.humanoid_label_aware_grounding(
+                mesh_h=h,aligned_body_h=alignment.body_joint_tokens,
+                predicted_category_h=category,category_mass=semantic.category_mass,
+                category_control_mask=semantic.category_control_mask,vertex_mass=mass,
+                body_parents=alignment.parents,
+            )
+            category=grounded.category_tokens
+        return alignment,semantic,category
+
     def _control_memory(
         self, state: RSSvNextSceneState, structural: Tensor,
         mesh: RSSvNextStructuralMeshCandidate | None = None,
@@ -1306,6 +1402,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # region relation identities, exact indexed mesh vertex H(x), and
         # complete component-aware face tokens from TESSA's actual output.
         component_tokens=None
+        articulation_tokens=[self.articulation_prior(state.local_features)]
         attention_mass=None
         vertex_mass=None
         if mesh is None:
@@ -1327,52 +1424,28 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     vertex_mass.new_ones((1,state.local_features.shape[1]+state.region_relation_tokens.shape[1])),
                     vertex_mass*budget,face_mass*budget,
                 ),dim=1)
-            if self.humanoid_body_aligner is not None:
-                alignment=self.humanoid_body_aligner(
-                    vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,vertex_mass=vertex_mass,
-                )
-                if self.body_aligned_xyz_to_control is None:
-                    raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
-                context=torch.cat((
-                    context,alignment.body_joint_tokens
-                    +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz),
-                ),dim=1)
-            if self.humanoid_semantic_auxiliary is not None:
-                # EXACT final TESSA vertex H, not the teacher's native mesh.
-                # No ground-truth vertex label leaks into AXIS generation.
-                aux_prediction = self.humanoid_semantic_auxiliary(
-                    mesh.local_features,
-                    requested_auxiliary_labels=requested_auxiliary_labels,vertex_mass=vertex_mass,
-                )
-                category_context=aux_prediction.category_context
-                if self.humanoid_label_aware_grounding is not None:
-                    if self.humanoid_body_aligner is None:
-                        raise RuntimeError("RSS_VNEXT_AUX_GROUND_BODY_ALIGNER_MISSING")
-                    if aux_prediction.category_control_mask is None:
-                        raise RuntimeError("RSS_VNEXT_AUX_CONTROL_MASK_MISSING")
-                    grounded=self.humanoid_label_aware_grounding(
-                        mesh_h=mesh.local_features,
-                        aligned_body_h=alignment.body_joint_tokens,
-                        predicted_category_h=category_context,
-                        category_mass=aux_prediction.category_mass,
-                        category_control_mask=aux_prediction.category_control_mask,vertex_mass=vertex_mass,
-                        body_parents=alignment.parents,
-                    )
-                    category_context=grounded.category_tokens
-                context = torch.cat((
-                    context, category_context,
-                ), dim=1)
-                if self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
-                    # Same actual M* IDs and predicted semantics in the
-                    # teacher-forced and free-running control memory.
-                    component_tokens,_,_=(
-                        self.humanoid_semantic_auxiliary.component_auxiliary_context_v1(
-                            aux_prediction,mesh.local_features,
-                            mesh.vertex_component_ids,vertex_mass=vertex_mass,
-                        )
-                    )
-                    context=torch.cat((context,component_tokens),dim=1)
+        alignment,_,category_context=self.premesh_articulation_context_v1(
+            state,requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        if alignment is not None:
+            if self.body_aligned_xyz_to_control is None:
+                raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
+            articulation_tokens.append(alignment.body_joint_tokens
+                +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
+        if category_context is not None:
+            articulation_tokens.append(category_context)
+        if (mesh is not None and self.humanoid_semantic_auxiliary is not None
+            and self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"):
+            # Instance-specific keys still need explicit surface identity.
+            aux_prediction=self.humanoid_semantic_auxiliary(
+                mesh.local_features,requested_auxiliary_labels=requested_auxiliary_labels,
+                vertex_mass=vertex_mass,
+            )
+            component_tokens,_,_=self.humanoid_semantic_auxiliary.component_auxiliary_context_v1(
+                aux_prediction,mesh.local_features,mesh.vertex_component_ids,
+                vertex_mass=vertex_mass,
+            )
+            articulation_tokens.append(component_tokens)
         if attention_mass is not None:
             tail=context.shape[1]-attention_mass.shape[1]
             if tail<0:
@@ -1384,12 +1457,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             attn_mask=measure_attention_bias_v1(attention_mass,structural,context,self.control_cross.num_heads),
         )
         memory=self.control_norm(structural + fused)
-        # Preserve actual component/category keys at AXIS cross-attention.
-        # Structural pooling alone erases the instance address domain.
-        # Both teacher-forced and KV/free-running paths use this same tail.
-        if component_tokens is not None and component_tokens.shape[1]:
-            memory=torch.cat((memory,component_tokens),dim=1)
-        return memory
+        if memory.shape[1]!=self.axis.config.surface_bank_tokens:
+            raise ValueError("RSS_VNEXT_AXIS_SURFACE_BANK_COUNT_DRIFT")
+        # No shared softmax with structural keys. Exact component/category
+        # tail order is preserved for the native CHAIN objective.
+        articulation=self.axis.project_articulation_v1(torch.cat(articulation_tokens,dim=1))
+        return torch.cat((memory,articulation),dim=1)
 
     def forward(
         self,
@@ -1663,7 +1736,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         return mesh
 
     def _humanoid_auxiliary_joint_semantics_v1(
-        self, *, mesh: RSSvNextStructuralMeshCandidate,
+        self, *, state: RSSvNextSceneState,
         axis_hidden: Tensor, rig_sequence: AXISSequenceV6,
         requested_auxiliary_labels: tuple[str,...] | None = None,
     ):
@@ -1677,35 +1750,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         )[0]
         if joint_positions.numel()==0:
             raise ValueError("RSS_VNEXT_HUMANOID_JOINT_OWNER_NO_JOINTS")
-        vertex_mass,_=self._surface_conditioning_mass(mesh)
-        semantic=self.humanoid_semantic_auxiliary(
-            mesh.local_features,
-            requested_auxiliary_labels=requested_auxiliary_labels,vertex_mass=vertex_mass,
-        )
-        # AXIS predicts JOINT at token k using causal hidden[k-1].
-        # hidden[k] already consumed the JOINT label and leaks teacher
-        # coordinates/parent; source-free AUX ownership must match k-1.
         if bool((joint_positions==0).any()):
             raise ValueError("RSS_VNEXT_HUMANOID_OWNER_PREVIOUS_CAUSAL_STATE_REQUIRED")
-        category_context=semantic.category_context
-        if self.humanoid_label_aware_grounding is not None:
-            if self.humanoid_body_aligner is None:
-                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_BODY_REQUIRED")
-            aligned=self.humanoid_body_aligner(
-                vertex_xyz=mesh.rest_vertices_iris,
-                vertex_features=mesh.local_features,vertex_mass=vertex_mass,
-            )
-            if semantic.category_control_mask is None:
-                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_CONTROL_MASK_REQUIRED")
-            grounded=self.humanoid_label_aware_grounding(
-                mesh_h=mesh.local_features,
-                aligned_body_h=aligned.body_joint_tokens,
-                predicted_category_h=semantic.category_context,
-                category_mass=semantic.category_mass,
-                category_control_mask=semantic.category_control_mask,vertex_mass=vertex_mass,
-                body_parents=aligned.parents,
-            )
-            category_context=grounded.category_tokens
+        _,_,category_context=self.premesh_articulation_context_v1(
+            state,requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        if category_context is None:
+            raise RuntimeError("RSS_VNEXT_HUMANOID_CATEGORY_DECODER_MISSING")
         prediction=self.humanoid_auxiliary_joint_owner(
             joint_hidden=axis_hidden[:,joint_positions-1],
             predicted_category_context=category_context,
@@ -1779,7 +1830,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         )
         result["control_logits"] = control
         aux_ownership=self._humanoid_auxiliary_joint_semantics_v1(
-            mesh=mesh,axis_hidden=control["hidden"],rig_sequence=rig_sequence,
+            state=state,axis_hidden=control["hidden"],rig_sequence=rig_sequence,
         )
         if aux_ownership is not None:
             result["auxiliary_joint_category_proposal"]=aux_ownership
@@ -2161,11 +2212,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 mesh,
                 requested_auxiliary_labels=requested_auxiliary_labels,
             )
-            body_alignment = (
-                self.humanoid_body_aligner(
-                    vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,vertex_mass=self._surface_conditioning_mass(mesh)[0],
-                ) if self.humanoid_body_aligner is not None else None
+            body_alignment,_,_=self.premesh_articulation_context_v1(
+                out.state,requested_auxiliary_labels=requested_auxiliary_labels,
             )
             if body_alignment is not None:
                 result["body_alignment_proposal"] = body_alignment
@@ -2252,7 +2300,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     )
                 )
             ownership=self._humanoid_auxiliary_joint_semantics_v1(
-                mesh=mesh,axis_hidden=control_out["hidden"],
+                state=out.state,axis_hidden=control_out["hidden"],
                 rig_sequence=seq,
                 requested_auxiliary_labels=requested_auxiliary_labels,
             )

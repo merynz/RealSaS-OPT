@@ -218,3 +218,121 @@ def test_free_running_skin_forward_uses_emitted_ids_not_rescore_argmax(mode):
     seq.skin_code_ids[0,skin_pos[0]]=-1
     with pytest.raises(ValueError,match="EMITTED_CODE_ADDRESS"):
         net.mira(h,xyz,hidden,logits,seq,vertex_normals=normals,use_emitted_skin_codes=True)
+
+
+def test_active_structural_memory_receives_exact_plane_addresses(monkeypatch):
+    from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
+    net=model()
+    img,camera=sample()
+    state,aux,_=net.encode_observations(img,camera)
+    captured={}
+    original=net.tessa.encode_memory
+    def capture(**kwargs):
+        captured.update(kwargs)
+        return original(**kwargs)
+    monkeypatch.setattr(net.tessa,"encode_memory",capture)
+    memory=net._structural_memory(state,aux)
+    source=captured["scene_source"]
+    expected=triplane_addressed_scene_tokens_v1(state.scene_triplanes)
+    assert source.shape[-1]==net.cfg.iris.plane_channels+5
+    torch.testing.assert_close(source,expected)
+    assert memory.shape[1]==net.cfg.tessa.total_conditioning_tokens
+    # Complete addressed token permutation is immaterial; moving only the
+    # feature values to different addresses changes the available evidence.
+    c=net.cfg.iris.plane_channels
+    permutation=torch.arange(source.shape[1]-1,-1,-1)
+    original_scene=net.tessa.memory.scene(source)
+    torch.testing.assert_close(original_scene,net.tessa.memory.scene(source[:,permutation]),
+                               atol=2e-6,rtol=2e-5)
+    moved=torch.cat((source[:,permutation,:c],source[...,c:]),dim=-1)
+    assert not torch.allclose(original_scene,net.tessa.memory.scene(moved),atol=1e-6,rtol=1e-5)
+    memory.square().mean().backward()
+    assert net.iris.scene.scene_queries.grad is not None
+
+
+def test_auxiliary_latents_do_not_get_a_fake_triplane_address(monkeypatch):
+    net=model(replace(RSSvNextConfig.tiny_for_test(),constructed_total_views=6))
+    img,camera=sample()
+    camera[:,0,2]=2
+    camera[:,1,2]=-2
+    camera[:,0,11]=-1
+    camera[:,0,3]=-1
+    state,aux,_=net.encode_observations(img,camera)
+    assert aux is not None
+    captured={}
+    original=net.tessa.encode_memory
+    def capture(**kwargs):
+        captured.update(kwargs)
+        return original(**kwargs)
+    monkeypatch.setattr(net.tessa,"encode_memory",capture)
+    net._structural_memory(state,aux)
+    src=captured["scene_source"]
+    c=net.cfg.iris.plane_channels
+    n=3*state.scene_triplanes.shape[-2]*state.scene_triplanes.shape[-1]
+    torch.testing.assert_close(src[:,n:,:c],net.aux_to_scene(aux))
+    assert not bool(src[:,n:,c:].any())
+    assert bool((src[:,:n,c+2:].sum(-1)==1).all())
+
+
+def test_scene_assembly_does_not_round_probe_addresses_to_carrier_dtype():
+    cfg=replace(RSSvNextConfig.tiny_for_test(),query_grid_side=8)
+    net=model(cfg)
+    img,cam=sample()
+    with torch.no_grad():
+        tokens,_,early=net._original_source_tokens(img,cam)
+        state,_,_=net.encode_observations(img,cam)
+        planes=state.scene_triplanes.bfloat16()
+        args=dict(rgba=img,camera_features=cam,source_tokens=tokens,source_early=early)
+        a=net._assemble_scene_from_planes(**args,planes=planes)
+        b=net._assemble_scene_from_planes(**args,planes=planes.float())
+    expected=net._make_query_grid(8)
+    assert expected.dtype==torch.float32
+    assert not torch.equal(expected,expected.bfloat16().float())
+    assert torch.equal(a.query_xyz,expected)
+    assert torch.equal(a.query_xyz,b.query_xyz)
+    torch.testing.assert_close(a.local_features,b.local_features,rtol=0.,atol=0.)
+    # Explicit construction is unaffected by global default floating dtype.
+    before=torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        assert torch.equal(net._make_query_grid(8),expected)
+    finally:
+        torch.set_default_dtype(before)
+
+
+def test_premesh_body_and_auxiliary_readout_is_used_by_real_axis_without_mesh():
+    from models.rss_vnext.humanoid_body_template_alignment_v1 import template_identity_v1
+    from models.rss_vnext.humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
+    names=("root","head")
+    parents=(-1,0)
+    xyz=((0.,0.,0.),(0.,.5,0.))
+    labels=("body","wing")
+    kinds=("BODY","AUXILIARY")
+    cfg=replace(RSSvNextConfig.tiny_for_test(),
+        humanoid_body_template_joint_names=names,
+        humanoid_body_template_parents=parents,
+        humanoid_body_template_reference_xyz=xyz,
+        humanoid_body_template_sha256=template_identity_v1(names,parents,xyz),
+        humanoid_auxiliary_class_labels=labels,
+        humanoid_auxiliary_class_kinds=kinds,
+        humanoid_auxiliary_taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    net=model(cfg)
+    rgba,cam=sample()
+    state,aux,_=net.encode_observations(rgba,cam)
+    alignment,semantic,category=net.premesh_articulation_context_v1(state)
+    assert alignment.aligned_joint_xyz.shape==(1,2,3)
+    assert semantic.vertex_logits.shape==(1,cfg.articulation_probe_side**3,3)
+    assert category.shape==(1,2,cfg.iris.local_feature_dim)
+    structural=net._structural_memory(state,aux)
+    memory=net._control_memory(state,structural,None)
+    expected=net.axis.project_articulation_v1(torch.cat((
+        net.articulation_prior(state.local_features),
+        alignment.body_joint_tokens+net.body_aligned_xyz_to_control(alignment.aligned_joint_xyz),
+        category),dim=1))
+    torch.testing.assert_close(net.axis.component_memory_v1(memory),expected)
+    pred=net.axis(memory,sequence_two_joints())
+    (pred["coord_logits"].square().mean()+alignment.aligned_joint_xyz.square().mean()).backward()
+    assert net.humanoid_body_aligner.xyz_head[-1].weight.grad.abs().sum()>0
+    assert net.humanoid_semantic_auxiliary.classifier[-1].weight.grad.abs().sum()>0
+    assert net.iris.scene.scene_queries.grad.abs().sum()>0
+    assert net.udf.weight.grad is None

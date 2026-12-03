@@ -22,6 +22,7 @@ from torch.nn import functional as F
 
 
 AXIS_V6_PRODUCT_ARCHITECTURE_ID = "RealSaS.AXIS.RigProgram.TypedCausal.ControlSkin.v6_0"
+AXIS_CONDITIONING_POLICY_V1 = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2"
 AXIS_V6_COORD_BINS = 256
 AXIS_V6_SCALAR_COUNT = 4
 
@@ -96,6 +97,9 @@ class AXISRigProgramConfigV6:
     coord_max: float = 1.0
     skin_vocab_size: int = 625
     dropout: float = 0.0
+    conditioning_policy: str = AXIS_CONDITIONING_POLICY_V1
+    surface_bank_tokens: int = 0
+    articulation_input_dim: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -111,10 +115,15 @@ class AXISRigProgramConfigV6:
             "coord_max": self.coord_max,
             "skin_vocab_size": self.skin_vocab_size,
             "dropout": self.dropout,
+            "conditioning_policy": self.conditioning_policy,
+            "surface_bank_tokens": self.surface_bank_tokens,
+            "articulation_input_dim": self.articulation_input_dim,
         }
 
     @classmethod
     def from_dict(cls, value: dict) -> "AXISRigProgramConfigV6":
+        if value.get("conditioning_policy")!=AXIS_CONDITIONING_POLICY_V1:
+            raise ValueError("AXIS_V6_RETIRED_CONDITIONING_CHECKPOINT")
         return cls(**{k: value[k] for k in cls.__dataclass_fields__ if k in value})
 
 
@@ -347,6 +356,31 @@ class AXISRigProgramModelV6(nn.Module):
         self.scene_projection = nn.Linear(config.scene_dim, h)
         self.scene_cross_attention = nn.MultiheadAttention(h, config.heads, dropout=config.dropout, batch_first=True)
         self.cross_norm = nn.LayerNorm(h)
+        if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
+            or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
+            or type(config.articulation_input_dim) is not int or config.articulation_input_dim<0
+            or bool(config.surface_bank_tokens)!=bool(config.articulation_input_dim)):
+            raise ValueError("AXIS_V6_CONDITIONING_POLICY")
+        # Standalone measured-surface adapters have a single observed bank.
+        # Unified inference/training have two separately projected banks.
+        self.scene_layer_cross=nn.ModuleList([
+            nn.MultiheadAttention(h,config.heads,dropout=config.dropout,batch_first=True)
+            for _ in range(config.layers-1)])
+        self.scene_layer_norm=nn.ModuleList([nn.LayerNorm(h) for _ in range(config.layers-1)])
+        self.surface_projection=(nn.Linear(config.scene_dim,h) if config.surface_bank_tokens else None)
+        # Category/instance contexts already carry predicted support mass.
+        # Per-token LayerNorm would erase positive scalar amplitude; a bias
+        # would turn zero evidence into a nonzero projected token.
+        self.articulation_input_projection=(nn.Linear(
+            config.articulation_input_dim,config.scene_dim,bias=False,
+        ) if config.surface_bank_tokens else None)
+        self.surface_layer_cross=nn.ModuleList([
+            nn.MultiheadAttention(h,config.heads,dropout=config.dropout,batch_first=True)
+            for _ in range(config.layers if config.surface_bank_tokens else 0)])
+        self.surface_layer_norm=nn.ModuleList([
+            nn.LayerNorm(h) for _ in range(config.layers if config.surface_bank_tokens else 0)])
+        # The encoder container owns the causal SA/FFN weights, not its
+        # stock forward: cross attention precedes each layer FFN.
 
         self.kind_head = nn.Linear(h, len(RigTokenKindV6))
         self.coord_head = nn.Linear(h, 3 * config.coord_bins)
@@ -395,6 +429,36 @@ class AXISRigProgramModelV6(nn.Module):
         x = x + self.scalar_projection(seq.scalar_params.to(dtype=x.dtype))
         return x
 
+    def project_articulation_v1(self, value:Tensor)->Tensor:
+        if self.articulation_input_projection is None:
+            raise ValueError("AXIS_V6_ARTICULATION_BANK_NOT_CONFIGURED")
+        return self.articulation_input_projection(value)
+
+    def component_memory_v1(self, scene_memory:Tensor)->Tensor:
+        n=self.config.surface_bank_tokens
+        if scene_memory.ndim!=3 or scene_memory.shape[-1]!=self.config.scene_dim or scene_memory.shape[1]<=n:
+            raise ValueError("AXIS_V6_CONDITIONING_BANK_DOMAIN")
+        return scene_memory[:,n:]
+
+    def project_conditioning_banks_v1(self,scene_memory:Tensor,dtype):
+        art=self.scene_projection(self.component_memory_v1(scene_memory).to(dtype=dtype))
+        surf=(self.surface_projection(scene_memory[:,:self.config.surface_bank_tokens].to(dtype=dtype))
+              if self.surface_projection is not None else None)
+        return surf,art
+
+    def condition_layer_v1(self,x:Tensor,li:int,surface:Tensor|None,articulation:Tensor):
+        if surface is not None:
+            z,_=self.surface_layer_cross[li](x,surface,surface,need_weights=False)
+            x=self.surface_layer_norm[li](x+z)
+        # Exact final query before component-address attention.
+        query=x
+        if li==len(self.causal.layers)-1:
+            attn,norm=self.scene_cross_attention,self.cross_norm
+        else:
+            attn,norm=self.scene_layer_cross[li],self.scene_layer_norm[li]
+        z,_=attn(x,articulation,articulation,need_weights=False)
+        return norm(x+z),query
+
     def forward(
         self, scene_memory: Tensor, seq: AXISSequenceV6,
         *, return_causal_hidden: bool = False,
@@ -407,11 +471,16 @@ class AXISRigProgramModelV6(nn.Module):
         s = x.shape[1]
         mask = torch.full((s, s), float("-inf"), device=x.device, dtype=x.dtype)
         mask = torch.triu(mask, diagonal=1)
-        x = self.causal(x, mask=mask, src_key_padding_mask=~seq.attention_mask.to(torch.bool))
-        causal_hidden=x
-        scene = self.scene_projection(scene_memory.to(dtype=x.dtype))
-        cross, _ = self.scene_cross_attention(x, scene, scene, need_weights=False)
-        x = self.cross_norm(x + cross)
+        surface,articulation=self.project_conditioning_banks_v1(scene_memory,x.dtype)
+        padding=~seq.attention_mask.to(torch.bool)
+        # SA -> surface CA -> articulation CA -> FFN. Earlier cross
+        # outputs affect later causal K/V; final-only CA is not equivalent.
+        for li,layer in enumerate(self.causal.layers):
+            x=x+layer._sa_block(layer.norm1(x),mask,padding,False)
+            x,causal_hidden=self.condition_layer_v1(x,li,surface,articulation)
+            x=x+layer._ff_block(layer.norm2(x))
+        if self.causal.norm is not None:
+            x=self.causal.norm(x)
         out=self._prediction_heads(x)
         if return_causal_hidden:
             out["causal_hidden"]=causal_hidden
@@ -492,10 +561,15 @@ class AXISRigProgramModelV6(nn.Module):
         allow_additional_joints: bool = True,
         body_role_count: int = 0,
         dynamic_body_role_parents: tuple[int,...] | None = None,
+        required_joint_count: int | None = None,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
             raise ValueError("AXIS_V6_GENERATION_REQUIRES_BATCH_ONE")
+        if required_joint_count is not None and (
+            type(required_joint_count) is not int
+            or not 1<=required_joint_count<=self.config.max_pointer_entities):
+            raise ValueError("AXIS_V6_REQUIRED_JOINT_COUNT_DOMAIN")
         if tokens_per_joint < 1:
             raise ValueError("AXIS_V6_TOKENS_PER_JOINT_INVALID")
         if type(emit_mechanical_parts) is not bool:
@@ -608,6 +682,11 @@ class AXISRigProgramModelV6(nn.Module):
                 # Explicit artist request "no auxiliary rig" must not be
                 # defeated by AXIS's learned generic JOINT logits.
                 kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
+            if required_joint_count is not None and state.section==RigSectionV6.JOINTS:
+                if state.joint_count<required_joint_count:
+                    kind_logits[int(RigTokenKindV6.FRAMES_START)]=float("-inf")
+                else:
+                    kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
             if dynamic_body_role_parents is not None and state.section==RigSectionV6.JOINTS:
                 # The independent Compiler requires pelvis grounding, but
                 # other role anchors may remain absent. Do not force a
@@ -649,7 +728,7 @@ class AXISRigProgramModelV6(nn.Module):
                         # root. Detached props use typed ATTACHMENT/ANCHOR
                         # evidence; a second deform root is not an implied
                         # socket and would break single-humanoid MIRA geodesics.
-                        allow_null=not bool(required_body_joints or body_role_count),
+                        allow_null=not bool(required_body_joints or body_role_count or required_joint_count),
                     )
                 if body_role_count:
                     # A role ordinal is not a physical joint index. Role names
@@ -921,6 +1000,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     source_body_roles_qualified: bool = False,
     source_body_role_count: int = 0,
     student_coordinate_prefix_mix: float = 0.,
+    skin_codes_qualified: bool = True,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -930,6 +1010,11 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    if type(skin_codes_qualified) is not bool:
+        raise ValueError("AXIS_V6_SKIN_CODE_TEACHER_POLICY")
+    if not skin_codes_qualified and bool((teacher.skin_code_ids[
+            teacher.kind_ids==int(RigTokenKindV6.SKIN_CODE)]!=0).any()):
+        raise ValueError("AXIS_V6_BOOTSTRAP_REQUIRES_NEUTRAL_SKIN_SLOTS")
     if (type(student_coordinate_prefix_mix) not in (float,int)
             or not math.isfinite(student_coordinate_prefix_mix)
             or not 0. <= student_coordinate_prefix_mix <= 1.):
@@ -1241,7 +1326,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             positions(RigTokenKindV6.CONSTRAINT),
         )
         supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
-        supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
+        if skin_codes_qualified:
+            supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
         frame_mask = positions(RigTokenKindV6.FRAME)
         if bool(frame_mask.any()):
             truth_frame = teacher.frame_6d[:, 1:][frame_mask]

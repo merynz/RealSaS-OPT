@@ -57,7 +57,7 @@ def _batch(stage=STAGE_1,view_count=1):
     if stage!=STAGE_1:keep[...,0]=False
     gt=RealSaSJointTargetV1(
         rgb_white=torch.rand((b,r,3)),alpha=torch.rand((b,r,1)),
-        role_indices=torch.tensor([[1,2,0,1]]),
+        role_indices=torch.tensor([[1,2,0 if stage==STAGE_1 else 1,1]]),
         qualified_rgb_mask=torch.ones((b,r),dtype=torch.bool),
         qualified_mask_mask=torch.ones((b,r),dtype=torch.bool),
         qualified_role_mask=torch.ones((b,r),dtype=torch.bool),
@@ -66,6 +66,7 @@ def _batch(stage=STAGE_1,view_count=1):
         stage=stage,
     )
     auth=CANONICAL_REFERENCE if view_count==1 else SIX_VIEW_PRIOR
+    original=torch.rand((b,1,4,16,16)) if view_count==6 else None
     batch=RealSaSSLRMBatchV1(
         conditioning_rgba=views,conditioning_cameras=cams,
         conditioning_authority=auth,source_binding_sha256="b"*64,
@@ -75,6 +76,7 @@ def _batch(stage=STAGE_1,view_count=1):
         ray_directions=direc,keep_roles=keep,
         source_3d_render_target=gt,admitted_3d_render_key="admitted",
         conditioning_normals=normals,
+        original_source_rgba=original,
     )
     receipt=dict(
         admission_status="QUALIFIED_SOURCE_3D_RENDER_MULTILAYER",
@@ -107,6 +109,8 @@ def _batch(stage=STAGE_1,view_count=1):
         source_rights_independently_admitted=True,
         role_visibility_from_source_3d=True,
     )
+    if original is not None:
+        receipt["original_source_rgba_sha256"]=_digest(original)
     return model,batch,receipt
 
 
@@ -185,7 +189,7 @@ def test_stage3_source_camera_normal_depth_are_individually_bound_to_receipt():
     target=replace(batch.source_3d_render_target,
         rgb_white=torch.rand((1,size,3)),
         alpha=torch.ones((1,size,1)),
-        role_indices=torch.zeros((1,size),dtype=torch.long),
+        role_indices=torch.ones((1,size),dtype=torch.long),
         qualified_rgb_mask=torch.ones((1,size),dtype=torch.bool),
         qualified_mask_mask=torch.ones((1,size),dtype=torch.bool),
         qualified_role_mask=torch.ones((1,size),dtype=torch.bool),
@@ -282,6 +286,10 @@ def test_original_single_photo_yields_six_generated_slrm_inputs_even_stage1():
     net,batch,receipt=_batch(STAGE_1,6)
     assert batch.original_observed_view_count==1
     six=_trainer(net,receipt)
+    with pytest.raises(ValueError,match="CAMERA_FREE_SOURCE_PIXELS_REQUIRED"):
+        six.objective(replace(batch,original_source_rgba=None))
+    with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
+        six.objective(replace(batch,original_source_rgba=1-batch.original_source_rgba))
     assert six.input_profile==REALSAS_SIX_VIEW_TRAINING_PROFILE
     assert torch.isfinite(six.train_step(batch)["total"])
 
@@ -425,3 +433,69 @@ def test_reference_loss_defaults_and_explicit_factory_layout_gate():
     layout=(1,batch.source_3d_render_target.rgb_white.shape[1])
     with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
         trainer.objective(replace(batch,lpips_image_hw=layout))
+
+
+def test_peeled_role_teacher_rejected_even_if_receipt_is_rehashed():
+    net,batch,receipt=_batch(STAGE_2,6)
+    target=replace(batch.source_3d_render_target,role_indices=torch.zeros_like(batch.source_3d_render_target.role_indices))
+    receipt=dict(receipt,target_role_sha256=_digest(target.role_indices))
+    with pytest.raises(ValueError,match="TEACHER_REMOVED_ROLE_LABEL"):
+        _trainer(net,receipt)._verify_receipt(replace(batch,source_3d_render_target=target))
+
+
+def test_native_c_requires_replayed_independent_raster_camera_and_runs_adaptive_step():
+    from models.rss_vnext.realsas_scene_conditioning_v1 import (
+        NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,
+        NATIVE_B_TO_H_POLICY,H_VIEW_NAMES)
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import VIEWS
+    from models.rss_vnext.realsas_joint_slrm_render_v1 import (
+        NATIVE_NERF_RAY_POLICY_V1,native_nerf_raster_rays_v1,native_nerf_uniform_cells_v1)
+    net,batch,receipt=_batch(STAGE_1,6)
+    idx=[H_VIEW_NAMES.index(name) for name in VIEWS]
+    bank=NativeStageBConditioningBankV1(batch.conditioning_rgba[:,idx,:3].contiguous(),
+        ((batch.conditioning_normals[:,idx]+1.)*.5).contiguous(),
+        batch.conditioning_cameras[:,idx].contiguous(),"e"*64)
+    rgba,cam,norm=native_stage_b_to_shared_conditioning_v1(bank)
+    camera=torch.tensor([0.,0.,-2.,1.,0.,0.,0.,1.,0.,0.,0.,1.,.8]).reshape(1,1,13)
+    origin,direction,near,far,hit=native_nerf_raster_rays_v1(camera,(8,8))
+    assert bool(hit.all())
+    xyz,delta,depth=native_nerf_uniform_cells_v1(origin,direction,near,far)
+    target=replace(batch.source_3d_render_target,rgb_white=torch.rand(1,64,3),
+        alpha=torch.ones(1,64,1),role_indices=torch.ones(1,64,dtype=torch.long),
+        qualified_rgb_mask=torch.ones(1,64,dtype=torch.bool),
+        qualified_mask_mask=torch.ones(1,64,dtype=torch.bool),
+        qualified_role_mask=torch.ones(1,64,dtype=torch.bool))
+    keep=torch.ones(1,64,net.cfg.semantic_role_schema().count,dtype=torch.bool)
+    batch=replace(batch,conditioning_rgba=rgba,conditioning_cameras=cam,
+        conditioning_normals=norm,native_stage_b_bank=bank,
+        native_nerf_render_cameras=camera,lpips_image_hw=(8,8),
+        ray_xyz=xyz,ray_deltas=delta,ray_depths=depth,ray_directions=direction,
+        keep_roles=keep,source_3d_render_target=target)
+    receipt.update(conditioning_rgba_sha256=_digest(rgba),conditioning_cameras_sha256=_digest(cam),
+        conditioning_normals_sha256=_digest(norm),ray_xyz_sha256=_digest(xyz),
+        ray_deltas_sha256=_digest(delta),ray_depths_sha256=_digest(depth),
+        ray_directions_sha256=_digest(direction),keep_roles_sha256=_digest(keep),
+        target_rgb_sha256=_digest(target.rgb_white),target_alpha_sha256=_digest(target.alpha),
+        target_role_sha256=_digest(target.role_indices),target_rgb_mask_sha256=_digest(target.qualified_rgb_mask),
+        target_alpha_mask_sha256=_digest(target.qualified_mask_mask),target_role_mask_sha256=_digest(target.qualified_role_mask),
+        lpips_image_hw=[8,8],lpips_image_layout="VIEW_MAJOR_ROW_MAJOR_V1",
+        native_stage_b_to_h_policy=NATIVE_B_TO_H_POLICY,native_stage_b_level=0,
+        native_stage_b_rgb_sha256=_digest(bank.rgb),native_stage_b_normal_rgb_sha256=_digest(bank.normal_rgb),
+        native_stage_b_virtual_cameras_sha256=_digest(bank.virtual_cameras),
+        native_stage_b_camera_frame_evidence_sha256=bank.camera_frame_evidence_sha256,
+        native_stage_b_camera_frame_independently_qualified=True,native_stage_b_alpha_is_transport_only=True,
+        native_stage_b_normal_rgb_is_geometric_teacher=False,
+        native_nerf_render_camera_sha256=_digest(camera),native_nerf_render_hw=[8,8],
+        native_nerf_ray_policy=NATIVE_NERF_RAY_POLICY_V1,
+        native_nerf_camera_frame_independently_qualified=True,
+        native_nerf_camera_frame_evidence_sha256="a"*64)
+    with pytest.raises(ValueError,match="SOURCE_RASTER_CAMERA_REQUIRED"):
+        _trainer(net,receipt)._verify_receipt(replace(batch,native_nerf_render_cameras=None))
+    shifted=xyz+.01
+    with pytest.raises(ValueError,match="RAY_REPLAY_DRIFT"):
+        _trainer(net,dict(receipt,ray_xyz_sha256=_digest(shifted)))._verify_receipt(replace(batch,ray_xyz=shifted))
+    with pytest.raises(ValueError,match="CAMERA_FRAME_RECEIPT_REQUIRED"):
+        _trainer(net,dict(receipt,native_nerf_camera_frame_evidence_sha256=""))._verify_receipt(batch)
+    trainer=_trainer(net,receipt)
+    out=trainer.train_step(batch)
+    assert trainer.global_step==1 and torch.isfinite(out["total"])

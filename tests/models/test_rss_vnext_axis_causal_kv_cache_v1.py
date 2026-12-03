@@ -111,3 +111,14 @@ def test_dual_conditioning_all_layers_receive_gradient_and_causal_prefix_is_inva
     assert net.component_memory_v1(memory).shape==(1,5,32)
     with pytest.raises(ValueError,match="BANK_DOMAIN"):
         net(surface,seq)
+
+
+def test_articulation_projection_preserves_predicted_support_amplitude():
+    net=AXISRigProgramModelV6(AXISRigProgramConfigV6(
+        scene_dim=32,hidden_dim=32,layers=2,heads=4,ff_mult=2,
+        coord_bins=16,skin_vocab_size=16,max_sequence_length=64,
+        max_pointer_entities=32,surface_bank_tokens=3,articulation_input_dim=12))
+    v=torch.randn(1,5,12)
+    p=net.project_articulation_v1(v)
+    torch.testing.assert_close(net.project_articulation_v1(.01*v),.01*p,atol=1.e-8,rtol=1.e-5)
+    assert torch.equal(net.project_articulation_v1(torch.zeros_like(v)),torch.zeros_like(p))

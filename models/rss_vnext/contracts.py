@@ -56,7 +56,7 @@ class RSSvNextConfig:
     attachment_face_conditioning_policy: str = "FACE_ONLY_V1"
     control_hidden_dim: int = 384
     control_layers: int = 8
-    axis_conditioning_policy: str = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_V1"
+    axis_conditioning_policy: str = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2"
     articulation_probe_side: int = 16  # soft premesh support, not extraction
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
@@ -219,7 +219,7 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
         if type(self.articulation_probe_side) is not int or not 2<=self.articulation_probe_side<=32:
             raise ValueError("RSS_VNEXT_ARTICULATION_PROBE_BUDGET")
-        if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_V1":
+        if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2":
             raise ValueError("RSS_VNEXT_AXIS_CONDITIONING_POLICY")
         if self.axis_body_role_policy not in (
             "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",

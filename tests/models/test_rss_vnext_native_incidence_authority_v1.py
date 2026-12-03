@@ -282,3 +282,51 @@ def test_nonmanifold_clipped_edge_group_abstains_instead_of_connecting_all_sheet
     p=measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=torch.tensor([[0,1,2,3]]))
     assert p.ambiguous_tets.tolist()==[True]
     assert p.patch_group_ids.tolist()==[0,1,2] and not len(p.patch_adjacency)
+
+
+def test_explicit_topology_targets_preserve_raw_identity_and_geometric_incidence():
+    w=split_tetra()
+    a=w.explicit_topology_targets_v1()
+    assert a["vertex_count"]==12
+    assert len(a["raw_edges"])==12 and len(a["incidence_edges"])==6
+    assert torch.equal(a["oriented_faces"],w.faces)
+    assert torch.equal(w.vertices[a["incidence_faces"]],w.vertices[w.faces])
+    assert a["source_witness_sha256"]==w.receipt_sha256()
+
+
+def test_sparse_explicit_edge_loss_equals_dense_when_complement_enumerated():
+    from models.rss_vnext.surface_topology_context_v1 import (
+        sample_explicit_non_edges_v1,balanced_sampled_explicit_edge_loss_v1,
+        explicit_edge_pair_logits_v1)
+    w=split_tetra()
+    pos=w.explicit_topology_targets_v1()["raw_edges"]
+    torch.manual_seed(3)
+    e=torch.randn(12,8,dtype=torch.float64,requires_grad=True)
+    a=balanced_sampled_explicit_edge_loss_v1(e,pos,negative_budget=1000,seed=0,chunk=7)
+    pairs=torch.triu_indices(12,12,1).T
+    truth=torch.isin(pairs[:,0]*12+pairs[:,1],pos[:,0]*12+pos[:,1])
+    logits=explicit_edge_pair_logits_v1(e,pairs)
+    b=.5*(torch.nn.functional.softplus(-logits[truth]).mean()+
+          torch.nn.functional.softplus(logits[~truth]).mean())
+    torch.testing.assert_close(a["loss"],b)
+    ga=torch.autograd.grad(a["loss"],e,retain_graph=True)[0]
+    gb=torch.autograd.grad(b,e)[0]
+    torch.testing.assert_close(ga,gb,atol=1.e-12,rtol=0.)
+    q=sample_explicit_non_edges_v1(vertex_count=12,positive_edges=pos,negative_budget=17,seed=3)
+    assert len(q)==17 and bool((q[:,0]<q[:,1]).all())
+    assert not bool(torch.isin(q[:,0]*12+q[:,1],pos[:,0]*12+pos[:,1]).any())
+    assert torch.equal(q,sample_explicit_non_edges_v1(
+        vertex_count=12,positive_edges=pos,negative_budget=17,seed=3))
+
+
+def test_bounded_explicit_edge_retrieval_equals_exhaustive_and_holds_dense_domain():
+    from models.rss_vnext.surface_topology_context_v1 import (
+        bounded_explicit_edge_inference_v1,explicit_edge_pair_logits_v1)
+    torch.manual_seed(19)
+    e=torch.cat((torch.rand(64,3,dtype=torch.float64),.2*torch.rand(64,3,dtype=torch.float64)),dim=-1)
+    p=torch.triu_indices(64,64,1).T
+    expected=p[explicit_edge_pair_logits_v1(e,p)>0]
+    got=bounded_explicit_edge_inference_v1(e,max_candidates=4096)
+    assert torch.equal(expected,got)
+    with pytest.raises(ValueError,match="BUDGET_HOLD"):
+        bounded_explicit_edge_inference_v1(torch.zeros_like(e),max_candidates=64)

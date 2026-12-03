@@ -81,6 +81,25 @@ class NativeFaceLayerSamplesV1:
             "source_native_incidence_map_sha256":tensor_sha256_v1(self.incidence_vertex_representatives),
         }
 
+    def explicit_topology_targets_v1(self) -> dict:
+        """Native explicit AE target, no student correspondence.
+
+        Raw vertex/corner addresses retain seams, skin and UV identity.
+        Independently qualified incidence is a SECOND relation over those
+        same raw source IDs, never permission to collapse the vertex bank.
+        All face/edge targets derive from source bytes; the returned digest
+        binds them to the existing witness, not independent admission.
+        """
+        self.replay()
+        def edges(f):
+            return torch.unique(torch.cat((f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]))
+                                .sort(dim=-1).values,dim=0,sorted=True)
+        incidence=self.incidence_faces()
+        return {"vertex_count":len(self.vertices),"oriented_faces":self.faces,
+                "raw_edges":edges(self.faces),"incidence_edges":edges(incidence),
+                "incidence_faces":incidence,
+                "source_witness_sha256":self.receipt_sha256()}
+
     def incidence_faces(self) -> Tensor:
         # Coordinates and raw source face order remain identical. This
         # method is a replay operator, not independent admission by itself.

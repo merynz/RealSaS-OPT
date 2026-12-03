@@ -102,4 +102,141 @@ def iris_surface_incidence_v1(
     return vertex[None], face[None]
 
 
-__all__ = ["iris_surface_incidence_v1"]
+
+def _positive_edge_ranks_v1(vertex_count:int,edges:Tensor):
+    """Exact lexicographic rank of strict-upper-triangle indexed edges."""
+    if (type(vertex_count) is not int or not 2<=vertex_count<=1_000_000
+        or edges.ndim!=2 or edges.shape[-1]!=2 or edges.dtype!=torch.long
+        or not len(edges) or bool((edges<0).any())
+        or bool((edges>=vertex_count).any()) or bool((edges[:,0]>=edges[:,1]).any())):
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_TARGET_DOMAIN")
+    i=torch.arange(vertex_count,device=edges.device,dtype=torch.long)
+    starts=i*(2*vertex_count-i-1)//2
+    ranks=(starts[edges[:,0]]+edges[:,1]-edges[:,0]-1).sort().values
+    if bool((ranks[1:]==ranks[:-1]).any()):
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_TARGET_DUPLICATE")
+    return starts,ranks
+
+
+def sample_explicit_non_edges_v1(*,vertex_count:int,positive_edges:Tensor,
+                                 negative_budget:int,seed:int)->Tensor:
+    """Uniform complement rank sampling, no O(V^2) matrix or rejection loop.
+
+    With replacement if the complement exceeds the budget; otherwise
+    enumerate all negatives exactly. Source vertex IDs address the AE
+    native bank only; no source ID is a model feature or generated address.
+    CPU seeded RNG for checkpoint/replay. Duplicates in sampled negatives
+    are legitimate draws, not extra source edges.
+    """
+    if (type(negative_budget) is not int or not 1<=negative_budget<=4_000_000
+        or type(seed) is not int or not 0<=seed<2**63):
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_SAMPLING_POLICY")
+    starts,ranks=_positive_edge_ranks_v1(vertex_count,positive_edges)
+    n=vertex_count*(vertex_count-1)//2-len(ranks)
+    if n<=negative_budget:
+        k=torch.arange(n,device=starts.device,dtype=torch.long)
+    else:
+        k=torch.randint(n,(negative_budget,),generator=torch.Generator(
+            device="cpu").manual_seed(seed),dtype=torch.long).to(starts.device)
+    # r_i-i counts complement ranks before positive edge i. Right
+    # insertion skips consecutive positive edges in a single search.
+    rank=k+torch.searchsorted(ranks-torch.arange(len(ranks),device=ranks.device),
+                              k,right=True)
+    x=torch.searchsorted(starts,rank,right=True)-1
+    y=rank-starts[x]+x+1
+    return torch.stack((x,y),dim=-1)
+
+
+def explicit_edge_pair_logits_v1(embedding:Tensor,pairs:Tensor)->Tensor:
+    """Meshy-T2-style spacetime pair score, no quadratic intermediate."""
+    if (embedding.ndim!=2 or embedding.shape[-1]<2 or embedding.shape[-1]%2
+        or not embedding.is_floating_point() or not bool(torch.isfinite(embedding).all())
+        or pairs.ndim!=2 or pairs.shape[-1]!=2 or pairs.dtype!=torch.long
+        or pairs.device!=embedding.device or bool((pairs<0).any())
+        or bool((pairs>=len(embedding)).any()) or bool((pairs[:,0]>=pairs[:,1]).any())):
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_SCORE_DOMAIN")
+    with torch.autocast(device_type=embedding.device.type,enabled=False):
+        e=embedding if embedding.dtype==torch.float64 else embedding.float()
+        a,b=e[pairs[:,0]].chunk(2,-1)
+        c,d=e[pairs[:,1]].chunk(2,-1)
+        return (b-d).square().sum(-1)-(a-c).square().sum(-1)
+
+
+def balanced_sampled_explicit_edge_loss_v1(embedding:Tensor,positive_edges:Tensor,
+                                           *,negative_budget:int,seed:int,
+                                           chunk:int=65536)->dict:
+    """All native positives + unbiased uniform estimate of negative mean.
+
+    Same expected class-balanced BCE as exhaustive #758, not the same
+    stochastic gradient in one step. If no nonedges, positive mean alone.
+    Chunked checkpointing bounds pair feature activations in backward.
+    No geometry-local hard negative gate or invented missing edge labels.
+    """
+    from torch.utils.checkpoint import checkpoint
+    if (type(chunk) is not int or not 1<=chunk<=262144
+        or positive_edges.device!=embedding.device):
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_LOSS_POLICY")
+    negative=sample_explicit_non_edges_v1(vertex_count=len(embedding),
+        positive_edges=positive_edges,negative_budget=negative_budget,seed=seed)
+    def mean(pairs,sign):
+        total=embedding.new_zeros((),dtype=torch.float64 if embedding.dtype==torch.float64 else torch.float32)
+        for p in pairs.split(chunk):
+            def block(e,p=p,sign=sign):
+                return F.softplus(sign*explicit_edge_pair_logits_v1(e,p)).sum()
+            total=total+checkpoint(block,embedding,use_reentrant=False)
+        return total/len(pairs)
+    pos=mean(positive_edges,-1.)
+    neg=mean(negative,1.) if len(negative) else pos*0.
+    return {"loss":(pos+neg)*.5 if len(negative) else pos,
+            "positive":pos,"negative":neg,"positive_count":len(positive_edges),
+            "negative_draws":len(negative),
+            "negative_population":len(embedding)*(len(embedding)-1)//2-len(positive_edges)}
+
+
+@torch.no_grad()
+def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_000_000)->Tensor:
+    """Exact positive-score retrieval in mathematical FP64, with HOLD budget.
+
+    For score ||t_i-t_j||^2-||s_i-s_j||^2 > 0, spatial distance must
+    be smaller than the farthest corner of the t bounding box from t_i.
+    Query spatial KD-tree with that conservative radius, then evaluate the
+    original score on ALL returned canonical pairs. No top-k truncation.
+    Worst case quadratic (including coincident spatial embeddings); reject
+    before neighbor-list allocation if directed candidates exceed budget.
+    This CPU candidate is not guaranteed faster than dense GPU scoring,
+    and not a bitwise copy of the cancellation-prone dense GEMM score.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+    if (embedding.ndim!=2 or embedding.shape[-1]<2 or embedding.shape[-1]%2
+        or not 2<=len(embedding)<=1_000_000 or not embedding.is_floating_point()
+        or not bool(torch.isfinite(embedding).all())
+        or type(max_candidates) is not int or not 1<=max_candidates<=20_000_000
+        or bool((embedding.abs()>1.e6).any())):
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_DOMAIN")
+    e=embedding.detach().double().cpu()
+    s,t=e.chunk(2,-1)
+    x,y=s.numpy(),t.numpy()
+    # Conservative float64 guard, including zero-radius coincident points.
+    radius=np.linalg.norm(np.maximum(np.abs(y-y.min(0)),np.abs(y-y.max(0))),axis=1)
+    radius=radius+64*np.finfo(np.float64).eps*(1+np.abs(x).max()+radius)*np.sqrt(x.shape[1])
+    tree=cKDTree(x)
+    count=tree.query_ball_point(x,radius,return_length=True)
+    if int(count.sum())-len(x)>max_candidates:
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_BUDGET_HOLD")
+    result=[]
+    for lo in range(0,len(x),1024):
+        found=tree.query_ball_point(x[lo:lo+1024],radius[lo:lo+1024])
+        p=torch.tensor([(lo+i,j) for i,ns in enumerate(found) for j in ns if j>lo+i],
+                       dtype=torch.long).reshape(-1,2)
+        if len(p):
+            result.append(p[explicit_edge_pair_logits_v1(e,p)>0])
+    out=torch.cat(result) if result else torch.empty((0,2),dtype=torch.long)
+    if len(out):
+        out=out[(out[:,0]*len(x)+out[:,1]).argsort()]
+    return out.to(embedding.device)
+
+
+__all__ = ["iris_surface_incidence_v1","sample_explicit_non_edges_v1",
+           "explicit_edge_pair_logits_v1","balanced_sampled_explicit_edge_loss_v1",
+           "bounded_explicit_edge_inference_v1"]

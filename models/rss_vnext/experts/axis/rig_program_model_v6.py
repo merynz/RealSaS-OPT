@@ -22,7 +22,7 @@ from torch.nn import functional as F
 
 
 AXIS_V6_PRODUCT_ARCHITECTURE_ID = "RealSaS.AXIS.RigProgram.TypedCausal.ControlSkin.v6_0"
-AXIS_CONDITIONING_POLICY_V1 = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_V1"
+AXIS_CONDITIONING_POLICY_V1 = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2"
 AXIS_V6_COORD_BINS = 256
 AXIS_V6_SCALAR_COUNT = 4
 
@@ -368,9 +368,11 @@ class AXISRigProgramModelV6(nn.Module):
             for _ in range(config.layers-1)])
         self.scene_layer_norm=nn.ModuleList([nn.LayerNorm(h) for _ in range(config.layers-1)])
         self.surface_projection=(nn.Linear(config.scene_dim,h) if config.surface_bank_tokens else None)
-        self.articulation_input_projection=(nn.Sequential(
-            nn.LayerNorm(config.articulation_input_dim),
-            nn.Linear(config.articulation_input_dim,config.scene_dim),
+        # Category/instance contexts already carry predicted support mass.
+        # Per-token LayerNorm would erase positive scalar amplitude; a bias
+        # would turn zero evidence into a nonzero projected token.
+        self.articulation_input_projection=(nn.Linear(
+            config.articulation_input_dim,config.scene_dim,bias=False,
         ) if config.surface_bank_tokens else None)
         self.surface_layer_cross=nn.ModuleList([
             nn.MultiheadAttention(h,config.heads,dropout=config.dropout,batch_first=True)

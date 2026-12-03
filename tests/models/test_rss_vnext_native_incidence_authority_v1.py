@@ -223,3 +223,62 @@ def test_native_subdivision_skin_moments_prove_noncommutation_and_exact_replay()
     same=audit_native_subdivision_skin_v1(corner_xyz=x,corner_weights=rigid,barycentric=b,transforms=t)
     torch.testing.assert_close(same.exact_posed_xyz,same.conventional_posed_xyz)
     torch.testing.assert_close(same.moment_residual,torch.zeros_like(same.moment_residual))
+
+
+def test_native_tet_patch_groups_join_only_qualified_shared_edge_inside_cell():
+    from models.rss_vnext.native_face_layer_truth_v1 import measure_native_tet_patches_v1
+    d=torch.float64
+    # Split render vertices along a native geometric seam. Existing
+    # independently qualified incidence may join their clipped fragments.
+    v=torch.tensor([[.1,.1,.1],[.3,.1,.1],[.1,.3,.1],
+                    [.3,.1,.1],[.1,.1,.1],[.1,.1,.3]],dtype=d)
+    f=torch.arange(6).reshape(2,3)
+    raw=NativeFaceLayerSamplesV1(v,f,torch.tensor([1,1]),torch.tensor([4,4]),
+        torch.arange(2),torch.full((2,3),1/3,dtype=d),"a"*64,"b"*64)
+    grid=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],dtype=d)
+    tets=torch.tensor([[0,1,2,3]])
+    p=measure_native_tet_patches_v1(raw,lattice_xyz=grid,tets=tets)
+    assert p.patch_group_ids.tolist()==[0,1] and not len(p.patch_adjacency)
+    qualified=replace(raw,incidence_vertex_representatives=torch.tensor([0,1,2,1,0,5]),
+                      incidence_evidence_sha256="c"*64)
+    p=measure_native_tet_patches_v1(qualified,lattice_xyz=grid,tets=tets)
+    assert p.patch_group_ids.tolist()==[0,0] and p.patch_adjacency.tolist()==[[0,1]]
+    assert not bool(p.ambiguous_tets.any())
+    # The raw face and corner domain remains intact.
+    assert p.face_ids.tolist()==[0,1]
+    torch.testing.assert_close(p.xyz,v)
+    # Geometric incidence cannot override the per-layer assembly boundary.
+    p=measure_native_tet_patches_v1(replace(qualified,face_layer_ids=torch.tensor([1,2])),
+                                    lattice_xyz=grid,tets=tets)
+    assert p.patch_group_ids.tolist()==[0,1] and not len(p.patch_adjacency)
+
+
+def test_same_global_component_can_have_disconnected_local_tet_patches():
+    from models.rss_vnext.native_face_layer_truth_v1 import measure_native_tet_patches_v1
+    d=torch.float64
+    # Two triangles share an indexed edge, so are one connected component,
+    # but that edge lies entirely outside the tetrahedron. Their local
+    # positive-area intersections are disconnected.
+    v=torch.tensor([[1.,.1,.1],[1.,.8,.1],[.1,.1,.1],[.1,.1,.3]],dtype=d)
+    f=torch.tensor([[0,1,2],[1,0,3]])
+    w=NativeFaceLayerSamplesV1(v,f,torch.tensor([1,1]),torch.tensor([4,4]),
+        torch.arange(2),torch.full((2,3),1/3,dtype=d),"a"*64,"b"*64)
+    grid=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],dtype=d)
+    p=measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=torch.tensor([[0,1,2,3]]))
+    assert p.component_ids.tolist()==[4,4]
+    assert bool((p.area>0).all())
+    assert p.patch_group_ids.tolist()==[0,1] and not len(p.patch_adjacency)
+    assert not bool(p.ambiguous_tets.any())
+
+
+def test_nonmanifold_clipped_edge_group_abstains_instead_of_connecting_all_sheets():
+    from models.rss_vnext.native_face_layer_truth_v1 import measure_native_tet_patches_v1
+    d=torch.float64
+    v=torch.tensor([[.1,.1,.1],[.3,.1,.1],[.1,.3,.1],[.1,.1,.3],[.1,.2,.2]],dtype=d)
+    f=torch.tensor([[0,1,2],[1,0,3],[0,1,4]])
+    w=NativeFaceLayerSamplesV1(v,f,torch.ones(3,dtype=torch.long),torch.full((3,),4,dtype=torch.long),
+        torch.arange(3),torch.full((3,3),1/3,dtype=d),"a"*64,"b"*64)
+    grid=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],dtype=d)
+    p=measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=torch.tensor([[0,1,2,3]]))
+    assert p.ambiguous_tets.tolist()==[True]
+    assert p.patch_group_ids.tolist()==[0,1,2] and not len(p.patch_adjacency)

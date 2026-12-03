@@ -353,6 +353,8 @@ class NativeTetPatchesV1:
     xyz: Tensor
     area: Tensor
     strict_edge_vertices: Tensor
+    patch_group_ids: Tensor          # cell-local, layer/component-qualified connectivity
+    patch_adjacency: Tensor          # [A,2], fragment row pairs, NOT physical attachments
     layer_ids: Tensor
     component_ids: Tensor
     ambiguous_tets: Tensor
@@ -390,6 +392,71 @@ def _clip_native_triangle_barycentric_v1(corner_tet_bary:Tensor):
         if len(poly)>1 and torch.equal(poly[0],poly[-1]):
             poly.pop()
     return torch.stack(poly) if poly else corner_tet_bary.new_empty((0,3))
+
+
+def _native_tet_patch_groups_v1(witness:NativeFaceLayerSamplesV1,ci:Tensor,fi:Tensor,
+                               offsets:list[int],barys:list[Tensor],ambiguous:Tensor):
+    """Connected clipped fragments via proven shared source EDGE intervals.
+
+    Same global component does not imply same connected patch inside a tet.
+    A shared source point, identical XYZ, or an edge outside the cell does
+    not connect fragments. Preserve layer boundaries. Nonmanifold local
+    edge support and inconsistent interval replay are ambiguous, not welds.
+    """
+    from collections import defaultdict
+    incidence=witness.incidence_faces()
+    parent=list(range(len(fi)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    groups=defaultdict(list)
+    eps=1.e-9
+    for row,(cell,face,bary) in enumerate(zip(ci.tolist(),fi.tolist(),barys)):
+        ids=incidence[face].tolist()
+        layer=int(witness.face_layer_ids[face])
+        component=int(witness.face_component_ids[face])
+        for opp in range(3):
+            a,b=[k for k in range(3) if k!=opp]
+            if ids[a]>ids[b]:
+                a,b=b,a
+            on=bary[:,opp].abs()<=eps
+            if int(on.sum())<2:
+                continue
+            # Parameter on the oriented original source edge; normalized
+            # to compensate only floating residual on the third corner.
+            ab=bary[on][:,[a,b]]
+            t=ab[:,1]/ab.sum(-1)
+            lo,hi=float(t.min()),float(t.max())
+            if hi-lo<=eps:
+                continue
+            groups[(cell,layer,component,ids[a],ids[b])].append((row,lo,hi))
+    links=[]
+    for key,items in groups.items():
+        if len(items)==1:
+            continue
+        if len(items)!=2:
+            ambiguous[key[0]]=True
+            continue
+        (a,lo,hi),(b,l2,h2)=items
+        if a==b or abs(lo-l2)>eps or abs(hi-h2)>eps:
+            ambiguous[key[0]]=True
+            continue
+        x,y=root(a),root(b)
+        parent[max(x,y)]=min(x,y)
+        links.append(tuple(sorted((a,b))))
+    # Deterministic group IDs in fragment order. IDs have local diagnostic
+    # scope only; never supply these source IDs to the generative model.
+    labels={}
+    ids=[]
+    for row in range(len(fi)):
+        r=root(row)
+        if r not in labels:
+            labels[r]=len(labels)
+        ids.append(labels[r])
+    return (torch.tensor(ids,dtype=torch.long),
+            torch.tensor(sorted(set(links)),dtype=torch.long).reshape(-1,2))
 
 
 @torch.no_grad()
@@ -474,10 +541,11 @@ def measure_native_tet_patches_v1(witness:NativeFaceLayerSamplesV1,*,
     fi=torch.tensor(faces,dtype=torch.long)
     def cat(rows,width):
         return torch.cat(rows) if rows else torch.empty((0,width),dtype=torch.float64)
+    group_ids,adjacency=_native_tet_patch_groups_v1(witness,ci,fi,offsets,barys,ambiguous)
     return NativeTetPatchesV1(ci,tets[ci],fi,torch.tensor(offsets,dtype=torch.long),
         cat(barys,3),cat(tbarys,4),cat(points,3),
         torch.stack(areas) if areas else torch.empty(0,dtype=torch.float64),
-        torch.tensor(edge_counts,dtype=torch.long),witness.face_layer_ids[fi],
+        torch.tensor(edge_counts,dtype=torch.long),group_ids,adjacency,witness.face_layer_ids[fi],
         witness.face_component_ids[fi],ambiguous,witness.receipt_sha256(),
         tensor_sha256_v1(lattice_xyz),tensor_sha256_v1(tets))
 

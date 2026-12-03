@@ -151,3 +151,75 @@ def test_native_edge_event_coplanar_boundary_endpoint_and_empty_are_not_conflate
         edges=torch.tensor([[0,1],[2,3],[4,5],[6,7]]))
     assert ev.ambiguous_edges.tolist()==[True,True,True,False]
     assert not len(ev.t)
+
+
+def test_native_tet_patch_oracle_finds_interior_and_face_only_surfaces_without_edge_events():
+    from models.rss_vnext.native_face_layer_truth_v1 import (
+        measure_native_tet_patches_v1,measure_native_edge_events_v1)
+    # An entirely interior patch and a patch crossing a tet FACE but
+    # no tet EDGE. Both are invisible to the edge-only event list.
+    v=torch.tensor([[.1,.1,.1],[.2,.1,.1],[.1,.2,.1],
+                    [.2,.2,-.1],[.4,.2,.1],[.2,.4,.1]],dtype=torch.float64)
+    w=NativeFaceLayerSamplesV1(v,torch.arange(6).reshape(2,3),
+        torch.tensor([1,2]),torch.tensor([4,9]),torch.arange(2),
+        torch.full((2,3),1/3,dtype=v.dtype),"a"*64,"b"*64)
+    grid=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],dtype=v.dtype)
+    e=torch.tensor([[0,1],[0,2],[0,3],[1,2],[1,3],[2,3]])
+    ev=measure_native_edge_events_v1(w,lattice_xyz=grid,edges=e)
+    assert len(ev.t)==0 and not bool(ev.ambiguous_edges.any())
+    p=measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=torch.tensor([[0,1,2,3]]))
+    assert p.face_ids.tolist()==[0,1]
+    assert p.component_ids.tolist()==[4,9]
+    assert p.offsets.tolist()==[0,3,7]
+    assert p.strict_edge_vertices.tolist()==[0,0]
+    assert not bool(p.ambiguous_tets.any())
+    torch.testing.assert_close(p.area[0],torch.tensor(.005,dtype=v.dtype))
+    for i in range(2):
+        sl=slice(int(p.offsets[i]),int(p.offsets[i+1]))
+        torch.testing.assert_close(p.xyz[sl],p.barycentric[sl]@v[w.faces[i]])
+        torch.testing.assert_close(p.xyz[sl],p.tet_barycentric[sl]@grid)
+    # Cell orientation / vertex order is not geometric information.
+    rev=measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=torch.tensor([[3,1,0,2]]))
+    torch.testing.assert_close(p.area,rev.area)
+    assert rev.component_ids.tolist()==p.component_ids.tolist()
+
+
+def test_native_tet_patch_coplanar_and_ill_conditioned_cells_hold():
+    from models.rss_vnext.native_face_layer_truth_v1 import measure_native_tet_patches_v1
+    v=torch.tensor([[.1,.1,0.],[.2,.1,0.],[.1,.2,0.]],dtype=torch.float64)
+    w=NativeFaceLayerSamplesV1(v,torch.tensor([[0,1,2]]),torch.tensor([1]),
+        torch.tensor([0]),torch.tensor([0]),torch.full((1,3),1/3,dtype=v.dtype),"a"*64,"b"*64)
+    grid=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],dtype=v.dtype)
+    tet=torch.tensor([[0,1,2,3]])
+    p=measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=tet)
+    assert p.ambiguous_tets.tolist()==[True] and len(p.area)==1
+    bad=grid.clone();bad[3]=torch.tensor([.2,.2,0.])
+    with pytest.raises(ValueError,match="ILL_CONDITIONED_CELL"):
+        measure_native_tet_patches_v1(w,lattice_xyz=bad,tets=tet)
+    with pytest.raises(ValueError,match="DUPLICATE_CELL"):
+        measure_native_tet_patches_v1(w,lattice_xyz=grid,tets=tet.repeat(2,1))
+
+
+def test_native_subdivision_skin_moments_prove_noncommutation_and_exact_replay():
+    from models.rss_vnext.native_face_layer_truth_v1 import audit_native_subdivision_skin_v1
+    d=torch.float64
+    x=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]],dtype=d)
+    w=torch.tensor([[[1.,0.],[0.,1.],[1.,0.]]],dtype=d,requires_grad=True)
+    b=torch.tensor([[.25,.5,.25]],dtype=d)
+    t=torch.eye(4,dtype=d).repeat(2,2,1,1)
+    t[1,1,:3,:3]=torch.diag(torch.tensor([-1.,-1.,1.],dtype=d))
+    a=audit_native_subdivision_skin_v1(corner_xyz=x,corner_weights=w,barycentric=b,transforms=t)
+    torch.testing.assert_close(a.weights,torch.tensor([[.5,.5]],dtype=d))
+    torch.testing.assert_close(a.exact_posed_xyz[1,0],torch.tensor([-.5,.25,0.],dtype=d))
+    torch.testing.assert_close(a.conventional_posed_xyz[1,0],torch.zeros(3,dtype=d))
+    h=torch.cat((x,torch.ones_like(x[...,:1])),dim=-1)
+    posed=torch.einsum("qij,pjlk,qik->pqil",w,t[...,:3,:],h)
+    torch.testing.assert_close(a.exact_posed_xyz,torch.einsum("qi,pqil->pql",b,posed))
+    torch.testing.assert_close(a.exact_posed_xyz[0],a.conventional_posed_xyz[0])
+    torch.testing.assert_close(a.moment_residual.sum(1),torch.zeros(1,4,dtype=d))
+    a.exact_posed_xyz.square().sum().backward()
+    assert w.grad.abs().sum()>0
+    rigid=w.detach()[:,:1].expand_as(w)
+    same=audit_native_subdivision_skin_v1(corner_xyz=x,corner_weights=rigid,barycentric=b,transforms=t)
+    torch.testing.assert_close(same.exact_posed_xyz,same.conventional_posed_xyz)
+    torch.testing.assert_close(same.moment_residual,torch.zeros_like(same.moment_residual))

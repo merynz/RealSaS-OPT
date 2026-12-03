@@ -333,8 +333,212 @@ def replay_native_edge_attribute_v1(witness:NativeFaceLayerSamplesV1,
         len(corners),3,*([1]*(values.ndim-1)))
     return (corners*weight).sum(1)
 
+
+@dataclass(frozen=True)
+class NativeTetPatchesV1:
+    """Source-only positive-area clipped fragments, never a student mesh.
+
+    A fragment is an original face intersected with one tetrahedron.
+    Do not identify disconnected fragments by coordinates or by layer.
+    Polygon vertices retain ORIGINAL triangle barycentric coordinates.
+    The count of strict edge vertices is descriptive, not a coverage proof
+    for an entire connected sheet or an SMT reconstruction.
+    """
+    tet_ids: Tensor
+    tet_vertices: Tensor
+    face_ids: Tensor
+    offsets: Tensor
+    barycentric: Tensor
+    tet_barycentric: Tensor
+    xyz: Tensor
+    area: Tensor
+    strict_edge_vertices: Tensor
+    layer_ids: Tensor
+    component_ids: Tensor
+    ambiguous_tets: Tensor
+    source_witness_sha256: str
+    lattice_sha256: str
+    tet_table_sha256: str
+
+
+def _clip_native_triangle_barycentric_v1(corner_tet_bary:Tensor):
+    """Sutherland-Hodgman in source barycentric coordinates (CPU FP64)."""
+    poly=list(torch.eye(3,dtype=torch.float64))
+    for axis in range(4):
+        if not poly:
+            break
+        out=[]
+        a=poly[-1]
+        da=a@corner_tet_bary[:,axis]
+        for b in poly:
+            db=b@corner_tet_bary[:,axis]
+            ina,inb=bool(da>=0),bool(db>=0)
+            if ina!=inb:
+                # Strict sign change, with endpoint coincidences retained
+                # exactly. No artificially displaced boundary vertices.
+                t=da/(da-db)
+                out.append(a+t*(b-a))
+            if inb:
+                out.append(b)
+            a,da=b,db
+        # Remove consecutive *same source barycentric* vertices only.
+        # Never merge different faces or components at identical XYZ.
+        poly=[]
+        for row in out:
+            if not poly or not torch.equal(row,poly[-1]):
+                poly.append(row)
+        if len(poly)>1 and torch.equal(poly[0],poly[-1]):
+            poly.pop()
+    return torch.stack(poly) if poly else corner_tet_bary.new_empty((0,3))
+
+
+@torch.no_grad()
+def measure_native_tet_patches_v1(witness:NativeFaceLayerSamplesV1,*,
+                                  lattice_xyz:Tensor,tets:Tensor,
+                                  max_pairs:int=16384)->NativeTetPatchesV1:
+    """Bounded exhaustive source/tet overlap diagnostic, not production BVH.
+
+    Clips against four tetrahedron barycentric halfspaces. Detects positive
+    area fragments with zero lattice-edge crossings, including internal
+    open sheets. Coplanar boundary fragments, degenerate contacts and
+    ill-conditioned cells are explicitly ambiguous or rejected. Does not
+    establish globally complete or conforming lattice topology.
+    """
+    if not isinstance(witness,NativeFaceLayerSamplesV1):
+        raise ValueError("NATIVE_TET_PATCH_SOURCE_REQUIRED")
+    witness.replay()
+    v,f=witness.vertices,witness.faces
+    if (v.device.type!="cpu" or lattice_xyz.device!=v.device
+        or tets.device!=v.device or lattice_xyz.ndim!=2
+        or lattice_xyz.shape[-1]!=3 or len(lattice_xyz)<4
+        or not lattice_xyz.is_floating_point()
+        or not bool(torch.isfinite(lattice_xyz).all())
+        or tets.ndim!=2 or tets.shape[-1]!=4 or not len(tets)
+        or tets.dtype!=torch.long or bool((tets<0).any())
+        or int(tets.max())>=len(lattice_xyz)
+        or type(max_pairs) is not int or max_pairs<1
+        or len(tets)*len(f)>max_pairs):
+        raise ValueError("NATIVE_TET_PATCH_ADDRESS_OR_BUDGET")
+    canonical=tets.sort(dim=-1).values
+    if bool((canonical[:,1:]==canonical[:,:-1]).any()) or len(torch.unique(canonical,dim=0))!=len(tets):
+        raise ValueError("NATIVE_TET_PATCH_DUPLICATE_CELL")
+    tri=v.double()[f]
+    if bool((torch.linalg.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]).norm(dim=-1)<=1.e-12).any()):
+        raise ValueError("NATIVE_TET_PATCH_DEGENERATE_SOURCE")
+    tri_lo,tri_hi=tri.amin(1),tri.amax(1)
+    verts=lattice_xyz.double()[tets]
+    offsets=[0]
+    cells=[];faces=[];barys=[];tbarys=[];points=[];areas=[];edge_counts=[]
+    ambiguous=torch.zeros(len(tets),dtype=torch.bool)
+    eps=1.e-9
+    for cell,tv in enumerate(verts):
+        matrix=(tv[1:]-tv[0]).T
+        sv=torch.linalg.svdvals(matrix)
+        if not bool(torch.isfinite(sv).all()) or float(sv[-1])<=1.e-12 or float(sv[0]/sv[-1])>1.e8:
+            raise ValueError("NATIVE_TET_PATCH_ILL_CONDITIONED_CELL")
+        lo,hi=tv.amin(0),tv.amax(0)
+        candidates=torch.where(((tri_hi>=lo-eps)&(tri_lo<=hi+eps)).all(-1))[0]
+        for face in candidates.tolist():
+            q=tri[face]
+            # The four affine tet barycentrics are evaluated at the three
+            # source corners. Any source barycentric row maps linearly.
+            b3=torch.linalg.solve(matrix,(q-tv[0]).T).T
+            cb=torch.cat((1-b3.sum(-1,keepdim=True),b3),dim=-1)
+            bary=_clip_native_triangle_barycentric_v1(cb)
+            if not len(bary):
+                # Near-plane numerical contact must not become an
+                # unqualified empty cell. This conservative flag may HOLD
+                # extra cases, but is not an exact robust-predicate court.
+                if bool((cb.amax(0)>=-eps).all()) and bool((cb.abs()<=eps).any()):
+                    ambiguous[cell]=True
+                continue
+            if len(bary)<3:
+                ambiguous[cell]=True
+                continue
+            xyz=bary@q
+            tbar=bary@cb
+            area=.5*torch.linalg.cross(xyz[1:-1]-xyz[0],xyz[2:]-xyz[0]).norm(dim=-1).sum()
+            if float(area)<=1.e-14:
+                ambiguous[cell]=True
+                continue
+            on=tbar.abs()<=eps
+            if bool(on.all(0).any()) or bool((on.sum(-1)>=3).any()):
+                ambiguous[cell]=True
+            if bool((tbar < -eps).any()) or bool((bary < -eps).any()):
+                raise ValueError("NATIVE_TET_PATCH_CLIP_DRIFT")
+            cells.append(cell);faces.append(face);barys.append(bary);tbarys.append(tbar)
+            points.append(xyz);areas.append(area)
+            edge_counts.append(int(((on.sum(-1)==2)&((tbar>eps).sum(-1)==2)).sum()))
+            offsets.append(offsets[-1]+len(bary))
+    ci=torch.tensor(cells,dtype=torch.long)
+    fi=torch.tensor(faces,dtype=torch.long)
+    def cat(rows,width):
+        return torch.cat(rows) if rows else torch.empty((0,width),dtype=torch.float64)
+    return NativeTetPatchesV1(ci,tets[ci],fi,torch.tensor(offsets,dtype=torch.long),
+        cat(barys,3),cat(tbarys,4),cat(points,3),
+        torch.stack(areas) if areas else torch.empty(0,dtype=torch.float64),
+        torch.tensor(edge_counts,dtype=torch.long),witness.face_layer_ids[fi],
+        witness.face_component_ids[fi],ambiguous,witness.receipt_sha256(),
+        tensor_sha256_v1(lattice_xyz),tensor_sha256_v1(tets))
+
+
+@dataclass(frozen=True)
+class NativeSubdivisionSkinAuditV1:
+    """Diagnostic exact source pose vs ordinary single-vertex LBS.
+
+    Bone first moments are evidence, NOT a replacement runtime skin format.
+    A derived vertex with a nonzero residual is not automatically
+    mechanically invalid: authored pose tolerances still need admission.
+    """
+    rest_xyz: Tensor
+    weights: Tensor
+    bone_first_moments: Tensor
+    moment_residual: Tensor
+    exact_posed_xyz: Tensor
+    conventional_posed_xyz: Tensor
+
+
+def audit_native_subdivision_skin_v1(*,corner_xyz:Tensor,corner_weights:Tensor,
+    barycentric:Tensor,transforms:Tensor,max_query_bones:int=262144)->NativeSubdivisionSkinAuditV1:
+    """Compare interpolation AFTER indexed LBS with LBS AFTER interpolation.
+
+    All rows refer to one triangle (or three proven same-surface parents).
+    Transforms are native rest-to-posed affine matrices in the same frame.
+    No closest-point or generated-to-source matching. FP64 audit; preserves
+    autograd for mathematical diagnostic, no optimizer integration.
+    """
+    if (corner_xyz.ndim!=3 or corner_xyz.shape[1:]!=(3,3)
+        or corner_weights.ndim!=3 or corner_weights.shape[:2]!=corner_xyz.shape[:2]
+        or barycentric.shape!=corner_xyz.shape[:2]
+        or transforms.ndim!=4 or transforms.shape[1:]!=(corner_weights.shape[-1],4,4)
+        or min(len(corner_xyz),corner_weights.shape[-1],len(transforms))<1
+        or type(max_query_bones) is not int or max_query_bones<1
+        or len(corner_xyz)*corner_weights.shape[-1]>max_query_bones
+        or len(corner_xyz)*len(transforms)>max_query_bones
+        or len({x.device for x in (corner_xyz,corner_weights,barycentric,transforms)})!=1
+        or not all(x.is_floating_point() and bool(torch.isfinite(x).all())
+                   for x in (corner_xyz,corner_weights,barycentric,transforms))
+        or bool((corner_weights<0).any()) or bool((barycentric<0).any())
+        or not torch.allclose(corner_weights.sum(-1),torch.ones_like(corner_weights[...,0]),atol=1.e-6,rtol=0.)
+        or not torch.allclose(barycentric.sum(-1),torch.ones_like(barycentric[:,0]),atol=1.e-6,rtol=0.)):
+        raise ValueError("NATIVE_SUBDIVISION_SKIN_DOMAIN")
+    x,w,l,t=(x.double() for x in (corner_xyz,corner_weights,barycentric,transforms))
+    if not torch.allclose(t[...,3,:],t.new_tensor([0.,0.,0.,1.]).expand_as(t[...,3,:]),atol=1.e-9,rtol=0.):
+        raise ValueError("NATIVE_SUBDIVISION_SKIN_AFFINE_REQUIRED")
+    h=torch.cat((x,torch.ones_like(x[...,:1])),dim=-1)
+    q=torch.einsum("qi,qik->qk",l,h)
+    mass=torch.einsum("qi,qij->qj",l,w)
+    moment=torch.einsum("qi,qij,qik->qjk",l,w,h)
+    factorized=mass[...,None]*q[:,None]
+    exact=torch.einsum("pjlk,qjk->pql",t[...,:3,:],moment)
+    ordinary=torch.einsum("pjlk,qjk->pql",t[...,:3,:],factorized)
+    return NativeSubdivisionSkinAuditV1(q[:,:3],mass,moment,moment-factorized,exact,ordinary)
+
+
 __all__=[
     "SCHEMA","NativeFaceLayerSamplesV1","tensor_sha256_v1",
     "validate_native_face_samples_v1","qualified_incidence_faces_v1",
     "NativeEdgeEventsV1","measure_native_edge_events_v1","replay_native_edge_attribute_v1",
+    "NativeTetPatchesV1","measure_native_tet_patches_v1",
+    "NativeSubdivisionSkinAuditV1","audit_native_subdivision_skin_v1",
 ]

@@ -34,6 +34,7 @@ from torch import Tensor,nn
 from .realsas_scene_conditioning_v1 import (
     encode_realsas_conditioning_into_shared_H_v1,
     CANONICAL_REFERENCE,SIX_VIEW_PRIOR,ONE_MEASURED_SOURCE,
+    NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,NATIVE_B_TO_H_POLICY,
 )
 from .realsas_joint_slrm_render_v1 import (
     STAGE_1,STAGE_2,STAGE_3,RealSaSJointTargetV1,
@@ -108,6 +109,7 @@ class RealSaSSLRMBatchV1:
     # Explicit native full-raster image layout for NeRF LPIPS; row-major per view.
     # Mandatory on NeRF stages when LPIPS is active; Stage3 already pins its raster.
     lpips_image_hw: tuple[int,int] | None = None
+    native_stage_b_bank: NativeStageBConditioningBankV1 | None = None
 
 
 @dataclass(frozen=True)
@@ -387,6 +389,26 @@ class RealSaSSLRMTrainerV1:
                 raise ValueError("RSS_VNEXT_REALSAS_SLRM_LPIPS_IMAGE_LAYOUT")
             inputs["lpips_image_hw"]=list(hw)
             inputs["lpips_image_layout"]="VIEW_MAJOR_ROW_MAJOR_V1"
+        if batch.native_stage_b_bank is not None:
+            bank=batch.native_stage_b_bank
+            if not generated_source or batch.original_observed_view_count!=1:
+                raise ValueError("RSS_VNEXT_NATIVE_B_H_SOURCE_PROFILE_DRIFT")
+            expected=native_stage_b_to_shared_conditioning_v1(bank)
+            actual=(batch.conditioning_rgba,batch.conditioning_cameras,batch.conditioning_normals)
+            if any(not isinstance(a,Tensor) or a.dtype!=v.dtype or a.device!=v.device
+                   or not torch.equal(a,v) for a,v in zip(actual,expected)):
+                raise ValueError("RSS_VNEXT_NATIVE_B_H_REPLAY_DRIFT")
+            inputs.update({
+                "native_stage_b_to_h_policy":NATIVE_B_TO_H_POLICY,
+                "native_stage_b_level":0,
+                "native_stage_b_rgb_sha256":_digest(bank.rgb),
+                "native_stage_b_normal_rgb_sha256":_digest(bank.normal_rgb),
+                "native_stage_b_virtual_cameras_sha256":_digest(bank.virtual_cameras),
+                "native_stage_b_camera_frame_evidence_sha256":bank.camera_frame_evidence_sha256,
+                "native_stage_b_camera_frame_independently_qualified":True,
+                "native_stage_b_alpha_is_transport_only":True,
+                "native_stage_b_normal_rgb_is_geometric_teacher":False,
+            })
         if t.stage==STAGE_3:
             stage3=(
                 batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,

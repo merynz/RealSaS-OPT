@@ -27,6 +27,46 @@ SIX_VIEW_PRIOR="REALSAS_SIX_PREDICTED_RGB_VIEWS"
 ONE_MEASURED_SOURCE="REALSAS_SINGLE_MEASURED_SOURCE_CAMERA"
 _SIX_AZIMUTH=(-90,-45,0,45,90,180)
 NATIVE_SINGLE_GENERATION_ABI="RealSaS.RSSvNext.NativeSingleReferenceConstruction.v1"
+NATIVE_B_TO_H_POLICY="NATIVE_B_LEVEL0_NAMED_VIEW_REORDER_RGB_TRANSPORT_V1"
+H_VIEW_NAMES=("left","front_left","front","front_right","right","back")
+
+
+@dataclass(frozen=True)
+class NativeStageBConditioningBankV1:
+    """Generated level0 RGB/encoded-normal bank and virtual camera rows.
+
+    Camera rows use native image order. Their physical interpretation must
+    be independently qualified. Normal RGB is an image-token modality.
+    """
+    rgb: Tensor
+    normal_rgb: Tensor
+    virtual_cameras: Tensor
+    camera_frame_evidence_sha256: str
+    level: int=0
+
+
+def native_stage_b_to_shared_conditioning_v1(bank:NativeStageBConditioningBankV1):
+    from .realsas_native_stage_b_reference_v1 import VIEWS
+    if type(bank) is not NativeStageBConditioningBankV1 or type(bank.level) is not int or bank.level!=0:
+        raise ValueError("RSS_VNEXT_NATIVE_B_H_LEVEL0_REQUIRED")
+    rgb,n,cam=bank.rgb,bank.normal_rgb,bank.virtual_cameras
+    if (not all(isinstance(x,Tensor) for x in (rgb,n,cam))
+        or rgb.ndim!=5 or rgb.shape[:3]!=(1,6,3) or n.shape!=rgb.shape
+        or rgb.shape[-2]!=rgb.shape[-1] or not 14<=rgb.shape[-1]<=2048
+        or cam.shape!=(1,6,13) or rgb.dtype!=torch.float32
+        or n.dtype!=rgb.dtype or cam.dtype!=rgb.dtype
+        or n.device!=rgb.device or cam.device!=rgb.device
+        or not all(bool(torch.isfinite(x).all()) for x in (rgb,n,cam))
+        or any(not bool(((x>=0)&(x<=1)).all()) for x in (rgb,n))
+        or not _hash(bank.camera_frame_evidence_sha256)):
+        raise ValueError("RSS_VNEXT_NATIVE_B_H_BANK_DOMAIN")
+    # Label permutation only. Do not manufacture camera geometry.
+    index=[VIEWS.index(name) for name in H_VIEW_NAMES]
+    rgb=rgb[:,index].contiguous();n=n[:,index].contiguous();cam=cam[:,index].contiguous()
+    # Constant transport channel preserves RGB through the RGBA encoder.
+    # It is NOT silhouette, opacity, support, ray, or material evidence.
+    rgba=torch.cat((rgb,torch.ones_like(rgb[:,:,:1])),dim=2)
+    return rgba,cam,(2*n-1).contiguous()
 
 
 @dataclass(frozen=True)
@@ -212,4 +252,5 @@ def encode_realsas_conditioning_into_shared_H_v1(
 __all__=[
     "CANONICAL_REFERENCE","SIX_VIEW_PRIOR","ONE_MEASURED_SOURCE",
     "RealSaSSceneConditioningV1","encode_realsas_conditioning_into_shared_H_v1",
+    "NativeStageBConditioningBankV1","native_stage_b_to_shared_conditioning_v1","NATIVE_B_TO_H_POLICY",
 ]

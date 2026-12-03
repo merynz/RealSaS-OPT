@@ -20,7 +20,9 @@ from models.rss_vnext.product_real_pilot_execution_v1 import (
 from models.rss_vnext.product_real_pilot_cohort_v1 import (
     RealPilotCohortReceiptV1, SCHEMA as COHORT_SCHEMA,
 )
-from models.rss_vnext.realsas_scene_conditioning_v1 import native_single_generation_binding_v1
+from models.rss_vnext.realsas_scene_conditioning_v1 import (
+    native_single_generation_binding_v1,NativeStageBConditioningBankV1,
+)
 from models.rss_vnext.realsas_joint_slrm_render_v1 import (
     STAGE_1, STAGE_2, STAGE_3,
 )
@@ -119,6 +121,8 @@ def _batch(stage, b_hash):
         original_observed_view_count=1,
         generating_checkpoint_sha256=b_hash,
         original_source_rgba=torch.empty(1,1,4,8,8),
+        native_stage_b_bank=NativeStageBConditioningBankV1(
+            torch.zeros(1,6,3,16,16),torch.zeros(1,6,3,16,16),torch.zeros(1,6,13),"e"*64),
         ray_xyz=torch.empty(1, 2, 2, 3),
         ray_deltas=torch.empty(1, 2, 2),
         ray_depths=torch.empty(1, 2, 2),
@@ -140,6 +144,8 @@ def test_slrm_provenance_and_order_rejected_before_optimizer_step():
         bound.train_step(_batch(STAGE_1, "f" * 64))
     with pytest.raises(ValueError, match="B_PROVENANCE_OR_STAGE_DRIFT"):
         bound.train_step(_batch(STAGE_3, generation_pin()))
+    with pytest.raises(ValueError,match="B_PROVENANCE_OR_STAGE_DRIFT"):
+        bound.train_step(replace(_batch(STAGE_1,generation_pin()),native_stage_b_bank=None))
     assert fake.called == 0
     for stage in (STAGE_1, STAGE_1, STAGE_2, STAGE_2, STAGE_3):
         bound.train_step(_batch(stage, generation_pin()))

@@ -34,7 +34,9 @@ from .product_seeded_phase_ownership_v1 import (
     PREFIXES_GEOMETRY, PREFIXES_SEMANTIC_GRAPHICS,
 )
 from .realsas_joint_slrm_render_v1 import STAGE_1, STAGE_2, STAGE_3
-from .realsas_scene_conditioning_v1 import native_single_generation_binding_v1
+from .realsas_scene_conditioning_v1 import (
+    native_single_generation_binding_v1,NativeStageBConditioningBankV1,
+)
 from .realsas_slrm_training_driver_v1 import (
     REALSAS_SIX_VIEW_TRAINING_PROFILE,
     RealSaSSLRMBatchV1, RealSaSSLRMTrainerV1,
@@ -142,6 +144,7 @@ class _ProvenanceBoundSLRMTrainerV1:
         if (
             type(batch) is not RealSaSSLRMBatchV1
             or batch.original_observed_view_count != 1
+            or type(batch.native_stage_b_bank) is not NativeStageBConditioningBankV1
             or batch.generating_checkpoint_sha256 != native_single_generation_binding_v1(
                 stage_a_checkpoint_sha256=self.a_checkpoint_sha256,
                 stage_b_checkpoint_sha256=self.b_checkpoint_sha256,

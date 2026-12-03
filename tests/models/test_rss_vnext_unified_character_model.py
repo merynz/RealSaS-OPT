@@ -272,3 +272,29 @@ def test_auxiliary_latents_do_not_get_a_fake_triplane_address(monkeypatch):
     torch.testing.assert_close(src[:,n:,:c],net.aux_to_scene(aux))
     assert not bool(src[:,n:,c:].any())
     assert bool((src[:,:n,c+2:].sum(-1)==1).all())
+
+
+def test_scene_assembly_does_not_round_probe_addresses_to_carrier_dtype():
+    cfg=replace(RSSvNextConfig.tiny_for_test(),query_grid_side=8)
+    net=model(cfg)
+    img,cam=sample()
+    with torch.no_grad():
+        tokens,_,early=net._original_source_tokens(img,cam)
+        state,_,_=net.encode_observations(img,cam)
+        planes=state.scene_triplanes.bfloat16()
+        args=dict(rgba=img,camera_features=cam,source_tokens=tokens,source_early=early)
+        a=net._assemble_scene_from_planes(**args,planes=planes)
+        b=net._assemble_scene_from_planes(**args,planes=planes.float())
+    expected=net._make_query_grid(8)
+    assert expected.dtype==torch.float32
+    assert not torch.equal(expected,expected.bfloat16().float())
+    assert torch.equal(a.query_xyz,expected)
+    assert torch.equal(a.query_xyz,b.query_xyz)
+    torch.testing.assert_close(a.local_features,b.local_features,rtol=0.,atol=0.)
+    # Explicit construction is unaffected by global default floating dtype.
+    before=torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        assert torch.equal(net._make_query_grid(8),expected)
+    finally:
+        torch.set_default_dtype(before)

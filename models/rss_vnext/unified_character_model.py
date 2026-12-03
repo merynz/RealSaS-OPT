@@ -926,11 +926,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 layers=3,
             )
         )
-        self.register_buffer("_query_grid", self._make_query_grid(cfg.query_grid_side), persistent=False)
+        # The probe grid is deterministic apparatus, not a floating model
+        # buffer: model.to(bfloat16) must not round its physical addresses.
 
     @staticmethod
     def _make_query_grid(side: int) -> Tensor:
-        axis = torch.linspace(-1, 1, side)
+        axis = torch.linspace(-1, 1, side, dtype=torch.float32, device="cpu")
         xx, yy, zz = torch.meshgrid(axis, axis, axis, indexing="ij")
         return torch.stack((xx, yy, zz), dim=-1).reshape(1, -1, 3)
 
@@ -975,7 +976,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
     ) -> RSSvNextSceneState:
         """Single H(x) construction consumed by training and product inference."""
         b = rgba.shape[0]
-        xyz = self._query_grid.to(planes).expand(b, -1, -1)
+        # Generate the canonical endpoint grid before transferring it. Do
+        # not cast physical addresses to the carrier activation dtype.
+        # This preserves the historic FP32 grid even after a model dtype cast.
+        coord_dtype = torch.float64 if planes.dtype == torch.float64 else torch.float32
+        xyz = self._make_query_grid(self.cfg.query_grid_side).to(
+            device=planes.device, dtype=coord_dtype,
+        ).expand(b, -1, -1)
         local = self.iris.query(planes, xyz)
         h = local["H"]
         local = {

@@ -446,6 +446,11 @@ def test_material_native_auxiliary_owner_and_part_objectives_share_actual_axis_a
         negative_budget=64,auxiliary_joint_owner_fields=(jl,jm,key))
     a=net.native_material_objective_v1(**kw)
     assert a["component_part_status"]=="NATIVE_INFLUENCE_CONDITIONAL_ATTENTION_NOT_OWNERSHIP"
+    assert a["part_surface_support_count"]==1
+    part_support=a["terms"]["part_surface_support"]
+    support_grad=torch.autograd.grad(part_support,(net.tessa.material_domain.surface_decode.weight,
+        net.axis.material_joint_value.weight,net.mira.codec.latent_head.weight),retain_graph=True)
+    assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in support_grad)
     grounding=a["terms"]["component_part_attention"]
     g_ground=torch.autograd.grad(grounding,(net.axis.scene_cross_attention.in_proj_weight,
         net.tessa.material_domain.surface_decode.weight),retain_graph=True)
@@ -776,4 +781,62 @@ def test_material_component_part_unqualified_graph_does_not_mint_loss():
     a=net.native_material_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,
         registry=registry,negative_budget=64)
     assert "component_part_attention" not in a["terms"]
+    assert "part_surface_support" not in a["terms"]
+    assert a["part_surface_support_count"]==0
     assert a["component_part_status"]=="NO_QUALIFIED_PART_OR_COMPONENT_BANK"
+
+
+def test_exact_part_support_penalizes_swaps_inside_one_connected_surface():
+    from types import SimpleNamespace
+    from models.rss_vnext.axis_mechanical_part_graph_v1 import AXISMechanicalPartGraphV1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import native_material_part_support_loss_v1
+    from models.rss_vnext.native_material_training_v1 import material_component_part_mass_v1
+    graph=AXISMechanicalPartGraphV1((0,1),((0,1),(0,2)),torch.tensor([-1,0,1]),2,1)
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    faces=torch.tensor([[0,1,2],[0,2,3]])
+    witness=SimpleNamespace(vertices=xyz,faces=faces)
+    # One raw connected square; part 0 is left, part 1 right.
+    truth=torch.tensor([[0.,1.,0.],[0.,0.,1.],[0.,0.,1.],[0.,1.,0.]],requires_grad=True)
+    swapped=truth.detach()[:,[0,2,1]].clone().requires_grad_()
+    # Identical coarse component integrals cannot distinguish these fields.
+    _,a=material_component_part_mass_v1(witness,truth,graph)
+    _,b=material_component_part_mass_v1(witness,swapped,graph)
+    torch.testing.assert_close(a,b)
+    fn=lambda p,chunk:native_material_part_support_loss_v1(
+        predicted=p[None],target=truth,witness=witness,part_graph=graph,face_chunk=chunk)
+    zero,count=fn(truth.detach(),2)
+    assert count==2 and zero.item()==0.
+    loss,count=fn(swapped,1)
+    assert count==2
+    torch.testing.assert_close(loss,torch.tensor(.5))
+    full,_=fn(swapped,2)
+    torch.testing.assert_close(full,loss)
+    loss.backward()
+    assert swapped.grad.norm()>0 and truth.grad is None
+    # Permute raw vertex addresses, keeping the same physical P1 field.
+    perm=torch.tensor([2,0,3,1])
+    w=SimpleNamespace(vertices=xyz[perm],faces=perm.argsort()[faces])
+    reordered,_=native_material_part_support_loss_v1(predicted=swapped.detach()[None,perm],
+        target=truth.detach()[perm],witness=w,part_graph=graph)
+    torch.testing.assert_close(reordered,loss.detach())
+
+
+def test_part_support_is_not_dominated_by_large_surface_or_shared_residual():
+    from types import SimpleNamespace
+    from models.rss_vnext.axis_mechanical_part_graph_v1 import AXISMechanicalPartGraphV1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import native_material_part_support_loss_v1
+    graph=AXISMechanicalPartGraphV1((0,1),((0,1),(0,2)),torch.tensor([-1,0,1]),2,1)
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],
+        [2.,0.,0.],[2.001,0.,0.],[2.,.001,0.]])
+    witness=SimpleNamespace(vertices=xyz,faces=torch.tensor([[0,1,2],[3,4,5]]))
+    truth=torch.tensor([[0.,1.,0.]]*3+[[0.,0.,1.]]*3)
+    pred=torch.tensor([[0.,1.,0.]]*3+[[1.,0.,0.]]*3)
+    loss,count=native_material_part_support_loss_v1(predicted=pred[None],target=truth,
+        witness=witness,part_graph=graph)
+    # A millionfold area imbalance does not suppress the omitted small part.
+    assert count==2
+    torch.testing.assert_close(loss,torch.tensor(.5))
+    residual=torch.tensor([[1.,0.,0.]]*6)
+    value,count=native_material_part_support_loss_v1(predicted=pred[None],target=residual,
+        witness=witness,part_graph=graph)
+    assert value is None and count==0

@@ -410,6 +410,7 @@ class NativeMaterialWeightsV1:
     aux_joint_owner:float=1.
     aux_part_category:float=1.
     component_part_attention:float=1.
+    part_surface_support:float=1.
 
     def validate(self):
         import math
@@ -458,14 +459,16 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         source_body_roles_qualified=roles,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if roles else 0,
         skin_codes_qualified=False)
-    grounding=semantic_context[2].numel()>0 and row.get("mechanical_part_graph_qualified") is True
+    graph=None
+    if row.get("mechanical_part_graph_qualified") is True:
+        from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
+        graph=decode_axis_mechanical_part_graph_v1(sequence)
+    grounding=semantic_context[2].numel()>0 and graph is not None
     control=model.axis(memory,sequence,material_joint_order=material_order,
                        return_causal_hidden=grounding)
     component_part_status="NO_QUALIFIED_PART_OR_COMPONENT_BANK"
     if grounding:
-        from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
         from .axis_component_part_attention_v1 import qualified_axis_component_part_attention_loss_v1
-        graph=decode_axis_mechanical_part_graph_v1(sequence)
         component_part_status="NO_DECLARED_PART_INFLUENCE"
         if graph.declared_part_count:
             ids,mass=material_component_part_mass_v1(w,teacher.native_skin,graph)
@@ -490,6 +493,13 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
     gt=teacher.native_skin.detach().float()
+    part_support_count=0
+    if graph is not None and graph.declared_part_count:
+        from .native_indexed_semantic_part_v1 import native_material_part_support_loss_v1
+        part_loss,part_support_count=native_material_part_support_loss_v1(
+            predicted=skin,target=gt,witness=w,part_graph=graph)
+        if part_loss is not None:
+            terms["part_surface_support"]=part_loss
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
     skin_loss=(area*(kl+(skin[0].float()-gt).abs().sum(-1))).sum()
@@ -537,6 +547,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                 predicted_pivots=predicted_pivots,authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,
                 component_part_status=component_part_status,
+                part_surface_support_count=part_support_count,
                 authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
 
 
@@ -564,7 +575,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v5",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v6",
+        material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
@@ -637,7 +649,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v7",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v8",
+        material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",

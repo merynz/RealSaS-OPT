@@ -828,3 +828,5 @@ R14o: fix stationary FSQ leakage in existing AXIS token embedding. Unified SKIN_
 R14p: content-addressed material row consumption inside existing AXIS pre-JOINT readout; native actor-local row CE and masked hard readout/STE, generated each-row-once trace, replay emitted addresses, no source correspondence. Versioned derived receipts; actual generated anatomical/parent/part quality still open. Exact-head CI pending.
 
 R14q: existing component/PART attention now learns native raw-address P1 skin influence distributions and emits the same full-bank observable on material candidates. Architecture V6, stationary V5, flow V7; native source unchanged. Connected-surface instance identity, incidence, attachment, dispatcher, GPU and admission open. Exact-head CI pending.
+
+R14r: connected-surface mechanical PART field uses the existing hard MIRA skin and declared AXIS membership; exact P1 part-balanced support loss independent of raw connectivity or category keys. Native source unchanged; derived material V7, stationary V6, flow V8. Local mechanical support supervision only; generated semantics/quality/appearance/attachment/dispatcher open. Exact-head CI pending.

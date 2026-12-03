@@ -67,6 +67,7 @@ from .realsas_joint_slrm_render_v1 import (
     STAGE_1, STAGE_2, STAGE_3, RealSaSJointTargetV1,
     render_realsas_joint_from_shared_scene_v1,
     realsas_joint_stage_loss_v1, TEACHER_ROLE_SUPPORT_POLICY_V1,
+    JOINT_OPTICAL_DEPTH_POLICY_V1, RAY_CHUNK_POLICY_V1,
 )
 from .eight_way_teacher_court_v1 import (
     RSSvNextEightWayTeacherReceiptV1,
@@ -1268,8 +1269,11 @@ class RSSvNextStructuralTrainer:
             # A disabled new source family retains older v2 checkpoint
             # identities; enabling it creates a distinct objective policy.
             "training_profile": self.training_profile,
-            **({"joint_teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1}
-               if self.weights.realsas_joint_slrm > 0 else {}),
+            **({"joint_teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1,
+                "joint_optical_depth_policy":JOINT_OPTICAL_DEPTH_POLICY_V1,
+                "joint_ray_execution_policy":RAY_CHUNK_POLICY_V1}
+               if self.weights.realsas_joint_slrm > 0
+               or self.product_joint_ray_weight > 0 else {}),
             **({"structural_precision_mode":self.structural_precision_mode}
                if self.structural_precision_mode!="FP32" else {}),
             **({"gradient_accumulation_steps":self.gradient_accumulation_steps,

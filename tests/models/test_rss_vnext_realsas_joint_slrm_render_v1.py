@@ -313,3 +313,43 @@ def test_peeled_role_support_rejects_contradictory_labels_but_preserves_unknown(
         realsas_joint_stage_loss_v1(render,contradictory)
     unknown=replace(contradictory,qualified_role_mask=torch.zeros((1,1),dtype=torch.bool))
     assert realsas_joint_stage_loss_v1(render,unknown)["semantic_ce"].item()==0.
+
+
+@pytest.mark.parametrize("n",[2,8,64,128])
+def test_continuous_peeling_is_invariant_under_homogeneous_ray_subdivision(n):
+    import torch.nn.functional as F
+    raw=torch.tensor(2.,requires_grad=True)
+    role=torch.tensor([0.,.6190392],requires_grad=True)
+    out=render_realsas_joint_rays_v1(
+        density_logit=raw.expand(1,1,n),
+        rgb_logit=torch.zeros(1,1,n,3),
+        role_logits=role.expand(1,1,n,2),
+        ray_delta=torch.full((1,1,n),1./n),
+        ray_depth=(torch.arange(n).float()+.5).reshape(1,1,n)/n,
+        inside_cube=torch.ones(1,1,n,dtype=torch.bool),
+        keep_roles=torch.tensor([[[True,False]]]),
+    )
+    exact=-torch.expm1(-F.softplus(raw)*role.softmax(0)[0])
+    torch.testing.assert_close(out.alpha.squeeze(),exact,rtol=1e-6,atol=1e-7)
+    torch.testing.assert_close(out.rgb_white_composite.squeeze(),
+                               (1.-.5*exact).expand(3),rtol=1e-6,atol=1e-7)
+    torch.testing.assert_close(out.semantic_posterior.squeeze(),role.softmax(0),rtol=1e-6,atol=1e-7)
+    actual=torch.autograd.grad(out.alpha.sum(),(raw,role))
+    expected=torch.autograd.grad(exact,(raw,role))
+    for x,y in zip(actual,expected):
+        torch.testing.assert_close(x,y,rtol=1e-6,atol=1e-7)
+
+
+def test_continuous_peeling_preserves_all_roles_and_masks_outside_cube():
+    raw=torch.tensor([[[1.,100.,1.]]],requires_grad=True)
+    out=render_realsas_joint_rays_v1(
+        density_logit=raw,rgb_logit=torch.zeros(1,1,3,3),
+        role_logits=torch.zeros(1,1,3,2),ray_delta=torch.ones(1,1,3),
+        ray_depth=torch.arange(3.).reshape(1,1,3),
+        inside_cube=torch.tensor([[[True,False,True]]]),
+        keep_roles=torch.ones(1,1,2,dtype=torch.bool))
+    expected=-torch.expm1(-2*torch.nn.functional.softplus(raw[0,0,0]))
+    torch.testing.assert_close(out.alpha.squeeze(),expected)
+    assert out.weights[0,0,1].item()==0.
+    out.alpha.sum().backward()
+    assert raw.grad[0,0,1].item()==0.

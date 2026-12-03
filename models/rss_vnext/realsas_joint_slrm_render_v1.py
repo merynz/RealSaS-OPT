@@ -4,7 +4,8 @@ from __future__ import annotations
 
 The *same* 3D H(x) is decoded into geometry-density, RGB, and semantic
 probabilities. Outer-to-inner training selectively removes covering semantic
-layers by alpha reweighting, NOT by making a second hidden-surface scene.
+layers by thinning optical extinction, NOT by making a second hidden-surface scene.
+This deliberate continuous-field adaptation replaces reference post-alpha masking.
 This is original implementation of equations (4)-(9) with ray-grid inputs.
 
 This is NOT evidence that hidden surfaces exist in an unseen input:
@@ -32,6 +33,7 @@ STAGE_3 = "REALSAS_SLRM_FLEXICUBES_MULTILAYER"
 _SOURCE_TRUTH = "ADMITTED_SOURCE_3D_RENDER_NOT_GENERATED_COMPLETION"
 RAY_CHUNK_POLICY_V1 = "CONTIGUOUS_COMPLETE_RAYS_RECOMPUTE_65536_POINTS_V1"
 TEACHER_ROLE_SUPPORT_POLICY_V1 = "QUALIFIED_LABEL_MUST_BELONG_TO_RETAINED_ROLE_SET_V1"
+JOINT_OPTICAL_DEPTH_POLICY_V1 = "RETAINED_ROLE_CONTINUOUS_EXTINCTION_FP32_V1"
 _MAX_RAY_CHUNK_POINTS=65536
 
 
@@ -57,7 +59,7 @@ def _fields(
         raise ValueError("RSS_VNEXT_REALSAS_JOINT_DENSITY_RANK")
     b,r,s=density_logit.shape
     if (
-        b<1 or r<1 or s<2 or r*s>_MAX_RAY_CHUNK_POINTS
+        b<1 or r<1 or s<2 or b*r*s>_MAX_RAY_CHUNK_POINTS
         or rgb_logit.shape!=(b,r,s,3)
         or role_logits.ndim!=4 or role_logits.shape[:3]!=(b,r,s)
         or role_logits.shape[-1]<2 or role_logits.shape[-1]>16
@@ -85,7 +87,7 @@ def render_realsas_joint_rays_v1(
     ray_delta: Tensor, ray_depth: Tensor, inside_cube: Tensor,
     keep_roles: Tensor,
 ) -> RealSaSJointRayOutputV1:
-    """Joint Eq(4,6,7,8): transmittance uses per-semantic keep mass.
+    """Continuous-field adaptation: semantic keep mass scales optical depth.
 
     Stage1: keep all K roles. Stage2: selected outer layers removed and
     back surfaces become visible along the SAME scene rays. Geometry,
@@ -99,20 +101,23 @@ def render_realsas_joint_rays_v1(
     dtype=density_logit.dtype
     # Positive NeRF density is a geometry head conditioned by shared H(x).
     density=F.softplus(density_logit.float())
-    geom_alpha=-torch.expm1(-density*ray_delta.float())
-    geometry_mask=inside_cube.float()
     sem=F.softmax(role_logits.float(),dim=-1)
-    role_mass=(sem*keep_roles[:, :, None].float()).sum(dim=-1)
-    effective_alpha=geom_alpha*geometry_mask*role_mass
-    survival=torch.cat((
-        torch.ones_like(effective_alpha[...,:1]),
-        (1.-effective_alpha+1.e-10).cumprod(dim=-1)[...,:-1],
-    ),dim=-1)
+    role_mass=(sem*keep_roles[:, :, None].float()).sum(dim=-1).clamp(0.,1.)
+    # Treat soft roles as fractions of continuous extinction, not as a
+    # Bernoulli mask after interval opacity. In a homogeneous cell,
+    # splitting the interval must not change retained optical thickness.
+    # This differs from the reference discrete alpha-times-role rule.
+    tau=torch.where(inside_cube,density*role_mass*ray_delta.float(),
+                    torch.zeros_like(density))
+    effective_alpha=-torch.expm1(-tau)
+    prefix_tau=torch.cat((torch.zeros_like(tau[...,:1]),
+                          tau[...,:-1].cumsum(dim=-1)),dim=-1)
+    survival=torch.exp(-prefix_tau)
     weights=effective_alpha*survival
     alpha=weights.sum(-1,keepdim=True).clamp(0.,1.)
     rgb=(torch.sigmoid(rgb_logit.float())*weights[...,None]).sum(dim=-2)
     # The published CVPR 2025 Eq(7) uses the *original* semantic distribution p_i,
-    # weighted by the peeled transmittance T_P and alpha*P_keep.
+    # weighted by the peeled transmittance and retained extinction opacity.
     # Do not silently re-normalize roles at samples; that would change
     # the paper's volume semantic objective and conceal uncertainty.
     sem_mass=(sem*weights[...,None]).sum(-2)

@@ -40,6 +40,7 @@ from .realsas_joint_slrm_render_v1 import (
     STAGE_1,STAGE_2,STAGE_3,RealSaSJointTargetV1,
     render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,RAY_CHUNK_POLICY_V1,
     qualify_joint_teacher_role_support_v1,TEACHER_ROLE_SUPPORT_POLICY_V1,
+    JOINT_OPTICAL_DEPTH_POLICY_V1,
 )
 from .realsas_flexicubes_mesh_render_v1 import (
     RASTER_ID as STAGE3_CPU_REFERENCE_ID,
@@ -250,6 +251,7 @@ class RealSaSSLRMTrainerV1:
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
              "ray_execution_policy":RAY_CHUNK_POLICY_V1,
              "teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1,
+             "joint_optical_depth_policy":JOINT_OPTICAL_DEPTH_POLICY_V1,
              "extraction_lattice_policy":model.cfg.iris.extraction_lattice_policy,
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
              "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,

@@ -838,3 +838,5 @@ R14t: material quotient class-mean rest lift is now shared by native reconstruct
 R14u: fix numerical articulation tie HOLD regression; explicit material archive now carries and independently replays raw topology, incidence descriptors/representatives, common rest and projected topology; static witness binds relation, Skin worker measures proposal seam after FSQ replay. V10/V9/V11. No old archive fallback, no canonical skin continuity or runtime physical seam authority. Exact-head CI pending.
 
 R14v: canonical raw representative IDs, deployed sparse skin seam evidence, Python final-frame gap diagnostics. No model/source policy change, no weld, repair or physics claim. Native C++ relation consumer, appearance, attachment/physics and admission open. CI pending.
+
+R14w: native optional independently admitted face-addressed base-color/opacity samples and material codec reconstruction; existing triangular lattice/UV atlas material-specific policy, no source UV regression or M*. Native texture evaluation/materialization, real corpus training and high-frequency detail remain open. V11/V10/V12, CI pending.

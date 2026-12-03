@@ -288,12 +288,13 @@ def _raw_same_h_graphics_vertex_logits_v1(
     declaration=receipt.get("surface_appearance_lattice")
     if lattice is not None or declaration is not None:
         from models.rss_vnext.surface_appearance_lattice_v1 import (
-            POLICY, lattice_subdivision_v1,
+            POLICY, MATERIAL_POLICY, lattice_subdivision_v1,
         )
+        expected_policy=MATERIAL_POLICY if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1" else POLICY
         n=lattice_subdivision_v1(len(canonical_faces))
         samples=(n+1)*(n+2)//2
         if (lattice is None or type(declaration) is not dict
-            or declaration.get("policy")!=POLICY
+            or declaration.get("policy")!=expected_policy
             or declaration.get("subdivision")!=n
             or declaration.get("source_authority") is not False
             or declaration.get("query_count")!=len(canonical_faces)*samples
@@ -304,13 +305,16 @@ def _raw_same_h_graphics_vertex_logits_v1(
                                   np.asarray([v.P for v in mesh.vertices],dtype=np.float32))):
             raise RuntimeError("SOURCE_RGB_SURFACE_APPEARANCE_ADDRESS_DRIFT")
         appearance={"surface_appearance_logits":lattice,
-                    "surface_appearance_subdivision":n}
+                    "surface_appearance_subdivision":n,
+                    "surface_appearance_policy":expected_policy}
     material=scene.get("tessa_candidate_material_opacity_logits")
     material_info=receipt.get("surface_material_opacity_lattice")
     if material is not None or material_info is not None:
         if (not appearance or material is None or type(material_info) is not dict
             or material.shape!=lattice.shape[:2] or material.dtype!=np.float32
-            or material_info.get("policy")!="SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1"
+            or material_info.get("policy")!=("MATERIAL_ADDRESSED_SURFACE_OPACITY_V1"
+                if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+                else "SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1")
             or material_info.get("subdivision")!=n
             or material_info.get("source_authority") is not False
             or material_info.get("logits_sha256")!=sha256(material.tobytes(order="C")).hexdigest()):

@@ -60,6 +60,7 @@ class SourceNativeR3SkinFieldTeacherV1:
     native_humanoid_labels: Tensor | None = None
     native_humanoid_mask: Tensor | None = None
     native_authored_pose: NativeIndexedAuthoredPoseV1 | None = None
+    native_material_appearance: "NativeMaterialAppearanceV1 | None" = None
 
     def receipt_sha256(self) -> str:
         payload = {

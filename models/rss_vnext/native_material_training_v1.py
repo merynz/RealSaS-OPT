@@ -97,10 +97,12 @@ def _admit(model,teacher,sequence,manifest,registry):
 
 def _encode(model,teacher,sequence,manifest,registry):
     row,xyz,parents,roles,frames,dof=_admit(model,teacher,sequence,manifest,registry)
+    from .native_material_appearance_v1 import admit_native_material_appearance_v1
+    appearance=admit_native_material_appearance_v1(teacher,manifest,registry)
     z=model.tessa.material_domain.encode_native(witness=teacher.source_face_witness,
         skin=teacher.native_skin,joint_xyz=xyz,
         parents=torch.tensor(parents,device=xyz.device,dtype=torch.long),
-        role_ids=roles,frames=frames,dof=dof)
+        role_ids=roles,frames=frames,dof=dof,appearance=appearance)
     return z,row,xyz,parents
 
 
@@ -413,6 +415,7 @@ class NativeMaterialWeightsV1:
     part_surface_support:float=1.
     incidence_relation:float=1.
     seam_skin_contrast:float=1.
+    native_material_appearance:float=1.
 
     def validate(self):
         import math
@@ -449,6 +452,10 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     # the lifted common rest coordinates, not a second raw geometry.
     terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
     out=_material_native_common_rest_v1(out,w)
+    if teacher.native_material_appearance is not None:
+        from .native_material_appearance_v1 import native_material_appearance_loss_v1
+        terms["native_material_appearance"]=native_material_appearance_loss_v1(
+            codec,out,w,teacher.native_material_appearance)
     semantic_context=_material_semantic_context(model,out,w.faces)
     alignment=_material_body_alignment(model,out,w.faces)
     memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -599,7 +606,10 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v9",
+    from .native_material_appearance_v1 import appearance_binding_v1
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v10",
+        native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
+        material_appearance_policy="NATIVE_FACE_BARYCENTRIC_BASE_COLOR_OPACITY_V1",
         material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
         material_common_rest_policy="CLASS_MEAN_LIFT_FP64_V1",
         material_seam_skin_policy="SOURCE_CENTERED_SKIN_CONTRAST_V1",
@@ -678,7 +688,10 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v11",
+    from .native_material_appearance_v1 import appearance_binding_v1
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v12",
+        native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
+        material_appearance_policy="NATIVE_FACE_BARYCENTRIC_BASE_COLOR_OPACITY_V1",
         material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
         material_common_rest_policy="CLASS_MEAN_LIFT_FP64_V1",
         material_seam_skin_policy="SOURCE_CENTERED_SKIN_CONTRAST_V1",
@@ -932,6 +945,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
             raw_rest_xyz=raw_rest,incidence_embedding=out.incidence_embedding,
             incidence_representatives=reps),
         qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
+        material_surface_features=out.surface_h,
         material_incidence_proposal=incidence_proposal,
         material_seam_skin_audit=seam_audit,
         material_joint_row_order=material_order,

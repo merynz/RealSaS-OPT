@@ -311,6 +311,10 @@ class MaterialDomainV1(nn.Module):
         self.surface_graph=nn.Linear(2*width,width)
         self.incidence_graph=nn.Linear(width,width,bias=False)
         self.incidence_head=nn.Linear(width,16)
+        self.appearance_in=nn.Linear(5,width,bias=False)
+        self.appearance_corner=nn.Sequential(nn.Linear(width+4,width),nn.GELU(),nn.Linear(width,width))
+        self.appearance_query=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),
+            nn.GELU(),nn.Linear(width,5)) # RGB, opacity, residual scale
         self.joint_graph=nn.Linear(3*width,width)
         self.skin_to_surface=nn.Linear(width,width,bias=False)
         self.surface_to_bone=nn.Linear(width+3,width,bias=False)
@@ -333,7 +337,8 @@ class MaterialDomainV1(nn.Module):
             slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap)
 
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
-                      parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor)->MaterialLatentsV1:
+                      parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
+                      appearance=None)->MaterialLatentsV1:
         v=witness.vertices.detach()
         native_skin=skin.detach()
         f=witness.faces
@@ -364,6 +369,10 @@ class MaterialDomainV1(nn.Module):
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
+        if appearance is not None:
+            from .native_material_appearance_v1 import native_material_appearance_context_v1
+            context=native_material_appearance_context_v1(witness,appearance)
+            s=s+self.appearance_in(context.to(dtype))[None]
         # Optional independently reviewed quotient context. Missing maps
         # supply no identity labels or ordinal embedding. Raw rows survive.
         rep=witness.incidence_vertex_representatives
@@ -399,6 +408,31 @@ class MaterialDomainV1(nn.Module):
         return MaterialDecodeV1(xyz,sh,ah,self.edge_head(sh)[0],
                                self.face_head(sh).reshape(1,s.shape[1],3,16),mem,
                                self.incidence_head(sh)[0])
+
+    def query_appearance(self,surface_h:Tensor,xyz:Tensor,tri:Tensor,bary:Tensor)->Tensor:
+        """Material-addressed query, invariant to joint corner/bary reorder.
+
+        Relative corner geometry and decoded material features distinguish
+        coincident raw sheets; no vertex ordinals or source UV at inference.
+        """
+        n=surface_h.shape[1]
+        if (surface_h.shape!=(1,n,self.width) or xyz.shape!=(1,n,3)
+            or tri.ndim!=2 or tri.shape[-1]!=3 or tri.dtype!=torch.long
+            or bary.shape!=tri.shape or not len(tri)
+            or int(tri.min())<0 or int(tri.max())>=n
+            or any(t.device!=surface_h.device for t in (xyz,tri,bary))
+            or not bool(torch.isfinite(bary).all())
+            or bool((bary< -1.e-6).any())
+            or not bool(((bary.float().sum(-1)-1.).abs()<1.e-5).all())):
+            raise ValueError("MATERIAL_APPEARANCE_QUERY_DOMAIN")
+        corners=xyz[0,tri].float()
+        b=bary.float()
+        point=(corners*b[...,None]).sum(1,keepdim=True)
+        features=surface_h[0,tri]
+        context=torch.cat((features,b[...,None].to(features.dtype),
+                           (corners-point).to(features.dtype)),-1)
+        pooled=self.appearance_corner(context).mean(1)
+        return self.appearance_query(pooled)
 
     def topology_loss(self,out:MaterialDecodeV1,witness,*,negative_budget:int,seed:int,max_wedges:int):
         edges=witness.explicit_topology_targets_v1()["raw_edges"]

@@ -60,7 +60,7 @@ class RSSvNextConfig:
     articulation_probe_side: int = 16  # soft premesh support, not extraction
     # Actor-local material codec and jointly conditioned exchangeable flow.
     # Separate capacity from retired token-stream mesh grammar, no truncation.
-    material_domain_policy: str = "EXPLICIT_INDEXED_MATERIAL_STATIONARY_SKIN_V4"
+    material_domain_policy: str = "EXPLICIT_INDEXED_MATERIAL_JOINT_ADDRESSED_V5"
     material_latent_width: int = 32
     material_pool_tokens: int = 32
     material_layers: int = 3
@@ -224,7 +224,7 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
-        if (self.material_domain_policy!="EXPLICIT_INDEXED_MATERIAL_STATIONARY_SKIN_V4"
+        if (self.material_domain_policy!="EXPLICIT_INDEXED_MATERIAL_JOINT_ADDRESSED_V5"
             or type(self.material_latent_width) is not int or not 4<=self.material_latent_width<=128
             or type(self.material_pool_tokens) is not int or not 2<=self.material_pool_tokens<=128
             or type(self.material_layers) is not int or not 1<=self.material_layers<=12
@@ -304,6 +304,7 @@ class RSSvNextConfig:
             surface_bank_tokens=self.tessa.total_conditioning_tokens,
             articulation_input_dim=self.iris.local_feature_dim,
             skin_payload_only=True,
+            material_joint_readout=True,
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,
             max_pointer_entities=self.control_max_pointer_entities,

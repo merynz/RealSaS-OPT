@@ -336,7 +336,8 @@ class MaterialDomainV1(nn.Module):
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
-        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
+        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin,
+            material_geometry=True)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         for block in self.encode_blocks:
             s,a=block(s,a)

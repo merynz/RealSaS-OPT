@@ -504,3 +504,44 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
         _replay_material_topology(changed,receipt)
     with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
         _replay_material_topology({**a,"tessa_seed_original_faces":a["tessa_candidate_faces"]},receipt)
+
+
+def test_material_geometry_unknown_and_mixed_roles_are_not_legacy_layer_truth():
+    net,teacher,seq,registry=_case()
+    w=teacher.source_face_witness
+    w=replace(w,face_layer_ids=torch.full_like(w.face_layer_ids,-1))
+    with pytest.raises(ValueError,match="NATIVE_FACE_BARYCENTRIC_DOMAIN"):
+        w.replay()
+    xyz,layer,component=w.replay(material_geometry=True)
+    assert (layer==-1).all()
+    assert torch.equal(w.explicit_topology_targets_v1()["oriented_faces"],w.faces)
+    teacher=replace(teacher,source_face_witness=w)
+    registry["qualified"].update(source_face_witness_sha256=w.receipt_sha256(),
+        teacher_receipt_sha256=teacher.receipt_sha256())
+    registry["qualified:native_material_source"]=native_material_source_fields_v1(
+        w,manifest="e"*64,source_key="qualified")
+    registry["qualified:material_codec"]={**material_teacher_fields_v1(net,teacher,seq,"e"*64),
+        "frame_dof_qualified":True}
+    p=prepare_native_material_payload_v1(w,manifest="e"*64,source_key="qualified",registry=registry)
+    assert not p["tensors"]["face_layer_known_mask"].any()
+    assert torch.equal(p["tensors"]["fan_to_raw_vertex"][p["tensors"]["fan_faces"]],w.faces)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,
+        manifest="e"*64,registry=registry,negative_budget=64)
+    assert torch.isfinite(a["loss"]) and "native_semantic" not in a["terms"]
+
+
+def test_native_corner_fan_projection_preserves_raw_corner_attributes():
+    from models.rss_vnext.surface_topology_context_v1 import (
+        partition_material_surface_fans_v1,validate_material_surface_fans_v1,
+    )
+    f=torch.tensor([[0,1,2],[0,3,4]])
+    p=partition_material_surface_fans_v1(f,5)
+    assert p["vertex_fan_count"]==6
+    raw,ff=p["fan_to_raw_vertex"],p["fan_faces"]
+    assert torch.equal(raw[ff],f)
+    attrs=torch.randn(5,9)
+    assert torch.equal(attrs[raw][ff],attrs[f])
+    validate_material_surface_fans_v1(ff,6)
+    with pytest.raises(ValueError,match="DISCONNECTED_VERTEX_FAN"):
+        validate_material_surface_fans_v1(f,5)

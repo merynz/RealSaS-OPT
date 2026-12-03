@@ -67,7 +67,7 @@ def _admit(model,teacher,sequence,manifest,registry):
     # sampled target weights; full native rows are separately admitted above.
     ix=torch.where(teacher.sample_mask)[0][:1]
     teacher.replay(trusted_registry=registry,dataset_manifest_sha256=manifest,
-                   expected_axis_sequence_sha256=seqhash,sample_indices=ix)
+                   expected_axis_sequence_sha256=seqhash,sample_indices=ix,material_geometry=True)
     sequence.validate(model.axis.config)
     if sequence.kind_ids.shape[0]!=1 or not bool(sequence.attention_mask.all()):
         raise ValueError("MATERIAL_NATIVE_AXIS_BATCH")

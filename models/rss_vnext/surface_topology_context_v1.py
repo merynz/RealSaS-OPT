@@ -374,12 +374,12 @@ def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_0
     return out.to(embedding.device)
 
 
-def validate_material_surface_fans_v1(faces:Tensor,vertex_count:int)->dict:
-    """Validate the raw oriented triangle complex, not a signed solid.
+def partition_material_surface_fans_v1(faces:Tensor,vertex_count:int)->dict:
+    """Exact raw-corner -> oriented fan projection. No welding or new faces.
 
-    Every edge has at most two incident faces, shared edges run in opposite
-    directions, and every vertex has one connected corner fan. Open borders
-    and coincident *different* vertex IDs are valid. No welding or repair.
+    Edge winding/nonmanifold conflicts remain explicit HOLD. A raw vertex
+    may have multiple connected fans. Fan IDs are deterministic raw vertex
+    then first source corner order, never a semantic or physical weld.
     """
     import numpy as np
     from scipy.sparse import coo_matrix
@@ -413,15 +413,31 @@ def validate_material_surface_fans_v1(faces:Tensor,vertex_count:int)->dict:
     src=np.concatenate((c[p],d[p])); dst=np.concatenate((d[q],c[q]))
     graph=coo_matrix((np.ones(len(src),dtype=np.uint8),(src,dst)),
                      shape=(f.size,f.size)).tocsr()
-    fans=connected_components(graph,directed=False,return_labels=False)
-    if fans!=vertex_count:
-        raise ValueError("MATERIAL_SURFACE_DISCONNECTED_VERTEX_FAN_HOLD")
+    fans,labels=connected_components(graph,directed=False,return_labels=True)
+    first=np.full(fans,f.size,dtype=np.int64)
+    np.minimum.at(first,labels,c)
+    raw=f.reshape(-1)[first]
+    sort=np.lexsort((first,raw))
+    remap=np.empty(fans,dtype=np.int64); remap[sort]=np.arange(fans,dtype=np.int64)
+    fan_faces=remap[labels].reshape(f.shape)
+    fan_to_raw=raw[sort]
+    if not np.array_equal(fan_to_raw[fan_faces],f):
+        raise RuntimeError("MATERIAL_FAN_RAW_CORNER_REPLAY_DRIFT")
     return {"vertex_count":vertex_count,"face_count":len(f),
             "edge_count":len(count),"boundary_edge_count":int((count==1).sum()),
-            "vertex_fan_count":int(fans)}
+            "vertex_fan_count":int(fans),
+            "fan_faces":torch.from_numpy(fan_faces).to(faces.device),
+            "fan_to_raw_vertex":torch.from_numpy(fan_to_raw).to(faces.device)}
+
+
+def validate_material_surface_fans_v1(faces:Tensor,vertex_count:int)->dict:
+    partition=partition_material_surface_fans_v1(faces,vertex_count)
+    if partition["vertex_fan_count"]!=vertex_count:
+        raise ValueError("MATERIAL_SURFACE_DISCONNECTED_VERTEX_FAN_HOLD")
+    return {k:v for k,v in partition.items() if not isinstance(v,Tensor)}
 
 
 __all__ = ["iris_surface_incidence_v1","sample_explicit_non_edges_v1",
            "explicit_edge_pair_logits_v1","balanced_sampled_explicit_edge_loss_v1",
            "bounded_explicit_edge_inference_v1","sample_local_explicit_non_edges_v1",
-           "validate_material_surface_fans_v1"]
+           "validate_material_surface_fans_v1","partition_material_surface_fans_v1"]

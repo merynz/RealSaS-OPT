@@ -1671,6 +1671,7 @@
     "native_stage": "NATIVE_MATERIAL_RECONSTRUCTION_V1",
     "flow_stage": "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
     "source_preparation": "tools/truth_foundry/material_native_payload_v1.py",
+    "factory_native_geometry_v2": "Material-only geometry replay admits -1 unknown and mixed face roles without weakening legacy layered replay. Factory payload retains exact raw faces, independent known-role mask, and reversible oriented fan projection when edge manifoldness/winding permit. No role authority, no automatic incidence weld. Native R3 validation and P1 bone pooling explicitly use material geometry policy only from material callers. Fan projection is derived evidence; actual learned fan-domain training and compiler transport remain open.",
     "default_weights": {
       "position": 100,
       "edge": 10,

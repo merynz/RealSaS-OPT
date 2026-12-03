@@ -279,9 +279,9 @@ def build_real_pilot_slrm_phase_v1(
         raise ValueError("RSS_VNEXT_PILOT_SLRM_B_NOT_ADMITTED")
     requalify_pilot_ledger_artifacts_v1(ledger,cohort=cohort)
     a, b = ledger.completed
-    # B and A are distinct pretrained/task weights. The V2 generation
-    # receipt is a four-part construction pin, not the raw B SHA.
-    two_stage_sdxl_mv_binding_v2(
+    # Native A/B task bytes and pose program bind the same construction
+    # identity used by the actual per-batch C provenance check.
+    native_single_generation_binding_v1(
         stage_a_checkpoint_sha256=a.output_checkpoint_sha256,
         stage_b_checkpoint_sha256=b.output_checkpoint_sha256,
         source_binding_sha256="0" * 64,
@@ -305,7 +305,7 @@ def build_real_pilot_slrm_phase_v1(
         raise ValueError("RSS_VNEXT_PILOT_SLRM_B_CHECKPOINT_BYTES_DRIFT")
 
     # Real S-LRM C changes the SAME H(x), Geometry and Graphics that D/E
-    # will inherit. B's SDXL UNet is a conditioning dependency, not a
+    # will inherit. Native B's UNet is a conditioning dependency, not a
     # transplant of unrelated diffusion weights into this student.
     selected = []
     for name, param in model.named_parameters():

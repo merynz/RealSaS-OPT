@@ -264,3 +264,30 @@ def test_slrm_owner_gradient_gate_runs_before_optimizer_step():
     trainer.train_step(None)
     assert trainer.global_step == 1
     assert not torch.equal(model.unrelated.weight, old)
+
+
+def test_native_a_b_positive_launcher_reaches_actual_shared_c_trainer(tmp_path,monkeypatch):
+    from hashlib import sha256
+    from models.rss_vnext import RSSvNextConfig,RSSvNextPatchEncoderForTests,RSSvNextUnifiedCharacterModel
+    from models.rss_vnext import product_real_pilot_slrm_launcher_v1 as launcher
+    # Isolate upstream admission; exercise actual artifact-byte checks,
+    # native binding and real optimizer/trainer construction.
+    a=tmp_path/"a.pt"; b=tmp_path/"b.pt"
+    a.write_bytes(b"fixture-a"); b.write_bytes(b"fixture-b")
+    rows=tuple(SimpleNamespace(stage=stage,output_checkpoint_path=str(path),
+        output_checkpoint_sha256=sha256(path.read_bytes()).hexdigest())
+        for stage,path in (("A_SINGLE_REFERENCE_CANONICALIZATION_V1",a),("B_NATIVE_UNCLIP_SIX_VIEW_V1",b)))
+    ledger=SimpleNamespace(validate=lambda:None,cohort_sha256="a"*64,next_stage="C_SLRM",completed=rows)
+    cohort=SimpleNamespace(source_evidence_bytes_verified=True,cohort_sha256="a"*64)
+    monkeypatch.setattr(launcher,"requalify_pilot_ledger_artifacts_v1",lambda *args,**kwargs:None)
+    cfg=RSSvNextConfig.tiny_for_test()
+    model=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
+    prepared=build_real_pilot_slrm_phase_v1(model=model,ledger=ledger,cohort=cohort,
+        a_task_weights_path=a,b_task_weights_path=b,pose_program_sha256=POSE_SHA,plan=plan(),
+        trusted_source_3d_render_registry={"fixture":{}},weights=RealSaSSLRMTrainingLossWeightsV1(lpips=0.))
+    assert prepared.trainer.trainer.model is model
+    assert prepared.trainer.a_checkpoint_sha256==rows[0].output_checkpoint_sha256
+    assert prepared.trainer.b_checkpoint_sha256==rows[1].output_checkpoint_sha256
+    assert not prepared.trainer.trainer.optimizer.state
+    assert all(not p.requires_grad for p in model.mira.parameters())
+    assert all(not p.requires_grad for p in model.axis.parameters())

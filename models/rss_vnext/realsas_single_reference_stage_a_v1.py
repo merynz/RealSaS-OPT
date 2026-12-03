@@ -58,22 +58,29 @@ def verify_native_code_v1(root):
 
 def native_classes_v1(root):
     root=verify_native_code_v1(root)
-    classes=[]
-    for name,cls in (
-        ("canonicalize.models.unet_mv2d_ref","UNetMV2DRefModel"),
-        ("canonicalize.models.unet_mv2d_condition","UNetMV2DConditionModel"),
-    ):
-        m=importlib.import_module(name)
-        if Path(m.__file__).resolve()!=root/(name.replace(".","/")+".py"):
-            raise ValueError("STAGE_A_NATIVE_IMPORT_DRIFT")
-        classes.append(getattr(m,cls))
-    # Also reject a previously imported shadow package dependency.
     import sys
-    for name,m in tuple(sys.modules.items()):
-        if name=="canonicalize" or name.startswith("canonicalize."):
-            file=getattr(m,"__file__",None)
-            if file is not None and not Path(file).resolve().is_relative_to(root/"canonicalize"):
+    def verify_origins():
+        for name,m in tuple(sys.modules.items()):
+            if name=="canonicalize" or name.startswith("canonicalize."):
+                file=getattr(m,"__file__",None)
+                if file is not None and not Path(file).resolve().is_relative_to(root/"canonicalize"):
+                    raise ValueError("STAGE_A_NATIVE_IMPORT_DRIFT")
+    # Reject cached shadow modules BEFORE executing any native imports.
+    verify_origins()
+    classes=[]
+    sys.path.insert(0,str(root))
+    try:
+        for name,cls in (
+            ("canonicalize.models.unet_mv2d_ref","UNetMV2DRefModel"),
+            ("canonicalize.models.unet_mv2d_condition","UNetMV2DConditionModel"),
+        ):
+            m=importlib.import_module(name)
+            if Path(m.__file__).resolve()!=root/(name.replace(".","/")+".py"):
                 raise ValueError("STAGE_A_NATIVE_IMPORT_DRIFT")
+            classes.append(getattr(m,cls))
+        verify_origins()
+    finally:
+        sys.path.remove(str(root))
     return tuple(classes)
 
 @dataclass(frozen=True)

@@ -145,6 +145,8 @@ Long-lived research/promotion/integration branches must not be used as scientifi
 
 ### Mainline replacement discipline (2026-12-03)
 
+Owner clarification: reference resemblance is not the objective. Before replacing a mechanism, inspect its existing consumers, reference source and mathematical contract. KEEP justified product connections; REPLACE unsupported implementation drift; record unresolved choices, required evidence and Factory effects in `docs/rss_vnext/REFERENCE_PRODUCT_SCOPE_OPEN_PROBLEMS_20261203.md`. Do not claim a historical intent without evidence, force unrelated tensor dimensions to match or preserve accidental drift. Correct implementation bugs during integration; do not postpone them as research. Preserve the single architecture and independently admitted source truth.
+
 A review PR must name the existing main owner, exact mechanism being replaced,
 new owner, caller migration and retired implementation. Do not add an independent
 parallel product/training/inference path merely because research code exists.

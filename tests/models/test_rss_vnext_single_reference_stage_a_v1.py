@@ -200,3 +200,27 @@ def test_native_pilot_optimizer_resume_and_exact_task_export(tmp_path):
     receipt=load_native_stage_a_task_v1(model=restored,path=out,expected_sha256=h,
         expected_curriculum_sha256=plan.digest,expected_corpus_sha256="a"*64)
     assert receipt["trained_steps"]==3 and not receipt["product_release_qualified"]
+
+
+def test_native_import_uses_verified_checkout_and_restores_path(tmp_path,monkeypatch):
+    import sys
+    from models.rss_vnext import realsas_single_reference_stage_a_v1 as a
+    monkeypatch.setattr(a,"verify_native_code_v1",lambda root:tmp_path)
+    original=list(sys.path)
+    def load(name):
+        assert sys.path[0]==str(tmp_path)
+        return NS(__file__=str(tmp_path/(name.replace(".","/")+".py")),
+            UNetMV2DRefModel=Net,UNetMV2DConditionModel=Net)
+    monkeypatch.setattr(a.importlib,"import_module",load)
+    assert a.native_classes_v1(tmp_path)==(Net,Net)
+    assert sys.path==original
+    def fail(name):
+        raise ImportError("fixture")
+    monkeypatch.setattr(a.importlib,"import_module",fail)
+    with pytest.raises(ImportError,match="fixture"):
+        a.native_classes_v1(tmp_path)
+    assert sys.path==original
+    monkeypatch.setitem(sys.modules,"canonicalize",NS(__file__=str(tmp_path.parent/"foreign.py")))
+    with pytest.raises(ValueError,match="NATIVE_IMPORT_DRIFT"):
+        a.native_classes_v1(tmp_path)
+    assert sys.path==original

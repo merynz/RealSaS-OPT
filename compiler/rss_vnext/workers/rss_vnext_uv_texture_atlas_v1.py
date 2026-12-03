@@ -141,6 +141,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     surface_appearance_subdivision: int | None = None,
     surface_material_opacity_logits: np.ndarray | None = None,
     presentation_role_vertex_logits: np.ndarray | None = None,
+    presentation_role_face_logits: np.ndarray | None = None,
     presentation_role_schema_id: str | None = None,
     generated_view_rgba: np.ndarray | None = None,
     generated_virtual_cameras: np.ndarray | None = None,
@@ -245,6 +246,9 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     # Consume the Semantic field into a face-addressed *candidate sublayer*;
     # it only influences pixels when the UI explicitly requests that role.
     has_presentation_roles = presentation_role_vertex_logits is not None
+    has_face_roles = presentation_role_face_logits is not None
+    if has_face_roles and not has_presentation_roles:
+        raise RuntimeError("TEXTURE_ATLAS_FACE_SLR_VERTEX_CONTEXT_REQUIRED")
     if has_presentation_roles:
         if (
             not has_neural_field
@@ -280,9 +284,18 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     face_role_probs = None
     face_role_primary = None
     if has_presentation_roles:
-        face_role_probs = vertex_role_probs[face_indices].mean(axis=1).astype(
-            "<f4", copy=False,
-        )
+        if has_face_roles:
+            fr=np.asarray(presentation_role_face_logits)
+            if (fr.shape!=(global_face_count,roles.shape[-1])
+                or fr.dtype.kind!="f" or not np.isfinite(fr).all()):
+                raise RuntimeError("TEXTURE_ATLAS_MATERIAL_FACE_SLR_ABI")
+            fr=fr[first_global_face:first_global_face+face_count].astype(np.float64)
+            exp=np.exp(np.clip(fr-fr.max(axis=-1,keepdims=True),-80.,0.))
+            face_role_probs=(exp/exp.sum(axis=-1,keepdims=True)).astype("<f4")
+        else:
+            face_role_probs = vertex_role_probs[face_indices].mean(axis=1).astype(
+                "<f4", copy=False,
+            )
         if not np.isfinite(face_role_probs).all():
             raise RuntimeError("TEXTURE_ATLAS_SEMANTIC_FACE_NONFINITE")
         ranks = np.argsort(-face_role_probs, axis=-1, kind="stable")
@@ -446,6 +459,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
             int(face_role_probs.shape[-1]) if has_presentation_roles else 0
         ),
         "semantic_role_selection_policy": (
+            "MATERIAL_FACE_SOFTMAX_ARGMAX_WITH_ABSTENTION_V1" if has_face_roles else
             "FACE_MEAN_VERTEX_SOFTMAX_ARGMAX_WITH_ABSTENTION_V1"
             if has_presentation_roles else "UNAVAILABLE"
         ),
@@ -796,7 +810,8 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
             or type(meta.get("semantic_role_schema_id")) is not str
             or not 1 <= len(meta["semantic_role_schema_id"]) <= 192
             or meta.get("semantic_role_selection_policy")
-                != "FACE_MEAN_VERTEX_SOFTMAX_ARGMAX_WITH_ABSTENTION_V1"
+                not in ("FACE_MEAN_VERTEX_SOFTMAX_ARGMAX_WITH_ABSTENTION_V1",
+                        "MATERIAL_FACE_SOFTMAX_ARGMAX_WITH_ABSTENTION_V1")
             or meta.get("semantic_role_min_win_probability") != ROLE_MIN_WIN_PROB
             or meta.get("semantic_role_min_margin") != ROLE_MIN_MARGIN
             or sha256(probs.tobytes(order="C")).hexdigest()

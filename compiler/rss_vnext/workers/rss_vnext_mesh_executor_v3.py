@@ -60,7 +60,7 @@ SEEDED_EXTRA_KEYS = {
 }
 MATERIAL_EXTRA_KEYS = {
     "tessa_candidate_mechanics_local_features",
-    "tessa_material_edge_embedding","tessa_material_face_embedding",
+    "tessa_material_edge_embedding","tessa_material_face_embedding","tessa_material_face_role_logits",
 }
 from compiler.rss_vnext.core.rss_vnext_material_joint_binding_v1 import (
     KEYS as MATERIAL_JOINT_BINDING_KEYS,validate_material_joint_binding_v1,
@@ -269,6 +269,10 @@ def _replay_material_topology(arrays:dict[str,np.ndarray],receipt:dict)->None:
     xyz=torch.as_tensor(arrays["tessa_candidate_rest_vertices"])
     edge=torch.as_tensor(arrays["tessa_material_edge_embedding"])
     face=torch.as_tensor(arrays["tessa_material_face_embedding"])
+    role=arrays["tessa_material_face_role_logits"]
+    vrole=arrays["tessa_candidate_presentation_role_logits"]
+    if role.shape!=(len(arrays["tessa_candidate_faces"]),vrole.shape[-1]) or not np.isfinite(role).all():
+        raise RuntimeError("MATERIAL_COMPILER_FACE_SLR_ADDRESS_DRIFT")
     h=arrays["tessa_candidate_mechanics_local_features"]
     if h.shape!=arrays["tessa_candidate_local_features"].shape or not np.isfinite(h).all():
         raise RuntimeError("MATERIAL_COMPILER_MECHANICS_CONTEXT_DRIFT")

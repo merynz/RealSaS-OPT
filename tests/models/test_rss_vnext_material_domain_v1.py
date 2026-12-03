@@ -684,3 +684,32 @@ def test_material_compiler_joint_binding_rejects_reorder_duplicate_and_pivot_dri
         validate_material_joint_binding_v1({},events,joint_count=3)
     with pytest.raises(RuntimeError,match="PROOF_EVENT_COUNT"):
         validate_material_joint_binding_v1(arrays,events[:-1],joint_count=3)
+
+
+def test_material_slr_independent_face_receipt_mask_and_gradient():
+    from models.rss_vnext.material_slr_face_v1 import (
+        native_material_slr_fields_v1,native_material_slr_loss_v1,material_slr_readout_v1,
+    )
+    net,teacher,seq,registry=_case()
+    w=teacher.source_face_witness
+    labels=torch.tensor([1,-1]);mask=torch.tensor([True,False])
+    registry["qualified:native_material_slr"]=native_material_slr_fields_v1(
+        net,w,labels,mask,manifest="e"*64,source_key="qualified")
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,
+        negative_budget=64,native_slr_fields=(labels,mask))
+    a=net.native_material_objective_v1(**kw)
+    g=torch.autograd.grad(a["terms"]["native_slr"],
+        (net.presentation_role_head[-1].weight,net.tessa.material_domain.surface_decode.weight))
+    assert all(torch.isfinite(q).all() and q.abs().sum()>0 for q in g)
+    changed=labels.clone();changed[0]=2
+    with pytest.raises(ValueError,match="MATERIAL_SLR_RECEIPT_DRIFT"):
+        net.native_material_objective_v1(**{**kw,"native_slr_fields":(changed,mask)})
+    # Adjacent faces with different features, shared vertex. Face probabilities
+    # remain distinct; per-vertex context is an area-weighted posterior.
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[-1.,0.,0.]]])
+    faces=torch.tensor([[0,1,2],[0,2,3]])
+    h=torch.tensor([[[0.,0.],[9.,0.],[0.,0.],[0.,9.]]])
+    face,vertex=material_slr_readout_v1(torch.nn.Identity(),xyz,h,faces)
+    assert face.argmax(-1).tolist()==[0,1]
+    assert torch.allclose(vertex[0,0].softmax(-1),face.softmax(-1).mean(0))

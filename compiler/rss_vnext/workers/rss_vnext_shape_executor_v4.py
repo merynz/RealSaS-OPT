@@ -308,6 +308,7 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         # rounded by archive serialization.
         tensors["tessa_material_edge_embedding"]=proof["edge_embedding"].to(
             torch.float64 if proof["edge_embedding"].dtype==torch.float64 else torch.float32)
+        tensors["tessa_material_face_role_logits"]=mesh.material_face_role_logits.float()
         tensors["tessa_material_face_embedding"]=proof["face_embedding"].to(
             torch.float64 if proof["face_embedding"].dtype==torch.float64 else torch.float32)
         receipt.update(tessa_material_max_candidates=proof["max_candidates"],

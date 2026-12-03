@@ -60,6 +60,7 @@ class RSSvNextStructuralMeshCandidate:
     # One TESSA-learned local structural metric on the SAME indexed surface.
     # This is a continuous student output, not ground-truth edge labels.
     tessa_metric_logits: Tensor | None = None
+    material_face_role_logits: Tensor | None = None  # exact face-addressed SLR
 
     def validate(self) -> None:
         xyz = self.rest_vertices_iris
@@ -77,6 +78,13 @@ class RSSvNextStructuralMeshCandidate:
             or not torch.isfinite(self.presentation_role_logits).all()
         ):
             raise ValueError("RSS_VNEXT_MESH_PRESENTATION_ROLES_NOT_BOUND")
+        if self.source_authority=="EXPLICIT_MATERIAL_DECODED_TOPOLOGY":
+            r=self.material_face_role_logits
+            if (r is None or r.shape!=(len(self.faces),self.presentation_role_logits.shape[-1])
+                or r.device!=xyz.device or not bool(torch.isfinite(r).all())):
+                raise ValueError("MATERIAL_FACE_SLR_ADDRESS_DRIFT")
+        elif self.material_face_role_logits is not None:
+            raise ValueError("MATERIAL_FACE_SLR_FOREIGN_DOMAIN")
         if self.local_features.shape[:2] != (1, v) or self.normals.shape != (1, v, 3):
             raise ValueError("RSS_VNEXT_MESH_FEATURE_IDENTITY")
         if self.vertex_component_ids.shape != (v,) or self.face_component_ids.shape != (self.faces.shape[0],):

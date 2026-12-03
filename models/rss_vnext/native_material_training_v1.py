@@ -262,9 +262,11 @@ def _surface_context(model,out,faces):
     xyz,h=out.xyz,out.surface_h
     normal=_normals_indexed(xyz.float(),faces).to(h.dtype)
     ids=_component_ids(faces,xyz.shape[1])
+    from .material_slr_face_v1 import material_slr_readout_v1
+    _,vertex_roles=material_slr_readout_v1(model.presentation_role_head,xyz,h,faces)
     context=model.surface_mechanics_context.forward_indexed(
         h=h,xyz=xyz,faces=faces,normals=normal,
-        roles=model.presentation_role_head(h),regions=model.semantic(h),
+        roles=vertex_roles,regions=model.semantic(h),
         afford=model.affordance(h),vertex_component_ids=ids,face_component_ids=ids[faces[:,0]])
     return context,normal,ids
 
@@ -425,6 +427,7 @@ class NativeMaterialWeightsV1:
     aux_joint_owner:float=1.
     aux_part_category:float=1.
     joint_binding:float=1.
+    native_slr:float=1.
 
     def validate(self):
         import math
@@ -435,7 +438,7 @@ class NativeMaterialWeightsV1:
 
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
-        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None):
+        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,native_slr_fields=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -446,6 +449,14 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     out=codec.decode(z)
     w=teacher.source_face_witness
     terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
+    if native_slr_fields is not None:
+        from .material_slr_face_v1 import material_slr_readout_v1,native_material_slr_loss_v1
+        labels,mask=native_slr_fields
+        face_logits,_=material_slr_readout_v1(model.presentation_role_head,out.xyz,out.surface_h,w.faces)
+        terms["native_slr"]=native_material_slr_loss_v1(model,
+            witness=source_teacher.source_face_witness,face_logits=face_logits,
+            labels=labels,mask=mask,registry=registry,manifest=manifest,
+            source_key=source_teacher.source_qualification_key)
     semantic_context=_material_semantic_context(model,out,w.faces)
     alignment=_material_body_alignment(model,out,w.faces)
     memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -682,7 +693,7 @@ def configure_material_stage_v1(model,stage):
         p.requires_grad_(False);p.grad=None
     domain=model.tessa.material_domain
     if stage==NATIVE_STAGE:
-        for m in (domain,model.axis,model.mira,model.surface_mechanics_context):
+        for m in (domain,model.axis,model.mira,model.surface_mechanics_context,model.presentation_role_head):
             m.train();m.requires_grad_(True)
         for m in (model.humanoid_semantic_auxiliary,model.humanoid_body_aligner,
                   model.body_aligned_xyz_to_control,model.humanoid_auxiliary_joint_owner):
@@ -707,7 +718,7 @@ class NativeMaterialTrainerV1:
         expected_prefixes={
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
-            NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
+            NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.","presentation_role_head.",
                           "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
                           "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner."),
         }[stage]
@@ -748,6 +759,8 @@ def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,n
     from .material_domain_v1 import MATERIAL_MESH_AUTHORITY_V1
     local=model.iris.query(state.scene_triplanes,out.xyz)
     h=local["H"]
+    from .material_slr_face_v1 import material_slr_readout_v1
+    face_roles,vertex_roles=material_slr_readout_v1(model.presentation_role_head,out.xyz,out.surface_h,faces)
     geometry={**local,"unsigned_distance":F.softplus(model.udf(h)).squeeze(-1),
               "sign_logit":model.sign_logit(h).squeeze(-1)}
     mesh=RSSvNextStructuralMeshCandidate(topology_token_ids=(),
@@ -756,7 +769,7 @@ def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,n
         vertex_component_ids=components,face_component_ids=components[faces[:,0]],
         local_features=h,normals=normals,geometry=geometry,
         semantic_logits=model.semantic(h)+model.semantic_structure.assign(h,state.region_slot_features),
-        presentation_role_logits=model.presentation_role_head(h),
+        presentation_role_logits=vertex_roles,material_face_role_logits=face_roles,
         presentation_role_schema_id=model.cfg.semantic_role_schema_id,
         affordance_logits=model.affordance(h),graphics_logits=model.graphics(h),
         static_quality_logits=model.deformation_quality(h),

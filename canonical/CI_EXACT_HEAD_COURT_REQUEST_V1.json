@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr760-reference-extraction-1",
+  "request_id": "rss-vnext-pr760-reference-extraction-2-native-source-seal-reconcile",
   "pr_number": 760,
-  "purpose": "Full exact-head CPU/native court for independently mergeable six-commit reference extraction prefix of PR759; no A/B migration, deployment, training admission or product authority.",
+  "purpose": "Full exact-head extraction regression and existing main native source inventory seal V23 reconciliation. CPU/native checks only; no deployment, training admission or product authority.",
   "admission_granted": false
 }

@@ -832,7 +832,8 @@
       "output": "Camera-aware generated image features; original camera-free source bank",
       "losses": "SLRM renderer and all downstream experts via single H(x)",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
-      "connection": "Generated virtual view cameras are never original measured cameras"
+      "connection": "Generated virtual view cameras are never original measured cameras",
+      "single_source_memory_contract": {"product_original_observations":1,"source_pixels":"[B,1,4,H,W]; camera and pose unknown","generated_views":"6, distinct virtual cameras; not originals","owner":"Existing camera-free view bank + same shared decoder, no duplicated image or back slot token","factory":"C receipts bind original_source_rgba_sha256, exact observation count, native A/B task pair, pose program and generated RGB/normal/camera bytes. Old generated-only C batches HOLD; calibrated two-view ray teacher remains distinct diagnostic.","open_problem":"Reference generated-only versus direct arbitrary-pose source-memory conditioning: quantify canonical pose fidelity and attachment preservation; not a proof of reference equivalence.","real_corpus_verified":false,"gpu_verified":false}
     },
     {
       "module": "iris.scene",

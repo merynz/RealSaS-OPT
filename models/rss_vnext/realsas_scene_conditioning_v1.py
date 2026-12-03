@@ -10,11 +10,13 @@ diffusion model. This module instead handles:
 The common IRIS 3D triplane and existing geometry/Graphics/semantic heads
 are reused, not duplicated. An input produced by diffusion is a hypothesis.
 
-This is not yet product capability for arbitrary real one-image uploads:
-source pose/camera normalization, 3D quality and training remain separate.
+Six generated views require actual original-source memory of the declared
+count. Raw CAS dispatch and exact task release qualification are separate.
 """
 
 from dataclasses import dataclass
+from hashlib import sha256
+import json
 from typing import Any
 import torch
 from torch import Tensor
@@ -24,6 +26,7 @@ CANONICAL_REFERENCE="REALSAS_SINGLE_CANONICAL_REFERENCE_PREDICTION"
 SIX_VIEW_PRIOR="REALSAS_SIX_PREDICTED_RGB_VIEWS"
 ONE_MEASURED_SOURCE="REALSAS_SINGLE_MEASURED_SOURCE_CAMERA"
 _SIX_AZIMUTH=(-90,-45,0,45,90,180)
+NATIVE_SINGLE_GENERATION_ABI="RealSaS.RSSvNext.NativeSingleReferenceConstruction.v1"
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,19 @@ class RealSaSSceneConditioningV1:
 
 def _hash(value: str) -> bool:
     return type(value) is str and len(value)==64 and all(x in "0123456789abcdef" for x in value)
+
+
+def native_single_generation_binding_v1(*,stage_a_checkpoint_sha256:str,
+        stage_b_checkpoint_sha256:str,source_binding_sha256:str,pose_program_sha256:str)->str:
+    """Exact native task pair + canonical pose program, not a source proof."""
+    fields=dict(schema=NATIVE_SINGLE_GENERATION_ABI,original_observation_count=1,
+        stage_a_checkpoint_sha256=stage_a_checkpoint_sha256,
+        stage_b_checkpoint_sha256=stage_b_checkpoint_sha256,
+        source_binding_sha256=source_binding_sha256,pose_program_sha256=pose_program_sha256)
+    if (not all(_hash(v) for k,v in fields.items() if k.endswith("_sha256"))
+        or stage_a_checkpoint_sha256==stage_b_checkpoint_sha256):
+        raise ValueError("RSS_VNEXT_NATIVE_SINGLE_GENERATION_BINDING_DOMAIN")
+    return sha256(json.dumps(fields,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
 def encode_realsas_conditioning_into_shared_H_v1(
@@ -152,8 +168,7 @@ def encode_realsas_conditioning_into_shared_H_v1(
     source_fields = (original_source_tokens, original_source_xy)
     source_supplied = any(value is not None for value in source_fields)
     source_required = (
-        v == 6 and original_observed_view_count == 2
-        and conditioning_authority == SIX_VIEW_PRIOR
+        v == 6 and conditioning_authority == SIX_VIEW_PRIOR
     )
     if (
         source_supplied != source_required
@@ -163,7 +178,7 @@ def encode_realsas_conditioning_into_shared_H_v1(
     if source_required:
         if (
             original_source_tokens.ndim != 4
-            or original_source_tokens.shape[:2] != (b, 2)
+            or original_source_tokens.shape[:2] != (b, original_observed_view_count)
             or original_source_tokens.shape[-1] != model.cfg.iris.image_token_dim
             or original_source_xy.shape != (*original_source_tokens.shape[:3], 2)
             or any(value.device != tokens.device for value in source_fields)

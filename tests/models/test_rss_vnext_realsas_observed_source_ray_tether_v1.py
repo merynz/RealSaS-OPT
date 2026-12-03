@@ -391,7 +391,7 @@ def test_product_two_originals_hard_fail_when_missing_or_byte_modified():
         "original_source_rgba_sha256":_digest(originals),
     }
     trainer = _trainer(net,receipt)
-    with pytest.raises(ValueError,match="TWO_CAMERA_FREE_SOURCE_PIXELS_REQUIRED"):
+    with pytest.raises(ValueError,match="CAMERA_FREE_SOURCE_PIXELS_REQUIRED"):
         trainer.objective(replace(batch,original_source_rgba=None))
     tampered=originals.clone()
     tampered[0,1,0,0,0]+=.02

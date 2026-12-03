@@ -34,9 +34,7 @@ from .product_seeded_phase_ownership_v1 import (
     PREFIXES_GEOMETRY, PREFIXES_SEMANTIC_GRAPHICS,
 )
 from .realsas_joint_slrm_render_v1 import STAGE_1, STAGE_2, STAGE_3
-from .realsas_sdxl_mvadapter_construction_v2 import (
-    two_stage_sdxl_mv_binding_v2,
-)
+from .realsas_scene_conditioning_v1 import native_single_generation_binding_v1
 from .realsas_slrm_training_driver_v1 import (
     REALSAS_SIX_VIEW_TRAINING_PROFILE,
     RealSaSSLRMBatchV1, RealSaSSLRMTrainerV1,
@@ -143,8 +141,8 @@ class _ProvenanceBoundSLRMTrainerV1:
             raise RuntimeError("RSS_VNEXT_PILOT_SLRM_UNSCHEDULED_STEP")
         if (
             type(batch) is not RealSaSSLRMBatchV1
-            or batch.original_observed_view_count != 2
-            or batch.generating_checkpoint_sha256 != two_stage_sdxl_mv_binding_v2(
+            or batch.original_observed_view_count != 1
+            or batch.generating_checkpoint_sha256 != native_single_generation_binding_v1(
                 stage_a_checkpoint_sha256=self.a_checkpoint_sha256,
                 stage_b_checkpoint_sha256=self.b_checkpoint_sha256,
                 source_binding_sha256=batch.source_binding_sha256,

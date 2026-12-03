@@ -66,6 +66,7 @@ def _batch(stage=STAGE_1,view_count=1):
         stage=stage,
     )
     auth=CANONICAL_REFERENCE if view_count==1 else SIX_VIEW_PRIOR
+    original=torch.rand((b,1,4,16,16)) if view_count==6 else None
     batch=RealSaSSLRMBatchV1(
         conditioning_rgba=views,conditioning_cameras=cams,
         conditioning_authority=auth,source_binding_sha256="b"*64,
@@ -75,6 +76,7 @@ def _batch(stage=STAGE_1,view_count=1):
         ray_directions=direc,keep_roles=keep,
         source_3d_render_target=gt,admitted_3d_render_key="admitted",
         conditioning_normals=normals,
+        original_source_rgba=original,
     )
     receipt=dict(
         admission_status="QUALIFIED_SOURCE_3D_RENDER_MULTILAYER",
@@ -107,6 +109,8 @@ def _batch(stage=STAGE_1,view_count=1):
         source_rights_independently_admitted=True,
         role_visibility_from_source_3d=True,
     )
+    if original is not None:
+        receipt["original_source_rgba_sha256"]=_digest(original)
     return model,batch,receipt
 
 
@@ -282,6 +286,10 @@ def test_original_single_photo_yields_six_generated_slrm_inputs_even_stage1():
     net,batch,receipt=_batch(STAGE_1,6)
     assert batch.original_observed_view_count==1
     six=_trainer(net,receipt)
+    with pytest.raises(ValueError,match="CAMERA_FREE_SOURCE_PIXELS_REQUIRED"):
+        six.objective(replace(batch,original_source_rgba=None))
+    with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
+        six.objective(replace(batch,original_source_rgba=1-batch.original_source_rgba))
     assert six.input_profile==REALSAS_SIX_VIEW_TRAINING_PROFILE
     assert torch.isfinite(six.train_step(batch)["total"])
 

@@ -124,3 +124,45 @@ def test_old_checkpoint_config_cannot_silently_become_source_fused_model():
         _load_config(payload)
     with pytest.raises(ValueError, match="DIRECT_ORIGINAL_SOURCE_H_REQUIRED"):
         replace(cfg, original_source_direct_h_conditioning=False).validate()
+
+
+def test_single_source_direct_h_has_one_real_slot_and_no_back_padding():
+    net, originals, generated, normals, cameras = _case()
+    single=originals[:,:1].detach().clone().requires_grad_()
+    state=_scene(net,single,generated,normals,cameras)
+    assert state.source_view_authority==("SOURCE_OBSERVED_UNCALIBRATED_0",)
+    assert state.observed_rgba.shape[:2]==(1,1)
+    assert state.observed_image_tokens.shape[:2]==(1,1)
+    assert state.source_semantic_patch_logits.shape[:2]==(1,1)
+    assert state.camera_features is None and state.generated_view_count==6
+    objective=state.local_features.square().mean()+state.graphics_logits.square().mean()
+    pixels,slots=torch.autograd.grad(objective,(single,net.iris.view_bank.original_view_slot_embedding.weight))
+    assert pixels.abs().sum()>0 and slots[0].abs().sum()>0
+    assert torch.count_nonzero(slots[1])==0
+    other=_scene(net,1-single.detach(),generated,normals,cameras)
+    assert not torch.allclose(state.scene_triplanes,other.scene_triplanes,atol=1e-7,rtol=0)
+
+
+def test_generated_six_with_one_source_rejects_absent_or_duplicated_memory():
+    net, originals, generated, normals, cameras=_case()
+    kw=dict(conditioning_rgba=generated,conditioning_cameras=cameras,conditioning_normals=normals,
+            source_binding_sha256="b"*64,original_observed_view_count=1,
+            conditioning_authority=SIX_VIEW_PRIOR,generating_checkpoint_sha256="a"*64)
+    with pytest.raises(ValueError,match="ORIGINAL_SOURCE_MEMORY_REQUIRED"):
+        encode_realsas_conditioning_into_shared_H_v1(net,**kw)
+    _,xy,early=net._observed_pixel_tokens_without_camera(originals)
+    with pytest.raises(ValueError,match="ORIGINAL_SOURCE_MEMORY_DOMAIN"):
+        encode_realsas_conditioning_into_shared_H_v1(net,**kw,
+            original_source_tokens=early.conditioned_image_tokens,original_source_xy=xy)
+
+
+def test_native_single_generation_binding_retires_paired_checkpoint_identity():
+    from models.rss_vnext.realsas_scene_conditioning_v1 import native_single_generation_binding_v1
+    from models.rss_vnext.realsas_sdxl_mvadapter_construction_v2 import two_stage_sdxl_mv_binding_v2
+    kw=dict(stage_a_checkpoint_sha256="a"*64,stage_b_checkpoint_sha256="b"*64,
+            source_binding_sha256="c"*64,pose_program_sha256="d"*64)
+    pin=native_single_generation_binding_v1(**kw)
+    assert pin!=two_stage_sdxl_mv_binding_v2(**kw)
+    assert pin!=native_single_generation_binding_v1(**{**kw,"pose_program_sha256":"e"*64})
+    with pytest.raises(ValueError,match="GENERATION_BINDING_DOMAIN"):
+        native_single_generation_binding_v1(**{**kw,"stage_b_checkpoint_sha256":"a"*64})

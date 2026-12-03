@@ -931,20 +931,25 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         return torch.stack((xx, yy, zz), dim=-1).reshape(1, -1, 3)
 
     def _observed_pixel_tokens_without_camera(self, rgba: Tensor):
-        """Encode only original pixels, with no unmeasured camera features."""
-        if rgba.ndim != 5 or rgba.shape[1] != 2 or rgba.shape[2] != 4:
-            raise ValueError("RSS_VNEXT_ONLY_TWO_SOURCE_RGBA_VIEWS")
+        """Encode actual original pixels, without inferred camera or pose."""
+        if rgba.ndim != 5 or rgba.shape[1] not in (1,2) or rgba.shape[2] != 4:
+            raise ValueError("RSS_VNEXT_ORIGINAL_RGBA_VIEW_COUNT")
         if not torch.is_floating_point(rgba) or not bool(torch.isfinite(rgba).all()):
             raise ValueError("RSS_VNEXT_SOURCE_RGBA_NUMERIC")
         if bool((rgba < 0).any() or (rgba > 1).any()):
             raise ValueError("RSS_VNEXT_SOURCE_RGBA_RANGE")
-        tokens, token_xy = self.vision(rgba)
-        b = rgba.shape[0]
-        if tokens.ndim != 4 or tokens.shape[:2] != (b, 2) or tokens.shape[-1] != self.cfg.iris.image_token_dim:
+        b,v = rgba.shape[:2]
+        # One actual observation; do not duplicate it to fit a pair ABI.
+        tokens, token_xy = (self.vision.forward_variable_views(rgba)
+                            if v==1 else self.vision(rgba))
+        if tokens.ndim != 4 or tokens.shape[:2] != (b, v) or tokens.shape[-1] != self.cfg.iris.image_token_dim:
             raise ValueError("RSS_VNEXT_VISION_TOKEN_CONTRACT")
         if token_xy.shape != (*tokens.shape[:3], 2):
             raise ValueError("RSS_VNEXT_VISION_XY_CONTRACT")
-        return tokens, token_xy, self.early_semantics(tokens)
+        early=(self.early_semantics.forward_variable_views(tokens) if v==1 else self.early_semantics(tokens))
+        if v==1:
+            early.authority="SINGLE_ORIGINAL_SOURCE_SEMANTIC_PREDICTION"
+        return tokens, token_xy, early
 
     def _original_source_tokens(self, rgba: Tensor, camera_features: Tensor):
         if rgba.ndim != 5 or rgba.shape[1] != 2 or rgba.shape[2] != 4:
@@ -1000,7 +1005,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             source_view_authority=(
                 ("SOURCE_OBSERVED_FRONT", "SOURCE_OBSERVED_BACK")
                 if camera_features is not None else
-                ("SOURCE_OBSERVED_UNCALIBRATED_0", "SOURCE_OBSERVED_UNCALIBRATED_1")
+                tuple(f"SOURCE_OBSERVED_UNCALIBRATED_{i}" for i in range(rgba.shape[1]))
             ),
             source_camera_authority=(
                 "ADMITTED_SOURCE_CAMERA_13D" if camera_features is not None
@@ -1087,7 +1092,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             conditioning_cameras=generated_cameras,
             conditioning_normals=generated_normals,
             source_binding_sha256=source_binding_sha256,
-            original_observed_view_count=2,
+            original_observed_view_count=observed_rgba.shape[1],
             conditioning_authority=SIX_VIEW_PRIOR,
             generating_checkpoint_sha256=generation_checkpoint_sha256,
             # Source pixels reach the SAME trainable H(x) as generated views.

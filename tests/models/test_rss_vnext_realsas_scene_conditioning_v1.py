@@ -45,8 +45,13 @@ def test_srlm_single_and_six_view_reuse_same_iris_H_graphics_semantic_weights(vi
     net=model()
     images=torch.rand((1,views,4,16,16))
     cams=camera_bank(views)
+    source_memory={}
+    if views==6:
+        _,xy,early=net._observed_pixel_tokens_without_camera(torch.rand((1,1,4,16,16)))
+        source_memory=dict(original_source_tokens=early.conditioned_image_tokens,original_source_xy=xy)
     result=encode_realsas_conditioning_into_shared_H_v1(
         net,conditioning_rgba=images,conditioning_cameras=cams,
+        **source_memory,
         source_binding_sha256="a"*64,original_observed_view_count=1,
         conditioning_authority=auth,generating_checkpoint_sha256="b"*64,
     )

@@ -46,15 +46,15 @@ class CameraAwareViewBankVNextV1(nn.Module):
     def forward_uncalibrated_original(
         self, image_tokens: torch.Tensor, token_xy: torch.Tensor,
     ) -> torch.Tensor:
-        """Camera-free FRONT/BACK evidence for the SAME triplane decoder.
+        """One actual source observation, or two independently observed diagnostic views.
 
-        The role embeddings encode which *source slot* supplied a pixel;
-        they do not make claims about a camera extrinsic or depth ray.
+        The same view bank and decoder are used. A source slot is not a
+        camera or a canonical pose. A single source never allocates slot 1.
         """
-        if image_tokens.ndim != 4 or image_tokens.shape[1] != 2:
-            raise ValueError("IRIS_VNEXT_ORIGINAL_SOURCE_TWO_VIEWS_REQUIRED")
+        if image_tokens.ndim != 4 or image_tokens.shape[1] not in (1,2):
+            raise ValueError("IRIS_VNEXT_ORIGINAL_SOURCE_VIEW_COUNT")
         b, v, t, c = image_tokens.shape
-        if c != self.cfg.image_token_dim or t < 1 or token_xy.shape != (b, 2, t, 2):
+        if c != self.cfg.image_token_dim or t < 1 or token_xy.shape != (b, v, t, 2):
             raise ValueError("IRIS_VNEXT_ORIGINAL_SOURCE_TOKEN_DOMAIN")
         if (
             not bool(torch.isfinite(image_tokens).all())
@@ -62,7 +62,7 @@ class CameraAwareViewBankVNextV1(nn.Module):
         ):
             raise ValueError("IRIS_VNEXT_ORIGINAL_SOURCE_TOKEN_NUMERIC")
         slots = self.original_view_slot_embedding(
-            torch.arange(2, device=image_tokens.device)
+            torch.arange(v, device=image_tokens.device)
         )[None, :, None, :]
         z = (
             self.image_projection(image_tokens)
@@ -234,7 +234,7 @@ class IRISVNextSceneCoreV1(nn.Module):
         """One decoder / one H, not an unrelated source-only scene.
 
         Generated conditioning has virtual calibrated cameras. Original
-        FRONT/BACK source tokens have NO supplied camera, and therefore
+        source tokens have NO supplied camera in this bank, and therefore
         cannot use the camera-projected input bank.
         """
         predicted = self.view_bank(

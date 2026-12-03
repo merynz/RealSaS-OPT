@@ -392,7 +392,7 @@ class RSSvNextSceneState:
     region_relation_tokens: torch.Tensor  # outgoing+incoming graph context per region
     region_relation_logits: torch.Tensor
     region_relation_valid_mask: torch.Tensor
-    source_view_authority: tuple[str, str] = ("SOURCE_OBSERVED_FRONT", "SOURCE_OBSERVED_BACK")
+    source_view_authority: tuple[str, ...] = ("SOURCE_OBSERVED_FRONT", "SOURCE_OBSERVED_BACK")
     source_camera_authority: str = "ADMITTED_SOURCE_CAMERA_13D"
     aux_view_authority: str = "LEARNED_PREDICTED_ONLY"
     scene_conditioning_authority: str = "DIRECT_OBSERVED_TWO_VIEWS"

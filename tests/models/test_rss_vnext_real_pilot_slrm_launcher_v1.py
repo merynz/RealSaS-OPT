@@ -20,9 +20,7 @@ from models.rss_vnext.product_real_pilot_execution_v1 import (
 from models.rss_vnext.product_real_pilot_cohort_v1 import (
     RealPilotCohortReceiptV1, SCHEMA as COHORT_SCHEMA,
 )
-from models.rss_vnext.realsas_sdxl_mvadapter_construction_v2 import (
-    two_stage_sdxl_mv_binding_v2,
-)
+from models.rss_vnext.realsas_scene_conditioning_v1 import native_single_generation_binding_v1
 from models.rss_vnext.realsas_joint_slrm_render_v1 import (
     STAGE_1, STAGE_2, STAGE_3,
 )
@@ -38,7 +36,7 @@ POSE_SHA = "d" * 64
 
 
 def generation_pin(source_sha="c" * 64):
-    return two_stage_sdxl_mv_binding_v2(
+    return native_single_generation_binding_v1(
         stage_a_checkpoint_sha256=A_SHA,
         stage_b_checkpoint_sha256=B_SHA,
         source_binding_sha256=source_sha,
@@ -118,8 +116,9 @@ def _batch(stage, b_hash):
         conditioning_cameras=torch.empty(1, 6, 13),
         conditioning_authority="SIX_VIEW_PRIOR",
         source_binding_sha256="c" * 64,
-        original_observed_view_count=2,
+        original_observed_view_count=1,
         generating_checkpoint_sha256=b_hash,
+        original_source_rgba=torch.empty(1,1,4,8,8),
         ray_xyz=torch.empty(1, 2, 2, 3),
         ray_deltas=torch.empty(1, 2, 2),
         ray_depths=torch.empty(1, 2, 2),

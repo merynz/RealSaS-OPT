@@ -88,7 +88,7 @@ class RealSaSSLRMBatchV1:
     keep_roles: Tensor          # [B,R,K]
     source_3d_render_target: RealSaSJointTargetV1
     admitted_3d_render_key: str
-    # The two real user/source images condition H(x) WITHOUT calibrated
+    # Actual original user/source images condition H(x) WITHOUT calibrated
     # cameras. This is independent of the optional camera-qualified ray teacher.
     original_source_rgba: Tensor | None = None
     stage3_flexicubes_extractor: object | None = None
@@ -246,7 +246,8 @@ class RealSaSSLRMTrainerV1:
              "stage3_device":self.stage3_raster_device_type,
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
-             "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1},
+             "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
+             "source_memory_contract":"EXACT_OBSERVATION_COUNT_CAMERA_FREE_V1"},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -274,20 +275,18 @@ class RealSaSSLRMTrainerV1:
             ))
         ):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_SIX_VIEW_BASELINE_VS_ONE_VIEW_ABLATION")
-        # Independently admitted 3D renders are supervision; ORIGINAL two
+        # Independently admitted 3D renders are supervision; ORIGINAL
         # images are camera-free conditioning, and never require a 3D ray
         # calibration receipt. This separation is required for product input.
         original_rgba = batch.original_source_rgba
-        paired_source = (
-            self.input_profile == REALSAS_SIX_VIEW_TRAINING_PROFILE
-            and batch.original_observed_view_count == 2
-        )
-        if paired_source:
+        generated_source = self.input_profile == REALSAS_SIX_VIEW_TRAINING_PROFILE
+        if generated_source:
             if (
                 not isinstance(original_rgba, Tensor)
                 or original_rgba.ndim != 5
                 or original_rgba.shape[0] != batch.conditioning_rgba.shape[0]
-                or original_rgba.shape[1:3] != (2, 4)
+                or batch.original_observed_view_count not in (1,2)
+                or original_rgba.shape[1:3] != (batch.original_observed_view_count, 4)
                 or original_rgba.dtype != batch.conditioning_rgba.dtype
                 or original_rgba.device != batch.conditioning_rgba.device
                 or min(original_rgba.shape[-2:]) < 8
@@ -295,10 +294,10 @@ class RealSaSSLRMTrainerV1:
                 or not bool(torch.isfinite(original_rgba).all())
                 or bool(((original_rgba < 0) | (original_rgba > 1)).any())
             ):
-                raise ValueError("RSS_VNEXT_SLRM_TWO_CAMERA_FREE_SOURCE_PIXELS_REQUIRED")
+                raise ValueError("RSS_VNEXT_SLRM_CAMERA_FREE_SOURCE_PIXELS_REQUIRED")
         elif original_rgba is not None:
             raise ValueError("RSS_VNEXT_SLRM_ORIGINAL_PIXEL_PROFILE_DRIFT")
-        if batch.original_observed_view_count == 2 and not paired_source:
+        if batch.original_observed_view_count == 2 and not generated_source:
             raise ValueError("RSS_VNEXT_SLRM_TWO_ORIGINALS_REQUIRE_SIX_VIEW_PROFILE")
         # Six generated RGB views without their normal-map partner are not
         # the joint RGB+normal construction prescribed for this product
@@ -347,7 +346,7 @@ class RealSaSSLRMTrainerV1:
             "original_source_binding_sha256":batch.source_binding_sha256,
             "original_observed_view_count":batch.original_observed_view_count,
             **({"original_source_rgba_sha256":_digest(original_rgba)}
-               if paired_source else {}),
+               if generated_source else {}),
             "conditioning_authority":batch.conditioning_authority,
             "conditioning_checkpoint_sha256":batch.generating_checkpoint_sha256,
             "conditioning_rgba_sha256":_digest(batch.conditioning_rgba),
@@ -485,7 +484,7 @@ class RealSaSSLRMTrainerV1:
         # A calibrated source-ray teacher may exist as an ADDITIONAL loss.
         # Its original pixels must match the camera-free source tokens byte
         # for byte, never a different pair with a valid camera receipt.
-        if paired_source and source is not None and not torch.equal(
+        if generated_source and source is not None and not torch.equal(
             original_rgba.detach(), source.original_linear_rgba.detach(),
         ):
             raise ValueError("RSS_VNEXT_SLRM_SOURCE_PIXEL_IDENTITY_DRIFT")
@@ -535,17 +534,16 @@ class RealSaSSLRMTrainerV1:
         if not self.model.training:
             raise RuntimeError("RSS_VNEXT_REALSAS_SLRM_REQUIRES_MODEL_TRAIN_MODE")
         self._verify_receipt(batch)
-        # Product-style paired-source S-LRM can no longer train a
+        # Product-style source-bound S-LRM can no longer train a
         # generated-only scene: the independently received original photos
         # are CAMERA-FREE scene-memory inputs alongside virtual-camera views.
         # Calibrated rays remain a SEPARATE source photometric teacher.
         original_tokens = original_xy = None
         if (
             batch.conditioning_authority == SIX_VIEW_PRIOR
-            and batch.original_observed_view_count == 2
         ):
             if batch.original_source_rgba is None:
-                raise ValueError("RSS_VNEXT_SLRM_TWO_ORIGINAL_PIXELS_REQUIRED_FOR_H")
+                raise ValueError("RSS_VNEXT_SLRM_ORIGINAL_PIXELS_REQUIRED_FOR_H")
             raw_source = batch.original_source_rgba.detach()
             _, original_xy, original_early = (
                 self.model._observed_pixel_tokens_without_camera(raw_source)

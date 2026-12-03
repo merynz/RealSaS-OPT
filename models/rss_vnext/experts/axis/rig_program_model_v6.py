@@ -562,6 +562,7 @@ class AXISRigProgramModelV6(nn.Module):
         body_role_count: int = 0,
         dynamic_body_role_parents: tuple[int,...] | None = None,
         required_joint_count: int | None = None,
+        material_joint_selector=None,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
@@ -570,6 +571,9 @@ class AXISRigProgramModelV6(nn.Module):
             type(required_joint_count) is not int
             or not 1<=required_joint_count<=self.config.max_pointer_entities):
             raise ValueError("AXIS_V6_REQUIRED_JOINT_COUNT_DOMAIN")
+        if material_joint_selector is not None and (not callable(material_joint_selector)
+            or required_joint_count is None or aligned_body_joint_xyz is not None):
+            raise ValueError("AXIS_V6_MATERIAL_JOINT_SELECTOR_POLICY")
         if tokens_per_joint < 1:
             raise ValueError("AXIS_V6_TOKENS_PER_JOINT_INVALID")
         if type(emit_mechanical_parts) is not bool:
@@ -707,6 +711,13 @@ class AXISRigProgramModelV6(nn.Module):
             if kind in (RigTokenKindV6.JOINT, RigTokenKindV6.CONTROL, RigTokenKindV6.ANCHOR):
                 coord = tuple(int(v) for v in torch.argmax(last["coord_logits"], dim=-1).tolist())  # type: ignore[assignment]
             if kind == RigTokenKindV6.JOINT:
+                if material_joint_selector is not None:
+                    # Actor-local predicted pivot selected BEFORE this event
+                    # is appended; the KV cache consumes the bound event.
+                    coord=material_joint_selector(out["hidden"][:,-1:],state.joint_count)
+                    if (type(coord) is not tuple or len(coord)!=3 or any(
+                        type(v) is not int or not 0<=v<self.config.coord_bins for v in coord)):
+                        raise ValueError("AXIS_V6_MATERIAL_JOINT_SELECTOR_COORD")
                 if required_body_joints and state.joint_count<required_body_joints:
                     assert aligned_body_joint_xyz is not None
                     assert body_template_parents is not None

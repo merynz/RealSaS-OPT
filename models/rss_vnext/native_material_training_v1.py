@@ -279,6 +279,62 @@ def _skin(model,out,faces,sequence,control,*,emitted=False):
     return skin,dense,normal,ids,context,joints,valid
 
 
+def _material_native_joint_binding(model,out,sequence,control):
+    """Native AE order is supervision only; keys have no ordinal embeddings."""
+    domain=model.tessa.material_domain
+    jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+    j=out.articulation_h.shape[1]
+    if len(jp)!=j or bool((jp==0).any()):
+        raise ValueError("MATERIAL_JOINT_BINDING_NATIVE_COUNT")
+    hidden=control["hidden"][:,jp-1]
+    addresses=torch.arange(j,device=hidden.device)
+    score=domain.joint_binding_logits(out,hidden)[0]
+    # Causal remaining-address CE. The final choice is forced, not a
+    # second learnable slot. Native order can be permuted with its targets.
+    available=addresses[None,:]>=addresses[:,None]
+    loss=F.cross_entropy(score.masked_fill(~available,float("-inf")),addresses)
+    return loss,domain.joint_binding_features(out,hidden,addresses)
+
+
+class MaterialJointSelectorV1:
+    """No source/teacher data: select a unique unused generated latent row."""
+    def __init__(self,domain,out,cfg):
+        xyz=out.articulation_xyz
+        if (xyz is None or xyz.shape!=(*out.articulation_h.shape[:2],3)
+            or not bool(torch.isfinite(xyz).all()) or bool((xyz<cfg.coord_min).any())
+            or bool((xyz>cfg.coord_max).any())):
+            raise ValueError("MATERIAL_ARTICULATION_PIVOT_DOMAIN_HOLD")
+        self.domain,self.out,self.cfg=domain,out,cfg
+        self.bins=torch.round((xyz[0].float()-cfg.coord_min)/
+            (cfg.coord_max-cfg.coord_min)*(cfg.coord_bins-1)).long()
+        self.used=torch.zeros(len(self.bins),device=xyz.device,dtype=torch.bool)
+        self.addresses=[]
+
+    def __call__(self,hidden,joint_index):
+        if joint_index!=len(self.addresses) or bool(self.used.all()):
+            raise ValueError("MATERIAL_JOINT_BINDING_CAUSAL_ORDER_HOLD")
+        scores=self.domain.joint_binding_logits(self.out,hidden)[0,0]
+        if not bool(torch.isfinite(scores).all()):
+            raise ValueError("MATERIAL_JOINT_BINDING_NONFINITE_HOLD")
+        scores=scores.masked_fill(self.used,float("-inf"))
+        best=scores.max()
+        if int((scores==best).sum())!=1:
+            raise ValueError("MATERIAL_JOINT_BINDING_AMBIGUOUS_HOLD")
+        addr=int(scores.argmax())
+        self.used[addr]=True
+        self.addresses.append(addr)
+        return tuple(int(v) for v in self.bins[addr].tolist())
+
+    def finish(self,sequence,control):
+        if not bool(self.used.all()):
+            raise ValueError("MATERIAL_JOINT_BINDING_INCOMPLETE_HOLD")
+        jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+        order=torch.tensor(self.addresses,device=self.used.device,dtype=torch.long)
+        if not torch.equal(sequence.coord_indices[0,jp],self.bins[order]):
+            raise RuntimeError("MATERIAL_JOINT_BINDING_EMITTED_PIVOT_DRIFT")
+        return order,self.domain.joint_binding_features(self.out,control["hidden"][:,jp-1],order)
+
+
 def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents):
     """Fit THIS MIRA's hard-valued FSQ on native material addresses.
 
@@ -297,7 +353,7 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parent
     joint_pos=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
     if bool((joint_pos==0).any()):
         raise ValueError("MATERIAL_NATIVE_CAUSAL_JOINT_ADDRESS")
-    joints=control["hidden"][:,joint_pos-1]
+    binding_loss,joints=_material_native_joint_binding(model,out,sequence,control)
     gt=teacher.native_skin.detach()
     # Preserve ALL native influences, or HOLD before an unsupported fit.
     k=int((gt>0).sum(-1).max())
@@ -322,7 +378,8 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parent
     skin=sparse_skin_support_v1(dense,max_influences=model.cfg.skin_max_influences,
                                straight_through=model.mira.training and torch.is_grad_enabled())
     return dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
-                joints=joints,context=context,normals=normal,groups=groups)
+                joints=joints,context=context,normals=normal,groups=groups,
+                joint_binding_loss=binding_loss)
 
 
 def _material_influence_loss(w,pred,target):
@@ -367,6 +424,7 @@ class NativeMaterialWeightsV1:
     body_alignment:float=1.
     aux_joint_owner:float=1.
     aux_part_category:float=1.
+    joint_binding:float=1.
 
     def validate(self):
         import math
@@ -425,6 +483,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents)
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
+    terms["joint_binding"]=fsq["joint_binding_loss"]
     gt=teacher.native_skin.detach().float()
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
@@ -726,19 +785,22 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:
         raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
+    selector=MaterialJointSelectorV1(domain,out,model.axis.config)
     events=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
         allowed_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
         emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
         body_role_count=roles if dynamic else 0,
         dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
-        required_joint_count=z.articulation.shape[1])
+        required_joint_count=z.articulation.shape[1],material_joint_selector=selector)
     seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
     # A decoded skeleton cannot silently use a different set cardinality.
     # Count-constrained causal generation is a later hard-decoder gate.
     if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
         raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
     control=model.axis(memory,seq)
-    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
+    joint_addresses,joints=selector.finish(seq,control)
+    context,normals,components=_surface_context(model,out,faces)
+    valid=torch.ones(joints.shape[:2],device=joints.device,dtype=torch.bool)
     from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
     from .material_domain_v1 import MATERIAL_MESH_ABI_V1
     code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)].reshape(
@@ -747,8 +809,9 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     hard=model.mira.decode_discrete_skin_v1(context,out.xyz,joints,code_ids,
         vertex_normals=normals,joint_group_ids=axis_joint_group_ids_v1(seq)[None],faces=faces,
         joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
-    if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
-        raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
+    # MIRA's same deployed hard decoder receives the fused causal and
+    # bound latent features. Compiler replays these exact serialized rows.
+    skin=hard
     mesh=build_material_mesh_candidate_v1(model,state,out,faces,mechanics_context=context,
         normals=normals,components=components)
     # Preserve the legacy API fields for exact diagnostic callers, and
@@ -771,4 +834,5 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         body_alignment_proposal=alignment,
         auxiliary_joint_category_proposal=_material_auxiliary_ownership(model,control,seq,semantic_context),
         rig_sequence=seq,skin=skin,latent=z,
+        material_joint_addresses=joint_addresses,material_articulation_xyz=out.articulation_xyz,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)

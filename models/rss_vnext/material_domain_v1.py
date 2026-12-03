@@ -35,6 +35,7 @@ class MaterialDecodeV1:
     edge_embedding: Tensor
     face_embedding: Tensor
     surface_memory: Tensor
+    articulation_xyz: Tensor | None = None  # actor-local pivot state, no joint ordinal
 
 
 def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
@@ -270,7 +271,8 @@ class MaterialJointFlowV1(nn.Module):
 class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
-                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap):
+                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,
+                 axis_hidden_width=None):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -289,6 +291,10 @@ class MaterialDomainV1(nn.Module):
         self.articulation_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
         self.surface_decode=nn.Linear(self.latent,width)
         self.articulation_decode=nn.Linear(self.latent,width)
+        axis_hidden_width=axis_width if axis_hidden_width is None else axis_hidden_width
+        self.joint_binding_query=nn.Linear(axis_hidden_width,width,bias=False)
+        self.joint_binding_key=nn.Linear(width,width,bias=False)
+        self.joint_binding_value=nn.Linear(width,axis_hidden_width,bias=False)
         self.decode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
         self.xyz_delta=nn.Linear(width,3)
         nn.init.zeros_(self.xyz_delta.weight);nn.init.zeros_(self.xyz_delta.bias)
@@ -358,7 +364,24 @@ class MaterialDomainV1(nn.Module):
         relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
         mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
         return MaterialDecodeV1(xyz,sh,ah,self.edge_head(sh)[0],
-                               self.face_head(sh).reshape(1,s.shape[1],3,16),mem)
+                               self.face_head(sh).reshape(1,s.shape[1],3,16),mem,a[...,:3])
+
+    def joint_binding_logits(self,out:MaterialDecodeV1,hidden:Tensor)->Tensor:
+        """Causal query x generated articulation keys, independent of row order."""
+        if (hidden.ndim!=3 or hidden.shape[0]!=1 or out.articulation_h.ndim!=3
+            or out.articulation_h.shape[0]!=1 or hidden.device!=out.articulation_h.device):
+            raise ValueError("MATERIAL_JOINT_BINDING_DOMAIN")
+        q=self.joint_binding_query(hidden)
+        k=self.joint_binding_key(out.articulation_h)
+        return (q.float()@k.float().transpose(-1,-2))/math.sqrt(self.width)
+
+    def joint_binding_features(self,out:MaterialDecodeV1,hidden:Tensor,addresses:Tensor)->Tensor:
+        j=out.articulation_h.shape[1]
+        if (hidden.shape[:2]!=(1,j) or addresses.shape!=(j,)
+            or addresses.dtype!=torch.long or addresses.device!=hidden.device
+            or not torch.equal(addresses.sort().values,torch.arange(j,device=hidden.device))):
+            raise ValueError("MATERIAL_JOINT_BINDING_BIJECTION")
+        return hidden+self.joint_binding_value(out.articulation_h[:,addresses]).to(hidden.dtype)
 
     def topology_loss(self,out:MaterialDecodeV1,witness,*,negative_budget:int,seed:int,max_wedges:int):
         edges=witness.explicit_topology_targets_v1()["raw_edges"]

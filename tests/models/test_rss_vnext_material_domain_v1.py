@@ -133,7 +133,7 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
             k:v for k,v in registry.items() if not k.endswith(":material_codec")}})
     a=trainer.train_step(**kw,negative_budget=64,seed=1)
     assert a["skin"].shape==(1,6,2)
-    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation","quantization"}
+    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation","quantization","joint_binding"}
     assert net.axis.coord_head.weight.grad is not None
     assert net.tessa.material_domain.face_head.weight.grad is not None
     assert net.mira.spatial_decoder is not None
@@ -629,3 +629,34 @@ def test_material_segmented_component_category_pool_preserves_tokens_and_gradien
         assert full.shape==(1,1663*11,8)
         assert cp.unique().numel()==c and kp.unique().numel()==11
         assert torch.isfinite(full).all() and full[0,:11].abs().sum()>0
+
+
+def test_material_joint_selector_is_causal_bijective_and_row_equivariant():
+    from models.rss_vnext.material_domain_v1 import MaterialLatentsV1
+    from models.rss_vnext.native_material_training_v1 import MaterialJointSelectorV1
+    net,_,_,_=_case()
+    d=net.tessa.material_domain
+    torch.manual_seed(91)
+    z=MaterialLatentsV1(torch.randn(1,6,d.latent),torch.randn(1,3,d.latent)*.1)
+    out=d.decode(z)
+    q=torch.randn(1,3,net.cfg.control_hidden_dim,requires_grad=True)
+    score=d.joint_binding_logits(out,q)
+    p=torch.tensor([2,0,1])
+    perm=replace(out,articulation_h=out.articulation_h[:,p],
+                 articulation_xyz=out.articulation_xyz[:,p])
+    assert torch.allclose(d.joint_binding_logits(perm,q),score[:,:,p])
+    a=MaterialJointSelectorV1(d,out,net.axis.config)
+    b=MaterialJointSelectorV1(d,perm,net.axis.config)
+    for k in range(3):
+        assert a(q[:,k:k+1],k)==b(q[:,k:k+1],k)
+    ao=torch.tensor(a.addresses); bo=torch.tensor(b.addresses)
+    assert torch.equal(p[bo],ao) and ao.unique().numel()==3
+    assert torch.allclose(d.joint_binding_features(out,q,ao),
+                          d.joint_binding_features(perm,q,bo))
+    with pytest.raises(ValueError,match="CAUSAL_ORDER_HOLD"):
+        a(q[:,:1],3)
+    loss=score.square().mean()+d.joint_binding_features(out,q,ao).square().mean()
+    loss.backward()
+    assert d.joint_binding_query.weight.grad is not None
+    assert d.joint_binding_key.weight.grad is not None
+    assert d.joint_binding_value.weight.grad is not None

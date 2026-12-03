@@ -214,7 +214,11 @@ class NativeEdgeEventsV1:
     complete strict-interior hit list *for the supplied qualified faces*.
     Edge completeness does not certify the interior of a tetrahedron.
     """
-    edge_ids: Tensor
+    edge_ids: Tensor                 # local row in submitted edge chunk
+    edge_vertices: Tensor            # global canonical endpoint IDs
+    source_witness_sha256: str
+    lattice_sha256: str
+    edge_table_sha256: str
     face_ids: Tensor
     t: Tensor
     barycentric: Tensor
@@ -292,7 +296,9 @@ def measure_native_edge_events_v1(witness:NativeFaceLayerSamplesV1,*,
     order=torch.argsort(t[ei,fi],stable=True)
     order=order[torch.argsort(ei[order],stable=True)]
     ei,fi=ei[order],fi[order]
-    return NativeEdgeEventsV1(ei,fi,t[ei,fi],bary[ei,fi],hit_xyz[ei,fi],
+    return NativeEdgeEventsV1(ei,edges[ei],witness.receipt_sha256(),
+        tensor_sha256_v1(lattice_xyz),tensor_sha256_v1(edges),fi,
+        t[ei,fi],bary[ei,fi],hit_xyz[ei,fi],
         normal[fi],witness.face_layer_ids[fi],witness.face_component_ids[fi],
         ambiguous.any(-1))
 
@@ -308,6 +314,20 @@ def replay_native_edge_attribute_v1(witness:NativeFaceLayerSamplesV1,
         or not values.is_floating_point() or values.device!=witness.vertices.device
         or not bool(torch.isfinite(values).all())):
         raise ValueError("NATIVE_EDGE_EVENT_ATTRIBUTE_DOMAIN")
+    if (not isinstance(events,NativeEdgeEventsV1)
+        or events.source_witness_sha256!=witness.receipt_sha256()
+        or events.face_ids.ndim!=1 or events.face_ids.dtype!=torch.long
+        or events.face_ids.device!=values.device
+        or bool(((events.face_ids<0)|(events.face_ids>=len(witness.faces))).any())
+        or events.barycentric.shape!=(len(events.face_ids),3)
+        or events.barycentric.device!=values.device
+        or not bool(torch.isfinite(events.barycentric).all())
+        or bool((events.barycentric<0).any())
+        or not torch.allclose(events.barycentric.sum(-1),torch.ones_like(events.barycentric[:,0]),atol=1.e-9,rtol=0.)):
+        raise ValueError("NATIVE_EDGE_EVENT_SOURCE_ADDRESS_DRIFT")
+    native_xyz=(witness.vertices.double()[witness.faces[events.face_ids]]*events.barycentric[...,None]).sum(1)
+    if events.xyz.shape!=native_xyz.shape or not torch.allclose(events.xyz,native_xyz,atol=1.e-8,rtol=0.):
+        raise ValueError("NATIVE_EDGE_EVENT_SOURCE_ADDRESS_DRIFT")
     corners=values[witness.faces[events.face_ids]]
     weight=events.barycentric.to(values.dtype).reshape(
         len(corners),3,*([1]*(values.ndim-1)))

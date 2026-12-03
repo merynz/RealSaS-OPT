@@ -120,6 +120,10 @@ def test_native_edge_events_preserve_near_and_coincident_mechanical_sheets():
     edge=torch.tensor([[0,1]])
     ev=measure_native_edge_events_v1(w,lattice_xyz=grid,edges=edge)
     assert ev.component_ids.tolist()==[4,9,12]
+    assert ev.edge_vertices.tolist()==[[0,1]]*3
+    assert ev.source_witness_sha256==w.receipt_sha256()
+    with pytest.raises(ValueError,match="SOURCE_ADDRESS_DRIFT"):
+        replay_native_edge_attribute_v1(replace(w,source_asset_sha256="c"*64),ev,v)
     assert ev.face_ids.tolist()==[0,1,2]
     assert not bool(ev.ambiguous_edges.any())
     assert ev.t[0]==ev.t[1] and ev.t[2]>ev.t[1]

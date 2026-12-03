@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr695-mstar-regression-1",
-  "pr_number": 695,
-  "purpose": "Full exact-head regression of accumulated Mstar integration; CPU and native regression only; no deployment or product authority.",
+  "request_id": "rss-vnext-pr760-reference-extraction-1",
+  "pr_number": 760,
+  "purpose": "Full exact-head CPU/native court for independently mergeable six-commit reference extraction prefix of PR759; no A/B migration, deployment, training admission or product authority.",
   "admission_granted": false
 }

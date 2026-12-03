@@ -292,10 +292,22 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     counts=torch.bincount(w.sample_face_ids[idx],minlength=len(w.faces))
     mass=face_area[w.sample_face_ids[idx]]/counts[w.sample_face_ids[idx]]
     mass=mass/mass.sum()
+    # Teacher-forced causal addresses, but predicted coordinate bins are
+    # used in the forward pose; straight-through soft expectation supplies
+    # gradients to AXIS. This is not a free-running hierarchy proof.
+    joint_pos=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+    logits=control["coord_logits"][0,joint_pos-1].float()
+    cfg=model.axis.config
+    grid=torch.linspace(cfg.coord_min,cfg.coord_max,cfg.coord_bins,
+                        device=logits.device,dtype=logits.dtype)
+    soft=(logits.softmax(-1)*grid).sum(-1)
+    hard=grid[logits.argmax(-1)]
+    predicted_pivots=hard+(soft-soft.detach())
     chain,deform=native_indexed_chain_deformation_v1(
         xyz=w.vertices[None],faces=w.faces,tri=tri,bary=bary,mass=mass,
         dense=dense,skin=skin,native_skin=teacher.native_skin,
-        pivots=pivots,parents=parents,seed=seed)
+        pivots=pivots,parents=parents,seed=seed,
+        student_xyz=out.xyz,student_pivots=predicted_pivots)
     terms.update(axis=axis,skin=skin_loss,influence=influence,chain=chain,deformation=deform)
     if teacher.native_authored_pose is not None:
         pose,_,_=native_indexed_authored_pose_loss_v1(
@@ -303,7 +315,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
             student_skin=skin,tri=tri,bary=bary,mass=mass,registry=registry,manifest=manifest,
             source_key=teacher.source_qualification_key,
             axis_sequence_sha256=teacher.axis_teacher_sequence_sha256,
-            native_joint_order_sha256=teacher.native_skin_joint_order_sha256,step=seed)
+            native_joint_order_sha256=teacher.native_skin_joint_order_sha256,step=seed,
+            student_xyz=out.xyz)
         terms["authored_pose"]=pose
     total=sum(getattr(weights,k)*v for k,v in terms.items())
     if not bool(torch.isfinite(total)):

@@ -20,7 +20,7 @@ class NativeIndexedAuthoredPoseV1:
 def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin,
         tri,bary,mass,registry:Mapping,manifest:str,source_key:str,
         axis_sequence_sha256:str,native_joint_order_sha256:str,step:int,
-        student_fk=None):
+        student_fk=None,student_xyz:Tensor|None=None):
     if not isinstance(pose,NativeIndexedAuthoredPoseV1):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_TYPE")
     m,y,mask=pose.matrices,pose.posed_vertices,pose.vertex_mask
@@ -35,6 +35,9 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
         or any(not t.is_floating_point() or not bool(torch.isfinite(t).all()) for t in (m,y))
         or type(step) is not int or step<0):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_DOMAIN")
+    if student_xyz is not None and (student_xyz.shape!=(1,n,3)
+            or student_xyz.device!=student_skin.device or not bool(torch.isfinite(student_xyz).all())):
+        raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_STUDENT_XYZ_DOMAIN")
     expected={
         "schema":SCHEMA,"admission_status":ADMISSION,
         "dataset_manifest_sha256":manifest,"source_qualification_key":source_key,
@@ -80,7 +83,8 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
             from .axis_rollout_pose_fk_v1 import replay_rotation_actions_on_student_v1
             actions=replay_rotation_actions_on_student_v1(
                 actions[0],source_pivots,student_pivots,parents)[None]
-        pred=posed_lbs_from_joint_matrices(x,student_skin[:,ids].float(),actions)
+        predicted_x=x if student_xyz is None else student_xyz[:,ids].float()
+        pred=posed_lbs_from_joint_matrices(predicted_x,student_skin[:,ids].float(),actions)
         target=y[0,chosen[:,None],ids[None,:]].detach().float()[None]
         delta=pred-target
         samples=sum(delta[:,:,inverse[:,k]]*bary[None,None,:,k,None].detach().float()

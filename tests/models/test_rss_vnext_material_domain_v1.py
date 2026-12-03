@@ -179,3 +179,36 @@ def test_face_negative_sampling_is_bounded_and_does_not_overwrite_native_labels(
     assert len(a.unique(dim=0))==len(a)
     assert torch.equal(a[:len(tri)],tri) and torch.equal(b[:len(tri)],target)
     assert bool((b[len(tri):]==0).all())
+
+
+def test_material_pose_replay_penalizes_decoded_geometry_and_joint_pivots():
+    from models.rss_vnext.native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]])
+    faces=torch.tensor([[0,1,2]])
+    native_skin=torch.tensor([[0.,1.],[0.,1.],[0.,1.]])
+    pivots=torch.tensor([[0.,0.,0.],[0.,.5,0.]])
+    kw=dict(xyz=xyz,faces=faces,tri=faces,bary=torch.full((1,3),1/3),
+        mass=torch.ones(1),dense=native_skin[None],skin=native_skin[None],
+        native_skin=native_skin,pivots=pivots,parents=(-1,0),seed=9)
+    _,exact=native_indexed_chain_deformation_v1(**kw,
+        student_xyz=xyz,student_pivots=pivots)
+    assert exact<1.e-6
+    sx=(xyz+torch.tensor([.1,0.,0.])).requires_grad_()
+    sp=(pivots+torch.tensor([[0.,0.,0.],[.3,0.,0.]])).requires_grad_()
+    _,bad=native_indexed_chain_deformation_v1(**kw,student_xyz=sx,student_pivots=sp)
+    assert bad>1.e-3
+    gx,gp=torch.autograd.grad(bad,(sx,sp))
+    assert bool(torch.isfinite(gx).all() and torch.isfinite(gp).all())
+    assert gx.norm()>0 and gp[1].norm()>0
+    _,pivot_only=native_indexed_chain_deformation_v1(**kw,student_xyz=xyz,student_pivots=sp)
+    assert pivot_only>1.e-4
+
+
+def test_material_native_pose_loss_reaches_existing_axis_and_tessa_geometry_owners():
+    net,teacher,seq,registry=_case()
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,
+        manifest="e"*64,registry=registry,negative_budget=64,seed=9)
+    g=torch.autograd.grad(a["terms"]["deformation"],
+        (net.axis.coord_head.weight,net.tessa.material_domain.xyz_delta.weight))
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)

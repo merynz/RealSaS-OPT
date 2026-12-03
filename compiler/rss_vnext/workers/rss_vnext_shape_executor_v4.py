@@ -153,10 +153,12 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
 
     if type(proposal) is not dict:
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_TESSA_PROPOSAL_REQUIRED")
+    material_abi=proposal.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
     tokens = proposal.get("structural_token_proposal")
     if (
         not isinstance(tokens, torch.Tensor)
-        or tokens.ndim != 2 or tokens.shape[0] != 1 or tokens.shape[1] < 1
+        or tokens.ndim != 2 or tokens.shape[0] != 1
+        or (tokens.shape[1]!=0 if material_abi else tokens.shape[1]<1)
         or tokens.dtype not in (torch.int32, torch.int64)
     ):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_TESSA_TOKEN_DOMAIN")
@@ -175,11 +177,13 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         "tessa_mesh_candidate_face_count": 0,
         "tessa_mesh_candidate_role_schema_id": None,
         "tessa_mesh_candidate_authority": (
-            "UNQUALIFIED_IRIS_SEEDED_SURFACE_ONLY" if seeded_abi
+            "UNQUALIFIED_EXPLICIT_MATERIAL_SURFACE_ONLY" if material_abi
+            else "UNQUALIFIED_IRIS_SEEDED_SURFACE_ONLY" if seeded_abi
             else "UNQUALIFIED_LEARNED_PROPOSAL_ONLY"
         ),
         "topology_candidate_abi": (
-            "ONE_IRIS_SEEDED_MESH_V1" if seeded_abi
+            "EXPLICIT_MATERIAL_MESH_V1" if material_abi
+            else "ONE_IRIS_SEEDED_MESH_V1" if seeded_abi
             else "LEGACY_INDEPENDENT_TESSA_GRAMMAR"
         ),
     }
@@ -271,7 +275,8 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         or mesh.canonical_mesh_authority
         or mesh.source_ray_evidence is not None
         or mesh.source_authority != (
-            "ONE_IRIS_SURFACE_TESSA_REFINEMENT_CANDIDATE" if seeded_abi
+            "EXPLICIT_MATERIAL_DECODED_TOPOLOGY" if material_abi
+            else "ONE_IRIS_SURFACE_TESSA_REFINEMENT_CANDIDATE" if seeded_abi
             else "LEARNED_PREDICTED_TOPOLOGY"
         )
         or mesh.signed_solid_authority != "UNQUALIFIED"
@@ -285,6 +290,30 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     ):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_TESSA_PREMATURE_SOURCE_AUTHORITY")
     mesh.validate()
+    if material_abi:
+        proof=proposal.get("material_topology_evidence")
+        if (not isinstance(proof,dict) or set(proof)!={"edge_embedding","face_embedding",
+                "max_candidates","max_wedges"} or mesh.mechanics_local_features is None
+            or any(not isinstance(proof[k],torch.Tensor) for k in ("edge_embedding","face_embedding"))):
+            raise RuntimeError("MATERIAL_SHAPE_TOPOLOGY_EVIDENCE_REQUIRED")
+        from models.rss_vnext.material_domain_v1 import assemble_material_surface_v1
+        decoded=assemble_material_surface_v1(mesh.rest_vertices_iris,proof["edge_embedding"],
+            proof["face_embedding"],max_candidates=proof["max_candidates"],max_wedges=proof["max_wedges"])
+        if not torch.equal(decoded,mesh.faces):
+            raise RuntimeError("MATERIAL_SHAPE_TOPOLOGY_REPLAY_DRIFT")
+        tensors.update(tessa_material_edge_embedding=proof["edge_embedding"].float(),
+            tessa_material_face_embedding=proof["face_embedding"].float(),
+            tessa_candidate_mechanics_local_features=mesh.mechanics_local_features)
+        # Preserve exact representable values; float64 evidence must not be
+        # rounded by archive serialization.
+        tensors["tessa_material_edge_embedding"]=proof["edge_embedding"].to(
+            torch.float64 if proof["edge_embedding"].dtype==torch.float64 else torch.float32)
+        tensors["tessa_material_face_embedding"]=proof["face_embedding"].to(
+            torch.float64 if proof["face_embedding"].dtype==torch.float64 else torch.float32)
+        receipt.update(tessa_material_max_candidates=proof["max_candidates"],
+            tessa_material_max_wedges=proof["max_wedges"])
+    elif proposal.get("material_topology_evidence") is not None:
+        raise RuntimeError("MATERIAL_SHAPE_FOREIGN_TOPOLOGY_EVIDENCE")
     tensors.update({
         "tessa_candidate_base_vertices": mesh.base_vertices_iris,
         "tessa_candidate_rest_vertices": mesh.rest_vertices_iris,
@@ -481,7 +510,27 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     hard = proposal.get("discrete_skin_weight_proposal")
     hidden = proposal.get("skin_joint_hidden_states")
     joint_mask = proposal.get("joint_valid_mask")
-    if (dynamic is None) != (hard is None) or (hard is None) != (hidden is None):
+    material=proposal.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    if material:
+        if (proposal.get("material_identity_skin_replay") is not True or dynamic is not None
+            or not isinstance(hard,torch.Tensor) or not isinstance(hidden,torch.Tensor)
+            or not isinstance(joint_mask,torch.Tensor)
+            or hard.ndim!=3 or hard.shape[:2]!=mesh.rest_vertices_iris.shape[:2]
+            or hidden.shape[:2]!=(1,hard.shape[2]) or joint_mask.shape!=(1,hard.shape[2])
+            or not bool(joint_mask.all()) or not bool(torch.isfinite(hard).all())
+            or not torch.allclose(hard.sum(-1),torch.ones_like(hard[...,0]),atol=1.e-5,rtol=0.)):
+            raise RuntimeError("MATERIAL_SHAPE_EXACT_SKIN_REPLAY_REQUIRED")
+        # Historical CAS array names are retained for all existing downstream
+        # consumers. This is explicitly identity transport, not a second
+        # refinement pass or independently learned soft weights.
+        tensors=dict(axis_mira_dynamic_vertices=mesh.rest_vertices_iris,
+            axis_mira_soft_skin_weights=hard,axis_mira_discrete_skin_weights=hard,
+            axis_mira_joint_hidden_states=hidden,
+            axis_mira_dynamic_displacement=torch.zeros_like(mesh.rest_vertices_iris),
+            axis_mira_readiness_logits=mesh.static_quality_logits,
+            axis_mira_joint_valid_mask=joint_mask.to(dtype=torch.uint8))
+        humanoid_receipt["material_identity_skin_replay"]=True
+    elif (dynamic is None) != (hard is None) or (hard is None) != (hidden is None):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_MIRA_DYNAMIC_AND_DISCRETE_PAIR")
     if dynamic is not None:
         dynamic.validate()

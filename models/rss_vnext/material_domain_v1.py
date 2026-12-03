@@ -373,23 +373,50 @@ class MaterialDomainV1(nn.Module):
 
     @torch.no_grad()
     def assemble(self,out:MaterialDecodeV1,*,max_candidates:int,max_wedges:int):
-        if bool((out.xyz.abs()>1.00001).any()):
-            raise ValueError("MATERIAL_DECODED_FRAME_HOLD")
-        edges=bounded_explicit_edge_inference_v1(out.edge_embedding,max_candidates=max_candidates,regional_fallback=True)
-        tri=oriented_triangle_candidates_v1(edges,out.xyz.shape[1],max_wedges=max_wedges)
-        if not len(tri):
-            raise ValueError("MATERIAL_NO_TRIANGLE_HOLD")
-        labels=torch.cat([directed_face_logits_v1(out.face_embedding,x).argmax(-1)
-                          for x in tri.split(8192)])
-        f=tri[labels>0].clone()
-        if not len(f):
-            raise ValueError("MATERIAL_EMPTY_FACE_HOLD")
-        odd=labels[labels>0]==2
-        f[odd]=f[odd][:,[0,2,1]]
-        if torch.unique(f).numel()!=out.xyz.shape[1]:
-            raise ValueError("MATERIAL_UNREFERENCED_VERTEX_HOLD")
-        x=out.xyz[0,f].float()
-        if bool((torch.cross(x[:,1]-x[:,0],x[:,2]-x[:,0],dim=-1).norm(dim=-1)<=1.e-10).any()):
-            raise ValueError("MATERIAL_DEGENERATE_FACE_HOLD")
-        validate_material_surface_fans_v1(f,out.xyz.shape[1])
-        return f
+        return assemble_material_surface_v1(out.xyz,out.edge_embedding,out.face_embedding,
+            max_candidates=max_candidates,max_wedges=max_wedges)
+
+
+MATERIAL_MESH_ABI_V1="EXPLICIT_MATERIAL_MESH_V1"
+MATERIAL_MESH_AUTHORITY_V1="EXPLICIT_MATERIAL_DECODED_TOPOLOGY"
+
+
+@torch.no_grad()
+def assemble_material_surface_v1(xyz:Tensor,edge_embedding:Tensor,face_embedding:Tensor,
+        *,max_candidates:int,max_wedges:int)->Tensor:
+    """The sole deterministic material hard decoder, also used by Compiler.
+
+    CPU FP64 scores remove device-dependent FP32 face decisions from the
+    serialized discrete topology contract. No checkpoint inference occurs
+    in Compiler; the exact model-produced edge and face embeddings are replayed.
+    """
+    n=xyz.shape[1] if xyz.ndim==3 else 0
+    if (xyz.shape!=(1,n,3) or n<3 or edge_embedding.ndim!=2
+        or edge_embedding.shape[0]!=n or face_embedding.shape!=(1,n,3,16)
+        or any(not q.is_floating_point() or not bool(torch.isfinite(q).all())
+               for q in (xyz,edge_embedding,face_embedding))
+        or any(q.device!=xyz.device for q in (edge_embedding,face_embedding))
+        or type(max_candidates) is not int or not 1<=max_candidates<=2_000_000
+        or type(max_wedges) is not int or not 1<=max_wedges<=2_000_000):
+        raise ValueError("MATERIAL_HARD_DECODER_DOMAIN")
+    if bool((xyz.abs()>1.00001).any()):
+        raise ValueError("MATERIAL_DECODED_FRAME_HOLD")
+    cpu_edge=edge_embedding.detach().double().cpu()
+    cpu_face=face_embedding.detach().double().cpu()
+    edges=bounded_explicit_edge_inference_v1(cpu_edge,max_candidates=max_candidates,regional_fallback=True)
+    tri=oriented_triangle_candidates_v1(edges,n,max_wedges=max_wedges)
+    if not len(tri):
+        raise ValueError("MATERIAL_NO_TRIANGLE_HOLD")
+    labels=torch.cat([directed_face_logits_v1(cpu_face,x).argmax(-1) for x in tri.split(8192)])
+    f=tri[labels>0].clone()
+    if not len(f):
+        raise ValueError("MATERIAL_EMPTY_FACE_HOLD")
+    odd=labels[labels>0]==2
+    f[odd]=f[odd][:,[0,2,1]]
+    if torch.unique(f).numel()!=n:
+        raise ValueError("MATERIAL_UNREFERENCED_VERTEX_HOLD")
+    x=xyz.detach().double().cpu()[0,f]
+    if bool((torch.cross(x[:,1]-x[:,0],x[:,2]-x[:,0],dim=-1).norm(dim=-1)<=1.e-10).any()):
+        raise ValueError("MATERIAL_DEGENERATE_FACE_HOLD")
+    validate_material_surface_fans_v1(f,n)
+    return f.to(xyz.device)

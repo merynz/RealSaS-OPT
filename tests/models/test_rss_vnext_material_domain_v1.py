@@ -455,3 +455,52 @@ def test_material_native_auxiliary_owner_and_part_objectives_share_actual_axis_a
     with pytest.raises(ValueError,match="AUXILIARY_BODY_PATH_CONFLICT"):
         net.native_material_objective_v1(**{**kw,"registry":bad_registry,
             "auxiliary_joint_owner_fields":(bad_labels,bad_mask,key)})
+
+
+def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forgery():
+    import io
+    import numpy as np
+    from models.rss_vnext.material_domain_v1 import MaterialDecodeV1
+    from models.rss_vnext.native_material_training_v1 import _surface_context,build_material_mesh_candidate_v1
+    from compiler.rss_vnext.workers.rss_vnext_shape_executor_v4 import _tessa_candidate_tensors_v1,_tensor_archive
+    from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import _validate_candidate,_replay_material_topology
+    from compiler.rss_vnext.workers.rss_vnext_raw_mesh_admission_v1 import _replay_tessa
+    net,_,_,_=_case()
+    net.eval()
+    img,cam=sample()
+    with torch.no_grad():
+        state,_,_=net.encode_observations(img,cam)
+        codec=net.tessa.material_domain
+        xyz=torch.tensor([[[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]])
+        edge=torch.zeros(3,32);edge[:,16]=torch.arange(3.)
+        face=torch.zeros(1,3,3,16)
+        for v in range(3):
+            face[0,v,v,0]=4.
+        decoded=MaterialDecodeV1(xyz,torch.randn(1,3,codec.width),
+            torch.randn(1,2,codec.width),edge,face,torch.zeros(1,1,codec.width))
+        faces=codec.assemble(decoded,max_candidates=64,max_wedges=64)
+        context,normals,ids=_surface_context(net,decoded,faces)
+        mesh=build_material_mesh_candidate_v1(net,state,decoded,faces,
+            mechanics_context=context,normals=normals,components=ids)
+        proposal=dict(mesh_candidate=mesh,mesh_status="UNQUALIFIED_MESH_CANDIDATE",
+            topology_candidate_abi="EXPLICIT_MATERIAL_MESH_V1",
+            structural_token_proposal=torch.empty(1,0,dtype=torch.long),
+            material_topology_evidence=dict(edge_embedding=edge,face_embedding=face,
+                max_candidates=64,max_wedges=64))
+        arrays,receipt=_tessa_candidate_tensors_v1(proposal)
+    receipt["mesh_status"]="UNQUALIFIED_MESH_CANDIDATE"
+    with np.load(io.BytesIO(_tensor_archive(**arrays)),allow_pickle=False) as z:
+        a={k:z[k] for k in z.files}
+    result=_validate_candidate(a,receipt)
+    assert result["topology_candidate_abi"]=="EXPLICIT_MATERIAL_MESH_V1"
+    assert result["candidate_vertices"]==3 and result["candidate_faces"]==1
+    assert result["topology_token_count"]==0
+    _replay_tessa(a,receipt)
+    changed={**a,"tessa_candidate_faces":a["tessa_candidate_faces"][:,[0,2,1]].copy()}
+    with pytest.raises(RuntimeError,match="TOPOLOGY_REPLAY_DRIFT"):
+        _replay_material_topology(changed,receipt)
+    changed={**a,"tessa_material_face_embedding":np.zeros_like(a["tessa_material_face_embedding"])}
+    with pytest.raises(RuntimeError,match="HARD_TOPOLOGY_REPLAY_FAILED"):
+        _replay_material_topology(changed,receipt)
+    with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
+        _replay_material_topology({**a,"tessa_seed_original_faces":a["tessa_candidate_faces"]},receipt)

@@ -259,11 +259,11 @@ def _surface_context(model,out,faces):
 def _skin(model,out,faces,sequence,control,*,emitted=False):
     context,normal,ids=_surface_context(model,out,faces)
     xyz=out.xyz
-    skin,valid,_,dense=model.mira(context,xyz,control["hidden"],control["skin_code_logits"],sequence,
+    skin,valid,joints,dense=model.mira(context,xyz,control["hidden"],control["skin_code_logits"],sequence,
         vertex_normals=normal,faces=faces,return_dense_weights=True,use_emitted_skin_codes=emitted)
     if not bool(valid.all()) or not bool(torch.isfinite(skin).all()):
         raise ValueError("MATERIAL_SKIN_REPLAY_DOMAIN")
-    return skin,dense,normal,ids
+    return skin,dense,normal,ids,context,joints,valid
 
 
 def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents):
@@ -664,6 +664,29 @@ class NativeMaterialTrainerV1:
         return result
 
 
+def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,normals,components):
+    """Use the existing indexed mesh bridge; no seed or source rebind."""
+    from .animation_ready_mesh import RSSvNextStructuralMeshCandidate
+    from .material_domain_v1 import MATERIAL_MESH_AUTHORITY_V1
+    local=model.iris.query(state.scene_triplanes,out.xyz)
+    h=local["H"]
+    geometry={**local,"unsigned_distance":F.softplus(model.udf(h)).squeeze(-1),
+              "sign_logit":model.sign_logit(h).squeeze(-1)}
+    mesh=RSSvNextStructuralMeshCandidate(topology_token_ids=(),
+        source_authority=MATERIAL_MESH_AUTHORITY_V1,topology_court=None,
+        base_vertices_iris=out.xyz,rest_vertices_iris=out.xyz,faces=faces,
+        vertex_component_ids=components,face_component_ids=components[faces[:,0]],
+        local_features=h,normals=normals,geometry=geometry,
+        semantic_logits=model.semantic(h)+model.semantic_structure.assign(h,state.region_slot_features),
+        presentation_role_logits=model.presentation_role_head(h),
+        presentation_role_schema_id=model.cfg.semantic_role_schema_id,
+        affordance_logits=model.affordance(h),graphics_logits=model.graphics(h),
+        static_quality_logits=model.deformation_quality(h),
+        mechanics_local_features=mechanics_context)
+    mesh.validate()
+    return mesh
+
+
 @torch.no_grad()
 def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,joint_count=None,
         max_candidates:int=2_000_000,max_wedges:int=2_000_000,generator=None):
@@ -696,8 +719,35 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
         raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
     control=model.axis(memory,seq)
-    skin,_,normals,components=_skin(model,out,faces,seq,control,emitted=True)
+    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
+    from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+    from .material_domain_v1 import MATERIAL_MESH_ABI_V1
+    code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)].reshape(
+        1,joints.shape[1],model.cfg.skin_tokens_per_joint)
+    joint_xyz,parents=axis_joint_rest_from_sequence_v1(seq,model.axis.config)
+    hard=model.mira.decode_discrete_skin_v1(context,out.xyz,joints,code_ids,
+        vertex_normals=normals,joint_group_ids=axis_joint_group_ids_v1(seq)[None],faces=faces,
+        joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
+    if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
+        raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
+    mesh=build_material_mesh_candidate_v1(model,state,out,faces,mechanics_context=context,
+        normals=normals,components=components)
+    # Preserve the legacy API fields for exact diagnostic callers, and
+    # produce the actual Shape/Compiler proposal on the SAME index domain.
     return dict(vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,
+        state=state,mesh_candidate=mesh,mesh_status="UNQUALIFIED_MESH_CANDIDATE",
+        topology_candidate_abi=MATERIAL_MESH_ABI_V1,
+        structural_token_proposal=torch.empty((1,0),device=out.xyz.device,dtype=torch.long),
+        material_topology_evidence=dict(edge_embedding=out.edge_embedding,
+            face_embedding=out.face_embedding,max_candidates=max_candidates,max_wedges=max_wedges),
+        qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
+        observed_view_count=state.observed_rgba.shape[1],
+        auxiliary_view_authority="LEARNED_PREDICTED_ONLY",
+        control_status="UNQUALIFIED_AXISMIRA_CONTROL_CANDIDATE",control_event_proposal=events,
+        material_identity_skin_replay=True,discrete_skin_weight_proposal=hard,
+        skin_joint_hidden_states=joints,joint_valid_mask=valid,
+        auxiliary_joint_category_taxonomy_sha256=model.cfg.humanoid_auxiliary_taxonomy_sha256,
+        body_role_policy=model.cfg.axis_body_role_policy,
         humanoid_semantic_prediction=semantic_context[0],
         body_alignment_proposal=alignment,
         auxiliary_joint_category_proposal=_material_auxiliary_ownership(model,control,seq,semantic_context),

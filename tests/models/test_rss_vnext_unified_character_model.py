@@ -298,3 +298,41 @@ def test_scene_assembly_does_not_round_probe_addresses_to_carrier_dtype():
         assert torch.equal(net._make_query_grid(8),expected)
     finally:
         torch.set_default_dtype(before)
+
+
+def test_premesh_body_and_auxiliary_readout_is_used_by_real_axis_without_mesh():
+    from models.rss_vnext.humanoid_body_template_alignment_v1 import template_identity_v1
+    from models.rss_vnext.humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
+    names=("root","head")
+    parents=(-1,0)
+    xyz=((0.,0.,0.),(0.,.5,0.))
+    labels=("body","wing")
+    kinds=("BODY","AUXILIARY")
+    cfg=replace(RSSvNextConfig.tiny_for_test(),
+        humanoid_body_template_joint_names=names,
+        humanoid_body_template_parents=parents,
+        humanoid_body_template_reference_xyz=xyz,
+        humanoid_body_template_sha256=template_identity_v1(names,parents,xyz),
+        humanoid_auxiliary_class_labels=labels,
+        humanoid_auxiliary_class_kinds=kinds,
+        humanoid_auxiliary_taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    net=model(cfg)
+    rgba,cam=sample()
+    state,aux,_=net.encode_observations(rgba,cam)
+    alignment,semantic,category=net.premesh_articulation_context_v1(state)
+    assert alignment.aligned_joint_xyz.shape==(1,2,3)
+    assert semantic.vertex_logits.shape==(1,cfg.articulation_probe_side**3,3)
+    assert category.shape==(1,2,cfg.iris.local_feature_dim)
+    structural=net._structural_memory(state,aux)
+    memory=net._control_memory(state,structural,None)
+    expected=net.axis.project_articulation_v1(torch.cat((
+        net.articulation_prior(state.local_features),
+        alignment.body_joint_tokens+net.body_aligned_xyz_to_control(alignment.aligned_joint_xyz),
+        category),dim=1))
+    torch.testing.assert_close(net.axis.component_memory_v1(memory),expected)
+    pred=net.axis(memory,sequence_two_joints())
+    (pred["coord_logits"].square().mean()+alignment.aligned_joint_xyz.square().mean()).backward()
+    assert net.humanoid_body_aligner.xyz_head[-1].weight.grad.abs().sum()>0
+    assert net.humanoid_semantic_auxiliary.classifier[-1].weight.grad.abs().sum()>0
+    assert net.iris.scene.scene_queries.grad.abs().sum()>0
+    assert net.udf.weight.grad is None

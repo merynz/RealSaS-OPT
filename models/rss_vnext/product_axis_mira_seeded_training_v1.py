@@ -421,10 +421,7 @@ def product_seeded_axis_mira_objective_v1(
     # AXIS/MIRA/auxiliary forward in this training batch.
     learned_body_prediction = None
     if getattr(model,"humanoid_body_aligner",None) is not None:
-        learned_body_prediction=model.humanoid_body_aligner(
-            vertex_xyz=mesh.rest_vertices_iris,
-            vertex_features=mesh.local_features,vertex_mass=model._surface_conditioning_mass(mesh)[0],
-        )
+        learned_body_prediction,_,_=model.premesh_articulation_context_v1(state)
         model_sequence=(
             conditioned_axis_body_prefix_v1(
                 seq,
@@ -657,7 +654,7 @@ def product_seeded_axis_mira_objective_v1(
             if joint_mask.shape!=body_path_mask.shape or bool((joint_mask & body_path_mask).any()):
                 raise ValueError("RSS_VNEXT_AUX_OWNER_BODY_PATH_SOURCE_CONFLICT")
         owner_pred=model._humanoid_auxiliary_joint_semantics_v1(
-            mesh=mesh,axis_hidden=model.axis(
+            state=state,axis_hidden=model.axis(
                 memory,model_sequence
             )["hidden"],rig_sequence=model_sequence,
         )

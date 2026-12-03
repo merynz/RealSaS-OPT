@@ -1317,6 +1317,50 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .surface_conditioning_measure_v1 import surface_conditioning_masses_v1
         return surface_conditioning_masses_v1(mesh.rest_vertices_iris,mesh.faces)
 
+    def premesh_articulation_context_v1(
+        self,state:RSSvNextSceneState,*,
+        requested_auxiliary_labels:tuple[str,...]|None=None,
+    ):
+        """Image-conditioned body/category readout, before mesh assembly.
+
+        UDF supplies a soft quadrature proposal, NOT surface identity,
+        solid occupancy or extraction authority. Native joint/role labels
+        never enter this forward. The measure is detached as in existing
+        surface attention; UDF retains its independently qualified loss.
+        """
+        if self.humanoid_body_aligner is None and self.humanoid_semantic_auxiliary is None:
+            return None,None,None
+        n=self.cfg.articulation_probe_side
+        # Equal-volume cell centers. Half-cell diagonal is an explicit
+        # candidate bandwidth, not a validated optimum. No hard threshold.
+        a=(torch.arange(n,device=state.scene_triplanes.device,dtype=torch.float32)+.5)*(2./n)-1.
+        xyz=torch.stack(torch.meshgrid(a,a,a,indexing="ij"),-1).reshape(1,-1,3)
+        xyz=xyz.expand(state.scene_triplanes.shape[0],-1,-1)
+        h=self.iris.query(state.scene_triplanes,xyz)["H"]
+        with torch.no_grad(),torch.autocast(device_type=h.device.type,enabled=False):
+            udf=F.softplus(self.udf(h.detach().to(self.udf.weight.dtype)).float()).squeeze(-1)
+            mass=torch.softmax(-udf/(3.**.5/n),dim=-1)
+        if not bool(torch.isfinite(mass).all()):
+            raise ValueError("RSS_VNEXT_PREMESH_ARTICULATION_MEASURE")
+        alignment=(self.humanoid_body_aligner(
+            vertex_xyz=xyz.to(h.dtype),vertex_features=h,vertex_mass=mass,
+        ) if self.humanoid_body_aligner is not None else None)
+        semantic=(self.humanoid_semantic_auxiliary(
+            h,vertex_mass=mass,requested_auxiliary_labels=requested_auxiliary_labels,
+        ) if self.humanoid_semantic_auxiliary is not None else None)
+        category=None if semantic is None else semantic.category_context
+        if self.humanoid_label_aware_grounding is not None:
+            if alignment is None or semantic is None or semantic.category_control_mask is None:
+                raise RuntimeError("RSS_VNEXT_PREMESH_ARTICULATION_GROUNDING_DOMAIN")
+            grounded=self.humanoid_label_aware_grounding(
+                mesh_h=h,aligned_body_h=alignment.body_joint_tokens,
+                predicted_category_h=category,category_mass=semantic.category_mass,
+                category_control_mask=semantic.category_control_mask,vertex_mass=mass,
+                body_parents=alignment.parents,
+            )
+            category=grounded.category_tokens
+        return alignment,semantic,category
+
     def _control_memory(
         self, state: RSSvNextSceneState, structural: Tensor,
         mesh: RSSvNextStructuralMeshCandidate | None = None,
@@ -1348,48 +1392,28 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     vertex_mass.new_ones((1,state.local_features.shape[1]+state.region_relation_tokens.shape[1])),
                     vertex_mass*budget,face_mass*budget,
                 ),dim=1)
-            if self.humanoid_body_aligner is not None:
-                alignment=self.humanoid_body_aligner(
-                    vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,vertex_mass=vertex_mass,
-                )
-                if self.body_aligned_xyz_to_control is None:
-                    raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
-                articulation_tokens.append(alignment.body_joint_tokens
-                    +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
-            if self.humanoid_semantic_auxiliary is not None:
-                # EXACT final TESSA vertex H, not the teacher's native mesh.
-                # No ground-truth vertex label leaks into AXIS generation.
-                aux_prediction = self.humanoid_semantic_auxiliary(
-                    mesh.local_features,
-                    requested_auxiliary_labels=requested_auxiliary_labels,vertex_mass=vertex_mass,
-                )
-                category_context=aux_prediction.category_context
-                if self.humanoid_label_aware_grounding is not None:
-                    if self.humanoid_body_aligner is None:
-                        raise RuntimeError("RSS_VNEXT_AUX_GROUND_BODY_ALIGNER_MISSING")
-                    if aux_prediction.category_control_mask is None:
-                        raise RuntimeError("RSS_VNEXT_AUX_CONTROL_MASK_MISSING")
-                    grounded=self.humanoid_label_aware_grounding(
-                        mesh_h=mesh.local_features,
-                        aligned_body_h=alignment.body_joint_tokens,
-                        predicted_category_h=category_context,
-                        category_mass=aux_prediction.category_mass,
-                        category_control_mask=aux_prediction.category_control_mask,vertex_mass=vertex_mass,
-                        body_parents=alignment.parents,
-                    )
-                    category_context=grounded.category_tokens
-                articulation_tokens.append(category_context)
-                if self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
-                    # Same actual M* IDs and predicted semantics in the
-                    # teacher-forced and free-running control memory.
-                    component_tokens,_,_=(
-                        self.humanoid_semantic_auxiliary.component_auxiliary_context_v1(
-                            aux_prediction,mesh.local_features,
-                            mesh.vertex_component_ids,vertex_mass=vertex_mass,
-                        )
-                    )
-                    articulation_tokens.append(component_tokens)
+        alignment,_,category_context=self.premesh_articulation_context_v1(
+            state,requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        if alignment is not None:
+            if self.body_aligned_xyz_to_control is None:
+                raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
+            articulation_tokens.append(alignment.body_joint_tokens
+                +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
+        if category_context is not None:
+            articulation_tokens.append(category_context)
+        if (mesh is not None and self.humanoid_semantic_auxiliary is not None
+            and self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"):
+            # Instance-specific keys still need explicit surface identity.
+            aux_prediction=self.humanoid_semantic_auxiliary(
+                mesh.local_features,requested_auxiliary_labels=requested_auxiliary_labels,
+                vertex_mass=vertex_mass,
+            )
+            component_tokens,_,_=self.humanoid_semantic_auxiliary.component_auxiliary_context_v1(
+                aux_prediction,mesh.local_features,mesh.vertex_component_ids,
+                vertex_mass=vertex_mass,
+            )
+            articulation_tokens.append(component_tokens)
         if attention_mass is not None:
             tail=context.shape[1]-attention_mass.shape[1]
             if tail<0:
@@ -1680,7 +1704,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         return mesh
 
     def _humanoid_auxiliary_joint_semantics_v1(
-        self, *, mesh: RSSvNextStructuralMeshCandidate,
+        self, *, state: RSSvNextSceneState,
         axis_hidden: Tensor, rig_sequence: AXISSequenceV6,
         requested_auxiliary_labels: tuple[str,...] | None = None,
     ):
@@ -1694,35 +1718,13 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         )[0]
         if joint_positions.numel()==0:
             raise ValueError("RSS_VNEXT_HUMANOID_JOINT_OWNER_NO_JOINTS")
-        vertex_mass,_=self._surface_conditioning_mass(mesh)
-        semantic=self.humanoid_semantic_auxiliary(
-            mesh.local_features,
-            requested_auxiliary_labels=requested_auxiliary_labels,vertex_mass=vertex_mass,
-        )
-        # AXIS predicts JOINT at token k using causal hidden[k-1].
-        # hidden[k] already consumed the JOINT label and leaks teacher
-        # coordinates/parent; source-free AUX ownership must match k-1.
         if bool((joint_positions==0).any()):
             raise ValueError("RSS_VNEXT_HUMANOID_OWNER_PREVIOUS_CAUSAL_STATE_REQUIRED")
-        category_context=semantic.category_context
-        if self.humanoid_label_aware_grounding is not None:
-            if self.humanoid_body_aligner is None:
-                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_BODY_REQUIRED")
-            aligned=self.humanoid_body_aligner(
-                vertex_xyz=mesh.rest_vertices_iris,
-                vertex_features=mesh.local_features,vertex_mass=vertex_mass,
-            )
-            if semantic.category_control_mask is None:
-                raise RuntimeError("RSS_VNEXT_AUX_CATEGORY_CONTROL_MASK_REQUIRED")
-            grounded=self.humanoid_label_aware_grounding(
-                mesh_h=mesh.local_features,
-                aligned_body_h=aligned.body_joint_tokens,
-                predicted_category_h=semantic.category_context,
-                category_mass=semantic.category_mass,
-                category_control_mask=semantic.category_control_mask,vertex_mass=vertex_mass,
-                body_parents=aligned.parents,
-            )
-            category_context=grounded.category_tokens
+        _,_,category_context=self.premesh_articulation_context_v1(
+            state,requested_auxiliary_labels=requested_auxiliary_labels,
+        )
+        if category_context is None:
+            raise RuntimeError("RSS_VNEXT_HUMANOID_CATEGORY_DECODER_MISSING")
         prediction=self.humanoid_auxiliary_joint_owner(
             joint_hidden=axis_hidden[:,joint_positions-1],
             predicted_category_context=category_context,
@@ -1796,7 +1798,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         )
         result["control_logits"] = control
         aux_ownership=self._humanoid_auxiliary_joint_semantics_v1(
-            mesh=mesh,axis_hidden=control["hidden"],rig_sequence=rig_sequence,
+            state=state,axis_hidden=control["hidden"],rig_sequence=rig_sequence,
         )
         if aux_ownership is not None:
             result["auxiliary_joint_category_proposal"]=aux_ownership
@@ -2178,11 +2180,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 mesh,
                 requested_auxiliary_labels=requested_auxiliary_labels,
             )
-            body_alignment = (
-                self.humanoid_body_aligner(
-                    vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,vertex_mass=self._surface_conditioning_mass(mesh)[0],
-                ) if self.humanoid_body_aligner is not None else None
+            body_alignment,_,_=self.premesh_articulation_context_v1(
+                out.state,requested_auxiliary_labels=requested_auxiliary_labels,
             )
             if body_alignment is not None:
                 result["body_alignment_proposal"] = body_alignment
@@ -2269,7 +2268,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                     )
                 )
             ownership=self._humanoid_auxiliary_joint_semantics_v1(
-                mesh=mesh,axis_hidden=control_out["hidden"],
+                state=out.state,axis_hidden=control_out["hidden"],
                 rig_sequence=seq,
                 requested_auxiliary_labels=requested_auxiliary_labels,
             )

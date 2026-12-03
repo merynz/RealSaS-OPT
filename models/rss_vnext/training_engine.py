@@ -3970,10 +3970,7 @@ class RSSvNextStructuralTrainer:
             # attachment/pin supervision on extra/helper joints.
             if (self.model.humanoid_body_aligner is not None
                 and self.model.cfg.axis_body_role_policy=="LOCKED_PREFIX_V1"):
-                aligned=self.model.humanoid_body_aligner(
-                    vertex_xyz=mesh.rest_vertices_iris,
-                    vertex_features=mesh.local_features,vertex_mass=self.model._surface_conditioning_mass(mesh)[0],
-                )
+                aligned,_,_=self.model.premesh_articulation_context_v1(state)
                 anchor_context_sequence=conditioned_axis_body_prefix_v1(
                     seq,aligned_body_joint_xyz=aligned.aligned_joint_xyz,
                     template_parents=aligned.parents,

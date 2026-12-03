@@ -790,3 +790,5 @@ Historical numbered-stage documents are lineage/reference material. They must no
 
 When the user says only **`continue / devam et`**, continue the immediate work order above from the first unresolved item. Do not silently return to the retired 2026-10-16 IRIS→TESSA/FIT8 work order, and do not activate future Graphics research before the current Skin/Mechanics prerequisites are closed.
 
+
+R13e: body/global auxiliary context is now generated from H before mesh, including native joint-address loss and inference. Instance-specific component addresses and final assembly remain unresolved. Regenerate dependent codec/teacher state; no training or merge admission.

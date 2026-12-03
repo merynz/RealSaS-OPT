@@ -1,0 +1,110 @@
+from types import SimpleNamespace
+import pytest
+import torch
+
+from models.rss_vnext.realsas_native_stage_b_reference_v1 import (
+    pack_reference, unpack_reference_levels, validate_native_config,
+    native_bank_digest, qualify_native_stage_b_bank_v1, NativeStageBPinV1,
+    NATIVE_SHARED_FIELDS, NATIVE_LEVEL_FIELDS, VIEWS, SCHEMA, STAGE,
+)
+from models.rss_vnext.factory_reference_layer_bank_v1 import (
+    SCHEMA as FACTORY_SCHEMA, actor_truth_digest, semantic_policy_digest,
+)
+from models.rss_vnext.realsas_stageab_source_court_v2 import (
+    AUTHORITY, source_tensor_bytes_sha256_v2,
+)
+
+
+def test_reference_pack_is_modality_major_and_subject_safe():
+    x = torch.stack([torch.full((3, 8, 8), .25), torch.full((3, 8, 8), .75)])
+    n = torch.arange(6.).reshape(6, 1, 1).expand(6, 2, 1024)
+    c = n + 10
+    images, prompts = pack_reference(x, n, c)
+    assert images.shape == (24, 3, 8, 8)
+    assert images[:, 0, 0, 0].tolist() == [-.5]*6 + [.5]*6 + [-.5]*6 + [.5]*6
+    assert prompts[:, 0, 0].tolist() == list(range(6))*2 + list(range(10, 16))*2
+    out = torch.arange(24.).reshape(24, 1, 1, 1).expand(24, 3, 8, 8)/24
+    bank = unpack_reference_levels([SimpleNamespace(images=out)]*3,
+                                   batch_size=2, height=8, width=8)
+    for color, normal in bank:
+        torch.testing.assert_close(normal[1, :, 0, 0, 0], torch.arange(6., 12.)/24)
+        torch.testing.assert_close(color[0, :, 0, 0, 0], torch.arange(12., 18.)/24)
+    with pytest.raises(ValueError, match="LEVEL_COUNT"):
+        unpack_reference_levels([], batch_size=2, height=8, width=8)
+
+
+def test_native_graph_does_not_accept_cleanroom_or_mvadapter():
+    cfg = dict(num_views=6, in_channels=8, out_channels=4,
+               cross_attention_dim=1024, projection_class_embeddings_input_dim=2048,
+               class_embed_type="projection", selfattn_block="self_rowwise",
+               multiview_attention=True, sparse_mv_attention=True,
+               mvcd_attention=True, cd_attention_last=False, cd_attention_mid=False,
+               use_dino=False)
+    validate_native_config(cfg)
+    for key, value in (("selfattn_block", "custom"), ("num_views", 12),
+                       ("projection_class_embeddings_input_dim", 1024)):
+        with pytest.raises(ValueError, match="GRAPH_DRIFT"):
+            validate_native_config({**cfg, key: value})
+
+
+def test_snapshot_rights_are_independent_and_fail_closed(tmp_path):
+    pin = NativeStageBPinV1("pengHTYX/MacLab-Era3D-512-6view", "revision", {}, "a"*64)
+    with pytest.raises(ValueError, match="RIGHTS_HOLD"):
+        pin.verify(tmp_path, trusted_rights={})
+
+
+def fixture_bank():
+    policy = dict(schema_id="reference", roles=["hair", "face", "body", "cloth"],
+                  keep_roles=[["hair", "face", "body", "cloth"],
+                              ["face", "body", "cloth"], ["face", "body"]])
+    tensors = dict(canonical_rgb=torch.ones(1, 3, 8, 8),
+                   rgb=torch.full((1, 6, 3, 8, 8), .7),
+                   normal_encoded_rgb=torch.full((1, 6, 3, 8, 8), .5),
+                   alpha=torch.ones(1, 6, 1, 8, 8),
+                   valid=torch.ones(1, 6, 1, 8, 8),
+                   target_cameras=torch.zeros(1, 6, 13))
+    keys = ["all", "no_hair", "body"]
+    rows = []
+    for level, key in enumerate(keys):
+        row = {k: "a"*64 for k in NATIVE_SHARED_FIELDS + NATIVE_LEVEL_FIELDS}
+        row.update(schema=SCHEMA, stage=STAGE, admission_status=AUTHORITY,
+                   factory_render_contract_schema=FACTORY_SCHEMA,
+                   factory_semantic_policy=policy,
+                   semantic_policy_sha256=semantic_policy_digest(policy),
+                   factory_keep_roles=policy["keep_roles"][level],
+                   factory_role_presence={k: "PRESENT_IN_SOURCE" for k in policy["roles"]},
+                   semantic_level=level, source_render_qualification_key=key,
+                   factory_layer_bank_member_keys=keys, canonical_reference_count=1,
+                   canonical_reference_is_full_front=True, view_order=VIEWS,
+                   canonical_pose_kind="A_POSE",canonical_pose_independently_replayed=True,
+                   reference_profile_not_product_slr=True,
+                   source_geometry_inventory_independently_reviewed=True,
+                   source_face_role_assignment_independently_reviewed=True,
+                   source_layer_selection_independently_audited=True,
+                   source_appearance_independently_reviewed=True,
+                   source_missing_geometry_synthesized_as_truth=False,
+                   generated_model_prediction_as_teacher=False,
+                   source_3d_renders_independently_audited=True,
+                   factory_full_valid_rgb_normal_alpha=True,
+                   factory_source_face_roles_complete=True)
+        row.update({k+"_sha256": source_tensor_bytes_sha256_v2(v) for k, v in tensors.items()})
+        row["factory_actor_truth_sha256"] = actor_truth_digest(row)
+        rows.append(row)
+    digest = native_bank_digest(rows)
+    for row in rows:
+        row["factory_layer_bank_sha256"] = digest
+    return dict(zip(keys, rows)), tensors
+
+
+def test_factory_native_bank_does_not_require_sdxl_controls_and_rejects_changed_bytes():
+    registry, tensors = fixture_bank()
+    result = qualify_native_stage_b_bank_v1(registry=registry, key="all", **tensors)
+    assert result == registry["all"]["factory_layer_bank_sha256"]
+    assert "plucker_controls_sha256" not in registry["all"]
+    assert "time_ids_sha256" not in registry["all"]
+    with pytest.raises(ValueError, match="TENSOR_DRIFT"):
+        qualify_native_stage_b_bank_v1(registry=registry, key="all",
+                                      **{**tensors, "rgb": tensors["rgb"]*.9})
+    registry["body"]["view_order"] = VIEWS[::-1]
+    with pytest.raises(ValueError, match="AUTHORITY_DRIFT"):
+        qualify_native_stage_b_bank_v1(registry=registry, key="all", **tensors)

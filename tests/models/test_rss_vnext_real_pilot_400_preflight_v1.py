@@ -141,12 +141,12 @@ def test_source_evidence_sha_and_fields_are_rechecked(admitted):
 def test_phase_order_and_byte_qualified_gpu_validation(admitted,tmp_path):
     assets,root,cohort=admitted
     ledger=empty_pilot_ledger_v1(cohort)
-    assert ledger.next_stage=="A_CANONICAL_SDXL"
+    assert ledger.next_stage=="A_SINGLE_REFERENCE_CANONICALIZATION_V1"
     model_file=tmp_path/"stage-a.safetensors"
     model_file.write_bytes(b"synthetic-checkpoint-for-court-only")
     validation=tmp_path/"val.json"
     validation.write_text(json.dumps({
-        "stage":"A_CANONICAL_SDXL",
+        "stage":"A_SINGLE_REFERENCE_CANONICALIZATION_V1",
         "cohort_sha256":cohort.cohort_sha256,
         "evaluation_split":"VAL",
         "status":"PASS","val_examples":30,
@@ -159,7 +159,7 @@ def test_phase_order_and_byte_qualified_gpu_validation(admitted,tmp_path):
         "status":"PASS",
     }))
     receipt=PilotCompletedStageV1(
-        stage="A_CANONICAL_SDXL",
+        stage="A_SINGLE_REFERENCE_CANONICALIZATION_V1",
         cohort_sha256=cohort.cohort_sha256,
         input_weights_sha256=sha("true-pretrained-origin-pin"),
         previous_stage_weights_sha256=None,
@@ -176,21 +176,21 @@ def test_phase_order_and_byte_qualified_gpu_validation(admitted,tmp_path):
         gpu_device_name="synthetic-gpu-test-only",amp_dtype="BF16",
     )
     ledger=ledger.advance(receipt,cohort=cohort)
-    assert ledger.next_stage=="B_PAIRED_RGB_NORMAL_MVADAPTER"
+    assert ledger.next_stage=="B_NATIVE_UNCLIP_SIX_VIEW_V1"
     dest=tmp_path/"sealed-ledger.json"
     save_pilot_ledger_v1(ledger,dest)
     loaded=load_pilot_ledger_v1(dest)
     assert loaded.digest==ledger.digest
     with pytest.raises(RuntimeError,match="OUT_OF_ORDER"):
         loaded.advance(receipt,cohort=cohort)
-    wrong=replace(receipt,stage="B_PAIRED_RGB_NORMAL_MVADAPTER",
+    wrong=replace(receipt,stage="B_NATIVE_UNCLIP_SIX_VIEW_V1",
                   previous_stage_weights_sha256=receipt.output_checkpoint_sha256,
                   input_weights_sha256=sha("wrong-input"))
     # B starts with its own pretrained MV-Adapter (not A UNet weights).
     # The dependency on A is independently pinned above.
     bval=tmp_path/"val-b.json"
     bval.write_text(json.dumps({
-        "stage":"B_PAIRED_RGB_NORMAL_MVADAPTER",
+        "stage":"B_NATIVE_UNCLIP_SIX_VIEW_V1",
         "cohort_sha256":cohort.cohort_sha256,
         "evaluation_split":"VAL",
         "status":"PASS","val_examples":30,

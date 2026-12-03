@@ -5,9 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 import pytest
 
-from models.rss_vnext.realsas_sdxl_mvadapter_stageab_trainer_v2 import (
-    SourceSDXLStageABOptimizerV2,
-)
+from models.rss_vnext.realsas_single_reference_stage_a_trainer_v1 import NativeStageAOptimizerV1
+from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBOptimizerV1
 from models.rss_vnext.product_real_pilot_slrm_launcher_v1 import (
     PilotSLRMPhasePlanV1, _ProvenanceBoundSLRMTrainerV1,
 )
@@ -23,26 +22,22 @@ COHORT_SHA = "f" * 64
 
 
 def test_stage_ab_receipt_asset_identity_is_required_before_training():
-    for stage in ("A_CANONICAL_SDXL","B_PAIRED_RGB_NORMAL_MVADAPTER"):
-        trainer=object.__new__(SourceSDXLStageABOptimizerV2)
-        trainer.stage=stage
+    for cls,stage in ((NativeStageAOptimizerV1,"A_SINGLE_REFERENCE_CANONICALIZATION_V1"),(NativeStageBOptimizerV1,"B_NATIVE_UNCLIP_SIX_VIEW_V1")):
+        trainer=object.__new__(cls)
         trainer.dataset_manifest_sha256=COHORT_SHA
-        trainer.trusted_source_registry={
-            "registered":{
-                "source_asset_sha256":TRAIN_SHA,
-                "dataset_manifest_sha256":COHORT_SHA,
-                "stage":stage,
-            },
-        }
-        source=SimpleNamespace(source_render_qualification_key="registered")
+        registry={"registered":{"source_asset_sha256":TRAIN_SHA,"dataset_manifest_sha256":COHORT_SHA,
+                                "stage":stage,"split":"TRAIN"}}
+        if cls is NativeStageAOptimizerV1:
+            trainer.trusted_source_registry=registry
+        else:
+            trainer.registry=registry
+            trainer.manifest=COHORT_SHA
+        source=SimpleNamespace(source_render_qualification_key="registered",key="registered")
         trainer.assert_pilot_batch_source_asset_v1(source,TRAIN_SHA)
-        with pytest.raises(RuntimeError,match="BATCH_ASSET_IDENTITY_DRIFT"):
+        with pytest.raises(ValueError,match="PILOT_ASSET_DRIFT"):
             trainer.assert_pilot_batch_source_asset_v1(source,VAL_SHA)
-        with pytest.raises(RuntimeError,match="BATCH_ASSET_IDENTITY_DRIFT"):
-            trainer.assert_pilot_batch_source_asset_v1(
-                SimpleNamespace(source_render_qualification_key="unknown"),
-                TRAIN_SHA,
-            )
+        with pytest.raises(ValueError,match="PILOT_ASSET_DRIFT"):
+            trainer.assert_pilot_batch_source_asset_v1(SimpleNamespace(source_render_qualification_key="unknown",key="unknown"),TRAIN_SHA)
 
 
 def test_stage_c_source_render_receipt_must_bind_train_asset():

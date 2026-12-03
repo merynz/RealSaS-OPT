@@ -7,9 +7,8 @@ by the separate data foundry. This court compares actual tensor BYTES to an
 independently admitted source-native registry. Generated Stage A/B predictions
 do not receive this authority; they remain inference hypotheses.
 
-A stage A receipt MUST also bind the original-two-image identity and frozen
-source-encoder weights. The batch token hash alone cannot certify original
-provenance; this upstream link is enforced by the separate source foundry.
+Stage A binds one source image and an independently replayed canonical A-pose
+on the same rig. Pose metadata is source evidence, never a student input.
 """
 
 from hashlib import sha256
@@ -19,7 +18,9 @@ import json
 import torch
 from torch import Tensor
 
-STAGES=("A_CANONICAL_SDXL","B_PAIRED_RGB_NORMAL_MVADAPTER")
+SINGLE_A="A_SINGLE_REFERENCE_CANONICALIZATION_V1"
+POSE_POLICY="SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"
+STAGES=(SINGLE_A,"B_PAIRED_RGB_NORMAL_MVADAPTER")
 SCHEMA="RealSaS.RSSvNext.SourceQualifiedSDXLMVAdapterStageAB.v2"
 AUTHORITY="QUALIFIED_INDEPENDENT_NATIVE_3D_RENDER_NOT_GENERATED"
 
@@ -46,11 +47,8 @@ def source_stageab_tensor_digests_v2(stage:str,batch:Any)->dict[str,str]:
     if stage not in STAGES:
         raise ValueError("RSS_VNEXT_STAGE_AB_TRUTH_STAGE_INVALID")
     fields=(
-        (
-            "source_tokens","target_canonical_rgba","target_valid",
-            "target_cameras","canonical_pose_queries",
-        )
-        if stage=="A_CANONICAL_SDXL" else
+        ("source_rgba","target_canonical_rgba","source_valid","target_valid")
+        if stage==SINGLE_A else
         (
             "canonical_rgba","rgb","normal_encoded_rgb",
             "alpha","valid","target_cameras","plucker_controls",
@@ -88,15 +86,40 @@ def qualify_stageab_training_source_v2(
         "source_3d_renders_independently_audited":True,
         **source_stageab_tensor_digests_v2(stage,batch),
     }
+    if stage==SINGLE_A:
+        batch.validate()
+        required.update(
+            original_observed_view_count=1,canonical_reference_count=1,
+            pose_policy=POSE_POLICY,canonical_pose_kind="A_POSE",
+            source_pose_independently_replayed=True,canonical_pose_independently_replayed=True,
+            same_native_rig_and_actor_independently_verified=True,
+            source_appearance_independently_reviewed=True,
+            source_back_used_as_student_input=False,
+            source_missing_geometry_synthesized_as_truth=False,
+            source_pose_used_as_student_metadata=False,
+        )
+        fields=("source_pose_state_sha256","canonical_pose_state_sha256",
+                "canonical_state_sha256","native_rig_binding_sha256",
+                "canonical_pose_program_sha256","source_render_recipe_sha256",
+                "canonical_render_recipe_sha256","stage_a_pretrained_graph_sha256",
+                "source_asset_sha256","native_source_receipt_sha256")
+        if (any(receipt.get(k)!=v for k,v in required.items())
+            or any(not _hex(receipt.get(k)) for k in fields)):
+            raise ValueError("STAGE_A_NATIVE_SOURCE_RECEIPT_DRIFT")
+        # Identity examples are explicit, never silently treated as evidence
+        # that the model learns a nontrivial pose transfer.
+        relation=receipt.get("source_to_canonical_pose_relation")
+        equal=receipt["source_pose_state_sha256"]==receipt["canonical_pose_state_sha256"]
+        if (relation not in ("NONIDENTITY_POSE_TRANSFER","CANONICAL_IDENTITY")
+            or equal!=(relation=="CANONICAL_IDENTITY")
+            or receipt.get("source_to_canonical_pose_relation_independently_verified") is not True):
+            raise ValueError("STAGE_A_NATIVE_POSE_RELATION_DRIFT")
+        return sha256(json.dumps(dict(receipt),sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
     if (
         any(receipt.get(k)!=v for k,v in required.items())
         or not _hex(receipt.get("source_asset_sha256"))
         or not _hex(receipt.get("original_two_rgba_sha256"))
         or not _hex(receipt.get("native_source_receipt_sha256"))
-        or (
-            stage=="A_CANONICAL_SDXL" and
-            not _hex(receipt.get("frozen_source_encoder_sha256"))
-        )
     ):
         raise ValueError("RSS_VNEXT_STAGE_AB_NATIVE_TEACHER_RECEIPT_DRIFT")
     return sha256(json.dumps(
@@ -118,7 +141,7 @@ def digest_stageab_registry_v2(
 
 
 __all__=[
-    "SCHEMA","AUTHORITY","STAGES",
+    "SCHEMA","AUTHORITY","STAGES","SINGLE_A","POSE_POLICY",
     "source_tensor_bytes_sha256_v2",
     "source_stageab_tensor_digests_v2",
     "qualify_stageab_training_source_v2",

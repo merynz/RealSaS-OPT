@@ -269,9 +269,9 @@ def build_real_pilot_slrm_phase_v1(
         or cohort.cohort_sha256 != ledger.cohort_sha256
         or ledger.next_stage != "C_SLRM"
         or not ledger.completed
-        or ledger.completed[-1].stage != "B_PAIRED_RGB_NORMAL_MVADAPTER"
+        or ledger.completed[-1].stage != "B_NATIVE_UNCLIP_SIX_VIEW_V1"
         or len(ledger.completed) != 2
-        or ledger.completed[0].stage != "A_CANONICAL_SDXL"
+        or ledger.completed[0].stage != "A_SINGLE_REFERENCE_CANONICALIZATION_V1"
         or not trusted_source_3d_render_registry
         or type(weights) is not RealSaSSLRMTrainingLossWeightsV1
     ):

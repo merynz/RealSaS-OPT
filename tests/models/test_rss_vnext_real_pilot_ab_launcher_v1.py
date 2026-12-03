@@ -24,9 +24,8 @@ from models.rss_vnext.product_real_pilot_cohort_v1 import (
 from models.rss_vnext.product_real_pilot_execution_v1 import (
     SCHEMA as LEDGER_SCHEMA, PilotCompletedStageV1, PilotLedgerV1,
 )
-from models.rss_vnext.realsas_sdxl_mvadapter_stageab_trainer_v2 import (
-    SourceSDXLStageABOptimizerV2,
-)
+from models.rss_vnext.realsas_single_reference_stage_a_trainer_v1 import NativeStageAOptimizerV1
+from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBOptimizerV1,NativeStageBPlanV1
 
 COHORT="a"*64
 BASE="b"*64
@@ -56,7 +55,7 @@ def synthetic_a_ledger(tmp_path):
     digest=sha256(source.read_bytes()).hexdigest()
     validation=tmp_path/"a-val.json"
     validation.write_text(json.dumps({
-        "stage":"A_CANONICAL_SDXL",
+        "stage":"A_SINGLE_REFERENCE_CANONICALIZATION_V1",
         "cohort_sha256":COHORT,
         "evaluation_split":"VAL",
         "status":"PASS",
@@ -72,7 +71,7 @@ def synthetic_a_ledger(tmp_path):
         "status":"PASS",
     }))
     r=PilotCompletedStageV1(
-        stage="A_CANONICAL_SDXL",cohort_sha256=COHORT,
+        stage="A_SINGLE_REFERENCE_CANONICALIZATION_V1",cohort_sha256=COHORT,
         input_weights_sha256=BASE,
         previous_stage_weights_sha256=None,
         output_checkpoint_path=str(source),
@@ -98,8 +97,12 @@ def synthetic_a_ledger(tmp_path):
 def fake_ab(stage,*,step=0,lr=5e-5,warmup=2,amp="BF16"):
     # object.__new__ deliberately bypasses pretrained constructor:
     # tests below check only the pilot gate, never native forward/backward.
-    t=object.__new__(SourceSDXLStageABOptimizerV2)
-    t.stage=stage
+    t=object.__new__(NativeStageBOptimizerV1 if stage.startswith("B_") else NativeStageAOptimizerV1)
+    if not stage.startswith("B_"):
+        t.curriculum=SimpleNamespace(total_steps=5,digest="7"*64)
+    else:
+        t.plan=NativeStageBPlanV1((1,1,3),1)
+    t.objective_policy_sha256="8"*64
     t.dataset_manifest_sha256=COHORT
     t.pretrained_source_sha256=BASE
     t.source_vae_sha256=VAE
@@ -116,12 +119,14 @@ def fake_ab(stage,*,step=0,lr=5e-5,warmup=2,amp="BF16"):
     t.optimizer_binding=OWNER
     t.base_learning_rate=lr
     t.warmup_steps=warmup
-    t.amp_dtype=amp
+    if not stage.startswith("B_"):
+        t.amp_dtype=amp
     t.step=step
     t.optimizer=SimpleNamespace(state={})
     def save(path):
         Path(path).write_text(json.dumps({"step":t.step}))
-    def load(path):
+    def load(path,*,expected_sha256):
+        assert sha256(Path(path).read_bytes()).hexdigest()==expected_sha256
         t.step=json.loads(Path(path).read_text())["step"]
     def export(path):
         return {"saved":str(path),"step":t.step}
@@ -132,12 +137,12 @@ def fake_ab(stage,*,step=0,lr=5e-5,warmup=2,amp="BF16"):
 
 
 def test_ab_plan_validation_and_a_cannot_skip_or_invent_prior():
-    plan=PilotABPhasePlanV1("A_CANONICAL_SDXL",5,5e-5,warmup_steps=2)
+    plan=PilotABPhasePlanV1("A_SINGLE_REFERENCE_CANONICALIZATION_V1",5,5e-5,warmup_steps=0)
     phase=build_real_pilot_ab_phase_v1(
         trainer=fake_ab(plan.stage),plan=plan,
         cohort=cohort(),ledger=empty_ledger(),
     )
-    assert phase.plan.stage=="A_CANONICAL_SDXL"
+    assert phase.plan.stage=="A_SINGLE_REFERENCE_CANONICALIZATION_V1"
     for altered in (
         replace(plan,stage="UNKNOWN"),
         replace(plan,optimizer_steps=0),
@@ -155,7 +160,7 @@ def test_ab_plan_validation_and_a_cannot_skip_or_invent_prior():
 
 def test_stage_b_requires_real_a_task_file_bytes(tmp_path):
     b_plan=PilotABPhasePlanV1(
-        "B_PAIRED_RGB_NORMAL_MVADAPTER",5,5e-5,warmup_steps=2,
+        "B_NATIVE_UNCLIP_SIX_VIEW_V1",5,5e-5,warmup_steps=0,amp_dtype="FP16",
     )
     with pytest.raises(ValueError,match="TRAINER_NOT_ADMITTED"):
         build_real_pilot_ab_phase_v1(
@@ -177,7 +182,7 @@ def test_stage_b_requires_real_a_task_file_bytes(tmp_path):
 
 
 def test_ab_restart_refuses_plan_pretrained_or_checkpoint_drift(tmp_path):
-    plan=PilotABPhasePlanV1("A_CANONICAL_SDXL",5,5e-5,warmup_steps=2)
+    plan=PilotABPhasePlanV1("A_SINGLE_REFERENCE_CANONICALIZATION_V1",5,5e-5,warmup_steps=0)
     source=build_real_pilot_ab_phase_v1(
         trainer=fake_ab(plan.stage,step=0),plan=plan,
         cohort=cohort(),ledger=empty_ledger(),
@@ -226,7 +231,7 @@ def test_ab_restart_refuses_plan_pretrained_or_checkpoint_drift(tmp_path):
 
 def test_ab_execute_exact_resume_cursor_and_release_only_at_budget(monkeypatch,tmp_path):
     import models.rss_vnext.product_real_pilot_ab_launcher_v1 as module
-    plan=PilotABPhasePlanV1("A_CANONICAL_SDXL",5,5e-5,warmup_steps=2)
+    plan=PilotABPhasePlanV1("A_SINGLE_REFERENCE_CANONICALIZATION_V1",5,5e-5,warmup_steps=0)
     phase=build_real_pilot_ab_phase_v1(
         trainer=fake_ab(plan.stage),plan=plan,
         cohort=cohort(),ledger=empty_ledger(),
@@ -268,7 +273,7 @@ def test_ab_execute_exact_resume_cursor_and_release_only_at_budget(monkeypatch,t
 
 def test_stage_b_rechecks_prior_a_validation_and_gpu_bytes(tmp_path):
     b_plan=PilotABPhasePlanV1(
-        "B_PAIRED_RGB_NORMAL_MVADAPTER",5,5e-5,warmup_steps=2,
+        "B_NATIVE_UNCLIP_SIX_VIEW_V1",5,5e-5,warmup_steps=0,amp_dtype="FP16",
     )
     ledger,a=synthetic_a_ledger(tmp_path)
     validation=Path(ledger.completed[0].validation_report_path)

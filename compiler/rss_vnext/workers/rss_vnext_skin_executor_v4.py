@@ -349,7 +349,7 @@ def execute_rss_vnext_skin_capability_v4(
         # succeeds; do not claim canonical post-qualification skin equality.
         witness["material_proposal_seam_skin_audit"]=audit_material_seam_skin_v1(
             torch.as_tensor(scene["tessa_candidate_rest_vertices"]),
-            torch.as_tensor(hard,dtype=torch.float32),
+            torch.as_tensor(dense),
             torch.as_tensor(scene["tessa_material_incidence_representatives"]))
         witness["material_proposal_seam_skin_audit"]["canonical_skin_equality_claimed"]=False
     if cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":

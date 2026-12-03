@@ -57,7 +57,7 @@ _THRESHOLDS = {
 }
 
 
-def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> None:
+def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> dict | None:
     if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1":
         from .rss_vnext_mesh_executor_v3 import _replay_material_topology
         return _replay_material_topology(scene,receipt)

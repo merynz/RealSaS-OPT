@@ -289,7 +289,8 @@ def replay_material_incidence_geometry_v1(*,raw_xyz:Tensor,rest_xyz:Tensor,
     raw,rest,edge,face,inc,reps,f=(q.detach().cpu() for q in (
         raw_xyz,rest_xyz,edge_embedding,face_embedding,incidence_embedding,
         representatives,faces))
-    if (raw.dtype not in (torch.float32,torch.float64) or rest.dtype!=raw.dtype
+    if (raw.ndim!=3 or raw.shape[0]!=1 or raw.shape[-1]!=3
+        or raw.dtype not in (torch.float32,torch.float64) or rest.dtype!=raw.dtype
         or raw.shape!=rest.shape or inc.shape!=(raw.shape[1],16)
         or reps.dtype!=torch.long or f.dtype!=torch.long):
         raise ValueError("MATERIAL_INCIDENCE_REPLAY_DOMAIN")

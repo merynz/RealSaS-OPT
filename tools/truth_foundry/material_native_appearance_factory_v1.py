@@ -340,3 +340,101 @@ def replay_native_appearance_candidate_v1(*,candidate,report,archive,expected_ar
         and all(tensor_sha256_v1(getattr(expected,k))==tensor_sha256_v1(getattr(candidate,k))
                 for k in ("face_ids","barycentric","rgba","mass")),"CANDIDATE_REPLAY_DRIFT")
     return measured
+
+
+def first328_indexed_parts_v1(source_dir,*,expected_part_index_sha256):
+    """Reopen First328 exact ordered indexed rows, no directory guessing."""
+    import re
+    root=Path(source_dir).resolve()
+    index=root/"geometry"/"PART_INDEX.json"
+    _require(index.stat().st_size<=16*1024*1024 and sha256(index)==expected_part_index_sha256,
+             "PART_INDEX_SHA_DRIFT")
+    doc=json.loads(index.read_text("utf-8"))
+    rows=doc.get("parts")
+    _require(isinstance(rows,list) and 0<len(rows)<=10000,"PART_INDEX_DOMAIN")
+    out=[]
+    for i,row in enumerate(rows):
+        name=row.get("source_part")
+        _require(isinstance(name,str) and re.fullmatch(r"n[0-9]+_p[0-9]+",name)
+                 and row.get("part_index")==i,"PART_INDEX_ORDER")
+        part=(root/"geometry"/"indexed"/(name+".npz")).resolve()
+        _require(part.is_relative_to(root) and part.stat().st_size<=MAX_BYTES
+                 and sha256(part)==row.get("indexed_truth_sha256"),"INDEXED_PART_SHA_DRIFT")
+        out.append((row.get("source_address"),part))
+    return out
+
+
+def write_native_appearance_candidate_v1(candidate,report,destination):
+    """Write candidate bytes and commit manifest last, never a registry entry."""
+    import os
+    import tempfile
+    dest=Path(destination)
+    dest.mkdir(parents=True,exist_ok=True)
+    fields=("face_ids","barycentric","rgba","mass")
+    _require(report.get("policy")==POLICY and report.get("teacher_admitted") is False
+        and candidate.source_appearance_sha256==_digest(report)
+        and report.get("tensor_sha256")=={k:tensor_sha256_v1(getattr(candidate,k)) for k in fields},
+        "CANDIDATE_EXPORT_DRIFT")
+    # Content-address the payload file by candidate identity. A new candidate
+    # cannot overwrite a previous manifest's payload.
+    name="NATIVE_APPEARANCE_"+candidate.source_appearance_sha256+".npz"
+    def atomic(name,writer):
+        with tempfile.NamedTemporaryFile(dir=dest,prefix=".appearance_",delete=False) as f:
+            tmp=Path(f.name)
+            try:
+                writer(f)
+                f.flush()
+                os.fsync(f.fileno())
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+        try:
+            os.replace(tmp,dest/name)
+        finally:
+            tmp.unlink(missing_ok=True)
+    atomic(name,lambda f:np.savez_compressed(f,**{
+        k:getattr(candidate,k).detach().cpu().numpy() for k in fields}))
+    manifest=dict(schema="BUSTED.NativeMaterialAppearanceCandidateArtifact.v1",
+        report=report,source_appearance_sha256=candidate.source_appearance_sha256,
+        payload=name,payload_sha256=sha256(dest/name),teacher_admitted=False)
+    atomic("NATIVE_APPEARANCE_CANDIDATE.json",lambda f:f.write(
+        json.dumps(manifest,sort_keys=True,indent=2,allow_nan=False).encode()))
+    return manifest
+
+
+def read_native_appearance_candidate_v1(destination,*,device="cpu"):
+    """Validate byte and tensor hashes, not independent source admission."""
+    import torch
+    root=Path(destination).resolve()
+    p=root/"NATIVE_APPEARANCE_CANDIDATE.json"
+    _require(p.stat().st_size<=16*1024*1024,"CANDIDATE_MANIFEST_BUDGET")
+    m=json.loads(p.read_text("utf-8"))
+    report=m["report"]
+    digest=_digest(report)
+    _require(m.get("schema")=="BUSTED.NativeMaterialAppearanceCandidateArtifact.v1"
+        and m.get("teacher_admitted") is False and report.get("teacher_admitted") is False
+        and report.get("policy")==POLICY and m.get("source_appearance_sha256")==digest
+        and m.get("payload")=="NATIVE_APPEARANCE_"+digest+".npz","CANDIDATE_MANIFEST_DRIFT")
+    path=(root/m["payload"]).resolve()
+    _require(path.is_relative_to(root) and path.stat().st_size<=MAX_BYTES
+        and sha256(path)==m.get("payload_sha256"),"CANDIDATE_FILE_SHA_DRIFT")
+    with zipfile.ZipFile(path) as z:
+        _require(sum(x.file_size for x in z.infolist())<=MAX_BYTES,"CANDIDATE_DECODE_BUDGET")
+    fields=("face_ids","barycentric","rgba","mass")
+    with np.load(path,allow_pickle=False) as z:
+        _require(set(z.files)==set(fields),"CANDIDATE_TENSOR_DOMAIN")
+        tensors=[torch.as_tensor(z[k],device=device) for k in fields]
+    _require(report["tensor_sha256"]=={k:tensor_sha256_v1(t) for k,t in zip(fields,tensors)},
+             "CANDIDATE_TENSOR_SHA_DRIFT")
+    return NativeMaterialAppearanceV1(*tensors,digest),report
+
+
+def materialize_first328_appearance_candidate_v1(*,source_dir,expected_part_index_sha256,
+        destination,witness,manifest,source_key,registry,archive,expected_archive_sha256,
+        subdivision=4):
+    from .material_native_payload_v1 import prepare_native_material_appearance_candidate_v1
+    parts=first328_indexed_parts_v1(source_dir,expected_part_index_sha256=expected_part_index_sha256)
+    a,r=prepare_native_material_appearance_candidate_v1(witness=witness,manifest=manifest,
+        source_key=source_key,registry=registry,archive=archive,
+        expected_archive_sha256=expected_archive_sha256,indexed_parts=parts,subdivision=subdivision)
+    return write_native_appearance_candidate_v1(a,r,destination)

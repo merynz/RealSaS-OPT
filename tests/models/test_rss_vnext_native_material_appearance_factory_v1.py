@@ -133,3 +133,38 @@ def test_equal_area_grid_and_linear_level_zero_sampling():
     np.testing.assert_allclose(out[:,0],[.5,1.,0.])
     out=_sample(image,uv,{"wrapS":33648,"magFilter":9729})
     np.testing.assert_allclose(out[:,0],[.5,0.,1.])
+
+
+def test_first328_candidate_artifact_roundtrip_and_corruption(tmp_path):
+    from tools.truth_foundry.material_native_appearance_factory_v1 import (
+        materialize_first328_appearance_candidate_v1,read_native_appearance_candidate_v1,
+        first328_indexed_parts_v1)
+    args=_fixture(tmp_path)
+    address,part=args.pop("indexed_parts")[0]
+    source=tmp_path/"source"
+    indexed=source/"geometry"/"indexed"
+    indexed.mkdir(parents=True)
+    dst=indexed/part.name
+    dst.write_bytes(part.read_bytes())
+    index=source/"geometry"/"PART_INDEX.json"
+    index.write_text(json.dumps({"parts":[{"source_part":part.stem,"part_index":0,
+        "source_address":address,"indexed_truth_sha256":hashlib.sha256(dst.read_bytes()).hexdigest()}]}))
+    digest=hashlib.sha256(index.read_bytes()).hexdigest()
+    registry={"actor:native_material_source":native_material_source_fields_v1(
+        args["witness"],manifest="e"*64,source_key="actor")}
+    output=tmp_path/"candidate"
+    m=materialize_first328_appearance_candidate_v1(**args,source_dir=source,
+        expected_part_index_sha256=digest,destination=output,manifest="e"*64,
+        source_key="actor",registry=registry)
+    a,r=read_native_appearance_candidate_v1(output)
+    assert not m["teacher_admitted"] and not r["teacher_admitted"]
+    assert a.source_appearance_sha256==m["source_appearance_sha256"]
+    replay_native_appearance_candidate_v1(candidate=a,report=r,**args,
+        indexed_parts=[(address,dst)])
+    payload=output/m["payload"]
+    payload.write_bytes(payload.read_bytes()+b"bad")
+    with pytest.raises(ValueError,match="CANDIDATE_FILE_SHA_DRIFT"):
+        read_native_appearance_candidate_v1(output)
+    dst.write_bytes(dst.read_bytes()+b"bad")
+    with pytest.raises(ValueError,match="INDEXED_PART_SHA_DRIFT"):
+        first328_indexed_parts_v1(source,expected_part_index_sha256=digest)

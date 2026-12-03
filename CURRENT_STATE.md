@@ -842,3 +842,5 @@ R14v: canonical raw representative IDs, deployed sparse skin seam evidence, Pyth
 R14w: native optional independently admitted face-addressed base-color/opacity samples and material codec reconstruction; existing triangular lattice/UV atlas material-specific policy, no source UV regression or M*. Native texture evaluation/materialization, real corpus training and high-frequency detail remain open. V11/V10/V12, CI pending.
 
 R14x: Factory material appearance candidate generation from original glTF ZIP/embedded GLB and exact indexed native crosswalk, deterministic area samples, source color/alpha semantics and replay. No automatic teacher admission, no historical worker changes, real source coverage and independent review open. CI pending.
+
+R14x candidate transport: hash-bound First328 PART_INDEX adapter, NPZ + manifest-last, byte/tensor hash readback and source replay. No automatic admission.

@@ -541,3 +541,21 @@ def test_material_flow_conditions_on_canonical_feature_address_pairs():
             flow.velocity(z,t,h,query_xyz=invalid)
     with pytest.raises(TypeError):
         flow.generate(h,steps=2,vertex_count=6,joint_count=2)
+
+
+def test_material_flow_each_objective_reaches_address_readout_not_native_endpoints():
+    net,_,_,_=_case()
+    flow=net.tessa.material_domain.flow.train()
+    torch.manual_seed(941)
+    h=torch.randn(1,8,net.cfg.iris.local_feature_dim)
+    xyz=(torch.rand(1,8,3)*2-1).requires_grad_()
+    z=MaterialLatentsV1(torch.randn(1,6,flow.latent,requires_grad=True),
+                        torch.randn(1,2,flow.latent,requires_grad=True))
+    losses=flow.loss(z,h,query_xyz=xyz,generator=torch.Generator().manual_seed(17))
+    params=tuple(flow.condition_address.parameters())
+    for key in ("surface_flow","articulation_flow","count"):
+        grads=torch.autograd.grad(losses[key],params,retain_graph=True)
+        assert all(torch.isfinite(g).all() for g in grads)
+        assert sum(g.square().sum() for g in grads)>0
+    losses["loss"].backward()
+    assert z.surface.grad is None and z.articulation.grad is None and xyz.grad is None

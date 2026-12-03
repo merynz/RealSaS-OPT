@@ -542,7 +542,7 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
     return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v3",
-        material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",,
+        material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,

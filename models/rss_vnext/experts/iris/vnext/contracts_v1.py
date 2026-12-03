@@ -42,6 +42,8 @@ class IRISVNextConfigV1:
     appearance_descriptor_dim: int = 64
     relation_embedding_dim: int = 64
     maximum_extraction_delta: float = 0.03
+    # Product lattice only; the shared local/scaffold delta retains its ABI.
+    extraction_lattice_policy: str = "CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1"
 
     # Training uses a bounded dense FlexiCubes court.  Product inference may use
     # a separately sealed coarse-to-fine resolution policy; this value is not a
@@ -98,6 +100,8 @@ class IRISVNextConfigV1:
             raise ValueError("IRIS_VNEXT_DROPOUT_INVALID")
         if not (0.0 < float(self.maximum_extraction_delta) <= 0.25):
             raise ValueError("IRIS_VNEXT_EXTRACTION_DELTA_INVALID")
+        if self.extraction_lattice_policy != "CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1":
+            raise ValueError("IRIS_VNEXT_EXTRACTION_LATTICE_POLICY_INVALID")
         if self.extraction_training_resolution < 2:
             raise ValueError("IRIS_VNEXT_EXTRACTION_RESOLUTION_INVALID")
         resolution = self.extraction_inference_resolution

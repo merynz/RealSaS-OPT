@@ -831,3 +831,17 @@ def test_calibrated_evidence_envelope_accepts_v2_role_graph_not_legacy_prefix():
         seal({**proposal,"body_joint_indices":[0,1,2]})
     with pytest.raises(QualificationError,match="HUMANOID_RIG_SCHEMA"):
         seal({**proposal,"schema":"UNKNOWN"})
+
+
+def test_checkpoint_cannot_silently_reinterpret_old_lattice_deformation():
+    from dataclasses import asdict
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+    cfg=RSSvNextConfig.tiny_for_test()
+    payload=asdict(cfg)
+    assert _load_config(payload)==cfg
+    del payload["iris"]["extraction_lattice_policy"]
+    with pytest.raises(RuntimeError,match="RETIRED_LATTICE_ABI"):
+        _load_config(payload)
+    payload["iris"]["extraction_lattice_policy"]="FIXED_NORMALIZED_DELTA"
+    with pytest.raises(RuntimeError,match="RETIRED_LATTICE_ABI"):
+        _load_config(payload)

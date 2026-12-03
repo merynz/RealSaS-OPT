@@ -380,3 +380,50 @@ def test_large_configured_fine_grid_dispatches_existing_sparse_and_never_allocat
     adapter=args["extractor"]
     bridge(planes,high_resolution_training=True,**args)
     assert adapter.resolution_seen==(6,5,7) and adapter.training_seen
+
+
+@pytest.mark.parametrize("resolution",[24,(100,100,150),(256,256,384)])
+def test_extraction_deformation_is_cell_relative_boundary_fixed_and_differentiable(resolution):
+    from models.rss_vnext.flexicubes_surface_evidence import deform_extraction_lattice_v1
+    cells=(resolution,)*3 if type(resolution) is int else resolution
+    grid=torch.tensor([[0.,0.,0.],[1.,-1.,.5],[-.5,.5,0.]])
+    delta=torch.full_like(grid,.015,requires_grad=True)
+    actual=deform_extraction_lattice_v1(grid,delta,resolution=resolution,maximum_extraction_delta=.03)
+    cap=torch.tensor([min(.03,.25/n) for n in cells])
+    taper=1-grid.abs()
+    torch.testing.assert_close(actual,grid+.5*taper*cap,rtol=0,atol=1e-7)
+    actual.sum().backward()
+    torch.testing.assert_close(delta.grad,taper*cap/.03)
+    assert torch.equal(actual[1,:2],grid[1,:2])
+    for direction in (-1.,1.):
+        moved=deform_extraction_lattice_v1(grid,torch.full_like(grid,direction*.03),
+                                         resolution=resolution,maximum_extraction_delta=.03)
+        assert bool(((moved-grid).abs()<=cap+1e-7).all())
+
+
+def test_actual_dense_bridge_applies_same_lattice_policy_to_learned_delta():
+    from models.rss_vnext.flexicubes_surface_evidence import deform_extraction_lattice_v1
+    class NonzeroIRIS(_AnalyticIRIS):
+        def query(self,planes,points):
+            result=super().query(planes,points)
+            result["extraction_delta"]=torch.full_like(points,.02)
+            return result
+    class Capture(_FakeExtractor):
+        def extract(self,**kw):
+            self.deformed=kw["vertices_iris"]
+            return super().extract(**kw)
+    res=(12,13,14)
+    iris=NonzeroIRIS().eval()
+    bridge=RSSvNextFlexiCubesEvidenceBridge(iris,resolution=3,inference_resolution=res,
+             field_query_chunk=200,cube_query_chunk=32).eval()
+    adapter=Capture()
+    schema=realsas_style_generic_schema()
+    with torch.no_grad():
+        evidence=bridge(torch.ones(1,3,2,2,2),extractor=adapter,role_head=nn.Linear(8,4),
+             schema=schema,layer=RSSvNextSemanticLayerSpec("all",schema.roles),
+             field_policy="SIGNED_HYPOTHESIS_ONLY")
+    grid=evidence.sample_grid_xyz[0]
+    expected=deform_extraction_lattice_v1(grid,torch.full_like(grid,.02),
+                 resolution=res,maximum_extraction_delta=.03)
+    torch.testing.assert_close(adapter.deformed,expected)
+    assert not torch.equal(adapter.deformed,grid)

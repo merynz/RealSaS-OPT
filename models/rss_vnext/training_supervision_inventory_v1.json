@@ -876,7 +876,7 @@
       "output": "geometry.extraction_delta (bounded grid deformation)",
       "losses": "flexicubes_surface, SLRM Stage3 normal/depth via differentiable FC",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
-      "connection": "Continuous deformation only; not a reindex of canonical TESSA faces"
+      "connection": "Product FC dense/sparse apply CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1: per-axis amplitude min(config maximum_extraction_delta, 0.25/N_i) in normalized [-1,1], retain boundary taper; unscaled shared H delta remains existing scaffold/non-FC ABI. Exact config and stage3 objective policy bind lattice semantics. Factory uses same canonical coordinate transform and independently qualified cell resolution; no direct delta teacher or reindex of canonical faces."
     },
     {
       "module": "iris.cube_extraction",

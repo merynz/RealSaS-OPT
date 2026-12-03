@@ -248,6 +248,7 @@ class RealSaSSLRMTrainerV1:
              "stage3_device":self.stage3_raster_device_type,
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
              "ray_execution_policy":RAY_CHUNK_POLICY_V1,
+             "extraction_lattice_policy":model.cfg.iris.extraction_lattice_policy,
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
              "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
              "source_memory_contract":"EXACT_OBSERVATION_COUNT_CAMERA_FREE_V1"},

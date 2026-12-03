@@ -34,6 +34,35 @@ from .semantic_geometry_prior import (
 
 
 SIGNED_HOLE_POLICY_V1 = "EQ14_DIRECTED_AXIS_EDGES_SIGN_TO_BINARY_SUM_V1"
+EXTRACTION_LATTICE_POLICY_V1 = "CELL_RELATIVE_EIGHTH_BOUNDARY_TAPER_V1"
+
+
+def deform_extraction_lattice_v1(grid: Tensor, delta: Tensor, *,
+                                  resolution: int | tuple[int,int,int],
+                                  maximum_extraction_delta: float) -> Tensor:
+    """Bound each coordinate to one eighth of its own normalized cell width.
+
+    Keep the learned shared-H delta contract intact. Scale its amplitude
+    only here, on the actual extraction grid, in FP32 for dense/sparse
+    consistency. Preserve the existing boundary taper, not source geometry.
+    """
+    import math
+    cells=(resolution,)*3 if type(resolution) is int else resolution
+    if (type(cells) is not tuple or len(cells)!=3
+        or any(type(n) is not int or not 2<=n<=512 for n in cells)
+        or type(maximum_extraction_delta) not in (float,int)
+        or not math.isfinite(maximum_extraction_delta)
+        or not 0<float(maximum_extraction_delta)<=.25
+        or grid.ndim!=2 or grid.shape[-1]!=3 or delta.shape!=grid.shape
+        or not grid.is_floating_point() or not delta.is_floating_point()
+        or grid.device!=delta.device
+        or not bool(torch.isfinite(grid).all()) or not bool(torch.isfinite(delta).all())
+        or bool((grid.abs()>1.000001).any())):
+        raise ValueError("RSS_VNEXT_FC_LATTICE_DEFORMATION_DOMAIN")
+    g=grid.float()
+    cap=g.new_tensor([min(float(maximum_extraction_delta),.25/n) for n in cells])
+    normalized=(delta.float()/float(maximum_extraction_delta)).clamp(-1.,1.)
+    return g+(1-g.abs()).clamp_min(0)*normalized*cap
 
 
 def signed_grid_shape_v1(xyz: Tensor) -> tuple[int, int, int]:
@@ -196,6 +225,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         field_query_chunk: int = 16384,
         cube_query_chunk: int = 2048,
         surface_query_chunk: int = 16384,
+        maximum_extraction_delta: float = .03,
     ) -> None:
         super().__init__()
         if not 2 <= resolution <= 64 or max_cubes < 1 or max_output_vertices < 4:
@@ -233,6 +263,11 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         self.field_query_chunk = field_query_chunk
         self.cube_query_chunk = cube_query_chunk
         self.surface_query_chunk = surface_query_chunk
+        import math
+        if (type(maximum_extraction_delta) not in (float,int) or not math.isfinite(maximum_extraction_delta)
+            or not 0<float(maximum_extraction_delta)<=.25):
+            raise ValueError("RSS_VNEXT_FC_LATTICE_DELTA_CAP")
+        self.maximum_extraction_delta=float(maximum_extraction_delta)
 
     @torch.no_grad()
     def _forward_sparse_product_v1(
@@ -327,8 +362,8 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             deltas.append(observations["extraction_delta"][0].float())
         field=torch.cat(fields)
         delta=torch.cat(deltas)
-        free_room=(1-grid.abs()).clamp_min(0)
-        deformed_grid=grid+free_room*delta
+        deformed_grid=deform_extraction_lattice_v1(grid,delta,resolution=resolution,
+            maximum_extraction_delta=self.maximum_extraction_delta)
 
         # Existing IRIS 21-parameter cube head, NEVER detached or replaced
         # by an untrained sparse topology network.
@@ -521,8 +556,8 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         # bounded by the scene core's extraction_delta head.
         if grid_delta.shape != grid.shape:
             raise ValueError("RSS_VNEXT_FC_GRID_DEFORMATION_SHAPE")
-        free_room = (1 - grid_xyz[0].abs()).clamp_min(0)
-        deformed_grid = grid + free_room * grid_delta
+        deformed_grid=deform_extraction_lattice_v1(grid,grid_delta,resolution=resolution,
+            maximum_extraction_delta=self.maximum_extraction_delta)
 
         # Cube-extraction parameters arise from 8 *original* corner features,
         # using the existing 21-way head; no source mesh/skin teacher enters.

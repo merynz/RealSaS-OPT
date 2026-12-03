@@ -508,6 +508,13 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
     with np.load(io.BytesIO(_tensor_archive(**arrays)),allow_pickle=False) as z:
         a={k:z[k] for k in z.files}
     result=_validate_candidate(a,receipt)
+    from compiler.rss_vnext.workers.rss_vnext_raw_mesh_admission_v1 import _candidate_from_tessa
+    from compiler.realsas_compiler_core.canonical_material_incidence_v1 import REPRESENTATIVE_KEY
+    candidate,*_=_candidate_from_tessa(xyz=a["tessa_candidate_rest_vertices"][0],
+        faces=a["tessa_candidate_faces"],component_ids=a["tessa_candidate_vertex_components"],
+        receipt={**receipt,"source_binding_sha256":"a"*64,"checkpoint_sha256":"b"*64},
+        scene_digest="c"*64,incidence_representatives=a["tessa_material_incidence_representatives"])
+    assert all(v.metadata[REPRESENTATIVE_KEY]==v.candidate_vertex_id for v in candidate.vertices)
     assert result["topology_candidate_abi"]=="EXPLICIT_MATERIAL_MESH_V1"
     assert result["candidate_vertices"]==3 and result["candidate_faces"]==1
     assert result["topology_token_count"]==0

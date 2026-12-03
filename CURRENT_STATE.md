@@ -836,3 +836,5 @@ R14s: material TESSA reads optional independently qualified incidence relation a
 R14t: material quotient class-mean rest lift is now shared by native reconstruction, stationary FSQ and generated AXIS/MIRA replay; raw XYZ loss retained. Measured seam skin contrast supervision and algebraic LBS audit without weight averaging. Generated invalid relation/degenerate projected face HOLD. V9/V8/V10 derived policy; compiler incidence transport and real actor validation open.
 
 R14u: fix numerical articulation tie HOLD regression; explicit material archive now carries and independently replays raw topology, incidence descriptors/representatives, common rest and projected topology; static witness binds relation, Skin worker measures proposal seam after FSQ replay. V10/V9/V11. No old archive fallback, no canonical skin continuity or runtime physical seam authority. Exact-head CI pending.
+
+R14v: canonical raw representative IDs, deployed sparse skin seam evidence, Python final-frame gap diagnostics. No model/source policy change, no weld, repair or physics claim. Native C++ relation consumer, appearance, attachment/physics and admission open. CI pending.

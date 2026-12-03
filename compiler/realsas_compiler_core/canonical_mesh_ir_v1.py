@@ -115,6 +115,8 @@ def validate_canonical_mesh_domain_v1(value: CanonicalMeshIR) -> None:
             raise QualificationError("CANONICAL_MESH_EDGE_VERTEX_UNKNOWN")
         if component_by_vertex[edge[0]] != component_by_vertex[edge[1]]:
             raise QualificationError("CANONICAL_MESH_EDGE_CROSS_COMPONENT_WELD")
+    from .canonical_material_incidence_v1 import canonical_material_representatives_v1
+    canonical_material_representatives_v1(value)
 
 
 def _stable_vertex_id(candidate: CanonicalMeshCandidateIR, candidate_vertex_id: str) -> str:

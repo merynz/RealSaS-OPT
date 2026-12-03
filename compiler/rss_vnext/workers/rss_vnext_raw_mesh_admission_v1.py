@@ -278,6 +278,7 @@ def _quality_metrics(xyz: np.ndarray, faces: np.ndarray) -> dict[str, Any]:
 def _candidate_from_tessa(
     *, xyz: np.ndarray, faces: np.ndarray, component_ids: np.ndarray,
     receipt: dict[str, Any], scene_digest: str,
+    incidence_representatives: np.ndarray | None = None,
 ) -> tuple[Any, Any, Any, Any]:
     # The source of this geometric mesh is the learned TESSA proposal, not a
     # source-ray reconstruction. The screen-space court alone decides admission.
@@ -292,6 +293,16 @@ def _candidate_from_tessa(
     })
     n = xyz.shape[0]
     vertex_ids = tuple("RSSV:%08d" % i for i in range(n))
+    from compiler.realsas_compiler_core.canonical_material_incidence_v1 import REPRESENTATIVE_KEY
+    material=receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    if material!=(incidence_representatives is not None):
+        raise RuntimeError("MATERIAL_CANONICAL_INCIDENCE_PRESENCE_DRIFT")
+    if material:
+        reps=incidence_representatives
+        if (reps.shape!=(n,) or reps.dtype!=np.int64 or np.any(reps<0)
+            or np.any(reps>=n) or not np.array_equal(reps[reps],reps)
+            or not np.array_equal(xyz[reps],xyz)):
+            raise RuntimeError("MATERIAL_CANONICAL_INCIDENCE_DOMAIN")
     surface_ids = tuple("RSSS:%s:%08d" % (identity[:16], i) for i in range(n))
     component_names = {
         int(comp): "RSSC:%s:%d" % (identity[:16], int(comp))
@@ -348,7 +359,8 @@ def _candidate_from_tessa(
             ),
             component_id=component_names[int(component_ids[i])],
             P=tuple(float(v) for v in xyz[i]),
-            metadata={"vertex_index": i, "model_generated_geometry": True},
+            metadata={"vertex_index": i, "model_generated_geometry": True,
+                **({REPRESENTATIVE_KEY:vertex_ids[int(reps[i])]} if material else {})},
         )
         for i in range(n)
     )
@@ -430,6 +442,8 @@ def admit_raw_two_view_mesh_v1(
     candidate, _, _, _ = _candidate_from_tessa(
         xyz=xyz, faces=faces, component_ids=components,
         receipt=receipt, scene_digest=scene_digest,
+        incidence_representatives=scene["tessa_material_incidence_representatives"]
+            if material_incidence is not None else None,
     )
     addresses = build_surface_addressing(candidate)
     static = StaticCanonicalMeshQualificationIR(

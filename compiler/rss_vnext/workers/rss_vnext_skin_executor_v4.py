@@ -352,6 +352,11 @@ def execute_rss_vnext_skin_capability_v4(
             torch.as_tensor(dense),
             torch.as_tensor(scene["tessa_material_incidence_representatives"]))
         witness["material_proposal_seam_skin_audit"]["canonical_skin_equality_claimed"]=False
+        from compiler.realsas_compiler_core.canonical_material_incidence_v1 import canonical_material_seam_skin_evidence_v1
+        canonical_seam=canonical_material_seam_skin_evidence_v1(mesh=mesh,rig=rig,skin=skin)
+        if canonical_seam is None:
+            raise RuntimeError("MATERIAL_CANONICAL_SEAM_EVIDENCE_REQUIRED")
+        witness["material_canonical_seam_skin_evidence"]=canonical_seam
     if cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
         from compiler.realsas_compiler_core.component_part_skin_evidence_v1 import (
             canonical_component_part_skin_evidence_v1,

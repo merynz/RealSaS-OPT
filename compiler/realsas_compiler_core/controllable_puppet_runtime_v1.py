@@ -920,6 +920,11 @@ class ControllablePuppetSessionV1:
             v.canonical_mesh_vertex_id for v in self.bundle.mesh.vertices
         ):
             raise QualificationError("PUPPET_RUNTIME_DEFORM_VERTEX_ID_DRIFT")
+        # Optional diagnostic; no physical seam constraint or repair.
+        from .canonical_material_incidence_v1 import REPRESENTATIVE_KEY,canonical_material_pose_gap_v1
+        if REPRESENTATIVE_KEY in self.bundle.mesh.vertices[0].metadata:
+            seam_gap=canonical_material_pose_gap_v1(self.bundle.mesh,deform)
+            deform=replace(deform,metadata={**deform.metadata,"material_incidence_pose_gap":seam_gap})
         rigid_socket_residuals={}
         if self._rigid_socket_activations:
             from .mechanics_rigid_socket_authority_v1 import verify_rigid_socket_frame_v1

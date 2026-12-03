@@ -412,8 +412,10 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
             manifest=manifest,source_key=teacher.source_qualification_key)
     # Existing source-qualified causal objective, no invented absence/DOF.
     roles=row.get("body_roles_qualified") is True
+    material_order=tuple(range(out.articulation_h.shape[1]))
     axis,_=qualified_axis_rig_skin_sequence_loss_v6(
-        model.axis,memory,sequence,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+        model.axis,memory,sequence,
+        material_joint_order=material_order,tokens_per_joint=model.cfg.skin_tokens_per_joint,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
         control_intervention_qualified=row.get("control_intervention_qualified") is True,
         structural_chains_qualified=row.get("structural_chains_qualified") is True,
@@ -424,7 +426,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         source_body_roles_qualified=roles,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if roles else 0,
         skin_codes_qualified=False)
-    control=model.axis(memory,sequence)
+    control=model.axis(memory,sequence,material_joint_order=material_order)
     if auxiliary_joint_owner_fields is not None:
         terms.update(_material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
             semantic_context,control,auxiliary_joint_owner_fields))
@@ -509,9 +511,11 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
     from .training_engine import axis_teacher_sequence_sha256_v6,architecture_digest
-    if model.axis.config.skin_payload_only is not True:
+    if (model.axis.config.skin_payload_only is not True
+        or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v3",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v4",
+        material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
         architecture_sha256=architecture_digest(model.cfg),
         material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
@@ -541,7 +545,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
         z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
         out=model.tessa.material_domain.decode(z)
         memory=_memory(model,out,teacher.source_face_witness.faces)
-        control=model.axis(memory,sequence)
+        material_order=tuple(range(out.articulation_h.shape[1]))
+        control=model.axis(memory,sequence,material_joint_order=material_order)
         predicted_pivots,predicted_parents=material_predicted_pivots_v1(
             sequence,model.axis.config,control["coord_logits"])
         if predicted_parents!=parents:
@@ -573,7 +578,7 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
     # Explicitly reject malformed sequence ordering before training.
     if int(torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0].max())>=int(slots.min()):
         raise ValueError("MATERIAL_STATIONARY_SKIN_BEFORE_JOINT")
-    logits=model.axis(memory,actual)["skin_code_logits"][0,slots-1]
+    logits=model.axis(memory,actual,material_joint_order=material_order)["skin_code_logits"][0,slots-1]
     loss=F.cross_entropy(logits,codes)
     return dict(loss=loss,token_ids=codes,source_codec_weight_mae=mae,
                 frozen_target_sha256=expected["frozen_material_token_target_sha256"])
@@ -581,7 +586,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v5",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v6",
+        material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
         material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",
         material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
@@ -644,7 +650,8 @@ def configure_material_stage_v1(model,stage):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
     if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE):
         raise ValueError("MATERIAL_TRAINING_STAGE")
-    if model.axis.config.skin_payload_only is not True:
+    if (model.axis.config.skin_payload_only is not True
+        or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     model.eval()
     for p in model.parameters():
@@ -754,7 +761,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:
         raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
-    events=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+    events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+        material_joint_addressing=True,
         allowed_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
         emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
         body_role_count=roles if dynamic else 0,
@@ -765,7 +773,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     # Count-constrained causal generation is a later hard-decoder gate.
     if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
         raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
-    control=model.axis(memory,seq)
+    control=model.axis(memory,seq,material_joint_order=material_order,material_joint_replay=True)
     skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
     from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
     from .material_domain_v1 import MATERIAL_MESH_ABI_V1
@@ -788,6 +796,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         material_topology_evidence=dict(edge_embedding=out.edge_embedding,
             face_embedding=out.face_embedding,max_candidates=max_candidates,max_wedges=max_wedges),
         qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
+        material_joint_row_order=material_order,
+        material_joint_row_authority="PREDICTED_ACTOR_LOCAL_ADDRESS_NOT_SOURCE_MATCH",
         observed_view_count=state.observed_rgba.shape[1],
         auxiliary_view_authority="LEARNED_PREDICTED_ONLY",
         control_status="UNQUALIFIED_AXISMIRA_CONTROL_CANDIDATE",control_event_proposal=events,

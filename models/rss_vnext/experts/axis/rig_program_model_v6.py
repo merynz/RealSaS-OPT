@@ -103,6 +103,7 @@ class AXISRigProgramConfigV6:
     # Historical standalone checkpoints use an additive null embedding.
     # Unified material checkpoints select typed payload-only conditioning.
     skin_payload_only: bool = False
+    material_joint_readout: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -122,6 +123,7 @@ class AXISRigProgramConfigV6:
             "surface_bank_tokens": self.surface_bank_tokens,
             "articulation_input_dim": self.articulation_input_dim,
             **({"skin_payload_only":True} if self.skin_payload_only else {}),
+            **({"material_joint_readout":True} if self.material_joint_readout else {}),
         }
 
     @classmethod
@@ -362,6 +364,8 @@ class AXISRigProgramModelV6(nn.Module):
         self.cross_norm = nn.LayerNorm(h)
         if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
             or type(config.skin_payload_only) is not bool
+            or type(config.material_joint_readout) is not bool
+            or (config.material_joint_readout and not config.surface_bank_tokens)
             or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
             or type(config.articulation_input_dim) is not int or config.articulation_input_dim<0
             or bool(config.surface_bank_tokens)!=bool(config.articulation_input_dim)):
@@ -399,6 +403,43 @@ class AXISRigProgramModelV6(nn.Module):
         self.scalar_head = nn.Linear(h, AXIS_V6_SCALAR_COUNT)
         self.skin_code_head = nn.Linear(h, config.skin_vocab_size)
         self.anchor_parent_head = nn.Linear(h, 2)
+        # Content-addressed local material row, never an ordinal embedding.
+        self.material_joint_query=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
+        self.material_joint_key=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
+        self.material_joint_value=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
+
+    def read_material_joint_v1(self,query:Tensor,rows:Tensor,available:Tensor,*,selected:Tensor|None=None,
+                               reject_ties:bool=False):
+        """Shared full-prefix/KV JOINT readout. Native previous addresses
+        are teacher-forced; generated replay uses actual emitted addresses.
+        """
+        if (self.material_joint_query is None or self.material_joint_key is None
+            or self.material_joint_value is None or query.ndim!=2 or rows.ndim!=2
+            or query.shape[-1]!=self.config.hidden_dim or rows.shape[-1]!=self.config.hidden_dim
+            or available.shape!=(len(query),len(rows)) or available.dtype!=torch.bool
+            or not bool(available.any(-1).all()) or query.device!=rows.device
+            or available.device!=query.device):
+            raise ValueError("AXIS_MATERIAL_JOINT_READOUT_DOMAIN")
+        q=self.material_joint_query(query).float()
+        k=self.material_joint_key(rows).float()
+        with torch.autocast(device_type=query.device.type,enabled=False):
+            logits=(q@k.T)/math.sqrt(self.config.hidden_dim)
+        if not bool(torch.isfinite(logits).all()):
+            raise ValueError("AXIS_MATERIAL_JOINT_READOUT_NONFINITE")
+        logits=logits.masked_fill(~available,float("-inf"))
+        if selected is None:
+            if reject_ties and bool(((logits==logits.max(-1,keepdim=True).values)&available).sum(-1).gt(1).any()):
+                raise ValueError("AXIS_MATERIAL_JOINT_ADDRESS_TIE_HOLD")
+            selected=logits.argmax(-1)
+        if (selected.shape!=(len(query),) or selected.dtype!=torch.long
+            or selected.device!=query.device or bool(((selected<0)|(selected>=len(rows))).any())
+            or not bool(available.gather(1,selected[:,None]).all())):
+            raise ValueError("AXIS_MATERIAL_JOINT_ADDRESS_UNAVAILABLE")
+        probability=logits.softmax(-1)
+        hard=F.one_hot(selected,len(rows)).to(probability.dtype)
+        weights=hard+(probability-probability.detach())
+        hidden=query+self.material_joint_value(weights.to(rows.dtype)@rows)
+        return hidden,logits,selected
 
     @staticmethod
     def _shift(values: Tensor, cap: int) -> Tensor:
@@ -475,6 +516,8 @@ class AXISRigProgramModelV6(nn.Module):
     def forward(
         self, scene_memory: Tensor, seq: AXISSequenceV6,
         *, return_causal_hidden: bool = False,
+        material_joint_order: tuple[int,...]|None=None,
+        material_joint_replay: bool=False,
     ) -> dict[str, Tensor]:
         if scene_memory.ndim != 3 or scene_memory.shape[-1] != self.config.scene_dim:
             raise ValueError("AXIS_V6_SCENE_MEMORY_SHAPE_DRIFT")
@@ -494,7 +537,26 @@ class AXISRigProgramModelV6(nn.Module):
             x=x+layer._ff_block(layer.norm2(x))
         if self.causal.norm is not None:
             x=self.causal.norm(x)
+        address_logits=None
+        if material_joint_order is not None:
+            j=len(material_joint_order)
+            pos=torch.where(seq.attention_mask[0].bool()&
+                (seq.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+            if (seq.kind_ids.shape[0]!=1 or not j or len(pos)!=j
+                or bool((pos==0).any()) or sorted(material_joint_order)!=list(range(j))
+                or articulation.shape[1]<j):
+                raise ValueError("AXIS_MATERIAL_JOINT_ORDER_DOMAIN")
+            order=torch.tensor(material_joint_order,device=x.device,dtype=torch.long)
+            available=order.argsort()[None,:]>=torch.arange(j,device=x.device)[:,None]
+            fused,address_logits,_=self.read_material_joint_v1(
+                x[0,pos-1],articulation[0,:j],available,
+                selected=order if material_joint_replay else None)
+            x=x.index_copy(1,pos-1,fused[None].to(x.dtype))
+        elif material_joint_replay:
+            raise ValueError("AXIS_MATERIAL_JOINT_REPLAY_REQUIRES_ORDER")
         out=self._prediction_heads(x)
+        if address_logits is not None:
+            out["material_joint_address_logits"]=address_logits
         if return_causal_hidden:
             out["causal_hidden"]=causal_hidden
         return out
@@ -575,7 +637,8 @@ class AXISRigProgramModelV6(nn.Module):
         body_role_count: int = 0,
         dynamic_body_role_parents: tuple[int,...] | None = None,
         required_joint_count: int | None = None,
-    ) -> tuple[RigProgramEventV6, ...]:
+        material_joint_addressing: bool=False,
+    ) -> tuple[RigProgramEventV6, ...] | tuple[tuple[RigProgramEventV6,...],tuple[int,...]]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
             raise ValueError("AXIS_V6_GENERATION_REQUIRES_BATCH_ONE")
@@ -583,6 +646,13 @@ class AXISRigProgramModelV6(nn.Module):
             type(required_joint_count) is not int
             or not 1<=required_joint_count<=self.config.max_pointer_entities):
             raise ValueError("AXIS_V6_REQUIRED_JOINT_COUNT_DOMAIN")
+        if (type(material_joint_addressing) is not bool or
+            (material_joint_addressing and (required_joint_count is None
+             or self.material_joint_query is None or
+             scene_memory.shape[1]<self.config.surface_bank_tokens+required_joint_count
+             or aligned_body_joint_xyz is not None))):
+            raise ValueError("AXIS_MATERIAL_JOINT_GENERATION_DOMAIN")
+        material_order=[]
         if tokens_per_joint < 1:
             raise ValueError("AXIS_V6_TOKENS_PER_JOINT_INVALID")
         if type(emit_mechanical_parts) is not bool:
@@ -709,6 +779,16 @@ class AXISRigProgramModelV6(nn.Module):
             if not bool(torch.isfinite(kind_logits).any()):
                 raise RuntimeError("AXIS_V6_NO_LEGAL_CAUSAL_KIND_ABSTAIN")
             kind = RigTokenKindV6(int(torch.argmax(kind_logits).item()))
+            if material_joint_addressing and kind==RigTokenKindV6.JOINT:
+                assert required_joint_count is not None and cache.scene is not None
+                available=torch.ones(1,required_joint_count,device=device,dtype=torch.bool)
+                if material_order:
+                    available[0,material_order]=False
+                fused,_,selected=self.read_material_joint_v1(
+                    out["hidden"][0,-1:],cache.scene[0,:required_joint_count],
+                    available,reject_ties=True)
+                material_order.append(int(selected[0]))
+                out=self._prediction_heads(fused[None].to(out["hidden"].dtype))
             last = {key: value[0, -1] for key, value in out.items() if key != "hidden"}
 
             coord = (-1, -1, -1)
@@ -880,6 +960,10 @@ class AXISRigProgramModelV6(nn.Module):
             events.append(event)
             state = AXISRigProgramGrammarV6Product.advance(state, kind, tokens_per_joint=tokens_per_joint)
             if state.section == RigSectionV6.DONE:
+                if material_joint_addressing:
+                    if len(material_order)!=required_joint_count:
+                        raise RuntimeError("AXIS_MATERIAL_JOINT_CONSUMPTION_HOLD")
+                    return tuple(events),tuple(material_order)
                 return tuple(events)
         raise RuntimeError("AXIS_V6_GENERATION_RESOURCE_LIMIT_EXHAUSTED")
 
@@ -1014,6 +1098,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     source_body_role_count: int = 0,
     student_coordinate_prefix_mix: float = 0.,
     skin_codes_qualified: bool = True,
+    material_joint_order: tuple[int,...]|None=None,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -1219,12 +1304,18 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         if bool((offset & ~allowed).any()):
             raise ValueError("AXIS_V6_BODY_CONDITIONING_NONBODY_COORD_DRIFT")
     conditioning = body_conditioning_sequence if body_conditioning_sequence is not None else teacher
-    logits = model(scene_memory, conditioning)
+    material_kwargs=({"material_joint_order":material_joint_order}
+                     if material_joint_order is not None else {})
+    logits = model(scene_memory, conditioning,**material_kwargs)
 
     def loss_from_logits(logits):
         kinds = teacher.kind_ids[:, 1:]
-        logits_by_target = {key: value[:, :-1] for key, value in logits.items() if key != "hidden"}
+        logits_by_target = {key: value[:, :-1] for key, value in logits.items()
+                            if key not in ("hidden","material_joint_address_logits")}
         losses: dict[str, Tensor] = {}
+        if material_joint_order is not None:
+            target=torch.tensor(material_joint_order,device=scene_memory.device,dtype=torch.long)
+            losses["material_joint_address"]=F.cross_entropy(logits["material_joint_address_logits"],target)
         if not bool(known_kind_mask.any()):
             raise ValueError("AXIS_V6_TRAIN_NO_KNOWN_KIND_SUPERVISION")
         losses["token_kind"] = F.cross_entropy(
@@ -1391,7 +1482,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         predicted = logits["coord_logits"][:, :-1].detach().argmax(dim=-1)
         coords[:, 1:] = torch.where(eligible[..., None], predicted, coords[:, 1:])
     student_conditioning = replace(conditioning, coord_indices=coords)
-    robust_total, robust_parts = loss_from_logits(model(scene_memory, student_conditioning))
+    robust_total, robust_parts = loss_from_logits(model(scene_memory, student_conditioning,**material_kwargs))
     mix = student_coordinate_prefix_mix
     total = (1. - mix) * clean_total + mix * robust_total
     parts = {key: (1. - mix) * value + mix * robust_parts[key]

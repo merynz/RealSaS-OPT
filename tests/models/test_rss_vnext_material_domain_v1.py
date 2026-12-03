@@ -630,7 +630,7 @@ def test_stationary_material_token_targets_survive_real_optimizer_and_payload_mu
     memory=_memory(net,out,teacher.source_face_witness.faces)
     first=int(torch.where(seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE))[0].min())
     with torch.no_grad():
-        before=net.axis(memory,seq)
+        before=net.axis(memory,seq,material_joint_order=(0,1))
         pivots,_=material_predicted_pivots_v1(seq,net.axis.config,before["coord_logits"])
     optimizer=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=.03,weight_decay=.2)
     trainer=NativeMaterialTrainerV1(net,optimizer,TOKEN_STAGE)
@@ -643,7 +643,7 @@ def test_stationary_material_token_targets_survive_real_optimizer_and_payload_mu
     # Explicitly change the excluded null row as well as trained code rows.
     with torch.no_grad():
         net.axis.skin_embedding.weight[0].add_(torch.arange(old.shape[-1]))
-        after=net.axis(memory,seq)
+        after=net.axis(memory,seq,material_joint_order=(0,1))
         next_pivots,_=material_predicted_pivots_v1(seq,net.axis.config,after["coord_logits"])
     assert material_stationary_fields_v1(net,teacher,seq,"e"*64)==receipt
     assert torch.equal(before["hidden"][:,:first],after["hidden"][:,:first])
@@ -680,3 +680,66 @@ def test_material_skin_payload_only_serialization_and_exact_kv_prefix():
         ev=RigProgramEventV6(RigTokenKindV6.BOS)
         kv=cache.consume(ev)
         torch.testing.assert_close(kv["hidden"],changed["hidden"][:,:1],atol=1.e-5,rtol=1.e-5)
+
+
+def test_material_joint_content_readout_equivariance_and_exact_consumption():
+    net,_,seq,_=_case()
+    axis=net.axis
+    axis.eval()
+    h=axis.config.hidden_dim
+    gen=torch.Generator().manual_seed(12)
+    query=torch.randn(3,h,generator=gen)
+    rows=torch.randn(3,h,generator=gen,requires_grad=True)
+    available=torch.tensor([[True,True,True],[False,True,True],[False,False,True]])
+    fused,logits,ids=axis.read_material_joint_v1(query,rows,available)
+    perm=torch.tensor([2,0,1])
+    b,lb,ib=axis.read_material_joint_v1(query,rows[perm],available[:,perm])
+    torch.testing.assert_close(fused,b,atol=2e-6,rtol=2e-5)
+    torch.testing.assert_close(logits[:,perm],lb)
+    assert torch.equal(perm[ib],ids)
+    loss=torch.nn.functional.cross_entropy(logits,torch.arange(3))+fused.square().mean()
+    g=torch.autograd.grad(loss,(rows,axis.material_joint_query.weight,axis.material_joint_value.weight))
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+    with pytest.raises(ValueError,match="ADDRESS_TIE_HOLD"):
+        axis.read_material_joint_v1(query[:1],rows[:1].expand(2,-1),torch.ones(1,2,dtype=torch.bool),reject_ties=True)
+    with pytest.raises(ValueError,match="ADDRESS_UNAVAILABLE"):
+        axis.read_material_joint_v1(query,rows,available,selected=torch.zeros(3,dtype=torch.long))
+
+
+def test_material_joint_readout_real_native_objective_and_permuted_prefix():
+    from models.rss_vnext.native_material_training_v1 import _encode,_memory
+    net,teacher,seq,registry=_case()
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+    result=net.native_material_objective_v1(**kw,negative_budget=64)
+    g=torch.autograd.grad(result["terms"]["axis"],
+        (net.axis.material_joint_query.weight,net.axis.material_joint_key.weight,
+         net.axis.material_joint_value.weight,net.tessa.material_domain.articulation_decode.weight))
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+    net.eval()
+    with torch.no_grad():
+        z,_,_,_=_encode(net,teacher,seq,"e"*64,registry)
+        out=net.tessa.material_domain.decode(z)
+        mem=_memory(net,out,teacher.source_face_witness.faces)
+        start=net.axis.config.surface_bank_tokens
+        perm=torch.arange(mem.shape[1]);perm[start:start+2]=torch.tensor([start+1,start])
+        a=net.axis(mem,seq,material_joint_order=(0,1),material_joint_replay=True)
+        b=net.axis(mem[:,perm],seq,material_joint_order=(1,0),material_joint_replay=True)
+        torch.testing.assert_close(a["coord_logits"],b["coord_logits"],atol=2e-5,rtol=2e-5)
+        torch.testing.assert_close(a["hidden"],b["hidden"],atol=2e-5,rtol=2e-5)
+        torch.testing.assert_close(a["material_joint_address_logits"][:,[1,0]],b["material_joint_address_logits"])
+        # Control section transitions, never learned row/coordinate selection.
+        net.axis.kind_head.weight.zero_()
+        net.axis.kind_head.bias.zero_()
+        for k in (RigTokenKindV6.FRAMES_START,RigTokenKindV6.CONTROLS_START,
+                  RigTokenKindV6.CHAINS_START,RigTokenKindV6.CONSTRAINTS_START,
+                  RigTokenKindV6.ANCHORS_START,RigTokenKindV6.SKIN_START,RigTokenKindV6.EOS):
+            net.axis.kind_head.bias[int(k)]=10.
+        events,order=net.axis.generate_events(mem,tokens_per_joint=net.cfg.skin_tokens_per_joint,
+            required_joint_count=2,material_joint_addressing=True)
+        generated=AXISSequenceV6.from_events(events,device=mem.device)
+        assert sorted(order)==[0,1]
+        assert int((generated.kind_ids==int(RigTokenKindV6.JOINT)).sum())==2
+        replay=net.axis(mem,generated,material_joint_order=order,material_joint_replay=True)
+        pos=torch.where(generated.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+        assert torch.equal(replay["coord_logits"][0,pos-1].argmax(-1),generated.coord_indices[0,pos])

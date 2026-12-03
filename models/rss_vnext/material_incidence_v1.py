@@ -270,3 +270,50 @@ def audit_material_seam_skin_v1(xyz:Tensor,skin:Tensor,representatives:Tensor):
         exact_shared_skin=equal,max_representative_skin_l1=max_l1,
         algebraic_lbs_identity_sufficient=bool(len(ids) and equal and max_gap==0.),
         authority="PREDICTED_ALGEBRAIC_CONSISTENCY_NOT_PHYSICAL_QUALIFICATION")
+
+
+MATERIAL_INCIDENCE_REPLAY_POLICY="EXPLICIT_QUOTIENT_CPU_REPLAY_V1"
+
+
+@torch.no_grad()
+def replay_material_incidence_geometry_v1(*,raw_xyz:Tensor,rest_xyz:Tensor,
+        edge_embedding:Tensor,face_embedding:Tensor,incidence_embedding:Tensor,
+        representatives:Tensor,faces:Tensor,max_candidates:int,max_wedges:int):
+    """Independent hard geometry replay from archived proposal tensors.
+
+    Validate raw AND common rest topology, reconstruct the relation from
+    descriptors, then reconstruct coordinates; never trust a model summary.
+    CPU representation preserves exact serialized FP32/FP64 values.
+    """
+    from .material_domain_v1 import assemble_material_surface_v1
+    raw,rest,edge,face,inc,reps,f=(q.detach().cpu() for q in (
+        raw_xyz,rest_xyz,edge_embedding,face_embedding,incidence_embedding,
+        representatives,faces))
+    if (raw.dtype not in (torch.float32,torch.float64) or rest.dtype!=raw.dtype
+        or raw.shape!=rest.shape or inc.shape!=(raw.shape[1],16)
+        or reps.dtype!=torch.long or f.dtype!=torch.long):
+        raise ValueError("MATERIAL_INCIDENCE_REPLAY_DOMAIN")
+    raw_faces=assemble_material_surface_v1(raw,edge,face,
+        max_candidates=max_candidates,max_wedges=max_wedges)
+    if not torch.equal(raw_faces,f):
+        raise ValueError("MATERIAL_INCIDENCE_RAW_FACE_REPLAY_DRIFT")
+    proposal=propose_material_incidence_v1(inc,raw,f,max_pairs=max_candidates)
+    if proposal["representatives"] is None:
+        raise ValueError("MATERIAL_INCIDENCE_RELATION_REPLAY_HOLD:"+proposal["status"])
+    if not torch.equal(proposal["representatives"],reps):
+        raise ValueError("MATERIAL_INCIDENCE_REPRESENTATIVE_REPLAY_DRIFT")
+    common=material_common_rest_v1(raw,reps)
+    if not torch.equal(common,rest):
+        raise ValueError("MATERIAL_INCIDENCE_COMMON_REST_REPLAY_DRIFT")
+    common_faces=assemble_material_surface_v1(rest,edge,face,
+        max_candidates=max_candidates,max_wedges=max_wedges)
+    if not torch.equal(common_faces,f):
+        raise ValueError("MATERIAL_INCIDENCE_COMMON_FACE_REPLAY_DRIFT")
+    return dict(policy=MATERIAL_INCIDENCE_REPLAY_POLICY,
+        authority="REPLAYED_NEURAL_RELATION_NOT_PHYSICAL_QUALIFICATION",
+        raw_vertex_count=proposal["raw_vertex_count"],
+        quotient_vertex_count=proposal["quotient_vertex_count"],
+        quotient_fan=proposal["quotient_fan"],
+        preprojection_max_representative_gap=proposal["max_representative_gap"],
+        max_projection_displacement=float((common.double()-raw.double()).norm(dim=-1).max()),
+        exact_common_rest=True,source_incidence_qualified=False)

@@ -343,6 +343,15 @@ def execute_rss_vnext_skin_capability_v4(
         "contact_and_pose_qualified": False,
         "product_revision_minted": False,
     }
+    if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1":
+        from models.rss_vnext.material_incidence_v1 import audit_material_seam_skin_v1
+        # Audit the exact archived hard proposal after independent FSQ replay
+        # succeeds; do not claim canonical post-qualification skin equality.
+        witness["material_proposal_seam_skin_audit"]=audit_material_seam_skin_v1(
+            torch.as_tensor(scene["tessa_candidate_rest_vertices"]),
+            torch.as_tensor(hard,dtype=torch.float32),
+            torch.as_tensor(scene["tessa_material_incidence_representatives"]))
+        witness["material_proposal_seam_skin_audit"]["canonical_skin_equality_claimed"]=False
     if cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
         from compiler.realsas_compiler_core.component_part_skin_evidence_v1 import (
             canonical_component_part_skin_evidence_v1,

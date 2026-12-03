@@ -599,7 +599,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v8",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v9",
+        material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
         material_common_rest_policy="CLASS_MEAN_LIFT_FP64_V1",
         material_seam_skin_policy="SOURCE_CENTERED_SKIN_CONTRAST_V1",
         material_incidence_policy="LEARNED_METRIC_QUOTIENT_CLIQUE_V1",
@@ -677,7 +678,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v10",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v11",
+        material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
         material_common_rest_policy="CLASS_MEAN_LIFT_FP64_V1",
         material_seam_skin_policy="SOURCE_CENTERED_SKIN_CONTRAST_V1",
         material_incidence_policy="LEARNED_METRIC_QUOTIENT_CLIQUE_V1",
@@ -858,7 +860,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     if reps is None:
         # No silent raw-only fallback on failed predicted quotient.
         raise ValueError("MATERIAL_GENERATED_INCIDENCE_HOLD:"+incidence_proposal["status"])
-    raw_rest=out.xyz
+    # Archive representation is float32 unless original is float64.
+    raw_rest=out.xyz.to(torch.float64 if out.xyz.dtype==torch.float64 else torch.float32)
     # Exact deterministic common-coordinate decode on predicted relation.
     # Raw IDs, face topology, and material descriptors are unchanged.
     rest=material_common_rest_v1(raw_rest.detach().cpu(),reps.cpu()).to(raw_rest.device)
@@ -925,7 +928,9 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         topology_candidate_abi=MATERIAL_MESH_ABI_V1,
         structural_token_proposal=torch.empty((1,0),device=out.xyz.device,dtype=torch.long),
         material_topology_evidence=dict(edge_embedding=out.edge_embedding,
-            face_embedding=out.face_embedding,max_candidates=max_candidates,max_wedges=max_wedges),
+            face_embedding=out.face_embedding,max_candidates=max_candidates,max_wedges=max_wedges,
+            raw_rest_xyz=raw_rest,incidence_embedding=out.incidence_embedding,
+            incidence_representatives=reps),
         qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
         material_incidence_proposal=incidence_proposal,
         material_seam_skin_audit=seam_audit,

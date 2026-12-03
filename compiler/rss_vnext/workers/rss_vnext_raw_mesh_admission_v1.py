@@ -60,8 +60,7 @@ _THRESHOLDS = {
 def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> None:
     if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1":
         from .rss_vnext_mesh_executor_v3 import _replay_material_topology
-        _replay_material_topology(scene,receipt)
-        return
+        return _replay_material_topology(scene,receipt)
     # The seeded v1 candidate's exact IRIS scene hash, parent support,
     # component incidence and geometry were already measured by Mesh court.
     # There is NO independent TESSA triangle token sequence to replay.
@@ -397,7 +396,7 @@ def admit_raw_two_view_mesh_v1(
         scene["tessa_candidate_faces"].shape[0] > _MAX_FACES
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_STATIC_RESOURCE_LIMIT")
-    _replay_tessa(scene, receipt)
+    material_incidence=_replay_tessa(scene, receipt)
     xyz = scene["tessa_candidate_rest_vertices"][0].astype(np.float64)
     faces = scene["tessa_candidate_faces"].astype(np.int64)
     components = scene["tessa_candidate_vertex_components"].astype(np.int64)
@@ -420,6 +419,12 @@ def admit_raw_two_view_mesh_v1(
         "source_static_silhouette_qualified": bool(qualified),
         "product_revision_minted": False,
     }
+    if material_incidence is not None:
+        # Scene CAS binds the exact raw-address relation. Canonical mesh
+        # retains raw vertex/face IDs; no mechanical component merge.
+        witness["material_incidence_replay"]=material_incidence
+        witness["material_incidence_representatives"]=scene[
+            "tessa_material_incidence_representatives"].tolist()
     if not qualified:
         return None, None, witness
     candidate, _, _, _ = _candidate_from_tessa(

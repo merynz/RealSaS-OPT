@@ -500,7 +500,9 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
             topology_candidate_abi="EXPLICIT_MATERIAL_MESH_V1",
             structural_token_proposal=torch.empty(1,0,dtype=torch.long),
             material_topology_evidence=dict(edge_embedding=edge,face_embedding=face,
-                max_candidates=64,max_wedges=64))
+                max_candidates=64,max_wedges=64,raw_rest_xyz=xyz,
+                incidence_embedding=2.*torch.eye(3,16),
+                incidence_representatives=torch.arange(3)))
         arrays,receipt=_tessa_candidate_tensors_v1(proposal)
     receipt["mesh_status"]="UNQUALIFIED_MESH_CANDIDATE"
     with np.load(io.BytesIO(_tensor_archive(**arrays)),allow_pickle=False) as z:
@@ -510,8 +512,19 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
     assert result["candidate_vertices"]==3 and result["candidate_faces"]==1
     assert result["topology_token_count"]==0
     _replay_tessa(a,receipt)
+    assert result["material_incidence_replay"]["quotient_vertex_count"]==3
+    for key in ("tessa_material_raw_rest_xyz","tessa_material_incidence_embedding",
+                "tessa_material_incidence_representatives"):
+        missing={k:v for k,v in a.items() if k!=key}
+        with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
+            _replay_material_topology(missing,receipt)
+    with pytest.raises(RuntimeError,match="INCIDENCE_RECEIPT_DRIFT"):
+        _replay_material_topology(a,{**receipt,"tessa_material_incidence_replay":{}})
+    changed={**a,"tessa_material_incidence_representatives":np.array([0,0,2],dtype=np.int64)}
+    with pytest.raises(RuntimeError,match="REPRESENTATIVE_REPLAY_DRIFT"):
+        _replay_material_topology(changed,receipt)
     changed={**a,"tessa_candidate_faces":a["tessa_candidate_faces"][:,[0,2,1]].copy()}
-    with pytest.raises(RuntimeError,match="TOPOLOGY_REPLAY_DRIFT"):
+    with pytest.raises(RuntimeError,match="RAW_FACE_REPLAY_DRIFT"):
         _replay_material_topology(changed,receipt)
     changed={**a,"tessa_material_face_embedding":np.zeros_like(a["tessa_material_face_embedding"])}
     with pytest.raises(RuntimeError,match="HARD_TOPOLOGY_REPLAY_FAILED"):
@@ -711,6 +724,9 @@ def test_material_joint_content_readout_equivariance_and_exact_consumption():
     assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
     with pytest.raises(ValueError,match="ADDRESS_TIE_HOLD"):
         axis.read_material_joint_v1(query[:1],rows[:1].expand(2,-1),torch.ones(1,2,dtype=torch.bool),reject_ties=True)
+    with pytest.raises(ValueError,match="ADDRESS_TIE_HOLD"):
+        axis.read_material_joint_v1(query[:1],rows[:1].expand(2,-1).contiguous(),
+                                    torch.ones(1,2,dtype=torch.bool),reject_ties=True)
     with pytest.raises(ValueError,match="ADDRESS_UNAVAILABLE"):
         axis.read_material_joint_v1(query,rows,available,selected=torch.zeros(3,dtype=torch.long))
 
@@ -1011,3 +1027,31 @@ def test_material_seam_audit_identity_map_has_no_measured_seam():
     assert a["exact_common_rest"] and a["exact_shared_skin"]
     assert not a["algebraic_lbs_identity_sufficient"]
     assert a["max_representative_skin_l1"]==0.
+
+
+def test_material_compiler_quotient_replay_binds_raw_and_common_geometry():
+    from models.rss_vnext.material_incidence_v1 import (
+        replay_material_incidence_geometry_v1,material_common_rest_v1)
+    # Two raw triangles, shared quotient edge; disconnected raw graph.
+    raw=torch.tensor([[[0.,0.,0.],[.4,0.,0.],[0.,.4,0.],
+                       [.42,0.,0.],[.4,.4,0.],[0.,.42,0.]]])
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    reps=torch.tensor([0,1,2,1,4,2])
+    edge=torch.zeros(6,32)
+    edge[3:,:16]=10.
+    edge[:,16]=torch.arange(6.)
+    face=torch.zeros(1,6,3,16)
+    for j in range(6):
+        face[0,j,j%3,0]=4.
+    inc=2.*torch.nn.functional.one_hot(reps,num_classes=16).float()
+    common=material_common_rest_v1(raw,reps)
+    kw=dict(raw_xyz=raw,rest_xyz=common,edge_embedding=edge,face_embedding=face,
+        incidence_embedding=inc,representatives=reps,faces=faces,max_candidates=64,max_wedges=64)
+    result=replay_material_incidence_geometry_v1(**kw)
+    assert result["raw_vertex_count"]==6 and result["quotient_vertex_count"]==4
+    assert result["quotient_fan"]["boundary_edge_count"]==4
+    assert result["max_projection_displacement"]>0 and result["exact_common_rest"]
+    with pytest.raises(ValueError,match="COMMON_REST_REPLAY_DRIFT"):
+        replay_material_incidence_geometry_v1(**{**kw,"rest_xyz":raw})
+    with pytest.raises(ValueError,match="REPRESENTATIVE_REPLAY_DRIFT"):
+        replay_material_incidence_geometry_v1(**{**kw,"representatives":torch.arange(6)})

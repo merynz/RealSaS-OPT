@@ -30,6 +30,8 @@ STAGE_1 = "REALSAS_SLRM_NERF_SINGLE_LAYER"
 STAGE_2 = "REALSAS_SLRM_NERF_OUTSIDE_IN_MULTILAYER"
 STAGE_3 = "REALSAS_SLRM_FLEXICUBES_MULTILAYER"
 _SOURCE_TRUTH = "ADMITTED_SOURCE_3D_RENDER_NOT_GENERATED_COMPLETION"
+RAY_CHUNK_POLICY_V1 = "CONTIGUOUS_COMPLETE_RAYS_RECOMPUTE_65536_POINTS_V1"
+_MAX_RAY_CHUNK_POINTS=65536
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,7 @@ def _fields(
         raise ValueError("RSS_VNEXT_REALSAS_JOINT_DENSITY_RANK")
     b,r,s=density_logit.shape
     if (
-        b<1 or r<1 or s<2 or r*s>65536
+        b<1 or r<1 or s<2 or r*s>_MAX_RAY_CHUNK_POINTS
         or rgb_logit.shape!=(b,r,s,3)
         or role_logits.ndim!=4 or role_logits.shape[:3]!=(b,r,s)
         or role_logits.shape[-1]<2 or role_logits.shape[-1]>16
@@ -146,24 +148,41 @@ def render_realsas_joint_from_shared_scene_v1(
         or not bool(torch.isfinite(ray_direction).all())
     ):
         raise ValueError("RSS_VNEXT_REALSAS_JOINT_SCENE_CAMERA_DOMAIN")
-    h=iris.query(scene_triplanes,sample_xyz.reshape(b,r*s,3))["H"]
-    graphics=shared_graphics_head(h).reshape(b,r,s,-1)
-    semantic=shared_semantic_role_head(h).reshape(b,r,s,-1)
-    if graphics.shape[-1]!=5:
-        raise ValueError("RSS_VNEXT_REALSAS_JOINT_GRAPHICS_FIVE_CHANNELS")
-    if semantic.shape[-1]!=keep_roles.shape[-1]:
-        raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_ROLE_WIDTH")
-    # Geometry-density logit, RGB and semantic role logits are ALL queried
-    # from the same spatial H(x); a ray direction is an auxiliary texture
-    # modifier, not a new source ray / geometry teacher.
-    return render_realsas_joint_rays_v1(
-        density_logit=graphics[...,3],
-        rgb_logit=graphics[...,:3],
-        role_logits=semantic,
-        ray_delta=ray_delta,ray_depth=ray_depth,
-        inside_cube=(sample_xyz.abs()<=1.).all(-1),
-        keep_roles=keep_roles,
-    )
+    if (b<1 or r<1 or s<2 or b*s>_MAX_RAY_CHUNK_POINTS
+        or ray_delta.shape!=(b,r,s) or ray_depth.shape!=(b,r,s)
+        or keep_roles.ndim!=3 or keep_roles.shape[:2]!=(b,r)):
+        raise ValueError("RSS_VNEXT_REALSAS_JOINT_RAY_GEOMETRY_OR_ROLE_DOMAIN")
+    # Chunk whole rays, never depth samples. Transmittance, visibility,
+    # semantic posterior and raster order remain identical. Do not reduce
+    # per chunk: the caller computes one full-image LPIPS/global loss.
+    chunk=max(1,_MAX_RAY_CHUNK_POINTS//(b*s))
+    def evaluate(planes,xyz,delta,depth,keep):
+        br,n,ns,_=xyz.shape
+        h=iris.query(planes,xyz.reshape(br,n*ns,3))["H"]
+        graphics=shared_graphics_head(h).reshape(br,n,ns,-1)
+        semantic=shared_semantic_role_head(h).reshape(br,n,ns,-1)
+        if graphics.shape[-1]!=5:
+            raise ValueError("RSS_VNEXT_REALSAS_JOINT_GRAPHICS_FIVE_CHANNELS")
+        if semantic.shape[-1]!=keep.shape[-1]:
+            raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_ROLE_WIDTH")
+        out=render_realsas_joint_rays_v1(
+            density_logit=graphics[...,3],rgb_logit=graphics[...,:3],
+            role_logits=semantic,ray_delta=delta,ray_depth=depth,
+            inside_cube=(xyz.abs()<=1.).all(-1),keep_roles=keep)
+        return (out.rgb_premultiplied,out.rgb_white_composite,out.alpha,
+                out.semantic_mass,out.semantic_posterior,out.expected_depth,out.weights)
+    if r<=chunk:
+        return RealSaSJointRayOutputV1(*evaluate(scene_triplanes,sample_xyz,ray_delta,ray_depth,keep_roles))
+    from torch.utils.checkpoint import checkpoint
+    parts=[]
+    for lo in range(0,r,chunk):
+        hi=min(lo+chunk,r)
+        args=(scene_triplanes,sample_xyz[:,lo:hi],ray_delta[:,lo:hi],
+              ray_depth[:,lo:hi],keep_roles[:,lo:hi])
+        result=(checkpoint(evaluate,*args,use_reentrant=False)
+                if torch.is_grad_enabled() else evaluate(*args))
+        parts.append(result)
+    return RealSaSJointRayOutputV1(*(torch.cat(columns,dim=1) for columns in zip(*parts)))
 
 
 @dataclass(frozen=True)

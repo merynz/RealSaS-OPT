@@ -149,3 +149,18 @@ def test_native_stage_b_source_crop_rejects_self_consistent_changed_crop():
     for row in registry.values():row["factory_layer_bank_sha256"]=digest
     with pytest.raises(ValueError,match="CANONICAL_CROP_REPLAY_DRIFT"):
         qualify_native_stage_b_bank_v1(registry=registry,key="all",**{**tensors,"canonical_rgb":wrong})
+
+
+@pytest.mark.parametrize("kind,weights",[
+    ("epsilon",[1.,1.,.05/.95*5,0.]),
+    ("v_prediction",[0.,.5,.25,0.]),
+])
+def test_native_b_min_snr_matches_prediction_target_and_terminal_limits(kind,weights):
+    from models.rss_vnext.realsas_native_stage_b_trainer_v1 import stage_b_min_snr_loss_v1
+    pred=torch.ones(4,1,requires_grad=True)
+    alpha=torch.tensor([0.,.5,.95,1.])
+    result=stage_b_min_snr_loss_v1(pred,torch.zeros_like(pred),torch.arange(4),alpha,prediction_type=kind)
+    expected=torch.tensor(weights)
+    torch.testing.assert_close(result,expected.mean())
+    result.backward()
+    torch.testing.assert_close(pred.grad[:,0],expected/2)

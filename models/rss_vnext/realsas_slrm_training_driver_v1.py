@@ -38,7 +38,7 @@ from .realsas_scene_conditioning_v1 import (
 )
 from .realsas_joint_slrm_render_v1 import (
     STAGE_1,STAGE_2,STAGE_3,RealSaSJointTargetV1,
-    render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,
+    render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,RAY_CHUNK_POLICY_V1,
 )
 from .realsas_flexicubes_mesh_render_v1 import (
     RASTER_ID as STAGE3_CPU_REFERENCE_ID,
@@ -247,6 +247,7 @@ class RealSaSSLRMTrainerV1:
              "stage3_raster_backend":self.stage3_raster_backend_id,
              "stage3_device":self.stage3_raster_device_type,
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
+             "ray_execution_policy":RAY_CHUNK_POLICY_V1,
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
              "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
              "source_memory_contract":"EXACT_OBSERVATION_COUNT_CAMERA_FREE_V1"},

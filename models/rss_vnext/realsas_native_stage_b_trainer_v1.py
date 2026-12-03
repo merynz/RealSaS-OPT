@@ -21,7 +21,7 @@ from .realsas_native_stage_b_reference_v1 import (
 
 SCHEMA="BUSTED.NativeStageBOptimizer.v1"
 TASK_SCHEMA="BUSTED.NativeStageBTask.v1"
-POLICY="ERA3D_ANCESTOR_MIN_SNR5_WHOLE_ACTOR_CFG_DROPOUT_SHARED_TIMESTEP_REFERENCE_CROP_V2"
+POLICY="ERA3D_ANCESTOR_TARGET_AWARE_MIN_SNR5_WHOLE_ACTOR_CFG_SHARED_TIMESTEP_REFERENCE_CROP_V3"
 
 
 @dataclass(frozen=True)
@@ -62,12 +62,25 @@ def stage_b_cfg_masks_v1(p,drop_rate=.05):
     return tuple(torch.cat((m.repeat_interleave(6),m.repeat_interleave(6))) for m in (image,clip))
 
 
-def stage_b_min_snr_loss_v1(pred,target,timesteps,alphas):
-    if pred.shape!=target.shape or timesteps.shape!=(len(pred),):
+def stage_b_min_snr_loss_v1(pred,target,timesteps,alphas,*,prediction_type):
+    if (pred.shape!=target.shape or pred.ndim<2 or len(pred)<1
+        or timesteps.shape!=(len(pred),) or timesteps.dtype!=torch.long
+        or alphas.ndim!=1 or len(alphas)<1
+        or bool(((timesteps<0)|(timesteps>=len(alphas))).any())):
         raise ValueError("NATIVE_B_DENOISING_SHAPE")
-    a=alphas.to(device=pred.device,dtype=torch.float32)[timesteps]
-    snr=a/(1-a).clamp_min(1e-12)
-    weight=torch.minimum(snr,torch.full_like(snr,5.))/snr.clamp_min(1e-12)
+    a=alphas.to(device=pred.device,dtype=torch.float32)[timesteps.to(pred.device)]
+    if not bool((torch.isfinite(a)&(a>=0)&(a<=1)).all()):
+        raise ValueError("NATIVE_B_ALPHA_DOMAIN")
+    # min(SNR,5)/SNR for epsilon, min(SNR,5)/(SNR+1) for velocity.
+    # Evaluate algebraically in alpha space, including zero-terminal SNR.
+    # epsilon weight tends to one at SNR=0, velocity to zero.
+    capped=torch.minimum(a,5*(1-a))
+    if prediction_type=="epsilon":
+        weight=torch.where(a<=5*(1-a),torch.ones_like(a),capped/a.clamp_min(1e-12))
+    elif prediction_type=="v_prediction":
+        weight=capped
+    else:
+        raise ValueError("NATIVE_B_PREDICTION_TYPE")
     return ((pred.float()-target.float()).square().flatten(1).mean(1)*weight).mean()
 
 
@@ -102,7 +115,8 @@ def native_stage_b_objective_v1(model,batch,*,scheduler,level,generator):
         else:
             raise ValueError("NATIVE_B_PREDICTION_TYPE")
     pred=pipe.unet(x,t,encoder_hidden_states=prompts,class_labels=labels,return_dict=False)[0]
-    return stage_b_min_snr_loss_v1(pred,target,t,scheduler.alphas_cumprod)
+    return stage_b_min_snr_loss_v1(pred,target,t,scheduler.alphas_cumprod,
+                                    prediction_type=scheduler.config.prediction_type)
 
 
 class NativeStageBOptimizerV1:
@@ -136,7 +150,8 @@ class NativeStageBOptimizerV1:
         self.scheduler=DDPMScheduler.from_config(pipe.scheduler.config)
         s=self.scheduler.config
         if (s.num_train_timesteps!=1000 or s.beta_schedule!="linear"
-            or abs(s.beta_start-.00085)>1e-9 or abs(s.beta_end-.012)>1e-9):
+            or abs(s.beta_start-.00085)>1e-9 or abs(s.beta_end-.012)>1e-9
+            or s.prediction_type not in ("epsilon","v_prediction")):
             raise ValueError("NATIVE_B_ANCESTOR_SCHEDULE_DRIFT")
         self.params=dict(pipe.unet.named_parameters())
         self.optimizer_binding=digest_json([(n,list(p.shape),str(p.dtype)) for n,p in self.params.items()])

@@ -389,7 +389,7 @@
       "teacher_target": "RealSaSJointTargetV1.rgb_white/alpha/role_indices",
       "qualification_mask": "qualified_rgb_mask / qualified_mask_mask / qualified_role_mask",
       "trusted_receipt": "trusted_realsas_joint_scene_registry; QUALIFIED_SOURCE_RENDERED_3D_JOINT_SCENE",
-      "preparation": "Source-qualified 3D renderer RGB/alpha/semantic with exact ray_xyz/delta/depth, peel-role schedule; Stage1 all roles, Stage2 inside-out",
+      "preparation": "Source-qualified 3D renderer RGB/alpha/semantic with exact ray_xyz/delta/depth, peel-role schedule; Stage1 all roles, Stage2 inside-out. Execute contiguous complete-ray chunks (65536 total points) with checkpoint recompute and reassemble view-major raster before any loss reduction. No change to ray samples or source receipt. 64+64 adaptive sampling still requires independent camera/target binding.",
       "preparation_route": "SOURCE_RENDER",
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
@@ -662,7 +662,7 @@
     },
     {
       "id": "STAGE_MULTIVIEW",
-      "owner": "NativeStageBReferenceV1 Era3D-derived multiclass UNet + NativeStageBOptimizerV1",
+      "owner": "NativeStageBReferenceV1 Era3D-derived multiclass UNet + NativeStageBOptimizerV1 (target-aware min-SNR5, epsilon versus velocity objective bound to scheduler)",
       "prediction": "six RGB and six normal images per reference semantic level",
       "objective": "native Stage B Min-SNR diffusion objective; actor-wide shared timestep; ancestor-derived candidate policy",
       "teacher_target": "multiview_target_rgb_sha256[6] + multiview_target_normal_sha256[6]",

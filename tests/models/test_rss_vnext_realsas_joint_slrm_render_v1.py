@@ -263,3 +263,43 @@ def test_reference_semantic_weights_preserve_class_order_and_gradient():
     actual.backward(); assert p.grad.abs().sum()>0
     with pytest.raises(ValueError,match="EXPLICIT_IMAGE_LAYOUT_REQUIRED"):
         qualified_image_lpips_v1(torch.zeros(1,16,3),torch.zeros(1,16,3),torch.ones(1,16,dtype=torch.bool),lambda a,b:(a-b).square().mean())
+
+
+def test_full_raster_chunk_recompute_preserves_shared_h_outputs_and_gradients(monkeypatch):
+    import copy
+    import models.rss_vnext.realsas_joint_slrm_render_v1 as owner
+    from torch import nn
+    class LiveIRIS(nn.Module):
+        def __init__(self):
+            super().__init__();self.proj=nn.Linear(3,3)
+        def query(self,planes,xyz):
+            return {"H":self.proj(xyz)+planes.mean((1,2,3,4))[:,None,None]}
+    torch.manual_seed(17)
+    iris=LiveIRIS();graphics=nn.Linear(3,5);roles=nn.Linear(3,3)
+    other=tuple(copy.deepcopy(x) for x in (iris,graphics,roles))
+    pl=torch.randn(1,3,2,2,2,requires_grad=True)
+    pl2=pl.detach().clone().requires_grad_()
+    xyz=torch.rand(1,13,4,3)*1.6-.8
+    delta=torch.full((1,13,4),.2)
+    depth=torch.arange(4).float()[None,None].expand(1,13,4)
+    keep=torch.tensor([True,False,True])[None,None].expand(1,13,3)
+    def run(modules,planes):
+        i,g,s=modules
+        out=owner.render_realsas_joint_from_shared_scene_v1(
+            iris=i,scene_triplanes=planes,sample_xyz=xyz,ray_delta=delta,
+            ray_depth=depth,ray_direction=torch.ones(1,13,3),keep_roles=keep,
+            shared_graphics_head=g,shared_semantic_role_head=s)
+        loss=(out.rgb_white_composite.square().mean()+out.alpha.mean()
+              +out.semantic_posterior[...,0].mean()+out.expected_depth.mean())
+        loss.backward()
+        return out
+    expected=run((iris,graphics,roles),pl)
+    monkeypatch.setattr(owner,"_MAX_RAY_CHUNK_POINTS",12)
+    actual=run(other,pl2)
+    for name in ("rgb_premultiplied","rgb_white_composite","alpha","semantic_mass",
+                 "semantic_posterior","expected_depth","weights"):
+        torch.testing.assert_close(getattr(actual,name),getattr(expected,name),rtol=1e-5,atol=1e-6)
+    torch.testing.assert_close(pl2.grad,pl.grad,rtol=1e-5,atol=1e-6)
+    for a,m in zip((iris,graphics,roles),other):
+        for x,y in zip(a.parameters(),m.parameters()):
+            torch.testing.assert_close(x.grad,y.grad,rtol=1e-5,atol=1e-6)

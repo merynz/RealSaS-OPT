@@ -614,3 +614,69 @@ def test_material_reciprocal_native_and_stationary_use_predicted_geodesic_pivots
     assert len(captured)==2
     assert all(torch.equal(x,expected) for x in captured)
     assert torch.isfinite(b["loss"])
+
+
+
+def test_stationary_material_token_targets_survive_real_optimizer_and_payload_mutation():
+    from models.rss_vnext.native_material_training_v1 import _encode,_memory,material_predicted_pivots_v1
+    net,teacher,seq,registry=_case(reciprocal=True)
+    configure_material_stage_v1(net,TOKEN_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+    registry["qualified:material_stationary_fsq"]={**material_stationary_fields_v1(
+        net,teacher,seq,"e"*64),"max_admitted_source_codec_weight_mae":1.}
+    receipt=material_stationary_fields_v1(net,teacher,seq,"e"*64)
+    z,_,_,_=_encode(net,teacher,seq,"e"*64,registry)
+    out=net.tessa.material_domain.decode(z)
+    memory=_memory(net,out,teacher.source_face_witness.faces)
+    first=int(torch.where(seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE))[0].min())
+    with torch.no_grad():
+        before=net.axis(memory,seq)
+        pivots,_=material_predicted_pivots_v1(seq,net.axis.config,before["coord_logits"])
+    optimizer=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=.03,weight_decay=.2)
+    trainer=NativeMaterialTrainerV1(net,optimizer,TOKEN_STAGE)
+    baseline=net.material_token_objective_v1(**kw)
+    old=net.axis.skin_embedding.weight.detach().clone()
+    for _ in range(3):
+        result=trainer.train_step(**kw)
+        assert torch.equal(result["token_ids"],baseline["token_ids"])
+    assert not torch.equal(old[1:],net.axis.skin_embedding.weight[1:])
+    # Explicitly change the excluded null row as well as trained code rows.
+    with torch.no_grad():
+        net.axis.skin_embedding.weight[0].add_(torch.arange(old.shape[-1]))
+        after=net.axis(memory,seq)
+        next_pivots,_=material_predicted_pivots_v1(seq,net.axis.config,after["coord_logits"])
+    assert material_stationary_fields_v1(net,teacher,seq,"e"*64)==receipt
+    assert torch.equal(before["hidden"][:,:first],after["hidden"][:,:first])
+    assert torch.equal(before["coord_logits"][:,:first],after["coord_logits"][:,:first])
+    assert torch.equal(pivots,next_pivots)
+    final=net.material_token_objective_v1(**kw)
+    assert torch.equal(final["token_ids"],baseline["token_ids"])
+    assert torch.equal(final["source_codec_weight_mae"],baseline["source_codec_weight_mae"])
+
+
+def test_material_skin_payload_only_serialization_and_exact_kv_prefix():
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
+    from models.rss_vnext.axis_causal_kv_cache_v1 import AXISV6CausalKVCacheV1
+    net,teacher,seq,registry=_case()
+    cfg=net.axis.config
+    assert cfg.skin_payload_only
+    assert AXISRigProgramConfigV6.from_dict(cfg.to_dict())==cfg
+    legacy=replace(cfg,skin_payload_only=False)
+    assert "skin_payload_only" not in legacy.to_dict()
+    assert AXISRigProgramConfigV6.from_dict(legacy.to_dict())==legacy
+    # KV and full-prefix share the existing _embed owner; make the null row
+    # large to ensure it cannot affect the structural prefix in either path.
+    from models.rss_vnext.native_material_training_v1 import _encode,_memory
+    net.eval()
+    with torch.no_grad():
+        z,_,_,_=_encode(net,teacher,seq,"e"*64,registry)
+        out=net.tessa.material_domain.decode(z)
+        memory=_memory(net,out,teacher.source_face_witness.faces)
+        full=net.axis(memory,seq)
+        net.axis.skin_embedding.weight[0].add_(100.)
+        changed=net.axis(memory,seq)
+        torch.testing.assert_close(full["hidden"],changed["hidden"],atol=0.,rtol=0.)
+        cache=AXISV6CausalKVCacheV1(net.axis,memory)
+        ev=RigProgramEventV6(RigTokenKindV6.BOS)
+        kv=cache.consume(ev)
+        torch.testing.assert_close(kv["hidden"],changed["hidden"][:,:1],atol=1.e-5,rtol=1.e-5)

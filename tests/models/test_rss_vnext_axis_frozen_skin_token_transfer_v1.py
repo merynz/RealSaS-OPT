@@ -242,7 +242,7 @@ def test_token_handoff_checkpoint_pins_architecture_codec_registry_and_source(tm
 
 
 
-def test_axis_null_skin_embedding_actually_changes_pre_joint_conditioning():
+def test_axis_null_skin_embedding_is_isolated_in_unified_but_not_legacy_policy():
     model,batch,_=_case()
     with torch.no_grad():
         mesh=model.build_mesh_candidate(
@@ -257,13 +257,20 @@ def test_axis_null_skin_embedding_actually_changes_pre_joint_conditioning():
         )[0]
         original=model.axis(memory,batch.axis_teacher_sequence)[
             "hidden"][:,joints-1].clone()
-        # skin_code_ids=-1 for all BOS/JOINT prefixes; _shift(-1)=0.
-        # Changing row 0 changes hidden states *before* the first SKIN_CODE.
+        assert model.axis.config.skin_payload_only
         row=model.axis.skin_embedding.weight[0]
-        row.add_(torch.linspace(-2.,2.,row.numel(),device=row.device))
+        delta=torch.linspace(-2.,2.,row.numel(),device=row.device)
+        row.add_(delta)
         changed=model.axis(memory,batch.axis_teacher_sequence)[
             "hidden"][:,joints-1]
-    assert not torch.allclose(original,changed,atol=1e-5)
+        torch.testing.assert_close(original,changed,atol=0.,rtol=0.)
+        # Standalone historical behavior is explicitly selected by its
+        # checkpoint config. Prove the original defect is not hypothetical.
+        model.axis.config=replace(model.axis.config,skin_payload_only=False)
+        legacy_before=model.axis(memory,batch.axis_teacher_sequence)["hidden"][:,joints-1]
+        row.add_(delta)
+        legacy_after=model.axis(memory,batch.axis_teacher_sequence)["hidden"][:,joints-1]
+    assert not torch.allclose(legacy_before,legacy_after,atol=1e-5)
 
 
 

@@ -19,6 +19,9 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 
 from models.iris.vnext.scene_core_v1 import IRISVNextSceneCoreV1
+from models.iris.vnext.coordinate_contract_v1 import (
+    TRIPLANE_ADDRESS_CHANNELS_V1, triplane_addressed_scene_tokens_v1,
+)
 from models.tessa.v31.model_v31 import TESSAStructuralizerV31
 from models.axis.rig_program_model_v6 import (
     AXISRigProgramModelV6,
@@ -781,7 +784,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             self.aux_to_scene = nn.Linear(cfg.iris.image_token_dim, cfg.iris.plane_channels)
 
         self.tessa = TESSAStructuralizerV31(
-            scene_input_dim=cfg.iris.plane_channels,
+            scene_input_dim=cfg.iris.plane_channels+TRIPLANE_ADDRESS_CHANNELS_V1,
             surface_input_dim=h,
             presentation_input_dim=h,
             config=cfg.tessa,
@@ -1144,10 +1147,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes: RSSvNextFlexiCubesSurfaceEvidence | None = None,
     ) -> Tensor:
         planes = state.scene_triplanes
-        b, p, c, h, w = planes.shape
-        scene_src = planes.permute(0, 1, 3, 4, 2).reshape(b, p * h * w, c)
+        scene_src = triplane_addressed_scene_tokens_v1(planes)
         if auxiliary is not None:
-            scene_src = torch.cat((scene_src, self.aux_to_scene(auxiliary)), dim=1)
+            # Auxiliary view latents have no physical plane address. The
+            # all-zero plane-id sentinel distinguishes them from every cell;
+            # do not invent a location or mark them as measured observations.
+            aux=self.aux_to_scene(auxiliary)
+            aux=torch.cat((aux,aux.new_zeros((*aux.shape[:-1],TRIPLANE_ADDRESS_CHANNELS_V1))),dim=-1)
+            scene_src = torch.cat((scene_src,aux),dim=1)
         surface_evidence = (
             state.local_features
             + self.articulation_prior(state.local_features)

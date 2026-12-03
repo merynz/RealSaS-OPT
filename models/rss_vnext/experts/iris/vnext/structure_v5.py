@@ -11,7 +11,7 @@ import torch
 
 from .coordinate_contract_v1 import (
     tessa_xyz_to_iris_v1,
-    triplane_cell_center_xy_tessa_v1,
+    triplane_addressed_scene_tokens_v1,
 )
 from .presentation_evidence_v1 import (
     PRESENTATION_KIND_PAIR,
@@ -37,24 +37,7 @@ class IRISVNextStructuralizationBridgeV5(IRISVNextStructuralizationBridgeV4):
         ):
             raise ValueError("IRIS_VNEXT_STRUCTURE_V5_TRIPLANE_NUMERIC_INVALID")
 
-        b, planes, channels, height, width = scene_planes.shape
-        values = scene_planes.permute(0, 1, 3, 4, 2).contiguous()
-        xy = triplane_cell_center_xy_tessa_v1(
-            height,
-            width,
-            device=scene_planes.device,
-            dtype=scene_planes.dtype,
-        )
-        plane_id = torch.eye(3, device=scene_planes.device, dtype=scene_planes.dtype)[
-            :, None, None, :
-        ].expand(3, height, width, 3)
-        pos = torch.cat(
-            (xy[None].expand(3, -1, -1, -1), plane_id),
-            dim=-1,
-        ).unsqueeze(0).expand(b, -1, -1, -1, -1)
-        return torch.cat((values, pos), dim=-1).reshape(
-            b, planes * height * width, channels + 5
-        )
+        return triplane_addressed_scene_tokens_v1(scene_planes)
 
     @staticmethod
     def presentation_endpoint_query_xyz_iris_v1(

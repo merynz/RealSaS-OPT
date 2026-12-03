@@ -841,6 +841,7 @@
       "losses": "SLRM RGB/alpha/semantic, signed field, FC, TESSA/AXIS/MIRA consequences",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
       "connection": "One carrier for Geometry/Semantic/Graphics and Mechanics; not three independently predicted scenes",
+      "triplane_address_contract": {"policy":"XY_XZ_YZ_BORDER_CELL_CENTER_ADDRESSED_SCENE_V1","plane_uv":"XY, XZ, YZ (column, row); plane-major row-major values","sampling":"bilinear align_corners=false border extension; finite query XYZ; at least FP32 interpolation; no source truth outside domain","active_structural_scene_input":"plane_channels + 2 cell-centre UV in TESSA units + 3 one-hot plane identity; optional aux has zero address sentinel","factory_native_teacher_change":"NONE; source mesh/rig/skin/SLR/raster coordinate frame unchanged","derived_materialization_change":"Architecture digest and TESSA scene projection shape change; regenerate H-dependent structural memory and native D/E derived witnesses/checkpoints; no old raw-token projection or receipt relabel","gpu_verified":false,"real_corpus_verified":false},
       "scene_attention_contract": {
         "owner": "models/rss_vnext/experts/iris/vnext/scene_core_v1.py",
         "active_order": "CROSS_SELF_PRENORM_V1",

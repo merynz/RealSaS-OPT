@@ -14,6 +14,9 @@ IRIS_DOMAIN_ABS_MAX_V1 = 1.0
 TESSA_DOMAIN_ABS_MAX_V1 = 0.5
 IRIS_TO_TESSA_SCALE_V1 = 0.5
 TESSA_TO_IRIS_SCALE_V1 = 2.0
+TRIPLANE_AXES_V1 = ((0,1),(0,2),(1,2))  # (column axis, row axis): XY, XZ, YZ
+TRIPLANE_ADDRESS_CHANNELS_V1 = 5
+TRIPLANE_ADDRESS_POLICY_V1 = "XY_XZ_YZ_BORDER_CELL_CENTER_ADDRESSED_SCENE_V1"
 
 
 def _validate_xyz(xyz: torch.Tensor, *, abs_max: float, name: str) -> None:
@@ -60,3 +63,40 @@ def triplane_cell_center_xy_tessa_v1(
     ) - 1.0
     yy, xx = torch.meshgrid(y_iris, x_iris, indexing="ij")
     return torch.stack((xx, yy), dim=-1) * IRIS_TO_TESSA_SCALE_V1
+
+
+def triplane_query_uv_v1(points: torch.Tensor) -> torch.Tensor:
+    """[B,Q,XYZ] -> [B,3,Q,UV]; positive U is column, V is row.
+
+    A plane's missing spatial axis is not an implicit zero-valued world
+    coordinate. Plane identity is carried separately in structural memory.
+    Border padding is a numerical extension, not out-of-domain source truth.
+    """
+    if (not isinstance(points,torch.Tensor) or points.ndim!=3
+        or points.shape[-1]!=3 or min(points.shape[:2])<1
+        or not torch.is_floating_point(points)
+        or not bool(torch.isfinite(points).all())):
+        raise ValueError("IRIS_VNEXT_TRIPLANE_QUERY_COORDINATE_INVALID")
+    return torch.stack(tuple(points[...,list(axes)] for axes in TRIPLANE_AXES_V1),dim=1)
+
+
+def triplane_addressed_scene_tokens_v1(scene_planes: torch.Tensor) -> torch.Tensor:
+    """Actual carrier values + TESSA-unit cell-centre UV + plane one-hot.
+
+    Flatten plane, row, column in the same order as the IRIS producer.
+    This is a deterministic address of predicted features, not source mesh
+    evidence, a new scene, or a fabricated point in the missing axis.
+    """
+    if (not isinstance(scene_planes,torch.Tensor) or scene_planes.ndim!=5
+        or scene_planes.shape[1]!=3 or min(scene_planes.shape)<1
+        or not torch.is_floating_point(scene_planes)):
+        raise ValueError("IRIS_VNEXT_TRIPLANE_ADDRESS_SHAPE_INVALID")
+    b,p,c,h,w=scene_planes.shape
+    uv=triplane_cell_center_xy_tessa_v1(h,w,device=scene_planes.device,
+                                       dtype=scene_planes.dtype)
+    ids=torch.eye(p,device=scene_planes.device,dtype=scene_planes.dtype)
+    addresses=torch.cat((uv[None].expand(p,-1,-1,-1),
+                         ids[:,None,None,:].expand(-1,h,w,-1)),dim=-1)
+    values=scene_planes.permute(0,1,3,4,2)
+    return torch.cat((values,addresses[None].expand(b,-1,-1,-1,-1)),dim=-1).reshape(
+        b,p*h*w,c+TRIPLANE_ADDRESS_CHANNELS_V1)

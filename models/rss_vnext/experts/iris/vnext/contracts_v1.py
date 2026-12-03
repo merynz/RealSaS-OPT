@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from models.tessa.v1.model_v1 import TESSAConfigV1
+from .coordinate_contract_v1 import TRIPLANE_ADDRESS_POLICY_V1
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class IRISVNextConfigV1:
     scene_gradient_checkpointing: bool = True
     # Exact learned graph identity, not an alternative selectable implementation.
     scene_attention_order: str = "CROSS_SELF_PRENORM_V1"
+    triplane_address_policy: str = TRIPLANE_ADDRESS_POLICY_V1
     feedforward_multiplier: int = 4
     dropout: float = 0.0
 
@@ -88,6 +90,8 @@ class IRISVNextConfigV1:
             raise ValueError("IRIS_VNEXT_CONFIG_DIMENSION_INVALID")
         if self.scene_attention_order != "CROSS_SELF_PRENORM_V1":
             raise ValueError("IRIS_VNEXT_SCENE_ATTENTION_ORDER_INVALID")
+        if self.triplane_address_policy != TRIPLANE_ADDRESS_POLICY_V1:
+            raise ValueError("IRIS_VNEXT_TRIPLANE_ADDRESS_POLICY_INVALID")
         if type(self.scene_gradient_checkpointing) is not bool:
             raise ValueError("IRIS_VNEXT_SCENE_CHECKPOINTING_MUST_BE_BOOL")
         if self.scene_dim % self.attention_heads:

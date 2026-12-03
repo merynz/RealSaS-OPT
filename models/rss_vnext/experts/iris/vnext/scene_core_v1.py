@@ -8,6 +8,7 @@ from torch import nn
 from torch.utils.checkpoint import checkpoint
 
 from .contracts_v1 import IRISVNextConfigV1
+from .coordinate_contract_v1 import triplane_query_uv_v1
 from .flexicubes_v1 import FLEXICUBES_PARAMETER_SEMANTICS, split_flexicubes_parameters_v1
 
 
@@ -161,18 +162,30 @@ class LocalEvidenceFieldV1(nn.Module):
 
     @staticmethod
     def sample_triplanes(scene_planes: torch.Tensor, points: torch.Tensor) -> torch.Tensor:
-        if scene_planes.ndim != 5 or scene_planes.shape[1] != 3:
+        if (not isinstance(scene_planes,torch.Tensor) or scene_planes.ndim != 5
+            or scene_planes.shape[1] != 3 or min(scene_planes.shape)<1
+            or not torch.is_floating_point(scene_planes)):
             raise ValueError("IRIS_VNEXT_TRIPLANE_SHAPE_INVALID")
-        if points.ndim != 3 or points.shape[0] != scene_planes.shape[0] or points.shape[-1] != 3:
+        if (not isinstance(points,torch.Tensor) or points.ndim != 3
+            or points.shape[0] != scene_planes.shape[0] or points.shape[-1] != 3
+            or points.device!=scene_planes.device):
             raise ValueError("IRIS_VNEXT_QUERY_POINT_SHAPE_INVALID")
-        b, _, c, _, _ = scene_planes.shape
-        x, y, z = points.unbind(dim=-1)
-        grids = torch.stack((torch.stack((x, y), dim=-1), torch.stack((x, z), dim=-1), torch.stack((y, z), dim=-1)), dim=1)
-        sampled = F.grid_sample(scene_planes.reshape(b * 3, c, scene_planes.shape[-2], scene_planes.shape[-1]), grids.reshape(b * 3, points.shape[1], 1, 2), mode="bilinear", padding_mode="border", align_corners=False)
-        return sampled.squeeze(-1).reshape(b, 3, c, points.shape[1]).permute(0, 3, 1, 2).reshape(b, points.shape[1], 3 * c)
+        b, _, c, h, w = scene_planes.shape
+        grids=triplane_query_uv_v1(points)
+        # Geometry addresses must not be rounded to BF16/FP16 just to match
+        # cached features. Interpolate at least in FP32 (FP64 stays FP64).
+        dtype=torch.promote_types(scene_planes.dtype,points.dtype)
+        if dtype in (torch.float16,torch.bfloat16):
+            dtype=torch.float32
+        with torch.autocast(device_type=scene_planes.device.type,enabled=False):
+            sampled = F.grid_sample(scene_planes.to(dtype).reshape(b*3,c,h,w),
+                grids.to(dtype).reshape(b*3,points.shape[1],1,2),
+                mode="bilinear",padding_mode="border",align_corners=False)
+        return sampled.squeeze(-1).reshape(b,3,c,points.shape[1]).permute(0,3,1,2).reshape(b,points.shape[1],3*c)
 
     def forward(self, scene_planes: torch.Tensor, points: torch.Tensor) -> dict[str, torch.Tensor]:
-        h = F.silu(self.input_projection(self.input_norm(self.sample_triplanes(scene_planes, points))))
+        sampled=self.sample_triplanes(scene_planes,points)
+        h = F.silu(self.input_projection(self.input_norm(sampled.to(self.input_norm.weight.dtype))))
         for block in self.blocks:
             h = block(h)
         h = self.final_norm(self.feature_projection(h))

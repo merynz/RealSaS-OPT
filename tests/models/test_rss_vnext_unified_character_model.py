@@ -218,3 +218,57 @@ def test_free_running_skin_forward_uses_emitted_ids_not_rescore_argmax(mode):
     seq.skin_code_ids[0,skin_pos[0]]=-1
     with pytest.raises(ValueError,match="EMITTED_CODE_ADDRESS"):
         net.mira(h,xyz,hidden,logits,seq,vertex_normals=normals,use_emitted_skin_codes=True)
+
+
+def test_active_structural_memory_receives_exact_plane_addresses(monkeypatch):
+    from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
+    net=model()
+    img,camera=sample()
+    state,aux,_=net.encode_observations(img,camera)
+    captured={}
+    original=net.tessa.encode_memory
+    def capture(**kwargs):
+        captured.update(kwargs)
+        return original(**kwargs)
+    monkeypatch.setattr(net.tessa,"encode_memory",capture)
+    memory=net._structural_memory(state,aux)
+    source=captured["scene_source"]
+    expected=triplane_addressed_scene_tokens_v1(state.scene_triplanes)
+    assert source.shape[-1]==net.cfg.iris.plane_channels+5
+    torch.testing.assert_close(source,expected)
+    assert memory.shape[1]==net.cfg.tessa.total_conditioning_tokens
+    # Complete addressed token permutation is immaterial; moving only the
+    # feature values to different addresses changes the available evidence.
+    c=net.cfg.iris.plane_channels
+    permutation=torch.arange(source.shape[1]-1,-1,-1)
+    original_scene=net.tessa.memory.scene(source)
+    torch.testing.assert_close(original_scene,net.tessa.memory.scene(source[:,permutation]),
+                               atol=2e-6,rtol=2e-5)
+    moved=torch.cat((source[:,permutation,:c],source[...,c:]),dim=-1)
+    assert not torch.allclose(original_scene,net.tessa.memory.scene(moved),atol=1e-6,rtol=1e-5)
+    memory.square().mean().backward()
+    assert net.iris.scene.scene_queries.grad is not None
+
+
+def test_auxiliary_latents_do_not_get_a_fake_triplane_address(monkeypatch):
+    net=model(replace(RSSvNextConfig.tiny_for_test(),constructed_total_views=6))
+    img,camera=sample()
+    camera[:,0,2]=2
+    camera[:,1,2]=-2
+    camera[:,0,11]=-1
+    camera[:,0,3]=-1
+    state,aux,_=net.encode_observations(img,camera)
+    assert aux is not None
+    captured={}
+    original=net.tessa.encode_memory
+    def capture(**kwargs):
+        captured.update(kwargs)
+        return original(**kwargs)
+    monkeypatch.setattr(net.tessa,"encode_memory",capture)
+    net._structural_memory(state,aux)
+    src=captured["scene_source"]
+    c=net.cfg.iris.plane_channels
+    n=3*state.scene_triplanes.shape[-2]*state.scene_triplanes.shape[-1]
+    torch.testing.assert_close(src[:,n:,:c],net.aux_to_scene(aux))
+    assert not bool(src[:,n:,c:].any())
+    assert bool((src[:,:n,c+2:].sum(-1)==1).all())

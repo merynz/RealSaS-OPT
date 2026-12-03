@@ -362,7 +362,7 @@ class MaterialDomainV1(nn.Module):
     def topology_loss(self,out:MaterialDecodeV1,witness,*,negative_budget:int,seed:int,max_wedges:int):
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         el=balanced_sampled_explicit_edge_loss_v1(out.edge_embedding,edges,
-            negative_budget=negative_budget,seed=seed)
+            negative_budget=negative_budget,seed=seed,native_xyz=witness.vertices)
         tri,target=oriented_triangle_targets_v1(witness.faces,edges,len(witness.vertices),
             max_wedges=max_wedges)
         tri,target=augment_oriented_triangle_targets_v1(tri,target,edges,len(witness.vertices),

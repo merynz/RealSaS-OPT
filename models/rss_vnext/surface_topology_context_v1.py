@@ -147,6 +147,42 @@ def sample_explicit_non_edges_v1(*,vertex_count:int,positive_edges:Tensor,
     return torch.stack((x,y),dim=-1)
 
 
+def sample_local_explicit_non_edges_v1(*,xyz:Tensor,positive_edges:Tensor,
+        negative_budget:int,seed:int,neighbors:int=16)->Tensor:
+    """Bounded geometry-local proposals; only native adjacency sets labels.
+
+    Coordinate proximity is NOT correspondence or connectivity authority.
+    Coincident but distinct source addresses remain independently eligible.
+    Uniform complement sampling is retained by the caller.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+    if (xyz.ndim!=2 or xyz.shape[-1]!=3 or not 3<=len(xyz)<=1_000_000
+        or not xyz.is_floating_point() or not bool(torch.isfinite(xyz).all())
+        or positive_edges.device!=xyz.device or type(negative_budget) is not int
+        or not 1<=negative_budget<=4_000_000 or type(seed) is not int or not 0<=seed<2**63
+        or type(neighbors) is not int or not 1<=neighbors<=64):
+        raise ValueError("MATERIAL_LOCAL_NONEDGE_POLICY")
+    n=len(xyz); k=min(n,neighbors+1)
+    _positive_edge_ranks_v1(n,positive_edges)
+    v=xyz.detach().double().cpu().numpy()
+    rng=np.random.default_rng(seed)
+    count=min(n,max(1,1_000_000//k))
+    anchors=np.arange(n) if count==n else np.sort(rng.choice(n,count,replace=False))
+    _,j=cKDTree(v).query(v[anchors],k=k,workers=1)
+    a=np.repeat(anchors,k); b=j.reshape(-1)
+    lo=np.minimum(a,b); hi=np.maximum(a,b)
+    keys=np.unique((lo*n+hi)[lo<hi])
+    p=positive_edges.detach().cpu().numpy()
+    positives=np.unique(p[:,0]*n+p[:,1])
+    idx=np.searchsorted(positives,keys)
+    known=(idx<len(positives))&(positives[np.minimum(idx,len(positives)-1)]==keys)
+    keys=keys[~known]
+    if len(keys)>negative_budget:
+        keys=np.sort(rng.choice(keys,negative_budget,replace=False))
+    return torch.from_numpy(np.stack((keys//n,keys%n),-1)).to(xyz.device)
+
+
 def explicit_edge_pair_logits_v1(embedding:Tensor,pairs:Tensor)->Tensor:
     """Meshy-T2-style spacetime pair score, no quadratic intermediate."""
     if (embedding.ndim!=2 or embedding.shape[-1]<2 or embedding.shape[-1]%2
@@ -164,13 +200,17 @@ def explicit_edge_pair_logits_v1(embedding:Tensor,pairs:Tensor)->Tensor:
 
 def balanced_sampled_explicit_edge_loss_v1(embedding:Tensor,positive_edges:Tensor,
                                            *,negative_budget:int,seed:int,
-                                           chunk:int=65536)->dict:
+                                           chunk:int=65536,
+                                           native_xyz:Tensor|None=None)->dict:
     """All native positives + unbiased uniform estimate of negative mean.
 
-    Same expected class-balanced BCE as exhaustive #758, not the same
-    stochastic gradient in one step. If no nonedges, positive mean alone.
+    Legacy call: same expected class-balanced BCE as exhaustive #758.
+    Native material call: retain uniform negatives and add a geometry-local
+    negative mean with equal weight inside the negative class. This is a
+    deliberately different objective, not an unbiased exhaustive estimate.
+    If no nonedges, positive mean alone.
     Chunked checkpointing bounds pair feature activations in backward.
-    No geometry-local hard negative gate or invented missing edge labels.
+    Local sampling proposes addresses only; exact native adjacency assigns labels.
     """
     from torch.utils.checkpoint import checkpoint
     if (type(chunk) is not int or not 1<=chunk<=262144
@@ -187,8 +227,19 @@ def balanced_sampled_explicit_edge_loss_v1(embedding:Tensor,positive_edges:Tenso
         return total/len(pairs)
     pos=mean(positive_edges,-1.)
     neg=mean(negative,1.) if len(negative) else pos*0.
+    local=negative[:0]
+    local_loss=pos*0.
+    if native_xyz is not None:
+        if native_xyz.shape!=(len(embedding),3):
+            raise ValueError("MATERIAL_LOCAL_NONEDGE_ADDRESS_DRIFT")
+        local=sample_local_explicit_non_edges_v1(xyz=native_xyz,positive_edges=positive_edges,
+            negative_budget=negative_budget,seed=seed)
+        if len(local):
+            local_loss=mean(local,1.)
+            neg=(neg+local_loss)*.5
     return {"loss":(pos+neg)*.5 if len(negative) else pos,
-            "positive":pos,"negative":neg,"positive_count":len(positive_edges),
+            "positive":pos,"negative":neg,"local_negative":local_loss,
+            "local_negative_count":len(local),"positive_count":len(positive_edges),
             "negative_draws":len(negative),
             "negative_population":len(embedding)*(len(embedding)-1)//2-len(positive_edges)}
 
@@ -239,4 +290,4 @@ def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_0
 
 __all__ = ["iris_surface_incidence_v1","sample_explicit_non_edges_v1",
            "explicit_edge_pair_logits_v1","balanced_sampled_explicit_edge_loss_v1",
-           "bounded_explicit_edge_inference_v1"]
+           "bounded_explicit_edge_inference_v1","sample_local_explicit_non_edges_v1"]

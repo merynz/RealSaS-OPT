@@ -298,3 +298,31 @@ def test_material_template_is_reference_not_fixed_deform_skeleton_and_has_gradie
         lower=_material_body_alignment(net,out,faces).aligned_joint_xyz
         assert bool((upper>.999).all() and (upper<=1.).all())
         assert bool((lower<-.999).all() and (lower>=-1.).all())
+
+
+def test_material_local_nonedge_supervision_keeps_coincident_sheets_distinct():
+    from models.rss_vnext.surface_topology_context_v1 import (
+        sample_local_explicit_non_edges_v1,balanced_sampled_explicit_edge_loss_v1,
+    )
+    _,teacher,_,_=_case()
+    w=teacher.source_face_witness
+    e=w.explicit_topology_targets_v1()["raw_edges"]
+    a=sample_local_explicit_non_edges_v1(xyz=w.vertices,positive_edges=e,
+        negative_budget=64,seed=8)
+    assert len(a)==9 and bool(((a[:,0]<3)&(a[:,1]>=3)).all())
+    b=sample_local_explicit_non_edges_v1(xyz=w.vertices,positive_edges=e,
+        negative_budget=64,seed=8)
+    assert torch.equal(a,b)
+    z=torch.randn(6,32,requires_grad=True)
+    result=balanced_sampled_explicit_edge_loss_v1(z,e,negative_budget=64,seed=8,
+        native_xyz=w.vertices)
+    assert result["local_negative_count"]==9
+    g=torch.autograd.grad(result["local_negative"],z,retain_graph=True)[0]
+    assert bool(torch.isfinite(g).all()) and g.norm()>0
+    legacy=balanced_sampled_explicit_edge_loss_v1(z,e,negative_budget=64,seed=8)
+    assert legacy["local_negative_count"]==0
+    # All negatives are enumerated by both distributions on this tiny graph.
+    torch.testing.assert_close(result["loss"],legacy["loss"])
+    with pytest.raises(ValueError,match="ADDRESS_DRIFT"):
+        balanced_sampled_explicit_edge_loss_v1(z,e,negative_budget=64,seed=8,
+            native_xyz=w.vertices[:3])

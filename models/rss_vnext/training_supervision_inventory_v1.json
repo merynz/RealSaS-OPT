@@ -902,7 +902,8 @@
       "output": "3D semantic presentation roles and per-voxel probabilities",
       "losses": "surface_roles; S-LRM semantic_ce; realsas_joint_slrm",
       "state": "DIRECT_AND_INDIRECT",
-      "connection": "Source qualified 3D semantic layer render; unknown/occluded separately masked Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate."
+      "connection": "Source qualified 3D semantic layer render; unknown/occluded separately masked Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate.",
+      "reference_isolated_role_contract": {"policy":"REFERENCE_ISOLATED_ROLE_SIX_NEIGHBOR_HALO_V1","scope":"Exact FourWayResearch schema singleton secondary_form or outer_covering only","operator":"Predicted dominant role six-neighbor XYZ dilation; raw signed field inside halo, semantic-clipped field elsewhere. Same dense and exhaustive sparse extraction.","factory_receipt":"stage3_isolated_role_policy; existing exact role-set signed proof, source render and hole eligibility are unchanged. No source semantic labels dilated. Regenerate student witnesses; no stale optimizer resume.","open_udf":"Not eligible; no source closure or component correspondence authority.","real_corpus_verified":false,"gpu_verified":false}
     },
     {
       "module": "presentation_roles_to_memory",

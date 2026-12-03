@@ -82,6 +82,34 @@ def realsas_style_layers(schema: RSSvNextSemanticRoleSchema) -> tuple[RSSvNextSe
     )
 
 
+REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1 = "REFERENCE_ISOLATED_ROLE_SIX_NEIGHBOR_HALO_V1"
+
+
+def reference_isolated_role_index_v1(schema: RSSvNextSemanticRoleSchema,
+                                      layer: RSSvNextSemanticLayerSpec) -> int | None:
+    """The reference isolates hair/cloth in its exact four-role schema."""
+    schema.validate()
+    layer.validate(schema)
+    if schema != realsas_style_generic_schema() or len(layer.keep_roles)!=1:
+        return None
+    idx=schema.roles.index(layer.keep_roles[0])
+    return idx if idx in (0,3) else None
+
+
+def reference_six_neighbor_halo_v1(mask: Tensor) -> Tensor:
+    """Boolean [B,X,Y,Z] dilation, center plus six axis neighbors; no wrap."""
+    if mask.ndim!=4 or mask.dtype!=torch.bool or min(mask.shape)<1:
+        raise ValueError("RSS_VNEXT_REFERENCE_HALO_MASK_DOMAIN")
+    halo=mask.clone()
+    halo[:,1:] |= mask[:,:-1]
+    halo[:,:-1] |= mask[:,1:]
+    halo[:,:,1:] |= mask[:,:,:-1]
+    halo[:,:,:-1] |= mask[:,:,1:]
+    halo[:,:,:,1:] |= mask[:,:,:,:-1]
+    halo[:,:,:,:-1] |= mask[:,:,:,1:]
+    return halo
+
+
 def semantic_equivalent_signed_field(
     signed_field: Tensor,
     semantic_logits: Tensor,

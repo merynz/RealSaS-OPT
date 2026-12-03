@@ -47,7 +47,10 @@ from .realsas_flexicubes_mesh_render_v1 import (
 )
 from .unified_character_model import RSSvNextUnifiedCharacterModel
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
-from .semantic_geometry_prior import RSSvNextSemanticLayerSpec
+from .semantic_geometry_prior import (
+    RSSvNextSemanticLayerSpec, reference_isolated_role_index_v1,
+    REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
+)
 from .flexicubes_surface_evidence import SIGNED_HOLE_POLICY_V1, signed_surface_hole_regularizer_v1
 from .realsas_observed_source_ray_tether_v1 import (
     CAMERA_ABI as ORIGINAL_RAY_CAMERA_ABI,
@@ -242,7 +245,8 @@ class RealSaSSLRMTrainerV1:
              "stage3_raster_backend":self.stage3_raster_backend_id,
              "stage3_device":self.stage3_raster_device_type,
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
-             "signed_hole_policy":SIGNED_HOLE_POLICY_V1},
+             "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
+             "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
@@ -448,6 +452,8 @@ class RealSaSSLRMTrainerV1:
                 "stage3_semantic_role_schema_id":self.model.cfg.semantic_role_schema_id,
                 "stage3_layer_keep_roles":list(layer.keep_roles),
             })
+            if reference_isolated_role_index_v1(schema,layer) is not None:
+                inputs["stage3_isolated_role_policy"]=REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1
         elif any(x is not None for x in (
             batch.stage3_flexicubes_extractor,batch.stage3_semantic_layer,
             batch.stage3_camera_features,batch.stage3_hw,

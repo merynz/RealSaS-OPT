@@ -158,3 +158,61 @@ def test_pinned_sparse_product_matches_dense_live_iris_field_and_surface():
         dense.xyz,sparse.xyz,atol=2.e-5,rtol=1.e-5,
     )
     assert iris.max_query<=max(20,5*8,8)
+
+
+def test_reference_isolated_role_sparse_scan_matches_dense_six_neighbor_halo():
+    from models.rss_vnext.semantic_geometry_prior import (
+        semantic_equivalent_signed_field,reference_isolated_role_index_v1,
+        reference_six_neighbor_halo_v1,
+    )
+    resolution=(7,8,9)
+    shape=tuple(n+1 for n in resolution)
+    xyz=global_grid_xyz_v1(torch.arange(shape[0]*shape[1]*shape[2]),resolution=resolution)[None]
+    schema=realsas_style_generic_schema()
+    layer=RSSvNextSemanticLayerSpec("isolated_covering",("outer_covering",))
+    idx=reference_isolated_role_index_v1(schema,layer)
+    assert idx==3
+    def query(x):
+        raw=x.norm(dim=-1)-.85
+        logits=torch.stack((torch.zeros_like(raw),torch.zeros_like(raw),
+                            -x[...,0],x[...,0]-.15),dim=-1)
+        clipped=semantic_equivalent_signed_field(raw,logits,schema=schema,layer=layer,qualified_signed_domain=True)
+        return clipped,raw,logits.argmax(-1)==idx
+    clipped,raw,winner=query(xyz)
+    halo=reference_six_neighbor_halo_v1(winner.reshape(1,*shape))[0]
+    expected=torch.where(halo,raw.reshape(shape),clipped.reshape(shape))
+    signs,actual_halo=scan_exhaustive_signed_grid_v1(query,resolution=resolution,
+        device=torch.device("cpu"),scene_dtype=torch.float32,query_chunk=17,
+        reference_isolated_role=True)
+    assert torch.equal(actual_halo,halo)
+    assert torch.equal(signs,expected<0)
+    assert bool((signs & ~(clipped.reshape(shape)<0)).any())
+    corner=torch.zeros((1,3,3,3),dtype=torch.bool)
+    corner[0,0,0,0]=True
+    expanded=reference_six_neighbor_halo_v1(corner)
+    assert expanded.sum()==4 and not expanded[0,-1,0,0]
+
+
+def test_reference_isolated_role_pinned_dense_sparse_surface_parity():
+    root=os.environ.get("REALSAS_FLEXICUBES_ROOT")
+    if not root:
+        pytest.skip("Requires independently pinned NVIDIA checkout")
+    pinned=PinnedFlexiCubesV1(root,device="cpu")
+    args=_args()
+    args["layer"]=RSSvNextSemanticLayerSpec("isolated_covering",("outer_covering",))
+    with torch.no_grad():
+        args["role_head"].weight.zero_()
+        args["role_head"].bias.zero_()
+        args["role_head"].weight[2,0]=-1.
+        args["role_head"].weight[3,0]=1.
+        args["role_head"].bias[3]=-.15
+    bridge=RSSvNextFlexiCubesEvidenceBridge(_IRIS().eval(),resolution=3,
+        inference_resolution=(7,8,9),field_query_chunk=20,cube_query_chunk=5,
+        surface_query_chunk=8,max_cubes=512).eval()
+    with torch.no_grad():
+        dense=bridge(extractor=pinned,**args)
+        sparse=bridge(extractor=pinned,sparse_product_resolution=(7,8,9),**args)
+    torch.testing.assert_close(dense.faces,sparse.faces)
+    torch.testing.assert_close(dense.xyz,sparse.xyz,atol=2.e-5,rtol=1.e-5)
+    torch.testing.assert_close(dense.signed_field_grid[0,sparse.sparse_global_vertex_ids],
+                               sparse.signed_field_grid[0],atol=1.e-6,rtol=1.e-5)

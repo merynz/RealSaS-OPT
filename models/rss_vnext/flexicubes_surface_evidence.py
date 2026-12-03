@@ -28,6 +28,8 @@ from .semantic_geometry_prior import (
     RSSvNextSemanticLayerSpec,
     RSSvNextSemanticRoleSchema,
     semantic_equivalent_signed_field,
+    reference_isolated_role_index_v1,
+    reference_six_neighbor_halo_v1,
 )
 
 
@@ -258,17 +260,24 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         ):
             raise ValueError("RSS_VNEXT_FC_SPARSE_INFERENCE_ONLY_PINNED")
         resolution = qualify_sparse_resolution_v1(resolution)
-        def signed_query(xyz: Tensor) -> Tensor:
+        isolated_idx=reference_isolated_role_index_v1(schema,layer)
+        def signed_query(xyz: Tensor):
             out = self.iris.query(scene_triplanes, xyz)
-            return semantic_equivalent_signed_field(
-                out["field"], role_head(out["H"]),
+            logits=role_head(out["H"])
+            clipped=semantic_equivalent_signed_field(
+                out["field"], logits,
                 schema=schema, layer=layer, qualified_signed_domain=True,
             )
-        negative_grid = scan_exhaustive_signed_grid_v1(
+            if isolated_idx is None:
+                return clipped
+            return clipped,out["field"],logits.argmax(-1)==isolated_idx
+        scanned = scan_exhaustive_signed_grid_v1(
             signed_query, resolution=resolution,
             device=scene_triplanes.device,scene_dtype=scene_triplanes.dtype,
             query_chunk=self.field_query_chunk,
+            reference_isolated_role=isolated_idx is not None,
         )
+        negative_grid,halo_grid=(scanned,None) if isolated_idx is None else scanned
         global_cube_ids=exhaustive_surface_cube_ids_v1(
             negative_grid,resolution=resolution,
         ).to(scene_triplanes.device)
@@ -293,6 +302,10 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
                 observations["field"],role_head(observations["H"]),
                 schema=schema,layer=layer,qualified_signed_domain=True,
             )
+            if halo_grid is not None:
+                ids=global_vertex_ids[first:first+self.field_query_chunk].cpu()
+                halo=halo_grid.reshape(-1)[ids].to(field.device)
+                field=torch.where(halo[None],observations["field"],field)
             fields.append(field[0].float())
             deltas.append(observations["extraction_delta"][0].float())
         field=torch.cat(fields)
@@ -466,6 +479,17 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             # Allow hypothesis computation, never SOURCE qualification by fiat:
             qualified_signed_domain=True,
         ) if signed_field_from_h is None else field)
+        isolated_idx=reference_isolated_role_index_v1(schema,layer)
+        if isolated_idx is not None:
+            if signed_field_from_h is not None:
+                raise ValueError("RSS_VNEXT_REFERENCE_HALO_COMPONENT_FIELD_UNQUALIFIED")
+            shape=signed_grid_shape_v1(grid_xyz)
+            cells=resolution if isinstance(resolution,tuple) else (resolution,)*3
+            if shape!=tuple(n+1 for n in cells):
+                raise ValueError("RSS_VNEXT_REFERENCE_HALO_GRID_RESOLUTION_DRIFT")
+            halo=reference_six_neighbor_halo_v1(
+                (role_logits.argmax(-1)==isolated_idx).reshape(1,*shape))
+            field_layer=torch.where(halo.reshape_as(field),field,field_layer)
         if field_layer.shape!=grid_xyz.shape[:2]:
             raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_FIELD_SHAPE")
         if not bool(torch.isfinite(field_layer).all()):

@@ -809,7 +809,21 @@
       "output": "Shared scene triplane features (single persistent H(x))",
       "losses": "SLRM RGB/alpha/semantic, signed field, FC, TESSA/AXIS/MIRA consequences",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
-      "connection": "One carrier for Geometry/Semantic/Graphics and Mechanics; not three independently predicted scenes"
+      "connection": "One carrier for Geometry/Semantic/Graphics and Mechanics; not three independently predicted scenes",
+      "scene_attention_contract": {
+        "owner": "models/rss_vnext/experts/iris/vnext/scene_core_v1.py",
+        "active_order": "CROSS_SELF_PRENORM_V1",
+        "retired_order": "SELF_CROSS",
+        "query_position_mlp": false,
+        "attention_projection_bias": false,
+        "independent_block_initialization": true,
+        "final_norm_epsilon": 0.000001,
+        "factory_native_teacher_change": "NONE: this operator changes neither source raster, geometry, semantic, rig nor skin tensor schemas; preserve source receipts.",
+        "derived_materialization_change": "Old scene carriers, student projections, reconstruction/optimizer checkpoints and dependent learned witnesses cannot be relabelled. Recompute with exact new architecture digest and qualified weights. A/B generation ABI unchanged in this slice.",
+        "old_graph_replay": "Pinned pre-replacement Git commit only; no selectable old attention graph in current code.",
+        "native_weight_parity_verified": false,
+        "gpu_verified": false
+      }
     },
     {
       "module": "iris.field.field_head",

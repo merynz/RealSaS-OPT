@@ -130,6 +130,10 @@ def _load_config(value: Any) -> RSSvNextConfig:
     if not isinstance(payload["iris"], Mapping):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG")
     iris = dict(payload["iris"])
+    # Old attention graph is retired. Exact old experiments replay on their
+    # pinned source commit, not as a second executable path in this model.
+    if iris.get("scene_attention_order") != "CROSS_SELF_PRENORM_V1":
+        raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG_RETIRED_ATTENTION_ABI")
     resolution = iris.get("extraction_inference_resolution")
     if not isinstance(resolution, (list, tuple)):
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_RESOLUTION_SEQUENCE")

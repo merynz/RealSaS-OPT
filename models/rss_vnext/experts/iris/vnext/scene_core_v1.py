@@ -11,16 +11,6 @@ from .contracts_v1 import IRISVNextConfigV1
 from .flexicubes_v1 import FLEXICUBES_PARAMETER_SEMANTICS, split_flexicubes_parameters_v1
 
 
-def _plane_coordinates(size: int, *, device, dtype) -> torch.Tensor:
-    axis = torch.linspace(-1.0, 1.0, int(size), device=device, dtype=dtype)
-    yy, xx = torch.meshgrid(axis, axis, indexing="ij")
-    xy = torch.stack((xx, yy), dim=-1)
-    plane_id = torch.eye(3, device=device, dtype=dtype)[:, None, None, :].expand(
-        3, size, size, 3
-    )
-    return torch.cat((xy[None].expand(3, -1, -1, -1), plane_id), dim=-1)
-
-
 class CameraAwareViewBankVNextV1(nn.Module):
     def __init__(self, cfg: IRISVNextConfigV1):
         super().__init__()
@@ -82,28 +72,54 @@ class CameraAwareViewBankVNextV1(nn.Module):
         return self.norm(z).reshape(b, v * t, self.cfg.scene_dim)
 
 
+class CrossFirstDecoderLayerV1(nn.TransformerDecoderLayer):
+    """Reference cross attention -> self attention -> FFN, all pre-norm."""
+    def forward(self,tgt,memory,tgt_mask=None,memory_mask=None,tgt_key_padding_mask=None,
+                memory_key_padding_mask=None,tgt_is_causal=False,memory_is_causal=False):
+        if not self.norm_first:
+            raise ValueError("IRIS_REFERENCE_PRENORM_REQUIRED")
+        x=tgt+self._mha_block(self.norm1(tgt),memory,memory_mask,memory_key_padding_mask,memory_is_causal)
+        x=x+self._sa_block(self.norm2(x),tgt_mask,tgt_key_padding_mask,tgt_is_causal)
+        return x+self._ff_block(self.norm3(x))
+
+
 class SharedSceneTriplaneVNextV1(nn.Module):
     def __init__(self, cfg: IRISVNextConfigV1):
         super().__init__()
+        if cfg.scene_attention_order != "CROSS_SELF_PRENORM_V1":
+            raise ValueError("IRIS_VNEXT_SCENE_ATTENTION_ORDER_INVALID")
         self.cfg = cfg
         p, d = cfg.plane_size, cfg.scene_dim
         self.scene_queries = nn.Parameter(torch.randn(3, p, p, d) / math.sqrt(d))
-        self.query_position = nn.Sequential(nn.Linear(5, d), nn.GELU(), nn.Linear(d, d))
-        layer = nn.TransformerDecoderLayer(d_model=d, nhead=cfg.attention_heads, dim_feedforward=d * cfg.feedforward_multiplier, dropout=cfg.dropout, batch_first=True, norm_first=True, activation="gelu")
-        self.decoder = nn.TransformerDecoder(layer, num_layers=cfg.scene_layers, norm=nn.LayerNorm(d))
-        self.upsample = nn.ConvTranspose2d(d, cfg.plane_channels, kernel_size=2, stride=2)
+
+        def make_layer():
+            layer=CrossFirstDecoderLayerV1(
+                d_model=d,nhead=cfg.attention_heads,
+                dim_feedforward=d*cfg.feedforward_multiplier,dropout=cfg.dropout,
+                batch_first=True,norm_first=True,activation="gelu")
+            layer.self_attn=nn.MultiheadAttention(
+                d,cfg.attention_heads,dropout=cfg.dropout,bias=False,batch_first=True)
+            layer.multihead_attn=nn.MultiheadAttention(
+                d,cfg.attention_heads,dropout=cfg.dropout,bias=False,batch_first=True)
+            return layer
+
+        # Build each block independently; do not clone the first initialization.
+        layer=make_layer()
+        self.decoder=nn.TransformerDecoder(layer,num_layers=0,norm=nn.LayerNorm(d,eps=1.e-6))
+        self.decoder.layers=nn.ModuleList([layer]+[make_layer() for _ in range(cfg.scene_layers-1)])
+        self.decoder.num_layers=cfg.scene_layers
+        self.upsample=nn.ConvTranspose2d(d,cfg.plane_channels,kernel_size=2,stride=2)
 
     def forward(self, memory: torch.Tensor) -> torch.Tensor:
         if memory.ndim != 3 or memory.shape[-1] != self.cfg.scene_dim:
             raise ValueError("IRIS_VNEXT_SCENE_MEMORY_SHAPE_INVALID")
         b = memory.shape[0]
         p, d = self.cfg.plane_size, self.cfg.scene_dim
-        pos = _plane_coordinates(p, device=memory.device, dtype=memory.dtype)
-        q = self.scene_queries.to(memory) + self.query_position(pos)
+        q = self.scene_queries.to(memory)
         q = q.reshape(1, 3 * p * p, d).expand(b, -1, -1)
         # Identical weights/decoder order in training and inference.  Recompute
         # attention activations rather than retaining all sixteen layers.
-        # No extra decoder exists and state_dict keys remain stable.
+        # One decoder; prior self-first checkpoint tensors are incompatible.
         if self.training and self.cfg.scene_gradient_checkpointing:
             hidden = q
             for layer in self.decoder.layers:

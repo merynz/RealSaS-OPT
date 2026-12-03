@@ -27,6 +27,8 @@ class IRISVNextConfigV1:
     # Full S-LRM-scale decoder uses activation recomputation to avoid storing
     # 16 complete 3072-query attention stacks in the training graph.
     scene_gradient_checkpointing: bool = True
+    # Exact learned graph identity, not an alternative selectable implementation.
+    scene_attention_order: str = "CROSS_SELF_PRENORM_V1"
     feedforward_multiplier: int = 4
     dropout: float = 0.0
 
@@ -81,6 +83,8 @@ class IRISVNextConfigV1:
         )
         if min(positive) <= 0:
             raise ValueError("IRIS_VNEXT_CONFIG_DIMENSION_INVALID")
+        if self.scene_attention_order != "CROSS_SELF_PRENORM_V1":
+            raise ValueError("IRIS_VNEXT_SCENE_ATTENTION_ORDER_INVALID")
         if type(self.scene_gradient_checkpointing) is not bool:
             raise ValueError("IRIS_VNEXT_SCENE_CHECKPOINTING_MUST_BE_BOOL")
         if self.scene_dim % self.attention_heads:

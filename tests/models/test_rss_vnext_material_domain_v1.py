@@ -1122,7 +1122,8 @@ def test_material_checkpoint_dispatch_uses_actual_generated_scene_encoder_withou
     net=model(cfg).eval()
     img,cam=sample()
     gen=torch.rand(1,6,4,8,8)
-    gc=cam[:,:1].expand(1,6,13).clone()
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+    _,gc=target_canonical_and_six_cameras_v1(batch_size=1)
     normals=torch.rand(1,6,3,8,8)*2-1
     # Execute the real shared-H encoder. Only the stochastic decoder is
     # controlled because random untrained weights cannot prove a puppet.

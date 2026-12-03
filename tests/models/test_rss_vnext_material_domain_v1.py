@@ -112,8 +112,9 @@ def test_vertex_and_joint_sets_are_independently_permutation_equivariant():
     torch.testing.assert_close(da.surface_h[:,p],db.surface_h,atol=3e-5,rtol=2e-4)
     torch.testing.assert_close(da.surface_memory,db.surface_memory,atol=3e-5,rtol=2e-4)
     h=torch.randn(1,7,net.cfg.iris.local_feature_dim)
-    va=d.flow.velocity(a,torch.tensor(.3),h)
-    vb=d.flow.velocity(b,torch.tensor(.3),h)
+    query_xyz=torch.rand(1,7,3)*2-1
+    va=d.flow.velocity(a,torch.tensor(.3),h,query_xyz=query_xyz)
+    vb=d.flow.velocity(b,torch.tensor(.3),h,query_xyz=query_xyz)
     torch.testing.assert_close(va.surface[:,p],vb.surface,atol=3e-5,rtol=2e-4)
     torch.testing.assert_close(va.articulation[:,q],vb.articulation,atol=3e-5,rtol=2e-4)
     f=torch.tensor([[0,1,2]])
@@ -168,9 +169,11 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
     assert torch.equal(before,net.tessa.material_domain.surface_code[-1].weight)
     assert net.tessa.material_domain.flow.s_out.weight.grad is not None
     assert net.tessa.material_domain.flow.a_out.weight.grad is not None
+    assert all(p.grad is not None and torch.isfinite(p.grad).all()
+               for p in net.tessa.material_domain.flow.condition_address.parameters())
     assert all(p.grad is None for p in net.axis.parameters())
     net.eval()
-    z=net.tessa.material_domain.flow.generate(state.local_features,steps=2,
+    z=net.tessa.material_domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=2,
         vertex_count=6,joint_count=2,generator=torch.Generator().manual_seed(1))
     assert z.surface.shape==(1,6,net.tessa.material_domain.latent)
     assert z.articulation.shape==(1,2,net.tessa.material_domain.latent)
@@ -504,3 +507,37 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
         _replay_material_topology(changed,receipt)
     with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
         _replay_material_topology({**a,"tessa_seed_original_faces":a["tessa_candidate_faces"]},receipt)
+
+
+def test_material_flow_conditions_on_canonical_feature_address_pairs():
+    # Native/generated row permutations must remain legal, while swapping
+    # H values between FIXED physical addresses must be observable.
+    net,_,_,_=_case()
+    flow=net.tessa.material_domain.flow.eval()
+    torch.manual_seed(941)
+    h=torch.randn(1,8,net.cfg.iris.local_feature_dim)
+    xyz=torch.rand(1,8,3)*2-1
+    p=torch.tensor([3,0,5,1,7,6,2,4])
+    z=MaterialLatentsV1(torch.randn(1,6,flow.latent),torch.randn(1,2,flow.latent))
+    t=torch.tensor(.3)
+    a=flow.velocity(z,t,h,query_xyz=xyz)
+    b=flow.velocity(z,t,h[:,p],query_xyz=xyz[:,p])
+    c=flow.velocity(z,t,h[:,p],query_xyz=xyz)
+    for x,y in ((a.surface,b.surface),(a.articulation,b.articulation)):
+        torch.testing.assert_close(x,y,atol=3e-6,rtol=2e-5)
+    assert not torch.allclose(a.surface,c.surface,atol=1e-6,rtol=1e-5)
+    assert not torch.allclose(a.articulation,c.articulation,atol=1e-6,rtol=1e-5)
+    counts=lambda H,X:flow.count(flow._condition_memory(H,X).mean(1))
+    torch.testing.assert_close(counts(h,xyz),counts(h[:,p],xyz[:,p]),atol=3e-6,rtol=2e-5)
+    assert not torch.allclose(counts(h,xyz),counts(h[:,p],xyz),atol=1e-6,rtol=1e-5)
+    gen=lambda H,X:flow.generate(H,query_xyz=X,steps=2,vertex_count=6,joint_count=2,
+                                generator=torch.Generator().manual_seed(17))
+    g1,g2,g3=gen(h,xyz),gen(h[:,p],xyz[:,p]),gen(h[:,p],xyz)
+    torch.testing.assert_close(g1.surface,g2.surface,atol=3e-6,rtol=2e-5)
+    torch.testing.assert_close(g1.articulation,g2.articulation,atol=3e-6,rtol=2e-5)
+    assert not torch.allclose(g1.surface,g3.surface,atol=1e-6,rtol=1e-5)
+    for invalid in (xyz[:,:-1],xyz.half(),xyz+3,xyz*float("nan")):
+        with pytest.raises(ValueError,match="MATERIAL_FLOW_CONDITION_ADDRESS_DOMAIN"):
+            flow.velocity(z,t,h,query_xyz=invalid)
+    with pytest.raises(TypeError):
+        flow.generate(h,steps=2,vertex_count=6,joint_count=2)

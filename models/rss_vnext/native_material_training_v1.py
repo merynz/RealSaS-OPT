@@ -541,7 +541,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v2",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v3",
+        material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",,
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
@@ -591,8 +592,10 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
         raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
     with torch.no_grad():
         z,_,_,_=_encode(model,teacher,sequence,manifest,registry)
-    # H is the only condition; both native sets are target endpoints.
-    return domain.flow.loss(z,state.local_features.detach(),generator=generator)
+    # The only evidence condition is image-derived H at its own canonical
+    # addresses; both native sets remain target endpoints, never memory.
+    return domain.flow.loss(z,state.local_features.detach(),query_xyz=state.query_xyz.detach(),
+                            generator=generator)
 
 
 def configure_material_stage_v1(model,stage):
@@ -696,7 +699,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     if not isinstance(state,RSSvNextSceneState):
         raise ValueError("MATERIAL_INFERENCE_STATE")
     domain=model.tessa.material_domain
-    z=domain.flow.generate(state.local_features,steps=steps,
+    z=domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=steps,
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)

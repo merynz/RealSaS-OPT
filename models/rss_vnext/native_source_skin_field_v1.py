@@ -31,6 +31,7 @@ from .native_face_layer_truth_v1 import (
 )
 
 from .skin_surface_measure_loss_v1 import surface_skin_smooth_l1_v1
+from .native_material_appearance_v1 import NativeMaterialAppearanceV1
 from .native_indexed_authored_pose_v1 import (
     NativeIndexedAuthoredPoseV1,native_indexed_authored_pose_loss_v1,
 )
@@ -60,6 +61,7 @@ class SourceNativeR3SkinFieldTeacherV1:
     native_humanoid_labels: Tensor | None = None
     native_humanoid_mask: Tensor | None = None
     native_authored_pose: NativeIndexedAuthoredPoseV1 | None = None
+    native_material_appearance: NativeMaterialAppearanceV1 | None = None
 
     def receipt_sha256(self) -> str:
         payload = {

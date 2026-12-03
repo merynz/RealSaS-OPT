@@ -10,6 +10,8 @@ import torch
 from torch import Tensor
 
 POLICY = "SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1"
+MATERIAL_POLICY = "MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1"
+MATERIAL_OPACITY_POLICY = "MATERIAL_ADDRESSED_SURFACE_OPACITY_V1"
 MAX_QUERIES = 1_048_576
 CHUNK = 8192
 LEVELS = (16, 8, 4, 2)
@@ -35,13 +37,17 @@ def lattice_barycentric_v1(n: int, *, device, dtype) -> Tensor:
 
 def query_surface_appearance_lattice_v1(
     *, rest_xyz: Tensor, faces: Tensor, scene_triplanes: Tensor, iris, graphics_head,
-    material_opacity_head=None,
+    material_opacity_head=None,material_query=None,material_opacity:bool=False,
 ) -> tuple[int, Tensor] | tuple[int, Tensor, Tensor]:
     if (rest_xyz.ndim!=3 or rest_xyz.shape[0]!=1 or rest_xyz.shape[-1]!=3
         or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
         or faces.device!=rest_xyz.device or scene_triplanes.device!=rest_xyz.device
         or not torch.isfinite(rest_xyz).all()):
         raise ValueError("RSS_APPEARANCE_SURFACE_DOMAIN")
+    if (type(material_opacity) is not bool or
+        (material_query is not None and (not callable(material_query) or material_opacity_head is not None))
+        or (material_opacity and material_query is None)):
+        raise ValueError("RSS_MATERIAL_APPEARANCE_POLICY_DOMAIN")
     n=lattice_subdivision_v1(int(faces.shape[0]))
     if int(faces.min())<0 or int(faces.max())>=rest_xyz.shape[1]:
         raise ValueError("RSS_APPEARANCE_FACE_ADDRESS")
@@ -58,6 +64,17 @@ def query_surface_appearance_lattice_v1(
         logits=graphics_head(h)
         if logits.shape!=(1,points.shape[0]*per_face,5) or not torch.isfinite(logits).all():
             raise RuntimeError("RSS_APPEARANCE_HEAD_ABI")
+        if material_query is not None:
+            ids=faces[start:start+face_chunk,None,:].expand(-1,per_face,-1).reshape(-1,3)
+            weights=bary[None].expand(len(tri),-1,-1).reshape(-1,3)
+            m=material_query(ids,weights).float()
+            if m.shape!=(len(ids),5) or not bool(torch.isfinite(m).all()):
+                raise RuntimeError("RSS_MATERIAL_APPEARANCE_QUERY_ABI")
+            # Material RGB and residual scale; existing shared-H density
+            # stays in channel 3. No invented density target.
+            logits=torch.cat((m[None,:,:3],logits.float()[...,3:4],m[None,:,4:5]),-1)
+            if material_opacity:
+                material.append(m[:,3].reshape(-1,per_face))
         result.append(logits.float().reshape(-1,per_face,5))
         if material_opacity_head is not None:
             opacity=material_opacity_head(h)
@@ -65,7 +82,7 @@ def query_surface_appearance_lattice_v1(
                 raise RuntimeError("RSS_APPEARANCE_MATERIAL_HEAD_ABI")
             material.append(opacity.float().reshape(-1,per_face))
     appearance=torch.cat(result,dim=0)
-    if material_opacity_head is not None:
+    if material_opacity_head is not None or material_opacity:
         return n,appearance,torch.cat(material,dim=0)
     return n,appearance
 

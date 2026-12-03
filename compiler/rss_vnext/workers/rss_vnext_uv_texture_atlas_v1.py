@@ -139,6 +139,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     graphics_scene_content_sha256: str | None = None,
     surface_appearance_logits: np.ndarray | None = None,
     surface_appearance_subdivision: int | None = None,
+    surface_appearance_policy: str | None = None,
     surface_material_opacity_logits: np.ndarray | None = None,
     presentation_role_vertex_logits: np.ndarray | None = None,
     presentation_role_schema_id: str | None = None,
@@ -218,6 +219,13 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     elif graphics_scene_content_sha256 is not None:
         raise RuntimeError("TEXTURE_ATLAS_NEURAL_GRAPHICS_UNBOUND_SCENE")
     surface_lattice=surface_appearance_logits is not None
+    legacy_policy="SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1"
+    material_policy="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1"
+    appearance_policy=surface_appearance_policy or legacy_policy
+    if appearance_policy not in (legacy_policy,material_policy) or (
+        not surface_lattice and surface_appearance_policy is not None):
+        raise RuntimeError("TEXTURE_ATLAS_SURFACE_APPEARANCE_POLICY")
+    material_addressed=appearance_policy==material_policy
     if surface_lattice:
         n=surface_appearance_subdivision
         lattice=np.asarray(surface_appearance_logits)
@@ -510,15 +518,17 @@ def compile_rss_vnext_uv_texture_atlas_v1(
     }
     if surface_lattice:
         manifest.update({
-            "neural_graphics_field_source":"SAME_UNIFIED_H_FACE_INTERIOR_LATTICE",
-            "surface_appearance_policy":"SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1",
+            "neural_graphics_field_source":("MATERIAL_ADDRESSED_FACE_INTERIOR_LATTICE"
+                if material_addressed else "SAME_UNIFIED_H_FACE_INTERIOR_LATTICE"),
+            "surface_appearance_policy":appearance_policy,
             "surface_appearance_subdivision":n,
             "surface_appearance_logits_sha256":lattice_digest,
             "surface_appearance_source_authority":False,
         })
     if material:
         manifest.update({
-            "surface_material_opacity_policy":"SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1",
+            "surface_material_opacity_policy":("MATERIAL_ADDRESSED_SURFACE_OPACITY_V1"
+                if material_addressed else "SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1"),
             "surface_material_opacity_logits_sha256":opacity_digest,
             "surface_material_opacity_source_authority":False,
             "surface_material_opacity_inferred_layer_only":True,
@@ -655,11 +665,15 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
     if surface_keys.intersection(meta):
         digest=meta.get("surface_appearance_logits_sha256")
         if (not surface_keys<=set(meta)
-            or meta.get("surface_appearance_policy")!="SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1"
+            or meta.get("surface_appearance_policy") not in (
+                "SHARED_H_TRIANGULAR_SURFACE_LATTICE_V1","MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1")
             or type(meta.get("surface_appearance_subdivision")) is not int
             or meta["surface_appearance_subdivision"] not in (2,4,8,16)
             or meta.get("surface_appearance_source_authority") is not False
-            or meta.get("neural_graphics_field_source")!="SAME_UNIFIED_H_FACE_INTERIOR_LATTICE"
+            or meta.get("neural_graphics_field_source")!=(
+                "MATERIAL_ADDRESSED_FACE_INTERIOR_LATTICE"
+                if meta.get("surface_appearance_policy")=="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1"
+                else "SAME_UNIFIED_H_FACE_INTERIOR_LATTICE")
             or meta.get("inferred_surface_texture_completion_performed") is not True
             or type(digest) is not str or len(digest)!=64
             or any(c not in "0123456789abcdef" for c in digest)):
@@ -671,7 +685,10 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
     if material_keys.intersection(meta):
         digest=meta.get("surface_material_opacity_logits_sha256")
         if (not material_keys<=set(meta) or not surface_keys<=set(meta)
-            or meta.get("surface_material_opacity_policy")!="SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1"
+            or meta.get("surface_material_opacity_policy")!=(
+                "MATERIAL_ADDRESSED_SURFACE_OPACITY_V1"
+                if meta.get("surface_appearance_policy")=="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1"
+                else "SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1")
             or meta.get("surface_material_opacity_source_authority") is not False
             or meta.get("surface_material_opacity_inferred_layer_only") is not True
             or type(digest) is not str or len(digest)!=64

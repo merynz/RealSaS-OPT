@@ -534,3 +534,36 @@ def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
     with pytest.raises(RuntimeError,match="UV_DETAIL_LAYOUT_OR_EVIDENCE"):
         validate_detail_page_v1(out,{**receipt,"detail_accepted_residual_after_sum":
                                     receipt["detail_accepted_residual_before_sum"]})
+
+
+def test_material_addressed_appearance_policy_survives_uv_pages_and_source_pixels():
+    from compiler.rss_vnext.workers.rss_vnext_native_uv_transport_v1 import (
+        compile_product_uv_candidate_v1,reopen_product_uv_pages_v1,encode_product_native_uv_v1)
+    from models.rss_vnext.surface_appearance_lattice_v1 import MATERIAL_POLICY,MATERIAL_OPACITY_POLICY
+    _,mesh,samples=_source_mesh_and_samples()
+    n=16
+    values=np.zeros((len(mesh.faces),(n+1)*(n+2)//2,5),dtype=np.float32)
+    values[...,0]=3.
+    opacity=np.full(values.shape[:2],-1.,dtype=np.float32)
+    args=dict(source_rgb_candidates=samples,mesh=mesh,
+        graphics_vertex_logits=np.zeros((len(mesh.vertices),5),dtype=np.float32),
+        graphics_scene_content_sha256="a"*64,surface_appearance_logits=values,
+        surface_appearance_subdivision=n,surface_material_opacity_logits=opacity)
+    old,_=compile_rss_vnext_uv_texture_atlas_v1(**args)
+    blob,meta=compile_rss_vnext_uv_texture_atlas_v1(**args,surface_appearance_policy=MATERIAL_POLICY)
+    a,_=reopen_rss_vnext_uv_texture_atlas_v1(old)
+    b,_=reopen_rss_vnext_uv_texture_atlas_v1(blob)
+    for key in ("texture_rgba_u8","texture_source_sample_mask_u8","face_vertex_uv_f32",
+                "neural_rgb_candidate_rgba_u8","neural_rgb_candidate_mask_u8"):
+        np.testing.assert_array_equal(a[key],b[key])
+    assert meta["surface_appearance_policy"]==MATERIAL_POLICY
+    assert meta["surface_material_opacity_policy"]==MATERIAL_OPACITY_POLICY
+    assert not meta["surface_appearance_source_authority"]
+    assert not meta["surface_material_opacity_source_authority"]
+    pages,pmeta=compile_product_uv_candidate_v1(**args,paged=True,
+        surface_appearance_policy=MATERIAL_POLICY)
+    _,_,summary=reopen_product_uv_pages_v1(pages)
+    assert pmeta==summary and summary["surface_appearance_policy"]==MATERIAL_POLICY
+    native,_=encode_product_native_uv_v1(uv_atlas_cas=pages,
+        canonical_mesh_lineage_hash=mesh.mesh_lineage_hash)
+    assert native.startswith(b"RSUVP001")

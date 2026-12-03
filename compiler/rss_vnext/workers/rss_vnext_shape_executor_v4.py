@@ -753,40 +753,50 @@ def execute_rss_vnext_shape_capability_v4(
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_SOURCE_CAMERA_WAS_INVENTED")
     tessa_tensors, tessa_receipt = _tessa_candidate_tensors_v1(proposal)
     from models.rss_vnext.surface_appearance_lattice_v1 import (
-        POLICY as APPEARANCE_POLICY, query_surface_appearance_lattice_v1,
+        POLICY as APPEARANCE_POLICY, MATERIAL_POLICY, MATERIAL_OPACITY_POLICY,
+        query_surface_appearance_lattice_v1,
     )
     # The existing pinned model and existing scene carrier are reused exactly
     # once at compile time. Legacy archives remain readable without this field.
     enable_appearance=metadata.get("surface_appearance_lattice",True)
     if type(enable_appearance) is not bool:
         raise RuntimeError("RSS_VNEXT_SHAPE_APPEARANCE_POLICY_DOMAIN")
-    enable_material=metadata.get("surface_material_opacity_preview",False)
+    material_abi=proposal.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    enable_material=metadata.get("surface_material_opacity_preview",material_abi and enable_appearance)
     if (type(enable_material) is not bool or (enable_material and (
-        not enable_appearance or not model.cfg.surface_material_opacity_enabled
-        or model.graphics_material_opacity is None))):
+        not enable_appearance or (not material_abi and (not model.cfg.surface_material_opacity_enabled
+        or model.graphics_material_opacity is None))))):
         raise RuntimeError("RSS_VNEXT_SHAPE_MATERIAL_PREVIEW_POLICY")
     mesh_candidate=proposal.get("mesh_candidate")
     if enable_appearance and mesh_candidate is not None:
+        material_query=None
+        if material_abi:
+            features=proposal.get("material_surface_features")
+            if not isinstance(features,torch.Tensor):
+                raise RuntimeError("MATERIAL_SHAPE_APPEARANCE_FEATURES_REQUIRED")
+            material_query=lambda ids,bary:model.tessa.material_domain.query_appearance(
+                features,mesh_candidate.rest_vertices_iris,ids,bary)
         with torch.no_grad():
             appearance_result=query_surface_appearance_lattice_v1(
                 rest_xyz=mesh_candidate.rest_vertices_iris,
                 faces=mesh_candidate.faces.to(dtype=torch.long),
                 scene_triplanes=state.scene_triplanes,
                 iris=model.iris,graphics_head=model.graphics,
-                material_opacity_head=model.graphics_material_opacity if enable_material else None,
+                material_opacity_head=model.graphics_material_opacity if enable_material and not material_abi else None,
+                material_query=material_query,material_opacity=material_abi and enable_material,
             )
         subdivision,appearance=appearance_result[:2]
         if enable_material:
             opacity=appearance_result[2]
             tessa_tensors["tessa_candidate_material_opacity_logits"]=opacity
             tessa_receipt["surface_material_opacity_lattice"]={
-                "policy":"SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1",
+                "policy":MATERIAL_OPACITY_POLICY if material_abi else "SAME_H_SURFACE_MATERIAL_OPACITY_PREVIEW_V1",
                 "logits_sha256":sha256(opacity.detach().cpu().contiguous().numpy().tobytes()).hexdigest(),
                 "source_authority":False,"subdivision":subdivision,
             }
         tessa_tensors["tessa_candidate_surface_appearance_logits"]=appearance
         tessa_receipt["surface_appearance_lattice"]={
-            "policy":APPEARANCE_POLICY,"subdivision":subdivision,
+            "policy":MATERIAL_POLICY if material_abi else APPEARANCE_POLICY,"subdivision":subdivision,
             "query_count":int(appearance.shape[0]*appearance.shape[1]),
             "logits_sha256":sha256(appearance.detach().cpu().contiguous().numpy().tobytes()).hexdigest(),
             "source_authority":False,

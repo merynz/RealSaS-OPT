@@ -1062,3 +1062,53 @@ def test_material_compiler_quotient_replay_binds_raw_and_common_geometry():
         replay_material_incidence_geometry_v1(**{**kw,"rest_xyz":raw})
     with pytest.raises(ValueError,match="REPRESENTATIVE_REPLAY_DRIFT"):
         replay_material_incidence_geometry_v1(**{**kw,"representatives":torch.arange(6)})
+
+
+def test_native_material_appearance_receipt_gradient_and_face_address():
+    from models.rss_vnext.native_material_appearance_v1 import NativeMaterialAppearanceV1
+    net,teacher,seq,registry=_case()
+    w=teacher.source_face_witness
+    a=NativeMaterialAppearanceV1(torch.arange(len(w.faces)),
+        torch.full((len(w.faces),3),1/3),torch.tensor([[.8,.1,.3,.4]]).expand(len(w.faces),-1).clone(),
+        torch.ones(len(w.faces)),"c"*64)
+    teacher=replace(teacher,native_material_appearance=a)
+    key=teacher.source_qualification_key+":native_material_appearance"
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    args=dict(teacher=teacher,sequence=seq,manifest="e"*64,negative_budget=64)
+    with pytest.raises(ValueError,match="APPEARANCE_NOT_ADMITTED"):
+        net.native_material_objective_v1(**args,registry=registry)
+    registry={**registry,key:a.receipt_fields(w,manifest="e"*64,source_key=teacher.source_qualification_key)}
+    result=net.native_material_objective_v1(**args,registry=registry)
+    domain=net.tessa.material_domain
+    grads=torch.autograd.grad(result["terms"]["native_material_appearance"],
+        (domain.appearance_in.weight,domain.surface_decode.weight,domain.appearance_query[-1].weight))
+    assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in grads)
+    # Same physical triangle, distinct decoded raw sheet features.
+    xyz=torch.tensor([[[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]]).repeat(1,2,1)
+    features=torch.randn(1,6,domain.width,generator=torch.Generator().manual_seed(8))
+    tri=torch.arange(6).reshape(2,3)
+    bary=torch.tensor([[.2,.3,.5],[.2,.3,.5]])
+    logits=domain.query_appearance(features,xyz,tri,bary)
+    assert not torch.allclose(logits[0],logits[1])
+    p=torch.tensor([2,0,1])
+    torch.testing.assert_close(logits,domain.query_appearance(features,xyz,tri[:,p],bary[:,p]))
+
+
+def test_material_appearance_lattice_uses_actual_addressed_features():
+    from models.rss_vnext.surface_appearance_lattice_v1 import query_surface_appearance_lattice_v1
+    class Iris:
+        def query(self,planes,points):
+            return {"H":points}
+    xyz=torch.tensor([[[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]]).repeat(1,2,1)
+    faces=torch.arange(6).reshape(2,3)
+    def graphics(h):
+        return torch.cat((h,torch.full_like(h[...,:1],.7),torch.zeros_like(h[...,:1])),-1)
+    def material(ids,bary):
+        x=(ids[:,0]>=3).float()
+        return torch.stack((x,1.-x,bary[:,0],x*2.-1.,x*.1),-1)
+    n,logits,opacity=query_surface_appearance_lattice_v1(rest_xyz=xyz,faces=faces,
+        scene_triplanes=torch.zeros(1,3,1,1,1),iris=Iris(),graphics_head=graphics,
+        material_query=material,material_opacity=True)
+    assert torch.all(logits[0,:,0]==0) and torch.all(logits[1,:,0]==1)
+    assert torch.all(logits[...,3]==.7)
+    assert torch.all(opacity[0]==-1) and torch.all(opacity[1]==1)

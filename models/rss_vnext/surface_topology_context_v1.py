@@ -374,6 +374,54 @@ def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_0
     return out.to(embedding.device)
 
 
+def validate_material_surface_fans_v1(faces:Tensor,vertex_count:int)->dict:
+    """Validate the raw oriented triangle complex, not a signed solid.
+
+    Every edge has at most two incident faces, shared edges run in opposite
+    directions, and every vertex has one connected corner fan. Open borders
+    and coincident *different* vertex IDs are valid. No welding or repair.
+    """
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if (not isinstance(faces,Tensor) or faces.ndim!=2 or faces.shape[-1]!=3
+        or faces.dtype!=torch.long or not len(faces)
+        or type(vertex_count) is not int or not 3<=vertex_count<=1_000_000
+        or len(faces)>2_000_000):
+        raise ValueError("MATERIAL_SURFACE_FAN_DOMAIN")
+    f=faces.detach().cpu().numpy()
+    if (f.min()<0 or f.max()>=vertex_count or np.any(f==np.roll(f,1,axis=1))):
+        raise ValueError("MATERIAL_SURFACE_FAN_ADDRESS")
+    if len(np.unique(f))!=vertex_count:
+        raise ValueError("MATERIAL_SURFACE_FAN_UNREFERENCED")
+    if len(np.unique(np.sort(f,axis=1),axis=0))!=len(f):
+        raise ValueError("MATERIAL_SURFACE_FAN_DUPLICATE_FACE")
+    a=f.reshape(-1); b=np.roll(f,-1,axis=1).reshape(-1)
+    c=np.arange(f.size,dtype=np.int64)
+    d=(c//3)*3+(c+1)%3
+    lo=np.minimum(a,b); hi=np.maximum(a,b)
+    key=lo*vertex_count+hi
+    order=np.argsort(key,kind="stable")
+    _,start,count=np.unique(key[order],return_index=True,return_counts=True)
+    if np.any(count>2):
+        raise ValueError("MATERIAL_SURFACE_NONMANIFOLD_EDGE_HOLD")
+    p=order[start[count==2]]; q=order[start[count==2]+1]
+    if np.any(a[p]==a[q]):
+        raise ValueError("MATERIAL_SURFACE_WINDING_CONFLICT_HOLD")
+    # Corner adjacency across the two ends of every shared edge. All
+    # adjacency edges preserve the raw vertex ID by construction.
+    src=np.concatenate((c[p],d[p])); dst=np.concatenate((d[q],c[q]))
+    graph=coo_matrix((np.ones(len(src),dtype=np.uint8),(src,dst)),
+                     shape=(f.size,f.size)).tocsr()
+    fans=connected_components(graph,directed=False,return_labels=False)
+    if fans!=vertex_count:
+        raise ValueError("MATERIAL_SURFACE_DISCONNECTED_VERTEX_FAN_HOLD")
+    return {"vertex_count":vertex_count,"face_count":len(f),
+            "edge_count":len(count),"boundary_edge_count":int((count==1).sum()),
+            "vertex_fan_count":int(fans)}
+
+
 __all__ = ["iris_surface_incidence_v1","sample_explicit_non_edges_v1",
            "explicit_edge_pair_logits_v1","balanced_sampled_explicit_edge_loss_v1",
-           "bounded_explicit_edge_inference_v1","sample_local_explicit_non_edges_v1"]
+           "bounded_explicit_edge_inference_v1","sample_local_explicit_non_edges_v1",
+           "validate_material_surface_fans_v1"]

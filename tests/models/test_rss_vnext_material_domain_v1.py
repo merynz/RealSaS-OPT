@@ -361,3 +361,43 @@ def test_material_regional_retrieval_at_native_vertex_capacity():
     expected=torch.stack((a,a+1),dim=-1)
     got=bounded_explicit_edge_inference_v1(z,regional_fallback=True)
     assert torch.equal(got,expected)
+
+
+def test_material_oriented_surface_fan_court_keeps_open_and_closed_domains_distinct():
+    from models.rss_vnext.surface_topology_context_v1 import validate_material_surface_fans_v1
+    for faces,n,boundary in (
+        ([[0,1,2],[2,1,3]],4,4),
+        ([[0,2,1],[0,1,3],[1,2,3],[2,0,3]],4,0),
+        ([[0,1,2],[3,4,5]],6,6),
+    ):
+        f=torch.tensor(faces)
+        r=validate_material_surface_fans_v1(f,n)
+        assert r["boundary_edge_count"]==boundary and r["vertex_fan_count"]==n
+        perm=torch.randperm(n,generator=torch.Generator().manual_seed(42))
+        assert validate_material_surface_fans_v1(perm[f.flip(0)[:,[1,2,0]]],n)==r
+    for faces,n,error in (
+        ([[0,1,2],[0,1,3]],4,"WINDING_CONFLICT"),
+        ([[0,1,2],[1,0,3],[0,1,4]],5,"NONMANIFOLD_EDGE"),
+        ([[0,1,2],[0,3,4]],5,"DISCONNECTED_VERTEX_FAN"),
+        ([[0,1,2],[2,1,0]],3,"DUPLICATE_FACE"),
+    ):
+        with pytest.raises(ValueError,match=error):
+            validate_material_surface_fans_v1(torch.tensor(faces),n)
+
+
+def test_material_hard_assembly_rejects_vertex_fan_conflict_without_welding():
+    from models.rss_vnext.material_domain_v1 import MaterialDecodeV1
+    net,_,_,_=_case()
+    codec=net.tessa.material_domain
+    # Exact edge score produces two triangles sharing ONLY vertex zero.
+    # One oriented face score per clique; XYZ stays in normalized domain.
+    xyz=torch.tensor([[[0.,0.,0.],[-1.,0.,0.],[-.5,1.,0.],
+                       [1.,0.,0.],[.5,-1.,0.]]])
+    edge=torch.tensor([[0.,3.],[-2.,0.],[-2.,.5],[2.,0.],[2.,.5]])
+    face=torch.zeros(1,5,3,16)
+    for v,k in ((0,0),(1,1),(2,2),(3,1),(4,2)):
+        face[0,v,k,0]=4.
+    decoded=MaterialDecodeV1(xyz,torch.zeros(1,5,codec.width),
+        torch.zeros(1,2,codec.width),edge,face,torch.zeros(1,1,codec.width))
+    with pytest.raises(ValueError,match="DISCONNECTED_VERTEX_FAN"):
+        codec.assemble(decoded,max_candidates=64,max_wedges=64)

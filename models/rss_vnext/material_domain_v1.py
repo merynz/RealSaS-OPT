@@ -16,7 +16,7 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 from .surface_topology_context_v1 import (
     iris_surface_incidence_v1, balanced_sampled_explicit_edge_loss_v1,
-    bounded_explicit_edge_inference_v1,
+    bounded_explicit_edge_inference_v1,validate_material_surface_fans_v1,
 )
 from .surface_conditioning_measure_v1 import native_bone_surface_pool_v1
 
@@ -391,4 +391,5 @@ class MaterialDomainV1(nn.Module):
         x=out.xyz[0,f].float()
         if bool((torch.cross(x[:,1]-x[:,0],x[:,2]-x[:,0],dim=-1).norm(dim=-1)<=1.e-10).any()):
             raise ValueError("MATERIAL_DEGENERATE_FACE_HOLD")
+        validate_material_surface_fans_v1(f,out.xyz.shape[1])
         return f

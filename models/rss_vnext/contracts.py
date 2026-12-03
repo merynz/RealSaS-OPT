@@ -58,6 +58,13 @@ class RSSvNextConfig:
     control_layers: int = 8
     axis_conditioning_policy: str = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2"
     articulation_probe_side: int = 16  # soft premesh support, not extraction
+    # Actor-local material codec and jointly conditioned exchangeable flow.
+    # Separate capacity from retired token-stream mesh grammar, no truncation.
+    material_domain_policy: str = "EXPLICIT_INDEXED_MATERIAL_V1"
+    material_latent_width: int = 32
+    material_pool_tokens: int = 32
+    material_layers: int = 3
+    material_vertex_cap: int = 131072
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
     # tokens plus grammar sections require at least 2978 event slots. 2048
@@ -217,6 +224,13 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
+        if (self.material_domain_policy!="EXPLICIT_INDEXED_MATERIAL_V1"
+            or type(self.material_latent_width) is not int or not 4<=self.material_latent_width<=128
+            or type(self.material_pool_tokens) is not int or not 2<=self.material_pool_tokens<=128
+            or type(self.material_layers) is not int or not 1<=self.material_layers<=12
+            or type(self.material_vertex_cap) is not int or not 3<=self.material_vertex_cap<=262144
+            or self.iris.local_feature_dim%self.control_heads):
+            raise ValueError("RSS_VNEXT_MATERIAL_DOMAIN_CONFIG")
         if type(self.articulation_probe_side) is not int or not 2<=self.articulation_probe_side<=32:
             raise ValueError("RSS_VNEXT_ARTICULATION_PROBE_BUDGET")
         if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2":
@@ -368,7 +382,7 @@ class RSSvNextConfig:
                 memory_refinement_layers=0, local_attention_window=128,
                 query_chunk_size=16, gradient_checkpointing=False,
             ),
-            query_grid_side=2, articulation_probe_side=4, region_slots=4, semantic_evidence_channels=4, affordance_classes=5,
+            query_grid_side=2, articulation_probe_side=4, material_latent_width=8, material_pool_tokens=4, material_layers=1, material_vertex_cap=256, region_slots=4, semantic_evidence_channels=4, affordance_classes=5,
             graphics_channels=5, relation_width=32,
             control_hidden_dim=32, control_layers=2,
             control_heads=4, control_max_seq=64, control_max_pointer_entities=16, skin_hidden_dim=32,

@@ -251,6 +251,8 @@ class MaterialDomainV1(nn.Module):
         self.edge_head=nn.Linear(width,32)
         self.face_head=nn.Linear(width,48)
         self.axis_pool_queries=nn.Parameter(torch.randn(1,axis_surface_tokens,width)/math.sqrt(width))
+        self.axis_relay_queries=nn.Parameter(torch.randn(1,pool_tokens,width)/math.sqrt(width))
+        self.axis_relay=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_pool=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_projection=nn.Linear(width,axis_width)
         self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
@@ -259,6 +261,7 @@ class MaterialDomainV1(nn.Module):
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor)->MaterialLatentsV1:
         v=witness.vertices.detach()
+        native_skin=skin.detach()
         f=witness.faces
         n,j=len(v),len(joint_xyz)
         if (not 3<=n<=self.vertex_cap or not 1<=j<=self.joint_cap
@@ -283,13 +286,13 @@ class MaterialDomainV1(nn.Module):
         e=torch.stack((parents[children],children),dim=-1)
         a=a+self.joint_graph(torch.cat((a,_mean_messages(a,e,directed=True),
                                       _mean_messages(a,e.flip(-1),directed=True)),dim=-1))
-        incidence,_=iris_surface_incidence_v1(v[None].float(),f)
+        incidence,_=iris_surface_incidence_v1(witness.vertices.detach()[None].float(),f)
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
-        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=skin)
+        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         for block in self.encode_blocks:
             s,a=block(s,a)
@@ -307,7 +310,8 @@ class MaterialDomainV1(nn.Module):
         for block in self.decode_blocks:
             sh,ah=block(sh,ah)
         xyz=s[...,:3]+.05*torch.tanh(self.xyz_delta(sh))
-        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,sh,sh,need_weights=False)[0])
+        relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
+        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
         return MaterialDecodeV1(xyz,sh,ah,self.edge_head(sh)[0],
                                self.face_head(sh).reshape(1,s.shape[1],3,16),mem)
 

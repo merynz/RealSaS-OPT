@@ -794,3 +794,5 @@ When the user says only **`continue / devam et`**, continue the immediate work o
 R13e: body/global auxiliary context is now generated from H before mesh, including native joint-address loss and inference. Instance-specific component addresses and final assembly remain unresolved. Regenerate dependent codec/teacher state; no training or merge admission.
 
 R13f: native explicit topology candidate now uses raw indexed edge/face targets and separately qualified incidence; sampled balanced edge BCE and conservative FP64 metric retrieval with budget HOLD, not active TESSA. Active AXIS articulation input projection preserves support amplitude (new ABI). LATO.2 factorization evidence under review; no final geometry choice, real actor training or main merge.
+
+R14: native material codec and coupled exchangeable rectified flow installed under the existing TESSA owner; native-stage objective and source-free proposal use actual AXIS/MIRA. New material-specific source admission and optimizer stage contract. Legacy seeded worker not replaced yet; do not claim final main, native training admission or Factory completion.

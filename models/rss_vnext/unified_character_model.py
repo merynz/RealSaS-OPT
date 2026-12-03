@@ -789,6 +789,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             presentation_input_dim=h,
             config=cfg.tessa,
         )
+        # Material representation belongs to the existing TESSA owner.
+        # No copied scene encoder, AXIS or MIRA. Legacy seeded worker is
+        # retained during migration, not admitted as the new representation.
+        from .material_domain_v1 import MaterialDomainV1
+        self.tessa.material_domain=MaterialDomainV1(
+            width=h,latent_width=cfg.material_latent_width,heads=cfg.control_heads,
+            pool_tokens=cfg.material_pool_tokens,layers=cfg.material_layers,
+            axis_width=cfg.tessa.d_model,axis_surface_tokens=cfg.tessa.total_conditioning_tokens,
+            role_count=len(cfg.humanoid_body_template_joint_names),
+            vertex_cap=cfg.material_vertex_cap,joint_cap=cfg.control_max_pointer_entities,
+        )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(
             cfg.tessa.d_model, cfg.control_heads, kdim=h, vdim=h, batch_first=True,
@@ -1316,6 +1327,22 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             return None, None
         from .surface_conditioning_measure_v1 import surface_conditioning_masses_v1
         return surface_conditioning_masses_v1(mesh.rest_vertices_iris,mesh.faces)
+
+    def native_material_objective_v1(self,**kwargs):
+        """Stage I: native reconstruction through this model's real experts."""
+        from .native_material_training_v1 import native_material_objective_v1
+        return native_material_objective_v1(self,**kwargs)
+
+    def material_flow_objective_v1(self,**kwargs):
+        """Stage II: same-actor source latent, image H, no M* transport."""
+        from .native_material_training_v1 import material_flow_objective_v1
+        return material_flow_objective_v1(self,**kwargs)
+
+    @torch.no_grad()
+    def propose_material_candidate_v1(self,state,**kwargs):
+        """Pure-noise explicit topology, real AXIS and MIRA, proposal only."""
+        from .native_material_training_v1 import propose_material_candidate_v1
+        return propose_material_candidate_v1(self,state,**kwargs)
 
     def premesh_articulation_context_v1(
         self,state:RSSvNextSceneState,*,

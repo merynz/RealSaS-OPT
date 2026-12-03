@@ -80,3 +80,12 @@ def prepare_native_material_payload_v1(witness,*,manifest,source_key,registry):
         appearance_status="REQUIRES_INDEPENDENT_CORNER_APPEARANCE",
         mechanics_status="REQUIRES_INDEPENDENT_NATIVE_RIG_SKIN_POSE",
         latent_status="NOT_FACTORY_AUTHORITY")
+
+
+def prepare_native_material_appearance_candidate_v1(*,witness,manifest,source_key,registry,
+        archive,expected_archive_sha256,indexed_parts,subdivision=4):
+    """Factory geometry receipt first; appearance candidate remains unadmitted."""
+    prepare_native_material_payload_v1(witness,manifest=manifest,source_key=source_key,registry=registry)
+    from .material_native_appearance_factory_v1 import materialize_native_appearance_v1
+    return materialize_native_appearance_v1(archive=archive,expected_archive_sha256=expected_archive_sha256,
+        indexed_parts=indexed_parts,witness=witness,subdivision=subdivision)

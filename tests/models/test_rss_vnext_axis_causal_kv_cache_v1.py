@@ -37,11 +37,13 @@ def _events():
 
 
 @pytest.mark.parametrize("layers",[1,2])
-def test_kv_cache_matches_full_prefix_all_heads_and_hidden(layers):
+@pytest.mark.parametrize("split",[0,2])
+def test_kv_cache_matches_full_prefix_all_heads_and_hidden(layers,split):
     torch.manual_seed(20261119)
     torch.set_num_threads(1)
     model=AXISRigProgramModelV6(AXISRigProgramConfigV6(
         scene_dim=32,hidden_dim=32,layers=layers,heads=4,ff_mult=2,
+        surface_bank_tokens=split,articulation_input_dim=32 if split else 0,
         coord_bins=16,skin_vocab_size=16,max_sequence_length=64,
         max_pointer_entities=32,dropout=0.,
     )).eval()
@@ -85,3 +87,27 @@ def test_generation_cache_is_eval_only_and_resource_bounded():
             cache.consume(E(K.JOINT,pointer_a=0))
     with pytest.raises(ValueError,match="EVAL_BATCH_ONE_REQUIRED"):
         AXISV6CausalKVCacheV1(model,scene)
+
+
+def test_dual_conditioning_all_layers_receive_gradient_and_causal_prefix_is_invariant():
+    torch.manual_seed(19)
+    net=AXISRigProgramModelV6(AXISRigProgramConfigV6(
+        scene_dim=32,hidden_dim=32,layers=2,heads=4,ff_mult=2,
+        coord_bins=16,skin_vocab_size=16,max_sequence_length=64,
+        max_pointer_entities=32,surface_bank_tokens=3,articulation_input_dim=12))
+    surface=torch.randn(1,3,32,requires_grad=True)
+    art=torch.randn(1,5,12,requires_grad=True)
+    memory=torch.cat((surface,net.project_articulation_v1(art)),dim=1)
+    events=_events()
+    seq=AXISSequenceV6.from_events(events,device=memory.device)
+    out=net(memory,seq,return_causal_hidden=True)
+    prefix=net(memory,AXISSequenceV6.from_events(events[:5],device=memory.device))
+    torch.testing.assert_close(out["kind_logits"][:,:5],prefix["kind_logits"],atol=4.e-5,rtol=2.e-4)
+    out["coord_logits"].square().mean().backward()
+    for p in (surface,art,net.scene_cross_attention.in_proj_weight,
+              net.scene_layer_cross[0].in_proj_weight,
+              *[a.in_proj_weight for a in net.surface_layer_cross]):
+        assert p.grad is not None and torch.isfinite(p.grad).all() and p.grad.abs().sum()>0
+    assert net.component_memory_v1(memory).shape==(1,5,32)
+    with pytest.raises(ValueError,match="BANK_DOMAIN"):
+        net(surface,seq)

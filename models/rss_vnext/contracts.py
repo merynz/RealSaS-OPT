@@ -56,6 +56,7 @@ class RSSvNextConfig:
     attachment_face_conditioning_policy: str = "FACE_ONLY_V1"
     control_hidden_dim: int = 384
     control_layers: int = 8
+    axis_conditioning_policy: str = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_V1"
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
     # tokens plus grammar sections require at least 2978 event slots. 2048
@@ -215,6 +216,8 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
+        if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_V1":
+            raise ValueError("RSS_VNEXT_AXIS_CONDITIONING_POLICY")
         if self.axis_body_role_policy not in (
             "LOCKED_PREFIX_V1","ROLE_ADDRESSED_DYNAMIC_GRAPH_V2",
         ):
@@ -280,6 +283,9 @@ class RSSvNextConfig:
             scene_dim=self.tessa.d_model,
             hidden_dim=self.control_hidden_dim,
             layers=self.control_layers,
+            conditioning_policy=self.axis_conditioning_policy,
+            surface_bank_tokens=self.tessa.total_conditioning_tokens,
+            articulation_input_dim=self.iris.local_feature_dim,
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,
             max_pointer_entities=self.control_max_pointer_entities,

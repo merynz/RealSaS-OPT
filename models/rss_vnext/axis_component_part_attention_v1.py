@@ -23,7 +23,7 @@ def qualified_axis_component_part_attention_loss_v1(
         or causal_hidden.shape[:2]!=sequence.kind_ids.shape
         or causal_hidden.ndim!=3 or causal_hidden.shape[0]!=1
         or component_key_ids.ndim!=1 or not component_key_ids.numel()
-        or component_key_ids.numel()>=memory.shape[1]
+        or component_key_ids.numel()>=axis.component_memory_v1(memory).shape[1]
         or source_component_ids.ndim!=1 or not source_component_ids.numel()
         or source_component_part_mass.ndim!=2
         or source_component_part_mass.shape[0]!=source_component_ids.numel()
@@ -114,7 +114,7 @@ def propose_axis_component_part_addresses_v1(
         or causal_hidden.shape[:2]!=sequence.kind_ids.shape
         or causal_hidden.ndim!=3 or causal_hidden.shape[0]!=1
         or component_key_ids.ndim!=1 or component_key_ids.dtype!=torch.long
-        or component_key_ids.numel()>=memory.shape[1]
+        or component_key_ids.numel()>=axis.component_memory_v1(memory).shape[1]
         or vertex_component_ids.ndim!=1 or vertex_component_ids.dtype!=torch.long
         or not components.numel()
         or bool((components<0).any())
@@ -132,7 +132,7 @@ def propose_axis_component_part_addresses_v1(
     declared=torch.unique(part_ids[part_ids>=0],sorted=True)
     if declared.numel() and component_key_ids.numel():
         query=causal_hidden[:,positions-1]
-        keys=axis.scene_projection(memory.to(dtype=query.dtype))
+        keys=axis.scene_projection(axis.component_memory_v1(memory).to(dtype=query.dtype))
         _,weights=axis.scene_cross_attention(
             query,keys,keys,need_weights=True,average_attn_weights=True,
         )

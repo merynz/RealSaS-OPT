@@ -1326,6 +1326,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # region relation identities, exact indexed mesh vertex H(x), and
         # complete component-aware face tokens from TESSA's actual output.
         component_tokens=None
+        articulation_tokens=[self.articulation_prior(state.local_features)]
         attention_mass=None
         vertex_mass=None
         if mesh is None:
@@ -1354,10 +1355,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 )
                 if self.body_aligned_xyz_to_control is None:
                     raise RuntimeError("RSS_VNEXT_BODY_ALIGNMENT_PROJECTION_MISSING")
-                context=torch.cat((
-                    context,alignment.body_joint_tokens
-                    +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz),
-                ),dim=1)
+                articulation_tokens.append(alignment.body_joint_tokens
+                    +self.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
             if self.humanoid_semantic_auxiliary is not None:
                 # EXACT final TESSA vertex H, not the teacher's native mesh.
                 # No ground-truth vertex label leaks into AXIS generation.
@@ -1380,9 +1379,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                         body_parents=alignment.parents,
                     )
                     category_context=grounded.category_tokens
-                context = torch.cat((
-                    context, category_context,
-                ), dim=1)
+                articulation_tokens.append(category_context)
                 if self.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
                     # Same actual M* IDs and predicted semantics in the
                     # teacher-forced and free-running control memory.
@@ -1392,7 +1389,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                             mesh.vertex_component_ids,vertex_mass=vertex_mass,
                         )
                     )
-                    context=torch.cat((context,component_tokens),dim=1)
+                    articulation_tokens.append(component_tokens)
         if attention_mass is not None:
             tail=context.shape[1]-attention_mass.shape[1]
             if tail<0:
@@ -1404,12 +1401,12 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             attn_mask=measure_attention_bias_v1(attention_mass,structural,context,self.control_cross.num_heads),
         )
         memory=self.control_norm(structural + fused)
-        # Preserve actual component/category keys at AXIS cross-attention.
-        # Structural pooling alone erases the instance address domain.
-        # Both teacher-forced and KV/free-running paths use this same tail.
-        if component_tokens is not None and component_tokens.shape[1]:
-            memory=torch.cat((memory,component_tokens),dim=1)
-        return memory
+        if memory.shape[1]!=self.axis.config.surface_bank_tokens:
+            raise ValueError("RSS_VNEXT_AXIS_SURFACE_BANK_COUNT_DRIFT")
+        # No shared softmax with structural keys. Exact component/category
+        # tail order is preserved for the native CHAIN objective.
+        articulation=self.axis.project_articulation_v1(torch.cat(articulation_tokens,dim=1))
+        return torch.cat((memory,articulation),dim=1)
 
     def forward(
         self,

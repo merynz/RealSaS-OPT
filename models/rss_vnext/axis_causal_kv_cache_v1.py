@@ -36,6 +36,7 @@ class AXISV6CausalKVCacheV1:
         self.count=0
         self.scene_memory=scene_memory
         self.scene:Tensor|None=None
+        self.surface:Tensor|None=None
         self.layers=tuple(model.causal.layers)
         for layer in self.layers:
             a=layer.self_attn
@@ -63,8 +64,8 @@ class AXISV6CausalKVCacheV1:
         # as full-prefix embedding; subtract/add would drift under fp16.
         x=self.model._embed(seq,position_offset=self.count)
         if self.scene is None:
-            self.scene=self.model.scene_projection(
-                self.scene_memory.to(dtype=x.dtype),
+            self.surface,self.scene=self.model.project_conditioning_banks_v1(
+                self.scene_memory,x.dtype,
             )
         for li,layer in enumerate(self.layers):
             attn=layer.self_attn
@@ -91,15 +92,12 @@ class AXISV6CausalKVCacheV1:
                 attention,attn.out_proj.weight,attn.out_proj.bias,
             )
             x=x+layer.dropout1(out)
+            x,_=self.model.condition_layer_v1(x,li,self.surface,self.scene)
             x=x+layer._ff_block(layer.norm2(x))
         if self.model.causal.norm is not None:
             x=self.model.causal.norm(x)
-        cross,_=self.model.scene_cross_attention(
-            x,self.scene,self.scene,need_weights=False,
-        )
-        hidden=self.model.cross_norm(x+cross)
         self.count+=1
-        return self.model._prediction_heads(hidden)
+        return self.model._prediction_heads(x)
 
 
 __all__=["AXISV6CausalKVCacheV1"]

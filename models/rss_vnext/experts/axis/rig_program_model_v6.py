@@ -22,6 +22,7 @@ from torch.nn import functional as F
 
 
 AXIS_V6_PRODUCT_ARCHITECTURE_ID = "RealSaS.AXIS.RigProgram.TypedCausal.ControlSkin.v6_0"
+AXIS_CONDITIONING_POLICY_V1 = "LAYERWISE_SURFACE_ARTICULATION_CAUSAL_V1"
 AXIS_V6_COORD_BINS = 256
 AXIS_V6_SCALAR_COUNT = 4
 
@@ -96,6 +97,9 @@ class AXISRigProgramConfigV6:
     coord_max: float = 1.0
     skin_vocab_size: int = 625
     dropout: float = 0.0
+    conditioning_policy: str = AXIS_CONDITIONING_POLICY_V1
+    surface_bank_tokens: int = 0
+    articulation_input_dim: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -111,10 +115,15 @@ class AXISRigProgramConfigV6:
             "coord_max": self.coord_max,
             "skin_vocab_size": self.skin_vocab_size,
             "dropout": self.dropout,
+            "conditioning_policy": self.conditioning_policy,
+            "surface_bank_tokens": self.surface_bank_tokens,
+            "articulation_input_dim": self.articulation_input_dim,
         }
 
     @classmethod
     def from_dict(cls, value: dict) -> "AXISRigProgramConfigV6":
+        if value.get("conditioning_policy")!=AXIS_CONDITIONING_POLICY_V1:
+            raise ValueError("AXIS_V6_RETIRED_CONDITIONING_CHECKPOINT")
         return cls(**{k: value[k] for k in cls.__dataclass_fields__ if k in value})
 
 
@@ -347,6 +356,29 @@ class AXISRigProgramModelV6(nn.Module):
         self.scene_projection = nn.Linear(config.scene_dim, h)
         self.scene_cross_attention = nn.MultiheadAttention(h, config.heads, dropout=config.dropout, batch_first=True)
         self.cross_norm = nn.LayerNorm(h)
+        if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
+            or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
+            or type(config.articulation_input_dim) is not int or config.articulation_input_dim<0
+            or bool(config.surface_bank_tokens)!=bool(config.articulation_input_dim)):
+            raise ValueError("AXIS_V6_CONDITIONING_POLICY")
+        # Standalone measured-surface adapters have a single observed bank.
+        # Unified inference/training have two separately projected banks.
+        self.scene_layer_cross=nn.ModuleList([
+            nn.MultiheadAttention(h,config.heads,dropout=config.dropout,batch_first=True)
+            for _ in range(config.layers-1)])
+        self.scene_layer_norm=nn.ModuleList([nn.LayerNorm(h) for _ in range(config.layers-1)])
+        self.surface_projection=(nn.Linear(config.scene_dim,h) if config.surface_bank_tokens else None)
+        self.articulation_input_projection=(nn.Sequential(
+            nn.LayerNorm(config.articulation_input_dim),
+            nn.Linear(config.articulation_input_dim,config.scene_dim),
+        ) if config.surface_bank_tokens else None)
+        self.surface_layer_cross=nn.ModuleList([
+            nn.MultiheadAttention(h,config.heads,dropout=config.dropout,batch_first=True)
+            for _ in range(config.layers if config.surface_bank_tokens else 0)])
+        self.surface_layer_norm=nn.ModuleList([
+            nn.LayerNorm(h) for _ in range(config.layers if config.surface_bank_tokens else 0)])
+        # The encoder container owns the causal SA/FFN weights, not its
+        # stock forward: cross attention precedes each layer FFN.
 
         self.kind_head = nn.Linear(h, len(RigTokenKindV6))
         self.coord_head = nn.Linear(h, 3 * config.coord_bins)
@@ -395,6 +427,36 @@ class AXISRigProgramModelV6(nn.Module):
         x = x + self.scalar_projection(seq.scalar_params.to(dtype=x.dtype))
         return x
 
+    def project_articulation_v1(self, value:Tensor)->Tensor:
+        if self.articulation_input_projection is None:
+            raise ValueError("AXIS_V6_ARTICULATION_BANK_NOT_CONFIGURED")
+        return self.articulation_input_projection(value)
+
+    def component_memory_v1(self, scene_memory:Tensor)->Tensor:
+        n=self.config.surface_bank_tokens
+        if scene_memory.ndim!=3 or scene_memory.shape[-1]!=self.config.scene_dim or scene_memory.shape[1]<=n:
+            raise ValueError("AXIS_V6_CONDITIONING_BANK_DOMAIN")
+        return scene_memory[:,n:]
+
+    def project_conditioning_banks_v1(self,scene_memory:Tensor,dtype):
+        art=self.scene_projection(self.component_memory_v1(scene_memory).to(dtype=dtype))
+        surf=(self.surface_projection(scene_memory[:,:self.config.surface_bank_tokens].to(dtype=dtype))
+              if self.surface_projection is not None else None)
+        return surf,art
+
+    def condition_layer_v1(self,x:Tensor,li:int,surface:Tensor|None,articulation:Tensor):
+        if surface is not None:
+            z,_=self.surface_layer_cross[li](x,surface,surface,need_weights=False)
+            x=self.surface_layer_norm[li](x+z)
+        # Exact final query before component-address attention.
+        query=x
+        if li==len(self.causal.layers)-1:
+            attn,norm=self.scene_cross_attention,self.cross_norm
+        else:
+            attn,norm=self.scene_layer_cross[li],self.scene_layer_norm[li]
+        z,_=attn(x,articulation,articulation,need_weights=False)
+        return norm(x+z),query
+
     def forward(
         self, scene_memory: Tensor, seq: AXISSequenceV6,
         *, return_causal_hidden: bool = False,
@@ -407,11 +469,16 @@ class AXISRigProgramModelV6(nn.Module):
         s = x.shape[1]
         mask = torch.full((s, s), float("-inf"), device=x.device, dtype=x.dtype)
         mask = torch.triu(mask, diagonal=1)
-        x = self.causal(x, mask=mask, src_key_padding_mask=~seq.attention_mask.to(torch.bool))
-        causal_hidden=x
-        scene = self.scene_projection(scene_memory.to(dtype=x.dtype))
-        cross, _ = self.scene_cross_attention(x, scene, scene, need_weights=False)
-        x = self.cross_norm(x + cross)
+        surface,articulation=self.project_conditioning_banks_v1(scene_memory,x.dtype)
+        padding=~seq.attention_mask.to(torch.bool)
+        # SA -> surface CA -> articulation CA -> FFN. Earlier cross
+        # outputs affect later causal K/V; final-only CA is not equivalent.
+        for li,layer in enumerate(self.causal.layers):
+            x=x+layer._sa_block(layer.norm1(x),mask,padding,False)
+            x,causal_hidden=self.condition_layer_v1(x,li,surface,articulation)
+            x=x+layer._ff_block(layer.norm2(x))
+        if self.causal.norm is not None:
+            x=self.causal.norm(x)
         out=self._prediction_heads(x)
         if return_causal_hidden:
             out["causal_hidden"]=causal_hidden

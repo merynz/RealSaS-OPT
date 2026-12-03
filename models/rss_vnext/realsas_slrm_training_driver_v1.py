@@ -39,6 +39,7 @@ from .realsas_scene_conditioning_v1 import (
 from .realsas_joint_slrm_render_v1 import (
     STAGE_1,STAGE_2,STAGE_3,RealSaSJointTargetV1,
     render_realsas_joint_from_shared_scene_v1,realsas_joint_stage_loss_v1,RAY_CHUNK_POLICY_V1,
+    qualify_joint_teacher_role_support_v1,TEACHER_ROLE_SUPPORT_POLICY_V1,
 )
 from .realsas_flexicubes_mesh_render_v1 import (
     RASTER_ID as STAGE3_CPU_REFERENCE_ID,
@@ -248,6 +249,7 @@ class RealSaSSLRMTrainerV1:
              "stage3_device":self.stage3_raster_device_type,
              "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
              "ray_execution_policy":RAY_CHUNK_POLICY_V1,
+             "teacher_role_support_policy":TEACHER_ROLE_SUPPORT_POLICY_V1,
              "extraction_lattice_policy":model.cfg.iris.extraction_lattice_policy,
              "signed_hole_policy":SIGNED_HOLE_POLICY_V1,
              "reference_isolated_role_policy":REFERENCE_ISOLATED_ROLE_HALO_POLICY_V1,
@@ -499,6 +501,13 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_STAGE1_MUST_KEEP_ALL_ROLES")
         if t.stage==STAGE_2 and bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_PEELED_STAGE_MUST_REMOVE_OUTER_ROLE")
+        # Stage3 ray payload is provenance, not the raster pixel layout.
+        # Expand its already-qualified layer role set on actual raster pixels.
+        if t.stage == STAGE_3:
+            raster_keep = expected_keep[:, :1, :].expand(-1, t.role_indices.shape[1], -1)
+            qualify_joint_teacher_role_support_v1(t, raster_keep)
+        else:
+            qualify_joint_teacher_role_support_v1(t, batch.keep_roles)
         # Samples have no source 3D mesh at inference. Teacher arrays are
         # compared with independently verified bytes; *only* this step reads
         # privileged rendering target data.

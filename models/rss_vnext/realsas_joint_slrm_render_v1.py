@@ -31,6 +31,7 @@ STAGE_2 = "REALSAS_SLRM_NERF_OUTSIDE_IN_MULTILAYER"
 STAGE_3 = "REALSAS_SLRM_FLEXICUBES_MULTILAYER"
 _SOURCE_TRUTH = "ADMITTED_SOURCE_3D_RENDER_NOT_GENERATED_COMPLETION"
 RAY_CHUNK_POLICY_V1 = "CONTIGUOUS_COMPLETE_RAYS_RECOMPUTE_65536_POINTS_V1"
+TEACHER_ROLE_SUPPORT_POLICY_V1 = "QUALIFIED_LABEL_MUST_BELONG_TO_RETAINED_ROLE_SET_V1"
 _MAX_RAY_CHUNK_POINTS=65536
 
 
@@ -43,6 +44,7 @@ class RealSaSJointRayOutputV1:
     semantic_posterior: Tensor  # [B,R,K], normalized conditioned on opacity
     expected_depth: Tensor      # [B,R,1] conditional on hit, NOT source depth
     weights: Tensor             # [B,R,S], for cross-head gradients
+    keep_roles: Tensor          # [B,R,K] actual retained role set
     authority: str = "PREDICTED_SHARED_TRIPLANE_JOINT_FIELDS_NOT_SOURCE_TRUTH"
 
 
@@ -123,6 +125,7 @@ def render_realsas_joint_rays_v1(
         alpha=alpha.to(dtype),semantic_mass=sem_mass.to(dtype),
         semantic_posterior=posterior.to(dtype),
         expected_depth=expected.to(dtype),weights=weights.to(dtype),
+        keep_roles=keep_roles,
     )
 
 
@@ -172,7 +175,7 @@ def render_realsas_joint_from_shared_scene_v1(
         return (out.rgb_premultiplied,out.rgb_white_composite,out.alpha,
                 out.semantic_mass,out.semantic_posterior,out.expected_depth,out.weights)
     if r<=chunk:
-        return RealSaSJointRayOutputV1(*evaluate(scene_triplanes,sample_xyz,ray_delta,ray_depth,keep_roles))
+        return RealSaSJointRayOutputV1(*evaluate(scene_triplanes,sample_xyz,ray_delta,ray_depth,keep_roles), keep_roles=keep_roles)
     from torch.utils.checkpoint import checkpoint
     parts=[]
     for lo in range(0,r,chunk):
@@ -182,7 +185,7 @@ def render_realsas_joint_from_shared_scene_v1(
         result=(checkpoint(evaluate,*args,use_reentrant=False)
                 if torch.is_grad_enabled() else evaluate(*args))
         parts.append(result)
-    return RealSaSJointRayOutputV1(*(torch.cat(columns,dim=1) for columns in zip(*parts)))
+    return RealSaSJointRayOutputV1(*(torch.cat(columns,dim=1) for columns in zip(*parts)), keep_roles=keep_roles)
 
 
 @dataclass(frozen=True)
@@ -247,6 +250,29 @@ def qualified_image_lpips_v1(active_rgb: Tensor, target_rgb: Tensor, valid: Tens
     a=torch.where(mask,a,torch.ones_like(a))
     z=torch.where(mask,z,torch.ones_like(z))
     return loss_fn(a*2.-1.,z*2.-1.).mean()
+
+
+def qualify_joint_teacher_role_support_v1(target: RealSaSJointTargetV1,
+                                           keep_roles: Tensor) -> None:
+    """A peeled source render cannot label a removed role as visible truth.
+
+    A receipt binds bytes, not their mutual semantic consistency. Unqualified
+    pixels remain unknown; neither remap their labels nor invent new truth.
+    """
+    labels, mask = target.role_indices, target.qualified_role_mask
+    if (
+        keep_roles.ndim != 3 or keep_roles.dtype != torch.bool
+        or labels.shape != keep_roles.shape[:2] or labels.dtype != torch.long
+        or mask.shape != labels.shape or mask.dtype != torch.bool
+        or labels.device != keep_roles.device or mask.device != keep_roles.device
+        or keep_roles.shape[-1] < 2 or not bool(keep_roles.any(-1).all())
+    ):
+        raise ValueError("RSS_VNEXT_JOINT_TEACHER_ROLE_SUPPORT_DOMAIN")
+    y = labels[mask]
+    if bool(((y < 0) | (y >= keep_roles.shape[-1])).any()):
+        raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_LABEL_INVALID")
+    if y.numel() and not bool(keep_roles[mask].gather(1, y[:, None]).all()):
+        raise ValueError("RSS_VNEXT_JOINT_TEACHER_REMOVED_ROLE_LABEL")
 
 
 def semantic_weighted_nll_v1(prob,labels,class_weights=None):
@@ -351,6 +377,8 @@ def realsas_joint_stage_loss_v1(
                    target.alpha[...,0][target.qualified_mask_mask].float())
         if bool(target.qualified_mask_mask.any()) else zero
     )
+    if target.stage != STAGE_3:
+        qualify_joint_teacher_role_support_v1(target, predicted.keep_roles)
     labelled=target.qualified_role_mask
     if bool(labelled.any()):
         y=target.role_indices[labelled]

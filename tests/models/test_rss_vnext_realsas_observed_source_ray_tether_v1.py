@@ -260,7 +260,7 @@ def _real_stage3_source_case():
         batch.source_3d_render_target,
         rgb_white=torch.rand((1,count,3)),
         alpha=torch.ones((1,count,1)),
-        role_indices=torch.zeros((1,count),dtype=torch.long),
+        role_indices=torch.ones((1,count),dtype=torch.long),
         qualified_rgb_mask=torch.ones((1,count),dtype=torch.bool),
         qualified_mask_mask=torch.ones((1,count),dtype=torch.bool),
         qualified_role_mask=torch.ones((1,count),dtype=torch.bool),

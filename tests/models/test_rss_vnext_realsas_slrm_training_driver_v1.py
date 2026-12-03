@@ -57,7 +57,7 @@ def _batch(stage=STAGE_1,view_count=1):
     if stage!=STAGE_1:keep[...,0]=False
     gt=RealSaSJointTargetV1(
         rgb_white=torch.rand((b,r,3)),alpha=torch.rand((b,r,1)),
-        role_indices=torch.tensor([[1,2,0,1]]),
+        role_indices=torch.tensor([[1,2,0 if stage==STAGE_1 else 1,1]]),
         qualified_rgb_mask=torch.ones((b,r),dtype=torch.bool),
         qualified_mask_mask=torch.ones((b,r),dtype=torch.bool),
         qualified_role_mask=torch.ones((b,r),dtype=torch.bool),
@@ -189,7 +189,7 @@ def test_stage3_source_camera_normal_depth_are_individually_bound_to_receipt():
     target=replace(batch.source_3d_render_target,
         rgb_white=torch.rand((1,size,3)),
         alpha=torch.ones((1,size,1)),
-        role_indices=torch.zeros((1,size),dtype=torch.long),
+        role_indices=torch.ones((1,size),dtype=torch.long),
         qualified_rgb_mask=torch.ones((1,size),dtype=torch.bool),
         qualified_mask_mask=torch.ones((1,size),dtype=torch.bool),
         qualified_role_mask=torch.ones((1,size),dtype=torch.bool),
@@ -433,3 +433,11 @@ def test_reference_loss_defaults_and_explicit_factory_layout_gate():
     layout=(1,batch.source_3d_render_target.rgb_white.shape[1])
     with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
         trainer.objective(replace(batch,lpips_image_hw=layout))
+
+
+def test_peeled_role_teacher_rejected_even_if_receipt_is_rehashed():
+    net,batch,receipt=_batch(STAGE_2,6)
+    target=replace(batch.source_3d_render_target,role_indices=torch.zeros_like(batch.source_3d_render_target.role_indices))
+    receipt=dict(receipt,target_role_sha256=_digest(target.role_indices))
+    with pytest.raises(ValueError,match="TEACHER_REMOVED_ROLE_LABEL"):
+        _trainer(net,receipt)._verify_receipt(replace(batch,source_3d_render_target=target))

@@ -303,3 +303,13 @@ def test_full_raster_chunk_recompute_preserves_shared_h_outputs_and_gradients(mo
     for a,m in zip((iris,graphics,roles),other):
         for x,y in zip(a.parameters(),m.parameters()):
             torch.testing.assert_close(x.grad,y.grad,rtol=1e-5,atol=1e-6)
+
+
+def test_peeled_role_support_rejects_contradictory_labels_but_preserves_unknown():
+    from dataclasses import replace
+    render,*_=_rays(remove_cover=True)
+    contradictory=replace(_target(STAGE_2),role_indices=torch.zeros((1,1),dtype=torch.long))
+    with pytest.raises(ValueError,match="TEACHER_REMOVED_ROLE_LABEL"):
+        realsas_joint_stage_loss_v1(render,contradictory)
+    unknown=replace(contradictory,qualified_role_mask=torch.zeros((1,1),dtype=torch.bool))
+    assert realsas_joint_stage_loss_v1(render,unknown)["semantic_ce"].item()==0.

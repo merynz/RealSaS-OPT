@@ -171,8 +171,9 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
         self, prediction: HumanoidAuxiliarySemanticPredictionV1,
         vertex_h: Tensor, vertex_component_ids: Tensor,
         vertex_mass: Tensor | None = None,
+        *, segmented: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Predicted component x AUX category tokens on exact final M*.
+        """Predicted component x AUX category tokens on an indexed surface.
 
         The existing global category tokens remain unchanged. Separate
         TESSA component equivalence classes get separate local category
@@ -220,6 +221,34 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
             measure=normalized_measure_v1(vertex_mass,batch=1,keys=vertex_h.shape[1],device=vertex_h.device)[0]
         else:
             measure=vertex_h.new_ones(vertex_h.shape[1])
+        if type(segmented) is not bool:
+            raise ValueError("HUMANOID_COMPONENT_AUX_SEGMENT_POLICY")
+        if segmented:
+            if vertex_mass is None:
+                raise ValueError("HUMANOID_COMPONENT_AUX_SEGMENT_MEASURE_REQUIRED")
+            # Exactly the same local posterior and feature moments, using
+            # segmented sums rather than C scans of all vertex addresses.
+            # Keep every C x A token; this does not infer semantic instances.
+            _,segment=torch.unique(vertex_component_ids,sorted=True,return_inverse=True)
+            c,a=components.numel(),categories.numel()
+            if c*a*self.vertex_width>16_000_000:
+                raise ValueError("HUMANOID_COMPONENT_AUX_SEGMENT_ELEMENTS_HOLD")
+            with torch.autocast(device_type=vertex_h.device.type,enabled=False):
+                dtype=torch.float64 if vertex_h.dtype==torch.float64 else torch.float32
+                m=measure.to(dtype)
+                tiny=torch.finfo(dtype).tiny
+                cm=m.new_zeros(c).index_add(0,segment,m)
+                p=logits[0].to(dtype).softmax(-1).index_select(1,categories)
+                p=p*(m/cm[segment].clamp_min(tiny))[:,None]
+                total=p.new_zeros(c,a).index_add(0,segment,p)
+                value=vertex_h[0].to(dtype)
+                moments=torch.stack([value.new_zeros(c,self.vertex_width).index_add(
+                    0,segment,p[:,k,None]*value) for k in range(a)],dim=1)
+                pooled=(moments/total.clamp_min(tiny)[...,None]).to(vertex_h.dtype)
+                local_mass=total.to(vertex_h.dtype)
+            tokens=self.token_map(pooled+embedding[None])*local_mass[...,None]
+            return (tokens.reshape(1,c*a,self.vertex_width),
+                    components.repeat_interleave(a),categories.repeat(c))
         tokens=[]
         for component in components:
             index=torch.where(vertex_component_ids==component)[0]

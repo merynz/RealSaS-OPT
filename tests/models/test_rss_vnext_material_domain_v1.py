@@ -586,3 +586,46 @@ def test_native_material_stages_use_fan_projection_without_reissuing_raw_receipt
         z,_,_,_,fan_teacher,raw=_encode(net,teacher,seq,"e"*64,registry)
     assert z.surface.shape[1]==6 and torch.equal(fan_teacher.native_skin,skin[raw])
     assert fan_teacher.native_humanoid_labels is None
+
+
+def test_material_segmented_component_category_pool_preserves_tokens_and_gradients():
+    from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
+        HumanoidAuxiliarySemanticFieldV1,humanoid_taxonomy_sha256_v1,
+    )
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V2,KINDS_V2
+    torch.manual_seed(141)
+    head=HumanoidAuxiliarySemanticFieldV1(vertex_width=8,hidden_width=16,
+        labels=LABELS_V2,kinds=KINDS_V2,
+        taxonomy_sha256=humanoid_taxonomy_sha256_v1(LABELS_V2,KINDS_V2)).double()
+    h=torch.randn(1,53,8,dtype=torch.float64,requires_grad=True)
+    ids=torch.randint(0,8,(53,))*7
+    mass=torch.rand(1,53,dtype=torch.float64)
+    pred=head(h,vertex_mass=mass)
+    a,ci,ki=head.component_auxiliary_context_v1(pred,h,ids,vertex_mass=mass)
+    b,cj,kj=head.component_auxiliary_context_v1(pred,h,ids,vertex_mass=mass,segmented=True)
+    assert torch.equal(ci,cj) and torch.equal(ki,kj)
+    assert torch.allclose(a,b,atol=1e-10,rtol=1e-10)
+    probe=torch.randn_like(a)
+    targets=(h,head.classifier[-1].weight,head.token_map[-1].weight,head.label_embedding)
+    ag=torch.autograd.grad((a*probe).sum(),targets,retain_graph=True)
+    bg=torch.autograd.grad((b*probe).sum(),targets)
+    assert all(torch.allclose(g,q,atol=1e-9,rtol=1e-9) for g,q in zip(ag,bg))
+    p=torch.randperm(len(ids))
+    pred=head(h[:,p],vertex_mass=mass[:,p])
+    perm,_,_=head.component_auxiliary_context_v1(pred,h[:,p],ids[p],
+        vertex_mass=mass[:,p],segmented=True)
+    assert torch.allclose(b,perm,atol=1e-10,rtol=1e-10)
+    # Pieta-scale patch count; no top-k, no categorical collapse, no
+    # physical-instance claim. Keep the original rare patch support.
+    with torch.no_grad():
+        c=1663
+        hp=torch.randn(1,3*c,8,dtype=torch.float64)
+        ip=torch.arange(c).repeat_interleave(3)
+        mp=torch.rand(1,3*c,dtype=torch.float64)
+        mp[:,:3]*=1e-9
+        pp=head(hp,vertex_mass=mp)
+        full,cp,kp=head.component_auxiliary_context_v1(pp,hp,ip,
+            vertex_mass=mp,segmented=True)
+        assert full.shape==(1,1663*11,8)
+        assert cp.unique().numel()==c and kp.unique().numel()==11
+        assert torch.isfinite(full).all() and full[0,:11].abs().sum()>0

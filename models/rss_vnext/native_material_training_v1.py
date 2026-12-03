@@ -607,7 +607,7 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v10",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v11",
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
         material_appearance_policy="NATIVE_FACE_BARYCENTRIC_BASE_COLOR_OPACITY_V1",
         material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
@@ -689,7 +689,7 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v12",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v13",
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
         material_appearance_policy="NATIVE_FACE_BARYCENTRIC_BASE_COLOR_OPACITY_V1",
         material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
@@ -700,7 +700,7 @@ def material_flow_fields_v1(model,teacher,state,manifest):
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
-        material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",
+        material_condition_policy="PAIRED_H_AND_COMPLETE_ADDRESSED_TRIPLANE_V2",
         material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -754,7 +754,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
     # The only evidence condition is image-derived H at its own canonical
     # addresses; both native sets remain target endpoints, never memory.
     return domain.flow.loss(z,state.local_features.detach(),query_xyz=state.query_xyz.detach(),
-                            generator=generator)
+                            scene_triplanes=state.scene_triplanes.detach(),generator=generator)
 
 
 def configure_material_stage_v1(model,stage):
@@ -880,7 +880,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         or any(x not in RIG_CONSTRAINT_OPERATOR_IDS_V1 for x in executable_constraint_operators)):
         raise ValueError("MATERIAL_DISPATCH_CONSTRAINT_CAPABILITY_DOMAIN")
     domain=model.tessa.material_domain
-    z=domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=steps,
+    z=domain.flow.generate(state.local_features,query_xyz=state.query_xyz,
+        scene_triplanes=state.scene_triplanes,steps=steps,
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)

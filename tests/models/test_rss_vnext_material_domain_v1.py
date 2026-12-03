@@ -115,8 +115,9 @@ def test_vertex_and_joint_sets_are_independently_permutation_equivariant():
     torch.testing.assert_close(da.surface_memory,db.surface_memory,atol=3e-5,rtol=2e-4)
     h=torch.randn(1,7,net.cfg.iris.local_feature_dim)
     query_xyz=torch.rand(1,7,3)*2-1
-    va=d.flow.velocity(a,torch.tensor(.3),h,query_xyz=query_xyz)
-    vb=d.flow.velocity(b,torch.tensor(.3),h,query_xyz=query_xyz)
+    planes=torch.randn(1,3,net.cfg.iris.plane_channels,4,4)
+    va=d.flow.velocity(a,torch.tensor(.3),h,query_xyz=query_xyz,scene_triplanes=planes)
+    vb=d.flow.velocity(b,torch.tensor(.3),h,query_xyz=query_xyz,scene_triplanes=planes)
     torch.testing.assert_close(va.surface[:,p],vb.surface,atol=3e-5,rtol=2e-4)
     torch.testing.assert_close(va.articulation[:,q],vb.articulation,atol=3e-5,rtol=2e-4)
     f=torch.tensor([[0,1,2]])
@@ -175,7 +176,8 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
                for p in net.tessa.material_domain.flow.condition_address.parameters())
     assert all(p.grad is None for p in net.axis.parameters())
     net.eval()
-    z=net.tessa.material_domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=2,
+    z=net.tessa.material_domain.flow.generate(state.local_features,query_xyz=state.query_xyz,
+        scene_triplanes=state.scene_triplanes,steps=2,
         vertex_count=6,joint_count=2,generator=torch.Generator().manual_seed(1))
     assert z.surface.shape==(1,6,net.tessa.material_domain.latent)
     assert z.articulation.shape==(1,2,net.tessa.material_domain.latent)
@@ -551,17 +553,18 @@ def test_material_flow_conditions_on_canonical_feature_address_pairs():
     p=torch.tensor([3,0,5,1,7,6,2,4])
     z=MaterialLatentsV1(torch.randn(1,6,flow.latent),torch.randn(1,2,flow.latent))
     t=torch.tensor(.3)
-    a=flow.velocity(z,t,h,query_xyz=xyz)
-    b=flow.velocity(z,t,h[:,p],query_xyz=xyz[:,p])
-    c=flow.velocity(z,t,h[:,p],query_xyz=xyz)
+    planes=torch.randn(1,3,net.cfg.iris.plane_channels,4,4)
+    a=flow.velocity(z,t,h,query_xyz=xyz,scene_triplanes=planes)
+    b=flow.velocity(z,t,h[:,p],query_xyz=xyz[:,p],scene_triplanes=planes)
+    c=flow.velocity(z,t,h[:,p],query_xyz=xyz,scene_triplanes=planes)
     for x,y in ((a.surface,b.surface),(a.articulation,b.articulation)):
         torch.testing.assert_close(x,y,atol=3e-6,rtol=2e-5)
     assert not torch.allclose(a.surface,c.surface,atol=1e-6,rtol=1e-5)
     assert not torch.allclose(a.articulation,c.articulation,atol=1e-6,rtol=1e-5)
-    counts=lambda H,X:flow.count(flow._condition_memory(H,X).mean(1))
+    counts=lambda H,X:flow.count(flow._condition_memory(H,X,planes).mean(1))
     torch.testing.assert_close(counts(h,xyz),counts(h[:,p],xyz[:,p]),atol=3e-6,rtol=2e-5)
     assert not torch.allclose(counts(h,xyz),counts(h[:,p],xyz),atol=1e-6,rtol=1e-5)
-    gen=lambda H,X:flow.generate(H,query_xyz=X,steps=2,vertex_count=6,joint_count=2,
+    gen=lambda H,X:flow.generate(H,query_xyz=X,scene_triplanes=planes,steps=2,vertex_count=6,joint_count=2,
                                 generator=torch.Generator().manual_seed(17))
     g1,g2,g3=gen(h,xyz),gen(h[:,p],xyz[:,p]),gen(h[:,p],xyz)
     torch.testing.assert_close(g1.surface,g2.surface,atol=3e-6,rtol=2e-5)
@@ -569,7 +572,7 @@ def test_material_flow_conditions_on_canonical_feature_address_pairs():
     assert not torch.allclose(g1.surface,g3.surface,atol=1e-6,rtol=1e-5)
     for invalid in (xyz[:,:-1],xyz.half(),xyz+3,xyz*float("nan")):
         with pytest.raises(ValueError,match="MATERIAL_FLOW_CONDITION_ADDRESS_DOMAIN"):
-            flow.velocity(z,t,h,query_xyz=invalid)
+            flow.velocity(z,t,h,query_xyz=invalid,scene_triplanes=planes)
     with pytest.raises(TypeError):
         flow.generate(h,steps=2,vertex_count=6,joint_count=2)
 
@@ -582,8 +585,9 @@ def test_material_flow_each_objective_reaches_address_readout_not_native_endpoin
     xyz=(torch.rand(1,8,3)*2-1).requires_grad_()
     z=MaterialLatentsV1(torch.randn(1,6,flow.latent,requires_grad=True),
                         torch.randn(1,2,flow.latent,requires_grad=True))
-    losses=flow.loss(z,h,query_xyz=xyz,generator=torch.Generator().manual_seed(17))
-    params=tuple(flow.condition_address.parameters())
+    planes=torch.randn(1,3,net.cfg.iris.plane_channels,4,4)
+    losses=flow.loss(z,h,query_xyz=xyz,scene_triplanes=planes,generator=torch.Generator().manual_seed(17))
+    params=tuple(flow.condition_address.parameters())+tuple(flow.condition_plane.parameters())+(flow.condition_bank_type,)
     for key in ("surface_flow","articulation_flow","count"):
         grads=torch.autograd.grad(losses[key],params,retain_graph=True)
         assert all(torch.isfinite(g).all() for g in grads)
@@ -1179,3 +1183,34 @@ def test_material_dispatch_seed_exact_and_source_dependent():
     assert a!=material_dispatch_seed_v1("a"*64,"c"*64)
     with pytest.raises(ValueError,match="SOURCE_GENERATION_PIN"):
         material_dispatch_seed_v1("invalid","b"*64)
+
+
+def test_complete_carrier_detects_texel_in_sparse_H_sampling_nullspace():
+    from models.iris.vnext.scene_core_v1 import LocalEvidenceFieldV1
+    net,_,_,_=_case()
+    flow=net.tessa.material_domain.flow.eval()
+    # Real default grid/plane resolution, even with test feature width.
+    xyz=net._make_query_grid(8)
+    planes=torch.zeros(1,3,net.cfg.iris.plane_channels,32,32)
+    mutated=planes.clone()
+    # A cell not touched by either neighboring endpoint-grid samples.
+    mutated[0,0,0,14,16]=1.
+    raw=LocalEvidenceFieldV1.sample_triplanes
+    assert torch.equal(raw(planes,xyz),raw(mutated,xyz))
+    fine=torch.tensor([[[2*(16+.5)/32-1,2*(14+.5)/32-1,0.]]])
+    assert not torch.equal(raw(planes,fine),raw(mutated,fine))
+    h=torch.zeros(1,512,net.cfg.iris.local_feature_dim)
+    a=flow._condition_memory(h,xyz,planes)
+    b=flow._condition_memory(h,xyz,mutated)
+    assert a.shape[1]==512+3*32*32
+    assert torch.equal(a[:,:512],b[:,:512])
+    assert int(((a-b).abs().amax(-1)>0).sum())==1
+    # Both velocity banks and count consume the same complete memory.
+    z=MaterialLatentsV1(torch.randn(1,6,flow.latent),torch.randn(1,2,flow.latent))
+    x=flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=planes)
+    y=flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=mutated)
+    assert not torch.equal(x.surface,y.surface)
+    assert not torch.equal(x.articulation,y.articulation)
+    assert not torch.equal(flow.count(a.mean(1)),flow.count(b.mean(1)))
+    with pytest.raises(ValueError,match="CONDITION_PLANE_DOMAIN"):
+        flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=planes[:,:,:0])

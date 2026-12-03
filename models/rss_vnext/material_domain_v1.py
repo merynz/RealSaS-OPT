@@ -198,7 +198,7 @@ def directed_face_loss_v1(embedding,triangles,target,*,chunk=8192):
 
 class MaterialJointFlowV1(nn.Module):
     """Joint rectified flow in two exchangeable, variable-cardinality sets."""
-    def __init__(self,*,width,latent,heads,slots,layers,vertex_cap,joint_cap):
+    def __init__(self,*,width,latent,heads,slots,layers,vertex_cap,joint_cap,plane_channels):
         super().__init__()
         self.vertex_cap=vertex_cap
         self.joint_cap=joint_cap
@@ -211,6 +211,11 @@ class MaterialJointFlowV1(nn.Module):
         # pooled count condition sensitive to feature/location association.
         self.condition_address=nn.Sequential(nn.Linear(width+3,width),nn.SiLU(),
                                              nn.Linear(width,width))
+        # Read every addressed cell of the SAME IRIS carrier in addition
+        # to sparse H samples. No fabricated missing-axis XYZ, no new scene.
+        self.condition_plane_channels=plane_channels
+        self.condition_plane=nn.Linear(plane_channels+5,width)
+        self.condition_bank_type=nn.Parameter(torch.zeros(2,width))
         self.s_image=nn.MultiheadAttention(width,heads,batch_first=True)
         self.a_image=nn.MultiheadAttention(width,heads,batch_first=True)
         self.blocks=nn.ModuleList(_SetExchange(width,heads,slots) for _ in range(layers))
@@ -218,7 +223,7 @@ class MaterialJointFlowV1(nn.Module):
         self.a_out=nn.Linear(width,latent)
         self.count=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.GELU(),nn.Linear(width,2))
 
-    def _condition_memory(self,condition:Tensor,query_xyz:Tensor)->Tensor:
+    def _condition_memory(self,condition:Tensor,query_xyz:Tensor,scene_triplanes:Tensor)->Tensor:
         if (not isinstance(condition,Tensor) or not isinstance(query_xyz,Tensor)
             or condition.ndim!=3 or condition.shape[0]!=1 or not condition.shape[1]
             or condition.shape[-1]!=self.s_in.out_features
@@ -233,10 +238,25 @@ class MaterialJointFlowV1(nn.Module):
         # The canonical coordinate tensor stays exact in the receipt; only
         # this feature projection uses the carrier's neural arithmetic dtype.
         position=query_xyz.detach().to(dtype=condition.dtype)
-        return condition+self.condition_address(torch.cat((condition,position),dim=-1))
+        if (not isinstance(scene_triplanes,Tensor) or scene_triplanes.ndim!=5
+            or scene_triplanes.shape[:3]!=(1,3,self.condition_plane_channels)
+            or min(scene_triplanes.shape[-2:])<1 or max(scene_triplanes.shape[-2:])>128
+            or scene_triplanes.device!=condition.device or not scene_triplanes.is_floating_point()
+            or not bool(torch.isfinite(scene_triplanes).all())):
+            raise ValueError("MATERIAL_FLOW_CONDITION_PLANE_DOMAIN")
+        from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
+        # Existing coordinate convention: exact cell centers in TESSA
+        # units plus plane one-hot. Use FP32 addresses even in BF16.
+        carrier=scene_triplanes.to(torch.float64 if scene_triplanes.dtype==torch.float64 else torch.float32)
+        tokens=triplane_addressed_scene_tokens_v1(carrier)
+        plane=self.condition_plane(tokens.to(condition.dtype))+self.condition_bank_type[1].to(condition.dtype)
+        local=condition+self.condition_address(torch.cat((condition,position),dim=-1))
+        local=local+self.condition_bank_type[0].to(condition.dtype)
+        return torch.cat((local,plane),dim=1)
 
-    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor,*,query_xyz:Tensor)->MaterialLatentsV1:
-        return self._velocity(z,t,self._condition_memory(condition,query_xyz))
+    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor,*,query_xyz:Tensor,
+                 scene_triplanes:Tensor)->MaterialLatentsV1:
+        return self._velocity(z,t,self._condition_memory(condition,query_xyz,scene_triplanes))
 
     def _velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor)->MaterialLatentsV1:
         s,a=z.surface,z.articulation
@@ -256,8 +276,9 @@ class MaterialJointFlowV1(nn.Module):
             s,a=block(s,a)
         return MaterialLatentsV1(self.s_out(s),self.a_out(a))
 
-    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,query_xyz:Tensor,generator=None):
-        condition=self._condition_memory(condition,query_xyz)
+    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,query_xyz:Tensor,
+             scene_triplanes:Tensor,generator=None):
+        condition=self._condition_memory(condition,query_xyz,scene_triplanes)
         s,a=clean.surface.detach(),clean.articulation.detach()
         e=torch.randn(s.shape,device=s.device,dtype=s.dtype,generator=generator)
         f=torch.randn(a.shape,device=a.device,dtype=a.dtype,generator=generator)
@@ -271,8 +292,9 @@ class MaterialJointFlowV1(nn.Module):
         return dict(loss=ls+la+lc,surface_flow=ls,articulation_flow=la,count=lc)
 
     @torch.no_grad()
-    def generate(self,condition:Tensor,*,query_xyz:Tensor,steps:int,vertex_count=None,joint_count=None,generator=None):
-        condition=self._condition_memory(condition,query_xyz)
+    def generate(self,condition:Tensor,*,query_xyz:Tensor,scene_triplanes:Tensor,
+                 steps:int,vertex_count=None,joint_count=None,generator=None):
+        condition=self._condition_memory(condition,query_xyz,scene_triplanes)
         if type(steps) is not int or not 1<=steps<=256:
             raise ValueError("MATERIAL_FLOW_STEPS")
         predicted=self.count(condition.mean(1))[0].float()
@@ -298,7 +320,7 @@ class MaterialJointFlowV1(nn.Module):
 class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
-                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap):
+                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -334,7 +356,8 @@ class MaterialDomainV1(nn.Module):
         self.axis_pool=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_projection=nn.Linear(width,axis_width)
         self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
-            slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap)
+            slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
+            plane_channels=plane_channels)
 
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,

@@ -545,3 +545,44 @@ def test_native_corner_fan_projection_preserves_raw_corner_attributes():
     validate_material_surface_fans_v1(ff,6)
     with pytest.raises(ValueError,match="DISCONNECTED_VERTEX_FAN"):
         validate_material_surface_fans_v1(f,5)
+
+
+def test_native_material_stages_use_fan_projection_without_reissuing_raw_receipts():
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import SEMANTIC_SCHEMA,SEMANTIC_ADMISSION
+    net,teacher,seq,registry=_case(auxiliary=True)
+    w=replace(teacher.source_face_witness,
+        vertices=torch.tensor([[0.,0.,0.],[-.8,0.,0.],[-.4,.7,0.],[.8,0.,0.],[.4,-.7,0.]]),
+        faces=torch.tensor([[0,1,2],[0,3,4]]),
+        face_layer_ids=torch.tensor([-1,-1]),face_component_ids=torch.tensor([0,0]))
+    skin=torch.tensor([[.5,.5],[1.,0.],[1.,0.],[0.,1.],[0.,1.]])
+    labels=torch.tensor([0,0,0,1,1]); mask=torch.ones(5,dtype=torch.bool)
+    teacher=replace(teacher,source_face_witness=w,native_skin=skin,
+        native_humanoid_labels=labels,native_humanoid_mask=mask)
+    registry["qualified"].update(source_face_witness_sha256=w.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(skin),teacher_receipt_sha256=teacher.receipt_sha256())
+    registry["qualified:native_material_source"]=native_material_source_fields_v1(
+        w,manifest="e"*64,source_key="qualified")
+    registry["qualified:material_codec"]={**material_teacher_fields_v1(net,teacher,seq,"e"*64),
+        "frame_dof_qualified":True}
+    registry["qualified:native_semantic"]=dict(schema=SEMANTIC_SCHEMA,
+        admission_status=SEMANTIC_ADMISSION,dataset_manifest_sha256="e"*64,
+        source_qualification_key="qualified",source_asset_sha256=w.source_asset_sha256,
+        source_face_witness_sha256=w.receipt_sha256(),
+        taxonomy_sha256=net.cfg.humanoid_auxiliary_taxonomy_sha256,
+        native_vertex_labels_sha256=tensor_sha256_v1(labels),
+        native_vertex_mask_sha256=tensor_sha256_v1(mask),source_teacher_is_loss_only=True)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,
+        registry=registry,negative_budget=64)
+    assert a["latent"].surface.shape[1]==6 and a["skin"].shape==(1,6,2)
+    assert torch.equal(a["fan_to_raw_vertex"][a["fan_faces"]],w.faces)
+    assert torch.isfinite(a["loss"]) and torch.isfinite(a["terms"]["native_semantic"])
+    a["loss"].backward()
+    assert net.tessa.material_domain.surface_decode.weight.grad is not None
+    assert teacher.source_face_witness.receipt_sha256()==registry["qualified"]["source_face_witness_sha256"]
+    from models.rss_vnext.native_material_training_v1 import _encode
+    with torch.no_grad():
+        z,_,_,_,fan_teacher,raw=_encode(net,teacher,seq,"e"*64,registry)
+    assert z.surface.shape[1]==6 and torch.equal(fan_teacher.native_skin,skin[raw])
+    assert fan_teacher.native_humanoid_labels is None

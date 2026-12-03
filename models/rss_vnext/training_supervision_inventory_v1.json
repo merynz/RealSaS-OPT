@@ -1671,6 +1671,7 @@
     "native_stage": "NATIVE_MATERIAL_RECONSTRUCTION_V1",
     "flow_stage": "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
     "source_preparation": "tools/truth_foundry/material_native_payload_v1.py",
+    "material_fan_learning": "Native material reconstruction, stationary FSQ and coupled-flow endpoints consume the same deterministic oriented fan projection. Raw witness and original skin remain receipt authority. Native vertex labels and authored poses are projected only after their original receipt validation; face/sample addresses unchanged. Separate derived fan witness is internal and not registered; qualified source incidence stays on raw witness, not silently transferred. V3 native/flow and V2 stationary receipts bind address policy; generated hard decoder already requires one fan per vertex. No generated-to-source correspondence.",
     "factory_native_geometry_v2": "Material-only geometry replay admits -1 unknown and mixed face roles without weakening legacy layered replay. Factory payload retains exact raw faces, independent known-role mask, and reversible oriented fan projection when edge manifoldness/winding permit. No role authority, no automatic incidence weld. Native R3 validation and P1 bone pooling explicitly use material geometry policy only from material callers. Fan projection is derived evidence; actual learned fan-domain training and compiler transport remain open.",
     "default_weights": {
       "position": 100,

@@ -191,6 +191,27 @@ class NativeFaceLayerSamplesV1:
         return xyz,l[ids],c[ids]
 
 
+def material_fan_witness_v1(witness:NativeFaceLayerSamplesV1,*,expected_fan_to_raw=None,
+                            expected_fan_faces=None):
+    """Derived learning view only, not an independently qualified witness.
+
+    Face order, barycentric addresses, source roles and component IDs remain
+    exact. Raw incidence stays on the original witness, never a fan weld.
+    """
+    from dataclasses import replace
+    from .surface_topology_context_v1 import partition_material_surface_fans_v1
+    witness.replay(material_geometry=True)
+    p=partition_material_surface_fans_v1(witness.faces,len(witness.vertices))
+    raw,faces=p["fan_to_raw_vertex"],p["fan_faces"]
+    if ((expected_fan_to_raw is not None and not torch.equal(raw,expected_fan_to_raw))
+        or (expected_fan_faces is not None and not torch.equal(faces,expected_fan_faces))):
+        raise ValueError("MATERIAL_NATIVE_FAN_PROJECTION_DRIFT")
+    view=replace(witness,vertices=witness.vertices[raw],faces=faces,
+        incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    view.replay(material_geometry=True)
+    return view,raw
+
+
 def validate_native_face_samples_v1(
     witness: NativeFaceLayerSamplesV1 | None,
     *, source_xyz: Tensor, source_layer_ids: Tensor,

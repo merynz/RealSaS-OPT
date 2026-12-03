@@ -244,8 +244,88 @@ def balanced_sampled_explicit_edge_loss_v1(embedding:Tensor,positive_edges:Tenso
             "negative_population":len(embedding)*(len(embedding)-1)//2-len(positive_edges)}
 
 
+def _regional_explicit_edge_pairs_v1(x,y,max_candidates,leaf_size=16):
+    """Exact regional pruning in learned spacetime, not source/world XYZ.
+
+    For each node pair, spatial box distance lower-bounds every spatial
+    pair distance and temporal box diameter upper-bounds every temporal
+    pair distance. Prune only if a positive score is impossible.
+    Bounded node and leaf work; no top-k or omitted positive edges.
+    """
+    import numpy as np
+    n,d=x.shape
+    order=np.arange(n,dtype=np.int64)
+    starts=np.array([0],dtype=np.int64); ends=np.array([n],dtype=np.int64)
+    levels=[]
+    depth=0
+    while True:
+        sx0=np.minimum.reduceat(x[order],starts,axis=0)
+        sx1=np.maximum.reduceat(x[order],starts,axis=0)
+        ty0=np.minimum.reduceat(y[order],starts,axis=0)
+        ty1=np.maximum.reduceat(y[order],starts,axis=0)
+        levels.append((sx0,sx1,ty0,ty1))
+        if int((ends-starts).max())<=leaf_size:
+            break
+        mids=(starts+ends)//2
+        for a,b,m,dim in zip(starts,ends,mids,(sx1-sx0).argmax(1)):
+            ids=order[a:b]
+            order[a:b]=ids[np.argpartition(x[ids,dim],m-a)]
+        starts=np.stack((starts,mids),axis=1).reshape(-1)
+        ends=np.stack((mids,ends),axis=1).reshape(-1)
+        depth+=1
+    a=np.zeros(1,dtype=np.int64); b=a.copy()
+    guard=128*np.finfo(np.float64).eps*(1+np.max(np.abs(x))**2+np.max(np.abs(y))**2)*d
+    work=0; cap=min(16_000_000,max(100_000,8*max_candidates))
+    for level,(sx0,sx1,ty0,ty1) in enumerate(levels):
+        work+=len(a)
+        if work>cap:
+            raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_BUDGET_HOLD: regional nodes")
+        keep=[]
+        for lo in range(0,len(a),32768):
+            i,j=a[lo:lo+32768],b[lo:lo+32768]
+            ds=np.maximum(np.maximum(sx0[i]-sx1[j],sx0[j]-sx1[i]),0.)
+            dt=np.maximum(np.abs(ty0[i]-ty1[j]),np.abs(ty1[i]-ty0[j]))
+            keep.append((dt*dt).sum(1)+guard>=(ds*ds).sum(1))
+        mask=np.concatenate(keep) if keep else np.empty(0,bool)
+        a,b=a[mask],b[mask]
+        if not len(a):
+            return np.empty((0,2),np.int64)
+        if level==depth:
+            break
+        same=a==b; diff=~same
+        count=3*int(same.sum())+4*int(diff.sum())
+        if work+count>cap:
+            raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_BUDGET_HOLD: regional frontier")
+        ad,bd=a[diff]*2,b[diff]*2; aa=a[same]*2
+        a=np.concatenate((ad,ad,ad+1,ad+1,aa,aa,aa+1))
+        b=np.concatenate((bd,bd+1,bd,bd+1,aa,aa+1,aa+1))
+    sizes=ends-starts
+    leaf_pair_count=int(np.where(a==b,sizes[a]*(sizes[a]-1)//2,sizes[a]*sizes[b]).sum())
+    if leaf_pair_count>cap:
+        raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_BUDGET_HOLD: regional leaf pairs")
+    ids=starts[:,None]+np.arange(leaf_size)[None,:]
+    bank=np.where(ids<ends[:,None],order[ids.clip(max=n-1)],-1)
+    result=[]; total=0
+    for lo in range(0,len(a),1024):
+        i,j=a[lo:lo+1024],b[lo:lo+1024]
+        u=np.broadcast_to(bank[i,:,None],(len(i),leaf_size,leaf_size))
+        v=np.broadcast_to(bank[j,None,:],u.shape)
+        valid=(u>=0)&(v>=0)&((i!=j)[:,None,None]|(u<v))
+        u,v=u[valid],v[valid]
+        ds=torch.from_numpy(x[u]-x[v]); dt=torch.from_numpy(y[u]-y[v])
+        ok=(dt.square().sum(1)>ds.square().sum(1)).numpy()
+        u,v=u[ok],v[ok]
+        total+=len(u)
+        if total>max_candidates:
+            raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_BUDGET_HOLD: regional output")
+        result.append(np.stack((np.minimum(u,v),np.maximum(u,v)),axis=1))
+    out=np.concatenate(result) if result else np.empty((0,2),np.int64)
+    return out[np.argsort(out[:,0]*n+out[:,1])]
+
+
 @torch.no_grad()
-def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_000_000)->Tensor:
+def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_000_000,
+                                       regional_fallback:bool=False)->Tensor:
     """Exact positive-score retrieval in mathematical FP64, with HOLD budget.
 
     For score ||t_i-t_j||^2-||s_i-s_j||^2 > 0, spatial distance must
@@ -254,6 +334,9 @@ def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_0
     original score on ALL returned canonical pairs. No top-k truncation.
     Worst case quadratic (including coincident spatial embeddings); reject
     before neighbor-list allocation if directed candidates exceed budget.
+    Material callers may select regional pruning immediately to avoid an
+    expensive global-radius count. Legacy callers retain their original
+    candidate budget. Regional work has a separate bounded traversal cap.
     This CPU candidate is not guaranteed faster than dense GPU scoring,
     and not a bitwise copy of the cancellation-prone dense GEMM score.
     """
@@ -263,11 +346,14 @@ def bounded_explicit_edge_inference_v1(embedding:Tensor,*,max_candidates:int=2_0
         or not 2<=len(embedding)<=1_000_000 or not embedding.is_floating_point()
         or not bool(torch.isfinite(embedding).all())
         or type(max_candidates) is not int or not 1<=max_candidates<=20_000_000
+        or type(regional_fallback) is not bool
         or bool((embedding.abs()>1.e6).any())):
         raise ValueError("RSS_VNEXT_EXPLICIT_EDGE_RETRIEVAL_DOMAIN")
     e=embedding.detach().double().cpu()
     s,t=e.chunk(2,-1)
     x,y=s.numpy(),t.numpy()
+    if regional_fallback:
+        return torch.from_numpy(_regional_explicit_edge_pairs_v1(x,y,max_candidates)).to(embedding.device)
     # Conservative float64 guard, including zero-radius coincident points.
     radius=np.linalg.norm(np.maximum(np.abs(y-y.min(0)),np.abs(y-y.max(0))),axis=1)
     radius=radius+64*np.finfo(np.float64).eps*(1+np.abs(x).max()+radius)*np.sqrt(x.shape[1])

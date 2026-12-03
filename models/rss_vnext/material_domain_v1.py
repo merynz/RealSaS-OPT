@@ -375,7 +375,7 @@ class MaterialDomainV1(nn.Module):
     def assemble(self,out:MaterialDecodeV1,*,max_candidates:int,max_wedges:int):
         if bool((out.xyz.abs()>1.00001).any()):
             raise ValueError("MATERIAL_DECODED_FRAME_HOLD")
-        edges=bounded_explicit_edge_inference_v1(out.edge_embedding,max_candidates=max_candidates)
+        edges=bounded_explicit_edge_inference_v1(out.edge_embedding,max_candidates=max_candidates,regional_fallback=True)
         tri=oriented_triangle_candidates_v1(edges,out.xyz.shape[1],max_wedges=max_wedges)
         if not len(tri):
             raise ValueError("MATERIAL_NO_TRIANGLE_HOLD")

@@ -326,3 +326,38 @@ def test_material_local_nonedge_supervision_keeps_coincident_sheets_distinct():
     with pytest.raises(ValueError,match="ADDRESS_DRIFT"):
         balanced_sampled_explicit_edge_loss_v1(z,e,negative_budget=64,seed=8,
             native_xyz=w.vertices[:3])
+
+
+def test_material_regional_retrieval_exact_parity_and_budget():
+    from models.rss_vnext.surface_topology_context_v1 import (
+        bounded_explicit_edge_inference_v1,explicit_edge_pair_logits_v1,
+    )
+    rng=torch.Generator().manual_seed(92)
+    for n in (3,17,41,256):
+        for mode in range(3):
+            z=torch.randn(n,32,generator=rng,dtype=torch.float64)
+            z[:,16:]*=.25
+            if mode==1:
+                z[:n//2,:16]=0
+            if mode==2:
+                z[:,2:16]=0; z[:,18:]=0
+            pairs=torch.triu_indices(n,n,offset=1).T.contiguous()
+            expected=pairs[explicit_edge_pair_logits_v1(z,pairs)>0]
+            got=bounded_explicit_edge_inference_v1(z,regional_fallback=True)
+            assert torch.equal(got,expected)
+    z=torch.cat((torch.zeros(1024,2),torch.randn(1024,2,generator=rng)),dim=-1)
+    with pytest.raises(ValueError,match="RETRIEVAL_BUDGET_HOLD"):
+        bounded_explicit_edge_inference_v1(z,max_candidates=1000,regional_fallback=True)
+
+
+def test_material_regional_retrieval_at_native_vertex_capacity():
+    from models.rss_vnext.surface_topology_context_v1 import bounded_explicit_edge_inference_v1
+    n=131072
+    idx=torch.arange(n); group=idx//1024; local=idx%1024
+    z=torch.zeros(n,4,dtype=torch.float64)
+    z[:,0]=group*5000+local*1.5
+    z[:,2]=group*1000+(local%2)*2.
+    a=idx[local!=1023]
+    expected=torch.stack((a,a+1),dim=-1)
+    got=bounded_explicit_edge_inference_v1(z,regional_fallback=True)
+    assert torch.equal(got,expected)

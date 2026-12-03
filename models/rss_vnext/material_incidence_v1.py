@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+"""Actor-local geometric equivalence on raw material addresses.
+
+A qualified source representative map supplies labels, never an ordinal
+embedding. Missing maps are UNKNOWN, not identity supervision. Generated
+equivalence is a proposal; never move/weld vertices or overwrite raw skin,
+UV, corner, or connectivity addresses.
+"""
+import torch
+from torch import Tensor
+from torch.nn import functional as F
+
+POLICY="LEARNED_METRIC_QUOTIENT_CLIQUE_V1"
+
+
+def _within_groups(ids:Tensor,*,max_pairs:int)->Tensor:
+    """Every unordered within-group pair, exact, bounded before allocation."""
+    if (ids.ndim!=1 or ids.dtype!=torch.long or not len(ids)
+        or type(max_pairs) is not int or not 1<=max_pairs<=20_000_000):
+        raise ValueError("MATERIAL_INCIDENCE_PAIR_DOMAIN")
+    order=ids.argsort(stable=True)
+    _,counts=torch.unique_consecutive(ids[order],return_counts=True)
+    total=int((counts*(counts-1)//2).sum())
+    if total>max_pairs:
+        raise ValueError("MATERIAL_INCIDENCE_PAIR_BUDGET_HOLD")
+    start=counts.cumsum(0)-counts
+    pairs=[]
+    for a,k in zip(start[counts>1].tolist(),counts[counts>1].tolist()):
+        local=order[a:a+k]
+        ix=torch.triu_indices(k,k,1,device=ids.device)
+        pairs.append(torch.stack((local[ix[0]],local[ix[1]]),-1).sort(-1).values)
+    return torch.cat(pairs) if pairs else ids.new_empty((0,2))
+
+
+def native_incidence_relation_loss_v1(embedding:Tensor,witness,*,negative_budget:int,seed:int,
+                                      max_pairs:int=2_000_000):
+    """Exact positive and coincident-negative relations, sampled other negatives.
+
+    Source XYZ selects hard negatives only. Labels ALWAYS come from the
+    independently admitted equivalence map. Learned unitless metric radius
+    one, not a physical distance tolerance. No quadratic dense matrix.
+    """
+    rep=witness.incidence_vertex_representatives
+    if rep is None:
+        return None
+    witness.incidence_faces()
+    n=len(rep)
+    if (embedding.ndim!=2 or embedding.shape[0]!=n
+        or embedding.device!=rep.device or not bool(torch.isfinite(embedding).all())
+        or type(negative_budget) is not int or not 1<=negative_budget<=4_000_000
+        or type(seed) is not int or not 0<=seed<2**63):
+        raise ValueError("MATERIAL_INCIDENCE_LOSS_DOMAIN")
+    positives=_within_groups(rep,max_pairs=max_pairs)
+    _,coord=torch.unique(witness.vertices.detach(),dim=0,return_inverse=True)
+    aliases=_within_groups(coord,max_pairs=max_pairs)
+    hard=aliases[rep[aliases[:,0]]!=rep[aliases[:,1]]]
+    # Uniform complement sampling uses the existing exact rank sampler when
+    # there are positives. The empty-positive case needs no exclusion table.
+    from .surface_topology_context_v1 import sample_explicit_non_edges_v1
+    if len(positives):
+        neg=sample_explicit_non_edges_v1(vertex_count=n,positive_edges=positives,
+            negative_budget=negative_budget,seed=seed)
+    else:
+        if n*(n-1)//2<=negative_budget:
+            neg=torch.triu_indices(n,n,1,device=rep.device).T
+        else:
+            gen=torch.Generator(device="cpu").manual_seed(seed)
+            i=torch.randint(n,(negative_budget,),generator=gen).to(rep.device)
+            j=torch.randint(n-1,(negative_budget,),generator=gen).to(rep.device)
+            j=j+(j>=i)
+            neg=torch.stack((i,j),-1).sort(-1).values
+    def reduce(pairs,positive):
+        total=embedding.new_zeros((),dtype=torch.float32)
+        for ix in pairs.split(8192):
+            if not len(ix):
+                continue
+            def block(e,ix=ix):
+                with torch.autocast(device_type=e.device.type,enabled=False):
+                    d=(e[ix[:,0]].float()-e[ix[:,1]].float()).square().sum(-1)
+                    return (d if positive else F.softplus(1.-d)).sum()
+            if torch.is_grad_enabled() and embedding.requires_grad:
+                from torch.utils.checkpoint import checkpoint
+                total=total+checkpoint(block,embedding,use_reentrant=False)
+            else:
+                total=total+block(embedding)
+        return total/max(1,len(pairs))
+    p=reduce(positives,True)
+    q=reduce(neg,False)
+    h=reduce(hard,False)
+    if len(hard):
+        q=(q+h)*.5 if len(neg) else h
+    loss=(p+q)*.5 if len(positives) and (len(neg) or len(hard)) else p+q
+    if not bool(torch.isfinite(loss)):
+        raise ValueError("MATERIAL_INCIDENCE_LOSS_NONFINITE")
+    return dict(loss=loss,positive_count=len(positives),coincident_negative_count=len(hard),
+                negative_draws=len(neg))
+
+
+@torch.no_grad()
+def propose_material_incidence_v1(embedding:Tensor,xyz:Tensor,faces:Tensor,*,max_pairs:int):
+    """Exact learned metric relation; reject non-clique closure and invalid quotient.
+
+    A clique is required, not single-linkage transitive welding. This is an
+    unqualified local-address proposal. Coordinate gaps are reported, not
+    snapped. A relation alone never authorizes mechanics or appearance.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from .surface_topology_context_v1 import validate_material_surface_fans_v1
+    n=len(embedding)
+    if (embedding.ndim!=2 or not 3<=n<=1_000_000
+        or xyz.shape!=(1,n,3) or faces.ndim!=2 or faces.shape[-1]!=3
+        or faces.dtype!=torch.long or not len(faces)
+        or int(faces.min())<0 or int(faces.max())>=n
+        or any(t.device!=embedding.device for t in (xyz,faces))
+        or not bool(torch.isfinite(embedding).all() and torch.isfinite(xyz).all())
+        or type(max_pairs) is not int or not 1<=max_pairs<=20_000_000):
+        raise ValueError("MATERIAL_INCIDENCE_PROPOSAL_DOMAIN")
+    def hold(reason):
+        return dict(authority="NEURAL_INCIDENCE_NOT_PHYSICAL_AUTHORITY",
+                    status=reason,representatives=None)
+    e=embedding.detach().double().cpu().numpy()
+    tree=cKDTree(e)
+    # Conservative radius: strict distance test below owns decision.
+    radius=1.+64*np.finfo(np.float64).eps
+    count=tree.query_ball_point(e,radius,return_length=True)
+    if (int(count.sum())-n)//2>max_pairs:
+        return hold("INCIDENCE_PAIR_BUDGET_HOLD")
+    pairs=tree.query_pairs(radius,output_type="ndarray").reshape(-1,2)
+    d=((e[pairs[:,0]]-e[pairs[:,1]])**2).sum(-1)
+    if np.any(d==1.):
+        return hold("INCIDENCE_METRIC_BOUNDARY_HOLD")
+    pairs=pairs[d<1.]
+    graph=coo_matrix((np.ones(len(pairs),dtype=np.uint8),(pairs[:,0],pairs[:,1])),
+                     shape=(n,n)).tocsr()
+    k,labels=connected_components(graph,directed=False,return_labels=True)
+    sizes=np.bincount(labels,minlength=k)
+    if int((sizes*(sizes-1)//2).sum())!=len(pairs):
+        return hold("INCIDENCE_NONTRANSITIVE_HOLD")
+    # Stable representative is only a local name; equality relation is
+    # invariant to a permutation of raw vertex addresses.
+    mins=np.full(k,n,dtype=np.int64)
+    np.minimum.at(mins,labels,np.arange(n,dtype=np.int64))
+    reps=torch.from_numpy(mins[labels]).to(faces.device)
+    _,compact=torch.unique(reps,sorted=True,return_inverse=True)
+    quotient=compact[faces]
+    try:
+        fan=validate_material_surface_fans_v1(quotient,k)
+    except ValueError as exc:
+        return hold("INCIDENCE_QUOTIENT_HOLD:"+str(exc))
+    gap=(xyz[0].double()-xyz[0,reps].double()).norm(dim=-1).max()
+    return dict(authority="NEURAL_INCIDENCE_NOT_PHYSICAL_AUTHORITY",
+                status="UNQUALIFIED_INCIDENCE_PROPOSAL",representatives=reps,
+                raw_vertex_count=n,quotient_vertex_count=k,quotient_fan=fan,
+                max_representative_gap=float(gap),exact_coordinate_agreement=bool(gap==0.))

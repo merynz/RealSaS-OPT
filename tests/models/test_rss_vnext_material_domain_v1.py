@@ -854,3 +854,69 @@ def test_native_part_support_reaches_material_axis_and_mira_for_nontrivial_parti
     grads=torch.autograd.grad(support,(net.tessa.material_domain.surface_decode.weight,
         net.axis.material_joint_value.weight,net.mira.codec.latent_head.weight))
     assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in grads)
+
+
+def test_material_incidence_metric_recovers_split_tetra_without_raw_weld():
+    from tests.models.test_rss_vnext_native_incidence_authority_v1 import split_tetra
+    from models.rss_vnext.material_incidence_v1 import propose_material_incidence_v1,native_incidence_relation_loss_v1
+    w=split_tetra()
+    reps=w.incidence_vertex_representatives
+    _,ids=torch.unique(reps,return_inverse=True)
+    embedding=(2.*torch.nn.functional.one_hot(ids).float()).requires_grad_()
+    a=propose_material_incidence_v1(embedding,w.vertices[None],w.faces,max_pairs=100)
+    assert a["status"]=="UNQUALIFIED_INCIDENCE_PROPOSAL"
+    assert a["quotient_vertex_count"]==4 and a["raw_vertex_count"]==12
+    assert a["quotient_fan"]["boundary_edge_count"]==0 and a["exact_coordinate_agreement"]
+    assert torch.equal(a["representatives"][:,None]==a["representatives"][None,:],
+                       reps[:,None]==reps[None,:])
+    assert torch.equal(w.faces,torch.arange(12).reshape(4,3))
+    # Same relation under reindexing, with no source representative ordinal.
+    perm=torch.randperm(12,generator=torch.Generator().manual_seed(2))
+    b=propose_material_incidence_v1(embedding[perm],w.vertices[None,perm],
+        perm.argsort()[w.faces],max_pairs=100)
+    assert torch.equal(b["representatives"][:,None]==b["representatives"][None,:],
+                       reps[perm,None]==reps[None,perm])
+    loss=native_incidence_relation_loss_v1(embedding,w,negative_budget=100,seed=0)
+    assert loss["positive_count"]==12
+    unknown=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert native_incidence_relation_loss_v1(embedding,unknown,negative_budget=100,seed=0) is None
+
+
+def test_material_incidence_coincident_negative_and_nontransitive_hold():
+    from types import SimpleNamespace
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    from models.rss_vnext.material_incidence_v1 import native_incidence_relation_loss_v1,propose_material_incidence_v1
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]).repeat(2,1)
+    faces=torch.arange(6).reshape(2,3)
+    w=NativeFaceLayerSamplesV1(xyz,faces,torch.zeros(2,dtype=torch.long),torch.arange(2),
+        torch.arange(2),torch.full((2,3),1/3),"a"*64,"b"*64,torch.arange(6),"c"*64)
+    e=(2.*torch.eye(6)).requires_grad_()
+    a=native_incidence_relation_loss_v1(e,w,negative_budget=64,seed=2)
+    assert a["positive_count"]==0 and a["coincident_negative_count"]==3
+    a["loss"].backward()
+    assert e.grad.norm()>0
+    p=propose_material_incidence_v1(e.detach(),xyz[None],faces,max_pairs=64)
+    assert p["quotient_vertex_count"]==6
+    bad=torch.tensor([[0.],[.75],[1.5],[4.],[6.],[8.]])
+    assert propose_material_incidence_v1(bad,xyz[None],faces,max_pairs=64)["status"]=="INCIDENCE_NONTRANSITIVE_HOLD"
+    assert propose_material_incidence_v1(torch.zeros_like(bad),xyz[None],faces,max_pairs=2)["status"]=="INCIDENCE_PAIR_BUDGET_HOLD"
+    collapsed=torch.tensor([[0.],[0.],[3.],[5.],[7.],[9.]])
+    assert propose_material_incidence_v1(collapsed,xyz[None],faces,max_pairs=64)["status"].startswith("INCIDENCE_QUOTIENT_HOLD")
+
+
+def test_material_incidence_native_codec_actual_encoder_decoder_gradients():
+    from tests.models.test_rss_vnext_native_incidence_authority_v1 import split_tetra
+    net,_,_,_=_case()
+    domain=net.tessa.material_domain
+    w=split_tetra()
+    z=domain.encode_native(witness=w,skin=torch.full((12,2),.5),
+        joint_xyz=torch.tensor([[0.,0.,0.],[0.,.5,0.]]),parents=torch.tensor([-1,0]),
+        role_ids=torch.tensor([-1,-1]),frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]*2),
+        dof=torch.zeros(2,9))
+    out=domain.decode(z)
+    terms=domain.topology_loss(out,w,negative_budget=64,seed=0,max_wedges=2048)
+    g=torch.autograd.grad(terms["incidence_relation"],(domain.incidence_head.weight,
+        domain.incidence_graph.weight,domain.surface_code[-1].weight))
+    assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
+    raw=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert "incidence_relation" not in domain.topology_loss(out,raw,negative_budget=64,seed=0,max_wedges=2048)

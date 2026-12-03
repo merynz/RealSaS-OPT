@@ -411,6 +411,7 @@ class NativeMaterialWeightsV1:
     aux_part_category:float=1.
     component_part_attention:float=1.
     part_surface_support:float=1.
+    incidence_relation:float=1.
 
     def validate(self):
         import math
@@ -575,7 +576,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v6",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v7",
+        material_incidence_policy="LEARNED_METRIC_QUOTIENT_CLIQUE_V1",
         material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
@@ -649,7 +651,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v8",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v9",
+        material_incidence_policy="LEARNED_METRIC_QUOTIENT_CLIQUE_V1",
         material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
@@ -819,6 +822,9 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)
+    from .material_incidence_v1 import propose_material_incidence_v1
+    incidence_proposal=propose_material_incidence_v1(out.incidence_embedding,out.xyz,faces,
+        max_pairs=max_candidates)
     semantic_context=_material_semantic_context(model,out,faces)
     alignment=_material_body_alignment(model,out,faces)
     memory=_memory(model,out,faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -869,6 +875,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         material_topology_evidence=dict(edge_embedding=out.edge_embedding,
             face_embedding=out.face_embedding,max_candidates=max_candidates,max_wedges=max_wedges),
         qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
+        material_incidence_proposal=incidence_proposal,
         material_joint_row_order=material_order,
         material_joint_row_authority="PREDICTED_ACTOR_LOCAL_ADDRESS_NOT_SOURCE_MATCH",
         observed_view_count=state.observed_rgba.shape[1],

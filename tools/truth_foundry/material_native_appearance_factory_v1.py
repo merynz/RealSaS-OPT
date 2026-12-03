@@ -108,16 +108,16 @@ class _Source:
         return self._member(str(self.root/name))
 
     def view(self,index):
-        v=self.doc["bufferViews"][index]
-        raw=self.buffers[v["buffer"]]
+        v=_at(self.doc,"bufferViews",index)
+        raw=_at({"buffers":self.buffers},"buffers",v["buffer"])
         a,b=v.get("byteOffset",0),v["byteLength"]
         _require(type(a) is int and type(b) is int and 0<=a<=a+b<=len(raw),"BUFFER_VIEW_BOUNDS")
         return raw[a:a+b]
 
     def accessor(self,index):
-        a=self.doc["accessors"][index]
+        a=_at(self.doc,"accessors",index)
         _require("sparse" not in a and "bufferView" in a,"ACCESSOR_UNSUPPORTED")
-        v=self.doc["bufferViews"][a["bufferView"]]
+        v=_at(self.doc,"bufferViews",a["bufferView"])
         size={"SCALAR":1,"VEC2":2,"VEC3":3,"VEC4":4}.get(a["type"])
         width={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4}.get(a["componentType"])
         _require(size is not None and width is not None,"ACCESSOR_TYPE")
@@ -131,7 +131,7 @@ class _Source:
 
     def image(self,index):
         if index not in self.images:
-            row=self.doc["images"][index]
+            row=_at(self.doc,"images",index)
             raw=self.resource(row["uri"]) if "uri" in row else self.view(row["bufferView"])
             with Image.open(io.BytesIO(raw)) as im:
                 _require(im.format in ("PNG","JPEG") and im.width*im.height<=MAX_IMAGE_PIXELS-self.image_pixels,
@@ -142,6 +142,12 @@ class _Source:
             rgba[...,:3]=_linear(rgba[...,:3])
             self.images[index]=rgba
         return self.images[index]
+
+
+def _at(doc,key,index):
+    rows=doc.get(key,())
+    _require(type(index) is int and 0<=index<len(rows),"GLTF_INDEX_DOMAIN:"+key)
+    return rows[index]
 
 
 def _linear(x):
@@ -204,7 +210,7 @@ def _primitive_samples(source,primitive,faces,bary,local_xyz,source_uv):
     _require(np.issubdtype(indices.dtype,np.integer) and indices.size==faces.size
              and np.array_equal(indices.reshape(-1,3),faces),"FACE_CROSSWALK_DRIFT")
     if "material" in primitive:
-        mat=d["materials"][primitive["material"]]
+        mat=_at(d,"materials",primitive["material"])
     else:
         mat={}
     _require(not set(mat.get("extensions",{}))-{"KHR_materials_unlit"},"MATERIAL_EXTENSION_UNSUPPORTED")
@@ -237,9 +243,9 @@ def _primitive_samples(source,primitive,faces,bary,local_xyz,source_uv):
                  and np.isfinite(offset).all() and np.isfinite(rotation),"TEXTURE_TRANSFORM_DOMAIN")
         c,s=np.cos(rotation),np.sin(rotation)
         uv=(uv*scale)@np.array([[c,s],[-s,c]])+offset
-        tex=d["textures"][info["index"]]
+        tex=_at(d,"textures",info["index"])
         _require(not tex.get("extensions") and "source" in tex,"TEXTURE_SOURCE_UNSUPPORTED")
-        sampler=d["samplers"][tex["sampler"]] if "sampler" in tex else {}
+        sampler=_at(d,"samplers",tex["sampler"]) if "sampler" in tex else {}
         rgba*=_sample(source.image(tex["source"]),uv,sampler).reshape(rgba.shape)
     mode=mat.get("alphaMode","OPAQUE")
     if mode=="OPAQUE":
@@ -273,15 +279,20 @@ def materialize_native_appearance_v1(*,archive,expected_archive_sha256,indexed_p
     src=_Source(archive,expected_archive_sha256)
     fi=[];bc=[];rgba=[];mass=[];parts=[]
     vstart=fstart=0
+    seen=set()
     try:
         for address,path in indexed_parts:
             _require(isinstance(address,dict) and all(type(address.get(k)) is int and address[k]>=0
                 for k in ("node","mesh","primitive")),"PRIMITIVE_ADDRESS")
             node,mesh,prim=(address[k] for k in ("node","mesh","primitive"))
-            _require(src.doc["nodes"][node].get("mesh")==mesh,"NODE_MESH_ADDRESS_DRIFT")
-            primitive=src.doc["meshes"][mesh]["primitives"][prim]
+            _require((node,mesh,prim) not in seen,"DUPLICATE_PRIMITIVE_ADDRESS")
+            seen.add((node,mesh,prim))
+            _require(_at(src.doc,"nodes",node).get("mesh")==mesh,"NODE_MESH_ADDRESS_DRIFT")
+            primitive=_at(_at(src.doc,"meshes",mesh),"primitives",prim)
             path=Path(path)
             _require(path.stat().st_size<=MAX_BYTES,"INDEXED_PART_BUDGET")
+            with zipfile.ZipFile(path) as z:
+                _require(sum(x.file_size for x in z.infolist())<=MAX_BYTES,"INDEXED_PART_DECODE_BUDGET")
             with np.load(path,allow_pickle=False) as z:
                 local,rest,faces,uv=(z[k] for k in ("positions_local","rest_world_canonical_zup","faces","uv_0"))
             _require(local.ndim==rest.ndim==2 and local.shape==rest.shape and local.shape[1]==3
@@ -291,7 +302,7 @@ def materialize_native_appearance_v1(*,archive,expected_archive_sha256,indexed_p
             _require(np.array_equal(witness.vertices[vstart:vstart+len(rest)].detach().cpu().numpy(),rest)
                 and np.array_equal(witness.faces[fstart:fstart+len(faces)].detach().cpu().numpy(),faces+vstart),
                 "NATIVE_WITNESS_CROSSWALK_DRIFT")
-            # Bounded chunks of face samples, same primitive material.
+            # Actor-wide sample cap bounds temporary color/UV arrays.
             # Validate source geometry/UV once per primitive, then sample.
             colors,mode=_primitive_samples(src,primitive,faces,bary,local,uv)
             tri=rest.astype(np.float64)[faces]

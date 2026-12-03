@@ -17,7 +17,7 @@ from models.axis.rig_program_model_v6 import (
 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
 from .native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
 from .native_face_layer_truth_v1 import tensor_sha256_v1
-from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
+from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1,axis_joint_geometry_v1
 from .animation_ready_mesh import _normals_indexed
 from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
 from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformation_v1
@@ -266,7 +266,31 @@ def _skin(model,out,faces,sequence,control,*,emitted=False):
     return skin,dense,normal,ids,context,joints,valid
 
 
-def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents):
+def material_predicted_pivots_v1(sequence,config,coord_logits):
+    """Same hard bin decode as emitted AXIS, with pre-JOINT STE backward.
+
+    Native joint order and parent graph are the AE training addresses.
+    Coordinates are predicted, not copied from the native JOINT payload.
+    """
+    positions=torch.where(sequence.attention_mask[0].bool() &
+        (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+    if (sequence.kind_ids.shape[0]!=1 or not len(positions)
+        or bool((positions==0).any())
+        or coord_logits.shape!=(*sequence.kind_ids.shape,3,config.coord_bins)):
+        raise ValueError("MATERIAL_PREDICTED_PIVOT_ADDRESS")
+    logits=coord_logits[0,positions-1].float()
+    if not bool(torch.isfinite(logits).all()):
+        raise ValueError("MATERIAL_PREDICTED_PIVOT_NONFINITE")
+    hard,parents=axis_joint_geometry_v1(
+        coord_indices=logits.argmax(-1),parents=sequence.pointer_a[0,positions],
+        coord_min=config.coord_min,coord_max=config.coord_max,coord_bins=config.coord_bins)
+    grid=config.coord_min+torch.arange(config.coord_bins,device=logits.device,
+        dtype=torch.float32)/(config.coord_bins-1)*(config.coord_max-config.coord_min)
+    soft=(logits.softmax(-1)*grid).sum(-1)
+    return hard+(soft-soft.detach()),parents
+
+
+def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents):
     """Fit THIS MIRA's hard-valued FSQ on native material addresses.
 
     Source skin enters only the privileged source codec encoder. The
@@ -305,7 +329,7 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parent
         logits=mira.codec.decode_code_logits_v1(codes,features,joints)[0]
     dense=mira._skin_group_weights_v1(joint_logits=logits,vertex_features=features[0],
         joint_features=joints[0],joint_group_ids=groups,
-        vertex_xyz=xyz[0],faces=w.faces,joint_xyz=pivots,joint_parents=parents)[None]
+        vertex_xyz=xyz[0],faces=w.faces,joint_xyz=predicted_pivots,joint_parents=parents)[None]
     skin=sparse_skin_support_v1(dense,max_influences=model.cfg.skin_max_influences,
                                straight_through=model.mira.training and torch.is_grad_enabled())
     return dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
@@ -407,7 +431,11 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
     # separately; never report teacher-forced skin as generated topology.
-    fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents)
+    predicted_pivots,predicted_parents=material_predicted_pivots_v1(
+        sequence,model.axis.config,control["coord_logits"])
+    if predicted_parents!=parents:
+        raise ValueError("MATERIAL_NATIVE_PIVOT_PARENT_DRIFT")
+    fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents)
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
     gt=teacher.native_skin.detach().float()
@@ -430,33 +458,33 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     # Teacher-forced causal addresses, but predicted coordinate bins are
     # used in the forward pose; straight-through soft expectation supplies
     # gradients to AXIS. This is not a free-running hierarchy proof.
-    joint_pos=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
-    logits=control["coord_logits"][0,joint_pos-1].float()
-    cfg=model.axis.config
-    grid=torch.linspace(cfg.coord_min,cfg.coord_max,cfg.coord_bins,
-                        device=logits.device,dtype=logits.dtype)
-    soft=(logits.softmax(-1)*grid).sum(-1)
-    hard=grid[logits.argmax(-1)]
-    predicted_pivots=hard+(soft-soft.detach())
     chain,deform=native_indexed_chain_deformation_v1(
         xyz=w.vertices[None],faces=w.faces,tri=tri,bary=bary,mass=mass,
         dense=dense,skin=skin,native_skin=teacher.native_skin,
         pivots=pivots,parents=parents,seed=seed,
         student_xyz=out.xyz,student_pivots=predicted_pivots)
     terms.update(axis=axis,skin=skin_loss,influence=influence,chain=chain,deformation=deform)
+    authored_pose_count=0
+    authored_pose_samples=0
     if teacher.native_authored_pose is not None:
-        pose,_,_=native_indexed_authored_pose_loss_v1(
+        cfg=model.axis.config
+        tolerance=3.**.5*(cfg.coord_max-cfg.coord_min)/(cfg.coord_bins-1)+1.e-5
+        pose,authored_pose_count,authored_pose_samples=native_indexed_authored_pose_loss_v1(
             pose=teacher.native_authored_pose,witness=w,native_skin=teacher.native_skin,
             student_skin=skin,tri=tri,bary=bary,mass=mass,registry=registry,manifest=manifest,
             source_key=teacher.source_qualification_key,
             axis_sequence_sha256=teacher.axis_teacher_sequence_sha256,
             native_joint_order_sha256=teacher.native_skin_joint_order_sha256,step=seed,
-            student_xyz=out.xyz)
+            student_xyz=out.xyz,
+            student_fk=(pivots,predicted_pivots,parents,tolerance),
+            retain_nonrotation=True)
         terms["authored_pose"]=pose
     total=sum(getattr(weights,k)*v for k,v in terms.items())
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
+                predicted_pivots=predicted_pivots,authored_pose_count=authored_pose_count,
+                authored_pose_samples=authored_pose_samples,
                 authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
 
 
@@ -481,7 +509,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
     from .training_engine import axis_teacher_sequence_sha256_v6
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v1",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v2",
+        material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
         admission_status="QUALIFIED_STATIONARY_MATERIAL_FSQ_SOURCE",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -509,13 +538,17 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
         out=model.tessa.material_domain.decode(z)
         memory=_memory(model,out,teacher.source_face_witness.faces)
         control=model.axis(memory,sequence)
-        fit=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents)
+        predicted_pivots,predicted_parents=material_predicted_pivots_v1(
+            sequence,model.axis.config,control["coord_logits"])
+        if predicted_parents!=parents:
+            raise ValueError("MATERIAL_NATIVE_PIVOT_PARENT_DRIFT")
+        fit=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents)
         # Same deployed discrete decoder: hard FSQ IDs, native decoded
         # material features and same causal joints. Verify exact replay.
         hard=model.mira.decode_discrete_skin_v1(
             fit["context"],out.xyz,fit["joints"],fit["token_ids"],
             vertex_normals=fit["normals"],joint_group_ids=fit["groups"][None],
-            faces=teacher.source_face_witness.faces,joint_xyz=pivots[None],
+            faces=teacher.source_face_witness.faces,joint_xyz=predicted_pivots[None],
             joint_parents=torch.tensor(parents,device=pivots.device,dtype=torch.long)[None])
         if not torch.allclose(hard,fit["skin"],atol=1.e-5,rtol=0.):
             raise RuntimeError("MATERIAL_STATIONARY_FSQ_HARD_REPLAY_DRIFT")
@@ -541,7 +574,9 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v2",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v4",
+        material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",
+        material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
@@ -591,8 +626,10 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
         raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
     with torch.no_grad():
         z,_,_,_=_encode(model,teacher,sequence,manifest,registry)
-    # H is the only condition; both native sets are target endpoints.
-    return domain.flow.loss(z,state.local_features.detach(),generator=generator)
+    # The only evidence condition is image-derived H at its own canonical
+    # addresses; both native sets remain target endpoints, never memory.
+    return domain.flow.loss(z,state.local_features.detach(),query_xyz=state.query_xyz.detach(),
+                            generator=generator)
 
 
 def configure_material_stage_v1(model,stage):
@@ -696,7 +733,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     if not isinstance(state,RSSvNextSceneState):
         raise ValueError("MATERIAL_INFERENCE_STATE")
     domain=model.tessa.material_domain
-    z=domain.flow.generate(state.local_features,steps=steps,
+    z=domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=steps,
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)

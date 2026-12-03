@@ -205,6 +205,11 @@ class MaterialJointFlowV1(nn.Module):
         self.s_in=nn.Linear(latent,width)
         self.a_in=nn.Linear(latent,width)
         self.time=nn.Sequential(nn.Linear(3,width),nn.SiLU(),nn.Linear(width,width))
+        # H samples are an unordered bank unless paired with their physical
+        # canonical addresses. A nonlinear joint readout also makes the
+        # pooled count condition sensitive to feature/location association.
+        self.condition_address=nn.Sequential(nn.Linear(width+3,width),nn.SiLU(),
+                                             nn.Linear(width,width))
         self.s_image=nn.MultiheadAttention(width,heads,batch_first=True)
         self.a_image=nn.MultiheadAttention(width,heads,batch_first=True)
         self.blocks=nn.ModuleList(_SetExchange(width,heads,slots) for _ in range(layers))
@@ -212,7 +217,27 @@ class MaterialJointFlowV1(nn.Module):
         self.a_out=nn.Linear(width,latent)
         self.count=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.GELU(),nn.Linear(width,2))
 
-    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor)->MaterialLatentsV1:
+    def _condition_memory(self,condition:Tensor,query_xyz:Tensor)->Tensor:
+        if (not isinstance(condition,Tensor) or not isinstance(query_xyz,Tensor)
+            or condition.ndim!=3 or condition.shape[0]!=1 or not condition.shape[1]
+            or condition.shape[-1]!=self.s_in.out_features
+            or query_xyz.shape!=(*condition.shape[:2],3)
+            or not condition.is_floating_point()
+            or query_xyz.dtype not in (torch.float32,torch.float64)
+            or query_xyz.device!=condition.device
+            or not bool(torch.isfinite(condition).all())
+            or not bool(torch.isfinite(query_xyz).all())
+            or bool((query_xyz.abs()>1.00001).any())):
+            raise ValueError("MATERIAL_FLOW_CONDITION_ADDRESS_DOMAIN")
+        # The canonical coordinate tensor stays exact in the receipt; only
+        # this feature projection uses the carrier's neural arithmetic dtype.
+        position=query_xyz.detach().to(dtype=condition.dtype)
+        return condition+self.condition_address(torch.cat((condition,position),dim=-1))
+
+    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor,*,query_xyz:Tensor)->MaterialLatentsV1:
+        return self._velocity(z,t,self._condition_memory(condition,query_xyz))
+
+    def _velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor)->MaterialLatentsV1:
         s,a=z.surface,z.articulation
         if (s.ndim!=3 or a.ndim!=3 or s.shape[0]!=1 or a.shape[0]!=1
             or s.shape[-1]!=self.latent or a.shape[-1]!=self.latent
@@ -230,12 +255,13 @@ class MaterialJointFlowV1(nn.Module):
             s,a=block(s,a)
         return MaterialLatentsV1(self.s_out(s),self.a_out(a))
 
-    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,generator=None):
+    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,query_xyz:Tensor,generator=None):
+        condition=self._condition_memory(condition,query_xyz)
         s,a=clean.surface.detach(),clean.articulation.detach()
         e=torch.randn(s.shape,device=s.device,dtype=s.dtype,generator=generator)
         f=torch.randn(a.shape,device=a.device,dtype=a.dtype,generator=generator)
         t=torch.rand((),device=s.device,dtype=s.dtype,generator=generator)
-        pred=self.velocity(MaterialLatentsV1((1-t)*e+t*s,(1-t)*f+t*a),t,condition)
+        pred=self._velocity(MaterialLatentsV1((1-t)*e+t*s,(1-t)*f+t*a),t,condition)
         ls=F.mse_loss(pred.surface.float(),(s-e).float())
         la=F.mse_loss(pred.articulation.float(),(a-f).float())
         count=self.count(condition.mean(1))
@@ -244,7 +270,8 @@ class MaterialJointFlowV1(nn.Module):
         return dict(loss=ls+la+lc,surface_flow=ls,articulation_flow=la,count=lc)
 
     @torch.no_grad()
-    def generate(self,condition:Tensor,*,steps:int,vertex_count=None,joint_count=None,generator=None):
+    def generate(self,condition:Tensor,*,query_xyz:Tensor,steps:int,vertex_count=None,joint_count=None,generator=None):
+        condition=self._condition_memory(condition,query_xyz)
         if type(steps) is not int or not 1<=steps<=256:
             raise ValueError("MATERIAL_FLOW_STEPS")
         predicted=self.count(condition.mean(1))[0].float()
@@ -261,7 +288,7 @@ class MaterialJointFlowV1(nn.Module):
         s=torch.randn((1,vertex_count,self.latent),device=condition.device,dtype=condition.dtype,generator=generator)
         a=torch.randn((1,joint_count,self.latent),device=condition.device,dtype=condition.dtype,generator=generator)
         for i in range(steps):
-            v=self.velocity(MaterialLatentsV1(s,a),s.new_tensor(i/steps),condition)
+            v=self._velocity(MaterialLatentsV1(s,a),s.new_tensor(i/steps),condition)
             s=s+v.surface/steps
             a=a+v.articulation/steps
         return MaterialLatentsV1(s,a)

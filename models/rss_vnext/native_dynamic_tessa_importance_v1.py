@@ -160,7 +160,7 @@ def build_source_native_tessa_dynamic_importance_v1(
     # operates on ALL original faces. Never let an unobserved degenerate,
     # duplicate or non-manifold source face silently teach the student.
     from .native_layer_open_boundary_v1 import exact_open_boundary_edges_v1
-    exact_open_boundary_edges_v1(f)
+    exact_open_boundary_edges_v1(witness.incidence_faces())
     if (
         torch.unique(f.sort(dim=-1).values,dim=0).shape[0]!=len(f)
         or bool((
@@ -210,6 +210,7 @@ def build_source_native_tessa_dynamic_importance_v1(
         "admission_status":"QUALIFIED_INDEPENDENT_NATIVE_SKIN_AND_POSES",
         "source_asset_sha256":witness.source_asset_sha256,
         "source_native_face_witness_sha256":witness.receipt_sha256(),
+        **witness.incidence_receipt_fields(),
         "source_skin_native_vertex_order":True,
         "generated_views_as_teacher":False,
         "source_rights_independently_verified":True,

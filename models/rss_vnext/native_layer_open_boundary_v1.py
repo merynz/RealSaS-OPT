@@ -57,6 +57,22 @@ def exact_open_boundary_edges_v1(faces: Tensor) -> Tensor:
     return unique[counts == 1]
 
 
+def native_boundary_vertex_roles_v1(faces:Tensor, face_roles:Tensor, vertex_count:int)->Tensor:
+    """Role comes from the sole incident boundary face, not a seam vertex guess."""
+    edges=torch.cat((faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]),dim=0).sort(-1).values
+    _,inverse,counts=torch.unique(edges,dim=0,return_inverse=True,return_counts=True)
+    border=counts[inverse]==1
+    flat=edges[border].reshape(-1)
+    values=face_roles.repeat(3)[border].repeat_interleave(2)
+    lo=torch.full((vertex_count,),2**62,device=faces.device,dtype=torch.long)
+    hi=torch.full_like(lo,-1)
+    lo.scatter_reduce_(0,flat,values,reduce="amin",include_self=True)
+    hi.scatter_reduce_(0,flat,values,reduce="amax",include_self=True)
+    if bool((lo[hi>=0]!=hi[hi>=0]).any()):
+        raise ValueError("RSS_VNEXT_NATIVE_OPEN_BOUNDARY_ROLE_AMBIGUOUS")
+    return hi
+
+
 @dataclass(frozen=True)
 class NativeLayerOpenBoundaryV1:
     """Immutable source topology receipt; boundary position is re-derived."""
@@ -90,7 +106,7 @@ class NativeLayerOpenBoundaryV1:
         if not isinstance(native, NativeFaceLayerSamplesV1):
             raise ValueError("RSS_VNEXT_NATIVE_OPEN_FACE_WITNESS_REQUIRED")
         native.replay()  # Validates all original face/layer/component addresses.
-        v, f, role = native.vertices, native.faces, native.face_layer_ids
+        v, f, role = native.vertices, native.incidence_faces(), native.face_layer_ids
         e, ids, layers = (
             self.boundary_edges, self.boundary_vertex_ids,
             self.open_layer_ids,
@@ -117,13 +133,9 @@ class NativeLayerOpenBoundaryV1:
         actual_ids = torch.unique(actual.reshape(-1),sorted=True)
         if not bool(torch.equal(ids,actual_ids)):
             raise ValueError("RSS_VNEXT_NATIVE_OPEN_VERTEX_ADDRESS_DRIFT")
-        # Indexed vertex membership must be unique within a layer.
-        vertex_roles = torch.full(
-            (len(v),), -1, dtype=torch.long, device=v.device,
-        )
-        for i in range(3):
-            corner = f[:,i]
-            vertex_roles[corner] = role
+        # The boundary label is read from the single incident native
+        # face, even if a render seam shares its incidence representative.
+        vertex_roles = native_boundary_vertex_roles_v1(f,role,len(v))
         edge_roles = vertex_roles[actual]
         if not bool((edge_roles[:,0] == edge_roles[:,1]).all()):
             raise ValueError("RSS_VNEXT_NATIVE_OPEN_CROSS_LAYER_EDGE")
@@ -153,6 +165,8 @@ def validate_native_open_boundary_v1(
         or receipt.get("source_native_open_boundary_sha256")
             != witness.receipt_sha256()
         or receipt.get("source_native_open_boundary_derivation") != DERIVATION
+        or not isinstance(native_faces,NativeFaceLayerSamplesV1)
+        or any(receipt.get(k)!=v for k,v in native_faces.incidence_receipt_fields().items())
     ):
         raise ValueError("RSS_VNEXT_NATIVE_OPEN_BOUNDARY_RECEIPT_DRIFT")
     xyz, roles = witness.replay(native_faces)

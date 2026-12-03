@@ -26,6 +26,30 @@ def tensor_sha256_v1(t: Tensor) -> str:
     return sha256(header+b"\x00"+c.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()
 
 
+def qualified_incidence_faces_v1(vertices:Tensor, faces:Tensor, face_component_ids:Tensor,
+                                  representatives:Tensor)->Tensor:
+    """Replay explicit source incidence only; never infer equivalence from XYZ."""
+    n=len(vertices)
+    if (representatives.shape!=(n,) or representatives.dtype!=torch.long
+        or representatives.device!=vertices.device or bool((representatives<0).any())
+        or int(representatives.max())>=n
+        or not torch.equal(representatives[representatives],representatives)
+        or not torch.equal(vertices[representatives],vertices)):
+        raise ValueError("RSS_VNEXT_NATIVE_INCIDENCE_REPRESENTATIVE_DOMAIN")
+    mapped=representatives[faces]
+    if bool(((mapped[:,0]==mapped[:,1])|(mapped[:,1]==mapped[:,2])|(mapped[:,2]==mapped[:,0])).any()):
+        raise ValueError("RSS_VNEXT_NATIVE_INCIDENCE_DEGENERATE_FACE")
+    flat=mapped.reshape(-1)
+    values=face_component_ids.repeat_interleave(3)
+    lo=torch.full((n,),2**62,device=vertices.device,dtype=torch.long)
+    hi=torch.full_like(lo,-1)
+    lo.scatter_reduce_(0,flat,values,reduce="amin",include_self=True)
+    hi.scatter_reduce_(0,flat,values,reduce="amax",include_self=True)
+    if bool((lo[hi>=0]!=hi[hi>=0]).any()):
+        raise ValueError("RSS_VNEXT_NATIVE_INCIDENCE_CROSS_COMPONENT")
+    return mapped
+
+
 @dataclass(frozen=True)
 class NativeFaceLayerSamplesV1:
     vertices: Tensor                    # [N,3] native source mesh, NOT predictions
@@ -36,6 +60,35 @@ class NativeFaceLayerSamplesV1:
     sample_barycentric: Tensor          # [M,3] SOURCE triangle barycentric
     source_asset_sha256: str            # independently verified source bytes
     layer_namespace_sha256: str         # canonical semantic role mapping
+    # Optional geometric incidence only, expressed in original vertex IDs.
+    # Never replace native render indices, corner attributes or skin rows.
+    incidence_vertex_representatives: Tensor | None = None
+    incidence_evidence_sha256: str = ""
+
+    def incidence_receipt_fields(self) -> dict:
+        if self.incidence_vertex_representatives is None:
+            if self.incidence_evidence_sha256:
+                raise ValueError("RSS_VNEXT_NATIVE_INCIDENCE_EVIDENCE_WITHOUT_MAP")
+            return {}
+        if (not isinstance(self.incidence_vertex_representatives,Tensor)
+            or type(self.incidence_evidence_sha256) is not str
+            or len(self.incidence_evidence_sha256)!=64
+            or any(c not in "0123456789abcdef" for c in self.incidence_evidence_sha256)):
+            raise ValueError("RSS_VNEXT_NATIVE_INCIDENCE_INDEPENDENT_EVIDENCE_REQUIRED")
+        return {
+            "source_native_incidence_independently_verified":True,
+            "source_native_incidence_evidence_sha256":self.incidence_evidence_sha256,
+            "source_native_incidence_map_sha256":tensor_sha256_v1(self.incidence_vertex_representatives),
+        }
+
+    def incidence_faces(self) -> Tensor:
+        # Coordinates and raw source face order remain identical. This
+        # method is a replay operator, not independent admission by itself.
+        fields=self.incidence_receipt_fields()
+        if not fields:
+            return self.faces
+        return qualified_incidence_faces_v1(self.vertices,self.faces,
+            self.face_component_ids,self.incidence_vertex_representatives)
 
     def tensors(self) -> dict[str,Tensor]:
         return {k:v for k,v in vars(self).items() if isinstance(v,Tensor)}
@@ -46,6 +99,7 @@ class NativeFaceLayerSamplesV1:
             "schema":SCHEMA,
             "source_asset_sha256":self.source_asset_sha256,
             "layer_namespace_sha256":self.layer_namespace_sha256,
+            **self.incidence_receipt_fields(),
         })
         return sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
@@ -104,6 +158,7 @@ class NativeFaceLayerSamplesV1:
             or not bool(torch.equal(min_layer,max_layer))
             or not bool(torch.equal(min_comp,max_comp))):
             raise ValueError("RSS_VNEXT_NATIVE_FACE_CROSS_LAYER_OR_COMPONENT")
+        self.incidence_faces()
         tri=v[f[ids]]
         areas=torch.linalg.vector_norm(
             torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1),
@@ -132,6 +187,7 @@ def validate_native_face_samples_v1(
             !=witness.receipt_sha256()
         or receipt.get("source_native_face_witness_derivation")
             !="SOURCE_NATIVE_INDEXED_TRIANGLE_BARYCENTRIC_NOT_STUDENT"
+        or any(receipt.get(k)!=v for k,v in witness.incidence_receipt_fields().items())
     ):
         raise ValueError("RSS_VNEXT_LAYER_NATIVE_FACE_RECEIPT_DRIFT")
     reconstructed,layers,components=witness.replay()
@@ -150,5 +206,5 @@ def validate_native_face_samples_v1(
 
 __all__=[
     "SCHEMA","NativeFaceLayerSamplesV1","tensor_sha256_v1",
-    "validate_native_face_samples_v1",
+    "validate_native_face_samples_v1","qualified_incidence_faces_v1",
 ]

@@ -49,6 +49,33 @@ M*; persistent editor identity is a separate future acceptance.
    source OPEN layer, incomplete source inventory, mismatched name/digest,
    or unqualified physical ownership cause ABSTAIN, never fabricated teacher.
 
+## Native incidence / Factory replacement (2026-12-03; PR #756 source cd641800)
+
+The existing native witness now separates physical topology incidence from
+raw source render indices. This replaces raw-index-only connectivity in the
+existing open-boundary, component source, Foundry field, pose transport and
+dynamic TESSA consumers. It does not create another Factory or model.
+
+Factory must preserve the raw source vertex/triangle/corner, UV, material,
+normal, skin, morph and pose addresses. When source evidence independently
+justifies seam equivalence, record an optional int64[N] idempotent map to
+original vertex representatives, exact coordinate equality and a reviewed
+evidence hash. The map may not collapse a face or merge independently
+identified components. Bind the map digest, independent approval and evidence
+digest in the trusted receipts. Use the mapped graph for connectivity, winding,
+boundary and component topology only; do not interpolate skin, pose, material
+or barycentric samples using representative IDs. Independently qualify sign,
+self-intersection, real boundary, material ownership and deformation continuity.
+Unknown physical incidence holds the affected new supervision; no automatic
+XYZ weld. Historic no-map receipts retain byte identity, not fresh proof.
+The actual Factory producer, archive/materialization replay and heterogeneous
+actor qualification remain open; no First97 admission is granted by this change.
+
+The machine-readable contract is the existing
+`models/rss_vnext/training_supervision_inventory_v1.json`,
+`seeded_tessa_config.layered_source_supervision_contract.native_incidence_contract`.
+The existing native witness remains the single owner.
+
 ## Inference and Compiler
 
 ProductHybridOpenM0PolicyV1.max_open_components defaults to 1 for backwards

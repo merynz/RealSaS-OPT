@@ -1391,6 +1391,24 @@
       "triangle_witness_schema": "RealSaS.RSSvNext.NativeFaceBarycentricLayerTruth.v1",
       "triangle_witness_file": "models/rss_vnext/native_face_layer_truth_v1.py",
       "native_face_truth_replay_implemented": true,
+      "native_incidence_contract": {
+        "owner": "models/rss_vnext/native_face_layer_truth_v1.py",
+        "operator": "qualified_incidence_faces_v1",
+        "topology_consumer": "NativeFaceLayerSamplesV1.incidence_faces",
+        "optional_native_tensor": "native_face_layer_samples.incidence_vertex_representatives",
+        "tensor_domain": "int64[N], idempotent original vertex IDs, exact coincident coordinates, no cross-component mapping or collapsed faces",
+        "conditional_receipt_fields": [
+          "source_native_incidence_independently_verified",
+          "source_native_incidence_evidence_sha256",
+          "source_native_incidence_map_sha256"
+        ],
+        "factory_preparation": "Preserve raw triangle, corner, UV, material, skin, morph and pose identities; independently review physical connectivity and source seam evidence; derive and hash representative map only where justified.",
+        "unknown_policy": "HOLD affected topology/sign/hem supervision when physical incidence is unknown; do not infer welding from XYZ equality or infer absence from raw index boundaries.",
+        "legacy_policy": "No-map historical witness keeps its existing ABI and digest; this is not proof of physical connectivity for a new actor.",
+        "native_face_replay_unchanged": true,
+        "deformation_continuity_separately_qualified": true,
+        "factory_materializer_and_real_actor_qualification_verified": false
+      },
       "source_open_boundary_schema": "RealSaS.RSSvNext.NativeLayerOpenBoundary.v1",
       "source_open_boundary_replay_implemented": true,
       "source_open_boundary_loss_default_weight": 0,

@@ -48,6 +48,7 @@ from .realsas_flexicubes_mesh_render_v1 import (
 from .unified_character_model import RSSvNextUnifiedCharacterModel
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 from .semantic_geometry_prior import RSSvNextSemanticLayerSpec
+from .flexicubes_surface_evidence import SIGNED_HOLE_POLICY_V1, signed_surface_hole_regularizer_v1
 from .realsas_observed_source_ray_tether_v1 import (
     CAMERA_ABI as ORIGINAL_RAY_CAMERA_ABI,
     RSSvNextOriginalObservedRayBatchV1,
@@ -118,6 +119,7 @@ class RealSaSSLRMTrainingLossWeightsV1:
     observed_source_rgb: float=0.
     observed_source_alpha: float=0.
     flexicubes_weight_l2: float=.1
+    signed_hole: float=1.e-4
 
     def validate(self) -> None:
         import math
@@ -239,11 +241,17 @@ class RealSaSSLRMTrainerV1:
              "required_gradient_prefixes":list(required_gradient_prefixes),
              "stage3_raster_backend":self.stage3_raster_backend_id,
              "stage3_device":self.stage3_raster_device_type,
-             "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1"},
+             "lpips_raster_contract":"QUALIFIED_ROW_MAJOR_PER_VIEW_V1",
+             "signed_hole_policy":SIGNED_HOLE_POLICY_V1},
             sort_keys=True,separators=(",",":"),
         ).encode()).hexdigest()
         self.clip_gradient_norm=clip_gradient_norm
         self.global_step=0
+
+    def _signed_hole_grid_cells(self,batch:RealSaSSLRMBatchV1) -> tuple[int,int,int]:
+        cfg=self.model.cfg.iris
+        return (tuple(cfg.extraction_inference_resolution) if batch.stage3_high_resolution_training
+                else (cfg.extraction_training_resolution,)*3)
 
     def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> None:
         t=batch.source_3d_render_target
@@ -450,9 +458,17 @@ class RealSaSSLRMTrainerV1:
         receipt=self.trusted_source_3d_render_registry.get(batch.admitted_3d_render_key)
         if receipt is None or any(receipt.get(key)!=value for key,value in inputs.items()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_RENDER_RECEIPT_DRIFT")
+        if t.stage==STAGE_3 and self.weights.signed_hole>0:
+            # Admission applies to the EXACT peeled role set in the signed
+            # render receipt, not a generic whole-actor watertight claim.
+            if (receipt.get("stage3_signed_hole_policy")!=SIGNED_HOLE_POLICY_V1
+                or receipt.get("stage3_signed_hole_role_set_independently_qualified") is not True
+                or not _sha(receipt.get("stage3_signed_hole_source_evidence_sha256"))
+                or receipt.get("stage3_signed_hole_grid_cells")!=list(self._signed_hole_grid_cells(batch))):
+                raise ValueError("RSS_VNEXT_SLRM_SIGNED_HOLE_RECEIPT_HOLD")
         if t.stage==STAGE_1 and not bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_STAGE1_MUST_KEEP_ALL_ROLES")
-        if t.stage in (STAGE_2,STAGE_3) and bool(batch.keep_roles.all()):
+        if t.stage==STAGE_2 and bool(batch.keep_roles.all()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_PEELED_STAGE_MUST_REMOVE_OUTER_ROLE")
         # Samples have no source 3D mesh at inference. Teacher arrays are
         # compared with independently verified bytes; *only* this step reads
@@ -630,6 +646,9 @@ class RealSaSSLRMTrainerV1:
                             else batch.lpips_image_hw),
             semantic_class_weights=self.semantic_class_weights,**extra,
         )
+        if teacher.stage==STAGE_3 and self.weights.signed_hole>0:
+            parts["signed_hole"]=signed_surface_hole_regularizer_v1(
+                witness,expected_cells=self._signed_hole_grid_cells(batch))
         if teacher.stage==STAGE_3 and self.weights.flexicubes_weight_l2>0:
             # Raw extraction parameters actually passed into FlexiCubes;
             # never regularize MIRA skin weights or normalized beta/alpha.
@@ -716,6 +735,7 @@ class RealSaSSLRMTrainerV1:
             "normal_cosine":self.weights.mesh_normal,"depth_l1":self.weights.mesh_depth,
             "flexicubes_deformation":self.weights.flexicubes_deformation,
             "flexicubes_weight_l2":self.weights.flexicubes_weight_l2,
+            "signed_hole":self.weights.signed_hole,
             "observed_source_rgb_mse":self.weights.observed_source_rgb,
             "observed_source_alpha_mse":self.weights.observed_source_alpha,
         }

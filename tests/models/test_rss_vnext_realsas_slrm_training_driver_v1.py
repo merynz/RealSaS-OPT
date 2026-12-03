@@ -211,11 +211,21 @@ def test_stage3_source_camera_normal_depth_are_individually_bound_to_receipt():
         "stage3_visibility_convention":"SOURCE_3D_ZBUFFER_VISIBLE_ONLY",
         "stage3_semantic_role_schema_id":net.cfg.semantic_role_schema_id,
         "stage3_layer_keep_roles":list(roles[1:]),
+        "stage3_signed_hole_policy":"EQ14_DIRECTED_AXIS_EDGES_SIGN_TO_BINARY_SUM_V1",
+        "stage3_signed_hole_role_set_independently_qualified":True,
+        "stage3_signed_hole_source_evidence_sha256":"d"*64,
+        "stage3_signed_hole_grid_cells":[net.cfg.iris.extraction_training_resolution]*3,
     })
     good=_trainer(net,receipt)
     # Intentionally do not execute CUDA; _verify_receipt is the precise
     # launcher boundary, separately tested from actual mesh raster.
     good._verify_receipt(batch)
+    bad=dict(receipt,stage3_signed_hole_role_set_independently_qualified=False)
+    with pytest.raises(ValueError,match="SIGNED_HOLE_RECEIPT_HOLD"):
+        _trainer(net,bad)._verify_receipt(batch)
+    bad=dict(receipt,stage3_signed_hole_grid_cells=[5,5,5])
+    with pytest.raises(ValueError,match="SIGNED_HOLE_RECEIPT_HOLD"):
+        _trainer(net,bad)._verify_receipt(batch)
     corrupt=replace(batch,stage3_target_depth=batch.stage3_target_depth+.01)
     with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
         good._verify_receipt(corrupt)

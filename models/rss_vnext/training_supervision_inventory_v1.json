@@ -550,6 +550,21 @@
       "real_corpus_verified": false,
       "gpu_verified": false,
       "default_weight": 0.1
+    },
+    {
+      "id": "signed_hole",
+      "owner": "IRIS FlexiCubes signed field (existing fc_surface_bridge)",
+      "prediction": "witness.signed_field_grid [1,G]",
+      "objective": "Eq.14 interpreted directed crossing axis edge softplus sum, 1e-4; positive endpoints only",
+      "teacher_target": "model regularization prior; not a source inside/outside label",
+      "qualification_mask": "Stage3 independently verified CLOSED exact retained role set; complete dense XYZ lattice; never OPEN/UDF or compact sparse grid",
+      "trusted_receipt": "trusted_source_3d_render_registry; stage3_signed_hole_policy; stage3_signed_hole_role_set_independently_qualified; stage3_signed_hole_source_evidence_sha256; stage3_signed_hole_grid_cells; existing signed source and role-set bindings",
+      "preparation": "Factory independently establishes signed eligibility of the actual retained/peeled source role set (native incidence, boundary, orientation, sign and self-intersection evidence), pins evidence SHA and cell resolution; HOLD when unknown or OPEN. All-role Stage3 allowed only under the same signed proof. No student prediction or artificial closure as teacher.",
+      "preparation_route": "MODEL_REGULARIZATION",
+      "source_truth_status": "SOURCE_SIGNED_PROOF_REQUIRED",
+      "real_corpus_verified": false,
+      "gpu_verified": false,
+      "default_weight": 0.0001
     }
   ],
   "mira": [

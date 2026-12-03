@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
+import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from models.iris.vnext.scene_core_v1 import IRISVNextSceneCoreV1
@@ -28,6 +29,67 @@ from .semantic_geometry_prior import (
     RSSvNextSemanticRoleSchema,
     semantic_equivalent_signed_field,
 )
+
+
+SIGNED_HOLE_POLICY_V1 = "EQ14_DIRECTED_AXIS_EDGES_SIGN_TO_BINARY_SUM_V1"
+
+
+def signed_grid_shape_v1(xyz: Tensor) -> tuple[int, int, int]:
+    """Validate dense lexicographic XYZ lattice before using axis adjacency."""
+    if xyz.ndim != 3 or xyz.shape[0] != 1 or xyz.shape[2] != 3 or not bool(torch.isfinite(xyz).all()):
+        raise ValueError("REFERENCE_HOLE_GRID_DOMAIN")
+    axes = [torch.unique(xyz[0, :, axis], sorted=True) for axis in range(3)]
+    shape = tuple(len(a) for a in axes)
+    if min(shape) < 2 or shape[0] * shape[1] * shape[2] != xyz.shape[1]:
+        raise ValueError("REFERENCE_HOLE_DENSE_GRID_REQUIRED")
+    grid = xyz[0].reshape(*shape, 3)
+    for i, a in enumerate(axes):
+        view = [1, 1, 1]
+        view[i] = len(a)
+        if not torch.equal(grid[..., i], a.reshape(view).expand(shape)):
+            raise ValueError("REFERENCE_HOLE_GRID_ORDER")
+    return shape
+
+
+def signed_hole_loss_v1(field: Tensor, *, eligible: Tensor | None = None) -> Tensor:
+    """Eq.14 sum over directed edges, positive endpoint toward negative.
+
+    The published sign target -1 is converted to binary zero before BCE.
+    This yields softplus(f_positive), not BCE with an invalid -1 target.
+    Selection is nondifferentiable; gradients reach only positive endpoints.
+    Optional eligibility restricts both endpoints (product safety extension).
+    Never interpret the regularizer as evidence of native surface closure.
+    """
+    if (field.ndim != 4 or min(field.shape) < 1 or not field.is_floating_point()
+        or not bool(torch.isfinite(field).all())):
+        raise ValueError("REFERENCE_HOLE_FIELD_DOMAIN")
+    if eligible is not None and (eligible.shape != field.shape or eligible.dtype != torch.bool
+                                or eligible.device != field.device):
+        raise ValueError("REFERENCE_HOLE_ELIGIBILITY_DOMAIN")
+    total = field.float().sum() * 0.
+    for axis in (1, 2, 3):
+        lo = field.narrow(axis, 0, field.shape[axis] - 1)
+        hi = field.narrow(axis, 1, field.shape[axis] - 1)
+        a = (lo > 0) & (hi < 0)
+        b = (hi > 0) & (lo < 0)
+        if eligible is not None:
+            valid = eligible.narrow(axis, 0, field.shape[axis] - 1) & eligible.narrow(axis, 1, field.shape[axis] - 1)
+            a = a & valid
+            b = b & valid
+        total = total + F.softplus(lo[a].float()).sum() + F.softplus(hi[b].float()).sum()
+    return total
+
+
+def signed_surface_hole_regularizer_v1(witness, *, expected_cells: tuple[int,int,int]) -> Tensor:
+    """Regularize the actual dense signed extraction field, never an OPEN UDF."""
+    if witness.source_policy != "SIGNED_HYPOTHESIS_ONLY" or witness.sparse_product_resolution is not None:
+        raise ValueError("RSS_VNEXT_FC_HOLE_DENSE_SIGNED_FIELD_REQUIRED")
+    shape = signed_grid_shape_v1(witness.sample_grid_xyz)
+    if shape != tuple(n+1 for n in expected_cells):
+        raise ValueError("RSS_VNEXT_FC_HOLE_GRID_RESOLUTION_DRIFT")
+    if witness.signed_field_grid.shape != witness.sample_grid_xyz.shape[:2]:
+        raise ValueError("RSS_VNEXT_FC_HOLE_FIELD_ADDRESS_DRIFT")
+    return signed_hole_loss_v1(witness.signed_field_grid.reshape(1,*shape))
 
 
 @dataclass

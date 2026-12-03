@@ -297,6 +297,10 @@ def _real_stage3_source_case():
         "stage3_visibility_convention":"SOURCE_3D_ZBUFFER_VISIBLE_ONLY",
         "stage3_semantic_role_schema_id":net.cfg.semantic_role_schema_id,
         "stage3_layer_keep_roles":list(roles[1:]),
+        "stage3_signed_hole_policy":"EQ14_DIRECTED_AXIS_EDGES_SIGN_TO_BINARY_SUM_V1",
+        "stage3_signed_hole_role_set_independently_qualified":True,
+        "stage3_signed_hole_source_evidence_sha256":"d"*64,
+        "stage3_signed_hole_grid_cells":[net.cfg.iris.extraction_training_resolution]*3,
     })
     class SyntheticWitnessBridge(nn.Module):
         def __init__(self):
@@ -310,13 +314,16 @@ def _real_stage3_source_case():
                 [[[-.35,-.35,0.],[.35,-.35,0.],[0.,.35,0.]]],
                 requires_grad=True,device=scene_triplanes.device,
             )
+            axis=torch.linspace(-1,1,net.cfg.iris.extraction_training_resolution+1,device=scene_triplanes.device)
+            grid=torch.cartesian_prod(axis,axis,axis)[None]
+            field=grid[...,0]+.1+scene_triplanes.mean()*.01
             return RSSvNextFlexiCubesSurfaceEvidence(
                 xyz=xyz,faces=torch.tensor([[0,1,2]],dtype=torch.long),
                 local_features=torch.zeros((1,3,4)),
                 presentation_role_logits=torch.zeros((1,3,k)),
                 regularizer=xyz.square().mean(),
-                sample_grid_xyz=torch.zeros((1,8,3)),
-                signed_field_grid=torch.tensor([[-1.,1.,-1.,1.,-1.,1.,-1.,1.]]),
+                sample_grid_xyz=grid,
+                signed_field_grid=field,
                 cube_parameters=torch.zeros((1,21)),
                 source_policy=field_policy,
                 layer_name=layer.name,
@@ -339,6 +346,7 @@ def test_stage3_preserves_two_real_views_using_full_role_mesh_raster_not_nerf():
         "without_secondary","original_source_all_visible_roles",
     ]
     assert torch.isfinite(outputs["total"])
+    assert outputs["signed_hole"].requires_grad and float(outputs["signed_hole"])>0
     assert float(outputs["observed_source_rgb_mse"])>0
     assert float(outputs["observed_source_alpha_mse"])>0
     outputs["total"].backward()

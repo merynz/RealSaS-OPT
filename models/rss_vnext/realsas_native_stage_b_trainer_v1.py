@@ -16,17 +16,18 @@ import torch.nn.functional as F
 
 from .realsas_native_stage_b_reference_v1 import (
     NativeStageBReferenceV1, pack_reference, qualify_native_stage_b_bank_v1,
-    STAGE, _sha, _file_sha, digest_json,
+    STAGE, _sha, _file_sha, digest_json, stage_b_reference_hw_v1, CANONICAL_INPUT_POLICY,
 )
 
 SCHEMA="BUSTED.NativeStageBOptimizer.v1"
 TASK_SCHEMA="BUSTED.NativeStageBTask.v1"
-POLICY="ERA3D_ANCESTOR_MIN_SNR5_WHOLE_ACTOR_CFG_DROPOUT_SHARED_TIMESTEP_REFERENCE_LEVELS_V1"
+POLICY="ERA3D_ANCESTOR_MIN_SNR5_WHOLE_ACTOR_CFG_DROPOUT_SHARED_TIMESTEP_REFERENCE_CROP_V2"
 
 
 @dataclass(frozen=True)
 class NativeStageBBatchV1:
     key:str
+    canonical_front_rgb:Tensor
     canonical_rgb:Tensor
     rgb:Tensor
     normal_encoded_rgb:Tensor
@@ -149,7 +150,8 @@ class NativeStageBOptimizerV1:
         self.identity=dict(schema=SCHEMA,stage=STAGE,policy=POLICY,plan=asdict(plan),
               registry_sha256=digest_json(self.registry),manifest_sha256=self.manifest,
               ancestor_sha256=model.ancestor_sha256,scheduler=dict(s),
-              optimizer="ADAMW_FP16_EMA",lr=5e-5,optimizer_binding=self.optimizer_binding)
+              optimizer="ADAMW_FP16_EMA",lr=5e-5,optimizer_binding=self.optimizer_binding,
+              canonical_input_policy=CANONICAL_INPUT_POLICY)
         self.objective_policy_sha256=digest_json(self.identity)
         self.level_steps=[0,0,0]
 
@@ -172,10 +174,10 @@ class NativeStageBOptimizerV1:
         res=self.plan.resolution(self.step)
         levels=[]
         for b in batches:
-            if type(b) is not NativeStageBBatchV1 or max(b.canonical_rgb.shape[-2:])!=res:
+            if type(b) is not NativeStageBBatchV1 or tuple(b.canonical_rgb.shape[-2:])!=stage_b_reference_hw_v1(res):
                 raise ValueError("NATIVE_B_CURRICULUM_RESOLUTION")
             qualify_native_stage_b_bank_v1(registry=self.registry,key=b.key,
-                **{k:getattr(b,k) for k in ("canonical_rgb","rgb","normal_encoded_rgb","alpha","valid","target_cameras")})
+                **{k:getattr(b,k) for k in ("canonical_front_rgb","canonical_rgb","rgb","normal_encoded_rgb","alpha","valid","target_cameras")})
             row=self.registry[b.key]
             if row.get("dataset_manifest_sha256")!=self.manifest or row.get("split")!="TRAIN":
                 raise ValueError("NATIVE_B_SOURCE_SPLIT")
@@ -270,6 +272,7 @@ def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256):
     if (d.get("schema")!=TASK_SCHEMA or identity.get("schema")!=SCHEMA
         or identity.get("ancestor_sha256")!=model.ancestor_sha256
         or identity.get("manifest_sha256")!=manifest_sha256 or identity.get("policy")!=POLICY
+        or identity.get("canonical_input_policy")!=CANONICAL_INPUT_POLICY
         or type(d.get("trained_steps")) is not int or d["trained_steps"]<3
         or d["trained_steps"]!=sum(identity["plan"]["steps"])
         or type(d.get("level_steps")) is not list or len(d["level_steps"])!=3

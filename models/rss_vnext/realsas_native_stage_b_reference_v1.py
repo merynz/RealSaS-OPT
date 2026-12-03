@@ -27,6 +27,60 @@ from .realsas_stageab_source_court_v2 import (
 STAGE = "B_NATIVE_UNCLIP_SIX_VIEW_V1"
 SCHEMA = "BUSTED.NativeStageBSource.v1"
 VIEWS = ("front", "front_right", "right", "back", "left", "front_left")
+CANONICAL_INPUT_POLICY = "STDGEN_HEIGHT_FIT_WHITE_SQUARE_BILINEAR_CENTER_CROP_V1"
+SQUARE_BANK_POLICY = "STDGEN_ROUND_UINT8_WHITE_SQUARE_LANCZOS_1024_V1"
+
+def stage_b_reference_hw_v1(resolution):
+    # Released inference is 1024x576. Lower curriculum aspect ratio is
+    # our explicit candidate, not a recovered private training recipe.
+    if type(resolution) is not int or resolution not in (512,768,1024):
+        raise ValueError("NATIVE_STAGE_B_REFERENCE_RESOLUTION")
+    return resolution, resolution*9//16
+
+def _pil_rgb(x, *, rounded):
+    from PIL import Image
+    q=x.detach().cpu().float()*255
+    if rounded:q=q+.5
+    return Image.fromarray(q.clamp(0,255).to(torch.uint8).permute(1,2,0).numpy(),"RGB")
+
+def _rgb_tensor(image,like):
+    import numpy as np
+    return torch.from_numpy(np.array(image,copy=True)).permute(2,0,1).to(device=like.device,dtype=torch.float32)/255.
+
+def stage_b_input_from_canonical_v1(rgb,*,resolution=1024):
+    """Released infer_multiview.py RGB8 height-fit, white square and crop."""
+    from PIL import Image
+    h,w=stage_b_reference_hw_v1(resolution)
+    if (not isinstance(rgb,Tensor) or rgb.ndim!=4 or rgb.shape[:2]!=(1,3)
+        or min(rgb.shape[-2:])<1 or not rgb.is_floating_point()
+        or not bool(torch.isfinite(rgb).all()) or not bool(((rgb>=0)&(rgb<=1)).all())):
+        raise ValueError("NATIVE_STAGE_B_CANONICAL_FRONT_DOMAIN")
+    im=_pil_rgb(rgb[0],rounded=False)
+    iw,ih=im.size
+    nw=int(iw/ih*1024)
+    if nw<1:
+        raise ValueError("NATIVE_STAGE_B_EMPTY_CANONICAL")
+    canvas=Image.new("RGB",(1024,1024),"white")
+    canvas.paste(im.resize((nw,1024)),((1024-nw)//2,0))
+    canvas=canvas.resize((h,h),Image.Resampling.BILINEAR)
+    left=round((h-w)/2)
+    return _rgb_tensor(canvas.crop((left,0,left+w,h)),rgb)[None]
+
+def restore_square_view_bank_v1(rgb):
+    """Released normal/color save path; same ordering, not alpha or camera truth."""
+    from PIL import Image
+    if (not isinstance(rgb,Tensor) or rgb.ndim!=5 or rgb.shape[:3]!=(1,6,3)
+        or min(rgb.shape[-2:])<1 or not rgb.is_floating_point()
+        or not bool(torch.isfinite(rgb).all()) or not bool(((rgb>=0)&(rgb<=1)).all())):
+        raise ValueError("NATIVE_STAGE_B_SQUARE_BANK_DOMAIN")
+    out=[]
+    for x in rgb[0]:
+        im=_pil_rgb(x,rounded=True)
+        w,h=im.size;side=max(w,h)
+        square=Image.new("RGB",(side,side),"white")
+        square.paste(im,((side-w)//2,(side-h)//2))
+        out.append(_rgb_tensor(square.resize((1024,1024),Image.Resampling.LANCZOS),rgb))
+    return torch.stack(out)[None]
 REFERENCE_COMMIT = "f1b0c822689dc2539c774bb73090a67c66e2e766"
 NATIVE_FILES = {
     "multiview/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
@@ -210,26 +264,29 @@ class NativeStageBReferenceV1:
 
     @torch.no_grad()
     def sample_reference(self, canonical_rgb, *, generator):
-        """Diagnostic reference run, NOT trained decomposed task inference.
+        """Consume the full canonical front; return six square views per level.
 
-        Uses the upstream native sampler itself: noise-image conditioning,
-        one-hot semantic labels, CFG3, DDIM40/eta1 and same initial noise.
-        No inferred alpha or source truth is returned.
+        Known released input/output image operators now live in the existing
+        native sampler owner. Caller must separately bind trained task weights.
+        No inferred alpha, source camera or source truth is returned.
         """
-        images, prompts = pack_reference(canonical_rgb, *self.prompts)
+        cropped=stage_b_input_from_canonical_v1(canonical_rgb,resolution=1024)
+        images, prompts = pack_reference(cropped, *self.prompts)
         h, w = images.shape[-2:]
         device = self.pipeline._execution_device
         outputs = self.pipeline(images.to(device, dtype=torch.float16), None,
             prompt_embeds=prompts.to(device), generator=generator,
             guidance_scale=3.0, output_type="pt", num_images_per_prompt=1,
             height=h, width=w, num_inference_steps=40, eta=1.0, num_levels=3)
-        return unpack_reference_levels(outputs, batch_size=canonical_rgb.shape[0], height=h, width=w)
+        levels=unpack_reference_levels(outputs,batch_size=canonical_rgb.shape[0],height=h,width=w)
+        return tuple(tuple(restore_square_view_bank_v1(x) for x in pair) for pair in levels)
 
 
 # Native Factory data no longer requires SDXL time_ids/Plucker/model embeddings.
 NATIVE_SHARED_FIELDS = ACTOR_FIELDS + (
     "factory_actor_truth_sha256", "dataset_manifest_sha256",
     "canonical_pose_program_sha256", "canonical_pose_state_sha256", "native_rig_binding_sha256",
+    "canonical_front_rgb_sha256",
     "canonical_rgb_sha256", "target_cameras_sha256",
     "factory_base_render_recipe_sha256", "native_image_preprocess_sha256",
 )
@@ -241,7 +298,7 @@ def native_bank_digest(rows):
         {k: v for k, v in row.items() if k != "factory_layer_bank_sha256"} for row in rows]))
 
 
-def qualify_native_stage_b_bank_v1(*, registry, key, canonical_rgb, rgb,
+def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canonical_rgb, rgb,
                                    normal_encoded_rgb, alpha, valid, target_cameras):
     """Bind real native source render bytes before using a teacher.
     The independent registry remains the authority, not this checker.
@@ -249,6 +306,11 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_rgb, rgb,
     if canonical_rgb.ndim != 4 or canonical_rgb.shape[:2] != (1, 3):
         raise ValueError("NATIVE_STAGE_B_SINGLE_ACTOR_RECEIPT")
     h, w = canonical_rgb.shape[-2:]
+    if (h,w)!=stage_b_reference_hw_v1(h):
+        raise ValueError("NATIVE_STAGE_B_REFERENCE_CROP_SHAPE")
+    derived=stage_b_input_from_canonical_v1(canonical_front_rgb,resolution=h)
+    if canonical_rgb.dtype!=derived.dtype or canonical_rgb.device!=derived.device or not torch.equal(canonical_rgb,derived):
+        raise ValueError("NATIVE_STAGE_B_CANONICAL_CROP_REPLAY_DRIFT")
     if (rgb.shape != (1, 6, 3, h, w) or normal_encoded_rgb.shape != rgb.shape
         or alpha.shape != (1, 6, 1, h, w) or valid.shape != alpha.shape
         or not torch.all(valid == 1) or target_cameras.shape[:2] != (1, 6)):
@@ -271,6 +333,8 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_rgb, rgb,
             or member.get("split") != row.get("split")
             or member.get("canonical_reference_count") != 1
             or member.get("canonical_reference_is_full_front") is not True
+            or member.get("canonical_input_policy")!=CANONICAL_INPUT_POLICY
+            or tuple(member.get("canonical_crop_hw",()))!=(h,w)
             or member.get("canonical_pose_kind")!="A_POSE"
             or member.get("canonical_pose_independently_replayed") is not True
             or member.get("reference_profile_not_product_slr") is not True
@@ -286,7 +350,7 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_rgb, rgb,
     expected = native_bank_digest(members)
     if any(m.get("factory_layer_bank_sha256") != expected for m in members):
         raise ValueError("NATIVE_STAGE_B_BANK_DIGEST_DRIFT")
-    tensors = dict(canonical_rgb=canonical_rgb, rgb=rgb, normal_encoded_rgb=normal_encoded_rgb,
+    tensors = dict(canonical_front_rgb=canonical_front_rgb,canonical_rgb=canonical_rgb, rgb=rgb, normal_encoded_rgb=normal_encoded_rgb,
                    alpha=alpha, valid=valid, target_cameras=target_cameras)
     if any(row.get(k + "_sha256") != source_tensor_bytes_sha256_v2(v) for k, v in tensors.items()):
         raise ValueError("NATIVE_STAGE_B_SOURCE_TENSOR_DRIFT")

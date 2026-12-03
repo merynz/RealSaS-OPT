@@ -6,6 +6,7 @@ from models.rss_vnext.realsas_native_stage_b_reference_v1 import (
     pack_reference, unpack_reference_levels, validate_native_config,
     native_bank_digest, qualify_native_stage_b_bank_v1, NativeStageBPinV1,
     NATIVE_SHARED_FIELDS, NATIVE_LEVEL_FIELDS, VIEWS, SCHEMA, STAGE,
+    stage_b_input_from_canonical_v1,restore_square_view_bank_v1,CANONICAL_INPUT_POLICY,
 )
 from models.rss_vnext.factory_reference_layer_bank_v1 import (
     SCHEMA as FACTORY_SCHEMA, actor_truth_digest, semantic_policy_digest,
@@ -57,11 +58,13 @@ def fixture_bank():
     policy = dict(schema_id="reference", roles=["hair", "face", "body", "cloth"],
                   keep_roles=[["hair", "face", "body", "cloth"],
                               ["face", "body", "cloth"], ["face", "body"]])
-    tensors = dict(canonical_rgb=torch.ones(1, 3, 8, 8),
-                   rgb=torch.full((1, 6, 3, 8, 8), .7),
-                   normal_encoded_rgb=torch.full((1, 6, 3, 8, 8), .5),
-                   alpha=torch.ones(1, 6, 1, 8, 8),
-                   valid=torch.ones(1, 6, 1, 8, 8),
+    front=torch.ones(1,3,8,8)
+    h,w=512,288
+    tensors = dict(canonical_front_rgb=front,canonical_rgb=stage_b_input_from_canonical_v1(front,resolution=h),
+                   rgb=torch.full((1, 6, 3, h, w), .7),
+                   normal_encoded_rgb=torch.full((1, 6, 3, h, w), .5),
+                   alpha=torch.ones(1, 6, 1, h, w),
+                   valid=torch.ones(1, 6, 1, h, w),
                    target_cameras=torch.zeros(1, 6, 13))
     keys = ["all", "no_hair", "body"]
     rows = []
@@ -76,6 +79,7 @@ def fixture_bank():
                    semantic_level=level, source_render_qualification_key=key,
                    factory_layer_bank_member_keys=keys, canonical_reference_count=1,
                    canonical_reference_is_full_front=True, view_order=VIEWS,
+                   canonical_input_policy=CANONICAL_INPUT_POLICY,canonical_crop_hw=[h,w],
                    canonical_pose_kind="A_POSE",canonical_pose_independently_replayed=True,
                    reference_profile_not_product_slr=True,
                    source_geometry_inventory_independently_reviewed=True,
@@ -119,3 +123,29 @@ def test_reference_layer_bank_rejects_mixed_train_validation_even_if_resealed():
         row["factory_layer_bank_sha256"]=digest
     with pytest.raises(ValueError,match="BANK_AUTHORITY_DRIFT"):
         qualify_native_stage_b_bank_v1(registry=registry,key="all",**tensors)
+
+
+def test_native_stage_b_canonical_crop_and_square_restore_are_explicit():
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import stage_b_reference_hw_v1
+    assert [stage_b_reference_hw_v1(r) for r in (512,768,1024)]==[(512,288),(768,432),(1024,576)]
+    x=torch.zeros(1,3,16,4)
+    cropped=stage_b_input_from_canonical_v1(x)
+    assert cropped.shape==(1,3,1024,576)
+    assert torch.all(cropped[...,0]==1)
+    assert torch.all(cropped[...,288]==0)
+    bank=restore_square_view_bank_v1(torch.zeros(1,6,3,16,8))
+    assert bank.shape==(1,6,3,1024,1024)
+    assert torch.all(bank[...,0]==1) and torch.all(bank[...,512]==0)
+    with pytest.raises(ValueError,match="CANONICAL_FRONT_DOMAIN"):
+        stage_b_input_from_canonical_v1(x+2)
+
+
+def test_native_stage_b_source_crop_rejects_self_consistent_changed_crop():
+    registry,tensors=fixture_bank()
+    wrong=tensors["canonical_rgb"]*.9
+    for row in registry.values():
+        row["canonical_rgb_sha256"]=source_tensor_bytes_sha256_v2(wrong)
+    digest=native_bank_digest(list(registry.values()))
+    for row in registry.values():row["factory_layer_bank_sha256"]=digest
+    with pytest.raises(ValueError,match="CANONICAL_CROP_REPLAY_DRIFT"):
+        qualify_native_stage_b_bank_v1(registry=registry,key="all",**{**tensors,"canonical_rgb":wrong})

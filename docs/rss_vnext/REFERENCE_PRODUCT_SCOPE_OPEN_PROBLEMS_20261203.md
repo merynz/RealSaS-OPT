@@ -50,6 +50,10 @@ Scope clarified by product owner: record **our differences from the reference**,
 - Regression and dependency breakages found during replacement are fixed, not moved to the research backlog. Full latest-head CI and admission per repository policy before each merge. Merge independent units into main.
 - Actual corpus preparation, GPU training quality, rights/dependency release and research problem resolution are separate gates: no fictitious PASS, no automatic Factory freeze. Keep open risks visible. Reference baseline cannot silently become product-wide role/pose/geometry policy.
 
+### R7a — image framing at A/B boundary (implementation increment)
+
+Released StdGEN infer_multiview.py height-fits the RGB8 canonical front to a white 1024 square, then bilinear resize and centered 1024x576 crop. It rounds output pixels and pads/resizes six views to 1024 square with LANCZOS. These operators are now in the native B sampler owner. Factory must retain the full independent canonical render and exact crop replay. Our 512x288 and 768x432 training crops preserve the released 9:16 aspect as an explicit candidate; private training dimensions are unknown. Fixed portrait crop can truncate wide wings, equipment and nonstandard body proportions. Compare complete native projected component bounds, visibility/appearance and resulting generation before approving a product-wide framing policy. Do not silently stretch/crop source truth or infer alpha. Camera-order/world-normal conjugacy and release bundle remain open.
+
 ## Factory implications
 
 - Stage A reference curriculum uses one source RGBA and one independently rendered canonical RGBA, same rig and actor. Pose state hashes, canonical program hash, native rig binding, replay proof, nonidentity-vs-identity relation and exact image/validity hashes must be independently provided. Require actual nonidentity pose updates at each reference resolution; this is a minimum coverage check, not proof of generalization.

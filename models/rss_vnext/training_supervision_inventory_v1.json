@@ -668,7 +668,7 @@
       "teacher_target": "multiview_target_rgb_sha256[6] + multiview_target_normal_sha256[6]",
       "qualification_mask": "multiview_target_alpha masks (same camera pairing RGB/normal)",
       "trusted_receipt": "BUSTED.NativeStageBSource.v1 and exact same-actor reference layer bank; independent canonical pose/rig/camera/face selection proofs",
-      "preparation": "One independently rendered canonical front RGB; six orthographic RGB/normal/alpha/depth source renders per reference level. Three levels are a reference comparison profile, NOT BUSTED's product SLR cardinality. Pose program/state, rig identity and dataset split must agree across all levels. Only TRAIN banks may enter the optimizer.",
+      "preparation": "One independently rendered canonical front RGB; six orthographic RGB/normal/alpha/depth source renders per reference level. Three levels are a reference comparison profile, NOT BUSTED's product SLR cardinality. Pose program/state, rig identity and dataset split must agree across all levels. Only TRAIN banks may enter the optimizer. Bind full independently rendered canonical_front_rgb and exact replay of RGB8 height-fit / white square / bilinear center crop; curriculum crop shapes 512x288, 768x432, 1024x576 (lower-stage aspect candidate). Native inference restores square 1024 RGB/normal banks with reference round-to-RGB8 and LANCZOS. Do not infer alpha or source cameras.",
       "preparation_route": "SOURCE_RENDER",
       "source_truth_status": "RENDER_SIX_VIEWS_REQUIRED",
       "real_corpus_verified": false,

@@ -58,17 +58,19 @@ def measure_foundry_component_field_v1(witness,*,trusted_complete_inventory_rece
         independently_complete_inventory=True,
         source_rights_independently_verified=True,
         canonical_frame="RSS_CANONICAL_NORMALIZED_MINUS_ONE_TO_ONE",
-        source_geometry_independently_verified=True)
+        source_geometry_independently_verified=True,
+        **witness.incidence_receipt_fields())
     if not isinstance(r,dict) or any(r.get(k)!=v for k,v in expected.items()):
         raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_INDEPENDENT_INVENTORY_REQUIRED")
     if (not 1<=len(ids)<=32 or bool((witness.vertices.abs()>1.+1.e-6).any())):
         raise ValueError("RSS_VNEXT_FOUNDRY_COMPONENT_CAPACITY_OR_FRAME")
     rng=np.random.default_rng(seed)
     v=witness.vertices.numpy()
+    incidence_faces=witness.incidence_faces()
     meshes=[];kinds=[]
     query_parts=[rng.uniform(-1,1,size=(512,3))]
     for cid in ids.tolist():
-        f=witness.faces[witness.face_component_ids==cid]
+        f=incidence_faces[witness.face_component_ids==cid]
         border=exact_open_boundary_edges_v1(f)
         used,inverse=torch.unique(f.flatten(),sorted=True,return_inverse=True)
         mesh=trimesh.Trimesh(vertices=v[used.numpy()].astype(np.float64),
@@ -153,7 +155,8 @@ def measure_foundry_component_field_v1(witness,*,trusted_complete_inventory_rece
         measurement_schema=MEASUREMENT_SCHEMA,measurement_seed=seed,
         native_face_witness_sha256=witness.receipt_sha256(),
         distance_backend="TRIMESH_CLOSEST_TRIANGLE_AND_CLOSED_CONTAINS",
-        trimesh_version=trimesh.__version__)
+        trimesh_version=trimesh.__version__,
+        **witness.incidence_receipt_fields())
     for name,value in vars(teacher).items():
         if isinstance(value,torch.Tensor):
             row[name+"_sha256"]=tensor_sha256_v1(value)

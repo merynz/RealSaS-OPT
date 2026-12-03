@@ -211,11 +211,21 @@ def test_stage3_source_camera_normal_depth_are_individually_bound_to_receipt():
         "stage3_visibility_convention":"SOURCE_3D_ZBUFFER_VISIBLE_ONLY",
         "stage3_semantic_role_schema_id":net.cfg.semantic_role_schema_id,
         "stage3_layer_keep_roles":list(roles[1:]),
+        "stage3_signed_hole_policy":"EQ14_DIRECTED_AXIS_EDGES_SIGN_TO_BINARY_SUM_V1",
+        "stage3_signed_hole_role_set_independently_qualified":True,
+        "stage3_signed_hole_source_evidence_sha256":"d"*64,
+        "stage3_signed_hole_grid_cells":[net.cfg.iris.extraction_training_resolution]*3,
     })
     good=_trainer(net,receipt)
     # Intentionally do not execute CUDA; _verify_receipt is the precise
     # launcher boundary, separately tested from actual mesh raster.
     good._verify_receipt(batch)
+    bad=dict(receipt,stage3_signed_hole_role_set_independently_qualified=False)
+    with pytest.raises(ValueError,match="SIGNED_HOLE_RECEIPT_HOLD"):
+        _trainer(net,bad)._verify_receipt(batch)
+    bad=dict(receipt,stage3_signed_hole_grid_cells=[5,5,5])
+    with pytest.raises(ValueError,match="SIGNED_HOLE_RECEIPT_HOLD"):
+        _trainer(net,bad)._verify_receipt(batch)
     corrupt=replace(batch,stage3_target_depth=batch.stage3_target_depth+.01)
     with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
         good._verify_receipt(corrupt)
@@ -400,3 +410,18 @@ def test_slrm_mesh_only_stage3_allowed_but_ray_stage_requires_real_ray_objective
     )
     with pytest.raises(ValueError,match="MESH_STAGE_SUPERVISION_REQUIRED"):
         no_mesh.objective(batch)
+
+
+def test_reference_loss_defaults_and_explicit_factory_layout_gate():
+    from dataclasses import replace
+    w=RealSaSSLRMTrainingLossWeightsV1()
+    assert (w.lpips,w.mesh_normal,w.mesh_depth,w.flexicubes_deformation,w.flexicubes_weight_l2)==(2.,.2,.5,.5,.1)
+    net,batch,receipt=_batch(STAGE_1,6)
+    trainer=RealSaSSLRMTrainerV1(net,torch.optim.AdamW(net.parameters()),
+        dataset_manifest_sha256="f"*64, trusted_source_3d_render_registry={"admitted":receipt},
+        lpips_loss_fn=lambda a,b:(a-b).square().mean())
+    with pytest.raises(ValueError,match="EXPLICIT_LPIPS_IMAGE_LAYOUT_REQUIRED"):
+        trainer.objective(batch)
+    layout=(1,batch.source_3d_render_target.rgb_white.shape[1])
+    with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):
+        trainer.objective(replace(batch,lpips_image_hw=layout))

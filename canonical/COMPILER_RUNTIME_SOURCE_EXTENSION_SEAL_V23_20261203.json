@@ -1,0 +1,109 @@
+{
+  "schema": "realsas.compiler_runtime_source_extension_seal.v23",
+  "sealed_on": "2026-12-03",
+  "prior_extension": {
+    "path": "canonical/COMPILER_RUNTIME_SOURCE_EXTENSION_SEAL_V22_20261125.json",
+    "git_blob_sha1": "787b0304c107e414ec096bdb1e1482f994fad371",
+    "role": "IMMUTABLE_PRIOR_EXTENSION_PROVENANCE"
+  },
+  "authority": {
+    "extension_scope": "RECONCILE_EXISTING_MAIN_NATIVE_RUNTIME_SOURCE_INVENTORY",
+    "historical_base_seal_mutated": false,
+    "prior_extension_mutated": false,
+    "product_pass_claimed": false,
+    "scientific_pass_claimed": false,
+    "runtime_role": "subordinate_deployment_consumer",
+    "subtree_closure": "ALL_REPOSITORY_BLOBS_UNDER_RUNTIME_REALSAS_CPP_AT_SEAL_TIME",
+    "source_main_commit_sha1": "c0d52dfc4149a3dab97f89c37cd11ba8d805666e",
+    "scope_note": "Existing main runtime bytes only; no code changes, behavioral or deployment approval. Reconstructed prior chain and compared exact Git blob identities and sizes."
+  },
+  "replacements": [
+    {
+      "path": "runtime/realsas_cpp/CMakeLists.txt",
+      "size_bytes": 7944,
+      "git_blob_sha1": "b430a41328655b7b16d25e420aa8fe17ddb9c504",
+      "reason": "Record changed bytes already tracked on main; not a new runtime implementation."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp",
+      "size_bytes": 82472,
+      "git_blob_sha1": "0d77c377a2450066d73997136bfd5122e65c402c",
+      "reason": "Record changed bytes already tracked on main; not a new runtime implementation."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp",
+      "size_bytes": 40724,
+      "git_blob_sha1": "b1efc0e6e5e83a1abea9b7f3a456ca7428f0829b",
+      "reason": "Record changed bytes already tracked on main; not a new runtime implementation."
+    }
+  ],
+  "additions": [
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp",
+      "size_bytes": 12185,
+      "git_blob_sha1": "caacabf1b55244353b18da2d80f469715673e208",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_gpu_exterior_ink_shader_v1.hpp",
+      "size_bytes": 2842,
+      "git_blob_sha1": "b97032cc82aa5397d7dd87bcf3ce1f1b4a1fbda8",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_gpu_presentation_shader_v1.hpp",
+      "size_bytes": 9634,
+      "git_blob_sha1": "91e71a728d58d4e3744e5187dfef5acdccacc6f6",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_gpu_presentation_v1.hpp",
+      "size_bytes": 25047,
+      "git_blob_sha1": "426423ecc750d896186caa4b0df2e7b48bd43089",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_gpu_texel_storage_v1.hpp",
+      "size_bytes": 6221,
+      "git_blob_sha1": "32c487d29adb9a96e48d4ed13505c6985fef012e",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_illustration_presentation_v1.hpp",
+      "size_bytes": 4586,
+      "git_blob_sha1": "8f115e4031d0ad9e945621faf5f1e3906e647eba",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_texture_archive_codec_v1.hpp",
+      "size_bytes": 5475,
+      "git_blob_sha1": "206d661a376629300783e9f06b7b4cf4869db455",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_xpbd_closest_triangle_v1.inc",
+      "size_bytes": 1917,
+      "git_blob_sha1": "3888aa69a63bc63d320b6e5331d8ae24c0ed913c",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp",
+      "size_bytes": 9230,
+      "git_blob_sha1": "79cecf2cc3de7c582347f688dc5f6e3548e141e6",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_xpbd_snapshot_bvh_v1.inc",
+      "size_bytes": 5008,
+      "git_blob_sha1": "7db8746101ed27fd8c874aeb8e923d5b2d877c7a",
+      "reason": "Record existing main browser/GPU presentation or XPBD consumer bytes missing from V22; no behavioral qualification implied."
+    }
+  ],
+  "closure": {
+    "runtime_realsas_cpp_blob_count": 44,
+    "replacement_count": 3,
+    "addition_count": 10,
+    "resulting_sealed_blob_count": 44,
+    "unsealed_repository_blob_count_under_subtree": 0
+  }
+}

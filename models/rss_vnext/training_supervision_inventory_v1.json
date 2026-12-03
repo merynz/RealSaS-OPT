@@ -439,7 +439,7 @@
       "teacher_target": "source_3d_render_target.role_indices",
       "qualification_mask": "qualified_role_mask",
       "trusted_receipt": "trusted_source_3d_render_registry",
-      "preparation": "Source semantic 3D face labels with inside-out peeled layers, not generated segmentation",
+      "preparation": "Source semantic 3D face labels with inside-out peeled layers, not generated segmentation. Exact four-way reference schema uses class weights [1.255,1.758,0.913,0.650]; other schemas require explicitly qualified weights or unweighted loss. Class weights are model policy, not teacher labels.",
       "preparation_route": "SOURCE_RENDER",
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
@@ -452,14 +452,14 @@
       "prediction": "joint_rgb_white",
       "objective": "lpips",
       "teacher_target": "source_3d_render_target.rgb_white",
-      "qualification_mask": "qualified_rgb_mask and admitted paired pixels",
+      "qualification_mask": "qualified_rgb_mask; unknown pixels identically neutral in both LPIPS inputs; entirely unknown views excluded",
       "trusted_receipt": "trusted_source_3d_render_registry",
-      "preparation": "Source renderer photometric raster plus matching perceptual readout; Stage1/2",
+      "preparation": "Preserve exact source render and per-pixel validity. For Stage1/2 LPIPS record lpips_image_hw [H,W] and lpips_image_layout VIEW_MAJOR_ROW_MAJOR_V1 in trusted receipt; Stage3 uses existing source camera and H/W. Re-materialize flattened raster order if unproven; never infer layout from ray count.",
       "preparation_route": "SOURCE_RENDER",
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 2
     },
     {
       "id": "mesh_normal",
@@ -474,7 +474,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.2
     },
     {
       "id": "mesh_depth",
@@ -489,7 +489,7 @@
       "source_truth_status": "RENDER_TRUTH_NOT_MATERIALIZED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.5
     },
     {
       "id": "flexicubes_deformation",
@@ -504,7 +504,7 @@
       "source_truth_status": "SOURCE_SIGNED_PROOF_REQUIRED",
       "real_corpus_verified": false,
       "gpu_verified": false,
-      "default_weight": 1
+      "default_weight": 0.5
     },
     {
       "id": "observed_source_rgb",
@@ -535,6 +535,36 @@
       "real_corpus_verified": false,
       "gpu_verified": false,
       "default_weight": 0
+    },
+    {
+      "id": "flexicubes_weight_l2",
+      "owner": "IRIS FlexiCubes cube weight decoder",
+      "prediction": "raw cube parameters",
+      "objective": "mean squared raw cube weights",
+      "teacher_target": "zero regularization prior, not source labels",
+      "qualification_mask": "qualified Stage3 signed surface witness",
+      "trusted_receipt": "trusted_source_3d_render_registry",
+      "preparation": "Use live predicted cube weights from the same H; no native source pseudo weights",
+      "preparation_route": "MODEL_REGULARIZATION",
+      "source_truth_status": "NO_SOURCE_LABEL_REQUIRED",
+      "real_corpus_verified": false,
+      "gpu_verified": false,
+      "default_weight": 0.1
+    },
+    {
+      "id": "signed_hole",
+      "owner": "IRIS FlexiCubes signed field (existing fc_surface_bridge)",
+      "prediction": "witness.signed_field_grid [1,G]",
+      "objective": "Eq.14 interpreted directed crossing axis edge softplus sum, 1e-4; positive endpoints only",
+      "teacher_target": "model regularization prior; not a source inside/outside label",
+      "qualification_mask": "Stage3 independently verified CLOSED exact retained role set; complete dense XYZ lattice; never OPEN/UDF or compact sparse grid",
+      "trusted_receipt": "trusted_source_3d_render_registry; stage3_signed_hole_policy; stage3_signed_hole_role_set_independently_qualified; stage3_signed_hole_source_evidence_sha256; stage3_signed_hole_grid_cells; existing signed source and role-set bindings",
+      "preparation": "Factory independently establishes signed eligibility of the actual retained/peeled source role set (native incidence, boundary, orientation, sign and self-intersection evidence), pins evidence SHA and cell resolution; HOLD when unknown or OPEN. All-role Stage3 allowed only under the same signed proof. No student prediction or artificial closure as teacher.",
+      "preparation_route": "MODEL_REGULARIZATION",
+      "source_truth_status": "SOURCE_SIGNED_PROOF_REQUIRED",
+      "real_corpus_verified": false,
+      "gpu_verified": false,
+      "default_weight": 0.0001
     }
   ],
   "mira": [
@@ -809,14 +839,29 @@
       "output": "Shared scene triplane features (single persistent H(x))",
       "losses": "SLRM RGB/alpha/semantic, signed field, FC, TESSA/AXIS/MIRA consequences",
       "state": "INDIRECT_QUALIFIED_GRADIENT",
-      "connection": "One carrier for Geometry/Semantic/Graphics and Mechanics; not three independently predicted scenes"
+      "connection": "One carrier for Geometry/Semantic/Graphics and Mechanics; not three independently predicted scenes",
+      "scene_attention_contract": {
+        "owner": "models/rss_vnext/experts/iris/vnext/scene_core_v1.py",
+        "active_order": "CROSS_SELF_PRENORM_V1",
+        "retired_order": "SELF_CROSS",
+        "query_position_mlp": false,
+        "attention_projection_bias": false,
+        "independent_block_initialization": true,
+        "final_norm_epsilon": 0.000001,
+        "factory_native_teacher_change": "NONE: this operator changes neither source raster, geometry, semantic, rig nor skin tensor schemas; preserve source receipts.",
+        "derived_materialization_change": "Old scene carriers, student projections, reconstruction/optimizer checkpoints and dependent learned witnesses cannot be relabelled. Recompute with exact new architecture digest and qualified weights. A/B generation ABI unchanged in this slice.",
+        "old_graph_replay": "Pinned pre-replacement Git commit only; no selectable old attention graph in current code.",
+        "native_weight_parity_verified": false,
+        "gpu_verified": false
+      }
     },
     {
       "module": "iris.field.field_head",
       "output": "field (signed-solid hypothesis and FC extraction field)",
       "losses": "source_signed_sdf; S-LRM Stage3 and flexicubes_surface",
       "state": "DIRECT_AND_INDIRECT",
-      "connection": "Closed-solid source signed distance required; open/UDF cannot supply global sign"
+      "connection": "Closed-solid source signed distance required; open/UDF cannot supply global sign",
+      "extraction_resolution_contract":{"base_training_cells":[24,24,24],"dense_refinement_cells":[100,100,150],"fine_inference_cells":[256,256,384],"coordinate_domain":"Existing IRIS normalized XYZ, not reference metric extent","fine_inference":"Existing exhaustive sparse sign scan; compact active cube replay; no dense fallback. Closed component slot queries use same H and full-grid boundary proof.","factory":"Stage3 refinement and signed hole receipts pin extraction_refinement_resolution, not inference grid. Native source truth unchanged; recompute extracted candidate topology, M* and downstream witness identity. No high-res GPU or corpus verification.","coarse_proposal_research_open":true}
     },
     {
       "module": "iris.field.uncertainty_head",
@@ -858,7 +903,8 @@
       "output": "3D semantic presentation roles and per-voxel probabilities",
       "losses": "surface_roles; S-LRM semantic_ce; realsas_joint_slrm",
       "state": "DIRECT_AND_INDIRECT",
-      "connection": "Source qualified 3D semantic layer render; unknown/occluded separately masked Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate."
+      "connection": "Source qualified 3D semantic layer render; unknown/occluded separately masked Product seeded training now has opt-in SOURCE-QUALIFIED direct objective via training_engine + product_semantic_supervision_v1 / product_graphics_supervision_v1; independent source receipt and same H(x), not an inference or real-corpus certificate.",
+      "reference_isolated_role_contract": {"policy":"REFERENCE_ISOLATED_ROLE_SIX_NEIGHBOR_HALO_V1","scope":"Exact FourWayResearch schema singleton secondary_form or outer_covering only","operator":"Predicted dominant role six-neighbor XYZ dilation; raw signed field inside halo, semantic-clipped field elsewhere. Same dense and exhaustive sparse extraction.","factory_receipt":"stage3_isolated_role_policy; existing exact role-set signed proof, source render and hole eligibility are unchanged. No source semantic labels dilated. Regenerate student witnesses; no stale optimizer resume.","open_udf":"Not eligible; no source closure or component correspondence authority.","real_corpus_verified":false,"gpu_verified":false}
     },
     {
       "module": "presentation_roles_to_memory",
@@ -1391,6 +1437,24 @@
       "triangle_witness_schema": "RealSaS.RSSvNext.NativeFaceBarycentricLayerTruth.v1",
       "triangle_witness_file": "models/rss_vnext/native_face_layer_truth_v1.py",
       "native_face_truth_replay_implemented": true,
+      "native_incidence_contract": {
+        "owner": "models/rss_vnext/native_face_layer_truth_v1.py",
+        "operator": "qualified_incidence_faces_v1",
+        "topology_consumer": "NativeFaceLayerSamplesV1.incidence_faces",
+        "optional_native_tensor": "native_face_layer_samples.incidence_vertex_representatives",
+        "tensor_domain": "int64[N], idempotent original vertex IDs, exact coincident coordinates, no cross-component mapping or collapsed faces",
+        "conditional_receipt_fields": [
+          "source_native_incidence_independently_verified",
+          "source_native_incidence_evidence_sha256",
+          "source_native_incidence_map_sha256"
+        ],
+        "factory_preparation": "Preserve raw triangle, corner, UV, material, skin, morph and pose identities; independently review physical connectivity and source seam evidence; derive and hash representative map only where justified.",
+        "unknown_policy": "HOLD affected topology/sign/hem supervision when physical incidence is unknown; do not infer welding from XYZ equality or infer absence from raw index boundaries.",
+        "legacy_policy": "No-map historical witness keeps its existing ABI and digest; this is not proof of physical connectivity for a new actor.",
+        "native_face_replay_unchanged": true,
+        "deformation_continuity_separately_qualified": true,
+        "factory_materializer_and_real_actor_qualification_verified": false
+      },
       "source_open_boundary_schema": "RealSaS.RSSvNext.NativeLayerOpenBoundary.v1",
       "source_open_boundary_replay_implemented": true,
       "source_open_boundary_loss_default_weight": 0,

@@ -35,7 +35,7 @@ def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_in
         raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_KIND_DOMAIN")
     prob=logits[0].detach().float().softmax(-1)
     schema=model.cfg.semantic_role_schema()
-    xyz=[];faces=[];comps=[];slots=[];hashes=[];fields=[]
+    xyz=[];faces=[];comps=[];slots=[];hashes=[];fields=[];sign_hashes=set()
     offset=0;face_count=0;scene_sha=None
     for slot in slot_indices:
         if (type(slot) is not int or not 0<=slot<len(prob)
@@ -64,10 +64,20 @@ def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_in
         if bool((witness.signed_field_grid[0,boundary]<=0).any()):
             raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_GRID_BOUNDARY_ABSTAIN")
         values=witness.signed_field_grid.detach().float()
-        if any(old.shape==values.shape and bool(((old-values).abs()<=.001).all())
-               for old in fields):
-            raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN")
-        fields.append(values)
+        if witness.sparse_product_resolution is not None:
+            # Compact rows are not a common dense address namespace.
+            sign=witness.sparse_sign_sha256
+            if sign in sign_hashes:
+                raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN")
+            sign_hashes.add(sign)
+            digest=sha256((sign+tensor_sha256_v1(witness.sparse_global_vertex_ids)
+                           +tensor_sha256_v1(values)).encode()).hexdigest()
+        else:
+            if any(old.shape==values.shape and bool(((old-values).abs()<=.001).all())
+                   for old in fields):
+                raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_DUPLICATE_FIELD_ABSTAIN")
+            fields.append(values)
+            digest=tensor_sha256_v1(witness.signed_field_grid)
         one=tessa_seed_from_flexicubes_v1(witness=witness,scene_triplanes=state.scene_triplanes)
         if len(one.vertex_component_ids.unique())!=1:
             raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_MULTI_SHELL_ABSTAIN")
@@ -81,7 +91,7 @@ def propose_independent_closed_component_seed_v1(*,model,state,extractor,slot_in
         faces.append(one.faces+offset)
         comps.append(torch.full((v,),len(slots),device=one.faces.device,dtype=torch.long))
         slots.append(slot)
-        hashes.append(tensor_sha256_v1(witness.signed_field_grid))
+        hashes.append(digest)
         offset+=v;face_count+=len(one.faces)
     x,f,c=torch.cat(xyz,1),torch.cat(faces),torch.cat(comps)
     seed=build_tessa_seeded_surface_v1(

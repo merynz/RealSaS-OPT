@@ -61,15 +61,19 @@ def global_grid_xyz_v1(
 
 @torch.no_grad()
 def scan_exhaustive_signed_grid_v1(
-    query_signed_field: Callable[[Tensor], Tensor], *,
+    query_signed_field: Callable[[Tensor], Tensor | tuple[Tensor, Tensor, Tensor]], *,
     resolution: tuple[int, int, int],
     device: torch.device,
     scene_dtype: torch.dtype,
     query_chunk: int = 16384,
-) -> Tensor:
+    reference_isolated_role: bool = False,
+) -> Tensor | tuple[Tensor, Tensor]:
     """Returns CPU boolean [nx+1,ny+1,nz+1], not pseudo-labels.
 
     query_signed_field receives scene XYZ [1,Q,3] and returns [1,Q].
+    For reference isolation the callback returns (clipped field, raw field,
+    dominant-role Boolean). Return (negative grid, halo grid). The two extra
+    CPU Boolean lattices are not source proof or extra neural fields.
     A coarse scan alone is never a certificate of all fine surface cubes.
     The caller must re-query compact active corners, compare every sign and
     use PinnedSparseFlexiCubesV1's exhaustive cube-address validation.
@@ -78,10 +82,13 @@ def scan_exhaustive_signed_grid_v1(
     if (
         type(query_chunk) is not int or not 1 <= query_chunk <= 131072
         or not isinstance(device, torch.device)
+        or type(reference_isolated_role) is not bool
     ):
         raise ValueError("RSS_VNEXT_SPARSE_SCAN_CHUNK_POLICY")
     count = (nx + 1) * (ny + 1) * (nz + 1)
     negative = torch.empty(count, dtype=torch.bool, device="cpu")
+    raw_negative = torch.empty_like(negative) if reference_isolated_role else None
+    dominant = torch.empty_like(negative) if reference_isolated_role else None
     for start in range(0, count, query_chunk):
         stop = min(count, start + query_chunk)
         ids = torch.arange(start, stop, device=device, dtype=torch.long)
@@ -89,6 +96,17 @@ def scan_exhaustive_signed_grid_v1(
             ids, resolution=resolution, dtype=scene_dtype,
         )[None]
         signed = query_signed_field(points)
+        if reference_isolated_role:
+            if type(signed) is not tuple or len(signed)!=3:
+                raise ValueError("RSS_VNEXT_SPARSE_SCAN_REFERENCE_HALO_DOMAIN")
+            signed, raw, winner = signed
+            if (not isinstance(raw,Tensor) or not isinstance(winner,Tensor)
+                or raw.shape!=(1,stop-start) or winner.shape!=raw.shape
+                or raw.device!=device or winner.device!=device
+                or winner.dtype!=torch.bool or not bool(torch.isfinite(raw).all())):
+                raise ValueError("RSS_VNEXT_SPARSE_SCAN_REFERENCE_HALO_DOMAIN")
+            raw_negative[start:stop].copy_((raw[0]<0).cpu())
+            dominant[start:stop].copy_(winner[0].cpu())
         if (
             not isinstance(signed, Tensor)
             or signed.shape != (1, stop - start)
@@ -97,9 +115,15 @@ def scan_exhaustive_signed_grid_v1(
         ):
             raise ValueError("RSS_VNEXT_SPARSE_SCAN_FIELD_DOMAIN")
         negative[start:stop].copy_((signed[0] < 0).to("cpu"))
+    shape=(nx+1,ny+1,nz+1)
+    halo=None
+    if reference_isolated_role:
+        from .semantic_geometry_prior import reference_six_neighbor_halo_v1
+        halo=reference_six_neighbor_halo_v1(dominant.reshape(1,*shape))[0]
+        negative=torch.where(halo.reshape(-1),raw_negative,negative)
     if not bool(negative.any()) or not bool((~negative).any()):
         raise ValueError("RSS_VNEXT_SPARSE_SCAN_NO_SIGN_CHANGE_ABSTAIN")
-    return negative.reshape(nx + 1, ny + 1, nz + 1)
+    return negative.reshape(shape) if halo is None else (negative.reshape(shape),halo)
 
 
 __all__ = [

@@ -143,6 +143,23 @@ Historical provenance only:
 
 Long-lived research/promotion/integration branches must not be used as scientific, product or execution authority. Temporary review branches are allowed only as short-lived source-code collaboration; they must merge promptly and must never become a second continuation state.
 
+### Mainline replacement discipline (2026-12-03)
+
+A review PR must name the existing main owner, exact mechanism being replaced,
+new owner, caller migration and retired implementation. Do not add an independent
+parallel product/training/inference path merely because research code exists.
+The final change must replace the selected mechanism at its owning module and
+migrate actual dispatch, optimizer, checkpoint, receipt, and transitive callers.
+Retain old source in Git history or explicitly bounded legacy replay only when
+an audited dependency requires it; no silent fallback or second active authority.
+Every changed learning/data contract must update the existing training supervision
+inventory and its Factory preparation/receipt/mask/unknown policy and tests in
+the same review unit. Distinguish preserved native source truth from invalidated
+model-specific materialization. Do not freeze Factory, mint training admission,
+or promote a release solely from source or CPU success. Exact-head CI and actual
+consumer closure remain required. Any incomplete migration must be recorded as
+OPEN, never called replacement complete.
+
 **Git is source-code history, not product/research state.**
 
 ## Research / product / execution separation

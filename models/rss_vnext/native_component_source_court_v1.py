@@ -75,8 +75,9 @@ def qualify_native_component_source_v1(*,teacher,inventory,receipt):
           or teacher.source_boundary_mask is not None):
         raise ValueError("RSS_VNEXT_NATIVE_COMPONENT_CLOSED_HEM_CONTRADICTION")
     hems={}
+    incidence_faces=w.incidence_faces()
     for row,native in enumerate(ids.tolist()):
-        f=w.faces[w.face_component_ids==native]
+        f=incidence_faces[w.face_component_ids==native]
         border=exact_open_boundary_edges_v1(f)
         opened=int(inventory.source_component_open_kind[row])==KIND_OPEN
         if opened:

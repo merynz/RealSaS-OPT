@@ -38,7 +38,8 @@ def _direct_grid(res):
 def test_product_irIS_high_res_but_training_remains_small():
     cfg = RSSvNextConfig()
     assert cfg.iris.extraction_training_resolution == 24
-    assert cfg.iris.extraction_inference_resolution == (100, 100, 150)
+    assert cfg.iris.extraction_inference_resolution == (256, 256, 384)
+    assert cfg.iris.extraction_refinement_resolution == (100, 100, 150)
     assert cfg.iris.extraction_field_query_chunk <= 16384
     assert cfg.iris.extraction_cube_query_chunk <= 2048
     assert cfg.iris.extraction_surface_query_chunk <= 16384
@@ -46,7 +47,7 @@ def test_product_irIS_high_res_but_training_remains_small():
     assert RSSvNextConfig.tiny_for_test().iris.extraction_inference_resolution == (4, 4, 4)
     with pytest.raises(ValueError, match="INFERENCE_RESOLUTION_BUDGET"):
         replace(
-            cfg.iris, extraction_inference_resolution=(256, 256, 256),
+            cfg.iris, extraction_inference_resolution=(512, 512, 512),
         ).validate()
 
 
@@ -358,3 +359,24 @@ def test_multi_field_teacher_cannot_supply_individually_hashed_but_conflicting_s
         trainer(wrong_sign).objective(
             dc_replace(batch, source_inside_sign_target=inverted),
         )
+
+
+def test_large_configured_fine_grid_dispatches_existing_sparse_and_never_allocates_dense():
+    from unittest.mock import patch
+    iris=_AnalyticIRIS().eval()
+    bridge=RSSvNextFlexiCubesEvidenceBridge(iris,resolution=3,
+        inference_resolution=(256,256,384),refinement_resolution=(6,5,7)).eval()
+    schema=realsas_style_generic_schema()
+    layer=RSSvNextSemanticLayerSpec("all",schema.roles)
+    args=dict(extractor=_FakeExtractor(),role_head=nn.Linear(8,4),schema=schema,
+              layer=layer,field_policy="SIGNED_HYPOTHESIS_ONLY")
+    planes=torch.ones(1,3,2,2,2)
+    with patch.object(bridge,"_forward_sparse_product_v1",return_value="sentinel") as sparse:
+        assert bridge(planes,**args)=="sentinel"
+        assert sparse.call_args.kwargs["resolution"]==(256,256,384)
+        with pytest.raises(ValueError,match="FINE_RESOLUTION_OVERRIDE_DRIFT"):
+            bridge(planes,sparse_product_resolution=(100,100,150),**args)
+    bridge.train()
+    adapter=args["extractor"]
+    bridge(planes,high_resolution_training=True,**args)
+    assert adapter.resolution_seen==(6,5,7) and adapter.training_seen

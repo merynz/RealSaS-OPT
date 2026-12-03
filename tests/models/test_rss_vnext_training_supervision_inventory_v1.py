@@ -81,7 +81,7 @@ def test_rendered_slrm_inventory_matches_the_actual_stage_loss_weights():
         "models/rss_vnext/realsas_slrm_training_driver_v1.py",
         "RealSaSSLRMTrainingLossWeightsV1",
     )
-    assert len(ids)==len(set(ids))==9
+    assert len(ids)==len(set(ids))==11
     assert set(ids)==weights
 
 
@@ -291,3 +291,18 @@ def test_new_tessa_and_mira_context_learning_owners_cannot_be_uninventoried():
     known={x["id"] for x in _document()["unsupervised_outputs"]}
     assert "StdGEN++ sparse highres signed/open surface" in known
     assert "Source-qualified type-conditioned coincident body garment" in known
+
+
+def test_factory_native_incidence_contract_matches_existing_witness_and_consumers():
+    c=_document()["seeded_tessa_config"]["layered_source_supervision_contract"]["native_incidence_contract"]
+    fields=_declared_class_field_names(c["owner"],"NativeFaceLayerSamplesV1")
+    assert {"incidence_vertex_representatives","incidence_evidence_sha256"}<=fields
+    assert c["optional_native_tensor"]=="native_face_layer_samples.incidence_vertex_representatives"
+    source=(ROOT/c["owner"]).read_text(encoding="utf8")
+    assert all(name in source for name in c["conditional_receipt_fields"])
+    for name in ("native_layer_open_boundary_v1.py","native_component_source_court_v1.py",
+                 "native_dynamic_tessa_importance_v1.py","native_pose_transport_v1.py",
+                 "foundry_component_field_bridge_v1.py"):
+        assert ".incidence_faces()" in (ROOT/"models/rss_vnext"/name).read_text(encoding="utf8")
+    assert c["native_face_replay_unchanged"] and c["deformation_continuity_separately_qualified"]
+    assert c["factory_materializer_and_real_actor_qualification_verified"] is False

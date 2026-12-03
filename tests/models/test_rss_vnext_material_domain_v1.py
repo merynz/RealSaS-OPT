@@ -920,3 +920,17 @@ def test_material_incidence_native_codec_actual_encoder_decoder_gradients():
     assert all(bool(torch.isfinite(v).all()) and v.norm()>0 for v in g)
     raw=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
     assert "incidence_relation" not in domain.topology_loss(out,raw,negative_budget=64,seed=0,max_wedges=2048)
+
+
+def test_material_incidence_vectorized_pair_enumeration_matches_exhaustive():
+    from models.rss_vnext.material_incidence_v1 import _within_groups
+    gen=torch.Generator().manual_seed(13)
+    for ids in (torch.arange(7),torch.zeros(7,dtype=torch.long),
+                torch.randint(0,5,(37,),generator=gen)):
+        p=torch.triu_indices(len(ids),len(ids),1).T
+        expected=p[ids[p[:,0]]==ids[p[:,1]]]
+        actual=_within_groups(ids,max_pairs=1000)
+        assert torch.equal((actual[:,0]*len(ids)+actual[:,1]).sort().values,
+                           expected[:,0]*len(ids)+expected[:,1])
+    with pytest.raises(ValueError,match="PAIR_BUDGET_HOLD"):
+        _within_groups(torch.zeros(100,dtype=torch.long),max_pairs=20)

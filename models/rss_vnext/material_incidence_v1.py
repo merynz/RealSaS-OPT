@@ -24,13 +24,17 @@ def _within_groups(ids:Tensor,*,max_pairs:int)->Tensor:
     total=int((counts*(counts-1)//2).sum())
     if total>max_pairs:
         raise ValueError("MATERIAL_INCIDENCE_PAIR_BUDGET_HOLD")
-    start=counts.cumsum(0)-counts
-    pairs=[]
-    for a,k in zip(start[counts>1].tolist(),counts[counts>1].tolist()):
-        local=order[a:a+k]
-        ix=torch.triu_indices(k,k,1,device=ids.device)
-        pairs.append(torch.stack((local[ix[0]],local[ix[1]]),-1).sort(-1).values)
-    return torch.cat(pairs) if pairs else ids.new_empty((0,2))
+    if not total:
+        return ids.new_empty((0,2))
+    # Vectorize all groups: avoid one CUDA launch and tiny triangular
+    # allocation per seam vertex class. Workspace O(N + emitted pairs).
+    pos=torch.arange(len(ids),device=ids.device)
+    end=torch.repeat_interleave(counts.cumsum(0),counts,output_size=len(ids))
+    row_counts=end-pos-1
+    left=torch.repeat_interleave(pos,row_counts,output_size=total)
+    starts=row_counts.cumsum(0)-row_counts
+    right=left+1+torch.arange(total,device=ids.device)-starts[left]
+    return torch.stack((order[left],order[right]),-1).sort(-1).values
 
 
 def native_incidence_relation_loss_v1(embedding:Tensor,witness,*,negative_budget:int,seed:int,

@@ -116,3 +116,26 @@ def test_canonical_incidence_rejects_partial_and_wrong_rest_relation():
     with pytest.raises(QualificationError,match="COMMON_REST_DRIFT"):
         canonical_material_representatives_v1(replace(mesh,vertices=tuple(rows)))
     assert canonical_material_representatives_v1(qualified_synthetic_bundle().mesh) is None
+
+
+def test_runtime_frame_consumes_canonical_material_relation():
+    import numpy as np
+    from compiler.realsas_compiler_core.controllable_puppet_runtime_v1 import ControllablePuppetSessionV1
+    from compiler.realsas_compiler_core.playback_full_surface_v3 import build_full_surface_runtime_meshes_v3
+    mesh,rig,skin=_material_seam_bundle()
+    bundle=qualified_synthetic_bundle()
+    xyz=np.asarray([v.P for v in mesh.vertices])
+    faces=np.array([[0,1,2],[3,5,4]],dtype=np.int64)
+    uv=np.array([[0.,1.],[.5,.5],[0.,0.],[.5,.5],[0.,0.],[1.,.5]])
+    surface=build_full_surface_runtime_meshes_v3(xyz,faces,
+        cameras=bundle.cameras_by_view,uv_by_view={view:uv for view in bundle.cameras_by_view},
+        slot_id="S_BODY",attachment_id="A_BODY")
+    playback=replace(bundle.playback,meshes=surface.meshes,appearance_patches=tuple(
+        replace(p,face_indices=(0,1)) for p in bundle.playback.appearance_patches))
+    session=ControllablePuppetSessionV1(replace(bundle,mesh=mesh,rig=rig,skin=skin,
+        playback=playback,vertex_ids_by_attachment={"A_BODY":tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)}))
+    frame=session.frame()
+    audit=frame.deformed.metadata["material_incidence_pose_gap"]
+    assert audit["shared_class_count"]==2 and audit["max_representative_pose_gap"]==0.
+    assert audit["exact_pose_agreement"] and not audit["physics_qualified"]
+    assert len(frame.deformed.positions)==6

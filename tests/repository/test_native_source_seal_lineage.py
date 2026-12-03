@@ -65,3 +65,17 @@ def test_v22_seals_existing_uv_consumers_without_rewriting_prior_authority():
     assert ext["authority"]["scientific_pass_claimed"] is False
     assert ext["closure"]["resulting_sealed_blob_count"] == 34
     seal._verify_chain(base, extensions)
+
+
+def test_v23_reconciles_existing_main_runtime_without_rewriting_prior_seals():
+    base, extensions = chain()
+    ext = extensions[22]
+    assert ext["schema"] == "realsas.compiler_runtime_source_extension_seal.v23"
+    assert {row["path"] for row in ext["replacements"]} == set(["runtime/realsas_cpp/CMakeLists.txt","runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp","runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp"])
+    assert {row["path"] for row in ext["additions"]} == set(["runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp","runtime/realsas_cpp/src/rss_vnext_gpu_exterior_ink_shader_v1.hpp","runtime/realsas_cpp/src/rss_vnext_gpu_presentation_shader_v1.hpp","runtime/realsas_cpp/src/rss_vnext_gpu_presentation_v1.hpp","runtime/realsas_cpp/src/rss_vnext_gpu_texel_storage_v1.hpp","runtime/realsas_cpp/src/rss_vnext_illustration_presentation_v1.hpp","runtime/realsas_cpp/src/rss_vnext_texture_archive_codec_v1.hpp","runtime/realsas_cpp/src/rss_vnext_xpbd_closest_triangle_v1.inc","runtime/realsas_cpp/src/rss_vnext_xpbd_distance_kernel_v1.cpp","runtime/realsas_cpp/src/rss_vnext_xpbd_snapshot_bvh_v1.inc"])
+    assert ext["authority"]["source_main_commit_sha1"] == "c0d52dfc4149a3dab97f89c37cd11ba8d805666e"
+    assert ext["authority"]["product_pass_claimed"] is False
+    assert ext["authority"]["scientific_pass_claimed"] is False
+    assert ext["closure"]["resulting_sealed_blob_count"] == 44
+    seal._verify_chain(base, extensions)
+    assert seal.verify()["status"] == "PASS__NATIVE_RUNTIME_SOURCE_SEAL_CHAIN"

@@ -471,11 +471,21 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v1",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v2",
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(teacher.native_skin),
+        native_skin_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+        axis_teacher_sequence_sha256=teacher.axis_teacher_sequence_sha256,
+        # Model-derived evidence, NOT native teacher truth. Bind the exact
+        # consumed carrier and its physical sampling addresses, not just
+        # original pixels and a claimed generator checkpoint.
+        condition_H_sha256=source_surface_tensor_sha256(state.local_features),
+        condition_query_xyz_sha256=source_surface_tensor_sha256(state.query_xyz),
+        condition_triplanes_sha256=source_surface_tensor_sha256(state.scene_triplanes),
+        generated_view_count=state.generated_view_count,
         observed_rgba_sha256=source_surface_tensor_sha256(state.observed_rgba),
         observed_camera_sha256=(None if state.camera_features is None else
                                  source_surface_tensor_sha256(state.camera_features)),
@@ -497,6 +507,14 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
         or any(p.requires_grad for p in model.axis.parameters())
         or any(p.requires_grad for p in model.mira.parameters())):
         raise ValueError("MATERIAL_FLOW_FROZEN_CODEC_REQUIRED")
+    if (state.local_features.ndim!=3 or state.local_features.shape[0]!=1
+        or state.local_features.shape[-1]!=model.cfg.iris.local_feature_dim
+        or state.query_xyz.shape!=(*state.local_features.shape[:2],3)
+        or state.scene_triplanes.ndim!=5 or state.scene_triplanes.shape[:2]!=(1,3)
+        or any(not bool(torch.isfinite(v).all()) for v in
+            (state.local_features,state.query_xyz,state.scene_triplanes))
+        or any(v.requires_grad for v in (state.local_features,state.query_xyz,state.scene_triplanes))):
+        raise ValueError("MATERIAL_FLOW_FROZEN_CONDITION_DOMAIN")
     expected=material_flow_fields_v1(model,teacher,state,manifest)
     row=registry.get(teacher.source_qualification_key+":material_flow")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):

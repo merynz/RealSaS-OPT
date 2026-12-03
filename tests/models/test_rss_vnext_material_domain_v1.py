@@ -146,6 +146,12 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
     with torch.no_grad():
         state,_,_=net.encode_observations(image,camera)
     registry["qualified:material_flow"]=material_flow_fields_v1(net,teacher,state,"e"*64)
+    # Same original pixels, checkpoint and actor identity are not sufficient
+    # when the actual derived H or its spatial basis has been altered.
+    for field in ("local_features","query_xyz","scene_triplanes"):
+        changed=replace(state,**{field:getattr(state,field)+.125})
+        with pytest.raises(ValueError,match="MATERIAL_FLOW_SOURCE_BINDING"):
+            net.material_flow_objective_v1(state=changed,**kw)
     opt2=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
     trainer2=NativeMaterialTrainerV1(net,opt2,FLOW_STAGE)
     before=net.tessa.material_domain.surface_code[-1].weight.detach().clone()

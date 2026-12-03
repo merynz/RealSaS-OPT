@@ -561,10 +561,15 @@ class AXISRigProgramModelV6(nn.Module):
         allow_additional_joints: bool = True,
         body_role_count: int = 0,
         dynamic_body_role_parents: tuple[int,...] | None = None,
+        required_joint_count: int | None = None,
     ) -> tuple[RigProgramEventV6, ...]:
         self.eval()
         if scene_memory.ndim != 3 or scene_memory.shape[0] != 1:
             raise ValueError("AXIS_V6_GENERATION_REQUIRES_BATCH_ONE")
+        if required_joint_count is not None and (
+            type(required_joint_count) is not int
+            or not 1<=required_joint_count<=self.config.max_pointer_entities):
+            raise ValueError("AXIS_V6_REQUIRED_JOINT_COUNT_DOMAIN")
         if tokens_per_joint < 1:
             raise ValueError("AXIS_V6_TOKENS_PER_JOINT_INVALID")
         if type(emit_mechanical_parts) is not bool:
@@ -677,6 +682,11 @@ class AXISRigProgramModelV6(nn.Module):
                 # Explicit artist request "no auxiliary rig" must not be
                 # defeated by AXIS's learned generic JOINT logits.
                 kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
+            if required_joint_count is not None and state.section==RigSectionV6.JOINTS:
+                if state.joint_count<required_joint_count:
+                    kind_logits[int(RigTokenKindV6.FRAMES_START)]=float("-inf")
+                else:
+                    kind_logits[int(RigTokenKindV6.JOINT)]=float("-inf")
             if dynamic_body_role_parents is not None and state.section==RigSectionV6.JOINTS:
                 # The independent Compiler requires pelvis grounding, but
                 # other role anchors may remain absent. Do not force a
@@ -718,7 +728,7 @@ class AXISRigProgramModelV6(nn.Module):
                         # root. Detached props use typed ATTACHMENT/ANCHOR
                         # evidence; a second deform root is not an implied
                         # socket and would break single-humanoid MIRA geodesics.
-                        allow_null=not bool(required_body_joints or body_role_count),
+                        allow_null=not bool(required_body_joints or body_role_count or required_joint_count),
                     )
                 if body_role_count:
                     # A role ordinal is not a physical joint index. Role names
@@ -990,6 +1000,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     source_body_roles_qualified: bool = False,
     source_body_role_count: int = 0,
     student_coordinate_prefix_mix: float = 0.,
+    skin_codes_qualified: bool = True,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -999,6 +1010,11 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    if type(skin_codes_qualified) is not bool:
+        raise ValueError("AXIS_V6_SKIN_CODE_TEACHER_POLICY")
+    if not skin_codes_qualified and bool((teacher.skin_code_ids[
+            teacher.kind_ids==int(RigTokenKindV6.SKIN_CODE)]!=0).any()):
+        raise ValueError("AXIS_V6_BOOTSTRAP_REQUIRES_NEUTRAL_SKIN_SLOTS")
     if (type(student_coordinate_prefix_mix) not in (float,int)
             or not math.isfinite(student_coordinate_prefix_mix)
             or not 0. <= student_coordinate_prefix_mix <= 1.):
@@ -1310,7 +1326,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             positions(RigTokenKindV6.CONSTRAINT),
         )
         supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
-        supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
+        if skin_codes_qualified:
+            supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
         frame_mask = positions(RigTokenKindV6.FRAME)
         if bool(frame_mask.any()):
             truth_frame = teacher.frame_6d[:, 1:][frame_mask]

@@ -1333,6 +1333,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .native_material_training_v1 import native_material_objective_v1
         return native_material_objective_v1(self,**kwargs)
 
+    def material_token_objective_v1(self,**kwargs):
+        """Stationary source-code fitting; frozen native feature owners."""
+        from .native_material_training_v1 import material_token_objective_v1
+        return material_token_objective_v1(self,**kwargs)
+
     def material_flow_objective_v1(self,**kwargs):
         """Stage II: same-actor source latent, image H, no M* transport."""
         from .native_material_training_v1 import material_flow_objective_v1

@@ -55,10 +55,23 @@ def prepare_native_material_payload_v1(witness,*,manifest,source_key,registry):
         payload.update(incidence_faces=t["incidence_faces"],
             incidence_edges=t["incidence_edges"],
             incidence_vertex_representatives=witness.incidence_vertex_representatives)
-    from models.rss_vnext.native_layer_open_boundary_v1 import exact_open_boundary_edges_v1
-    payload["raw_open_boundary_edges"]=exact_open_boundary_edges_v1(f)
+    def record_edge_incidence(faces,prefix):
+        # Record exact nonmanifold and orientation conflicts. Do not delete
+        # an actor's source triangles to make its boundary manifold.
+        e=torch.cat((faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]))
+        canon=e.sort(-1).values
+        unique,inverse,counts=torch.unique(canon,dim=0,sorted=True,
+                                         return_inverse=True,return_counts=True)
+        sign=torch.where(e[:,0]<e[:,1],1,-1)
+        winding=torch.zeros(len(unique),device=e.device,dtype=torch.long).index_add(0,inverse,sign)
+        payload[prefix+"_edge_incidence_count"]=counts
+        payload[prefix+"_indexed_edges"]=unique
+        payload[prefix+"_open_boundary_edges"]=unique[counts==1]
+        payload[prefix+"_nonmanifold_edges"]=unique[counts>2]
+        payload[prefix+"_orientation_conflict_edges"]=unique[(counts==2)&(winding!=0)]
+    record_edge_incidence(f,"raw")
     if "incidence_faces" in payload:
-        payload["qualified_incidence_open_boundary_edges"]=exact_open_boundary_edges_v1(payload["incidence_faces"])
+        record_edge_incidence(payload["incidence_faces"],"qualified_incidence")
     return dict(schema=SCHEMA,source_witness_sha256=witness.receipt_sha256(),
         tensors=payload,tensor_sha256={k:tensor_sha256_v1(v) for k,v in payload.items()},
         qualified_incidence_present="incidence_faces" in payload,

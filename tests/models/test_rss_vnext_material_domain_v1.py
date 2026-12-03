@@ -8,8 +8,9 @@ from models.rss_vnext.material_domain_v1 import (
     MaterialLatentsV1,directed_face_logits_v1,oriented_triangle_targets_v1,
 )
 from models.rss_vnext.native_material_training_v1 import (
-    NATIVE_STAGE,FLOW_STAGE,NativeMaterialTrainerV1,
+    NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,NativeMaterialTrainerV1,
     configure_material_stage_v1,material_teacher_fields_v1,material_flow_fields_v1,
+    material_stationary_fields_v1,
 )
 from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
 from tools.truth_foundry.material_native_payload_v1 import (
@@ -34,7 +35,7 @@ def _case():
         dof_mask=(0.,0.,0.,1.,1.,1.,0.,0.,0.),frame_6d=(1.,0.,0.,0.,1.,0.)) for j in range(2))
     ev.extend(RigProgramEventV6(k) for k in
         (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
-    ev.extend(RigProgramEventV6(K.SKIN_CODE,skin_code_id=i) for i in range(8))
+    ev.extend(RigProgramEventV6(K.SKIN_CODE,skin_code_id=0) for _ in range(8))
     ev.append(RigProgramEventV6(K.EOS))
     seq=AXISSequenceV6.from_events(ev,device=torch.device("cpu"))
     teacher,registry=_source(overlap=True)
@@ -109,11 +110,21 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
             k:v for k,v in registry.items() if not k.endswith(":material_codec")}})
     a=trainer.train_step(**kw,negative_budget=64,seed=1)
     assert a["skin"].shape==(1,6,2)
-    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation"}
+    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation","quantization"}
     assert net.axis.coord_head.weight.grad is not None
     assert net.tessa.material_domain.face_head.weight.grad is not None
     assert net.mira.spatial_decoder is not None
     assert any(p.grad is not None for p in net.mira.spatial_decoder.parameters())
+    assert net.mira.codec.latent_head.weight.grad is not None
+    assert net.axis.skin_code_head.weight.grad is None
+    configure_material_stage_v1(net,TOKEN_STAGE)
+    registry["qualified:material_stationary_fsq"]={**material_stationary_fields_v1(
+        net,teacher,seq,"e"*64),"max_admitted_source_codec_weight_mae":1.}
+    token_opt=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
+    token_trainer=NativeMaterialTrainerV1(net,token_opt,TOKEN_STAGE)
+    token_result=token_trainer.train_step(**kw)
+    assert token_result["token_ids"].shape==(8,)
+    assert net.axis.skin_code_head.weight.grad is not None
     assert all(p.grad is None for p in net.mira.codec.parameters())
     configure_material_stage_v1(net,FLOW_STAGE)
     image,camera=sample()

@@ -14,7 +14,7 @@ from models.rss_vnext.native_face_layer_truth_v1 import (
     NativeFaceLayerSamplesV1,tensor_sha256_v1,
 )
 
-SCHEMA="RSSvNext.FactoryNativeMaterialSource.v1"
+SCHEMA="RSSvNext.FactoryNativeMaterialSource.v2"
 
 
 def native_material_source_fields_v1(witness,*,manifest,source_key):
@@ -24,13 +24,14 @@ def native_material_source_fields_v1(witness,*,manifest,source_key):
         or any(c not in "0123456789abcdef" for c in manifest)
         or not isinstance(source_key,str) or not source_key):
         raise ValueError("FACTORY_MATERIAL_SOURCE_ADDRESS")
-    witness.replay()
+    witness.replay(material_geometry=True)
     return dict(schema=SCHEMA,admission_status="QUALIFIED_NATIVE_MATERIAL_SOURCE",
         dataset_manifest_sha256=manifest,source_qualification_key=source_key,
         source_asset_sha256=witness.source_asset_sha256,
         native_face_witness_sha256=witness.receipt_sha256(),
         layer_namespace_sha256=witness.layer_namespace_sha256,
         native_oriented_faces_verified=True,
+        layer_annotation_policy="INDEPENDENT_MASKED_FACE_ROLE_V1",
         native_material_component_partition_independently_verified=True,
         rights_source_qualified=True)
 
@@ -48,7 +49,8 @@ def prepare_native_material_payload_v1(witness,*,manifest,source_key,registry):
     payload=dict(vertices=witness.vertices,oriented_faces=f,corner_ids=corner_ids,
                  raw_edges=t["raw_edges"],face_layer_ids=witness.face_layer_ids,
                  face_component_ids=witness.face_component_ids,
-                 sample_face_ids=witness.sample_face_ids,sample_barycentric=witness.sample_barycentric)
+                 sample_face_ids=witness.sample_face_ids,sample_barycentric=witness.sample_barycentric,
+                 face_layer_known_mask=witness.face_layer_ids>=0)
     if witness.incidence_vertex_representatives is not None:
         if any(row.get(k)!=v for k,v in witness.incidence_receipt_fields().items()):
             raise ValueError("FACTORY_MATERIAL_INCIDENCE_RECEIPT_DRIFT")
@@ -70,11 +72,20 @@ def prepare_native_material_payload_v1(witness,*,manifest,source_key,registry):
         payload[prefix+"_nonmanifold_edges"]=unique[counts>2]
         payload[prefix+"_orientation_conflict_edges"]=unique[(counts==2)&(winding!=0)]
     record_edge_incidence(f,"raw")
+    from models.rss_vnext.surface_topology_context_v1 import partition_material_surface_fans_v1
+    fan_status="DERIVED_EXACT_CORNER_PROJECTION"
+    try:
+        fans=partition_material_surface_fans_v1(f,len(witness.vertices))
+    except ValueError as exc:
+        fan_status=str(exc)  # retain raw source; no invented repaired geometry
+    else:
+        payload.update(fan_faces=fans["fan_faces"],fan_to_raw_vertex=fans["fan_to_raw_vertex"])
     if "incidence_faces" in payload:
         record_edge_incidence(payload["incidence_faces"],"qualified_incidence")
     return dict(schema=SCHEMA,source_witness_sha256=witness.receipt_sha256(),
         tensors=payload,tensor_sha256={k:tensor_sha256_v1(v) for k,v in payload.items()},
         qualified_incidence_present="incidence_faces" in payload,
+        fan_projection_status=fan_status,
         # This geometry payload is not a claim of texture, authored motion,
         # full skin, role, or material coefficient truth.
         appearance_status="REQUIRES_INDEPENDENT_CORNER_APPEARANCE",

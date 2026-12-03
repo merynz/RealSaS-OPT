@@ -308,6 +308,7 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         # rounded by archive serialization.
         tensors["tessa_material_edge_embedding"]=proof["edge_embedding"].to(
             torch.float64 if proof["edge_embedding"].dtype==torch.float64 else torch.float32)
+        tensors["tessa_material_face_role_logits"]=mesh.material_face_role_logits.float()
         tensors["tessa_material_face_embedding"]=proof["face_embedding"].to(
             torch.float64 if proof["face_embedding"].dtype==torch.float64 else torch.float32)
         receipt.update(tessa_material_max_candidates=proof["max_candidates"],
@@ -529,6 +530,18 @@ def _raw_axis_mira_candidates_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
             axis_mira_dynamic_displacement=torch.zeros_like(mesh.rest_vertices_iris),
             axis_mira_readiness_logits=mesh.static_quality_logits,
             axis_mira_joint_valid_mask=joint_mask.to(dtype=torch.uint8))
+        from compiler.rss_vnext.core.rss_vnext_material_joint_binding_v1 import (
+            validate_material_joint_binding_v1,
+        )
+        xyz=proposal.get("material_articulation_xyz")
+        order=proposal.get("material_joint_addresses")
+        if not isinstance(xyz,torch.Tensor) or not isinstance(order,torch.Tensor):
+            raise RuntimeError("MATERIAL_JOINT_PROOF_MISSING")
+        binding=dict(material_articulation_xyz=xyz.detach().double(),
+                     material_joint_addresses=order.detach())
+        humanoid_receipt.update(validate_material_joint_binding_v1(
+            {k:v.cpu().numpy() for k,v in binding.items()},rows,joint_count=hard.shape[2]))
+        tensors.update(binding)
         humanoid_receipt["material_identity_skin_replay"]=True
     elif (dynamic is None) != (hard is None) or (hard is None) != (hidden is None):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_MIRA_DYNAMIC_AND_DISCRETE_PAIR")

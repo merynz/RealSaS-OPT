@@ -534,3 +534,22 @@ def test_detail_allocation_reinvests_flat_budget_in_actual_H_residual():
     with pytest.raises(RuntimeError,match="UV_DETAIL_LAYOUT_OR_EVIDENCE"):
         validate_detail_page_v1(out,{**receipt,"detail_accepted_residual_after_sum":
                                     receipt["detail_accepted_residual_before_sum"]})
+
+
+def test_material_face_slr_reaches_atlas_without_vertex_mean_override():
+    _,mesh,samples=_source_mesh_and_samples()
+    n=len(mesh.vertices)
+    kwargs=dict(source_rgb_candidates=samples,mesh=mesh,
+        graphics_vertex_logits=np.zeros((n,5)),
+        graphics_scene_content_sha256="a"*64,
+        presentation_role_schema_id="BUSTED.BroadHumanoidSLR.FourSurfaceRoles.v2",
+        presentation_role_vertex_logits=np.tile([8.,-8.,-8.,-8.],(n,1)))
+    old,_=compile_rss_vnext_uv_texture_atlas_v1(**kwargs)
+    new,meta=compile_rss_vnext_uv_texture_atlas_v1(**kwargs,
+        presentation_role_face_logits=np.array([[-8.,-8.,8.,-8.]]))
+    a,_=reopen_rss_vnext_uv_texture_atlas_v1(old)
+    b,reopened=reopen_rss_vnext_uv_texture_atlas_v1(new)
+    assert a["face_presentation_role_primary_u8"].tolist()==[0]
+    assert b["face_presentation_role_primary_u8"].tolist()==[2]
+    assert meta==reopened and meta["semantic_role_selection_policy"]=="MATERIAL_FACE_SOFTMAX_ARGMAX_WITH_ABSTENTION_V1"
+    assert np.array_equal(a["texture_rgba_u8"],b["texture_rgba_u8"])

@@ -20,22 +20,23 @@ class NativeIndexedAuthoredPoseV1:
 def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin,
         tri,bary,mass,registry:Mapping,manifest:str,source_key:str,
         axis_sequence_sha256:str,native_joint_order_sha256:str,step:int,
-        student_fk=None,student_xyz:Tensor|None=None):
+        student_fk=None,student_xyz:Tensor|None=None,fan_to_raw:Tensor|None=None):
     if not isinstance(pose,NativeIndexedAuthoredPoseV1):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_TYPE")
     m,y,mask=pose.matrices,pose.posed_vertices,pose.vertex_mask
     n=len(witness.vertices)
     j=native_skin.shape[-1]
+    target_n=n if fan_to_raw is None else len(fan_to_raw)
     p=m.shape[1] if m.ndim==5 else 0
     if (not 1<=p<=4096 or m.shape!=(1,p,j,4,4)
         or y.shape!=(1,p,n,3) or mask.shape!=(1,p,n)
         or mask.dtype!=torch.bool or not bool(mask.any())
-        or student_skin.shape!=(1,n,j)
+        or student_skin.shape!=(1,target_n,j)
         or any(t.device!=student_skin.device for t in (m,y,mask,tri,bary,mass))
         or any(not t.is_floating_point() or not bool(torch.isfinite(t).all()) for t in (m,y))
         or type(step) is not int or step<0):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_DOMAIN")
-    if student_xyz is not None and (student_xyz.shape!=(1,n,3)
+    if student_xyz is not None and (student_xyz.shape!=(1,target_n,3)
             or student_xyz.device!=student_skin.device or not bool(torch.isfinite(student_xyz).all())):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_STUDENT_XYZ_DOMAIN")
     expected={
@@ -57,6 +58,10 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
     row=registry.get(source_key+":native_authored_pose")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_RECEIPT_DRIFT")
+    if fan_to_raw is not None:
+        from .native_face_layer_truth_v1 import material_fan_witness_v1
+        witness,raw=material_fan_witness_v1(witness,expected_fan_to_raw=fan_to_raw)
+        y,mask=y[:,:,raw],mask[:,:,raw]
     # Bound pose workspace; apply LBS at triangle corners BEFORE interpolation.
     with torch.no_grad():
         eligible=torch.cat([

@@ -24,7 +24,7 @@ from .native_indexed_chain_deformation_v1 import native_indexed_chain_deformatio
 from .native_indexed_authored_pose_v1 import native_indexed_authored_pose_loss_v1
 from .training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 
-SCHEMA="RSSvNext.NativeMaterialRepresentationTeacher.v2"
+SCHEMA="RSSvNext.NativeMaterialRepresentationTeacher.v3"
 NATIVE_STAGE="NATIVE_MATERIAL_RECONSTRUCTION_V1"
 TOKEN_STAGE="NATIVE_MATERIAL_STATIONARY_FSQ_V1"
 FLOW_STAGE="IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1"
@@ -42,6 +42,7 @@ def material_teacher_fields_v1(model,teacher,sequence,manifest):
         native_skin_joint_order_sha256=teacher.native_skin_joint_order_sha256,
         axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
         full_native_topology_qualified=True,full_native_skin_qualified=True,
+        learning_address_policy="EXACT_ORIENTED_FAN_PROJECTION_V1",
         native_geometry_rig_skin_ae_input_permitted=True,
         source_skin_slots_are_untrained_placeholders=True,
         source_native_frame_basis_qualified=True,
@@ -67,7 +68,7 @@ def _admit(model,teacher,sequence,manifest,registry):
     # sampled target weights; full native rows are separately admitted above.
     ix=torch.where(teacher.sample_mask)[0][:1]
     teacher.replay(trusted_registry=registry,dataset_manifest_sha256=manifest,
-                   expected_axis_sequence_sha256=seqhash,sample_indices=ix)
+                   expected_axis_sequence_sha256=seqhash,sample_indices=ix,material_geometry=True)
     sequence.validate(model.axis.config)
     if sequence.kind_ids.shape[0]!=1 or not bool(sequence.attention_mask.all()):
         raise ValueError("MATERIAL_NATIVE_AXIS_BATCH")
@@ -92,16 +93,28 @@ def _admit(model,teacher,sequence,manifest,registry):
         # Do not teach missing physical DOF/limit truth. Source frame basis
         # itself must be admitted by the native codec permission.
         dof=torch.zeros_like(dof)
-    return row,xyz,parents,roles,frames,dof
+    return row,xyz,parents,roles,frames,dof,payload
 
 
 def _encode(model,teacher,sequence,manifest,registry):
-    row,xyz,parents,roles,frames,dof=_admit(model,teacher,sequence,manifest,registry)
-    z=model.tessa.material_domain.encode_native(witness=teacher.source_face_witness,
-        skin=teacher.native_skin,joint_xyz=xyz,
+    row,xyz,parents,roles,frames,dof,payload=_admit(model,teacher,sequence,manifest,registry)
+    from .native_face_layer_truth_v1 import material_fan_witness_v1
+    from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    if payload["fan_projection_status"]!="DERIVED_EXACT_CORNER_PROJECTION":
+        raise ValueError("MATERIAL_NATIVE_FAN_PROJECTION_HOLD:"+payload["fan_projection_status"])
+    p=payload["tensors"]
+    view,raw=material_fan_witness_v1(teacher.source_face_witness,
+        expected_fan_to_raw=p["fan_to_raw_vertex"],expected_fan_faces=p["fan_faces"])
+    qualify_humanoid_skin_capacity_v1(vertex_count=len(raw),joint_count=len(xyz))
+    # Never issue a derived qualification receipt. Only this internal
+    # reconstruction view uses projected rows; external receipts bind raw.
+    fan_teacher=replace(teacher,source_face_witness=view,native_skin=teacher.native_skin[raw],
+        native_humanoid_labels=None,native_humanoid_mask=None,native_authored_pose=None)
+    z=model.tessa.material_domain.encode_native(witness=view,
+        skin=fan_teacher.native_skin,joint_xyz=xyz,
         parents=torch.tensor(parents,device=xyz.device,dtype=torch.long),
         role_ids=roles,frames=frames,dof=dof)
-    return z,row,xyz,parents
+    return z,row,xyz,parents,fan_teacher,raw
 
 
 def _material_semantic_context(model,out,faces):
@@ -113,10 +126,10 @@ def _material_semantic_context(model,out,faces):
     # Raw decoded connectivity, not a source semantic instance label.
     # Both native reconstruction and source-free assembly call this owner.
     ids=_component_ids(faces,out.xyz.shape[1])
-    aux_count=sum(k=="AUXILIARY" for k in head.kinds)
-    if int(ids.max()+1)*aux_count>8192:
-        raise ValueError("MATERIAL_AUXILIARY_CONTEXT_BUDGET_HOLD")
-    component,_,_=head.component_auxiliary_context_v1(pred,out.surface_h,ids,vertex_mass=mass)
+    # Exact segmented category moments. Bound feature storage, not the
+    # number of raw patches; a patch is not a declared mechanical instance.
+    component,_,_=head.component_auxiliary_context_v1(pred,out.surface_h,ids,
+        vertex_mass=mass,segmented=True)
     return pred,component
 
 
@@ -249,9 +262,11 @@ def _surface_context(model,out,faces):
     xyz,h=out.xyz,out.surface_h
     normal=_normals_indexed(xyz.float(),faces).to(h.dtype)
     ids=_component_ids(faces,xyz.shape[1])
+    from .material_slr_face_v1 import material_slr_readout_v1
+    _,vertex_roles=material_slr_readout_v1(model.presentation_role_head,xyz,h,faces)
     context=model.surface_mechanics_context.forward_indexed(
         h=h,xyz=xyz,faces=faces,normals=normal,
-        roles=model.presentation_role_head(h),regions=model.semantic(h),
+        roles=vertex_roles,regions=model.semantic(h),
         afford=model.affordance(h),vertex_component_ids=ids,face_component_ids=ids[faces[:,0]])
     return context,normal,ids
 
@@ -264,6 +279,62 @@ def _skin(model,out,faces,sequence,control,*,emitted=False):
     if not bool(valid.all()) or not bool(torch.isfinite(skin).all()):
         raise ValueError("MATERIAL_SKIN_REPLAY_DOMAIN")
     return skin,dense,normal,ids,context,joints,valid
+
+
+def _material_native_joint_binding(model,out,sequence,control):
+    """Native AE order is supervision only; keys have no ordinal embeddings."""
+    domain=model.tessa.material_domain
+    jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+    j=out.articulation_h.shape[1]
+    if len(jp)!=j or bool((jp==0).any()):
+        raise ValueError("MATERIAL_JOINT_BINDING_NATIVE_COUNT")
+    hidden=control["hidden"][:,jp-1]
+    addresses=torch.arange(j,device=hidden.device)
+    score=domain.joint_binding_logits(out,hidden)[0]
+    # Causal remaining-address CE. The final choice is forced, not a
+    # second learnable slot. Native order can be permuted with its targets.
+    available=addresses[None,:]>=addresses[:,None]
+    loss=F.cross_entropy(score.masked_fill(~available,float("-inf")),addresses)
+    return loss,domain.joint_binding_features(out,hidden,addresses)
+
+
+class MaterialJointSelectorV1:
+    """No source/teacher data: select a unique unused generated latent row."""
+    def __init__(self,domain,out,cfg):
+        xyz=out.articulation_xyz
+        if (xyz is None or xyz.shape!=(*out.articulation_h.shape[:2],3)
+            or not bool(torch.isfinite(xyz).all()) or bool((xyz<cfg.coord_min).any())
+            or bool((xyz>cfg.coord_max).any())):
+            raise ValueError("MATERIAL_ARTICULATION_PIVOT_DOMAIN_HOLD")
+        self.domain,self.out,self.cfg=domain,out,cfg
+        self.bins=torch.round((xyz[0].double()-cfg.coord_min)/
+            (cfg.coord_max-cfg.coord_min)*(cfg.coord_bins-1)).long()
+        self.used=torch.zeros(len(self.bins),device=xyz.device,dtype=torch.bool)
+        self.addresses=[]
+
+    def __call__(self,hidden,joint_index):
+        if joint_index!=len(self.addresses) or bool(self.used.all()):
+            raise ValueError("MATERIAL_JOINT_BINDING_CAUSAL_ORDER_HOLD")
+        scores=self.domain.joint_binding_logits(self.out,hidden)[0,0]
+        if not bool(torch.isfinite(scores).all()):
+            raise ValueError("MATERIAL_JOINT_BINDING_NONFINITE_HOLD")
+        scores=scores.masked_fill(self.used,float("-inf"))
+        best=scores.max()
+        if int((scores==best).sum())!=1:
+            raise ValueError("MATERIAL_JOINT_BINDING_AMBIGUOUS_HOLD")
+        addr=int(scores.argmax())
+        self.used[addr]=True
+        self.addresses.append(addr)
+        return tuple(int(v) for v in self.bins[addr].tolist())
+
+    def finish(self,sequence,control):
+        if not bool(self.used.all()):
+            raise ValueError("MATERIAL_JOINT_BINDING_INCOMPLETE_HOLD")
+        jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+        order=torch.tensor(self.addresses,device=self.used.device,dtype=torch.long)
+        if not torch.equal(sequence.coord_indices[0,jp],self.bins[order]):
+            raise RuntimeError("MATERIAL_JOINT_BINDING_EMITTED_PIVOT_DRIFT")
+        return order,self.domain.joint_binding_features(self.out,control["hidden"][:,jp-1],order)
 
 
 def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents):
@@ -284,7 +355,7 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parent
     joint_pos=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
     if bool((joint_pos==0).any()):
         raise ValueError("MATERIAL_NATIVE_CAUSAL_JOINT_ADDRESS")
-    joints=control["hidden"][:,joint_pos-1]
+    binding_loss,joints=_material_native_joint_binding(model,out,sequence,control)
     gt=teacher.native_skin.detach()
     # Preserve ALL native influences, or HOLD before an unsupported fit.
     k=int((gt>0).sum(-1).max())
@@ -309,7 +380,8 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parent
     skin=sparse_skin_support_v1(dense,max_influences=model.cfg.skin_max_influences,
                                straight_through=model.mira.training and torch.is_grad_enabled())
     return dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
-                joints=joints,context=context,normals=normal,groups=groups)
+                joints=joints,context=context,normals=normal,groups=groups,
+                joint_binding_loss=binding_loss)
 
 
 def _material_influence_loss(w,pred,target):
@@ -354,6 +426,8 @@ class NativeMaterialWeightsV1:
     body_alignment:float=1.
     aux_joint_owner:float=1.
     aux_part_category:float=1.
+    joint_binding:float=1.
+    native_slr:float=1.
 
     def validate(self):
         import math
@@ -364,28 +438,38 @@ class NativeMaterialWeightsV1:
 
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
-        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None):
+        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,native_slr_fields=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
         raise ValueError("MATERIAL_NATIVE_STAGE_NOT_CONFIGURED")
-    z,row,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
+    source_teacher=teacher
+    z,row,pivots,parents,teacher,fan_to_raw=_encode(model,source_teacher,sequence,manifest,registry)
     codec=model.tessa.material_domain
     out=codec.decode(z)
     w=teacher.source_face_witness
     terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
+    if native_slr_fields is not None:
+        from .material_slr_face_v1 import material_slr_readout_v1,native_material_slr_loss_v1
+        labels,mask=native_slr_fields
+        face_logits,_=material_slr_readout_v1(model.presentation_role_head,out.xyz,out.surface_h,w.faces)
+        terms["native_slr"]=native_material_slr_loss_v1(model,
+            witness=source_teacher.source_face_witness,face_logits=face_logits,
+            labels=labels,mask=mask,registry=registry,manifest=manifest,
+            source_key=source_teacher.source_qualification_key)
     semantic_context=_material_semantic_context(model,out,w.faces)
     alignment=_material_body_alignment(model,out,w.faces)
     memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
     if alignment is not None and row.get("body_roles_qualified") is True:
         terms["body_alignment"]=_material_role_alignment_loss(model,alignment,sequence,pivots)
-    if teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
+    if source_teacher.native_humanoid_labels is not None or source_teacher.native_humanoid_mask is not None:
         from .native_indexed_semantic_part_v1 import native_material_semantic_loss_v1
         terms["native_semantic"],_,_=native_material_semantic_loss_v1(
-            head=model.humanoid_semantic_auxiliary,decoded=out,witness=w,
-            labels=teacher.native_humanoid_labels,mask=teacher.native_humanoid_mask,
-            receipt=registry.get(teacher.source_qualification_key+":native_semantic"),
-            manifest=manifest,source_key=teacher.source_qualification_key)
+            head=model.humanoid_semantic_auxiliary,decoded=out,witness=source_teacher.source_face_witness,
+            labels=source_teacher.native_humanoid_labels,mask=source_teacher.native_humanoid_mask,
+            receipt=registry.get(source_teacher.source_qualification_key+":native_semantic"),
+            manifest=manifest,source_key=source_teacher.source_qualification_key,
+            fan_to_raw=fan_to_raw)
     # Existing source-qualified causal objective, no invented absence/DOF.
     roles=row.get("body_roles_qualified") is True
     axis,_=qualified_axis_rig_skin_sequence_loss_v6(
@@ -402,7 +486,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         skin_codes_qualified=False)
     control=model.axis(memory,sequence)
     if auxiliary_joint_owner_fields is not None:
-        terms.update(_material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
+        terms.update(_material_auxiliary_losses(model,source_teacher,sequence,manifest,registry,row,
             semantic_context,control,auxiliary_joint_owner_fields))
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
@@ -410,6 +494,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,pivots,parents)
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
+    terms["joint_binding"]=fsq["joint_binding_loss"]
     gt=teacher.native_skin.detach().float()
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
@@ -444,19 +529,21 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         pivots=pivots,parents=parents,seed=seed,
         student_xyz=out.xyz,student_pivots=predicted_pivots)
     terms.update(axis=axis,skin=skin_loss,influence=influence,chain=chain,deformation=deform)
-    if teacher.native_authored_pose is not None:
+    if source_teacher.native_authored_pose is not None:
         pose,_,_=native_indexed_authored_pose_loss_v1(
-            pose=teacher.native_authored_pose,witness=w,native_skin=teacher.native_skin,
+            pose=source_teacher.native_authored_pose,witness=source_teacher.source_face_witness,
+            native_skin=source_teacher.native_skin,
             student_skin=skin,tri=tri,bary=bary,mass=mass,registry=registry,manifest=manifest,
             source_key=teacher.source_qualification_key,
             axis_sequence_sha256=teacher.axis_teacher_sequence_sha256,
             native_joint_order_sha256=teacher.native_skin_joint_order_sha256,step=seed,
-            student_xyz=out.xyz)
+            student_xyz=out.xyz,fan_to_raw=fan_to_raw)
         terms["authored_pose"]=pose
     total=sum(getattr(weights,k)*v for k,v in terms.items())
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
+                fan_to_raw_vertex=fan_to_raw,fan_faces=w.faces,
                 authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
 
 
@@ -481,7 +568,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
     from .training_engine import axis_teacher_sequence_sha256_v6
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v1",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v2",
+        learning_address_policy="EXACT_ORIENTED_FAN_PROJECTION_V1",
         admission_status="QUALIFIED_STATIONARY_MATERIAL_FSQ_SOURCE",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -505,7 +593,7 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
     if type(limit) not in (float,int) or not 0<=limit<=1:
         raise ValueError("MATERIAL_STATIONARY_FSQ_THRESHOLD")
     with torch.no_grad():
-        z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
+        z,_,pivots,parents,teacher,_=_encode(model,teacher,sequence,manifest,registry)
         out=model.tessa.material_domain.decode(z)
         memory=_memory(model,out,teacher.source_face_witness.faces)
         control=model.axis(memory,sequence)
@@ -541,7 +629,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v2",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v3",
+        learning_address_policy="EXACT_ORIENTED_FAN_PROJECTION_V1",
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
@@ -590,7 +679,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
     with torch.no_grad():
-        z,_,_,_=_encode(model,teacher,sequence,manifest,registry)
+        z,_,_,_,_,_=_encode(model,teacher,sequence,manifest,registry)
     # H is the only condition; both native sets are target endpoints.
     return domain.flow.loss(z,state.local_features.detach(),generator=generator)
 
@@ -604,7 +693,7 @@ def configure_material_stage_v1(model,stage):
         p.requires_grad_(False);p.grad=None
     domain=model.tessa.material_domain
     if stage==NATIVE_STAGE:
-        for m in (domain,model.axis,model.mira,model.surface_mechanics_context):
+        for m in (domain,model.axis,model.mira,model.surface_mechanics_context,model.presentation_role_head):
             m.train();m.requires_grad_(True)
         for m in (model.humanoid_semantic_auxiliary,model.humanoid_body_aligner,
                   model.body_aligned_xyz_to_control,model.humanoid_auxiliary_joint_owner):
@@ -629,7 +718,7 @@ class NativeMaterialTrainerV1:
         expected_prefixes={
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
-            NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
+            NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.","presentation_role_head.",
                           "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
                           "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner."),
         }[stage]
@@ -670,6 +759,8 @@ def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,n
     from .material_domain_v1 import MATERIAL_MESH_AUTHORITY_V1
     local=model.iris.query(state.scene_triplanes,out.xyz)
     h=local["H"]
+    from .material_slr_face_v1 import material_slr_readout_v1
+    face_roles,vertex_roles=material_slr_readout_v1(model.presentation_role_head,out.xyz,out.surface_h,faces)
     geometry={**local,"unsigned_distance":F.softplus(model.udf(h)).squeeze(-1),
               "sign_logit":model.sign_logit(h).squeeze(-1)}
     mesh=RSSvNextStructuralMeshCandidate(topology_token_ids=(),
@@ -678,7 +769,7 @@ def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,n
         vertex_component_ids=components,face_component_ids=components[faces[:,0]],
         local_features=h,normals=normals,geometry=geometry,
         semantic_logits=model.semantic(h)+model.semantic_structure.assign(h,state.region_slot_features),
-        presentation_role_logits=model.presentation_role_head(h),
+        presentation_role_logits=vertex_roles,material_face_role_logits=face_roles,
         presentation_role_schema_id=model.cfg.semantic_role_schema_id,
         affordance_logits=model.affordance(h),graphics_logits=model.graphics(h),
         static_quality_logits=model.deformation_quality(h),
@@ -707,19 +798,22 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:
         raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
+    selector=MaterialJointSelectorV1(domain,out,model.axis.config)
     events=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
         allowed_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
         emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
         body_role_count=roles if dynamic else 0,
         dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
-        required_joint_count=z.articulation.shape[1])
+        required_joint_count=z.articulation.shape[1],material_joint_selector=selector)
     seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
     # A decoded skeleton cannot silently use a different set cardinality.
     # Count-constrained causal generation is a later hard-decoder gate.
     if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
         raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
     control=model.axis(memory,seq)
-    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
+    joint_addresses,joints=selector.finish(seq,control)
+    context,normals,components=_surface_context(model,out,faces)
+    valid=torch.ones(joints.shape[:2],device=joints.device,dtype=torch.bool)
     from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
     from .material_domain_v1 import MATERIAL_MESH_ABI_V1
     code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)].reshape(
@@ -728,8 +822,9 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     hard=model.mira.decode_discrete_skin_v1(context,out.xyz,joints,code_ids,
         vertex_normals=normals,joint_group_ids=axis_joint_group_ids_v1(seq)[None],faces=faces,
         joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
-    if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
-        raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
+    # MIRA's same deployed hard decoder receives the fused causal and
+    # bound latent features. Compiler replays these exact serialized rows.
+    skin=hard
     mesh=build_material_mesh_candidate_v1(model,state,out,faces,mechanics_context=context,
         normals=normals,components=components)
     # Preserve the legacy API fields for exact diagnostic callers, and
@@ -752,4 +847,5 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         body_alignment_proposal=alignment,
         auxiliary_joint_category_proposal=_material_auxiliary_ownership(model,control,seq,semantic_context),
         rig_sequence=seq,skin=skin,latent=z,
+        material_joint_addresses=joint_addresses,material_articulation_xyz=out.articulation_xyz,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)

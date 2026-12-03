@@ -60,9 +60,12 @@ SEEDED_EXTRA_KEYS = {
 }
 MATERIAL_EXTRA_KEYS = {
     "tessa_candidate_mechanics_local_features",
-    "tessa_material_edge_embedding","tessa_material_face_embedding",
+    "tessa_material_edge_embedding","tessa_material_face_embedding","tessa_material_face_role_logits",
 }
-SURFACE_EXTRA_KEYS = SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS | MATERIAL_EXTRA_KEYS
+from compiler.rss_vnext.core.rss_vnext_material_joint_binding_v1 import (
+    KEYS as MATERIAL_JOINT_BINDING_KEYS,validate_material_joint_binding_v1,
+)
+SURFACE_EXTRA_KEYS = SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS | MATERIAL_EXTRA_KEYS | MATERIAL_JOINT_BINDING_KEYS
 
 RAW_GRAPHICS_KEYS = {
     "tessa_candidate_surface_appearance_logits",
@@ -266,6 +269,10 @@ def _replay_material_topology(arrays:dict[str,np.ndarray],receipt:dict)->None:
     xyz=torch.as_tensor(arrays["tessa_candidate_rest_vertices"])
     edge=torch.as_tensor(arrays["tessa_material_edge_embedding"])
     face=torch.as_tensor(arrays["tessa_material_face_embedding"])
+    role=arrays["tessa_material_face_role_logits"]
+    vrole=arrays["tessa_candidate_presentation_role_logits"]
+    if role.shape!=(len(arrays["tessa_candidate_faces"]),vrole.shape[-1]) or not np.isfinite(role).all():
+        raise RuntimeError("MATERIAL_COMPILER_FACE_SLR_ADDRESS_DRIFT")
     h=arrays["tessa_candidate_mechanics_local_features"]
     if h.shape!=arrays["tessa_candidate_local_features"].shape or not np.isfinite(h).all():
         raise RuntimeError("MATERIAL_COMPILER_MECHANICS_CONTEXT_DRIFT")
@@ -607,7 +614,7 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
                 raise RuntimeError("RSS_VNEXT_RAW_MESH_LAYER_PARENT_DRIFT")
     elif "tessa_seed_automatic_component_inventory" in receipt or set(arrays) & SURFACE_EXTRA_KEYS:
         raise RuntimeError("RSS_VNEXT_RAW_MESH_LEGACY_HAS_SEEDED_ATTRIBUTES")
-    if not material_abi and set(arrays)&(MATERIAL_EXTRA_KEYS-SEEDED_EXTRA_KEYS):
+    if not material_abi and set(arrays)&((MATERIAL_EXTRA_KEYS-SEEDED_EXTRA_KEYS)|MATERIAL_JOINT_BINDING_KEYS):
         raise RuntimeError("MATERIAL_COMPILER_FOREIGN_EMBEDDINGS")
     for key in MESH_KEYS - {
         "tessa_candidate_base_vertices", "tessa_candidate_rest_vertices",
@@ -672,6 +679,12 @@ def _validate_raw_axis_mira(
     )
     status = receipt.get("axis_mira_control_status")
     fields = set(scene) & AXIS_MIRA_KEYS
+    material=receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    binding_fields=set(scene)&MATERIAL_JOINT_BINDING_KEYS
+    binding_metadata=any(k.startswith("material_joint_binding_") for k in receipt)
+    if (binding_fields or binding_metadata) and (
+        not material or status!="UNQUALIFIED_AXISMIRA_CONTROL_CANDIDATE"):
+        raise RuntimeError("MATERIAL_JOINT_PROOF_FOREIGN_DOMAIN")
     if status is None and not fields:
         return {"control_state": "LEGACY_NOT_GENERATED", "control_event_count": 0,
                 "discrete_skin_present": False}
@@ -709,6 +722,8 @@ def _validate_raw_axis_mira(
     if hard and fields != AXIS_MIRA_KEYS:
         raise RuntimeError("RSS_VNEXT_RAW_MESH_PARTIAL_MIRA_ADDRESSING")
     if not hard:
+        if material:
+            raise RuntimeError("MATERIAL_JOINT_PROOF_SKIN_REQUIRED")
         return {"control_state": status, "control_event_count": count,
                 "discrete_skin_present": False}
     n = mesh["candidate_vertices"]
@@ -741,6 +756,9 @@ def _validate_raw_axis_mira(
             or not np.array_equal(xyz,scene["tessa_candidate_rest_vertices"])
             or np.any(delta!=0) or not np.array_equal(soft,discrete)):
             raise RuntimeError("MATERIAL_COMPILER_IDENTITY_SKIN_REPLAY_DRIFT")
+        expected=validate_material_joint_binding_v1(scene,events,joint_count=j)
+        if any(receipt.get(k)!=v for k,v in expected.items()):
+            raise RuntimeError("MATERIAL_JOINT_PROOF_RECEIPT_DRIFT")
     return {
         "control_state": status,
         "control_event_count": count,

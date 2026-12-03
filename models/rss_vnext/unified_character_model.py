@@ -799,6 +799,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             axis_width=cfg.tessa.d_model,axis_surface_tokens=cfg.tessa.total_conditioning_tokens,
             role_count=len(cfg.humanoid_body_template_joint_names),
             vertex_cap=cfg.material_vertex_cap,joint_cap=cfg.control_max_pointer_entities,
+            axis_hidden_width=cfg.control_hidden_dim,
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(

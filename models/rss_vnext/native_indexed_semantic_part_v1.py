@@ -20,26 +20,28 @@ def native_indexed_semantic_loss_v1(*,head,h:Tensor,witness,labels:Tensor,
 
 
 def native_material_semantic_loss_v1(*,head,decoded,witness,labels:Tensor,mask:Tensor,
-        receipt,manifest:str,source_key:str):
+        receipt,manifest:str,source_key:str,fan_to_raw=None):
     """Actor-local decoded vertex bank; coincident raw indices remain distinct.
 
     Source-index association exists ONLY within native codec reconstruction.
     Never apply this to an unrelated image-generated mesh or spatial H(x).
     """
     from .material_domain_v1 import MaterialDecodeV1
-    if not isinstance(decoded,MaterialDecodeV1) or decoded.xyz.shape!=(1,len(witness.vertices),3):
+    n=len(witness.vertices) if fan_to_raw is None else len(fan_to_raw)
+    if not isinstance(decoded,MaterialDecodeV1) or decoded.xyz.shape!=(1,n,3):
         raise ValueError("RSS_VNEXT_NATIVE_MATERIAL_SEMANTIC_ADDRESS")
     return _native_semantic_loss(head=head,h=decoded.surface_h,witness=witness,labels=labels,mask=mask,
-        receipt=receipt,manifest=manifest,source_key=source_key,material_indexed=True)
+        receipt=receipt,manifest=manifest,source_key=source_key,material_indexed=True,
+        fan_to_raw=fan_to_raw)
 
 
-def _native_semantic_loss(*,head,h,witness,labels,mask,receipt,manifest,source_key,material_indexed):
+def _native_semantic_loss(*,head,h,witness,labels,mask,receipt,manifest,source_key,material_indexed,fan_to_raw=None):
     n=len(witness.vertices)
     if (head is None or not isinstance(labels,Tensor) or not isinstance(mask,Tensor)
         or labels.shape!=(n,) or mask.shape!=(n,) or labels.dtype!=torch.long
         or mask.dtype!=torch.bool or not bool(mask.any())
         or labels.device!=h.device or mask.device!=h.device
-        or h.shape[:2]!=(1,n)):
+        or h.shape[:2]!=(1,n if fan_to_raw is None else len(fan_to_raw))):
         raise ValueError("RSS_VNEXT_NATIVE_INDEXED_SEMANTIC_DOMAIN")
     expected={
         "schema":SEMANTIC_SCHEMA,"admission_status":SEMANTIC_ADMISSION,
@@ -54,6 +56,12 @@ def _native_semantic_loss(*,head,h,witness,labels,mask,receipt,manifest,source_k
     from collections.abc import Mapping
     if not isinstance(receipt,Mapping) or any(receipt.get(k)!=v for k,v in expected.items()):
         raise ValueError("RSS_VNEXT_NATIVE_INDEXED_SEMANTIC_RECEIPT_DRIFT")
+    if fan_to_raw is not None:
+        if not material_indexed:
+            raise ValueError("NATIVE_SEMANTIC_FAN_POLICY")
+        from .native_face_layer_truth_v1 import material_fan_witness_v1
+        witness,raw=material_fan_witness_v1(witness,expected_fan_to_raw=fan_to_raw)
+        labels,mask=labels[raw],mask[raw]
     known=labels[mask]
     if bool(((known<0)|(known>=head.category_count)).any()):
         raise ValueError("RSS_VNEXT_NATIVE_INDEXED_SEMANTIC_CLASS")

@@ -133,7 +133,7 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
             k:v for k,v in registry.items() if not k.endswith(":material_codec")}})
     a=trainer.train_step(**kw,negative_budget=64,seed=1)
     assert a["skin"].shape==(1,6,2)
-    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation","quantization"}
+    assert set(a["terms"])=={"position","edge","face","axis","skin","influence","chain","deformation","quantization","joint_binding"}
     assert net.axis.coord_head.weight.grad is not None
     assert net.tessa.material_domain.face_head.weight.grad is not None
     assert net.mira.spatial_decoder is not None
@@ -504,3 +504,212 @@ def test_explicit_material_shape_compiler_replays_same_surface_and_rejects_forge
         _replay_material_topology(changed,receipt)
     with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
         _replay_material_topology({**a,"tessa_seed_original_faces":a["tessa_candidate_faces"]},receipt)
+
+
+def test_material_geometry_unknown_and_mixed_roles_are_not_legacy_layer_truth():
+    net,teacher,seq,registry=_case()
+    w=teacher.source_face_witness
+    w=replace(w,face_layer_ids=torch.full_like(w.face_layer_ids,-1))
+    with pytest.raises(ValueError,match="NATIVE_FACE_BARYCENTRIC_DOMAIN"):
+        w.replay()
+    xyz,layer,component=w.replay(material_geometry=True)
+    assert (layer==-1).all()
+    assert torch.equal(w.explicit_topology_targets_v1()["oriented_faces"],w.faces)
+    teacher=replace(teacher,source_face_witness=w)
+    registry["qualified"].update(source_face_witness_sha256=w.receipt_sha256(),
+        teacher_receipt_sha256=teacher.receipt_sha256())
+    registry["qualified:native_material_source"]=native_material_source_fields_v1(
+        w,manifest="e"*64,source_key="qualified")
+    registry["qualified:material_codec"]={**material_teacher_fields_v1(net,teacher,seq,"e"*64),
+        "frame_dof_qualified":True}
+    p=prepare_native_material_payload_v1(w,manifest="e"*64,source_key="qualified",registry=registry)
+    assert not p["tensors"]["face_layer_known_mask"].any()
+    assert torch.equal(p["tensors"]["fan_to_raw_vertex"][p["tensors"]["fan_faces"]],w.faces)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,
+        manifest="e"*64,registry=registry,negative_budget=64)
+    assert torch.isfinite(a["loss"]) and "native_semantic" not in a["terms"]
+
+
+def test_native_corner_fan_projection_preserves_raw_corner_attributes():
+    from models.rss_vnext.surface_topology_context_v1 import (
+        partition_material_surface_fans_v1,validate_material_surface_fans_v1,
+    )
+    f=torch.tensor([[0,1,2],[0,3,4]])
+    p=partition_material_surface_fans_v1(f,5)
+    assert p["vertex_fan_count"]==6
+    raw,ff=p["fan_to_raw_vertex"],p["fan_faces"]
+    assert torch.equal(raw[ff],f)
+    attrs=torch.randn(5,9)
+    assert torch.equal(attrs[raw][ff],attrs[f])
+    validate_material_surface_fans_v1(ff,6)
+    with pytest.raises(ValueError,match="DISCONNECTED_VERTEX_FAN"):
+        validate_material_surface_fans_v1(f,5)
+
+
+def test_native_material_stages_use_fan_projection_without_reissuing_raw_receipts():
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import SEMANTIC_SCHEMA,SEMANTIC_ADMISSION
+    net,teacher,seq,registry=_case(auxiliary=True)
+    w=replace(teacher.source_face_witness,
+        vertices=torch.tensor([[0.,0.,0.],[-.8,0.,0.],[-.4,.7,0.],[.8,0.,0.],[.4,-.7,0.]]),
+        faces=torch.tensor([[0,1,2],[0,3,4]]),
+        face_layer_ids=torch.tensor([-1,-1]),face_component_ids=torch.tensor([0,0]))
+    skin=torch.tensor([[.5,.5],[1.,0.],[1.,0.],[0.,1.],[0.,1.]])
+    labels=torch.tensor([0,0,0,1,1]); mask=torch.ones(5,dtype=torch.bool)
+    teacher=replace(teacher,source_face_witness=w,native_skin=skin,
+        native_humanoid_labels=labels,native_humanoid_mask=mask)
+    registry["qualified"].update(source_face_witness_sha256=w.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(skin),teacher_receipt_sha256=teacher.receipt_sha256())
+    registry["qualified:native_material_source"]=native_material_source_fields_v1(
+        w,manifest="e"*64,source_key="qualified")
+    registry["qualified:material_codec"]={**material_teacher_fields_v1(net,teacher,seq,"e"*64),
+        "frame_dof_qualified":True}
+    registry["qualified:native_semantic"]=dict(schema=SEMANTIC_SCHEMA,
+        admission_status=SEMANTIC_ADMISSION,dataset_manifest_sha256="e"*64,
+        source_qualification_key="qualified",source_asset_sha256=w.source_asset_sha256,
+        source_face_witness_sha256=w.receipt_sha256(),
+        taxonomy_sha256=net.cfg.humanoid_auxiliary_taxonomy_sha256,
+        native_vertex_labels_sha256=tensor_sha256_v1(labels),
+        native_vertex_mask_sha256=tensor_sha256_v1(mask),source_teacher_is_loss_only=True)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,
+        registry=registry,negative_budget=64)
+    assert a["latent"].surface.shape[1]==6 and a["skin"].shape==(1,6,2)
+    assert torch.equal(a["fan_to_raw_vertex"][a["fan_faces"]],w.faces)
+    assert torch.isfinite(a["loss"]) and torch.isfinite(a["terms"]["native_semantic"])
+    a["loss"].backward()
+    assert net.tessa.material_domain.surface_decode.weight.grad is not None
+    assert teacher.source_face_witness.receipt_sha256()==registry["qualified"]["source_face_witness_sha256"]
+    from models.rss_vnext.native_material_training_v1 import _encode
+    with torch.no_grad():
+        z,_,_,_,fan_teacher,raw=_encode(net,teacher,seq,"e"*64,registry)
+    assert z.surface.shape[1]==6 and torch.equal(fan_teacher.native_skin,skin[raw])
+    assert fan_teacher.native_humanoid_labels is None
+
+
+def test_material_segmented_component_category_pool_preserves_tokens_and_gradients():
+    from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
+        HumanoidAuxiliarySemanticFieldV1,humanoid_taxonomy_sha256_v1,
+    )
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V2,KINDS_V2
+    torch.manual_seed(141)
+    head=HumanoidAuxiliarySemanticFieldV1(vertex_width=8,hidden_width=16,
+        labels=LABELS_V2,kinds=KINDS_V2,
+        taxonomy_sha256=humanoid_taxonomy_sha256_v1(LABELS_V2,KINDS_V2)).double()
+    h=torch.randn(1,53,8,dtype=torch.float64,requires_grad=True)
+    ids=torch.randint(0,8,(53,))*7
+    mass=torch.rand(1,53,dtype=torch.float64)
+    pred=head(h,vertex_mass=mass)
+    a,ci,ki=head.component_auxiliary_context_v1(pred,h,ids,vertex_mass=mass)
+    b,cj,kj=head.component_auxiliary_context_v1(pred,h,ids,vertex_mass=mass,segmented=True)
+    assert torch.equal(ci,cj) and torch.equal(ki,kj)
+    assert torch.allclose(a,b,atol=1e-10,rtol=1e-10)
+    probe=torch.randn_like(a)
+    targets=(h,head.classifier[-1].weight,head.token_map[-1].weight,head.label_embedding)
+    ag=torch.autograd.grad((a*probe).sum(),targets,retain_graph=True)
+    bg=torch.autograd.grad((b*probe).sum(),targets)
+    assert all(torch.allclose(g,q,atol=1e-9,rtol=1e-9) for g,q in zip(ag,bg))
+    p=torch.randperm(len(ids))
+    pred=head(h[:,p],vertex_mass=mass[:,p])
+    perm,_,_=head.component_auxiliary_context_v1(pred,h[:,p],ids[p],
+        vertex_mass=mass[:,p],segmented=True)
+    assert torch.allclose(b,perm,atol=1e-10,rtol=1e-10)
+    # Pieta-scale patch count; no top-k, no categorical collapse, no
+    # physical-instance claim. Keep the original rare patch support.
+    with torch.no_grad():
+        c=1663
+        hp=torch.randn(1,3*c,8,dtype=torch.float64)
+        ip=torch.arange(c).repeat_interleave(3)
+        mp=torch.rand(1,3*c,dtype=torch.float64)
+        mp[:,:3]*=1e-9
+        pp=head(hp,vertex_mass=mp)
+        full,cp,kp=head.component_auxiliary_context_v1(pp,hp,ip,
+            vertex_mass=mp,segmented=True)
+        assert full.shape==(1,1663*11,8)
+        assert cp.unique().numel()==c and kp.unique().numel()==11
+        assert torch.isfinite(full).all() and full[0,:11].abs().sum()>0
+
+
+def test_material_joint_selector_is_causal_bijective_and_row_equivariant():
+    from models.rss_vnext.material_domain_v1 import MaterialLatentsV1
+    from models.rss_vnext.native_material_training_v1 import MaterialJointSelectorV1
+    net,_,_,_=_case()
+    d=net.tessa.material_domain
+    torch.manual_seed(91)
+    z=MaterialLatentsV1(torch.randn(1,6,d.latent),torch.randn(1,3,d.latent)*.1)
+    out=d.decode(z)
+    q=torch.randn(1,3,net.cfg.control_hidden_dim,requires_grad=True)
+    score=d.joint_binding_logits(out,q)
+    p=torch.tensor([2,0,1])
+    perm=replace(out,articulation_h=out.articulation_h[:,p],
+                 articulation_xyz=out.articulation_xyz[:,p])
+    assert torch.allclose(d.joint_binding_logits(perm,q),score[:,:,p])
+    a=MaterialJointSelectorV1(d,out,net.axis.config)
+    b=MaterialJointSelectorV1(d,perm,net.axis.config)
+    for k in range(3):
+        assert a(q[:,k:k+1],k)==b(q[:,k:k+1],k)
+    ao=torch.tensor(a.addresses); bo=torch.tensor(b.addresses)
+    assert torch.equal(p[bo],ao) and ao.unique().numel()==3
+    assert torch.allclose(d.joint_binding_features(out,q,ao),
+                          d.joint_binding_features(perm,q,bo))
+    with pytest.raises(ValueError,match="CAUSAL_ORDER_HOLD"):
+        a(q[:,:1],3)
+    loss=score.square().mean()+d.joint_binding_features(out,q,ao).square().mean()
+    loss.backward()
+    assert d.joint_binding_query.weight.grad is not None
+    assert d.joint_binding_key.weight.grad is not None
+    assert d.joint_binding_value.weight.grad is not None
+
+
+def test_material_compiler_joint_binding_rejects_reorder_duplicate_and_pivot_drift():
+    import numpy as np
+    from compiler.rss_vnext.core.rss_vnext_material_joint_binding_v1 import (
+        validate_material_joint_binding_v1,
+    )
+    xyz=np.array([[[.25,.5,-.125],[-.5,.125,.75],[0.,0.,0.]]],dtype=np.float32)
+    order=np.array([2,0,1],dtype=np.int64)
+    bins=np.rint((xyz[0].astype(np.float64)+1)*127.5).astype(np.int64)
+    events=[{"kind":1}]+[{"kind":2,"coord_indices":bins[k].tolist()} for k in order]
+    arrays=dict(material_articulation_xyz=xyz,material_joint_addresses=order)
+    proof=validate_material_joint_binding_v1(arrays,events,joint_count=3)
+    assert proof["material_joint_binding_count"]==3
+    with pytest.raises(RuntimeError,match="PROOF_PIVOT_DRIFT"):
+        validate_material_joint_binding_v1({**arrays,"material_joint_addresses":order[::-1]},
+            events,joint_count=3)
+    with pytest.raises(RuntimeError,match="PROOF_DOMAIN"):
+        validate_material_joint_binding_v1({**arrays,"material_joint_addresses":np.array([0,0,1])},
+            events,joint_count=3)
+    with pytest.raises(RuntimeError,match="PROOF_MISSING"):
+        validate_material_joint_binding_v1({},events,joint_count=3)
+    with pytest.raises(RuntimeError,match="PROOF_EVENT_COUNT"):
+        validate_material_joint_binding_v1(arrays,events[:-1],joint_count=3)
+
+
+def test_material_slr_independent_face_receipt_mask_and_gradient():
+    from models.rss_vnext.material_slr_face_v1 import (
+        native_material_slr_fields_v1,native_material_slr_loss_v1,material_slr_readout_v1,
+    )
+    net,teacher,seq,registry=_case()
+    w=teacher.source_face_witness
+    labels=torch.tensor([1,-1]);mask=torch.tensor([True,False])
+    registry["qualified:native_material_slr"]=native_material_slr_fields_v1(
+        net,w,labels,mask,manifest="e"*64,source_key="qualified")
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,
+        negative_budget=64,native_slr_fields=(labels,mask))
+    a=net.native_material_objective_v1(**kw)
+    g=torch.autograd.grad(a["terms"]["native_slr"],
+        (net.presentation_role_head[-1].weight,net.tessa.material_domain.surface_decode.weight))
+    assert all(torch.isfinite(q).all() and q.abs().sum()>0 for q in g)
+    changed=labels.clone();changed[0]=2
+    with pytest.raises(ValueError,match="MATERIAL_SLR_RECEIPT_DRIFT"):
+        net.native_material_objective_v1(**{**kw,"native_slr_fields":(changed,mask)})
+    # Adjacent faces with different features, shared vertex. Face probabilities
+    # remain distinct; per-vertex context is an area-weighted posterior.
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[-1.,0.,0.]]])
+    faces=torch.tensor([[0,1,2],[0,2,3]])
+    h=torch.tensor([[[0.,0.],[9.,0.],[0.,0.],[0.,9.]]])
+    face,vertex=material_slr_readout_v1(torch.nn.Identity(),xyz,h,faces)
+    assert face.argmax(-1).tolist()==[0,1]
+    assert torch.allclose(vertex[0,0].softmax(-1),face.softmax(-1).mean(0))

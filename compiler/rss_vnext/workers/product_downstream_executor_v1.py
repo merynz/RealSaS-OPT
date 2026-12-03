@@ -316,6 +316,14 @@ def _raw_same_h_graphics_vertex_logits_v1(
             or material_info.get("logits_sha256")!=sha256(material.tobytes(order="C")).hexdigest()):
             raise RuntimeError("SOURCE_RGB_SURFACE_MATERIAL_ADDRESS_DRIFT")
         appearance["surface_material_opacity_logits"]=material
+    face_roles=scene.get("tessa_material_face_role_logits")
+    material_abi=receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    if material_abi!=(face_roles is not None):
+        raise RuntimeError("SOURCE_RGB_MATERIAL_FACE_SLR_PRESENCE_DRIFT")
+    if face_roles is not None:
+        if face_roles.shape!=(len(canonical_faces),roles.shape[-1]) or not np.isfinite(face_roles).all():
+            raise RuntimeError("SOURCE_RGB_MATERIAL_FACE_SLR_ADDRESS_DRIFT")
+        appearance["presentation_role_face_logits"]=face_roles.copy()
     return (
         field[0].copy(), roles[0].copy(), role_schema,
         scene_ref["content_sha256"], appearance,

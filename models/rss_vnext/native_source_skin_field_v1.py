@@ -85,12 +85,13 @@ class SourceNativeR3SkinFieldTeacherV1:
         dataset_manifest_sha256: str,
         expected_axis_sequence_sha256: str,
         sample_indices: Tensor | None = None,
+        material_geometry: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Return teacher-only (xyz[1,M,3], normals[1,M,3],
         weights[1,M,J], qualified_mask[1,M]) in native AXIS joint order.
         """
         w = self.source_face_witness
-        xyz, _, _ = w.replay()
+        xyz, _, _ = w.replay(material_geometry=material_geometry)
         v = self.native_skin
         mask = self.sample_mask
         if (
@@ -175,6 +176,7 @@ def load_native_r3_sparse_teacher_v1(
     source_qualification_key:str, axis_teacher_sequence_sha256:str,
     native_skin_joint_order_sha256:str, dataset_manifest_sha256:str,
     trusted_registry:Mapping[str,Mapping[str,object]], max_samples_per_step:int=4096,
+    material_geometry:bool=False,
 )->SourceNativeR3SkinFieldTeacherV1:
     """Decode Foundry sparse native rows without an M0/M* correspondence.
 
@@ -217,7 +219,7 @@ def load_native_r3_sparse_teacher_v1(
         teacher.replay(trusted_registry=trusted_registry,
             dataset_manifest_sha256=dataset_manifest_sha256,
             expected_axis_sequence_sha256=axis_teacher_sequence_sha256,
-            sample_indices=idx)
+            sample_indices=idx,material_geometry=material_geometry)
     return teacher
 
 

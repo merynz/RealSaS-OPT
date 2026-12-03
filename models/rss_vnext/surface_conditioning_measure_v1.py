@@ -53,7 +53,7 @@ def measure_attention_bias_v1(mass: Tensor | None, query: Tensor, key: Tensor, h
 
 
 def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
-                                vertex_weights:Tensor, face_chunk:int=2048):
+                                vertex_weights:Tensor, face_chunk:int=2048,material_geometry:bool=False):
     """Rig-aware source evidence using exact P1 x P1 surface quadrature.
 
     Source vertex features and normalized skin weights must have the same
@@ -72,7 +72,7 @@ def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
     from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
     if not isinstance(witness,NativeFaceLayerSamplesV1):
         raise ValueError("NATIVE_BONE_POOL_SOURCE_REQUIRED")
-    witness.replay()
+    witness.replay(material_geometry=material_geometry)
     v,f=witness.vertices,witness.faces
     n=len(v)
     if (vertex_features.ndim!=2 or vertex_weights.ndim!=2

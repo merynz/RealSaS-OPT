@@ -13,13 +13,27 @@ from torch import Tensor
 from models.axis.rig_program_model_v6 import AXISSequenceV6,RigTokenKindV6
 
 
+def _component_attention_mass_v1(*,axis,memory,queries,component_key_ids):
+    """Full-bank observable shared by material loss and proposal."""
+    keys=axis.scene_projection(axis.component_memory_v1(memory).to(dtype=queries.dtype))
+    _,weights=axis.scene_cross_attention(
+        queries,keys,keys,need_weights=True,average_attn_weights=True,
+    )
+    tail=weights[0].float()[:,-component_key_ids.numel():]
+    components,inverse=torch.unique(component_key_ids,sorted=True,return_inverse=True)
+    mass=tail.new_zeros(len(tail),len(components)).index_add(1,inverse,tail)
+    return components,mass
+
+
 def qualified_axis_component_part_attention_loss_v1(
     *,axis,memory:Tensor,causal_hidden:Tensor,sequence:AXISSequenceV6,
     component_key_ids:Tensor,source_component_ids:Tensor,
     source_component_part_mass:Tensor,
+    full_bank_observable:bool=False,
 )->Tensor:
     if (
-        memory.ndim!=3 or memory.shape[0]!=1
+        type(full_bank_observable) is not bool
+        or memory.ndim!=3 or memory.shape[0]!=1
         or causal_hidden.shape[:2]!=sequence.kind_ids.shape
         or causal_hidden.ndim!=3 or causal_hidden.shape[0]!=1
         or component_key_ids.ndim!=1 or not component_key_ids.numel()
@@ -64,12 +78,19 @@ def qualified_axis_component_part_attention_loss_v1(
     # The shipping AXIS config has dropout=0. Reject any other policy.
     if axis.scene_cross_attention.dropout!=0.:
         raise ValueError("RSS_VNEXT_AXIS_COMPONENT_ATTENTION_DROPOUT")
-    _,attention=axis.scene_cross_attention(
-        queries,keys,keys,need_weights=True,average_attn_weights=True,
-    )
-    attention=attention[0].float()
-    compact=(key_ids[:,None]==source_component_ids[None,:]).to(attention.dtype)
-    by_component=attention@compact
+    if full_bank_observable:
+        # Select measured components AFTER the same full-bank observable
+        # used for export; absolute attention mass is not supervised.
+        all_ids,all_mass=_component_attention_mass_v1(axis=axis,memory=memory,
+            queries=queries,component_key_ids=component_key_ids)
+        by_component=all_mass[:,torch.searchsorted(all_ids,source_component_ids)]
+    else:
+        _,attention=axis.scene_cross_attention(
+            queries,keys,keys,need_weights=True,average_attn_weights=True,
+        )
+        attention=attention[0].float()
+        compact=(key_ids[:,None]==source_component_ids[None,:]).to(attention.dtype)
+        by_component=attention@compact
     targets=source_component_part_mass.detach().float()[:,:count]
     terms=[]
     for part in range(count):
@@ -81,6 +102,8 @@ def qualified_axis_component_part_attention_loss_v1(
             continue
         target=target/target.sum()
         student=by_component[member].mean(0)
+        if full_bank_observable:
+            student=student/student.sum().clamp_min(torch.finfo(student.dtype).tiny)
         terms.append(-(target*student.clamp_min(1.e-8).log()).sum())
     if not terms:
         # No source-supported PART influence; no invented negatives.
@@ -132,14 +155,10 @@ def propose_axis_component_part_addresses_v1(
     declared=torch.unique(part_ids[part_ids>=0],sorted=True)
     if declared.numel() and component_key_ids.numel():
         query=causal_hidden[:,positions-1]
-        keys=axis.scene_projection(axis.component_memory_v1(memory).to(dtype=query.dtype))
-        _,weights=axis.scene_cross_attention(
-            query,keys,keys,need_weights=True,average_attn_weights=True,
-        )
-        weights=weights[0].float()
-        tail=weights[:,-component_key_ids.numel():]
-        compact=(component_key_ids[:,None]==components[None,:]).to(tail.dtype)
-        mass=tail@compact
+        actual_components,mass=_component_attention_mass_v1(
+            axis=axis,memory=memory,queries=query,component_key_ids=component_key_ids)
+        if not torch.equal(actual_components,components):
+            raise ValueError("RSS_VNEXT_AXIS_COMPONENT_PROPOSAL_ADDRESS_DRIFT")
         for part in declared.tolist():
             member=part_ids==part
             local=mass[member].mean(0)

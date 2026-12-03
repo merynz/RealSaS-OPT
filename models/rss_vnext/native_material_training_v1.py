@@ -107,7 +107,7 @@ def _encode(model,teacher,sequence,manifest,registry):
 def _material_semantic_context(model,out,faces):
     head=model.humanoid_semantic_auxiliary
     if head is None:
-        return None,None
+        return None,None,faces.new_empty(0)
     mass=tessa_vertex_surface_mass_v1(out.xyz,faces)
     pred=head(out.surface_h,vertex_mass=mass)
     # Raw decoded connectivity, not a source semantic instance label.
@@ -116,8 +116,8 @@ def _material_semantic_context(model,out,faces):
     aux_count=sum(k=="AUXILIARY" for k in head.kinds)
     if int(ids.max()+1)*aux_count>8192:
         raise ValueError("MATERIAL_AUXILIARY_CONTEXT_BUDGET_HOLD")
-    component,_,_=head.component_auxiliary_context_v1(pred,out.surface_h,ids,vertex_mass=mass)
-    return pred,component
+    component,keys,_=head.component_auxiliary_context_v1(pred,out.surface_h,ids,vertex_mass=mass)
+    return pred,component,keys
 
 
 def _material_body_alignment(model,out,faces):
@@ -149,7 +149,7 @@ def _material_role_alignment_loss(model,alignment,sequence,pivots):
 def _memory(model,out,faces,*,semantic_context=None,body_alignment=None):
     # Existing AXIS uses a fixed surface bank plus a variable articulation
     # bank. No teacher category, source joint label or source ordinal in keys.
-    pred,component=(_material_semantic_context(model,out,faces)
+    pred,component,_=(_material_semantic_context(model,out,faces)
                     if semantic_context is None else semantic_context)
     banks=[out.articulation_h]
     alignment=(_material_body_alignment(model,out,faces)
@@ -243,6 +243,37 @@ def _component_ids(faces,n):
                 parent[max(u,v)]=min(u,v)
     ids=torch.tensor([root(i) for i in range(n)],device=faces.device)
     return torch.unique(ids,sorted=True,return_inverse=True)[1]
+
+
+@torch.no_grad()
+def material_component_part_mass_v1(witness,native_skin,part_graph):
+    """Exact P1 influence integral on native indexed raw components.
+
+    Shared/undeclared joints remain residual, not negative ownership.
+    No component names, geometry matching, or semantic-instance assumptions.
+    """
+    from .axis_mechanical_part_graph_v1 import declared_joint_part_ids_v1
+    f=witness.faces
+    n=len(witness.vertices)
+    ids=_component_ids(f,n)
+    joint_parts=declared_joint_part_ids_v1(part_graph)
+    k=part_graph.declared_part_count
+    if (k<1 or native_skin.shape!=(n,len(joint_parts))
+        or native_skin.device!=f.device or joint_parts.device!=f.device
+        or not bool(torch.isfinite(native_skin).all()) or bool((native_skin<0).any())
+        or not bool(((native_skin.float().sum(-1)-1.).abs()<1.e-4).all())):
+        raise ValueError("MATERIAL_COMPONENT_PART_MASS_DOMAIN")
+    area=tessa_vertex_surface_mass_v1(witness.vertices[None],f)[0]
+    nc=int(ids.max())+1
+    group=torch.where(joint_parts>=0,joint_parts,k)
+    mass=area.new_zeros(nc,k+1)
+    for start in range(0,n,2048):
+        end=min(start+2048,n)
+        q=area.new_zeros(end-start,k+1).scatter_add_(1,
+            group[None].expand(end-start,-1),native_skin[start:end].detach().float())
+        mass.index_add_(0,ids[start:end],q*area[start:end,None])
+    supported=mass.sum(-1)>0
+    return torch.where(supported)[0],mass[supported]
 
 
 def _surface_context(model,out,faces):
@@ -378,6 +409,8 @@ class NativeMaterialWeightsV1:
     body_alignment:float=1.
     aux_joint_owner:float=1.
     aux_part_category:float=1.
+    component_part_attention:float=1.
+    part_surface_support:float=1.
 
     def validate(self):
         import math
@@ -426,7 +459,26 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         source_body_roles_qualified=roles,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if roles else 0,
         skin_codes_qualified=False)
-    control=model.axis(memory,sequence,material_joint_order=material_order)
+    graph=None
+    if row.get("mechanical_part_graph_qualified") is True:
+        from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
+        graph=decode_axis_mechanical_part_graph_v1(sequence)
+    grounding=semantic_context[2].numel()>0 and graph is not None
+    control=model.axis(memory,sequence,material_joint_order=material_order,
+                       return_causal_hidden=grounding)
+    component_part_status="NO_QUALIFIED_PART_OR_COMPONENT_BANK"
+    if grounding:
+        from .axis_component_part_attention_v1 import qualified_axis_component_part_attention_loss_v1
+        component_part_status="NO_DECLARED_PART_INFLUENCE"
+        if graph.declared_part_count:
+            ids,mass=material_component_part_mass_v1(w,teacher.native_skin,graph)
+            if bool((mass[:,:graph.declared_part_count].sum()>1.e-8)):
+                terms["component_part_attention"]=qualified_axis_component_part_attention_loss_v1(
+                    axis=model.axis,memory=memory,causal_hidden=control["causal_hidden"],
+                    sequence=sequence,component_key_ids=semantic_context[2],
+                    source_component_ids=ids,source_component_part_mass=mass,
+                    full_bank_observable=True)
+                component_part_status="NATIVE_INFLUENCE_CONDITIONAL_ATTENTION_NOT_OWNERSHIP"
     if auxiliary_joint_owner_fields is not None:
         terms.update(_material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
             semantic_context,control,auxiliary_joint_owner_fields))
@@ -441,6 +493,13 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
     gt=teacher.native_skin.detach().float()
+    part_support_count=0
+    if graph is not None and graph.declared_part_count:
+        from .native_indexed_semantic_part_v1 import native_material_part_support_loss_v1
+        part_loss,part_support_count=native_material_part_support_loss_v1(
+            predicted=skin,target=gt,witness=w,part_graph=graph)
+        if part_loss is not None:
+            terms["part_surface_support"]=part_loss
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
     skin_loss=(area*(kl+(skin[0].float()-gt).abs().sum(-1))).sum()
@@ -487,6 +546,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
                 predicted_pivots=predicted_pivots,authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,
+                component_part_status=component_part_status,
+                part_surface_support_count=part_support_count,
                 authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
 
 
@@ -514,7 +575,9 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v4",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v6",
+        material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
+        material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
         architecture_sha256=architecture_digest(model.cfg),
@@ -586,7 +649,9 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v6",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v8",
+        material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
+        material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
         material_joint_readout_policy="CONTENT_ADDRESSED_CONSUMPTION_V1",
         axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
         material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",
@@ -773,7 +838,9 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
     # Count-constrained causal generation is a later hard-decoder gate.
     if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
         raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
-    control=model.axis(memory,seq,material_joint_order=material_order,material_joint_replay=True)
+    component_grounding=dynamic and semantic_context[0] is not None
+    control=model.axis(memory,seq,material_joint_order=material_order,material_joint_replay=True,
+                       return_causal_hidden=component_grounding)
     skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
     from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
     from .material_domain_v1 import MATERIAL_MESH_ABI_V1
@@ -787,9 +854,15 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
     mesh=build_material_mesh_candidate_v1(model,state,out,faces,mechanics_context=context,
         normals=normals,components=components)
+    component_proposal={}
+    if component_grounding:
+        from .axis_component_part_attention_v1 import propose_axis_component_part_addresses_v1
+        component_proposal["axis_component_part_proposal"]=propose_axis_component_part_addresses_v1(
+            axis=model.axis,memory=memory,causal_hidden=control["causal_hidden"],
+            sequence=seq,component_key_ids=semantic_context[2],vertex_component_ids=components)
     # Preserve the legacy API fields for exact diagnostic callers, and
     # produce the actual Shape/Compiler proposal on the SAME index domain.
-    return dict(vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,
+    return dict(**component_proposal,vertices=out.xyz,faces=faces,vertex_component_ids=components,normals=normals,
         state=state,mesh_candidate=mesh,mesh_status="UNQUALIFIED_MESH_CANDIDATE",
         topology_candidate_abi=MATERIAL_MESH_ABI_V1,
         structural_token_proposal=torch.empty((1,0),device=out.xyz.device,dtype=torch.long),

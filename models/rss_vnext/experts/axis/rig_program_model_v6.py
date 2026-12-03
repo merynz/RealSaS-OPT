@@ -100,6 +100,9 @@ class AXISRigProgramConfigV6:
     conditioning_policy: str = AXIS_CONDITIONING_POLICY_V1
     surface_bank_tokens: int = 0
     articulation_input_dim: int = 0
+    # Historical standalone checkpoints use an additive null embedding.
+    # Unified material checkpoints select typed payload-only conditioning.
+    skin_payload_only: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -118,6 +121,7 @@ class AXISRigProgramConfigV6:
             "conditioning_policy": self.conditioning_policy,
             "surface_bank_tokens": self.surface_bank_tokens,
             "articulation_input_dim": self.articulation_input_dim,
+            **({"skin_payload_only":True} if self.skin_payload_only else {}),
         }
 
     @classmethod
@@ -357,6 +361,7 @@ class AXISRigProgramModelV6(nn.Module):
         self.scene_cross_attention = nn.MultiheadAttention(h, config.heads, dropout=config.dropout, batch_first=True)
         self.cross_norm = nn.LayerNorm(h)
         if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
+            or type(config.skin_payload_only) is not bool
             or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
             or type(config.articulation_input_dim) is not int or config.articulation_input_dim<0
             or bool(config.surface_bank_tokens)!=bool(config.articulation_input_dim)):
@@ -422,7 +427,15 @@ class AXISRigProgramModelV6(nn.Module):
                 raise ValueError("AXIS_V6_POINTER_ADDRESS_OUT_OF_RANGE")
             x = x + self.pointer_embedding(self._shift(ptr, cfg.max_pointer_entities))
         x = x + self.aux_embedding(self._shift(seq.aux_type_ids, self.aux_embedding.num_embeddings - 1))
-        x = x + self.skin_embedding(self._shift(seq.skin_code_ids, cfg.skin_vocab_size))
+        skin = self.skin_embedding(self._shift(seq.skin_code_ids, cfg.skin_vocab_size))
+        if cfg.skin_payload_only:
+            # Non-SKIN events consume no trainable skin embedding, including
+            # the null row. Gradient masks alone cannot protect against
+            # optimizer weight decay. This value-level mask also applies in
+            # single-event KV decode because that path calls _embed.
+            skin=torch.where((seq.kind_ids==int(RigTokenKindV6.SKIN_CODE))[...,None],
+                             skin,torch.zeros_like(skin))
+        x = x + skin
         x = x + self.anchor_parent_embedding(self._shift(seq.anchor_parent_kind, 2))
         x = x + self.dof_projection(seq.dof_masks.to(dtype=x.dtype))
         x = x + self.frame_projection(seq.frame_6d.to(dtype=x.dtype))

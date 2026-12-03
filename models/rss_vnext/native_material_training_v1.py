@@ -508,8 +508,12 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
-    from .training_engine import axis_teacher_sequence_sha256_v6
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v2",
+    from .training_engine import axis_teacher_sequence_sha256_v6,architecture_digest
+    if model.axis.config.skin_payload_only is not True:
+        raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v3",
+        axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
+        architecture_sha256=architecture_digest(model.cfg),
         material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
         admission_status="QUALIFIED_STATIONARY_MATERIAL_FSQ_SOURCE",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -564,8 +568,11 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
         labels=sequence.skin_code_ids.clone()
         labels[0,slots]=codes
         actual=replace(sequence,skin_code_ids=labels)
-    # Code labels are derived targets from frozen source codec, not raw
-    # native asset authority. Skin embedding/head cannot alter pre-JOINT H.
+    # All structural events precede SKIN_CODE in this grammar. Payload-only
+    # embeddings therefore cannot alter the frozen pre-JOINT computation.
+    # Explicitly reject malformed sequence ordering before training.
+    if int(torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0].max())>=int(slots.min()):
+        raise ValueError("MATERIAL_STATIONARY_SKIN_BEFORE_JOINT")
     logits=model.axis(memory,actual)["skin_code_logits"][0,slots-1]
     loss=F.cross_entropy(logits,codes)
     return dict(loss=loss,token_ids=codes,source_codec_weight_mae=mae,
@@ -574,7 +581,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v4",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v5",
+        axis_skin_payload_policy="SKIN_CODE_ONLY_V1",
         material_condition_policy="PAIRED_H_CANONICAL_XYZ_V1",
         material_mechanics_pivot_policy="PREDICTED_PREJOINT_HARD_BIN_V1",
         admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
@@ -636,6 +644,8 @@ def configure_material_stage_v1(model,stage):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
     if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE):
         raise ValueError("MATERIAL_TRAINING_STAGE")
+    if model.axis.config.skin_payload_only is not True:
+        raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None

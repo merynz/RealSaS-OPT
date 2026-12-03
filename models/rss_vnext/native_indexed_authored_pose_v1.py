@@ -20,7 +20,12 @@ class NativeIndexedAuthoredPoseV1:
 def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin,
         tri,bary,mass,registry:Mapping,manifest:str,source_key:str,
         axis_sequence_sha256:str,native_joint_order_sha256:str,step:int,
-        student_fk=None,student_xyz:Tensor|None=None):
+        student_fk=None,student_xyz:Tensor|None=None,retain_nonrotation:bool=False):
+    # Existing matched-rollout callers still request a rotation-only subset.
+    # Material reconstruction can preserve all measured LBS evidence while
+    # replaying only qualified rotation actions around predicted pivots.
+    if type(retain_nonrotation) is not bool or (retain_nonrotation and student_fk is None):
+        raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_ACTION_POLICY")
     if not isinstance(pose,NativeIndexedAuthoredPoseV1):
         raise ValueError("RSS_VNEXT_NATIVE_AUTHORED_POSE_TYPE")
     m,y,mask=pose.matrices,pose.posed_vertices,pose.vertex_mask
@@ -69,9 +74,10 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
             from .axis_rollout_pose_fk_v1 import qualified_rotation_pose_mask_v1
             source_pivots,student_pivots,parents,tolerance=student_fk
             rigid=qualified_rotation_pose_mask_v1(m[0],source_pivots,parents,tolerance=tolerance)
-            eligible=eligible[rigid[eligible]]
-            if not len(eligible):
-                return None,0,0
+            if not retain_nonrotation:
+                eligible=eligible[rigid[eligible]]
+                if not len(eligible):
+                    return None,0,0
         chosen=eligible[(torch.arange(min(8,len(eligible)),device=m.device)+step)%len(eligible)]
         ids,inverse=torch.unique(tri.flatten(),sorted=True,return_inverse=True)
         inverse=inverse.reshape_as(tri)
@@ -81,8 +87,18 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
         actions=m[:,chosen].detach().float()
         if student_fk is not None:
             from .axis_rollout_pose_fk_v1 import replay_rotation_actions_on_student_v1
-            actions=replay_rotation_actions_on_student_v1(
-                actions[0],source_pivots,student_pivots,parents)[None]
+            if retain_nonrotation:
+                # Reconstruct only eligible rotation actions. Nonrotation
+                # matrices remain independent measured source skin actions;
+                # they supervise XYZ/skin, not the predicted FK pivots.
+                selected=torch.where(rigid[chosen])[0]
+                if len(selected):
+                    replay=replay_rotation_actions_on_student_v1(
+                        actions[0,selected],source_pivots,student_pivots,parents)
+                    actions=actions.index_copy(1,selected,replay[None])
+            else:
+                actions=replay_rotation_actions_on_student_v1(
+                    actions[0],source_pivots,student_pivots,parents)[None]
         predicted_x=x if student_xyz is None else student_xyz[:,ids].float()
         pred=posed_lbs_from_joint_matrices(predicted_x,student_skin[:,ids].float(),actions)
         target=y[0,chosen[:,None],ids[None,:]].detach().float()[None]

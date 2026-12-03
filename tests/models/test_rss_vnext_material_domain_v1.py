@@ -22,10 +22,12 @@ from tests.models.test_rss_vnext_unified_character_model import model,sample
 from models.rss_vnext import RSSvNextConfig
 
 
-def _case(*,auxiliary=False,body=False,parts=False):
+def _case(*,auxiliary=False,body=False,parts=False,reciprocal=False):
     torch.manual_seed(47)
     torch.set_num_threads(1)
     cfg=replace(RSSvNextConfig.tiny_for_test(),skin_decoder_mode="POINT_QUERY_CROSS_ATTENTION")
+    if reciprocal:
+        cfg=replace(cfg,skin_group_mixture_policy="HUMANOID_RECIPROCAL_GEODESIC_V1")
     if auxiliary:
         from models.rss_vnext.humanoid_semantic_auxiliary_v1 import humanoid_taxonomy_sha256_v1
         labels=("body","wing"); kinds=("BODY","AUXILIARY")
@@ -559,3 +561,56 @@ def test_material_flow_each_objective_reaches_address_readout_not_native_endpoin
         assert sum(g.square().sum() for g in grads)>0
     losses["loss"].backward()
     assert z.surface.grad is None and z.articulation.grad is None and xyz.grad is None
+
+
+
+def test_material_predicted_pivot_exact_emitted_decode_and_prejoint_gradient():
+    from models.rss_vnext.native_material_training_v1 import material_predicted_pivots_v1
+    from models.rss_vnext.humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
+    net,_,seq,_=_case()
+    cfg=net.axis.config
+    pos=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+    ids=torch.tensor([[0,77,255],[177,31,128]])
+    logits=torch.zeros(*seq.kind_ids.shape,3,cfg.coord_bins)
+    logits[0,pos-1]=torch.zeros(2,3,cfg.coord_bins).scatter_(-1,ids[...,None],9.)
+    logits.requires_grad_()
+    predicted,parents=material_predicted_pivots_v1(seq,cfg,logits)
+    actual_ids=seq.coord_indices.clone()
+    actual_ids[0,pos]=ids
+    actual,_=axis_joint_rest_from_sequence_v1(replace(seq,coord_indices=actual_ids),cfg)
+    assert torch.equal(predicted,actual) and parents==(-1,0)
+    predicted.square().sum().backward()
+    active=torch.zeros(seq.kind_ids.shape,dtype=torch.bool)
+    active[0,pos-1]=True
+    assert bool((logits.grad[active].abs().sum((-1,-2))>0).all())
+    assert not bool(logits.grad[~active].any())
+
+
+def test_material_reciprocal_native_and_stationary_use_predicted_geodesic_pivots(monkeypatch):
+    from models.rss_vnext.humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
+    net,teacher,seq,registry=_case(reciprocal=True)
+    source,_=axis_joint_rest_from_sequence_v1(seq,net.axis.config)
+    # Constant non-source hard bins, no dependence on random network output.
+    with torch.no_grad():
+        net.axis.coord_head.weight.zero_()
+        net.axis.coord_head.bias.zero_()
+    captured=[]
+    original=net.mira._skin_group_weights_v1
+    def record(**kw):
+        captured.append(kw["joint_xyz"].detach().clone())
+        return original(**kw)
+    monkeypatch.setattr(net.mira,"_skin_group_weights_v1",record)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+    a=net.native_material_objective_v1(**kw,negative_budget=64)
+    expected=a["predicted_pivots"].detach()
+    assert len(captured)==1 and torch.equal(captured[0],expected)
+    assert not torch.equal(expected,source)
+    configure_material_stage_v1(net,TOKEN_STAGE)
+    registry["qualified:material_stationary_fsq"]={**material_stationary_fields_v1(
+        net,teacher,seq,"e"*64),"max_admitted_source_codec_weight_mae":1.}
+    captured.clear()
+    b=net.material_token_objective_v1(**kw)
+    assert len(captured)==2
+    assert all(torch.equal(x,expected) for x in captured)
+    assert torch.isfinite(b["loss"])

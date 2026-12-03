@@ -445,6 +445,11 @@ def test_material_native_auxiliary_owner_and_part_objectives_share_actual_axis_a
     kw=dict(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,
         negative_budget=64,auxiliary_joint_owner_fields=(jl,jm,key))
     a=net.native_material_objective_v1(**kw)
+    assert a["component_part_status"]=="NATIVE_INFLUENCE_CONDITIONAL_ATTENTION_NOT_OWNERSHIP"
+    grounding=a["terms"]["component_part_attention"]
+    g_ground=torch.autograd.grad(grounding,(net.axis.scene_cross_attention.in_proj_weight,
+        net.tessa.material_domain.surface_decode.weight),retain_graph=True)
+    assert all(bool(torch.isfinite(g).all()) and g.norm()>0 for g in g_ground)
     loss=a["terms"]["aux_joint_owner"]+a["terms"]["aux_part_category"]
     g=torch.autograd.grad(loss,(net.humanoid_auxiliary_joint_owner.joint_query[-1].weight,
         net.humanoid_semantic_auxiliary.classifier[-1].weight,
@@ -744,3 +749,31 @@ def test_material_joint_readout_real_native_objective_and_permuted_prefix():
         replay=net.axis(mem,generated,material_joint_order=order,material_joint_replay=True)
         pos=torch.where(generated.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
         assert torch.equal(replay["coord_logits"][0,pos-1].argmax(-1),generated.coord_indices[0,pos])
+
+
+def test_material_part_mass_distinguishes_coincident_sheets_and_preserves_shared_root():
+    from types import SimpleNamespace
+    from models.rss_vnext.axis_mechanical_part_graph_v1 import AXISMechanicalPartGraphV1
+    from models.rss_vnext.native_material_training_v1 import material_component_part_mass_v1
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]).repeat(2,1)
+    faces=torch.tensor([[0,1,2],[3,4,5]])
+    witness=SimpleNamespace(vertices=xyz,faces=faces)
+    graph=AXISMechanicalPartGraphV1((0,1),((0,1),(0,2)),torch.tensor([-1,0,1]),2,1)
+    skin=torch.tensor([[.2,.8,0.]]*3+[[.4,0.,.6]]*3,requires_grad=True)
+    ids,mass=material_component_part_mass_v1(witness,skin,graph)
+    assert ids.tolist()==[0,1]
+    torch.testing.assert_close(mass,torch.tensor([[.4,0.,.1],[0.,.3,.2]]))
+    assert not mass.requires_grad
+    shared=SimpleNamespace(vertices=xyz[:3],faces=faces[:1])
+    _,mixed=material_component_part_mass_v1(shared,
+        torch.tensor([[0.,1.,0.],[0.,0.,1.],[1.,0.,0.]]),graph)
+    torch.testing.assert_close(mixed,torch.full((1,3),1/3))
+
+
+def test_material_component_part_unqualified_graph_does_not_mint_loss():
+    net,teacher,seq,registry=_case(auxiliary=True)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    a=net.native_material_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,
+        registry=registry,negative_budget=64)
+    assert "component_part_attention" not in a["terms"]
+    assert a["component_part_status"]=="NO_QUALIFIED_PART_OR_COMPONENT_BANK"

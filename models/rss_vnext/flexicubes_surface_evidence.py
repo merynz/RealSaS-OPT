@@ -191,6 +191,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         max_output_vertices: int = 131072,
         inference_resolution: tuple[int, int, int] | None = None,
         inference_max_cubes: int = 1500000,
+        refinement_resolution: tuple[int,int,int] | None = None,
         inference_max_output_vertices: int = 1000000,
         field_query_chunk: int = 16384,
         cube_query_chunk: int = 2048,
@@ -201,14 +202,18 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             raise ValueError("RSS_VNEXT_FC_RESOURCE_CONFIG_INVALID")
         if resolution ** 3 > max_cubes:
             raise ValueError("RSS_VNEXT_FC_CUBE_BUDGET_EXCEEDED")
-        if inference_resolution is not None and (
-            type(inference_resolution) is not tuple
-            or len(inference_resolution) != 3
-            or any(type(v) is not int or v < 2 or v > 256 for v in inference_resolution)
-            or inference_resolution[0] * inference_resolution[1] * inference_resolution[2]
-                > inference_max_cubes
+        from .sparse_layer_sign_scan_v1 import qualify_sparse_resolution_v1
+        if inference_resolution is not None:
+            qualify_sparse_resolution_v1(inference_resolution)
+        if refinement_resolution is None and inference_resolution is not None:
+            if max(inference_resolution)<=256 and inference_resolution[0]*inference_resolution[1]*inference_resolution[2]<=inference_max_cubes:
+                refinement_resolution=inference_resolution
+        if refinement_resolution is not None and (
+            type(refinement_resolution) is not tuple or len(refinement_resolution)!=3
+            or any(type(v) is not int or not 2<=v<=256 for v in refinement_resolution)
+            or refinement_resolution[0]*refinement_resolution[1]*refinement_resolution[2]>inference_max_cubes
         ):
-            raise ValueError("RSS_VNEXT_FC_INFERENCE_RESOLUTION_BUDGET")
+            raise ValueError("RSS_VNEXT_FC_REFINEMENT_RESOLUTION_BUDGET")
         if (
             not 0 < inference_max_cubes <= 1500000
             or not 4 <= inference_max_output_vertices <= 2000000
@@ -222,6 +227,7 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         self.max_cubes = max_cubes
         self.max_output_vertices = max_output_vertices
         self.inference_resolution = inference_resolution
+        self.refinement_resolution = refinement_resolution
         self.inference_max_cubes = inference_max_cubes
         self.inference_max_output_vertices = inference_max_output_vertices
         self.field_query_chunk = field_query_chunk
@@ -234,13 +240,14 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
         schema: RSSvNextSemanticRoleSchema,
         layer: RSSvNextSemanticLayerSpec,
         field_policy: str, resolution: tuple[int,int,int],
+        signed_field_from_h=None,
     ) -> RSSvNextFlexiCubesSurfaceEvidence:
         """Exhaustive sparse inference using SAME IRIS H(x) and pinned FC.
 
         The complete fine sign lattice lives as CPU bool, not a dense GPU
         cube table or a 25-million-point autograd tape. All active corners
         are re-queried and compared against the exhaustive certificate.
-        This path is explicitly opt-in until a real GPU/character acceptance.
+        Large configured inference lattices require this path; no dense fallback.
         """
         from hashlib import sha256
         from models.iris.vnext.flexicubes_v1 import PinnedFlexiCubesV1
@@ -261,8 +268,18 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             raise ValueError("RSS_VNEXT_FC_SPARSE_INFERENCE_ONLY_PINNED")
         resolution = qualify_sparse_resolution_v1(resolution)
         isolated_idx=reference_isolated_role_index_v1(schema,layer)
+        if signed_field_from_h is not None and isolated_idx is not None:
+            raise ValueError("RSS_VNEXT_REFERENCE_HALO_COMPONENT_FIELD_UNQUALIFIED")
         def signed_query(xyz: Tensor):
             out = self.iris.query(scene_triplanes, xyz)
+            if signed_field_from_h is not None:
+                field=signed_field_from_h(out["H"])
+                if field.shape!=xyz.shape[:2] or not bool(torch.isfinite(field).all()):
+                    raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_FIELD_SHAPE")
+                boundary=(xyz.abs()>=1.-1.e-5).any(-1)
+                if bool((field[boundary]<=0).any()):
+                    raise ValueError("RSS_VNEXT_COMPONENT_CLOSED_GRID_BOUNDARY_ABSTAIN")
+                return field
             logits=role_head(out["H"])
             clipped=semantic_equivalent_signed_field(
                 out["field"], logits,
@@ -298,10 +315,10 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
                 resolution=resolution,dtype=scene_triplanes.dtype,
             )[None]
             observations=self.iris.query(scene_triplanes,xyz)
-            field=semantic_equivalent_signed_field(
+            field=(semantic_equivalent_signed_field(
                 observations["field"],role_head(observations["H"]),
                 schema=schema,layer=layer,qualified_signed_domain=True,
-            )
+            ) if signed_field_from_h is None else signed_field_from_h(observations["H"]))
             if halo_grid is not None:
                 ids=global_vertex_ids[first:first+self.field_query_chunk].cpu()
                 halo=halo_grid.reshape(-1)[ids].to(field.device)
@@ -400,29 +417,31 @@ class RSSvNextFlexiCubesEvidenceBridge(nn.Module):
             raise ValueError("RSS_VNEXT_FC_PINNED_ADAPTER_INTERFACE_REQUIRED")
         if signed_field_from_h is not None and not callable(signed_field_from_h):
             raise ValueError("RSS_VNEXT_FC_COMPONENT_SIGNED_QUERY")
+        if type(high_resolution_training) is not bool:
+            raise ValueError("RSS_VNEXT_FC_HIGHRES_TRAIN_PROFILE_TYPE")
+        # Configured fine grid is authoritative; no silent downsampling.
+        if not self.training and self.inference_resolution is not None:
+            nx,ny,nz=self.inference_resolution
+            if max(nx,ny,nz)>256 or nx*ny*nz>self.inference_max_cubes:
+                if sparse_product_resolution is not None and sparse_product_resolution!=self.inference_resolution:
+                    raise ValueError("RSS_VNEXT_FC_FINE_RESOLUTION_OVERRIDE_DRIFT")
+                sparse_product_resolution=self.inference_resolution
         if sparse_product_resolution is not None:
-            if signed_field_from_h is not None:
-                raise ValueError("RSS_VNEXT_FC_COMPONENT_SPARSE_NOT_QUALIFIED")
             if high_resolution_training:
                 raise ValueError("RSS_VNEXT_FC_SPARSE_TRAIN_NOT_QUALIFIED")
             return self._forward_sparse_product_v1(
                 scene_triplanes,extractor=extractor,role_head=role_head,
                 schema=schema,layer=layer,field_policy=field_policy,
                 resolution=sparse_product_resolution,
+                signed_field_from_h=signed_field_from_h,
             )
-        if type(high_resolution_training) is not bool:
-            raise ValueError("RSS_VNEXT_FC_HIGHRES_TRAIN_PROFILE_TYPE")
         if high_resolution_training and (
-            not self.training or self.inference_resolution is None
+            not self.training or self.refinement_resolution is None
         ):
             raise ValueError("RSS_VNEXT_FC_HIGHRES_TRAIN_PROFILE_INVALID")
-        resolution = (
-            self.inference_resolution
-            if high_resolution_training or (
-                not self.training and self.inference_resolution is not None
-            )
-            else self.resolution
-        )
+        resolution=(self.refinement_resolution if high_resolution_training else
+                    self.inference_resolution if not self.training and self.inference_resolution is not None
+                    else self.resolution)
         product_highres = isinstance(resolution, tuple)
         cube_budget = self.inference_max_cubes if product_highres else self.max_cubes
         vertex_budget = (

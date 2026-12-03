@@ -47,9 +47,10 @@ class IRISVNextConfigV1:
     # a separately sealed coarse-to-fine resolution policy; this value is not a
     # runtime/mobile mesh-density promise.
     extraction_training_resolution: int = 24
-    # StdGEN mesh inference reference: 100 x 100 x 150 cells (1.5M).
-    # Never expand the low-resolution training gradient court to this volume.
-    extraction_inference_resolution: tuple[int, int, int] = (100, 100, 150)
+    # Dense gradient refinement is bounded separately from fine inference.
+    extraction_refinement_resolution: tuple[int, int, int] = (100, 100, 150)
+    # Reference full-body fine lattice, exhaustive sparse execution.
+    extraction_inference_resolution: tuple[int, int, int] = (256, 256, 384)
     extraction_field_query_chunk: int = 16384
     extraction_cube_query_chunk: int = 2048
     extraction_surface_query_chunk: int = 16384
@@ -102,10 +103,16 @@ class IRISVNextConfigV1:
         resolution = self.extraction_inference_resolution
         if (
             type(resolution) is not tuple or len(resolution) != 3
-            or any(type(r) is not int or not 2 <= r <= 256 for r in resolution)
-            or resolution[0] * resolution[1] * resolution[2] > 1500000
+            or any(type(r) is not int or not 2 <= r <= 512 for r in resolution)
+            or resolution[0] * resolution[1] * resolution[2] > 32000000
+            or (resolution[0]+1)*(resolution[1]+1)*(resolution[2]+1)>33000000
         ):
             raise ValueError("IRIS_VNEXT_INFERENCE_RESOLUTION_BUDGET_INVALID")
+        refinement=self.extraction_refinement_resolution
+        if (type(refinement) is not tuple or len(refinement)!=3
+            or any(type(r) is not int or not 2<=r<=256 for r in refinement)
+            or refinement[0]*refinement[1]*refinement[2]>1500000):
+            raise ValueError("IRIS_VNEXT_REFINEMENT_RESOLUTION_BUDGET_INVALID")
         if any(
             type(v) is not int or not 1 <= v <= 131072
             for v in (

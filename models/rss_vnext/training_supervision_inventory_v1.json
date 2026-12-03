@@ -860,7 +860,8 @@
       "output": "field (signed-solid hypothesis and FC extraction field)",
       "losses": "source_signed_sdf; S-LRM Stage3 and flexicubes_surface",
       "state": "DIRECT_AND_INDIRECT",
-      "connection": "Closed-solid source signed distance required; open/UDF cannot supply global sign"
+      "connection": "Closed-solid source signed distance required; open/UDF cannot supply global sign",
+      "extraction_resolution_contract":{"base_training_cells":[24,24,24],"dense_refinement_cells":[100,100,150],"fine_inference_cells":[256,256,384],"coordinate_domain":"Existing IRIS normalized XYZ, not reference metric extent","fine_inference":"Existing exhaustive sparse sign scan; compact active cube replay; no dense fallback. Closed component slot queries use same H and full-grid boundary proof.","factory":"Stage3 refinement and signed hole receipts pin extraction_refinement_resolution, not inference grid. Native source truth unchanged; recompute extracted candidate topology, M* and downstream witness identity. No high-res GPU or corpus verification.","coarse_proposal_research_open":true}
     },
     {
       "module": "iris.field.uncertainty_head",

@@ -273,7 +273,7 @@ class RSSvNextStructuralTrainingBatch:
     # Requires qualified source, mesh coordinate/camera bind and sample proof.
     flexicubes_extractor: object | None = None
     flexicubes_layer: RSSvNextSemanticLayerSpec | None = None
-    # Quality-stage refinement on the same 100x100x150 grid as production.
+    # Quality-stage dense gradient refinement on the configured refinement grid.
     # Explicitly opt-in; source court and memory profile must be qualified.
     flexicubes_high_resolution_training: bool = False
     flexicubes_reference_surface_xyz: Tensor | None = None  # [1,M,3]

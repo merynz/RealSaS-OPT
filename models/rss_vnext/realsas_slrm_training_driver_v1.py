@@ -254,7 +254,7 @@ class RealSaSSLRMTrainerV1:
 
     def _signed_hole_grid_cells(self,batch:RealSaSSLRMBatchV1) -> tuple[int,int,int]:
         cfg=self.model.cfg.iris
-        return (tuple(cfg.extraction_inference_resolution) if batch.stage3_high_resolution_training
+        return (tuple(cfg.extraction_refinement_resolution) if batch.stage3_high_resolution_training
                 else (cfg.extraction_training_resolution,)*3)
 
     def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> None:
@@ -609,7 +609,7 @@ class RealSaSSLRMTrainerV1:
             # coarse Stage3 and high-res Stage3 are NOT interchangeable.
             if batch.stage3_high_resolution_training:
                 expected = list(
-                    self.model.cfg.iris.extraction_inference_resolution,
+                    self.model.cfg.iris.extraction_refinement_resolution,
                 )
                 if self.trusted_source_3d_render_registry[
                     batch.admitted_3d_render_key

@@ -134,10 +134,11 @@ def _load_config(value: Any) -> RSSvNextConfig:
     # pinned source commit, not as a second executable path in this model.
     if iris.get("scene_attention_order") != "CROSS_SELF_PRENORM_V1":
         raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_CONFIG_RETIRED_ATTENTION_ABI")
-    resolution = iris.get("extraction_inference_resolution")
-    if not isinstance(resolution, (list, tuple)):
-        raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_RESOLUTION_SEQUENCE")
-    iris["extraction_inference_resolution"] = tuple(resolution)
+    for key in ("extraction_inference_resolution","extraction_refinement_resolution"):
+        resolution=iris.get(key)
+        if not isinstance(resolution,(list,tuple)):
+            raise RuntimeError("RSS_VNEXT_CHECKPOINT_IRIS_RESOLUTION_SEQUENCE")
+        iris[key]=tuple(resolution)
     payload["iris"] = _exact_config(
         IRISVNextConfigV1, iris, "RSS_VNEXT_CHECKPOINT_IRIS_CONFIG"
     )

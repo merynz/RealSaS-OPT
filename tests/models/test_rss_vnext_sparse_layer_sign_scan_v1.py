@@ -216,3 +216,26 @@ def test_reference_isolated_role_pinned_dense_sparse_surface_parity():
     torch.testing.assert_close(dense.xyz,sparse.xyz,atol=2.e-5,rtol=1.e-5)
     torch.testing.assert_close(dense.signed_field_grid[0,sparse.sparse_global_vertex_ids],
                                sparse.signed_field_grid[0],atol=1.e-6,rtol=1.e-5)
+
+
+def test_pinned_sparse_component_field_replay_matches_dense_and_checks_full_boundary():
+    root=os.environ.get("REALSAS_FLEXICUBES_ROOT")
+    if not root:
+        pytest.skip("Requires independently pinned NVIDIA checkout")
+    pinned=PinnedFlexiCubesV1(root,device="cpu")
+    args=_args()
+    iris=_IRIS().eval()
+    bridge=RSSvNextFlexiCubesEvidenceBridge(iris,resolution=3,
+        inference_resolution=(7,8,9),field_query_chunk=20,cube_query_chunk=5,
+        surface_query_chunk=8,max_cubes=512).eval()
+    def slot(h):
+        return (h[...,:3]-.1).norm(dim=-1)-.45
+    with torch.no_grad():
+        dense=bridge(extractor=pinned,signed_field_from_h=slot,**args)
+        sparse=bridge(extractor=pinned,sparse_product_resolution=(7,8,9),
+                      signed_field_from_h=slot,**args)
+        torch.testing.assert_close(dense.faces,sparse.faces)
+        torch.testing.assert_close(dense.xyz,sparse.xyz,atol=2.e-5,rtol=1.e-5)
+        with pytest.raises(ValueError,match="CLOSED_GRID_BOUNDARY_ABSTAIN"):
+            bridge(extractor=pinned,sparse_product_resolution=(7,8,9),
+                   signed_field_from_h=lambda h:h[...,0]-2.,**args)

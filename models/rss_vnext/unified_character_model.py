@@ -891,6 +891,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             self.iris,
             resolution=cfg.iris.extraction_training_resolution,
             inference_resolution=cfg.iris.extraction_inference_resolution,
+            refinement_resolution=cfg.iris.extraction_refinement_resolution,
             inference_max_cubes=1500000,
             inference_max_output_vertices=cfg.iris.extraction_inference_max_vertices,
             field_query_chunk=cfg.iris.extraction_field_query_chunk,

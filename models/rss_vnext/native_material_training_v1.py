@@ -412,12 +412,25 @@ class NativeMaterialWeightsV1:
     component_part_attention:float=1.
     part_surface_support:float=1.
     incidence_relation:float=1.
+    seam_skin_contrast:float=1.
 
     def validate(self):
         import math
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<=0
                for v in vars(self).values()):
             raise ValueError("MATERIAL_OBJECTIVE_WEIGHTS")
+
+
+def _material_native_common_rest_v1(out,witness):
+    # Teacher-forced quotient only inside actor-local native reconstruction.
+    # Missing evidence stays raw, not an invented source identity map.
+    reps=witness.incidence_vertex_representatives
+    if reps is None:
+        return out
+    from dataclasses import replace
+    from .material_incidence_v1 import material_common_rest_v1
+    witness.incidence_faces()
+    return replace(out,xyz=material_common_rest_v1(out.xyz,reps))
 
 
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
@@ -431,7 +444,11 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     codec=model.tessa.material_domain
     out=codec.decode(z)
     w=teacher.source_face_witness
+    # Retain raw XYZ reconstruction error so quotient projection cannot
+    # conceal a poorly reconstructed seam. All subsequent mechanics see
+    # the lifted common rest coordinates, not a second raw geometry.
     terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
+    out=_material_native_common_rest_v1(out,w)
     semantic_context=_material_semantic_context(model,out,w.faces)
     alignment=_material_body_alignment(model,out,w.faces)
     memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -494,6 +511,11 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
     gt=teacher.native_skin.detach().float()
+    from .material_incidence_v1 import native_material_seam_skin_loss_v1
+    seam_loss,seam_class_count=native_material_seam_skin_loss_v1(
+        predicted=skin,target=gt,witness=w)
+    if seam_loss is not None:
+        terms["seam_skin_contrast"]=seam_loss
     part_support_count=0
     if graph is not None and graph.declared_part_count:
         from .native_indexed_semantic_part_v1 import native_material_part_support_loss_v1
@@ -549,6 +571,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                 authored_pose_samples=authored_pose_samples,
                 component_part_status=component_part_status,
                 part_surface_support_count=part_support_count,
+                seam_skin_class_count=seam_class_count,
                 authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
 
 
@@ -576,7 +599,9 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v7",
+    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v8",
+        material_common_rest_policy="CLASS_MEAN_LIFT_FP64_V1",
+        material_seam_skin_policy="SOURCE_CENTERED_SKIN_CONTRAST_V1",
         material_incidence_policy="LEARNED_METRIC_QUOTIENT_CLIQUE_V1",
         material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
@@ -608,7 +633,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
         raise ValueError("MATERIAL_STATIONARY_FSQ_THRESHOLD")
     with torch.no_grad():
         z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
-        out=model.tessa.material_domain.decode(z)
+        out=_material_native_common_rest_v1(model.tessa.material_domain.decode(z),
+            teacher.source_face_witness)
         memory=_memory(model,out,teacher.source_face_witness.faces)
         material_order=tuple(range(out.articulation_h.shape[1]))
         control=model.axis(memory,sequence,material_joint_order=material_order)
@@ -651,7 +677,9 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 def material_flow_fields_v1(model,teacher,state,manifest):
     from .training_engine import source_surface_tensor_sha256,architecture_digest
-    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v9",
+    return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v10",
+        material_common_rest_policy="CLASS_MEAN_LIFT_FP64_V1",
+        material_seam_skin_policy="SOURCE_CENTERED_SKIN_CONTRAST_V1",
         material_incidence_policy="LEARNED_METRIC_QUOTIENT_CLIQUE_V1",
         material_part_support_policy="DECLARED_PART_HARD_SKIN_EXACT_P1_ENERGY_V1",
         material_part_grounding_policy="NATIVE_P1_FULL_BANK_COMPONENT_ATTENTION_V1",
@@ -822,9 +850,31 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
     out=domain.decode(z)
     faces=domain.assemble(out,max_candidates=max_candidates,max_wedges=max_wedges)
-    from .material_incidence_v1 import propose_material_incidence_v1
+    from dataclasses import replace
+    from .material_incidence_v1 import propose_material_incidence_v1,material_common_rest_v1
     incidence_proposal=propose_material_incidence_v1(out.incidence_embedding,out.xyz,faces,
         max_pairs=max_candidates)
+    reps=incidence_proposal["representatives"]
+    if reps is None:
+        # No silent raw-only fallback on failed predicted quotient.
+        raise ValueError("MATERIAL_GENERATED_INCIDENCE_HOLD:"+incidence_proposal["status"])
+    raw_rest=out.xyz
+    # Exact deterministic common-coordinate decode on predicted relation.
+    # Raw IDs, face topology, and material descriptors are unchanged.
+    rest=material_common_rest_v1(raw_rest.detach().cpu(),reps.cpu()).to(raw_rest.device)
+    # Existing hard topology operator already checks raw frame and fan.
+    # The learned quotient coordinate projection can collapse a triangle;
+    # use the identical area threshold before any downstream conditioning.
+    x=rest.detach().double().cpu()[0,faces.cpu()]
+    if bool((torch.cross(x[:,1]-x[:,0],x[:,2]-x[:,0],dim=-1).norm(dim=-1)<=1.e-10).any()):
+        raise ValueError("MATERIAL_COMMON_REST_DEGENERATE_FACE_HOLD")
+    out=replace(out,xyz=rest)
+    incidence_proposal["common_rest_decode_policy"]="CLASS_MEAN_LIFT_FP64_V1"
+    incidence_proposal["preprojection_max_representative_gap"]=incidence_proposal["max_representative_gap"]
+    incidence_proposal["max_projection_displacement"]=float(
+        (rest.double()-raw_rest.double()).norm(dim=-1).max())
+    incidence_proposal["max_representative_gap"]=0.
+    incidence_proposal["exact_coordinate_agreement"]=True
     semantic_context=_material_semantic_context(model,out,faces)
     alignment=_material_body_alignment(model,out,faces)
     memory=_memory(model,out,faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -858,6 +908,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
     if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
         raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
+    from .material_incidence_v1 import audit_material_seam_skin_v1
+    seam_audit=audit_material_seam_skin_v1(out.xyz,hard,reps)
     mesh=build_material_mesh_candidate_v1(model,state,out,faces,mechanics_context=context,
         normals=normals,components=components)
     component_proposal={}
@@ -876,6 +928,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
             face_embedding=out.face_embedding,max_candidates=max_candidates,max_wedges=max_wedges),
         qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
         material_incidence_proposal=incidence_proposal,
+        material_seam_skin_audit=seam_audit,
         material_joint_row_order=material_order,
         material_joint_row_authority="PREDICTED_ACTOR_LOCAL_ADDRESS_NOT_SOURCE_MATCH",
         observed_view_count=state.observed_rgba.shape[1],

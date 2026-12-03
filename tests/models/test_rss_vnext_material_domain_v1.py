@@ -934,3 +934,69 @@ def test_material_incidence_vectorized_pair_enumeration_matches_exhaustive():
                            expected[:,0]*len(ids)+expected[:,1])
     with pytest.raises(ValueError,match="PAIR_BUDGET_HOLD"):
         _within_groups(torch.zeros(100,dtype=torch.long),max_pairs=20)
+
+
+def test_material_common_rest_lifts_class_mean_and_preserves_raw_gradient():
+    from models.rss_vnext.material_incidence_v1 import material_common_rest_v1
+    xyz=torch.tensor([[[0.,0.,0.],[1.,0.,0.],[.2,0.,0.],[1.,1.,0.]]],requires_grad=True)
+    reps=torch.tensor([0,1,0,3])
+    rest=material_common_rest_v1(xyz,reps)
+    torch.testing.assert_close(rest,torch.tensor([[[.1,0.,0.],[1.,0.,0.],[.1,0.,0.],[1.,1.,0.]]]))
+    assert torch.equal(rest[:,0],rest[:,2])
+    assert rest.shape==xyz.shape and torch.equal(xyz.detach()[0,2],torch.tensor([.2,0.,0.]))
+    rest[0,0,0].backward()
+    torch.testing.assert_close(xyz.grad[0,:,0],torch.tensor([.5,0.,.5,0.]))
+    perm=torch.tensor([2,3,0,1])
+    q=material_common_rest_v1(xyz.detach()[:,perm],perm.argsort()[reps[perm]])
+    torch.testing.assert_close(q,rest.detach()[:,perm])
+
+
+def test_material_seam_skin_contrast_preserves_source_disagreement_and_audits_lbs():
+    from models.rss_vnext.material_incidence_v1 import (
+        material_common_rest_v1,native_material_seam_skin_loss_v1,audit_material_seam_skin_v1)
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    xyz=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],
+        [1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    faces=torch.arange(6).reshape(2,3)
+    reps=torch.tensor([0,1,2,1,4,2])
+    w=NativeFaceLayerSamplesV1(xyz,faces,torch.zeros(2,dtype=torch.long),
+        torch.zeros(2,dtype=torch.long),torch.arange(2),torch.full((2,3),1/3),
+        "a"*64,"b"*64,reps,"c"*64)
+    gt=torch.tensor([[.5,.5],[1.,0.],[.5,.5],[0.,1.],[.5,.5],[.5,.5]],requires_grad=True)
+    correct,n=native_material_seam_skin_loss_v1(predicted=gt.detach()[None],target=gt,witness=w)
+    assert n==2 and correct.item()==0.
+    # Blindly averaging a measured skin discontinuity would corrupt truth.
+    averaged=torch.full((1,6,2),.5,requires_grad=True)
+    loss,n=native_material_seam_skin_loss_v1(predicted=averaged,target=gt,witness=w)
+    torch.testing.assert_close(loss,torch.tensor(.25))
+    loss.backward()
+    assert averaged.grad.norm()>0 and gt.grad is None
+    a=audit_material_seam_skin_v1(xyz[None],gt.detach()[None],reps)
+    assert a["exact_common_rest"] and not a["exact_shared_skin"]
+    assert a["max_representative_skin_l1"]==2.
+    assert not a["algebraic_lbs_identity_sufficient"]
+    b=audit_material_seam_skin_v1(xyz[None],averaged.detach(),reps)
+    assert b["algebraic_lbs_identity_sufficient"]
+    # Equality of rest and skin rows is sufficient even with different
+    # arbitrary joint matrices, without a finite pose-sampling claim.
+    from models.rss_vnext.animation_ready_mesh import posed_lbs_from_joint_matrices
+    matrices=torch.randn(1,4,2,4,4,generator=torch.Generator().manual_seed(8))
+    matrices[...,3,:]=torch.tensor([0.,0.,0.,1.])
+    posed=posed_lbs_from_joint_matrices(xyz[None],averaged.detach(),matrices)
+    assert torch.equal(posed,posed[:,:,reps])
+    raw=replace(w,incidence_vertex_representatives=None,incidence_evidence_sha256="")
+    assert native_material_seam_skin_loss_v1(predicted=averaged,target=gt,witness=raw)==(None,0)
+
+
+def test_native_material_common_rest_uses_same_projection_in_stationary_helper():
+    from tests.models.test_rss_vnext_native_incidence_authority_v1 import split_tetra
+    from models.rss_vnext.native_material_training_v1 import _material_native_common_rest_v1
+    from models.rss_vnext.material_domain_v1 import MaterialDecodeV1
+    w=split_tetra()
+    raw=w.vertices[None]+torch.arange(12).view(1,12,1)*.001
+    out=MaterialDecodeV1(raw,torch.zeros(1,12,8),torch.zeros(1,2,8),
+        torch.zeros(12,32),torch.zeros(1,12,3,16),torch.zeros(1,1,8))
+    projected=_material_native_common_rest_v1(out,w)
+    assert torch.equal(projected.xyz,projected.xyz[:,w.incidence_vertex_representatives])
+    assert projected.surface_h is out.surface_h and projected.edge_embedding is out.edge_embedding
+    assert not torch.equal(projected.xyz,raw)

@@ -160,3 +160,111 @@ def propose_material_incidence_v1(embedding:Tensor,xyz:Tensor,faces:Tensor,*,max
                 status="UNQUALIFIED_INCIDENCE_PROPOSAL",representatives=reps,
                 raw_vertex_count=n,quotient_vertex_count=k,quotient_fan=fan,
                 max_representative_gap=float(gap),exact_coordinate_agreement=bool(gap==0.))
+
+
+def _quotient_index_v1(representatives:Tensor,n:int,device):
+    r=representatives
+    if (r.shape!=(n,) or r.dtype!=torch.long or r.device!=device
+        or bool((r<0).any()) or bool((r>=n).any()) or not torch.equal(r[r],r)):
+        raise ValueError("MATERIAL_QUOTIENT_ADDRESS_DOMAIN")
+    _,inverse,counts=torch.unique(r,sorted=True,return_inverse=True,return_counts=True)
+    return inverse,counts
+
+
+def material_common_rest_v1(xyz:Tensor,representatives:Tensor)->Tensor:
+    """One geometric rest point per class, lifted to all original raw rows.
+
+    Orthogonal projection onto equality constraints; no vertex/face deletion,
+    no proximity relation creation, no skin/normal/UV averaging. Differentiable
+    in XYZ only. Generated callers replay on CPU FP64 before AXIS/MIRA.
+    """
+    if (xyz.ndim!=3 or xyz.shape[0]!=1 or xyz.shape[-1]!=3
+        or not xyz.is_floating_point() or not bool(torch.isfinite(xyz).all())):
+        raise ValueError("MATERIAL_COMMON_REST_DOMAIN")
+    inverse,counts=_quotient_index_v1(representatives,xyz.shape[1],xyz.device)
+    if bool((counts==1).all()):
+        return xyz
+    with torch.autocast(device_type=xyz.device.type,enabled=False):
+        summed=xyz.new_zeros(len(counts),3,dtype=torch.float64).index_add(
+            0,inverse,xyz[0].double())
+        common=(summed/counts[:,None]).to(xyz.dtype)[inverse][None]
+    return common
+
+
+def native_material_seam_skin_loss_v1(*,predicted:Tensor,target:Tensor,witness):
+    """Match measured within-class skin contrasts, not assumed equality.
+
+    Source geometric incidence alone does not establish deformation equality.
+    Compare centered weights in every multiply represented class. Classes
+    have equal weight, source rows are loss-only. Chunk joint width, no V^2.
+    For a source seam with equal weights this penalizes differential skin;
+    a measured nonzero contrast is preserved, not forcibly averaged.
+    """
+    r=witness.incidence_vertex_representatives
+    if r is None:
+        return None,0
+    witness.incidence_faces()
+    if (predicted.ndim!=3 or predicted.shape[0]!=1
+        or predicted.shape[1:]!=target.shape or len(target)!=len(r)
+        or target.device!=predicted.device
+        or any(not t.is_floating_point() or not bool(torch.isfinite(t).all())
+               or bool((t<0).any()) or not bool(((t.float().sum(-1)-1.).abs()<1.e-4).all())
+               for t in (predicted,target))):
+        raise ValueError("MATERIAL_SEAM_SKIN_DOMAIN")
+    inverse,counts=_quotient_index_v1(r,len(target),predicted.device)
+    shared=counts>1
+    n=int(shared.sum())
+    if not n:
+        return None,0
+    # Center the difference: exactly the difference of centered fields,
+    # with equal class weighting rather than equal raw-copy weighting.
+    active=shared[inverse]
+    ids=torch.where(active)[0]
+    local=inverse[ids]
+    denom=counts[local].float()
+    loss=predicted.new_zeros((),dtype=torch.float32)
+    with torch.autocast(device_type=predicted.device.type,enabled=False):
+        for start in range(0,target.shape[-1],64):
+            end=min(start+64,target.shape[-1])
+            def block(p,t,start=start,end=end):
+                delta=p[0,ids,start:end].float()-t[ids,start:end].float()
+                mean=delta.new_zeros(len(counts),end-start).index_add(0,local,delta)
+                centered=delta-mean[local]/denom[:,None]
+                return (centered.square().sum(-1)/denom).sum()
+            if torch.is_grad_enabled() and predicted.requires_grad:
+                from torch.utils.checkpoint import checkpoint
+                loss=loss+checkpoint(block,predicted,target.detach(),use_reentrant=False)
+            else:
+                loss=loss+block(predicted,target.detach())
+    return loss/n,n
+
+
+@torch.no_grad()
+def audit_material_seam_skin_v1(xyz:Tensor,skin:Tensor,representatives:Tensor):
+    """Sufficient algebraic LBS continuity witness, never source/physics truth.
+
+    Equal rest coordinates AND equal joint rows imply equal LBS results for
+    every shared joint matrix program. Inequality is an unqualified contrast,
+    not proof that some legal motion necessarily cracks the seam.
+    """
+    n=xyz.shape[1] if xyz.ndim==3 else 0
+    if (xyz.shape!=(1,n,3) or skin.ndim!=3 or skin.shape[:2]!=(1,n)
+        or skin.device!=xyz.device or not bool(torch.isfinite(xyz).all() and torch.isfinite(skin).all())
+        or bool((skin<0).any()) or not bool(((skin.float().sum(-1)-1.).abs()<1.e-4).all())):
+        raise ValueError("MATERIAL_SEAM_AUDIT_DOMAIN")
+    _,counts=_quotient_index_v1(representatives,n,xyz.device)
+    ids=torch.where(representatives!=torch.arange(n,device=xyz.device))[0]
+    max_l1=0.
+    max_gap=0.
+    equal=True
+    for ix in ids.split(1024):
+        other=representatives[ix]
+        a,b=skin[0,ix],skin[0,other]
+        equal=equal and torch.equal(a,b)
+        max_l1=max(max_l1,float((a.double()-b.double()).abs().sum(-1).max()))
+        max_gap=max(max_gap,float((xyz[0,ix].double()-xyz[0,other].double()).norm(dim=-1).max()))
+    return dict(shared_class_count=int((counts>1).sum()),
+        exact_common_rest=max_gap==0.,max_representative_rest_gap=max_gap,
+        exact_shared_skin=equal,max_representative_skin_l1=max_l1,
+        algebraic_lbs_identity_sufficient=bool(len(ids) and equal and max_gap==0.),
+        authority="PREDICTED_ALGEBRAIC_CONSISTENCY_NOT_PHYSICAL_QUALIFICATION")

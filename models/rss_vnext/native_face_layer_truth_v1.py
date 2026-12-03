@@ -204,7 +204,117 @@ def validate_native_face_samples_v1(
         raise ValueError("RSS_VNEXT_LAYER_NATIVE_FACE_REPLAY_MISMATCH")
 
 
+
+@dataclass(frozen=True)
+class NativeEdgeEventsV1:
+    """Bounded source-only intersection oracle, NOT learned or SMT output.
+
+    Row address is (canonical lattice edge, original source face).
+    Keep equal-t hits from distinct sheets. A non-ambiguous edge has a
+    complete strict-interior hit list *for the supplied qualified faces*.
+    Edge completeness does not certify the interior of a tetrahedron.
+    """
+    edge_ids: Tensor
+    face_ids: Tensor
+    t: Tensor
+    barycentric: Tensor
+    xyz: Tensor
+    normals: Tensor
+    layer_ids: Tensor
+    component_ids: Tensor
+    ambiguous_edges: Tensor
+
+
+@torch.no_grad()
+def measure_native_edge_events_v1(witness:NativeFaceLayerSamplesV1,*,
+                                  lattice_xyz:Tensor,edges:Tensor,
+                                  max_pairs:int=262144)->NativeEdgeEventsV1:
+    """Exhaustive FP64 segment/triangle oracle for small diagnostic chunks.
+
+    Edge endpoints must be canonical global indices. No XYZ welding,
+    t deduplication, SDF sign, or assumed component/attachment identity.
+    Coplanar, near-parallel, boundary and endpoint coincidences HOLD;
+    do not manufacture a crossing or silently turn uncertainty into zero.
+    Source rights/completeness and scalable BVH production are separate.
+    """
+    if not isinstance(witness,NativeFaceLayerSamplesV1):
+        raise ValueError("NATIVE_EDGE_EVENT_SOURCE_REQUIRED")
+    witness.replay()
+    v,f=witness.vertices,witness.faces
+    if (lattice_xyz.ndim!=2 or lattice_xyz.shape[-1]!=3
+        or not lattice_xyz.is_floating_point()
+        or not bool(torch.isfinite(lattice_xyz).all())
+        or edges.ndim!=2 or edges.shape[-1]!=2 or edges.dtype!=torch.long
+        or not len(edges) or len(lattice_xyz)<2
+        or edges.device!=v.device or lattice_xyz.device!=v.device
+        or bool((edges<0).any()) or int(edges.max())>=len(lattice_xyz)
+        or bool((edges[:,0]>=edges[:,1]).any())
+        or len(torch.unique(edges,dim=0))!=len(edges)
+        or type(max_pairs) is not int or max_pairs<1
+        or len(edges)*len(f)>max_pairs):
+        raise ValueError("NATIVE_EDGE_EVENT_ADDRESS_OR_BUDGET")
+    a,b=lattice_xyz.double()[edges].unbind(1)
+    d=b-a
+    tri=v.double()[f]
+    p=tri[:,0]
+    u=tri[:,1]-p
+    w=tri[:,2]-p
+    n=torch.linalg.cross(u,w,dim=-1)
+    norm=n.norm(dim=-1)
+    if bool((norm<=1.e-12).any()) or bool((d.norm(dim=-1)<=1.e-12).any()):
+        raise ValueError("NATIVE_EDGE_EVENT_DEGENERATE_DOMAIN")
+    normal=n/norm[:,None]
+    eps=1.e-9
+    lo,hi=tri.amin(1),tri.amax(1)
+    overlap=((torch.maximum(a,b)[:,None]>=lo[None]-eps)
+             &(torch.minimum(a,b)[:,None]<=hi[None]+eps)).all(-1)
+    da=((a[:,None]-p[None])*normal[None]).sum(-1)
+    db=((b[:,None]-p[None])*normal[None]).sum(-1)
+    denom=db-da
+    near_parallel=denom.abs()<=eps
+    near_plane=(torch.minimum(da,db)<=eps)&(torch.maximum(da,db)>=-eps)
+    ambiguous=overlap & near_parallel & near_plane
+    t=-da/torch.where(near_parallel,torch.ones_like(denom),denom)
+    # Stable area-coordinate formulation, evaluated only in the segment's
+    # bounding support. Face-boundary hits are conservatively ambiguous.
+    hit_xyz=a[:,None]+t[...,None]*d[:,None]
+    r=hit_xyz-p[None]
+    beta=(torch.linalg.cross(r,w[None],dim=-1)*normal[None]).sum(-1)/norm[None]
+    gamma=(torch.linalg.cross(u[None],r,dim=-1)*normal[None]).sum(-1)/norm[None]
+    bary=torch.stack((1-beta-gamma,beta,gamma),dim=-1)
+    candidate=(overlap & ~near_parallel & (t>=-eps)&(t<=1+eps)
+               &(bary>=-eps).all(-1)&(bary<=1+eps).all(-1))
+    strict=(t>eps)&(t<1-eps)&(bary>eps).all(-1)
+    ambiguous=ambiguous | (candidate & ~strict)
+    ei,fi=torch.where(candidate & strict)
+    # Stable order: edge ID, t, original face ID. Equal positions never
+    # imply equal surface identity. Upstream SMT may not accept tied t.
+    order=torch.argsort(t[ei,fi],stable=True)
+    order=order[torch.argsort(ei[order],stable=True)]
+    ei,fi=ei[order],fi[order]
+    return NativeEdgeEventsV1(ei,fi,t[ei,fi],bary[ei,fi],hit_xyz[ei,fi],
+        normal[fi],witness.face_layer_ids[fi],witness.face_component_ids[fi],
+        ambiguous.any(-1))
+
+
+def replay_native_edge_attribute_v1(witness:NativeFaceLayerSamplesV1,
+                                    events:NativeEdgeEventsV1,values:Tensor)->Tensor:
+    """Replay indexed source attributes, not a student-mesh transfer.
+
+    For skin, values are native vertex weight rows. For a posed surface,
+    values MUST be vertex LBS outputs before barycentric interpolation.
+    """
+    if (values.ndim<2 or len(values)!=len(witness.vertices)
+        or not values.is_floating_point() or values.device!=witness.vertices.device
+        or not bool(torch.isfinite(values).all())):
+        raise ValueError("NATIVE_EDGE_EVENT_ATTRIBUTE_DOMAIN")
+    corners=values[witness.faces[events.face_ids]]
+    weight=events.barycentric.to(values.dtype).reshape(
+        len(corners),3,*([1]*(values.ndim-1)))
+    return (corners*weight).sum(1)
+
 __all__=[
     "SCHEMA","NativeFaceLayerSamplesV1","tensor_sha256_v1",
     "validate_native_face_samples_v1","qualified_incidence_faces_v1",
+    "NativeEdgeEventsV1","measure_native_edge_events_v1","replay_native_edge_attribute_v1",
 ]

@@ -859,6 +859,7 @@
     },
     {
       "module": "iris.field.field_head",
+      "edge_event_research_contract":{"owner":"native_face_layer_truth_v1.measure_native_edge_events_v1","state":"BOUNDED_SOURCE_DIAGNOSTIC_ONLY_NOT_ACTIVE_ADMISSION","source_truth":"Independent raw indexed faces, canonical edge endpoints, sorted FP64 t, source face/barycentric/component/layer; exact equal-t retained; boundary ambiguity explicit","factory":"No native teacher schema change yet. Future production requires complete admitted source inventory, scalable intersection, incidence/attachment and tet interior coverage evidence, generated address provenance, no student mesh lookup.","sdf_udf_final_authority":"OPEN_R13","gpu_verified":false,"real_corpus_verified":false},
       "output": "field (signed-solid hypothesis and FC extraction field)",
       "losses": "source_signed_sdf; S-LRM Stage3 and flexicubes_surface",
       "state": "DIRECT_AND_INDIRECT",

@@ -104,3 +104,46 @@ def test_foundry_closed_field_on_split_tetrahedron():
     assert t.source_component_open_kind.tolist()==[0]
     signed=t.source_component_sdf[t.source_component_sdf_mask]
     assert (signed<0).any() and (signed>0).any()
+
+
+def test_native_edge_events_preserve_near_and_coincident_mechanical_sheets():
+    from models.rss_vnext.native_face_layer_truth_v1 import (
+        measure_native_edge_events_v1,replay_native_edge_attribute_v1)
+    # Three distinct indexed sheets; two have EXACTLY the same XYZ.
+    tri=torch.tensor([[-.4,-.4,0.],[.4,-.4,0.],[0.,.4,0.]],dtype=torch.float64)
+    v=torch.cat((tri,tri,tri+torch.tensor([0.,0.,.0001],dtype=tri.dtype)))
+    f=torch.arange(9).reshape(3,3)
+    w=NativeFaceLayerSamplesV1(v,f,torch.tensor([1,1,2]),
+        torch.tensor([4,9,12]),torch.arange(3),torch.full((3,3),1/3,dtype=v.dtype),
+        "a"*64,"b"*64)
+    grid=torch.tensor([[0.,0.,-1.],[0.,0.,1.]],dtype=v.dtype)
+    edge=torch.tensor([[0,1]])
+    ev=measure_native_edge_events_v1(w,lattice_xyz=grid,edges=edge)
+    assert ev.component_ids.tolist()==[4,9,12]
+    assert ev.face_ids.tolist()==[0,1,2]
+    assert not bool(ev.ambiguous_edges.any())
+    assert ev.t[0]==ev.t[1] and ev.t[2]>ev.t[1]
+    torch.testing.assert_close(ev.xyz,replay_native_edge_attribute_v1(w,ev,v))
+    weights=torch.eye(3,dtype=v.dtype).repeat_interleave(3,0)
+    torch.testing.assert_close(replay_native_edge_attribute_v1(w,ev,weights),torch.eye(3,dtype=v.dtype))
+    # A coordinate-only deterministic decoder must return one distribution
+    # at the identical points. Correct independent targets are incompatible.
+    assert torch.equal(ev.xyz[0],ev.xyz[1])
+    assert not torch.equal(weights[0],weights[3])
+    with pytest.raises(ValueError,match="ADDRESS_OR_BUDGET"):
+        measure_native_edge_events_v1(w,lattice_xyz=grid,edges=edge,max_pairs=2)
+
+
+def test_native_edge_event_coplanar_boundary_endpoint_and_empty_are_not_conflated():
+    from models.rss_vnext.native_face_layer_truth_v1 import measure_native_edge_events_v1
+    v=torch.tensor([[-.4,-.4,0.],[.4,-.4,0.],[0.,.4,0.]],dtype=torch.float64)
+    w=NativeFaceLayerSamplesV1(v,torch.tensor([[0,1,2]]),torch.tensor([1]),
+        torch.tensor([0]),torch.tensor([0]),torch.full((1,3),1/3,dtype=v.dtype),
+        "a"*64,"b"*64)
+    grid=torch.tensor([[-.1,0.,0.],[.1,0.,0.],
+        [0.,-.4,-1.],[0.,-.4,1.],[0.,0.,0.],[0.,0.,1.],
+        [.8,.8,-1.],[.8,.8,1.]],dtype=v.dtype)
+    ev=measure_native_edge_events_v1(w,lattice_xyz=grid,
+        edges=torch.tensor([[0,1],[2,3],[4,5],[6,7]]))
+    assert ev.ambiguous_edges.tolist()==[True,True,True,False]
+    assert not len(ev.t)

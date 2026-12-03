@@ -725,6 +725,7 @@ def test_material_joint_readout_real_native_objective_and_permuted_prefix():
         perm=torch.arange(mem.shape[1]);perm[start:start+2]=torch.tensor([start+1,start])
         a=net.axis(mem,seq,material_joint_order=(0,1),material_joint_replay=True)
         b=net.axis(mem[:,perm],seq,material_joint_order=(1,0),material_joint_replay=True)
+        assert torch.equal(a["kind_logits"],net.axis(mem,seq)["kind_logits"])
         torch.testing.assert_close(a["coord_logits"],b["coord_logits"],atol=2e-5,rtol=2e-5)
         torch.testing.assert_close(a["hidden"],b["hidden"],atol=2e-5,rtol=2e-5)
         torch.testing.assert_close(a["material_joint_address_logits"][:,[1,0]],b["material_joint_address_logits"])

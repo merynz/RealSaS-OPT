@@ -538,7 +538,11 @@ class AXISRigProgramModelV6(nn.Module):
         if self.causal.norm is not None:
             x=self.causal.norm(x)
         address_logits=None
+        structural_kind_logits=None
         if material_joint_order is not None:
+            # Generation chooses the event kind BEFORE reading an unused row.
+            # Do not train kind CE on a feature only available after that choice.
+            structural_kind_logits=self.kind_head(x)
             j=len(material_joint_order)
             pos=torch.where(seq.attention_mask[0].bool()&
                 (seq.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
@@ -557,6 +561,7 @@ class AXISRigProgramModelV6(nn.Module):
         out=self._prediction_heads(x)
         if address_logits is not None:
             out["material_joint_address_logits"]=address_logits
+            out["kind_logits"]=structural_kind_logits
         if return_causal_hidden:
             out["causal_hidden"]=causal_hidden
         return out

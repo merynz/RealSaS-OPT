@@ -22,8 +22,9 @@ from .humanoid_body_template_alignment_v1 import template_identity_v1
 class RSSvNextConfig:
     iris: IRISVNextConfigV1 = field(default_factory=IRISVNextConfigV1)
     tessa: TESSAStructuralizerConfigV3 = field(default_factory=TESSAStructuralizerConfigV3)
-    # Product TESSA must read an actual IRIS surface before generating topology.
-    # Research/diagnostic tests can explicitly exercise the legacy ablation.
+    # Checkpoint-bound construction selection. REQUIRE_EXPLICIT_MATERIAL
+    # selects the indexed native material graph; legacy signed/token paths
+    # remain explicit historical checkpoint/research policies during cutover.
     tessa_surface_requirement: str = "REQUIRE_SIGNED_IRIS_SURFACE"
 
     # This is the actual product observation contract. No external 8-view path.
@@ -151,8 +152,13 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_TYPED_RELATION_POLICY_INVALID")
         if self.tessa_surface_requirement not in (
             "REQUIRE_SIGNED_IRIS_SURFACE", "OPTIONAL_RESEARCH",
+            "REQUIRE_EXPLICIT_MATERIAL",
         ):
             raise ValueError("RSS_VNEXT_TESSA_SURFACE_POLICY_INVALID")
+        if (self.tessa_surface_requirement=="REQUIRE_EXPLICIT_MATERIAL"
+            and self.humanoid_body_template_joint_names
+            and self.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"):
+            raise ValueError("MATERIAL_DYNAMIC_BODY_ROLE_POLICY_REQUIRED")
         self.semantic_role_schema().validate()
         if (
             self.humanoid_auxiliary_class_labels

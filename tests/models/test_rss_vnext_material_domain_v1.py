@@ -1112,3 +1112,68 @@ def test_material_appearance_lattice_uses_actual_addressed_features():
     assert torch.all(logits[0,:,0]==0) and torch.all(logits[1,:,0]==1)
     assert torch.all(logits[...,3]==.7)
     assert torch.all(opacity[0]==-1) and torch.all(opacity[1]==1)
+
+
+def test_material_checkpoint_dispatch_uses_actual_generated_scene_encoder_without_seeded_forward(monkeypatch):
+    from models.rss_vnext.native_material_training_v1 import (
+        MATERIAL_DISPATCH_POLICY_V1,MATERIAL_DISPATCH_STEPS_V1,material_dispatch_seed_v1)
+    from models.rss_vnext.material_domain_v1 import MATERIAL_MESH_ABI_V1
+    cfg=replace(RSSvNextConfig.tiny_for_test(),tessa_surface_requirement="REQUIRE_EXPLICIT_MATERIAL")
+    net=model(cfg).eval()
+    img,cam=sample()
+    gen=torch.rand(1,6,4,8,8)
+    gc=cam[:,:1].expand(1,6,13).clone()
+    normals=torch.rand(1,6,3,8,8)*2-1
+    # Execute the real shared-H encoder. Only the stochastic decoder is
+    # controlled because random untrained weights cannot prove a puppet.
+    original=net.encode_generated_multiview
+    captured={}
+    def encode(*a,**kw):
+        state=original(*a,**kw)
+        captured["state"]=state
+        return state
+    monkeypatch.setattr(net,"encode_generated_multiview",encode)
+    def retired(*a,**kw):
+        raise AssertionError("old seeded forward must never execute")
+    monkeypatch.setattr(net,"forward_generated_multiview",retired)
+    def candidate(state,**kw):
+        assert state is captured["state"]
+        assert kw["steps"]==MATERIAL_DISPATCH_STEPS_V1
+        assert kw["generator"].initial_seed()==material_dispatch_seed_v1("a"*64,"b"*64)
+        assert kw["executable_constraint_operators"]==()
+        return dict(state=state,topology_candidate_abi=MATERIAL_MESH_ABI_V1)
+    monkeypatch.setattr(net,"propose_material_candidate_v1",candidate)
+    args=dict(generated_rgba=gen,generated_cameras=gc,generated_normals=normals,
+        generation_checkpoint_sha256="b"*64,source_binding_sha256="a"*64,
+        generate_controls=True,executable_constraint_operators=())
+    result=net.propose_teacher_free(img,cam,**args)
+    assert result["state"].scene_conditioning_authority=="GENERATED_SIX_VIEW_SHARED_SCENE"
+    assert result["state"].observed_rgba.shape[1]==2
+    assert result["material_dispatch"]["policy"]==MATERIAL_DISPATCH_POLICY_V1
+    def hold(*a,**kw):
+        raise ValueError("MATERIAL_FLOW_COUNT_BUDGET_HOLD")
+    monkeypatch.setattr(net,"propose_material_candidate_v1",hold)
+    result=net.propose_teacher_free(img,cam,**args)
+    assert result["mesh_status"]=="ABSTAIN" and result["mesh_candidate"] is None
+    assert result["mesh_failure"]=="MATERIAL_FLOW_COUNT_BUDGET_HOLD"
+    assert result["structural_token_proposal"].shape==(1,0)
+    from compiler.rss_vnext.workers.rss_vnext_shape_executor_v4 import (
+        _tessa_candidate_tensors_v1,_raw_axis_mira_candidates_v1)
+    _,receipt=_tessa_candidate_tensors_v1(result)
+    assert not receipt["tessa_mesh_candidate_present"]
+    _,receipt=_raw_axis_mira_candidates_v1(result)
+    assert receipt["axis_mira_control_status"]=="ABSTAIN_NO_VALID_PREDICTED_MESH"
+    with pytest.raises(ValueError,match="LEGACY_OR_UNSUPPORTED_OPTION"):
+        net.propose_teacher_free(img,cam,**args,max_topology_tokens=20)
+    with pytest.raises(ValueError,match="LEGACY_OR_UNSUPPORTED_OPTION"):
+        net.propose_teacher_free(img,cam,**args,flexicubes_extractor=object())
+
+
+def test_material_dispatch_seed_exact_and_source_dependent():
+    from models.rss_vnext.native_material_training_v1 import material_dispatch_seed_v1
+    a=material_dispatch_seed_v1("a"*64,"b"*64)
+    assert a==material_dispatch_seed_v1("a"*64,"b"*64)
+    assert a!=material_dispatch_seed_v1("b"*64,"b"*64)
+    assert a!=material_dispatch_seed_v1("a"*64,"c"*64)
+    with pytest.raises(ValueError,match="SOURCE_GENERATION_PIN"):
+        material_dispatch_seed_v1("invalid","b"*64)

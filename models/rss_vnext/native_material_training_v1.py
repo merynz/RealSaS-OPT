@@ -852,14 +852,33 @@ def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,n
     return mesh
 
 
+MATERIAL_DISPATCH_POLICY_V1="CHECKPOINT_SELECTED_MATERIAL_FLOW_EULER32_V1"
+MATERIAL_DISPATCH_STEPS_V1=32
+
+
+def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256):
+    from hashlib import sha256
+    pins=(source_binding_sha256,generation_checkpoint_sha256)
+    if any(type(p) is not str or len(p)!=64 or any(c not in "0123456789abcdef" for c in p)
+           for p in pins):
+        raise ValueError("MATERIAL_DISPATCH_SOURCE_GENERATION_PIN")
+    return int.from_bytes(sha256(("|".join((*pins,MATERIAL_DISPATCH_POLICY_V1))).encode("ascii")).digest()[:8],
+                          "big")%(2**63)
+
+
 @torch.no_grad()
 def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,joint_count=None,
-        max_candidates:int=2_000_000,max_wedges:int=2_000_000,generator=None):
+        max_candidates:int=2_000_000,max_wedges:int=2_000_000,generator=None,
+        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1):
     if model.training or model.axis.training or model.tessa.material_domain.training:
         raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
     from .contracts import RSSvNextSceneState
     if not isinstance(state,RSSvNextSceneState):
         raise ValueError("MATERIAL_INFERENCE_STATE")
+    if (not isinstance(executable_constraint_operators,(list,tuple))
+        or len(set(executable_constraint_operators))!=len(executable_constraint_operators)
+        or any(x not in RIG_CONSTRAINT_OPERATOR_IDS_V1 for x in executable_constraint_operators)):
+        raise ValueError("MATERIAL_DISPATCH_CONSTRAINT_CAPABILITY_DOMAIN")
     domain=model.tessa.material_domain
     z=domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=steps,
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)
@@ -900,7 +919,7 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
     events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
         material_joint_addressing=True,
-        allowed_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
+        allowed_constraint_operators=tuple(executable_constraint_operators),
         emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
         body_role_count=roles if dynamic else 0,
         dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,

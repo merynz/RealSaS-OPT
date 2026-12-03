@@ -1944,6 +1944,51 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             raise ValueError("RSS_VNEXT_UNUSED_COMPILER_CAPABILITIES")
         if rgba.shape[0] != 1:
             raise ValueError("RSS_VNEXT_MESH_GENERATION_BATCH_ONE_ONLY")
+        if self.cfg.tessa_surface_requirement=="REQUIRE_EXPLICIT_MATERIAL":
+            # Single material owner, before any old IRIS surface extraction
+            # or independent topology token generation. Same H encoder as
+            # frozen flow training. No fallback if the material graph fails.
+            if (not generate_controls or requested_auxiliary_labels is not None
+                or emit_unqualified_open_pin_research_candidate
+                or any(v is not None for v in (flexicubes_extractor,flexicubes_layer,
+                    flexicubes_layers,flexicubes_sparse_resolution,hybrid_open_policy,
+                    max_topology_tokens))):
+                raise ValueError("MATERIAL_DISPATCH_LEGACY_OR_UNSUPPORTED_OPTION")
+            supplied=(generated_rgba,generated_cameras,generated_normals,
+                      generation_checkpoint_sha256,source_binding_sha256)
+            if any(v is None for v in supplied):
+                raise ValueError("MATERIAL_DISPATCH_PINNED_GENERATED_SCENE_REQUIRED")
+            from .native_material_training_v1 import (
+                material_dispatch_seed_v1,MATERIAL_DISPATCH_STEPS_V1,MATERIAL_DISPATCH_POLICY_V1,
+            )
+            seed=material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256)
+            state=self.encode_generated_multiview(
+                rgba,camera_features,generated_rgba=generated_rgba,
+                generated_cameras=generated_cameras,generated_normals=generated_normals,
+                generation_checkpoint_sha256=generation_checkpoint_sha256,
+                source_binding_sha256=source_binding_sha256)
+            generator=torch.Generator(device=state.local_features.device).manual_seed(seed)
+            dispatch=dict(policy=MATERIAL_DISPATCH_POLICY_V1,
+                seed=seed,steps=MATERIAL_DISPATCH_STEPS_V1,
+                native_source_conditioned=False)
+            from .material_domain_v1 import MATERIAL_MESH_ABI_V1
+            try:
+                result=self.propose_material_candidate_v1(state,
+                    steps=MATERIAL_DISPATCH_STEPS_V1,generator=generator,
+                    executable_constraint_operators=executable_constraint_operators)
+            except ValueError as exc:
+                # A learned invalid candidate is an evidence-bearing HOLD.
+                # Unexpected runtime/kernel failures still propagate.
+                result=dict(state=state,mesh_candidate=None,mesh_status="ABSTAIN",
+                    mesh_failure=str(exc),control_status="ABSTAIN_NO_VALID_PREDICTED_MESH",
+                    structural_token_proposal=torch.empty((1,0),device=rgba.device,dtype=torch.long),
+                    topology_candidate_abi=MATERIAL_MESH_ABI_V1,
+                    qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
+                    observed_view_count=rgba.shape[1],auxiliary_view_authority="LEARNED_PREDICTED_ONLY")
+            if result.get("topology_candidate_abi")!=MATERIAL_MESH_ABI_V1 or result.get("state") is not state:
+                raise RuntimeError("MATERIAL_DISPATCH_RESULT_OWNER_DRIFT")
+            result["material_dispatch"]=dispatch
+            return result
         if flexicubes_sparse_resolution is not None and (
             flexicubes_extractor is None or flexicubes_layer is None
         ):

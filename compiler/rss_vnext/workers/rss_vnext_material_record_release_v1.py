@@ -25,6 +25,7 @@ RECONSTRUCTION_SCHEMAS = {
     "RealSaS.RSSvNext.UnifiedInferenceCheckpoint.v2",
 }
 BUNDLE_COMPONENTS = {
+    "RealSaS.RSSvNext.UnifiedNativeSingleReferenceRelease.v3": {"reconstruction", "stage_a", "stage_b"},
     "RealSaS.RSSvNext.UnifiedThreeStageNeuralRelease.v1": {"reconstruction", "canonical", "multiview"},
     "RealSaS.RSSvNext.UnifiedNativeSDXLMVAdapterRelease.v2": {"reconstruction", "stage_a", "stage_b"},
 }

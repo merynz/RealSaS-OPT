@@ -19,7 +19,62 @@ from compiler.realsas_compiler_core.mechanics_xpbd_surface_v1 import (
 from compiler.realsas_compiler_core.mechanics_physics_ownership_v1 import qualify_mechanics_physics_domain_ownership_v1
 from compiler.realsas_compiler_core.mechanics_live_runtime_v1 import evaluate_mechanics_intervention_sequence_v1
 from models.rss_vnext.material_indexed_physics_v1 import audit_indexed_physics_selection_v1
-from .rss_vnext_v8_bind_program_v1 import exact_bind_mesh_rows_v1,_array
+from .rss_vnext_v8_bind_program_v1 import (
+    exact_bind_mesh_rows_v1,_array,measure_v8_socket_surface_candidates_v1,
+)
+from compiler.realsas_compiler_core.mechanics_rigid_socket_authority_v1 import (
+    RigidSocketDeclarationV1,prepare_rigid_socket_v1,verify_rigid_socket_frame_v1,
+)
+
+
+def prepare_v8_declared_rigid_sockets_v1(outcome,mesh,rig,skin,mechanics,*,
+        config,selected_sockets,trusted_contact_registry,max_pairs):
+    """Bind explicit independent contact declarations to replayed V8 addresses.
+
+    Each selection is (AXIS anchor event index, typed declaration). No face,
+    barycentric coordinate, component, host or anchor is remapped by proximity.
+    A model hypothesis cannot itself mint the independent contact receipt.
+    """
+    if type(selected_sockets) is not tuple or not selected_sockets:
+        raise QualificationError("V8_SOCKET_EXPLICIT_SELECTION_REQUIRED")
+    measurement=measure_v8_socket_surface_candidates_v1(outcome,mesh,
+        config=config,max_pairs=max_pairs)
+    by_event={r["anchor_event_index"]:r for r in measurement["rows"]}
+    if len(by_event)!=len(measurement["rows"]):
+        raise QualificationError("V8_SOCKET_DUPLICATE_EVENT")
+    frames={r["anchor_event_index"]:r for r in
+        measurement.get("anchor_frame_replay",{}).get("rows",())}
+    anchors={a.source_proposal_anchor_id:a for a in rig.attachment_anchors}
+    if len(anchors)!=len(rig.attachment_anchors):
+        raise QualificationError("V8_SOCKET_DUPLICATE_ANCHOR")
+    prepared=[]; events=set(); declarations=set()
+    for item in selected_sockets:
+        if type(item) is not tuple or len(item)!=2:
+            raise QualificationError("V8_SOCKET_SELECTION_DOMAIN")
+        event,d=item
+        if (type(event) is not int or event in events
+                or type(d) is not RigidSocketDeclarationV1
+                or d.attachment_id in declarations):
+            raise QualificationError("V8_SOCKET_SELECTION_DOMAIN")
+        row=by_event.get(event)
+        frame=frames.get(event)
+        if (row is None or frame is None
+                or row.get("status")!="UNQUALIFIED_BARYCENTRIC_SOCKET_HYPOTHESIS"):
+            raise QualificationError("V8_SOCKET_REPLAYED_HYPOTHESIS_REQUIRED")
+        anchor=anchors.get("P:A:%04d"%frame["anchor_ordinal"])
+        if anchor is None or anchor.canonical_anchor_id!=d.anchor_id:
+            raise QualificationError("V8_SOCKET_CANONICAL_ANCHOR_DRIFT")
+        for side,component,face,bary in (
+            ("held",d.held_component_id,d.held_face_index,d.held_barycentric),
+            ("holder",d.holder_component_id,d.holder_face_index,d.holder_barycentric)):
+            part=row[side]
+            if (part["component_id"]!=component or part["face_index"]!=face
+                    or tuple(part["barycentric"])!=tuple(bary)):
+                raise QualificationError("V8_SOCKET_DECLARED_ADDRESS_DRIFT")
+        prepared.append(prepare_rigid_socket_v1(mesh,rig,skin,mechanics,
+            declaration=d,trusted_contact_registry=trusted_contact_registry))
+        events.add(event); declarations.add(d.attachment_id)
+    return tuple(prepared),measurement["measurement_sha256"]
 
 
 def prepare_v8_declared_runtime_domains_v1(outcome,mesh,rig,skin,*,selection,
@@ -103,7 +158,10 @@ def prepare_v8_declared_runtime_domains_v1(outcome,mesh,rig,skin,*,selection,
 
 def evaluate_v8_declared_runtime_sequence_v1(outcome,mesh,rig,skin,steps,*,selection,
         secondary_request=None,surface_request=None,secondary_policy=None,surface_policy=None,
-        max_canonical_weight_error,rest_position_tolerance=1e-5,rest_constraint_tolerance=1e-4):
+        max_canonical_weight_error,rest_position_tolerance=1e-5,rest_constraint_tolerance=1e-4,
+        selected_sockets=(),socket_config=None,trusted_contact_registry=None,max_socket_pairs=128,
+        required_attachment_world_positions=None,required_attachment_world_orientations=None,
+        solve_attachment_targets=False,relative_attachment_bridges=()):
     """Run existing sequential Mechanics on explicit policy and exact domains.
 
     No new integration solver. Original per-frame state/timestep and
@@ -117,8 +175,34 @@ def evaluate_v8_declared_runtime_sequence_v1(outcome,mesh,rig,skin,steps,*,selec
     for domain,policy in ((sd,secondary_policy),(fd,surface_policy)):
         if (domain is None)!=(policy is None) or (domain is not None and getattr(policy,"domain_hash",None)!=domain.domain_hash):
             raise QualificationError("V8_RUNTIME_EXACT_DOMAIN_POLICY_REQUIRED")
+    if type(solve_attachment_targets) is not bool or type(relative_attachment_bridges) is not tuple:
+        raise QualificationError("V8_RUNTIME_EXPLICIT_ATTACHMENT_SOLVER_POLICY")
+    sockets=(); measurement_sha=None
+    if selected_sockets:
+        if socket_config is None or trusted_contact_registry is None:
+            raise QualificationError("V8_SOCKET_EXPLICIT_EVIDENCE_CONTEXT_REQUIRED")
+        sockets,measurement_sha=prepare_v8_declared_rigid_sockets_v1(
+            outcome,mesh,rig,skin,ready["mechanics"],config=socket_config,
+            selected_sockets=selected_sockets,trusted_contact_registry=trusted_contact_registry,
+            max_pairs=max_socket_pairs)
+    elif type(selected_sockets) is not tuple:
+        raise QualificationError("V8_SOCKET_SELECTION_DOMAIN")
+    multigoal=solve_attachment_targets or bool(relative_attachment_bridges)
     sequence=evaluate_mechanics_intervention_sequence_v1(mesh,rig,skin,ready["mechanics"],steps,
+        solver_mode="DECLARED_MULTI_GOAL_V1" if multigoal else "FABRIK_V1",
+        multi_goal_jacobian_mode="ANALYTIC_RESEARCH_V1" if multigoal else "NUMERIC_V1",
+        attachment_orientation_mode="SOLVE_DECLARED_RESEARCH_V1" if solve_attachment_targets else "EVALUATE_ONLY",
+        required_attachment_world_positions=required_attachment_world_positions,
+        required_attachment_world_orientations=required_attachment_world_orientations,
+        relative_attachment_bridges=relative_attachment_bridges,
         xpbd_secondary_domain=sd,xpbd_secondary_policy=secondary_policy,
         xpbd_surface_domain=fd,xpbd_surface_policy=surface_policy)
-    return dict(**ready,sequence=sequence,
+    # Check the actual final vertex bank, including secondary and surface XPBD.
+    # Do not repair geometry or promote a failed sequence.
+    socket_residuals=tuple(tuple(verify_rigid_socket_frame_v1(
+        mesh,rig,skin,frame.pose,frame.deformation,socket,control_state=step.overrides)
+        for socket in sockets) for step,frame in zip(steps,sequence.frames))
+    return dict(**ready,sequence=sequence,socket_measurement_sha256=measurement_sha,
+        rigid_socket_frame_residuals=socket_residuals,
+        independent_rigid_socket_selection_count=len(sockets),
         authority="DECLARED_CANONICAL_RUNTIME_DIAGNOSTIC_NOT_SOURCE_PHYSICS")

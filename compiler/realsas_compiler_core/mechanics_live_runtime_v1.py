@@ -452,6 +452,24 @@ def evaluate_mechanics_intervention_frame_v1(
           or xpbd_surface_previous_state is not None
           or xpbd_surface_dt_seconds is not None):
         raise QualificationError("LIVE_XPBD_SURFACE_POLICY_REQUIRED")
+    # Primary checks gate entry to dynamics; a second court observes the
+    # returned pose, so secondary motion cannot silently invalidate hard grips.
+    final_attachment_result=attachment_result
+    final_relative_result=relative_result
+    if secondary_result is not None or xpbd_result is not None:
+        final_attachment_result=evaluate_attachment_world_frames_v1(
+            rig,pose,control_state=controls,
+            required_world_orientations=required_attachment_world_orientations,
+            required_world_positions=required_attachment_world_positions,
+            angular_tolerance_rad=attachment_orientation_tolerance_rad,
+            position_tolerance_world=limit_residual,
+        )
+        if relative_attachment_bridges:
+            final_relative_result=evaluate_declared_relative_attachment_bridges_v1(
+                rig,pose,relative_attachment_bridges,
+                position_tolerance_world=limit_residual,
+                orientation_tolerance_rad=attachment_orientation_tolerance_rad,
+            )
     maximum_residual = max((abs(float(v)) for _, v in pose.constraint_residuals), default=0.0)
     if not math.isfinite(maximum_residual):
         raise QualificationError("LIVE_MECHANICS_RESIDUAL_NONFINITE")
@@ -481,6 +499,13 @@ def evaluate_mechanics_intervention_frame_v1(
     if (relative_result is not None and
             relative_result.status != "PASS_DECLARED_RELATIVE_BRIDGE_COURT"):
         failures.append("RELATIVE_ATTACHMENT_BRIDGE_NOT_QUALIFIED")
+    if final_attachment_result.status != "PASS_ATTACHMENT_FRAME_COURT":
+        if "ATTACHMENT_FRAME_NOT_QUALIFIED" not in failures:
+            failures.append("FINAL_ATTACHMENT_FRAME_NOT_QUALIFIED")
+    if (final_relative_result is not None and
+            final_relative_result.status != "PASS_DECLARED_RELATIVE_BRIDGE_COURT"):
+        if "RELATIVE_ATTACHMENT_BRIDGE_NOT_QUALIFIED" not in failures:
+            failures.append("FINAL_RELATIVE_ATTACHMENT_BRIDGE_NOT_QUALIFIED")
     return MechanicsInterventionFrameV1(
         pose=pose, deformation=deformed,
         active_control_ids=tuple(x.canonical_control_id for x in controls),
@@ -497,8 +522,8 @@ def evaluate_mechanics_intervention_frame_v1(
         secondary_motion_state=secondary_result.state if secondary_result is not None else None,
         xpbd_secondary_state=xpbd_result.state if xpbd_result is not None else None,
         xpbd_surface_state=surface_result.state if surface_result is not None else None,
-        attachment_frames=attachment_result,
-        relative_attachment_court=relative_result,
+        attachment_frames=final_attachment_result,
+        relative_attachment_court=final_relative_result,
         metadata={
             "authority": "MECHANICS_RUNTIME_DIAGNOSTIC_ONLY",
             "physics_ownership_authority": physics_ownership.authority,
@@ -528,6 +553,7 @@ def evaluate_mechanics_intervention_frame_v1(
             "rank_policy_prior_span_relative_error": prior_rank_span_error,
             "singularity_recovery_mode": singularity_recovery_mode,
             "attachment_frames_evaluated_before_secondary": True,
+            "attachment_frames_rechecked_after_secondary": secondary_result is not None or xpbd_result is not None,
             "attachment_frame_count": len(attachment_result.frames),
             "relative_bridge_count": len(relative_attachment_bridges),
             "relative_bridge_status": (

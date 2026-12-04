@@ -24,6 +24,7 @@ class MaterialSLRHeadV1(nn.Module):
         self.face=nn.Sequential(nn.Linear(2*width+7,width),nn.GELU(),nn.LayerNorm(width))
         self.role=nn.Linear(width,len(ROLES))
         self.instance=nn.Linear(width,32)
+        self.mechanical_projection=nn.Linear(36,width,bias=False)
 
     def forward(self,out,faces):
         x,h=out.xyz[0],out.surface_h[0]
@@ -41,6 +42,18 @@ class MaterialSLRHeadV1(nn.Module):
         v=self.face(torch.cat((q.mean(1),q.amax(1),
             torch.cat((t.mean(1),cross/area,area.log()),-1).to(h)),-1))
         return MaterialSLRReadoutV1(self.role(v),F.normalize(self.instance(v).float(),dim=-1))
+
+    def mechanical_context(self,pred,xyz,faces):
+        """Soft predicted role/instance evidence, not hard instance identity."""
+        features=torch.cat((pred.role_logits.float().softmax(-1),pred.instance_embedding),-1)
+        h=self.mechanical_projection(features.to(self.mechanical_projection.weight))
+        tri=xyz[0,faces].float()
+        mass=torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1).detach()
+        ids=faces.flatten()
+        sums=h.float().new_zeros(xyz.shape[1],h.shape[-1]).index_add(0,ids,
+            (h.float()*mass[:,None]).repeat_interleave(3,dim=0))
+        den=mass.new_zeros(xyz.shape[1]).index_add(0,ids,mass.repeat_interleave(3))
+        return h,(sums/den.clamp_min(1e-12)[:,None]).to(h)[None]
 
     @staticmethod
     def relation_logits(pred,pairs):
@@ -82,7 +95,8 @@ class NativeMaterialSLRTargetsV1:
         return self
 
 
-def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,registry):
+def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,registry,
+                                role_supervision=True):
     if not isinstance(targets,NativeMaterialSLRTargetsV1):
         raise ValueError("MATERIAL_SLR_TARGET_REQUIRED")
     targets.admit(witness,manifest=manifest,source_key=source_key,registry=registry)
@@ -91,7 +105,7 @@ def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,
     mass=.5*torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)
     terms={}
     known=r>=0
-    if bool(known.any()):
+    if role_supervision and bool(known.any()):
         a=mass[known]
         if not bool((a>0).all()):
             raise ValueError("MATERIAL_SLR_BIND_AREA_HOLD")

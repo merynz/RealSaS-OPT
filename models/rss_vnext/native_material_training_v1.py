@@ -36,7 +36,8 @@ def _record_trial_binding_v1(model):
         return {}
     policy=domain.record_codec.policy
     binding=({"material_coordinate_space":policy.coordinate_space,
-              "material_bind_relation_policy":"LEARNED_INDEXED_BIND_DELTA_AND_RIGID_FRAMES_V1"}
+              "material_bind_relation_policy":"LEARNED_INDEXED_BIND_DELTA_AND_RIGID_FRAMES_V1",
+              "material_slr_policy":getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION")}
              if policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else {})
     return dict(**binding,material_record_policy=("RECIPROCAL_CANONICAL_NATIVE_V8"
         if binding else "RECIPROCAL_NATIVE_RECORD_TRIAL_V7_EDIT_POLICY"),
@@ -183,6 +184,13 @@ def _memory(model,out,faces,*,semantic_context=None,body_alignment=None):
     if alignment is not None:
         banks.append(alignment.body_joint_tokens+
                      model.body_aligned_xyz_to_control(alignment.aligned_joint_xyz))
+    if getattr(model.cfg,"material_slr_policy",None)=="E3_PREDICTED_CONDITIONING":
+        domain=model.tessa.material_domain
+        slr=domain.record_slr(out,faces)
+        fh,_=domain.record_slr.mechanical_context(slr,out.xyz,faces)
+        # First J articulation rows and legacy component-key tail unchanged.
+        banks.append(domain.axis_relay(domain.axis_relay_queries,fh[None],fh[None],
+                                      need_weights=False)[0])
     if pred is not None:
         banks.extend((pred.category_context,component))
     return torch.cat((out.surface_memory,
@@ -310,6 +318,12 @@ def _surface_context(model,out,faces):
         h=h,xyz=xyz,faces=faces,normals=normal,
         roles=model.presentation_role_head(h),regions=model.semantic(h),
         afford=model.affordance(h),vertex_component_ids=ids,face_component_ids=ids[faces[:,0]])
+    if getattr(model.cfg,"material_slr_policy",None)=="E3_PREDICTED_CONDITIONING":
+        head=model.tessa.material_domain.record_slr
+        _,delta=head.mechanical_context(head(out,faces),xyz,faces)
+        if delta.shape!=context.shape:
+            raise ValueError("MATERIAL_SLR_MECHANICS_CONTEXT_DOMAIN")
+        context=context+delta.to(context)
     return context,normal,ids
 
 
@@ -524,12 +538,16 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         terms["native_material_appearance"]=native_material_appearance_loss_v1(
             codec,out,w,teacher.native_material_appearance)
     slr_prediction=None
+    slr_policy=getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION")
+    if slr_policy=="E0_GEOMETRY" and (slr_targets is not None or slr_subset is not None):
+        raise ValueError("MATERIAL_SLR_E0_FOREIGN_TARGET")
     if slr_targets is not None:
         if canonical is None or codec.record_slr is None:
             raise ValueError("MATERIAL_SLR_CANONICAL_NATIVE_REQUIRED")
         from .material_slr_v1 import native_material_slr_loss_v1
         slr_prediction=codec.record_slr(out,w.faces)
-        terms.update(native_material_slr_loss_v1(codec.record_slr,slr_prediction,w,slr_targets,**authority))
+        terms.update(native_material_slr_loss_v1(codec.record_slr,slr_prediction,w,slr_targets,
+            role_supervision=slr_policy!="E1_ANONYMOUS_SUBSET",**authority))
     if slr_subset is not None:
         if canonical is None or codec.record_slr is None:
             raise ValueError("MATERIAL_SLR_CANONICAL_NATIVE_REQUIRED")

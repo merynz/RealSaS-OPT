@@ -71,6 +71,7 @@ class RSSvNextConfig:
     material_record_cell_spacing: float = 0.
     material_record_max_vertices: int = 0
     material_record_code_width: int = 0
+    material_slr_policy: str = "E2_DIRECT_SUPERVISION"
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
     # tokens plus grammar sections require at least 2978 event slots. 2048
@@ -272,6 +273,11 @@ class RSSvNextConfig:
             or self.iris.local_feature_dim%self.control_heads):
             raise ValueError("RSS_VNEXT_MATERIAL_DOMAIN_CONFIG")
         self.material_record_policy_v1()
+        if (self.material_slr_policy not in ("E0_GEOMETRY","E1_ANONYMOUS_SUBSET",
+                "E2_DIRECT_SUPERVISION","E3_PREDICTED_CONDITIONING")
+                or (self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+                    and self.material_slr_policy!="E2_DIRECT_SUPERVISION")):
+            raise ValueError("RSS_VNEXT_MATERIAL_SLR_POLICY")
         if type(self.articulation_probe_side) is not int or not 2<=self.articulation_probe_side<=32:
             raise ValueError("RSS_VNEXT_ARTICULATION_PROBE_BUDGET")
         if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2":

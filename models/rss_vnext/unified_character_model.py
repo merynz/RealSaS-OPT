@@ -1381,6 +1381,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .material_single_reference_inference_v1 import propose_single_reference_record_v1
         return propose_single_reference_record_v1(self,**kwargs)
 
+    def finalize_single_reference_record_v1(self,candidate,**kwargs):
+        """Teacher-free learned edit path, with fresh mechanical replay."""
+        from .material_single_reference_inference_v1 import finalize_single_reference_record_v1
+        return finalize_single_reference_record_v1(self,candidate,**kwargs)
+
     def propose_record_bind_mechanics_v1(self,state,proposal,**kwargs):
         """Explicit research bootstrap; no final mesh or product authority."""
         from .native_material_training_v1 import propose_record_bind_mechanics_v1

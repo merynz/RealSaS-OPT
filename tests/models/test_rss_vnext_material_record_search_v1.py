@@ -78,3 +78,35 @@ def test_add_candidate_rows_preserve_coverage_and_existing_faces():
     assert legal_add_face_rows_v1(a,f,max_faces=8)==(1,)
     assert legal_add_face_rows_v1(a,f[:1],max_faces=8)==()
     assert legal_add_face_rows_v1(a,f,max_faces=2)==()
+
+
+def test_teacher_free_selection_matches_training_argmax_path():
+    from models.rss_vnext.material_record_search_v1 import select_bounded_edit_path_v1
+    policy,state,m,realize=fixture();policy.eval()
+    budget=MaterialEditSearchBudgetV1(1,0,2,30,2)
+    common=dict(budget=budget,max_vertices=12,max_delta=.1,realize=realize,add_search=lambda _:())
+    trained=bounded_edit_rollout_v1(policy,state,m,edit_penalty=.01,
+        evaluate=lambda s:MaterialEditOutcomeV1({"q":s.bank.xyz.square().mean()}),
+        cost_weights={"q":1.},**common)
+    predicted=select_bounded_edit_path_v1(policy,state,m,**common)
+    assert predicted.selected.actions==trained.selected.actions
+    torch.testing.assert_close(predicted.selected.surface.bank.xyz,trained.selected.surface.bank.xyz)
+    assert torch.equal(predicted.selected.surface.retained_faces,trained.selected.surface.retained_faces)
+    assert predicted.realized_nodes<=trained.evaluated_nodes
+    assert not predicted.selected.surface.bank.xyz.requires_grad or not predicted.selected.actions
+    for step in predicted.trace:
+        assert step["selected_index"]==max(range(len(step["logits"])),key=step["logits"].__getitem__)
+    with pytest.raises(ValueError,match="NODE_BUDGET"):
+        select_bounded_edit_path_v1(policy,state,m,**{**common,
+            "budget":MaterialEditSearchBudgetV1(1,0,2,1,2)})
+
+
+def test_teacher_free_selection_does_not_force_keep_on_realization_failure():
+    from models.rss_vnext.material_record_search_v1 import select_bounded_edit_path_v1
+    policy,state,m,realize=fixture();policy.eval()
+    def rejected(*args):
+        raise ValueError("TEST_REALIZATION_HOLD")
+    with pytest.raises(ValueError,match="TEST_REALIZATION_HOLD"):
+        select_bounded_edit_path_v1(policy,state,m,
+            budget=MaterialEditSearchBudgetV1(1,0,1,10,2),max_vertices=12,max_delta=.1,
+            realize=rejected,add_search=lambda _:())

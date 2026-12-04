@@ -134,6 +134,81 @@ def _cost(outcome,weights):
     return torch.stack(terms).sum()
 
 
+def _realized_action_logit_v1(policy,state,choice,child,memory):
+    """Same realized-address score in counterfactual training and inference."""
+    s=state.surface; h=s.bank.features; gh=h.mean(0)
+    cs=child.surface
+    if choice.kind=='DELETE':
+        row=torch.where(s.face_lineage[:,1]==choice.plan.delete_faces[0])[0]
+        local=h[s.retained_faces[row]].reshape(-1,policy.width).mean(0)
+    elif choice.kind=='SPLIT':
+        split=choice.plan.splits[0]
+        row=torch.where(s.face_lineage[:,1]==split.corners[0][0])[0]
+        local=(h[split.vertex]+h[s.retained_faces[row]].reshape(-1,policy.width).mean(0))*.5
+    elif choice.kind=='EDIT':
+        local=h[list(choice.edit_vertices)].mean(0)
+    elif choice.kind=='ADD':
+        local=cs.bank.features[cs.retained_faces[cs.face_lineage[:,0]==1]].reshape(-1,policy.width).mean(0)
+    else:
+        raise ValueError("MATERIAL_EDIT_REALIZED_ACTION_KIND")
+    stats=_stats(local[None],dv=abs(len(cs.bank.xyz)-len(h)),
+        df=abs(len(cs.retained_faces)-len(s.retained_faces)),de=len(choice.edit_vertices))
+    return score_edit_addresses_v1(policy,choice.kind,local[None],gh,memory,stats)[0]
+
+
+@dataclass(frozen=True)
+class MaterialEditInferenceV1:
+    selected: MaterialEditContinuationV1
+    trace: tuple[dict,...]
+    realized_nodes: int
+    stop_reason: str
+
+
+@torch.no_grad()
+def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_delta,
+        realize,add_search):
+    """Greedy path of the trained rollout policy, with no counterfactual cost.
+
+    All siblings at a visited node are realized for the SAME training logits.
+    The winning child is continued; no other subtree or native target is
+    evaluated. A malformed candidate or exhausted budget fails closed.
+    ADD remains terminal. No mechanically invalid choice is replaced by KEEP.
+    The outer model owner also counts ADD previews against its realize budget.
+    """
+    from dataclasses import asdict
+    budget.validate()
+    if (policy.training or type(max_vertices) is not int or max_vertices<1
+            or type(max_delta) not in (int,float) or not math.isfinite(max_delta) or max_delta<=0
+            or type(initial) is not MaterialEditContinuationV1 or initial.actions):
+        raise ValueError("MATERIAL_EDIT_INFERENCE_POLICY_DOMAIN")
+    state=initial; nodes=1; trace=[]; stop="DEPTH_LIMIT"
+    for depth in range(budget.depth):
+        h=state.surface.bank.features; gh=h.mean(0)
+        choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
+        if budget.add_records: choices+=add_search(state)
+        if nodes+len(choices)>budget.max_nodes:
+            raise ValueError("MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD")
+        logits=[score_edit_addresses_v1(policy,"KEEP",gh[None],gh,memory,_stats(gh[None]))[0]]
+        children=[state]
+        for choice in choices:
+            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize)
+            children.append(child)
+            logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
+            nodes+=1
+        scores=torch.stack(logits)
+        if not bool(torch.isfinite(scores).all()):
+            raise ValueError("MATERIAL_EDIT_SEARCH_NONFINITE")
+        index=int(scores.argmax())
+        trace.append(dict(depth=depth,choices=[dict(kind="KEEP")]+[asdict(c) for c in choices],
+            logits=scores.detach().cpu().tolist(),selected_index=index))
+        if index==0:
+            stop="KEEP";break
+        state=children[index]
+        if state.actions[-1].kind=="ADD":
+            stop="ADD_TERMINAL";break
+    return MaterialEditInferenceV1(state,tuple(trace),nodes,stop)
+
+
 def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delta,edit_penalty,
         realize,add_search,evaluate,cost_weights):
     """Bounded tree expectation, KEEP=stop; every realized node evaluated.
@@ -164,18 +239,7 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
         for choice in choices:
             if evaluated>=budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
             child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize)
-            cs=child.surface
-            if choice.kind=='DELETE':
-                row=torch.where(s.face_lineage[:,1]==choice.plan.delete_faces[0])[0]
-                local=h[s.retained_faces[row]].reshape(-1,policy.width).mean(0)
-            elif choice.kind=='SPLIT':
-                split=choice.plan.splits[0]
-                row=torch.where(s.face_lineage[:,1]==split.corners[0][0])[0]
-                local=(h[split.vertex]+h[s.retained_faces[row]].reshape(-1,policy.width).mean(0))*.5
-            elif choice.kind=='EDIT': local=h[list(choice.edit_vertices)].mean(0)
-            else: local=cs.bank.features[cs.retained_faces[cs.face_lineage[:,0]==1]].reshape(-1,policy.width).mean(0)
-            stats=_stats(local[None],dv=abs(len(cs.bank.xyz)-len(h)),df=abs(len(cs.retained_faces)-len(s.retained_faces)),de=len(choice.edit_vertices))
-            logits.append(score_edit_addresses_v1(policy,choice.kind,local[None],gh,memory,stats)[0])
+            logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
             future,terminal=visit(child,depth-1)
             values.append(future+edit_penalty);terminals.append(terminal)
         if len(logits)==1:return cost,state

@@ -1616,8 +1616,8 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
 
 def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,*,
         min_singular_value,max_choices,max_delta,max_faces,max_candidate_faces,
-        max_steps_per_owner,cost_fn,cost_weights,executable_constraint_operators=(),
-        search_budget=None,edit_penalty=0.):
+        max_steps_per_owner,cost_fn=None,cost_weights=None,executable_constraint_operators=(),
+        search_budget=None,edit_penalty=0.,inference_only=False):
     """Actual mechanical rerun for each action; caller supplies qualified cost.
 
     choices=None enables learned address search and bounded continuation.
@@ -1626,14 +1626,19 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     This is not an admitted training stage: behavior/control and independent
     outcome qualification are still required. No fake outcome is substituted.
     """
+    if type(inference_only) is not bool or (inference_only and (
+            choices is not None or cost_fn is not None or cost_weights is not None or edit_penalty!=0.)):
+        raise ValueError("MATERIAL_EDIT_INFERENCE_FOREIGN_COST_OR_CHOICES")
     if (not isinstance(bootstrap,Mapping) or bootstrap.get("state") is not state
             or bootstrap.get("proposal_binding")!=proposal.binding_fields()
-            or not callable(cost_fn)):
+            or (not inference_only and not callable(cost_fn))):
         raise ValueError("MATERIAL_EDIT_BOOTSTRAP_BINDING_DRIFT")
     domain=model.tessa.material_domain
     h,_=domain.record_proposal_features_v1(state,proposal,model.iris)
     canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
     observation_frame=bootstrap.get("observation_frame") if canonical else None
+    if inference_only and (not canonical or model.training or torch.is_grad_enabled()):
+        raise ValueError("MATERIAL_EDIT_INFERENCE_V8_EVAL_REQUIRED")
     if canonical and observation_frame is None:
         raise ValueError("MATERIAL_EDIT_OBSERVATION_FRAME_REQUIRED")
     initial=bootstrap["mechanics"]
@@ -1646,7 +1651,8 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         return cost_fn(outcome)
     if choices is None:
         from .material_record_search_v1 import (MaterialEditSearchBudgetV1,MaterialEditContinuationV1,
-            bounded_edit_rollout_v1,rank_edit_addresses_v1,legal_add_face_rows_v1)
+            bounded_edit_rollout_v1,rank_edit_addresses_v1,legal_add_face_rows_v1,
+            select_bounded_edit_path_v1)
         from .material_record_edit_v1 import MaterialEditPlanV1,propose_material_add_faces_v1
         from .material_record_edit_policy_v1 import MaterialEditChoiceV1
         if type(search_budget) is not MaterialEditSearchBudgetV1:
@@ -1661,7 +1667,12 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         decoded=bootstrap["opened"].realize()
         counts=decoded.offsets.diff()
         policy=domain.record_edit_policy
+        realized_calls=0
         def realize(plan,delta,selected):
+            nonlocal realized_calls
+            realized_calls+=1
+            if inference_only and realized_calls>search_budget.max_nodes:
+                raise ValueError("MATERIAL_EDIT_INFERENCE_REALIZE_BUDGET_HOLD")
             extra={}
             if plan.add_records:
                 if not canonical:
@@ -1698,6 +1709,14 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         plan=MaterialEditPlanV1()
         delta=h.new_zeros(len(h),3)
         root=MaterialEditContinuationV1(plan,delta,realize(plan,delta,()))
+        if inference_only:
+            decision=select_bounded_edit_path_v1(policy,root,memory,budget=search_budget,
+                max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search)
+            decision=replace(decision,realized_nodes=realized_calls)
+            outcome=reevaluate_record_edit_v1(model,bootstrap,decision.selected.surface,
+                min_singular_value=min_singular_value,
+                executable_constraint_operators=executable_constraint_operators)
+            return decision,(outcome,)
         decision=bounded_edit_rollout_v1(policy,root,memory,budget=search_budget,
             max_vertices=domain.vertex_cap,max_delta=max_delta,edit_penalty=edit_penalty,
             realize=realize,add_search=add_search,evaluate=evaluate,cost_weights=cost_weights)

@@ -165,6 +165,7 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         bind_xyz_sha256=tensor_pin_v1(bootstrap["bind_relation"].xyz),
         faces_sha256=tensor_pin_v1(bootstrap["bind_faces"]),
         hard_skin_sha256=tensor_pin_v1(bootstrap["mechanics"]["hard"]),
+        condition_memory_sha256=tensor_pin_v1(bootstrap["condition_memory"]),
         observation_xyz_sha256=tensor_pin_v1(observation.xyz),
         observation_matrices_sha256=tensor_pin_v1(observation.matrices),
         original_observation_count=1,generated_view_count=6,
@@ -175,3 +176,91 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         observation_pose=observation,generated_level_banks=tuple(banks),
         receipt=receipt,mesh_candidate=None,
         authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_BOOTSTRAP")
+
+
+@torch.no_grad()
+def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choices,
+        max_delta,max_faces,max_candidate_faces,max_steps_per_owner,
+        reference_cycle_limit,rigid_local_offset_limit,executable_constraint_operators):
+    """Run the learned edit policy without native costs, then fresh AXIS/MIRA.
+
+    KEEP is the learned choice to keep the TRELLIS proposal, not a bypass
+    returning the free-record bootstrap. The selected topology is always
+    re-evaluated, even if no edit is selected. The receipt pins tensor bytes
+    and lineage; it does not establish independent compiler admission.
+    """
+    from dataclasses import asdict
+    from .native_material_training_v1 import evaluate_record_edit_alternatives_v1
+    from .material_record_search_v1 import MaterialEditSearchBudgetV1
+    from .attachment_face_correspondence_v1 import axis_sequence_digest_v1
+    from .material_bind_relation_v1 import require_generated_bind_replay_v1
+    if (model.training or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            or type(candidate) is not dict
+            or candidate.get("authority")!="UNQUALIFIED_SINGLE_REFERENCE_RECORD_BOOTSTRAP"
+            or type(search_budget) is not MaterialEditSearchBudgetV1):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_DOMAIN")
+    if any(type(v) is not int or v<1 for v in (max_choices,max_faces,max_candidate_faces,max_steps_per_owner)):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_BUDGET")
+    state=candidate["state"]; proposal=candidate["upstream"].proposal
+    bootstrap=candidate["bootstrap"]; receipt=candidate["receipt"]
+    expected=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",
+        original_observation_count=1,compiler_admission=False,final_edit_selected=False,
+        original_rgba_sha256=tensor_pin_v1(state.observed_rgba[:,0]),
+        trellis_proposal_binding=proposal.binding_fields(),
+        reference_xyz_sha256=tensor_pin_v1(bootstrap["reference_view"].xyz),
+        bind_xyz_sha256=tensor_pin_v1(bootstrap["bind_relation"].xyz),
+        faces_sha256=tensor_pin_v1(bootstrap["bind_faces"]),
+        hard_skin_sha256=tensor_pin_v1(bootstrap["mechanics"]["hard"]),
+        condition_memory_sha256=tensor_pin_v1(bootstrap["condition_memory"]))
+    if (state.observed_rgba.shape[1]!=1 or bootstrap["state"] is not state
+            or any(receipt.get(k)!=v for k,v in expected.items())):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_PARENT_DRIFT")
+    limits=dict(reference_cycle=reference_cycle_limit,rigid_local_offset=rigid_local_offset_limit)
+    validate_generated_bind_limits_v1(limits)
+    decision,outcomes=evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,None,
+        min_singular_value=None,max_choices=max_choices,max_delta=max_delta,
+        max_faces=max_faces,max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,
+        executable_constraint_operators=executable_constraint_operators,
+        search_budget=search_budget,inference_only=True)
+    if len(outcomes)!=1:
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_OUTCOME_COUNT")
+    outcome=outcomes[0]; surface=decision.selected.surface
+    if outcome["surface"] is not surface or not torch.equal(outcome["faces"],surface.retained_faces):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_SURFACE_DRIFT")
+    m=outcome["mechanics"]; bind=outcome["bind_relation"]
+    posed,matrices,errors=require_generated_bind_replay_v1(bind,outcome["reference_view"].xyz[0],
+        m["joint_xyz"],outcome["reference_basis"],m["hard"][0],m["parents"],limits=limits)
+    if not torch.equal(posed,outcome["canonical_xyz"]) or not torch.equal(matrices,outcome["canonical_skin_matrices"]):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_REFERENCE_DRIFT")
+    observation=predict_v8_observation_pose_v1(model,outcome,condition_memory=outcome["condition_memory"])
+    replay=replay_v8_observation_pose_v1(outcome,observation,m["hard"][0])
+    if not torch.equal(replay,observation.xyz):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_OBSERVATION_DRIFT")
+    from .factory_reference_layer_bank_v1 import digest_json
+    final_receipt=dict(schema="RSSvNext.SingleReferenceRecordEditCandidate.v1",
+        bootstrap_receipt_sha256=digest_json(receipt),proposal_binding=proposal.binding_fields(),
+        coordinate_space=surface.coordinate_space,search_budget=asdict(search_budget),
+        realization_count=decision.realized_nodes,stop_reason=decision.stop_reason,
+        decision_trace=list(decision.trace),actions=[asdict(c) for c in decision.selected.actions],
+        plan=asdict(decision.selected.plan),max_choices=max_choices,max_delta=max_delta,
+        max_faces=max_faces,max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,
+        executable_constraint_operators=list(executable_constraint_operators),
+        replay_limits=limits,replay_errors={k:float(v) for k,v in errors.items()},
+        edit_delta_sha256=tensor_pin_v1(decision.selected.delta),
+        surface_tensor_sha256={k:tensor_pin_v1(v) for k,v in dict(
+            reference_bank_xyz=surface.bank.xyz,reference_bank_features=surface.bank.features,
+            record_features=surface.bank.record_features,record_offsets=surface.bank.offsets,
+            vertex_lineage=surface.vertex_lineage,face_lineage=surface.face_lineage,
+            original_corner_ids=surface.original_corner_ids,faces=surface.retained_faces,
+            reference_xyz=outcome["reference_view"].xyz,bind_xyz=bind.xyz,
+            bind_joint_xyz=bind.joint_xyz,bind_joint_basis=bind.joint_basis,
+            reference_joint_xyz=m["joint_xyz"],reference_basis=outcome["reference_basis"],
+            skin=m["hard"],reference_replay_xyz=posed,reference_skin_matrices=matrices,
+            observation_xyz=observation.xyz,observation_matrices=observation.matrices).items()},
+        axis_sequence_sha256=axis_sequence_digest_v1(m["seq"]),
+        original_observation_count=1,source_camera_calibrated=False,
+        source_geometry_qualified=False,compiler_admission=False,
+        final_edit_selected=True)
+    return dict(surface=surface,decision=decision,outcome=outcome,observation_pose=observation,
+        receipt=final_receipt,receipt_sha256=digest_json(final_receipt),
+        mesh_candidate=None,authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE")

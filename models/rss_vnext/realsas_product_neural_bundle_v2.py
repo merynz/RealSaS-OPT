@@ -505,6 +505,8 @@ def load_native_product_bundle_v2(
             expected_sha256=payload["component_sha256"]["reconstruction"],
             vision_encoder=vision_encoder,device=device,product_mode=False,
         )
+        if product_mode and model.tessa.material_domain.record_codec is not None:
+            raise RuntimeError("MATERIAL_RECORD_NATIVE_TRIAL_NOT_PRODUCT")
         if not getattr(model,"construction_requires_generated_multiview",False):
             raise RuntimeError("RSS_VNEXT_NATIVE_V2_SHARED_H_RECONSTRUCTION_NOT_SIX_VIEW")
         if (

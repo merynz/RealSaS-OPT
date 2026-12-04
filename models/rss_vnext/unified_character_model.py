@@ -793,6 +793,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # No copied scene encoder, AXIS or MIRA. Legacy seeded worker is
         # retained during migration, not admitted as the new representation.
         from .material_domain_v1 import MaterialDomainV1
+        record_policy=cfg.material_record_policy_v1()
         self.tessa.material_domain=MaterialDomainV1(
             width=h,latent_width=cfg.material_latent_width,heads=cfg.control_heads,
             pool_tokens=cfg.material_pool_tokens,layers=cfg.material_layers,
@@ -800,6 +801,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             role_count=len(cfg.humanoid_body_template_joint_names),
             vertex_cap=cfg.material_vertex_cap,joint_cap=cfg.control_max_pointer_entities,
             plane_channels=cfg.iris.plane_channels,
+            record_policy=record_policy,
+            record_code_width=cfg.material_record_code_width if record_policy is not None else None,
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(
@@ -1495,6 +1498,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes_extractor=None, flexicubes_layer: RSSvNextSemanticLayerSpec | None = None,
         flexicubes_sparse_resolution: tuple[int,int,int] | None = None,
     ) -> RSSvNextOutput:
+        if self.tessa.material_domain.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
         surface_witness = None
         if (flexicubes_extractor is None) != (flexicubes_layer is None):
             raise ValueError("RSS_VNEXT_FC_OPERATOR_AND_LAYER_MUST_BE_TOGETHER")
@@ -1918,6 +1923,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         Invalid/untrained topology remains ABSTAIN; never substitute a fake
         grid mesh to make the pipeline green.
         """
+        if self.tessa.material_domain.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
         if requested_auxiliary_labels is not None and (

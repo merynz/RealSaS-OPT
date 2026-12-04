@@ -389,6 +389,8 @@ def load_product_neural_bundle_v1(
             files["reconstruction"], expected_sha256=digests["reconstruction"],
             vision_encoder=vision_encoder, device=device, product_mode=False,
         )
+        if product_mode and model.tessa.material_domain.record_codec is not None:
+            raise RuntimeError("MATERIAL_RECORD_NATIVE_TRIAL_NOT_PRODUCT")
         if not getattr(model, "construction_requires_generated_multiview", False):
             raise RuntimeError("RSS_VNEXT_BUNDLE_RECONSTRUCTION_NOT_SIX_VIEW")
         stages = {}

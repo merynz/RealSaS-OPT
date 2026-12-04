@@ -66,6 +66,11 @@ class RSSvNextConfig:
     material_pool_tokens: int = 32
     material_layers: int = 3
     material_vertex_cap: int = 131072
+    # Disabled legacy defaults; record trials must explicitly bind every parameter.
+    material_record_cell_origin: tuple[float,float,float] = (-1.,-1.,-1.)
+    material_record_cell_spacing: float = 0.
+    material_record_max_vertices: int = 0
+    material_record_code_width: int = 0
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
     # tokens plus grammar sections require at least 2978 event slots. 2048
@@ -140,6 +145,30 @@ class RSSvNextConfig:
             "HUMANOID_RECIPROCAL_GEODESIC_V1",
             "HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1",  # historical checkpoint ABI
         )
+
+    def material_record_policy_v1(self):
+        """Explicit checkpoint-bound native trial. No default patch capacity."""
+        import math
+        fields=(self.material_record_cell_origin,self.material_record_cell_spacing,
+                self.material_record_max_vertices,self.material_record_code_width)
+        if (type(fields[0]) is not tuple or len(fields[0])!=3
+            or any(type(x) not in (float,int) or not math.isfinite(x) for x in fields[0])
+            or type(fields[1]) not in (float,int) or not math.isfinite(fields[1])
+            or type(fields[2]) is not int or type(fields[3]) is not int):
+            raise ValueError("RSS_VNEXT_MATERIAL_RECORD_CONFIG")
+        if self.material_domain_policy=="EXPLICIT_INDEXED_MATERIAL_FULL_CARRIER_V12":
+            if fields!=((-1.,-1.,-1.),0.,0,0):
+                raise ValueError("RSS_VNEXT_MATERIAL_RECORD_DISABLED_FIELDS")
+            return None
+        if (self.material_domain_policy!="ADAPTIVE_RECORD_NATIVE_TRIAL_V2"
+            or self.tessa_surface_requirement!="OPTIONAL_RESEARCH"
+            or fields[1]<=0 or not 1<=fields[2]<=self.material_vertex_cap
+            or not 1<=fields[3]<=4096):
+            raise ValueError("RSS_VNEXT_MATERIAL_RECORD_TRIAL_CONFIG")
+        from .material_record_address_v1 import MaterialRecordPolicyV1
+        policy=MaterialRecordPolicyV1(fields[0],fields[1],fields[2])
+        policy.validate()
+        return policy
 
     def validate(self) -> None:
         self.iris.validate()
@@ -230,13 +259,15 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_REQUIRES_RECIPROCAL_SKIN")
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
-        if (self.material_domain_policy!="EXPLICIT_INDEXED_MATERIAL_FULL_CARRIER_V12"
+        if (self.material_domain_policy not in ("EXPLICIT_INDEXED_MATERIAL_FULL_CARRIER_V12",
+                                                "ADAPTIVE_RECORD_NATIVE_TRIAL_V2")
             or type(self.material_latent_width) is not int or not 4<=self.material_latent_width<=128
             or type(self.material_pool_tokens) is not int or not 2<=self.material_pool_tokens<=128
             or type(self.material_layers) is not int or not 1<=self.material_layers<=12
             or type(self.material_vertex_cap) is not int or not 3<=self.material_vertex_cap<=262144
             or self.iris.local_feature_dim%self.control_heads):
             raise ValueError("RSS_VNEXT_MATERIAL_DOMAIN_CONFIG")
+        self.material_record_policy_v1()
         if type(self.articulation_probe_side) is not int or not 2<=self.articulation_probe_side<=32:
             raise ValueError("RSS_VNEXT_ARTICULATION_PROBE_BUDGET")
         if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2":

@@ -1282,3 +1282,45 @@ def test_trial_record_codec_uses_existing_native_surface_and_articulation_encode
         net.material_token_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
     assert all(n.startswith(("axis.skin_embedding.","axis.skin_code_head."))
                for n,p in net.named_parameters() if p.requires_grad)
+
+
+def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_path):
+    from dataclasses import asdict
+    from hashlib import sha256
+    from models.rss_vnext.inference_checkpoint_v1 import (
+        _load_config,checkpoint_payload_v1,load_inference_checkpoint_v1,
+    )
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    from compiler.rss_vnext.workers.rss_vnext_material_record_release_v1 import resolve_record_pointer_checkpoint_v1
+    from compiler.rss_vnext.workers.rss_vnext_material_record_replay_v1 import record_pointer_state_sha256_v1
+    import json
+    base=RSSvNextConfig.tiny_for_test()
+    cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V2",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    net=model(cfg).eval()
+    domain=net.tessa.material_domain
+    assert domain.record_codec is not None and domain.record_codec.policy.max_vertices==4
+    assert domain.record_codec.code_width==24
+    old=asdict(base)
+    for k in tuple(old):
+        if k.startswith("material_record_"):
+            del old[k]
+    assert _load_config(old)==base
+    historical=sha256(json.dumps(old,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+    assert matches_model_config_digest_v1(base,historical)
+    assert not matches_model_config_digest_v1(cfg,historical)
+    with pytest.raises(ValueError,match="RECORD_TRIAL_CONFIG"):
+        replace(cfg,tessa_surface_requirement="REQUIRE_SIGNED_IRIS_SURFACE").validate()
+    with pytest.raises(ValueError,match="RECORD_DISABLED_FIELDS"):
+        replace(base,material_record_max_vertices=4).validate()
+    path=tmp_path/"record.pt"
+    torch.save(checkpoint_payload_v1(net),path)
+    pin=sha256(path.read_bytes()).hexdigest()
+    frozen=load_inference_checkpoint_v1(path,expected_sha256=pin,vision_encoder=net.vision,product_mode=False)
+    assert frozen.cfg==cfg
+    assert frozen.tessa.material_domain.record_codec is not None
+    pointer=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=path.stat().st_size*2)
+    assert pointer.pointer_sha256==record_pointer_state_sha256_v1(frozen.tessa.material_domain.record_pointer)
+    with pytest.raises(ValueError,match="DOWNSTREAM_MIGRATION_REQUIRED"):
+        frozen.propose_teacher_free(None,None)

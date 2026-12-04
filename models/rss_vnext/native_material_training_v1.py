@@ -313,11 +313,12 @@ def _surface_context(model,out,faces):
     return context,normal,ids
 
 
-def _skin(model,out,faces,sequence,control,*,emitted=False):
+def _skin(model,out,faces,sequence,control,*,emitted=False,canonical_adapter=None):
     context,normal,ids=_surface_context(model,out,faces)
     xyz=out.xyz
     skin,valid,joints,dense=model.mira(context,xyz,control["hidden"],control["skin_code_logits"],sequence,
-        vertex_normals=normal,faces=faces,return_dense_weights=True,use_emitted_skin_codes=emitted)
+        vertex_normals=normal,faces=faces,return_dense_weights=True,use_emitted_skin_codes=emitted,
+        **({"canonical_adapter":canonical_adapter} if canonical_adapter is not None else {}))
     if not bool(valid.all()) or not bool(torch.isfinite(skin).all()):
         raise ValueError("MATERIAL_SKIN_REPLAY_DOMAIN")
     return skin,dense,normal,ids,context,joints,valid
@@ -1120,7 +1121,7 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
 
 
 def run_generated_material_mechanics_v1(model,out,faces,*,
-        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1):
+        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
@@ -1163,11 +1164,17 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     component_grounding=dynamic and semantic_context[0] is not None
     control=model.axis(memory,seq,material_joint_order=material_order,material_joint_replay=True,
                        return_causal_hidden=component_grounding)
-    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
+    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True,
+        canonical_adapter=canonical_adapter)
     from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
     code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)].reshape(
         1,joints.shape[1],model.cfg.skin_tokens_per_joint)
     joint_xyz,parents=axis_joint_rest_from_sequence_v1(seq,model.axis.config)
+    if canonical_adapter is not None:
+        from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+        if not isinstance(canonical_adapter,CanonicalGridAdapterV1) or bool((joint_xyz.abs()>1+1e-9).any()):
+            raise ValueError("MATERIAL_GENERATED_AXIS_GRID_SUPPORT_HOLD")
+        joint_xyz=canonical_adapter.to_anatomical(joint_xyz).to(out.xyz)
     hard=model.mira.decode_discrete_skin_v1(context,out.xyz,joints,code_ids,
         vertex_normals=normals,joint_group_ids=axis_joint_group_ids_v1(seq)[None],faces=faces,
         joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
@@ -1182,7 +1189,8 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
 
 @torch.no_grad()
 def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
-        max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=()):
+        max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=(),
+        canonical_limits=None):
     """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
 
     A complete free native record surface seeds the pose bridge. It is NOT
@@ -1198,7 +1206,15 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_REQUIRES_EVAL")
     if any(type(v) is not int or v<1 for v in (max_faces,max_steps_per_owner,max_candidate_slots,chunk)):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_BUDGET_DOMAIN")
-    memory=domain.record_flow_memory_v1(state,proposal)
+    canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if canonical:
+        from .material_bind_relation_v1 import validate_generated_bind_limits_v1
+        validate_generated_bind_limits_v1(canonical_limits)
+        memory,observation_frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
+    else:
+        if canonical_limits is not None:
+            raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_LIMITS")
+        memory=domain.record_flow_memory_v1(state,proposal)
     z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
     if len(z.surface.cells)*domain.record_codec.policy.max_vertices>max_candidate_slots:
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_SLOT_BUDGET_HOLD")
@@ -1209,12 +1225,51 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
     if not torch.equal(realized.offsets.cpu(),replay.realized.offsets):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_COUNT_DRIFT")
     faces=replay.faces.to(realized.xyz.device)
-    if not len(faces) or bool((realized.xyz.abs()>1.00001).any()):
+    if (not len(faces) or not bool(torch.isfinite(realized.xyz).all())
+            or (not canonical and bool((realized.xyz.abs()>1.00001).any()))):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD")
     tri=realized.xyz.double()[faces]
     if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_DEGENERATE_FACE_HOLD")
     out=domain.record_mechanics_view_v1(realized.xyz[None],realized.features[None],ah)
+    if canonical:
+        from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+        from .material_bind_relation_v1 import basis6d_v1,require_generated_bind_replay_v1
+        from dataclasses import replace
+        # Generated extent, never native extent: cover free-opened surface and
+        # sampled articulation addresses in the same anatomical space.
+        support=torch.cat((out.xyz[0].double(),z.articulation[0,:,:3].double()),0)
+        adapter=CanonicalGridAdapterV1.from_extent(support.amin(0),support.amax(0),fill=1.)
+        m=run_generated_material_mechanics_v1(model,out,faces,
+            executable_constraint_operators=executable_constraint_operators,canonical_adapter=adapter)
+        # The causal order is a permutation of decoded articulation rows.
+        ordered=replace(out,articulation_h=m["emitted_articulation"])
+        bind=domain.record_bind_relation(ordered,m["joint_xyz"])
+        seq=m["seq"]
+        fp=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.FRAME))[0]
+        owners=seq.pointer_a[0,fp]
+        if not torch.equal(owners.sort().values,torch.arange(len(m["joint_xyz"]),device=fp.device)):
+            raise ValueError("MATERIAL_GENERATED_REFERENCE_FRAME_ADDRESS")
+        # Use actual emitted frames, not a second forward rescore.
+        basis=basis6d_v1(seq.frame_6d[0,fp[owners.argsort()]].float())
+        posed,matrices,errors=require_generated_bind_replay_v1(
+            bind,out.xyz[0],m["joint_xyz"],basis,m["hard"][0],m["parents"],
+            limits=canonical_limits)
+        # Sparse G lives in the original IRIS grid. Only sampling coordinates
+        # are transformed; anatomical material identity is untouched.
+        grid_xyz=observation_frame.as_adapter().to_grid(posed)
+        fused,read=domain.record_pose_bridge.read_a(proposal,grid_xyz,realized.features)
+        fans=material_corner_fans_v1(faces,len(realized.xyz))
+        bind_view=replace(ordered,xyz=bind.xyz[None])
+        return dict(state=state,proposal_binding=proposal.binding_fields(),
+            latent=z,opened=opened,reference_view=out,bind_view=bind_view,
+            bind_relation=bind,bind_faces=faces,mechanics=m,reference_basis=basis,
+            condition_memory=memory,observation_frame=observation_frame,
+            axis_grid_adapter=adapter,canonical_xyz=posed,canonical_skin_matrices=matrices,
+            canonical_bind_errors=errors,transported_features=fused,sparse_coverage=read.coverage,
+            raw_corner_fans=fans.summary(),
+            authority="UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP",
+            compiler_admission=False,mesh_candidate=None)
     m=run_generated_material_mechanics_v1(model,out,faces,
         executable_constraint_operators=executable_constraint_operators)
     matrices=domain.record_pose_bridge.matrices(m["emitted_articulation"],memory,m["joint_xyz"],m["parents"])

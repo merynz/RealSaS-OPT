@@ -81,3 +81,51 @@ def require_stationary_bind_replay_v1(bind, reference_xyz, reference_joints,
     if any(not bool(v<=limits[k]) for k,v in errors.items()):
         raise ValueError("MATERIAL_STATIONARY_BIND_REPLAY_HOLD")
     return errors
+
+
+def validate_generated_bind_limits_v1(limits):
+    import math
+    if (not isinstance(limits,dict) or set(limits)!={"reference_cycle","rigid_local_offset"}
+            or any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in limits.values())):
+        raise ValueError("MATERIAL_GENERATED_BIND_LIMITS_REQUIRED")
+
+
+def require_generated_bind_replay_v1(bind, reference_xyz, reference_joints,
+                                     reference_basis, skin, parents, *, limits):
+    """Source-free rigid-FK trial court. No correction or hidden rebind.
+
+    A reference cycle alone does not qualify the hierarchy. Compare each
+    parent-local child offset too. Nonrigid/translation-capable reference
+    actions need their own qualified operator, not a relaxed tolerance.
+    """
+    validate_generated_bind_limits_v1(limits)
+    from .material_record_pose_v1 import bind_to_canonical_v1, _parents
+    j=len(reference_joints)
+    _parents(parents,j)
+    if (bind.xyz.shape!=reference_xyz.shape or bind.joint_xyz.shape!=(j,3)
+            or reference_joints.shape!=(j,3) or bind.joint_basis.shape!=(j,3,3)
+            or reference_basis.shape!=(j,3,3)):
+        raise ValueError("MATERIAL_GENERATED_BIND_DOMAIN")
+    for r in (bind.joint_basis,reference_basis):
+        eye=torch.eye(3,device=r.device,dtype=r.dtype).expand_as(r)
+        if (not bool(torch.isfinite(r).all()) or
+                not torch.allclose(r.transpose(-1,-2)@r,eye,atol=1e-5,rtol=0)
+                or bool((torch.linalg.det(r)<=0).any())):
+            raise ValueError("MATERIAL_GENERATED_BIND_FRAME_HOLD")
+    children=torch.tensor([i for i,p in enumerate(parents) if p>=0],
+                           dtype=torch.long,device=reference_joints.device)
+    par=torch.tensor([p for p in parents if p>=0],dtype=torch.long,device=children.device)
+    b=bind.joint_xyz.double()
+    a=reference_joints.double()
+    local_b=(bind.joint_basis[par].double().transpose(-1,-2)@(b[children]-b[par])[...,None]).squeeze(-1)
+    local_a=(reference_basis[par].double().transpose(-1,-2)@(a[children]-a[par])[...,None]).squeeze(-1)
+    offset=(local_a-local_b).norm(dim=-1)
+    if not bool(torch.isfinite(offset).all()):
+        raise ValueError("MATERIAL_GENERATED_BIND_NUMERIC_HOLD")
+    matrices=reference_skin_from_bind_relation_v1(bind,reference_joints,reference_basis)
+    posed=bind_to_canonical_v1(bind.xyz,skin,matrices)
+    errors=dict(reference_cycle=(posed.double()-reference_xyz.double()).norm(dim=-1).max(),
+        rigid_local_offset=offset.max() if len(offset) else a.new_zeros(()))
+    if any(not bool(v<=limits[k]) for k,v in errors.items()):
+        raise ValueError("MATERIAL_GENERATED_BIND_REPLAY_HOLD")
+    return posed,matrices,errors

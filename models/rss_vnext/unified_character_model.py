@@ -387,6 +387,7 @@ class RSSvNextSkinCoupler(nn.Module):
         return_dense_weights: bool = False,
         geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
         use_emitted_skin_codes: bool = False,
+        canonical_adapter=None,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
         # Teacher forcing must predict code IDs; an independent rollout
         # must decode the IDs actually emitted by the deployed generator.
@@ -499,6 +500,13 @@ class RSSvNextSkinCoupler(nn.Module):
                         sequence,self.cfg.axis_config(),batch_index=bi,
                     )
                 )
+            if canonical_adapter is not None and source_joint_xyz is not None:
+                from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+                if not isinstance(canonical_adapter,CanonicalGridAdapterV1) or b!=1:
+                    raise ValueError("MATERIAL_GENERATED_MIRA_ADAPTER_DOMAIN")
+                if bool((source_joint_xyz.abs()>1+1e-9).any()):
+                    raise ValueError("MATERIAL_GENERATED_MIRA_GRID_SUPPORT_HOLD")
+                source_joint_xyz=canonical_adapter.to_anatomical(source_joint_xyz).to(vertex_xyz)
             weights=self._skin_group_weights_v1(
                 joint_logits=logits,
                 vertex_features=vfeat[bi],

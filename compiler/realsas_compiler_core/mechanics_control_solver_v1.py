@@ -226,6 +226,113 @@ def control_world_transforms_v1(
     return _control_world_transforms(rig, authored)
 
 
+def _rigid_reference_rotation_v1(value):
+    R=np.asarray(value,dtype=np.float64)
+    if (R.shape!=(3,3) or not np.isfinite(R).all()
+            or not np.allclose(R.T@R,np.eye(3),atol=1e-6,rtol=0)
+            or abs(float(np.linalg.det(R))-1.)>1e-6):
+        raise QualificationError("REFERENCE_CONTROL_ROTATION_DOMAIN")
+    return R
+
+
+def _rotation_quat_wxyz_v1(R):
+    # Largest component branch, stable also near pi. Input already proper.
+    scores=np.array([1+np.trace(R),1+2*R[0,0]-np.trace(R),
+        1+2*R[1,1]-np.trace(R),1+2*R[2,2]-np.trace(R)])
+    k=int(np.argmax(scores))
+    s=2.*math.sqrt(max(float(scores[k]),0.))
+    if s<=1e-12:
+        raise QualificationError("REFERENCE_CONTROL_QUAT_DOMAIN")
+    if k==0:
+        q=np.array([s/4,(R[2,1]-R[1,2])/s,(R[0,2]-R[2,0])/s,(R[1,0]-R[0,1])/s])
+    elif k==1:
+        q=np.array([(R[2,1]-R[1,2])/s,s/4,(R[0,1]+R[1,0])/s,(R[0,2]+R[2,0])/s])
+    elif k==2:
+        q=np.array([(R[0,2]-R[2,0])/s,(R[0,1]+R[1,0])/s,s/4,(R[1,2]+R[2,1])/s])
+    else:
+        q=np.array([(R[1,0]-R[0,1])/s,(R[0,2]+R[2,0])/s,(R[1,2]+R[2,1])/s,s/4])
+    q/=np.linalg.norm(q)
+    return tuple(map(float,q))
+
+
+def reconstruct_rigid_reference_control_state_v1(rig,*,world_frames,tolerance):
+    """Inverse of existing unit-scale control hierarchy; exact ID coverage.
+
+    This is an explicit target replay, not an IK solve or new authored
+    control program. No nearest joint or fabricated local orientation.
+    """
+    if not math.isfinite(tolerance) or tolerance<=0:
+        raise QualificationError("REFERENCE_CONTROL_TOLERANCE")
+    controls={c.canonical_control_id:c for c in rig.controls}
+    if len(controls)!=len(rig.controls) or set(world_frames)!=set(controls):
+        raise QualificationError("REFERENCE_CONTROL_COVERAGE")
+    target={k:(_v3(p,"REFERENCE_CONTROL_POINT_DOMAIN"),_rigid_reference_rotation_v1(R))
+            for k,(p,R) in world_frames.items()}
+    rows=[]
+    for cid,c in controls.items():
+        p,R=target[cid]
+        b=_v3(c.rest_P,"REFERENCE_CONTROL_REST_DOMAIN")
+        parent=c.parent_canonical_control_id
+        if parent is None:
+            t=p-b; local=R
+        else:
+            if parent not in controls:
+                raise QualificationError("REFERENCE_CONTROL_PARENT_DOMAIN")
+            pp,pr=target[parent]
+            pb=_v3(controls[parent].rest_P,"REFERENCE_CONTROL_REST_DOMAIN")
+            t=pr.T@(p-pp)-(b-pb)
+            local=pr.T@R
+        rows.append(ControlTransformIRV1(cid,tuple(map(float,t)),
+            _rotation_quat_wxyz_v1(local)))
+    state=tuple(rows)
+    actual=control_world_transforms_v1(rig,state)
+    for cid,(p,R) in target.items():
+        q,S,scale=actual[cid]
+        if (np.linalg.norm(p-q)>tolerance or np.linalg.norm(R-S)>tolerance
+                or not np.allclose(scale,1.,atol=1e-12,rtol=0)):
+            raise QualificationError("REFERENCE_CONTROL_WORLD_REPLAY_HOLD")
+    return state
+
+
+def evaluate_rigid_reference_program_v1(rig,*,world_frames,joint_targets,limits):
+    """Execute the actual declared solver, independently compare joint
+    world positions, rest-relative rotations and constraint residuals.
+    A successful replay is one measured pose, not global IK feasibility.
+    """
+    names={"control_replay","joint_position","joint_rotation_frobenius","constraint_residual"}
+    if (not isinstance(limits,Mapping) or set(limits)!=names
+            or any(type(x) not in (int,float) or not math.isfinite(x) or x<=0 for x in limits.values())):
+        raise QualificationError("REFERENCE_PROGRAM_LIMITS")
+    if not rig.joints or set(joint_targets)!={j.canonical_joint_id for j in rig.joints}:
+        raise QualificationError("REFERENCE_PROGRAM_JOINT_COVERAGE")
+    targets={k:(_v3(p,"REFERENCE_JOINT_POINT_DOMAIN"),_rigid_reference_rotation_v1(R))
+            for k,(p,R) in joint_targets.items()}
+    state=reconstruct_rigid_reference_control_state_v1(rig,world_frames=world_frames,
+        tolerance=limits["control_replay"])
+    pose=solve_control_pose_v1(rig,state)
+    if set(targets)!={j.canonical_joint_id for j in pose.joints}:
+        raise QualificationError("REFERENCE_PROGRAM_SOLVED_JOINT_COVERAGE")
+    pos=rot=0.
+    for j in pose.joints:
+        p,R=targets[j.canonical_joint_id]
+        if not np.allclose(j.scale,1.,atol=1e-8,rtol=0):
+            raise QualificationError("REFERENCE_PROGRAM_NONRIGID_SOLVER_HOLD")
+        pos=max(pos,float(np.linalg.norm(np.asarray(j.solved_P)-p)))
+        rot=max(rot,float(np.linalg.norm(_rigid_reference_rotation_v1(j.rotation_basis)-R)))
+    constraint_ids=[k for k,_ in pose.constraint_residuals]
+    if (len(set(constraint_ids))!=len(constraint_ids)
+            or set(constraint_ids)!={c.canonical_constraint_id for c in rig.constraints}):
+        raise QualificationError("REFERENCE_PROGRAM_CONSTRAINT_RESIDUAL_COVERAGE")
+    values=[float(v) for _,v in pose.constraint_residuals]
+    if any(not math.isfinite(v) or v<0 for v in values):
+        raise QualificationError("REFERENCE_PROGRAM_CONSTRAINT_RESIDUAL_DOMAIN")
+    errors=dict(joint_position=pos,joint_rotation_frobenius=rot,constraint_residual=max(values,default=0.))
+    passed=all(v<=limits[k] for k,v in errors.items())
+    return dict(state=state,pose=pose,errors=errors,
+        status="PASS_MEASURED_REFERENCE_PROGRAM" if passed else "FAIL_MEASURED_REFERENCE_PROGRAM",
+        global_ik_feasibility_certified=False,attachment_qualified=False,compiler_admission=False)
+
+
 def _fabrik(
     rest: list[np.ndarray],
     current: list[np.ndarray],
@@ -692,4 +799,5 @@ __all__ = [
     "ControlTransformIRV1", "DeformedMeshIRV1", "MechanicsPoseIRV1",
     "SolvedJointTransformIRV1", "deform_mesh_lbs_v1", "solve_control_pose_v1",
     "control_world_transforms_v1", "PreparedArticulationGraphV1", "prepare_articulation_graph_v1",
+    "reconstruct_rigid_reference_control_state_v1", "evaluate_rigid_reference_program_v1",
 ]

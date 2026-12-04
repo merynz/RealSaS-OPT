@@ -20,6 +20,19 @@ import torch.nn.functional as F
 STAGE = "A_SINGLE_REFERENCE_CANONICALIZATION_V1"
 UPSTREAM_COMMIT = "f1b0c822689dc2539c774bb73090a67c66e2e766"
 PROMPT = "high quality, best quality"
+NATIVE_ALPHA_POLICY = "NATIVE_SD21_CLEAN_TARGET_LATENT_ALPHA_V1"
+
+
+def native_alpha_straight_rgba_v1(rgb, alpha):
+    """Invert white composite with learned alpha, not color-key segmentation."""
+    if (rgb.ndim!=4 or rgb.shape[1]!=3 or alpha.shape!=(len(rgb),1,*rgb.shape[-2:])
+            or rgb.device!=alpha.device or not rgb.is_floating_point() or not alpha.is_floating_point()
+            or not bool(torch.isfinite(rgb).all() and torch.isfinite(alpha).all())
+            or not bool(((rgb>=0)&(rgb<=1)).all() and ((alpha>=0)&(alpha<=1)).all())):
+        raise ValueError("STAGE_A_NATIVE_ALPHA_COMPOSITE_DOMAIN")
+    a=alpha.float();c=rgb.float()
+    straight=torch.where(a>1e-6,(c-(1-a))/a.clamp_min(1e-6),torch.zeros_like(c))
+    return torch.cat((straight.clamp(0,1),a),dim=1)
 CODE_BLOBS = {
     "canonicalize/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
     "canonicalize/models/attention.py": "e4be16c609d63b2d2f9541e124c03cb572dfc736",
@@ -123,13 +136,21 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
     Forward fixture tests may instantiate this class, but the trainer requires
     a separate verified in-memory ancestor receipt. No model auto-download.
     """
-    def __init__(self,*,reference,denoiser,vae,image_encoder,text_encoder,tokenizer,clip_processor):
+    def __init__(self,*,reference,denoiser,vae,image_encoder,text_encoder,tokenizer,clip_processor,
+                 native_alpha=False):
         super().__init__()
         if reference is denoiser:
             raise ValueError("STAGE_A_DISTINCT_REFERENCE")
         self.reference=reference; self.denoiser=denoiser; self.vae=vae
         self.image_encoder=image_encoder; self.text_encoder=text_encoder
         self.tokenizer=tokenizer; self.clip_processor=clip_processor
+        if type(native_alpha) is not bool:
+            raise ValueError("STAGE_A_NATIVE_ALPHA_POLICY")
+        self.alpha_head=None
+        if native_alpha:
+            # Same head architecture, NEW native weights; no SDXL task transfer.
+            from .realsas_sdxl_stage_a_source_training_v2 import SDXLCanonicalAlphaHeadV2
+            self.alpha_head=SDXLCanonicalAlphaHeadV2()
         for m in (vae,image_encoder,text_encoder):
             m.requires_grad_(False);m.eval()
         r={k for k in reference.attn_processors if k.endswith("attn1.processor")}
@@ -141,6 +162,10 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         self.text_context_dim=reference.config.cross_attention_dim
         if any(type(x) is not int or x<1 for x in (self.image_context_dim,self.text_context_dim)):
             raise ValueError("STAGE_A_NATIVE_CONTEXT_CONFIG")
+
+    def task_modules(self):
+        modules=(("reference",self.reference),("denoiser",self.denoiser))
+        return modules if self.alpha_head is None else (*modules,("alpha_head",self.alpha_head))
 
     def train(self,mode=True):
         super().train(mode)
@@ -224,10 +249,17 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         kind=scheduler.config.prediction_type
         truth=noise if kind=="epsilon" else scheduler.get_velocity(target,noise,timesteps) if kind=="v_prediction" else None
         if truth is None:raise ValueError("STAGE_A_NATIVE_PREDICTION_TYPE")
-        return (pred.float()-truth.float()).square().mean()
+        diffusion=(pred.float()-truth.float()).square().mean()
+        if self.alpha_head is None:
+            return diffusion
+        # Detached clean target latent: alpha does not change diffusion gradients.
+        with torch.autocast(device_type=target.device.type,enabled=False):
+            logits=self.alpha_head(target.detach().squeeze(2),batch.target_canonical_rgba.shape[-2:])
+            alpha=F.binary_cross_entropy_with_logits(logits.float(),batch.target_canonical_rgba[:,3:4].float())
+        return diffusion+alpha
 
     @torch.no_grad()
-    def sample_rgb(self,source_rgba,*,scheduler,generator,height=1024,width=640,steps=40,guidance=5.):
+    def _sample_latent(self,source_rgba,*,scheduler,generator,height=1024,width=640,steps=40,guidance=5.):
         if self.training or height%8 or width%8 or steps<1 or guidance<=1:
             raise ValueError("STAGE_A_NATIVE_SAMPLER_PROFILE")
         if (not isinstance(source_rgba,Tensor) or source_rgba.ndim!=4 or source_rgba.shape[:2]!=(1,4)
@@ -249,8 +281,31 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
                 timestep=t,text=text,image=image,cfg=True)
             u,c=pred.chunk(2)
             z=scheduler.step(u+guidance*(c-u),t,z,eta=0.,generator=generator).prev_sample
-        rgb=(self.vae.decode(z.squeeze(2)/.18215).sample.float()+1)*.5
-        return rgb.clamp(0,1) # RGB white composite, NOT fabricated RGBA
+        if not bool(torch.isfinite(z).all()):
+            raise ValueError("STAGE_A_NATIVE_SAMPLED_LATENT_NONFINITE")
+        return z.squeeze(2)
+
+    @torch.no_grad()
+    def sample_rgb(self,source_rgba,**kwargs):
+        z=self._sample_latent(source_rgba,**kwargs)
+        rgb=(self.vae.decode(z/.18215).sample.float()+1)*.5
+        return rgb.clamp(0,1)
+
+    @torch.no_grad()
+    def sample_rgba(self,source_rgba,*,scheduler,generator,height=1024,width=640,steps=40,guidance=5.):
+        if (self.alpha_head is None or self.alpha_head.training or self.training
+                or not _sha(getattr(self,"_verified_native_stage_a_task_sha256",None))
+                or getattr(self,"_verified_native_sampling_scheduler_sha256",None)!=scheduler_identity_v1(scheduler)
+                or getattr(self,"_verified_native_alpha_policy",None)!=NATIVE_ALPHA_POLICY):
+            raise ValueError("STAGE_A_NATIVE_TRAINED_ALPHA_TASK_REQUIRED")
+        z=self._sample_latent(source_rgba,scheduler=scheduler,generator=generator,
+            height=height,width=width,steps=steps,guidance=guidance)
+        rgb=(self.vae.decode(z/.18215).sample.float()+1)*.5
+        with torch.autocast(device_type=z.device.type,enabled=False):
+            alpha=self.alpha_head(z.float(),(height,width)).float().sigmoid()
+        if not bool(torch.isfinite(rgb).all() and torch.isfinite(alpha).all()):
+            raise ValueError("STAGE_A_NATIVE_RGBA_NONFINITE")
+        return native_alpha_straight_rgba_v1(rgb.clamp(0,1),alpha)
 
 def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,noise,
                                 manifest_sha256,registry,drop_image=None,amp_dtype=None,return_gradient_audit=False):
@@ -266,7 +321,7 @@ def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,nois
     if (not _sha(pin) or row.get("stage_a_pretrained_graph_sha256")!=pin
         or getattr(model,"_verified_native_training_scheduler_sha256",None)!=scheduler_identity_v1(scheduler)):
         raise RuntimeError("STAGE_A_NATIVE_ANCESTRY_NOT_QUALIFIED")
-    expected={id(p) for m in (model.reference,model.denoiser) for p in m.parameters() if p.requires_grad}
+    expected={id(p) for _,m in model.task_modules() for p in m.parameters() if p.requires_grad}
     actual=[id(p) for g in optimizer.param_groups for p in g["params"]]
     if not expected or set(actual)!=expected or len(actual)!=len(expected):
         raise ValueError("STAGE_A_NATIVE_OPTIMIZER_OWNERSHIP")
@@ -282,7 +337,7 @@ def qualified_stage_a_update_v1(*,model,batch,optimizer,scheduler,timesteps,nois
         raise RuntimeError("STAGE_A_NATIVE_NONFINITE_LOSS")
     loss.backward()
     audit={}
-    for name,m in (("reference",model.reference),("denoiser",model.denoiser)):
+    for name,m in model.task_modules():
         grads=[p.grad for p in m.parameters() if p.requires_grad and p.grad is not None]
         if not grads or not all(bool(torch.isfinite(g).all()) for g in grads):
             optimizer.zero_grad(set_to_none=True)
@@ -323,7 +378,8 @@ class NativeStageABootstrapPinV1:
                 self.scheduler_tree_sha256,self.commercial_review_record_sha256))):
             raise ValueError("STAGE_A_NATIVE_BOOTSTRAP_PIN")
 
-def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,code_root,device="cpu"):
+def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,code_root,device="cpu",
+                                      native_alpha=True):
     """Load the reference-shaped SD2.1 initialization, not a trained task.
 
     Pin metadata must come from the independent source/rights review. The
@@ -402,7 +458,8 @@ def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,co
     if not torch.equal(train.betas,ddim.betas):
         raise ValueError("STAGE_A_NATIVE_TRAIN_SAMPLER_BETA_DRIFT")
     model=NativeSingleReferenceCanonicalizerV1(reference=reference,denoiser=denoiser,
-        vae=vae,image_encoder=image,text_encoder=text,tokenizer=tokenizer,clip_processor=processor).to(device)
+        vae=vae,image_encoder=image,text_encoder=text,tokenizer=tokenizer,clip_processor=processor,
+        native_alpha=native_alpha).to(device)
     # Keep the training graph in FP32 until a separately qualified AMP
     # policy is selected; paper does not publish the full optimizer recipe.
     from dataclasses import asdict
@@ -413,5 +470,6 @@ def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,co
         sort_keys=True,separators=(",",":")).encode()).hexdigest()
     model._verified_native_stage_a_ancestor_sha256=ancestry
     model._verified_native_training_scheduler_sha256=scheduler_identity_v1(train)
+    model._verified_native_sampling_scheduler_sha256=scheduler_identity_v1(ddim)
     model.eval()
     return model,train,ddim

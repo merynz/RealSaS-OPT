@@ -90,8 +90,18 @@ def _release(request,consumer):
 
 def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
     from .rss_vnext_shape_executor_v4 import _cas_ref
-    if type(runtime) is not SingleReferenceRuntimeV1 or not callable(runtime.canonicalize):
+    from models.rss_vnext.native_stage_a_rgba_producer_v1 import NativeStageARGBAProducerV1
+    if type(runtime) is not SingleReferenceRuntimeV1 or type(runtime.canonicalize) is not NativeStageARGBAProducerV1:
         raise RuntimeError("FINAL_RECORD_SINGLE_REFERENCE_RUNTIME_NOT_BOUND")
+    producer=runtime.canonicalize
+    producer.validate()
+    options=runtime.bootstrap_options
+    if (options.get("stage_a_checkpoint_sha256")!=producer.task_sha256
+            or options.get("canonicalization_policy_sha256")!=producer.policy_sha256
+            or getattr(options.get("stage_b"),"_verified_native_stage_b_task_sha256",None)
+                !=options.get("stage_b_checkpoint_sha256")
+            or not _sha(options.get("stage_b_checkpoint_sha256"))):
+        raise ValueError("FINAL_RECORD_NATIVE_TASK_RUNTIME_DRIFT")
     consumer=runtime.consumer;consumer.validate();_release(request,consumer)
     refs=request.get("input_artifacts") or ()
     if len(refs)!=1 or refs[0].get("artifact_type")!=SINGLE_ARTIFACT_TYPE:

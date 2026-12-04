@@ -142,8 +142,8 @@ class MaterialOrientedPointerV1(nn.Module):
     """STOP then global record/local pointers; ordered second pointer reads v.
 
     Teacher and free-run share the same score functions. No VxV allocation;
-    record scoring costs O(chunk*P) and local scoring O(chunk*B). This is
-    bounded memory, not a claim of subquadratic total work or trained quality.
+    record routing costs O(chunk*8*max(1,ceil(log_8(P)))) after linear key
+    pooling; local scoring O(chunk*B). Greedy descent is not global MAP.
     """
     def __init__(self, width: int):
         super().__init__()
@@ -161,36 +161,82 @@ class MaterialOrientedPointerV1(nn.Module):
         old = h[prev.clamp_min(0)] * has_prev[:, None, None].to(h.dtype)
         return self.context(torch.cat((h[owner], old.flatten(1), has_prev[:, None].to(h.dtype)), -1)) + torch.log1p(step.to(h.dtype))[:, None] * self.step_direction
 
+    ROUTE_RADIX = 8
+
+    @classmethod
+    def _route_levels(cls, p: int):
+        """Bottom-up (span, node count, packed offset), excluding root."""
+        span, offset = 1, 0
+        levels = []
+        while True:
+            count = (p + span - 1) // span
+            levels.append((span, count, offset))
+            if count <= cls.ROUTE_RADIX:
+                return levels
+            offset += count
+            span *= cls.ROUTE_RADIX
+
     def _keys(self, opened: RealizedMaterialRecordsV1):
-        return self.record_key(opened.record_features), self.vertex_key(opened.features)
+        leaf = self.record_key(opened.record_features)
+        # Internal nodes pool all descendant projected record keys. The tree
+        # is over contiguous actor-local record addresses, not native labels.
+        # Native order is spatially sorted; arbitrary generated order is legal.
+        sums = leaf.to(torch.float64 if leaf.dtype == torch.float64 else torch.float32)
+        levels = [sums]
+        counts = sums.new_ones((len(sums), 1))
+        radix = self.ROUTE_RADIX
+        while len(sums) > radix:
+            pad = (-len(sums)) % radix
+            sums = F.pad(sums, (0, 0, 0, pad)).reshape(-1, radix, self.width).sum(1)
+            counts = F.pad(counts, (0, 0, 0, pad)).reshape(-1, radix, 1).sum(1)
+            levels.append(sums / counts)
+        return torch.cat(levels), self.vertex_key(opened.features)
 
     def _pointer(self, q: Tensor, owner: Tensor, excluded: Tensor, opened: RealizedMaterialRecordsV1,
                  keys, target: Tensor | None = None):
         rk, vk = keys
-        starts, ends = opened.offsets[:-1], opened.offsets[1:]
-        available = (ends[None] - torch.maximum(starts[None], owner[:, None] + 1)).clamp_min(0)
-        ex_record = torch.searchsorted(ends, excluded.clamp_min(0).contiguous(), right=True)
-        available = available - ((torch.arange(len(starts), device=q.device)[None] == ex_record[:, None])
-                                 & (excluded[:, None] > owner[:, None])).long()
-        if bool((available.sum(-1) == 0).any()):
+        offsets = opened.offsets
+        p = len(offsets) - 1
+        if bool((len(vk) - owner - 1 - (excluded > owner).long() <= 0).any()):
             raise ValueError("MATERIAL_POINTER_NO_LEGAL_ADDRESS_HOLD")
-        score_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
-        logits = (q.to(score_dtype) @ rk.to(score_dtype).T / math.sqrt(self.width)).masked_fill(available <= 0, -torch.inf)
-        if target is None:
-            record = logits.argmax(-1)
-        else:
+        if target is not None:
             if bool(((target <= owner) | (target == excluded) | (target >= len(vk))).any()):
                 raise ValueError("MATERIAL_POINTER_TARGET_DOMAIN")
-            record = torch.searchsorted(ends, target.contiguous(), right=True)
-        b = int((ends - starts).max())
+            target_record = torch.searchsorted(offsets[1:], target.contiguous(), right=True)
+        score_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
+        q = q.to(score_dtype)
+        parent = torch.zeros_like(owner)
+        route_loss = q.new_zeros(len(q))
+        radix = self.ROUTE_RADIX
+        # Each node covers a contiguous range of actual vertices. Mask only
+        # when that range has no legal address, never on spatial proximity.
+        # A normalized conditional at every level gives every legal leaf
+        # nonzero support. Free emission uses deterministic greedy descent.
+        for span, count, offset in reversed(self._route_levels(p)):
+            ids = parent[:, None] * radix + torch.arange(min(radix, count), device=q.device)[None]
+            lo = offsets[(ids * span).clamp_max(p)]
+            hi = offsets[((ids + 1) * span).clamp_max(p)]
+            start = torch.maximum(lo, owner[:, None] + 1)
+            available = (hi - start).clamp_min(0) - ((excluded[:, None] >= start) & (excluded[:, None] < hi)).long()
+            valid = (ids < count) & (available > 0)
+            logits = (q[:, None] * rk[offset + ids.clamp_max(count - 1)].to(score_dtype)).sum(-1) / math.sqrt(self.width)
+            logits = logits.masked_fill(~valid, -torch.inf)
+            if target is None:
+                choice = logits.argmax(-1)
+            else:
+                choice = target_record // span - parent * radix
+                route_loss = route_loss + F.cross_entropy(logits, choice, reduction="none")
+            parent = ids.gather(1, choice[:, None]).squeeze(1)
+        record = parent
+        starts, ends = offsets[:-1], offsets[1:]
+        b = int((ends[record] - starts[record]).max())
         ids = starts[record, None] + torch.arange(b, device=q.device)[None]
         valid = (ids < ends[record, None]) & (ids > owner[:, None]) & (ids != excluded[:, None])
-        local = (q.to(score_dtype)[:, None] * vk[ids.clamp_max(len(vk) - 1)].to(score_dtype)).sum(-1) / math.sqrt(self.width)
+        local = (q[:, None] * vk[ids.clamp_max(len(vk) - 1)].to(score_dtype)).sum(-1) / math.sqrt(self.width)
         local = local.masked_fill(~valid, -torch.inf)
         if target is None:
             return starts[record] + local.argmax(-1)
-        return F.cross_entropy(logits, record, reduction="none") + F.cross_entropy(
-            local, target - starts[record], reduction="none")
+        return route_loss + F.cross_entropy(local, target - starts[record], reduction="none")
 
     def native_loss(self, opened: RealizedMaterialRecordsV1, targets: NativeMaterialRecordTargetsV1,
                     *, chunk: int = 512) -> dict[str, Tensor]:

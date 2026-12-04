@@ -35,7 +35,7 @@ def _record_trial_binding_v1(model):
     if domain.record_codec is None:
         return {}
     policy=domain.record_codec.policy
-    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V2_STEP_POINTER",
+    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V3_RADIX8_STEP_POINTER",
         record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
         record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
 

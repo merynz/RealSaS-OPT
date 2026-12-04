@@ -16,7 +16,7 @@ from .material_record_codec_v1 import (
 )
 from .material_record_address_v1 import NativeMaterialRecordTargetsV1
 
-RECORD_REPLAY_POLICY_V1 = "RECORD_COUNT_ORIENTED_POINTER_CPU_FP64_V1"
+RECORD_REPLAY_POLICY_V1 = "RECORD_COUNT_ORIENTED_RADIX8_POINTER_CPU_FP64_V2"
 
 
 @dataclass(frozen=True)

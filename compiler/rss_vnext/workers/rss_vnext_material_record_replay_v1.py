@@ -18,7 +18,7 @@ from models.rss_vnext.material_record_replay_v1 import (
 )
 from models.rss_vnext.material_corner_fans_v1 import material_corner_fans_v1
 
-RECORD_PROOF_POLICY = "PINNED_RECORD_POINTER_AND_RAW_CORNER_FANS_V1"
+RECORD_PROOF_POLICY = "PINNED_RADIX8_RECORD_POINTER_AND_RAW_CORNER_FANS_V2"
 RECORD_PROOF_FIELDS = frozenset(("count_logits", "slot_xyz", "slot_features", "record_features",
                                  "raw_xyz", "record_offsets", "faces"))
 

@@ -1296,7 +1296,7 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     import json
     base=RSSvNextConfig.tiny_for_test()
     cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
-        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V2",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V3",
         material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
     net=model(cfg).eval()
     domain=net.tessa.material_domain

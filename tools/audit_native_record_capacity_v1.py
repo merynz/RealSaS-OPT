@@ -63,12 +63,16 @@ def audit_capacity(path: Path, *, expected_sha256: str, spacings, capacities):
                 poses=torch.equal(poses[:, t.raw_vertex_ids][:, t.raw_to_flat], poses))
             if not all(checks.values()):
                 raise RuntimeError("RECORD_CAPACITY_ROUNDTRIP_DRIFT")
+            from models.rss_vnext.material_record_codec_v1 import MaterialOrientedPointerV1
+            levels=MaterialOrientedPointerV1._route_levels(p)
+            route_scores=sum(min(MaterialOrientedPointerV1.ROUTE_RADIX, count) for _,count,_ in levels)
             rows.append(dict(spacing=spacing, max_vertices=cap, records=p,
                 mean_vertices_per_record=n/p, cross_record_faces=int(t.cross_record.sum()),
                 cross_record_fraction=float(t.cross_record.double().mean()),
                 padded_slots=p*cap, padded_slot_ratio=p*cap/n,
                 max_owner_faces=int(t.owner_offsets.diff().max()),
-                pointer_record_score_upper_bound=2*len(faces)*p,
+                historical_flat_pointer_record_score_upper_bound=2*len(faces)*p,
+                radix8_pointer_record_score_upper_bound=2*len(faces)*route_scores,
                 partition_seconds=elapsed, exact_roundtrip=checks))
     tri = raw.double()[faces]
     area2 = torch.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0], dim=-1).norm(dim=-1)

@@ -140,7 +140,9 @@ class OpenPinVertexHeadV1(nn.Module):
                 or vertex_components.shape!=(v,) or vertex_components.dtype!=torch.long
                 or vertex_components.device!=xyz.device):
             raise ValueError("MATERIAL_PIN_INDEX_DOMAIN")
-        if v>self.max_vertices or len(faces)*3>1572864:
+        anchors,_,_=RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(axis_sequence)
+        if (v>self.max_vertices or len(faces)*3>1572864
+                or len(anchors)>self.max_anchors or v*len(anchors)>2097152):
             raise ValueError("MATERIAL_PIN_INDEX_BUDGET_HOLD")
         fc=vertex_components[faces[:,0]]
         if not bool((vertex_components[faces]==fc[:,None]).all()):

@@ -19,7 +19,7 @@ from models.rss_vnext.material_observation_pose_v1 import replay_v8_observation_
 from .rss_vnext_v8_reference_skin_replay_v1 import replay_v8_reference_skin_and_static_v1
 from .rss_vnext_v8_bind_program_v1 import (
     exact_bind_mesh_rows_v1,lower_v8_bind_program_v1,_array,
-    v8_socket_execution_sha256_v1,measure_v8_socket_surface_candidates_v1,
+    v8_socket_execution_sha256_v1,measure_v8_socket_surface_candidates_v1,v8_open_pin_wire_v1,
 )
 from . import rss_vnext_raw_mesh_admission_v1 as raw
 
@@ -166,13 +166,16 @@ def admit_v8_bind_mesh_and_skin_v1(outcome,pose,*,source,scene_digest,execution_
     if expected["socket_execution_sha256"] is not None:
         measurement=measure_v8_socket_surface_candidates_v1(outcome,mesh,
             config=cfg.axis_config(),max_pairs=128)
-        socket_receipts=_v8_socket_candidate_receipts(mesh,rig,skin,measurement,expected)
+        pin_wire=v8_open_pin_wire_v1(outcome,scene_content_sha256=scene_digest,
+            checkpoint_sha256=expected["checkpoint_sha256"])
+        socket_receipts=_v8_socket_candidate_receipts(mesh,rig,skin,measurement,expected,
+            raw_pin_scores=pin_wire)
     return mesh,rig,skin,dict(witness,**socket_receipts,static_qualification=static.to_dict(),
         skin_report=skin_report,reference_program_status=lower["reference_program"]["status"],
         final_skin_observation=final,compiler_admission=False)
 
 
-def _v8_socket_candidate_receipts(mesh,rig,skin,measurement,accepted_execution):
+def _v8_socket_candidate_receipts(mesh,rig,skin,measurement,accepted_execution,*,raw_pin_scores=None):
     """Internal admission step; accepted_execution has passed trusted registry comparison.
 
     Receipt is a model hypothesis, not a contact registry or product release.
@@ -194,6 +197,23 @@ def _v8_socket_candidate_receipts(mesh,rig,skin,measurement,accepted_execution):
     r=dict(schema=V8_RIG_SCHEMA,**parents,
         socket_execution_sha256=accepted_execution["socket_execution_sha256"],
         socket_measurement=measurement)
+    if raw_pin_scores is not None:
+        from compiler.realsas_compiler_core.mechanics_open_pin_evidence_v1 import SCHEMA,validate_raw_scores_v1
+        ids,events=validate_raw_scores_v1(raw_pin_scores)
+        anchor_rows={x["anchor_event_index"]:x for x in measurement["anchor_frame_replay"]["rows"]}
+        anchors={a.source_proposal_anchor_id:a.canonical_anchor_id for a in rig.attachment_anchors}
+        by_source={v.source_candidate_vertex_id:v.canonical_mesh_vertex_id for v in mesh.vertices}
+        try:
+            canonical_ids=[by_source["RSSV:%08d"%i] for i in ids]
+            anchor_ids=[anchors["P:A:%04d"%anchor_rows[i]["anchor_ordinal"]] for i in events]
+        except KeyError as exc:
+            raise QualificationError("V8_OPEN_PIN_CANONICAL_ADDRESS") from exc
+        wire=dict(schema=SCHEMA,mesh_lineage_hash=mesh.mesh_lineage_hash,
+            rig_lineage_hash=rig.rig_lineage_hash,raw_candidate=dict(raw_pin_scores),
+            canonical_boundary_vertex_ids=canonical_ids,canonical_anchor_ids=anchor_ids,
+            source_pin_truth_qualified=False,automatic_physics_activation=False)
+        wire["replay_hash"]=content_sha256(wire)
+        r["model_open_pin_replay"]=wire
     r["receipt_hash"]=content_sha256(r)
     s=dict(schema=V8_SKIN_SCHEMA,**parents,rig_receipt_hash=r["receipt_hash"],
         canonical_skin_lineage_hash=skin.skin_lineage_hash,

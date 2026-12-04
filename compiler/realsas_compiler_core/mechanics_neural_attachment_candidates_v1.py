@@ -246,6 +246,17 @@ def _measure_v8_socket_candidates(*,mesh,rig,skin,rig_receipt):
         rig_receipt_hash=rig_receipt["receipt_hash"],rows=out,
         reference_socket_measurement_sha256=measure["measurement_sha256"],
         attachment_qualified=False,product_release_admission=False)
+    if "model_open_pin_replay" in rig_receipt:
+        from .mechanics_open_pin_evidence_v1 import replay_canonical_open_pin_v1
+        pins=replay_canonical_open_pin_v1(rig_receipt["model_open_pin_replay"],
+            mesh=mesh,rig=rig,socket_rows=out)
+        raw=pins["raw_candidate"]
+        if (raw["checkpoint_sha256"]!=rig_receipt["unified_checkpoint_sha256"]
+                or raw["scene_content_sha256"]!=rig_receipt["original_source_content_sha256"]
+                or raw["axis_sequence_sha256"]!=measure["axis_sequence_sha256"]
+                or raw["mesh_topology_sha256"]!=measure.get("reference_topology_sha256")):
+            raise QualificationError("V8_OPEN_PIN_EXECUTION_PARENT_DRIFT")
+        result["open_pin_candidates"]=pins
     result["candidate_hash"]=content_sha256(result)
     return result
 

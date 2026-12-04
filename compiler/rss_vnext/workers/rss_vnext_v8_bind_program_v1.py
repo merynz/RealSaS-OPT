@@ -223,6 +223,61 @@ def measure_v8_addressed_surface_pair_v1(bind_xyz,reference_xyz,faces,held,holde
 
 
 @torch.no_grad()
+def v8_open_pin_wire_v1(outcome,*,scene_content_sha256,checkpoint_sha256):
+    """Carry actual boundary logits, without threshold or source-pin authority.
+
+    Reuses existing raw score wire. Reference topology digest is actor-local
+    and is checked against the socket readout, not the legacy M* token bank.
+    """
+    import base64
+    from models.rss_vnext.product_open_pin_vertex_head_v1 import OpenPinVertexNeuralOutputV1,AUTHORITY
+    from models.rss_vnext.native_layer_open_boundary_v1 import exact_open_boundary_edges_v1
+    from models.rss_vnext.native_material_training_v1 import _component_ids
+    from models.rss_vnext.attachment_face_correspondence_v1 import _digest_fields,_digest_tensor
+    from compiler.realsas_compiler_core.mechanics_open_pin_evidence_v1 import RAW_SCHEMA,validate_raw_scores_v1
+    m=outcome["mechanics"]
+    pred=m.get("open_pin_prediction")
+    if pred is None:
+        return None
+    if m.get("open_pin_status")!="UNQUALIFIED_INDEXED_OPEN_PIN_HYPOTHESES":
+        raise QualificationError("V8_OPEN_PIN_STATUS")
+    faces=outcome.get("faces",outcome.get("bind_faces"))
+    x=outcome["reference_view"].xyz
+    ids=_component_ids(faces,x.shape[1])
+    expected=_digest_fields(dict(coordinate_space="ANATOMICAL_REFERENCE_V1",
+        faces=_digest_tensor(faces),xyz=_digest_tensor(x),components=_digest_tensor(ids)))
+    raw=m.get("socket_prediction")
+    if raw is None:
+        raise QualificationError("V8_OPEN_PIN_SOCKET_REQUIRED")
+    read=raw["readout"]
+    boundary=torch.zeros(x.shape[1],dtype=torch.bool,device=faces.device)
+    boundary[exact_open_boundary_edges_v1(faces).flatten()]=True
+    if (type(pred) is not OpenPinVertexNeuralOutputV1 or pred.authority!=AUTHORITY
+            or pred.source_pin_truth_qualified is not False or pred.automatic_physics_activation is not False
+            or pred.mesh_topology_digest!=expected or read.mesh_topology_digest!=expected
+            or pred.axis_sequence_digest!=axis_sequence_digest_v1(m["seq"])
+            or pred.axis_sequence_digest!=read.axis_sequence_digest
+            or pred.anchor_event_indices!=read.anchor_event_indices
+            or not torch.equal(pred.vertex_component_ids,ids)
+            or not torch.equal(pred.face_component_ids,ids[faces[:,0]])
+            or not torch.equal(pred.open_boundary_mask,boundary)
+            or pred.pin_logits.shape!=(len(pred.anchor_event_indices),len(boundary))
+            or not bool(torch.isfinite(pred.pin_logits).all())):
+        raise QualificationError("V8_OPEN_PIN_MODEL_BINDING")
+    indices=boundary.nonzero().flatten().cpu().tolist()
+    scores=pred.pin_logits[:,indices].detach().float().cpu().numpy().astype("<f4",copy=False)
+    result=dict(schema=RAW_SCHEMA,scene_content_sha256=scene_content_sha256,
+        checkpoint_sha256=checkpoint_sha256,mesh_topology_sha256=expected,
+        axis_sequence_sha256=pred.axis_sequence_digest,boundary_indices=indices,
+        anchor_event_indices=list(pred.anchor_event_indices),
+        scores_f32le_base64=base64.b64encode(scores.tobytes()).decode("ascii"),
+        source_pin_truth_qualified=False,automatic_physics_activation=False)
+    result["candidate_hash"]=content_sha256(result)
+    validate_raw_scores_v1(result)
+    return result
+
+
+@torch.no_grad()
 def v8_socket_execution_sha256_v1(outcome,config):
     """Bind exact learned readout AND pose/frame to independent execution review."""
     from dataclasses import asdict
@@ -230,7 +285,10 @@ def v8_socket_execution_sha256_v1(outcome,config):
         RSSvNextSocketFaceNeuralOutputV1,propose_socket_face_pairs_v1,_digest_tensor,
     )
     raw=outcome["mechanics"].get("socket_prediction")
+    pin=outcome["mechanics"].get("open_pin_prediction")
     if raw is None:
+        if pin is not None:
+            raise QualificationError("V8_OPEN_PIN_SOCKET_REQUIRED")
         return None
     read=raw["readout"]
     if (type(read) is not RSSvNextSocketFaceNeuralOutputV1
@@ -247,7 +305,12 @@ def v8_socket_execution_sha256_v1(outcome,config):
     pairs=propose_socket_face_pairs_v1(read)
     if pairs!=raw["pairs"]:
         raise QualificationError("V8_SOCKET_PAIR_REPLAY_OR_BUDGET")
+    # Placeholder scene/release pins are used solely for computing the
+    # independent score digest, not emitted as actual CAS provenance.
+    pin_wire=v8_open_pin_wire_v1(outcome,scene_content_sha256="0"*64,checkpoint_sha256="0"*64)
     return content_sha256(dict(tensors=tensors,anchor_event_indices=list(read.anchor_event_indices),
+        open_pin_status=outcome["mechanics"].get("open_pin_status"),
+        open_pin_score_wire_sha256=None if pin_wire is None else pin_wire["candidate_hash"],
         socket_control_indices=list(read.socket_control_indices),
         mesh_topology_digest=read.mesh_topology_digest,axis_sequence_digest=read.axis_sequence_digest,
         pairs=[asdict(p) for p in pairs],
@@ -329,6 +392,7 @@ def measure_v8_socket_surface_candidates_v1(outcome,mesh,*,config,max_pairs):
         axis_sequence_sha256=axis_sequence_digest_v1(seq),reference_xyz_sha256=_digest_tensor(posed),
         hard_skin_sha256=_digest_tensor(m["hard"][0]),anchor_frame_replay=replay_reference_anchors_v1(outcome,config),
         socket_execution_sha256=v8_socket_execution_sha256_v1(outcome,config),
+        reference_topology_sha256=expected,
         authority="INDEXED_BIND_REFERENCE_SOCKET_GEOMETRY_NOT_CONTACT_AUTHORITY",
         source_contact_qualified=False,attachment_qualified=False,compiler_admission=False)
     result["measurement_sha256"]=content_sha256(result)

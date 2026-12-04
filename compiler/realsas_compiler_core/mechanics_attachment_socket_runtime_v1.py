@@ -152,5 +152,47 @@ def verify_attachment_host_transport_v1(
         raise QualificationError("ATTACHMENT_HOST_TRANSPORT_CONTROL_JOINT_DRIFT")
     return cp+local
 
+
+
+def transport_reference_host_local_anchor_v1(*, bind_origin, bind_basis,
+        reference_origin, reference_basis, host_local_P, host_local_basis=None):
+    """Convert physical host coordinates to existing Compiler rest-world ABI.
+
+    The model bases have physical axes in COLUMNS. Mechanics LBS consumes
+    rest-world offsets and the relative rotation R_ref @ R_bind.T, not an
+    absolute joint frame. Local orientation is optional, never invented.
+    Returns a numerical consequence, not a qualified contact or host.
+    """
+    def vector(value):
+        a=np.asarray(value,dtype=np.float64)
+        if a.shape!=(3,) or not np.isfinite(a).all():
+            raise QualificationError("REFERENCE_HOST_VECTOR_DOMAIN")
+        return a
+    def rotation(value):
+        a=np.asarray(value,dtype=np.float64)
+        if (a.shape!=(3,3) or not np.isfinite(a).all()
+                or not np.allclose(a.T@a,np.eye(3),atol=1e-6,rtol=0)
+                or abs(np.linalg.det(a)-1.)>1e-6):
+            raise QualificationError("REFERENCE_HOST_BASIS_DOMAIN")
+        return a
+    b,a,l=map(vector,(bind_origin,reference_origin,host_local_P))
+    B,A=map(rotation,(bind_basis,reference_basis))
+    R=A@B.T
+    rest_offset=B@l
+    rest_point=b+rest_offset
+    reference_point=a+A@l
+    replay=a+R@rest_offset
+    result=dict(bind_rest_world_offset=rest_offset,bind_world_point=rest_point,
+        reference_world_point=reference_point,relative_rotation=R,
+        position_replay_residual=float(np.linalg.norm(replay-reference_point)),
+        bind_rest_world_basis=None,reference_world_basis=None,orientation_replay_residual=None,
+        authority="HOST_FRAME_COORDINATE_REPLAY_NOT_ATTACHMENT_AUTHORITY")
+    if host_local_basis is not None:
+        L=rotation(host_local_basis)
+        result.update(bind_rest_world_basis=B@L,reference_world_basis=A@L,
+            orientation_replay_residual=float(np.linalg.norm(R@(B@L)-A@L)))
+    return result
+
+
 __all__ = ["solve_attachment_socket_world_v1","resolve_attachment_socket_parent_transforms_v1",
-           "verify_attachment_host_transport_v1"]
+           "verify_attachment_host_transport_v1","transport_reference_host_local_anchor_v1"]

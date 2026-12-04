@@ -1336,6 +1336,8 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
             raw_corner_fans=fans.summary(),
             authority="UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP",
             compiler_admission=False,mesh_candidate=None)
+        from .material_reference_anchor_v1 import replay_reference_anchors_v1
+        result["anchor_frame_replay"]=replay_reference_anchors_v1(result,model.axis.config)
         if slr_mechanical_budget is not None:
             from .material_instance_mechanics_v1 import measure_instance_mechanics_v1
             result["instance_mechanics"]=measure_instance_mechanics_v1(result,
@@ -1477,6 +1479,8 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
         canonical_bind_errors=errors,
         authority="UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION",
         compiler_admission=False)
+    from .material_reference_anchor_v1 import replay_reference_anchors_v1
+    result["anchor_frame_replay"]=replay_reference_anchors_v1(result,model.axis.config)
     budget=bootstrap.get("slr_mechanical_budget")
     if budget is not None:
         from .material_instance_mechanics_v1 import measure_instance_mechanics_v1

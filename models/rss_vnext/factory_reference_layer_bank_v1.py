@@ -35,7 +35,98 @@ def digest_json(value):
 def _sha(x):
     return type(x) is str and len(x) == 64 and all(y in "0123456789abcdef" for y in x)
 
+NATIVE_FACE_POLICY_ID = "BUSTED.StageB.NativeFaceMembership.v1"
+NATIVE_FACE_LEVELS = ("complete_actor", "dressed_core", "anatomical_core")
+NATIVE_FACE_ROLES = ("anatomy", "garment", "equipment", "hair_fur")
+
+
+def native_face_policy_v1():
+    return dict(schema_id=NATIVE_FACE_POLICY_ID, roles=list(NATIVE_FACE_ROLES),
+                level_names=list(NATIVE_FACE_LEVELS))
+
+
+def is_native_face_policy_v1(policy):
+    return isinstance(policy, Mapping) and policy.get("schema_id") == NATIVE_FACE_POLICY_ID
+
+
+def build_native_face_selection_v1(*, faces, max_level, level_reviewed):
+    """Compute ordered source-face selections, never source admission.
+
+    Lists of raw indexed triangles and per-face membership in full(0),
+    dressed(1), core(2), or unknown(-1). The full source inventory is
+    retained even for unknown membership. A false review flag withholds
+    the whole slot (e.g. absent underlying anatomy). Equal adjacent
+    selections are legal; no geometry is invented or welded.
+    """
+    if (type(faces) not in (list, tuple) or not faces
+        or any(type(f) not in (list, tuple) or len(f) != 3
+               or any(type(i) is not int or i < 0 for i in f) for f in faces)
+        or type(max_level) not in (list, tuple) or len(max_level) != len(faces)
+        or any(type(i) is not int or not -1 <= i <= 2 for i in max_level)
+        or type(level_reviewed) not in (list, tuple) or len(level_reviewed) != 3
+        or any(type(v) is not bool for v in level_reviewed)):
+        raise ValueError("FACTORY_NATIVE_FACE_SELECTION_DOMAIN")
+    face_sha = digest_json(faces)
+    membership_sha = digest_json(dict(face_sha256=face_sha, max_level=max_level))
+    unknown = sum(i == -1 for i in max_level)
+    selected = tuple(tuple(i for i, value in enumerate(max_level)
+                           if level == 0 or value >= level) for level in range(3))
+    counts = [len(ids) for ids in selected]
+    # A partial subset is a diagnostic candidate, never a render teacher
+    # when the other faces' membership has not been decided.
+    valid = [bool(level_reviewed[level] and counts[level] > 0
+                  and (level == 0 or unknown == 0)) for level in range(3)]
+    receipt = dict(schema_id=NATIVE_FACE_POLICY_ID, ordered_faces_sha256=face_sha,
+        membership_sha256=membership_sha, face_count=len(faces), unknown_count=unknown,
+        level_reviewed=list(level_reviewed), level_valid=valid, selected_counts=counts,
+        selected_sha256=[digest_json(dict(ordered_faces_sha256=face_sha, indices=ids))
+                         for ids in selected])
+    return selected, receipt
+
+
+def verify_native_face_selection_v1(receipt, *, faces, max_level, level_reviewed):
+    selected, expected = build_native_face_selection_v1(
+        faces=faces, max_level=max_level, level_reviewed=level_reviewed)
+    if receipt != expected:
+        raise ValueError("FACTORY_NATIVE_FACE_SELECTION_REPLAY_DRIFT")
+    return selected
+
+
+def native_face_selection_digest_v1(receipt):
+    """Validate receipt structure. Only replay against source proves membership."""
+    keys = {"schema_id", "ordered_faces_sha256", "membership_sha256", "face_count",
+            "unknown_count", "level_reviewed", "level_valid", "selected_counts",
+            "selected_sha256"}
+    if (not isinstance(receipt, Mapping) or set(receipt) != keys
+        or receipt["schema_id"] != NATIVE_FACE_POLICY_ID
+        or not _sha(receipt["ordered_faces_sha256"]) or not _sha(receipt["membership_sha256"])
+        or type(receipt["face_count"]) is not int or receipt["face_count"] < 1
+        or type(receipt["unknown_count"]) is not int
+        or not 0 <= receipt["unknown_count"] <= receipt["face_count"]):
+        raise ValueError("FACTORY_NATIVE_FACE_RECEIPT_DOMAIN")
+    counts, hashes = receipt["selected_counts"], receipt["selected_sha256"]
+    reviewed, valid = receipt["level_reviewed"], receipt["level_valid"]
+    if (any(type(v) not in (list, tuple) or len(v) != 3
+            for v in (counts, hashes, reviewed, valid))
+        or any(type(v) is not int or v < 0 for v in counts)
+        or counts[0] != receipt["face_count"] or not counts[0] >= counts[1] >= counts[2]
+        or counts[1] > counts[0] - receipt["unknown_count"]
+        or any(not _sha(v) for v in hashes)
+        or any(type(v) is not bool for v in (*reviewed, *valid))
+        or list(valid) != [bool(reviewed[i] and counts[i] > 0
+                                and (i == 0 or receipt["unknown_count"] == 0))
+                           for i in range(3)]
+        or any((counts[i] == counts[i+1]) != (hashes[i] == hashes[i+1])
+               for i in range(2))):
+        raise ValueError("FACTORY_NATIVE_FACE_RECEIPT_LEVELS")
+    return digest_json(receipt)
+
+
 def semantic_policy_digest(policy):
+    if is_native_face_policy_v1(policy):
+        if policy != native_face_policy_v1():
+            raise ValueError("FACTORY_LAYER_POLICY")
+        return digest_json(policy)
     if not isinstance(policy, Mapping) or set(policy) != {"schema_id", "roles", "keep_roles"}:
         raise ValueError("FACTORY_LAYER_POLICY")
     roles, keep, schema = policy["roles"], policy["keep_roles"], policy["schema_id"]
@@ -52,7 +143,11 @@ def semantic_policy_digest(policy):
 def actor_truth_digest(row):
     if any(not _sha(row.get(k)) for k in ACTOR_FIELDS):
         raise ValueError("FACTORY_LAYER_ACTOR_IDENTITY")
-    return digest_json({"schema": SCHEMA, **{k: row[k] for k in ACTOR_FIELDS}})
+    fields = {k: row[k] for k in ACTOR_FIELDS}
+    if is_native_face_policy_v1(row.get("factory_semantic_policy")):
+        fields["native_face_selection_sha256"] = native_face_selection_digest_v1(
+            row.get("factory_native_face_selection"))
+    return digest_json({"schema": SCHEMA, **fields})
 
 def verify_factory_layer_row_v1(row):
     if (not isinstance(row, Mapping) or row.get("factory_render_contract_schema") != SCHEMA
@@ -70,9 +165,18 @@ def verify_factory_layer_row_v1(row):
     policy, level = row["factory_semantic_policy"], row.get("semantic_level")
     if type(level) is not int or not 0 <= level < 3:
         raise ValueError("FACTORY_LAYER_INDEX")
-    expected = tuple(policy["keep_roles"][level])
-    if type(row.get("factory_keep_roles")) not in (list, tuple) or tuple(row["factory_keep_roles"]) != expected:
-        raise ValueError("FACTORY_LAYER_ROLE_SELECTION")
+    if is_native_face_policy_v1(policy):
+        receipt = row["factory_native_face_selection"]
+        if (row.get("source_native_face_membership_independently_reviewed") is not True
+            or row.get("factory_keep_roles") is not None
+            or not receipt["level_valid"][level]
+            or row["source_selected_faces_sha256"] != receipt["selected_sha256"][level]):
+            raise ValueError("FACTORY_NATIVE_FACE_LAYER_SELECTION_HOLD")
+        expected = (NATIVE_FACE_LEVELS[level],)
+    else:
+        expected = tuple(policy["keep_roles"][level])
+        if type(row.get("factory_keep_roles")) not in (list, tuple) or tuple(row["factory_keep_roles"]) != expected:
+            raise ValueError("FACTORY_LAYER_ROLE_SELECTION")
     presence = row.get("factory_role_presence")
     if (not isinstance(presence, Mapping) or set(presence) != set(policy["roles"])
         or any(v not in ("PRESENT_IN_SOURCE", "ABSENT_IN_COMPLETE_SOURCE", "UNKNOWN") for v in presence.values())):

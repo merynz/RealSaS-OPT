@@ -129,3 +129,16 @@ def test_unbound_physics_does_not_claim_truth_or_reassign_vertices():
         ))
     with pytest.raises(QualificationError,match="SURFACE_VERTEX_DUPLICATE"):
         audit(_rig(),_skin(),xpbd_surface_domain=_surface(("V_OTHER","V_OTHER")))
+
+
+def test_xpbd_joint_support_threshold_is_not_writer_threshold():
+    original=_skin()
+    rows=tuple(replace(row,influences=(("BASE",.999999),("T1",.000001)))
+        if row.canonical_mesh_vertex_id=="V_OTHER" else row for row in original.rows)
+    tiny=replace(original,rows=rows)
+    # V_OTHER was below the proxy/support threshold and is absent from
+    # region.skinned_vertex_ids, but the actual LBS still moves it.
+    with pytest.raises(QualificationError,match="LIVE_XPBD_JOINT_SURFACE_DOUBLE_OWNERSHIP"):
+        audit(_rig(),tiny,xpbd_secondary_domain=_xpbd_joints(),
+              xpbd_surface_domain=_surface(("V_OTHER",)))
+    assert audit(_rig(),tiny,xpbd_secondary_domain=_xpbd_joints()).secondary_skinned_vertex_count==3

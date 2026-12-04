@@ -17,7 +17,7 @@ def test_observation_pose_replay_keeps_actual_material_rows(monkeypatch):
         faces=f,mechanics=dict(seq=None,hard=w,parents=(-1,)),condition_memory=memory)
     posed=m.bind_to_canonical_v1(x,w[0],matrices)
     pose=m.MaterialObservationPoseV1(matrices,posed,m.tensor_sha256_v1(f),
-        m.tensor_sha256_v1(x),m.tensor_sha256_v1(p),"a"*64",m.tensor_sha256_v1(memory))
+        m.tensor_sha256_v1(x),m.tensor_sha256_v1(p),"a"*64,m.tensor_sha256_v1(memory))
     torch.testing.assert_close(m.replay_v8_observation_pose_v1(outcome,pose,w[0]),x+matrices[0,:3,3])
     with pytest.raises(ValueError,match="PARENT_DRIFT"):
         m.replay_v8_observation_pose_v1(dict(outcome,faces=f[:,[0,2,1]]),pose,w[0])

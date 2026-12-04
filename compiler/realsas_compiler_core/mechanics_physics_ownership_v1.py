@@ -92,6 +92,12 @@ def qualify_mechanics_physics_domain_ownership_v1(
             owned_vertices.update(region.skinned_vertex_ids)
         mode="DECLARED_XPBD_JOINT"
 
+    # The XPBD chain support threshold selects a useful proxy/contact
+    # domain; it cannot erase smaller influences in the actual LBS writer.
+    actual_owned={row.canonical_mesh_vertex_id for row in skin.rows
+        if any(jid in joint_ids and weight>0.0 for jid,weight in row.influences)}
+    owned_vertices.update(actual_owned)
+
     surface_mode: SurfaceMode = (
         "DECLARED_XPBD_SURFACE" if xpbd_surface_domain is not None else "NONE"
     )
@@ -104,10 +110,7 @@ def qualify_mechanics_physics_domain_ownership_v1(
         if secondary_motion_policy is not None:
             # Only the independently declared surface dynamic subset is
             # scanned; surface pins can deliberately follow moving bones.
-            actual={row.canonical_mesh_vertex_id for row in skin.rows
-                if row.canonical_mesh_vertex_id in dynamic and any(
-                    jid in joint_ids and weight>0.0 for jid,weight in row.influences)}
-            require_disjoint_dynamic_vertex_writers_v1(joint_owned_vertices=actual,
+            require_disjoint_dynamic_vertex_writers_v1(joint_owned_vertices=actual_owned,
                 surface_dynamic_vertices=dynamic,error_code="LIVE_SECONDARY_JOINT_SURFACE_DOUBLE_OWNERSHIP")
         elif xpbd_secondary_domain is not None:
             require_disjoint_dynamic_vertex_writers_v1(joint_owned_vertices=owned_vertices,

@@ -12,6 +12,7 @@ import math
 import torch
 from torch import Tensor
 from torch.utils.checkpoint import checkpoint
+from .material_record_aux_probe_v1 import AuxiliaryRotationProbeV1,select_auxiliary_root_v1,rotate_joint_probe_v1
 
 
 @dataclass(frozen=True)
@@ -95,23 +96,29 @@ def trace_mmd_v1(a: SurfaceTraceV1,b: SurfaceTraceV1,*,bandwidths:tuple[float,..
     return (integral(x,x,wa,wa)+integral(y,y,wb,wb)-2*integral(x,y,wa,wb)).clamp_min(0)
 
 
-def _probes(probes,role_count):
-    if (type(probes) is not tuple or not 1<=len(probes)<=32 or len(set(probes))!=len(probes)
-            or any(type(p) is not RoleRotationProbeV1 or type(p.role) is not int or not 0<=p.role<role_count
-                   or type(p.axis) is not int or not 0<=p.axis<3 or type(p.radians) not in (float,int)
-                   or not math.isfinite(p.radians) or not 0<abs(p.radians)<=math.pi for p in probes)):
+def _probes(probes,role_count,category_count=0):
+    if type(probes) is not tuple or not 1<=len(probes)<=32:
         raise ValueError('MATERIAL_TRACE_ACTION_DOMAIN')
+    for p in probes:
+        if type(p) is AuxiliaryRotationProbeV1:
+            p.validate(category_count)
+        elif (type(p) is not RoleRotationProbeV1 or type(p.role) is not int or not 0<=p.role<role_count
+                or type(p.axis) is not int or not 0<=p.axis<3 or type(p.radians) not in (float,int)
+                or not math.isfinite(p.radians) or not 0<abs(p.radians)<=math.pi):
+            raise ValueError('MATERIAL_TRACE_ACTION_DOMAIN')
+    if len(set(probes))!=len(probes): raise ValueError('MATERIAL_TRACE_ACTION_DOMAIN')
 
 
-def generated_role_probe_poses_v1(outcome,probes,role_count):
-    """Replay a bounded FK rotation probe on the newly emitted rig.
+def generated_role_probe_poses_v1(outcome,probes,role_count,*,model=None,aux_min_probability=None):
+    """Replay BODY or uniquely region-addressed AUX FK probes on fresh rig.
 
-    An emitted FRAME/DOF is necessary, not physical-control qualification.
-    No native matrices, source joints or native weights enter this forward.
+    FRAME/DOF and declared part are prediction evidence, not independent
+    qualification. No source joints, matrices or weights enter this forward.
     """
     from models.axis.rig_program_model_v6 import RigTokenKindV6,rotation_6d_to_basis_v6
-    from .material_record_pose_v1 import predicted_canonical_skin_matrices_v1,bind_to_canonical_v1
-    _probes(probes,role_count)
+    has_aux=any(type(p) is AuxiliaryRotationProbeV1 for p in probes)
+    owner=None if model is None else model.humanoid_auxiliary_joint_owner
+    _probes(probes,role_count,0 if owner is None else owner.category_count)
     m=outcome['mechanics']; seq=m['seq']; pivots=m['joint_xyz']; j=len(pivots)
     roles=seq.pointer_b[0,seq.kind_ids[0]==int(RigTokenKindV6.JOINT)]
     positions=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.FRAME))[0]
@@ -120,30 +127,41 @@ def generated_role_probe_poses_v1(outcome,probes,role_count):
     frame_ids=seq.pointer_a[0,positions]
     if sorted(frame_ids.tolist())!=list(range(j)):
         raise ValueError('MATERIAL_TRACE_EMITTED_FRAME_HOLD')
+    if has_aux:
+        from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1,declared_joint_part_ids_v1
+        from .material_record_gamma_v1 import part_category_matrix_v1
+        from .native_material_training_v1 import _material_auxiliary_ownership
+        if (owner is None or model.cfg.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+                or type(aux_min_probability) not in (int,float) or not .5<aux_min_probability<=1):
+            raise ValueError('MATERIAL_AUX_PROBE_OWNER_HOLD')
+        graph=decode_axis_mechanical_part_graph_v1(seq)
+        parts=declared_joint_part_ids_v1(graph)
+        prediction=_material_auxiliary_ownership(model,m['control'],seq,m['semantic_context'])
+        probabilities=part_category_matrix_v1(parts,prediction.category_logits[0].float(),graph.declared_part_count)
     x=outcome['bind_view'].xyz[0]
     posed=[]
     for p in probes:
-        found=torch.where(roles==p.role)[0]
-        if len(found)!=1: raise ValueError('MATERIAL_TRACE_ROLE_UNKNOWN_HOLD')
-        row=int(found[0]); frame=positions[frame_ids==row][0]
+        if type(p) is AuxiliaryRotationProbeV1:
+            if not bool(owner.auxiliary_category_mask[p.category]):
+                raise ValueError('MATERIAL_AUX_PROBE_CATEGORY_HOLD')
+            row=select_auxiliary_root_v1(p,pivots=pivots,parents=m['parents'],part_ids=parts,
+                body_roles=roles,category_probabilities=probabilities,min_probability=aux_min_probability)
+        else:
+            found=torch.where(roles==p.role)[0]
+            if len(found)!=1: raise ValueError('MATERIAL_TRACE_ROLE_UNKNOWN_HOLD')
+            row=int(found[0])
+        frame=positions[frame_ids==row][0]
         if float(seq.dof_masks[0,frame,3+p.axis])!=1.:
             raise ValueError('MATERIAL_TRACE_DOF_UNKNOWN_HOLD')
         basis=rotation_6d_to_basis_v6(seq.frame_6d[0,frame].tolist())
         axis=pivots.new_tensor(basis[p.axis])
-        u,v,w=axis.unbind(); z=u*0
-        cross=torch.stack((z,-w,v,w,z,-u,-v,u,z)).reshape(3,3)
-        eye=torch.eye(3,device=pivots.device,dtype=pivots.dtype)
-        r=eye+math.sin(p.radians)*cross+(1-math.cos(p.radians))*(cross@cross)
-        local=eye.expand(j,3,3).clone()
-        local[row]=r
-        rot=torch.cat((local[:,:,0],local[:,:,1]),-1)
-        matrices=predicted_canonical_skin_matrices_v1(pivots,m['parents'],rot,torch.zeros_like(pivots))
-        posed.append(bind_to_canonical_v1(x,m['hard'][0],matrices))
+        posed.append(rotate_joint_probe_v1(x,m['hard'][0],pivots,m['parents'],
+            joint=row,axis=axis,radians=p.radians))
     return torch.stack(posed)
 
 
 def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,probes,
-        manifest,registry,max_samples,bandwidths,chunk=256):
+        manifest,registry,max_samples,bandwidths,chunk=256,aux_min_probability=None):
     """Build loss-only reference. Registry must independently establish
     common frame, same actor, action semantics, and measured pose support.
 
@@ -154,7 +172,15 @@ def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,prob
     from .material_record_edit_policy_v1 import MaterialEditOutcomeV1
     from .training_engine import content_fields_sha256
     roles=tuple(model.cfg.humanoid_body_template_joint_names)
-    _probes(probes,len(roles))
+    owner=model.humanoid_auxiliary_joint_owner
+    _probes(probes,len(roles),0 if owner is None else owner.category_count)
+    has_aux=any(type(p) is AuxiliaryRotationProbeV1 for p in probes)
+    if has_aux:
+        if (owner is None or type(aux_min_probability) not in (int,float) or not .5<aux_min_probability<=1
+                or any(type(p) is AuxiliaryRotationProbeV1 and not bool(owner.auxiliary_category_mask[p.category]) for p in probes)):
+            raise ValueError('MATERIAL_AUX_PROBE_SOURCE_DOMAIN')
+    elif aux_min_probability is not None:
+        raise ValueError('MATERIAL_AUX_PROBE_UNUSED_POLICY')
     w=teacher.source_face_witness
     if (source_poses.shape!=(len(probes),len(w.vertices),3)
             or source_mask.shape!=source_poses.shape[:2] or source_mask.dtype!=torch.bool
@@ -165,11 +191,26 @@ def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,prob
         source_asset_sha256=w.source_asset_sha256,native_face_witness_sha256=w.receipt_sha256(),
         source_poses_sha256=tensor_sha256_v1(source_poses),source_mask_sha256=tensor_sha256_v1(source_mask),
         role_names=list(roles),action_sha256=content_fields_sha256({'actions':[
-            dict(role=p.role,axis=p.axis,radians=p.radians) for p in probes]}),
+            dict(role=p.role,axis=p.axis,radians=p.radians) for p in probes if type(p) is RoleRotationProbeV1]}),
         independently_observed_native_poses=True,common_bind_frame_qualified=True,
         role_frame_axis_semantics_qualified=True,full_surface_motion_support_qualified=True,
         same_actor_observation_qualified=True,rights_source_qualified=True)
-    row=registry.get(teacher.source_qualification_key+':record_global_role_trace')
+    key=teacher.source_qualification_key+':record_global_role_trace'
+    if has_aux:
+        # Separate receipt ABI: a region identifies an action, never a
+        # native joint or part row. Bind measured semantics independently.
+        from dataclasses import asdict
+        fields.update(schema='RSSvNext.QualifiedGlobalRoleAuxTrace.v1',
+            action_sha256=content_fields_sha256({'actions':[
+                dict(kind='AUX_INSTANCE' if type(p) is AuxiliaryRotationProbeV1 else 'BODY_ROLE',
+                     **asdict(p)) for p in probes]}),
+            auxiliary_taxonomy_sha256=model.cfg.humanoid_auxiliary_taxonomy_sha256,
+            auxiliary_category_names=list(model.cfg.humanoid_auxiliary_class_labels),
+            aux_min_probability=aux_min_probability,
+            common_instance_region_and_root_action_qualified=True,
+            independent_instance_interventions_qualified=True)
+        key=teacher.source_qualification_key+':record_global_role_aux_trace'
+    row=registry.get(key)
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in fields.items()):
         raise ValueError('MATERIAL_TRACE_SOURCE_RECEIPT_HOLD')
     with torch.no_grad():
@@ -178,7 +219,8 @@ def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,prob
         if outcome.get('authority')!='UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION':
             raise ValueError('MATERIAL_TRACE_OUTCOME_DOMAIN')
         predicted=surface_trace_v1(outcome['bind_view'].xyz[0],outcome['faces'],
-            generated_role_probe_poses_v1(outcome,probes,len(roles)),max_samples=max_samples)
+            generated_role_probe_poses_v1(outcome,probes,len(roles),model=model if has_aux else None,
+                aux_min_probability=aux_min_probability),max_samples=max_samples)
         return MaterialEditOutcomeV1(dict(
             geometry=trace_mmd_v1(predicted,native,bandwidths=bandwidths,chunk=chunk,geometry_only=True),
             behavior=trace_mmd_v1(predicted,native,bandwidths=bandwidths,chunk=chunk),

@@ -428,18 +428,45 @@ class MaterialDomainV1(nn.Module):
         realized=opened.realize(targets.counts)
         for name,value in self.record_pointer.native_loss(realized,targets).items():
             terms["record_"+name]=value
-        # Mechanical consumers still expect source row order in the native AE.
-        # This is a loss-side reindexing, not a source input to the decoder.
-        xyz=realized.xyz[targets.raw_to_flat][None]
-        sh=realized.features[targets.raw_to_flat][None]
-        relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
-        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
-        out=MaterialRecordMechanicsViewV1(xyz,sh,ah,mem,self.incidence_head(sh)[0])
+        out=self.native_record_mechanics_view_v1(realized,ah,targets)
         if witness.incidence_vertex_representatives is not None:
             from .material_incidence_v1 import native_incidence_relation_loss_v1
             terms["incidence_relation"]=native_incidence_relation_loss_v1(
                 out.incidence_embedding,witness,negative_budget=negative_budget,seed=seed)["loss"]
         return out,terms
+
+    def native_record_mechanics_view_v1(self,realized,ah,targets):
+        """Same-actor loss serialization; never used for an image-generated mesh."""
+        if not torch.equal(realized.offsets,targets.record_offsets):
+            raise ValueError("MATERIAL_RECORD_MECHANICS_ADDRESS_DRIFT")
+        xyz=realized.xyz[targets.raw_to_flat][None]
+        sh=realized.features[targets.raw_to_flat][None]
+        relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
+        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
+        return MaterialRecordMechanicsViewV1(xyz,sh,ah,mem,self.incidence_head(sh)[0])
+
+    @torch.no_grad()
+    def native_record_stationary_view_v1(self,latent,targets,witness,*,max_faces,
+            max_steps_per_owner,max_position_error):
+        """Require actual predicted count/topology before native FSQ fitting.
+        
+        Native face order is reused by existing face-addressed objectives only
+        AFTER equality of the oriented face multiset has been established.
+        """
+        from .material_record_replay_v1 import replay_material_records_v1,require_native_record_topology_v1
+        if (type(max_position_error) not in (float,int) or not math.isfinite(max_position_error)
+                or max_position_error<0):
+            raise ValueError("MATERIAL_RECORD_STATIONARY_POSITION_THRESHOLD")
+        opened,ah=self.decode_native_records_v1(latent)
+        replay=replay_material_records_v1(opened,self.record_pointer,max_faces=max_faces,
+            max_steps_per_owner=max_steps_per_owner,max_vertices=self.vertex_cap)
+        require_native_record_topology_v1(replay,targets)
+        # Predicted count (no teacher override), exact same serialized candidate slots.
+        out=self.native_record_mechanics_view_v1(opened.realize(),ah,targets)
+        error=(out.xyz[0].double()-witness.vertices.detach().double()).norm(dim=-1).max()
+        if not bool(error<=float(max_position_error)):
+            raise ValueError("MATERIAL_RECORD_STATIONARY_POSITION_HOLD")
+        return out,error
 
     def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,

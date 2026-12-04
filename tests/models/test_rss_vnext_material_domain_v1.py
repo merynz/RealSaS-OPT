@@ -1261,3 +1261,24 @@ def test_trial_record_codec_uses_existing_native_surface_and_articulation_encode
         assert param.grad is not None and torch.isfinite(param.grad).all()
     with pytest.raises(ValueError,match="DOWNSTREAM_MIGRATION_REQUIRED"):
         configure_material_stage_v1(net,FLOW_STAGE)
+
+    # Stationary FSQ no longer rejects the new representation categorically.
+    # A forged receipt and teacher-forced native training still cannot pass
+    # the free topology check. Force an actual wrong count for all records.
+    with torch.no_grad():
+        domain.record_codec.count_head.weight.zero_()
+        domain.record_codec.count_head.bias.fill_(-100.)
+        domain.record_codec.count_head.bias[-1]=100.
+        domain.record_pointer.stop.weight.zero_()
+        domain.record_pointer.stop.bias.fill_(100.)
+    configure_material_stage_v1(net,TOKEN_STAGE)
+    fields=material_stationary_fields_v1(net,teacher,seq,"e"*64)
+    assert fields["schema"]=="RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
+    registry["qualified:material_stationary_fsq"]={**fields,
+        "max_admitted_source_codec_weight_mae":1.,
+        "max_record_replay_faces":64,"max_record_replay_steps_per_owner":16,
+        "max_record_native_position_error":1.}
+    with pytest.raises(ValueError,match="MATERIAL_RECORD_NATIVE_FREE_(COUNT|FACE)_HOLD"):
+        net.material_token_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+    assert all(n.startswith(("axis.skin_embedding.","axis.skin_code_head."))
+               for n,p in net.named_parameters() if p.requires_grad)

@@ -154,11 +154,12 @@ class MaterialOrientedPointerV1(nn.Module):
         self.second = nn.Linear(2 * width, width)
         self.record_key = nn.Linear(width, width, bias=False)
         self.vertex_key = nn.Linear(width, width, bias=False)
+        self.step_direction = nn.Parameter(torch.zeros(width))
 
-    def _context(self, h: Tensor, owner: Tensor, prev: Tensor) -> Tensor:
+    def _context(self, h: Tensor, owner: Tensor, prev: Tensor, step: Tensor) -> Tensor:
         has_prev = prev[:, 0] >= 0
         old = h[prev.clamp_min(0)] * has_prev[:, None, None].to(h.dtype)
-        return self.context(torch.cat((h[owner], old.flatten(1), has_prev[:, None].to(h.dtype)), -1))
+        return self.context(torch.cat((h[owner], old.flatten(1), has_prev[:, None].to(h.dtype)), -1)) + torch.log1p(step.to(h.dtype))[:, None] * self.step_direction
 
     def _keys(self, opened: RealizedMaterialRecordsV1):
         return self.record_key(opened.record_features), self.vertex_key(opened.features)
@@ -173,7 +174,8 @@ class MaterialOrientedPointerV1(nn.Module):
                                  & (excluded[:, None] > owner[:, None])).long()
         if bool((available.sum(-1) == 0).any()):
             raise ValueError("MATERIAL_POINTER_NO_LEGAL_ADDRESS_HOLD")
-        logits = (q.float() @ rk.float().T / math.sqrt(self.width)).masked_fill(available <= 0, -torch.inf)
+        score_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
+        logits = (q.to(score_dtype) @ rk.to(score_dtype).T / math.sqrt(self.width)).masked_fill(available <= 0, -torch.inf)
         if target is None:
             record = logits.argmax(-1)
         else:
@@ -183,7 +185,7 @@ class MaterialOrientedPointerV1(nn.Module):
         b = int((ends - starts).max())
         ids = starts[record, None] + torch.arange(b, device=q.device)[None]
         valid = (ids < ends[record, None]) & (ids > owner[:, None]) & (ids != excluded[:, None])
-        local = (q.float()[:, None] * vk[ids.clamp_max(len(vk) - 1)].float()).sum(-1) / math.sqrt(self.width)
+        local = (q.to(score_dtype)[:, None] * vk[ids.clamp_max(len(vk) - 1)].to(score_dtype)).sum(-1) / math.sqrt(self.width)
         local = local.masked_fill(~valid, -torch.inf)
         if target is None:
             return starts[record] + local.argmax(-1)
@@ -208,11 +210,13 @@ class MaterialOrientedPointerV1(nn.Module):
         active = targets.owner_offsets.diff() > 0
         last[active] = faces[targets.owner_offsets[1:][active] - 1, 1:]
         rk, vk = self._keys(opened)
+        face_steps = torch.arange(len(faces), device=faces.device) - targets.owner_offsets[owners]
         sums = []
         for i in range(0, len(faces), chunk):
             u, p, vw, cross = owners[i:i+chunk], prev[i:i+chunk], faces[i:i+chunk, 1:], targets.cross_record[i:i+chunk]
-            def block(h, rk, vk, u=u, p=p, vw=vw, cross=cross):
-                c = self._context(h, u, p)
+            steps = face_steps[i:i+chunk]
+            def block(h, rk, vk, u=u, p=p, vw=vw, cross=cross, steps=steps):
+                c = self._context(h, u, p, steps)
                 stop = F.softplus(self.stop(c).float()).sum()
                 v, w = vw.unbind(-1)
                 lv = self._pointer(self.first(c), u, u.new_full(u.shape, -1), opened, (rk, vk), v)
@@ -224,7 +228,7 @@ class MaterialOrientedPointerV1(nn.Module):
         terminal = []
         for i in range(0, n, chunk):
             u = torch.arange(i, min(i + chunk, n), device=faces.device)
-            terminal.append(F.softplus(-self.stop(self._context(opened.features, u, last[u])).float()).sum())
+            terminal.append(F.softplus(-self.stop(self._context(opened.features, u, last[u], targets.owner_offsets.diff()[u])).float()).sum())
         result = {"stop": torch.stack(terminal).sum() / n}
         if len(faces):
             result["stop"] = .5 * (result["stop"] + total[0] / len(faces))
@@ -245,7 +249,7 @@ class MaterialOrientedPointerV1(nn.Module):
         for owners in torch.arange(len(h), device=h.device).split(chunk):
             prev = owners.new_full((len(owners), 2), -1)
             for step in range(max_steps_per_owner + 1):
-                c = self._context(h, owners, prev)
+                c = self._context(h, owners, prev, owners.new_full(owners.shape, step))
                 keep = self.stop(c).squeeze(-1) < 0
                 if not bool(keep.any()):
                     break

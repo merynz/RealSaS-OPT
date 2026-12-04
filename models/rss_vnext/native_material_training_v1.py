@@ -30,17 +30,21 @@ TOKEN_STAGE="NATIVE_MATERIAL_STATIONARY_FSQ_V1"
 FLOW_STAGE="IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1"
 
 
+def _record_trial_binding_v1(model):
+    domain=model.tessa.material_domain
+    if domain.record_codec is None:
+        return {}
+    policy=domain.record_codec.policy
+    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V2_STEP_POINTER",
+        record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
+        record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
+
+
 def material_teacher_fields_v1(model,teacher,sequence,manifest):
     from .training_engine import axis_teacher_sequence_sha256_v6
     if not isinstance(teacher,SourceNativeR3SkinFieldTeacherV1) or not isinstance(sequence,AXISSequenceV6):
         raise ValueError("MATERIAL_TEACHER_TYPE")
-    domain=model.tessa.material_domain
-    record_binding={}
-    if domain.record_codec is not None:
-        policy=domain.record_codec.policy
-        record_binding=dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V1",
-            record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
-            record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
+    record_binding=_record_trial_binding_v1(model)
     return dict(**record_binding,schema=SCHEMA,admission_status="QUALIFIED_NATIVE_MATERIAL_CODEC_TEACHER",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
@@ -619,14 +623,19 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
-    if model.tessa.material_domain.record_codec is not None:
-        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
+    record_binding=_record_trial_binding_v1(model)
+    if record_binding:
+        from .material_record_replay_v1 import RECORD_REPLAY_POLICY_V1
+        record_binding.update(material_record_replay_policy=RECORD_REPLAY_POLICY_V1,
+            native_free_counts_and_oriented_faces_required=True,
+            native_skin_joint_order_sha256=teacher.native_skin_joint_order_sha256)
     from .training_engine import axis_teacher_sequence_sha256_v6,architecture_digest
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(schema="RSSvNext.NativeMaterialStationaryFSQ.v11",
+    return dict(**record_binding,schema=("RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
+        if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
         material_appearance_policy="NATIVE_FACE_BARYCENTRIC_BASE_COLOR_OPACITY_V1",
         material_joint_numerical_policy="FP32_PROJECTION_NUMERICAL_TIE_HOLD_V1",
@@ -663,8 +672,17 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
         raise ValueError("MATERIAL_STATIONARY_FSQ_THRESHOLD")
     with torch.no_grad():
         z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
-        out=_material_native_common_rest_v1(model.tessa.material_domain.decode(z),
-            teacher.source_face_witness)
+        domain=model.tessa.material_domain
+        record_position_error=None
+        if domain.record_codec is not None:
+            z,targets=z
+            out,record_position_error=domain.native_record_stationary_view_v1(z,targets,
+                teacher.source_face_witness,max_faces=row.get("max_record_replay_faces"),
+                max_steps_per_owner=row.get("max_record_replay_steps_per_owner"),
+                max_position_error=row.get("max_record_native_position_error"))
+        else:
+            out=domain.decode(z)
+        out=_material_native_common_rest_v1(out,teacher.source_face_witness)
         memory=_memory(model,out,teacher.source_face_witness.faces)
         material_order=tuple(range(out.articulation_h.shape[1]))
         control=model.axis(memory,sequence,material_joint_order=material_order)
@@ -701,8 +719,12 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
         raise ValueError("MATERIAL_STATIONARY_SKIN_BEFORE_JOINT")
     logits=model.axis(memory,actual,material_joint_order=material_order)["skin_code_logits"][0,slots-1]
     loss=F.cross_entropy(logits,codes)
-    return dict(loss=loss,token_ids=codes,source_codec_weight_mae=mae,
+    result=dict(loss=loss,token_ids=codes,source_codec_weight_mae=mae,
                 frozen_target_sha256=expected["frozen_material_token_target_sha256"])
+    if record_position_error is not None:
+        result.update(native_free_record_topology_verified=True,
+            native_record_max_position_error=record_position_error)
+    return result
 
 
 def material_flow_fields_v1(model,teacher,state,manifest):
@@ -785,7 +807,7 @@ def configure_material_stage_v1(model,stage):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    if model.tessa.material_domain.record_codec is not None and stage!=NATIVE_STAGE:
+    if model.tessa.material_domain.record_codec is not None and stage==FLOW_STAGE:
         raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
     model.eval()
     for p in model.parameters():

@@ -281,3 +281,18 @@ def canonical_axis_unbins_v1(indices: Tensor, adapter: CanonicalGridAdapterV1, *
     if bool((g.abs() > 1 + 1e-9).any()):
         raise ValueError("CANONICAL_AXIS_GRID_SUPPORT_HOLD")
     return adapter.to_anatomical(g)
+
+
+def canonical_axis_local_bins_v1(offset: Tensor, adapter: CanonicalGridAdapterV1, **policy) -> Tensor:
+    """Host-local vector in anatomical units: scale only, no world translation."""
+    if not isinstance(adapter, CanonicalGridAdapterV1):
+        raise ValueError("CANONICAL_AXIS_ADAPTER_REQUIRED")
+    local = CanonicalGridAdapterV1(torch.zeros_like(adapter.center), adapter.radius_inf, adapter.fill)
+    return canonical_axis_bins_v1(offset, local, **policy)
+
+
+def canonical_axis_local_unbins_v1(indices: Tensor, adapter: CanonicalGridAdapterV1, **policy) -> Tensor:
+    if not isinstance(adapter, CanonicalGridAdapterV1):
+        raise ValueError("CANONICAL_AXIS_ADAPTER_REQUIRED")
+    local = CanonicalGridAdapterV1(torch.zeros_like(adapter.center), adapter.radius_inf, adapter.fill)
+    return canonical_axis_unbins_v1(indices, local, **policy)

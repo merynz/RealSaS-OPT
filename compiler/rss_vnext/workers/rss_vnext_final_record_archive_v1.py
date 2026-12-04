@@ -36,7 +36,8 @@ SURFACE_FIELDS = (
     "reference_bank_xyz","reference_bank_features","record_features","record_offsets",
     "vertex_lineage","face_lineage","original_corner_ids","faces","reference_xyz",
     "bind_xyz","bind_joint_xyz","bind_joint_basis","reference_joint_xyz","reference_basis",
-    "skin","reference_replay_xyz","reference_skin_matrices","observation_xyz","observation_matrices",
+    "skin","mira_context","mira_joint_hidden","mira_normals",
+    "reference_replay_xyz","reference_skin_matrices","observation_xyz","observation_matrices",
 )
 PROPOSAL_FIELDS = ("coords","features","vertices","faces","grid_to_a","mesh_to_a")
 SEQ_FIELDS = tuple(f.name for f in fields(AXISSequenceV6))
@@ -173,7 +174,7 @@ def _trace(receipt,budget):
 
 
 @torch.no_grad()
-def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source_rgba_sha256,grid):
+def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source_rgba_sha256,grid,mira_decoder=None):
     """External checkpoint/budget/config are consumer owned; no receipt mint."""
     budget.validate()
     if (type(binding) is not RecordPointerCheckpointBindingV1
@@ -294,6 +295,29 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
     w=t["skin"][0].double()
     if bool((w<0).any()) or not bool(((w.sum(-1)-1).abs()<=1e-4).all()):
         raise ValueError("FINAL_RECORD_SKIN_SIMPLEX_HOLD")
+    # Decode emitted codes with the checkpoint-owned MIRA submodule, on
+    # the original final REFERENCE addresses, never the inverse bind xyz.
+    # Learned context/joint hidden tensors are transport inputs; this court
+    # does not establish independent upstream neural generation.
+    fsq_error=None
+    if mira_decoder is not None:
+        from compiler.rss_vnext.core.rss_vnext_discrete_skin_replay_v1 import replay_rss_vnext_discrete_skin_tensors_v1
+        from models.rss_vnext.hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+        from models.rss_vnext.animation_ready_mesh import _normals_indexed
+        if (mira_decoder.cfg.axis_config()!=axis_config
+                or mira_decoder.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"):
+            raise ValueError("FINAL_RECORD_MIRA_CONFIG_DRIFT")
+        code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)]
+        if len(code_ids)!=j*mira_decoder.cfg.skin_tokens_per_joint:
+            raise ValueError("FINAL_RECORD_FSQ_CODE_CARDINALITY")
+        normals=_normals_indexed(ref.float(),f)
+        _require_close(normals,t["mira_normals"],tol,"FINAL_RECORD_MIRA_NORMAL_DRIFT")
+        fsq_error=replay_rss_vnext_discrete_skin_tensors_v1(
+            decoder=mira_decoder,features=t["mira_context"],xyz=ref,
+            joint_hidden=t["mira_joint_hidden"],token_ids=code_ids.reshape(1,j,-1),
+            normals=t["mira_normals"],group_ids=axis_joint_group_ids_v1(seq)[None],
+            faces=f,joint_xyz=joints[None],joint_parents=torch.tensor(parents,dtype=torch.long)[None],
+            candidate_weights=t["skin"],require_exact_support=True)
     r=rb.double()@bb.double().transpose(-1,-2)
     tr=joints.double()-(r@bj.double()[...,None]).squeeze(-1)
     m=torch.eye(4,dtype=torch.double).repeat(j,1,1);m[:,:3,:3]=r;m[:,:3,3]=tr
@@ -326,7 +350,8 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         vertices=n,faces=len(f),joints=j,reference_cycle=cycle,rigid_local_offset=offset,
         corner_fans=fans.summary(),topology_transaction_replayed=True,
         bind_reference_observation_numeric_replayed=True,
-        neural_policy_independently_replayed=False,fsq_independently_redecoded=False,
+        neural_policy_independently_replayed=False,fsq_independently_redecoded=fsq_error is not None,
+        fsq_max_abs_replay_error=fsq_error,upstream_mira_context_independently_generated=False,
         source_image_fit_qualified=False,canonical_mesh_qualified=False)
 
 
@@ -365,7 +390,7 @@ def _unpack(arrays,meta,budget):
 
 
 @torch.no_grad()
-def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,axis_config,source_rgba_sha256):
+def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,axis_config,source_rgba_sha256,mira_decoder=None):
     """Shape-side adapter from actual model candidate, no trusted mint."""
     if (final.get("authority")!="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE"
             or final.get("receipt_sha256")!=digest_json(final["receipt"])
@@ -380,7 +405,8 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         vertex_lineage=s.vertex_lineage,face_lineage=s.face_lineage,original_corner_ids=s.original_corner_ids,
         faces=s.retained_faces,reference_xyz=o["reference_view"].xyz,bind_xyz=b.xyz,
         bind_joint_xyz=b.joint_xyz,bind_joint_basis=b.joint_basis,reference_joint_xyz=m["joint_xyz"],
-        reference_basis=o["reference_basis"],skin=m["hard"],reference_replay_xyz=o["canonical_xyz"],
+        reference_basis=o["reference_basis"],skin=m["hard"],mira_context=m["context"],
+        mira_joint_hidden=m["joints"],mira_normals=m["normals"],reference_replay_xyz=o["canonical_xyz"],
         reference_skin_matrices=o["canonical_skin_matrices"],observation_xyz=obs.xyz,
         observation_matrices=obs.matrices,edit_delta=final["decision"].selected.delta,
         frame_center=frame.center,frame_log_scale=frame.log_scale,axis_grid_center=adapter.center,
@@ -394,12 +420,12 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         checkpoint_sha256=binding.checkpoint_sha256)
     replay_final_record_archive_v1(arrays,envelope,binding=binding,budget=budget,
         axis_config=axis_config,source_rgba_sha256=source_rgba_sha256,
-        expected_archive_sha256=digest_json(envelope))
+        expected_archive_sha256=digest_json(envelope),mira_decoder=mira_decoder)
     return arrays,envelope
 
 
 def replay_final_record_archive_v1(arrays,envelope,*,binding,budget,axis_config,
-        source_rgba_sha256,expected_archive_sha256):
+        source_rgba_sha256,expected_archive_sha256,mira_decoder=None):
     """Consumer checks content pin and independently replays numeric relations."""
     if (not _sha(expected_archive_sha256) or digest_json(envelope)!=expected_archive_sha256
             or envelope.get("schema")!=SCHEMA or envelope.get("abi")!=ABI
@@ -408,4 +434,4 @@ def replay_final_record_archive_v1(arrays,envelope,*,binding,budget,axis_config,
     t=_unpack(arrays,envelope["tensors"],budget)
     return replay_final_record_tensors_v1(t,envelope["producer_receipt"],binding=binding,
         budget=budget,axis_config=axis_config,source_rgba_sha256=source_rgba_sha256,
-        grid=envelope["axis_grid"])
+        grid=envelope["axis_grid"],mira_decoder=mira_decoder)

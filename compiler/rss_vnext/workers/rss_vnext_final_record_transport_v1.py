@@ -37,6 +37,7 @@ class FinalRecordConsumerV1:
     axis_config: object
     behavior_identity_sha256: str
     target_square_size: int=512
+    mira_decoder: object=None
 
     def validate(self):
         if (type(self.binding) is not RecordPointerCheckpointBindingV1
@@ -46,6 +47,12 @@ class FinalRecordConsumerV1:
                 or type(self.target_square_size) is not int or not 64<=self.target_square_size<=1024):
             raise ValueError("FINAL_RECORD_CONSUMER_TRUST_REQUIRED")
         self.budget.validate()
+        from models.rss_vnext.unified_character_model import RSSvNextSkinCoupler
+        if (type(self.mira_decoder) is not RSSvNextSkinCoupler
+                or self.mira_decoder.cfg.axis_config()!=self.axis_config
+                or self.mira_decoder.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+                or self.mira_decoder.training or any(p.requires_grad for p in self.mira_decoder.parameters())):
+            raise ValueError("FINAL_RECORD_MIRA_RELEASE_REQUIRED")
 
 
 @dataclass(frozen=True)
@@ -140,7 +147,8 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
     if tensor_pin_v1(original)!=original_pin:
         raise ValueError("FINAL_RECORD_ORIGINAL_MUTATION")
     arrays,envelope=encode_final_record_archive_v1(bootstrap,final,binding=consumer.binding,
-        budget=consumer.budget,axis_config=consumer.axis_config,source_rgba_sha256=original_pin)
+        budget=consumer.budget,axis_config=consumer.axis_config,source_rgba_sha256=original_pin,
+        mira_decoder=consumer.mira_decoder)
     buf=io.BytesIO();np.savez_compressed(buf,**arrays)
     scene_ref=_cas_ref(buf.getvalue(),kind=SCENE,role="rss_final_record_edit_candidate",put_bytes=put_bytes)
     receipt=dict(schema=SCHEMA,topology_candidate_abi=ABI,source_content_sha256=ref["content_sha256"],
@@ -189,10 +197,12 @@ def execute_single_reference_mesh_v1(request,*,read_object,consumer):
     arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=keys)
     report=replay_final_record_archive_v1(arrays,receipt["archive"],binding=consumer.binding,
         budget=consumer.budget,axis_config=consumer.axis_config,source_rgba_sha256=source_pin,
-        expected_archive_sha256=receipt["archive_sha256"])
+        expected_archive_sha256=receipt["archive_sha256"],mira_decoder=consumer.mira_decoder)
+    if report.get("fsq_independently_redecoded") is not True:
+        raise ValueError("FINAL_RECORD_INDEPENDENT_MIRA_REPLAY_REQUIRED")
     diagnostics=dict(report,scene_content_sha256=scene_ref["content_sha256"],
         source_binding_sha256=source.source_binding_sha256,
-        static_mesh_admission_blocker="FINAL_RECORD_INDEPENDENT_SKIN_AND_OBSERVATION_ADMISSION_REQUIRED")
+        static_mesh_admission_blocker="FINAL_RECORD_OBSERVATION_AND_CANONICAL_ADMISSION_REQUIRED")
     return dict(capability_id="product.mesh",status="FAIL",outputs=[],diagnostics=diagnostics,
         failure=dict(code="RSS_VNEXT_RAW_MESH_SOURCE_QUALIFICATION_PENDING",**{"class":"COMPILER_MESH"},
             reported_owner_module_id="product.mesh",diagnostics=diagnostics))

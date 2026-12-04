@@ -87,7 +87,8 @@ def test_finalization_uses_selected_surface_and_never_native_cost(monkeypatch):
     f=torch.tensor([[0,1,2]]); h=torch.zeros(3,8)
     bind=SimpleNamespace(xyz=xyz,joint_xyz=xyz[:1],joint_basis=torch.eye(3)[None])
     matrices=torch.eye(4)[None]; hard=torch.ones(1,3,1); memory=torch.zeros(1,2,8)
-    mechanics=dict(joint_xyz=xyz[:1],hard=hard,parents=(-1,),seq=object())
+    mechanics=dict(joint_xyz=xyz[:1],hard=hard,parents=(-1,),seq=object(),
+        context=h[None],joints=torch.zeros(1,1,8),normals=torch.zeros_like(xyz)[None])
     state=SimpleNamespace(observed_rgba=torch.zeros(1,1,4,16,16))
     proposal=SimpleNamespace(binding_fields=lambda:{"test":"source"})
     bootstrap=dict(state=state,reference_view=SimpleNamespace(xyz=xyz[None]),

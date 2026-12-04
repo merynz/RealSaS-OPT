@@ -220,12 +220,21 @@ def _consumer(package,path,pin,allowed):
     r=_checked_load(BytesIO(package["component_bytes"]["reconstruction"]),allowed["max_bytes"])
     if r.get("schema")!="RealSaS.RSSvNext.UnifiedInferenceCheckpoint.v2":
         raise ValueError("NATIVE_V8_RECONSTRUCTION_SCHEMA")
-    config=_load_config(r["config"]);del r
+    config=_load_config(r["config"])
+    from models.rss_vnext.inference_checkpoint_v1 import _validated_state
+    from models.rss_vnext.unified_character_model import RSSvNextSkinCoupler
+    decoder=RSSvNextSkinCoupler(config)
+    state=_validated_state({k[5:]:v for k,v in r["model_state_dict"].items() if k.startswith("mira.")})
+    if set(state)!=set(decoder.state_dict()):
+        raise ValueError("NATIVE_V8_MIRA_CHECKPOINT_KEYS_DRIFT")
+    decoder.load_state_dict(state,strict=True)
+    decoder.eval().requires_grad_(False)
+    del r,state
     if config.material_domain_policy!=CANONICAL_POLICY or config.constructed_total_views!=0:
         raise ValueError("NATIVE_V8_RECONSTRUCTION_POLICY")
     binding=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=allowed["max_bytes"])
     consumer=FinalRecordConsumerV1(binding,_pin_policy(package["policy"]),config.axis_config(),
-        allowed["behavior_identity_sha256"],package["policy"]["target_square_size"])
+        allowed["behavior_identity_sha256"],package["policy"]["target_square_size"],decoder)
     consumer.validate()
     return consumer
 

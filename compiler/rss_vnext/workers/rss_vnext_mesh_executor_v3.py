@@ -798,7 +798,7 @@ def execute_rss_vnext_mesh_capability_v3(
     request: dict[str, Any], *,
     read_object: Callable[[dict[str, Any]], bytes],
     put_bytes: Callable[[bytes], dict[str, Any]],
-    record_binding=None, record_budget=None,
+    record_binding=None, record_budget=None, final_record_consumer=None,
 ) -> dict[str, Any]:
     metadata = request.get("capability_metadata") or {}
     if (
@@ -812,6 +812,15 @@ def execute_rss_vnext_mesh_capability_v3(
     refs = request.get("input_artifacts") or ()
     if type(refs) not in (tuple, list) or any(type(r) is not dict for r in refs):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_INPUT_PARENT_DOMAIN")
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+    if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in refs):
+        from .rss_vnext_final_record_transport_v1 import execute_single_reference_mesh_v1
+        if record_binding is not None or record_budget is not None:
+            raise RuntimeError("FINAL_RECORD_FOREIGN_BOOTSTRAP_TRUST")
+        return execute_single_reference_mesh_v1(request,read_object=read_object,
+            consumer=final_record_consumer)
+    if final_record_consumer is not None:
+        raise RuntimeError("FINAL_RECORD_CONSUMER_FOREIGN_SOURCE")
     raw = [r for r in refs if r.get("artifact_type") == RAW_SOURCE]
     if not raw:
         calibrated = {

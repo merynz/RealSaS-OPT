@@ -619,6 +619,7 @@ def execute_rss_vnext_shape_capability_v4(
     read_object: Callable[[dict[str, Any]], bytes],
     put_bytes: Callable[[bytes], dict[str, Any]],
     test_vision_encoder_factory: Callable[[], Any] | None = None,
+    single_reference_runtime=None,
 ) -> dict[str, Any]:
     metadata = request.get("capability_metadata") or {}
     if (
@@ -630,6 +631,14 @@ def execute_rss_vnext_shape_capability_v4(
         or (request.get("goal_parameters") or {}).get("product_mode") is False
     ):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_ROLE_OR_MODE_CONTRACT")
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+    refs=request.get("input_artifacts") or ()
+    if any(isinstance(r,dict) and r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in refs):
+        from .rss_vnext_final_record_transport_v1 import execute_single_reference_shape_v1
+        return execute_single_reference_shape_v1(request,read_object=read_object,put_bytes=put_bytes,
+            runtime=single_reference_runtime)
+    if single_reference_runtime is not None:
+        raise RuntimeError("FINAL_RECORD_RUNTIME_FOREIGN_SOURCE")
     source = _raw_source_ref(request)
     if source is None:
         # The same role accepts legacy calibrated V1 source as an explicitly

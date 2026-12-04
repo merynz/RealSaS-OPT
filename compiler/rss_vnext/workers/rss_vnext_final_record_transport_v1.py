@@ -1,0 +1,177 @@
+"""Explicit V8 branch inside existing product.shape and product.mesh owners.
+
+Runtime objects are worker-owned dependencies, never request JSON. The Stage A
+producer and release resolver must still be wired by the platform. This branch
+does not claim that legacy product graph artifact declarations accept V8.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from hashlib import sha256
+from collections.abc import Mapping
+import io
+import json
+import numpy as np
+import torch
+
+from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import (
+    SINGLE_ARTIFACT_TYPE,decode_uncalibrated_single_image_source_v1,
+    derive_uncalibrated_single_conditioning_v1,
+)
+from models.rss_vnext.material_record_condition_v1 import tensor_pin_v1
+from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+from .rss_vnext_final_record_archive_v1 import (
+    ABI,FIELDS,PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
+    replay_final_record_archive_v1,
+)
+from .rss_vnext_material_record_release_v1 import RecordPointerCheckpointBindingV1
+
+SCENE="RealSaS.RSSvNextFinalRecordEditArchive"
+RECEIPT="RealSaS.RSSvNextFinalRecordConstructionReceipt"
+SCHEMA=RECEIPT+".v1"
+
+
+@dataclass(frozen=True)
+class FinalRecordConsumerV1:
+    binding: RecordPointerCheckpointBindingV1
+    budget: FinalRecordReplayBudgetV1
+    axis_config: object
+    behavior_identity_sha256: str
+    target_square_size: int=512
+
+    def validate(self):
+        if (type(self.binding) is not RecordPointerCheckpointBindingV1
+                or self.binding.coordinate_space!="ANATOMICAL_REFERENCE_V1"
+                or type(self.budget) is not FinalRecordReplayBudgetV1
+                or not _sha(self.behavior_identity_sha256)
+                or type(self.target_square_size) is not int or not 64<=self.target_square_size<=1024):
+            raise ValueError("FINAL_RECORD_CONSUMER_TRUST_REQUIRED")
+        self.budget.validate()
+
+
+@dataclass(frozen=True)
+class SingleReferenceRuntimeV1:
+    model: object
+    consumer: FinalRecordConsumerV1
+    canonicalize: object  # worker-owned Stage A -> generated RGBA, never source mask
+    bootstrap_options: Mapping
+    finalize_options: Mapping
+
+
+def _sha(v):
+    return type(v) is str and len(v)==64 and all(c in "0123456789abcdef" for c in v)
+
+
+def _source(ref,read_object,size):
+    from .rss_vnext_mesh_executor_v3 import _cas
+    if ref.get("schema_version")!="v1":
+        raise ValueError("FINAL_RECORD_SOURCE_SCHEMA")
+    source=decode_uncalibrated_single_image_source_v1(_cas(ref,read_object))
+    derived=derive_uncalibrated_single_conditioning_v1(source,target_square_size=size)
+    rgba=torch.from_numpy(derived.rgba_uint8.copy()).float()/255.
+    if rgba.shape!=(1,4,size,size):
+        raise ValueError("FINAL_RECORD_ORIGINAL_COUNT")
+    return source,derived,rgba
+
+
+def _release(request,consumer):
+    rows=request.get("model_releases") or ()
+    if len(rows)!=1:
+        raise ValueError("FINAL_RECORD_SINGLE_RELEASE_REQUIRED")
+    # ModelRelease descriptors are resolved outside this function. Check
+    # request identity against worker trust, not the converse.
+    row=rows[0]
+    from .rss_vnext_shape_executor_v3 import MODEL_FAMILY,MODEL_ARCHITECTURE
+    from compiler.realsas_compiler_services.platform_worker.model_inputs import behavior_identity_sha256
+    if (row.get("family")!=MODEL_FAMILY or row.get("architecture_id")!=MODEL_ARCHITECTURE
+            or behavior_identity_sha256(row)!=consumer.behavior_identity_sha256
+            or (row.get("checkpoint") or {}).get("content_sha256")!=consumer.binding.checkpoint_sha256):
+        raise ValueError("FINAL_RECORD_RELEASE_IDENTITY_DRIFT")
+
+
+def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
+    from .rss_vnext_shape_executor_v4 import _cas_ref
+    if type(runtime) is not SingleReferenceRuntimeV1 or not callable(runtime.canonicalize):
+        raise RuntimeError("FINAL_RECORD_SINGLE_REFERENCE_RUNTIME_NOT_BOUND")
+    consumer=runtime.consumer;consumer.validate();_release(request,consumer)
+    refs=request.get("input_artifacts") or ()
+    if len(refs)!=1 or refs[0].get("artifact_type")!=SINGLE_ARTIFACT_TYPE:
+        raise ValueError("FINAL_RECORD_EXACT_SINGLE_SOURCE_REQUIRED")
+    ref=refs[0]
+    source,derived,original=_source(ref,read_object,consumer.target_square_size)
+    m=runtime.model
+    if (m.training or m.axis.config!=consumer.axis_config
+            or getattr(getattr(m,"_pinned_neural_bundle",None),"checkpoint_sha256",None)
+                !=consumer.binding.checkpoint_sha256):
+        raise ValueError("FINAL_RECORD_MODEL_RUNTIME_DRIFT")
+    from .rss_vnext_material_record_replay_v1 import record_pointer_state_sha256_v1
+    if record_pointer_state_sha256_v1(m.tessa.material_domain.record_pointer)!=consumer.binding.pointer_sha256:
+        raise ValueError("FINAL_RECORD_MODEL_POINTER_DRIFT")
+    original=original.to(next(m.parameters()).device)
+    original_pin=tensor_pin_v1(original)
+    with torch.no_grad():
+        canonical=runtime.canonicalize(original.clone())
+        bootstrap=m.propose_single_reference_record_v1(original_rgba=original,
+            predicted_canonical_rgba=canonical,source_binding_sha256=source.source_binding_sha256,
+            **runtime.bootstrap_options)
+        final=m.finalize_single_reference_record_v1(bootstrap,**runtime.finalize_options)
+    if tensor_pin_v1(original)!=original_pin:
+        raise ValueError("FINAL_RECORD_ORIGINAL_MUTATION")
+    arrays,envelope=encode_final_record_archive_v1(bootstrap,final,binding=consumer.binding,
+        budget=consumer.budget,axis_config=consumer.axis_config,source_rgba_sha256=original_pin)
+    buf=io.BytesIO();np.savez_compressed(buf,**arrays)
+    scene_ref=_cas_ref(buf.getvalue(),kind=SCENE,role="rss_final_record_edit_candidate",put_bytes=put_bytes)
+    receipt=dict(schema=SCHEMA,topology_candidate_abi=ABI,source_content_sha256=ref["content_sha256"],
+        source_binding_sha256=source.source_binding_sha256,source_rights_claim_sha256=source.source_rights_claim_sha256,
+        derived_conditioning_sha256=derived.conditioning_sha256,original_rgba_sha256=original_pin,
+        original_observation_count=1,checkpoint_sha256=consumer.binding.checkpoint_sha256,
+        model_release_behavior_identity_sha256=consumer.behavior_identity_sha256,
+        scene_content_sha256=scene_ref["content_sha256"],archive=envelope,archive_sha256=digest_json(envelope),
+        source_rights_verified=False,source_camera_calibrated=False,canonical_mesh_qualified=False,
+        product_revision_minted=False)
+    receipt_ref=_cas_ref(json.dumps(receipt,sort_keys=True,separators=(",",":"),allow_nan=False).encode(),
+        kind=RECEIPT,role="rss_final_record_construction_receipt",put_bytes=put_bytes)
+    return dict(capability_id="product.shape",status="PASS",failure=None,outputs=[scene_ref,receipt_ref],
+        diagnostics=dict(schema=SCHEMA,mode="EXPLICIT_SINGLE_IMAGE_FINAL_RECORD_CANDIDATE",
+            canonical_mesh_qualified=False,product_revision_minted=False))
+
+
+def execute_single_reference_mesh_v1(request,*,read_object,consumer):
+    from .rss_vnext_mesh_executor_v3 import _cas,_archive,PARENT_BINDING_SCHEMA
+    if type(consumer) is not FinalRecordConsumerV1:
+        raise RuntimeError("FINAL_RECORD_MESH_CONSUMER_NOT_BOUND")
+    consumer.validate()
+    refs=request.get("input_artifacts") or ()
+    if len(refs)!=3 or {r.get("artifact_type") for r in refs}!={SINGLE_ARTIFACT_TYPE,SCENE,RECEIPT} or any(
+        r.get("schema_version")!="v1" for r in refs):
+        raise ValueError("FINAL_RECORD_EXACT_SOURCE_SCENE_RECEIPT_REQUIRED")
+    by_type={r["artifact_type"]:r for r in refs}
+    source_ref=by_type[SINGLE_ARTIFACT_TYPE];scene_ref=by_type[SCENE]
+    source,derived,original=_source(source_ref,read_object,consumer.target_square_size)
+    source_pin=tensor_pin_v1(original)
+    raw=_cas(by_type[RECEIPT],read_object)
+    if len(raw)>8*1024*1024: raise ValueError("FINAL_RECORD_RECEIPT_BUDGET")
+    receipt=json.loads(raw)
+    parent=dict(schema=PARENT_BINDING_SCHEMA,source_content_sha256=source_ref["content_sha256"],
+        checkpoint_sha256=consumer.binding.checkpoint_sha256,
+        model_release_behavior_sha256=consumer.behavior_identity_sha256)
+    expected=dict(schema=SCHEMA,topology_candidate_abi=ABI,source_content_sha256=source_ref["content_sha256"],
+        source_binding_sha256=source.source_binding_sha256,source_rights_claim_sha256=source.source_rights_claim_sha256,
+        derived_conditioning_sha256=derived.conditioning_sha256,original_rgba_sha256=source_pin,
+        original_observation_count=1,checkpoint_sha256=consumer.binding.checkpoint_sha256,
+        model_release_behavior_identity_sha256=consumer.behavior_identity_sha256,
+        scene_content_sha256=scene_ref["content_sha256"],source_rights_verified=False,
+        source_camera_calibrated=False,canonical_mesh_qualified=False,product_revision_minted=False)
+    if (request.get("shape_parent_binding")!=parent or not isinstance(receipt,dict)
+            or any(receipt.get(k)!=v for k,v in expected.items())):
+        raise ValueError("FINAL_RECORD_SHAPE_PARENT_DRIFT")
+    keys={PREFIX+k for k in FIELDS}
+    arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=keys)
+    report=replay_final_record_archive_v1(arrays,receipt["archive"],binding=consumer.binding,
+        budget=consumer.budget,axis_config=consumer.axis_config,source_rgba_sha256=source_pin,
+        expected_archive_sha256=receipt["archive_sha256"])
+    diagnostics=dict(report,scene_content_sha256=scene_ref["content_sha256"],
+        source_binding_sha256=source.source_binding_sha256,
+        static_mesh_admission_blocker="FINAL_RECORD_INDEPENDENT_SKIN_AND_OBSERVATION_ADMISSION_REQUIRED")
+    return dict(capability_id="product.mesh",status="FAIL",outputs=[],diagnostics=diagnostics,
+        failure=dict(code="RSS_VNEXT_RAW_MESH_SOURCE_QUALIFICATION_PENDING",**{"class":"COMPILER_MESH"},
+            reported_owner_module_id="product.mesh",diagnostics=diagnostics))

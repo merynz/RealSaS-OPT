@@ -1,0 +1,532 @@
+{
+  "schema": "BUSTED.TruthFoundry.V8StandardizationDraft.v1",
+  "status": "DRAFT_NOT_ACTIVE_NOT_FACTORY_FREEZE",
+  "basis_commit": "73f13220dd77f3959b52905d90cb2b2f5f06d3c7",
+  "existing_authority": "canonical/TRUTH_FOUNDRY_V1_CONTRACT.json",
+  "existing_master": "docs/rss_vnext/BUSTED_TRUTH_FOUNDRY_MASTER_v1.md",
+  "scope": "V8 material training and single-reference construction; Compiler/Platform and real producer closure pending",
+  "source_truth_immutable": true,
+  "writer_mints_qualification": false,
+  "training_admission": false,
+  "legacy_Mstar_transfer_for_v8": false,
+  "mandatory_dense_component_fields": false,
+  "slr_roles": [
+    "anatomy",
+    "garment",
+    "equipment",
+    "hair_fur"
+  ],
+  "status_values": [
+    "QUALIFIED",
+    "CANDIDATE",
+    "UNKNOWN",
+    "UNAVAILABLE",
+    "REJECTED"
+  ],
+  "stages": [
+    {
+      "id": "F00",
+      "decision": "RETAIN",
+      "lifecycle": "SOURCE",
+      "payload": "Source bytes, license/NoAI review, external dependencies SHA, actor/family/split",
+      "channels": [
+        "source_identity"
+      ],
+      "rule": "Identity and rights; no neural target."
+    },
+    {
+      "id": "F01",
+      "decision": "EXTEND",
+      "lifecycle": "SOURCE",
+      "payload": "Native scene graph, exact local/global TRS, node and palette order, inverse bind; independently measured A19 landmarks/edge masks, anatomical frame",
+      "channels": [
+        "source_scene",
+        "anatomical_frame"
+      ],
+      "rule": "Original scene remains immutable; calibration fails closed."
+    },
+    {
+      "id": "F02",
+      "decision": "EXTEND",
+      "lifecycle": "SOURCE",
+      "payload": "vertices [V,3], oriented faces [F,3], corner IDs [F,3], UV/material/corner attributes, raw component IDs [F], face+bary samples [M]/[M,3], sample mask [M]; optional independently qualified incidence representatives [V]",
+      "channels": [
+        "native_surface",
+        "incidence"
+      ],
+      "rule": "Raw render identity never welded; exact topology and physical incidence distinct."
+    },
+    {
+      "id": "F03",
+      "decision": "REDEFINE",
+      "lifecycle": "ON_DEMAND",
+      "payload": "Native triangle query XYZ [Q,3], UDF + valid [Q], normals + valid; conditional independently signed closed-shell SDF; optional [C,Q] component UDF teacher only for explicit legacy research objective",
+      "channels": [
+        "geometry_queries",
+        "component_udf_opt_in"
+      ],
+      "rule": "No mandatory dense per-component SDF/UDF. Open/nonmanifold/unreviewed sign UNKNOWN. Current component UDF cap C<=64 is not a source component cap."
+    },
+    {
+      "id": "F04",
+      "decision": "REPLACE",
+      "lifecycle": "SOURCE_AND_DERIVED",
+      "payload": "NativeMaterialSLRTargetsV1 role_ids [F], instance_ids [F], reviewed_pairs [P,2]; -1 unknown. anatomy, garment, equipment, hair_fur; optional independently reviewed removal instance",
+      "channels": [
+        "physical_slr",
+        "slr_removal"
+      ],
+      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role."
+    },
+    {
+      "id": "F05",
+      "decision": "REPLACE",
+      "lifecycle": "DERIVED",
+      "payload": "SingleReferenceSourceBatchV1 source_rgba/target_canonical_rgba [1,4,H,W], source_valid/target_valid [1,1,H,W]; NativeStageBBatchV1 canonical_front_rgb, canonical_rgb, six rgb/normal_encoded_rgb, alpha, valid, target_cameras; exact pose/camera/keep-set provenance",
+      "channels": [
+        "stage_a_pair",
+        "stage_b_bank"
+      ],
+      "rule": "Source render truth separate from generated views. One original observation at inference."
+    },
+    {
+      "id": "F06",
+      "decision": "RETAIN_CONDITIONAL",
+      "lifecycle": "ON_DEMAND",
+      "payload": "Same camera/pose native depth, alpha, normal, face+bary, complete ray offsets/hits, transmittance and pixel masks",
+      "channels": [
+        "ray_evidence"
+      ],
+      "rule": "Graphics/Proof and active raster losses only; no all-hit bank for every asset by default."
+    },
+    {
+      "id": "F07",
+      "decision": "EXTEND",
+      "lifecycle": "DERIVED",
+      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices",
+      "channels": [
+        "body_roles",
+        "reference_pose"
+      ],
+      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton."
+    },
+    {
+      "id": "F08",
+      "decision": "EXTEND",
+      "lifecycle": "SOURCE_AND_DERIVED",
+      "payload": "Exact parent forest and source AXIS event stream with neutral FSQ slots, frames, qualified DOF/absence, 11 AUX taxonomy incl WING, native joint categories/masks and semantic vertex labels/masks",
+      "channels": [
+        "native_axis",
+        "auxiliary_semantics"
+      ],
+      "rule": "No names-as-truth; source joint order preserved."
+    },
+    {
+      "id": "F09",
+      "decision": "RETAIN",
+      "lifecycle": "SOURCE",
+      "payload": "Exact native_skin [V,J], palette/order hashes, inverse bind; derived maximal unbranched chains, chain sums and part influence; no truncation",
+      "channels": [
+        "native_skin",
+        "chain_partition"
+      ],
+      "rule": "FSQ IDs are model-derived after frozen codec, not source labels."
+    },
+    {
+      "id": "F10",
+      "decision": "EXTEND",
+      "lifecycle": "SOURCE_AND_DERIVED",
+      "payload": "Authored source matrices [1,P,J,4,4], posed vertices [1,P,V,3], vertex_mask [1,P,V]; original-image observation matrices [J,4,4], posed_xyz [V,3], vertex_mask [V], joint_rotation_mask [J], root_translation_mask [J]; independently measured role/AUX intervention poses and masks",
+      "channels": [
+        "authored_pose",
+        "observation_pose",
+        "full_observation_support",
+        "role_aux_probes"
+      ],
+      "rule": "Separate reference, bind, observation, authored action and procedural augmentation. No inferred dynamics."
+    },
+    {
+      "id": "F11",
+      "decision": "REPLACE",
+      "lifecycle": "DERIVED",
+      "payload": "Native record cell/count/raw-to-flat and inverse, oriented face addresses, record/owner offsets, joint event order; NativeCanonicalRecordGeometryV1 and NativeCanonicalAXISPayloadV1 with adapter/control_xyz/anchor_local/constraint_parameters",
+      "channels": [
+        "native_record_addresses",
+        "canonical_axis"
+      ],
+      "rule": "Same actor only. Never source-to-generated M* mapping. Derive from admitted immutable source on exact policy."
+    },
+    {
+      "id": "F12",
+      "decision": "EXTEND",
+      "lifecycle": "SOURCE_AND_DERIVED",
+      "payload": "NativeMaterialAppearanceV1 face_ids [N], barycentric [N,3], rgba [N,4], mass [N], source_appearance_sha256; corner UV and source texture/material provenance",
+      "channels": [
+        "native_appearance"
+      ],
+      "rule": "Straight sRGB base color/effective source opacity separate from lit pixel/ray color."
+    },
+    {
+      "id": "F13",
+      "decision": "EXTEND",
+      "lifecycle": "SOURCE_AND_DERIVED",
+      "payload": "NativeControlRelationTargetsV1 bind_xyz, reference_rotation, known; native joint-local DOF/constraints/host-local anchors; directed socket face_targets [A,2], known [A,2]",
+      "channels": [
+        "native_control_relation",
+        "socket_faces"
+      ],
+      "rule": "Explicit NO_FACE only reviewed; parent is not a socket."
+    },
+    {
+      "id": "F14",
+      "decision": "EXTEND",
+      "lifecycle": "DERIVED",
+      "payload": "Independent mechanical PART membership, source category/role masks, component x part surface measure and optional region boxes for Gamma",
+      "channels": [
+        "mechanical_parts",
+        "regional_gamma"
+      ],
+      "rule": "No assumption that a component or SLR instance equals a part."
+    },
+    {
+      "id": "F15",
+      "decision": "RETAIN_CONDITIONAL",
+      "lifecycle": "ON_DEMAND",
+      "payload": "Qualified physical incidence/hem, pin_targets [A,V], known [A,V], native pin witness SHA and heldout host-only intervention SHA; clearance/contact/physics evidence on request",
+      "channels": [
+        "open_pin",
+        "physical_evidence"
+      ],
+      "rule": "Unknown is not pin negative; no physics truth from proximity or generated pixels."
+    },
+    {
+      "id": "F16",
+      "decision": "REDEFINE",
+      "lifecycle": "QUALIFICATION",
+      "payload": "Per-channel receipt status, coverage and stage prerequisites, manifest/bytes/source lineage, independent registry, model/checkpoint-derived receipt pins, real model preflight and held-out test",
+      "channels": [
+        "qualification"
+      ],
+      "rule": "Factory writer cannot issue qualification, training admission or ProductPASS."
+    }
+  ],
+  "native_objective_routes": [
+    {
+      "terms": [
+        "position",
+        "record_count",
+        "record_stop",
+        "record_within",
+        "record_cross"
+      ],
+      "channels": [
+        "native_surface",
+        "reference_pose",
+        "native_record_addresses"
+      ],
+      "condition": "REQUIRED"
+    },
+    {
+      "terms": [
+        "axis"
+      ],
+      "channels": [
+        "native_axis",
+        "canonical_axis",
+        "body_roles"
+      ],
+      "condition": "REQUIRED"
+    },
+    {
+      "terms": [
+        "skin",
+        "influence",
+        "chain",
+        "deformation",
+        "quantization"
+      ],
+      "channels": [
+        "native_surface",
+        "native_skin",
+        "native_axis",
+        "chain_partition",
+        "reference_pose"
+      ],
+      "condition": "REQUIRED"
+    },
+    {
+      "terms": [
+        "bind_position",
+        "bind_joint_position",
+        "bind_joint_basis",
+        "reference_cycle"
+      ],
+      "channels": [
+        "anatomical_frame",
+        "reference_pose",
+        "native_skin",
+        "canonical_axis"
+      ],
+      "condition": "REQUIRED"
+    },
+    {
+      "terms": [
+        "incidence_relation",
+        "seam_skin_contrast"
+      ],
+      "channels": [
+        "incidence",
+        "native_skin"
+      ],
+      "condition": "QUALIFIED_INCIDENCE_ONLY"
+    },
+    {
+      "terms": [
+        "native_semantic",
+        "aux_joint_owner",
+        "aux_part_category"
+      ],
+      "channels": [
+        "auxiliary_semantics",
+        "body_roles",
+        "mechanical_parts"
+      ],
+      "condition": "QUALIFIED_LABELS_ONLY"
+    },
+    {
+      "terms": [
+        "body_alignment"
+      ],
+      "channels": [
+        "body_roles"
+      ],
+      "condition": "QUALIFIED_BODY_ROLES_ONLY"
+    },
+    {
+      "terms": [
+        "component_part_attention",
+        "part_surface_support"
+      ],
+      "channels": [
+        "mechanical_parts",
+        "native_skin"
+      ],
+      "condition": "QUALIFIED_PART_AND_POSITIVE_SUPPORT_ONLY"
+    },
+    {
+      "terms": [
+        "authored_pose"
+      ],
+      "channels": [
+        "authored_pose"
+      ],
+      "condition": "QUALIFIED_AUTHORED_POSE_ONLY"
+    },
+    {
+      "terms": [
+        "native_material_appearance"
+      ],
+      "channels": [
+        "native_appearance"
+      ],
+      "condition": "QUALIFIED_APPEARANCE_ONLY"
+    },
+    {
+      "terms": [
+        "slr_role",
+        "slr_instance"
+      ],
+      "channels": [
+        "physical_slr"
+      ],
+      "condition": "CONFIGURED_SLR_POLICY_AND_QUALIFIED_LABELS"
+    },
+    {
+      "terms": [
+        "slr_subset"
+      ],
+      "channels": [
+        "slr_removal",
+        "native_appearance",
+        "reference_pose"
+      ],
+      "condition": "QUALIFIED_REMOVAL_AND_RENDER_BUDGET_ONLY"
+    },
+    {
+      "terms": [
+        "control_bind_position",
+        "control_reference_rotation"
+      ],
+      "channels": [
+        "native_control_relation"
+      ],
+      "condition": "QUALIFIED_CONTROL_ONLY"
+    },
+    {
+      "terms": [
+        "indexed_socket_face"
+      ],
+      "channels": [
+        "socket_faces"
+      ],
+      "condition": "QUALIFIED_DIRECTED_SOCKET_ONLY"
+    },
+    {
+      "terms": [
+        "indexed_open_pin"
+      ],
+      "channels": [
+        "socket_faces",
+        "open_pin",
+        "incidence"
+      ],
+      "condition": "QUALIFIED_PIN_AND_SOCKET_ONLY"
+    }
+  ],
+  "legacy_native_weight_fields": [
+    "edge",
+    "face"
+  ],
+  "profiles": [
+    {
+      "id": "STAGE_A",
+      "owner": "models/rss_vnext/realsas_single_reference_stage_a_v1.py",
+      "entry": "SingleReferenceSourceBatchV1",
+      "required": [
+        "source_identity",
+        "source_scene",
+        "reference_pose",
+        "stage_a_pair"
+      ],
+      "conditional": []
+    },
+    {
+      "id": "STAGE_B",
+      "owner": "models/rss_vnext/realsas_native_stage_b_trainer_v1.py",
+      "entry": "NativeStageBBatchV1",
+      "required": [
+        "source_identity",
+        "reference_pose",
+        "stage_b_bank"
+      ],
+      "conditional": []
+    },
+    {
+      "id": "NATIVE_MATERIAL_RECONSTRUCTION_V1",
+      "owner": "models/rss_vnext/native_material_training_v1.py",
+      "entry": "native_material_objective_v1",
+      "required": [
+        "source_identity",
+        "source_scene",
+        "anatomical_frame",
+        "native_surface",
+        "reference_pose",
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
+        "native_record_addresses",
+        "canonical_axis"
+      ],
+      "conditional": [
+        "QUALIFIED_INCIDENCE_ONLY",
+        "QUALIFIED_LABELS_ONLY",
+        "QUALIFIED_BODY_ROLES_ONLY",
+        "QUALIFIED_PART_AND_POSITIVE_SUPPORT_ONLY",
+        "QUALIFIED_AUTHORED_POSE_ONLY",
+        "QUALIFIED_APPEARANCE_ONLY",
+        "CONFIGURED_SLR_POLICY_AND_QUALIFIED_LABELS",
+        "QUALIFIED_REMOVAL_AND_RENDER_BUDGET_ONLY",
+        "QUALIFIED_CONTROL_ONLY",
+        "QUALIFIED_DIRECTED_SOCKET_ONLY",
+        "QUALIFIED_PIN_AND_SOCKET_ONLY"
+      ]
+    },
+    {
+      "id": "NATIVE_MATERIAL_STATIONARY_FSQ_V1",
+      "owner": "models/rss_vnext/native_material_training_v1.py",
+      "entry": "material_token_objective_v1",
+      "required": [
+        "source_identity",
+        "native_surface",
+        "native_skin",
+        "native_axis",
+        "native_record_addresses",
+        "reference_pose",
+        "canonical_axis"
+      ],
+      "conditional": [],
+      "derived_receipt": "material_stationary_fsq"
+    },
+    {
+      "id": "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
+      "owner": "models/rss_vnext/native_material_training_v1.py",
+      "entry": "material_flow_objective_v1",
+      "required": [
+        "source_identity",
+        "stage_a_pair",
+        "stage_b_bank",
+        "native_surface",
+        "native_skin",
+        "reference_pose",
+        "native_record_addresses",
+        "canonical_axis",
+        "anatomical_frame"
+      ],
+      "conditional": [],
+      "derived_receipt": "material_flow"
+    },
+    {
+      "id": "IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1",
+      "owner": "models/rss_vnext/material_observation_pose_v1.py",
+      "entry": "material_observation_pose_objective_v1",
+      "required": [
+        "source_identity",
+        "stage_a_pair",
+        "observation_pose",
+        "native_skin",
+        "reference_pose",
+        "canonical_axis"
+      ],
+      "conditional": [
+        "full_observation_support required for generated refinement"
+      ],
+      "derived_receipt": "native_observation_pose"
+    },
+    {
+      "id": "IMAGE_CONDITIONED_COUNTERFACTUAL_MATERIAL_EDIT_V1",
+      "owner": "models/rss_vnext/material_edit_training_v1.py",
+      "entry": "material_edit_training_objective_v1",
+      "required": [
+        "source_identity",
+        "stage_a_pair",
+        "stage_b_bank",
+        "native_surface",
+        "reference_pose",
+        "role_aux_probes",
+        "native_skin",
+        "canonical_axis"
+      ],
+      "conditional": [
+        "regional_gamma"
+      ],
+      "derived_receipt": "material_edit_training"
+    }
+  ],
+  "derived_model_evidence": [
+    "record_proposal",
+    "material_stationary_fsq",
+    "material_flow",
+    "native_observation_pose",
+    "generated_observation_pose",
+    "material_edit_training"
+  ],
+  "open_requirements": [
+    "Actual F00-F16 producer and binder mapping for each existing corpus scope",
+    "IRIS active training profile and query budget final choice; legacy component UDF opt-in not retired globally",
+    "Native source receipts external qualification; checkpoint-derived evidence independently regenerated",
+    "Factory profile is readiness inventory only, not an alternative trainer admission authority",
+    "Full native and generated actor test, compiler limits, graphics/motion/proof consumption and platform closure",
+    "Do not rebuild native source data solely for model schema migration; rederive affected stage receipts."
+  ]
+}

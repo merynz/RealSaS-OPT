@@ -469,7 +469,7 @@ class MaterialDomainV1(nn.Module):
             predicted_skin=None,predicted_pivots=None,parents=None,condition_memory=None,
             material_joint_order=None,delta_a=None,max_faces):
         """Shared decoder + pose bridge before ADD. Predicted mechanics inputs
-        must come from free-running AXIS/MIRA; those owners are not yet wired.
+        come from the shared generated AXIS/MIRA bootstrap on the new path.
         No external A coordinate override on this owner.
         """
         from dataclasses import replace
@@ -512,8 +512,8 @@ class MaterialDomainV1(nn.Module):
             evaluate=None,cost_weights=None):
         """Shared research execution for training and inference choice scoring.
 
-        A future qualified counterfactual evaluator must run actual AXIS/MIRA
-        per realized surface. This method cannot mint such qualification.
+        The model-level edit objective supplies the actual generated AXIS/MIRA
+        rerun. This lower-level research method cannot mint qualification.
         All candidate plans are proposed in actor-local addresses.
         """
         if self.record_edit_policy is None:

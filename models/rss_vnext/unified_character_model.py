@@ -1349,6 +1349,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         return material_flow_objective_v1(self,**kwargs)
 
     @torch.no_grad()
+    def evaluate_record_edit_alternatives_v1(self,state,proposal,bootstrap,choices,**kwargs):
+        """Research objective with a fresh actual mechanics rerun per edit."""
+        from .native_material_training_v1 import evaluate_record_edit_alternatives_v1
+        return evaluate_record_edit_alternatives_v1(self,state,proposal,bootstrap,choices,**kwargs)
+
     def propose_record_bind_mechanics_v1(self,state,proposal,**kwargs):
         """Explicit research bootstrap; no final mesh or product authority."""
         from .native_material_training_v1 import propose_record_bind_mechanics_v1

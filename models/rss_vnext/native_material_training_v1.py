@@ -969,7 +969,6 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
                           "big")%(2**63)
 
 
-@torch.no_grad()
 def run_generated_material_mechanics_v1(model,out,faces,*,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
@@ -994,13 +993,16 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:
         raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
-    events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
-        material_joint_addressing=True,
-        allowed_constraint_operators=tuple(executable_constraint_operators),
-        emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
-        body_role_count=roles if dynamic else 0,
-        dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
-        required_joint_count=out.articulation_h.shape[1])
+    # Discrete events are fixed in backward; continuous causal and skin replay
+    # below may retain gradients for research edit outcomes.
+    with torch.no_grad():
+        events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+            material_joint_addressing=True,
+            allowed_constraint_operators=tuple(executable_constraint_operators),
+            emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
+            body_role_count=roles if dynamic else 0,
+            dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
+            required_joint_count=out.articulation_h.shape[1])
     from .material_record_joint_order_v1 import emitted_articulation_rows_v1
     emitted_articulation=emitted_articulation_rows_v1(out.articulation_h,material_order)
     seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
@@ -1068,11 +1070,108 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
     matrices=domain.record_pose_bridge.matrices(m["emitted_articulation"],memory,m["joint_xyz"],m["parents"])
     posed,fused,read=domain.record_pose_bridge.transport(proposal,realized.xyz,realized.features,m["hard"][0],matrices)
     fans=material_corner_fans_v1(faces,len(realized.xyz))
-    return dict(latent=z,opened=opened,bind_view=out,bind_faces=faces,mechanics=m,
+    return dict(state=state,proposal_binding=proposal.binding_fields(),
+        latent=z,opened=opened,bind_view=out,bind_faces=faces,mechanics=m,
         condition_memory=memory,canonical_xyz=posed,canonical_skin_matrices=matrices,
         transported_features=fused,sparse_coverage=read.coverage,raw_corner_fans=fans.summary(),
         authority="UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP",
         compiler_admission=False,mesh_candidate=None)
+
+
+def reevaluate_record_edit_v1(model,bootstrap,surface,*,min_singular_value,
+        executable_constraint_operators=()):
+    """Two-pass predicted A->bind->A evaluation of one realized alternative.
+
+    Provisional A skin is freshly evaluated with the bootstrap's predicted
+    rig and FSQ codes, using posed joint pivots; it is a trial inverse seed,
+    not source skin or a qualified bind decoder. The second pass generates
+    actual AXIS events and MIRA weights again on the inferred bind surface.
+    A cycle residual is evidence, not a sufficient edit objective.
+    """
+    from .material_record_edit_v1 import MaterialEditSurfaceV1
+    from .material_record_edited_bind_v1 import edited_bind_vertices_v1,edited_canonical_cycle_v1
+    from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+    if (model.training or model.axis.training or model.mira.training
+            or type(surface) is not MaterialEditSurfaceV1
+            or not isinstance(bootstrap,Mapping)
+            or bootstrap.get("authority")!="UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP"):
+        raise ValueError("MATERIAL_EDIT_REEVALUATION_DOMAIN")
+    domain=model.tessa.material_domain
+    if domain.record_codec is None:
+        raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+    initial=bootstrap["mechanics"]
+    ah=bootstrap["bind_view"].articulation_h
+    memory=bootstrap["condition_memory"]
+    matrices=bootstrap["canonical_skin_matrices"]
+    faces=surface.retained_faces
+    h=surface.bank.features
+    a=surface.bank.xyz.to(h)
+    def check_geometry(x):
+        if (x.ndim!=2 or x.shape[-1]!=3 or not bool(torch.isfinite(x).all())
+                or bool((x.abs()>1.00001).any())
+                or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+                or faces.device!=x.device or not len(faces)
+                or bool(((faces<0)|(faces>=len(x))).any())):
+            raise ValueError("MATERIAL_EDIT_REEVALUATION_GEOMETRY_HOLD")
+        t=x.double()[faces]
+        if bool((torch.cross(t[:,1]-t[:,0],t[:,2]-t[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
+            raise ValueError("MATERIAL_EDIT_REEVALUATION_DEGENERATE_FACE_HOLD")
+    check_geometry(a)
+    a_view=domain.record_mechanics_view_v1(a[None],h[None],ah)
+    context,normals,_=_surface_context(model,a_view,faces)
+    # The same emitted joint order owns all four arrays. Do not reuse
+    # bootstrap per-vertex weights, even for retained proposal rows.
+    pivots_a=torch.einsum("jrc,jc->jr",matrices[:,:3,:3],initial["joint_xyz"].to(matrices))+matrices[:,:3,3]
+    skin_a=model.mira.decode_discrete_skin_v1(context,a[None],initial["joints"],
+        initial["code_ids"],vertex_normals=normals,
+        joint_group_ids=axis_joint_group_ids_v1(initial["seq"])[None],faces=faces,
+        joint_xyz=pivots_a.to(a)[None],
+        joint_parents=torch.tensor(initial["parents"],device=a.device,dtype=torch.long)[None])
+    bind=edited_bind_vertices_v1(surface,skin_a[0],matrices,
+        min_singular_value=min_singular_value).to(h)
+    check_geometry(bind)
+    out=domain.record_mechanics_view_v1(bind[None],h[None],ah)
+    fresh=run_generated_material_mechanics_v1(model,out,faces,
+        executable_constraint_operators=executable_constraint_operators)
+    new_matrices=domain.record_pose_bridge.matrices(fresh["emitted_articulation"],memory,
+        fresh["joint_xyz"],fresh["parents"])
+    mass=tessa_vertex_surface_mass_v1(a[None],faces)[0]
+    posed,cycle=edited_canonical_cycle_v1(bind,fresh["hard"][0],new_matrices,a,mass)
+    return dict(surface=surface,bind_view=out,faces=faces,provisional_a_skin=skin_a,
+        mechanics=fresh,canonical_xyz=posed,canonical_skin_matrices=new_matrices,
+        canonical_cycle_loss=cycle,authority="UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION",
+        compiler_admission=False)
+
+
+def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,*,
+        min_singular_value,max_choices,max_delta,max_faces,max_candidate_faces,
+        max_steps_per_owner,cost_fn,cost_weights,executable_constraint_operators=()):
+    """Actual mechanical rerun for each action; caller supplies qualified cost.
+
+    This is not an admitted training stage: behavior/control and independent
+    outcome qualification are still required. No fake outcome is substituted.
+    """
+    if (not isinstance(bootstrap,Mapping) or bootstrap.get("state") is not state
+            or bootstrap.get("proposal_binding")!=proposal.binding_fields()
+            or not callable(cost_fn)):
+        raise ValueError("MATERIAL_EDIT_BOOTSTRAP_BINDING_DRIFT")
+    domain=model.tessa.material_domain
+    h,_=domain.record_proposal_features_v1(state,proposal,model.iris)
+    initial=bootstrap["mechanics"]
+    outcomes=[]
+    def evaluate(surface):
+        outcome=reevaluate_record_edit_v1(model,bootstrap,surface,
+            min_singular_value=min_singular_value,
+            executable_constraint_operators=executable_constraint_operators)
+        outcomes.append(outcome)
+        return cost_fn(outcome)
+    decision=domain.record_edit_decision_v1(bootstrap["latent"],proposal,h,
+        bootstrap["condition_memory"],choices,max_choices=max_choices,max_delta=max_delta,
+        max_faces=max_faces,max_candidate_faces=max_candidate_faces,
+        max_steps_per_owner=max_steps_per_owner,predicted_skin=initial["hard"][0],
+        predicted_pivots=initial["joint_xyz"],parents=initial["parents"],
+        material_joint_order=initial["material_order"],evaluate=evaluate,cost_weights=cost_weights)
+    return decision,tuple(outcomes)
 
 
 @torch.no_grad()

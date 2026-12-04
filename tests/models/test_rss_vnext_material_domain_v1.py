@@ -1427,3 +1427,30 @@ def test_record_bind_mechanics_shared_actual_axis_mira_replay(monkeypatch):
     # Changing topology recomputes the actual surface conditioning.
     other=run_generated_material_mechanics_v1(net,out,w.faces[:1],executable_constraint_operators=())
     assert not torch.equal(r["components"],other["components"])
+
+    # Real hard MIRA seed on edited A addresses, followed by fresh actual
+    # causal replay and hard MIRA on reconstructed B. Controlled event
+    # fixture only; no free-generation claim.
+    from models.rss_vnext.material_record_condition_v1 import MaterialShapeProposalV1
+    from models.rss_vnext.material_record_edit_v1 import MaterialEditPlanV1,prepare_material_edit_v1
+    from models.rss_vnext.native_material_training_v1 import reevaluate_record_edit_v1
+    from models.rss_vnext.material_record_pose_v1 import bind_to_canonical_v1
+    memory=torch.randn(1,7,d.width)
+    matrices=d.record_pose_bridge.matrices(r["emitted_articulation"],memory,r["joint_xyz"],r["parents"])
+    a=bind_to_canonical_v1(x[0],r["hard"][0],matrices).detach()
+    # A synthetic predicted pose fixture, not a source->generated map.
+    proposal=MaterialShapeProposalV1("a"*64,"b"*40,"c"*64,"d"*64,2,
+        torch.tensor([[0,0,0]]),torch.zeros(1,32),a,w.faces,
+        torch.eye(4),torch.eye(4))
+    bootstrap=dict(authority="UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP",
+        mechanics=r,bind_view=out,condition_memory=memory,canonical_skin_matrices=matrices)
+    feature=h[0].detach().requires_grad_()
+    surface=prepare_material_edit_v1(proposal,feature,MaterialEditPlanV1(),
+        record_capacity=4,max_vertices=20,max_faces=20)
+    fresh=reevaluate_record_edit_v1(net,bootstrap,surface,min_singular_value=.01)
+    assert fresh["mechanics"] is not r
+    assert fresh["provisional_a_skin"].shape==r["hard"].shape
+    assert not fresh["compiler_admission"]
+    assert torch.isfinite(fresh["canonical_cycle_loss"])
+    grad=torch.autograd.grad(fresh["canonical_cycle_loss"],feature)[0]
+    assert torch.isfinite(grad).all()

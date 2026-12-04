@@ -138,16 +138,11 @@ def _require_rigid_pose(m,pivots,parents,*,tolerance=2e-5):
     return r,posed-x
 
 
-def native_observation_pose_terms_v1(*,prediction,student_bind,targets,witness,
-        native_skin,canonical,native_bind_joints,parents):
-    """Source-qualified caller only. Compare same native addresses, never M*.
-
-    The pose head sees no source observation matrices, target mask or posed
-    vertex data. Source FK and independent LBS replay must agree BEFORE loss.
-    Translation and rotation use distinct reviewed masks; unknown stays absent.
-    """
+def _native_observation_source_values_v1(*,targets,witness,native_skin,canonical,
+        native_bind_joints,parents):
+    """Shared source numeric replay; registry qualification belongs to caller."""
     from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
-    if type(targets) is not NativeObservationPoseTargetsV1 or type(prediction) is not MaterialObservationPoseV1:
+    if type(targets) is not NativeObservationPoseTargetsV1:
         raise ValueError("MATERIAL_OBSERVATION_TARGET_TYPE")
     n,j=len(witness.vertices),native_skin.shape[-1]
     t=targets
@@ -177,6 +172,19 @@ def native_observation_pose_terms_v1(*,prediction,student_bind,targets,witness,
             raise ValueError("MATERIAL_OBSERVATION_SOURCE_AREA_HOLD")
         mass=mass/mass.sum()
         local_target=_local_rotations(source_r,parents)
+    return source_y,mass,local_target,source_delta
+
+
+def native_observation_pose_terms_v1(*,prediction,student_bind,targets,witness,
+        native_skin,canonical,native_bind_joints,parents):
+    """Same-actor native-address warmup; no generated-to-native matching."""
+    if type(prediction) is not MaterialObservationPoseV1:
+        raise ValueError("MATERIAL_OBSERVATION_TARGET_TYPE")
+    source_y,mass,local_target,source_delta=_native_observation_source_values_v1(
+        targets=targets,witness=witness,native_skin=native_skin,canonical=canonical,
+        native_bind_joints=native_bind_joints,parents=parents)
+    n,j=len(witness.vertices),native_skin.shape[-1]
+    t=targets
     if prediction.xyz.shape!=(n,3) or student_bind.joint_xyz.shape!=(j,3):
         raise ValueError("MATERIAL_OBSERVATION_STUDENT_ADDRESS_DRIFT")
     pred_r,pred_delta=_require_rigid_pose(prediction.matrices,student_bind.joint_xyz,parents)
@@ -243,8 +251,11 @@ def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,
 
 
 def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manifest,registry,
-        canonical,canonical_axis,observation_grid_target,proposal,targets,weights=None):
-    """Native-address pose warmup after stationary codec and flow training.
+        canonical,canonical_axis,observation_grid_target,proposal,targets,weights=None,
+        generated_policy=None):
+    """Native-address warmup or explicitly qualified free-generated refinement.
+
+    With no generated policy this is the native-address warmup.
 
     Does NOT establish free-generated pose quality. The exact same pose bridge
     is used in inference, with its emitted articulation instead of native rows.
@@ -265,6 +276,11 @@ def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manife
     row=registry.get(teacher.source_qualification_key+":native_observation_pose")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_OBSERVATION_POSE_RECEIPT_HOLD")
+    if generated_policy is not None:
+        return _generated_observation_pose_objective_v1(model,teacher=teacher,state=state,
+            sequence=sequence,manifest=manifest,registry=registry,canonical=canonical,
+            proposal=proposal,targets=targets,native_fields=expected,
+            policy=generated_policy,weights=weights)
     with torch.no_grad():
         replay=_stationary_material_replay_v1(model,teacher=teacher,sequence=sequence,
             manifest=manifest,registry=registry,canonical=canonical,canonical_axis=canonical_axis)
@@ -278,13 +294,171 @@ def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manife
     terms=native_observation_pose_terms_v1(prediction=pred,student_bind=replay["bind"],
         targets=targets,witness=w,native_skin=teacher.native_skin,canonical=canonical,
         native_bind_joints=native_joints,parents=replay["parents"])
-    if weights is None:
-        weights={k:1. for k in terms}  # diagnostic baseline, not tuned
-    if (not isinstance(weights,Mapping) or set(weights)!=set(terms)
-            or any(type(v) not in (int,float) or not isfinite(v) or v<=0 for v in weights.values())):
-        raise ValueError("MATERIAL_OBSERVATION_POSE_WEIGHTS")
-    weighted={k:(v,float(weights[k])) for k,v in terms.items()}
+    weighted=_observation_weighted_terms_v1(terms,weights)
     return dict(loss=sum(v*w for v,w in weighted.values()),terms=terms,weighted_terms=weighted,
         observation_pose=pred,native_free_record_topology_verified=True,
         authority="NATIVE_ADDRESSED_OBSERVATION_POSE_WARMUP_NOT_FREE_GENERATED_POSE",
         source_fsq_payload_teacher_forced=True,training_admission=False)
+
+
+def _observation_weighted_terms_v1(terms,weights):
+    from collections.abc import Mapping
+    from math import isfinite
+    if weights is None:
+        weights={k:1. for k in terms}  # baseline only
+    if (not isinstance(weights,Mapping) or set(weights)!=set(terms)
+            or any(type(v) not in (int,float) or not isfinite(v) or v<=0 for v in weights.values())):
+        raise ValueError("MATERIAL_OBSERVATION_POSE_WEIGHTS")
+    return {k:(v,float(weights[k])) for k,v in terms.items()}
+
+
+@dataclass(frozen=True)
+class GeneratedObservationPosePolicyV1:
+    """Explicit bounded trial. No native counts, mesh, skin or joint inputs."""
+    seed: int
+    steps: int
+    max_faces: int
+    max_steps_per_owner: int
+    max_candidate_slots: int
+    max_samples: int
+    bandwidths: tuple[float,...]
+    reference_cycle_limit: float
+    rigid_local_offset_limit: float
+    generation_chunk: int = 512
+    trace_chunk: int = 256
+    executable_constraint_operators: tuple[str,...] = ()
+
+    def binding_fields(self):
+        from math import isfinite
+        from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
+        if (type(self.seed) is not int or not 0<=self.seed<2**63
+                or type(self.steps) is not int or not 1<=self.steps<=256
+                or any(type(x) is not int or x<1 for x in (
+                    self.max_faces,self.max_steps_per_owner,self.max_candidate_slots))
+                or type(self.max_samples) is not int or not 3<=self.max_samples<=8192
+                or any(type(x) is not int or not 1<=x<=1024 for x in (
+                    self.generation_chunk,self.trace_chunk))
+                or type(self.bandwidths) is not tuple or not 1<=len(self.bandwidths)<=16
+                or any(type(x) not in (int,float) or not isfinite(x) or x<=0 for x in self.bandwidths)
+                or any(type(x) not in (int,float) or not isfinite(x) or x<0 for x in (
+                    self.reference_cycle_limit,self.rigid_local_offset_limit))
+                or type(self.executable_constraint_operators) is not tuple
+                or len(set(self.executable_constraint_operators))!=len(self.executable_constraint_operators)
+                or any(x not in RIG_CONSTRAINT_OPERATOR_IDS_V1 for x in self.executable_constraint_operators)):
+            raise ValueError("MATERIAL_GENERATED_OBSERVATION_POLICY")
+        return dict(seed=self.seed,steps=self.steps,max_faces=self.max_faces,
+            max_steps_per_owner=self.max_steps_per_owner,max_candidate_slots=self.max_candidate_slots,
+            max_samples=self.max_samples,bandwidths=list(self.bandwidths),
+            reference_cycle_limit=self.reference_cycle_limit,
+            rigid_local_offset_limit=self.rigid_local_offset_limit,
+            generation_chunk=self.generation_chunk,trace_chunk=self.trace_chunk,
+            executable_constraint_operators=list(self.executable_constraint_operators),
+            surface_measure_policy="REFERENCE_TRACE_AND_POSED_AREA_QUADRATURE_MMD_V1")
+
+    def bootstrap(self,model,state,proposal):
+        self.binding_fields()
+        # Never permit external callers to inject an outcome or source counts.
+        generator=torch.Generator(device=state.scene_triplanes.device).manual_seed(self.seed)
+        return model.propose_record_bind_mechanics_v1(state,proposal,steps=self.steps,
+            max_faces=self.max_faces,max_steps_per_owner=self.max_steps_per_owner,
+            max_candidate_slots=self.max_candidate_slots,chunk=self.generation_chunk,
+            generator=generator,executable_constraint_operators=self.executable_constraint_operators,
+            canonical_limits=dict(reference_cycle=self.reference_cycle_limit,
+                rigid_local_offset=self.rigid_local_offset_limit))
+
+
+def generated_observation_pose_fields_v1(native_fields,policy):
+    """Distinct external qualification for global, unpaired surface comparison.
+
+    Native position masks alone are insufficient to qualify this loss.
+    The registry producer must establish full common-frame surface support.
+    """
+    from .training_engine import content_fields_sha256
+    if (type(policy) is not GeneratedObservationPosePolicyV1
+            or native_fields.get("schema")!="RSSvNext.NativeObservationPoseTeacher.v1"):
+        raise ValueError("MATERIAL_GENERATED_OBSERVATION_RECEIPT_DOMAIN")
+    return dict(schema="RSSvNext.GeneratedObservationPoseTeacher.v1",
+        dataset_manifest_sha256=native_fields["dataset_manifest_sha256"],
+        source_qualification_key=native_fields["source_qualification_key"],
+        native_observation_receipt_sha256=content_fields_sha256(native_fields),
+        generated_observation_policy_sha256=content_fields_sha256(policy.binding_fields()),
+        full_reference_and_observation_surface_independently_qualified=True,
+        absolute_anatomical_frame_surface_positions_qualified=True,
+        no_native_to_generated_address_correspondence=True,
+        source_pose_target_loss_only=True)
+
+
+def generated_observation_surface_terms_v1(*,native_reference,native_posed,native_faces,
+        generated_reference,generated_posed,generated_faces,max_samples,bandwidths,chunk):
+    """Compare independently indexed surfaces, not matched vertices or joints.
+
+    Trace joint distribution couples each actor's own reference location and
+    observation displacement. Posed measure compares geometry after action.
+    Detached area quadrature masses are sampling weights, not learned labels;
+    separate differentiable total posed area residual measures collapse.
+    """
+    from .material_record_behavior_v1 import surface_trace_v1,trace_mmd_v1
+    if any(t.requires_grad for t in (native_reference,native_posed,generated_reference)):
+        raise ValueError("MATERIAL_GENERATED_OBSERVATION_FROZEN_REFERENCE_REQUIRED")
+    with torch.no_grad():
+        source_trace=surface_trace_v1(native_reference,native_faces,native_posed[None],
+            max_samples=max_samples)
+        source_posed=surface_trace_v1(native_posed,native_faces,native_posed[None],
+            max_samples=max_samples)
+    student_trace=surface_trace_v1(generated_reference,generated_faces,generated_posed[None],
+        max_samples=max_samples)
+    student_posed=surface_trace_v1(generated_posed,generated_faces,generated_posed[None],
+        max_samples=max_samples)
+    terms=dict(
+        observation_surface_trace=trace_mmd_v1(student_trace,source_trace,
+            bandwidths=bandwidths,chunk=chunk),
+        observation_posed_surface=trace_mmd_v1(student_posed,source_posed,
+            bandwidths=bandwidths,chunk=chunk,geometry_only=True),
+        observation_posed_area=((student_posed.area-source_posed.area)/source_posed.area).square())
+    if any(not bool(torch.isfinite(v)) for v in terms.values()):
+        raise ValueError("MATERIAL_GENERATED_OBSERVATION_LOSS_NONFINITE")
+    return terms
+
+
+def _generated_observation_pose_objective_v1(model,*,teacher,state,sequence,manifest,registry,
+        canonical,proposal,targets,native_fields,policy,weights):
+    from collections.abc import Mapping
+    from .humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
+    expected=generated_observation_pose_fields_v1(native_fields,policy)
+    row=registry.get(teacher.source_qualification_key+":generated_observation_pose")
+    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+        raise ValueError("MATERIAL_GENERATED_OBSERVATION_RECEIPT_HOLD")
+    if targets.vertex_mask.dtype!=torch.bool or not bool(targets.vertex_mask.all()):
+        raise ValueError("MATERIAL_GENERATED_OBSERVATION_PARTIAL_SURFACE_HOLD")
+    w=teacher.source_face_witness
+    auth=dict(manifest=manifest,source_key=teacher.source_qualification_key,registry=registry)
+    # Source truth is validated separately; never sent to bootstrap or bridge.
+    with torch.no_grad():
+        source_reference,_,_=canonical.admit(w,teacher.native_skin,**auth)
+        _,native_joints,_=canonical.bind_evaluation(w,teacher.native_skin,**auth)
+        _,source_parents=axis_joint_rest_from_sequence_v1(sequence,model.axis.config)
+        source_posed,_,_,_=_native_observation_source_values_v1(targets=targets,
+            witness=w,native_skin=teacher.native_skin,canonical=canonical,
+            native_bind_joints=native_joints,parents=source_parents)
+        candidate=policy.bootstrap(model,state,proposal)
+    if (candidate.get("authority")!="UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP"
+            or candidate.get("compiler_admission") is not False):
+        raise ValueError("MATERIAL_GENERATED_OBSERVATION_BOOTSTRAP_DOMAIN")
+    prediction=predict_v8_observation_pose_v1(model,candidate,
+        condition_memory=candidate["condition_memory"])
+    # Same exact runtime FK/LBS and content-addressed material rows.
+    posed=replay_v8_observation_pose_v1(candidate,prediction,candidate["mechanics"]["hard"][0])
+    terms=generated_observation_surface_terms_v1(native_reference=source_reference,
+        native_posed=source_posed,native_faces=w.faces,
+        generated_reference=candidate["canonical_xyz"],generated_posed=posed,
+        generated_faces=candidate["bind_faces"],max_samples=policy.max_samples,
+        bandwidths=policy.bandwidths,chunk=policy.trace_chunk)
+    weighted=_observation_weighted_terms_v1(terms,weights)
+    return dict(loss=sum(v*a for v,a in weighted.values()),terms=terms,weighted_terms=weighted,
+        observation_pose=prediction,
+        authority="FREE_GENERATED_OBSERVATION_POSE_SURFACE_REFINEMENT_NOT_PRODUCT_PROOF",
+        source_fsq_payload_teacher_forced=False,native_to_generated_correspondence=False,
+        source_vertex_count=len(w.vertices),generated_vertex_count=len(posed),
+        source_joint_count=teacher.native_skin.shape[-1],
+        generated_joint_count=len(candidate["bind_relation"].joint_xyz),
+        training_admission=False)

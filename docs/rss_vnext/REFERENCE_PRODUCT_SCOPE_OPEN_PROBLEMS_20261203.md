@@ -1,3 +1,5 @@
+> **2026-12-04 owner decision:** [Final development target](RSS_VNEXT_FINAL_DEVELOPMENT_TARGET_20261204.md) now selects the direction. Prior entries below remain historical evidence and open implementation issues; resolve them against the selected four-reference synthesis, adaptive local codec and proposal-edit/behavioral learning. Do not read historical alternatives as active architecture decisions or freeze Factory before the selected model and its teacher extraction are verified.
+
 # Reference integration: product scope differences and open problems
 
 Date: 2026-12-03. Authority: user-approved single original image input. This is an open problem register, not a new model architecture, research branch, Factory freeze or admission receipt.

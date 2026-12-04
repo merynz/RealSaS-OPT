@@ -30,6 +30,7 @@
     "models/rss_vnext/student_layered_raster_v1.py"
   ],
   "separation_principles": [
+    "R16f.6d native indexed open-pin supervision uses existing pin head parameters and exact raw native vertex/anchor order, independent native pin and heldout host intervention receipt, independently qualified socket direction and physical incidence hem. No M* nearest transport or seam-as-hem label. Optional masks, no fabricated absence. Native-stage optimizer and frozen target digest include pin head; generated/edited scores remain unqualified; receipt/activation migration OPEN. Baseline loss weight 1, not calibrated.",
     "R16f.6c V8 socket execution pin covers model logits, event order, pair selection, reference anchor replay and exact reference geometry/skin. Independent observation execution registry must bind it; after canonical bind/rig/skin admission a distinct V8 hypothesis receipt is replayed by existing Compiler candidate court. Rigid/articulated candidate program uses existing explicit mode selection and runtime checks. No source-contact registry, no learned orientation, no native pin truth or new teacher freeze. OPEN candidate pin head/receipt and CAS trusted context.",
     "R16f.6a canonical runtime writer ownership counts all positive hard skin irrespective of XPBD proxy threshold. Explicit V8 indexed selections joined to existing canonical mechanics/XPBD domains and existing sequential solver, exact address/support checks. No contact or source physics authority.",
     "R16f.5b explicit observation-pose hypothesis reuses pose bridge and exact indexed LBS, no canonical A-pose comparison for admission. Conditional bind mesh/rig/skin worker requires external independent full-model and source-pose review receipt, existing static/rig/skin mint and audited support/correction; CAS and training OPEN.",
@@ -1161,7 +1162,7 @@
     {
       "module": "open_pin_vertex",
       "output": "Source-neutral OPEN M* boundary pin support logits per causal AXIS socket anchor",
-      "losses": "product_open_pin_vertex_loss (opt-in, native OPEN hem + host intervention source only)",
+      "losses": "product_open_pin_vertex_loss (legacy opt-in); indexed_open_pin (V8 native exact material vertex, optional independent OPEN hem + host intervention)",
       "state": "DIRECT_SOURCE_QUALIFIED_SEEDED_LOSS_OPTIONAL",
       "connection": "Exact one-H(x)/one-TESSA-M*/AXIS control input; mask non-boundary vertices, trained only on independently source-addressed pins, no inferred XPBD/material/attachment authority; default OFF until licensed native pin corpus and held-out interventions"
     },

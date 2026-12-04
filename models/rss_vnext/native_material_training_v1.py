@@ -477,6 +477,7 @@ class NativeMaterialWeightsV1:
     slr_instance:float=1.
     slr_subset:float=1.
     indexed_socket_face:float=1.
+    indexed_open_pin:float=1.
     control_bind_position:float=5.
     control_reference_rotation:float=1.
 
@@ -503,7 +504,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
-        indexed_socket_targets=None,control_relation_targets=None):
+        indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -611,6 +612,12 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         from .material_indexed_socket_v1 import native_indexed_socket_loss_v1
         terms["indexed_socket_face"]=native_indexed_socket_loss_v1(model,out,w,source_sequence,
             sequence,control,canonical,indexed_socket_targets,**authority)
+    if indexed_open_pin_targets is not None:
+        if canonical is None or indexed_socket_targets is None:
+            raise ValueError("MATERIAL_PIN_CANONICAL_NATIVE_SOCKET_REQUIRED")
+        from .material_indexed_socket_v1 import native_indexed_open_pin_loss_v1
+        terms["indexed_open_pin"]=native_indexed_open_pin_loss_v1(model,out,w,source_sequence,
+            sequence,control,canonical,indexed_open_pin_targets,indexed_socket_targets,**authority)
     component_part_status="NO_QUALIFIED_PART_OR_COMPONENT_BANK"
     if grounding:
         from .axis_component_part_attention_v1 import qualified_axis_component_part_attention_loss_v1
@@ -739,7 +746,7 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
            "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
            "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.")
     if getattr(model.tessa.material_domain,"record_bind_relation",None) is not None:
-        names+=("anchor_face_correspondence.",)
+        names+=("anchor_face_correspondence.","open_pin_vertex.")
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
@@ -1085,6 +1092,7 @@ def configure_material_stage_v1(model,stage):
         domain.flow.eval();domain.flow.requires_grad_(False)
         if getattr(domain,"record_bind_relation",None) is not None:
             model.anchor_face_correspondence.train();model.anchor_face_correspondence.requires_grad_(True)
+            model.open_pin_vertex.train();model.open_pin_vertex.requires_grad_(True)
         if domain.record_codec is not None:
             for m in (domain.encode_blocks,domain.decode_blocks,domain.surface_code,
                       domain.surface_decode,domain.xyz_delta,domain.edge_head,domain.face_head,
@@ -1111,7 +1119,7 @@ class NativeMaterialTrainerV1:
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
                           "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
                           "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.",
-                          "anchor_face_correspondence."),
+                          "anchor_face_correspondence.","open_pin_vertex."),
         }[stage]
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
@@ -1247,17 +1255,32 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
         raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
     socket_prediction=None
+    open_pin_prediction=None
+    open_pin_status="NOT_CANONICAL_INDEXED_ROUTE"
     control_relation=None
     if canonical_adapter is not None:
         control_relation=model.tessa.material_domain.record_control_relation(
             seq,control,canonical_adapter,model.axis.config)
-        from .material_indexed_socket_v1 import indexed_socket_readout_v1
+        from .material_indexed_socket_v1 import indexed_socket_readout_v1,indexed_open_pin_readout_v1
         from .attachment_face_correspondence_v1 import propose_socket_face_pairs_v1
+        open_pin_status="ABSTAIN_NO_SOCKET_ANCHOR"
         if model.anchor_face_correspondence._socket_anchor_positions(seq)[0]:
             raw_socket=indexed_socket_readout_v1(model,out,faces,seq,control)
             socket_prediction=dict(readout=raw_socket,pairs=propose_socket_face_pairs_v1(raw_socket),
                 authority="UNQUALIFIED_INDEXED_REFERENCE_SOCKET_HYPOTHESES")
+            try:
+                open_pin_prediction=indexed_open_pin_readout_v1(model,out,faces,seq,control)
+                open_pin_status="UNQUALIFIED_INDEXED_OPEN_PIN_HYPOTHESES"
+            except ValueError as exc:
+                # Only typed topology/resource ineligibility may abstain;
+                # bugs, wrong shape and nonfinite learned values remain errors.
+                if str(exc) not in ("MATERIAL_PIN_INDEX_BUDGET_HOLD",
+                        "RSS_VNEXT_NATIVE_OPEN_NONMANIFOLD_EDGE",
+                        "RSS_VNEXT_NATIVE_OPEN_DUPLICATE_TRIANGLE"):
+                    raise
+                open_pin_status="HOLD:"+str(exc)
     return dict(semantic_context=semantic_context,alignment=alignment,memory=memory,
+        open_pin_prediction=open_pin_prediction,open_pin_status=open_pin_status,
         socket_prediction=socket_prediction,control_relation=control_relation,
         constraint_grammar_status="VALIDATED_EXECUTABLE_OPERATOR_GRAMMAR_NOT_GLOBAL_FEASIBILITY",
         events=events,material_order=material_order,emitted_articulation=emitted_articulation,

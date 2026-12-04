@@ -313,7 +313,7 @@ def _skin(model,out,faces,sequence,control,*,emitted=False):
     return skin,dense,normal,ids,context,joints,valid
 
 
-def material_predicted_pivots_v1(sequence,config,coord_logits):
+def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapter=None):
     """Same hard bin decode as emitted AXIS, with pre-JOINT STE backward.
 
     Native joint order and parent graph are the AE training addresses.
@@ -334,7 +334,16 @@ def material_predicted_pivots_v1(sequence,config,coord_logits):
     grid=config.coord_min+torch.arange(config.coord_bins,device=logits.device,
         dtype=torch.float32)/(config.coord_bins-1)*(config.coord_max-config.coord_min)
     soft=(logits.softmax(-1)*grid).sum(-1)
-    return hard+(soft-soft.detach()),parents
+    decoded=hard+(soft-soft.detach())
+    if canonical_adapter is not None:
+        from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+        if not isinstance(canonical_adapter,CanonicalGridAdapterV1):
+            raise ValueError("MATERIAL_CANONICAL_AXIS_ADAPTER_REQUIRED")
+        if bool((hard.abs()>1+1e-9).any()):
+            raise ValueError("MATERIAL_CANONICAL_AXIS_GRID_SUPPORT_HOLD")
+        # Preserve STE through the same affine inverse used by hard replay.
+        decoded=canonical_adapter.to_anatomical(decoded).float()
+    return decoded,parents
 
 
 def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents):

@@ -186,3 +186,44 @@ def native_reference_replay_v1(bind_xyz: Tensor, weights: Tensor,
         raise ValueError("CANONICAL_SOURCE_MATRIX_DOMAIN")
     matrices = posed_global.double() @ inverse_bind.double()
     return frame.to_anatomical(bind_to_canonical_v1(bind_xyz.double(), weights.double(), matrices))
+
+
+@dataclass(frozen=True)
+class ReferenceBindRealizationV1:
+    bind_xyz: Tensor
+    replay_xyz: Tensor
+    residual: Tensor
+    realization: str
+
+
+def realize_reference_bind_v1(reference_xyz: Tensor, weights: Tensor, reference_matrices: Tensor,
+                              *, min_singular_value: float, max_residual: float,
+                              bind_candidate: Tensor | None = None, chunk: int = 2048):
+    """One actor's indexed generated bind realization in anatomical coordinates.
+
+    All matrices and skin belong to this candidate, not a donor/native mesh.
+    An explicit proposed bind need not be uniquely invertible; it must replay.
+    Without that proposal, use only the well-conditioned blended inverse.
+    A successful reference cycle alone does not establish motion quality.
+    """
+    import math
+    _skin_domain(reference_xyz, weights, reference_matrices)
+    if (type(max_residual) not in (int,float) or not math.isfinite(max_residual)
+            or max_residual < 0 or type(min_singular_value) not in (int,float)
+            or not 0 < min_singular_value <= 1 or type(chunk) is not int or chunk < 1):
+        raise ValueError("MATERIAL_REFERENCE_BIND_POLICY")
+    if bind_candidate is None:
+        b = canonical_to_bind_v1(reference_xyz, weights, reference_matrices,
+                                 min_singular_value=min_singular_value, chunk=chunk)
+        mode = "CONDITIONED_BLEND_INVERSE"
+    else:
+        if bind_candidate.shape != reference_xyz.shape or bind_candidate.device != reference_xyz.device:
+            raise ValueError("MATERIAL_REFERENCE_BIND_CANDIDATE_DOMAIN")
+        _skin_domain(bind_candidate, weights, reference_matrices)
+        b = bind_candidate
+        mode = "EXPLICIT_INDEXED_BIND"
+    replay = bind_to_canonical_v1(b, weights, reference_matrices)
+    residual = (replay.double() - reference_xyz.double()).norm(dim=-1)
+    if not bool((residual <= max_residual).all()):
+        raise ValueError("MATERIAL_REFERENCE_BIND_REPLAY_HOLD")
+    return ReferenceBindRealizationV1(b, replay, residual, mode)

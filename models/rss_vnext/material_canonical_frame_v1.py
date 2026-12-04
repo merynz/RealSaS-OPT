@@ -115,6 +115,22 @@ class AnatomicalFrameV1:
     def to_source(self, y: Tensor) -> Tensor:
         return (_points(y) * self.scale) @ self.rotation.T + self.origin
 
+    def source_skin_to_anatomical(self, matrices: Tensor) -> Tensor:
+        """Conjugate a world-space affine skin action by N, not just its translation.
+        Supports arbitrary leading pose/joint axes. Local bone-space inverse
+        binds alone are NOT world-space skin actions.
+        """
+        m = _finite(matrices)
+        if (m.ndim < 2 or m.shape[-2:] != (4, 4) or m.device != self.origin.device
+                or not torch.equal(m[..., 3, :], m.new_tensor([0, 0, 0, 1]).expand_as(m[..., 3, :]))):
+            raise ValueError("CANONICAL_SKIN_ACTION_DOMAIN")
+        r, o, s = self.rotation, self.origin, self.scale
+        a, t = m[..., :3, :3], m[..., :3, 3]
+        linear = r.T @ a @ r
+        translation = ((a @ o + t - o) @ r) / s
+        upper = torch.cat((linear, translation[..., None]), dim=-1)
+        return torch.cat((upper, m[..., 3:4, :]), dim=-2)
+
     def source_camera_to_anatomical(self, r: Tensor, t: Tensor):
         """World-to-camera; camera coordinates divided by the same scale."""
         r = _rotation(r)
@@ -234,3 +250,34 @@ def reference_direction_residual_v1(profile: CanonicalProfileV1, realized: Tenso
     err = ((d / dn.clamp_min(1e-12)[:, None]
             - u / un.clamp_min(1e-12)[:, None]) ** 2).sum(-1)
     return torch.where(mask, err, torch.zeros_like(err)), mask
+
+
+def canonical_axis_bins_v1(y: Tensor, adapter: CanonicalGridAdapterV1, *,
+                           coord_min: float, coord_max: float, coord_bins: int) -> Tensor:
+    """Quantize anatomical points through the one actor checkpoint adapter.
+    No native extent inference, clipping or per-part reframe.
+    """
+    if (not isinstance(adapter, CanonicalGridAdapterV1)
+            or type(coord_bins) is not int or coord_bins < 2
+            or not math.isfinite(coord_min) or not math.isfinite(coord_max)
+            or coord_min >= coord_max):
+        raise ValueError("CANONICAL_AXIS_BIN_POLICY")
+    g = adapter.require_support(y)
+    if bool(((g < coord_min) | (g > coord_max)).any()):
+        raise ValueError("CANONICAL_AXIS_BIN_SUPPORT_HOLD")
+    return ((g - coord_min) / (coord_max - coord_min) * (coord_bins - 1)).round().long()
+
+
+def canonical_axis_unbins_v1(indices: Tensor, adapter: CanonicalGridAdapterV1, *,
+                             coord_min: float, coord_max: float, coord_bins: int) -> Tensor:
+    if (not isinstance(adapter, CanonicalGridAdapterV1)
+            or type(coord_bins) is not int or coord_bins < 2
+            or not math.isfinite(coord_min) or not math.isfinite(coord_max)
+            or coord_min >= coord_max or indices.dtype != torch.long
+            or indices.ndim < 1 or indices.shape[-1] != 3
+            or bool(((indices < 0) | (indices >= coord_bins)).any())):
+        raise ValueError("CANONICAL_AXIS_BIN_DOMAIN")
+    g = coord_min + indices.double() / (coord_bins - 1) * (coord_max - coord_min)
+    if bool((g.abs() > 1 + 1e-9).any()):
+        raise ValueError("CANONICAL_AXIS_GRID_SUPPORT_HOLD")
+    return adapter.to_anatomical(g)

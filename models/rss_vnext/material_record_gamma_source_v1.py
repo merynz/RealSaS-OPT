@@ -8,7 +8,7 @@ from .material_record_gamma_v1 import local_gamma_v1,compare_local_gamma_v1,part
 
 
 def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,source_joint_categories,
-        boxes,min_area,manifest,registry,face_chunk=512):
+        boxes,min_area,manifest,registry,face_chunk=512,canonical=None):
     """Source layer IDs independently mapped to exact existing role schema.
 
     -1 = unknown, K = independently reviewed non-AUX residual joint.
@@ -55,17 +55,38 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
         native_part_category_and_other_ownership_qualified=True,
         common_region_support_qualified=True,same_actor_observation_qualified=True,
         rights_source_qualified=True,source_teacher_is_loss_only=True)
-    row=registry.get(teacher.source_qualification_key+":record_regional_gamma")
+    key=teacher.source_qualification_key+":record_regional_gamma"
+    reference=w.vertices
+    measure=w.vertices
+    if canonical is not None:
+        from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+        from .training_engine import content_fields_sha256
+        if (not isinstance(canonical,NativeCanonicalRecordGeometryV1)
+                or canonical.native_joint_order_sha256!=teacher.native_skin_joint_order_sha256):
+            raise ValueError("MATERIAL_GAMMA_CANONICAL_AUTHORITY")
+        authority=dict(manifest=manifest,source_key=teacher.source_qualification_key,registry=registry)
+        reference,_,_=canonical.admit(w,teacher.native_skin,**authority)
+        measure=canonical.frame.to_anatomical(w.vertices)
+        fields.pop("common_bind_frame_qualified")
+        fields.update(schema="RSSvNext.QualifiedAnatomicalRegionalGamma.v1",
+            canonical_geometry_sha256=content_fields_sha256(canonical.receipt_fields(w,teacher.native_skin,
+                manifest=manifest,source_key=teacher.source_qualification_key)),
+            common_anatomical_reference_regions_qualified=True,
+            measure_policy="SAME_INDEX_ANATOMICAL_BIND_AREA_V1")
+        key+=":anatomical_reference"
+    row=registry.get(key)
     if (fields["axis_teacher_sequence_sha256"]!=teacher.axis_teacher_sequence_sha256
             or not isinstance(row,Mapping) or any(row.get(a)!=b for a,b in fields.items())):
         raise ValueError("MATERIAL_GAMMA_SOURCE_RECEIPT_HOLD")
     with torch.no_grad():
         s=F.one_hot(source_layer_ids.clamp_min(0),l).double()*(source_layer_ids>=0)[:,None]
         c=F.one_hot(j.clamp_min(0),k+1).double()*(j>=0)[:,None]
-        native=local_gamma_v1(w.vertices,w.faces,s[:,None].expand(-1,3,-1),teacher.native_skin,
-            c,boxes,face_chunk=face_chunk)
+        native=local_gamma_v1(reference,w.faces,s[:,None].expand(-1,3,-1),teacher.native_skin,
+            c,boxes,face_chunk=face_chunk,measure_xyz=measure)
     def cost(outcome):
-        if outcome.get("authority")!="UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION":
+        expected=("UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION" if canonical is not None
+                  else "UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION")
+        if outcome.get("authority")!=expected:
             raise ValueError("MATERIAL_GAMMA_OUTCOME_DOMAIN")
         m=outcome["mechanics"]; seq=m["seq"]
         g=decode_axis_mechanical_part_graph_v1(seq)
@@ -74,7 +95,9 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
         categories=part_category_matrix_v1(ids,pred.category_logits[0],g.declared_part_count)
         out=outcome["bind_view"]; faces=outcome["faces"]
         s=model.presentation_role_head(out.surface_h)[0].float().softmax(-1)[faces]
-        actual=local_gamma_v1(out.xyz[0],faces,s,m["hard"][0],categories,boxes,face_chunk=face_chunk)
+        address=outcome["canonical_xyz"] if canonical is not None else out.xyz[0]
+        actual=local_gamma_v1(address,faces,s,m["hard"][0],categories,boxes,face_chunk=face_chunk,
+                              measure_xyz=out.xyz[0])
         loss,_=compare_local_gamma_v1(actual,native,min_area=min_area)
         return loss
     return cost

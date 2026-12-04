@@ -30,6 +30,7 @@
     "models/rss_vnext/student_layered_raster_v1.py"
   ],
   "separation_principles": [
+    "R16d.3 canonical behavior starts from actual reference replay, uses action times bind-to-reference matrices before one indexed LBS; independent source reference intervention receipt. Gamma uses anatomical reference addresses and anatomical bind area measure with same actor-local indices. Edit objective adds rigid local offset loss; edit optimizer and independent evidence remain OPEN.",
     "R16d.2 canonical proposal edit: KEEP/SPLIT/DELETE/EDIT use predicted anatomy mapping, ADD consumes free-opened reference XYZ without second pose or copied bind. Each realized alternative reruns AXIS/MIRA and bind relation using fresh causal order, measures replay residuals without issuing authority. Behavioral/Gamma and Compiler migration remain OPEN.",
     "R16d.1 generated V8 bootstrap: anatomical reference free surface, generated-only AXIS adapter, MIRA hard decode with anatomical pivots, emitted-order bind relation and actual emitted frame replay; rigid parent-local offsets and indexed reference cycle independently gated. Sparse G back in observation grid; old bind-first edit route rejects new authority; no Compiler admission.",
     "R16c.2b V8 Stage II uses actual predicted frame/dual-bank conditioning and separately admitted native latent plus aligned observation-frame supervision. Independent stationary receipt, frozen state and upstream execution required; no native extent in forward. Generated dispatch, source qualification and training remain OPEN.",

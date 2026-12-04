@@ -139,6 +139,8 @@ def generated_role_probe_poses_v1(outcome,probes,role_count,*,model=None,aux_min
         prediction=_material_auxiliary_ownership(model,m['control'],seq,m['semantic_context'])
         probabilities=part_category_matrix_v1(parts,prediction.category_logits[0].float(),graph.declared_part_count)
     x=outcome['bind_view'].xyz[0]
+    canonical=outcome.get('authority')=='UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION'
+    reference_matrices=outcome['canonical_skin_matrices'] if canonical else None
     posed=[]
     for p in probes:
         if type(p) is AuxiliaryRotationProbeV1:
@@ -156,12 +158,12 @@ def generated_role_probe_poses_v1(outcome,probes,role_count,*,model=None,aux_min
         basis=rotation_6d_to_basis_v6(seq.frame_6d[0,frame].tolist())
         axis=pivots.new_tensor(basis[p.axis])
         posed.append(rotate_joint_probe_v1(x,m['hard'][0],pivots,m['parents'],
-            joint=row,axis=axis,radians=p.radians))
+            joint=row,axis=axis,radians=p.radians,reference_matrices=reference_matrices))
     return torch.stack(posed)
 
 
 def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,probes,
-        manifest,registry,max_samples,bandwidths,chunk=256,aux_min_probability=None):
+        manifest,registry,max_samples,bandwidths,chunk=256,aux_min_probability=None,canonical=None):
     """Build loss-only reference. Registry must independently establish
     common frame, same actor, action semantics, and measured pose support.
 
@@ -210,15 +212,39 @@ def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,prob
             common_instance_region_and_root_action_qualified=True,
             independent_instance_interventions_qualified=True)
         key=teacher.source_qualification_key+':record_global_role_aux_trace'
+    native_start=w.vertices.detach()
+    native_poses=source_poses.detach()
+    if canonical is not None:
+        from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+        if (not isinstance(canonical,NativeCanonicalRecordGeometryV1)
+                or canonical.native_joint_order_sha256!=teacher.native_skin_joint_order_sha256):
+            raise ValueError("MATERIAL_TRACE_CANONICAL_AUTHORITY")
+        authority=dict(manifest=manifest,source_key=teacher.source_qualification_key,registry=registry)
+        native_start,_,_=canonical.admit(w,teacher.native_skin,**authority)
+        native_poses=canonical.frame.to_anatomical(source_poses.detach())
+        fields.pop("common_bind_frame_qualified")
+        fields.update(schema=("RSSvNext.QualifiedAnatomicalReferenceRoleAuxTrace.v1" if has_aux
+                              else "RSSvNext.QualifiedAnatomicalReferenceRoleTrace.v1"),
+            canonical_geometry_sha256=content_fields_sha256(canonical.receipt_fields(w,teacher.native_skin,
+                manifest=manifest,source_key=teacher.source_qualification_key)),
+            reference_action_baseline_qualified=True,
+            source_pose_coordinates_are_original_source_units=True,
+            common_anatomical_reference_frame_qualified=True)
+        key=key+":anatomical_reference"
     row=registry.get(key)
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in fields.items()):
         raise ValueError('MATERIAL_TRACE_SOURCE_RECEIPT_HOLD')
     with torch.no_grad():
-        native=surface_trace_v1(w.vertices.detach(),w.faces,source_poses.detach(),max_samples=max_samples)
+        native=surface_trace_v1(native_start,w.faces,native_poses,max_samples=max_samples)
     def cost(outcome):
-        if outcome.get('authority')!='UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION':
+        expected=("UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION" if canonical is not None
+                  else "UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION")
+        if outcome.get('authority')!=expected:
             raise ValueError('MATERIAL_TRACE_OUTCOME_DOMAIN')
-        predicted=surface_trace_v1(outcome['bind_view'].xyz[0],outcome['faces'],
+        # Actual replay at reference, not raw decoded target: the cycle term
+        # separately measures any discrepancy with intended reference geometry.
+        start=outcome["canonical_xyz"] if canonical is not None else outcome['bind_view'].xyz[0]
+        predicted=surface_trace_v1(start,outcome['faces'],
             generated_role_probe_poses_v1(outcome,probes,len(roles),model=model if has_aux else None,
                 aux_min_probability=aux_min_probability),max_samples=max_samples)
         return MaterialEditOutcomeV1(dict(

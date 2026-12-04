@@ -1508,17 +1508,25 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
 def record_behavior_edit_objective_v1(model,state,proposal,bootstrap,choices,*,
         teacher,source_poses,source_mask,probes,manifest,registry,
         max_samples,bandwidths,cost_weights,trace_chunk=256,gamma_source=None,
-        aux_min_probability=None,**edit_budgets):
+        aux_min_probability=None,canonical=None,canonical_axis=None,
+        observation_grid_target=None,sequence=None,**edit_budgets):
     """Research loss on independently admitted global role interventions."""
     from .material_record_behavior_v1 import qualified_record_trace_cost_v1
+    is_canonical=model.tessa.material_domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if is_canonical != (canonical is not None):
+        raise ValueError("MATERIAL_TRACE_COORDINATE_AUTHORITY")
     support={"geometry","behavior","area","cycle"}
+    if is_canonical:
+        support.add("rigid_local_offset")
     if gamma_source is not None:
         support.add("gamma")
     if set(cost_weights)!=support:
         raise ValueError("MATERIAL_TRACE_COST_SUPPORT_REQUIRED")
     # Reuse the existing same-actor observation / upstream proposal binding.
     # Never infer same-actor identity merely from similar geometry.
-    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal)
+    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
+        sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
+        observation_grid_target=observation_grid_target,registry=registry)
     row=registry.get(teacher.source_qualification_key+":material_flow")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_TRACE_OBSERVATION_BINDING_HOLD")
@@ -1532,11 +1540,18 @@ def record_behavior_edit_objective_v1(model,state,proposal,bootstrap,choices,*,
     cost=qualified_record_trace_cost_v1(model,teacher,source_poses=source_poses,
         source_mask=source_mask,probes=probes,manifest=manifest,registry=registry,
         max_samples=max_samples,bandwidths=bandwidths,chunk=trace_chunk,
-        aux_min_probability=aux_min_probability)
+        aux_min_probability=aux_min_probability,canonical=canonical)
+    if is_canonical:
+        from .material_record_edit_policy_v1 import MaterialEditOutcomeV1
+        trace=cost
+        def cost(outcome):
+            return MaterialEditOutcomeV1(dict(**trace(outcome).terms,
+                rigid_local_offset=outcome["canonical_bind_errors"]["rigid_local_offset"].square()))
     if gamma_source is not None:
         from .material_record_gamma_source_v1 import qualified_record_gamma_cost_v1
         from .material_record_edit_policy_v1 import MaterialEditOutcomeV1
-        gamma=qualified_record_gamma_cost_v1(model,teacher,manifest=manifest,registry=registry,**gamma_source)
+        gamma=qualified_record_gamma_cost_v1(model,teacher,manifest=manifest,registry=registry,
+            canonical=canonical,**gamma_source)
         trace_cost=cost
         def cost(outcome):
             return MaterialEditOutcomeV1(dict(**trace_cost(outcome).terms,gamma=gamma(outcome)))

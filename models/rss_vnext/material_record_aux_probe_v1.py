@@ -67,8 +67,9 @@ def select_auxiliary_root_v1(probe: AuxiliaryRotationProbeV1, *, pivots: Tensor,
 
 
 def rotate_joint_probe_v1(bind: Tensor, skin: Tensor, pivots: Tensor, parents: tuple[int,...],
-        *, joint: int, axis: Tensor, radians: float):
-    """Existing predicted FK/LBS, one local rotation in common bind basis."""
+        *, joint: int, axis: Tensor, radians: float, reference_matrices=None):
+    """One local rotation at given pivots; optional reference-to-action
+    composition on original bind vertices, never sequential vertex LBS."""
     from .material_record_pose_v1 import predicted_canonical_skin_matrices_v1,bind_to_canonical_v1
     if (type(joint) is not int or not 0<=joint<len(pivots) or axis.shape!=(3,) or axis.device!=pivots.device
             or not axis.is_floating_point() or not bool(torch.isfinite(axis).all())
@@ -82,4 +83,8 @@ def rotate_joint_probe_v1(bind: Tensor, skin: Tensor, pivots: Tensor, parents: t
     local=eye.expand(len(pivots),3,3).clone(); local[joint]=r
     rot=torch.cat((local[:,:,0],local[:,:,1]),-1)
     matrices=predicted_canonical_skin_matrices_v1(pivots,parents,rot,torch.zeros_like(pivots))
+    if reference_matrices is not None:
+        from .material_record_pose_v1 import _skin_domain
+        _skin_domain(bind,skin,reference_matrices)
+        matrices=matrices.to(reference_matrices)@reference_matrices
     return bind_to_canonical_v1(bind,skin,matrices)

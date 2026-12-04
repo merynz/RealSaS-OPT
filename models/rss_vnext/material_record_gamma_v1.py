@@ -38,13 +38,16 @@ def part_category_matrix_v1(part_ids: Tensor, logits: Tensor, part_count: int) -
 
 
 def local_gamma_v1(xyz: Tensor, faces: Tensor, layer_corners: Tensor, skin: Tensor,
-        joint_categories: Tensor, boxes: Tensor, *, face_chunk: int = 512) -> LocalGammaV1:
+        joint_categories: Tensor, boxes: Tensor, *, face_chunk: int = 512,
+        measure_xyz: Tensor | None = None) -> LocalGammaV1:
     """Integrate S_l Q_k on own triangles, using three symmetric samples.
 
     layer_corners [F,3,L] and joint_categories [J,K] are subprobabilities:
     missing mass is UNKNOWN, not a negative label. Boxes [R,2,3] are common
-    half-open spatial regions in an independently qualified bind frame.
-    Exact P1 product integration on complete triangles; box boundaries are
+    half-open spatial regions in an independently qualified shared frame.
+    measure_xyz optionally supplies same-index bind area independently of
+    reference-position addressing. Exact P1 product on complete triangles;
+    box boundaries are
     quadrature approximations. Geometry/mass gradients retained except mask.
     """
     if (xyz.ndim != 2 or xyz.shape[-1] != 3 or faces.ndim != 2 or faces.shape[-1] != 3
@@ -61,14 +64,21 @@ def local_gamma_v1(xyz: Tensor, faces: Tensor, layer_corners: Tensor, skin: Tens
             or bool(((skin.sum(-1)-1).abs() > 1e-4).any())
             or any(bool((t.sum(-1) > 1.00001).any()) for t in (layer_corners,joint_categories))):
         raise ValueError('MATERIAL_GAMMA_PROBABILITY_DOMAIN')
-    x = xyz.double(); q = skin.double() @ joint_categories.double()
+    if measure_xyz is None:
+        measure_xyz=xyz
+    if (measure_xyz.shape!=xyz.shape or measure_xyz.device!=xyz.device
+            or not measure_xyz.is_floating_point() or not bool(torch.isfinite(measure_xyz).all())):
+        raise ValueError("MATERIAL_GAMMA_MEASURE_DOMAIN")
+    x = xyz.double(); measure=measure_xyz.double()
+    q = skin.double() @ joint_categories.double()
     bary = x.new_tensor([[2/3,1/6,1/6],[1/6,2/3,1/6],[1/6,1/6,2/3]])
     nr,l,k = len(boxes),layer_corners.shape[-1],q.shape[-1]
     num=x.new_zeros(nr,l,k); den=x.new_zeros(nr,l)
     ul=x.new_zeros(nr); uj=x.new_zeros(nr,l)
     for start in range(0,len(faces),face_chunk):
         f=faces[start:start+face_chunk]; tri=x[f]
-        area=.5*torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)
+        mt=measure[f]
+        area=.5*torch.cross(mt[:,1]-mt[:,0],mt[:,2]-mt[:,0],dim=-1).norm(dim=-1)
         if not bool((area > 1e-12).all()): raise ValueError('MATERIAL_GAMMA_DEGENERATE_HOLD')
         p=torch.einsum('qc,fcd->fqd',bary,tri)
         s=torch.einsum('qc,fcl->fql',bary,layer_corners[start:start+len(f)].double())

@@ -64,5 +64,10 @@ def test_v8_pose_stage_frozen_parent_scope_and_optimizer():
     assert frozen_observation_pose_parent_sha256_v1(net)==parent
     with torch.no_grad():
         net.tessa.material_domain.record_pose_bridge.fuse[0].bias.add_(1)
+    # Fuse belongs to the downstream edit stage, not the matrix objective.
+    assert frozen_material_stage_state_sha256_v1(net)==frozen
+    assert frozen_observation_pose_parent_sha256_v1(net)==parent
+    with torch.no_grad():
+        net.tessa.material_domain.record_codec.xyz_head.bias.add_(1)
     assert frozen_material_stage_state_sha256_v1(net)!=frozen
     assert frozen_observation_pose_parent_sha256_v1(net)!=parent

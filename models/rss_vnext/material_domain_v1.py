@@ -516,7 +516,8 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
         _,a=proposal.validate()
         h=iris.query(state.scene_triplanes,a[None].to(state.local_features))["H"][0]
-        return self.record_pose_bridge.read_a(proposal,a,h)
+        return self.record_pose_bridge.read_a(proposal,a,h,
+            coverage_gated=self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1")
 
     def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,
             predicted_skin=None,predicted_pivots=None,parents=None,condition_memory=None,
@@ -538,15 +539,9 @@ class MaterialDomainV1(nn.Module):
             if any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
                 raise ValueError("MATERIAL_EDIT_CANONICAL_FOREIGN_BIND_PAYLOAD")
             if plan.add_records:
-                realized=opened.realize()
-                a=realized.xyz
-                # Query original grid at canonical coordinates; no second LBS.
-                grid=(a.double()-observation_frame.center.double())/observation_frame.scale()
-                h,_=self.record_pose_bridge.read_a(proposal,grid,realized.features)
-                valid=torch.arange(opened.count_logits.shape[1],device=h.device)[None]<realized.offsets.diff()[:,None]
-                features=opened.features.clone()
-                features[valid]=h
-                opened=replace(opened,features=features)
+                from .material_record_pose_v1 import fuse_selected_canonical_records_v1
+                opened,a,_=fuse_selected_canonical_records_v1(self.record_pose_bridge,
+                    proposal,opened,plan.add_records,observation_frame)
         elif plan.add_records:
             if any(x is None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
                 raise ValueError("MATERIAL_EDIT_ADD_PREDICTED_MECHANICS_REQUIRED")

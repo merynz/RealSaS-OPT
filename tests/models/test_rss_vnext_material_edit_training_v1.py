@@ -36,6 +36,8 @@ def test_edit_optimizer_frozen_parent_scope():
     assert owners and all(n.startswith(EDIT_OWNERS) for n in owners)
     assert not net.training and not net.tessa.material_domain.training
     assert not net.tessa.material_domain.record_pose_bridge.training
+    assert net.tessa.material_domain.record_pose_bridge.fuse.training
+    assert all(p.requires_grad for p in net.tessa.material_domain.record_pose_bridge.fuse.parameters())
     opt=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad])
     NativeMaterialTrainerV1(net,opt,EDIT_STAGE)
     frozen=frozen_material_stage_state_sha256_v1(net)
@@ -43,6 +45,7 @@ def test_edit_optimizer_frozen_parent_scope():
     parent=frozen_edit_parent_sha256_v1(net)
     with torch.no_grad():
         net.tessa.material_domain.record_edit_policy.score[-1].bias.add_(1)
+        net.tessa.material_domain.record_pose_bridge.fuse[0].bias.add_(1)
     assert frozen_material_stage_state_sha256_v1(net)==frozen
     assert frozen_observation_pose_parent_sha256_v1(net)==obs
     assert frozen_edit_parent_sha256_v1(net)==parent

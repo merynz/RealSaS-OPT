@@ -235,7 +235,7 @@ def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,
             or upstream.get("source_qualification_key")!=key
             or any(upstream.get(k)!=v for k,v in pf.items())):
         raise ValueError("MATERIAL_OBSERVATION_PROPOSAL_PARENT_HOLD")
-    return dict(schema="RSSvNext.NativeObservationPoseTeacher.v2",
+    return dict(schema="RSSvNext.NativeObservationPoseTeacher.v3",
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -377,9 +377,9 @@ def generated_observation_pose_fields_v1(native_fields,policy):
     """
     from .training_engine import content_fields_sha256
     if (type(policy) is not GeneratedObservationPosePolicyV1
-            or native_fields.get("schema")!="RSSvNext.NativeObservationPoseTeacher.v2"):
+            or native_fields.get("schema")!="RSSvNext.NativeObservationPoseTeacher.v3"):
         raise ValueError("MATERIAL_GENERATED_OBSERVATION_RECEIPT_DOMAIN")
-    return dict(schema="RSSvNext.GeneratedObservationPoseTeacher.v2",
+    return dict(schema="RSSvNext.GeneratedObservationPoseTeacher.v3",
         dataset_manifest_sha256=native_fields["dataset_manifest_sha256"],
         source_qualification_key=native_fields["source_qualification_key"],
         native_observation_receipt_sha256=content_fields_sha256(native_fields),

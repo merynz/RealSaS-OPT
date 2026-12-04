@@ -153,11 +153,21 @@ class MaterialCanonicalPoseBridgeV1(nn.Module):
         y=self.pose(ah+axis_full_bank_attention_v1(self.read,ah,memory))[0]
         return predicted_canonical_skin_matrices_v1(pivots,parents,y[:,:6],y[:,6:])
 
-    def read_a(self,proposal:MaterialShapeProposalV1,a:Tensor,h:Tensor):
+    def read_a(self,proposal:MaterialShapeProposalV1,a:Tensor,h:Tensor,*,coverage_gated=False):
         if h.shape!=(len(a),self.width) or h.device!=a.device or not bool(torch.isfinite(h).all()):
             raise ValueError('MATERIAL_POSE_FEATURE_DOMAIN')
         read=sample_sparse_shape_v1(proposal,a)
-        fused=h+self.fuse(torch.cat((h,a.to(h),read.features.to(h),read.coverage[:,None].to(h)),-1))
+        if type(coverage_gated) is not bool:
+            raise ValueError("MATERIAL_POSE_COVERAGE_POLICY")
+        residual=self.fuse(torch.cat((h,a.to(h),read.features.to(h),read.coverage[:,None].to(h)),-1))
+        if coverage_gated:
+            # V8: no measured sparse support means preserve the prior, not
+            # hallucinate a G-conditioned feature. Partial support gates the
+            # residual; normalized G and support mass remain distinct.
+            residual=residual*read.coverage[:,None].to(residual)
+        fused=h+residual
+        if not bool(torch.isfinite(fused).all()):
+            raise ValueError("MATERIAL_POSE_FUSED_FEATURE_NONFINITE")
         return fused,read
 
     def transport(self,proposal:MaterialShapeProposalV1,bind:Tensor,h:Tensor,w:Tensor,m:Tensor):
@@ -227,3 +237,33 @@ def realize_reference_bind_v1(reference_xyz: Tensor, weights: Tensor, reference_
     if not bool((residual <= max_residual).all()):
         raise ValueError("MATERIAL_REFERENCE_BIND_REPLAY_HOLD")
     return ReferenceBindRealizationV1(b, replay, residual, mode)
+
+
+def fuse_selected_canonical_records_v1(bridge,proposal,opened,record_ids,observation_frame):
+    """V8 ADD: enrich only selected live slots; never change D, XYZ or counts.
+
+    The decoder record routing keys are kept intact. Local slot features
+    receive the same coverage-gated H/G residual as the retained proposal.
+    Discrete record/pointer choices are not a differentiable target.
+    """
+    from dataclasses import replace
+    from .material_record_codec_v1 import OpenMaterialRecordsV1
+    from .material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameV1
+    if (type(opened) is not OpenMaterialRecordsV1
+            or type(observation_frame) is not ObservationAnatomicalFrameV1
+            or type(record_ids) is not tuple or not record_ids
+            or len(set(record_ids))!=len(record_ids)
+            or any(type(i) is not int or not 0<=i<len(opened.count_logits) for i in record_ids)):
+        raise ValueError("MATERIAL_EDIT_ADD_RECORD_DOMAIN")
+    realized=opened.realize()
+    counts=realized.offsets.diff()
+    selected=torch.zeros_like(counts,dtype=torch.bool)
+    selected[list(record_ids)]=True
+    live=torch.arange(opened.count_logits.shape[1],device=counts.device)[None]<counts[:,None]
+    mask=live&selected[:,None]
+    a=opened.xyz[mask]
+    grid=(a.double()-observation_frame.center.double())/observation_frame.scale()
+    h,read=bridge.read_a(proposal,grid,opened.features[mask],coverage_gated=True)
+    features=opened.features.clone()
+    features[mask]=h
+    return replace(opened,features=features),realized.xyz,read.coverage

@@ -45,6 +45,7 @@ class MaterialEditTrainingPolicyV1:
             max_choices=self.max_choices,max_delta=self.max_delta,
             max_candidate_faces=self.max_candidate_faces,edit_penalty=self.edit_penalty,
             objective_policy="BOUNDED_COUNTERFACTUAL_EXPECTED_MECHANICAL_COST_V1",
+            feature_transport_policy="V8_COVERAGE_GATED_SHARED_RETAINED_AND_ADD_SLOT_RESIDUAL_V1",
             invalid_alternative_policy="HOLD_WHOLE_ATTEMPT")
 
 
@@ -116,7 +117,7 @@ def material_edit_training_fields_v1(model,*,teacher,state,proposal,sequence,man
             or source_poses.requires_grad or source_mask.dtype!=torch.bool):
         raise ValueError("MATERIAL_EDIT_TRAINING_SOURCE_TARGET_DOMAIN")
     cost=_cost_policy(cost_weights,gamma_source,aux_min_probability)
-    return dict(schema="RSSvNext.CounterfactualMaterialEditTeacher.v1",
+    return dict(schema="RSSvNext.CounterfactualMaterialEditTeacher.v2",
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -179,11 +180,35 @@ def material_edit_training_objective_v1(model,*,teacher,state,proposal,sequence,
             or any(o.get("authority")!="UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION"
                    or o.get("compiler_admission") is not False for o in outcomes)):
         raise ValueError("MATERIAL_EDIT_TRAINING_COUNTERFACTUAL_HOLD")
+    # ADD is conditional: distinguish evaluated new-slot support from mere
+    # availability of the action in the search policy. This is coverage
+    # evidence, NOT a separate gradient or successful ADD fit.
+    from .material_record_pose_v1 import sample_sparse_shape_v1
+    add_nodes=0
+    add_slots=0
+    supported_add_slots=0
+    with torch.no_grad():
+        frame=bootstrap["observation_frame"]
+        for outcome in outcomes:
+            surface=outcome["surface"]
+            mask=surface.vertex_lineage[:,0]==2
+            if not bool(mask.any()):
+                continue
+            add_nodes+=1
+            xyz=surface.bank.xyz[mask]
+            grid=(xyz.double()-frame.center.double())/frame.scale()
+            coverage=sample_sparse_shape_v1(proposal,grid).coverage
+            add_slots+=len(coverage)
+            supported_add_slots+=int((coverage>0).sum())
     # Nested discrete expected cost is one actual differentiable objective.
     # Per-cost scalars cannot be relabelled independent loss gradients here.
     return dict(loss=decision.loss,
         weighted_terms={"counterfactual_mechanical_expected_cost":(decision.loss,1.)},
         expected_cost=decision.expected_cost,evaluated_nodes=decision.evaluated_nodes,
+        evaluated_add_nodes=add_nodes,evaluated_add_slots=add_slots,
+        sparse_supported_add_slots=supported_add_slots,
+        add_feature_transport_status=("SPARSE_SUPPORT_EVALUATED_NOT_LEARNING_PROOF"
+            if supported_add_slots else "NO_EVALUATED_ADD_SPARSE_SUPPORT"),
         selected_action_kinds=tuple(a.kind for a in decision.selected.actions),
         authority="QUALIFIED_SOURCE_COUNTERFACTUAL_EDIT_OBJECTIVE_NOT_PRODUCT_PROOF",
         native_to_generated_correspondence=False,training_admission=False)

@@ -29,7 +29,8 @@ NATIVE_STAGE="NATIVE_MATERIAL_RECONSTRUCTION_V1"
 TOKEN_STAGE="NATIVE_MATERIAL_STATIONARY_FSQ_V1"
 FLOW_STAGE="IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1"
 EDIT_STAGE="IMAGE_CONDITIONED_COUNTERFACTUAL_MATERIAL_EDIT_V1"
-EDIT_OWNERS=("tessa.material_domain.record_edit_policy.",)
+EDIT_OWNERS=("tessa.material_domain.record_edit_policy.",
+             "tessa.material_domain.record_pose_bridge.fuse.")
 OBSERVATION_POSE_STAGE="IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1"
 OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
                          "tessa.material_domain.record_pose_bridge.pose.")
@@ -801,7 +802,7 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v3"
+    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v4"
         if canonical_binding else "RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
         if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
@@ -979,7 +980,7 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         from .native_material_appearance_v1 import appearance_binding_v1
         proposal_fields=record_proposal_binding_fields_v1(state,proposal)
         return dict(**_record_trial_binding_v1(model),**canonical_binding,
-            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v3" if canonical_binding
+            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v4" if canonical_binding
                     else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -1141,6 +1142,10 @@ def configure_material_stage_v1(model,stage):
             raise ValueError("MATERIAL_EDIT_TRAINING_V8_REQUIRED")
         domain.record_edit_policy.train()
         domain.record_edit_policy.requires_grad_(True)
+        # Sparse H/G transport is actually consumed by retained/ADD edit
+        # mechanics, not by the native codec or observation matrix warmup.
+        domain.record_pose_bridge.fuse.train()
+        domain.record_pose_bridge.fuse.requires_grad_(True)
     else:
         if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
             raise ValueError("MATERIAL_OBSERVATION_POSE_V8_REQUIRED")
@@ -1212,7 +1217,8 @@ class NativeMaterialTrainerV1:
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         required={
             EDIT_STAGE:("tessa.material_domain.record_edit_policy.score.",
-                        "tessa.material_domain.record_edit_policy.delta."),
+                        "tessa.material_domain.record_edit_policy.delta.",
+                        "tessa.material_domain.record_pose_bridge.fuse."),
             OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
@@ -1433,7 +1439,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         # Sparse G lives in the original IRIS grid. Only sampling coordinates
         # are transformed; anatomical material identity is untouched.
         grid_xyz=observation_frame.as_adapter().to_grid(posed)
-        fused,read=domain.record_pose_bridge.read_a(proposal,grid_xyz,realized.features)
+        fused,read=domain.record_pose_bridge.read_a(proposal,grid_xyz,realized.features,coverage_gated=True)
         fans=material_corner_fans_v1(faces,len(realized.xyz))
         bind_view=replace(ordered,xyz=bind.xyz[None])
         slr=domain.record_slr(out,faces)

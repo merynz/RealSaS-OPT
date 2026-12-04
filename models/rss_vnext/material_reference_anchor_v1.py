@@ -15,8 +15,8 @@ from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 impor
 @torch.no_grad()
 def replay_reference_anchors_v1(outcome,config):
     """Joint-parent anchors can be transported exactly in the predicted frame.
-    Control-parent anchors require the actual bind/reference control program;
-    neither a target joint nor a face label is sufficient to infer that frame.
+    Control-parent anchors use predicted control relations, never target
+    joint substitution. Coordinate replay is not solver feasibility.
     """
     m=outcome["mechanics"]; seq=m["seq"]
     b=outcome["bind_relation"]; a=m["joint_xyz"]; r=outcome["reference_basis"]
@@ -48,12 +48,27 @@ def replay_reference_anchors_v1(outcome,config):
             c=int(seq.pointer_b[0,event])
             if not 0<=c<len(controls):
                 raise ValueError("MATERIAL_ANCHOR_CONTROL_ADDRESS")
-            row.update(parent_joint=None,parent_control=c,
-                status="HOLD_BIND_REFERENCE_CONTROL_FRAME_REQUIRED")
+            cr=m.get("control_relation")
+            if cr is None:
+                row.update(parent_joint=None,parent_control=c,
+                    status="HOLD_BIND_REFERENCE_CONTROL_FRAME_REQUIRED")
+            else:
+                if cr.event_indices!=tuple(controls.tolist()):
+                    raise ValueError("MATERIAL_ANCHOR_CONTROL_FRAME_ADDRESS")
+                t=transport_reference_host_local_anchor_v1(bind_origin=cpu(cr.bind_xyz[c]),
+                    bind_basis=torch.eye(3,dtype=torch.double).numpy(),
+                    reference_origin=cpu(cr.reference_xyz[c]),
+                    reference_basis=cpu(cr.reference_rotation[c]),host_local_P=cpu(local[ordinal]))
+                row.update(parent_joint=None,parent_control=c,status="REPLAYED_PREDICTED_CONTROL_HOST_COORDINATES",
+                    **{key:(v.tolist() if hasattr(v,"tolist") else v) for key,v in t.items()})
         else:
             raise ValueError("MATERIAL_ANCHOR_PARENT_KIND")
         rows.append(row)
-    return dict(rows=rows,axis_sequence_sha256=axis_sequence_digest_v1(seq),
+    cr=m.get("control_relation")
+    control_pins=({} if cr is None else dict(bind_control_sha256=tensor_sha256_v1(cr.bind_xyz),
+        reference_control_sha256=tensor_sha256_v1(cr.reference_xyz),
+        reference_control_rotation_sha256=tensor_sha256_v1(cr.reference_rotation)))
+    return dict(rows=rows,**control_pins,axis_sequence_sha256=axis_sequence_digest_v1(seq),
         adapter_sha256=adapter.sha256(),bind_joint_sha256=tensor_sha256_v1(b.joint_xyz),
         bind_basis_sha256=tensor_sha256_v1(b.joint_basis),reference_joint_sha256=tensor_sha256_v1(a),
         reference_basis_sha256=tensor_sha256_v1(r),

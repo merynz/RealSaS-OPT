@@ -37,7 +37,8 @@ def _record_trial_binding_v1(model):
     policy=domain.record_codec.policy
     binding=({"material_coordinate_space":policy.coordinate_space,
               "material_bind_relation_policy":"LEARNED_INDEXED_BIND_DELTA_AND_RIGID_FRAMES_V1",
-              "material_slr_policy":getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION")}
+              "material_slr_policy":getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION"),
+              "material_control_relation_policy":"LEARNED_CONTROL_BIND_DELTA_REFERENCE_RELATIVE_ROTATION_V1"}
              if policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else {})
     return dict(**binding,material_record_policy=("RECIPROCAL_CANONICAL_NATIVE_V8"
         if binding else "RECIPROCAL_NATIVE_RECORD_TRIAL_V7_EDIT_POLICY"),
@@ -476,6 +477,8 @@ class NativeMaterialWeightsV1:
     slr_instance:float=1.
     slr_subset:float=1.
     indexed_socket_face:float=1.
+    control_bind_position:float=5.
+    control_reference_rotation:float=1.
 
     def validate(self):
         import math
@@ -500,7 +503,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
-        indexed_socket_targets=None):
+        indexed_socket_targets=None,control_relation_targets=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -595,6 +598,13 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     grounding=semantic_context[2].numel()>0 and graph is not None
     control=model.axis(memory,sequence,material_joint_order=material_order,
                        return_causal_hidden=grounding)
+    if control_relation_targets is not None:
+        if canonical is None or codec.record_control_relation is None:
+            raise ValueError("MATERIAL_CONTROL_RELATION_CANONICAL_NATIVE_REQUIRED")
+        from .material_control_relation_v1 import native_control_relation_losses_v1
+        cr=codec.record_control_relation(sequence,control,adapter,model.axis.config)
+        terms.update(native_control_relation_losses_v1(cr,control_relation_targets,w,source_sequence,
+            canonical,canonical_axis,**authority))
     if indexed_socket_targets is not None:
         if canonical is None:
             raise ValueError("MATERIAL_SOCKET_CANONICAL_NATIVE_REQUIRED")
@@ -1237,7 +1247,10 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
         raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
     socket_prediction=None
+    control_relation=None
     if canonical_adapter is not None:
+        control_relation=model.tessa.material_domain.record_control_relation(
+            seq,control,canonical_adapter,model.axis.config)
         from .material_indexed_socket_v1 import indexed_socket_readout_v1
         from .attachment_face_correspondence_v1 import propose_socket_face_pairs_v1
         if model.anchor_face_correspondence._socket_anchor_positions(seq)[0]:
@@ -1245,7 +1258,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
             socket_prediction=dict(readout=raw_socket,pairs=propose_socket_face_pairs_v1(raw_socket),
                 authority="UNQUALIFIED_INDEXED_REFERENCE_SOCKET_HYPOTHESES")
     return dict(semantic_context=semantic_context,alignment=alignment,memory=memory,
-        socket_prediction=socket_prediction,
+        socket_prediction=socket_prediction,control_relation=control_relation,
         constraint_grammar_status="VALIDATED_EXECUTABLE_OPERATOR_GRAMMAR_NOT_GLOBAL_FEASIBILITY",
         events=events,material_order=material_order,emitted_articulation=emitted_articulation,
         seq=seq,control=control,skin=skin,hard=hard,normals=normals,components=components,

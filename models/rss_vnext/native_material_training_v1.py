@@ -35,9 +35,11 @@ def _record_trial_binding_v1(model):
     if domain.record_codec is None:
         return {}
     policy=domain.record_codec.policy
-    if policy.coordinate_space!="SOURCE_BIND_V1":
-        raise ValueError("MATERIAL_CANONICAL_TRAINER_MIGRATION_HOLD")
-    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V7_EDIT_POLICY",
+    binding=({"material_coordinate_space":policy.coordinate_space,
+              "material_bind_relation_policy":"LEARNED_INDEXED_BIND_DELTA_AND_RIGID_FRAMES_V1"}
+             if policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else {})
+    return dict(**binding,material_record_policy=("RECIPROCAL_CANONICAL_NATIVE_V8"
+        if binding else "RECIPROCAL_NATIVE_RECORD_TRIAL_V7_EDIT_POLICY"),
         record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
         record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
 
@@ -108,16 +110,24 @@ def _admit(model,teacher,sequence,manifest,registry):
     return row,xyz,parents,roles,frames,dof
 
 
-def _encode(model,teacher,sequence,manifest,registry):
+def _encode(model,teacher,sequence,manifest,registry,*,canonical=None):
     row,xyz,parents,roles,frames,dof=_admit(model,teacher,sequence,manifest,registry)
     from .native_material_appearance_v1 import admit_native_material_appearance_v1
     appearance=admit_native_material_appearance_v1(teacher,manifest,registry)
     domain=model.tessa.material_domain
     encoder=domain.encode_native_records_v1 if domain.record_codec is not None else domain.encode_native
+    extra={}
+    if domain.record_codec is not None and domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+        if canonical is None or canonical.native_joint_order_sha256!=teacher.native_skin_joint_order_sha256:
+            raise ValueError("MATERIAL_CANONICAL_JOINT_ORDER_REQUIRED")
+        extra=dict(canonical=canonical,canonical_authority=dict(manifest=manifest,
+            source_key=teacher.source_qualification_key,registry=registry))
+    elif canonical is not None:
+        raise ValueError("MATERIAL_FOREIGN_CANONICAL_GEOMETRY")
     z=encoder(witness=teacher.source_face_witness,
         skin=teacher.native_skin,joint_xyz=xyz,
         parents=torch.tensor(parents,device=xyz.device,dtype=torch.long),
-        role_ids=roles,frames=frames,dof=dof,appearance=appearance)
+        role_ids=roles,frames=frames,dof=dof,appearance=appearance,**extra)
     return z,row,xyz,parents
 
 
@@ -443,6 +453,10 @@ class NativeMaterialWeightsV1:
     record_stop:float=1.
     record_within:float=5.
     record_cross:float=5.
+    bind_position:float=10.
+    bind_joint_position:float=5.
+    bind_joint_basis:float=1.
+    reference_cycle:float=10.
 
     def validate(self):
         import math
@@ -465,23 +479,42 @@ def _material_native_common_rest_v1(out,witness):
 
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
-        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None):
+        max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
+        canonical=None,canonical_axis=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
         raise ValueError("MATERIAL_NATIVE_STAGE_NOT_CONFIGURED")
-    z,row,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
+    source_sequence=sequence
+    z,row,pivots,parents=_encode(model,teacher,sequence,manifest,registry,canonical=canonical)
     codec=model.tessa.material_domain
     w=teacher.source_face_witness
+    authority=dict(manifest=manifest,source_key=teacher.source_qualification_key,registry=registry)
+    bind_target=None
+    adapter=None
+    if canonical is not None:
+        from .native_canonical_axis_v1 import NativeCanonicalAXISPayloadV1
+        if not isinstance(canonical_axis,NativeCanonicalAXISPayloadV1):
+            raise ValueError("MATERIAL_CANONICAL_AXIS_REQUIRED")
+        sequence=canonical_axis.admit(source_sequence,model.axis.config,canonical,w,teacher.native_skin,**authority)
+        _,pivots,_=canonical.admit(w,teacher.native_skin,**authority)
+        bind_target=canonical.bind_evaluation(w,teacher.native_skin,**authority)
+        adapter=canonical_axis.adapter
+    elif canonical_axis is not None:
+        raise ValueError("MATERIAL_FOREIGN_CANONICAL_AXIS")
     # Retain raw XYZ reconstruction error before any common-rest lift.
     if codec.record_codec is not None:
         z,targets=z
         out,terms=codec.native_record_objective_v1(z,targets,w,
-            negative_budget=negative_budget,seed=seed)
+            negative_budget=negative_budget,seed=seed,canonical=canonical,
+            canonical_authority=authority if canonical is not None else None,
+            skin=teacher.native_skin if canonical is not None else None)
     else:
         out=codec.decode(z)
         terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
-    out=_material_native_common_rest_v1(out,w)
+    if canonical is None:
+        out=_material_native_common_rest_v1(out,w)
+    # Native bind incidence does not license merging coincident posed rows.
     if teacher.native_material_appearance is not None:
         from .native_material_appearance_v1 import native_material_appearance_loss_v1
         terms["native_material_appearance"]=native_material_appearance_loss_v1(
@@ -535,13 +568,13 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                     full_bank_observable=True)
                 component_part_status="NATIVE_INFLUENCE_CONDITIONAL_ATTENTION_NOT_OWNERSHIP"
     if auxiliary_joint_owner_fields is not None:
-        terms.update(_material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
+        terms.update(_material_auxiliary_losses(model,teacher,source_sequence,manifest,registry,row,
             semantic_context,control,auxiliary_joint_owner_fields))
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
     # separately; never report teacher-forced skin as generated topology.
     predicted_pivots,predicted_parents=material_predicted_pivots_v1(
-        sequence,model.axis.config,control["coord_logits"])
+        sequence,model.axis.config,control["coord_logits"],canonical_adapter=adapter)
     if predicted_parents!=parents:
         raise ValueError("MATERIAL_NATIVE_PIVOT_PARENT_DRIFT")
     fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents)
@@ -564,6 +597,23 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
     skin_loss=(area*(kl+(skin[0].float()-gt).abs().sum(-1))).sum()
     influence=_material_influence_loss(w,dense[0],gt)
+    bind_relation=None
+    if canonical is not None:
+        from .material_bind_relation_v1 import basis6d_v1,reference_skin_from_bind_relation_v1
+        from .material_record_pose_v1 import bind_to_canonical_v1
+        bind_relation=codec.record_bind_relation(out,predicted_pivots)
+        bx,bj,br=bind_target
+        terms["bind_position"]=(area*(bind_relation.xyz-bx.to(bind_relation.xyz)).square().sum(-1)).sum()
+        terms["bind_joint_position"]=F.mse_loss(bind_relation.joint_xyz,bj.to(bind_relation.joint_xyz))
+        terms["bind_joint_basis"]=F.mse_loss(bind_relation.joint_basis,br.to(bind_relation.joint_basis))
+        fp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.FRAME))[0]
+        order=sequence.pointer_a[0,fp].argsort()
+        if bool((fp==0).any()):
+            raise ValueError("MATERIAL_CANONICAL_FRAME_CAUSAL_ADDRESS")
+        ref_basis=basis6d_v1(control["frame_6d"][0,fp[order]-1].float())
+        m=reference_skin_from_bind_relation_v1(bind_relation,predicted_pivots,ref_basis)
+        replay=bind_to_canonical_v1(bind_relation.xyz,skin[0],m)
+        terms["reference_cycle"]=(area*(replay-out.xyz[0]).square().sum(-1)).sum()
     idx=torch.where(teacher.sample_mask)[0]
     # Cap sampled native addresses, deterministic round-robin selection.
     cap=min(teacher.max_samples_per_step,max(1,4_000_000//gt.shape[1]))
@@ -580,10 +630,14 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     # used in the forward pose; straight-through soft expectation supplies
     # gradients to AXIS. This is not a free-running hierarchy proof.
     chain,deform=native_indexed_chain_deformation_v1(
-        xyz=w.vertices[None],faces=w.faces,tri=tri,bary=bary,mass=mass,
+        xyz=w.vertices[None] if bind_target is None else bind_target[0].float()[None],
+        faces=w.faces,tri=tri,bary=bary,mass=mass,
         dense=dense,skin=skin,native_skin=teacher.native_skin,
-        pivots=pivots,parents=parents,seed=seed,
-        student_xyz=out.xyz,student_pivots=predicted_pivots)
+        pivots=pivots if bind_target is None else bind_target[1].float(),
+        parents=parents,seed=seed,
+        student_xyz=out.xyz if bind_relation is None else bind_relation.xyz[None],
+        student_pivots=predicted_pivots if bind_relation is None else bind_relation.joint_xyz,
+        fixed_anatomical_scale=bind_target is not None)
     terms.update(axis=axis,skin=skin_loss,influence=influence,chain=chain,deformation=deform)
     authored_pose_count=0
     authored_pose_samples=0
@@ -596,15 +650,17 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
             source_key=teacher.source_qualification_key,
             axis_sequence_sha256=teacher.axis_teacher_sequence_sha256,
             native_joint_order_sha256=teacher.native_skin_joint_order_sha256,step=seed,
-            student_xyz=out.xyz,
-            student_fk=(pivots,predicted_pivots,parents,tolerance),
-            retain_nonrotation=True)
+            student_xyz=out.xyz if bind_relation is None else bind_relation.xyz[None],
+            student_fk=(pivots,predicted_pivots,parents,tolerance) if canonical is None else None,
+            retain_nonrotation=canonical is None,
+            anatomical_frame=None if canonical is None else canonical.frame)
         terms["authored_pose"]=pose
     total=sum(getattr(weights,k)*v for k,v in terms.items())
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
-                predicted_pivots=predicted_pivots,authored_pose_count=authored_pose_count,
+                predicted_pivots=predicted_pivots,bind_relation=bind_relation,
+                authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,
                 component_part_status=component_part_status,
                 part_surface_support_count=part_support_count,
@@ -634,6 +690,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
     record_binding=_record_trial_binding_v1(model)
+    if record_binding.get("material_coordinate_space")=="ANATOMICAL_REFERENCE_V1":
+        raise ValueError("MATERIAL_CANONICAL_STATIONARY_MIGRATION_HOLD")
     if record_binding:
         from .material_record_replay_v1 import RECORD_REPLAY_POLICY_V1
         record_binding.update(material_record_replay_policy=RECORD_REPLAY_POLICY_V1,
@@ -748,6 +806,8 @@ def record_proposal_binding_fields_v1(state,proposal):
 
 def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None):
     if model.tessa.material_domain.record_codec is not None:
+        if model.tessa.material_domain.record_codec.policy.coordinate_space!="SOURCE_BIND_V1":
+            raise ValueError("MATERIAL_CANONICAL_FLOW_MIGRATION_HOLD")
         from .training_engine import source_surface_tensor_sha256,architecture_digest,content_fields_sha256
         from .material_record_condition_v1 import POLICY
         from .native_material_appearance_v1 import appearance_binding_v1
@@ -873,6 +933,10 @@ def configure_material_stage_v1(model,stage):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
+    domain=model.tessa.material_domain
+    if (stage!=NATIVE_STAGE and domain.record_codec is not None
+            and domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+        raise ValueError("MATERIAL_CANONICAL_NON_NATIVE_STAGE_HOLD")
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None

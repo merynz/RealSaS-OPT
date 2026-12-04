@@ -80,3 +80,18 @@ class NativeCanonicalRecordGeometryV1:
         if not isinstance(row, Mapping) or any(row.get(k) != v for k, v in expected.items()):
             raise ValueError("CANONICAL_NATIVE_REFERENCE_NOT_ADMITTED")
         return self.evaluate(witness, skin)
+
+
+    def bind_evaluation(self, witness, skin, *, manifest, source_key, registry):
+        """Rigid bind channel, independently admitted reference and joint order."""
+        self.admit(witness, skin, manifest=manifest, source_key=source_key, registry=registry)
+        with torch.no_grad():
+            b,info=torch.linalg.inv_ex(self.inverse_bind.double())
+            if bool((info!=0).any()) or not bool(torch.isfinite(b).all()):
+                raise ValueError("CANONICAL_NATIVE_BIND_MATRIX_HOLD")
+            r=self.frame.rotation.T @ b[:,:3,:3]
+            eye=torch.eye(3,dtype=r.dtype,device=r.device).expand_as(r)
+            if (not torch.allclose(r.transpose(-1,-2)@r,eye,atol=1e-5,rtol=0)
+                    or bool((torch.linalg.det(r)<=0).any())):
+                raise ValueError("CANONICAL_NATIVE_BIND_NONRIGID_HOLD")
+            return self.frame.to_anatomical(witness.vertices),self.frame.to_anatomical(b[:,:3,3]),r

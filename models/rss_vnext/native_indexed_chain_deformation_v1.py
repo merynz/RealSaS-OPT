@@ -70,7 +70,8 @@ def native_rotation_probes_v1(pivots:Tensor,parents:tuple[int,...],seed:int)->Te
 def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         tri:Tensor,bary:Tensor,mass:Tensor,dense:Tensor,skin:Tensor,
         native_skin:Tensor,pivots:Tensor,parents:tuple[int,...],seed:int,
-        student_xyz:Tensor|None=None,student_pivots:Tensor|None=None):
+        student_xyz:Tensor|None=None,student_pivots:Tensor|None=None,
+        fixed_anatomical_scale:bool=False):
     """Chain KL and pose replay on actor-local addresses; LBS BEFORE interpolation.
 
     Optional decoded rest XYZ and predicted pivots couple geometry/rig/skin.
@@ -119,6 +120,8 @@ def native_indexed_chain_deformation_v1(*,xyz:Tensor,faces:Tensor,
         error=pred-truth
         samples=sum(error[:,:,inverse[:,i]]*bary[None,None,:,i,None] for i in range(3))
         scale=(xyz.detach().float().amax(1)-xyz.detach().float().amin(1)).norm().clamp_min(1.e-6)
+        if fixed_anatomical_scale:
+            scale=xyz.new_tensor(1.).float()
         deform=(mass[None]*(samples[0]/scale).abs().sum(-1)).sum()/3.
         if not bool(torch.isfinite(chain)&torch.isfinite(deform)):
             raise ValueError("RSS_VNEXT_NATIVE_CHAIN_DEFORMATION_NONFINITE")

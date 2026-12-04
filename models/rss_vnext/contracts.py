@@ -160,13 +160,16 @@ class RSSvNextConfig:
             if fields!=((-1.,-1.,-1.),0.,0,0):
                 raise ValueError("RSS_VNEXT_MATERIAL_RECORD_DISABLED_FIELDS")
             return None
-        if (self.material_domain_policy!="ADAPTIVE_RECORD_NATIVE_TRIAL_V7"
+        if (self.material_domain_policy not in ("ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+                                               "ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")
             or self.tessa_surface_requirement!="OPTIONAL_RESEARCH"
             or fields[1]<=0 or not 1<=fields[2]<=self.material_vertex_cap
             or not 1<=fields[3]<=4096):
             raise ValueError("RSS_VNEXT_MATERIAL_RECORD_TRIAL_CONFIG")
         from .material_record_address_v1 import MaterialRecordPolicyV1
-        policy=MaterialRecordPolicyV1(fields[0],fields[1],fields[2])
+        policy=MaterialRecordPolicyV1(fields[0],fields[1],fields[2],
+            "ANATOMICAL_REFERENCE_V1" if self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            else "SOURCE_BIND_V1")
         policy.validate()
         return policy
 
@@ -260,7 +263,8 @@ class RSSvNextConfig:
         if self.surface_conditioning_policy not in ("TOKEN_COUNT_V1", "SURFACE_MEASURE_V1"):
             raise ValueError("RSS_VNEXT_SURFACE_CONDITIONING_POLICY_INVALID")
         if (self.material_domain_policy not in ("EXPLICIT_INDEXED_MATERIAL_FULL_CARRIER_V12",
-                                                "ADAPTIVE_RECORD_NATIVE_TRIAL_V7")
+                                                "ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+                                                "ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")
             or type(self.material_latent_width) is not int or not 4<=self.material_latent_width<=128
             or type(self.material_pool_tokens) is not int or not 2<=self.material_pool_tokens<=128
             or type(self.material_layers) is not int or not 1<=self.material_layers<=12

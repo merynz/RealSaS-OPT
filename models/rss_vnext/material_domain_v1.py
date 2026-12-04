@@ -375,7 +375,11 @@ class MaterialDomainV1(nn.Module):
         self.record_coupler=None
         self.record_pose_bridge=None
         self.record_edit_policy=None
+        self.record_bind_relation=None
         if record_policy is not None:
+            if record_policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+                from .material_bind_relation_v1 import MaterialBindRelationHeadV1
+                self.record_bind_relation=MaterialBindRelationHeadV1(width)
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
             self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
                                                    heads=heads,policy=record_policy)
@@ -448,8 +452,8 @@ class MaterialDomainV1(nn.Module):
     def encode_native_records_v1(self,*,witness,canonical=None,canonical_authority=None,**kwargs):
         """Existing record encoder with explicit, receipt-bound canonical evaluation.
 
-        Canonical mode is a low-level native codec migration unit only;
-        the legacy V7 trainer and image flow must not select it yet.
+        Canonical mode preserves bind relation in the same latent. Image flow
+        and product dispatch remain held until their coordinate migration.
         """
         if self.record_codec is None:
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
@@ -457,16 +461,19 @@ class MaterialDomainV1(nn.Module):
         if (canonical is not None) != (policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
             raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
         xyz=None
+        bind_context=None
         if canonical is not None:
             from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
             if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None:
                 raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
             xyz,joints,frames=canonical.admit(witness,kwargs["skin"],**canonical_authority)
             kwargs=dict(kwargs,joint_xyz=joints,frames=frames)
+            b,bj,br=canonical.bind_evaluation(witness,kwargs["skin"],**canonical_authority)
+            bind_context=self.record_bind_relation.encode_context(xyz,joints,b,bj,br)
         elif canonical_authority is not None:
             raise ValueError("MATERIAL_RECORD_FOREIGN_CANONICAL_AUTHORITY")
         _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,
-                                                    canonical_xyz=xyz,**kwargs)
+                                                    canonical_xyz=xyz,bind_context=bind_context,**kwargs)
         targets=self.native_record_targets_v1(witness,policy=policy,canonical_xyz=xyz)
         v=witness.vertices if xyz is None else xyz
         z=self.record_codec.encode(v.detach(),s[0],targets)
@@ -638,7 +645,7 @@ class MaterialDomainV1(nn.Module):
 
     def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
-                      appearance=None,exchange_vertices=True,canonical_xyz=None):
+                      appearance=None,exchange_vertices=True,canonical_xyz=None,bind_context=None):
         v=(witness.vertices if canonical_xyz is None else canonical_xyz).detach()
         native_skin=skin.detach()
         f=witness.faces
@@ -661,6 +668,8 @@ class MaterialDomainV1(nn.Module):
         a=self.joint_in(torch.cat((joint_xyz,relative,roots[:,None].to(dtype),
                                   frames.detach().to(dtype),dof.detach().to(dtype)),dim=-1))[None]
         a=a+self.role_embedding(role_ids+1)[None]
+        if bind_context is not None:
+            a=a+bind_context[1][None]
         children=torch.where(~roots)[0]
         e=torch.stack((parents[children],children),dim=-1)
         a=a+self.joint_graph(torch.cat((a,_mean_messages(a,e,directed=True),
@@ -668,6 +677,8 @@ class MaterialDomainV1(nn.Module):
         incidence_xyz=witness.vertices if canonical_xyz is None else canonical_xyz
         incidence,_=iris_surface_incidence_v1(incidence_xyz.detach()[None].float(),f)
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
+        if bind_context is not None:
+            s=s+bind_context[0][None]
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
         if appearance is not None:

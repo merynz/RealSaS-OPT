@@ -17,7 +17,10 @@ from compiler.realsas_compiler_core.hashing import content_sha256
 from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
 from models.rss_vnext.material_observation_pose_v1 import replay_v8_observation_pose_v1
 from .rss_vnext_v8_reference_skin_replay_v1 import replay_v8_reference_skin_and_static_v1
-from .rss_vnext_v8_bind_program_v1 import exact_bind_mesh_rows_v1,lower_v8_bind_program_v1,_array
+from .rss_vnext_v8_bind_program_v1 import (
+    exact_bind_mesh_rows_v1,lower_v8_bind_program_v1,_array,
+    v8_socket_execution_sha256_v1,measure_v8_socket_surface_candidates_v1,
+)
 from . import rss_vnext_raw_mesh_admission_v1 as raw
 
 
@@ -25,7 +28,7 @@ def _sha(v):
     return type(v) is str and len(v)==64 and all(c in "0123456789abcdef" for c in v)
 
 
-def observation_execution_fields_v1(outcome,pose,source,replay,*,scene_digest):
+def observation_execution_fields_v1(outcome,pose,source,replay,*,scene_digest,socket_config=None):
     b=outcome["bind_relation"]; m=outcome["mechanics"]
     f=outcome.get("faces",outcome.get("bind_faces"))
     if not _sha(scene_digest):
@@ -41,6 +44,7 @@ def observation_execution_fields_v1(outcome,pose,source,replay,*,scene_digest):
         observation_matrices_sha256=tensor_sha256_v1(pose.matrices),
         observation_xyz_sha256=tensor_sha256_v1(pose.xyz),
         conditioning_sha256=pose.conditioning_sha256,
+        socket_execution_sha256=v8_socket_execution_sha256_v1(outcome,socket_config),
         full_model_output_independently_replayed=True,
         observation_pose_hypothesis_independently_replayed=True,
         original_views_same_pose_independently_reviewed=True,
@@ -74,7 +78,8 @@ def admit_v8_bind_mesh_and_skin_v1(outcome,pose,*,source,scene_digest,execution_
         raise QualificationError("V8_ADMISSION_SKIN_INFLUENCE_POLICY")
     replay,actual,ref,codec=replay_v8_reference_skin_and_static_v1(outcome,source=source,
         _return_replay_tensors=True,**replay_kwargs)
-    expected=observation_execution_fields_v1(outcome,pose,source,replay,scene_digest=scene_digest)
+    expected=observation_execution_fields_v1(outcome,pose,source,replay,scene_digest=scene_digest,
+        socket_config=cfg.axis_config())
     trusted=trusted_execution_registry.get(execution_key)
     if not isinstance(trusted,Mapping) or any(trusted.get(k)!=v for k,v in expected.items()):
         raise QualificationError("V8_OBSERVATION_INDEPENDENT_EXECUTION_HOLD")
@@ -155,9 +160,47 @@ def admit_v8_bind_mesh_and_skin_v1(outcome,pose,*,source,scene_digest,execution_
     if not final_match:
         return None,None,None,dict(witness,status="FAIL_FINAL_CANONICAL_SKIN_OBSERVATION",
             final_skin_observation=final)
-    return mesh,rig,skin,dict(witness,static_qualification=static.to_dict(),
+    # Only the already accepted independent execution context can supply a
+    # V8 socket readout. Do not fabricate old RawRig/RawSkin receipt schemas.
+    socket_receipts={}
+    if expected["socket_execution_sha256"] is not None:
+        measurement=measure_v8_socket_surface_candidates_v1(outcome,mesh,
+            config=cfg.axis_config(),max_pairs=128)
+        socket_receipts=_v8_socket_candidate_receipts(mesh,rig,skin,measurement,expected)
+    return mesh,rig,skin,dict(witness,**socket_receipts,static_qualification=static.to_dict(),
         skin_report=skin_report,reference_program_status=lower["reference_program"]["status"],
         final_skin_observation=final,compiler_admission=False)
+
+
+def _v8_socket_candidate_receipts(mesh,rig,skin,measurement,accepted_execution):
+    """Internal admission step; accepted_execution has passed trusted registry comparison.
+
+    Receipt is a model hypothesis, not a contact registry or product release.
+    Existing attachment program may explicitly select a candidate using these
+    receipts and the existing structural/probe/runtime courts.
+    """
+    from compiler.realsas_compiler_core.mechanics_neural_attachment_candidates_v1 import (
+        V8_RIG_SCHEMA,V8_SKIN_SCHEMA,measure_neural_attachment_candidates_v1,
+    )
+    if (not _sha(accepted_execution.get("socket_execution_sha256"))
+            or measurement.get("socket_execution_sha256")!=accepted_execution["socket_execution_sha256"]):
+        raise QualificationError("V8_SOCKET_INDEPENDENT_EXECUTION_DRIFT")
+    parents=dict(canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
+        canonical_rig_lineage_hash=rig.rig_lineage_hash,
+        unified_checkpoint_sha256=accepted_execution["checkpoint_sha256"],
+        original_source_content_sha256=accepted_execution["scene_content_sha256"],
+        execution_evidence_sha256=content_sha256(accepted_execution),
+        source_contact_qualified=False,attachment_qualified=False)
+    r=dict(schema=V8_RIG_SCHEMA,**parents,
+        socket_execution_sha256=accepted_execution["socket_execution_sha256"],
+        socket_measurement=measurement)
+    r["receipt_hash"]=content_sha256(r)
+    s=dict(schema=V8_SKIN_SCHEMA,**parents,rig_receipt_hash=r["receipt_hash"],
+        canonical_skin_lineage_hash=skin.skin_lineage_hash,
+        neural_attachment_candidates=measure_neural_attachment_candidates_v1(
+            mesh=mesh,rig=rig,skin=skin,rig_receipt=r))
+    s["receipt_hash"]=content_sha256(s)
+    return dict(neural_rig_receipt=r,neural_skin_receipt=s)
 
 
 def _mint_v8_replayed_skin_v1(outcome,mesh,rig,code,actual,*,policy,model_provenance):

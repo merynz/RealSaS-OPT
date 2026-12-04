@@ -223,6 +223,40 @@ def measure_v8_addressed_surface_pair_v1(bind_xyz,reference_xyz,faces,held,holde
 
 
 @torch.no_grad()
+def v8_socket_execution_sha256_v1(outcome,config):
+    """Bind exact learned readout AND pose/frame to independent execution review."""
+    from dataclasses import asdict
+    from models.rss_vnext.attachment_face_correspondence_v1 import (
+        RSSvNextSocketFaceNeuralOutputV1,propose_socket_face_pairs_v1,_digest_tensor,
+    )
+    raw=outcome["mechanics"].get("socket_prediction")
+    if raw is None:
+        return None
+    read=raw["readout"]
+    if (type(read) is not RSSvNextSocketFaceNeuralOutputV1
+            or read.source_correspondence_qualified is not False
+            or read.executable_attachment_qualified is not False):
+        raise QualificationError("V8_SOCKET_EXECUTION_READOUT")
+    tensors={}
+    for name in ("held_face_logits","holder_face_logits","face_component_ids",
+                 "face_region_probabilities","region_relation_logits"):
+        x=getattr(read,name)
+        if x is not None and (not torch.is_tensor(x) or not bool(torch.isfinite(x).all())):
+            raise QualificationError("V8_SOCKET_EXECUTION_READOUT_DOMAIN")
+        tensors[name]=None if x is None else _digest_tensor(x)
+    pairs=propose_socket_face_pairs_v1(read)
+    if pairs!=raw["pairs"]:
+        raise QualificationError("V8_SOCKET_PAIR_REPLAY_OR_BUDGET")
+    return content_sha256(dict(tensors=tensors,anchor_event_indices=list(read.anchor_event_indices),
+        socket_control_indices=list(read.socket_control_indices),
+        mesh_topology_digest=read.mesh_topology_digest,axis_sequence_digest=read.axis_sequence_digest,
+        pairs=[asdict(p) for p in pairs],
+        reference_anchor_replay=replay_reference_anchors_v1(outcome,config),
+        reference_xyz_sha256=_digest_tensor(outcome["canonical_xyz"]),
+        hard_skin_sha256=_digest_tensor(outcome["mechanics"]["hard"][0])))
+
+
+@torch.no_grad()
 def measure_v8_socket_surface_candidates_v1(outcome,mesh,*,config,max_pairs):
     """Replay selected current model faces against exact canonical bind mesh.
 
@@ -294,6 +328,7 @@ def measure_v8_socket_surface_candidates_v1(outcome,mesh,*,config,max_pairs):
         rows=rows,mesh_lineage_hash=mesh.mesh_lineage_hash,
         axis_sequence_sha256=axis_sequence_digest_v1(seq),reference_xyz_sha256=_digest_tensor(posed),
         hard_skin_sha256=_digest_tensor(m["hard"][0]),anchor_frame_replay=replay_reference_anchors_v1(outcome,config),
+        socket_execution_sha256=v8_socket_execution_sha256_v1(outcome,config),
         authority="INDEXED_BIND_REFERENCE_SOCKET_GEOMETRY_NOT_CONTACT_AUTHORITY",
         source_contact_qualified=False,attachment_qualified=False,compiler_admission=False)
     result["measurement_sha256"]=content_sha256(result)

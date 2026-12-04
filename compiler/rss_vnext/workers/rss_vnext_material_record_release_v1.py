@@ -16,7 +16,7 @@ import torch
 from models.rss_vnext.material_record_codec_v1 import MaterialOrientedPointerV1
 from .rss_vnext_material_record_replay_v1 import record_pointer_state_sha256_v1
 
-POLICY = "ADAPTIVE_RECORD_NATIVE_TRIAL_V6"
+POLICY = "ADAPTIVE_RECORD_NATIVE_TRIAL_V7"
 PREFIX = "tessa.material_domain.record_pointer."
 RECONSTRUCTION_SCHEMAS = {
     "RealSaS.RSSvNext.UnifiedInferenceCheckpoint.v1",

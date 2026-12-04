@@ -374,6 +374,7 @@ class MaterialDomainV1(nn.Module):
         self.record_pointer=None
         self.record_coupler=None
         self.record_pose_bridge=None
+        self.record_edit_policy=None
         if record_policy is not None:
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
             self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
@@ -383,6 +384,8 @@ class MaterialDomainV1(nn.Module):
             self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
             from .material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
             self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads)
+            from .material_record_edit_policy_v1 import MaterialEditPolicyV1
+            self.record_edit_policy=MaterialEditPolicyV1(width,heads)
             from .material_record_flow_v1 import MaterialRecordFlowV1
             self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
                 articulation_width=self.latent,heads=heads,layers=layers,policy=record_policy,
@@ -500,6 +503,34 @@ class MaterialDomainV1(nn.Module):
         if self.record_codec is None:
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
         return apply_material_add_faces_v1(surface,self.record_pointer,selected,**budgets)
+
+    def record_edit_decision_v1(self,latent,proposal,proposal_features,condition_memory,choices,*,
+            max_choices,max_delta,max_faces,max_candidate_faces,max_steps_per_owner,
+            predicted_skin=None,predicted_pivots=None,parents=None,evaluate=None,cost_weights=None):
+        """Shared research execution for training and inference choice scoring.
+
+        A future qualified counterfactual evaluator must run actual AXIS/MIRA
+        per realized surface. This method cannot mint such qualification.
+        All candidate plans are proposed in actor-local addresses.
+        """
+        if self.record_edit_policy is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        def realize(choice,delta):
+            mechanics=dict(predicted_skin=predicted_skin,predicted_pivots=predicted_pivots,
+                parents=parents,condition_memory=condition_memory) if choice.plan.add_records else {}
+            surface,_=self.prepare_record_edit_v1(latent,proposal,proposal_features,choice.plan,
+                delta_a=delta,max_faces=max_faces,**mechanics)
+            return self.apply_record_add_faces_v1(surface,choice.add_faces,
+                max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,
+                max_faces=max_faces)
+        kw=dict(choices=choices,features=proposal_features,faces=proposal.faces,
+            memory=condition_memory,realize=realize,max_choices=max_choices,max_delta=max_delta)
+        if evaluate is None:
+            if cost_weights is not None:
+                raise ValueError("MATERIAL_EDIT_EVALUATOR_REQUIRED")
+            logits,surfaces=self.record_edit_policy.alternatives(**kw)
+            return logits,surfaces
+        return self.record_edit_policy.objective(evaluate=evaluate,cost_weights=cost_weights,**kw)
 
     def native_record_objective_v1(self,latent,targets,witness,*,negative_budget,seed):
         """Teacher forcing is explicit: compare counts/faces, serialize decoded rows

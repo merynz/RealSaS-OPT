@@ -104,3 +104,17 @@ def test_go_byte_identical_source_copy_is_one_observation():
             _single_source_refs([ref,bad])
     with pytest.raises(ValueError,match="EXACT_SINGLE_SOURCE"):
         _single_source_refs([ref,duplicate,duplicate])
+
+
+def test_single_mesh_release_reaches_v8_dispatch_not_legacy_rejection(monkeypatch):
+    from compiler.rss_vnext.workers import rss_vnext_final_record_transport_v1 as transport
+    _,_,ref,put,read=fixture()
+    seen=[]
+    def dispatch(r,**kw):
+        seen.append((r["model_releases"],kw["consumer"],kw["put_bytes"]))
+        return {"capability_id":"product.mesh","status":"FAIL","outputs":[]}
+    monkeypatch.setattr(transport,"execute_single_reference_mesh_v1",dispatch)
+    r=request("product.mesh",MESH,[ref]);r["model_releases"]=[{"family":"RSSVNEXT"}]
+    consumer=object()
+    execute_rss_vnext_mesh_capability_v3(r,read_object=read,put_bytes=put,final_record_consumer=consumer)
+    assert seen==[(r["model_releases"],consumer,put)]

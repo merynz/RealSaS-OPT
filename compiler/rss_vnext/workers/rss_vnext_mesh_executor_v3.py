@@ -806,7 +806,6 @@ def execute_rss_vnext_mesh_capability_v3(
         or request.get("capability_id") != "product.mesh"
         or request.get("kind") != "MODULE"
         or metadata.get("executor_contract") != EXECUTOR_CONTRACT
-        or request.get("model_releases")
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_V3_ROLE_OR_MODEL_CONTRACT")
     refs = request.get("input_artifacts") or ()
@@ -817,8 +816,10 @@ def execute_rss_vnext_mesh_capability_v3(
         from .rss_vnext_final_record_transport_v1 import execute_single_reference_mesh_v1
         if record_binding is not None or record_budget is not None:
             raise RuntimeError("FINAL_RECORD_FOREIGN_BOOTSTRAP_TRUST")
-        return execute_single_reference_mesh_v1(request,read_object=read_object,
+        return execute_single_reference_mesh_v1(request,read_object=read_object,put_bytes=put_bytes,
             consumer=final_record_consumer)
+    if request.get("model_releases"):
+        raise RuntimeError("RSS_VNEXT_RAW_MESH_V3_ROLE_OR_MODEL_CONTRACT")
     if final_record_consumer is not None:
         raise RuntimeError("FINAL_RECORD_CONSUMER_FOREIGN_SOURCE")
     raw = [r for r in refs if r.get("artifact_type") == RAW_SOURCE]

@@ -52,7 +52,7 @@ def _digest(path):
 
 
 def _pin_policy(p):
-    if type(p) is not dict or set(p)!=POLICY_KEYS:
+    if type(p) is not dict or set(p) not in (POLICY_KEYS,POLICY_KEYS|{"static_observation_policy"}):
         raise ValueError("NATIVE_V8_RELEASE_POLICY_FIELDS")
     if any(not _sha(p[k]) for k in ("stage_a_curriculum_sha256","corpus_sha256",
             "trellis_manifest_sha256","camera_frame_evidence_sha256","vision_tree_sha256")):
@@ -111,9 +111,22 @@ def _pin_policy(p):
                    for x in p["executable_constraint_operators"])
             or len(set(p["executable_constraint_operators"]))!=len(p["executable_constraint_operators"])):
         raise ValueError("NATIVE_V8_RELEASE_OPERATOR_DOMAIN")
+    _static_observation_policy(p)
     # Enforce JSON-safe policy and an exact stable identity.
     digest_json(p)
     return budget
+
+
+def _static_observation_policy(p):
+    from .rss_vnext_raw_mesh_admission_v1 import SingleObservationStaticPolicyV1
+    raw=p.get("static_observation_policy")
+    if raw is None: return None
+    if (type(raw) is not dict or set(raw)!={"schema","yaw_degrees","max_view_side","max_total_face_raster_visits"}
+            or type(raw["yaw_degrees"]) is not list):
+        raise ValueError("NATIVE_V8_STATIC_OBSERVATION_POLICY_FIELDS")
+    policy=SingleObservationStaticPolicyV1(**{**raw,"yaw_degrees":tuple(raw["yaw_degrees"])})
+    policy.validate()
+    return policy
 
 
 def inspect_native_v8_release_v1(package,*,max_bytes):
@@ -234,7 +247,8 @@ def _consumer(package,path,pin,allowed):
         raise ValueError("NATIVE_V8_RECONSTRUCTION_POLICY")
     binding=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=allowed["max_bytes"])
     consumer=FinalRecordConsumerV1(binding,_pin_policy(package["policy"]),config.axis_config(),
-        allowed["behavior_identity_sha256"],package["policy"]["target_square_size"],decoder)
+        allowed["behavior_identity_sha256"],package["policy"]["target_square_size"],decoder,
+        _static_observation_policy(package["policy"]))
     consumer.validate()
     return consumer
 

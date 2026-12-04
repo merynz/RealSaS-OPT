@@ -9,7 +9,7 @@ camera HYPOTHESES, never original measured camera rays, source depth, texture
 ownership, hidden geometry truth or mechanical qualification.
 """
 
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import io
 import math
@@ -328,14 +328,16 @@ def _candidate_from_tessa(
         builder_id="RSS_VNEXT_TESSA_LEARNED_PROPOSAL_BASIS",
         metadata={"source_surface_qualified": False},
     )
+    # O(V+C) rather than scanning all vertices once for each component.
+    members = {comp: [] for comp in component_names}
+    for i, comp in enumerate(component_ids):
+        members[int(comp)].append(surface_ids[i])
     partition = build_mechanical_partition(
         surface=source,
         components=tuple(
             ComponentRegionIR(
                 component_id=component_names[comp],
-                surface_ids=tuple(
-                    surface_ids[i] for i in range(n) if int(component_ids[i]) == comp
-                ),
+                surface_ids=tuple(members[comp]),
                 evidence_refs=(scene_digest,),
                 metadata={"mechanical_separability": "UNKNOWN"},
             ) for comp in sorted(component_names)
@@ -532,4 +534,220 @@ def measure_bind_reference_static_v1(*,source,bind_xyz,reference_xyz,faces):
     return report
 
 
-__all__ = ["admit_raw_two_view_mesh_v1","measure_bind_reference_static_v1"]
+
+
+@dataclass(frozen=True)
+class SingleObservationStaticPolicyV1:
+    """Explicit release-owned provisional one-alpha static admission policy.
+
+    Orthographic yaw hypotheses only. No pitch/perspective calibration,
+    generated matte, depth, RGB ownership or source-native rig authority.
+    """
+    yaw_degrees: tuple[int, ...]
+    max_view_side: int
+    max_total_face_raster_visits: int
+    schema: str = "RealSaS.RSSvNext.SingleObservationStaticPolicy.v1"
+
+    def validate(self):
+        if (self.schema!="RealSaS.RSSvNext.SingleObservationStaticPolicy.v1"
+                or type(self.yaw_degrees) is not tuple
+                or not 1<=len(self.yaw_degrees)<=16
+                or any(type(x) is not int or not 0<=x<360 for x in self.yaw_degrees)
+                or len(set(self.yaw_degrees))!=len(self.yaw_degrees)
+                or not {0,180}.issubset(self.yaw_degrees)
+                or type(self.max_view_side) is not int or not 64<=self.max_view_side<=384
+                or type(self.max_total_face_raster_visits) is not int
+                or not 1<=self.max_total_face_raster_visits<=48_000_000):
+            raise ValueError("RSS_VNEXT_SINGLE_STATIC_POLICY_DOMAIN")
+
+    def binding_fields(self):
+        self.validate()
+        return dict(**asdict(self),thresholds=dict(_THRESHOLDS),
+            alpha_threshold=128,component_min_foreground_fraction=.005,
+            bind_minimum_angle_deg=7.5,bind_maximum_aspect=16.,
+            scope="PROVISIONAL_ONE_ORIGINAL_ALPHA_WITH_FITTED_CAMERA_HYPOTHESIS")
+
+
+def _single_original_alpha(source,policy):
+    from PIL import ImageOps
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import RSSvNextUncalibratedSingleImageSourceV1
+    if type(source) is not RSSvNextUncalibratedSingleImageSourceV1:
+        raise ValueError("RSS_VNEXT_SINGLE_STATIC_SOURCE_TYPE")
+    manifest=source.manifest()
+    if not manifest["source_image"]["source_alpha_present"]:
+        return None,"SOURCE_HAS_NO_OBSERVED_ALPHA"
+    with Image.open(io.BytesIO(source.original_file)) as image:
+        rgba=ImageOps.exif_transpose(image).convert("RGBA")
+        width,height=rgba.size
+        factor=min(1.,policy.max_view_side/max(width,height))
+        size=(max(16,round(width*factor)),max(16,round(height*factor)))
+        if size!=rgba.size:
+            rgba=rgba.resize(size,resample=Image.Resampling.NEAREST)
+        mask=np.asarray(rgba.getchannel("A"),dtype=np.uint8)>=128
+    count=int(mask.sum())
+    if count<20 or count>mask.size*.95:
+        return None,"SOURCE_ALPHA_IS_EMPTY_OR_FULL_FRAME"
+    return mask,None
+
+
+def measure_single_observation_alpha_v1(*,source,observation_xyz,faces,policy):
+    """Render the posed hypothesis against ONE immutable original alpha."""
+    if type(policy) is not SingleObservationStaticPolicyV1:
+        raise ValueError("RSS_VNEXT_SINGLE_STATIC_POLICY_REQUIRED")
+    policy.validate()
+    xyz=np.asarray(observation_xyz,dtype=np.float64);f=np.asarray(faces)
+    if (xyz.ndim!=2 or xyz.shape[1]!=3 or len(xyz)<3 or not np.isfinite(xyz).all()
+            or f.ndim!=2 or f.shape[1]!=3 or not len(f)
+            or not np.issubdtype(f.dtype,np.integer) or np.any(f<0) or np.any(f>=len(xyz))):
+        raise ValueError("RSS_VNEXT_SINGLE_STATIC_OBSERVATION_DOMAIN")
+    mask,blocker=_single_original_alpha(source,policy)
+    result=dict(schema="RealSaS.RSSvNext.SingleObservationAlphaCourt.v1",
+        source_binding_sha256=source.source_binding_sha256,
+        original_bytes_sha256=sha256(source.original_file).hexdigest(),
+        policy_sha256=content_sha256(policy.binding_fields()),original_observation_count=1,
+        source_camera_calibrated=False,source_depth_observed=False,
+        source_rgb_surface_ownership_qualified=False,hidden_geometry_qualified=False,
+        accepted=False,selected_hypothesis=None,hypotheses=[])
+    if blocker:
+        return dict(result,blocker=blocker)
+    height,width=mask.shape
+    foreground=mask.astype(np.uint8).tobytes(order="C")
+    result.update(raster_resolution=[width,height],raster_source_alpha_sha256=sha256(foreground).hexdigest())
+    yaws=((0,) if source.view_claim=="FRONT" else (180,) if source.view_claim=="BACK" else policy.yaw_degrees)
+    visits=0
+    for yaw in yaws:
+        angle=math.radians(yaw)
+        # Y-up anatomical reference/observation coordinates. Rotate only
+        # about the vertical axis; fitted translation/scale are hypotheses.
+        rotated=xyz.copy()
+        rotated[:,0]=math.cos(angle)*xyz[:,0]+math.sin(angle)*xyz[:,2]
+        try:
+            points,camera=_project_fitted(rotated,mask,0)
+        except RuntimeError as exc:
+            result["hypotheses"].append(dict(yaw_degrees=yaw,accepted=False,blocker=str(exc)))
+            continue
+        camera.update(view_claim=source.view_claim,yaw_degrees=yaw,
+            camera_authority="FITTED_SINGLE_OBSERVATION_ORTHOGRAPHIC_HYPOTHESIS")
+        p=points[f]
+        spans=np.ptp(p,axis=1)
+        # Cap in float before integer conversion; total work across search,
+        # not a fresh budget for each candidate.
+        boxes=np.minimum(np.ceil(spans+2),np.array([width,height]))
+        visits+=int(np.prod(boxes,axis=1).sum())
+        if visits>policy.max_total_face_raster_visits:
+            return dict(result,blocker="SINGLE_OBSERVATION_RASTER_RESOURCE_LIMIT",
+                total_face_raster_visits=visits)
+        triangles=[tuple(tuple(float(x) for x in xy) for xy in tri) for tri in p]
+        rendered=rasterize_triangles_half_integer_top_left(triangles,width=width,height=height)
+        stats=coverage_metrics(foreground,rendered,width=width,height=height)
+        components=source_connected_component_recall_metrics(foreground,rendered,width=width,height=height,
+            minimum_foreground_fraction=.005)
+        raster=np.frombuffer(rendered,dtype=np.uint8).reshape(height,width).astype(bool)
+        edge=None
+        if raster.any():
+            _,value,_=silhouette_distance_metrics(mask,raster)
+            if math.isfinite(value): edge=float(value)
+        accepted=(edge is not None and edge<=_THRESHOLDS["max_edge_p95"]
+            and stats["recall"]>=_THRESHOLDS["min_recall"]
+            and stats["precision"]>=_THRESHOLDS["min_precision"]
+            and stats["largest_coherent_hole_fraction"]<=_THRESHOLDS["max_hole"]
+            and stats["interior_uncovered_fraction"]<=_THRESHOLDS["max_interior_uncovered"]
+            and components["eligible_component_count"]>0
+            and components["minimum_eligible_component_recall"]>=_THRESHOLDS["min_component_recall"])
+        result["hypotheses"].append(dict(yaw_degrees=yaw,accepted=bool(accepted),camera_hypothesis=camera,
+            predicted_raster_sha256=sha256(rendered).hexdigest(),measured=stats,
+            component_recall=components,silhouette_edge_p95_px=edge))
+    passing=[r for r in result["hypotheses"] if r["accepted"]]
+    if passing:
+        # Deterministic best passing overlap. No pose or camera uniqueness.
+        selected=max(passing,key=lambda r:(r["measured"]["recall"]+r["measured"]["precision"],
+            -r["silhouette_edge_p95_px"],-r["yaw_degrees"]))
+        result.update(accepted=True,selected_hypothesis=selected)
+    else:
+        result["blocker"]="SINGLE_OBSERVATION_ALPHA_FIT_HOLD"
+    result["total_face_raster_visits"]=visits
+    return result
+
+
+def admit_final_record_single_observation_mesh_v1(*,source,arrays,receipt,scene_digest,
+        binding,budget,axis_config,source_rgba_sha256,mira_decoder,policy):
+    """Actual Mesh-owned replay + static qualification + existing canonical mint.
+
+    Only bind vertices are minted. The observation hypothesis is independently
+    LBS-replayed and compared with original alpha. No source geometry claim.
+    No coordinate weld, remesh, skin averaging or new model architecture.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from .rss_vnext_final_record_archive_v1 import replay_final_record_archive_v1
+    if (receipt.get("source_binding_sha256")!=source.source_binding_sha256
+            or receipt.get("scene_content_sha256")!=scene_digest
+            or receipt.get("checkpoint_sha256")!=binding.checkpoint_sha256
+            or receipt.get("original_rgba_sha256")!=source_rgba_sha256):
+        raise ValueError("FINAL_RECORD_STATIC_PARENT_DRIFT")
+    report,t=replay_final_record_archive_v1(arrays,receipt["archive"],binding=binding,budget=budget,
+        axis_config=axis_config,source_rgba_sha256=source_rgba_sha256,
+        expected_archive_sha256=receipt["archive_sha256"],mira_decoder=mira_decoder,return_tensors=True)
+    if report.get("fsq_independently_redecoded") is not True:
+        raise ValueError("FINAL_RECORD_INDEPENDENT_MIRA_REPLAY_REQUIRED")
+    witness=dict(schema="RealSaS.RSSvNext.SingleObservationBindStaticAdmission.v1",
+        source_binding_sha256=source.source_binding_sha256,scene_content_sha256=scene_digest,
+        unified_checkpoint_sha256=binding.checkpoint_sha256,archive_sha256=receipt["archive_sha256"],
+        replay=report,static_mesh_admission=False,source_static_silhouette_qualified=False,
+        original_camera_calibrated=False,hidden_geometry_qualified=False,source_3d_depth_observed=False,
+        source_rgb_surface_ownership_qualified=False,product_revision_minted=False)
+    if policy is None:
+        return None,None,dict(witness,blocker="SINGLE_OBSERVATION_STATIC_POLICY_NOT_AUTHORIZED")
+    if type(policy) is not SingleObservationStaticPolicyV1:
+        raise ValueError("RSS_VNEXT_SINGLE_STATIC_POLICY_REQUIRED")
+    policy.validate()
+    b=t["bind_xyz"].double().numpy();f=t["faces"].numpy()
+    observation=t["observation_xyz"].double().numpy()
+    quality=_quality_metrics(b,f)
+    witness.update(bind_quality=quality,policy_sha256=content_sha256(policy.binding_fields()),
+        bind_xyz_sha256=receipt["archive"]["tensors"]["bind_xyz"]["sha256"],
+        observation_xyz_sha256=receipt["archive"]["tensors"]["observation_xyz"]["sha256"],
+        oriented_faces_sha256=receipt["archive"]["tensors"]["faces"]["sha256"])
+    fans=report["corner_fans"]
+    if any(fans[k] for k in ("isolated_vertex_count","multi_fan_vertex_count",
+                            "ambiguous_edge_count","duplicate_unordered_face_count")):
+        return None,None,dict(witness,blocker="FINAL_RECORD_CANONICAL_INDEXED_TOPOLOGY_HOLD")
+    if not quality["passed"]:
+        return None,None,dict(witness,blocker="FINAL_RECORD_BIND_STATIC_QUALITY_HOLD")
+    obs=measure_single_observation_alpha_v1(source=source,observation_xyz=observation,faces=f,policy=policy)
+    witness["observation_alpha_court"]=obs
+    if not obs["accepted"]:
+        return None,None,dict(witness,blocker=obs["blocker"])
+    # Connectivity by exact native indices. Coincident positions retain
+    # distinct IDs, including separated material components.
+    a=f.reshape(-1);z=np.roll(f,-1,axis=1).reshape(-1)
+    _,components=connected_components(coo_matrix((np.ones(len(a),dtype=np.uint8),(a,z)),
+        shape=(len(b),len(b))).tocsr(),directed=False,return_labels=True)
+    candidate,_,_,_=_candidate_from_tessa(xyz=b,faces=f,component_ids=components,
+        receipt=receipt,scene_digest=scene_digest,bind_reference_v8=True)
+    witness.update(source_static_silhouette_qualified=True,static_mesh_admission=True,
+        qualification_scope="ONE_ORIGINAL_ALPHA_POSED_LBS_FITTED_CAMERA_NOT_3D_TRUTH",
+        candidate_mesh_binding_hash=candidate.candidate_lineage_hash)
+    addresses=build_surface_addressing(candidate)
+    static=StaticCanonicalMeshQualificationIR(candidate_mesh_binding_hash=candidate.candidate_lineage_hash,
+        surface_addressing_binding_hash=addresses.addressing_hash,appearance_domain_binding_hash="",
+        geometry_gate_binding_hash=content_sha256(witness),partition_binding_hash=candidate.partition_binding_hash,
+        qualification_report=dict(status="PASS_STATIC_CANONICAL_CARRIER",static_quality_policy_passed=True,
+            source_fidelity_qualification_passed=True,source_fidelity_scope=witness["qualification_scope"],
+            source_3d_geometry_qualified=False,source_original_camera_qualified=False,
+            source_rgb_surface_ownership_qualified=False,source_hidden_surface_truth_claimed=False,
+            demo_geometry_lineage=False),
+        qualification_hash="",metadata=dict(source_geometry_unobserved=True,
+            one_original_source_silhouette_recomputed=True,camera_hypotheses_not_calibrated=True,
+            bind_vertices_not_observation_vertices=True))
+    static=replace(static,qualification_hash=static_mesh_qualification_hash(static))
+    carrier=build_mechanical_carrier_evidence_v1(candidate,static_qualification=static,surface_addressing=addresses)
+    mesh=mint_canonical_mesh_v1(candidate,static_qualification=static,carrier_evidence=carrier,
+        proposal_evidence_refs=(binding.checkpoint_sha256,scene_digest,content_sha256(witness)))
+    from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import qualify_canonical_component_surface_topology_v1
+    qualify_canonical_component_surface_topology_v1(mesh)
+    return mesh,static,witness
+
+__all__ = ["admit_raw_two_view_mesh_v1","measure_bind_reference_static_v1",
+    "SingleObservationStaticPolicyV1","measure_single_observation_alpha_v1",
+    "admit_final_record_single_observation_mesh_v1"]

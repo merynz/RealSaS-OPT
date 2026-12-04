@@ -425,13 +425,14 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
 
 
 def replay_final_record_archive_v1(arrays,envelope,*,binding,budget,axis_config,
-        source_rgba_sha256,expected_archive_sha256,mira_decoder=None):
+        source_rgba_sha256,expected_archive_sha256,mira_decoder=None,return_tensors=False):
     """Consumer checks content pin and independently replays numeric relations."""
     if (not _sha(expected_archive_sha256) or digest_json(envelope)!=expected_archive_sha256
             or envelope.get("schema")!=SCHEMA or envelope.get("abi")!=ABI
             or envelope.get("checkpoint_sha256")!=binding.checkpoint_sha256):
         raise ValueError("FINAL_RECORD_ARCHIVE_IDENTITY_DRIFT")
     t=_unpack(arrays,envelope["tensors"],budget)
-    return replay_final_record_tensors_v1(t,envelope["producer_receipt"],binding=binding,
+    report=replay_final_record_tensors_v1(t,envelope["producer_receipt"],binding=binding,
         budget=budget,axis_config=axis_config,source_rgba_sha256=source_rgba_sha256,
         grid=envelope["axis_grid"],mira_decoder=mira_decoder)
+    return (report,t) if return_tensors else report

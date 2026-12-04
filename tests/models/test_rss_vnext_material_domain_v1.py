@@ -1296,12 +1296,17 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     import json
     base=RSSvNextConfig.tiny_for_test()
     cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
-        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V3",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V4",
         material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
     net=model(cfg).eval()
     domain=net.tessa.material_domain
     assert domain.record_codec is not None and domain.record_codec.policy.max_vertices==4
     assert domain.record_codec.code_width==24
+    from models.rss_vnext.material_record_flow_v1 import MaterialRecordFlowV1
+    assert type(domain.flow) is MaterialRecordFlowV1
+    assert domain.flow.surface_width==domain.record_codec.code_width
+    assert domain.flow.articulation_width==domain.latent
+    assert not hasattr(domain.flow,"condition_plane_channels")
     old=asdict(base)
     for k in tuple(old):
         if k.startswith("material_record_"):
@@ -1320,6 +1325,7 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     frozen=load_inference_checkpoint_v1(path,expected_sha256=pin,vision_encoder=net.vision,product_mode=False)
     assert frozen.cfg==cfg
     assert frozen.tessa.material_domain.record_codec is not None
+    assert type(frozen.tessa.material_domain.flow) is MaterialRecordFlowV1
     pointer=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=path.stat().st_size*2)
     assert pointer.pointer_sha256==record_pointer_state_sha256_v1(frozen.tessa.material_domain.record_pointer)
     with pytest.raises(ValueError,match="DOWNSTREAM_MIGRATION_REQUIRED"):

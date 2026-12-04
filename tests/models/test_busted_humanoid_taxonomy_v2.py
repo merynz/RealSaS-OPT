@@ -320,7 +320,7 @@ def test_record_config_migration_is_chronological_and_never_erases_active_trial(
     with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
         _load_config({k:v for k,v in raw.items() if k!="surface_material_opacity_enabled"})
     trial=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
-        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V3",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V4",
         material_record_cell_spacing=.25,material_record_max_vertices=32,
         material_record_code_width=24)
     trial.validate()

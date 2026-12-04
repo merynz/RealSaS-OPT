@@ -380,9 +380,14 @@ class MaterialDomainV1(nn.Module):
             self.record_pointer=MaterialOrientedPointerV1(width)
             from .material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
             self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
-        self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
-            slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
-            plane_channels=plane_channels)
+            from .material_record_flow_v1 import MaterialRecordFlowV1
+            self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
+                articulation_width=self.latent,heads=heads,layers=layers,policy=record_policy,
+                record_cap=vertex_cap,joint_cap=joint_cap)
+        else:
+            self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
+                slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
+                plane_channels=plane_channels)
 
     @staticmethod
     def native_record_targets_v1(witness, *, policy):

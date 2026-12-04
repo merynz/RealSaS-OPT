@@ -359,6 +359,12 @@ class MaterialDomainV1(nn.Module):
             slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
             plane_channels=plane_channels)
 
+    @staticmethod
+    def native_record_targets_v1(witness, *, policy):
+        """Derive final-target native address/face supervision, not a decoder input."""
+        from .material_record_address_v1 import native_material_record_targets_v1
+        return native_material_record_targets_v1(witness.vertices, witness.faces, policy=policy)
+
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
                       appearance=None)->MaterialLatentsV1:

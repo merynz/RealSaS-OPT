@@ -650,11 +650,18 @@ async def execute_capability(request: dict[str, Any]) -> dict[str, Any]:
         from compiler.realsas_compiler_services.platform_worker.product_downstream_executor_v1 import (
             execute_graphics_capability_v1,
         )
-        return await _with_heartbeat(
-            lambda value: execute_graphics_capability_v1(
-                value, read_object=_read_cas_object, put_bytes=_put_cas_bytes,
-            ), request,
-        )
+        def run_rss_graphics(value):
+            from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+            consumer=None
+            if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in value.get("input_artifacts",())):
+                from compiler.rss_vnext.workers.rss_vnext_native_release_v8 import (
+                    read_worker_authorization_v1,resolve_native_v8_consumer_v1,
+                )
+                consumer=resolve_native_v8_consumer_v1(value,read_object=_read_cas_object,
+                    authorization=read_worker_authorization_v1())
+            return execute_graphics_capability_v1(value,read_object=_read_cas_object,
+                put_bytes=_put_cas_bytes,final_record_consumer=consumer)
+        return await _with_heartbeat(run_rss_graphics,request)
 
     if (
         str(request.get("kind") or "") == "MODULE"

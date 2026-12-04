@@ -45,6 +45,13 @@ FIELDS = frozenset(SURFACE_FIELDS + (
     "edit_delta","frame_center","frame_log_scale","axis_grid_center",
     "opened_count_logits","opened_xyz","opened_features","opened_record_features",
 ) + tuple("proposal_"+k for k in PROPOSAL_FIELDS) + tuple("axis_"+k for k in SEQ_FIELDS))
+APPEARANCE_FIELDS = frozenset(("appearance_vertex_logits","appearance_lattice_logits",
+    "appearance_opacity_logits","slr_face_role_logits","slr_face_instance_embedding",
+    "graphics_region_membership_logits","graphics_region_relation_logits","graphics_region_relation_valid"))
+
+def _field_domain(keys):
+    return set(keys) in (FIELDS,FIELDS|APPEARANCE_FIELDS)
+
 DTYPES = {str(t):t for t in (torch.float16,torch.bfloat16,torch.float32,torch.float64,torch.long,torch.bool)}
 
 
@@ -183,7 +190,7 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
             or record_pointer_state_sha256_v1(binding.pointer)!=binding.pointer_sha256
             or not _sha(source_rgba_sha256)):
         raise ValueError("FINAL_RECORD_RELEASE_TRUST_HOLD")
-    if (set(t)!=FIELDS or any(not isinstance(v,torch.Tensor) or v.device.type!="cpu"
+    if (not _field_domain(t) or any(not isinstance(v,torch.Tensor) or v.device.type!="cpu"
             or v.layout!=torch.strided or str(v.dtype) not in DTYPES
             or not bool(torch.isfinite(v).all()) for v in t.values())
             or sum(v.numel()*v.element_size() for v in t.values())>budget.max_bytes):
@@ -213,6 +220,11 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
             or not 1<=len(proposal.vertices)<=n or len(proposal.faces)>budget.max_faces):
         raise ValueError("FINAL_RECORD_GEOMETRY_BUDGET")
     _domain(x,(n,3));_domain(h,(n,binding.pointer.width))
+    if APPEARANCE_FIELDS<=set(t):
+        from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1
+        from .rss_vnext_final_record_appearance_v1 import validate_final_record_appearance_v1
+        validate_final_record_appearance_v1({k:t[k] for k in APPEARANCE_FIELDS},
+            vertex_count=n,face_count=len(f),subdivision=lattice_subdivision_v1(len(f)))
     if f.dtype!=torch.long or f.shape!=(len(f),3) or bool(((f<0)|(f>=n)).any()):
         raise ValueError("FINAL_RECORD_FACE_DOMAIN")
     counts=t["opened_count_logits"]
@@ -357,7 +369,7 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
 
 def _pack(t,budget):
     budget.validate()
-    if set(t)!=FIELDS or sum(v.numel()*v.element_size() for v in t.values())>budget.max_bytes:
+    if not _field_domain(t) or sum(v.numel()*v.element_size() for v in t.values())>budget.max_bytes:
         raise ValueError("FINAL_RECORD_ARCHIVE_BUDGET")
     meta={};arrays={}
     for k,v in t.items():
@@ -370,7 +382,7 @@ def _pack(t,budget):
 
 def _unpack(arrays,meta,budget):
     budget.validate()
-    if set(meta)!=FIELDS or set(arrays)!={PREFIX+k for k in FIELDS}:
+    if not _field_domain(meta) or set(arrays)!={PREFIX+k for k in meta}:
         raise ValueError("FINAL_RECORD_ARCHIVE_FIELDS")
     if sum(a.nbytes for a in arrays.values() if isinstance(a,np.ndarray))>budget.max_bytes:
         raise ValueError("FINAL_RECORD_ARCHIVE_BUDGET")
@@ -390,7 +402,7 @@ def _unpack(arrays,meta,budget):
 
 
 @torch.no_grad()
-def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,axis_config,source_rgba_sha256,mira_decoder=None):
+def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,axis_config,source_rgba_sha256,mira_decoder=None,appearance=None):
     """Shape-side adapter from actual model candidate, no trusted mint."""
     if (final.get("authority")!="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE"
             or final.get("receipt_sha256")!=digest_json(final["receipt"])
@@ -414,10 +426,21 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         opened_record_features=opened.record_features,
         **{"proposal_"+k:getattr(p,k) for k in PROPOSAL_FIELDS},
         **{"axis_"+k:getattr(m["seq"],k) for k in SEQ_FIELDS})
+    if appearance is not None:
+        if set(appearance)!=APPEARANCE_FIELDS:
+            raise ValueError("FINAL_RECORD_APPEARANCE_FIELDS")
+        t.update(appearance)
     arrays,meta=_pack(t,budget)
     envelope=dict(schema=SCHEMA,abi=ABI,producer_receipt=final["receipt"],tensors=meta,
         axis_grid=dict(radius_inf=adapter.radius_inf,fill=adapter.fill),
         checkpoint_sha256=binding.checkpoint_sha256)
+    if appearance is not None:
+        envelope["appearance_binding"]=dict(
+            policy="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1",
+            reference_xyz_sha256=meta["reference_xyz"]["sha256"],
+            oriented_faces_sha256=meta["faces"]["sha256"],
+            tensors={k:meta[k]["sha256"] for k in sorted(APPEARANCE_FIELDS)},
+            source_rgb_ownership_qualified=False,independent_appearance_decode=False)
     replay_final_record_archive_v1(arrays,envelope,binding=binding,budget=budget,
         axis_config=axis_config,source_rgba_sha256=source_rgba_sha256,
         expected_archive_sha256=digest_json(envelope),mira_decoder=mira_decoder)
@@ -432,6 +455,17 @@ def replay_final_record_archive_v1(arrays,envelope,*,binding,budget,axis_config,
             or envelope.get("checkpoint_sha256")!=binding.checkpoint_sha256):
         raise ValueError("FINAL_RECORD_ARCHIVE_IDENTITY_DRIFT")
     t=_unpack(arrays,envelope["tensors"],budget)
+    if APPEARANCE_FIELDS<=set(t):
+        meta=envelope["tensors"]
+        expected=dict(policy="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1",
+            reference_xyz_sha256=meta["reference_xyz"]["sha256"],
+            oriented_faces_sha256=meta["faces"]["sha256"],
+            tensors={k:meta[k]["sha256"] for k in sorted(APPEARANCE_FIELDS)},
+            source_rgb_ownership_qualified=False,independent_appearance_decode=False)
+        if envelope.get("appearance_binding")!=expected:
+            raise ValueError("FINAL_RECORD_APPEARANCE_BINDING_DRIFT")
+    elif "appearance_binding" in envelope:
+        raise ValueError("FINAL_RECORD_APPEARANCE_BINDING_DRIFT")
     report=replay_final_record_tensors_v1(t,envelope["producer_receipt"],binding=binding,
         budget=budget,axis_config=axis_config,source_rgba_sha256=source_rgba_sha256,
         grid=envelope["axis_grid"],mira_decoder=mira_decoder)

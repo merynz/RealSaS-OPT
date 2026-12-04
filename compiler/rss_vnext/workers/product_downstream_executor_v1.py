@@ -724,6 +724,7 @@ def _replay_raw_source_graphics_proof_v1(
 
 def execute_graphics_capability_v1(
     request: dict[str, Any], *, read_object: Callable, put_bytes: Callable,
+    final_record_consumer=None,
 ) -> dict[str, Any]:
     _require(request, "product.graphics", GRAPHICS_CONTRACT)
     # A presentation profile is an OUTPUT decision, not a new expert,
@@ -762,7 +763,21 @@ def execute_graphics_capability_v1(
     if len(supplied_refs) > 1:
         raise RuntimeError("PRODUCT_GRAPHICS_AMBIGUOUS_EXTERNAL_EVIDENCE")
     native_receipt = None
-    if supplied_refs:
+    final_record_uv = None
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+    single=any(type(r) is dict and r.get("artifact_type")==SINGLE_ARTIFACT_TYPE
+               for r in request.get("input_artifacts") or ())
+    if single:
+        if supplied_refs or final_record_consumer is None:
+            raise RuntimeError("FINAL_RECORD_GRAPHICS_CONSUMER_REQUIRED")
+        from .rss_vnext_final_record_appearance_v1 import compile_final_record_graphics_v1
+        compiled,native_receipt,final_record_uv=compile_final_record_graphics_v1(request,
+            mesh=mesh,rig=rig,skin=skin,read_object=read_object,consumer=final_record_consumer,
+            uv_page_policy=uv_page_policy)
+        source_kind="SINGLE_OBSERVATION_FINAL_MATERIAL_RECORD_GRAPHICS_CANDIDATES"
+    elif final_record_consumer is not None:
+        raise RuntimeError("FINAL_RECORD_GRAPHICS_FOREIGN_CONSUMER")
+    elif supplied_refs:
         # Explicit legacy/test evidence remains a separate, inspectable
         # authority scope. It does not become source-observed appearance.
         supplied = _read(request,read_object,"RealSaS.GraphicsEvidence","v1")
@@ -834,7 +849,9 @@ def execute_graphics_capability_v1(
     raw_source_rgb_summary = None
     raw_texture_atlas = None
     raw_texture_manifest = None
-    if compiled.metadata.get("origin") == "RAW_TWO_IMAGE_UNIFIED_H_TYPED_GRAPHICS_CANDIDATES":
+    if final_record_uv is not None:
+        raw_source_rgb,raw_source_rgb_summary,raw_texture_atlas,raw_texture_manifest=final_record_uv
+    elif compiled.metadata.get("origin") == "RAW_TWO_IMAGE_UNIFIED_H_TYPED_GRAPHICS_CANDIDATES":
         raw_source_rgb, raw_source_rgb_summary = _raw_source_rgb_candidate_from_cas_v1(
             request, read_object, mesh,
         )
@@ -970,6 +987,9 @@ def execute_graphics_capability_v1(
                 if raw_texture_manifest is not None else 0),
             "mesh_uv_texture_page_sizes": (
                 raw_texture_manifest.get("page_atlas_sizes") if raw_texture_manifest is not None else None
+            ),
+            "mesh_uv_original_observation_count": (
+                raw_texture_manifest.get("source_view_count",2) if raw_texture_manifest is not None else None
             ),
             "mesh_uv_texels_per_original_view": (
                 raw_texture_manifest["source_view_color_texel_counts"]

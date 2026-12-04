@@ -20,7 +20,7 @@ from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import (
 from models.rss_vnext.material_record_condition_v1 import tensor_pin_v1
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from .rss_vnext_final_record_archive_v1 import (
-    ABI,FIELDS,PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
+    ABI,FIELDS,APPEARANCE_FIELDS,PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
     replay_final_record_archive_v1,
 )
 from .rss_vnext_material_record_release_v1 import RecordPointerCheckpointBindingV1
@@ -152,11 +152,13 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
             predicted_canonical_rgba=canonical,source_binding_sha256=source.source_binding_sha256,
             **runtime.bootstrap_options)
         final=m.finalize_single_reference_record_v1(bootstrap,**runtime.finalize_options)
+        from .rss_vnext_final_record_appearance_v1 import produce_final_record_appearance_v1
+        appearance=produce_final_record_appearance_v1(m,bootstrap["state"],final)
     if tensor_pin_v1(original)!=original_pin:
         raise ValueError("FINAL_RECORD_ORIGINAL_MUTATION")
     arrays,envelope=encode_final_record_archive_v1(bootstrap,final,binding=consumer.binding,
         budget=consumer.budget,axis_config=consumer.axis_config,source_rgba_sha256=original_pin,
-        mira_decoder=consumer.mira_decoder)
+        mira_decoder=consumer.mira_decoder,appearance=appearance)
     buf=io.BytesIO();np.savez_compressed(buf,**arrays)
     scene_ref=_cas_ref(buf.getvalue(),kind=SCENE,role="rss_final_record_edit_candidate",put_bytes=put_bytes)
     receipt=dict(schema=SCHEMA,topology_candidate_abi=ABI,source_content_sha256=ref["content_sha256"],
@@ -202,7 +204,8 @@ def load_single_reference_mesh_parents_v1(request,*,read_object,consumer,extra_t
             or any(receipt.get(k)!=v for k,v in expected.items())):
         raise ValueError("FINAL_RECORD_SHAPE_PARENT_DRIFT")
     keys={PREFIX+k for k in FIELDS}
-    arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=keys)
+    allowed=keys|{PREFIX+k for k in APPEARANCE_FIELDS}
+    arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=allowed)
     return source_ref,by_type,source,source_pin,receipt,arrays
 
 

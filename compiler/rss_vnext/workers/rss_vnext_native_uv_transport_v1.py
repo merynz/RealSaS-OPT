@@ -158,7 +158,7 @@ def iter_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ...]
         ):
             raise RuntimeError("RSS_NATIVE_UV_PAGED_PLAN_DRIFT")
         binding = tuple(meta.get(k) for k in (
-            "original_source_binding_sha256","original_rgb_candidate_sha256",
+            "original_source_binding_sha256","original_rgb_candidate_sha256","source_view_count",
             "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
             "surface_material_opacity_policy","surface_material_opacity_logits_sha256",
@@ -294,7 +294,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
                 meta.get("generated_rgb_uv_donor_present")):
             raise RuntimeError("RSS_UV_PAGED_CAS_PAGE_PARENT")
         if manifests:
-            for key in ("original_source_binding_sha256","original_rgb_candidate_sha256",
+            for key in ("original_source_binding_sha256","original_rgb_candidate_sha256","source_view_count",
                         "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
             "surface_material_opacity_policy","surface_material_opacity_logits_sha256",
@@ -315,6 +315,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
         "original_source_binding_sha256":first["original_source_binding_sha256"],
         "face_count":faces,"page_count":count,"page_plan_sha256":plan_hash,
         "atlas_size":None,"page_atlas_sizes":[m["atlas_size"] for m in manifests],
+        "source_view_count":first.get("source_view_count",2),
         "source_view_color_texel_counts":[sum(m["source_view_color_texel_counts"][i]
                                              for m in manifests) for i in range(2)],
         "source_view_conflict_texel_count":sum(m["source_view_conflict_texel_count"] for m in manifests),

@@ -433,7 +433,8 @@ func (a Activities) PrepareCapabilityExecution(ctx context.Context, req orchestr
 	}
 	if descriptor.Kind == capability.KindModule &&
 		(descriptor.Metadata["executor_contract"] == "RealSaS.ProductRigInference.v4" ||
-			descriptor.Metadata["executor_contract"] == "RealSaS.ProductSkinInference.v4") {
+			descriptor.Metadata["executor_contract"] == "RealSaS.ProductSkinInference.v4" ||
+			descriptor.Metadata["executor_contract"] == capability.ProductGraphicsContractV1) {
 		replayRefs, err := rssVNextMeshReplayModelRefs(refs, selectedModels)
 		if err != nil {
 			return orchestration.EngineCapabilityRequest{}, err

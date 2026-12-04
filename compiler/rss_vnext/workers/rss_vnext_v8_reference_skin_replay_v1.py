@@ -18,7 +18,7 @@ from compiler.realsas_compiler_core.hashing import content_sha256
 @torch.no_grad()
 def replay_v8_reference_skin_and_static_v1(outcome,*,source,model_config,decoder_bytes,
         trusted_checkpoint_sha256,trusted_decoder_sha256,trusted_config_sha256,
-        max_weights,replay_atol=5e-5,reference_atol=5e-5):
+        max_weights,replay_atol=5e-5,reference_atol=5e-5,_return_replay_tensors=False):
     """Independent embedded decoder on archived conditioning, not full model replay.
 
     Caller must get trusted release pins from the actual admitted release.
@@ -100,4 +100,6 @@ def replay_v8_reference_skin_and_static_v1(outcome,*,source,model_config,decoder
         exact_nonzero_support=True,static=static,full_model_replayed=False,
         compiler_admission=False,skin_admission=False)
     result["replay_sha256"]=content_sha256(result)
+    if _return_replay_tensors:
+        return result,actual,ref,codec
     return result

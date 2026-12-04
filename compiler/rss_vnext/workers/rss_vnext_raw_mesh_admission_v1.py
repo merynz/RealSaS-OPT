@@ -282,6 +282,7 @@ def _candidate_from_tessa(
     *, xyz: np.ndarray, faces: np.ndarray, component_ids: np.ndarray,
     receipt: dict[str, Any], scene_digest: str,
     incidence_representatives: np.ndarray | None = None,
+    bind_reference_v8: bool = False,
 ) -> tuple[Any, Any, Any, Any]:
     # The source of this geometric mesh is the learned TESSA proposal, not a
     # source-ray reconstruction. The screen-space court alone decides admission.
@@ -378,8 +379,10 @@ def _candidate_from_tessa(
         surface_binding_hash=source.geometry_lineage_hash,
         partition_binding_hash=partition.partition_lineage_hash,
         carrier_policy_binding_hash=carrier_policy.carrier_policy_lineage_hash,
-        producer_id="RSS_VNEXT_RAW_TWO_SOURCE_TESSA",
-        producer_policy_hash=content_sha256({"schema": "RSSvNext.RawTwoViewMeshPolicy.v1"}),
+        producer_id=("RSS_VNEXT_V8_INDEXED_BIND_SURFACE" if bind_reference_v8
+                     else "RSS_VNEXT_RAW_TWO_SOURCE_TESSA"),
+        producer_policy_hash=content_sha256({"schema": ("RSSvNext.V8BindObservationMeshPolicy.v1"
+            if bind_reference_v8 else "RSSvNext.RawTwoViewMeshPolicy.v1")}),
         candidate_lineage_hash="",
         metadata={"source_3d_independently_observed": False,
                   "original_scene_cas_sha256": scene_digest},

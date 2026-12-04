@@ -105,3 +105,131 @@ def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,
         losses=F.binary_cross_entropy_with_logits(logits,y.float(),reduction="none")
         terms["slr_instance"]=torch.stack([losses[y==k].mean() for k in (True,False) if bool((y==k).any())]).mean()
     return terms
+
+
+@dataclass(frozen=True)
+class MaterialSLRPartitionPolicyV1:
+    positive_logit: float
+    negative_logit: float
+    max_pair_evaluations: int
+    chunk: int = 256
+
+    def validate(self):
+        import math
+        if (any(type(v) not in (float,int) or not math.isfinite(v)
+                for v in (self.positive_logit,self.negative_logit))
+                or not -12.<self.negative_logit<self.positive_logit<4.
+                or type(self.max_pair_evaluations) is not int or self.max_pair_evaluations<1
+                or type(self.chunk) is not int or not 1<=self.chunk<=2048):
+            raise ValueError("MATERIAL_SLR_PARTITION_POLICY")
+
+
+@dataclass(frozen=True)
+class MaterialSLRPartitionV1:
+    face_instance_ids: Tensor
+    face_role_ids: Tensor
+    instance_count: int
+    pair_evaluations: int
+    authority: str = "PREDICTED_SLR_PARTITION_NOT_ATTACHMENT_AUTHORITY"
+
+
+@torch.no_grad()
+def partition_material_slr_v1(pred, *, policy):
+    """Decode an equivalence relation without a fixed instance count.
+
+    Same-instance logits must be positive and all cross-instance logits
+    negative under caller-selected separated thresholds. Ambiguity/non-
+    transitivity HOLD; no singleton fallback, connectivity or role heuristic.
+    Ball bounds certify blocks cheaply; otherwise compare exact FP64 blocks.
+    Worst case quadratic work is explicit and budgeted.
+    """
+    if type(policy) is not MaterialSLRPartitionPolicyV1:
+        raise ValueError("MATERIAL_SLR_PARTITION_POLICY")
+    policy.validate()
+    e=pred.instance_embedding.detach().double()
+    role=pred.role_logits.detach()
+    n=len(e)
+    if (e.ndim!=2 or not n or not e.shape[1] or role.shape!=(n,len(ROLES))
+            or e.device!=role.device or not bool(torch.isfinite(e).all() and torch.isfinite(role).all())
+            or bool(((e.norm(dim=-1)-1).abs()>1e-5).any())):
+        raise ValueError("MATERIAL_SLR_PARTITION_DOMAIN")
+    pos=(policy.positive_logit+4.)/8.
+    neg=(policy.negative_logit+4.)/8.
+    remaining=torch.arange(n,device=e.device)
+    ids=torch.full((n,),-1,device=e.device,dtype=torch.long)
+    groups=[]; work=0
+    def spend(k):
+        nonlocal work
+        work+=k
+        if work>policy.max_pair_evaluations:
+            raise ValueError("MATERIAL_SLR_PARTITION_BUDGET_HOLD")
+    def verify(a,b,same):
+        ca=a.mean(0); cb=b.mean(0)
+        ra=(a-ca).norm(dim=-1).max(); rb=(b-cb).norm(dim=-1).max()
+        middle=ca@cb
+        bound=ca.norm()*rb+cb.norm()*ra+ra*rb
+        # Conservative bound includes explicit margin for FP64 rounding.
+        if bool(middle-bound>pos+1e-12) if same else bool(middle+bound<neg-1e-12):
+            return
+        for x in a.split(policy.chunk):
+            for y in b.split(policy.chunk):
+                spend(len(x)*len(y))
+                d=x@y.T
+                if not bool((d>pos).all() if same else (d<neg).all()):
+                    raise ValueError("MATERIAL_SLR_PARTITION_NONTRANSITIVE_OR_AMBIGUOUS_HOLD")
+    while len(remaining):
+        spend(len(remaining))
+        v=e[remaining]@e[remaining[0]]
+        same=v>pos
+        if not bool((same|(v<neg)).all()) or not bool(same[0]):
+            raise ValueError("MATERIAL_SLR_PARTITION_AMBIGUOUS_HOLD")
+        ix=remaining[same]
+        g=e[ix]
+        verify(g,g,True)
+        for previous in groups:
+            verify(g,previous,False)
+        ids[ix]=len(groups)
+        groups.append(g)
+        remaining=remaining[~same]
+    return MaterialSLRPartitionV1(ids,role.argmax(-1),len(groups),work)
+
+
+def material_slr_removal_reveal_v1(outcome,partition,*,camera,remove_instances,
+                                  height,width,max_faces):
+    """Opaque geometric visibility on the exact same posed indexed candidate.
+    Does not treat transparent coverage or unobserved geometry as source truth.
+    """
+    from .student_layered_raster_v1 import opaque_subset_face_owner_v1
+    from .native_face_layer_truth_v1 import tensor_sha256_v1
+    x=outcome["canonical_xyz"]
+    faces=outcome.get("faces",outcome.get("bind_faces"))
+    if (type(partition) is not MaterialSLRPartitionV1 or faces is None
+            or partition.face_instance_ids.shape!=(len(faces),)
+            or partition.face_instance_ids.device!=faces.device
+            or type(remove_instances) is not tuple or len(set(remove_instances))!=len(remove_instances)
+            or any(type(i) is not int or not 0<=i<partition.instance_count for i in remove_instances)
+            or camera.shape!=(13,) or camera.device!=x.device
+            or not bool(torch.isfinite(camera).all()) or not bool(camera[12]>0)):
+        raise ValueError("MATERIAL_SLR_REVEAL_DOMAIN")
+    from .realsas_flexicubes_mesh_render_v1 import _camera_check
+    _camera_check(camera[None,None])
+    d=x.float()-camera[:3].float()
+    z=d@camera[9:12].float()
+    lo,hi=z.min()-.05,z.max()+.05
+    clip=torch.stack(((d@camera[3:6].float())/camera[12],
+        (d@camera[6:9].float())/camera[12],(z-lo)*2/(hi-lo)-1,
+        torch.ones_like(z)),-1)[None]
+    keep=torch.ones(len(faces),dtype=torch.bool,device=faces.device)
+    for i in remove_instances:
+        keep &= partition.face_instance_ids!=i
+    full=opaque_subset_face_owner_v1(clip=clip,faces=faces,keep=torch.ones_like(keep),
+        height=height,width=width,max_faces=max_faces)
+    subset=opaque_subset_face_owner_v1(clip=clip,faces=faces,keep=keep,
+        height=height,width=width,max_faces=max_faces)
+    # A changed non-background owner is an actually revealed candidate face.
+    # Background only means no candidate hit, not verified source absence.
+    return dict(full_face_owner=full,subset_face_owner=subset,
+        revealed=(subset>=0)&(full!=subset),removed_to_background=(full>=0)&(subset<0),
+        removed_instances=remove_instances,face_sha256=tensor_sha256_v1(faces),
+        posed_xyz_sha256=tensor_sha256_v1(x),camera_sha256=tensor_sha256_v1(camera),
+        authority="CANDIDATE_OPAQUE_GEOMETRIC_REVEAL_NOT_SOURCE_TRUTH")

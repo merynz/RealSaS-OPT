@@ -30,6 +30,7 @@
     "models/rss_vnext/student_layered_raster_v1.py"
   ],
   "separation_principles": [
+    "R16e.2 variable actor-local SLR instance partition uses complete thresholded equivalence verification, explicit ambiguity and comparison-budget HOLD; no connectivity or role merge. Existing opaque raster replays original face owners on same pose/camera after instance removal. Candidate-only evidence; alpha/subset supervision and conditioning OPEN.",
     "R16e.1 V8 indexed face SLR: four physical roles separate from legacy presentation labels, actor-local removable-instance affinity separate from connectivity and rig. Optional independently reviewed native IDs and pair support are loss-only, UNKNOWN masked. Generated and edited readouts share the head. Subset raster, visibility, partition and conditioning remain OPEN.",
     "R16d.3 canonical behavior starts from actual reference replay, uses action times bind-to-reference matrices before one indexed LBS; independent source reference intervention receipt. Gamma uses anatomical reference addresses and anatomical bind area measure with same actor-local indices. Edit objective adds rigid local offset loss; edit optimizer and independent evidence remain OPEN.",
     "R16d.2 canonical proposal edit: KEEP/SPLIT/DELETE/EDIT use predicted anatomy mapping, ADD consumes free-opened reference XYZ without second pose or copied bind. Each realized alternative reruns AXIS/MIRA and bind relation using fresh causal order, measures replay residuals without issuing authority. Behavioral/Gamma and Compiler migration remain OPEN.",

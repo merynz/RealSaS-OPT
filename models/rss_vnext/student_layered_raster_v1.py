@@ -187,3 +187,35 @@ def render_student_layered_pose_v1(*,rest_xyz,posed_xyz,faces,scene_triplanes,
         images.append(rgb.flip(0).reshape(1,height*width,3))
         alphas.append(alpha.flip(0).reshape(1,height*width,1))
     return torch.cat(images,dim=1),torch.cat(alphas,dim=1)
+
+
+@torch.no_grad()
+def opaque_subset_face_owner_v1(*,clip:Tensor,faces:Tensor,keep:Tensor,
+                                height:int,width:int,max_faces:int):
+    """Same raster backend, original face IDs after filtering. First hit
+    only; this is opaque geometric evidence, not alpha compositing."""
+    if (type(max_faces) is not int or max_faces<1
+            or type(height) is not int or type(width) is not int
+            or not 8<=height<=1024 or not 8<=width<=1024
+            or clip.ndim!=3 or clip.shape[0]!=1 or clip.shape[-1]!=4
+            or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+            or not 1<=len(faces)<=max_faces
+            or keep.shape!=(len(faces),) or keep.dtype!=torch.bool
+            or any(t.device!=clip.device for t in (faces,keep))
+            or bool(((faces<0)|(faces>=clip.shape[1])).any())
+            or not bool(torch.isfinite(clip).all()) or not bool((clip[...,3]==1).all())):
+        raise ValueError("MATERIAL_SLR_OPAQUE_RASTER_DOMAIN")
+    rows=torch.where(keep)[0]
+    if not len(rows):
+        return faces.new_full((height,width),-1)
+    if clip.device.type=="cpu":
+        if height*width>262144:
+            raise ValueError("RSS_LAYERED_CPU_REFERENCE_BUDGET")
+        ids=_reference_faces(clip,faces[rows],height,width,1)[...,0]
+    elif clip.device.type=="cuda":
+        ids=_cuda_faces(clip,faces[rows],height,width,1)[...,0]
+    else:
+        raise ValueError("RSS_LAYERED_DEVICE_UNSUPPORTED")
+    if ids.shape!=(height,width) or bool((ids>=len(rows)).any()):
+        raise ValueError("MATERIAL_SLR_OPAQUE_FACE_ADDRESS")
+    return torch.where(ids>=0,rows[ids.clamp_min(0)],-1).flip(0)

@@ -1199,7 +1199,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
 @torch.no_grad()
 def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
         max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=(),
-        canonical_limits=None):
+        canonical_limits=None,slr_partition_policy=None):
     """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
 
     A complete free native record surface seeds the pose bridge. It is NOT
@@ -1221,7 +1221,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         validate_generated_bind_limits_v1(canonical_limits)
         memory,observation_frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
     else:
-        if canonical_limits is not None:
+        if canonical_limits is not None or slr_partition_policy is not None:
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_LIMITS")
         memory=domain.record_flow_memory_v1(state,proposal)
     z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
@@ -1271,8 +1271,11 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         fans=material_corner_fans_v1(faces,len(realized.xyz))
         bind_view=replace(ordered,xyz=bind.xyz[None])
         slr=domain.record_slr(out,faces)
+        from .material_slr_v1 import partition_material_slr_v1
+        partition=(partition_material_slr_v1(slr,policy=slr_partition_policy)
+                   if slr_partition_policy is not None else None)
         return dict(state=state,proposal_binding=proposal.binding_fields(),
-            slr_prediction=slr,
+            slr_prediction=slr,slr_partition=partition,slr_partition_policy=slr_partition_policy,
             latent=z,opened=opened,reference_view=out,bind_view=bind_view,
             bind_relation=bind,bind_faces=faces,mechanics=m,reference_basis=basis,
             condition_memory=memory,observation_frame=observation_frame,
@@ -1406,8 +1409,12 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
     mass=tessa_vertex_surface_mass_v1(out.xyz,faces)[0]
     cycle=(mass*(posed-out.xyz[0]).square().sum(-1)).sum()
     bind_view=replace(ordered,xyz=bind.xyz[None])
+    slr=domain.record_slr(out,faces)
+    from .material_slr_v1 import partition_material_slr_v1
+    policy=bootstrap.get("slr_partition_policy")
+    partition=partition_material_slr_v1(slr,policy=policy) if policy is not None else None
     return dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
-        slr_prediction=domain.record_slr(out,faces),
+        slr_prediction=slr,slr_partition=partition,
         mechanics=fresh,bind_relation=bind,reference_basis=basis,axis_grid_adapter=adapter,
         canonical_xyz=posed,canonical_skin_matrices=matrices,canonical_cycle_loss=cycle,
         canonical_bind_errors=errors,

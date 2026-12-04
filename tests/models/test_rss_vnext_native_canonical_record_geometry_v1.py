@@ -90,3 +90,30 @@ def test_actual_record_encoder_and_objective_use_canonical_coordinates():
     assert bool(torch.isfinite(domain.record_codec.xyz_head.weight.grad).all())
     with pytest.raises(ValueError,match="COORDINATE_AUTHORITY"):
         domain.encode_native_records_v1(**kwargs)
+
+
+def test_factory_reference_candidate_binds_program_but_cannot_admit_itself():
+    from tools.truth_foundry.native_reference_geometry_candidate_v1 import (
+        build_native_reference_geometry_candidate_v1,
+    )
+    w,skin,g,auth=fixture()
+    local=g.posed_global.double().numpy()
+    inputs=dict(node_ids=[23],parent_ids=[-1],source_local=local,
+        independent_default_world=local.copy(),palette_node_ids=[23],edits=[],
+        source_asset_sha256=w.source_asset_sha256,
+        profile_sha256=g.frame.profile_sha256,frame_sha256=g.frame.sha256())
+    kw=dict(scene_program_inputs=inputs,frame=g.frame,witness=w,native_skin=skin,
+        inverse_bind=g.inverse_bind,native_skin_node_ids=[23],
+        native_joint_order_sha256=g.native_joint_order_sha256,
+        independent_reference_world=g.posed_global,
+        independent_reference_xyz=g.observed_reference_xyz)
+    candidate,report=build_native_reference_geometry_candidate_v1(**kw)
+    assert report["teacher_admission"] is False
+    assert report["program_sha256"]==candidate.reference_program_sha256
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        candidate.admit(w,skin,**auth)  # old receipt lacks reference program
+    with pytest.raises(ValueError,match="PALETTE_ORDER_HOLD"):
+        build_native_reference_geometry_candidate_v1(**{**kw,"native_skin_node_ids":[24]})
+    with pytest.raises(ValueError,match="INDEPENDENT_REPLAY"):
+        build_native_reference_geometry_candidate_v1(**{**kw,
+            "independent_reference_xyz":g.observed_reference_xyz+1})

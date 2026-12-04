@@ -1,0 +1,40 @@
+"""Factory bridge into the existing native canonical geometry owner.
+
+The external reference evaluator must supply its own world and posed vertex
+bytes. This producer never writes registry admission or qualifies source DOF.
+"""
+from __future__ import annotations
+import numpy as np
+import torch
+from .native_reference_pose_program_v1 import evaluate_native_reference_pose_v1, _affine
+from models.rss_vnext.native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+
+
+def build_native_reference_geometry_candidate_v1(*, scene_program_inputs, frame,
+        witness, native_skin, inverse_bind, native_skin_node_ids,
+        native_joint_order_sha256, independent_reference_world,
+        independent_reference_xyz):
+    if (scene_program_inputs.get("source_asset_sha256") != witness.source_asset_sha256
+        or scene_program_inputs.get("frame_sha256") != frame.sha256()
+        or scene_program_inputs.get("profile_sha256") != frame.profile_sha256):
+        raise ValueError("FACTORY_REFERENCE_SOURCE_FRAME_IDENTITY")
+    replay = evaluate_native_reference_pose_v1(**scene_program_inputs)
+    palette = tuple(replay["program"]["palette_node_ids"])
+    if tuple(native_skin_node_ids) != palette:
+        raise ValueError("FACTORY_REFERENCE_PALETTE_ORDER_HOLD")
+    if (not isinstance(independent_reference_world, torch.Tensor)
+        or independent_reference_world.shape != (len(palette),4,4)
+        or independent_reference_world.device != witness.vertices.device
+        or not independent_reference_world.is_floating_point()):
+        raise ValueError("FACTORY_REFERENCE_INDEPENDENT_WORLD_DOMAIN")
+    source = _affine(independent_reference_world.detach().cpu().numpy(),len(palette))
+    error = float(np.max(np.abs(source-replay["palette_global"])))
+    if error > scene_program_inputs.get("tolerance",1e-8):
+        raise ValueError("FACTORY_REFERENCE_INDEPENDENT_WORLD_HOLD")
+    candidate = NativeCanonicalRecordGeometryV1(
+        frame, independent_reference_world, inverse_bind, independent_reference_xyz,
+        native_joint_order_sha256, replay["program_sha256"])
+    candidate.evaluate(witness,native_skin)
+    return candidate, dict(program_sha256=replay["program_sha256"],
+        independent_world_max_abs=error, teacher_admission=False,
+        authority="CANDIDATE_REPLAY_ONLY")

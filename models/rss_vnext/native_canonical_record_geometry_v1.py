@@ -20,6 +20,7 @@ class NativeCanonicalRecordGeometryV1:
     inverse_bind: Tensor
     observed_reference_xyz: Tensor
     native_joint_order_sha256: str
+    reference_program_sha256: str | None = None
 
     def evaluate(self, witness: NativeFaceLayerSamplesV1, skin: Tensor):
         """Actual native source LBS, then anatomy. Source bind remains intact.
@@ -36,6 +37,10 @@ class NativeCanonicalRecordGeometryV1:
                 or self.observed_reference_xyz.device != witness.vertices.device
                 or not self.observed_reference_xyz.is_floating_point()
                 or not bool(torch.isfinite(self.observed_reference_xyz).all())
+                or (self.reference_program_sha256 is not None and (
+                    type(self.reference_program_sha256) is not str
+                    or len(self.reference_program_sha256) != 64
+                    or any(c not in '0123456789abcdef' for c in self.reference_program_sha256)))
                 or type(self.native_joint_order_sha256) is not str
                 or len(self.native_joint_order_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in self.native_joint_order_sha256)):
@@ -58,7 +63,7 @@ class NativeCanonicalRecordGeometryV1:
             return y, joints, frames
 
     def receipt_fields(self, witness, skin, *, manifest, source_key):
-        return dict(schema=SCHEMA, dataset_manifest_sha256=manifest,
+        fields = dict(schema=SCHEMA, dataset_manifest_sha256=manifest,
                     source_qualification_key=source_key,
                     source_witness_sha256=witness.receipt_sha256(),
                     native_skin_sha256=tensor_sha256_v1(skin),
@@ -73,6 +78,9 @@ class NativeCanonicalRecordGeometryV1:
                     same_index_native_lbs_reference_qualified=True,
                     reference_full_geometry_supported=True,
                     rights_source_qualified=True)
+        if self.reference_program_sha256 is not None:
+            fields['reference_program_sha256'] = self.reference_program_sha256
+        return fields
 
     def admit(self, witness, skin, *, manifest, source_key, registry: Mapping):
         expected = self.receipt_fields(witness, skin, manifest=manifest, source_key=source_key)

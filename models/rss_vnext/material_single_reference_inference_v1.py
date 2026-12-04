@@ -1,0 +1,177 @@
+"""Single original image -> existing native B, TRELLIS, H, record, AXIS/MIRA.
+
+An explicit generated Stage A RGBA artifact is required: the existing RGB
+sampler alone does not establish alpha. No source teacher, caller joint count
+or native geometry is accepted. This is an unqualified bootstrap candidate,
+not a final edited mesh, release validator or product dispatch cutover.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import torch
+from .material_record_condition_v1 import tensor_pin_v1
+from .realsas_scene_conditioning_v1 import (
+    NativeStageBConditioningBankV1, native_stage_b_to_shared_conditioning_v1,
+    native_single_generation_binding_v1,
+)
+from .realsas_native_stage_b_reference_v1 import NativeStageBReferenceV1
+from .trellis2_shape_runtime_v1 import TrellisShapeRuntimeV1
+from .trellis2_shape_producer_v1 import TrellisShapeRequestV1
+from .material_bind_relation_v1 import validate_generated_bind_limits_v1
+from .material_observation_pose_v1 import (
+    predict_v8_observation_pose_v1, replay_v8_observation_pose_v1,
+)
+
+
+def _sha(s):
+    return type(s) is str and len(s)==64 and all(c in "0123456789abcdef" for c in s)
+
+
+@dataclass(frozen=True)
+class SingleReferenceRecordBudgetV1:
+    stage_b_seed: int
+    flow_seed: int
+    steps: int
+    max_faces: int
+    max_steps_per_owner: int
+    max_candidate_slots: int
+    reference_cycle_limit: float
+    rigid_local_offset_limit: float
+    chunk: int = 512
+
+    def limits(self):
+        if (any(type(v) is not int or not 0<=v<2**63 for v in (self.stage_b_seed,self.flow_seed))
+                or type(self.steps) is not int or not 1<=self.steps<=256
+                or type(self.chunk) is not int or not 1<=self.chunk<=1024
+                or any(type(v) is not int or v<1 for v in (
+                    self.max_faces,self.max_steps_per_owner,self.max_candidate_slots))):
+            raise ValueError("MATERIAL_SINGLE_REFERENCE_BUDGET")
+        limits=dict(reference_cycle=self.reference_cycle_limit,
+                    rigid_local_offset=self.rigid_local_offset_limit)
+        validate_generated_bind_limits_v1(limits)
+        return limits
+
+
+def _rgba(x, *, name):
+    if (not isinstance(x,torch.Tensor) or x.ndim!=4 or x.shape[:2]!=(1,4)
+            or min(x.shape[2:])<14 or max(x.shape[2:])>2048
+            or x.dtype!=torch.float32 or x.requires_grad
+            or not bool(torch.isfinite(x).all()) or not bool(((x>=0)&(x<=1)).all())):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_"+name+"_RGBA_DOMAIN")
+
+
+@torch.no_grad()
+def propose_single_reference_record_v1(model, *, original_rgba,
+        predicted_canonical_rgba, stage_a_checkpoint_sha256, stage_b_checkpoint_sha256,
+        canonicalization_policy_sha256, source_binding_sha256,
+        stage_b, virtual_cameras, camera_frame_evidence_sha256,
+        trellis_runtime, trellis_request, budget, executable_constraint_operators):
+    """Execute the shared native candidate path from one generated A artifact.
+
+    Runtime and release pins are resolved by the consumer, not by this
+    function. The input RGBA is the sole observed image. Stage A RGBA is a
+    generated artifact, never a second original or a qualified source mask.
+    The B sampler and TRELLIS consume that same generated image.
+    """
+    if (model.training or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            or model.tessa.material_domain.record_codec is None
+            or model.tessa.material_domain.record_codec.policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_REQUIRES_V8_EVAL")
+    _rgba(original_rgba,name="ORIGINAL")
+    _rgba(predicted_canonical_rgba,name="PREDICTED_CANONICAL")
+    if original_rgba.device!=predicted_canonical_rgba.device:
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_DEVICE_DRIFT")
+    if (type(stage_b) is not NativeStageBReferenceV1
+            or type(trellis_runtime) is not TrellisShapeRuntimeV1
+            or type(trellis_request) is not TrellisShapeRequestV1
+            or type(budget) is not SingleReferenceRecordBudgetV1
+            or trellis_request.canonical_generator_sha256!=stage_a_checkpoint_sha256
+            or trellis_request.checkpoint_manifest_sha256!=trellis_runtime.manifest_sha256
+            or not _sha(camera_frame_evidence_sha256)):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_RUNTIME_BINDING")
+    limits=budget.limits()
+    generation_pin=native_single_generation_binding_v1(
+        stage_a_checkpoint_sha256=stage_a_checkpoint_sha256,
+        stage_b_checkpoint_sha256=stage_b_checkpoint_sha256,
+        source_binding_sha256=source_binding_sha256,
+        pose_program_sha256=canonicalization_policy_sha256)
+    a=predicted_canonical_rgba
+    alpha=a[:,3:4]
+    if not bool((alpha<254.5/255).any() and (alpha>.8).any()):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_CANONICAL_ALPHA_HOLD")
+    if (not isinstance(virtual_cameras,torch.Tensor) or virtual_cameras.shape!=(1,6,13)
+            or virtual_cameras.dtype!=torch.float32 or virtual_cameras.requires_grad
+            or not bool(torch.isfinite(virtual_cameras).all())):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_VIRTUAL_CAMERAS")
+    # Stage B receives the full canonical front, with the existing white
+    # compositing convention. TRELLIS receives the actual predicted RGBA.
+    # Do not use the B RGB transport alpha as a TRELLIS mask.
+    rgb=a[:,:3]*alpha+(1-alpha)
+    bgen=torch.Generator(device=stage_b.pipeline._execution_device).manual_seed(budget.stage_b_seed)
+    levels=stage_b.sample_reference(rgb,generator=bgen)
+    if type(levels) is not tuple or len(levels)!=3:
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_B_LEVELS")
+    device=original_rgba.device
+    cameras=virtual_cameras.to(device=device)
+    banks=[]
+    for level,pair in enumerate(levels):
+        if (type(pair) is not tuple or len(pair)!=2
+                or any(not isinstance(v,torch.Tensor) for v in pair)):
+            raise ValueError("MATERIAL_SINGLE_REFERENCE_B_LEVEL_DOMAIN")
+        color,normal=(v.detach().to(device=device,dtype=torch.float32) for v in pair)
+        # Validate all generated slots using the same image/camera contract,
+        # while only full-actor level 0 conditions the existing shared H.
+        bank=NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256)
+        transported=native_stage_b_to_shared_conditioning_v1(bank)
+        banks.append(transported)
+    rgba,cam,normals=banks[0]
+    state=model.encode_generated_multiview(original_rgba[:,None],None,
+        generated_rgba=rgba,generated_cameras=cam,generated_normals=normals,
+        generation_checkpoint_sha256=generation_pin,source_binding_sha256=source_binding_sha256)
+    if (state.observed_rgba.shape!=original_rgba[:,None].shape
+            or not torch.equal(state.observed_rgba,original_rgba[:,None])
+            or state.camera_features is not None):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_ORIGINAL_SOURCE_DRIFT")
+    upstream=trellis_runtime.produce(original_rgba=original_rgba,
+        predicted_canonical_rgba=a,request=trellis_request,output_device=device)
+    proposal=upstream.proposal
+    if (proposal.source_rgba_sha256!=tensor_pin_v1(original_rgba)
+            or upstream.execution_fields.get("canonical_rgba_sha256")!=tensor_pin_v1(a)
+            or upstream.execution_fields.get("canonical_generator_sha256")!=stage_a_checkpoint_sha256
+            or upstream.execution_fields.get("upstream_execution_qualified") is not False
+            or upstream.execution_fields.get("proposal_binding")!=proposal.binding_fields()):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_TRELLIS_PARENT_DRIFT")
+    gen=torch.Generator(device=state.scene_triplanes.device).manual_seed(budget.flow_seed)
+    bootstrap=model.propose_record_bind_mechanics_v1(state,proposal,steps=budget.steps,
+        max_faces=budget.max_faces,max_steps_per_owner=budget.max_steps_per_owner,
+        max_candidate_slots=budget.max_candidate_slots,chunk=budget.chunk,
+        generator=gen,canonical_limits=limits,
+        executable_constraint_operators=executable_constraint_operators)
+    observation=predict_v8_observation_pose_v1(model,bootstrap,
+        condition_memory=bootstrap["condition_memory"])
+    replay=replay_v8_observation_pose_v1(bootstrap,observation,bootstrap["mechanics"]["hard"][0])
+    if not torch.equal(replay,observation.xyz):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_OBSERVATION_REPLAY_DRIFT")
+    from dataclasses import asdict
+    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",
+        source_binding_sha256=source_binding_sha256,
+        original_rgba_sha256=tensor_pin_v1(original_rgba),
+        predicted_canonical_rgba_sha256=tensor_pin_v1(a),
+        generated_multiview_binding_sha256=generation_pin,
+        camera_frame_evidence_sha256=camera_frame_evidence_sha256,
+        stage_b_level_tensor_sha256=[
+            [tensor_pin_v1(v) for v in group] for group in banks],
+        trellis_proposal_binding=proposal.binding_fields(),budget=asdict(budget),
+        reference_xyz_sha256=tensor_pin_v1(bootstrap["reference_view"].xyz),
+        bind_xyz_sha256=tensor_pin_v1(bootstrap["bind_relation"].xyz),
+        faces_sha256=tensor_pin_v1(bootstrap["bind_faces"]),
+        hard_skin_sha256=tensor_pin_v1(bootstrap["mechanics"]["hard"]),
+        observation_xyz_sha256=tensor_pin_v1(observation.xyz),
+        observation_matrices_sha256=tensor_pin_v1(observation.matrices),
+        original_observation_count=1,generated_view_count=6,
+        generated_views_as_original_source=False,source_camera_calibrated=False,
+        source_geometry_qualified=False,compiler_admission=False,
+        final_edit_selected=False)
+    return dict(state=state,upstream=upstream,bootstrap=bootstrap,
+        observation_pose=observation,generated_level_banks=tuple(banks),
+        receipt=receipt,mesh_candidate=None,
+        authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_BOOTSTRAP")

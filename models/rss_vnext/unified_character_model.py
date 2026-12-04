@@ -1376,6 +1376,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .native_material_training_v1 import evaluate_record_edit_alternatives_v1
         return evaluate_record_edit_alternatives_v1(self,state,proposal,bootstrap,choices,**kwargs)
 
+    def propose_single_reference_record_v1(self,**kwargs):
+        """Explicit V8 single-original inference candidate, not legacy mesh ABI."""
+        from .material_single_reference_inference_v1 import propose_single_reference_record_v1
+        return propose_single_reference_record_v1(self,**kwargs)
+
     def propose_record_bind_mechanics_v1(self,state,proposal,**kwargs):
         """Explicit research bootstrap; no final mesh or product authority."""
         from .native_material_training_v1 import propose_record_bind_mechanics_v1

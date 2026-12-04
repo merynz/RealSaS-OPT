@@ -460,6 +460,7 @@ class NativeMaterialWeightsV1:
     reference_cycle:float=10.
     slr_role:float=1.
     slr_instance:float=1.
+    slr_subset:float=1.
 
     def validate(self):
         import math
@@ -483,7 +484,7 @@ def _material_native_common_rest_v1(out,witness):
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
-        canonical=None,canonical_axis=None,slr_targets=None):
+        canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -529,6 +530,16 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         from .material_slr_v1 import native_material_slr_loss_v1
         slr_prediction=codec.record_slr(out,w.faces)
         terms.update(native_material_slr_loss_v1(codec.record_slr,slr_prediction,w,slr_targets,**authority))
+    if slr_subset is not None:
+        if canonical is None or codec.record_slr is None:
+            raise ValueError("MATERIAL_SLR_CANONICAL_NATIVE_REQUIRED")
+        from .material_slr_subset_v1 import native_slr_subset_loss_v1
+        if slr_prediction is None:
+            slr_prediction=codec.record_slr(out,w.faces)
+        terms["slr_subset"]=native_slr_subset_loss_v1(codec,out,w,slr_prediction,slr_subset,
+            canonical,budgets=slr_subset_budgets,**authority)
+    elif slr_subset_budgets is not None:
+        raise ValueError("MATERIAL_SLR_UNUSED_SUBSET_BUDGET")
     semantic_context=_material_semantic_context(model,out,w.faces)
     alignment=_material_body_alignment(model,out,w.faces)
     memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -1272,7 +1283,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         bind_view=replace(ordered,xyz=bind.xyz[None])
         slr=domain.record_slr(out,faces)
         from .material_slr_v1 import partition_material_slr_v1
-        partition=(partition_material_slr_v1(slr,policy=slr_partition_policy)
+        partition=(partition_material_slr_v1(slr,policy=slr_partition_policy,faces=faces)
                    if slr_partition_policy is not None else None)
         return dict(state=state,proposal_binding=proposal.binding_fields(),
             slr_prediction=slr,slr_partition=partition,slr_partition_policy=slr_partition_policy,
@@ -1412,7 +1423,7 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
     slr=domain.record_slr(out,faces)
     from .material_slr_v1 import partition_material_slr_v1
     policy=bootstrap.get("slr_partition_policy")
-    partition=partition_material_slr_v1(slr,policy=policy) if policy is not None else None
+    partition=partition_material_slr_v1(slr,policy=policy,faces=faces) if policy is not None else None
     return dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
         slr_prediction=slr,slr_partition=partition,
         mechanics=fresh,bind_relation=bind,reference_basis=basis,axis_grid_adapter=adapter,

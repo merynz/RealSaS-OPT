@@ -131,10 +131,12 @@ class MaterialSLRPartitionV1:
     instance_count: int
     pair_evaluations: int
     authority: str = "PREDICTED_SLR_PARTITION_NOT_ATTACHMENT_AUTHORITY"
+    face_sha256: str = ""
+    readout_sha256: str = ""
 
 
 @torch.no_grad()
-def partition_material_slr_v1(pred, *, policy):
+def partition_material_slr_v1(pred, *, policy, faces=None):
     """Decode an equivalence relation without a fixed instance count.
 
     Same-instance logits must be positive and all cross-instance logits
@@ -191,7 +193,19 @@ def partition_material_slr_v1(pred, *, policy):
         ids[ix]=len(groups)
         groups.append(g)
         remaining=remaining[~same]
-    return MaterialSLRPartitionV1(ids,role.argmax(-1),len(groups),work)
+    face_pin=""
+    if faces is not None:
+        if faces.shape!=(n,3) or faces.dtype!=torch.long or faces.device!=e.device:
+            raise ValueError("MATERIAL_SLR_PARTITION_FACE_DOMAIN")
+        face_pin=tensor_sha256_v1(faces)
+    return MaterialSLRPartitionV1(ids,role.argmax(-1),len(groups),work,
+        face_sha256=face_pin,readout_sha256=slr_readout_sha256_v1(pred))
+
+
+def slr_readout_sha256_v1(pred):
+    from hashlib import sha256
+    return sha256((tensor_sha256_v1(pred.role_logits)+
+                   tensor_sha256_v1(pred.instance_embedding)).encode()).hexdigest()
 
 
 def material_slr_removal_reveal_v1(outcome,partition,*,camera,remove_instances,
@@ -211,6 +225,10 @@ def material_slr_removal_reveal_v1(outcome,partition,*,camera,remove_instances,
             or camera.shape!=(13,) or camera.device!=x.device
             or not bool(torch.isfinite(camera).all()) or not bool(camera[12]>0)):
         raise ValueError("MATERIAL_SLR_REVEAL_DOMAIN")
+    pred=outcome.get("slr_prediction")
+    if (pred is None or partition.face_sha256!=tensor_sha256_v1(faces)
+            or partition.readout_sha256!=slr_readout_sha256_v1(pred)):
+        raise ValueError("MATERIAL_SLR_REVEAL_PARTITION_BINDING_HOLD")
     from .realsas_flexicubes_mesh_render_v1 import _camera_check
     _camera_check(camera[None,None])
     d=x.float()-camera[:3].float()

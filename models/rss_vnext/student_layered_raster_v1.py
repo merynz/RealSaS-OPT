@@ -83,7 +83,8 @@ def _cuda_faces(clip,faces,h,w,k):
 
 def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
                             opacity:Tensor,subdivision:int,height:int,width:int,
-                            samples:int=2,max_layers:int=MAX_LAYERS):
+                            samples:int=2,max_layers:int=MAX_LAYERS,
+                            face_keep:Tensor | None=None,max_faces:int=32768):
     if (type(samples) is not int or samples not in (1,2)
         or type(max_layers) is not int or not 1<=max_layers<=MAX_LAYERS
         or type(height) is not int or type(width) is not int
@@ -91,7 +92,8 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
         or height*width*samples**2*(max_layers+1)>MAX_HIT_SLOTS
         or clip.ndim!=3 or clip.shape[0]!=1 or clip.shape[-1]!=4
         or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype!=torch.long
-        or not 1<=len(faces)<=32768
+        or type(max_faces) is not int or not 1<=max_faces<=262144
+        or not 1<=len(faces)<=max_faces
         or int(faces.min())<0 or int(faces.max())>=clip.shape[1]
         or any(t.device!=clip.device for t in (faces,lattice,opacity))
         or subdivision not in (2,4,8,16)
@@ -100,6 +102,11 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
         or not all(bool(torch.isfinite(t).all()) for t in (clip,lattice,opacity))
         or not bool((clip[...,3]==1).all())):
         raise ValueError("RSS_LAYERED_STUDENT_DOMAIN_OR_BUDGET")
+    if face_keep is not None and (face_keep.shape!=(len(faces),)
+            or face_keep.device!=clip.device or not face_keep.is_floating_point()
+            or not bool(torch.isfinite(face_keep).all())
+            or bool(((face_keep<0)|(face_keep>1)).any())):
+        raise ValueError("MATERIAL_SLR_SUBSET_KEEP_DOMAIN")
     h,w=height*samples,width*samples
     if clip.device.type=="cuda":
         ids=_cuda_faces(clip,faces,h,w,max_layers)
@@ -132,6 +139,8 @@ def layered_student_rgba_v1(*,clip:Tensor,faces:Tensor,lattice:Tensor,
         opacity[...,None],subdivision,face_id,bary)[...,0]
     rgb=torch.sigmoid(rgba_logits[...,:3])
     alpha=torch.sigmoid(material_logits)
+    if face_keep is not None:
+        alpha=alpha*face_keep[face_id].to(alpha)
     colors=clip.new_zeros((h,w,max_layers,3),dtype=torch.float32)
     alphas=clip.new_zeros((h,w,max_layers),dtype=torch.float32)
     colors[iy,ix,layer]=rgb

@@ -61,10 +61,13 @@ def replay_v8_observation_pose_v1(outcome,pose,skin):
             or pose.axis_sequence_sha256!=axis_sequence_digest_v1(m["seq"])
             or pose.conditioning_sha256!=tensor_sha256_v1(outcome["condition_memory"])):
         raise ValueError("MATERIAL_OBSERVATION_POSE_PARENT_DRIFT")
+    if (pose.matrices.shape!=(len(b.joint_xyz),4,4)
+            or pose.matrices.device!=b.xyz.device or not pose.matrices.is_floating_point()
+            or not bool(torch.isfinite(pose.matrices).all())):
+        raise ValueError("MATERIAL_OBSERVATION_POSE_MATRIX_DOMAIN")
     r=pose.matrices[:,:3,:3].double()
     eye=torch.eye(3,device=r.device,dtype=r.dtype).expand_as(r)
-    if (pose.matrices.shape!=(len(b.joint_xyz),4,4)
-            or not torch.allclose(r.transpose(-1,-2)@r,eye,atol=1e-5,rtol=0)
+    if (not torch.allclose(r.transpose(-1,-2)@r,eye,atol=1e-5,rtol=0)
             or bool((torch.linalg.det(r)<=0).any())):
         raise ValueError("MATERIAL_OBSERVATION_POSE_RIGID_HOLD")
     # The same rigid joint forest must preserve every nonroot pivot offset.

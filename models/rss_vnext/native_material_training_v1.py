@@ -1492,6 +1492,7 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
     policy=bootstrap.get("slr_partition_policy")
     partition=partition_material_slr_v1(slr,policy=policy,faces=faces) if policy is not None else None
     result=dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
+        condition_memory=bootstrap["condition_memory"],
         slr_prediction=slr,slr_partition=partition,
         mechanics=fresh,bind_relation=bind,reference_basis=basis,axis_grid_adapter=adapter,
         canonical_xyz=posed,canonical_skin_matrices=matrices,canonical_cycle_loss=cycle,

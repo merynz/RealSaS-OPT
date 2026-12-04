@@ -127,14 +127,40 @@ def admit_v8_bind_mesh_and_skin_v1(outcome,pose,*,source,scene_digest,execution_
     rig,code=lower["rig"],lower["codes"]
     if lower["reference_program"]["status"]!="PASS_MEASURED_REFERENCE_PROGRAM":
         return None,None,None,dict(witness,reference_program_status=lower["reference_program"]["status"])
-    skin,skin_report=mint_v8_replayed_skin_v1(outcome,mesh,rig,code,actual,
+    skin,skin_report,post=_mint_v8_replayed_skin_v1(outcome,mesh,rig,code,actual,
         policy=skin_policy,model_provenance=model_provenance)
+    # The deployed canonical skin can include the existing bounded simplex
+    # correction. Recheck the final geometry; don't promote pre-correction
+    # image quality to deployed geometry evidence.
+    from models.rss_vnext.material_bind_relation_v1 import reference_skin_from_bind_relation_v1
+    from models.rss_vnext.material_record_pose_v1 import bind_to_canonical_v1
+    mat=reference_skin_from_bind_relation_v1(b,m["joint_xyz"],outcome["reference_basis"])
+    final_ref=bind_to_canonical_v1(b.xyz,post.to(b.xyz),mat)
+    final_obs=replay_v8_observation_pose_v1(outcome,pose,post)
+    reference_drift=float((final_ref-ref).abs().max())
+    observation_drift=float((final_obs-obs).abs().max())
+    tol=replay_kwargs.get("reference_atol",5e-5)
+    if (not math.isfinite(reference_drift) or not math.isfinite(observation_drift)
+            or max(reference_drift,observation_drift)>tol):
+        raise QualificationError("V8_CANONICAL_SKIN_POSE_CORRECTION_DRIFT")
+    final_quality=raw._quality_metrics(_array(final_obs),faces)
+    final_match,final_views=(raw._measure_source_views(source,_array(final_obs),faces)
+                            if final_quality["passed"] else (False,[]))
+    for view in final_views:
+        if not math.isfinite(view.get("silhouette_edge_p95_px",0.)):
+            view["silhouette_edge_p95_px"]=None
+    final=dict(reference_drift=reference_drift,observation_drift=observation_drift,
+        final_observation_xyz_sha256=tensor_sha256_v1(final_obs),quality=final_quality,
+        view_results=final_views,passed=bool(final_match))
+    if not final_match:
+        return None,None,None,dict(witness,status="FAIL_FINAL_CANONICAL_SKIN_OBSERVATION",
+            final_skin_observation=final)
     return mesh,rig,skin,dict(witness,static_qualification=static.to_dict(),
         skin_report=skin_report,reference_program_status=lower["reference_program"]["status"],
-        compiler_admission=False)
+        final_skin_observation=final,compiler_admission=False)
 
 
-def mint_v8_replayed_skin_v1(outcome,mesh,rig,code,actual,*,policy,model_provenance):
+def _mint_v8_replayed_skin_v1(outcome,mesh,rig,code,actual,*,policy,model_provenance):
     """Internal worker step; actual must be the independently decoded tensor."""
     from models.mira.conditioning_v6 import build_mira_conditioning_v6,carrier_skin_proposal_from_decoded_v6
     from compiler.realsas_compiler_core.carrier_skin_v1 import qualify_carrier_skin_v1
@@ -183,4 +209,4 @@ def mint_v8_replayed_skin_v1(outcome,mesh,rig,code,actual,*,policy,model_provena
         actual_decoded_skin_sha256=tensor_sha256_v1(actual),
         canonical_weight_max_abs_error=error,exact_nonzero_support=True,
         simplex_correction=qualified.qualification_report,
-        source_skin_truth_qualified=False,product_release_qualified=False)
+        source_skin_truth_qualified=False,product_release_qualified=False),post

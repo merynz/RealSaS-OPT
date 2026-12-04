@@ -1176,10 +1176,13 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
 
 def record_behavior_edit_objective_v1(model,state,proposal,bootstrap,choices,*,
         teacher,source_poses,source_mask,probes,manifest,registry,
-        max_samples,bandwidths,cost_weights,trace_chunk=256,**edit_budgets):
+        max_samples,bandwidths,cost_weights,trace_chunk=256,gamma_source=None,**edit_budgets):
     """Research loss on independently admitted global role interventions."""
     from .material_record_behavior_v1 import qualified_record_trace_cost_v1
-    if set(cost_weights)!={"geometry","behavior","area","cycle"}:
+    support={"geometry","behavior","area","cycle"}
+    if gamma_source is not None:
+        support.add("gamma")
+    if set(cost_weights)!=support:
         raise ValueError("MATERIAL_TRACE_COST_SUPPORT_REQUIRED")
     # Reuse the existing same-actor observation / upstream proposal binding.
     # Never infer same-actor identity merely from similar geometry.
@@ -1197,6 +1200,13 @@ def record_behavior_edit_objective_v1(model,state,proposal,bootstrap,choices,*,
     cost=qualified_record_trace_cost_v1(model,teacher,source_poses=source_poses,
         source_mask=source_mask,probes=probes,manifest=manifest,registry=registry,
         max_samples=max_samples,bandwidths=bandwidths,chunk=trace_chunk)
+    if gamma_source is not None:
+        from .material_record_gamma_source_v1 import qualified_record_gamma_cost_v1
+        from .material_record_edit_policy_v1 import MaterialEditOutcomeV1
+        gamma=qualified_record_gamma_cost_v1(model,teacher,manifest=manifest,registry=registry,**gamma_source)
+        trace_cost=cost
+        def cost(outcome):
+            return MaterialEditOutcomeV1(dict(**trace_cost(outcome).terms,gamma=gamma(outcome)))
     return evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         cost_fn=cost,cost_weights=cost_weights,**edit_budgets)
 

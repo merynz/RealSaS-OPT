@@ -467,7 +467,7 @@ class MaterialDomainV1(nn.Module):
 
     def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,
             predicted_skin=None,predicted_pivots=None,parents=None,condition_memory=None,
-            delta_a=None,max_faces):
+            material_joint_order=None,delta_a=None,max_faces):
         """Shared decoder + pose bridge before ADD. Predicted mechanics inputs
         must come from free-running AXIS/MIRA; those owners are not yet wired.
         No external A coordinate override on this owner.
@@ -479,10 +479,12 @@ class MaterialDomainV1(nn.Module):
         opened,ah=self.decode_native_records_v1(latent)
         a=None
         if plan.add_records:
-            if any(x is None for x in (predicted_skin,predicted_pivots,parents,condition_memory)):
+            if any(x is None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
                 raise ValueError("MATERIAL_EDIT_ADD_PREDICTED_MECHANICS_REQUIRED")
+            from .material_record_joint_order_v1 import emitted_articulation_rows_v1
             realized=opened.realize()
-            matrices=self.record_pose_bridge.matrices(ah,condition_memory,predicted_pivots,parents)
+            emitted=emitted_articulation_rows_v1(ah,material_joint_order)
+            matrices=self.record_pose_bridge.matrices(emitted,condition_memory,predicted_pivots,parents)
             a,h,_=self.record_pose_bridge.transport(proposal,realized.xyz,realized.features,predicted_skin,matrices)
             valid=torch.arange(opened.count_logits.shape[1],device=h.device)[None]<realized.offsets.diff()[:,None]
             # Feature transport modifies only the free-opened slots. Counts
@@ -490,7 +492,7 @@ class MaterialDomainV1(nn.Module):
             features=opened.features.clone()
             features[valid]=h
             opened=replace(opened,features=features)
-        elif any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory)):
+        elif any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
             raise ValueError("MATERIAL_EDIT_UNUSED_ADD_PAYLOAD")
         surface=prepare_material_edit_v1(proposal,proposal_features,plan,
             opened=opened if plan.add_records else None,predicted_a_xyz=a,
@@ -506,7 +508,8 @@ class MaterialDomainV1(nn.Module):
 
     def record_edit_decision_v1(self,latent,proposal,proposal_features,condition_memory,choices,*,
             max_choices,max_delta,max_faces,max_candidate_faces,max_steps_per_owner,
-            predicted_skin=None,predicted_pivots=None,parents=None,evaluate=None,cost_weights=None):
+            predicted_skin=None,predicted_pivots=None,parents=None,material_joint_order=None,
+            evaluate=None,cost_weights=None):
         """Shared research execution for training and inference choice scoring.
 
         A future qualified counterfactual evaluator must run actual AXIS/MIRA
@@ -517,7 +520,8 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
         def realize(choice,delta):
             mechanics=dict(predicted_skin=predicted_skin,predicted_pivots=predicted_pivots,
-                parents=parents,condition_memory=condition_memory) if choice.plan.add_records else {}
+                parents=parents,condition_memory=condition_memory,
+                material_joint_order=material_joint_order) if choice.plan.add_records else {}
             surface,_=self.prepare_record_edit_v1(latent,proposal,proposal_features,choice.plan,
                 delta_a=delta,max_faces=max_faces,**mechanics)
             return self.apply_record_add_faces_v1(surface,choice.add_faces,
@@ -550,15 +554,23 @@ class MaterialDomainV1(nn.Module):
                 out.incidence_embedding,witness,negative_budget=negative_budget,seed=seed)["loss"]
         return out,terms
 
-    def native_record_mechanics_view_v1(self,realized,ah,targets):
-        """Same-actor loss serialization; never used for an image-generated mesh."""
-        if not torch.equal(realized.offsets,targets.record_offsets):
-            raise ValueError("MATERIAL_RECORD_MECHANICS_ADDRESS_DRIFT")
-        xyz=realized.xyz[targets.raw_to_flat][None]
-        sh=realized.features[targets.raw_to_flat][None]
+    def record_mechanics_view_v1(self,xyz,sh,ah):
+        """Same material feature owner for native and generated addresses."""
+        if (xyz.ndim!=3 or xyz.shape[0]!=1 or xyz.shape[-1]!=3
+                or not xyz.shape[1] or sh.shape!=(1,xyz.shape[1],self.width)
+                or ah.ndim!=3 or ah.shape[0]!=1 or not ah.shape[1] or ah.shape[-1]!=self.width
+                or not bool(torch.isfinite(xyz).all() and torch.isfinite(sh).all() and torch.isfinite(ah).all())):
+            raise ValueError("MATERIAL_RECORD_MECHANICS_VIEW_DOMAIN")
         relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
         mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
         return MaterialRecordMechanicsViewV1(xyz,sh,ah,mem,self.incidence_head(sh)[0])
+
+    def native_record_mechanics_view_v1(self,realized,ah,targets):
+        """Same-actor loss serialization; no source address enters generation."""
+        if not torch.equal(realized.offsets,targets.record_offsets):
+            raise ValueError("MATERIAL_RECORD_MECHANICS_ADDRESS_DRIFT")
+        return self.record_mechanics_view_v1(realized.xyz[targets.raw_to_flat][None],
+            realized.features[targets.raw_to_flat][None],ah)
 
     @torch.no_grad()
     def native_record_stationary_view_v1(self,latent,targets,witness,*,max_faces,

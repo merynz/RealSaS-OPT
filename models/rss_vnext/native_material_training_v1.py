@@ -970,6 +970,112 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
 
 
 @torch.no_grad()
+def run_generated_material_mechanics_v1(model,out,faces,*,
+        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1):
+    """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
+
+    No teacher sequence, skin, or source alignment. Recompute all topology-
+    dependent semantic, surface and articulation conditioning on each call.
+    This function only proposes mechanics; no seam/physical/product admission.
+    """
+    if model.training or model.axis.training or model.mira.training:
+        raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
+    if (not isinstance(executable_constraint_operators,(list,tuple))
+        or len(set(executable_constraint_operators))!=len(executable_constraint_operators)
+        or any(x not in RIG_CONSTRAINT_OPERATOR_IDS_V1 for x in executable_constraint_operators)):
+        raise ValueError("MATERIAL_DISPATCH_CONSTRAINT_CAPABILITY_DOMAIN")
+    if (faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype!=torch.long or not len(faces)
+            or faces.device!=out.xyz.device or bool(((faces<0)|(faces>=out.xyz.shape[1])).any())):
+        raise ValueError("MATERIAL_GENERATED_MECHANICS_FACE_DOMAIN")
+    semantic_context=_material_semantic_context(model,out,faces)
+    alignment=_material_body_alignment(model,out,faces)
+    memory=_memory(model,out,faces,semantic_context=semantic_context,body_alignment=alignment)
+    roles=len(model.cfg.humanoid_body_template_joint_names)
+    dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
+    if roles and not dynamic:
+        raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
+    events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+        material_joint_addressing=True,
+        allowed_constraint_operators=tuple(executable_constraint_operators),
+        emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
+        body_role_count=roles if dynamic else 0,
+        dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
+        required_joint_count=out.articulation_h.shape[1])
+    from .material_record_joint_order_v1 import emitted_articulation_rows_v1
+    emitted_articulation=emitted_articulation_rows_v1(out.articulation_h,material_order)
+    seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
+    # A decoded skeleton cannot silently use a different set cardinality.
+    # Count-constrained causal generation is a later hard-decoder gate.
+    if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=out.articulation_h.shape[1]:
+        raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
+    component_grounding=dynamic and semantic_context[0] is not None
+    control=model.axis(memory,seq,material_joint_order=material_order,material_joint_replay=True,
+                       return_causal_hidden=component_grounding)
+    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
+    from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+    code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)].reshape(
+        1,joints.shape[1],model.cfg.skin_tokens_per_joint)
+    joint_xyz,parents=axis_joint_rest_from_sequence_v1(seq,model.axis.config)
+    hard=model.mira.decode_discrete_skin_v1(context,out.xyz,joints,code_ids,
+        vertex_normals=normals,joint_group_ids=axis_joint_group_ids_v1(seq)[None],faces=faces,
+        joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
+    if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
+        raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
+    return dict(semantic_context=semantic_context,alignment=alignment,memory=memory,
+        events=events,material_order=material_order,emitted_articulation=emitted_articulation,
+        seq=seq,control=control,skin=skin,hard=hard,normals=normals,components=components,
+        context=context,joints=joints,valid=valid,component_grounding=component_grounding,
+        joint_xyz=joint_xyz,parents=parents,code_ids=code_ids)
+
+
+@torch.no_grad()
+def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
+        max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=()):
+    """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
+
+    A complete free native record surface seeds the pose bridge. It is NOT
+    the final edited surface, and cannot be used as a product mesh receipt.
+    """
+    from .contracts import RSSvNextSceneState
+    from .material_record_replay_v1 import replay_material_records_v1
+    from .material_record_pose_v1 import bind_to_canonical_v1
+    from .material_corner_fans_v1 import material_corner_fans_v1
+    domain=model.tessa.material_domain
+    if (model.training or domain.training or domain.record_codec is None
+            or not isinstance(state,RSSvNextSceneState)):
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_REQUIRES_EVAL")
+    if any(type(v) is not int or v<1 for v in (max_faces,max_steps_per_owner,max_candidate_slots,chunk)):
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_BUDGET_DOMAIN")
+    memory=domain.record_flow_memory_v1(state,proposal)
+    z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
+    if len(z.surface.cells)*domain.record_codec.policy.max_vertices>max_candidate_slots:
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_SLOT_BUDGET_HOLD")
+    opened,ah=domain.decode_native_records_v1(z)
+    replay=replay_material_records_v1(opened,domain.record_pointer,max_faces=max_faces,
+        max_steps_per_owner=max_steps_per_owner,max_vertices=domain.vertex_cap,chunk=chunk)
+    realized=opened.realize()
+    if not torch.equal(realized.offsets.cpu(),replay.realized.offsets):
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_COUNT_DRIFT")
+    faces=replay.faces.to(realized.xyz.device)
+    if not len(faces) or bool((realized.xyz.abs()>1.00001).any()):
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD")
+    tri=realized.xyz.double()[faces]
+    if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_DEGENERATE_FACE_HOLD")
+    out=domain.record_mechanics_view_v1(realized.xyz[None],realized.features[None],ah)
+    m=run_generated_material_mechanics_v1(model,out,faces,
+        executable_constraint_operators=executable_constraint_operators)
+    matrices=domain.record_pose_bridge.matrices(m["emitted_articulation"],memory,m["joint_xyz"],m["parents"])
+    posed,fused,read=domain.record_pose_bridge.transport(proposal,realized.xyz,realized.features,m["hard"][0],matrices)
+    fans=material_corner_fans_v1(faces,len(realized.xyz))
+    return dict(latent=z,opened=opened,bind_view=out,bind_faces=faces,mechanics=m,
+        condition_memory=memory,canonical_xyz=posed,canonical_skin_matrices=matrices,
+        transported_features=fused,sparse_coverage=read.coverage,raw_corner_fans=fans.summary(),
+        authority="UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP",
+        compiler_admission=False,mesh_candidate=None)
+
+
+@torch.no_grad()
 def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,joint_count=None,
         max_candidates:int=2_000_000,max_wedges:int=2_000_000,generator=None,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1):
@@ -1016,39 +1122,24 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         (rest.double()-raw_rest.double()).norm(dim=-1).max())
     incidence_proposal["max_representative_gap"]=0.
     incidence_proposal["exact_coordinate_agreement"]=True
-    semantic_context=_material_semantic_context(model,out,faces)
-    alignment=_material_body_alignment(model,out,faces)
-    memory=_memory(model,out,faces,semantic_context=semantic_context,body_alignment=alignment)
-    roles=len(model.cfg.humanoid_body_template_joint_names)
-    dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
-    if roles and not dynamic:
-        raise ValueError("MATERIAL_LOCKED_BODY_PREFIX_RETIRED_FOR_THIS_ROUTE")
-    events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
-        material_joint_addressing=True,
-        allowed_constraint_operators=tuple(executable_constraint_operators),
-        emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
-        body_role_count=roles if dynamic else 0,
-        dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
-        required_joint_count=z.articulation.shape[1])
-    seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
-    # A decoded skeleton cannot silently use a different set cardinality.
-    # Count-constrained causal generation is a later hard-decoder gate.
-    if int((seq.kind_ids==int(RigTokenKindV6.JOINT)).sum())!=z.articulation.shape[1]:
-        raise ValueError("MATERIAL_ARTICULATION_COUNT_MISMATCH_HOLD")
-    component_grounding=dynamic and semantic_context[0] is not None
-    control=model.axis(memory,seq,material_joint_order=material_order,material_joint_replay=True,
-                       return_causal_hidden=component_grounding)
-    skin,_,normals,components,context,joints,valid=_skin(model,out,faces,seq,control,emitted=True)
-    from .hierarchical_skin_field_v1 import axis_joint_group_ids_v1
+    mechanics=run_generated_material_mechanics_v1(model,out,faces,
+        executable_constraint_operators=executable_constraint_operators)
+    semantic_context=mechanics["semantic_context"]
+    alignment=mechanics["alignment"]
+    memory=mechanics["memory"]
+    events=mechanics["events"]
+    material_order=mechanics["material_order"]
+    seq=mechanics["seq"]
+    control=mechanics["control"]
+    skin=mechanics["skin"]
+    hard=mechanics["hard"]
+    normals=mechanics["normals"]
+    components=mechanics["components"]
+    context=mechanics["context"]
+    joints=mechanics["joints"]
+    valid=mechanics["valid"]
+    component_grounding=mechanics["component_grounding"]
     from .material_domain_v1 import MATERIAL_MESH_ABI_V1
-    code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)].reshape(
-        1,joints.shape[1],model.cfg.skin_tokens_per_joint)
-    joint_xyz,parents=axis_joint_rest_from_sequence_v1(seq,model.axis.config)
-    hard=model.mira.decode_discrete_skin_v1(context,out.xyz,joints,code_ids,
-        vertex_normals=normals,joint_group_ids=axis_joint_group_ids_v1(seq)[None],faces=faces,
-        joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
-    if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
-        raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
     from .material_incidence_v1 import audit_material_seam_skin_v1
     seam_audit=audit_material_seam_skin_v1(out.xyz,hard,reps)
     mesh=build_material_mesh_candidate_v1(model,state,out,faces,mechanics_context=context,

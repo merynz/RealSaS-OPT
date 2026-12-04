@@ -1349,6 +1349,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         return material_flow_objective_v1(self,**kwargs)
 
     @torch.no_grad()
+    def propose_record_bind_mechanics_v1(self,state,proposal,**kwargs):
+        """Explicit research bootstrap; no final mesh or product authority."""
+        from .native_material_training_v1 import propose_record_bind_mechanics_v1
+        return propose_record_bind_mechanics_v1(self,state,proposal,**kwargs)
+
     def propose_material_candidate_v1(self,state,**kwargs):
         """Pure-noise explicit topology, real AXIS and MIRA, proposal only."""
         from .native_material_training_v1 import propose_material_candidate_v1

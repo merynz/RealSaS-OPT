@@ -1389,3 +1389,41 @@ def test_record_flow_external_proposal_binding_and_actual_condition_owner():
         for p in net.tessa.material_domain.flow.conditioner.parameters())
     assert all(p.grad is None for p in net.axis.parameters())
     assert all(p.grad is None for p in net.tessa.material_domain.record_codec.parameters())
+
+
+def test_record_bind_mechanics_shared_actual_axis_mira_replay(monkeypatch):
+    from models.rss_vnext.native_material_training_v1 import run_generated_material_mechanics_v1
+    net,teacher,seq,registry=_case()
+    cfg=replace(net.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    net=model(cfg).eval()
+    d=net.tessa.material_domain
+    w=teacher.source_face_witness
+    # A controlled synthetic causal event stream, not a trained free-run
+    # claim. The actual AXIS causal replay and both MIRA decodes execute.
+    events=[]
+    for i in range(seq.kind_ids.shape[1]):
+        events.append(RigProgramEventV6(RigTokenKindV6(int(seq.kind_ids[0,i])),
+            coord_indices=tuple(seq.coord_indices[0,i].tolist()),
+            pointer_a=int(seq.pointer_a[0,i]),pointer_b=int(seq.pointer_b[0,i]),
+            pointer_c=int(seq.pointer_c[0,i]),aux_type_id=int(seq.aux_type_ids[0,i]),
+            dof_mask=tuple(seq.dof_masks[0,i].tolist()),frame_6d=tuple(seq.frame_6d[0,i].tolist()),
+            scalar_params=tuple(seq.scalar_params[0,i].tolist()),
+            skin_code_id=int(seq.skin_code_ids[0,i]),anchor_parent_kind=int(seq.anchor_parent_kind[0,i])))
+    def generate(memory,**kwargs):
+        assert kwargs["required_joint_count"]==2 and kwargs["material_joint_addressing"]
+        return tuple(events),(1,0)
+    monkeypatch.setattr(net.axis,"generate_events",generate)
+    x=w.vertices[None]
+    h=torch.randn(1,len(w.vertices),d.width)
+    ah=torch.randn(1,2,d.width)
+    out=d.record_mechanics_view_v1(x,h,ah)
+    r=run_generated_material_mechanics_v1(net,out,w.faces,executable_constraint_operators=())
+    assert torch.equal(r["emitted_articulation"],ah[:,[1,0]])
+    assert r["hard"].shape==(1,len(w.vertices),2)
+    torch.testing.assert_close(r["hard"],r["skin"],atol=5.e-5,rtol=0.)
+    assert r["parents"]==(-1,0)
+    # Changing topology recomputes the actual surface conditioning.
+    other=run_generated_material_mechanics_v1(net,out,w.faces[:1],executable_constraint_operators=())
+    assert not torch.equal(r["components"],other["components"])

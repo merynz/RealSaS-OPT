@@ -475,6 +475,7 @@ class NativeMaterialWeightsV1:
     slr_role:float=1.
     slr_instance:float=1.
     slr_subset:float=1.
+    indexed_socket_face:float=1.
 
     def validate(self):
         import math
@@ -498,7 +499,8 @@ def _material_native_common_rest_v1(out,witness):
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
-        canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None):
+        canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
+        indexed_socket_targets=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -593,6 +595,12 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     grounding=semantic_context[2].numel()>0 and graph is not None
     control=model.axis(memory,sequence,material_joint_order=material_order,
                        return_causal_hidden=grounding)
+    if indexed_socket_targets is not None:
+        if canonical is None:
+            raise ValueError("MATERIAL_SOCKET_CANONICAL_NATIVE_REQUIRED")
+        from .material_indexed_socket_v1 import native_indexed_socket_loss_v1
+        terms["indexed_socket_face"]=native_indexed_socket_loss_v1(model,out,w,source_sequence,
+            sequence,control,canonical,indexed_socket_targets,**authority)
     component_part_status="NO_QUALIFIED_PART_OR_COMPONENT_BANK"
     if grounding:
         from .axis_component_part_attention_v1 import qualified_axis_component_part_attention_loss_v1
@@ -720,6 +728,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
            "affordance.","vision.","early_semantics.","normal_condition_proj.",
            "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
            "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.")
+    if getattr(model.tessa.material_domain,"record_bind_relation",None) is not None:
+        names+=("anchor_face_correspondence.",)
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
@@ -1063,6 +1073,8 @@ def configure_material_stage_v1(model,stage):
             if m is not None:
                 m.train();m.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
+        if getattr(domain,"record_bind_relation",None) is not None:
+            model.anchor_face_correspondence.train();model.anchor_face_correspondence.requires_grad_(True)
         if domain.record_codec is not None:
             for m in (domain.encode_blocks,domain.decode_blocks,domain.surface_code,
                       domain.surface_decode,domain.xyz_delta,domain.edge_head,domain.face_head,
@@ -1088,7 +1100,8 @@ class NativeMaterialTrainerV1:
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
                           "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
-                          "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner."),
+                          "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.",
+                          "anchor_face_correspondence."),
         }[stage]
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
@@ -1218,7 +1231,16 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
         joint_xyz=joint_xyz[None],joint_parents=torch.tensor(parents,device=out.xyz.device)[None])
     if not torch.allclose(hard,skin,atol=5.e-5,rtol=0.):
         raise RuntimeError("MATERIAL_GENERATED_FSQ_REPLAY_DRIFT")
+    socket_prediction=None
+    if canonical_adapter is not None:
+        from .material_indexed_socket_v1 import indexed_socket_readout_v1
+        from .attachment_face_correspondence_v1 import propose_socket_face_pairs_v1
+        if model.anchor_face_correspondence._socket_anchor_positions(seq)[0]:
+            raw_socket=indexed_socket_readout_v1(model,out,faces,seq,control)
+            socket_prediction=dict(readout=raw_socket,pairs=propose_socket_face_pairs_v1(raw_socket),
+                authority="UNQUALIFIED_INDEXED_REFERENCE_SOCKET_HYPOTHESES")
     return dict(semantic_context=semantic_context,alignment=alignment,memory=memory,
+        socket_prediction=socket_prediction,
         events=events,material_order=material_order,emitted_articulation=emitted_articulation,
         seq=seq,control=control,skin=skin,hard=hard,normals=normals,components=components,
         context=context,joints=joints,valid=valid,component_grounding=component_grounding,

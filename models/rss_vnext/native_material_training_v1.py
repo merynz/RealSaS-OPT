@@ -35,7 +35,7 @@ def _record_trial_binding_v1(model):
     if domain.record_codec is None:
         return {}
     policy=domain.record_codec.policy
-    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V4_ADAPTIVE_FLOW",
+    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V5_OBSERVATION_PROPOSAL_FLOW",
         record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
         record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
 
@@ -726,9 +726,49 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
     return result
 
 
-def material_flow_fields_v1(model,teacher,state,manifest):
+def record_proposal_binding_fields_v1(state,proposal):
+    from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
+    if type(proposal) is not MaterialShapeProposalV1:
+        raise ValueError("MATERIAL_RECORD_PROPOSAL_REQUIRED")
+    if proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0]):
+        raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+    return proposal.binding_fields()
+
+
+def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None):
     if model.tessa.material_domain.record_codec is not None:
-        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
+        from .training_engine import source_surface_tensor_sha256,architecture_digest,content_fields_sha256
+        from .material_record_condition_v1 import POLICY
+        from .native_material_appearance_v1 import appearance_binding_v1
+        proposal_fields=record_proposal_binding_fields_v1(state,proposal)
+        return dict(**_record_trial_binding_v1(model),schema="RSSvNext.ImageConditionedRecordFlowSource.v1",
+            admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
+            dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
+            source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
+            source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
+            native_skin_sha256=tensor_sha256_v1(teacher.native_skin),
+            native_skin_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+            axis_teacher_sequence_sha256=teacher.axis_teacher_sequence_sha256,
+            native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
+            material_condition_policy=POLICY,
+            proposal_binding_sha256=content_fields_sha256(proposal_fields),
+            original_image_tokens_sha256=source_surface_tensor_sha256(state.observed_image_tokens),
+            condition_H_sha256=source_surface_tensor_sha256(state.local_features),
+            condition_query_xyz_sha256=source_surface_tensor_sha256(state.query_xyz),
+            condition_triplanes_sha256=source_surface_tensor_sha256(state.scene_triplanes),
+            observed_rgba_sha256=source_surface_tensor_sha256(state.observed_rgba),
+            observed_camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
+            generated_view_count=state.generated_view_count,
+            scene_conditioning_authority=state.scene_conditioning_authority,
+            generation_checkpoint_sha256=state.generating_checkpoint_sha256,
+            architecture_sha256=architecture_digest(model.cfg),
+            frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model),
+            same_actor_independently_qualified=True,
+            native_material_codec_and_stationary_fsq_qualified=True,
+            native_latent_target_only_not_flow_condition=True,
+            upstream_shape_execution_independently_qualified=True)
+    if proposal is not None:
+        raise ValueError("MATERIAL_LEGACY_FOREIGN_PROPOSAL")
     from .training_engine import source_surface_tensor_sha256,architecture_digest
     from .native_material_appearance_v1 import appearance_binding_v1
     return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v13",
@@ -770,7 +810,7 @@ def material_flow_fields_v1(model,teacher,state,manifest):
         native_latent_target_only_not_flow_condition=True)
 
 
-def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None):
+def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None,proposal=None):
     from .contracts import RSSvNextSceneState
     domain=model.tessa.material_domain
     if (not isinstance(state,RSSvNextSceneState) or domain.training
@@ -787,10 +827,26 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
             (state.local_features,state.query_xyz,state.scene_triplanes))
         or any(v.requires_grad for v in (state.local_features,state.query_xyz,state.scene_triplanes))):
         raise ValueError("MATERIAL_FLOW_FROZEN_CONDITION_DOMAIN")
-    expected=material_flow_fields_v1(model,teacher,state,manifest)
+    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal)
     row=registry.get(teacher.source_qualification_key+":material_flow")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
+    if domain.record_codec is not None:
+        # Separate external execution receipt; matching tensor digests alone
+        # cannot establish actual upstream checkpoint execution.
+        pf=record_proposal_binding_fields_v1(state,proposal)
+        admitted=registry.get(teacher.source_qualification_key+":record_proposal")
+        if (not isinstance(admitted,Mapping) or admitted.get("upstream_execution_qualified") is not True
+            or admitted.get("dataset_manifest_sha256")!=manifest
+            or admitted.get("source_qualification_key")!=teacher.source_qualification_key
+            or any(admitted.get(k)!=v for k,v in pf.items())):
+            raise ValueError("MATERIAL_RECORD_UPSTREAM_PROPOSAL_NOT_ADMITTED")
+        with torch.no_grad():
+            (z,targets),_,_,_=_encode(model,teacher,sequence,manifest,registry)
+        # targets are source-only reconstruction addresses, never memory.
+        del targets
+        memory=domain.record_flow_memory_v1(state,proposal)
+        return domain.flow.loss(z,memory,generator=generator)
     with torch.no_grad():
         z,_,_,_=_encode(model,teacher,sequence,manifest,registry)
     # The only evidence condition is image-derived H at its own canonical
@@ -806,8 +862,6 @@ def configure_material_stage_v1(model,stage):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    if model.tessa.material_domain.record_codec is not None and stage==FLOW_STAGE:
-        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None

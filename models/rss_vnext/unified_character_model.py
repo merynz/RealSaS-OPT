@@ -803,6 +803,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             plane_channels=cfg.iris.plane_channels,
             record_policy=record_policy,
             record_code_width=cfg.material_record_code_width if record_policy is not None else None,
+            record_image_width=cfg.iris.image_token_dim if record_policy is not None else None,
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(

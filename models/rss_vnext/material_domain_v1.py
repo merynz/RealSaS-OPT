@@ -331,7 +331,7 @@ class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
                  axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
-                 record_policy=None,record_code_width=None):
+                 record_policy=None,record_code_width=None,record_image_width=None):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -384,10 +384,36 @@ class MaterialDomainV1(nn.Module):
             self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
                 articulation_width=self.latent,heads=heads,layers=layers,policy=record_policy,
                 record_cap=vertex_cap,joint_cap=joint_cap)
+            from .material_record_condition_v1 import MaterialRecordConditionerV1
+            self.flow.conditioner=MaterialRecordConditionerV1(width=width,
+                image_width=width if record_image_width is None else record_image_width,
+                plane_channels=plane_channels)
         else:
             self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
                 slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
                 plane_channels=plane_channels)
+
+    def record_flow_memory_v1(self,state,proposal):
+        """One conditioning owner for training and future inference dispatch."""
+        from .contracts import RSSvNextSceneState
+        from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
+        from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
+        if self.record_codec is None or type(proposal) is not MaterialShapeProposalV1:
+            raise ValueError("MATERIAL_RECORD_PROPOSAL_REQUIRED")
+        if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+            or state.observed_rgba.shape[0]!=1 or not state.observed_rgba.shape[1]
+            or proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0])):
+            raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        planes=state.scene_triplanes
+        if (planes.ndim!=5 or planes.shape[:3]!=(1,3,self.flow.conditioner.plane_channels)
+            or min(planes.shape[-2:])<1 or max(planes.shape[-2:])>128
+            or planes.requires_grad or not planes.is_floating_point()
+            or not bool(torch.isfinite(planes).all())):
+            raise ValueError("MATERIAL_RECORD_CONDITION_PLANE_DOMAIN")
+        tokens=triplane_addressed_scene_tokens_v1(planes.to(
+            torch.float64 if planes.dtype==torch.float64 else torch.float32))
+        return self.flow.conditioner(state.observed_image_tokens,state.local_features,
+            state.query_xyz,tokens,proposal)
 
     @staticmethod
     def native_record_targets_v1(witness, *, policy):

@@ -179,6 +179,7 @@ def native_reference_replay_v1(bind_xyz: Tensor, weights: Tensor,
             or inverse_bind.shape != posed_global.shape
             or posed_global.device != inverse_bind.device
             or posed_global.device != bind_xyz.device
+            or not bind_xyz.is_floating_point() or not weights.is_floating_point()
             or any(not a.is_floating_point() or not bool(torch.isfinite(a).all())
                    or not torch.equal(a[:, 3], a.new_tensor([0, 0, 0, 1]).expand(len(a), 4))
                    for a in (posed_global, inverse_bind))):

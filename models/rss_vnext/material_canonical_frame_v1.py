@@ -62,6 +62,16 @@ class CanonicalProfileV1:
     parents: tuple[int, ...]
     xyz: Tensor
 
+    def __post_init__(self):
+        from .busted_humanoid_taxonomy_v2 import (
+            ROLE_NAMES_V2, ROLE_PARENTS_V2, ROLE_REST_XYZ_V2,
+        )
+        x = _finite(self.xyz, (19, 3))
+        expected = x.new_tensor(ROLE_REST_XYZ_V2)
+        if (self.names != ROLE_NAMES_V2 or self.parents != ROLE_PARENTS_V2
+                or not torch.equal(x, expected - expected[0])):
+            raise ValueError("CANONICAL_PROFILE_IDENTITY")
+
     @classmethod
     def provisional_a(cls, *, device=None):
         from .busted_humanoid_taxonomy_v2 import (
@@ -83,6 +93,21 @@ class AnatomicalFrameV1:
     scale: float       # source coordinate length per anatomical unit
     scale_edge_ids: tuple[int, ...]
     profile_sha256: str
+
+    def __post_init__(self):
+        _finite(self.origin, (3,))
+        _rotation(self.rotation)
+        _positive(self.scale)
+        ids = self.scale_edge_ids
+        if (self.origin.dtype != torch.float64 or self.rotation.dtype != torch.float64
+                or self.origin.device != self.rotation.device
+                or type(ids) is not tuple or len(ids) < 3
+                or any(type(i) is not int or not 0 <= i < len(SCALE_EDGES) for i in ids)
+                or ids != tuple(sorted(set(ids)))
+                or type(self.profile_sha256) is not str
+                or len(self.profile_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in self.profile_sha256)):
+            raise ValueError("CANONICAL_FRAME_IDENTITY")
 
     def to_anatomical(self, x: Tensor) -> Tensor:
         return ((_points(x) - self.origin) @ self.rotation) / self.scale
@@ -150,6 +175,8 @@ class CanonicalGridAdapterV1:
 
     def __post_init__(self):
         _finite(self.center, (3,))
+        if self.center.dtype != torch.float64:
+            raise ValueError("CANONICAL_GRID_CENTER_PRECISION")
         _positive(self.radius_inf)
         if not 0 < _positive(self.fill) <= 1:
             raise ValueError("CANONICAL_GRID_FILL")

@@ -81,3 +81,22 @@ def test_indexed_native_forward_not_blend_of_inverses():
     wrong = native_reference_replay_v1(y, w, torch.linalg.inv(posed), inverse, f)
     torch.testing.assert_close(wrong[0], x.new_tensor([.5, 0, 0]))
     assert not torch.equal(wrong[0], x[0])
+
+
+def test_versioned_identity_and_numeric_input_rejection():
+    from dataclasses import replace
+    p, m, e = setup_frame()
+    with pytest.raises(ValueError, match="PROFILE_IDENTITY"):
+        replace(p, names=tuple(reversed(p.names)))
+    f = calibrate_anatomical_frame_v1(p, p.xyz, m, e)
+    with pytest.raises(ValueError, match="PROPER_ROTATION"):
+        replace(f, rotation=-f.rotation)
+    with pytest.raises(ValueError, match="POSITIVE_SCALE"):
+        replace(f, scale=0.)
+    with pytest.raises(ValueError, match="FRAME_IDENTITY"):
+        replace(f, scale_edge_ids=(0, 0, 1))
+    x = torch.ones(1, 3, dtype=torch.long)
+    w = torch.ones(1, 1, dtype=torch.double)
+    mat = torch.eye(4, dtype=torch.double)[None]
+    with pytest.raises(ValueError, match="SOURCE_MATRIX_DOMAIN"):
+        native_reference_replay_v1(x, w, mat, mat, f)

@@ -99,6 +99,16 @@ def require_generated_bind_replay_v1(bind, reference_xyz, reference_joints,
     actions need their own qualified operator, not a relaxed tolerance.
     """
     validate_generated_bind_limits_v1(limits)
+    posed,matrices,errors=measure_generated_bind_replay_v1(bind,reference_xyz,reference_joints,
+        reference_basis,skin,parents)
+    if any(not bool(v<=limits[k]) for k,v in errors.items()):
+        raise ValueError("MATERIAL_GENERATED_BIND_REPLAY_HOLD")
+    return posed,matrices,errors
+
+
+def measure_generated_bind_replay_v1(bind, reference_xyz, reference_joints,
+                                      reference_basis, skin, parents):
+    """Differentiable residuals on valid frames; no admission threshold."""
     from .material_record_pose_v1 import bind_to_canonical_v1, _parents
     j=len(reference_joints)
     _parents(parents,j)
@@ -126,6 +136,6 @@ def require_generated_bind_replay_v1(bind, reference_xyz, reference_joints,
     posed=bind_to_canonical_v1(bind.xyz,skin,matrices)
     errors=dict(reference_cycle=(posed.double()-reference_xyz.double()).norm(dim=-1).max(),
         rigid_local_offset=offset.max() if len(offset) else a.new_zeros(()))
-    if any(not bool(v<=limits[k]) for k,v in errors.items()):
-        raise ValueError("MATERIAL_GENERATED_BIND_REPLAY_HOLD")
+    if any(not bool(torch.isfinite(v)) for v in errors.values()):
+        raise ValueError("MATERIAL_GENERATED_BIND_NUMERIC_HOLD")
     return posed,matrices,errors

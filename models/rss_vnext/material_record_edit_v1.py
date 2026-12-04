@@ -35,7 +35,8 @@ class MaterialEditSurfaceV1:
     vertex_lineage: Tensor  # [V,3]: kind 0 original/1 split/2 decoded; source vertex or record; slot or -1
     face_lineage: Tensor  # [F,2]: kind 0 original/1 pointer; row in original/candidate face table
     original_corner_ids: Tensor  # [F,3], -1 for added
-    generated_bind_xyz: Tensor  # [Nnew,3], distinct from A locations
+    generated_bind_xyz: Tensor  # legacy bind-first ADD only; empty in V8
+    coordinate_space: str = "SOURCE_BIND_V1"  # legacy A-grid edit ABI
 
 
 def _indices(values, cap, name):
@@ -48,7 +49,8 @@ def _indices(values, cap, name):
 def prepare_material_edit_v1(proposal: MaterialShapeProposalV1, features: Tensor,
         plan: MaterialEditPlanV1, *, opened: OpenMaterialRecordsV1 | None = None,
         predicted_a_xyz: Tensor | None = None, delta_a: Tensor | None = None,
-        record_capacity: int, max_vertices: int, max_faces: int) -> MaterialEditSurfaceV1:
+        record_capacity: int, max_vertices: int, max_faces: int,
+        observation_frame=None) -> MaterialEditSurfaceV1:
     """Execute KEEP/SPLIT/DELETE/EDIT and open selected learned ADD records.
 
     Original vertices retain addresses, even when all incident faces are
@@ -60,6 +62,12 @@ def prepare_material_edit_v1(proposal: MaterialShapeProposalV1, features: Tensor
     if any(type(v) is not int or v<1 for v in (record_capacity,max_vertices,max_faces)):
         raise ValueError('MATERIAL_EDIT_BUDGET_DOMAIN')
     _,xyz=proposal.validate(); f=proposal.faces
+    canonical=observation_frame is not None
+    if canonical:
+        from .material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameV1
+        if not isinstance(observation_frame,ObservationAnatomicalFrameV1):
+            raise ValueError("MATERIAL_EDIT_OBSERVATION_FRAME_DOMAIN")
+        xyz=observation_frame.points(xyz)
     n=len(xyz); device=xyz.device
     if n>max_vertices or len(f)>max_faces:
         raise ValueError('MATERIAL_EDIT_INPUT_BUDGET_HOLD')
@@ -120,7 +128,12 @@ def prepare_material_edit_v1(proposal: MaterialShapeProposalV1, features: Tensor
         rid=torch.tensor(ix,device=device).repeat_interleave(chosen)
         slot=flat-new.offsets[rid]
         lineage=torch.cat((lineage,torch.stack((torch.full_like(rid,2),rid,slot),1)))
-        bind=new.xyz[flat];x=torch.cat((x,predicted_a_xyz[flat].to(x)));h=torch.cat((h,new.features[flat]))
+        if canonical:
+            if not torch.equal(predicted_a_xyz,new.xyz):
+                raise ValueError("MATERIAL_EDIT_CANONICAL_ADD_DOUBLE_POSE_HOLD")
+        else:
+            bind=new.xyz[flat]
+        x=torch.cat((x,predicted_a_xyz[flat].to(x)));h=torch.cat((h,new.features[flat]))
         counts=torch.cat((counts,chosen));record_h=torch.cat((record_h,new.record_features[list(ix)]))
     elif opened is not None or predicted_a_xyz is not None or type(plan.add_records) is not tuple:
         raise ValueError('MATERIAL_EDIT_UNUSED_ADD_PAYLOAD')
@@ -129,12 +142,13 @@ def prepare_material_edit_v1(proposal: MaterialShapeProposalV1, features: Tensor
                 or not bool(torch.isfinite(delta_a).all())):
             raise ValueError('MATERIAL_EDIT_DELTA_DOMAIN')
         x=x+delta_a.to(x)
-    if not bool(torch.isfinite(x).all()) or bool((x.abs()>1.00001).any()):
+    if not bool(torch.isfinite(x).all()) or (not canonical and bool((x.abs()>1.00001).any())):
         raise ValueError('MATERIAL_EDIT_FRAME_HOLD')
     offsets=torch.cat((counts.new_zeros(1),counts.cumsum(0)))
     rows=torch.arange(len(f),device=device)[keep]
     return MaterialEditSurfaceV1(RealizedMaterialRecordsV1(x,h,record_h,offsets),retained,lineage,
-        torch.stack((torch.zeros_like(rows),rows),1),torch.arange(f.numel(),device=device).reshape_as(f)[keep],bind)
+        torch.stack((torch.zeros_like(rows),rows),1),torch.arange(f.numel(),device=device).reshape_as(f)[keep],bind,
+        "ANATOMICAL_REFERENCE_V1" if canonical else "SOURCE_BIND_V1")
 
 
 @torch.no_grad()
@@ -163,7 +177,8 @@ def apply_material_add_faces_v1(surface: MaterialEditSurfaceV1, pointer: Materia
         added=candidates[idx]
         return MaterialEditSurfaceV1(surface.bank,torch.cat((surface.retained_faces,added)),surface.vertex_lineage,
             torch.cat((surface.face_lineage,torch.stack((torch.ones_like(idx),idx),1))),
-            torch.cat((surface.original_corner_ids,torch.full_like(added,-1))),surface.generated_bind_xyz)
+            torch.cat((surface.original_corner_ids,torch.full_like(added,-1))),surface.generated_bind_xyz,
+            surface.coordinate_space)
     if type(selected) is not tuple or len(surface.retained_faces)>max_faces:
         raise ValueError('MATERIAL_EDIT_ADD_FACE_DOMAIN')
     return surface

@@ -1299,11 +1299,18 @@ def reevaluate_record_edit_v1(model,bootstrap,surface,*,min_singular_value,
     if (model.training or model.axis.training or model.mira.training
             or type(surface) is not MaterialEditSurfaceV1
             or not isinstance(bootstrap,Mapping)
-            or bootstrap.get("authority")!="UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP"):
+            or bootstrap.get("authority") not in ("UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP",
+                 "UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP")):
         raise ValueError("MATERIAL_EDIT_REEVALUATION_DOMAIN")
     domain=model.tessa.material_domain
     if domain.record_codec is None:
         raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+    canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if canonical != (bootstrap["authority"]=="UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP") or surface.coordinate_space!=domain.record_codec.policy.coordinate_space:
+        raise ValueError("MATERIAL_EDIT_COORDINATE_AUTHORITY")
+    if canonical:
+        return _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,
+            executable_constraint_operators=executable_constraint_operators)
     initial=bootstrap["mechanics"]
     ah=bootstrap["bind_view"].articulation_h
     memory=bootstrap["condition_memory"]
@@ -1348,6 +1355,54 @@ def reevaluate_record_edit_v1(model,bootstrap,surface,*,min_singular_value,
         compiler_admission=False)
 
 
+def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_constraint_operators):
+    """New topology -> reference AXIS/MIRA -> new learned bind -> replay.
+    No copied bootstrap skin, no blended inverse, no second canonical pose.
+    Residuals are outcomes, not automatic qualification.
+    """
+    from dataclasses import replace
+    from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+    from .material_bind_relation_v1 import basis6d_v1,measure_generated_bind_replay_v1
+    domain=model.tessa.material_domain
+    a=surface.bank.xyz
+    h=surface.bank.features
+    faces=surface.retained_faces
+    if (a.ndim!=2 or a.shape[-1]!=3 or not bool(torch.isfinite(a).all())
+            or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+            or faces.device!=a.device or not len(faces)
+            or bool(((faces<0)|(faces>=len(a))).any()) or surface.generated_bind_xyz.numel()):
+        raise ValueError("MATERIAL_CANONICAL_EDIT_GEOMETRY_HOLD")
+    tri=a.double()[faces]
+    if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
+        raise ValueError("MATERIAL_EDIT_REEVALUATION_DEGENERATE_FACE_HOLD")
+    # Unpermuted latent rows; each new causal run owns a fresh permutation.
+    ah=bootstrap["reference_view"].articulation_h
+    out=domain.record_mechanics_view_v1(a.to(h)[None],h[None],ah)
+    support=torch.cat((a.double(),bootstrap["latent"].articulation[0,:,:3].double()),0)
+    adapter=CanonicalGridAdapterV1.from_extent(support.amin(0),support.amax(0),fill=1.)
+    fresh=run_generated_material_mechanics_v1(model,out,faces,
+        executable_constraint_operators=executable_constraint_operators,canonical_adapter=adapter)
+    ordered=replace(out,articulation_h=fresh["emitted_articulation"])
+    bind=domain.record_bind_relation(ordered,fresh["joint_xyz"])
+    seq=fresh["seq"]
+    fp=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.FRAME))[0]
+    owners=seq.pointer_a[0,fp]
+    if not torch.equal(owners.sort().values,torch.arange(len(fresh["joint_xyz"]),device=fp.device)):
+        raise ValueError("MATERIAL_GENERATED_REFERENCE_FRAME_ADDRESS")
+    basis=basis6d_v1(seq.frame_6d[0,fp[owners.argsort()]].float())
+    posed,matrices,errors=measure_generated_bind_replay_v1(bind,out.xyz[0],
+        fresh["joint_xyz"],basis,fresh["hard"][0],fresh["parents"])
+    mass=tessa_vertex_surface_mass_v1(out.xyz,faces)[0]
+    cycle=(mass*(posed-out.xyz[0]).square().sum(-1)).sum()
+    bind_view=replace(ordered,xyz=bind.xyz[None])
+    return dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
+        mechanics=fresh,bind_relation=bind,reference_basis=basis,axis_grid_adapter=adapter,
+        canonical_xyz=posed,canonical_skin_matrices=matrices,canonical_cycle_loss=cycle,
+        canonical_bind_errors=errors,
+        authority="UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION",
+        compiler_admission=False)
+
+
 def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,*,
         min_singular_value,max_choices,max_delta,max_faces,max_candidate_faces,
         max_steps_per_owner,cost_fn,cost_weights,executable_constraint_operators=(),
@@ -1366,6 +1421,10 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         raise ValueError("MATERIAL_EDIT_BOOTSTRAP_BINDING_DRIFT")
     domain=model.tessa.material_domain
     h,_=domain.record_proposal_features_v1(state,proposal,model.iris)
+    canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    observation_frame=bootstrap.get("observation_frame") if canonical else None
+    if canonical and observation_frame is None:
+        raise ValueError("MATERIAL_EDIT_OBSERVATION_FRAME_REQUIRED")
     initial=bootstrap["mechanics"]
     outcomes=[]
     def evaluate(surface):
@@ -1394,11 +1453,13 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         def realize(plan,delta,selected):
             extra={}
             if plan.add_records:
-                extra=dict(predicted_skin=initial["hard"][0],predicted_pivots=initial["joint_xyz"],
-                    parents=initial["parents"],condition_memory=memory,material_joint_order=initial["material_order"])
+                if not canonical:
+                    extra=dict(predicted_skin=initial["hard"][0],predicted_pivots=initial["joint_xyz"],
+                        parents=initial["parents"],condition_memory=memory,material_joint_order=initial["material_order"])
                 n=int(counts[list(plan.add_records)].sum())
                 delta=torch.cat((delta,delta.new_zeros(n,3)))
-            surface,_=domain.prepare_record_edit_v1(z,proposal,h,plan,delta_a=delta,max_faces=max_faces,**extra)
+            surface,_=domain.prepare_record_edit_v1(z,proposal,h,plan,delta_a=delta,max_faces=max_faces,
+                observation_frame=observation_frame,**extra)
             return domain.apply_record_add_faces_v1(surface,selected,
                 max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
         @torch.no_grad()
@@ -1435,9 +1496,12 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     decision=domain.record_edit_decision_v1(bootstrap["latent"],proposal,h,
         bootstrap["condition_memory"],choices,max_choices=max_choices,max_delta=max_delta,
         max_faces=max_faces,max_candidate_faces=max_candidate_faces,
-        max_steps_per_owner=max_steps_per_owner,predicted_skin=initial["hard"][0],
-        predicted_pivots=initial["joint_xyz"],parents=initial["parents"],
-        material_joint_order=initial["material_order"],evaluate=evaluate,cost_weights=cost_weights)
+        max_steps_per_owner=max_steps_per_owner,
+        observation_frame=observation_frame,
+        **({} if canonical else dict(predicted_skin=initial["hard"][0],
+            predicted_pivots=initial["joint_xyz"],parents=initial["parents"],
+            material_joint_order=initial["material_order"])),
+        evaluate=evaluate,cost_weights=cost_weights)
     return decision,tuple(outcomes)
 
 

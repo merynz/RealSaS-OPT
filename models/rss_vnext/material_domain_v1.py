@@ -514,7 +514,7 @@ class MaterialDomainV1(nn.Module):
 
     def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,
             predicted_skin=None,predicted_pivots=None,parents=None,condition_memory=None,
-            material_joint_order=None,delta_a=None,max_faces):
+            material_joint_order=None,delta_a=None,max_faces,observation_frame=None):
         """Shared decoder + pose bridge before ADD. Predicted mechanics inputs
         come from the shared generated AXIS/MIRA bootstrap on the new path.
         No external A coordinate override on this owner.
@@ -525,7 +525,23 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_EDIT_TYPED_INPUT_REQUIRED")
         opened,ah=self.decode_native_records_v1(latent)
         a=None
-        if plan.add_records:
+        canonical=self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+        if canonical != (observation_frame is not None):
+            raise ValueError("MATERIAL_EDIT_COORDINATE_AUTHORITY")
+        if canonical:
+            if any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
+                raise ValueError("MATERIAL_EDIT_CANONICAL_FOREIGN_BIND_PAYLOAD")
+            if plan.add_records:
+                realized=opened.realize()
+                a=realized.xyz
+                # Query original grid at canonical coordinates; no second LBS.
+                grid=(a.double()-observation_frame.center.double())/observation_frame.scale()
+                h,_=self.record_pose_bridge.read_a(proposal,grid,realized.features)
+                valid=torch.arange(opened.count_logits.shape[1],device=h.device)[None]<realized.offsets.diff()[:,None]
+                features=opened.features.clone()
+                features[valid]=h
+                opened=replace(opened,features=features)
+        elif plan.add_records:
             if any(x is None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
                 raise ValueError("MATERIAL_EDIT_ADD_PREDICTED_MECHANICS_REQUIRED")
             from .material_record_joint_order_v1 import emitted_articulation_rows_v1
@@ -544,7 +560,7 @@ class MaterialDomainV1(nn.Module):
         surface=prepare_material_edit_v1(proposal,proposal_features,plan,
             opened=opened if plan.add_records else None,predicted_a_xyz=a,
             delta_a=delta_a,record_capacity=self.record_codec.policy.max_vertices,
-            max_vertices=self.vertex_cap,max_faces=max_faces)
+            max_vertices=self.vertex_cap,max_faces=max_faces,observation_frame=observation_frame)
         return surface,ah
 
     def apply_record_add_faces_v1(self,surface,selected,**budgets):
@@ -556,7 +572,7 @@ class MaterialDomainV1(nn.Module):
     def record_edit_decision_v1(self,latent,proposal,proposal_features,condition_memory,choices,*,
             max_choices,max_delta,max_faces,max_candidate_faces,max_steps_per_owner,
             predicted_skin=None,predicted_pivots=None,parents=None,material_joint_order=None,
-            evaluate=None,cost_weights=None):
+            evaluate=None,cost_weights=None,observation_frame=None):
         """Shared research execution for training and inference choice scoring.
 
         The model-level edit objective supplies the actual generated AXIS/MIRA
@@ -568,9 +584,9 @@ class MaterialDomainV1(nn.Module):
         def realize(choice,delta):
             mechanics=dict(predicted_skin=predicted_skin,predicted_pivots=predicted_pivots,
                 parents=parents,condition_memory=condition_memory,
-                material_joint_order=material_joint_order) if choice.plan.add_records else {}
+                material_joint_order=material_joint_order) if choice.plan.add_records and observation_frame is None else {}
             surface,_=self.prepare_record_edit_v1(latent,proposal,proposal_features,choice.plan,
-                delta_a=delta,max_faces=max_faces,**mechanics)
+                delta_a=delta,max_faces=max_faces,observation_frame=observation_frame,**mechanics)
             return self.apply_record_add_faces_v1(surface,choice.add_faces,
                 max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,
                 max_faces=max_faces)

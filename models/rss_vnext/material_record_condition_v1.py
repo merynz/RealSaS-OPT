@@ -98,7 +98,8 @@ class MaterialRecordConditionerV1(nn.Module):
         self.bank_type=nn.Parameter(torch.zeros(5,width))
 
     def forward(self,original: Tensor,h: Tensor,xyz: Tensor,plane_tokens: Tensor,
-                proposal: MaterialShapeProposalV1,*,max_tokens: int=524288):
+                proposal: MaterialShapeProposalV1,*,max_tokens: int=524288,
+                anatomical_frame=None):
         if type(proposal) is not MaterialShapeProposalV1:
             raise ValueError('MATERIAL_RECORD_PROPOSAL_REQUIRED')
         a,v=proposal.validate()
@@ -120,6 +121,13 @@ class MaterialRecordConditionerV1(nn.Module):
         view=torch.arange(views,device=h.device,dtype=torch.float32)/max(1,views-1)
         patch=torch.arange(patches,device=h.device,dtype=torch.float32)/max(1,patches-1)
         ids=torch.stack(torch.meshgrid(view,patch,indexing='ij'),-1)[None]
+        if anatomical_frame is not None:
+            from .material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameV1
+            if not isinstance(anatomical_frame,ObservationAnatomicalFrameV1):
+                raise ValueError("MATERIAL_RECORD_OBSERVATION_FRAME_REQUIRED")
+            a,v=anatomical_frame.points(a),anatomical_frame.points(v)
+            xyz=anatomical_frame.points(xyz)
+            plane_tokens=anatomical_frame.plane_tokens(plane_tokens)
         tri=v[proposal.faces]
         centroid=tri.mean(1)
         cross=torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1)

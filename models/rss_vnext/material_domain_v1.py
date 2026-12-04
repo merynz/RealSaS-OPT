@@ -398,15 +398,16 @@ class MaterialDomainV1(nn.Module):
             self.flow.conditioner=MaterialRecordConditionerV1(width=width,
                 image_width=width if record_image_width is None else record_image_width,
                 plane_channels=plane_channels)
+            if record_policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+                from .material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameHeadV1
+                self.flow.observation_frame=ObservationAnatomicalFrameHeadV1(width)
         else:
             self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
                 slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
                 plane_channels=plane_channels)
 
-    def record_flow_memory_v1(self,state,proposal):
-        if self.record_codec is not None and self.record_codec.policy.coordinate_space!="SOURCE_BIND_V1":
-            raise ValueError("MATERIAL_CANONICAL_FLOW_MIGRATION_HOLD")
-        """One conditioning owner for training and future inference dispatch."""
+    def record_flow_memory_v1(self,state,proposal,*,return_frame=False,max_tokens=524288):
+        """Same observation-only conditioning owner for training and generation."""
         from .contracts import RSSvNextSceneState
         from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
         from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
@@ -424,8 +425,22 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_RECORD_CONDITION_PLANE_DOMAIN")
         tokens=triplane_addressed_scene_tokens_v1(planes.to(
             torch.float64 if planes.dtype==torch.float64 else torch.float32))
-        return self.flow.conditioner(state.observed_image_tokens,state.local_features,
-            state.query_xyz,tokens,proposal)
+        args=(state.observed_image_tokens,state.local_features,state.query_xyz,tokens,proposal)
+        base=self.flow.conditioner(*args,max_tokens=max_tokens)
+        if self.record_codec.policy.coordinate_space=="SOURCE_BIND_V1":
+            if return_frame:
+                raise ValueError("MATERIAL_LEGACY_NO_ANATOMICAL_FRAME")
+            return base
+        frame,token=self.flow.observation_frame(base)
+        originals=state.observed_image_tokens.shape[1]*state.observed_image_tokens.shape[2]
+        if 2*base.shape[1]-originals+1>max_tokens:
+            raise ValueError("MATERIAL_CANONICAL_DUAL_BANK_BUDGET_HOLD")
+        aligned=self.flow.conditioner(*args,max_tokens=max_tokens,anatomical_frame=frame)
+        # Raw grid and original image tokens survive even a bad frame estimate.
+        memory=torch.cat((base,aligned[:,originals:]+self.flow.observation_frame.aligned_type,token),dim=1)
+        if not bool(torch.isfinite(memory).all()):
+            raise ValueError("MATERIAL_CANONICAL_DUAL_BANK_NONFINITE")
+        return (memory,frame) if return_frame else memory
 
     @staticmethod
     def native_record_targets_v1(witness, *, policy, canonical_xyz=None):

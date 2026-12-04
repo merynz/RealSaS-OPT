@@ -36,7 +36,7 @@ def _unit(x):
 
 def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
         independent_default_world, palette_node_ids, edits, source_asset_sha256,
-        profile_sha256, frame_sha256, tolerance=1e-8):
+        profile_sha256, frame_sha256, tolerance=1e-8, review_sha256=None):
     """Replay ordered manual edits on the full scene, including nonpalette nodes.
 
     Each edit aims a native descendant in a reviewed world direction or applies
@@ -59,6 +59,9 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
             or any(type(h) is not str or len(h) != 64 or any(c not in '0123456789abcdef' for c in h)
                    for h in (source_asset_sha256, profile_sha256, frame_sha256))):
         raise ValueError("FACTORY_REFERENCE_SCENE_ADDRESS")
+    if review_sha256 is not None and (type(review_sha256) is not str or len(review_sha256)!=64
+            or any(c not in '0123456789abcdef' for c in review_sha256)):
+        raise ValueError("FACTORY_REFERENCE_REVIEW_IDENTITY")
     row = {j:i for i,j in enumerate(ids)}
     children = {j:[] for j in ids}
     roots = []
@@ -143,6 +146,8 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
         profile_sha256=profile_sha256, frame_sha256=frame_sha256, node_ids=ids,
         parent_ids=parents, palette_node_ids=palette, source_local_sha256=_digest(original.tolist()),
         default_world_sha256=_digest(default.tolist()), edits=edits, tolerance=float(tolerance))
+    if review_sha256 is not None:
+        program['review_sha256']=review_sha256
     return dict(program=program, program_sha256=_digest(program), local=local, world=world,
         palette_global=world[[row[j] for j in palette]], realized=realized,
         default_replay_max_abs=default_error, teacher_admission=False,

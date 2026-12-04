@@ -488,4 +488,45 @@ def admit_raw_two_view_mesh_v1(
     return mesh, static, witness
 
 
-__all__ = ["admit_raw_two_view_mesh_v1"]
+def measure_bind_reference_static_v1(*,source,bind_xyz,reference_xyz,faces):
+    """Separate bind quality from reference appearance diagnostic.
+
+    Reference pose is a generated hypothesis, not necessarily the input pose.
+    Never grant source silhouette admission merely because fitted masks match.
+    Caller must independently replay the reference coordinates and qualify
+    their relation to original source pose before a static mint.
+    """
+    b=np.asarray(bind_xyz,dtype=np.float64)
+    a=np.asarray(reference_xyz,dtype=np.float64)
+    f=np.asarray(faces)
+    if (b.ndim!=2 or b.shape[-1]!=3 or a.shape!=b.shape
+            or not 1<=len(b)<=_MAX_VERTICES
+            or f.ndim!=2 or f.shape[-1]!=3 or not 1<=len(f)<=_MAX_FACES
+            or not np.issubdtype(f.dtype,np.integer) or np.any(f<0) or np.any(f>=len(b))
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise RuntimeError("RSS_VNEXT_V8_BIND_REFERENCE_STATIC_DOMAIN")
+    bind_quality=_quality_metrics(b,f)
+    reference_quality=_quality_metrics(a,f)
+    if bind_quality["passed"] and reference_quality["passed"]:
+        matched,views=_measure_source_views(source,a,f)
+    else:
+        matched,views=False,[]
+    # JSON evidence must never contain a nonfinite number.
+    for view in views:
+        if not math.isfinite(view.get("silhouette_edge_p95_px",0.)):
+            view["silhouette_edge_p95_px"]=None
+    report=dict(schema="RealSaS.RSSvNext.BindReferenceStaticDiagnostic.v1",
+        source_binding_sha256=source.source_binding_sha256,
+        bind_xyz_sha256=content_sha256(b.tolist()),
+        reference_xyz_sha256=content_sha256(a.tolist()),
+        oriented_faces_sha256=content_sha256(f.tolist()),
+        bind_quality=bind_quality,reference_quality=reference_quality,
+        reference_fitted_alpha_match=bool(matched),view_results=views,
+        original_pose_matches_reference_qualified=False,
+        original_camera_calibrated=False,source_static_silhouette_qualified=False,
+        hidden_geometry_qualified=False,static_mesh_admission=False)
+    report["diagnostic_sha256"]=content_sha256(report)
+    return report
+
+
+__all__ = ["admit_raw_two_view_mesh_v1","measure_bind_reference_static_v1"]

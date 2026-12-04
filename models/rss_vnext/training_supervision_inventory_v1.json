@@ -30,6 +30,7 @@
     "models/rss_vnext/student_layered_raster_v1.py"
   ],
   "separation_principles": [
+    "R16f.5a independent pinned embedded MIRA reference replay with exact support, anatomical pivot decoding and indexed bind LBS; static bind/reference quality separate, fitted original alpha match diagnostic only until original/reference pose alignment qualified. No mesh/skin mint or full-model replay.",
     "R16f.4b current model-selected socket faces measured on actual reference LBS with same corner barycentrics in bind and reference; exact canonical IDs and anchor/readout pins, no bind nearest reselection or contact authority.",
     "R16f.4a exact pre-admitted bind mesh ID join, existing AXIS decoder and rig qualification with learned bind coordinate lowering, same FSQ tokens and actual reference solver diagnostic. Exact existing skin comparison only; no CAS admission or new skin authority.",
     "R16f.3a control-event bind delta and reference relative rotation in identity-rest Compiler ABI; native independent masked targets loss-only, generated current event readout supplies control-parent coordinate replay, not execution authority.",

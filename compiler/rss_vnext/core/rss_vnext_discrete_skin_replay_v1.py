@@ -56,6 +56,8 @@ class RSSvNextDiscreteSkinReplayReceiptV1:
     canonical_rig_authority: bool = False
     canonical_skin_authority: bool = False
     deform_motion_parity_qualified: bool = False
+    coordinate_space: str = "LEGACY_NORMALIZED_REST_V1"
+    canonical_grid_adapter_sha256: str | None = None
 
 
 @torch.no_grad()
@@ -68,6 +70,7 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     checkpoint_sha256: str,
     inference_evidence_hash: str,
     embedded_decoder_sha256: str,
+    canonical_adapter=None,
 ) -> RSSvNextDiscreteSkinReplayReceiptV1:
     """Recompute stored hard weights from actual AXIS token IDs and joint H.
 
@@ -88,6 +91,13 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         or any(p.requires_grad for p in decoder.parameters())
     ):
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_PINNED_DECODER_REQUIRED")
+    canonical=model_config.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+    if canonical != (canonical_adapter is not None):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_COORDINATE_AUTHORITY")
+    if canonical:
+        from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1
+        if (type(canonical_adapter) is not CanonicalGridAdapterV1 or not model_config.uses_reciprocal_skin):
+            raise QualificationError("RSS_VNEXT_SKIN_REPLAY_ANATOMICAL_ADAPTER_REQUIRED")
     if not isinstance(mesh, Mapping) or not isinstance(dynamic, Mapping):
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_BOUND_MESH_AND_SKIN_REQUIRED")
     for field in ("local_features", "rest_xyz", "normals_xyz"):
@@ -173,6 +183,12 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         )
         if geodesic_joint_xyz.shape!=(j,3):
             raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_JOINT_ORDER")
+        if canonical:
+            # The vertices/features are already anatomical reference rows.
+            # Only the emitted coordinate bins need the inverse grid map.
+            if bool((geodesic_joint_xyz.abs()>1+1e-9).any()):
+                raise QualificationError("RSS_VNEXT_SKIN_REPLAY_ANATOMICAL_GRID_HOLD")
+            geodesic_joint_xyz=canonical_adapter.to_anatomical(geodesic_joint_xyz).to(xyz)
         geodesic_joint_xyz=geodesic_joint_xyz[None]
         geodesic_joint_parents=torch.tensor(
             parents,dtype=torch.long,
@@ -204,6 +220,8 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         soft_to_discrete_mean_abs_difference=float(
             dynamic["soft_to_discrete_mean_abs_difference"],
         ),
+        coordinate_space="ANATOMICAL_REFERENCE_V1" if canonical else "LEGACY_NORMALIZED_REST_V1",
+        canonical_grid_adapter_sha256=canonical_adapter.sha256() if canonical else None,
     )
 
 

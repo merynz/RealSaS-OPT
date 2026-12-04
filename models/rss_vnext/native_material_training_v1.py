@@ -1060,6 +1060,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
             result=domain.flow.loss(z,memory,generator=generator)
             frame_loss=frame.supervision_loss(observation_grid_target)
             result.update(loss=result["loss"]+frame_loss,observation_frame_loss=frame_loss)
+            result["weighted_terms"]["observation_frame"]=(frame_loss,1.)
             return result
         memory=domain.record_flow_memory_v1(state,proposal)
         return domain.flow.loss(z,memory,generator=generator)
@@ -1128,7 +1129,7 @@ class NativeMaterialTrainerV1:
         if self.binding.optimizer_registered_frozen_parameter_tensors:
             raise ValueError("MATERIAL_TRAINER_FROZEN_PARAMETER_REGISTERED")
 
-    def train_step(self,**kwargs):
+    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,**kwargs):
         if tuple(n for n,p in self.model.named_parameters() if p.requires_grad)!=self.owners:
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
         self.optimizer.zero_grad(set_to_none=True)
@@ -1138,6 +1139,26 @@ class NativeMaterialTrainerV1:
             FLOW_STAGE:self.model.material_flow_objective_v1,
         }[self.stage]
         result=objective(**kwargs)
+        if gradient_audit_max_elements is not None:
+            from .training_gradient_interference_v1 import audit_exact_material_gradient_reachability_v1
+            if self.stage==NATIVE_STAGE:
+                weights=kwargs.get("weights",NativeMaterialWeightsV1())
+                terms={k:(v,getattr(weights,k)) for k,v in result["terms"].items()}
+            elif self.stage==TOKEN_STAGE:
+                terms={"stationary_fsq_token":(result["loss"],1.)}
+            else:
+                terms=result.get("weighted_terms")
+                if not terms:
+                    raise ValueError("MATERIAL_FLOW_EXACT_TERM_BREAKDOWN_REQUIRED")
+            audit=audit_exact_material_gradient_reachability_v1(
+                named_parameters=self.model.named_parameters(),loss_terms=terms,
+                total_loss=result["loss"],max_trainable_elements=gradient_audit_max_elements,
+                required_routes=gradient_required_routes)
+            if not audit["required_routes_connected"]:
+                raise RuntimeError("MATERIAL_EXACT_GRADIENT_ROUTE_HOLD:"+str(audit["route_failures"]))
+            result["gradient_reachability"]=audit
+        elif gradient_required_routes is not None:
+            raise ValueError("MATERIAL_EXACT_GRADIENT_AUDIT_REQUIRED")
         result["loss"].backward()
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         required={

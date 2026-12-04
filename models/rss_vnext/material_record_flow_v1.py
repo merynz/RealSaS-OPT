@@ -192,8 +192,12 @@ class MaterialRecordFlowV1(nn.Module):
         la=F.mse_loss(pred.articulation.float(),(a-f).float())
         # Explicit per-record normalization for the support term; report exact
         # joint NLL separately. This weighted objective is not exact joint MLE.
-        total=ls+la+structure['record_count_nll']+structure['joint_count_nll']+structure['cell_nll'].float()/len(cells)
-        return dict(loss=total,surface_flow=ls,articulation_flow=la,**structure)
+        cell=structure['cell_nll'].float()/len(cells)
+        total=ls+la+structure['record_count_nll']+structure['joint_count_nll']+cell
+        return dict(loss=total,surface_flow=ls,articulation_flow=la,**structure,
+            weighted_terms=dict(surface_flow=(ls,1.),articulation_flow=(la,1.),
+                record_count=(structure['record_count_nll'],1.),
+                joint_count=(structure['joint_count_nll'],1.),cell_support=(cell,1.)))
 
     @torch.no_grad()
     def generate(self,memory,*,steps:int,chunk=256,generator=None):

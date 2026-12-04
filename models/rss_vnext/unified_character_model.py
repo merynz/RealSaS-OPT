@@ -1361,6 +1361,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .material_observation_pose_v1 import material_observation_pose_objective_v1
         return material_observation_pose_objective_v1(self,**kwargs)
 
+    def material_edit_training_objective_v1(self,**kwargs):
+        """Qualified free-generated counterfactual policy training."""
+        from .material_edit_training_v1 import material_edit_training_objective_v1
+        return material_edit_training_objective_v1(self,**kwargs)
+
     def record_behavior_edit_objective_v1(self,state,proposal,bootstrap,choices,**kwargs):
         """Independent native/generated trace comparison, research only."""
         from .native_material_training_v1 import record_behavior_edit_objective_v1

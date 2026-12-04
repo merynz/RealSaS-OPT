@@ -28,6 +28,8 @@ SCHEMA="RSSvNext.NativeMaterialRepresentationTeacher.v2"
 NATIVE_STAGE="NATIVE_MATERIAL_RECONSTRUCTION_V1"
 TOKEN_STAGE="NATIVE_MATERIAL_STATIONARY_FSQ_V1"
 FLOW_STAGE="IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1"
+EDIT_STAGE="IMAGE_CONDITIONED_COUNTERFACTUAL_MATERIAL_EDIT_V1"
+EDIT_OWNERS=("tessa.material_domain.record_edit_policy.",)
 OBSERVATION_POSE_STAGE="IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1"
 OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
                          "tessa.material_domain.record_pose_bridge.pose.")
@@ -755,7 +757,7 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     # The pose-stage receipt below independently binds its complete frozen graph.
     excluded=("tessa.material_domain.flow.",)
     if model.cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
-        excluded+=OBSERVATION_POSE_OWNERS
+        excluded+=OBSERVATION_POSE_OWNERS+EDIT_OWNERS
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith(excluded)
@@ -799,7 +801,7 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v2"
+    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v3"
         if canonical_binding else "RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
         if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
@@ -977,7 +979,7 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         from .native_material_appearance_v1 import appearance_binding_v1
         proposal_fields=record_proposal_binding_fields_v1(state,proposal)
         return dict(**_record_trial_binding_v1(model),**canonical_binding,
-            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v2" if canonical_binding
+            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v3" if canonical_binding
                     else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -1104,7 +1106,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
 
 def configure_material_stage_v1(model,stage):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
-    if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE):
+    if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE):
         raise ValueError("MATERIAL_TRAINING_STAGE")
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
@@ -1134,6 +1136,11 @@ def configure_material_stage_v1(model,stage):
         model.axis.skin_code_head.requires_grad_(True)
     elif stage==FLOW_STAGE:
         domain.flow.train();domain.flow.requires_grad_(True)
+    elif stage==EDIT_STAGE:
+        if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+            raise ValueError("MATERIAL_EDIT_TRAINING_V8_REQUIRED")
+        domain.record_edit_policy.train()
+        domain.record_edit_policy.requires_grad_(True)
     else:
         if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
             raise ValueError("MATERIAL_OBSERVATION_POSE_V8_REQUIRED")
@@ -1149,10 +1156,11 @@ class NativeMaterialTrainerV1:
     """Executable stage trainer, fresh optimizer scope and finite gradient gate."""
     def __init__(self,model,optimizer,stage):
         self.model,self.optimizer,self.stage=model,optimizer,stage
-        if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE) or optimizer.state:
+        if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE) or optimizer.state:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
         expected_prefixes={
+            EDIT_STAGE:EDIT_OWNERS,
             OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
@@ -1173,6 +1181,7 @@ class NativeMaterialTrainerV1:
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
         self.optimizer.zero_grad(set_to_none=True)
         objective={
+            EDIT_STAGE:self.model.material_edit_training_objective_v1,
             OBSERVATION_POSE_STAGE:self.model.material_observation_pose_objective_v1,
             NATIVE_STAGE:self.model.native_material_objective_v1,
             TOKEN_STAGE:self.model.material_token_objective_v1,
@@ -1189,7 +1198,7 @@ class NativeMaterialTrainerV1:
             else:
                 terms=result.get("weighted_terms")
                 if not terms:
-                    raise ValueError("MATERIAL_FLOW_EXACT_TERM_BREAKDOWN_REQUIRED")
+                    raise ValueError("MATERIAL_STAGE_EXACT_TERM_BREAKDOWN_REQUIRED")
             audit=audit_exact_material_gradient_reachability_v1(
                 named_parameters=self.model.named_parameters(),loss_terms=terms,
                 total_loss=result["loss"],max_trainable_elements=gradient_audit_max_elements,
@@ -1202,6 +1211,8 @@ class NativeMaterialTrainerV1:
         result["loss"].backward()
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         required={
+            EDIT_STAGE:("tessa.material_domain.record_edit_policy.score.",
+                        "tessa.material_domain.record_edit_policy.delta."),
             OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),

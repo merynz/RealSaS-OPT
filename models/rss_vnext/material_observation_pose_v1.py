@@ -201,11 +201,13 @@ def native_observation_pose_terms_v1(*,prediction,student_bind,targets,witness,
 
 
 def frozen_observation_pose_parent_sha256_v1(model):
-    """Full frozen graph INCLUDING flow, excluding only read/pose parameters."""
-    from .native_material_training_v1 import OBSERVATION_POSE_OWNERS
+    """Frozen observation graph including flow; excludes matrix head and downstream edit policy."""
+    from .native_material_training_v1 import OBSERVATION_POSE_OWNERS,EDIT_OWNERS
     from .training_engine import content_fields_sha256,source_surface_tensor_sha256
+    # The edit policy is not consumed by the native or free-bootstrap
+    # observation pose objective. Bind it independently in its own stage.
     return content_fields_sha256({n:source_surface_tensor_sha256(t)
-        for n,t in model.state_dict().items() if not n.startswith(OBSERVATION_POSE_OWNERS)})
+        for n,t in model.state_dict().items() if not n.startswith(OBSERVATION_POSE_OWNERS+EDIT_OWNERS)})
 
 
 def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,canonical,
@@ -233,7 +235,7 @@ def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,
             or upstream.get("source_qualification_key")!=key
             or any(upstream.get(k)!=v for k,v in pf.items())):
         raise ValueError("MATERIAL_OBSERVATION_PROPOSAL_PARENT_HOLD")
-    return dict(schema="RSSvNext.NativeObservationPoseTeacher.v1",
+    return dict(schema="RSSvNext.NativeObservationPoseTeacher.v2",
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -375,9 +377,9 @@ def generated_observation_pose_fields_v1(native_fields,policy):
     """
     from .training_engine import content_fields_sha256
     if (type(policy) is not GeneratedObservationPosePolicyV1
-            or native_fields.get("schema")!="RSSvNext.NativeObservationPoseTeacher.v1"):
+            or native_fields.get("schema")!="RSSvNext.NativeObservationPoseTeacher.v2"):
         raise ValueError("MATERIAL_GENERATED_OBSERVATION_RECEIPT_DOMAIN")
-    return dict(schema="RSSvNext.GeneratedObservationPoseTeacher.v1",
+    return dict(schema="RSSvNext.GeneratedObservationPoseTeacher.v2",
         dataset_manifest_sha256=native_fields["dataset_manifest_sha256"],
         source_qualification_key=native_fields["source_qualification_key"],
         native_observation_receipt_sha256=content_fields_sha256(native_fields),

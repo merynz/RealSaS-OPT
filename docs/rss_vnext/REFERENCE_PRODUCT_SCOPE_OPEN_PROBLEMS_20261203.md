@@ -1,3 +1,5 @@
+> **R16a — canonical-first shared math, OPEN consumer migration.** Provisional existing A19, pelvis-relative anatomical frame, qualified hip/chest frame and median BODY scale, explicit cube adapter, camera transforms, direction residual and existing indexed LBS source replay wrapper. CPU regressions added; full integration/real source profile feasibility/visibility, non-LBS, attachment constraints, typed evidence and model checkpoint/receipt/optimizer migration pending. No change to current executable architecture selection or Factory admission.
+
 > **2026-12-04 owner decision:** [Final development target](RSS_VNEXT_FINAL_DEVELOPMENT_TARGET_20261204.md) now selects the direction. Prior entries below remain historical evidence and open implementation issues; resolve them against the selected four-reference synthesis, adaptive local codec and proposal-edit/behavioral learning. Do not read historical alternatives as active architecture decisions or freeze Factory before the selected model and its teacher extraction are verified.
 
 # Reference integration: product scope differences and open problems

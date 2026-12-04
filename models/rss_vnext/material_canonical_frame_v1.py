@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+"""Shared canonical anatomical coordinates; not a pose solver or admission gate."""
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import torch
+from torch import Tensor
+
+PROFILE_ID = "BUSTED.CanonicalAnatomical.A19.Provisional.v1"
+FRAME_ID = "BUSTED.PelvisHipChestMedianScale.v1"
+# Fixed role indices from BUSTED broad humanoid V2. These are comparable
+# landmark chord measurements, not arbitrary deform-joint path lengths.
+SCALE_EDGES = ((0, 2), (6, 10), (13, 16), (6, 7), (7, 8),
+               (10, 11), (11, 12), (13, 14), (14, 15),
+               (16, 17), (17, 18))
+FRAME_ANCHORS = (0, 2, 13, 16)
+
+
+def _finite(x: Tensor, shape=None) -> Tensor:
+    if (not isinstance(x, Tensor) or not x.is_floating_point()
+            or (shape is not None and x.shape != shape)
+            or not bool(torch.isfinite(x).all())):
+        raise ValueError("CANONICAL_NUMERIC_DOMAIN")
+    return x.double()
+
+
+def _points(x: Tensor) -> Tensor:
+    x = _finite(x)
+    if x.ndim < 1 or x.shape[-1] != 3:
+        raise ValueError("CANONICAL_POINT_DOMAIN")
+    return x
+
+
+def _rotation(r: Tensor) -> Tensor:
+    r = _finite(r, (3, 3))
+    eye = torch.eye(3, device=r.device, dtype=r.dtype)
+    if not torch.allclose(r.T @ r, eye, atol=1e-7, rtol=0) or not bool(torch.det(r) > 0):
+        raise ValueError("CANONICAL_PROPER_ROTATION_REQUIRED")
+    return r
+
+
+def _positive(s: float) -> float:
+    if type(s) not in (float, int) or not math.isfinite(s) or s <= 0:
+        raise ValueError("CANONICAL_POSITIVE_SCALE_REQUIRED")
+    return float(s)
+
+
+def _pin(values: dict) -> str:
+    return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+def _rows(x: Tensor):
+    return x.detach().cpu().double().tolist()
+
+
+@dataclass(frozen=True)
+class CanonicalProfileV1:
+    names: tuple[str, ...]
+    parents: tuple[int, ...]
+    xyz: Tensor
+
+    @classmethod
+    def provisional_a(cls, *, device=None):
+        from .busted_humanoid_taxonomy_v2 import (
+            ROLE_NAMES_V2, ROLE_PARENTS_V2, ROLE_REST_XYZ_V2,
+        )
+        x = torch.tensor(ROLE_REST_XYZ_V2, dtype=torch.float64, device=device)
+        return cls(ROLE_NAMES_V2, ROLE_PARENTS_V2, x - x[0])
+
+    def sha256(self):
+        return _pin({"profile": PROFILE_ID, "names": self.names,
+                     "parents": self.parents, "xyz": _rows(self.xyz),
+                     "aux": "NO_UNQUALIFIED_COMMON_CONTROL_TARGET"})
+
+
+@dataclass(frozen=True)
+class AnatomicalFrameV1:
+    origin: Tensor
+    rotation: Tensor  # columns are anatomical basis in source coordinates
+    scale: float       # source coordinate length per anatomical unit
+    scale_edge_ids: tuple[int, ...]
+    profile_sha256: str
+
+    def to_anatomical(self, x: Tensor) -> Tensor:
+        return ((_points(x) - self.origin) @ self.rotation) / self.scale
+
+    def to_source(self, y: Tensor) -> Tensor:
+        return (_points(y) * self.scale) @ self.rotation.T + self.origin
+
+    def source_camera_to_anatomical(self, r: Tensor, t: Tensor):
+        """World-to-camera; camera coordinates divided by the same scale."""
+        r = _rotation(r)
+        t = _finite(t, (3,))
+        return r @ self.rotation, (r @ self.origin + t) / self.scale
+
+    def sha256(self):
+        return _pin({"frame": FRAME_ID, "profile": self.profile_sha256,
+                     "origin": _rows(self.origin), "rotation": _rows(self.rotation),
+                     "scale": self.scale, "edges": self.scale_edge_ids})
+
+
+def calibrate_anatomical_frame_v1(profile: CanonicalProfileV1, landmarks: Tensor,
+                                  landmark_valid: Tensor, edge_valid: Tensor):
+    """Only caller-qualified calibration landmarks/edges; never observation pose
+    or mesh extent. Masks are inputs, not evidence issued by this function.
+    Source convention/handedness conversion must precede this operator.
+    """
+    b = _finite(landmarks, (19, 3))
+    t = _finite(profile.xyz, (19, 3))
+    if (b.device != t.device or landmark_valid.device != b.device
+            or edge_valid.device != b.device or landmark_valid.dtype != torch.bool
+            or edge_valid.dtype != torch.bool or landmark_valid.shape != (19,)
+            or edge_valid.shape != (len(SCALE_EDGES),)
+            or not bool(landmark_valid[list(FRAME_ANCHORS)].all())):
+        raise ValueError("CANONICAL_FRAME_SUPPORT_HOLD")
+    ids = tuple(i for i, (a, c) in enumerate(SCALE_EDGES)
+                if bool(edge_valid[i] and landmark_valid[a] and landmark_valid[c]))
+    if len(ids) < 3:
+        raise ValueError("CANONICAL_SCALE_SUPPORT_HOLD")
+    ratios = []
+    for i in ids:
+        a, c = SCALE_EDGES[i]
+        ref = (t[c] - t[a]).norm()
+        val = (b[c] - b[a]).norm()
+        if not bool((ref > 0) & (val > 0)):
+            raise ValueError("CANONICAL_SCALE_DEGENERATE")
+        ratios.append(val / ref)
+    s = _positive(float(torch.stack(ratios).quantile(.5)))
+    lateral = (b[16] - b[13]) / s
+    up = (b[2] - b[0]) / s
+    if bool(lateral.norm() < 1e-8 or up.norm() < 1e-8):
+        raise ValueError("CANONICAL_FRAME_DEGENERATE")
+    x = lateral / lateral.norm()
+    y = up - (up @ x) * x
+    if bool(y.norm() < 1e-8):
+        raise ValueError("CANONICAL_FRAME_DEGENERATE")
+    y = y / y.norm()
+    r = _rotation(torch.stack((x, y, torch.cross(x, y, dim=0)), dim=1))
+    return AnatomicalFrameV1(b[0].clone(), r, s, ids, profile.sha256())
+
+
+@dataclass(frozen=True)
+class CanonicalGridAdapterV1:
+    center: Tensor
+    radius_inf: float
+    fill: float
+
+    def __post_init__(self):
+        _finite(self.center, (3,))
+        _positive(self.radius_inf)
+        if not 0 < _positive(self.fill) <= 1:
+            raise ValueError("CANONICAL_GRID_FILL")
+
+    @classmethod
+    def from_extent(cls, lo: Tensor, hi: Tensor, *, fill: float):
+        """Extent authority is caller-owned: native loss-side OR predicted.
+        Never use native hidden extent for student inference."""
+        lo, hi = _finite(lo, (3,)), _finite(hi, (3,))
+        if lo.device != hi.device or bool((hi < lo).any()):
+            raise ValueError("CANONICAL_GRID_EXTENT")
+        return cls((lo + hi) / 2, float((hi - lo).max() / 2), fill)
+
+    @property
+    def factor(self):
+        return self.fill / self.radius_inf
+
+    def to_grid(self, y: Tensor):
+        return (_points(y) - self.center) * self.factor
+
+    def to_anatomical(self, g: Tensor):
+        return _points(g) / self.factor + self.center
+
+    def require_support(self, y: Tensor):
+        g = self.to_grid(y)
+        if bool((g.abs() > 1 + 1e-9).any()):
+            raise ValueError("CANONICAL_GRID_OUT_OF_SUPPORT_HOLD")
+        return g
+
+    def anatomical_camera_to_grid(self, r: Tensor, t: Tensor):
+        """Camera coordinates scaled by factor; ortho pixel scale must adapt."""
+        r = _rotation(r)
+        return r, (r @ self.center + _finite(t, (3,))) * self.factor
+
+    def sha256(self):
+        return _pin({"schema": "BUSTED.CanonicalGridAdapter.v1",
+                     "center": _rows(self.center), "radius_inf": self.radius_inf,
+                     "fill": self.fill})
+
+
+def reference_direction_residual_v1(profile: CanonicalProfileV1, realized: Tensor,
+                                    valid: Tensor):
+    """Per-edge squared direction error and mask; not a feasibility solver."""
+    x = _finite(realized, (19, 3))
+    t = _finite(profile.xyz, (19, 3))
+    if (valid.shape != (19,) or valid.dtype != torch.bool
+            or valid.device != x.device or t.device != x.device):
+        raise ValueError("CANONICAL_ROLE_SUPPORT")
+    p = torch.tensor(profile.parents[1:], device=x.device)
+    d, u = t[1:] - t[p], x[1:] - x[p]
+    mask = valid[1:] & valid[p]
+    dn, un = d.norm(dim=-1), u.norm(dim=-1)
+    if bool((mask & ((dn <= 1e-12) | (un <= 1e-12))).any()):
+        raise ValueError("CANONICAL_ROLE_DIRECTION_DEGENERATE")
+    err = ((d / dn.clamp_min(1e-12)[:, None]
+            - u / un.clamp_min(1e-12)[:, None]) ** 2).sum(-1)
+    return torch.where(mask, err, torch.zeros_like(err)), mask

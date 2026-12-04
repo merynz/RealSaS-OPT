@@ -164,3 +164,24 @@ class MaterialCanonicalPoseBridgeV1(nn.Module):
         a=bind_to_canonical_v1(bind,w,m)
         fused,read=self.read_a(proposal,a,h)
         return a,fused,read
+
+
+def native_reference_replay_v1(bind_xyz: Tensor, weights: Tensor,
+                               posed_global: Tensor, inverse_bind: Tensor,
+                               frame: "AnatomicalFrameV1") -> Tensor:
+    """Same indexed source vertices; matrices are actual source evidence.
+    No claim of feasible reference pose or source admission is issued here.
+    """
+    from .material_canonical_frame_v1 import AnatomicalFrameV1
+    if not isinstance(frame, AnatomicalFrameV1):
+        raise TypeError("CANONICAL_FRAME_REQUIRED")
+    if (posed_global.ndim != 3 or posed_global.shape[-2:] != (4, 4)
+            or inverse_bind.shape != posed_global.shape
+            or posed_global.device != inverse_bind.device
+            or posed_global.device != bind_xyz.device
+            or any(not a.is_floating_point() or not bool(torch.isfinite(a).all())
+                   or not torch.equal(a[:, 3], a.new_tensor([0, 0, 0, 1]).expand(len(a), 4))
+                   for a in (posed_global, inverse_bind))):
+        raise ValueError("CANONICAL_SOURCE_MATRIX_DOMAIN")
+    matrices = posed_global.double() @ inverse_bind.double()
+    return frame.to_anatomical(bind_to_canonical_v1(bind_xyz.double(), weights.double(), matrices))

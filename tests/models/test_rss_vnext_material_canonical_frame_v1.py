@@ -1,0 +1,83 @@
+import pytest
+import torch
+from models.rss_vnext.material_canonical_frame_v1 import (
+    CanonicalProfileV1, CanonicalGridAdapterV1, SCALE_EDGES,
+    calibrate_anatomical_frame_v1, reference_direction_residual_v1,
+)
+from models.rss_vnext.material_record_pose_v1 import native_reference_replay_v1
+
+
+def setup_frame():
+    p = CanonicalProfileV1.provisional_a()
+    mask = torch.ones(19, dtype=torch.bool)
+    edges = torch.ones(len(SCALE_EDGES), dtype=torch.bool)
+    return p, mask, edges
+
+
+def test_proper_similarity_and_body_scale_independent_of_extent():
+    p, m, e = setup_frame()
+    r = torch.tensor([[0., -1, 0], [1., 0, 0], [0., 0, 1]], dtype=torch.double)
+    o = torch.tensor([12., -5., 9.], dtype=torch.double)
+    b = 3.7 * p.xyz @ r.T + o
+    f = calibrate_anatomical_frame_v1(p, b, m, e)
+    torch.testing.assert_close(f.to_anatomical(b), p.xyz)
+    torch.testing.assert_close(f.to_source(p.xyz), b)
+    assert f.scale == pytest.approx(3.7)
+    assert torch.det(f.rotation) == pytest.approx(1.)
+    near = CanonicalGridAdapterV1.from_extent(p.xyz.amin(0), p.xyz.amax(0), fill=.95)
+    wing = torch.cat((p.xyz, p.xyz.new_tensor([[9., 0, 0]])))
+    far = CanonicalGridAdapterV1.from_extent(wing.amin(0), wing.amax(0), fill=.95)
+    assert near.factor > far.factor
+    torch.testing.assert_close(far.to_anatomical(far.require_support(wing)), wing)
+    with pytest.raises(ValueError, match="OUT_OF_SUPPORT"):
+        near.require_support(wing)
+    assert f.sha256() == calibrate_anatomical_frame_v1(p, b, m, e).sha256()
+
+
+def test_camera_and_subset_share_adapter():
+    p, m, e = setup_frame()
+    b = p.xyz * 2 + 3
+    f = calibrate_anatomical_frame_v1(p, b, m, e)
+    y = f.to_anatomical(b)
+    a = CanonicalGridAdapterV1.from_extent(y.amin(0), y.amax(0), fill=.9)
+    r = torch.eye(3, dtype=torch.double)
+    t = b.new_tensor([0., 2., 10.])
+    ra, ta = f.source_camera_to_anatomical(r, t)
+    rg, tg = a.anatomical_camera_to_grid(ra, ta)
+    g = a.to_grid(y)
+    torch.testing.assert_close(g @ rg.T + tg, (b @ r.T + t) / f.scale * a.factor)
+    torch.testing.assert_close(a.to_grid(y[[2, 7]]), g[[2, 7]])
+
+
+def test_mask_and_degenerate_frame_hold():
+    p, m, e = setup_frame()
+    m[13] = False
+    with pytest.raises(ValueError, match="FRAME_SUPPORT"):
+        calibrate_anatomical_frame_v1(p, p.xyz, m, e)
+    m[13] = True
+    with pytest.raises(ValueError, match="SCALE_SUPPORT"):
+        calibrate_anatomical_frame_v1(p, p.xyz, m, torch.zeros_like(e))
+    b = p.xyz.clone()
+    b[16] = b[13]
+    with pytest.raises(ValueError, match="DEGENERATE"):
+        calibrate_anatomical_frame_v1(p, b, m, e)
+    residual, support = reference_direction_residual_v1(p, p.xyz * 2, m)
+    assert bool(support.all())
+    torch.testing.assert_close(residual, torch.zeros_like(residual))
+
+
+def test_indexed_native_forward_not_blend_of_inverses():
+    p, m, e = setup_frame()
+    f = calibrate_anatomical_frame_v1(p, p.xyz, m, e)
+    x = p.xyz.new_tensor([[1., 0, 0], [1., 0, 0], [0., 1, 0]])
+    w = x.new_tensor([[.5, .5], [1., 0.], [0., 1.]])
+    inverse = torch.eye(4, dtype=x.dtype).repeat(2, 1, 1)
+    posed = inverse.clone()
+    posed[1, :3, :3] = x.new_tensor([[0., -1, 0], [1., 0, 0], [0., 0, 1]])
+    y = native_reference_replay_v1(x, w, posed, inverse, f)
+    torch.testing.assert_close(y, x.new_tensor([[.5, .5, 0], [1., 0, 0], [-1., 0, 0]]))
+    # Same XYZ, distinct material addresses and different skin.
+    assert not torch.equal(y[0], y[1])
+    wrong = native_reference_replay_v1(y, w, torch.linalg.inv(posed), inverse, f)
+    torch.testing.assert_close(wrong[0], x.new_tensor([.5, 0, 0]))
+    assert not torch.equal(wrong[0], x[0])

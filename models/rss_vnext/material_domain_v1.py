@@ -47,6 +47,16 @@ def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
     return total/count.clamp_min(1)[None,:,None]
 
 
+@dataclass(frozen=True)
+class MaterialRecordMechanicsViewV1:
+    """Native teacher-forced serialization view, not free-running topology."""
+    xyz: Tensor
+    surface_h: Tensor
+    articulation_h: Tensor
+    surface_memory: Tensor
+    incidence_embedding: Tensor
+
+
 class _SetExchange(nn.Module):
     """Fixed-size global relay, not VxV attention or fixed vertex slots.
 
@@ -362,11 +372,14 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_RECORD_EXPLICIT_TRIAL_CONFIG")
         self.record_codec=None
         self.record_pointer=None
+        self.record_coupler=None
         if record_policy is not None:
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
             self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
                                                    heads=heads,policy=record_policy)
             self.record_pointer=MaterialOrientedPointerV1(width)
+            from .material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
+            self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
         self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
             slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
             plane_channels=plane_channels)
@@ -380,6 +393,8 @@ class MaterialDomainV1(nn.Module):
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
                       appearance=None)->MaterialLatentsV1:
+        if self.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_LEGACY_CODEC_DISABLED")
         v,joint_xyz,s,a=self._encode_native_features(witness=witness,skin=skin,
             joint_xyz=joint_xyz,parents=parents,role_ids=role_ids,frames=frames,dof=dof,
             appearance=appearance)
@@ -387,21 +402,48 @@ class MaterialDomainV1(nn.Module):
                                 torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
 
     def encode_native_records_v1(self,*,witness,**kwargs):
-        """Same native encoder, trial record bottleneck; targets are separate.
-        
-        Not selected by unified trainer/flow yet. No independent product route.
-        """
+        """Use the existing raw native feature encoder, then record/joint exchange."""
         if self.record_codec is None:
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
-        _,joint_xyz,s,a=self._encode_native_features(witness=witness,**kwargs)
+        _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,**kwargs)
         targets=self.native_record_targets_v1(witness,policy=self.record_codec.policy)
         z=self.record_codec.encode(witness.vertices.detach(),s[0],targets)
-        articulation=torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1)
-        return z,articulation,targets
+        return self.record_coupler.encode(self.record_codec,z,joint_xyz,a[0],
+                                          self.articulation_code),targets
+
+    def decode_native_records_v1(self,latent):
+        """Only D,Z enter decoding. Native addresses/counts/faces are not memory."""
+        if self.record_codec is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        return self.record_coupler.decode(self.record_codec,latent,self.articulation_decode)
+
+    def native_record_objective_v1(self,latent,targets,witness,*,negative_budget,seed):
+        """Teacher forcing is explicit: compare counts/faces, serialize decoded rows
+        to raw native loss addresses for existing AXIS/MIRA objectives. The inverse
+        is within the same actor, never a generated-to-native correspondence.
+        """
+        opened,ah=self.decode_native_records_v1(latent)
+        terms=self.record_codec.native_loss(opened,witness.vertices,targets)
+        terms["record_count"]=terms.pop("count")
+        realized=opened.realize(targets.counts)
+        for name,value in self.record_pointer.native_loss(realized,targets).items():
+            terms["record_"+name]=value
+        # Mechanical consumers still expect source row order in the native AE.
+        # This is a loss-side reindexing, not a source input to the decoder.
+        xyz=realized.xyz[targets.raw_to_flat][None]
+        sh=realized.features[targets.raw_to_flat][None]
+        relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
+        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
+        out=MaterialRecordMechanicsViewV1(xyz,sh,ah,mem,self.incidence_head(sh)[0])
+        if witness.incidence_vertex_representatives is not None:
+            from .material_incidence_v1 import native_incidence_relation_loss_v1
+            terms["incidence_relation"]=native_incidence_relation_loss_v1(
+                out.incidence_embedding,witness,negative_budget=negative_budget,seed=seed)["loss"]
+        return out,terms
 
     def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
-                      appearance=None):
+                      appearance=None,exchange_vertices=True):
         v=witness.vertices.detach()
         native_skin=skin.detach()
         f=witness.faces
@@ -450,11 +492,14 @@ class MaterialDomainV1(nn.Module):
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
         pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
-        for block in self.encode_blocks:
-            s,a=block(s,a)
+        if exchange_vertices:
+            for block in self.encode_blocks:
+                s,a=block(s,a)
         return v,joint_xyz,s,a
 
     def decode(self,z:MaterialLatentsV1)->MaterialDecodeV1:
+        if self.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_LEGACY_CODEC_DISABLED")
         s,a=z.surface,z.articulation
         if (s.ndim!=3 or a.ndim!=3 or s.shape[0]!=1 or a.shape[0]!=1
             or s.shape[-1]!=self.latent or a.shape[-1]!=self.latent

@@ -100,8 +100,8 @@ class MaterialRecordCodecV1(nn.Module):
                            key_padding_mask=invalid, need_weights=False)[0]
         return MaterialRecordCodeV1(cells, self.encode_code(pooled.flatten(1)))
 
-    def open(self, z: MaterialRecordCodeV1) -> OpenMaterialRecordsV1:
-        p, b = len(z.cells), self.policy.max_vertices
+    def project(self, z: MaterialRecordCodeV1) -> Tensor:
+        p = len(z.cells)
         if (z.cells.shape != (p, 3) or z.cells.dtype != torch.long or p < 1
                 or z.codes.shape != (p, self.code_width) or z.codes.device != z.cells.device
                 or not bool(torch.isfinite(z.codes).all())):
@@ -112,6 +112,16 @@ class MaterialRecordCodecV1(nn.Module):
         h = self.decode_code(torch.cat((z.codes, center.to(z.codes.dtype)), -1))
         if not bool(torch.isfinite(h).all()):
             raise ValueError("MATERIAL_RECORD_SUPPORT_RANGE")
+        return h
+
+    def open(self, z: MaterialRecordCodeV1) -> OpenMaterialRecordsV1:
+        return self.open_from_hidden(z, self.project(z))
+
+    def open_from_hidden(self, z: MaterialRecordCodeV1, h: Tensor) -> OpenMaterialRecordsV1:
+        p, b = len(z.cells), self.policy.max_vertices
+        if h.shape != (p, self.width) or h.device != z.cells.device or not bool(torch.isfinite(h).all()):
+            raise ValueError("MATERIAL_RECORD_HIDDEN_DOMAIN")
+        center = h.new_tensor(self.policy.cell_origin, dtype=torch.float64) + (z.cells.double() + .5) * self.policy.cell_spacing
         features = self.open_slots(torch.cat((h[:, None].expand(-1, b, -1),
                                               self.slots[None].expand(p, -1, -1)), -1))
         # Continuous local coordinates, support is a conditioning anchor, not a

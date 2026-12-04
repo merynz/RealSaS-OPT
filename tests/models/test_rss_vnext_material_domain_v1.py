@@ -1228,15 +1228,36 @@ def test_trial_record_codec_uses_existing_native_surface_and_articulation_encode
         plane_channels=old.flow.condition_plane_channels,
         record_policy=MaterialRecordPolicyV1((-1.,-1.,-1.),.5,4),record_code_width=24)
     w=teacher.source_face_witness
-    z,a,t=domain.encode_native_records_v1(witness=w,skin=teacher.native_skin,
+    z,t=domain.encode_native_records_v1(witness=w,skin=teacher.native_skin,
         joint_xyz=torch.tensor([[0.,0.,0.],[0.,.5,0.]]),parents=torch.tensor([-1,0]),
         role_ids=torch.full((2,),-1,dtype=torch.long),
         frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]).repeat(2,1),dof=torch.zeros(2,9))
-    opened=domain.record_codec.open(z)
-    terms=domain.record_codec.native_loss(opened,w.vertices,t)
-    terms.update(domain.record_pointer.native_loss(opened.realize(t.counts),t,chunk=4))
-    (sum(terms.values())+a.square().mean()).backward()
+    out,terms=domain.native_record_objective_v1(z,t,w,negative_budget=64,seed=0)
+    (sum(terms.values())+out.articulation_h.square().mean()).backward()
     assert domain.surface_in.weight.grad is not None
     assert domain.articulation_code[-1].weight.grad is not None
     assert domain.record_codec.encode_code.weight.grad is not None
     assert domain.record_pointer.stop.weight.grad is not None
+
+
+    # Exercise existing unified trainer, actual AXIS and MIRA, on the same
+    # explicit trial domain. No separate product/trainer implementation.
+    net.tessa.material_domain=domain
+    registry["qualified:material_codec"].update(
+        material_teacher_fields_v1(net,teacher,seq,"e"*64))
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    opt=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
+    trial=NativeMaterialTrainerV1(net,opt,NATIVE_STAGE).train_step(
+        teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,negative_budget=64,seed=1)
+    assert trial["authority"]=="NATIVE_RECORD_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH"
+    assert trial["skin"].shape==(1,len(w.vertices),2)
+    assert "record_count" in trial["terms"] and "record_stop" in trial["terms"]
+    assert "edge" not in trial["terms"]
+    assert domain.face_head.weight.grad is None and not domain.face_head.weight.requires_grad
+    for param in (domain.record_codec.encode_code.weight,domain.record_pointer.stop.weight,
+            domain.record_coupler.decoder[0].s_read.in_proj_weight,
+            domain.record_coupler.decoder[0].a_read.in_proj_weight,
+            net.axis.coord_head.weight,net.mira.codec.latent_head.weight):
+        assert param.grad is not None and torch.isfinite(param.grad).all()
+    with pytest.raises(ValueError,match="DOWNSTREAM_MIGRATION_REQUIRED"):
+        configure_material_stage_v1(net,FLOW_STAGE)

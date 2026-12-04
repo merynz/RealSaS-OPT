@@ -34,7 +34,14 @@ def material_teacher_fields_v1(model,teacher,sequence,manifest):
     from .training_engine import axis_teacher_sequence_sha256_v6
     if not isinstance(teacher,SourceNativeR3SkinFieldTeacherV1) or not isinstance(sequence,AXISSequenceV6):
         raise ValueError("MATERIAL_TEACHER_TYPE")
-    return dict(schema=SCHEMA,admission_status="QUALIFIED_NATIVE_MATERIAL_CODEC_TEACHER",
+    domain=model.tessa.material_domain
+    record_binding={}
+    if domain.record_codec is not None:
+        policy=domain.record_codec.policy
+        record_binding=dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V1",
+            record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
+            record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
+    return dict(**record_binding,schema=SCHEMA,admission_status="QUALIFIED_NATIVE_MATERIAL_CODEC_TEACHER",
         dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -99,7 +106,9 @@ def _encode(model,teacher,sequence,manifest,registry):
     row,xyz,parents,roles,frames,dof=_admit(model,teacher,sequence,manifest,registry)
     from .native_material_appearance_v1 import admit_native_material_appearance_v1
     appearance=admit_native_material_appearance_v1(teacher,manifest,registry)
-    z=model.tessa.material_domain.encode_native(witness=teacher.source_face_witness,
+    domain=model.tessa.material_domain
+    encoder=domain.encode_native_records_v1 if domain.record_codec is not None else domain.encode_native
+    z=encoder(witness=teacher.source_face_witness,
         skin=teacher.native_skin,joint_xyz=xyz,
         parents=torch.tensor(parents,device=xyz.device,dtype=torch.long),
         role_ids=roles,frames=frames,dof=dof,appearance=appearance)
@@ -416,6 +425,10 @@ class NativeMaterialWeightsV1:
     incidence_relation:float=1.
     seam_skin_contrast:float=1.
     native_material_appearance:float=1.
+    record_count:float=1.
+    record_stop:float=1.
+    record_within:float=5.
+    record_cross:float=5.
 
     def validate(self):
         import math
@@ -445,12 +458,15 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         raise ValueError("MATERIAL_NATIVE_STAGE_NOT_CONFIGURED")
     z,row,pivots,parents=_encode(model,teacher,sequence,manifest,registry)
     codec=model.tessa.material_domain
-    out=codec.decode(z)
     w=teacher.source_face_witness
-    # Retain raw XYZ reconstruction error so quotient projection cannot
-    # conceal a poorly reconstructed seam. All subsequent mechanics see
-    # the lifted common rest coordinates, not a second raw geometry.
-    terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
+    # Retain raw XYZ reconstruction error before any common-rest lift.
+    if codec.record_codec is not None:
+        z,targets=z
+        out,terms=codec.native_record_objective_v1(z,targets,w,
+            negative_budget=negative_budget,seed=seed)
+    else:
+        out=codec.decode(z)
+        terms=codec.topology_loss(out,w,negative_budget=negative_budget,seed=seed,max_wedges=max_wedges)
     out=_material_native_common_rest_v1(out,w)
     if teacher.native_material_appearance is not None:
         from .native_material_appearance_v1 import native_material_appearance_loss_v1
@@ -579,7 +595,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                 component_part_status=component_part_status,
                 part_surface_support_count=part_support_count,
                 seam_skin_class_count=seam_class_count,
-                authority="NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH")
+                authority=("NATIVE_RECORD_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH"
+                    if codec.record_codec is not None else "NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH"))
 
 
 def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False):
@@ -602,6 +619,8 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
 
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest):
+    if model.tessa.material_domain.record_codec is not None:
+        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
     from .training_engine import axis_teacher_sequence_sha256_v6,architecture_digest
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
@@ -687,6 +706,8 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry):
 
 
 def material_flow_fields_v1(model,teacher,state,manifest):
+    if model.tessa.material_domain.record_codec is not None:
+        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
     from .training_engine import source_surface_tensor_sha256,architecture_digest
     from .native_material_appearance_v1 import appearance_binding_v1
     return dict(schema="RSSvNext.ImageConditionedMaterialFlowSource.v13",
@@ -764,6 +785,8 @@ def configure_material_stage_v1(model,stage):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
+    if model.tessa.material_domain.record_codec is not None and stage!=NATIVE_STAGE:
+        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None
@@ -776,6 +799,10 @@ def configure_material_stage_v1(model,stage):
             if m is not None:
                 m.train();m.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
+        if domain.record_codec is not None:
+            for m in (domain.encode_blocks,domain.decode_blocks,domain.surface_code,
+                      domain.surface_decode,domain.xyz_delta,domain.edge_head,domain.face_head):
+                m.eval();m.requires_grad_(False)
     elif stage==TOKEN_STAGE:
         model.axis.skin_embedding.requires_grad_(True)
         model.axis.skin_code_head.requires_grad_(True)
@@ -880,6 +907,8 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         or any(x not in RIG_CONSTRAINT_OPERATOR_IDS_V1 for x in executable_constraint_operators)):
         raise ValueError("MATERIAL_DISPATCH_CONSTRAINT_CAPABILITY_DOMAIN")
     domain=model.tessa.material_domain
+    if domain.record_codec is not None:
+        raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
     z=domain.flow.generate(state.local_features,query_xyz=state.query_xyz,
         scene_triplanes=state.scene_triplanes,steps=steps,
         vertex_count=vertex_count,joint_count=joint_count,generator=generator)

@@ -130,7 +130,6 @@ func TestRSSVNextMeshParentBindingRejectsWrongSourceCheckpointOrModelFamily(t *t
 	}
 }
 
-
 func TestRSSVNextSingleMeshParentAndReplayReleaseAreSameAttempt(t *testing.T) {
 	refs, models := rssMeshParentFixture()
 	refs[0].ArtifactType = "RealSaS.RSSvNextUncalibratedSingleImageSource"

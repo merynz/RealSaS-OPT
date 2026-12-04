@@ -9,14 +9,14 @@ import "context"
 type RSSvNextInputCandidateProvider struct{}
 
 const (
-	RSSvNextInputContractV2 = "RealSaS.ProductInputTwoView.v2"
-	RSSvNextInputContractV3 = "RealSaS.ProductInputTwoView.v3"
-	RSSvNextShapeContractV3 = "RealSaS.ProductShapeInference.v3"
-	RSSvNextShapeContractV4 = "RealSaS.ProductShapeInference.v4"
-	RSSvNextModelFamily     = "RSSVNEXT"
-	RSSvNextArchitectureID  = "RSS.vNext.UnifiedCharacterCompiler.v1"
+	RSSvNextInputContractV2      = "RealSaS.ProductInputTwoView.v2"
+	RSSvNextInputContractV3      = "RealSaS.ProductInputTwoView.v3"
+	RSSvNextShapeContractV3      = "RealSaS.ProductShapeInference.v3"
+	RSSvNextShapeContractV4      = "RealSaS.ProductShapeInference.v4"
+	RSSvNextModelFamily          = "RSSVNEXT"
+	RSSvNextArchitectureID       = "RSS.vNext.UnifiedCharacterCompiler.v1"
 	RSSvNextSingleSourceArtifact = "RealSaS.RSSvNextUncalibratedSingleImageSource"
-	RSSvNextFinalRecordArtifact = "RealSaS.RSSvNextFinalRecordEditArchive"
+	RSSvNextFinalRecordArtifact  = "RealSaS.RSSvNextFinalRecordEditArchive"
 	RSSvNextFinalReceiptArtifact = "RealSaS.RSSvNextFinalRecordConstructionReceipt"
 )
 
@@ -95,19 +95,19 @@ func (RSSvNextShapeCandidateProvider) Capabilities(context.Context) ([]Descripto
 			"alternate_calibrated_source_artifact_type":  "RealSaS.RSSvNextTwoViewSource",
 			"alternate_calibrated_source_schema_version": "v1",
 			"raw_neural_scene_candidate_artifact_type":   "RealSaS.RSSvNextUncalibratedNeuralSceneCarrier",
-			"single_source_artifact_type": RSSvNextSingleSourceArtifact,
-			"single_source_schema_version": "v1",
-			"single_source_checkpoint_schema_version": "v3",
-			"single_source_output_artifact_type": RSSvNextFinalRecordArtifact,
-			"single_source_output_schema_version": "v1",
+			"single_source_artifact_type":                RSSvNextSingleSourceArtifact,
+			"single_source_schema_version":               "v1",
+			"single_source_checkpoint_schema_version":    "v3",
+			"single_source_output_artifact_type":         RSSvNextFinalRecordArtifact,
+			"single_source_output_schema_version":        "v1",
 			"single_source_auxiliary_outputs": []any{
 				map[string]any{"role": "rss_final_record_construction_receipt", "artifact_type": RSSvNextFinalReceiptArtifact, "schema_version": "v1"},
 			},
-			"raw_generated_views_artifact_type":          "RealSaS.RSSvNextGeneratedConditioningViews",
-			"raw_construction_receipt_artifact_type":     "RealSaS.RSSvNextUncalibratedConstructionReceipt",
-			"raw_source_camera_calibration_authority":    false,
-			"raw_mesh_proof_is_separate_admission":       true,
-			"maximum_new_tokens":                         131072,
+			"raw_generated_views_artifact_type":       "RealSaS.RSSvNextGeneratedConditioningViews",
+			"raw_construction_receipt_artifact_type":  "RealSaS.RSSvNextUncalibratedConstructionReceipt",
+			"raw_source_camera_calibration_authority": false,
+			"raw_mesh_proof_is_separate_admission":    true,
+			"maximum_new_tokens":                      131072,
 			"required_models": []any{
 				map[string]any{
 					"family":          RSSvNextModelFamily,
@@ -183,13 +183,13 @@ func (RSSvNextMeshCandidateProvider) Capabilities(context.Context) ([]Descriptor
 			"raw_candidate_cannot_mint_canonical_mesh":      false,
 			"raw_static_court_before_canonical_mint":        true,
 			"requires_shape_parent_binding":                 true,
-			"single_source_artifact_type": RSSvNextSingleSourceArtifact,
-			"single_source_schema_version": "v1",
-			"single_source_shape_artifact_type": RSSvNextFinalRecordArtifact,
-			"single_source_receipt_artifact_type": RSSvNextFinalReceiptArtifact,
-			"single_source_checkpoint_schema_version": "v3",
-			"single_source_replay_same_attempt_release": true,
-			"single_source_canonical_admission_pending": true,
+			"single_source_artifact_type":                   RSSvNextSingleSourceArtifact,
+			"single_source_schema_version":                  "v1",
+			"single_source_shape_artifact_type":             RSSvNextFinalRecordArtifact,
+			"single_source_receipt_artifact_type":           RSSvNextFinalReceiptArtifact,
+			"single_source_checkpoint_schema_version":       "v3",
+			"single_source_replay_same_attempt_release":     true,
+			"single_source_canonical_admission_pending":     true,
 			"requires_full_neural_scene_if_abstain":         false,
 			"output_artifact_type":                          "RealSaS.CanonicalMeshIR",
 			"output_schema_version":                         "v1",

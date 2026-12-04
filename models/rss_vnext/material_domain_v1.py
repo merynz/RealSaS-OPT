@@ -448,6 +448,29 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
         return self.record_coupler.decode(self.record_codec,latent,self.articulation_decode)
 
+    def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,predicted_a_xyz=None,
+            delta_a=None,max_faces):
+        """Research execution on the same native codec, no new mesh decoder.
+
+        A positions and proposal features must originate from the predicted
+        pose/feature bridge; this method does not yet qualify that bridge.
+        """
+        from .material_record_edit_v1 import MaterialEditPlanV1,prepare_material_edit_v1
+        if type(plan) is not MaterialEditPlanV1:
+            raise ValueError("MATERIAL_EDIT_TYPED_INPUT_REQUIRED")
+        opened,ah=self.decode_native_records_v1(latent)
+        surface=prepare_material_edit_v1(proposal,proposal_features,plan,
+            opened=opened if plan.add_records else None,predicted_a_xyz=predicted_a_xyz,
+            delta_a=delta_a,record_capacity=self.record_codec.policy.max_vertices,
+            max_vertices=self.vertex_cap,max_faces=max_faces)
+        return surface,ah
+
+    def apply_record_add_faces_v1(self,surface,selected,**budgets):
+        from .material_record_edit_v1 import apply_material_add_faces_v1
+        if self.record_codec is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        return apply_material_add_faces_v1(surface,self.record_pointer,selected,**budgets)
+
     def native_record_objective_v1(self,latent,targets,witness,*,negative_budget,seed):
         """Teacher forcing is explicit: compare counts/faces, serialize decoded rows
         to raw native loss addresses for existing AXIS/MIRA objectives. The inverse

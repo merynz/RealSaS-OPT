@@ -376,10 +376,13 @@ class MaterialDomainV1(nn.Module):
         self.record_pose_bridge=None
         self.record_edit_policy=None
         self.record_bind_relation=None
+        self.record_slr=None
         if record_policy is not None:
             if record_policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
                 from .material_bind_relation_v1 import MaterialBindRelationHeadV1
                 self.record_bind_relation=MaterialBindRelationHeadV1(width)
+                from .material_slr_v1 import MaterialSLRHeadV1
+                self.record_slr=MaterialSLRHeadV1(width)
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
             self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
                                                    heads=heads,policy=record_policy)

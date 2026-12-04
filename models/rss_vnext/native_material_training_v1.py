@@ -458,6 +458,8 @@ class NativeMaterialWeightsV1:
     bind_joint_position:float=5.
     bind_joint_basis:float=1.
     reference_cycle:float=10.
+    slr_role:float=1.
+    slr_instance:float=1.
 
     def validate(self):
         import math
@@ -481,7 +483,7 @@ def _material_native_common_rest_v1(out,witness):
 def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
-        canonical=None,canonical_axis=None):
+        canonical=None,canonical_axis=None,slr_targets=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -520,6 +522,13 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         from .native_material_appearance_v1 import native_material_appearance_loss_v1
         terms["native_material_appearance"]=native_material_appearance_loss_v1(
             codec,out,w,teacher.native_material_appearance)
+    slr_prediction=None
+    if slr_targets is not None:
+        if canonical is None or codec.record_slr is None:
+            raise ValueError("MATERIAL_SLR_CANONICAL_NATIVE_REQUIRED")
+        from .material_slr_v1 import native_material_slr_loss_v1
+        slr_prediction=codec.record_slr(out,w.faces)
+        terms.update(native_material_slr_loss_v1(codec.record_slr,slr_prediction,w,slr_targets,**authority))
     semantic_context=_material_semantic_context(model,out,w.faces)
     alignment=_material_body_alignment(model,out,w.faces)
     memory=_memory(model,out,w.faces,semantic_context=semantic_context,body_alignment=alignment)
@@ -660,7 +669,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
-                predicted_pivots=predicted_pivots,bind_relation=bind_relation,
+                predicted_pivots=predicted_pivots,bind_relation=bind_relation,slr_prediction=slr_prediction,
                 authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,
                 component_part_status=component_part_status,
@@ -1261,7 +1270,9 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         fused,read=domain.record_pose_bridge.read_a(proposal,grid_xyz,realized.features)
         fans=material_corner_fans_v1(faces,len(realized.xyz))
         bind_view=replace(ordered,xyz=bind.xyz[None])
+        slr=domain.record_slr(out,faces)
         return dict(state=state,proposal_binding=proposal.binding_fields(),
+            slr_prediction=slr,
             latent=z,opened=opened,reference_view=out,bind_view=bind_view,
             bind_relation=bind,bind_faces=faces,mechanics=m,reference_basis=basis,
             condition_memory=memory,observation_frame=observation_frame,
@@ -1396,6 +1407,7 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
     cycle=(mass*(posed-out.xyz[0]).square().sum(-1)).sum()
     bind_view=replace(ordered,xyz=bind.xyz[None])
     return dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
+        slr_prediction=domain.record_slr(out,faces),
         mechanics=fresh,bind_relation=bind,reference_basis=basis,axis_grid_adapter=adapter,
         canonical_xyz=posed,canonical_skin_matrices=matrices,canonical_cycle_loss=cycle,
         canonical_bind_errors=errors,

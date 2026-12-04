@@ -1228,7 +1228,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
 @torch.no_grad()
 def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
         max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=(),
-        canonical_limits=None,slr_partition_policy=None):
+        canonical_limits=None,slr_partition_policy=None,slr_mechanical_budget=None):
     """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
 
     A complete free native record surface seeds the pose bridge. It is NOT
@@ -1250,7 +1250,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         validate_generated_bind_limits_v1(canonical_limits)
         memory,observation_frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
     else:
-        if canonical_limits is not None or slr_partition_policy is not None:
+        if canonical_limits is not None or slr_partition_policy is not None or slr_mechanical_budget is not None:
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_LIMITS")
         memory=domain.record_flow_memory_v1(state,proposal)
     z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
@@ -1303,8 +1303,9 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         from .material_slr_v1 import partition_material_slr_v1
         partition=(partition_material_slr_v1(slr,policy=slr_partition_policy,faces=faces)
                    if slr_partition_policy is not None else None)
-        return dict(state=state,proposal_binding=proposal.binding_fields(),
+        result=dict(state=state,proposal_binding=proposal.binding_fields(),
             slr_prediction=slr,slr_partition=partition,slr_partition_policy=slr_partition_policy,
+            slr_mechanical_budget=slr_mechanical_budget,
             latent=z,opened=opened,reference_view=out,bind_view=bind_view,
             bind_relation=bind,bind_faces=faces,mechanics=m,reference_basis=basis,
             condition_memory=memory,observation_frame=observation_frame,
@@ -1313,6 +1314,11 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
             raw_corner_fans=fans.summary(),
             authority="UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP",
             compiler_admission=False,mesh_candidate=None)
+        if slr_mechanical_budget is not None:
+            from .material_instance_mechanics_v1 import measure_instance_mechanics_v1
+            result["instance_mechanics"]=measure_instance_mechanics_v1(result,
+                max_instance_joint_entries=slr_mechanical_budget)
+        return result
     m=run_generated_material_mechanics_v1(model,out,faces,
         executable_constraint_operators=executable_constraint_operators)
     matrices=domain.record_pose_bridge.matrices(m["emitted_articulation"],memory,m["joint_xyz"],m["parents"])
@@ -1442,13 +1448,18 @@ def _reevaluate_canonical_record_edit_v1(model,bootstrap,surface,*,executable_co
     from .material_slr_v1 import partition_material_slr_v1
     policy=bootstrap.get("slr_partition_policy")
     partition=partition_material_slr_v1(slr,policy=policy,faces=faces) if policy is not None else None
-    return dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
+    result=dict(surface=surface,reference_view=out,bind_view=bind_view,faces=faces,
         slr_prediction=slr,slr_partition=partition,
         mechanics=fresh,bind_relation=bind,reference_basis=basis,axis_grid_adapter=adapter,
         canonical_xyz=posed,canonical_skin_matrices=matrices,canonical_cycle_loss=cycle,
         canonical_bind_errors=errors,
         authority="UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION",
         compiler_admission=False)
+    budget=bootstrap.get("slr_mechanical_budget")
+    if budget is not None:
+        from .material_instance_mechanics_v1 import measure_instance_mechanics_v1
+        result["instance_mechanics"]=measure_instance_mechanics_v1(result,max_instance_joint_entries=budget)
+    return result
 
 
 def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,*,

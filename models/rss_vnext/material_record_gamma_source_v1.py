@@ -23,7 +23,15 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
     if owner is None:
         raise ValueError("MATERIAL_GAMMA_AUX_OWNER_REQUIRED")
     w=teacher.source_face_witness
-    k=owner.category_count; l=len(model.cfg.semantic_role_names)
+    k=owner.category_count
+    if canonical is not None:
+        from .material_slr_v1 import ROLES,SCHEMA
+        if model.cfg.material_slr_policy not in ("E2_DIRECT_SUPERVISION","E3_PREDICTED_CONDITIONING"):
+            raise ValueError("MATERIAL_GAMMA_PHYSICAL_ROLE_POLICY_REQUIRED")
+        role_names,role_schema=ROLES,SCHEMA
+    else:
+        role_names,role_schema=model.cfg.semantic_role_names,model.cfg.semantic_role_schema_id
+    l=len(role_names)
     graph=decode_axis_mechanical_part_graph_v1(sequence)
     parts=declared_joint_part_ids_v1(graph)
     j=source_joint_categories
@@ -48,8 +56,8 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
         axis_teacher_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
         source_layer_ids_sha256=tensor_sha256_v1(source_layer_ids),
         source_joint_categories_sha256=tensor_sha256_v1(j),region_boxes_sha256=tensor_sha256_v1(boxes),
-        presentation_role_schema_id=model.cfg.semantic_role_schema_id,
-        presentation_role_names=list(model.cfg.semantic_role_names),
+        presentation_role_schema_id=role_schema,
+        presentation_role_names=list(role_names),
         taxonomy_sha256=model.cfg.humanoid_auxiliary_taxonomy_sha256,
         common_bind_frame_qualified=True,independent_layer_mapping_qualified=True,
         native_part_category_and_other_ownership_qualified=True,
@@ -68,12 +76,13 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
         reference,_,_=canonical.admit(w,teacher.native_skin,**authority)
         measure=canonical.frame.to_anatomical(w.vertices)
         fields.pop("common_bind_frame_qualified")
-        fields.update(schema="RSSvNext.QualifiedAnatomicalRegionalGamma.v1",
+        fields.update(schema="RSSvNext.QualifiedAnatomicalPhysicalSLRGamma.v1",
+            physical_face_roles_independently_qualified=True,
             canonical_geometry_sha256=content_fields_sha256(canonical.receipt_fields(w,teacher.native_skin,
                 manifest=manifest,source_key=teacher.source_qualification_key)),
             common_anatomical_reference_regions_qualified=True,
             measure_policy="SAME_INDEX_ANATOMICAL_BIND_AREA_V1")
-        key+=":anatomical_reference"
+        key+=":anatomical_physical_slr"
     row=registry.get(key)
     if (fields["axis_teacher_sequence_sha256"]!=teacher.axis_teacher_sequence_sha256
             or not isinstance(row,Mapping) or any(row.get(a)!=b for a,b in fields.items())):
@@ -94,7 +103,13 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
         ids=declared_joint_part_ids_v1(g)
         categories=part_category_matrix_v1(ids,pred.category_logits[0],g.declared_part_count)
         out=outcome["bind_view"]; faces=outcome["faces"]
-        s=model.presentation_role_head(out.surface_h)[0].float().softmax(-1)[faces]
+        if canonical is not None:
+            slr=outcome.get("slr_prediction")
+            if slr is None or slr.role_logits.shape!=(len(faces),l):
+                raise ValueError("MATERIAL_GAMMA_PHYSICAL_FACE_READOUT_REQUIRED")
+            s=slr.role_logits.float().softmax(-1)[:,None].expand(-1,3,-1)
+        else:
+            s=model.presentation_role_head(out.surface_h)[0].float().softmax(-1)[faces]
         address=outcome["canonical_xyz"] if canonical is not None else out.xyz[0]
         actual=local_gamma_v1(address,faces,s,m["hard"][0],categories,boxes,face_chunk=face_chunk,
                               measure_xyz=out.xyz[0])

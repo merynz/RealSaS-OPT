@@ -64,7 +64,10 @@ MATERIAL_EXTRA_KEYS = {
     "tessa_material_raw_rest_xyz","tessa_material_incidence_embedding",
     "tessa_material_incidence_representatives",
 }
-SURFACE_EXTRA_KEYS = SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS | MATERIAL_EXTRA_KEYS
+from .rss_vnext_material_record_archive_v1 import (
+    ABI as RECORD_ABI, AUTHORITY as RECORD_AUTHORITY, RECORD_ARCHIVE_KEYS,
+)
+SURFACE_EXTRA_KEYS = SEEDED_EXTRA_KEYS | LAYER_EXTRA_KEYS | MATERIAL_EXTRA_KEYS | RECORD_ARCHIVE_KEYS
 
 RAW_GRAPHICS_KEYS = {
     "tessa_candidate_surface_appearance_logits",
@@ -292,8 +295,14 @@ def _replay_material_topology(arrays:dict[str,np.ndarray],receipt:dict)->dict:
     return replay
 
 
-def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[str, Any]:
-    material_abi=receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict, *,
+        record_binding=None,record_budget=None) -> dict[str, Any]:
+    record_abi=receipt.get("topology_candidate_abi")==RECORD_ABI
+    material_abi=record_abi or receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    if not record_abi and (set(arrays)&RECORD_ARCHIVE_KEYS or "tessa_record_replay" in receipt):
+        raise RuntimeError("MATERIAL_COMPILER_FOREIGN_RECORD_EVIDENCE")
+    if record_abi and (record_binding is None or record_budget is None):
+        raise RuntimeError("MATERIAL_RECORD_ARCHIVE_TRUST_REQUIRED")
     state = receipt.get("mesh_status")
     tokens = arrays["tessa_topology_token_ids"]
     if (
@@ -317,16 +326,18 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
     if (
         receipt.get("topology_candidate_abi") not in (
             None, "LEGACY_INDEPENDENT_TESSA_GRAMMAR",
-            "ONE_IRIS_SEEDED_MESH_V1","EXPLICIT_MATERIAL_MESH_V1",
+            "ONE_IRIS_SEEDED_MESH_V1","EXPLICIT_MATERIAL_MESH_V1",RECORD_ABI,
         )
         or receipt.get("tessa_mesh_candidate_authority") != (
-            "UNQUALIFIED_EXPLICIT_MATERIAL_SURFACE_ONLY" if material_abi
+            RECORD_AUTHORITY if record_abi else "UNQUALIFIED_EXPLICIT_MATERIAL_SURFACE_ONLY" if material_abi
             else "UNQUALIFIED_IRIS_SEEDED_SURFACE_ONLY" if seeded_abi
             else "UNQUALIFIED_LEARNED_PROPOSAL_ONLY"
         )
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_PREMATURE_CANONICAL_AUTHORITY")
     if not has_mesh:
+        if record_abi and "tessa_record_replay" in receipt:
+            raise RuntimeError("MATERIAL_COMPILER_ABSTAIN_RECORD_EVIDENCE")
         if "tessa_seed_automatic_component_inventory" in receipt or any(k.startswith("tessa_seed_hybrid_") for k in receipt) or (
             "tessa_seed_component_surface_kinds" in receipt
         ):
@@ -372,7 +383,25 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
         raise RuntimeError("RSS_VNEXT_RAW_MESH_INDEXED_TOPOLOGY_DOMAIN_DRIFT")
     n = xyz.shape[1]
     material_incidence=None
-    if material_abi:
+    record_replay=None
+    if record_abi:
+        from .rss_vnext_material_record_archive_v1 import replay_record_archive_v1
+        from models.rss_vnext.native_material_training_v1 import _component_ids
+        import torch
+        if (set(arrays)&((MATERIAL_EXTRA_KEYS|SEEDED_EXTRA_KEYS|LAYER_EXTRA_KEYS)-{"tessa_candidate_mechanics_local_features"})
+            or any(k.startswith("tessa_seed_") or k.startswith("tessa_material_") for k in receipt)
+            or "tessa_candidate_mechanics_local_features" not in arrays
+            or arrays["tessa_candidate_mechanics_local_features"].shape!=arrays["tessa_candidate_local_features"].shape):
+            raise RuntimeError("MATERIAL_COMPILER_RECORD_PROOF_DOMAIN")
+        try:
+            record_replay=replay_record_archive_v1(arrays,receipt.get("tessa_record_replay"),
+                binding=record_binding,budget=record_budget)
+        except ValueError as exc:
+            raise RuntimeError("MATERIAL_COMPILER_RECORD_REPLAY_FAILED:"+str(exc)) from exc
+        ids=_component_ids(torch.as_tensor(faces),n).numpy()
+        if not np.array_equal(ids,vertex_components) or not np.array_equal(ids[faces[:,0]],face_components):
+            raise RuntimeError("MATERIAL_COMPILER_RECORD_COMPONENT_DRIFT")
+    elif material_abi:
         material_incidence=_replay_material_topology(arrays,receipt)
     elif seeded_abi:
         from hashlib import sha256 as _sha
@@ -657,13 +686,14 @@ def _validate_candidate(arrays: dict[str, np.ndarray], receipt: dict) -> dict[st
             hybrid_topology if seeded_abi else None
         ),
         "topology_candidate_abi": (
-            "EXPLICIT_MATERIAL_MESH_V1" if material_abi
+            RECORD_ABI if record_abi else "EXPLICIT_MATERIAL_MESH_V1" if material_abi
             else "ONE_IRIS_SEEDED_MESH_V1" if seeded_abi
             else "LEGACY_INDEPENDENT_TESSA_GRAMMAR"
         ),
         "candidate_vertices": int(n),
         "candidate_faces": int(faces.shape[0]),
-        **({"material_incidence_replay":material_incidence} if material_abi else {}),
+        **({"material_incidence_replay":material_incidence} if material_abi and not record_abi else {}),
+        **({"record_topology_replay":record_replay,"canonical_mesh_qualified":False} if record_abi else {}),
         "nondegenerate_faces": int(np.count_nonzero(area2 > 1e-12)),
         "component_id_continuity": component_continuity,
         "geometric_face_area_positive": legal,

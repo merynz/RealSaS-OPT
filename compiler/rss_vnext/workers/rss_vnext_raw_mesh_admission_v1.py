@@ -58,6 +58,9 @@ _THRESHOLDS = {
 
 
 def _replay_tessa(scene: dict[str, np.ndarray], receipt: dict[str, Any]) -> dict | None:
+    from .rss_vnext_material_record_archive_v1 import ABI as RECORD_ABI
+    if receipt.get("topology_candidate_abi")==RECORD_ABI:
+        raise RuntimeError("MATERIAL_RECORD_CANONICAL_ADMISSION_NOT_MIGRATED")
     if receipt.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1":
         from .rss_vnext_mesh_executor_v3 import _replay_material_topology
         return _replay_material_topology(scene,receipt)

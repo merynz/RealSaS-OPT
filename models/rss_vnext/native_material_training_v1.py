@@ -853,15 +853,36 @@ def record_proposal_binding_fields_v1(state,proposal):
     return proposal.binding_fields()
 
 
-def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None):
+def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequence=None,
+                            canonical=None,canonical_axis=None,observation_grid_target=None,registry=None):
     if model.tessa.material_domain.record_codec is not None:
-        if model.tessa.material_domain.record_codec.policy.coordinate_space!="SOURCE_BIND_V1":
-            raise ValueError("MATERIAL_CANONICAL_FLOW_MIGRATION_HOLD")
+        canonical_binding={}
+        if model.tessa.material_domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+            from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+            from .material_observation_anatomical_frame_v1 import POLICY as FRAME_POLICY
+            from .training_engine import content_fields_sha256
+            if sequence is None or not isinstance(observation_grid_target,CanonicalGridAdapterV1):
+                raise ValueError("MATERIAL_CANONICAL_FLOW_TARGET_REQUIRED")
+            stationary=material_stationary_fields_v1(model,teacher,sequence,manifest,
+                canonical=canonical,canonical_axis=canonical_axis,registry=registry)
+            admitted=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
+            if not isinstance(admitted,Mapping) or any(admitted.get(k)!=v for k,v in stationary.items()):
+                raise ValueError("MATERIAL_CANONICAL_FLOW_STATIONARY_RECEIPT_HOLD")
+            canonical_binding=dict(
+                observation_frame_policy=FRAME_POLICY,
+                observation_grid_target_sha256=observation_grid_target.sha256(),
+                independently_aligned_iris_trellis_reference_grid_qualified=True,
+                observation_grid_target_is_loss_only=True,
+                canonical_stationary_receipt_sha256=content_fields_sha256(stationary))
+        elif any(x is not None for x in (canonical,canonical_axis,observation_grid_target)):
+            raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_FLOW")
         from .training_engine import source_surface_tensor_sha256,architecture_digest,content_fields_sha256
         from .material_record_condition_v1 import POLICY
         from .native_material_appearance_v1 import appearance_binding_v1
         proposal_fields=record_proposal_binding_fields_v1(state,proposal)
-        return dict(**_record_trial_binding_v1(model),schema="RSSvNext.ImageConditionedRecordFlowSource.v1",
+        return dict(**_record_trial_binding_v1(model),**canonical_binding,
+            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v1" if canonical_binding
+                    else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
             source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
@@ -930,7 +951,8 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None):
         native_latent_target_only_not_flow_condition=True)
 
 
-def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None,proposal=None):
+def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None,proposal=None,
+        canonical=None,canonical_axis=None,observation_grid_target=None):
     from .contracts import RSSvNextSceneState
     domain=model.tessa.material_domain
     if (not isinstance(state,RSSvNextSceneState) or domain.training
@@ -947,7 +969,9 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
             (state.local_features,state.query_xyz,state.scene_triplanes))
         or any(v.requires_grad for v in (state.local_features,state.query_xyz,state.scene_triplanes))):
         raise ValueError("MATERIAL_FLOW_FROZEN_CONDITION_DOMAIN")
-    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal)
+    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
+        sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
+        observation_grid_target=observation_grid_target,registry=registry)
     row=registry.get(teacher.source_qualification_key+":material_flow")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
@@ -962,9 +986,15 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
             or any(admitted.get(k)!=v for k,v in pf.items())):
             raise ValueError("MATERIAL_RECORD_UPSTREAM_PROPOSAL_NOT_ADMITTED")
         with torch.no_grad():
-            (z,targets),_,_,_=_encode(model,teacher,sequence,manifest,registry)
+            (z,targets),_,_,_=_encode(model,teacher,sequence,manifest,registry,canonical=canonical)
         # targets are source-only reconstruction addresses, never memory.
         del targets
+        if canonical is not None:
+            memory,frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
+            result=domain.flow.loss(z,memory,generator=generator)
+            frame_loss=frame.supervision_loss(observation_grid_target)
+            result.update(loss=result["loss"]+frame_loss,observation_frame_loss=frame_loss)
+            return result
         memory=domain.record_flow_memory_v1(state,proposal)
         return domain.flow.loss(z,memory,generator=generator)
     with torch.no_grad():
@@ -982,10 +1012,6 @@ def configure_material_stage_v1(model,stage):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
-    domain=model.tessa.material_domain
-    if (stage==FLOW_STAGE and domain.record_codec is not None
-            and domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
-        raise ValueError("MATERIAL_CANONICAL_FLOW_MIGRATION_HOLD")
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None

@@ -665,7 +665,8 @@ class MaterialDomainV1(nn.Module):
         e=torch.stack((parents[children],children),dim=-1)
         a=a+self.joint_graph(torch.cat((a,_mean_messages(a,e,directed=True),
                                       _mean_messages(a,e.flip(-1),directed=True)),dim=-1))
-        incidence,_=iris_surface_incidence_v1(v.detach()[None].float(),f)
+        incidence_xyz=witness.vertices if canonical_xyz is None else canonical_xyz
+        incidence,_=iris_surface_incidence_v1(incidence_xyz.detach()[None].float(),f)
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))

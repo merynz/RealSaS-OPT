@@ -52,7 +52,8 @@ class NativeCanonicalRecordGeometryV1:
                     or bool((torch.linalg.det(r) <= 0).any())):
                 raise ValueError("CANONICAL_NATIVE_NONRIGID_FRAME_HOLD")
             joints = self.frame.to_anatomical(self.posed_global[:, :3, 3])
-            # AXIS rotation6d convention: first two basis columns.
+            # AXIS rotation6d stores two physical basis vectors consecutively;
+            # rotation_6d_to_basis_v6 returns these vectors as rows.
             frames = torch.cat((r[:, :, 0], r[:, :, 1]), dim=-1)
             return y, joints, frames
 

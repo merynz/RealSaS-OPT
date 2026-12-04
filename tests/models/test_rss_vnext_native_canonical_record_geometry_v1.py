@@ -65,3 +65,28 @@ def test_public_behavior_objective_does_not_suppress_grad(monkeypatch):
     result=RSSvNextUnifiedCharacterModel.record_behavior_edit_objective_v1(None,None,None,None,None)
     result.backward()
     assert x.grad.item()==4.
+
+
+def test_actual_record_encoder_and_objective_use_canonical_coordinates():
+    w,s,g,a=fixture()
+    policy=MaterialRecordPolicyV1((0.,0.,0.),.5,4,"ANATOMICAL_REFERENCE_V1")
+    domain=MaterialDomainV1(width=16,latent_width=8,heads=2,pool_tokens=2,layers=1,
+        axis_width=16,axis_surface_tokens=2,role_count=19,vertex_cap=32,joint_cap=8,
+        plane_channels=4,record_policy=policy,record_code_width=8)
+    kwargs=dict(witness=w,skin=s,joint_xyz=torch.zeros(1,3),
+        parents=torch.tensor([-1]),role_ids=torch.tensor([0]),
+        frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]),dof=torch.zeros(1,9))
+    z,targets=domain.encode_native_records_v1(canonical=g,canonical_authority=a,**kwargs)
+    torch.testing.assert_close(z.articulation[0,:,:3],torch.tensor([[2.,0.,0.]]))
+    assert int(targets.record_cells[:,0].min())==4
+    out,terms=domain.native_record_objective_v1(z,targets,w,negative_budget=32,seed=0,
+                                               canonical=g,canonical_authority=a,skin=s)
+    assert out.xyz.shape==(1,3,3)
+    assert bool(torch.isfinite(terms["position"]))
+    expected=((out.xyz[0]-(w.vertices+torch.tensor([2.,0.,0.])))**2).mean()
+    torch.testing.assert_close(terms["position"],expected)
+    terms["position"].backward()
+    assert domain.record_codec.xyz_head.weight.grad is not None
+    assert bool(torch.isfinite(domain.record_codec.xyz_head.weight.grad).all())
+    with pytest.raises(ValueError,match="COORDINATE_AUTHORITY"):
+        domain.encode_native_records_v1(**kwargs)

@@ -184,3 +184,117 @@ def verify_v8_canonical_skin_rows_v1(outcome,mesh,rig,skin):
             raise QualificationError("V8_SKIN_HARD_ROW_DRIFT")
     return dict(mesh=mesh.mesh_lineage_hash,rig=rig.rig_lineage_hash,skin=skin.skin_lineage_hash,
         exact_hard_rows=True,skin_replay_qualification_minted=False)
+
+
+def measure_v8_addressed_surface_pair_v1(bind_xyz,reference_xyz,faces,held,holder):
+    """Barycentric hypothesis on selected posed faces, transported by address.
+
+    Existing triangle-pair routine proposes points. Do not rerun nearest
+    search in bind space: that changes the material point under deformation.
+    No claim of source contact or globally optimal triangle-pair distance.
+    """
+    from compiler.realsas_compiler_core.rigid_attachment_surface_anchor_v1 import _triangle_pair_closest
+    b,a,f=map(np.asarray,(bind_xyz,reference_xyz,faces))
+    if (b.ndim!=2 or b.shape[-1]!=3 or a.shape!=b.shape
+            or not np.isfinite(a).all() or not np.isfinite(b).all()
+            or f.ndim!=2 or f.shape[-1]!=3 or not np.issubdtype(f.dtype,np.integer)
+            or np.any(f<0) or np.any(f>=len(b))
+            or any(type(i) is not int or not 0<=i<len(f) for i in (held,holder))
+            or held==holder):
+        raise QualificationError("V8_SOCKET_SURFACE_PAIR_DOMAIN")
+    rows=f[[held,holder]]
+    for bank in (b,a):
+        t=bank[rows].astype(np.float64)
+        if np.any(np.linalg.norm(np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0]),axis=-1)<=1e-12):
+            raise QualificationError("V8_SOCKET_DEGENERATE_FACE_HOLD")
+    _,_,ba,_,bb=_triangle_pair_closest(a[rows[0]],a[rows[1]])
+    result=[]
+    for fi,idx,w in zip((held,holder),rows,(ba,bb)):
+        if (w.shape!=(3,) or not np.isfinite(w).all() or np.min(w)<-1e-10
+                or np.max(w)>1+1e-10 or abs(w.sum()-1)>1e-10):
+            raise QualificationError("V8_SOCKET_BARYCENTRIC_DOMAIN")
+        result.append(dict(face_index=fi,raw_vertex_ids=idx.tolist(),
+            barycentric=w.tolist(),bind_point=(w@b[idx]).tolist(),
+            reference_point=(w@a[idx]).tolist()))
+    return dict(held=result[0],holder=result[1],
+        bind_gap=float(np.linalg.norm(np.subtract(result[0]["bind_point"],result[1]["bind_point"]))),
+        reference_gap=float(np.linalg.norm(np.subtract(result[0]["reference_point"],result[1]["reference_point"]))),
+        source_contact_qualified=False,attachment_qualified=False)
+
+
+@torch.no_grad()
+def measure_v8_socket_surface_candidates_v1(outcome,mesh,*,config,max_pairs):
+    """Replay selected current model faces against exact canonical bind mesh.
+
+    Recompute actual indexed LBS before contact measurement. Never use a
+    blended inverse or a native/generated correspondence. No source receipt,
+    independent mode declaration or runtime attachment is created.
+    """
+    from models.rss_vnext.attachment_face_correspondence_v1 import (
+        propose_socket_face_pairs_v1,_digest_fields,_digest_tensor,
+    )
+    from models.rss_vnext.native_material_training_v1 import _component_ids
+    from models.rss_vnext.material_record_pose_v1 import bind_to_canonical_v1
+    from models.rss_vnext.material_bind_relation_v1 import reference_skin_from_bind_relation_v1
+    b=outcome["bind_relation"]; m=outcome["mechanics"]; seq=m["seq"]
+    faces=outcome.get("faces",outcome.get("bind_faces"))
+    ordered=exact_bind_mesh_rows_v1(mesh,_array(b.xyz),faces.detach().cpu().numpy())
+    raw=m.get("socket_prediction")
+    if type(max_pairs) is not int or max_pairs<1:
+        raise QualificationError("V8_SOCKET_PAIR_BUDGET")
+    if raw is None:
+        return dict(rows=[],authority="NO_SOCKET_PROPOSAL",attachment_qualified=False)
+    read=raw["readout"]
+    x=outcome["reference_view"].xyz
+    ids=_component_ids(faces,x.shape[1])
+    expected=_digest_fields(dict(coordinate_space="ANATOMICAL_REFERENCE_V1",
+        faces=_digest_tensor(faces),xyz=_digest_tensor(x),components=_digest_tensor(ids)))
+    if (read.mesh_topology_digest!=expected or read.axis_sequence_digest!=axis_sequence_digest_v1(seq)
+            or not torch.equal(read.face_component_ids,ids[faces[:,0]])):
+        raise QualificationError("V8_SOCKET_READOUT_PARENT_DRIFT")
+    pairs=propose_socket_face_pairs_v1(read)
+    if pairs!=raw["pairs"] or len(pairs)>max_pairs:
+        raise QualificationError("V8_SOCKET_PAIR_REPLAY_OR_BUDGET")
+    mat=reference_skin_from_bind_relation_v1(b,m["joint_xyz"],outcome["reference_basis"])
+    posed=bind_to_canonical_v1(b.xyz,m["hard"][0],mat)
+    if not torch.equal(posed,outcome["canonical_xyz"]):
+        raise QualificationError("V8_SOCKET_REFERENCE_LBS_DRIFT")
+    anchors={r["anchor_event_index"]:r for r in replay_reference_anchors_v1(outcome,config)["rows"]}
+    f=faces.detach().cpu().numpy()
+    bx,ax=_array(b.xyz),_array(posed)
+    rows=[]
+    for pair in pairs:
+        i,j=pair.held_face_index,pair.holder_face_index
+        row=dict(anchor_event_index=pair.anchor_event_index,
+            held_face_index=i,holder_face_index=j,attachment_qualified=False)
+        if i is None or j is None:
+            row.update(status="ABSTAIN_MODEL_NO_FACE")
+        else:
+            if not 0<=i<len(f) or not 0<=j<len(f):
+                raise QualificationError("V8_SOCKET_FACE_ADDRESS")
+            ci,cj=ordered[int(f[i,0])].component_id,ordered[int(f[j,0])].component_id
+            if ci==cj:
+                row.update(status="ABSTAIN_SAME_CANONICAL_COMPONENT_OWNERSHIP")
+            elif pair.anchor_event_index not in anchors or "reference_world_point" not in anchors[pair.anchor_event_index]:
+                row.update(status="HOLD_ANCHOR_FRAME_REQUIRED")
+            else:
+                q=measure_v8_addressed_surface_pair_v1(bx,ax,f,i,j)
+                anchor=anchors[pair.anchor_event_index]
+                for side,comp in (("held",ci),("holder",cj)):
+                    pt=q[side]
+                    pt["canonical_vertex_ids"]=list(mesh.faces[pt["face_index"]])
+                    pt["component_id"]=comp
+                    pt["reference_anchor_gap"]=float(np.linalg.norm(np.subtract(
+                        pt["reference_point"],anchor["reference_world_point"])))
+                    pt["bind_anchor_gap"]=float(np.linalg.norm(np.subtract(
+                        pt["bind_point"],anchor["bind_world_point"])))
+                row.update(status="UNQUALIFIED_BARYCENTRIC_SOCKET_HYPOTHESIS",**q)
+        rows.append(row)
+    result=dict(schema="RealSaS.RSSvNext.V8BindReferenceSocketMeasurement.v1",
+        rows=rows,mesh_lineage_hash=mesh.mesh_lineage_hash,
+        axis_sequence_sha256=axis_sequence_digest_v1(seq),reference_xyz_sha256=_digest_tensor(posed),
+        hard_skin_sha256=_digest_tensor(m["hard"][0]),anchor_frame_replay=replay_reference_anchors_v1(outcome,config),
+        authority="INDEXED_BIND_REFERENCE_SOCKET_GEOMETRY_NOT_CONTACT_AUTHORITY",
+        source_contact_qualified=False,attachment_qualified=False,compiler_admission=False)
+    result["measurement_sha256"]=content_sha256(result)
+    return result

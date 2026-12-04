@@ -110,6 +110,7 @@ def execute_rss_vnext_skin_capability_v4(
     request: dict[str, Any], *,
     read_object: Callable[[dict[str, Any]], bytes],
     put_bytes: Callable[[bytes], dict[str, Any]],
+    final_record_consumer=None,
 ) -> dict[str, Any]:
     meta = request.get("capability_metadata")
     if (
@@ -118,11 +119,18 @@ def execute_rss_vnext_skin_capability_v4(
         or type(meta) is not dict
         or meta.get("executor_contract") != EXECUTOR_CONTRACT
         or meta.get("required_models") not in (None, [])
-        or request.get("model_releases")
         or meta.get("compiler_code_search_allowed") is not False
         or meta.get("compiler_code_repair_allowed") is not False
         or meta.get("post_hoc_skin_transfer_allowed") is not False
     ):
+        raise RuntimeError("RSS_VNEXT_SKIN_V4_ROLE_OR_MODEL_CONTRACT")
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+    if any(isinstance(r,dict) and r.get("artifact_type")==SINGLE_ARTIFACT_TYPE
+            for r in request.get("input_artifacts",())):
+        from .rss_vnext_final_record_mechanics_v1 import execute_single_reference_skin_v1
+        return execute_single_reference_skin_v1(request,read_object=read_object,put_bytes=put_bytes,
+            consumer=final_record_consumer)
+    if request.get("model_releases") or final_record_consumer is not None:
         raise RuntimeError("RSS_VNEXT_SKIN_V4_ROLE_OR_MODEL_CONTRACT")
     refs = _raw_parent_set(request)
     if refs is None:

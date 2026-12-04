@@ -39,6 +39,7 @@ class FinalRecordConsumerV1:
     target_square_size: int=512
     mira_decoder: object=None
     static_observation_policy: object=None
+    reconstruction_checkpoint_sha256: str|None=None
 
     def validate(self):
         if (type(self.binding) is not RecordPointerCheckpointBindingV1
@@ -86,15 +87,16 @@ def _source(ref,read_object,size):
     return source,derived,rgba
 
 
-def _single_source_refs(refs, *, other_types=()):
+def _single_source_refs(refs, *, other_types=(), versions=None):
     """Go root and input output may be byte-identical semantic copies."""
     if not isinstance(refs,(list,tuple)) or any(type(r) is not dict for r in refs):
         raise ValueError("FINAL_RECORD_INPUT_ARTIFACT_DOMAIN")
+    versions={} if versions is None else versions
     sources=[r for r in refs if r.get("artifact_type")==SINGLE_ARTIFACT_TYPE]
     others=[r for r in refs if r.get("artifact_type")!=SINGLE_ARTIFACT_TYPE]
     if (not 1<=len(sources)<=2 or len(others)!=len(other_types)
             or {r.get("artifact_type") for r in others}!=set(other_types)
-            or any(r.get("schema_version")!="v1" for r in refs)
+            or any(r.get("schema_version")!=versions.get(r.get("artifact_type"),"v1") for r in refs)
             or any(r.get(k)!=sources[0].get(k) for r in sources[1:]
                    for k in ("content_sha256","size_bytes","storage_key"))):
         raise ValueError("FINAL_RECORD_EXACT_SINGLE_SOURCE_REQUIRED")
@@ -172,13 +174,13 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
             canonical_mesh_qualified=False,product_revision_minted=False))
 
 
-def execute_single_reference_mesh_v1(request,*,read_object,put_bytes,consumer):
+def load_single_reference_mesh_parents_v1(request,*,read_object,consumer,extra_types=(),versions=None):
     from .rss_vnext_mesh_executor_v3 import _cas,_archive,PARENT_BINDING_SCHEMA
     if type(consumer) is not FinalRecordConsumerV1:
         raise RuntimeError("FINAL_RECORD_MESH_CONSUMER_NOT_BOUND")
     consumer.validate()
     refs=request.get("input_artifacts") or ()
-    source_ref,by_type=_single_source_refs(refs,other_types=(SCENE,RECEIPT))
+    source_ref,by_type=_single_source_refs(refs,other_types=(SCENE,RECEIPT,*extra_types),versions=versions)
     _release(request,consumer)
     scene_ref=by_type[SCENE]
     source,derived,original=_source(source_ref,read_object,consumer.target_square_size)
@@ -201,6 +203,13 @@ def execute_single_reference_mesh_v1(request,*,read_object,put_bytes,consumer):
         raise ValueError("FINAL_RECORD_SHAPE_PARENT_DRIFT")
     keys={PREFIX+k for k in FIELDS}
     arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=keys)
+    return source_ref,by_type,source,source_pin,receipt,arrays
+
+
+def execute_single_reference_mesh_v1(request,*,read_object,put_bytes,consumer):
+    source_ref,by_type,source,source_pin,receipt,arrays=load_single_reference_mesh_parents_v1(
+        request,read_object=read_object,consumer=consumer)
+    scene_ref=by_type[SCENE]
     from .rss_vnext_raw_mesh_admission_v1 import admit_final_record_single_observation_mesh_v1
     from .rss_vnext_mesh_executor_v2 import _store_json
     from compiler.realsas_compiler_core.types import QualificationError

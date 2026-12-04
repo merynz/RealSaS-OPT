@@ -248,7 +248,7 @@ def _consumer(package,path,pin,allowed):
     binding=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=allowed["max_bytes"])
     consumer=FinalRecordConsumerV1(binding,_pin_policy(package["policy"]),config.axis_config(),
         allowed["behavior_identity_sha256"],package["policy"]["target_square_size"],decoder,
-        _static_observation_policy(package["policy"]))
+        _static_observation_policy(package["policy"]),package["component_sha256"]["reconstruction"])
     consumer.validate()
     return consumer
 

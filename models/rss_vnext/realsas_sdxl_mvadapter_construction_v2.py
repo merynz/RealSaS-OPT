@@ -100,12 +100,26 @@ def construct_two_source_sdxl_mv_puppet_v2(
     hybrid_open_policy:Any=None,
     generate_controls:bool=False,
     emit_open_pin_candidate:bool=False,
+    record_shape_runtime=None,record_shape_request=None,
 )->TwoSourceSDXLMVAdapterConstructionV2:
     """No mesh, rig, skin, camera truth or extra image enters student input.
 
     caller loads A/B checkpoint bytes using their exact V2 loaders. The
     structural model is loaded separately by its own checkpoint contract.
     """
+    from .trellis2_shape_runtime_v1 import TrellisShapeRuntimeV1,TrellisShapeRequestV1
+    record_trial=(type(model) is RSSvNextUnifiedCharacterModel
+                  and model.tessa.material_domain.record_codec is not None)
+    if record_trial:
+        if (type(record_shape_runtime) is not TrellisShapeRuntimeV1
+                or type(record_shape_request) is not TrellisShapeRequestV1
+                or record_shape_request.canonical_generator_sha256!=stage_a_receipt.checkpoint_sha256
+                or generate_controls or emit_open_pin_candidate
+                or requested_auxiliary_labels is not None or max_topology_tokens is not None
+                or any(x is not None for x in (flexicubes_extractor,flexicubes_layer,flexicubes_layers,hybrid_open_policy))):
+            raise ValueError("MATERIAL_RECORD_CONSTRUCTION_EXPLICIT_RESEARCH_REQUIRED")
+    elif record_shape_runtime is not None or record_shape_request is not None:
+        raise ValueError("MATERIAL_LEGACY_FOREIGN_RECORD_RUNTIME")
     if (
         type(model) is not RSSvNextUnifiedCharacterModel
         or model.training
@@ -115,7 +129,7 @@ def construct_two_source_sdxl_mv_puppet_v2(
         or observed_rgba.shape[-2]!=image_size
         or not bool(torch.isfinite(observed_rgba).all())
         or bool(((observed_rgba<0)|(observed_rgba>1)).any())
-        or flexicubes_extractor is None
+        or (not record_trial and flexicubes_extractor is None)
         or not _sha(source_binding_sha256)
         or not _sha(pose_program_sha256)
         or (max_topology_tokens is not None and (
@@ -221,9 +235,24 @@ def construct_two_source_sdxl_mv_puppet_v2(
         generated_kwargs["executable_constraint_operators"]=(
             _allowed_product_constraint_operators_v1()
         )
-    proposal=model.propose_teacher_free(
-        observed_rgba,None,**generated_kwargs,
-    )
+    if record_trial:
+        # Use the same actual A/B outputs and IRIS owner, without executing
+        # the legacy seeded material path or minting a structural candidate.
+        state=model.encode_generated_multiview(observed_rgba,None,
+            generated_rgba=generated.rgba,generated_cameras=six_cam,
+            generated_normals=generated.normals,generation_checkpoint_sha256=pin,
+            source_binding_sha256=source_binding_sha256)
+        evidence=record_shape_runtime.produce(original_rgba=observed_rgba[:,0],
+            predicted_canonical_rgba=canonical.rgba[:,0],request=record_shape_request,
+            output_device=state.local_features.device)
+        proposal=dict(state=state,mesh_candidate=None,
+            mesh_status="ABSTAIN_RECORD_EDIT_AND_MECHANICS_NOT_MIGRATED",
+            record_shape_proposal=evidence.proposal,
+            record_shape_execution_fields=evidence.execution_fields)
+    else:
+        proposal=model.propose_teacher_free(
+            observed_rgba,None,**generated_kwargs,
+        )
     state=proposal["state"]
     if (
         state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"

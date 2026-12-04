@@ -36,6 +36,12 @@ class MechanicsPhysicsOwnershipAuditV1:
     authority: str = "MECHANICS_DECLARED_RUNTIME_DOMAIN_NOT_LEARNED_MATERIAL"
 
 
+def require_disjoint_dynamic_vertex_writers_v1(*,joint_owned_vertices,surface_dynamic_vertices,error_code):
+    """Shared necessary condition on exact vertex addresses, not roles."""
+    if set(joint_owned_vertices)&set(surface_dynamic_vertices):
+        raise QualificationError(error_code)
+
+
 def qualify_mechanics_physics_domain_ownership_v1(
     rig: CanonicalRigIRV2,
     skin: CanonicalSkinIRV2,
@@ -98,16 +104,14 @@ def qualify_mechanics_physics_domain_ownership_v1(
         if secondary_motion_policy is not None:
             # Only the independently declared surface dynamic subset is
             # scanned; surface pins can deliberately follow moving bones.
-            for row in skin.rows:
-                if row.canonical_mesh_vertex_id not in dynamic:
-                    continue
-                if any(
-                    jid in joint_ids and weight>0.0
-                    for jid,weight in row.influences
-                ):
-                    raise QualificationError("LIVE_SECONDARY_JOINT_SURFACE_DOUBLE_OWNERSHIP")
-        elif xpbd_secondary_domain is not None and dynamic & owned_vertices:
-            raise QualificationError("LIVE_XPBD_JOINT_SURFACE_DOUBLE_OWNERSHIP")
+            actual={row.canonical_mesh_vertex_id for row in skin.rows
+                if row.canonical_mesh_vertex_id in dynamic and any(
+                    jid in joint_ids and weight>0.0 for jid,weight in row.influences)}
+            require_disjoint_dynamic_vertex_writers_v1(joint_owned_vertices=actual,
+                surface_dynamic_vertices=dynamic,error_code="LIVE_SECONDARY_JOINT_SURFACE_DOUBLE_OWNERSHIP")
+        elif xpbd_secondary_domain is not None:
+            require_disjoint_dynamic_vertex_writers_v1(joint_owned_vertices=owned_vertices,
+                surface_dynamic_vertices=dynamic,error_code="LIVE_XPBD_JOINT_SURFACE_DOUBLE_OWNERSHIP")
     else:
         dynamic=set()
 
@@ -122,5 +126,6 @@ def qualify_mechanics_physics_domain_ownership_v1(
 
 __all__=[
     "MechanicsPhysicsOwnershipAuditV1",
+    "require_disjoint_dynamic_vertex_writers_v1",
     "qualify_mechanics_physics_domain_ownership_v1",
 ]

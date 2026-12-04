@@ -1205,6 +1205,11 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
             body_role_count=roles if dynamic else 0,
             dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
             required_joint_count=out.articulation_h.shape[1])
+    from .axis_executable_constraint_grammar_v1 import inspect_axis_v6_constraint_events_v1
+    constraint_grammar=inspect_axis_v6_constraint_events_v1(events,
+        executable_operators=executable_constraint_operators)
+    if constraint_grammar.active_operator is not None:
+        raise ValueError("MATERIAL_GENERATED_CONSTRAINT_UNFINISHED")
     from .material_record_joint_order_v1 import emitted_articulation_rows_v1
     emitted_articulation=emitted_articulation_rows_v1(out.articulation_h,material_order)
     seq=AXISSequenceV6.from_events(events,device=out.xyz.device)
@@ -1241,6 +1246,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
                 authority="UNQUALIFIED_INDEXED_REFERENCE_SOCKET_HYPOTHESES")
     return dict(semantic_context=semantic_context,alignment=alignment,memory=memory,
         socket_prediction=socket_prediction,
+        constraint_grammar_status="VALIDATED_EXECUTABLE_OPERATOR_GRAMMAR_NOT_GLOBAL_FEASIBILITY",
         events=events,material_order=material_order,emitted_articulation=emitted_articulation,
         seq=seq,control=control,skin=skin,hard=hard,normals=normals,components=components,
         context=context,joints=joints,valid=valid,component_grounding=component_grounding,

@@ -1145,8 +1145,12 @@ def reevaluate_record_edit_v1(model,bootstrap,surface,*,min_singular_value,
 
 def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,*,
         min_singular_value,max_choices,max_delta,max_faces,max_candidate_faces,
-        max_steps_per_owner,cost_fn,cost_weights,executable_constraint_operators=()):
+        max_steps_per_owner,cost_fn,cost_weights,executable_constraint_operators=(),
+        search_budget=None,edit_penalty=0.):
     """Actual mechanical rerun for each action; caller supplies qualified cost.
+
+    choices=None enables learned address search and bounded continuation.
+    Explicit choices retain the earlier single-decision research API.
 
     This is not an admitted training stage: behavior/control and independent
     outcome qualification are still required. No fake outcome is substituted.
@@ -1165,6 +1169,64 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
             executable_constraint_operators=executable_constraint_operators)
         outcomes.append(outcome)
         return cost_fn(outcome)
+    if choices is None:
+        from .material_record_search_v1 import (MaterialEditSearchBudgetV1,MaterialEditContinuationV1,
+            bounded_edit_rollout_v1,rank_edit_addresses_v1,legal_add_face_rows_v1)
+        from .material_record_edit_v1 import MaterialEditPlanV1,propose_material_add_faces_v1
+        from .material_record_edit_policy_v1 import MaterialEditChoiceV1
+        if type(search_budget) is not MaterialEditSearchBudgetV1:
+            raise ValueError("MATERIAL_EDIT_SEARCH_BUDGET_REQUIRED")
+        search_budget.validate()
+        # Bound the declared search branching factor by the existing
+        # per-decision alternative budget, including KEEP/stop.
+        if (type(max_choices) is not int or
+                1+3*search_budget.per_kind+search_budget.add_records>max_choices):
+            raise ValueError("MATERIAL_EDIT_SEARCH_CHOICE_BUDGET_HOLD")
+        z=bootstrap["latent"]; memory=bootstrap["condition_memory"]
+        decoded=bootstrap["opened"].realize()
+        counts=decoded.offsets.diff()
+        policy=domain.record_edit_policy
+        def realize(plan,delta,selected):
+            extra={}
+            if plan.add_records:
+                extra=dict(predicted_skin=initial["hard"][0],predicted_pivots=initial["joint_xyz"],
+                    parents=initial["parents"],condition_memory=memory,material_joint_order=initial["material_order"])
+                n=int(counts[list(plan.add_records)].sum())
+                delta=torch.cat((delta,delta.new_zeros(n,3)))
+            surface,_=domain.prepare_record_edit_v1(z,proposal,h,plan,delta_a=delta,max_faces=max_faces,**extra)
+            return domain.apply_record_add_faces_v1(surface,selected,
+                max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
+        @torch.no_grad()
+        def add_search(current):
+            # Score each candidate record before opening it on the actual
+            # mixed native/proposal bank. One complete record per action.
+            admissible=torch.where(counts+len(current.surface.bank.xyz)<=domain.vertex_cap)[0]
+            features=decoded.record_features[admissible]
+            stats=features.new_zeros(len(features),3)
+            stats[:,0]=counts[admissible].to(features).log1p()
+            stats[:,1]=.6931471805599453  # one-face proxy, real score follows realization
+            ranked=rank_edit_addresses_v1(policy,"ADD",features,current.surface.bank.features.mean(0),
+                memory,stats,limit=search_budget.add_records,chunk=search_budget.score_chunk)
+            result=[]
+            for i in ranked:
+                rid=int(admissible[i])
+                plan=replace(current.plan,add_records=(rid,))
+                preview=realize(plan,current.delta,())
+                candidates=propose_material_add_faces_v1(preview,domain.record_pointer,
+                    max_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner)
+                rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces)
+                if rows:
+                    result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=(rid,)),rows))
+            return tuple(result)
+        plan=MaterialEditPlanV1()
+        delta=h.new_zeros(len(h),3)
+        root=MaterialEditContinuationV1(plan,delta,realize(plan,delta,()))
+        decision=bounded_edit_rollout_v1(policy,root,memory,budget=search_budget,
+            max_vertices=domain.vertex_cap,max_delta=max_delta,edit_penalty=edit_penalty,
+            realize=realize,add_search=add_search,evaluate=evaluate,cost_weights=cost_weights)
+        return decision,tuple(outcomes)
+    if search_budget is not None or edit_penalty!=0.:
+        raise ValueError("MATERIAL_EDIT_SEARCH_FOREIGN_POLICY")
     decision=domain.record_edit_decision_v1(bootstrap["latent"],proposal,h,
         bootstrap["condition_memory"],choices,max_choices=max_choices,max_delta=max_delta,
         max_faces=max_faces,max_candidate_faces=max_candidate_faces,

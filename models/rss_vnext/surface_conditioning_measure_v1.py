@@ -53,7 +53,8 @@ def measure_attention_bias_v1(mass: Tensor | None, query: Tensor, key: Tensor, h
 
 
 def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
-                                vertex_weights:Tensor, face_chunk:int=2048):
+                                vertex_weights:Tensor, face_chunk:int=2048,
+                                centroid_xyz:Tensor|None=None):
     """Rig-aware source evidence using exact P1 x P1 surface quadrature.
 
     Source vertex features and normalized skin weights must have the same
@@ -75,6 +76,10 @@ def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
     witness.replay()
     v,f=witness.vertices,witness.faces
     n=len(v)
+    if centroid_xyz is not None and (centroid_xyz.shape!=v.shape
+            or centroid_xyz.device!=v.device or not centroid_xyz.is_floating_point()
+            or not bool(torch.isfinite(centroid_xyz).all())):
+        raise ValueError("NATIVE_BONE_POOL_CENTROID_DOMAIN")
     if (vertex_features.ndim!=2 or vertex_weights.ndim!=2
         or len(vertex_features)!=n or len(vertex_weights)!=n
         or min(vertex_features.shape[1],vertex_weights.shape[1])<1
@@ -89,6 +94,7 @@ def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
     # Keep gradients into features; native weight rows are teacher truth.
     with torch.autocast(device_type=v.device.type,enabled=False):
         x=v.detach().double()
+        centroid=x if centroid_xyz is None else centroid_xyz.detach().double()
         w=vertex_weights.detach().double()
         h=vertex_features.double()
         j,d=w.shape[1],h.shape[1]
@@ -104,7 +110,7 @@ def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
             # Integral(lambda_i * w(x)) = A/12*(sum_k w_k + w_i).
             # One [F,3,J] tensor; never materialize [F,J,D].
             q=(a+a.sum(1,keepdim=True))*(area[:,None,None]/12)
-            z=torch.cat((h[faces],p),dim=-1)
+            z=torch.cat((h[faces],centroid[faces]),dim=-1)
             moment=moment+q.reshape(-1,j).T@z.reshape(-1,d+3)
             mass=mass+(area[:,None]*a.mean(1)).sum(0)
             total=total+area.sum()

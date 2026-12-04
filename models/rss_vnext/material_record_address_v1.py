@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Exact TESSA native record targets. No learned decoder or admission authority.
 
-Partition raw bind vertices, never faces or mechanical instances. Flat addresses
+Partition raw vertices in the explicitly selected coordinate space, never faces or mechanical instances. Flat addresses
 are a serialization of (record, local index), not anatomy or student input.
 """
 from collections import deque
@@ -15,22 +15,24 @@ from torch import Tensor
 
 @dataclass(frozen=True)
 class MaterialRecordPolicyV1:
-    """Explicit bind-frame origin, half-open cell spacing and local budget."""
+    """Explicit coordinate-space origin, half-open cell spacing and local budget."""
     cell_origin: tuple[float, float, float]
     cell_spacing: float
     max_vertices: int
+    coordinate_space: str = "SOURCE_BIND_V1"
 
     def validate(self) -> None:
         if (len(self.cell_origin) != 3 or not all(math.isfinite(x) for x in self.cell_origin)
                 or not math.isfinite(self.cell_spacing) or self.cell_spacing <= 0
-                or type(self.max_vertices) is not int or self.max_vertices < 1):
+                or type(self.max_vertices) is not int or self.max_vertices < 1
+                or self.coordinate_space not in ("SOURCE_BIND_V1", "ANATOMICAL_REFERENCE_V1")):
             raise ValueError("MATERIAL_RECORD_POLICY_DOMAIN")
 
 
 @dataclass(frozen=True)
 class NativeMaterialRecordTargetsV1:
     policy: MaterialRecordPolicyV1
-    record_cells: Tensor  # [P,3] integer bind cells, repeated cells allowed
+    record_cells: Tensor  # [P,3] integer coordinate-space cells, repeated cells allowed
     record_offsets: Tensor  # [P+1], flat address range of each record
     raw_vertex_ids: Tensor  # [V], flat address -> raw vertex
     raw_to_flat: Tensor  # [V], raw vertex -> flat address
@@ -76,7 +78,7 @@ def native_material_record_targets_v1(vertices: Tensor, faces: Tensor, *,
         policy: MaterialRecordPolicyV1) -> NativeMaterialRecordTargetsV1:
     """Construct lossless native targets in O(V+F) graph storage.
 
-    CPU FP64 bind coordinates define cells. The unbounded integer lattice has
+    CPU FP64 explicitly selected coordinates define cells. The unbounded integer lattice has
     no special outer boundary. The policy and derived addresses are versioned
     teacher data, not source truth or a latent-capacity recommendation.
     """

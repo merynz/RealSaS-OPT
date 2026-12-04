@@ -1348,7 +1348,6 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .native_material_training_v1 import material_flow_objective_v1
         return material_flow_objective_v1(self,**kwargs)
 
-    @torch.no_grad()
     def record_behavior_edit_objective_v1(self,state,proposal,bootstrap,choices,**kwargs):
         """Independent native/generated trace comparison, research only."""
         from .native_material_training_v1 import record_behavior_edit_objective_v1

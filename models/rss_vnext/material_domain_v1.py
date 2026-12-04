@@ -400,6 +400,8 @@ class MaterialDomainV1(nn.Module):
                 plane_channels=plane_channels)
 
     def record_flow_memory_v1(self,state,proposal):
+        if self.record_codec is not None and self.record_codec.policy.coordinate_space!="SOURCE_BIND_V1":
+            raise ValueError("MATERIAL_CANONICAL_FLOW_MIGRATION_HOLD")
         """One conditioning owner for training and future inference dispatch."""
         from .contracts import RSSvNextSceneState
         from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
@@ -422,10 +424,15 @@ class MaterialDomainV1(nn.Module):
             state.query_xyz,tokens,proposal)
 
     @staticmethod
-    def native_record_targets_v1(witness, *, policy):
-        """Derive final-target native address/face supervision, not a decoder input."""
+    def native_record_targets_v1(witness, *, policy, canonical_xyz=None):
+        """Same raw faces; explicit learning coordinate, never a decoder input."""
         from .material_record_address_v1 import native_material_record_targets_v1
-        return native_material_record_targets_v1(witness.vertices, witness.faces, policy=policy)
+        if (canonical_xyz is not None) != (policy.coordinate_space == "ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        xyz = witness.vertices if canonical_xyz is None else canonical_xyz
+        if xyz.shape != witness.vertices.shape or xyz.device != witness.vertices.device:
+            raise ValueError("MATERIAL_RECORD_COORDINATE_DOMAIN")
+        return native_material_record_targets_v1(xyz, witness.faces, policy=policy)
 
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
@@ -438,13 +445,31 @@ class MaterialDomainV1(nn.Module):
         return MaterialLatentsV1(torch.cat((v[None],self.surface_code(s)),dim=-1),
                                 torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
 
-    def encode_native_records_v1(self,*,witness,**kwargs):
-        """Use the existing raw native feature encoder, then record/joint exchange."""
+    def encode_native_records_v1(self,*,witness,canonical=None,canonical_authority=None,**kwargs):
+        """Existing record encoder with explicit, receipt-bound canonical evaluation.
+
+        Canonical mode is a low-level native codec migration unit only;
+        the legacy V7 trainer and image flow must not select it yet.
+        """
         if self.record_codec is None:
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
-        _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,**kwargs)
-        targets=self.native_record_targets_v1(witness,policy=self.record_codec.policy)
-        z=self.record_codec.encode(witness.vertices.detach(),s[0],targets)
+        policy=self.record_codec.policy
+        if (canonical is not None) != (policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        xyz=None
+        if canonical is not None:
+            from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+            if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None:
+                raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
+            xyz,joints,frames=canonical.admit(witness,kwargs["skin"],**canonical_authority)
+            kwargs=dict(kwargs,joint_xyz=joints,frames=frames)
+        elif canonical_authority is not None:
+            raise ValueError("MATERIAL_RECORD_FOREIGN_CANONICAL_AUTHORITY")
+        _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,
+                                                    canonical_xyz=xyz,**kwargs)
+        targets=self.native_record_targets_v1(witness,policy=policy,canonical_xyz=xyz)
+        v=witness.vertices if xyz is None else xyz
+        z=self.record_codec.encode(v.detach(),s[0],targets)
         return self.record_coupler.encode(self.record_codec,z,joint_xyz,a[0],
                                           self.articulation_code),targets
 
@@ -536,13 +561,27 @@ class MaterialDomainV1(nn.Module):
             return logits,surfaces
         return self.record_edit_policy.objective(evaluate=evaluate,cost_weights=cost_weights,**kw)
 
-    def native_record_objective_v1(self,latent,targets,witness,*,negative_budget,seed):
+    def native_record_objective_v1(self,latent,targets,witness,*,negative_budget,seed,
+                                   canonical=None,canonical_authority=None,skin=None):
         """Teacher forcing is explicit: compare counts/faces, serialize decoded rows
         to raw native loss addresses for existing AXIS/MIRA objectives. The inverse
         is within the same actor, never a generated-to-native correspondence.
         """
         opened,ah=self.decode_native_records_v1(latent)
-        terms=self.record_codec.native_loss(opened,witness.vertices,targets)
+        xyz=witness.vertices
+        if (canonical is not None) != (targets.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        if canonical is not None:
+            from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+            if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None or skin is None:
+                raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
+            xyz,_,_=canonical.admit(witness,skin,**canonical_authority)
+            expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=xyz)
+            if any(not torch.equal(getattr(targets,k),getattr(expected,k))
+                   for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
+                             "face_addresses","face_corner_ids","owner_offsets","cross_record")):
+                raise ValueError("MATERIAL_RECORD_CANONICAL_TARGET_DRIFT")
+        terms=self.record_codec.native_loss(opened,xyz,targets)
         terms["record_count"]=terms.pop("count")
         realized=opened.realize(targets.counts)
         for name,value in self.record_pointer.native_loss(realized,targets).items():
@@ -575,6 +614,8 @@ class MaterialDomainV1(nn.Module):
     @torch.no_grad()
     def native_record_stationary_view_v1(self,latent,targets,witness,*,max_faces,
             max_steps_per_owner,max_position_error):
+        if targets.policy.coordinate_space!="SOURCE_BIND_V1":
+            raise ValueError("MATERIAL_CANONICAL_STATIONARY_MIGRATION_HOLD")
         """Require actual predicted count/topology before native FSQ fitting.
         
         Native face order is reused by existing face-addressed objectives only
@@ -597,8 +638,8 @@ class MaterialDomainV1(nn.Module):
 
     def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
-                      appearance=None,exchange_vertices=True):
-        v=witness.vertices.detach()
+                      appearance=None,exchange_vertices=True,canonical_xyz=None):
+        v=(witness.vertices if canonical_xyz is None else canonical_xyz).detach()
         native_skin=skin.detach()
         f=witness.faces
         n,j=len(v),len(joint_xyz)
@@ -624,7 +665,7 @@ class MaterialDomainV1(nn.Module):
         e=torch.stack((parents[children],children),dim=-1)
         a=a+self.joint_graph(torch.cat((a,_mean_messages(a,e,directed=True),
                                       _mean_messages(a,e.flip(-1),directed=True)),dim=-1))
-        incidence,_=iris_surface_incidence_v1(witness.vertices.detach()[None].float(),f)
+        incidence,_=iris_surface_incidence_v1(v.detach()[None].float(),f)
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
@@ -644,7 +685,8 @@ class MaterialDomainV1(nn.Module):
             s=s+self.incidence_graph(pooled)*(local>1)[None,:,None]
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
-        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
+        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],
+            vertex_weights=native_skin,centroid_xyz=canonical_xyz)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         if exchange_vertices:
             for block in self.encode_blocks:

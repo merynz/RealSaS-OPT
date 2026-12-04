@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+"""Native loss-side canonical evaluation. Same indexed actor, no new mesh truth."""
+from dataclasses import dataclass
+from collections.abc import Mapping
+import torch
+from torch import Tensor
+from .material_canonical_frame_v1 import AnatomicalFrameV1
+from .material_record_pose_v1 import native_reference_replay_v1
+from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1, tensor_sha256_v1
+
+SCHEMA = "RSSvNext.NativeCanonicalRecordGeometry.v1"
+SPACE = "ANATOMICAL_REFERENCE_V1"
+
+
+@dataclass(frozen=True)
+class NativeCanonicalRecordGeometryV1:
+    frame: AnatomicalFrameV1
+    posed_global: Tensor
+    inverse_bind: Tensor
+    observed_reference_xyz: Tensor
+    native_joint_order_sha256: str
+
+    def evaluate(self, witness: NativeFaceLayerSamplesV1, skin: Tensor):
+        """Actual native source LBS, then anatomy. Source bind remains intact.
+
+        This initial full-reference channel requires rigid joint frames and
+        independently supplied reference vertices. It does not qualify other
+        channels, infer role mapping or solve a reference pose.
+        """
+        if not isinstance(witness, NativeFaceLayerSamplesV1):
+            raise ValueError("CANONICAL_NATIVE_WITNESS_REQUIRED")
+        witness.replay()
+        if (not isinstance(self.frame, AnatomicalFrameV1)
+                or self.observed_reference_xyz.shape != witness.vertices.shape
+                or self.observed_reference_xyz.device != witness.vertices.device
+                or not self.observed_reference_xyz.is_floating_point()
+                or not bool(torch.isfinite(self.observed_reference_xyz).all())
+                or type(self.native_joint_order_sha256) is not str
+                or len(self.native_joint_order_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in self.native_joint_order_sha256)):
+            raise ValueError("CANONICAL_NATIVE_REFERENCE_DOMAIN")
+        with torch.no_grad():
+            y = native_reference_replay_v1(witness.vertices, skin, self.posed_global,
+                                           self.inverse_bind, self.frame)
+            observed = self.frame.to_anatomical(self.observed_reference_xyz)
+            if not bool(((y - observed).norm(dim=-1) <= 2e-5).all()):
+                raise ValueError("CANONICAL_NATIVE_INDEPENDENT_REPLAY_HOLD")
+            r = self.frame.rotation.T @ self.posed_global[:, :3, :3].double()
+            eye = torch.eye(3, dtype=r.dtype, device=r.device).expand_as(r)
+            if (not torch.allclose(r.transpose(-1, -2) @ r, eye, atol=1e-5, rtol=0)
+                    or bool((torch.linalg.det(r) <= 0).any())):
+                raise ValueError("CANONICAL_NATIVE_NONRIGID_FRAME_HOLD")
+            joints = self.frame.to_anatomical(self.posed_global[:, :3, 3])
+            # AXIS rotation6d convention: first two basis columns.
+            frames = torch.cat((r[:, :, 0], r[:, :, 1]), dim=-1)
+            return y, joints, frames
+
+    def receipt_fields(self, witness, skin, *, manifest, source_key):
+        return dict(schema=SCHEMA, dataset_manifest_sha256=manifest,
+                    source_qualification_key=source_key,
+                    source_witness_sha256=witness.receipt_sha256(),
+                    native_skin_sha256=tensor_sha256_v1(skin),
+                    native_joint_order_sha256=self.native_joint_order_sha256,
+                    anatomical_frame_sha256=self.frame.sha256(),
+                    profile_sha256=self.frame.profile_sha256,
+                    posed_global_sha256=tensor_sha256_v1(self.posed_global),
+                    inverse_bind_sha256=tensor_sha256_v1(self.inverse_bind),
+                    independent_reference_xyz_sha256=tensor_sha256_v1(self.observed_reference_xyz),
+                    coordinate_space=SPACE,
+                    source_reference_pose_and_frame_qualified=True,
+                    same_index_native_lbs_reference_qualified=True,
+                    reference_full_geometry_supported=True,
+                    rights_source_qualified=True)
+
+    def admit(self, witness, skin, *, manifest, source_key, registry: Mapping):
+        expected = self.receipt_fields(witness, skin, manifest=manifest, source_key=source_key)
+        row = registry.get(source_key + ":native_canonical_geometry")
+        if not isinstance(row, Mapping) or any(row.get(k) != v for k, v in expected.items()):
+            raise ValueError("CANONICAL_NATIVE_REFERENCE_NOT_ADMITTED")
+        return self.evaluate(witness, skin)

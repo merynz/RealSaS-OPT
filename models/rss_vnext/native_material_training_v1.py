@@ -1174,6 +1174,33 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     return decision,tuple(outcomes)
 
 
+def record_behavior_edit_objective_v1(model,state,proposal,bootstrap,choices,*,
+        teacher,source_poses,source_mask,probes,manifest,registry,
+        max_samples,bandwidths,cost_weights,trace_chunk=256,**edit_budgets):
+    """Research loss on independently admitted global role interventions."""
+    from .material_record_behavior_v1 import qualified_record_trace_cost_v1
+    if set(cost_weights)!={"geometry","behavior","area","cycle"}:
+        raise ValueError("MATERIAL_TRACE_COST_SUPPORT_REQUIRED")
+    # Reuse the existing same-actor observation / upstream proposal binding.
+    # Never infer same-actor identity merely from similar geometry.
+    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal)
+    row=registry.get(teacher.source_qualification_key+":material_flow")
+    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+        raise ValueError("MATERIAL_TRACE_OBSERVATION_BINDING_HOLD")
+    pf=record_proposal_binding_fields_v1(state,proposal)
+    admitted=registry.get(teacher.source_qualification_key+":record_proposal")
+    if (not isinstance(admitted,Mapping) or admitted.get("upstream_execution_qualified") is not True
+            or admitted.get("dataset_manifest_sha256")!=manifest
+            or admitted.get("source_qualification_key")!=teacher.source_qualification_key
+            or any(admitted.get(k)!=v for k,v in pf.items())):
+        raise ValueError("MATERIAL_RECORD_UPSTREAM_PROPOSAL_NOT_ADMITTED")
+    cost=qualified_record_trace_cost_v1(model,teacher,source_poses=source_poses,
+        source_mask=source_mask,probes=probes,manifest=manifest,registry=registry,
+        max_samples=max_samples,bandwidths=bandwidths,chunk=trace_chunk)
+    return evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
+        cost_fn=cost,cost_weights=cost_weights,**edit_budgets)
+
+
 @torch.no_grad()
 def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,joint_count=None,
         max_candidates:int=2_000_000,max_wedges:int=2_000_000,generator=None,

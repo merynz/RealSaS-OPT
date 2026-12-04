@@ -100,3 +100,52 @@ def test_versioned_identity_and_numeric_input_rejection():
     mat = torch.eye(4, dtype=torch.double)[None]
     with pytest.raises(ValueError, match="SOURCE_MATRIX_DOMAIN"):
         native_reference_replay_v1(x, w, mat, mat, f)
+
+
+def test_coincident_native_role_keeps_position_but_can_withhold_direction():
+    p, m, _ = setup_frame()
+    x = p.xyz.clone()
+    x[1] = x[0]
+    with pytest.raises(ValueError, match="DIRECTION_DEGENERATE"):
+        reference_direction_residual_v1(p, x, m)
+    direction = torch.ones(18, dtype=torch.bool)
+    direction[0] = False
+    residual, support = reference_direction_residual_v1(p, x, m, direction_valid=direction)
+    assert int(support.sum()) == 17 and residual[0] == 0
+    assert bool(m.all()) and torch.equal(x[0], x[1])
+    m[2] = False
+    with pytest.raises(ValueError, match="DIRECTION_SUPPORT"):
+        reference_direction_residual_v1(p, x, m, direction_valid=direction)
+
+
+def test_anatomical_body_alignment_is_not_axis_grid():
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import (
+        ROLE_NAMES_V2, ROLE_PARENTS_V2, ROLE_REST_XYZ_V2,
+    )
+    from models.rss_vnext.humanoid_body_template_alignment_v1 import (
+        HumanoidBodyTemplateV1, HumanoidBodyTemplateAlignerV1, template_identity_v1,
+    )
+    t = HumanoidBodyTemplateV1(ROLE_NAMES_V2, ROLE_PARENTS_V2, ROLE_REST_XYZ_V2,
+        template_identity_v1(ROLE_NAMES_V2, ROLE_PARENTS_V2, ROLE_REST_XYZ_V2))
+    aligner = HumanoidBodyTemplateAlignerV1(template=t, vertex_width=8, hidden_width=8,
+                                          heads=2, layers=1)
+    x = torch.tensor([[[-3.101, 0., 0.], [3.101, 0., 0.], [0., 1.4, .1]]])
+    h = torch.zeros(1, 3, 8)
+    with torch.no_grad():
+        aligner.xyz_head[-1].weight.zero_()
+        aligner.xyz_head[-1].bias.zero_()
+    with pytest.raises(ValueError, match="MSTAR_DOMAIN"):
+        aligner(vertex_xyz=x, vertex_features=h, material_role_alignment=True)
+    p = aligner(vertex_xyz=x, vertex_features=h, material_role_alignment=True,
+                anatomical_reference=True)
+    ref = torch.tensor(ROLE_REST_XYZ_V2)
+    torch.testing.assert_close(p.aligned_joint_xyz[0], ref-ref[:1])
+    with torch.no_grad():
+        aligner.xyz_head[-1].bias.fill_(2.5)
+    p = aligner(vertex_xyz=x, vertex_features=h, material_role_alignment=True,
+                anatomical_reference=True)
+    assert bool((p.aligned_joint_xyz > 1).any())
+    p.aligned_joint_xyz.sum().backward()
+    assert bool((aligner.xyz_head[-1].bias.grad.abs() > 0).all())
+    bounded = aligner(vertex_xyz=x/4, vertex_features=h, material_role_alignment=True)
+    assert bool((bounded.aligned_joint_xyz.abs() <= 1).all())

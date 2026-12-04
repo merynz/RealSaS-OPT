@@ -234,8 +234,14 @@ class CanonicalGridAdapterV1:
 
 
 def reference_direction_residual_v1(profile: CanonicalProfileV1, realized: Tensor,
-                                    valid: Tensor):
-    """Per-edge squared direction error and mask; not a feasibility solver."""
+                                    valid: Tensor, *, direction_valid: Tensor | None = None):
+    """Per-edge direction residual, not a feasibility solver.
+
+    A reviewed position does not imply a defined segment direction. An
+    explicit edge mask can withhold direction supervision while retaining
+    both native role identities and position targets. Legacy callers without
+    this mask retain the strict nondegenerate-edge contract.
+    """
     x = _finite(realized, (19, 3))
     t = _finite(profile.xyz, (19, 3))
     if (valid.shape != (19,) or valid.dtype != torch.bool
@@ -244,6 +250,12 @@ def reference_direction_residual_v1(profile: CanonicalProfileV1, realized: Tenso
     p = torch.tensor(profile.parents[1:], device=x.device)
     d, u = t[1:] - t[p], x[1:] - x[p]
     mask = valid[1:] & valid[p]
+    if direction_valid is not None:
+        if (not isinstance(direction_valid, Tensor) or direction_valid.shape != mask.shape
+                or direction_valid.dtype != torch.bool or direction_valid.device != x.device
+                or bool((direction_valid & ~mask).any())):
+            raise ValueError("CANONICAL_ROLE_DIRECTION_SUPPORT")
+        mask = mask & direction_valid
     dn, un = d.norm(dim=-1), u.norm(dim=-1)
     if bool((mask & ((dn <= 1e-12) | (un <= 1e-12))).any()):
         raise ValueError("CANONICAL_ROLE_DIRECTION_DEGENERATE")

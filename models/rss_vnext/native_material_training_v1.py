@@ -158,8 +158,12 @@ def _material_body_alignment(model,out,faces):
     aligner=model.humanoid_body_aligner
     if aligner is None:
         return None
+    record_codec=model.tessa.material_domain.record_codec
+    anatomical=(record_codec is not None and
+                record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1")
     return aligner(vertex_xyz=out.xyz,vertex_features=out.surface_h,
-        vertex_mass=tessa_vertex_surface_mass_v1(out.xyz,faces),material_role_alignment=True)
+        vertex_mass=tessa_vertex_surface_mass_v1(out.xyz,faces),material_role_alignment=True,
+        anatomical_reference=anatomical)
 
 
 def _material_role_alignment_loss(model,alignment,sequence,pivots):

@@ -87,3 +87,20 @@ def test_shape_and_mesh_dispatch_same_existing_capability_owners(monkeypatch):
     execute_rss_vnext_mesh_capability_v3(request("product.mesh",MESH,[ref]),
         read_object=read,put_bytes=put,final_record_consumer=b)
     assert seen==[("shape",a),("mesh",b)]
+
+
+def test_go_byte_identical_source_copy_is_one_observation():
+    from compiler.rss_vnext.workers.rss_vnext_final_record_transport_v1 import _single_source_refs,SCENE,RECEIPT
+    _,_,ref,put,read=fixture()
+    duplicate=dict(ref,id="semantic-copy")
+    assert _single_source_refs([ref,duplicate])[0] is ref
+    scene=dict(artifact_type=SCENE,schema_version="v1")
+    receipt=dict(artifact_type=RECEIPT,schema_version="v1")
+    src,outputs=_single_source_refs([ref,duplicate,scene,receipt],other_types=(SCENE,RECEIPT))
+    assert src is ref and outputs[SCENE] is scene
+    for bad in (dict(duplicate,content_sha256="f"*64),dict(duplicate,storage_key="other"),
+                dict(duplicate,schema_version="v2")):
+        with pytest.raises(ValueError,match="EXACT_SINGLE_SOURCE"):
+            _single_source_refs([ref,bad])
+    with pytest.raises(ValueError,match="EXACT_SINGLE_SOURCE"):
+        _single_source_refs([ref,duplicate,duplicate])

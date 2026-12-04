@@ -73,6 +73,21 @@ def _source(ref,read_object,size):
     return source,derived,rgba
 
 
+def _single_source_refs(refs, *, other_types=()):
+    """Go root and input output may be byte-identical semantic copies."""
+    if not isinstance(refs,(list,tuple)) or any(type(r) is not dict for r in refs):
+        raise ValueError("FINAL_RECORD_INPUT_ARTIFACT_DOMAIN")
+    sources=[r for r in refs if r.get("artifact_type")==SINGLE_ARTIFACT_TYPE]
+    others=[r for r in refs if r.get("artifact_type")!=SINGLE_ARTIFACT_TYPE]
+    if (not 1<=len(sources)<=2 or len(others)!=len(other_types)
+            or {r.get("artifact_type") for r in others}!=set(other_types)
+            or any(r.get("schema_version")!="v1" for r in refs)
+            or any(r.get(k)!=sources[0].get(k) for r in sources[1:]
+                   for k in ("content_sha256","size_bytes","storage_key"))):
+        raise ValueError("FINAL_RECORD_EXACT_SINGLE_SOURCE_REQUIRED")
+    return sources[0],{r["artifact_type"]:r for r in others}
+
+
 def _release(request,consumer):
     rows=request.get("model_releases") or ()
     if len(rows)!=1:
@@ -104,9 +119,7 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
         raise ValueError("FINAL_RECORD_NATIVE_TASK_RUNTIME_DRIFT")
     consumer=runtime.consumer;consumer.validate();_release(request,consumer)
     refs=request.get("input_artifacts") or ()
-    if len(refs)!=1 or refs[0].get("artifact_type")!=SINGLE_ARTIFACT_TYPE:
-        raise ValueError("FINAL_RECORD_EXACT_SINGLE_SOURCE_REQUIRED")
-    ref=refs[0]
+    ref,_=_single_source_refs(refs)
     source,derived,original=_source(ref,read_object,consumer.target_square_size)
     m=runtime.model
     if (m.training or m.axis.config!=consumer.axis_config
@@ -151,11 +164,9 @@ def execute_single_reference_mesh_v1(request,*,read_object,consumer):
         raise RuntimeError("FINAL_RECORD_MESH_CONSUMER_NOT_BOUND")
     consumer.validate()
     refs=request.get("input_artifacts") or ()
-    if len(refs)!=3 or {r.get("artifact_type") for r in refs}!={SINGLE_ARTIFACT_TYPE,SCENE,RECEIPT} or any(
-        r.get("schema_version")!="v1" for r in refs):
-        raise ValueError("FINAL_RECORD_EXACT_SOURCE_SCENE_RECEIPT_REQUIRED")
-    by_type={r["artifact_type"]:r for r in refs}
-    source_ref=by_type[SINGLE_ARTIFACT_TYPE];scene_ref=by_type[SCENE]
+    source_ref,by_type=_single_source_refs(refs,other_types=(SCENE,RECEIPT))
+    _release(request,consumer)
+    scene_ref=by_type[SCENE]
     source,derived,original=_source(source_ref,read_object,consumer.target_square_size)
     source_pin=tensor_pin_v1(original)
     raw=_cas(by_type[RECEIPT],read_object)

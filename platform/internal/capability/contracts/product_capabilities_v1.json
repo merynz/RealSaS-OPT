@@ -27,7 +27,10 @@
         "stable_product_role_survives_rewiring": true,
         "alternate_calibrated_source_artifact_type": "RealSaS.RSSvNextTwoViewSource",
         "alternate_calibrated_source_schema_version": "v1",
-        "uncalibrated_source_original_camera_required": false
+        "uncalibrated_source_original_camera_required": false,
+        "single_source_artifact_type": "RealSaS.RSSvNextUncalibratedSingleImageSource",
+        "single_source_schema_version": "v1",
+        "single_source_original_observed_view_count": 1
       }
     },
     "product.shape": {
@@ -130,6 +133,18 @@
             "artifact_type": "RealSaS.RSSvNextProductEvidenceFanout",
             "schema_version": "v1"
           }
+        ],
+        "single_source_artifact_type": "RealSaS.RSSvNextUncalibratedSingleImageSource",
+        "single_source_schema_version": "v1",
+        "single_source_checkpoint_schema_version": "v3",
+        "single_source_output_artifact_type": "RealSaS.RSSvNextFinalRecordEditArchive",
+        "single_source_output_schema_version": "v1",
+        "single_source_auxiliary_outputs": [
+          {
+            "role": "rss_final_record_construction_receipt",
+            "artifact_type": "RealSaS.RSSvNextFinalRecordConstructionReceipt",
+            "schema_version": "v1"
+          }
         ]
       }
     },
@@ -226,7 +241,14 @@
         "raw_construction_receipt_artifact_type": "RealSaS.RSSvNextUncalibratedConstructionReceipt",
         "raw_candidate_cannot_mint_canonical_mesh": false,
         "alternate_calibrated_shape_artifact_type": "RealSaS.RSSvNextInferenceEvidence",
-        "raw_static_court_before_canonical_mint": true
+        "raw_static_court_before_canonical_mint": true,
+        "single_source_artifact_type": "RealSaS.RSSvNextUncalibratedSingleImageSource",
+        "single_source_schema_version": "v1",
+        "single_source_shape_artifact_type": "RealSaS.RSSvNextFinalRecordEditArchive",
+        "single_source_receipt_artifact_type": "RealSaS.RSSvNextFinalRecordConstructionReceipt",
+        "single_source_checkpoint_schema_version": "v3",
+        "single_source_replay_same_attempt_release": true,
+        "single_source_canonical_admission_pending": true
       }
     },
     "product.rig": {

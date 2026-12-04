@@ -423,6 +423,13 @@ func (a Activities) PrepareCapabilityExecution(ctx context.Context, req orchestr
 		if err != nil {
 			return orchestration.EngineCapabilityRequest{}, err
 		}
+		replayRefs, err := rssVNextMeshReplayModelRefs(refs, selectedModels)
+		if err != nil {
+			return orchestration.EngineCapabilityRequest{}, err
+		}
+		if len(replayRefs) > 0 {
+			modelRefs = replayRefs
+		}
 	}
 	if tag.RowsAffected() == 1 {
 		payload, _ := json.Marshal(map[string]any{

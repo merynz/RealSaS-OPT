@@ -123,3 +123,34 @@ def test_full_bank_material_objective_is_exact_exported_conditional_mass():
     assert axis.scene_cross_attention.in_proj_weight.grad.norm()>0
     assert target.grad is None
     assert not proposal["component_ownership_qualified"]
+
+
+def test_actual_axis_and_semantic_owner_keep_large_component_bank():
+    from models.rss_vnext.humanoid_semantic_auxiliary_v1 import (
+        HumanoidAuxiliarySemanticFieldV1,humanoid_taxonomy_sha256_v1,
+    )
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6,AXISRigProgramModelV6
+    torch.manual_seed(11)
+    labels=tuple("aux_%02d"%i for i in range(11)); kinds=("AUXILIARY",)*11
+    head=HumanoidAuxiliarySemanticFieldV1(vertex_width=16,hidden_width=16,
+        labels=labels,kinds=kinds,taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds))
+    h=torch.randn(1,3012,16,requires_grad=True)
+    ids=torch.arange(1506).repeat_interleave(2)
+    mass=torch.ones(1,len(ids))
+    pred=head(h,vertex_mass=mass)
+    bank,component,category=head.component_auxiliary_context_v1(pred,h,ids,vertex_mass=mass)
+    assert bank.shape==(1,16566,16)
+    assert torch.equal(component,torch.arange(1506).repeat_interleave(11))
+    assert torch.equal(category,torch.arange(11).repeat(1506))
+    axis=AXISRigProgramModelV6(AXISRigProgramConfigV6(
+        scene_dim=16,hidden_dim=16,heads=4,layers=1,max_sequence_length=128))
+    q=torch.randn(1,80,16)
+    keys=axis.scene_projection(bank)
+    out,_=axis.condition_layer_v1(q,0,None,keys)
+    with torch.no_grad():
+        ref=axis.cross_norm(q+axis.scene_cross_attention(q,keys,keys,need_weights=False)[0])
+    torch.testing.assert_close(out,ref,atol=1e-6,rtol=1e-5)
+    out[...,0].square().mean().backward()
+    assert h.grad is not None and torch.isfinite(h.grad).all() and h.grad.abs().sum()>0
+    assert head.classifier[-1].weight.grad.abs().sum()>0
+    assert axis.scene_cross_attention.in_proj_weight.grad.abs().sum()>0

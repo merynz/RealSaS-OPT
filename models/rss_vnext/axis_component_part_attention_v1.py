@@ -16,13 +16,9 @@ from models.axis.rig_program_model_v6 import AXISSequenceV6,RigTokenKindV6
 def _component_attention_mass_v1(*,axis,memory,queries,component_key_ids):
     """Full-bank observable shared by material loss and proposal."""
     keys=axis.scene_projection(axis.component_memory_v1(memory).to(dtype=queries.dtype))
-    _,weights=axis.scene_cross_attention(
-        queries,keys,keys,need_weights=True,average_attn_weights=True,
-    )
-    tail=weights[0].float()[:,-component_key_ids.numel():]
-    components,inverse=torch.unique(component_key_ids,sorted=True,return_inverse=True)
-    mass=tail.new_zeros(len(tail),len(components)).index_add(1,inverse,tail)
-    return components,mass
+    from .material_component_bank_v1 import axis_full_bank_attention_v1
+    return axis_full_bank_attention_v1(axis.scene_cross_attention,queries,keys,
+        component_key_ids=component_key_ids)
 
 
 def qualified_axis_component_part_attention_loss_v1(
@@ -85,12 +81,10 @@ def qualified_axis_component_part_attention_loss_v1(
             queries=queries,component_key_ids=component_key_ids)
         by_component=all_mass[:,torch.searchsorted(all_ids,source_component_ids)]
     else:
-        _,attention=axis.scene_cross_attention(
-            queries,keys,keys,need_weights=True,average_attn_weights=True,
-        )
-        attention=attention[0].float()
-        compact=(key_ids[:,None]==source_component_ids[None,:]).to(attention.dtype)
-        by_component=attention@compact
+        from .material_component_bank_v1 import axis_full_bank_attention_v1
+        measured,mass=axis_full_bank_attention_v1(axis.scene_cross_attention,queries,keys,
+            component_key_ids=key_ids)
+        by_component=mass[:,torch.searchsorted(measured,source_component_ids)]
     targets=source_component_part_mass.detach().float()[:,:count]
     terms=[]
     for part in range(count):

@@ -521,7 +521,8 @@ class AXISRigProgramModelV6(nn.Module):
             attn,norm=self.scene_cross_attention,self.cross_norm
         else:
             attn,norm=self.scene_layer_cross[li],self.scene_layer_norm[li]
-        z,_=attn(x,articulation,articulation,need_weights=False)
+        from models.rss_vnext.material_component_bank_v1 import axis_full_bank_attention_v1
+        z=axis_full_bank_attention_v1(attn,x,articulation)
         return norm(x+z),query
 
     def forward(

@@ -128,9 +128,8 @@ def _material_semantic_context(model,out,faces):
     # Raw decoded connectivity, not a source semantic instance label.
     # Both native reconstruction and source-free assembly call this owner.
     ids=_component_ids(faces,out.xyz.shape[1])
-    aux_count=sum(k=="AUXILIARY" for k in head.kinds)
-    if int(ids.max()+1)*aux_count>8192:
-        raise ValueError("MATERIAL_AUXILIARY_CONTEXT_BUDGET_HOLD")
+    # Preserve all raw component/category addresses. The semantic reducer
+    # and AXIS query chunks control intermediate memory, not identity count.
     component,keys,_=head.component_auxiliary_context_v1(pred,out.surface_h,ids,vertex_mass=mass)
     return pred,component,keys
 

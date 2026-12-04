@@ -43,23 +43,32 @@ class MaterialRecordFlowV1(nn.Module):
             raise ValueError('MATERIAL_RECORD_FLOW_CONFIG')
         self.width, self.surface_width, self.articulation_width = width, surface_width, articulation_width
         self.record_cap, self.joint_cap, self.policy = record_cap, joint_cap, policy
-        # Include cells intersecting the canonical closed frame with the
-        # existing numerical tolerance. No proposal-occupancy restriction.
-        lo = [math.floor((-1.00001-o)/policy.cell_spacing) for o in policy.cell_origin]
-        hi = [math.floor((1.00001-o)/policy.cell_spacing) for o in policy.cell_origin]
-        sizes = [b-a+1 for a,b in zip(lo,hi)]
-        if any(abs(v)>=2**53 for v in lo+hi) or math.prod(sizes)>max_cells:
-            raise ValueError('MATERIAL_RECORD_FLOW_LATTICE_BUDGET_HOLD')
+        self.anatomical = policy.coordinate_space == "ANATOMICAL_REFERENCE_V1"
+        if self.anatomical:
+            from .material_anatomical_cell_distribution_v1 import AnatomicalCellDistributionV1
+            self.cell_distribution=AnatomicalCellDistributionV1(width)
+            # No enumerated cube or proposal-defined support in canonical mode.
+            lo,sizes=[0,0,0],[0,0,0]
+            lattice=torch.empty(0,3,dtype=torch.long)
+        else:
+            # Historical V7 lattice, unchanged.
+            lo = [math.floor((-1.00001-o)/policy.cell_spacing) for o in policy.cell_origin]
+            hi = [math.floor((1.00001-o)/policy.cell_spacing) for o in policy.cell_origin]
+            sizes = [b-a+1 for a,b in zip(lo,hi)]
+            if any(abs(v)>=2**53 for v in lo+hi) or math.prod(sizes)>max_cells:
+                raise ValueError('MATERIAL_RECORD_FLOW_LATTICE_BUDGET_HOLD')
+            lattice=torch.cartesian_prod(*(torch.arange(a,b+1) for a,b in zip(lo,hi))).reshape(-1,3)
         self.register_buffer('cell_min',torch.tensor(lo,dtype=torch.long),persistent=False)
         self.register_buffer('cell_sizes',torch.tensor(sizes,dtype=torch.long),persistent=False)
-        self.register_buffer('lattice',torch.cartesian_prod(*(torch.arange(a,b+1) for a,b in zip(lo,hi))).reshape(-1,3),persistent=False)
+        self.register_buffer('lattice',lattice,persistent=False)
         self.count = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.SiLU(),nn.Linear(width,2))
         # Predict log-rate, not a linear count at potentially large actor sizes.
         with torch.no_grad():
             self.count[-1].bias.copy_(torch.tensor([.5*math.log(record_cap),.5*math.log(joint_cap)]))
-        self.cell_query = nn.Linear(3,width)
-        self.cell_read = nn.MultiheadAttention(width,heads,batch_first=True)
-        self.cell_score = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.SiLU(),nn.Linear(width,1))
+        if not self.anatomical:
+            self.cell_query = nn.Linear(3,width)
+            self.cell_read = nn.MultiheadAttention(width,heads,batch_first=True)
+            self.cell_score = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.SiLU(),nn.Linear(width,1))
         self.s_in = nn.Linear(surface_width+3,width)
         self.a_in = nn.Linear(articulation_width,width)
         self.time = nn.Sequential(nn.Linear(3,width),nn.SiLU(),nn.Linear(width,width))
@@ -78,6 +87,10 @@ class MaterialRecordFlowV1(nn.Module):
         if (cells.ndim!=2 or cells.shape[1]!=3 or cells.dtype!=torch.long or not len(cells)
                 or cells.device!=self.cell_min.device):
             raise ValueError('MATERIAL_RECORD_FLOW_SUPPORT_DOMAIN')
+        if self.anatomical:
+            if bool(((cells<=-(2**53))|(cells>=2**53)).any()):
+                raise ValueError('MATERIAL_RECORD_FLOW_SUPPORT_PRECISION_HOLD')
+            return cells
         q=cells-self.cell_min
         if bool(((q<0)|(q>=self.cell_sizes)).any()):
             raise ValueError('MATERIAL_RECORD_FLOW_SUPPORT_FRAME_HOLD')
@@ -98,6 +111,10 @@ class MaterialRecordFlowV1(nn.Module):
     def structure_logits(self,memory,*,chunk=256):
         self._memory(memory)
         rate=self.count(memory.mean(1))[0].float().exp().clamp_min(1e-6)
+        if self.anatomical:
+            if not bool(torch.isfinite(rate).all()):
+                raise ValueError('MATERIAL_RECORD_FLOW_STRUCTURE_NONFINITE')
+            return rate,self.cell_distribution.parameters_from_memory(memory)
         q=self.cell_query(self._centers(self.lattice,memory))[None]
         logits=self.cell_score(q+self._read(self.cell_read,q,memory,chunk))[0,:,0].float()
         if not bool(torch.isfinite(rate).all() and torch.isfinite(logits).all()):
@@ -116,8 +133,14 @@ class MaterialRecordFlowV1(nn.Module):
         count=rate.new_tensor([len(indices)-1,d.joint_count-1])
         count_nll=rate-count*rate.log()+torch.lgamma(count+1)
         # Exact multinomial multiset NLL, including multiplicity coefficient.
-        hist=torch.bincount(indices,minlength=len(logits)).double()
-        cell_nll=-(logits.double().log_softmax(0)*hist).sum()-torch.lgamma(hist.sum()+1)+torch.lgamma(hist+1).sum()
+        if self.anatomical:
+            unique,hist=torch.unique(indices,dim=0,return_counts=True)
+            hist=hist.double()
+            logp=self.cell_distribution.log_prob(unique,logits)
+            cell_nll=-(logp*hist).sum()-torch.lgamma(hist.sum()+1)+torch.lgamma(hist+1).sum()
+        else:
+            hist=torch.bincount(indices,minlength=len(logits)).double()
+            cell_nll=-(logits.double().log_softmax(0)*hist).sum()-torch.lgamma(hist.sum()+1)+torch.lgamma(hist+1).sum()
         return dict(record_count_nll=count_nll[0],joint_count_nll=count_nll[1],
             cell_nll=cell_nll,structure_nll=count_nll.double().sum()+cell_nll)
 
@@ -128,6 +151,9 @@ class MaterialRecordFlowV1(nn.Module):
         if not bool(torch.isfinite(counts).all()) or not bool((counts>=1).all()) or bool((counts>counts.new_tensor([self.record_cap,self.joint_cap])).any()):
             raise ValueError('MATERIAL_RECORD_FLOW_STRUCTURE_BUDGET_HOLD')
         p,j=map(int,counts)
+        if self.anatomical:
+            cells=self.cell_distribution.sample(logits,p,generator=generator)
+            return MaterialRecordStructureV1(cells,j)
         ix=torch.multinomial(logits.softmax(0),p,replacement=True,generator=generator).sort().values
         return MaterialRecordStructureV1(self.lattice[ix],j)
 

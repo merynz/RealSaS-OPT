@@ -620,9 +620,8 @@ class MaterialDomainV1(nn.Module):
 
     @torch.no_grad()
     def native_record_stationary_view_v1(self,latent,targets,witness,*,max_faces,
-            max_steps_per_owner,max_position_error):
-        if targets.policy.coordinate_space!="SOURCE_BIND_V1":
-            raise ValueError("MATERIAL_CANONICAL_STATIONARY_MIGRATION_HOLD")
+            max_steps_per_owner,max_position_error,canonical=None,
+            canonical_authority=None,skin=None):
         """Require actual predicted count/topology before native FSQ fitting.
         
         Native face order is reused by existing face-addressed objectives only
@@ -638,7 +637,20 @@ class MaterialDomainV1(nn.Module):
         require_native_record_topology_v1(replay,targets)
         # Predicted count (no teacher override), exact same serialized candidate slots.
         out=self.native_record_mechanics_view_v1(opened.realize(),ah,targets)
-        error=(out.xyz[0].double()-witness.vertices.detach().double()).norm(dim=-1).max()
+        xyz=witness.vertices
+        if (canonical is not None)!=(targets.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        if canonical is not None:
+            from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+            if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None or skin is None:
+                raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
+            xyz,_,_=canonical.admit(witness,skin,**canonical_authority)
+            expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=xyz)
+            if any(not torch.equal(getattr(targets,k),getattr(expected,k))
+                   for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
+                             "face_addresses","face_corner_ids","owner_offsets","cross_record")):
+                raise ValueError("MATERIAL_RECORD_CANONICAL_TARGET_DRIFT")
+        error=(out.xyz[0].double()-xyz.detach().double()).norm(dim=-1).max()
         if not bool(error<=float(max_position_error)):
             raise ValueError("MATERIAL_RECORD_STATIONARY_POSITION_HOLD")
         return out,error

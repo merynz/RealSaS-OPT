@@ -1356,6 +1356,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .native_material_training_v1 import material_flow_objective_v1
         return material_flow_objective_v1(self,**kwargs)
 
+    def material_observation_pose_objective_v1(self,**kwargs):
+        """Frozen native replay + original-observation pose bridge training."""
+        from .material_observation_pose_v1 import material_observation_pose_objective_v1
+        return material_observation_pose_objective_v1(self,**kwargs)
+
     def record_behavior_edit_objective_v1(self,state,proposal,bootstrap,choices,**kwargs):
         """Independent native/generated trace comparison, research only."""
         from .native_material_training_v1 import record_behavior_edit_objective_v1

@@ -28,6 +28,9 @@ SCHEMA="RSSvNext.NativeMaterialRepresentationTeacher.v2"
 NATIVE_STAGE="NATIVE_MATERIAL_RECONSTRUCTION_V1"
 TOKEN_STAGE="NATIVE_MATERIAL_STATIONARY_FSQ_V1"
 FLOW_STAGE="IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1"
+OBSERVATION_POSE_STAGE="IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1"
+OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
+                         "tessa.material_domain.record_pose_bridge.pose.")
 
 
 def _record_trial_binding_v1(model):
@@ -747,9 +750,15 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
            "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.")
     if getattr(model.tessa.material_domain,"record_bind_relation",None) is not None:
         names+=("anchor_face_correspondence.","open_pin_vertex.")
+    # V8 native/FSQ/flow endpoints do not consume observation-pose matrices.
+    # Separate the mutable downstream read/pose weights from these parent pins.
+    # The pose-stage receipt below independently binds its complete frozen graph.
+    excluded=("tessa.material_domain.flow.",)
+    if model.cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+        excluded+=OBSERVATION_POSE_OWNERS
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
-        if n.startswith(names) and not n.startswith("tessa.material_domain.flow.")
+        if n.startswith(names) and not n.startswith(excluded)
         and not (stationary_token_target and n.startswith(("axis.skin_embedding.","axis.skin_code_head.")))
     })
 
@@ -790,7 +799,7 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v1"
+    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v2"
         if canonical_binding else "RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
         if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
@@ -816,12 +825,14 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         source_codec_hard_reconstruction_qualified=True)
 
 
-def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
-                                canonical=None,canonical_axis=None):
-    if (model.tessa.material_domain.training or model.mira.training
-        or any(p.requires_grad for n,p in model.named_parameters()
-               if not n.startswith(("axis.skin_embedding.","axis.skin_code_head.")))):
-        raise ValueError("MATERIAL_TOKEN_STAGE_FROZEN_UPSTREAM_REQUIRED")
+@torch.no_grad()
+def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
+                                   canonical=None,canonical_axis=None):
+    """Shared exact native free-count/face + hard FSQ and bind replay gate.
+
+    Native articulation addresses are legal only within this teacher actor.
+    Source FSQ codes are stationary codec targets, not free AXIS emissions.
+    """
     expected=material_stationary_fields_v1(model,teacher,sequence,manifest,
         canonical=canonical,canonical_axis=canonical_axis,registry=registry)
     row=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
@@ -893,6 +904,25 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
         labels=sequence.skin_code_ids.clone()
         labels[0,slots]=codes
         actual=replace(sequence,skin_code_ids=labels)
+    return dict(out=out,bind=bind if canonical is not None else None,
+        hard=hard,parents=parents,sequence=actual,memory=memory,
+        material_order=material_order,slots=slots,codes=codes,mae=mae,
+        record_position_error=record_position_error,bind_errors=bind_errors,expected=expected)
+
+
+def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
+                                canonical=None,canonical_axis=None):
+    if (model.tessa.material_domain.training or model.mira.training
+        or any(p.requires_grad for n,p in model.named_parameters()
+               if not n.startswith(("axis.skin_embedding.","axis.skin_code_head.")))):
+        raise ValueError("MATERIAL_TOKEN_STAGE_FROZEN_UPSTREAM_REQUIRED")
+    replay=_stationary_material_replay_v1(model,teacher=teacher,sequence=sequence,
+        manifest=manifest,registry=registry,canonical=canonical,canonical_axis=canonical_axis)
+    actual,slots,codes,memory,material_order=(replay[k] for k in
+        ("sequence","slots","codes","memory","material_order"))
+    sequence=actual
+    mae,expected,record_position_error,bind_errors=(replay[k] for k in
+        ("mae","expected","record_position_error","bind_errors"))
     # All structural events precede SKIN_CODE in this grammar. Payload-only
     # embeddings therefore cannot alter the frozen pre-JOINT computation.
     # Explicitly reject malformed sequence ordering before training.
@@ -947,7 +977,7 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         from .native_material_appearance_v1 import appearance_binding_v1
         proposal_fields=record_proposal_binding_fields_v1(state,proposal)
         return dict(**_record_trial_binding_v1(model),**canonical_binding,
-            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v1" if canonical_binding
+            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v2" if canonical_binding
                     else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -1074,7 +1104,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
 
 def configure_material_stage_v1(model,stage):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
-    if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE):
+    if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE):
         raise ValueError("MATERIAL_TRAINING_STAGE")
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
@@ -1102,8 +1132,16 @@ def configure_material_stage_v1(model,stage):
     elif stage==TOKEN_STAGE:
         model.axis.skin_embedding.requires_grad_(True)
         model.axis.skin_code_head.requires_grad_(True)
-    else:
+    elif stage==FLOW_STAGE:
         domain.flow.train();domain.flow.requires_grad_(True)
+    else:
+        if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+            raise ValueError("MATERIAL_OBSERVATION_POSE_V8_REQUIRED")
+        # Only the matrix-producing attention/head are optimized. Fuse is
+        # consumed by sparse shape transport, not this objective.
+        bridge=domain.record_pose_bridge
+        for m in (bridge.read,bridge.pose):
+            m.train();m.requires_grad_(True)
     return tuple(n for n,p in model.named_parameters() if p.requires_grad)
 
 
@@ -1111,10 +1149,11 @@ class NativeMaterialTrainerV1:
     """Executable stage trainer, fresh optimizer scope and finite gradient gate."""
     def __init__(self,model,optimizer,stage):
         self.model,self.optimizer,self.stage=model,optimizer,stage
-        if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE) or optimizer.state:
+        if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE) or optimizer.state:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
         expected_prefixes={
+            OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.","surface_mechanics_context.",
@@ -1134,6 +1173,7 @@ class NativeMaterialTrainerV1:
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
         self.optimizer.zero_grad(set_to_none=True)
         objective={
+            OBSERVATION_POSE_STAGE:self.model.material_observation_pose_objective_v1,
             NATIVE_STAGE:self.model.native_material_objective_v1,
             TOKEN_STAGE:self.model.material_token_objective_v1,
             FLOW_STAGE:self.model.material_flow_objective_v1,
@@ -1162,6 +1202,7 @@ class NativeMaterialTrainerV1:
         result["loss"].backward()
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         required={
+            OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
             FLOW_STAGE:("tessa.material_domain.flow.",),
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.codec."),

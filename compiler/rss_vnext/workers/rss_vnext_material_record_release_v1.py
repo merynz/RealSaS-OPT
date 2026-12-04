@@ -17,6 +17,8 @@ from models.rss_vnext.material_record_codec_v1 import MaterialOrientedPointerV1
 from .rss_vnext_material_record_replay_v1 import record_pointer_state_sha256_v1
 
 POLICY = "ADAPTIVE_RECORD_NATIVE_TRIAL_V7"
+CANONICAL_POLICY = "ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+COORDINATE_SPACES = {POLICY: "SOURCE_BIND_V1", CANONICAL_POLICY: "ANATOMICAL_REFERENCE_V1"}
 PREFIX = "tessa.material_domain.record_pointer."
 RECONSTRUCTION_SCHEMAS = {
     "RealSaS.RSSvNext.UnifiedInferenceCheckpoint.v1",
@@ -34,6 +36,13 @@ class RecordPointerCheckpointBindingV1:
     reconstruction_sha256: str
     pointer_sha256: str
     pointer: MaterialOrientedPointerV1
+    material_policy: str = POLICY
+
+    @property
+    def coordinate_space(self):
+        if self.material_policy not in COORDINATE_SPACES:
+            raise ValueError("MATERIAL_RECORD_CHECKPOINT_POLICY")
+        return COORDINATE_SPACES[self.material_policy]
 
 
 def _checked_load(source, max_bytes: int):
@@ -99,7 +108,7 @@ def resolve_record_pointer_checkpoint_v1(path: str | Path, *,
     if payload.get('schema') not in RECONSTRUCTION_SCHEMAS:
         raise ValueError("MATERIAL_RECORD_CHECKPOINT_SCHEMA")
     config, state = payload.get('config'), payload.get('model_state_dict')
-    if (type(config) is not dict or config.get('material_domain_policy') != POLICY
+    if (type(config) is not dict or config.get('material_domain_policy') not in COORDINATE_SPACES
             or type(config.get('iris')) is not dict or type(state) is not dict):
         raise ValueError("MATERIAL_RECORD_CHECKPOINT_POLICY")
     width = config['iris'].get('local_feature_dim')
@@ -119,4 +128,4 @@ def resolve_record_pointer_checkpoint_v1(path: str | Path, *,
     pointer.load_state_dict(weights, strict=True, assign=True)
     pointer.eval().requires_grad_(False)
     return RecordPointerCheckpointBindingV1(trusted_checkpoint_sha256, reconstruction_sha,
-        record_pointer_state_sha256_v1(pointer), pointer)
+        record_pointer_state_sha256_v1(pointer), pointer, config['material_domain_policy'])

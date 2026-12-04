@@ -44,7 +44,8 @@ def record_pointer_state_sha256_v1(pointer: MaterialOrientedPointerV1) -> str:
 def replay_record_material_proof_v1(proof: Mapping[str, Tensor], *,
         pointer: MaterialOrientedPointerV1, trusted_pointer_sha256: str,
         max_faces: int, max_steps_per_owner: int, max_vertices: int,
-        max_candidate_slots: int, chunk: int = 512) -> dict:
+        max_candidate_slots: int, chunk: int = 512,
+        coordinate_space: str = "SOURCE_BIND_V1") -> dict:
     """Replay discrete decisions and measure raw topology; never mint PASS.
 
     The budgets and trusted digest are consumer-owned, not chosen by the
@@ -66,10 +67,17 @@ def replay_record_material_proof_v1(proof: Mapping[str, Tensor], *,
     require_material_record_claim_v1(replay, raw_xyz=proof["raw_xyz"],
         record_offsets=proof["record_offsets"], faces=proof["faces"])
     xyz, faces = replay.realized.xyz, replay.faces
-    if not len(faces) or bool((xyz.abs() > 1.00001).any()):
+    if coordinate_space not in ("SOURCE_BIND_V1", "ANATOMICAL_REFERENCE_V1"):
+        raise ValueError("MATERIAL_RECORD_PROOF_COORDINATE_POLICY")
+    if (not len(faces) or not bool(torch.isfinite(xyz).all())
+            or (coordinate_space == "SOURCE_BIND_V1" and bool((xyz.abs() > 1.00001).any()))):
         raise ValueError("MATERIAL_RECORD_PROOF_FRAME_OR_EMPTY_HOLD")
-    tri = xyz[faces]
-    if bool((torch.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0], dim=-1).norm(dim=-1) <= 1e-10).any()):
+    # V8 physical coordinates are not quantization bins. Measure the
+    # triangle metric in double and reject overflow, rather than clipping
+    # extended anatomy or letting infinite area pass.
+    tri = xyz.double()[faces]
+    area2 = torch.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0], dim=-1).norm(dim=-1)
+    if not bool(torch.isfinite(area2).all()) or bool((area2 <= 1e-10).any()):
         raise ValueError("MATERIAL_RECORD_PROOF_DEGENERATE_FACE_HOLD")
     fans = material_corner_fans_v1(faces, len(xyz))
     return dict(policy=RECORD_PROOF_POLICY, replay_policy=RECORD_REPLAY_POLICY_V1,

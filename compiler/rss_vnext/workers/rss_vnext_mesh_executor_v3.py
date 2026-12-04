@@ -798,6 +798,7 @@ def execute_rss_vnext_mesh_capability_v3(
     request: dict[str, Any], *,
     read_object: Callable[[dict[str, Any]], bytes],
     put_bytes: Callable[[bytes], dict[str, Any]],
+    record_binding=None, record_budget=None,
 ) -> dict[str, Any]:
     metadata = request.get("capability_metadata") or {}
     if (
@@ -920,7 +921,21 @@ def execute_rss_vnext_mesh_capability_v3(
         or scene["local_features"].shape[:2] != scene["query_xyz"].shape[:2]
     ):
         raise RuntimeError("RSS_VNEXT_RAW_MESH_SHARED_H_DOMAIN_DRIFT")
-    measured = _validate_candidate(scene, receipt)
+    # These arguments come from the consumer's independently pinned release
+    # and budget configuration, never from Shape's receipt/request metadata.
+    record_abi = receipt.get("topology_candidate_abi") == RECORD_ABI
+    if record_abi:
+        from .rss_vnext_material_record_release_v1 import RecordPointerCheckpointBindingV1
+        from .rss_vnext_material_record_archive_v1 import RecordArchiveBudgetV1
+        if (type(record_binding) is not RecordPointerCheckpointBindingV1
+                or type(record_budget) is not RecordArchiveBudgetV1):
+            raise RuntimeError("MATERIAL_RECORD_ARCHIVE_TRUST_REQUIRED")
+        if record_binding.checkpoint_sha256 != binding["checkpoint_sha256"]:
+            raise RuntimeError("MATERIAL_RECORD_MESH_RELEASE_PARENT_DRIFT")
+    elif record_binding is not None or record_budget is not None:
+        raise RuntimeError("MATERIAL_COMPILER_FOREIGN_RECORD_TRUST")
+    measured = _validate_candidate(scene, receipt,
+        record_binding=record_binding, record_budget=record_budget)
     controls_measured = _validate_raw_axis_mira(scene, receipt, measured)
     diagnostics = {
         "schema": "RealSaS.RSSvNext.RawMeshCompilerCourt.v1",
@@ -938,6 +953,19 @@ def execute_rss_vnext_mesh_capability_v3(
         **measured,
         **controls_measured,
     }
+    if record_abi:
+        # Replay proves raw record geometry and topology only. V8 reference
+        # coordinates are not the user's observed pose or bind coordinates.
+        # Never route record evidence through the old two-alpha static mint.
+        diagnostics["static_mesh_admission_blocker"] = (
+            "MATERIAL_RECORD_BIND_REFERENCE_OBSERVATION_ADMISSION_REQUIRED"
+            if record_binding.coordinate_space == "ANATOMICAL_REFERENCE_V1"
+            else "MATERIAL_RECORD_CANONICAL_ADMISSION_NOT_MIGRATED")
+        return {"capability_id":"product.mesh","status":"FAIL","outputs":[],
+            "diagnostics":diagnostics,
+            "failure":{"code":"RSS_VNEXT_RAW_MESH_SOURCE_QUALIFICATION_PENDING",
+                "class":"COMPILER_MESH","reported_owner_module_id":"product.mesh",
+                "diagnostics":diagnostics}}
     if (
         measured["mesh_state"] == "UNQUALIFIED_MESH_CANDIDATE"
         and measured["component_id_continuity"]

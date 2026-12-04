@@ -58,12 +58,19 @@ def _replay(proof, binding, budget):
         if type(pin) is not str or len(pin) != 64 or any(c not in '0123456789abcdef' for c in pin):
             raise ValueError("MATERIAL_RECORD_ARCHIVE_PIN_DOMAIN")
     replay = replay_record_material_proof_v1(proof, pointer=binding.pointer,
-        trusted_pointer_sha256=binding.pointer_sha256, **asdict(budget))
+        trusted_pointer_sha256=binding.pointer_sha256,
+        coordinate_space=binding.coordinate_space, **asdict(budget))
     receipt = dict(policy=POLICY, checkpoint_sha256=binding.checkpoint_sha256,
         reconstruction_sha256=binding.reconstruction_sha256,
         budgets=asdict(budget), **{k:v for k,v in replay.items() if k not in FAN_FIELDS and k != 'policy'},
         proof_policy=replay['policy'], canonical_mesh_qualified=False,
         incidence_policy="RAW_RECORD_ONLY_INCIDENCE_QUALIFICATION_OPEN")
+    if binding.coordinate_space == "ANATOMICAL_REFERENCE_V1":
+        # Checkpoint-owned coordinate policy; never taken from proposal.
+        # This is raw reference topology proof, not bind or observation proof.
+        receipt.update(material_domain_policy=binding.material_policy,
+            coordinate_space=binding.coordinate_space,
+            bind_reference_observation_relation_qualified=False)
     return replay, receipt
 
 

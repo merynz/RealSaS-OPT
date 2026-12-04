@@ -69,3 +69,16 @@ def test_wrong_policy_and_missing_or_wrong_shape_weights(tmp_path):
     state[key]=original.clone(); state[key].flatten()[0]=float('nan')
     with pytest.raises(ValueError,match='POINTER_STATE'):
         resolve(tmp_path,pack(payload))
+
+
+def test_canonical_record_coordinate_policy_is_checkpoint_owned(tmp_path):
+    from compiler.rss_vnext.workers.rss_vnext_material_record_release_v1 import CANONICAL_POLICY
+    p,payload=fixture()
+    old=resolve(tmp_path,pack(payload))
+    assert old.coordinate_space=="SOURCE_BIND_V1"
+    payload["config"]["material_domain_policy"]=CANONICAL_POLICY
+    new=resolve(tmp_path,pack(payload))
+    assert new.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    assert new.material_policy==CANONICAL_POLICY
+    assert new.checkpoint_sha256!=old.checkpoint_sha256
+    assert new.pointer_sha256==old.pointer_sha256

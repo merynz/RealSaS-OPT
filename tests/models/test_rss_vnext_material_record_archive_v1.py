@@ -77,3 +77,34 @@ def test_archive_rejects_geometry_fan_and_missing_proof(trial):
         replay_record_archive_v1({k:v for k,v in arrays.items() if k!='tessa_record_count_logits'},receipt,**kw)
     with pytest.raises(ValueError,match='MESH_DRIFT'):
         encode_record_archive_v1(p,faces=p['faces'][:,[0,2,1]],xyz=p['raw_xyz'],**kw)
+
+
+def test_anatomical_record_archive_preserves_extended_geometry(trial, tmp_path):
+    from compiler.rss_vnext.workers.rss_vnext_material_record_release_v1 import CANONICAL_POLICY
+    proof,old,budget=trial
+    # The scorer sees the same translated relative geometry. Replay the
+    # pointer rather than assuming the prior faces remain its decisions.
+    from models.rss_vnext.material_record_codec_v1 import OpenMaterialRecordsV1
+    p={k:v.clone() for k,v in proof.items()}
+    p["slot_xyz"]+=torch.tensor([3.,0.,0.])
+    opened=OpenMaterialRecordsV1(p["count_logits"],p["slot_xyz"],p["slot_features"],p["record_features"])
+    r=replay_material_records_v1(opened,old.pointer,max_faces=budget.max_faces,
+        max_steps_per_owner=budget.max_steps_per_owner,max_vertices=budget.max_vertices,chunk=budget.chunk)
+    p.update(raw_xyz=r.realized.xyz[None],record_offsets=r.realized.offsets,faces=r.faces)
+    assert len(r.faces)>0 and bool((p["raw_xyz"].abs()>1.).any())
+    path=tmp_path/"canonical.pt"
+    torch.save(dict(schema="RealSaS.RSSvNext.UnifiedInferenceCheckpoint.v2",
+        config=dict(material_domain_policy=CANONICAL_POLICY,iris=dict(local_feature_dim=16)),
+        model_state_dict={PREFIX+k:v for k,v in old.pointer.state_dict().items()}),path)
+    binding=resolve_record_pointer_checkpoint_v1(path,
+        trusted_checkpoint_sha256=sha256(path.read_bytes()).hexdigest(),max_bytes=1_000_000)
+    arrays,receipt=archive((p,binding,budget))
+    assert receipt["coordinate_space"]=="ANATOMICAL_REFERENCE_V1"
+    assert receipt["bind_reference_observation_relation_qualified"] is False
+    assert receipt["canonical_mesh_qualified"] is False
+    assert replay_record_archive_v1(arrays,receipt,binding=binding,budget=budget)==receipt
+    with pytest.raises(ValueError,match="FRAME_OR_EMPTY_HOLD"):
+        replay_record_archive_v1(arrays,receipt,binding=old,budget=budget)
+    with pytest.raises(ValueError,match="RECEIPT_DRIFT"):
+        replay_record_archive_v1(arrays,{**receipt,"coordinate_space":"SOURCE_BIND_V1"},
+                                 binding=binding,budget=budget)

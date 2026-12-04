@@ -1304,7 +1304,7 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     import json
     base=RSSvNextConfig.tiny_for_test()
     cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
-        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V5",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V6",
         material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
     net=model(cfg).eval()
     domain=net.tessa.material_domain
@@ -1316,6 +1316,11 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     assert domain.flow.articulation_width==domain.latent
     assert not hasattr(domain.flow,"condition_plane_channels")
     assert domain.flow.conditioner.image_width==cfg.iris.image_token_dim
+    from models.rss_vnext.material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
+    assert type(domain.record_pose_bridge) is MaterialCanonicalPoseBridgeV1
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    assert not any(p.requires_grad for p in domain.record_pose_bridge.parameters())
+    net.eval()
     old=asdict(base)
     for k in tuple(old):
         if k.startswith("material_record_"):
@@ -1335,6 +1340,7 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     assert frozen.cfg==cfg
     assert frozen.tessa.material_domain.record_codec is not None
     assert type(frozen.tessa.material_domain.flow) is MaterialRecordFlowV1
+    assert type(frozen.tessa.material_domain.record_pose_bridge) is MaterialCanonicalPoseBridgeV1
     pointer=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=path.stat().st_size*2)
     assert pointer.pointer_sha256==record_pointer_state_sha256_v1(frozen.tessa.material_domain.record_pointer)
     with pytest.raises(ValueError,match="DOWNSTREAM_MIGRATION_REQUIRED"):
@@ -1347,7 +1353,7 @@ def test_record_flow_external_proposal_binding_and_actual_condition_owner():
     net,teacher,seq,registry=_case()
     base=net.cfg
     cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
-        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V5",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V6",
         material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
     net=model(cfg)
     registry["qualified:material_codec"].update(material_teacher_fields_v1(net,teacher,seq,"e"*64))

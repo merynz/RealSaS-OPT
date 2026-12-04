@@ -373,6 +373,7 @@ class MaterialDomainV1(nn.Module):
         self.record_codec=None
         self.record_pointer=None
         self.record_coupler=None
+        self.record_pose_bridge=None
         if record_policy is not None:
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
             self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
@@ -380,6 +381,8 @@ class MaterialDomainV1(nn.Module):
             self.record_pointer=MaterialOrientedPointerV1(width)
             from .material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
             self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
+            from .material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
+            self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads)
             from .material_record_flow_v1 import MaterialRecordFlowV1
             self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
                 articulation_width=self.latent,heads=heads,layers=layers,policy=record_policy,
@@ -448,19 +451,46 @@ class MaterialDomainV1(nn.Module):
             raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
         return self.record_coupler.decode(self.record_codec,latent,self.articulation_decode)
 
-    def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,predicted_a_xyz=None,
-            delta_a=None,max_faces):
-        """Research execution on the same native codec, no new mesh decoder.
+    def record_proposal_features_v1(self,state,proposal,iris):
+        """Initial A-space H/G read, before any inferred skin is available."""
+        if self.record_pose_bridge is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        from .material_record_condition_v1 import tensor_pin_v1
+        if proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0]):
+            raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        _,a=proposal.validate()
+        h=iris.query(state.scene_triplanes,a[None].to(state.local_features))["H"][0]
+        return self.record_pose_bridge.read_a(proposal,a,h)
 
-        A positions and proposal features must originate from the predicted
-        pose/feature bridge; this method does not yet qualify that bridge.
+    def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,
+            predicted_skin=None,predicted_pivots=None,parents=None,condition_memory=None,
+            delta_a=None,max_faces):
+        """Shared decoder + pose bridge before ADD. Predicted mechanics inputs
+        must come from free-running AXIS/MIRA; those owners are not yet wired.
+        No external A coordinate override on this owner.
         """
+        from dataclasses import replace
         from .material_record_edit_v1 import MaterialEditPlanV1,prepare_material_edit_v1
         if type(plan) is not MaterialEditPlanV1:
             raise ValueError("MATERIAL_EDIT_TYPED_INPUT_REQUIRED")
         opened,ah=self.decode_native_records_v1(latent)
+        a=None
+        if plan.add_records:
+            if any(x is None for x in (predicted_skin,predicted_pivots,parents,condition_memory)):
+                raise ValueError("MATERIAL_EDIT_ADD_PREDICTED_MECHANICS_REQUIRED")
+            realized=opened.realize()
+            matrices=self.record_pose_bridge.matrices(ah,condition_memory,predicted_pivots,parents)
+            a,h,_=self.record_pose_bridge.transport(proposal,realized.xyz,realized.features,predicted_skin,matrices)
+            valid=torch.arange(opened.count_logits.shape[1],device=h.device)[None]<realized.offsets.diff()[:,None]
+            # Feature transport modifies only the free-opened slots. Counts
+            # and original bind coordinates remain decoder outputs.
+            features=opened.features.clone()
+            features[valid]=h
+            opened=replace(opened,features=features)
+        elif any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory)):
+            raise ValueError("MATERIAL_EDIT_UNUSED_ADD_PAYLOAD")
         surface=prepare_material_edit_v1(proposal,proposal_features,plan,
-            opened=opened if plan.add_records else None,predicted_a_xyz=predicted_a_xyz,
+            opened=opened if plan.add_records else None,predicted_a_xyz=a,
             delta_a=delta_a,record_capacity=self.record_codec.policy.max_vertices,
             max_vertices=self.vertex_cap,max_faces=max_faces)
         return surface,ah

@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+"""Predicted canonical pose and sparse G transport on actor-local addresses.
+
+Local rotations are expressed in the common bind basis, not source DOF
+frames. This is an A-pose hypothesis, not a qualified physical control.
+No native target rig, vertex map, or source skin matrix is consumed here.
+"""
+from dataclasses import dataclass
+import torch
+from torch import Tensor, nn
+import torch.nn.functional as F
+from .material_record_condition_v1 import MaterialShapeProposalV1, G_WIDTH
+
+
+def _parents(parents, j):
+    if (type(parents) is not tuple or len(parents) != j or j < 1
+            or any(type(p) is not int or p < -1 or p >= i for i,p in enumerate(parents))):
+        raise ValueError('MATERIAL_POSE_PARENT_DOMAIN')
+
+
+def predicted_canonical_skin_matrices_v1(pivots: Tensor, parents: tuple[int,...],
+        rotation6d: Tensor, root_delta: Tensor) -> Tensor:
+    """Compose local rotations about predicted bind pivots, including forests."""
+    j=len(pivots)
+    _parents(parents,j)
+    if (pivots.shape!=(j,3) or rotation6d.shape!=(j,6) or root_delta.shape!=(j,3)
+            or any(t.device!=pivots.device or not t.is_floating_point()
+                   or not bool(torch.isfinite(t).all()) for t in (pivots,rotation6d,root_delta))):
+        raise ValueError('MATERIAL_POSE_JOINT_DOMAIN')
+    dtype=torch.float64 if pivots.dtype==torch.float64 else torch.float32
+    with torch.autocast(device_type=pivots.device.type,enabled=False):
+        x=pivots.to(dtype); a,b=rotation6d.to(dtype).split(3,-1)
+        if bool((a.norm(dim=-1)<1e-6).any()): raise ValueError('MATERIAL_POSE_ROTATION_DEGENERATE')
+        u=F.normalize(a,dim=-1); v=b-(u*b).sum(-1,keepdim=True)*u
+        if bool((v.norm(dim=-1)<1e-6).any()): raise ValueError('MATERIAL_POSE_ROTATION_DEGENERATE')
+        v=F.normalize(v,dim=-1); local=torch.stack((u,v,torch.cross(u,v,dim=-1)),-1)
+        rs=[]; ts=[]
+        for i,p in enumerate(parents):
+            if p==-1:
+                r=local[i]; posed=x[i]+root_delta[i].to(dtype)
+            else:
+                r=rs[p]@local[i]; posed=rs[p]@x[i]+ts[p]
+            rs.append(r);ts.append(posed-r@x[i])
+        upper=torch.cat((torch.stack(rs),torch.stack(ts)[...,None]),-1)
+        return torch.cat((upper,upper.new_tensor([0,0,0,1]).expand(j,1,4)),1)
+
+
+def _skin_domain(x,w,m):
+    if (x.ndim!=2 or x.shape[-1]!=3 or not len(x) or w.ndim!=2 or w.shape[0]!=len(x)
+            or m.shape!=(w.shape[1],4,4) or not w.shape[1]
+            or any(t.device!=x.device or not t.is_floating_point() or not bool(torch.isfinite(t).all()) for t in (x,w,m))
+            or bool((w<0).any()) or bool(((w.sum(-1)-1).abs()>1e-4).any())
+            or not torch.equal(m[:,3],m.new_tensor([0,0,0,1]).expand(len(m),4))):
+        raise ValueError('MATERIAL_POSE_SKIN_DOMAIN')
+
+
+def bind_to_canonical_v1(x:Tensor,w:Tensor,m:Tensor)->Tensor:
+    from .animation_ready_mesh import posed_lbs_from_joint_matrices
+    _skin_domain(x,w,m)
+    dtype=torch.float64 if x.dtype==torch.float64 else torch.float32
+    with torch.autocast(device_type=x.device.type,enabled=False):
+        return posed_lbs_from_joint_matrices(x.to(dtype)[None],w.to(dtype)[None],m.to(dtype)[None,None])[0,0]
+
+
+def canonical_to_bind_v1(a:Tensor,w:Tensor,m:Tensor,*,min_singular_value:float,chunk:int=2048)->Tensor:
+    """Inverse of the *blended affine*, not a blend of joint inverses."""
+    _skin_domain(a,w,m)
+    if (type(min_singular_value) not in (int,float) or not 0<min_singular_value<=1
+            or type(chunk) is not int or chunk<1):
+        raise ValueError('MATERIAL_POSE_INVERSE_POLICY')
+    out=[]
+    with torch.autocast(device_type=a.device.type,enabled=False):
+        for x,skin in zip(a.split(chunk),w.split(chunk)):
+            blend=torch.einsum('vj,jkc->vkc',skin.double(),m[:,:3].double())
+            linear=blend[:,:,:3]
+            if bool((torch.linalg.svdvals(linear.detach()).amin(-1)<min_singular_value).any()):
+                raise ValueError('MATERIAL_POSE_INVERSE_SINGULAR_HOLD')
+            value,info=torch.linalg.solve_ex(linear,(x.double()-blend[:,:,3])[...,None])
+            if bool((info!=0).any()) or not bool(torch.isfinite(value).all()):
+                raise ValueError('MATERIAL_POSE_INVERSE_SINGULAR_HOLD')
+            out.append(value.squeeze(-1))
+    return torch.cat(out).to(torch.float64 if a.dtype==torch.float64 else torch.float32)
+
+
+@dataclass(frozen=True)
+class SparseShapeReadV1:
+    features: Tensor
+    coverage: Tensor  # sum of interpolation weights with actual sparse support
+    grid_xyz: Tensor
+
+
+def sample_sparse_shape_v1(proposal:MaterialShapeProposalV1,a:Tensor,*,chunk:int=4096)->SparseShapeReadV1:
+    """Trilinear sample at explicit A->G coordinate transform.
+
+    Sparse holes and out-of-frame queries remain missing. Normalize only
+    observed support, return its mass separately. No nearest-cell fallback.
+    Floor/search addresses are discrete; weights are piecewise differentiable.
+    """
+    proposal.validate()
+    if (a.ndim!=2 or a.shape[-1]!=3 or not len(a) or a.device!=proposal.coords.device
+            or not a.is_floating_point() or not bool(torch.isfinite(a).all())
+            or type(chunk) is not int or chunk<1):
+        raise ValueError('MATERIAL_POSE_SPARSE_QUERY_DOMAIN')
+    r=proposal.grid_resolution
+    def key(c): return (c[...,0]*r+c[...,1])*r+c[...,2]
+    keys,order=key(proposal.coords).sort()
+    offsets=torch.cartesian_prod(*(torch.arange(2,device=a.device) for _ in range(3)))
+    fs=[]; ms=[]; gs=[]
+    with torch.autocast(device_type=a.device.type,enabled=False):
+        m=proposal.grid_to_a.double()
+        for x in a.split(chunk):
+            g=torch.linalg.solve(m[:3,:3],(x.double()-m[:3,3]).T).T
+            if not bool(torch.isfinite(g).all()): raise ValueError('MATERIAL_POSE_GRID_NONFINITE')
+            # Avoid integer overflow for extreme out-of-grid coordinates.
+            inside=((g>-1)&(g<r)).all(-1)
+            safe=torch.where(inside[:,None],g,torch.zeros_like(g))
+            base=safe.floor(); frac=safe-base
+            ids=base.long()[:,None]+offsets[None]
+            wanted=key(ids); ix=torch.searchsorted(keys,wanted.contiguous()).clamp_max(len(keys)-1)
+            valid=inside[:,None]&((ids>=0)&(ids<r)).all(-1)&(keys[ix]==wanted)
+            weight=torch.where(offsets[None].bool(),frac[:,None],1-frac[:,None]).prod(-1)*valid
+            mass=weight.sum(-1)
+            h=(proposal.features[order[ix]].double()*weight[...,None]).sum(1)
+            h=h/mass.clamp_min(torch.finfo(torch.float64).tiny)[:,None]
+            fs.append(h);ms.append(mass);gs.append(g)
+    dtype=torch.float64 if a.dtype==torch.float64 else torch.float32
+    return SparseShapeReadV1(torch.cat(fs).to(dtype),torch.cat(ms).to(dtype),torch.cat(gs))
+
+
+class MaterialCanonicalPoseBridgeV1(nn.Module):
+    """Predicted joint features read observation bank; sample G after LBS.
+
+    Parameters belong to the future edit/mechanics stage, not native or
+    stationary flow targets. No claim that random weights predict A-pose.
+    """
+    def __init__(self,width:int,heads:int):
+        super().__init__()
+        self.width=width
+        self.read=nn.MultiheadAttention(width,heads,batch_first=True)
+        self.pose=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,9))
+        with torch.no_grad():
+            self.pose[-1].weight.mul_(.01)
+            self.pose[-1].bias.copy_(torch.tensor([1.,0,0,0,1.,0,0,0,0]))
+        self.fuse=nn.Sequential(nn.Linear(width+G_WIDTH+4,width),nn.GELU(),nn.Linear(width,width))
+
+    def matrices(self,ah:Tensor,memory:Tensor,pivots:Tensor,parents:tuple[int,...])->Tensor:
+        if (ah.shape!=(1,len(pivots),self.width) or memory.ndim!=3 or memory.shape[0]!=1
+                or not memory.shape[1] or memory.shape[-1]!=self.width
+                or not bool(torch.isfinite(ah).all() and torch.isfinite(memory).all())):
+            raise ValueError('MATERIAL_POSE_CONTEXT_DOMAIN')
+        from .material_component_bank_v1 import axis_full_bank_attention_v1
+        y=self.pose(ah+axis_full_bank_attention_v1(self.read,ah,memory))[0]
+        return predicted_canonical_skin_matrices_v1(pivots,parents,y[:,:6],y[:,6:])
+
+    def read_a(self,proposal:MaterialShapeProposalV1,a:Tensor,h:Tensor):
+        if h.shape!=(len(a),self.width) or h.device!=a.device or not bool(torch.isfinite(h).all()):
+            raise ValueError('MATERIAL_POSE_FEATURE_DOMAIN')
+        read=sample_sparse_shape_v1(proposal,a)
+        fused=h+self.fuse(torch.cat((h,a.to(h),read.features.to(h),read.coverage[:,None].to(h)),-1))
+        return fused,read
+
+    def transport(self,proposal:MaterialShapeProposalV1,bind:Tensor,h:Tensor,w:Tensor,m:Tensor):
+        a=bind_to_canonical_v1(bind,w,m)
+        fused,read=self.read_a(proposal,a,h)
+        return a,fused,read

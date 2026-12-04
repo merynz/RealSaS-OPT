@@ -35,7 +35,7 @@ def _record_trial_binding_v1(model):
     if domain.record_codec is None:
         return {}
     policy=domain.record_codec.policy
-    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V5_OBSERVATION_PROPOSAL_FLOW",
+    return dict(material_record_policy="RECIPROCAL_NATIVE_RECORD_TRIAL_V6_PREDICTED_POSE_BRIDGE",
         record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
         record_max_vertices=policy.max_vertices,record_code_width=domain.record_codec.code_width)
 
@@ -876,7 +876,8 @@ def configure_material_stage_v1(model,stage):
         domain.flow.eval();domain.flow.requires_grad_(False)
         if domain.record_codec is not None:
             for m in (domain.encode_blocks,domain.decode_blocks,domain.surface_code,
-                      domain.surface_decode,domain.xyz_delta,domain.edge_head,domain.face_head):
+                      domain.surface_decode,domain.xyz_delta,domain.edge_head,domain.face_head,
+                      domain.record_pose_bridge):
                 m.eval();m.requires_grad_(False)
     elif stage==TOKEN_STAGE:
         model.axis.skin_embedding.requires_grad_(True)

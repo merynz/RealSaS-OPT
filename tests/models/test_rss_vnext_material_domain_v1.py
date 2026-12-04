@@ -1214,3 +1214,29 @@ def test_complete_carrier_detects_texel_in_sparse_H_sampling_nullspace():
     assert not torch.equal(flow.count(a.mean(1)),flow.count(b.mean(1)))
     with pytest.raises(ValueError,match="CONDITION_PLANE_DOMAIN"):
         flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=planes[:,:,:0])
+
+
+def test_trial_record_codec_uses_existing_native_surface_and_articulation_encoder():
+    from models.rss_vnext.material_domain_v1 import MaterialDomainV1
+    from models.rss_vnext.material_record_address_v1 import MaterialRecordPolicyV1
+    net,teacher,seq,registry=_case()
+    old=net.tessa.material_domain
+    domain=MaterialDomainV1(width=old.width,latent_width=old.latent-3,heads=4,
+        pool_tokens=4,layers=1,axis_width=old.axis_projection.out_features,
+        axis_surface_tokens=old.axis_pool_queries.shape[1],role_count=old.role_count,
+        vertex_cap=old.vertex_cap,joint_cap=old.joint_cap,
+        plane_channels=old.flow.condition_plane_channels,
+        record_policy=MaterialRecordPolicyV1((-1.,-1.,-1.),.5,4),record_code_width=24)
+    w=teacher.source_face_witness
+    z,a,t=domain.encode_native_records_v1(witness=w,skin=teacher.native_skin,
+        joint_xyz=torch.tensor([[0.,0.,0.],[0.,.5,0.]]),parents=torch.tensor([-1,0]),
+        role_ids=torch.full((2,),-1,dtype=torch.long),
+        frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]).repeat(2,1),dof=torch.zeros(2,9))
+    opened=domain.record_codec.open(z)
+    terms=domain.record_codec.native_loss(opened,w.vertices,t)
+    terms.update(domain.record_pointer.native_loss(opened.realize(t.counts),t,chunk=4))
+    (sum(terms.values())+a.square().mean()).backward()
+    assert domain.surface_in.weight.grad is not None
+    assert domain.articulation_code[-1].weight.grad is not None
+    assert domain.record_codec.encode_code.weight.grad is not None
+    assert domain.record_pointer.stop.weight.grad is not None

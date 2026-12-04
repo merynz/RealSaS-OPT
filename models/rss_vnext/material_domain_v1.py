@@ -320,7 +320,8 @@ class MaterialJointFlowV1(nn.Module):
 class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
-                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels):
+                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
+                 record_policy=None,record_code_width=None):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -355,6 +356,17 @@ class MaterialDomainV1(nn.Module):
         self.axis_relay=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_pool=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_projection=nn.Linear(width,axis_width)
+        # Explicit development configuration only. No active unified-model
+        # checkpoint or production dispatch selects records before migration.
+        if (record_policy is None)!=(record_code_width is None):
+            raise ValueError("MATERIAL_RECORD_EXPLICIT_TRIAL_CONFIG")
+        self.record_codec=None
+        self.record_pointer=None
+        if record_policy is not None:
+            from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
+            self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
+                                                   heads=heads,policy=record_policy)
+            self.record_pointer=MaterialOrientedPointerV1(width)
         self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
             slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
             plane_channels=plane_channels)
@@ -368,6 +380,28 @@ class MaterialDomainV1(nn.Module):
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
                       appearance=None)->MaterialLatentsV1:
+        v,joint_xyz,s,a=self._encode_native_features(witness=witness,skin=skin,
+            joint_xyz=joint_xyz,parents=parents,role_ids=role_ids,frames=frames,dof=dof,
+            appearance=appearance)
+        return MaterialLatentsV1(torch.cat((v[None],self.surface_code(s)),dim=-1),
+                                torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
+
+    def encode_native_records_v1(self,*,witness,**kwargs):
+        """Same native encoder, trial record bottleneck; targets are separate.
+        
+        Not selected by unified trainer/flow yet. No independent product route.
+        """
+        if self.record_codec is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        _,joint_xyz,s,a=self._encode_native_features(witness=witness,**kwargs)
+        targets=self.native_record_targets_v1(witness,policy=self.record_codec.policy)
+        z=self.record_codec.encode(witness.vertices.detach(),s[0],targets)
+        articulation=torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1)
+        return z,articulation,targets
+
+    def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
+                      parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
+                      appearance=None):
         v=witness.vertices.detach()
         native_skin=skin.detach()
         f=witness.faces
@@ -418,8 +452,7 @@ class MaterialDomainV1(nn.Module):
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         for block in self.encode_blocks:
             s,a=block(s,a)
-        return MaterialLatentsV1(torch.cat((v[None],self.surface_code(s)),dim=-1),
-                                torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
+        return v,joint_xyz,s,a
 
     def decode(self,z:MaterialLatentsV1)->MaterialDecodeV1:
         s,a=z.surface,z.articulation

@@ -1,0 +1,241 @@
+"""One actor-local Factory execution path for the current V8 consumers.
+
+Prepare produces candidates only, using externally evaluated posed vertices.
+Binding consumes independently admitted receipts; neither function writes a
+registry, starts an optimizer, or invokes a generated image as source truth.
+Stage A/B can be bound independently of optional mechanics channels.
+"""
+from __future__ import annotations
+from dataclasses import fields
+from collections.abc import Mapping
+import torch
+
+from .native_reference_role_program_v1 import compile_reviewed_reference_pose_v1
+from .native_reference_geometry_candidate_v1 import build_native_reference_geometry_candidate_v1
+from .native_reference_render_geometry_v1 import build_reference_render_geometry_candidate_v1
+from .native_mechanical_teacher_binding_v1 import bind_reviewed_native_mechanics_v1
+from models.rss_vnext.native_canonical_axis_v1 import NativeCanonicalAXISPayloadV1
+from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+
+SCHEMA = "BUSTED.NativeFactoryActorCandidate.v1"
+
+
+def _sha(x):
+    return type(x) is str and len(x)==64 and all(c in "0123456789abcdef" for c in x)
+
+
+def _matches(row, expected, reason):
+    if not isinstance(row, Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+        raise ValueError(reason)
+
+
+@torch.no_grad()
+def derive_factory_canonical_axis_v1(*, canonical, canonical_axis, teacher, sequence, axis_config):
+    """F11 uses the existing coordinate owner, not an independently rounded rig."""
+    if (not isinstance(canonical_axis,NativeCanonicalAXISPayloadV1)
+            or canonical.native_joint_order_sha256!=teacher.native_skin_joint_order_sha256):
+        raise ValueError("FACTORY_ACTOR_CANONICAL_AXIS_ADDRESS")
+    xyz,joints,frames=canonical.evaluate(teacher.source_face_witness,teacher.native_skin)
+    canonical_axis.adapter.require_support(xyz)
+    return canonical_axis._derive(sequence,axis_config,joints,frames)
+
+
+@torch.no_grad()
+def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
+        scene, role_review, mechanical_review, independent_reference_world,
+        independent_reference_xyz, reference_world_node_ids, inverse_bind, inverse_bind_node_ids,
+        canonical_axis, render_inputs=None):
+    """F01/F07 -> F08/F09 -> F11 -> optional F05 job, on the same actor.
+
+    The independent evaluator supplies reference vertices and palette worlds.
+    This entry does not run Blender or infer unknown review decisions.
+    The optional render_inputs are the native corner/material arrays and
+    reviewed membership/camera policy accepted by the existing F05 producer.
+    """
+    if not _sha(manifest):
+        raise ValueError("FACTORY_ACTOR_MANIFEST")
+    witness=teacher.source_face_witness
+    asset=witness.source_asset_sha256
+    if (scene.get("source_asset_sha256")!=asset
+            or tuple(scene.get("palette_node_ids",()))!=tuple(mechanical_review["source_palette"])
+            or tuple(role_review["role_nodes"])!=tuple(mechanical_review["role_nodes"])
+            or tuple(reference_world_node_ids)!=tuple(mechanical_review["axis_nodes"])
+            or tuple(inverse_bind_node_ids)!=tuple(reference_world_node_ids)):
+        raise ValueError("FACTORY_ACTOR_SOURCE_ADDRESS_DRIFT")
+    # F08 verifies the exact palette permutation and independent native CSR.
+    mechanics=bind_reviewed_native_mechanics_v1(teacher=teacher,sequence=sequence,
+        axis_config=axis_config,manifest=manifest,**mechanical_review)
+    teacher=mechanics["teacher"]
+    # The scene graph is unchanged; select the *explicitly checked* AXIS
+    # palette order for the following LBS program. Source order remains
+    # recorded by the F08 review and is never silently assumed.
+    axis_scene=dict(scene,palette_node_ids=list(reference_world_node_ids))
+    pose=compile_reviewed_reference_pose_v1(scene=axis_scene,**role_review)
+    canonical,pose_report=build_native_reference_geometry_candidate_v1(
+        scene_program_inputs=pose["scene_program_inputs"],frame=pose["frame"],
+        witness=witness,native_skin=teacher.native_skin,inverse_bind=inverse_bind,
+        native_skin_node_ids=list(reference_world_node_ids),
+        native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
+        independent_reference_world=independent_reference_world,
+        independent_reference_xyz=independent_reference_xyz)
+    derived=derive_factory_canonical_axis_v1(canonical=canonical,canonical_axis=canonical_axis,
+        teacher=teacher,sequence=sequence,axis_config=axis_config)
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    render=None
+    if render_inputs is not None:
+        render=build_reference_render_geometry_candidate_v1(
+            geometry=canonical,witness=witness,skin=teacher.native_skin,**render_inputs)
+    identity=dict(schema=SCHEMA,dataset_manifest_sha256=manifest,
+        source_asset_sha256=asset,source_qualification_key=teacher.source_qualification_key,
+        source_witness_sha256=witness.receipt_sha256(),
+        mechanical_review_sha256=mechanics["review_sha256"],
+        axis_node_order_sha256=digest_json(list(reference_world_node_ids)),
+        reference_program_sha256=canonical.reference_program_sha256,
+        canonical_axis_sequence_sha256=axis_teacher_sequence_sha256_v6(derived),
+        canonical_geometry_fields=canonical.receipt_fields(witness,teacher.native_skin,
+            manifest=manifest,source_key=teacher.source_qualification_key),
+        canonical_axis_fields=canonical_axis.receipt_fields(sequence,axis_config,canonical,
+            witness,teacher.native_skin,manifest=manifest,source_key=teacher.source_qualification_key),
+        semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
+        auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
+        render_plan_sha256=None if render is None else render[0]["base_sha256"])
+    # receipt_fields may include qualification-required fields; they describe
+    # what an external authority must verify, not assertions by this writer.
+    return dict(identity=identity,candidate_sha256=digest_json(identity),
+        teacher=teacher,sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
+        auxiliary_joint_owner_fields=mechanics["auxiliary_joint_owner_fields"],
+        semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
+        auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
+        pose=pose,mechanics=mechanics,render=render,teacher_admission=False)
+
+
+def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
+    """Produce kwargs for native_material_objective_v1, without training.
+
+    The external material row must bind the joined candidate, in addition
+    to the existing independently admitted per-channel model receipts.
+    """
+    from models.rss_vnext.native_material_training_v1 import _admit
+    from models.rss_vnext.native_material_appearance_v1 import admit_native_material_appearance_v1
+    from models.rss_vnext.native_indexed_semantic_part_v1 import SEMANTIC_ADMISSION
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6,source_surface_tensor_sha256
+    ident=candidate["identity"]
+    if (ident.get("schema")!=SCHEMA or ident.get("dataset_manifest_sha256")!=manifest
+            or candidate.get("candidate_sha256")!=digest_json(ident)
+            or candidate.get("teacher_admission") is not False):
+        raise ValueError("FACTORY_ACTOR_CANDIDATE_IDENTITY")
+    teacher=candidate["teacher"];sequence=candidate["sequence"]
+    canonical=candidate["canonical"];axis=candidate["canonical_axis"]
+    witness=teacher.source_face_witness;skin=teacher.native_skin;key=teacher.source_qualification_key
+    authority=dict(manifest=manifest,source_key=key,registry=registry)
+    _matches(ident,dict(source_asset_sha256=witness.source_asset_sha256,
+        source_qualification_key=key,source_witness_sha256=witness.receipt_sha256(),
+        reference_program_sha256=canonical.reference_program_sha256,
+        semantic_receipt_candidate_fields=candidate["semantic_receipt_candidate_fields"],
+        auxiliary_receipt_candidate_fields=candidate["auxiliary_receipt_candidate_fields"],
+        canonical_geometry_fields=canonical.receipt_fields(witness,skin,manifest=manifest,source_key=key),
+        canonical_axis_fields=axis.receipt_fields(sequence,model.axis.config,canonical,witness,skin,
+            manifest=manifest,source_key=key)), "FACTORY_ACTOR_NATIVE_IDENTITY_DRIFT")
+    _matches(registry.get(key+":material_codec"),dict(
+        factory_actor_candidate_sha256=candidate["candidate_sha256"],
+        factory_mechanical_review_sha256=ident["mechanical_review_sha256"],
+        factory_axis_node_order_sha256=ident["axis_node_order_sha256"]),
+        "FACTORY_ACTOR_EXTERNAL_JOIN_NOT_ADMITTED")
+    row,*_=_admit(model,teacher,sequence,manifest,registry)
+    canonical.admit(witness,skin,**authority)
+    derived=axis.admit(sequence,model.axis.config,canonical,witness,skin,**authority)
+    if axis_teacher_sequence_sha256_v6(derived)!=ident["canonical_axis_sequence_sha256"]:
+        raise ValueError("FACTORY_ACTOR_CANONICAL_AXIS_DRIFT")
+    admit_native_material_appearance_v1(teacher,manifest,registry)
+    semantic=candidate["semantic_receipt_candidate_fields"]
+    if semantic is not None:
+        _matches(semantic,dict(native_vertex_labels_sha256=tensor_sha256_v1(teacher.native_humanoid_labels),
+            native_vertex_mask_sha256=tensor_sha256_v1(teacher.native_humanoid_mask)),
+            "FACTORY_ACTOR_SEMANTIC_BYTES_DRIFT")
+        _matches(registry.get(key+":native_semantic"),dict(semantic,admission_status=SEMANTIC_ADMISSION),
+            "FACTORY_ACTOR_SEMANTICS_NOT_ADMITTED")
+    elif teacher.native_humanoid_labels is not None or teacher.native_humanoid_mask is not None:
+        raise ValueError("FACTORY_ACTOR_UNBOUND_SEMANTICS")
+    aux=candidate["auxiliary_joint_owner_fields"]
+    if (aux is None)!=(candidate["auxiliary_receipt_candidate_fields"] is None):
+        raise ValueError("FACTORY_ACTOR_AUX_PRESENCE_DRIFT")
+    if aux is not None:
+        labels,mask,receipt_key=aux
+        receipt=candidate["auxiliary_receipt_candidate_fields"]
+        _matches(receipt,dict(native_joint_labels_sha256=source_surface_tensor_sha256(labels),
+            native_joint_mask_sha256=source_surface_tensor_sha256(mask)),
+            "FACTORY_ACTOR_AUX_BYTES_DRIFT")
+        if any(row.get(k) is not True for k in ("body_roles_qualified",
+                "mechanical_part_graph_qualified","structural_chains_qualified")):
+            raise ValueError("FACTORY_ACTOR_AUX_PREREQUISITES_HOLD")
+        _matches(registry.get(receipt_key),dict(receipt,
+            admission_status="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS",
+            mechanical_part_graph_qualified=True),"FACTORY_ACTOR_AUX_NOT_ADMITTED")
+    return dict(teacher=teacher,sequence=sequence,manifest=manifest,registry=registry,
+        canonical=canonical,canonical_axis=axis,auxiliary_joint_owner_fields=aux)
+
+
+def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
+        reference_program_sha256,stage_a=None,stage_b=(),render_plan=None):
+    """Bind existing A and B batches independently; no missing slot fabricated.
+
+    When both are supplied, their independently audited source/canonical
+    identities must match. The optional actual F05 plan pins each B job.
+    """
+    from models.rss_vnext.realsas_single_reference_stage_a_v1 import SingleReferenceSourceBatchV1
+    from models.rss_vnext.realsas_stageab_source_court_v2 import (
+        SINGLE_A,qualify_stageab_training_source_v2,
+    )
+    from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBBatchV1
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import qualify_native_stage_b_bank_v1
+    if not all(_sha(x) for x in (manifest,source_asset_sha256,reference_program_sha256)):
+        raise ValueError("FACTORY_ACTOR_RENDER_IDENTITY")
+    expected=dict(dataset_manifest_sha256=manifest,source_asset_sha256=source_asset_sha256,
+                  canonical_pose_program_sha256=reference_program_sha256,split="TRAIN")
+    shared=None
+    def row_join(row):
+        nonlocal shared
+        _matches(row,expected,"FACTORY_ACTOR_RENDER_SOURCE_DRIFT")
+        pin={k:row.get(k) for k in ("native_source_receipt_sha256","native_rig_binding_sha256",
+                                   "canonical_state_sha256","canonical_pose_state_sha256")}
+        if not all(_sha(v) for v in pin.values()) or (shared is not None and pin!=shared):
+            raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
+        shared=pin
+    if stage_a is not None:
+        if type(stage_a) is not SingleReferenceSourceBatchV1:
+            raise ValueError("FACTORY_ACTOR_STAGE_A_TYPE")
+        qualify_stageab_training_source_v2(stage=SINGLE_A,batch=stage_a,
+            dataset_manifest_sha256=manifest,trusted_source_registry=registry)
+        row_join(registry[stage_a.source_render_qualification_key])
+    levels={};seen_keys=set()
+    for batch in stage_b:
+        if type(batch) is not NativeStageBBatchV1 or batch.key in seen_keys:
+            raise ValueError("FACTORY_ACTOR_STAGE_B_TYPE_OR_DUPLICATE")
+        seen_keys.add(batch.key)
+        qualify_native_stage_b_bank_v1(registry=registry,key=batch.key,
+            **{f.name:getattr(batch,f.name) for f in fields(batch) if f.name!="key"})
+        row=registry[batch.key];row_join(row)
+        if render_plan is not None:
+            base=render_plan["base"]
+            _matches(base,dict(source_asset_sha256=source_asset_sha256,
+                reference_program_sha256=reference_program_sha256),"FACTORY_ACTOR_RENDER_PLAN_SOURCE_DRIFT")
+            if digest_json(base)!=render_plan["base_sha256"]:
+                raise ValueError("FACTORY_ACTOR_RENDER_PLAN_DIGEST_DRIFT")
+            job=render_plan["jobs"][row["semantic_level"]]
+            _matches(job,dict(status="RENDER_CANDIDATE",level=row["semantic_level"],
+                base_sha256=render_plan["base_sha256"]),"FACTORY_ACTOR_RENDER_JOB_HOLD")
+            if digest_json({k:v for k,v in job.items() if k!="recipe_sha256"})!=job["recipe_sha256"]:
+                raise ValueError("FACTORY_ACTOR_RENDER_JOB_DIGEST_DRIFT")
+            if tuple(row["canonical_crop_hw"])!=(base["height"],base["width"]):
+                raise ValueError("FACTORY_ACTOR_RENDER_JOB_RESOLUTION_DRIFT")
+            _matches(row,dict(factory_base_render_recipe_sha256=render_plan["base_sha256"],
+                source_layer_render_recipe_sha256=job["recipe_sha256"],
+                source_selected_faces_sha256=job["selected_faces_sha256"],
+                factory_native_face_selection=base["selection"]),"FACTORY_ACTOR_RENDER_JOB_DRIFT")
+        level=row["semantic_level"]
+        if level in levels:
+            raise ValueError("FACTORY_ACTOR_DUPLICATE_RENDER_LEVEL")
+        levels[level]=batch
+    return dict(stage_a=stage_a,stage_b_by_level=levels,canonical_identity=shared,
+                teacher_registry_written=False,optimizer_started=False)

@@ -36,8 +36,11 @@ def test_exact_gradient_states_and_no_mutation():
 
 
 def test_actual_unified_v8_native_objective_gradient_reachability():
-    old,teacher,sequence,registry=_case()
+    old,teacher,sequence,registry=_case(auxiliary=True)
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V8,KINDS_V8,TAXONOMY_V8_SHA256
     net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        humanoid_auxiliary_class_labels=LABELS_V8,humanoid_auxiliary_class_kinds=KINDS_V8,
+        humanoid_auxiliary_taxonomy_sha256=TAXONOMY_V8_SHA256,
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
         material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24))
     w=teacher.source_face_witness
@@ -55,8 +58,23 @@ def test_actual_unified_v8_native_objective_gradient_reachability():
     registry["qualified:native_canonical_axis"]=a.receipt_fields(sequence,net.axis.config,g,w,teacher.native_skin,**kw)
     registry["qualified:material_codec"].update(material_teacher_fields_v1(net,teacher,sequence,"e"*64))
     configure_material_stage_v1(net,NATIVE_STAGE)
-    r=net.native_material_objective_v1(teacher=teacher,sequence=sequence,
-        manifest="e"*64,registry=registry,canonical=g,canonical_axis=a,negative_budget=64)
+    from tools.truth_foundry.native_mechanical_teacher_binding_v1 import build_reviewed_joint_function_targets_v1
+    fn=build_reviewed_joint_function_targets_v1(teacher=teacher,sequence=sequence,axis_nodes=[10,20],
+        review_rows=[(10,"twist",True,"AUTHORED_AXIAL_ROTATION_DISTRIBUTION","a"*64),
+                     (10,"correction",True,"AUTHORED_POSE_DEPENDENT_CORRECTION","b"*64)],
+        manifest="e"*64)
+    registry["qualified:native_joint_functions"]=fn.receipt_fields(teacher,sequence,manifest="e"*64)
+    from tools.truth_foundry.native_factory_conditional_v8 import bind_conditional_native_v8
+    kw,channels=bind_conditional_native_v8(model=net,base=dict(teacher=teacher,sequence=sequence,
+        manifest="e"*64,registry=registry,canonical=g,canonical_axis=a),
+        channels={"joint_function_targets":fn})
+    assert channels["expected_terms"]["joint_function_targets"]==["joint_function"]
+    r=net.native_material_objective_v1(**kw,negative_budget=64)
+    assert "native_semantic" not in r["terms"] and "joint_function" in r["terms"]
+    grads=torch.autograd.grad(r["terms"]["joint_function"],
+        (net.humanoid_auxiliary_joint_owner.function_head[-1].weight,
+         net.axis.scene_cross_attention.in_proj_weight),retain_graph=True)
+    assert all(bool(torch.isfinite(q).all()) and q.norm()>0 for q in grads)
     weights=NativeMaterialWeightsV1()
     report=audit(named_parameters=net.named_parameters(),
         loss_terms={k:(v,getattr(weights,k)) for k,v in r["terms"].items()},

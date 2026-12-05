@@ -884,9 +884,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             hidden_width=cfg.relation_width,
         )
         self.mira = RSSvNextSkinCoupler(cfg)
+        from .busted_humanoid_taxonomy_v2 import uses_factorized_joint_functions_v8
         self.humanoid_auxiliary_joint_owner = (
             HumanoidAuxiliaryJointOwnerHeadV1(
                 joint_width=cfg.control_hidden_dim,category_width=h,
+                function_enabled=uses_factorized_joint_functions_v8(cfg),
                 auxiliary_category_mask=tuple(
                     kind=="AUXILIARY"
                     for kind in cfg.humanoid_auxiliary_class_kinds

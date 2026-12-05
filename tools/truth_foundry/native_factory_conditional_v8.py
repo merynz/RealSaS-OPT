@@ -19,9 +19,10 @@ from models.rss_vnext.material_slr_v1 import NativeMaterialSLRTargetsV1
 from models.rss_vnext.material_slr_subset_v1 import NativeSLRSubsetV1
 from models.rss_vnext.material_control_relation_v1 import NativeControlRelationTargetsV1
 from models.rss_vnext.material_indexed_socket_v1 import NativeIndexedSocketTargetsV1,NativeIndexedOpenPinTargetsV1
+from models.rss_vnext.humanoid_auxiliary_joint_owner_v1 import NativeJointFunctionTargetsV1
 
 CHANNELS=("native_authored_pose","native_material_appearance","slr_targets","slr_subset",
-          "control_relation_targets","indexed_socket_targets","indexed_open_pin_targets")
+          "control_relation_targets","indexed_socket_targets","indexed_open_pin_targets","joint_function_targets")
 
 
 def _sha(s):
@@ -204,6 +205,20 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
         teacher=replace(teacher,**{name:value})
     out["teacher"]=teacher
     admit_native_material_appearance_v1(teacher,manifest,registry)
+    functions=channels.get("joint_function_targets",out.get("joint_function_targets"))
+    embedded=out.get("joint_function_targets")
+    if embedded is not None and (functions is None or type(functions) is not NativeJointFunctionTargetsV1
+        or functions.receipt_fields(teacher,sequence,manifest=manifest)!=embedded.receipt_fields(teacher,sequence,manifest=manifest)):
+        raise ValueError("FACTORY_CONDITIONAL_JOINT_FUNCTION_EMBEDDED_DRIFT")
+    if functions is not None:
+        head=getattr(model,"humanoid_auxiliary_joint_owner",None)
+        if (type(functions) is not NativeJointFunctionTargetsV1 or
+            getattr(head,"function_head",None) is None):
+            raise ValueError("FACTORY_CONDITIONAL_JOINT_FUNCTION_POLICY")
+        functions.admit(teacher,sequence,manifest=manifest,registry=registry)
+        record("joint_function_targets",":native_joint_functions",
+               functions.receipt_fields(teacher,sequence,manifest=manifest))
+        out["joint_function_targets"]=functions;terms["joint_function_targets"]=("joint_function",)
     slr=channels.get("slr_targets");subset=channels.get("slr_subset")
     if (slr is not None or subset is not None) and model.cfg.material_slr_policy=="E0_GEOMETRY":
         raise ValueError("FACTORY_CONDITIONAL_SLR_POLICY_HOLD")

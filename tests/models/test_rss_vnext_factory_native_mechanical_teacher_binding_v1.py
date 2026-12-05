@@ -84,6 +84,27 @@ def test_existing_native_teacher_and_auxiliary_tuple_binding():
     assert mask.sum()==4 and result["declared_part_ids"].tolist()==[-1,0,0,1,1]
     assert result["teacher"].native_skin is skin and teacher.native_humanoid_labels is None
     assert result["teacher_admission"] is False
+    # Independently reviewed AUX joint identity remains usable without a
+    # source vertex category mask; predicted-only geometry context is intact.
+    independent=bind_reviewed_native_mechanics_v1(**{**kw,"vertex_labels":None,"vertex_mask":None})
+    assert independent["semantic_receipt_candidate_fields"] is None
+    assert independent["auxiliary_joint_owner_fields"][1].sum()==4
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V8
+    reviewed=bind_reviewed_native_mechanics_v1(**{**kw,"taxonomy_labels":LABELS_V8,
+        "joint_function_review":[(10,"twist",True,"AUTHORED_AXIAL_ROTATION_DISTRIBUTION","a"*64),
+                                 (10,"correction",True,"AUTHORED_POSE_DEPENDENT_CORRECTION","b"*64),
+                                 (30,"muscle",False,"REVIEWED_COMPLETE_PREDICATE_ABSENCE","c"*64)]})
+    functions=reviewed["joint_function_targets"]
+    assert functions.known.sum()==3 and functions.present.sum()==2
+    assert functions.present[0,0].tolist()==[True,True,False]
+    fields=functions.receipt_fields(reviewed["teacher"],seq,manifest="d"*64)
+    assert functions.admit(reviewed["teacher"],seq,manifest="d"*64,
+        registry={"test:native_joint_functions":fields}) is functions
+    with pytest.raises(ValueError,match="SOURCE_RECEIPT_HOLD"):
+        functions.admit(reviewed["teacher"],seq,manifest="d"*64,registry={})
+    with pytest.raises(ValueError,match="AUTHORED_EVIDENCE_REQUIRED"):
+        bind_reviewed_native_mechanics_v1(**{**kw,"taxonomy_labels":LABELS_V8,
+            "joint_function_review":[(20,"twist",True,"SOURCE_NAME_HINT","a"*64)]})
     assert "admission_status" not in result["auxiliary_receipt_candidate_fields"]
     with pytest.raises(ValueError,match="AUX_OWNERSHIP_HOLD"):
         bind_reviewed_native_mechanics_v1(**{**kw,"auxiliary_review":[(10,"wing",0,"shared host")]})

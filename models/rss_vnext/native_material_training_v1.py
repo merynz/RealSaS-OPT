@@ -47,6 +47,10 @@ def _record_trial_binding_v1(model):
               "material_slr_policy":getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION"),
               "material_control_relation_policy":"LEARNED_CONTROL_BIND_DELTA_REFERENCE_RELATIVE_ROTATION_V1"}
              if policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else {})
+    if binding and getattr(getattr(model,"humanoid_auxiliary_joint_owner",None),"function_head",None) is not None:
+        from .humanoid_auxiliary_joint_owner_v1 import JOINT_FUNCTION_SCHEMA_V1
+        binding.update(native_joint_function_policy=JOINT_FUNCTION_SCHEMA_V1,
+                       native_morphology_taxonomy_sha256=model.cfg.humanoid_auxiliary_taxonomy_sha256)
     return dict(**binding,material_record_policy=("RECIPROCAL_CANONICAL_NATIVE_V8"
         if binding else "RECIPROCAL_NATIVE_RECORD_TRIAL_V7_EDIT_POLICY"),
         record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
@@ -235,7 +239,6 @@ def _material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
         or row.get("body_roles_qualified") is not True
         or row.get("mechanical_part_graph_qualified") is not True
         or row.get("structural_chains_qualified") is not True
-        or teacher.native_humanoid_labels is None or teacher.native_humanoid_mask is None
         or not model.cfg.humanoid_body_template_parents
         or model.humanoid_auxiliary_joint_owner is None):
         raise ValueError("MATERIAL_AUXILIARY_SOURCE_GRAPH_REQUIRED")
@@ -471,6 +474,7 @@ class NativeMaterialWeightsV1:
     body_alignment:float=1.
     aux_joint_owner:float=1.
     aux_part_category:float=1.
+    joint_function:float=1.
     component_part_attention:float=1.
     part_surface_support:float=1.
     incidence_relation:float=1.
@@ -515,7 +519,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
-        indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None):
+        indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None,
+        joint_function_targets=None):
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -645,6 +650,16 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     if auxiliary_joint_owner_fields is not None:
         terms.update(_material_auxiliary_losses(model,teacher,source_sequence,manifest,registry,row,
             semantic_context,control,auxiliary_joint_owner_fields))
+    if joint_function_targets is not None:
+        from .humanoid_auxiliary_joint_owner_v1 import NativeJointFunctionTargetsV1,masked_joint_function_loss_v1
+        head=model.humanoid_auxiliary_joint_owner
+        if (canonical is None or head is None or head.function_head is None
+            or type(joint_function_targets) is not NativeJointFunctionTargetsV1):
+            raise ValueError("MATERIAL_JOINT_FUNCTION_POLICY_HOLD")
+        joint_function_targets.admit(teacher,source_sequence,manifest=manifest,registry=registry)
+        pred=_material_auxiliary_ownership(model,control,sequence,semantic_context)
+        terms["joint_function"]=masked_joint_function_loss_v1(
+            pred.function_logits,joint_function_targets.present,joint_function_targets.known)
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
     # separately; never report teacher-forced skin as generated topology.

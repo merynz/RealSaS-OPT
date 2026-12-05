@@ -42,6 +42,22 @@ LABELS_V2 = BODY_V2 + AUX_V2
 KINDS_V2 = ("BODY",) * len(BODY_V2) + ("AUXILIARY",) * len(AUX_V2)
 UNKNOWN_V2 = len(LABELS_V2)
 
+# Preserve the original 22 positive ordinals; UNKNOWN is always the final
+# output of its own checkpoint. V8 can express the TailorRig garment
+# subregions and facial auxiliary structure, without equating anatomical
+# head membership with an expression control.
+AUX_V8 = AUX_V2 + ("sleeve", "collar", "face")
+LABELS_V8 = BODY_V2 + AUX_V8
+KINDS_V8 = ("BODY",) * len(BODY_V2) + ("AUXILIARY",) * len(AUX_V8)
+TAXONOMY_V8_SHA256 = humanoid_taxonomy_sha256_v1(LABELS_V8, KINDS_V8)
+
+def uses_factorized_joint_functions_v8(cfg):
+    return (cfg.material_domain_policy == "ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            and cfg.humanoid_auxiliary_class_labels == LABELS_V8
+            and cfg.humanoid_auxiliary_class_kinds == KINDS_V8
+            and cfg.humanoid_auxiliary_taxonomy_sha256 == TAXONOMY_V8_SHA256)
+
+
 # These are *admissible* SLR roles, not supervision. A helmet horn may be
 # equipment while a natural horn may be anatomy. Never force the mapping
 # into a neural hard mask without source/appearance qualification.
@@ -132,15 +148,17 @@ def make_broad_humanoid_config_v2(
     if not isinstance(base, RSSvNextConfig):
         raise TypeError("BUSTED_HUMANOID_V2_CONFIG_BASE_INVALID")
     receipt = validate_broad_humanoid_v2()
+    v8=base.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+    labels,kinds=(LABELS_V8,KINDS_V8) if v8 else (LABELS_V2,KINDS_V2)
     cfg = replace(
         base,
         semantic_role_names=SLR_ROLES_V2,
         semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V2,
         semantic_evidence_channels=4,
         component_signed_field_enabled=True,
-        humanoid_auxiliary_class_labels=LABELS_V2,
-        humanoid_auxiliary_class_kinds=KINDS_V2,
-        humanoid_auxiliary_taxonomy_sha256=receipt.mechanical_taxonomy_sha256,
+        humanoid_auxiliary_class_labels=labels,
+        humanoid_auxiliary_class_kinds=kinds,
+        humanoid_auxiliary_taxonomy_sha256=humanoid_taxonomy_sha256_v1(labels,kinds),
         humanoid_body_template_joint_names=ROLE_NAMES_V2,
         humanoid_body_template_parents=ROLE_PARENTS_V2,
         humanoid_body_template_reference_xyz=ROLE_REST_XYZ_V2,
@@ -166,6 +184,7 @@ __all__ = [
     "SCHEMA", "SLR_ROLES_V2", "SURFACE_ROLE_SCHEMA_V2",
     "BODY_V2", "AUX_V2", "LABELS_V2", "KINDS_V2", "UNKNOWN_V2",
     "AUX_TO_SLR_CANDIDATES_V2", "ROLE_NAMES_V2", "ROLE_PARENTS_V2",
+    "AUX_V8", "LABELS_V8", "KINDS_V8", "TAXONOMY_V8_SHA256", "uses_factorized_joint_functions_v8",
     "ROLE_REST_XYZ_V2", "BroadHumanoidTaxonomyReceiptV2",
     "validate_broad_humanoid_v2", "make_broad_humanoid_config_v2",
 ]

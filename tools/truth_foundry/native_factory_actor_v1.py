@@ -103,11 +103,16 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         render_plan_sha256=None if render is None else render[0]["base_sha256"])
+    functions=mechanics.get("joint_function_targets")
+    if functions is not None:
+        identity["joint_function_receipt_candidate_fields"]=functions.receipt_fields(
+            teacher,sequence,manifest=manifest)
     # receipt_fields may include qualification-required fields; they describe
     # what an external authority must verify, not assertions by this writer.
     return dict(identity=identity,candidate_sha256=digest_json(identity),
         teacher=teacher,sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
         auxiliary_joint_owner_fields=mechanics["auxiliary_joint_owner_fields"],
+        joint_function_targets=functions,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         pose=pose,mechanics=mechanics,render=render,teacher_admission=False)
@@ -193,8 +198,19 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
         _matches(registry.get(receipt_key),dict(receipt,
             admission_status="QUALIFIED_SOURCE_NATIVE_AUX_JOINT_ADDRESS",
             mechanical_part_graph_qualified=True),"FACTORY_ACTOR_AUX_NOT_ADMITTED")
-    return dict(teacher=teacher,sequence=sequence,manifest=manifest,registry=registry,
+    functions=candidate.get("joint_function_targets")
+    if (functions is None)!=("joint_function_receipt_candidate_fields" not in ident):
+        raise ValueError("FACTORY_ACTOR_JOINT_FUNCTION_PRESENCE_DRIFT")
+    out=dict(teacher=teacher,sequence=sequence,manifest=manifest,registry=registry,
         canonical=canonical,canonical_axis=axis,auxiliary_joint_owner_fields=aux)
+    if functions is not None:
+        from models.rss_vnext.humanoid_auxiliary_joint_owner_v1 import NativeJointFunctionTargetsV1
+        if (type(functions) is not NativeJointFunctionTargetsV1 or
+            functions.receipt_fields(teacher,sequence,manifest=manifest)!=ident["joint_function_receipt_candidate_fields"]):
+            raise ValueError("FACTORY_ACTOR_JOINT_FUNCTION_BYTES_DRIFT")
+        functions.admit(teacher,sequence,manifest=manifest,registry=registry)
+        out["joint_function_targets"]=functions
+    return out
 
 
 def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,

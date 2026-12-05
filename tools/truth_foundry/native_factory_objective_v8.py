@@ -64,7 +64,10 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             raise ValueError("FACTORY_OBJECTIVE_UNUSED_NATIVE_CHANNELS")
         # Appearance contributes to the frozen native codec/FSQ identity.
         # Preserve the SAME measured teacher through all later stages.
-        parent_base,parent_teacher_channels=bind_conditional_native_v8(model=model,base=base,channels=channels)
+        # Function labels are native loss-only and must not enter frozen
+        # token/flow/observation/edit inputs or their objective channel set.
+        parent_base,parent_teacher_channels=bind_conditional_native_v8(model=model,
+            base={k:v for k,v in base.items() if k!="joint_function_targets"},channels=channels)
         kw={k:v for k,v in parent_base.items() if k!="auxiliary_joint_owner_fields"}
         if stage==TOKEN_STAGE:
             if inputs:raise ValueError("FACTORY_OBJECTIVE_TOKEN_INPUT_FIELDS")

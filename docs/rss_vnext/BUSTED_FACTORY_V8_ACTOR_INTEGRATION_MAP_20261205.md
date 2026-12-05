@@ -383,3 +383,29 @@ the existing appearance target, receipt and conditional loss owners are
 unchanged. No independent authority is minted. External evaluator
 execution, broader VRM/material shader support and real source parity
 remain open. Three fixture tests added, not run locally. No corpus output.
+
+
+## F13-F15 measured mechanical evidence candidates
+
+`native_source_mechanical_evidence_v8` converts explicitly reviewed
+source control frames to the existing Compiler identity-rest convention,
+checks reference control positions against F11, and numerically replays
+rigid directed socket pairs with measured host motion and host-local
+offset. Open-pin candidates require exact raw/physical boundary IDs,
+held-component ownership and reviewed positive pins whose independently
+measured host-only motion agrees with host transport. Unknown labels
+remain masked; reviewed absence is not inferred from failed replay.
+F14 reports exact native triangle area integrated against declared PART
+skin influences, with unknown joint mass kept separate. It is not a
+regional Gamma teacher or semantic part inference.
+The existing conditional binder now counts actual socket anchor events
+instead of the 3-tuple returned by the AXIS helper; it checks held/holder
+component and pin ownership before the model loss. Source producers are
+numeric candidates, not external approval. Actual source constraint and
+physics extraction, independent review and real intervention execution
+are still required; no stiffness/contact or XPBD activation is issued.
+Three fixture tests added; not locally executed. The existing conditional
+binder accepts the mechanical candidate envelopes, reopens target tensors,
+checks source witness/AXIS/frame and pin-to-socket identities, and requires
+the independent channel receipt to pin the producer candidate SHA.
+No corpus output or merge.

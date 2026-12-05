@@ -224,7 +224,45 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
             subset.receipt_fields(w,canonical,manifest=manifest,source_key=key))
         out.update(slr_subset=subset,slr_subset_budgets=dict(slr_subset_budgets));terms["slr_subset"]=("slr_subset",)
     elif slr_subset_budgets is not None:raise ValueError("FACTORY_CONDITIONAL_UNUSED_SUBSET_BUDGET")
-    control=channels.get("control_relation_targets");socket=channels.get("indexed_socket_targets");pin=channels.get("indexed_open_pin_targets")
+    def mechanical_candidate(channel,suffix,value,schema,tensor_fields):
+        if not isinstance(value,Mapping):
+            return value
+        from models.rss_vnext.attachment_face_correspondence_v1 import axis_sequence_digest_v1
+        ident=value.get("identity");target=value.get("target");pin=value.get("candidate_sha256")
+        if (not isinstance(ident,Mapping) or pin!=digest_json(ident)
+                or value.get("teacher_admission") is not False
+                or ident.get("schema")!=schema
+                or ident.get("witness_sha256")!=w.receipt_sha256()
+                or ident.get("axis_sha256")!=axis_sequence_digest_v1(sequence)):
+            raise ValueError("FACTORY_CONDITIONAL_MECHANICAL_CANDIDATE_DRIFT:"+channel)
+        for field,attribute in tensor_fields.items():
+            t=getattr(target,attribute,None)
+            if not isinstance(t,torch.Tensor) or ident.get(field)!=tensor_sha256_v1(t):
+                raise ValueError("FACTORY_CONDITIONAL_MECHANICAL_TARGET_DRIFT:"+channel)
+        if channel=="control_relation_targets" and ident.get("frame_sha256")!=canonical.frame.sha256():
+            raise ValueError("FACTORY_CONDITIONAL_CONTROL_FRAME_DRIFT")
+        if channel=="indexed_open_pin_targets" and (
+                getattr(target,"native_pin_witness_sha256",None)!=pin
+                or getattr(target,"heldout_host_only_intervention_sha256",None)!=ident.get("source_host_only_intervention_sha256")):
+            raise ValueError("FACTORY_CONDITIONAL_PIN_EVIDENCE_DRIFT")
+        _match(registry.get(key+suffix),dict(factory_channel_candidate_sha256=pin),
+            "FACTORY_CONDITIONAL_EXTERNAL_CANDIDATE_HOLD:"+channel)
+        provenance[channel]=pin
+        return target
+    control=mechanical_candidate("control_relation_targets",":native_control_relation",
+        channels.get("control_relation_targets"),"BUSTED.NativeControlEvidenceCandidate.v8",
+        {"bind_xyz_sha256":"bind_xyz","rotation_sha256":"reference_rotation","known_sha256":"known"})
+    socket=mechanical_candidate("indexed_socket_targets",":native_indexed_socket",
+        channels.get("indexed_socket_targets"),"BUSTED.NativeSocketEvidenceCandidate.v8",
+        {"face_targets_sha256":"face_targets","known_sha256":"known"})
+    pin=mechanical_candidate("indexed_open_pin_targets",":native_indexed_open_pin",
+        channels.get("indexed_open_pin_targets"),"BUSTED.NativePinEvidenceCandidate.v8",
+        {"pin_targets_sha256":"pin_targets","known_sha256":"known"})
+    if isinstance(channels.get("indexed_open_pin_targets"),Mapping):
+        ident=channels["indexed_open_pin_targets"]["identity"]
+        if (socket is None or ident.get("socket_faces_sha256")!=tensor_sha256_v1(socket.face_targets)
+                or ident.get("socket_known_sha256")!=tensor_sha256_v1(socket.known)):
+            raise ValueError("FACTORY_CONDITIONAL_PIN_SOCKET_CANDIDATE_DRIFT")
     if control is not None:
         from models.axis.rig_program_model_v6 import RigTokenKindV6
         n=int((sequence.attention_mask[0].bool()&(sequence.kind_ids[0]==int(RigTokenKindV6.CONTROL))).sum())
@@ -242,7 +280,8 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
         record("control_relation_targets",":native_control_relation",control.receipt_fields(w,sequence,canonical,axis,manifest=manifest,source_key=key))
         out["control_relation_targets"]=control;terms["control_relation_targets"]=("control_bind_position","control_reference_rotation")
     if socket is not None:
-        n=len(model.anchor_face_correspondence._socket_anchor_positions(sequence))
+        anchor_events,_,_=model.anchor_face_correspondence._socket_anchor_positions(sequence)
+        n=len(anchor_events)
         if (type(socket) is not NativeIndexedSocketTargetsV1 or not n
                 or socket.face_targets.shape!=(n,2) or socket.known.shape!=(n,2)
                 or socket.face_targets.dtype!=torch.long or socket.known.dtype!=torch.bool
@@ -250,6 +289,10 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
                 or not bool(socket.known.any()) or bool(((socket.face_targets[socket.known]<0)|
                     (socket.face_targets[socket.known]>len(w.faces))).any())):
             raise ValueError("FACTORY_CONDITIONAL_SOCKET_TYPE_OR_DOMAIN")
+        both=socket.known.all(-1)&(socket.face_targets<len(w.faces)).all(-1)
+        if bool(both.any()) and bool((w.face_component_ids[socket.face_targets[both,0]]==
+                w.face_component_ids[socket.face_targets[both,1]]).any()):
+            raise ValueError("FACTORY_CONDITIONAL_SOCKET_SAME_COMPONENT")
         record("indexed_socket_targets",":native_indexed_socket",socket.receipt_fields(w,sequence,canonical,manifest=manifest,source_key=key))
         out["indexed_socket_targets"]=socket;terms["indexed_socket_targets"]=("indexed_socket_face",)
     if pin is not None:
@@ -268,6 +311,13 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
             boundary=torch.zeros(len(w.vertices),dtype=torch.bool,device=w.vertices.device)
             boundary[exact_open_boundary_edges_v1(faces).flatten()]=True
             if bool((pin.known&~boundary[None]).any()):raise ValueError("FACTORY_CONDITIONAL_PIN_HEM_HOLD")
+        # Match the indexed loss owner: known pins belong to the held
+        # surface, not another open component or the host itself.
+        vc=torch.full((len(w.vertices),),-1,dtype=torch.long,device=w.vertices.device)
+        vc.scatter_(0,w.faces.flatten(),w.face_component_ids.repeat_interleave(3))
+        held=w.face_component_ids[socket.face_targets[active,0]]
+        if bool((pin.known[active]&(vc[None]!=held[:,None])).any()):
+            raise ValueError("FACTORY_CONDITIONAL_PIN_HELD_COMPONENT_DRIFT")
         record("indexed_open_pin_targets",":native_indexed_open_pin",pin.receipt_fields(w,sequence,canonical,socket,manifest=manifest,source_key=key))
         out["indexed_open_pin_targets"]=pin;terms["indexed_open_pin_targets"]=("indexed_open_pin",)
     return out,dict(channel_receipts=identity,producer_candidate_sha256=provenance,expected_terms={k:list(v) for k,v in terms.items()},

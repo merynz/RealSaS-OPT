@@ -1207,7 +1207,7 @@ void validate_preview_graphics_v1(const std::map<std::string,std::string>& manif
         const auto& selected=graphics.views[vi];
         bool valid=selected.visible_fragment.size()==n&&
                    selected.topological_order.size()==n&&
-                   selected.precedes.size()==n*n;
+                   (selected.precedes.empty()||selected.precedes.size()==n*n);
         if(valid)for(std::size_t i=0;i<n;++i){
             valid=valid&&selected.visible_fragment[i]==1u&&
                   selected.topological_order[i]==i;

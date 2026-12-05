@@ -32,7 +32,7 @@ void check_browser_graphics_header(const std::vector<std::uint8_t>& bytes){
         throw std::runtime_error("RSS_BROWSER_GRAPHICS_BUDGET");
     PoseReader r{bytes,8};
     const auto version=r.u32(),faces=r.u32(),fragments=r.u32(),views=r.u32(),attachments=r.u32();
-    if(version!=1||!faces||faces>81920||!fragments||fragments>512||
+    if(version!=1||!faces||faces>81920||!fragments||fragments>faces||
        !views||views>8||attachments>32768)
         throw std::runtime_error("RSS_BROWSER_GRAPHICS_BUDGET");
 }

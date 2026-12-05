@@ -1,0 +1,59 @@
+{
+  "schema": "realsas.compiler_runtime_source_extension_seal.v25",
+  "sealed_on": "2026-12-05",
+  "prior_extension": {
+    "path": "canonical/COMPILER_RUNTIME_SOURCE_EXTENSION_SEAL_V24_20261205.json",
+    "git_blob_sha1": "116913677ca543948c80353ee35d0e2f0071467e",
+    "role": "IMMUTABLE_PRIOR_EXTENSION_PROVENANCE"
+  },
+  "authority": {
+    "extension_scope": "DEPTH_ONLY_FRAGMENT_ORDER_REPRESENTATION",
+    "historical_base_seal_mutated": false,
+    "prior_extension_mutated": false,
+    "product_pass_claimed": false,
+    "scientific_pass_claimed": false,
+    "runtime_role": "subordinate_deployment_consumer",
+    "subtree_closure": "ALL_REPOSITORY_BLOBS_UNDER_RUNTIME_REALSAS_CPP_AT_SEAL_TIME",
+    "scope_note": "Exact new native consumer bytes for no-edge views and explicit-order resource limits; no behavioral or deployment approval."
+  },
+  "replacements": [
+    {
+      "path": "runtime/realsas_cpp/src/graphics_v1.hpp",
+      "size_bytes": 10717,
+      "git_blob_sha1": "594ed560d22f239aa061495954eb2e1771bf4a6b",
+      "reason": "Depth-only runtime fragment address policy and consumer regression."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp",
+      "size_bytes": 12187,
+      "git_blob_sha1": "557aae35213461c8d106a4a11d3ab12fddedc4fd",
+      "reason": "Depth-only runtime fragment address policy and consumer regression."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_gpu_presentation_v1.hpp",
+      "size_bytes": 25070,
+      "git_blob_sha1": "d27f1a2b4b7b55402b312bd70600badaa90f52ee",
+      "reason": "Depth-only runtime fragment address policy and consumer regression."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp",
+      "size_bytes": 82555,
+      "git_blob_sha1": "3fb0d8aeeca14c634e613ec909f17b207714cd39",
+      "reason": "Depth-only runtime fragment address policy and consumer regression."
+    },
+    {
+      "path": "runtime/realsas_cpp/tests/graphics_v1_contract_test.cpp",
+      "size_bytes": 5493,
+      "git_blob_sha1": "e4a24b5b5e0b5b6f13a65a72c505d9ef0eaf3830",
+      "reason": "Depth-only runtime fragment address policy and consumer regression."
+    }
+  ],
+  "additions": [],
+  "closure": {
+    "runtime_realsas_cpp_blob_count": 44,
+    "replacement_count": 5,
+    "addition_count": 0,
+    "resulting_sealed_blob_count": 44,
+    "unsealed_repository_blob_count_under_subtree": 0
+  }
+}

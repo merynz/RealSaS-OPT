@@ -143,7 +143,7 @@ class Session {
     std::size_t bind_precedence(const graphics_v1::State& graphics,std::uint32_t view){
         const auto n=graphics.fragment_ids.size();
         const auto& v=graphics.views[view];
-        if(!n||n>faces_.size()||v.precedes.size()!=n*n||
+        if(!n||n>faces_.size()||(!v.precedes.empty()&&v.precedes.size()!=n*n)||
             v.visible_fragment.size()!=n||
             std::any_of(graphics.face_fragment_index.begin(),graphics.face_fragment_index.end(),
                 [n](auto f){return f>=n;}))

@@ -69,3 +69,21 @@ now crosses the 16-bit face boundary with 73728 faces and retains its
 actual actor fit or a quality comparison. Fragment count, source/mesh
 quality, byte compression, graphics package and actual GPU capacity
 remain independent holds. No source actor output or release is issued.
+
+
+## Depth-only fragment runtime capacity
+
+The existing RSGFX001 wire format already represents empty order edges.
+Native parsing now leaves the precedence array empty in such a view;
+face owner, visibility, fragment IDs and schedule are unchanged. Explicit
+precedence queries return false for this representation, and native GPU
+and virtual-preview validation accept it. Explicit nonempty ordering
+still uses the same closure, with 4096-fragment and aggregate 128 MiB
+resource guards before allocation. Browser header validation no longer
+rejects depth-only fragments solely because their count exceeds 512;
+face and stored byte bounds remain. Python schedule construction uses a
+min-heap preserving exact smallest-ready-index order. Native contract
+fixture reopens 72,781 distinct fragments across eight views with no
+precedence allocation and verifies the final face address/depth ordering.
+No fragment coalescing or order evidence is invented. Actual browser/GPU
+large-actor fit and byte-size checks remain separate. CI pending.

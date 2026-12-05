@@ -118,7 +118,7 @@ def _proper_gauge_v8(a):
     return a
 
 
-def _join_native_palettes_v8(g,d,nodes,mesh_nodes,active):
+def _join_native_palettes_v8(g,d,nodes,mesh_nodes,active,*,bind_world_review=None):
     """Solve I_common[j] C_skin = I_source[skin,j] for every shared joint."""
     skin_ids=sorted({nodes[i]["skin"] for i in mesh_nodes if "skin" in nodes[i]})
     _need(skin_ids,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
@@ -134,6 +134,37 @@ def _join_native_palettes_v8(g,d,nodes,mesh_nodes,active):
         _need(np.all(ib[:,3]==[0,0,0,1]) and np.all(abs(np.linalg.det(ib[:,:3,:3]))>1e-12),
               "INVERSE_BIND_DOMAIN")
         source[sid]=(pal,ib)
+    if bind_world_review is not None:
+        # B_j is independently measured bind-world, not default pose,
+        # inverse-bind inversion or a guessed mesh node transform.
+        _need(isinstance(bind_world_review,dict) and set(bind_world_review)=={
+            "node_ids","bind_world","evidence_sha256"} and _sha(bind_world_review["evidence_sha256"]),
+            "INDEPENDENT_BIND_WORLD_REVIEW_DOMAIN")
+        ids=bind_world_review["node_ids"];b=np.asarray(bind_world_review["bind_world"])
+        required={k for pal,_ in source.values() for k in pal}
+        _need(type(ids) in (list,tuple) and all(type(k) is int for k in ids)
+            and len(ids)==len(required) and set(ids)==required and b.shape==(len(ids),4,4)
+            and b.dtype.kind=="f" and np.isfinite(b).all()
+            and np.allclose(b[:,3],[0,0,0,1],atol=1e-8,rtol=0),
+            "INDEPENDENT_BIND_WORLD_ADDRESS_HOLD")
+        b=b.astype(np.float64);r=b[:,:3,:3]
+        _need(np.allclose(r.transpose(0,2,1)@r,np.eye(3),atol=1e-5,rtol=0)
+              and np.all(np.linalg.det(r)>0),"INDEPENDENT_BIND_WORLD_NONRIGID_HOLD")
+        by_node=dict(zip(ids,b));palette=[];common={};gauges={}
+        for sid in skin_ids:
+            pal,ib=source[sid]
+            # B_j I_sj must equal the SAME mesh-input gauge C_s for
+            # every joint in that skin. Then G_j I_sj x =
+            # G_j B_j^-1 (C_s x) for ANY posed world matrices G_j.
+            c=_proper_gauge_v8(by_node[pal[0]]@ib[0])
+            for k,m in zip(pal,ib):
+                _need(np.allclose(by_node[k]@m,c,atol=1e-7,rtol=1e-6),
+                    "INDEPENDENT_BIND_WORLD_GAUGE_INCONSISTENT_HOLD")
+                if k not in common:
+                    palette.append(k);common[k]=np.linalg.inv(by_node[k])
+            gauges[sid]=c
+        _need(len(palette)<=4096,"UNION_PALETTE_BUDGET")
+        return palette,np.stack([common[k] for k in palette]),source,gauges
     palette=[];common={};gauges={};remaining=list(skin_ids)
     while remaining:
         candidates=[sid for sid in remaining if not common or any(k in common for k in source[sid][0])]
@@ -171,14 +202,16 @@ def _rigid_input_gauge_v8(d,node,parents,local,palette,ib):
 
 def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha256,
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
-        max_vertices=262144,max_faces=524288):
+        max_vertices=262144,max_faces=524288,bind_world_review=None):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
     gauge, not node default-world vertices. Connected source palettes can
     share a verified common gauge; static rigid descendants use exact host
     actions. Independent default/reference/pose replay still required.
-    Disconnected/inconsistent gauges and unsupported geometry HOLD.
+    Disconnected gauges require an explicit independent common bind-world
+    review for every source palette joint. No synthetic root or silent
+    identity alignment. Inconsistent gauges/unsupported geometry HOLD.
     """
     _need(all(_sha(x) for x in (manifest_sha256,source_sha256,rights_review_sha256))
           and all(type(x) is str and x for x in (actor_key,family_key))
@@ -201,9 +234,10 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             active.add(i);queue.extend(nodes[i].get("children",()))
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
-        palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active)
+        palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
+            bind_world_review=bind_world_review)
         j=len(palette);lookup={node:i for i,node in enumerate(palette)}
-        expanded=len(source_skins)>1 or any("skin" not in nodes[i] for i in mesh_nodes)
+        expanded=bind_world_review is not None or len(source_skins)>1 or any("skin" not in nodes[i] for i in mesh_nodes)
         vs=[];raw_vs=[];primitive_gauges=[];fs=[];uvs=[];uv_known=[];mat=[];owner=[];rows=[];cols=[];values=[];records=[]
         nv=nf=0
         for i in mesh_nodes:
@@ -294,6 +328,13 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
         if expanded:
             ident["source_skin_palettes"]=[dict(skin=sid,joints=list(pal),inverse_bind=raw.tolist(),
                    source_to_common_gauge=gauges[sid].tolist()) for sid,(pal,raw) in sorted(source_skins.items())]
+        if bind_world_review is not None:
+            ident["skin_input_gauge"]="INDEPENDENT_COMMON_BIND_WORLD_LBS_V8"
+            ident["common_bind_world_review"]=dict(
+                evidence_sha256=bind_world_review["evidence_sha256"],
+                node_ids=list(bind_world_review["node_ids"]),
+                bind_world_sha256=array_digest_v1(np.asarray(bind_world_review["bind_world"],dtype=np.float64)),
+                policy="B_J_I_SJ_EQUALS_C_S_ALL_JOINTS")
         return dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
             source_rights_qualified=False,family_split_approved=False,default_pose_independently_replayed=False,
             teacher_admission=False,unsupported_vertices=int((~support).sum()))
@@ -415,6 +456,10 @@ def verify_native_source_review_v8(candidate,*,registry):
     expected.update(source_rights_independently_verified=True,noai_exclusion_independently_verified=True,
         family_split_independently_reviewed=True)
     row=registry.get(ident["actor_key"],{})
+    if "common_bind_world_review" in ident:
+        expected.update(common_bind_world_review=ident["common_bind_world_review"],
+            common_bind_world_independently_verified=True,
+            common_bind_world_source_candidate_sha256=candidate["candidate_sha256"])
     _need(all(row.get(k)==v for k,v in expected.items()),"EXTERNAL_F00_REVIEW_REQUIRED")
     families={};assets={}
     for key,item in registry.items():

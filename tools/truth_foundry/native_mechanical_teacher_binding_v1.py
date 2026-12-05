@@ -96,7 +96,8 @@ def native_mechanical_support_v1(*, vertices,faces,native_skin,parents):
         chain=w.new_zeros(len(w),k).scatter_add_(1,groups[None].expand_as(w),w)
         hard_loss+=(a*(chain.sum(-1)-chain.max(-1).values)).sum()
     subtree=direct.clone()
-    for i in range(j-1,0,-1): subtree[parents[i]]+=subtree[i]
+    for i in range(j-1,-1,-1):
+        if parents[i]>=0:subtree[parents[i]]+=subtree[i]
     return dict(graph_chain_ids=groups,direct_skin_mass=direct,
                 subtree_skin_mass=subtree,hard_chain_discarded_mass=hard_loss)
 
@@ -142,7 +143,8 @@ def native_joint_translation_response_v1(*, vertices, faces, native_skin, parent
     # Process children at equal depth together instead of one kernel per
     # joint per triangle block. Parent-first identity remains unchanged.
     depth=[0]*j
-    for i in range(1,j):depth[i]=depth[parents[i]]+1
+    for i in range(j):
+        if parents[i]>=0:depth[i]=depth[parents[i]]+1
     levels=[]
     for d in range(max(depth),0,-1):
         ids=[i for i,v in enumerate(depth) if v==d]

@@ -103,10 +103,11 @@
       "id": "F07",
       "decision": "EXTEND",
       "lifecycle": "DERIVED",
-      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices",
+      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices; source-area intrinsic P1 face singular values and explicit per-component reference surface-quality review for expanded V8 native admission",
       "channels": [
         "body_roles",
-        "reference_pose"
+        "reference_pose",
+        "reference_surface_quality"
       ],
       "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton. Explicit shared-parent AIM_GROUP solves a single proper rotation for compatible noncollinear targets; individual twist remains separate; final replay required."
     },
@@ -461,7 +462,8 @@
         "QUALIFIED_DIRECTED_SOCKET_ONLY",
         "QUALIFIED_PIN_AND_SOCKET_ONLY",
         "QUALIFIED_JOINT_MORPHOLOGY_ONLY",
-        "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY"
+        "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY",
+        "EXPANDED_V8_REFERENCE_SURFACE_QUALITY_REVIEW_REQUIRED"
       ]
     },
     {

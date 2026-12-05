@@ -90,6 +90,7 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     topology=measure_material_static_carrier_v1(witness.faces,len(witness.vertices))
     identity=dict(schema=SCHEMA,dataset_manifest_sha256=manifest,
         source_static_topology=topology,
+        reference_surface_distortion_identity_sha256=pose_report["surface_distortion"]["identity_sha256"],
         source_asset_sha256=asset,source_qualification_key=teacher.source_qualification_key,
         source_witness_sha256=witness.receipt_sha256(),
         mechanical_review_sha256=mechanics["review_sha256"],
@@ -117,7 +118,8 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         joint_function_targets=functions,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
-        pose=pose,mechanics=mechanics,render=render,teacher_admission=False)
+        pose=pose,mechanics=mechanics,render=render,reference_geometry_report=pose_report,
+        teacher_admission=False)
 
 
 def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
@@ -185,6 +187,17 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
             raise ValueError("FACTORY_ACTOR_SOURCE_TOPOLOGY_DRIFT")
     row,*_=_admit(model,teacher,sequence,manifest,registry)
     canonical.admit(witness,skin,**authority)
+    if uses_factorized_joint_functions_v8(model.cfg):
+        from .native_reference_surface_distortion_v1 import (
+            measure_reference_surface_distortion_v1,verify_reference_surface_review_v1)
+        distortion=measure_reference_surface_distortion_v1(witness,canonical.observed_reference_xyz,
+            reference_program_sha256=canonical.reference_program_sha256)
+        if distortion["identity_sha256"]!=ident.get("reference_surface_distortion_identity_sha256"):
+            raise ValueError("FACTORY_ACTOR_REFERENCE_DISTORTION_IDENTITY_HOLD")
+        review=registry.get(key+":reference_surface_quality")
+        verify_reference_surface_review_v1(distortion,review)
+        _matches(row,dict(reference_surface_quality_review_sha256=digest_json(review)),
+            "FACTORY_ACTOR_REFERENCE_DISTORTION_REVIEW_DRIFT")
     derived=axis.admit(sequence,model.axis.config,canonical,witness,skin,**authority)
     if axis_teacher_sequence_sha256_v6(derived)!=ident["canonical_axis_sequence_sha256"]:
         raise ValueError("FACTORY_ACTOR_CANONICAL_AXIS_DRIFT")

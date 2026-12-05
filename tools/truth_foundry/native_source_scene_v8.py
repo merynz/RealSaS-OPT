@@ -109,16 +109,76 @@ def _checked_accessor(g,i,limit):
     return x
 
 
+def _proper_gauge_v8(a):
+    """No reflection, shear, singular or anisotropic gauge migration."""
+    s=np.linalg.svd(a[:3,:3],compute_uv=False)
+    _need(np.isfinite(a).all() and np.allclose(a[3],[0,0,0,1],atol=1e-8,rtol=0)
+          and np.linalg.det(a[:3,:3])>0 and s[-1]>1e-12
+          and s[0]/s[-1]<=1+1e-6,"COMMON_GAUGE_NOT_PROPER_SIMILARITY")
+    return a
+
+
+def _join_native_palettes_v8(g,d,nodes,mesh_nodes,active):
+    """Solve I_common[j] C_skin = I_source[skin,j] for every shared joint."""
+    skin_ids=sorted({nodes[i]["skin"] for i in mesh_nodes if "skin" in nodes[i]})
+    _need(skin_ids,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
+    source={}
+    for sid in skin_ids:
+        _need(type(sid) is int and 0<=sid<len(d.get("skins",())),"SKIN_ADDRESS")
+        skin=d["skins"][sid];pal=skin["joints"];j=len(pal)
+        _need(0<j<=4096 and len(set(pal))==j and all(k in active for k in pal)
+              and "inverseBindMatrices" in skin,"PALETTE_OR_INVERSE_BIND_HOLD")
+        raw=_checked_accessor(g,skin["inverseBindMatrices"],4096)
+        _need(raw.shape==(j,16),"INVERSE_BIND_DOMAIN")
+        ib=raw.reshape(j,4,4).transpose(0,2,1).astype(np.float64)
+        _need(np.all(ib[:,3]==[0,0,0,1]) and np.all(abs(np.linalg.det(ib[:,:3,:3]))>1e-12),
+              "INVERSE_BIND_DOMAIN")
+        source[sid]=(pal,ib)
+    palette=[];common={};gauges={};remaining=list(skin_ids)
+    while remaining:
+        candidates=[sid for sid in remaining if not common or any(k in common for k in source[sid][0])]
+        _need(candidates,"DISCONNECTED_SKIN_GAUGES_HOLD")
+        sid=candidates[0];remaining.remove(sid);pal,ib=source[sid]
+        shared=[i for i,k in enumerate(pal) if k in common]
+        c=_proper_gauge_v8(np.linalg.solve(common[pal[shared[0]]],ib[shared[0]])) if shared else np.eye(4)
+        ci=np.linalg.inv(c)
+        for k,m in zip(pal,ib):
+            if k in common:
+                _need(np.allclose(common[k]@c,m,atol=1e-7,rtol=1e-6),
+                      "INCONSISTENT_SHARED_INVERSE_BIND_HOLD")
+            else:
+                palette.append(k);common[k]=m@ci
+        gauges[sid]=c
+    _need(len(palette)<=4096,"UNION_PALETTE_BUDGET")
+    return palette,np.stack([common[k] for k in palette]),source,gauges
+
+
+def _rigid_input_gauge_v8(d,node,parents,local,palette,ib):
+    """G_node(q)=G_host(q)L => x_common=I_host^-1 L x_source."""
+    path=[];k=node
+    while k!=-1 and k not in palette:
+        path.append(k);k=parents[k]
+    _need(k!=-1,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
+    animated={ch.get("target",{}).get("node") for clip in d.get("animations",())
+              for ch in clip.get("channels",())}
+    _need(not any(i in animated or d["nodes"][i].get("extensions") for i in path),
+          "RIGID_HOST_LOCAL_ANIMATION_OR_EXTENSION_HOLD")
+    l=np.eye(4)
+    for i in reversed(path):l=l@local[i]
+    h=palette.index(k)
+    return h,_proper_gauge_v8(np.linalg.solve(ib[h],l)),path
+
+
 def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha256,
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
         max_vertices=262144,max_faces=524288):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
-    gauge, not node default-world vertices. For this first binder we require
-    all selected mesh primitives to share ONE source skin and explicit IBM.
-    Different skin gauges, rigid unskinned objects, active morphs, compressed
-    geometry and unsupported required extensions are explicit holds.
+    gauge, not node default-world vertices. Connected source palettes can
+    share a verified common gauge; static rigid descendants use exact host
+    actions. Independent default/reference/pose replay still required.
+    Disconnected/inconsistent gauges and unsupported geometry HOLD.
     """
     _need(all(_sha(x) for x in (manifest_sha256,source_sha256,rights_review_sha256))
           and all(type(x) is str and x for x in (actor_key,family_key))
@@ -140,20 +200,20 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             _need(type(i) is int and 0<=i<n and i not in active,"ACTIVE_SCENE_GRAPH")
             active.add(i);queue.extend(nodes[i].get("children",()))
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
-        _need(mesh_nodes and all("skin" in nodes[i] for i in mesh_nodes),"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
-        skin_ids={nodes[i]["skin"] for i in mesh_nodes}
-        _need(len(skin_ids)==1,"MULTIPLE_BIND_GAUGES_HOLD")
-        skin_id=next(iter(skin_ids));skin=d["skins"][skin_id];palette=skin["joints"];j=len(palette)
-        _need(0<j<=4096 and len(set(palette))==j and all(k in active for k in palette)
-            and "inverseBindMatrices" in skin,"PALETTE_OR_INVERSE_BIND_HOLD")
-        ib=_checked_accessor(g,skin["inverseBindMatrices"],4096)
-        _need(ib.shape==(j,16),"INVERSE_BIND_DOMAIN")
-        ib=ib.reshape(j,4,4).transpose(0,2,1).astype(np.float64)
-        _need(np.all(ib[:,3]==[0,0,0,1]) and np.all(abs(np.linalg.det(ib[:,:3,:3]))>1e-12),"INVERSE_BIND_DOMAIN")
-        vs=[];fs=[];uvs=[];uv_known=[];mat=[];owner=[];rows=[];cols=[];values=[];records=[]
+        _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
+        palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active)
+        j=len(palette);lookup={node:i for i,node in enumerate(palette)}
+        expanded=len(source_skins)>1 or any("skin" not in nodes[i] for i in mesh_nodes)
+        vs=[];raw_vs=[];primitive_gauges=[];fs=[];uvs=[];uv_known=[];mat=[];owner=[];rows=[];cols=[];values=[];records=[]
         nv=nf=0
         for i in mesh_nodes:
-            node=nodes[i];mesh=d["meshes"][node["mesh"]]
+            node=nodes[i];mesh=d["meshes"][node["mesh"]];skin_id=node.get("skin")
+            rigid_host=None;rigid_path=None
+            if skin_id is None:
+                rigid_host,c,rigid_path=_rigid_input_gauge_v8(d,i,parents,local,palette,ib)
+            else:
+                sp,_=source_skins[skin_id];c=gauges[skin_id]
+                remap=np.asarray([lookup[k] for k in sp],np.int64)
             _need(not any(node.get("weights",mesh.get("weights",()))),"ACTIVE_MORPH_HOLD")
             _need(not node.get("extensions"),"MESH_NODE_EXTENSION_HOLD")
             for pi,prim in enumerate(mesh["primitives"]):
@@ -169,14 +229,19 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 f=f.astype(np.int64).reshape(-1,3)
                 _need(np.all(f[:,0]!=f[:,1]) and np.all(f[:,0]!=f[:,2]) and np.all(f[:,1]!=f[:,2]),"FACE_DEGENERATE")
                 sets=sorted(int(k.split("_")[1]) for k in attrs if k.startswith("JOINTS_"))
-                _need(sets and sets==list(range(len(sets))) and len(sets)<=8
-                    and {"WEIGHTS_"+str(k) for k in sets}=={k for k in attrs if k.startswith("WEIGHTS_")},"SKIN_SETS")
-                for k in sets:
-                    ix=_checked_accessor(g,attrs["JOINTS_"+str(k)],max_vertices)
-                    w=_checked_accessor(g,attrs["WEIGHTS_"+str(k)],max_vertices)
-                    _need(ix.shape==w.shape==(len(x),4) and ix.dtype.kind in "iu" and np.all(ix<j)
-                        and np.all(ix>=0) and w.dtype.kind=="f" and np.all(w>=0),"WEIGHT_DOMAIN")
-                    a,b=np.where(w>0);rows.append(a+nv);cols.append(ix[a,b]);values.append(w[a,b].astype(np.float64))
+                if rigid_host is not None:
+                    _need(not sets and not any(k.startswith("WEIGHTS_") for k in attrs),"RIGID_SKIN_ATTRIBUTE_AMBIGUITY")
+                    rows.append(np.arange(nv,nv+len(x)));cols.append(np.full(len(x),rigid_host,np.int64))
+                    values.append(np.ones(len(x),np.float64))
+                else:
+                    _need(sets and sets==list(range(len(sets))) and len(sets)<=8
+                        and {"WEIGHTS_"+str(k) for k in sets}=={k for k in attrs if k.startswith("WEIGHTS_")},"SKIN_SETS")
+                    for k in sets:
+                        ix=_checked_accessor(g,attrs["JOINTS_"+str(k)],max_vertices)
+                        w=_checked_accessor(g,attrs["WEIGHTS_"+str(k)],max_vertices)
+                        _need(ix.shape==w.shape==(len(x),4) and ix.dtype.kind in "iu" and np.all(ix<len(remap))
+                            and np.all(ix>=0) and w.dtype.kind=="f" and np.all(w>=0),"WEIGHT_DOMAIN")
+                        a,b=np.where(w>0);rows.append(a+nv);cols.append(remap[ix[a,b]]);values.append(w[a,b].astype(np.float64))
                 # UV is kept in glTF convention. Blender V-flip and owner-local
                 # material slots need a separately checked render adapter.
                 uv=np.zeros((len(f),3,2),np.float32);valid=np.zeros(len(f),bool)
@@ -188,7 +253,17 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 _need(type(material) is int and -1<=material<len(d.get("materials",())),"MATERIAL_ADDRESS")
                 records.append(dict(node=i,mesh=node["mesh"],primitive=pi,skin=skin_id,vertex_start=nv,
                     vertex_count=len(x),face_start=nf,face_count=len(f),material=material,attributes=dict(attrs)))
-                vs.append(x);fs.append(f+nv);uvs.append(uv);uv_known.append(valid)
+                if expanded:
+                    raw_vs.append(x.copy());primitive_gauges.append(c.copy())
+                    transformed=x.astype(np.float64)@c[:3,:3].T+c[:3,3]
+                    y=transformed.astype(np.float32)
+                    _need(np.isfinite(y).all() and np.max(abs(y.astype(np.float64)-transformed),initial=0)<=1e-6,
+                          "COMMON_GAUGE_FP32_CAST_HOLD")
+                    records[-1].update(source_to_common_gauge=c.tolist(),
+                        rigid_host_node=None if rigid_host is None else palette[rigid_host],
+                        rigid_local_path=rigid_path)
+                else:y=x
+                vs.append(y);fs.append(f+nv);uvs.append(uv);uv_known.append(valid)
                 owner.append(np.full(len(f),len(records)-1,np.int64));mat.append(np.full(len(f),material,np.int64))
                 nv+=len(x);nf+=len(f)
         x=np.concatenate(vs);f=np.concatenate(fs)
@@ -205,12 +280,20 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             source_local=local,default_world_raw=world,inverse_bind=ib,
             palette_node_ids=np.asarray(palette,np.int64),parent_ids=np.asarray(parents,np.int64),
             indptr=csr.indptr.astype(np.int64),columns=csr.indices.astype(np.int64),weights=csr.data,support=support)
+        if expanded:
+            arrays.update(raw_primitive_vertices=np.concatenate(raw_vs),
+                          primitive_source_to_common=np.stack(primitive_gauges))
         ident=dict(schema=SCHEMA,source_asset_sha256=source_sha256,dependencies=dict(dependencies),
             manifest_sha256=manifest_sha256,actor_key=actor_key,family_key=family_key,split=split,
             rights_review_sha256=rights_review_sha256,scene_index=scene_index,
-            source_units="GLTF_METRES",source_axes="RH_Y_UP",skin_input_gauge="COMMON_RAW_MESH_LOCAL_LBS",
+            source_units="GLTF_METRES",source_axes="RH_Y_UP",
+            skin_input_gauge=("VERIFIED_CONNECTED_PALETTES_AND_STATIC_RIGID_HOST_LBS_V1" if expanded
+                              else "COMMON_RAW_MESH_LOCAL_LBS"),
             primitive_records=records,materials=d.get("materials",[]),textures=d.get("textures",[]),
             images=d.get("images",[]),arrays={k:array_digest_v1(v) for k,v in arrays.items()})
+        if expanded:
+            ident["source_skin_palettes"]=[dict(skin=sid,joints=list(pal),inverse_bind=raw.tolist(),
+                   source_to_common_gauge=gauges[sid].tolist()) for sid,(pal,raw) in sorted(source_skins.items())]
         return dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
             source_rights_qualified=False,family_split_approved=False,default_pose_independently_replayed=False,
             teacher_admission=False,unsupported_vertices=int((~support).sum()))

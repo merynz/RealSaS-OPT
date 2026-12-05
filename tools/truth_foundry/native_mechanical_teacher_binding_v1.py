@@ -221,7 +221,7 @@ def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
         source_palette,axis_nodes,source_parent_nodes,indptr,columns,weights,
         role_nodes,reviewed_chains,auxiliary_review,vertex_labels,vertex_mask,
         auxiliary_receipt_key,taxonomy_labels=None,joint_function_review=None,
-        joint_morphology_review=None):
+        joint_morphology_review=None,face_region_candidate=None):
     """Return the existing teacher and loss-side auxiliary tuple, as candidates.
 
     source_parent_nodes is the independently reviewed nearest native skin
@@ -302,6 +302,14 @@ def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
         source_face_witness_sha256=witness.receipt_sha256(),
         taxonomy_sha256=taxonomy,source_teacher_is_loss_only=True)
     semantic_fields=None
+    if face_region_candidate is not None:
+        if vocabulary!=LABELS_V8 or vertex_labels is not None or vertex_mask is not None:
+            raise ValueError("FACTORY_MECHANICS_FACE_REGION_FOREIGN_TARGET")
+        from .native_face_semantic_review_v8 import replay_face_semantic_candidate_v8
+        checked=replay_face_semantic_candidate_v8(face_region_candidate,witness=witness,manifest=manifest,
+            source_key=teacher.source_qualification_key)
+        if bool(checked["vertex_mask"].any()):
+            vertex_labels,vertex_mask=checked["vertex_labels"],checked["vertex_mask"]
     if (vertex_labels is None)!=(vertex_mask is None):
         raise ValueError("FACTORY_MECHANICS_VERTEX_SEMANTIC_PAIR")
     if vertex_labels is not None:
@@ -343,6 +351,8 @@ def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
         auxiliary_receipt_candidate_fields=aux_receipt_fields,
         source_csr_sha256={k:tensor_sha256_v1(v) for k,v in
                             (("indptr",indptr),("columns",columns),("weights",weights))})
+    if face_region_candidate is not None:
+        review["face_region_candidate_sha256"]=face_region_candidate["candidate_sha256"]
     function_target=None
     if joint_function_review is not None:
         function_target=build_reviewed_joint_function_targets_v1(teacher=teacher,sequence=sequence,

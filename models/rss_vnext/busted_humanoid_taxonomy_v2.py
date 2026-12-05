@@ -23,11 +23,10 @@ SURFACE_ROLE_SCHEMA_V2 = "BUSTED.BroadHumanoidSLR.FourSurfaceRoles.v2"
 
 # Surface identity and occlusion ordering are separate tensors/graphs.
 SLR_ROLES_V2 = ("anatomy", "garment", "equipment", "hair_fur")
-# Product V8 coarse semantic roles. Hair remains a mechanical morphology,
-# not a mandatory fourth physical role: reviewed integument is anatomy;
-# an independent removable hairstyle/headpiece is accessory.
-SLR_ROLES_V8 = ("anatomy", "garment", "accessory")
-SURFACE_ROLE_SCHEMA_V8 = "BUSTED.BroadHumanoidSLR.ThreeSurfaceRoles.v8"
+# Final V8 physical roles: scalp/head hair is separate; integral body fur
+# is anatomy, garment pile is garment. No legacy hair_fur ordinal mapping.
+SLR_ROLES_V8 = ("anatomy", "garment", "hair", "accessory")
+SURFACE_ROLE_SCHEMA_V8 = "BUSTED.BroadHumanoidSLR.FourHairAccessoryRoles.v8"
 
 # 11 BODY role regions, not an assertion that each body has eleven bones.
 BODY_V2 = (

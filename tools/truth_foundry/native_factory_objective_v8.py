@@ -67,7 +67,7 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
         # Function labels are native loss-only and must not enter frozen
         # token/flow/observation/edit inputs or their objective channel set.
         parent_base,parent_teacher_channels=bind_conditional_native_v8(model=model,
-            base={k:v for k,v in base.items() if k not in ("joint_function_targets","joint_morphology_targets")},channels=channels)
+            base={k:v for k,v in base.items() if k not in ("joint_function_targets","joint_morphology_targets","slr_targets")},channels=channels)
         kw={k:v for k,v in parent_base.items() if k!="auxiliary_joint_owner_fields"}
         if stage==TOKEN_STAGE:
             if inputs:raise ValueError("FACTORY_OBJECTIVE_TOKEN_INPUT_FIELDS")

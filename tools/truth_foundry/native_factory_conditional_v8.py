@@ -234,7 +234,12 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
             morphology.receipt_fields(teacher,sequence,manifest=manifest))
         out["joint_morphology_targets"]=morphology
         terms["joint_morphology_targets"]=("joint_morphology",)
-    slr=channels.get("slr_targets");subset=channels.get("slr_subset")
+    slr=channels.get("slr_targets",out.get("slr_targets"));subset=channels.get("slr_subset")
+    embedded_slr=out.get("slr_targets")
+    if embedded_slr is not None and (type(slr) is not NativeMaterialSLRTargetsV1
+            or slr.receipt_fields(w,manifest=manifest,source_key=key)
+               !=embedded_slr.receipt_fields(w,manifest=manifest,source_key=key)):
+        raise ValueError("FACTORY_CONDITIONAL_SLR_EMBEDDED_DRIFT")
     if (slr is not None or subset is not None) and model.cfg.material_slr_policy=="E0_GEOMETRY":
         raise ValueError("FACTORY_CONDITIONAL_SLR_POLICY_HOLD")
     if slr is not None:

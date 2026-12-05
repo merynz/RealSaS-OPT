@@ -813,7 +813,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             record_code_width=cfg.material_record_code_width if record_policy is not None else None,
             record_image_width=cfg.iris.image_token_dim if record_policy is not None else None,
             record_slr_role_names=(cfg.semantic_role_names
-                if cfg.semantic_role_schema_id=="BUSTED.BroadHumanoidSLR.ThreeSurfaceRoles.v8" else None),
+                if cfg.semantic_role_schema_id=="BUSTED.BroadHumanoidSLR.FourHairAccessoryRoles.v8" else None),
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(

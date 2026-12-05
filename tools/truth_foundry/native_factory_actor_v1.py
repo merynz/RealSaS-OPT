@@ -114,12 +114,16 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     if morphology is not None:
         identity["joint_morphology_receipt_candidate_fields"]=morphology.receipt_fields(
             teacher,sequence,manifest=manifest)
+    face_review=mechanical_review.get("face_region_candidate")
+    if face_review is not None:
+        identity["face_semantic_candidate_sha256"]=face_review["candidate_sha256"]
     # receipt_fields may include qualification-required fields; they describe
     # what an external authority must verify, not assertions by this writer.
     return dict(identity=identity,candidate_sha256=digest_json(identity),
         teacher=teacher,sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
         auxiliary_joint_owner_fields=mechanics["auxiliary_joint_owner_fields"],
         joint_function_targets=functions,joint_morphology_targets=morphology,
+        face_semantic_candidate=face_review,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         pose=pose,mechanics=mechanics,render=render,reference_geometry_report=pose_report,
@@ -262,6 +266,24 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
             raise ValueError("FACTORY_ACTOR_JOINT_MORPHOLOGY_BYTES_DRIFT")
         morphology.admit(teacher,sequence,manifest=manifest,registry=registry)
         out["joint_morphology_targets"]=morphology
+    face_review=candidate.get("face_semantic_candidate")
+    if (face_review is None)!=("face_semantic_candidate_sha256" not in ident):
+        raise ValueError("FACTORY_ACTOR_FACE_SEMANTIC_PRESENCE_DRIFT")
+    if face_review is not None:
+        from .native_face_semantic_review_v8 import admit_face_semantic_candidate_v8
+        if face_review["candidate_sha256"]!=ident["face_semantic_candidate_sha256"]:
+            raise ValueError("FACTORY_ACTOR_FACE_SEMANTIC_IDENTITY_DRIFT")
+        checked=admit_face_semantic_candidate_v8(face_review,witness=witness,manifest=manifest,
+            source_key=key,registry=registry)
+        if bool(checked["vertex_mask"].any()):
+            if (teacher.native_humanoid_labels is None or teacher.native_humanoid_mask is None
+                    or not torch.equal(teacher.native_humanoid_labels,checked["vertex_labels"])
+                    or not torch.equal(teacher.native_humanoid_mask,checked["vertex_mask"])):
+                raise ValueError("FACTORY_ACTOR_FACE_REGION_VERTEX_DRIFT")
+        target=checked["slr_targets"]
+        if bool((target.role_ids>=0).any()) or len(target.reviewed_pairs):
+            target.admit(witness,**authority)
+            out["slr_targets"]=target
     return out
 
 

@@ -13,6 +13,7 @@
   "slr_roles": [
     "anatomy",
     "garment",
+    "hair",
     "accessory"
   ],
   "status_values": [
@@ -75,7 +76,7 @@
         "physical_slr",
         "slr_removal"
       ],
-      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role. V8 product coarse physical roles are anatomy, garment, accessory; hair/fur remains morphology, its physical role requires review. Keep three render membership levels independent of physical roles."
+      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role. V8 physical roles are anatomy, garment, hair, accessory; body fur is anatomy, garment pile is garment. Hair and accessory share default full-only render membership, so independent role evidence is indispensable. Keep three render membership levels independent of physical roles."
     },
     {
       "id": "F05",

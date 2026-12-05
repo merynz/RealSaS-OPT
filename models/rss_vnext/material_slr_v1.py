@@ -11,7 +11,7 @@ from .native_face_layer_truth_v1 import tensor_sha256_v1
 ROLES=("anatomy","garment","equipment","hair_fur")
 SCHEMA="RSSvNext.IndexedSurfaceSLR.FourPhysicalRoles.v1"
 from .busted_humanoid_taxonomy_v2 import SLR_ROLES_V8 as ROLES_V8
-SCHEMA_V8="RSSvNext.IndexedSurfaceSLR.ThreePhysicalRoles.v8"
+SCHEMA_V8="RSSvNext.IndexedSurfaceSLR.FourHairAccessoryRoles.v8"
 
 def slr_schema_v1(roles):
     if roles==ROLES:return SCHEMA

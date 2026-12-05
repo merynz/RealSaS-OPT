@@ -181,7 +181,7 @@ class NativeStageAOptimizerV1:
             sampling=getattr(model,"_verified_native_sampling_scheduler_sha256",None)
             if not _sha(sampling):
                 raise ValueError("NATIVE_A_ALPHA_SAMPLER_ANCESTRY")
-            self._identity.update(alpha_policy=NATIVE_ALPHA_POLICY,sampling_scheduler_sha256=sampling)
+            self._identity.update(alpha_policy=model.alpha_training_policy,sampling_scheduler_sha256=sampling)
         self.objective_policy_sha256=_digest(self._identity)
 
     def assert_pilot_batch_source_asset_v1(self,batch,expected_source_asset_sha256):
@@ -193,6 +193,8 @@ class NativeStageAOptimizerV1:
             raise ValueError("NATIVE_A_PILOT_ASSET_DRIFT")
 
     def train_step(self,batch):
+        if self.model.alpha_head is not None and self.model.alpha_training_policy!=self._identity["alpha_policy"]:
+            raise ValueError("NATIVE_A_ALPHA_OBJECTIVE_POLICY_DRIFT")
         if type(batch) is not SingleReferenceSourceBatchV1:
             raise TypeError("NATIVE_A_BATCH_TYPE")
         batch.validate()
@@ -282,7 +284,9 @@ class NativeStageAOptimizerV1:
         if not all(self.nonidentity_pose_steps.values()):
             raise ValueError("NATIVE_A_POSE_TRANSFER_CURRICULUM_COVERAGE_MISSING")
         rgba=self.model.alpha_head is not None
-        alpha_fields=({"alpha_policy":NATIVE_ALPHA_POLICY,
+        if rgba and self.model.alpha_training_policy!=self._identity["alpha_policy"]:
+            raise ValueError("NATIVE_A_ALPHA_OBJECTIVE_POLICY_DRIFT")
+        alpha_fields=({"alpha_policy":self._identity["alpha_policy"],
             "sampling_scheduler_sha256":self._identity["sampling_scheduler_sha256"]} if rgba else {})
         return _atomic_torch_save({"schema":RGBA_TASK_SCHEMA if rgba else TASK_SCHEMA,"stage":STAGE,
             **alpha_fields,
@@ -303,7 +307,7 @@ def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum
     d=torch.load(path,map_location="cpu",weights_only=True)
     rgba=model.alpha_head is not None
     if (d.get("schema")!=(RGBA_TASK_SCHEMA if rgba else TASK_SCHEMA) or d.get("stage")!=STAGE
-        or (rgba and (d.get("alpha_policy")!=NATIVE_ALPHA_POLICY
+        or (rgba and (d.get("alpha_policy")!=model.alpha_training_policy
             or not _sha(d.get("sampling_scheduler_sha256"))
             or d["sampling_scheduler_sha256"]!=getattr(model,"_verified_native_sampling_scheduler_sha256",None)))
         or not _sha(getattr(model,"_verified_native_stage_a_ancestor_sha256",None))
@@ -321,7 +325,7 @@ def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum
     _load_task_tensors(model,d["tensors"])
     model.eval()
     model._verified_native_stage_a_task_sha256=expected_sha256
-    model._verified_native_alpha_policy=NATIVE_ALPHA_POLICY if rgba else None
+    model._verified_native_alpha_policy=model.alpha_training_policy if rgba else None
     return {"stage":STAGE,"task_sha256":expected_sha256,"trained_steps":d["trained_steps"],
-            "product_release_qualified":False,**({"alpha_policy":NATIVE_ALPHA_POLICY} if rgba else {})}
+            "product_release_qualified":False,**({"alpha_policy":model.alpha_training_policy} if rgba else {})}
 

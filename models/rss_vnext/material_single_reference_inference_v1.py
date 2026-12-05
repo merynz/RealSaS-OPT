@@ -10,7 +10,8 @@ from dataclasses import dataclass
 import torch
 from .material_record_condition_v1 import tensor_pin_v1
 from .realsas_scene_conditioning_v1 import (
-    NativeStageBConditioningBankV1, native_stage_b_to_shared_conditioning_v1,
+    NativeStageBConditioningBankV1, transport_native_stage_b_levels_v1,
+    native_stage_b_level_receipts_v1,
     native_single_generation_binding_v1,
 )
 from .realsas_native_stage_b_reference_v1 import NativeStageBReferenceV1
@@ -120,10 +121,9 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         color,normal=(v.detach().to(device=device,dtype=torch.float32) for v in pair)
         # Validate all generated slots using the same image/camera contract,
         # while only full-actor level 0 conditions the existing shared H.
-        bank=NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256)
-        transported=native_stage_b_to_shared_conditioning_v1(bank)
-        banks.append(transported)
-    rgba,cam,normals=banks[0]
+        banks.append(NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256,level=level))
+    banks=transport_native_stage_b_levels_v1(tuple(banks))
+    rgba,cam,normals=banks[0].tensors()
     state=model.encode_generated_multiview(original_rgba[:,None],None,
         generated_rgba=rgba,generated_cameras=cam,generated_normals=normals,
         generation_checkpoint_sha256=generation_pin,source_binding_sha256=source_binding_sha256)
@@ -152,14 +152,13 @@ def propose_single_reference_record_v1(model, *, original_rgba,
     if not torch.equal(replay,observation.xyz):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_OBSERVATION_REPLAY_DRIFT")
     from dataclasses import asdict
-    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",
+    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v2",
         source_binding_sha256=source_binding_sha256,
         original_rgba_sha256=tensor_pin_v1(original_rgba),
         predicted_canonical_rgba_sha256=tensor_pin_v1(a),
         generated_multiview_binding_sha256=generation_pin,
         camera_frame_evidence_sha256=camera_frame_evidence_sha256,
-        stage_b_level_tensor_sha256=[
-            [tensor_pin_v1(v) for v in group] for group in banks],
+        stage_b_levels=native_stage_b_level_receipts_v1(banks),
         trellis_proposal_binding=proposal.binding_fields(),budget=asdict(budget),
         reference_xyz_sha256=tensor_pin_v1(bootstrap["reference_view"].xyz),
         bind_xyz_sha256=tensor_pin_v1(bootstrap["bind_relation"].xyz),
@@ -203,7 +202,8 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_BUDGET")
     state=candidate["state"]; proposal=candidate["upstream"].proposal
     bootstrap=candidate["bootstrap"]; receipt=candidate["receipt"]
-    expected=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",
+    expected=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v2",
+        stage_b_levels=native_stage_b_level_receipts_v1(candidate["generated_level_banks"]),
         original_observation_count=1,compiler_admission=False,final_edit_selected=False,
         original_rgba_sha256=tensor_pin_v1(state.observed_rgba[:,0]),
         trellis_proposal_binding=proposal.binding_fields(),
@@ -262,6 +262,16 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         original_observation_count=1,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=True)
+    cr=m.get("control_relation")
+    if cr is not None:
+        from .material_control_relation_v1 import MaterialControlRelationV1
+        if type(cr) is not MaterialControlRelationV1:
+            raise ValueError("MATERIAL_FINAL_CONTROL_RELATION_TYPE")
+        final_receipt["control_relation_sha256"]={k:tensor_pin_v1(v) for k,v in dict(
+            control_event_indices=torch.tensor(cr.event_indices,dtype=torch.long),
+            control_parent_indices=torch.tensor(cr.parent_indices,dtype=torch.long),
+            bind_control_xyz=cr.bind_xyz,reference_control_xyz=cr.reference_xyz,
+            reference_control_rotation=cr.reference_rotation).items()}
     return dict(surface=surface,decision=decision,outcome=outcome,observation_pose=observation,
         receipt=final_receipt,receipt_sha256=digest_json(final_receipt),
         mesh_candidate=None,authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE")

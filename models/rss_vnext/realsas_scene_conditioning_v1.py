@@ -33,7 +33,7 @@ H_VIEW_NAMES=("left","front_left","front","front_right","right","back")
 
 @dataclass(frozen=True)
 class NativeStageBConditioningBankV1:
-    """Generated level0 RGB/encoded-normal bank and virtual camera rows.
+    """Generated, explicitly indexed RGB/encoded-normal bank and virtual cameras.
 
     Camera rows use native image order. Their physical interpretation must
     be independently qualified. Normal RGB is an image-token modality.
@@ -45,10 +45,10 @@ class NativeStageBConditioningBankV1:
     level: int=0
 
 
-def native_stage_b_to_shared_conditioning_v1(bank:NativeStageBConditioningBankV1):
+def _transport_native_stage_b_level_v1(bank:NativeStageBConditioningBankV1):
     from .realsas_native_stage_b_reference_v1 import VIEWS
-    if type(bank) is not NativeStageBConditioningBankV1 or type(bank.level) is not int or bank.level!=0:
-        raise ValueError("RSS_VNEXT_NATIVE_B_H_LEVEL0_REQUIRED")
+    if type(bank) is not NativeStageBConditioningBankV1 or type(bank.level) is not int or not 0<=bank.level<3:
+        raise ValueError("RSS_VNEXT_NATIVE_B_LEVEL_DOMAIN")
     rgb,n,cam=bank.rgb,bank.normal_rgb,bank.virtual_cameras
     if (not all(isinstance(x,Tensor) for x in (rgb,n,cam))
         or rgb.ndim!=5 or rgb.shape[:3]!=(1,6,3) or n.shape!=rgb.shape
@@ -67,6 +67,53 @@ def native_stage_b_to_shared_conditioning_v1(bank:NativeStageBConditioningBankV1
     # It is NOT silhouette, opacity, support, ray, or material evidence.
     rgba=torch.cat((rgb,torch.ones_like(rgb[:,:,:1])),dim=2)
     return rgba,cam,(2*n-1).contiguous()
+
+
+def native_stage_b_to_shared_conditioning_v1(bank:NativeStageBConditioningBankV1):
+    # Preserve the established full-actor-only H contract. A generated
+    # removal bank cannot silently become the full actor.
+    if type(bank) is not NativeStageBConditioningBankV1 or type(bank.level) is not int or bank.level!=0:
+        raise ValueError("RSS_VNEXT_NATIVE_B_H_LEVEL0_REQUIRED")
+    return _transport_native_stage_b_level_v1(bank)
+
+
+@dataclass(frozen=True)
+class NativeStageBTransportedLevelV1:
+    level: int
+    level_name: str
+    rgba: Tensor
+    cameras: Tensor
+    normals: Tensor
+    camera_frame_evidence_sha256: str
+
+    def tensors(self):
+        return self.rgba,self.cameras,self.normals
+
+
+def transport_native_stage_b_levels_v1(banks):
+    from .factory_reference_layer_bank_v1 import NATIVE_FACE_LEVELS
+    if (type(banks) is not tuple or len(banks)!=len(NATIVE_FACE_LEVELS)
+            or any(type(b) is not NativeStageBConditioningBankV1 or type(b.level) is not int
+                   or b.level!=i for i,b in enumerate(banks))):
+        raise ValueError("RSS_VNEXT_NATIVE_B_ORDERED_LEVELS_REQUIRED")
+    if any(b.camera_frame_evidence_sha256!=banks[0].camera_frame_evidence_sha256
+           or not torch.equal(b.virtual_cameras,banks[0].virtual_cameras) for b in banks[1:]):
+        raise ValueError("RSS_VNEXT_NATIVE_B_LEVEL_CAMERA_DRIFT")
+    return tuple(NativeStageBTransportedLevelV1(b.level,NATIVE_FACE_LEVELS[b.level],
+                    *_transport_native_stage_b_level_v1(b),b.camera_frame_evidence_sha256) for b in banks)
+
+
+def native_stage_b_level_receipts_v1(levels):
+    from .factory_reference_layer_bank_v1 import NATIVE_FACE_LEVELS
+    from .material_record_condition_v1 import tensor_pin_v1
+    if (type(levels) is not tuple or len(levels)!=len(NATIVE_FACE_LEVELS)
+            or any(type(b) is not NativeStageBTransportedLevelV1 or type(b.level) is not int
+                   or b.level!=i or b.level_name!=NATIVE_FACE_LEVELS[i] for i,b in enumerate(levels))):
+        raise ValueError("RSS_VNEXT_NATIVE_B_ORDERED_LEVELS_REQUIRED")
+    return [dict(level=b.level,level_name=b.level_name,authority="GENERATED_PRIOR_NOT_SOURCE",
+                 conditions_shared_H=b.level==0,camera_frame_evidence_sha256=b.camera_frame_evidence_sha256,
+                 rgba_sha256=tensor_pin_v1(b.rgba),camera_sha256=tensor_pin_v1(b.cameras),
+                 normal_sha256=tensor_pin_v1(b.normals)) for b in levels]
 
 
 @dataclass(frozen=True)

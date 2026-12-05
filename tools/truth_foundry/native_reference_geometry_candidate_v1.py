@@ -35,6 +35,9 @@ def build_native_reference_geometry_candidate_v1(*, scene_program_inputs, frame,
         frame, independent_reference_world, inverse_bind, independent_reference_xyz,
         native_joint_order_sha256, replay["program_sha256"])
     candidate.evaluate(witness,native_skin)
-    return candidate, dict(program_sha256=replay["program_sha256"],
+    from .native_reference_surface_distortion_v1 import measure_reference_surface_distortion_v1
+    distortion=measure_reference_surface_distortion_v1(witness,independent_reference_xyz,
+        reference_program_sha256=replay["program_sha256"])
+    return candidate, dict(program_sha256=replay["program_sha256"],surface_distortion=distortion,
         independent_world_max_abs=error, teacher_admission=False,
         authority="CANDIDATE_REPLAY_ONLY")

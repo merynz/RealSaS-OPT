@@ -117,3 +117,41 @@ def test_factory_reference_candidate_binds_program_but_cannot_admit_itself():
     with pytest.raises(ValueError,match="INDEPENDENT_REPLAY"):
         build_native_reference_geometry_candidate_v1(**{**kw,
             "independent_reference_xyz":g.observed_reference_xyz+1})
+
+
+def test_reference_distortion_same_native_faces_and_review_limits():
+    from tools.truth_foundry.native_reference_surface_distortion_v1 import (
+        measure_reference_surface_distortion_v1,verify_reference_surface_review_v1)
+    w,s,g,a=fixture()
+    def measure(x):return measure_reference_surface_distortion_v1(w,x,reference_program_sha256="b"*64)
+    r=measure(g.observed_reference_xyz)
+    assert r["actor"]["source_area_coverage"]==1.
+    assert r["actor"]["min_stretch_q01"]==1.
+    assert r["actor"]["max_stretch_q99"]==1.
+    assert r["actor"]["area_below_half_stretch"]==0.
+    assert not r["teacher_admission"]
+    y=w.vertices.double()*torch.tensor([3.,.25,1.],dtype=torch.double)
+    t=measure(y)
+    assert t["actor"]["min_stretch_q01"]==.25
+    assert t["actor"]["max_stretch_q99"]==3.
+    assert t["actor"]["area_ratio_q01"]==.75
+    assert t["actor"]["area_below_half_stretch"]==1.
+    assert t["actor"]["area_above_double_stretch"]==1.
+    rotated=y[:,[1,2,0]]+5.
+    z=measure(rotated)
+    assert t["actor"]==z["actor"]
+    collapsed=measure(w.vertices.double()*torch.tensor([1.,0.,1.]))
+    assert collapsed["actor"]["area_near_rank_loss"]==1.
+    limits=dict(min_source_area_coverage=1.,max_area_below_half_stretch=.01,
+        max_area_above_double_stretch=.01,max_area_near_rank_loss=0.)
+    review=dict(schema="BUSTED.ReferenceSurfaceQualityReview.v1",
+        metric_identity_sha256=r["identity_sha256"],independently_reviewed=True,
+        policy_sha256="c"*64,evidence_sha256="d"*64,
+        actor_limits=limits,component_limits={"0":limits})
+    assert verify_reference_surface_review_v1(r,review)
+    with pytest.raises(ValueError,match="REVIEW_HOLD"):
+        verify_reference_surface_review_v1(t,review)
+    with pytest.raises(ValueError,match="LIMIT_HOLD"):
+        verify_reference_surface_review_v1(t,dict(review,metric_identity_sha256=t["identity_sha256"]))
+    with pytest.raises(ValueError,match="REVIEW_HOLD"):
+        verify_reference_surface_review_v1(r,dict(review,component_limits={}))

@@ -10,21 +10,31 @@ from .native_face_layer_truth_v1 import tensor_sha256_v1
 
 ROLES=("anatomy","garment","equipment","hair_fur")
 SCHEMA="RSSvNext.IndexedSurfaceSLR.FourPhysicalRoles.v1"
+from .busted_humanoid_taxonomy_v2 import SLR_ROLES_V8 as ROLES_V8
+SCHEMA_V8="RSSvNext.IndexedSurfaceSLR.FourHairAccessoryRoles.v8"
+
+def slr_schema_v1(roles):
+    if roles==ROLES:return SCHEMA
+    if roles==ROLES_V8:return SCHEMA_V8
+    raise ValueError("MATERIAL_SLR_ROLE_SCHEMA_DOMAIN")
 
 
 @dataclass(frozen=True)
 class MaterialSLRReadoutV1:
     role_logits: Tensor       # [F,4]; no physical UNKNOWN class
     instance_embedding: Tensor # [F,D]; actor-local relation, no global ordinal
+    role_names: tuple[str,...]=ROLES
 
 
 class MaterialSLRHeadV1(nn.Module):
-    def __init__(self,width):
+    def __init__(self,width,*,role_names=ROLES):
         super().__init__()
+        self.role_names=role_names
+        self.role_schema=slr_schema_v1(role_names)
         self.face=nn.Sequential(nn.Linear(2*width+7,width),nn.GELU(),nn.LayerNorm(width))
-        self.role=nn.Linear(width,len(ROLES))
+        self.role=nn.Linear(width,len(role_names))
         self.instance=nn.Linear(width,32)
-        self.mechanical_projection=nn.Linear(36,width,bias=False)
+        self.mechanical_projection=nn.Linear(32+len(role_names),width,bias=False)
 
     def forward(self,out,faces):
         x,h=out.xyz[0],out.surface_h[0]
@@ -41,10 +51,12 @@ class MaterialSLRHeadV1(nn.Module):
         # Symmetric feature pooling, oriented normal and reference address.
         v=self.face(torch.cat((q.mean(1),q.amax(1),
             torch.cat((t.mean(1),cross/area,area.log()),-1).to(h)),-1))
-        return MaterialSLRReadoutV1(self.role(v),F.normalize(self.instance(v).float(),dim=-1))
+        return MaterialSLRReadoutV1(self.role(v),F.normalize(self.instance(v).float(),dim=-1),self.role_names)
 
     def mechanical_context(self,pred,xyz,faces):
         """Soft predicted role/instance evidence, not hard instance identity."""
+        if pred.role_names!=self.role_names or pred.role_logits.shape[-1]!=len(self.role_names):
+            raise ValueError("MATERIAL_SLR_ROLE_SCHEMA_DRIFT")
         features=torch.cat((pred.role_logits.float().softmax(-1),pred.instance_embedding),-1)
         h=self.mechanical_projection(features.to(self.mechanical_projection.weight))
         tri=xyz[0,faces].float()
@@ -65,11 +77,12 @@ class NativeMaterialSLRTargetsV1:
     role_ids: Tensor # [F], -1 unknown
     instance_ids: Tensor # [F], -1 unknown; independent removable surface identity
     reviewed_pairs: Tensor # [P,2], explicit independently reviewed relation support
+    role_names: tuple[str,...]=ROLES
 
     def receipt_fields(self,witness,*,manifest,source_key):
-        return dict(schema=SCHEMA,dataset_manifest_sha256=manifest,
+        return dict(schema=slr_schema_v1(self.role_names),dataset_manifest_sha256=manifest,
             source_qualification_key=source_key,source_witness_sha256=witness.receipt_sha256(),
-            physical_roles=list(ROLES),role_ids_sha256=tensor_sha256_v1(self.role_ids),
+            physical_roles=list(self.role_names),role_ids_sha256=tensor_sha256_v1(self.role_ids),
             instance_ids_sha256=tensor_sha256_v1(self.instance_ids),
             reviewed_pairs_sha256=tensor_sha256_v1(self.reviewed_pairs),
             role_mapping_independently_qualified=True,
@@ -83,7 +96,7 @@ class NativeMaterialSLRTargetsV1:
         r,i,p=self.role_ids,self.instance_ids,self.reviewed_pairs
         if (r.shape!=(len(f),) or i.shape!=r.shape or p.ndim!=2 or p.shape[-1]!=2
                 or any(t.dtype!=torch.long or t.device!=f.device for t in (r,i,p))
-                or bool(((r<-1)|(r>=len(ROLES))).any()) or bool((i<-1).any())
+                or bool(((r<-1)|(r>=len(self.role_names))).any()) or bool((i<-1).any())
                 or bool(((p<0)|(p>=len(f))).any()) or bool((p[:,0]>=p[:,1]).any())
                 or len(torch.unique(p,dim=0))!=len(p)
                 or bool((i[p]<0).any())):
@@ -99,6 +112,8 @@ def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,
                                 role_supervision=True):
     if not isinstance(targets,NativeMaterialSLRTargetsV1):
         raise ValueError("MATERIAL_SLR_TARGET_REQUIRED")
+    if targets.role_names!=head.role_names or pred.role_names!=head.role_names:
+        raise ValueError("MATERIAL_SLR_ROLE_SCHEMA_DRIFT")
     targets.admit(witness,manifest=manifest,source_key=source_key,registry=registry)
     r,i,p=targets.role_ids,targets.instance_ids,targets.reviewed_pairs
     tri=witness.vertices.detach().double()[witness.faces]
@@ -162,10 +177,11 @@ def partition_material_slr_v1(pred, *, policy, faces=None):
     if type(policy) is not MaterialSLRPartitionPolicyV1:
         raise ValueError("MATERIAL_SLR_PARTITION_POLICY")
     policy.validate()
+    slr_schema_v1(pred.role_names)
     e=pred.instance_embedding.detach().double()
     role=pred.role_logits.detach()
     n=len(e)
-    if (e.ndim!=2 or not n or not e.shape[1] or role.shape!=(n,len(ROLES))
+    if (e.ndim!=2 or not n or not e.shape[1] or role.shape!=(n,len(pred.role_names))
             or e.device!=role.device or not bool(torch.isfinite(e).all() and torch.isfinite(role).all())
             or bool(((e.norm(dim=-1)-1).abs()>1e-5).any())):
         raise ValueError("MATERIAL_SLR_PARTITION_DOMAIN")
@@ -218,7 +234,9 @@ def partition_material_slr_v1(pred, *, policy, faces=None):
 
 def slr_readout_sha256_v1(pred):
     from hashlib import sha256
-    return sha256((tensor_sha256_v1(pred.role_logits)+
+    # Preserve historical four-role receipt hashes.
+    role_pin="" if pred.role_names==ROLES else slr_schema_v1(pred.role_names)
+    return sha256((role_pin+tensor_sha256_v1(pred.role_logits)+
                    tensor_sha256_v1(pred.instance_embedding)).encode()).hexdigest()
 
 

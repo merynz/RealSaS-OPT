@@ -67,3 +67,33 @@ def material_corner_fans_v1(faces: Tensor, vertex_count: int) -> MaterialCornerF
     return MaterialCornerFansV1(to_tensor(minimum[labels].reshape(-1, 3)),
         to_tensor(fan_counts), to_tensor(edges), to_tensor(counts), to_tensor(edges[ambiguous]),
         len(f) - len(np.unique(np.sort(f, axis=1), axis=0)))
+
+
+@torch.no_grad()
+def measure_material_static_carrier_v1(faces:Tensor,vertex_count:int)->dict:
+    """Model-side counterpart of the independent Compiler indexed court.
+
+    Preserve exact vertex/corner addresses. A disconnected fan at a shared
+    deformation vertex is permitted; ambiguous edges, duplicates, orphan
+    vertices, empty carriers and noncycle fan boundaries are not.
+    This is topology only, not geometric, physical or product qualification.
+    """
+    report=material_corner_fans_v1(faces,vertex_count)
+    f=faces.detach().cpu().numpy()
+    ids=report.corner_fan_ids.detach().cpu().numpy().reshape(-1)
+    a=f.reshape(-1);b=np.roll(f,-1,axis=1).reshape(-1)
+    edge=np.minimum(a,b)*vertex_count+np.maximum(a,b)
+    _,inverse,counts=np.unique(edge,return_inverse=True,return_counts=True)
+    boundary=np.flatnonzero(counts[inverse]==1)
+    following=(boundary//3)*3+(boundary+1)%3
+    _,degree=np.unique(np.concatenate((ids[boundary],ids[following])),return_counts=True)
+    noncycle=int((degree!=2).sum())
+    summary=report.summary()
+    failures=[k for k in ("isolated_vertex_count","ambiguous_edge_count",
+                         "duplicate_unordered_face_count") if summary[k]]
+    if noncycle:failures.append("noncycle_boundary_fan_count")
+    if not len(f):failures.append("empty_face_carrier")
+    return dict(schema="BUSTED.MaterialStaticCarrierTopology.v1",summary=summary,
+        noncycle_boundary_fan_count=noncycle,failures=failures,
+        static_topology_eligible=not failures,raw_vertex_address_preserved=True,
+        physical_hem_qualified=False,product_admission=False)

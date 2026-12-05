@@ -28,6 +28,9 @@ def fixture():
     x=torch.tensor([[0.,0.,0.],[1.,0.,0.]])
     t=dict(reference_joint_xyz=x,reference_basis=torch.eye(3).repeat(2,1,1),
            bind_joint_xyz=x@rot.T+torch.tensor([2.,3.,4.]),bind_joint_basis=rot.repeat(2,1,1))
+    t.update(control_event_indices=torch.tensor([8]),control_parent_indices=torch.tensor([-1]),
+        bind_control_xyz=torch.tensor([[1.,4.,4.]]),reference_control_xyz=torch.tensor([[1.,1.,0.]]),
+        reference_control_rotation=rot.T[None])
     return p,t
 
 
@@ -44,18 +47,38 @@ def test_bind_frames_are_rows_and_host_local_anchor_is_unchanged():
     assert out.proposal_lineage_hash!=p.proposal_lineage_hash
 
 
-def test_ambiguous_control_is_not_silently_rebound():
+def test_multitarget_control_uses_own_frame_not_joint_actions():
     p,t=fixture()
     c=replace(p.controls[0],target_proposal_joint_ids=tuple(j.proposal_joint_id for j in p.joints))
     p=seal_rig_program_proposal_v1(replace(p,controls=(c,)))
     t["bind_joint_basis"][1]=torch.eye(3)
-    with pytest.raises(QualificationError,match="CONTROL_BIND_ACTION_AMBIGUOUS"):
-        _transport_bind_program(p,t,tol=1e-6)
+    out=_transport_bind_program(p,t,tol=1e-6)
+    assert out.controls[0].rest_P==(1.,4.,4.)
+    assert out.controls[0].target_proposal_joint_ids==c.target_proposal_joint_ids
 
 
-def test_control_host_anchor_requires_qualified_frame():
+def test_control_host_anchor_preserves_local_offset_and_requires_relation():
     p,t=fixture()
     a=replace(p.attachment_anchors[0],parent_proposal_joint_id=None,parent_proposal_control_id=p.controls[0].proposal_control_id)
     p=seal_rig_program_proposal_v1(replace(p,attachment_anchors=(a,)))
-    with pytest.raises(QualificationError,match="CONTROL_HOST_ANCHOR_BIND_FRAME_UNKNOWN"):
+    out=_transport_bind_program(p,t,tol=1e-6)
+    assert out.attachment_anchors==(a,)
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import transport_reference_host_local_anchor_v1
+    replay=transport_reference_host_local_anchor_v1(bind_origin=t["bind_control_xyz"][0],
+        bind_basis=torch.eye(3),reference_origin=t["reference_control_xyz"][0],
+        reference_basis=t["reference_control_rotation"][0],host_local_P=a.local_P)
+    assert replay["position_replay_residual"]<1e-12
+    assert not out.metadata["attachment_host_truth_qualified"]
+    del t["bind_control_xyz"]
+    with pytest.raises(QualificationError,match="CONTROL_RELATION_REQUIRED"):
+        _transport_bind_program(p,t,tol=1e-6)
+
+
+def test_control_relation_rejects_reference_and_parent_drift():
+    p,t=fixture()
+    t["reference_control_xyz"][0,0]+=1
+    with pytest.raises(ValueError,match="CONTROL_REFERENCE_DRIFT"):
+        _transport_bind_program(p,t,tol=1e-6)
+    p,t=fixture();t["control_parent_indices"][0]=0
+    with pytest.raises(QualificationError,match="CONTROL_PARENT_DRIFT"):
         _transport_bind_program(p,t,tol=1e-6)

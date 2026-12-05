@@ -327,3 +327,25 @@ def test_record_config_migration_is_chronological_and_never_erases_active_trial(
     assert _load_config(asdict(trial))==trial
     with pytest.raises(RuntimeError,match="CONFIG_INVALID"):
         _load_config({k:v for k,v in asdict(trial).items() if k not in _RECORD_FIELDS})
+
+
+def test_v8_broad_morphology_and_independent_functions_are_checkpoint_pinned():
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import (
+        LABELS_V8,KINDS_V8,TAXONOMY_V8_SHA256,uses_factorized_joint_functions_v8)
+    from models.rss_vnext import RSSvNextUnifiedCharacterModel,RSSvNextPatchEncoderForTests
+    base=replace(RSSvNextConfig.tiny_for_test(),tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    cfg=make_broad_humanoid_config_v2(base)
+    assert cfg.humanoid_auxiliary_class_labels==LABELS_V8
+    assert LABELS_V8[:len(LABELS_V2)]==LABELS_V2
+    assert LABELS_V8[-3:]==("sleeve","collar","face")
+    assert cfg.humanoid_auxiliary_taxonomy_sha256==TAXONOMY_V8_SHA256
+    assert uses_factorized_joint_functions_v8(cfg)
+    old=replace(cfg,humanoid_auxiliary_class_labels=LABELS_V2,
+        humanoid_auxiliary_class_kinds=KINDS_V2,
+        humanoid_auxiliary_taxonomy_sha256=validate_broad_humanoid_v2().mechanical_taxonomy_sha256)
+    assert not uses_factorized_joint_functions_v8(old)
+    net=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
+    assert net.humanoid_auxiliary_joint_owner.function_head is not None
+    assert net.humanoid_semantic_auxiliary.category_count==25

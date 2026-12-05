@@ -7,8 +7,31 @@ the same indexed surface. No nearest-coordinate transfer or fresh topology.
 from __future__ import annotations
 import torch
 from models.rss_vnext.surface_appearance_lattice_v1 import (
-    lattice_subdivision_v1,query_surface_appearance_lattice_v1,MATERIAL_POLICY,
+    lattice_subdivision_v1,lattice_barycentric_v1,query_surface_appearance_lattice_v1,MATERIAL_POLICY,
 )
+
+
+APPEARANCE_FRAME_POLICY = "ANATOMICAL_REFERENCE_TO_OBSERVATION_IRIS_GRID_V2"
+
+
+def final_record_h_support_v2(xyz,faces,frame,subdivision):
+    """Deterministic CPU FP64 address support, not source visibility proof.
+
+    The support predicate uses barycentric grid coordinates and a fixed 1e-6
+    boundary tolerance, independent of GPU matmul rounding. It does not
+    confer source ownership or validate H's learned values.
+    """
+    from models.rss_vnext.material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameV1
+    cpu_frame=ObservationAnatomicalFrameV1(frame.center.detach().cpu(),frame.log_scale.detach().cpu())
+    g=cpu_frame.grid_points(xyz.detach().cpu())[0]
+    f=faces.detach().cpu()
+    vertex=(g.abs()<=1.+1e-6).all(-1)
+    bary=lattice_barycentric_v1(subdivision,device=g.device,dtype=torch.float64)
+    rows=[]
+    for start in range(0,len(f),4096):
+        points=torch.einsum("sk,fkc->fsc",bary,g[f[start:start+4096]])
+        rows.append((points.abs()<=1.+1e-6).all(-1))
+    return vertex.to(xyz.device),torch.cat(rows,0).to(xyz.device)
 
 
 def validate_final_record_appearance_v1(fields,*,vertex_count,face_count,subdivision):
@@ -31,7 +54,13 @@ def validate_final_record_appearance_v1(fields,*,vertex_count,face_count,subdivi
             or not torch.equal(valid,~torch.eye(r,dtype=torch.bool,device=valid.device))):
         raise ValueError("FINAL_RECORD_GRAPHICS_REGION_MASK")
     shapes.update(graphics_region_membership_logits=(vertex_count,r+1),graphics_region_relation_logits=(r,r,3))
-    if set(fields)!=set(shapes)|{"graphics_region_relation_valid"} or any(
+    for key,shape in (("appearance_vertex_h_supported",(vertex_count,)),
+                      ("appearance_lattice_h_supported",(face_count,k))):
+        mask=fields.get(key)
+        if not isinstance(mask,torch.Tensor) or mask.dtype!=torch.bool or mask.shape!=shape:
+            raise ValueError("FINAL_RECORD_APPEARANCE_SUPPORT_DOMAIN")
+    if set(fields)!=set(shapes)|{"graphics_region_relation_valid","appearance_vertex_h_supported",
+                                "appearance_lattice_h_supported"} or any(
         not isinstance(fields[key],torch.Tensor) or fields[key].shape!=shape
         or fields[key].dtype!=torch.float32 or not bool(torch.isfinite(fields[key]).all())
         for key,shape in shapes.items()):
@@ -39,20 +68,32 @@ def validate_final_record_appearance_v1(fields,*,vertex_count,face_count,subdivi
 
 
 @torch.no_grad()
-def produce_final_record_appearance_v1(model,state,final):
+def produce_final_record_appearance_v1(model,state,final,*,observation_frame):
     if model.training or final.get("authority")!="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE":
         raise ValueError("FINAL_RECORD_APPEARANCE_MODEL_DOMAIN")
     o=final["outcome"];out=o["reference_view"];faces=o["faces"]
     if not torch.equal(faces,final["surface"].retained_faces):
         raise ValueError("FINAL_RECORD_APPEARANCE_FACE_DRIFT")
+    from models.rss_vnext.material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameV1
+    if type(observation_frame) is not ObservationAnatomicalFrameV1:
+        raise ValueError("FINAL_RECORD_APPEARANCE_OBSERVATION_FRAME_REQUIRED")
     domain=model.tessa.material_domain
+    def grid_query(points):
+        return observation_frame.grid_points(points).float()
     def material_query(ids,bary):
         return domain.query_appearance(out.surface_h,out.xyz,ids,bary)
     n,lattice,opacity=query_surface_appearance_lattice_v1(
         rest_xyz=out.xyz,faces=faces,scene_triplanes=state.scene_triplanes,
-        iris=model.iris,graphics_head=model.graphics,material_query=material_query,material_opacity=True)
-    h=model.iris.query(state.scene_triplanes,out.xyz)["H"]
+        iris=model.iris,graphics_head=model.graphics,material_query=material_query,material_opacity=True,
+        iris_query_points=grid_query)
+    vertex_supported,lattice_supported=final_record_h_support_v2(out.xyz,faces,observation_frame,n)
+    h=model.iris.query(state.scene_triplanes,grid_query(out.xyz))["H"]
     vertex=model.graphics(h)[0].float()
+    # Border extension is not H support. Material RGB, opacity and
+    # uncertainty retain their separately addressed predictions.
+    vertex=torch.where(vertex_supported[:,None],vertex,torch.zeros_like(vertex))
+    lattice=lattice.clone()
+    lattice[...,3]=torch.where(lattice_supported,lattice[...,3],torch.zeros_like(lattice[...,3]))
     slr=o["slr_prediction"]
     relation=state.region_relation_logits;valid=state.region_relation_valid_mask
     if (relation is None or valid is None or relation.shape[0]!=1 or valid.shape[0]!=1
@@ -63,7 +104,8 @@ def produce_final_record_appearance_v1(model,state,final):
         appearance_opacity_logits=opacity.float(),slr_face_role_logits=slr.role_logits.float(),
         slr_face_instance_embedding=slr.instance_embedding.float(),
         graphics_region_membership_logits=membership[0].float(),
-        graphics_region_relation_logits=relation[0].float(),graphics_region_relation_valid=valid[0].bool())
+        graphics_region_relation_logits=relation[0].float(),graphics_region_relation_valid=valid[0].bool(),
+        appearance_vertex_h_supported=vertex_supported,appearance_lattice_h_supported=lattice_supported)
     validate_final_record_appearance_v1(fields,vertex_count=out.xyz.shape[1],
         face_count=len(faces),subdivision=n)
     return fields
@@ -158,7 +200,10 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
         typed_pair_numeric_policy=TYPED_PAIR_BLOCK_POLICY_V1,
         archive_sha256=receipt["archive_sha256"],scene_sha256=scene_sha,
         source_binding_sha256=receipt["source_binding_sha256"],mesh=mesh.mesh_lineage_hash))
-    probs=t["graphics_region_membership_logits"].double().softmax(-1)[t["faces"]].mean(1)
+    vertex_probs=t["graphics_region_membership_logits"].double().softmax(-1)
+    unknown=torch.zeros_like(vertex_probs);unknown[:,-1]=1.
+    vertex_probs=torch.where(t["appearance_vertex_h_supported"][:,None],vertex_probs,unknown)
+    probs=vertex_probs[t["faces"]].mean(1)
     adjacent=tuple(sorted(_adj(f,max_pairs=TYPED_PAIR_MAX_PAIRS_V1)))
     fp={i:(tuple(float(x) for x in p[:-1]),float(p[-1])) for i,p in enumerate(probs)}
     rows,coverage=_rss_typed_face_graphics_candidates_v1(
@@ -198,6 +243,9 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
         candidate_graph_hash=compiled.graph_hash,source_evidence_binding_court_hash=content_sha256(witness),
         original_observation_count=1,appearance_binding=receipt["archive"]["appearance_binding"],
         slr_face_role_and_instance_predictions_carried=True,slr_partition_execution_qualified=False,
+        appearance_frame_policy=APPEARANCE_FRAME_POLICY,
+        appearance_vertex_h_supported_count=int(t["appearance_vertex_h_supported"].sum()),
+        appearance_lattice_h_supported_count=int(t["appearance_lattice_h_supported"].sum()),
         graphics_source_observation_qualified=False,source_hidden_surface_qualified=False,
         pose_conditioned_visibility_qualified=False,virtual_runtime_view_count=8,
         virtual_runtime_views_are_original_observations=False,attachment_socket_authority=False,

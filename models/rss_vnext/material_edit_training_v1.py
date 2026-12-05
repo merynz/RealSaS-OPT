@@ -139,6 +139,8 @@ def material_edit_training_fields_v1(model,*,teacher,state,proposal,sequence,man
 def material_edit_training_objective_v1(model,*,teacher,state,proposal,sequence,manifest,registry,
         canonical,canonical_axis,observation_grid_target,source_poses,source_mask,probes,
         policy,cost_weights,gamma_source=None,aux_min_probability=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     from .native_material_training_v1 import EDIT_OWNERS
     domain=model.tessa.material_domain
     if (model.training or domain.training or not domain.record_edit_policy.training

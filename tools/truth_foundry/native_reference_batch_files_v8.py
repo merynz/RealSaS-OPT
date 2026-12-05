@@ -14,7 +14,7 @@ import torch
 from PIL import Image
 from .native_reference_render_plan_v1 import VIEWS,verify_reference_render_plan_v1,array_digest_v1
 from .native_factory_actor_v1 import bind_factory_reference_batches_v1
-from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json,is_membership_only_policy_v2
 from models.rss_vnext.realsas_single_reference_stage_a_v1 import SingleReferenceSourceBatchV1,composite_white
 from models.rss_vnext.realsas_native_stage_b_reference_v1 import stage_b_input_from_canonical_v1
 from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBBatchV1
@@ -124,6 +124,10 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
         if measurement is not None and measurement.get("pass_arrays_sha256")!={k:array_digest_v1(v) for k,v in a.items()}:
             raise ValueError("FACTORY_F05_MEASUREMENT_ARRAY_DRIFT")
         # Native owner is the original face ROW, not an inferred label.
+        if bool(base.get("membership_only",False)) != is_membership_only_policy_v2(row.get("factory_semantic_policy")):
+            raise ValueError("FACTORY_F05_MEMBERSHIP_POLICY_DRIFT")
+        if base.get("membership_only",False) and np.any(a["semantic"] != -1):
+            raise ValueError("FACTORY_F05_MEMBERSHIP_ONLY_SEMANTIC_CLAIM")
         owner=a["pixel_owner"];selected=plan["jobs"][level]["selected_faces"]
         if np.any(owner< -1) or np.any(~np.isin(owner[owner>=0],selected)):
             raise ValueError("FACTORY_F05_PIXEL_OWNER_ADDRESS_DRIFT")

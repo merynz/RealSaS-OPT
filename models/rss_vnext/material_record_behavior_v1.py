@@ -139,7 +139,9 @@ def generated_role_probe_poses_v1(outcome,probes,role_count,*,model=None,aux_min
         prediction=_material_auxiliary_ownership(model,m['control'],seq,m['semantic_context'])
         probabilities=part_category_matrix_v1(parts,prediction.category_logits[0].float(),graph.declared_part_count)
     x=outcome['bind_view'].xyz[0]
-    canonical=outcome.get('authority')=='UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION'
+    canonical=outcome.get('authority') in (
+        'UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION',
+        'UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP')
     reference_matrices=outcome['canonical_skin_matrices'] if canonical else None
     posed=[]
     for p in probes:
@@ -162,8 +164,8 @@ def generated_role_probe_poses_v1(outcome,probes,role_count,*,model=None,aux_min
     return torch.stack(posed)
 
 
-def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,probes,
-        manifest,registry,max_samples,bandwidths,chunk=256,aux_min_probability=None,canonical=None):
+def qualified_record_trace_source_v1(model,teacher,*,source_poses,source_mask,probes,
+        manifest,registry,max_samples,aux_min_probability=None,canonical=None):
     """Build loss-only reference. Registry must independently establish
     common frame, same actor, action semantics, and measured pose support.
 
@@ -171,7 +173,6 @@ def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,prob
     conditioned comparisons require independent comparable region evidence.
     """
     from .native_face_layer_truth_v1 import tensor_sha256_v1
-    from .material_record_edit_policy_v1 import MaterialEditOutcomeV1
     from .training_engine import content_fields_sha256
     roles=tuple(model.cfg.humanoid_body_template_joint_names)
     owner=model.humanoid_auxiliary_joint_owner
@@ -236,6 +237,17 @@ def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,prob
         raise ValueError('MATERIAL_TRACE_SOURCE_RECEIPT_HOLD')
     with torch.no_grad():
         native=surface_trace_v1(native_start,w.faces,native_poses,max_samples=max_samples)
+    return native,fields
+
+
+def qualified_record_trace_cost_v1(model,teacher,*,source_poses,source_mask,probes,
+        manifest,registry,max_samples,bandwidths,chunk=256,aux_min_probability=None,canonical=None):
+    from .material_record_edit_policy_v1 import MaterialEditOutcomeV1
+    native,_=qualified_record_trace_source_v1(model,teacher,source_poses=source_poses,
+        source_mask=source_mask,probes=probes,manifest=manifest,registry=registry,
+        max_samples=max_samples,aux_min_probability=aux_min_probability,canonical=canonical)
+    roles=tuple(model.cfg.humanoid_body_template_joint_names)
+    has_aux=any(type(p) is AuxiliaryRotationProbeV1 for p in probes)
     def cost(outcome):
         expected=("UNQUALIFIED_CANONICAL_RECORD_EDIT_MECHANICAL_REEVALUATION" if canonical is not None
                   else "UNQUALIFIED_RECORD_EDIT_MECHANICAL_REEVALUATION")

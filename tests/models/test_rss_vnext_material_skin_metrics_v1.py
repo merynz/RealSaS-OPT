@@ -28,3 +28,15 @@ def test_canonical_threshold_never_inherits_old_mae():
     with pytest.raises(ValueError,match="weight_tv"):
         stationary_skin_limit_v1(old,canonical=True)
     assert stationary_skin_limit_v1({"max_admitted_source_codec_weight_tv":.1},canonical=True)==.1
+
+
+def test_chunked_tv_matches_full_reference():
+    torch.manual_seed(19)
+    p=torch.rand(1,57,495);p=p/p.sum(-1,keepdim=True)
+    t=torch.rand_like(p);t=t/t.sum(-1,keepdim=True)
+    m=torch.rand(1,57);m=m/m.sum(-1,keepdim=True)
+    for chunk in (1,8,128):
+        got=surface_skin_metrics_v1(p,t,m,vertex_chunk=chunk)
+        expected=(p.double()-t.double()).abs().sum(-1)*.5
+        torch.testing.assert_close(got["vertex_tv"],expected)
+        torch.testing.assert_close(got["tv"],(expected*m.double()).sum())

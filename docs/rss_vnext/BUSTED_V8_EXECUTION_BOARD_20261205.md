@@ -34,3 +34,7 @@ Equal-actor mean reduction, no vertex-count weighting between actors. Individual
 ### Loss calibration
 
 Keep the existing positive NativeMaterialWeightsV1 as the first measured baseline; no unverified inverse-gradient automatic controller. Reuse the full exact gradient audit through a reviewed F16 native objective, with raw/weighted owner norms, magnitude share (not vector contribution), and per-stratum actor coverage; disconnected, connected-zero, absent supervision and missing actor remain distinct. Actual unified V8 synthetic fixture extended and analytic CPU fixture added. Real checkpoint measurements and matched-seed fixed-weight ablations remain E05/E08 evidence, not assumed success. Calibration runs a dedicated configured model without optimizer; external checkpoint/RNG provenance remains required.
+
+### E05/E06 capacity and optimization closure
+
+Track measured actor capacity separately from quality and GPU fit. Added source record/owner-face/AXIS/skin budget report and source K-sparse TV lower bound; no silent influence truncation or cap increase. Stationary TV metric uses bounded FP64 vertex chunks, preserving original reduction. Next: wire the preflight into actual reviewed actor evaluation and test real actor memory/cost; report graphics transport separately. Optimize exact algebra/workspace first; attention, pointer, quantization, record structure and approximation policies require measured parity/fit. Existing single-step regression on 1e8b75e was cancelled by superseding push, not a PASS.

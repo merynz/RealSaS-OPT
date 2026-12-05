@@ -793,7 +793,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
                 sequence,model.axis.config,canonical,w,skin,manifest=manifest,
                 source_key=teacher.source_qualification_key)),
             derived_axis_sequence_sha256=axis_teacher_sequence_sha256_v6(derived),
-            canonical_bind_and_reference_cycle_required=True)
+            canonical_bind_and_reference_cycle_required=True,
+            skin_acceptance_metric="SURFACE_MASS_WEIGHTED_TOTAL_VARIATION_V1")
     elif canonical is not None or canonical_axis is not None:
         raise ValueError("MATERIAL_FOREIGN_CANONICAL_STATIONARY")
     if record_binding:
@@ -806,7 +807,7 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v4"
+    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v5"
         if canonical_binding else "RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
         if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
@@ -832,6 +833,11 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         source_codec_hard_reconstruction_qualified=True)
 
 
+def _stationary_skin_limit_v1(row,*,canonical):
+    from .material_skin_metrics_v1 import stationary_skin_limit_v1
+    return stationary_skin_limit_v1(row,canonical=canonical)
+
+
 @torch.no_grad()
 def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
                                    canonical=None,canonical_axis=None):
@@ -845,9 +851,10 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
     row=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_STATIONARY_FSQ_NOT_ADMITTED")
-    limit=row.get("max_admitted_source_codec_weight_mae")
-    if type(limit) not in (float,int) or not 0<=limit<=1:
-        raise ValueError("MATERIAL_STATIONARY_FSQ_THRESHOLD")
+    # Historical noncanonical profiles retain their original metric/receipt.
+    # Canonical V8 requires an explicitly authorized TV tolerance; no silent
+    # reuse or conversion of a historical MAE threshold.
+    limit=_stationary_skin_limit_v1(row,canonical=canonical is not None)
     with torch.no_grad():
         z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry,canonical=canonical)
         domain=model.tessa.material_domain
@@ -890,8 +897,10 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
             raise RuntimeError("MATERIAL_STATIONARY_FSQ_HARD_REPLAY_DRIFT")
         mass=tessa_vertex_surface_mass_v1(teacher.source_face_witness.vertices[None],
                                           teacher.source_face_witness.faces)
-        mae=(mass*(hard.float()-teacher.native_skin[None].float()).abs().mean(-1)).sum()
-        if not bool(mae<=float(limit)):
+        from .material_skin_metrics_v1 import surface_skin_metrics_v1
+        metrics=surface_skin_metrics_v1(hard,teacher.native_skin[None],mass)
+        mae,tv=metrics["mae"],metrics["tv"]
+        if not bool((tv if canonical is not None else mae)<=float(limit)):
             raise ValueError("MATERIAL_STATIONARY_FSQ_RECONSTRUCTION_HOLD")
         if canonical is not None:
             from .material_bind_relation_v1 import basis6d_v1,require_stationary_bind_replay_v1
@@ -913,7 +922,7 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
         actual=replace(sequence,skin_code_ids=labels)
     return dict(out=out,bind=bind if canonical is not None else None,
         hard=hard,parents=parents,sequence=actual,memory=memory,
-        material_order=material_order,slots=slots,codes=codes,mae=mae,
+        material_order=material_order,slots=slots,codes=codes,mae=mae,tv=tv,
         record_position_error=record_position_error,bind_errors=bind_errors,expected=expected)
 
 
@@ -938,6 +947,9 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
     logits=model.axis(memory,actual,material_joint_order=material_order)["skin_code_logits"][0,slots-1]
     loss=F.cross_entropy(logits,codes)
     result=dict(loss=loss,token_ids=codes,source_codec_weight_mae=mae,
+                source_codec_weight_tv=replay["tv"],
+                source_codec_acceptance_metric=("SURFACE_MASS_WEIGHTED_TOTAL_VARIATION_V1"
+                    if canonical is not None else "LEGACY_SURFACE_JOINT_MEAN_ABSOLUTE_ERROR"),
                 frozen_target_sha256=expected["frozen_material_token_target_sha256"])
     if record_position_error is not None:
         result.update(native_free_record_topology_verified=True,
@@ -971,12 +983,14 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             admitted=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
             if not isinstance(admitted,Mapping) or any(admitted.get(k)!=v for k,v in stationary.items()):
                 raise ValueError("MATERIAL_CANONICAL_FLOW_STATIONARY_RECEIPT_HOLD")
+            tv_limit=_stationary_skin_limit_v1(admitted,canonical=True)
             canonical_binding=dict(
                 observation_frame_policy=FRAME_POLICY,
                 observation_grid_target_sha256=observation_grid_target.sha256(),
                 independently_aligned_iris_trellis_reference_grid_qualified=True,
                 observation_grid_target_is_loss_only=True,
-                canonical_stationary_receipt_sha256=content_fields_sha256(stationary))
+                canonical_stationary_receipt_sha256=content_fields_sha256(dict(stationary,
+                    max_admitted_source_codec_weight_tv=tv_limit)))
         elif any(x is not None for x in (canonical,canonical_axis,observation_grid_target)):
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_FLOW")
         from .training_engine import source_surface_tensor_sha256,architecture_digest,content_fields_sha256
@@ -984,7 +998,7 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         from .native_material_appearance_v1 import appearance_binding_v1
         proposal_fields=record_proposal_binding_fields_v1(state,proposal)
         return dict(**_record_trial_binding_v1(model),**canonical_binding,
-            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v4" if canonical_binding
+            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v5" if canonical_binding
                     else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,

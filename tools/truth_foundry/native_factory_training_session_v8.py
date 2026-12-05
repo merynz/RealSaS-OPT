@@ -51,21 +51,27 @@ class NativeFactoryTrainingPlanV8:
     stage: str
     profile_sha256s: tuple[str,...]
     max_grad_norm: float|None=None
+    phase_gate_policy_sha256: str|None=None
 
     def identity(self):
         if (self.stage not in STAGES or type(self.profile_sha256s) is not tuple
                 or not self.profile_sha256s or not all(_pin(x) for x in (
                     self.manifest_sha256,self.architecture_sha256,
                     self.objective_policy_sha256,self.parent_checkpoint_sha256,*self.profile_sha256s))
+                or (self.phase_gate_policy_sha256 is not None and not _pin(self.phase_gate_policy_sha256))
                 or (self.max_grad_norm is not None and
                     (type(self.max_grad_norm) not in (float,int) or not math.isfinite(self.max_grad_norm)
                     or self.max_grad_norm<=0))):
             raise ValueError("FACTORY_TRAINING_PLAN_DOMAIN")
-        return dict(schema=SCHEMA,manifest_sha256=self.manifest_sha256,
+        fields=dict(schema=SCHEMA,manifest_sha256=self.manifest_sha256,
             architecture_sha256=self.architecture_sha256,objective_policy_sha256=self.objective_policy_sha256,
             parent_checkpoint_sha256=self.parent_checkpoint_sha256,stage=self.stage,
             schedule_sha256=_digest(self.profile_sha256s),steps=len(self.profile_sha256s),
             max_grad_norm=self.max_grad_norm,optimizer_policy="ADAMW_CONSTANT_LR_ONE_ACTOR_V1")
+        # Preserve old resume identity when no next-phase policy was declared.
+        if self.phase_gate_policy_sha256 is not None:
+            fields["phase_gate_policy_sha256"]=self.phase_gate_policy_sha256
+        return fields
 
 
 def _validate_optimizer(opt,current,model_optimizer,step):

@@ -157,3 +157,51 @@ adapter. This is an input format/bridge, not the still-missing independent
 normal/depth/semantic/owner producer. The existing Blender RGBA worker
 still needs raw material owner mapping, smooth-normal/UV convention and
 independent renderer validation. No real Blender or corpus run performed.
+
+
+## F05/F06 rectangular ray and render-measurement producer
+
+The existing six-view Blender RGBA candidate worker can additionally render
+camera-space flat geometry true normals through a copied, alpha-preserving
+material graph in linear Raw encoding. Only a direct single Principled
+surface graph is currently supported; do not approximate complex shader
+graphs, smooth normals or normal maps. Actual Blender execution and
+normal/camera convention parity are not yet verified. The H virtual camera
+ABI uses right/up/forward rows, while the physical render basis is
+right/up/-forward: a reviewed conversion is mandatory, not an assumed
+identical tensor.
+
+The rectangular F06 NumPy operator stores all nonparallel pixel-centre
+intersections in depth-sorted CSR, in original selected face IDs. Ties and
+potential edge-on ambiguity are retained. A whole-bank resource budget caps
+face/pixel pairs and hits, not just per-camera memory. No depth tie is
+resolved by welding or face-ID visibility selection. The numeric replay
+compares face+bary XYZ to the exact camera ray. The per-pixel owner/depth
+candidate requires independently reviewed first-hit opaque material, opaque
+render pixel and no ambiguous ray; missing alpha, translucent front faces
+and antialiased pixels are withheld. Background candidates and unknown
+pixels remain separate in the ray sidecar; unknown depth/owner values are
+sentinels, not measurements of empty space.
+
+The F05 measurement writer consumes actual RGB/normal PNG bytes, checks
+alpha parity, generates PASSES.npz and F06 ray sidecars, binds all array
+hashes and records invalid pixels rather than filling validity. The prior
+file-to-batch loader checks the new measured receipt if supplied and still
+requires the external independent Stage B registry. Geometry alone does
+not qualify transmittance; the existing measured full/standalone/removal
+appearance court can consume the exact rectangular ray addresses through
+the new adapter. Actual rectangular material interventions and independent
+source/renderer parity remain open. No actor corpus outputs were written.
+
+Local read-only diagnostic, historical complex448 geometry (NOT A19):
+49234 vertices, 68618 faces; 512x288 front camera; 423106 tested pairs,
+135427 nonparallel hits, maximum 19 per pixel; max address replay residual
+1.2628786905111156e-15. Four isolated core pytest cases passed again after the
+parallel-ambiguity amendment; the exact tested core Git blob is
+8939aa99509d0821495f63db6b94cd1a1933cf64. A separately implemented
+brute Moller-Trumbore query compared 64 seeded foreground rays against
+the projected raster: all face IDs matched; max depth residual
+5.773159728050814e-15. The updated diagnostic replay residual is
+1.304512053934559e-15. Local single-view measurement took about 0.13 s
+on this geometry (not a renderer or six-view performance claim). These are numeric mechanism tests, not
+material, Blender, Stage B or production qualification.

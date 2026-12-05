@@ -108,7 +108,21 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
         banks[level]=rgba
         if key is None:
             continue
+        measurement=job.get("measurement_receipt")
+        if measurement is not None:
+            if (measurement.get("schema")!="BUSTED.NativeReferenceMeasurementCandidate.v8"
+                    or row.get("factory_render_measurement_sha256")!=digest_json(measurement)
+                    or measurement.get("render_receipt_sha256")!=job["receipt_sha256"]
+                    or measurement.get("render_plan_sha256")!=plan["base_sha256"]
+                    or measurement.get("recipe_sha256")!=plan["jobs"][level]["recipe_sha256"]
+                    or measurement.get("selected_faces_sha256")!=plan["jobs"][level]["selected_faces_sha256"]
+                    or measurement.get("passes_sha256")!=job["passes_sha256"]
+                    or measurement.get("rgb_normal_alpha_parity") is not True
+                    or measurement.get("teacher_admission") is not False):
+                raise ValueError("FACTORY_F05_MEASUREMENT_BINDING_DRIFT")
         a=_passes(job["passes_path"],job["passes_sha256"],hw)
+        if measurement is not None and measurement.get("pass_arrays_sha256")!={k:array_digest_v1(v) for k,v in a.items()}:
+            raise ValueError("FACTORY_F05_MEASUREMENT_ARRAY_DRIFT")
         # Native owner is the original face ROW, not an inferred label.
         owner=a["pixel_owner"];selected=plan["jobs"][level]["selected_faces"]
         if np.any(owner< -1) or np.any(~np.isin(owner[owner>=0],selected)):

@@ -53,6 +53,10 @@ class NativeFactoryTrainingPlanV8:
     max_grad_norm: float|None=None
     phase_gate_policy_sha256: str|None=None
     actors_per_step: int=1
+    # Optional new reviewed phase execution path. Each invocation pins
+    # (source key, source asset SHA, reviewed source family).
+    phase_evaluation_plan_sha256: str|None=None
+    training_source_addresses: tuple[tuple[str,str,str],...]=()
 
     def identity(self):
         if (self.stage not in STAGES or type(self.actors_per_step) is not int or self.actors_per_step<1
@@ -76,6 +80,20 @@ class NativeFactoryTrainingPlanV8:
         if self.actors_per_step!=1:
             fields.update(actors_per_step=self.actors_per_step,
                 optimizer_policy="ADAMW_CONSTANT_LR_EQUAL_ACTOR_MEAN_V1")
+        if self.phase_evaluation_plan_sha256 is not None:
+            if (not _pin(self.phase_evaluation_plan_sha256)
+                    or not _pin(self.phase_gate_policy_sha256)
+                    or type(self.training_source_addresses) is not tuple
+                    or len(self.training_source_addresses)!=len(self.profile_sha256s)):
+                raise ValueError("FACTORY_TRAINING_EVALUATION_PLAN_DOMAIN")
+            for r in self.training_source_addresses:
+                if (type(r) is not tuple or len(r)!=3 or not _pin(r[1])
+                        or any(type(r[i]) is not str or not r[i].strip() for i in (0,2))):
+                    raise ValueError("FACTORY_TRAINING_SOURCE_ADDRESS_DOMAIN")
+            fields.update(phase_evaluation_plan_sha256=self.phase_evaluation_plan_sha256,
+                          training_source_addresses=self.training_source_addresses)
+        elif self.training_source_addresses:
+            raise ValueError("FACTORY_TRAINING_EVALUATION_PLAN_REQUIRED")
         return fields
 
     def optimizer_steps_at(self,cursor):
@@ -149,6 +167,21 @@ class NativeFactoryTrainingSessionV8:
     @property
     def cursor(self):return self._cursor
 
+    def _check_source_address(self,candidate,registry,index):
+        if self.plan.phase_evaluation_plan_sha256 is None:return
+        key,asset,family=self.plan.training_source_addresses[index]
+        ident=candidate["identity"]
+        if (ident.get("source_qualification_key")!=key
+                or ident.get("source_asset_sha256")!=asset):
+            raise ValueError("FACTORY_TRAINING_SOURCE_ADDRESS_DRIFT")
+        row=registry.get(key+":phase_source_split")
+        expected=dict(schema="BUSTED.PhaseSourceSplitReview.v8.1",
+            dataset_manifest_sha256=self.plan.manifest_sha256,source_qualification_key=key,
+            source_asset_sha256=asset,source_family_id=family,split="fit",
+            independent_source_family_review=True)
+        if row!=expected:
+            raise ValueError("FACTORY_TRAINING_SOURCE_SPLIT_HOLD")
+
     def step(self,*,candidate,registry,inputs=None,channels=None,slr_subset_budgets=None,
              gradient_audit_max_elements=None,gradient_required_routes=None):
         self._check()
@@ -159,6 +192,7 @@ class NativeFactoryTrainingSessionV8:
         # If anything fails during a step, do not retry from potentially
         # mutated optimizer/weights/RNG. Reopen the last durable checkpoint.
         try:
+            self._check_source_address(candidate,registry,self.cursor)
             result,report=train_factory_objective_v8(trainer=self.trainer,candidate=candidate,
                 manifest=self.plan.manifest_sha256,registry=registry,stage=self.plan.stage,
                 inputs=inputs,channels=channels,slr_subset_budgets=slr_subset_budgets,
@@ -178,8 +212,17 @@ class NativeFactoryTrainingSessionV8:
         if end==self.cursor:
             raise ValueError("FACTORY_TRAINING_SCHEDULE_EXHAUSTED")
         try:
+            if self.plan.phase_evaluation_plan_sha256 is not None:
+                def checked():
+                    for i,actor in enumerate(actors):
+                        if self.cursor+i>=end:
+                            raise ValueError("FACTORY_TRAINING_SOURCE_ADDRESS_DRIFT")
+                        self._check_source_address(actor["candidate"],actor["registry"],self.cursor+i)
+                        yield actor
+                source=checked()
+            else:source=actors
             result,report=train_factory_ragged_step_v8(trainer=self.trainer,
-                manifest=self.plan.manifest_sha256,stage=self.plan.stage,actors=actors,
+                manifest=self.plan.manifest_sha256,stage=self.plan.stage,actors=source,
                 expected_profile_sha256s=self.plan.profile_sha256s[self.cursor:end],
                 max_grad_norm=self.plan.max_grad_norm,
                 gradient_audit_max_elements=gradient_audit_max_elements,

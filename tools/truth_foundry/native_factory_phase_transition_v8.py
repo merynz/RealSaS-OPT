@@ -131,7 +131,8 @@ def evaluate_native_phase_gate_v8(policy,*,source_checkpoint_sha256,manifest_sha
         stationary_receipt_minted=False,training_admission=False,product_admission=False)
 
 
-def load_native_phase_weights_v8(session,source_path,*,policy,rows,registry,expected_sha256):
+def load_native_phase_weights_v8(session,source_path,*,policy,rows,registry,expected_sha256,
+                                 execution=None):
     """Start a new stage from the independently qualified source weights only.
 
     No source optimizer moments, RNG, cursor, registry or admission is imported.
@@ -159,6 +160,12 @@ def load_native_phase_weights_v8(session,source_path,*,policy,rows,registry,expe
     if (type(group) is not int or group<1 or (step!=steps and step%group)
             or payload.get("optimizer_steps",step)!=(step+group-1)//group):
         raise ValueError("NATIVE_PHASE_SOURCE_OPTIMIZER_CLOCK_DRIFT")
+    if identity.get("phase_evaluation_plan_sha256") is not None:
+        from .native_factory_phase_execution_v8 import verify_phase_execution_v8
+        verify_phase_execution_v8(execution,policy=policy,identity=identity,rows=rows,
+            checkpoint_sha256=expected_sha256,registry=registry)
+    elif execution is not None:
+        raise ValueError("NATIVE_PHASE_FOREIGN_EXECUTION")
     report=evaluate_native_phase_gate_v8(policy,source_checkpoint_sha256=expected_sha256,
         manifest_sha256=p.manifest_sha256,rows=rows)
     if not report["measured_gate_passed"]:

@@ -78,3 +78,52 @@ def test_camera_hypotheses_share_total_raster_budget():
     r=owner.measure_single_observation_alpha_v1(source=source(claim="UNKNOWN"),
         observation_xyz=x.numpy(),faces=f.numpy(),policy=p)
     assert not r["accepted"] and r["blocker"]=="SINGLE_OBSERVATION_RASTER_RESOURCE_LIMIT"
+
+
+def test_multifan_raw_carrier_keeps_one_vertex_and_distinct_corner_fans(monkeypatch):
+    from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import (
+        qualify_canonical_component_surface_topology_v1,qualify_canonical_indexed_carrier_topology_v1,
+    )
+    from compiler.realsas_compiler_core.types import QualificationError
+    src=source()
+    # Two identical square sheets except for independent raw addresses;
+    # they deliberately share just the first deformation vertex.
+    x,f=surface()
+    x=torch.cat((x,x[1:]))
+    f=torch.cat((f,torch.tensor([[0,4,5],[0,5,6]])))
+    b=x*2+torch.tensor([0.,0.,3.])
+    t=dict(bind_xyz=b,observation_xyz=x,faces=f)
+    report=dict(fsq_independently_redecoded=True,corner_fans=material_corner_fans_v1(f,len(b)).summary())
+    assert report["corner_fans"]["multi_fan_vertex_count"]==1
+    monkeypatch.setattr(archive,"replay_final_record_archive_v1",lambda *a,**kw:(report,t))
+    receipt=dict(source_binding_sha256=src.source_binding_sha256,scene_content_sha256="b"*64,
+        checkpoint_sha256="c"*64,original_rgba_sha256="d"*64,archive_sha256="e"*64,
+        archive={"tensors":{k:{"sha256":tensor_pin_v1(v)} for k,v in t.items()}})
+    kw=dict(source=src,arrays={},receipt=receipt,scene_digest="b"*64,
+        binding=SimpleNamespace(checkpoint_sha256="c"*64),budget=object(),axis_config=object(),
+        source_rgba_sha256="d"*64,mira_decoder=object(),policy=policy())
+    mesh,static,w=owner.admit_final_record_single_observation_mesh_v1(**kw)
+    assert mesh is not None and len(mesh.vertices)==7 and len(mesh.faces)==4
+    index={v.canonical_mesh_vertex_id:int(v.source_candidate_vertex_id.split(":")[-1]) for v in mesh.vertices}
+    assert tuple(tuple(index[v] for v in row) for row in mesh.faces)==tuple(map(tuple,f.tolist()))
+    assert qualify_canonical_indexed_carrier_topology_v1(mesh)==w["indexed_carrier_corner_topology"]
+    assert w["indexed_carrier_corner_topology"]["summary"]["corner_fan_count"]==8
+    assert not w["indexed_carrier_corner_topology"]["physical_hem_qualified"]
+    # Strict physical-component policy is unchanged.
+    with pytest.raises(QualificationError,match="DISCONNECTED_INSTANCE_ALIAS"):
+        qualify_canonical_component_surface_topology_v1(mesh)
+    report["corner_fans"]["multi_fan_vertex_count"]=0
+    with pytest.raises(ValueError,match="INDEPENDENT_CORNER_FAN_DRIFT"):
+        owner.admit_final_record_single_observation_mesh_v1(**kw)
+
+
+@pytest.mark.parametrize("faces,vertices,field",[
+    ([[0,1,2],[0,1,3]],4,"ambiguous_edge_count"),
+    ([[0,1,2],[2,1,0]],3,"duplicate_unordered_face_count"),
+    ([[0,1,2]],4,"isolated_vertex_count"),
+])
+def test_independent_indexed_corner_court_preserves_invalid_incidence_holds(faces,vertices,field):
+    from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import measure_indexed_carrier_corner_topology_v1
+    result=measure_indexed_carrier_corner_topology_v1(faces,vertices)
+    assert result["summary"]==material_corner_fans_v1(torch.tensor(faces),vertices).summary()
+    assert result["summary"][field]>0

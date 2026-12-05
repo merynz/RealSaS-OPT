@@ -35,3 +35,20 @@ No new checkpoints, source joint truth, attachment/physics qualification,
 constraint execution or product revision are created. The platform
 capability declaration/graphics downstream and real GPU verification
 remain to be completed.
+
+
+## Indexed static carrier versus physical component topology
+
+V8 Mesh now independently reconstructs corner fans from exact face
+indices and compares the full summary with the model archive replay.
+Multi-fan vertices with unambiguous opposite-edge incidence are legal
+static LBS carrier addresses. Boundary degree is checked at fan addresses;
+the raw vertex is never split, welded or assigned extra skin rows.
+Isolated vertices, repeated unordered faces, ambiguous edge incidence,
+non-cycle fan boundaries and existing bind quality failures still HOLD.
+The exact fan address digest is bound in the static witness and checked
+again on the minted canonical mesh. The strict physical-component
+OPEN/CLOSED court remains unchanged for physics and component-level
+claims. Static carrier admission is not physical hem, instance or
+cloth qualification. Tests use a temporary two-sheet fixture and
+invalid incidence cases; no real actor output, no training admission.

@@ -565,6 +565,7 @@ class SingleObservationStaticPolicyV1:
         return dict(**asdict(self),thresholds=dict(_THRESHOLDS),
             alpha_threshold=128,component_min_foreground_fraction=.005,
             bind_minimum_angle_deg=7.5,bind_maximum_aspect=16.,
+            indexed_topology_policy="RAW_INDEXED_CORNER_FANS_STATIC_CARRIER_V1",
             scope="PROVISIONAL_ONE_ORIGINAL_ALPHA_WITH_FITTED_CAMERA_HYPOTHESIS")
 
 
@@ -708,9 +709,16 @@ def admit_final_record_single_observation_mesh_v1(*,source,arrays,receipt,scene_
         bind_xyz_sha256=receipt["archive"]["tensors"]["bind_xyz"]["sha256"],
         observation_xyz_sha256=receipt["archive"]["tensors"]["observation_xyz"]["sha256"],
         oriented_faces_sha256=receipt["archive"]["tensors"]["faces"]["sha256"])
-    fans=report["corner_fans"]
-    if any(fans[k] for k in ("isolated_vertex_count","multi_fan_vertex_count",
-                            "ambiguous_edge_count","duplicate_unordered_face_count")):
+    from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import (
+        measure_indexed_carrier_corner_topology_v1,qualify_canonical_indexed_carrier_topology_v1,
+    )
+    indexed=measure_indexed_carrier_corner_topology_v1(f.tolist(),len(b))
+    fans=indexed["summary"]
+    if fans!=report["corner_fans"]:
+        raise ValueError("FINAL_RECORD_INDEPENDENT_CORNER_FAN_DRIFT")
+    witness["indexed_carrier_corner_topology"]=indexed
+    if any(fans[k] for k in ("isolated_vertex_count","ambiguous_edge_count",
+                            "duplicate_unordered_face_count")) or indexed["noncycle_boundary_fan_count"]:
         return None,None,dict(witness,blocker="FINAL_RECORD_CANONICAL_INDEXED_TOPOLOGY_HOLD")
     if not quality["passed"]:
         return None,None,dict(witness,blocker="FINAL_RECORD_BIND_STATIC_QUALITY_HOLD")
@@ -744,8 +752,8 @@ def admit_final_record_single_observation_mesh_v1(*,source,arrays,receipt,scene_
     carrier=build_mechanical_carrier_evidence_v1(candidate,static_qualification=static,surface_addressing=addresses)
     mesh=mint_canonical_mesh_v1(candidate,static_qualification=static,carrier_evidence=carrier,
         proposal_evidence_refs=(binding.checkpoint_sha256,scene_digest,content_sha256(witness)))
-    from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import qualify_canonical_component_surface_topology_v1
-    qualify_canonical_component_surface_topology_v1(mesh)
+    if qualify_canonical_indexed_carrier_topology_v1(mesh)!=indexed:
+        raise ValueError("FINAL_RECORD_CANONICAL_CORNER_ADDRESS_DRIFT")
     return mesh,static,witness
 
 __all__ = ["admit_raw_two_view_mesh_v1","measure_bind_reference_static_v1",

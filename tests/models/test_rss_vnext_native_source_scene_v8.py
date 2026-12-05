@@ -148,3 +148,72 @@ def test_f10_interpolation_step_slerp_and_cubic():
     assert np.allclose(_sample(keys,q,1.,"LINEAR",True),[0.,0.,2**-.5,2**-.5])
     hermite=np.zeros((2,3,3));hermite[1,1,0]=2.;hermite[0,2,0]=1.
     assert np.allclose(_sample(keys,hermite,1.,"CUBICSPLINE",False),[1.25,0.,0.])
+
+
+def test_f12_texture_linear_factor_alpha_and_native_teacher(tmp_path):
+    from PIL import Image
+    import torch
+    from types import SimpleNamespace
+    from tools.truth_foundry.native_source_appearance_v8 import (
+        evaluate_native_gltf_appearance_v8, prepare_gltf_corner_appearance_candidate_v8,
+    )
+    p,d,x,kw=fixture(tmp_path)
+    tex=np.array([[[255,0,0,0],[0,255,0,255]]],np.uint8)
+    Image.fromarray(tex).save(tmp_path/"tex.png")
+    d["images"]=[{"uri":"tex.png"}]
+    d["textures"]=[{"source":0,"sampler":0}]
+    d["samplers"]=[{"magFilter":9729,"wrapS":33071,"wrapT":33071}]
+    d["materials"]=[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},
+        "baseColorFactor":[.5,1.,1.,.8]},"alphaMode":"BLEND"}]
+    d["meshes"][0]["primitives"][0]["material"]=0
+    p.write_text(json.dumps(d))
+    kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    kw["dependencies"]["tex.png"]=sha256((tmp_path/"tex.png").read_bytes()).hexdigest()
+    raw=read_native_source_scene_v8(p,**kw)
+    ids=np.array([0],np.int64); bary=np.array([[.5,.5,0.]],np.float64)
+    expected=np.array([[1.055*.25**(1/2.4)-.055,1.055*.5**(1/2.4)-.055,0.,.4]])
+    measured=evaluate_native_gltf_appearance_v8(p,raw_candidate=raw,face_ids=ids,barycentric=bary)
+    assert np.allclose(measured["rgba"],expected,atol=1e-12)
+    w=SimpleNamespace(vertices=torch.from_numpy(x.copy()),faces=torch.tensor([[0,1,2]]),
+        source_asset_sha256=kw["source_sha256"],receipt_sha256=lambda:"c"*64)
+    teacher=SimpleNamespace(source_face_witness=w)
+    args=dict(raw_candidate=raw,teacher=teacher,face_ids=torch.from_numpy(ids),
+        barycentric=torch.from_numpy(bary),area_fractions=torch.ones(1,dtype=torch.float64),
+        independent_rgba=torch.from_numpy(expected),independent_sampler_sha256="d"*64)
+    candidate=prepare_gltf_corner_appearance_candidate_v8(p,**args)
+    assert candidate["teacher_admission"] is False
+    assert candidate["target"].mass.item()==.5
+    assert candidate["target"].source_appearance_sha256==candidate["candidate_sha256"]
+    with pytest.raises(ValueError,match="INDEPENDENT_RGBA_HOLD"):
+        prepare_gltf_corner_appearance_candidate_v8(p,**{**args,"independent_rgba":torch.zeros(1,4)})
+    (tmp_path/"tex.png").write_bytes(b"changed")
+    with pytest.raises(ValueError,match="BYTE_DRIFT"):
+        evaluate_native_gltf_appearance_v8(p,raw_candidate=raw,face_ids=ids,barycentric=bary)
+
+
+def test_f12_untextured_without_uv_and_alpha_modes(tmp_path):
+    from tools.truth_foundry.native_source_appearance_v8 import evaluate_native_gltf_appearance_v8
+    p,d,x,kw=fixture(tmp_path)
+    prim=d["meshes"][0]["primitives"][0];prim["attributes"].pop("TEXCOORD_0");prim["material"]=0
+    d["materials"]=[{"pbrMetallicRoughness":{"baseColorFactor":[1.,0.,0.,.25]},
+        "alphaMode":"MASK","alphaCutoff":.5}]
+    def measure():
+        p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+        raw=read_native_source_scene_v8(p,**kw)
+        return evaluate_native_gltf_appearance_v8(p,raw_candidate=raw,face_ids=np.array([0]),
+            barycentric=np.array([[1.,0.,0.]]))["rgba"]
+    assert np.allclose(measure(),[[1.,0.,0.,0.]])
+    d["materials"][0]["alphaMode"]="OPAQUE"
+    assert np.allclose(measure(),[[1.,0.,0.,1.]])
+    d["materials"][0]["alphaMode"]="BLEND"
+    assert np.allclose(measure(),[[1.,0.,0.,.25]])
+
+
+def test_f12_repeat_mirror_and_nearest_texture_sampling():
+    from tools.truth_foundry.native_source_appearance_v8 import _texture_sample
+    im=np.array([[[255,0,0,255],[0,255,0,255]]],np.uint8)
+    uv=np.array([[-.25,.5],[1.25,.5]])
+    repeat=_texture_sample(im,uv,wrap_s=10497,wrap_t=33071,mag=9728)
+    mirror=_texture_sample(im,uv,wrap_s=33648,wrap_t=33071,mag=9728)
+    assert np.array_equal(repeat,[[0,1,0,1],[1,0,0,1]])
+    assert np.array_equal(mirror,[[1,0,0,1],[0,1,0,1]])

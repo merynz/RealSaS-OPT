@@ -63,13 +63,14 @@ def prepare_authored_pose_candidate_v8(*,teacher,matrices,posed_xyz,vertex_mask,
 
 
 def prepare_corner_appearance_candidate_v8(*,teacher,raw_candidate,face_ids,barycentric,
-        sampled_uv,sampled_rgba,area_fractions,independent_sampler_sha256,appearance_measurement_sha256):
+        sampled_uv,sampled_rgba,area_fractions,independent_sampler_sha256,appearance_measurement_sha256,
+        allow_untextured_uvless=False):
     """F12 native UV-addressed measured base colour, with replayed bind area.
 
     The source sampler supplies measured straight sRGB base colour/effective
     opacity, not lit pixels. This bridge verifies native corner interpolation
     and the quadrature mass, not the actual material shader evaluation.
-    Faces without a reviewed UV sample are omitted, not painted or labelled.
+    UV-less rows are allowed only by explicit policy for source materials\n    without a base-colour texture. Their zero UV is not a measured UV.
     """
     w=teacher.source_face_witness;a=raw_candidate["arrays"];ident=raw_candidate["identity"]
     if (raw_candidate.get("candidate_sha256")!=digest_json(ident)
@@ -88,9 +89,18 @@ def prepare_corner_appearance_candidate_v8(*,teacher,raw_candidate,face_ids,bary
             or np.any(b<0) or not np.allclose(b.sum(1),1,atol=1e-6,rtol=0)
             or np.any((rgba<0)|(rgba>1)) or np.any(q<=0)
             or np.any(np.bincount(ids,weights=q,minlength=len(w.faces))>1+1e-6)
-            or not a["triangle_uv_valid"][ids].all()
+            or type(allow_untextured_uvless) is not bool
             or any(t.device!=w.vertices.device for t in (face_ids,barycentric,sampled_uv,sampled_rgba,area_fractions))):
         raise ValueError("FACTORY_APPEARANCE_SAMPLE_DOMAIN")
+    known_uv=a["triangle_uv_valid"][ids]
+    if not known_uv.all():
+        if not allow_untextured_uvless:
+            raise ValueError("FACTORY_APPEARANCE_UV_REQUIRED")
+        for mid in np.unique(a["material_ids"][ids[~known_uv]]):
+            if int(mid)!=-1 and "baseColorTexture" in ident["materials"][int(mid)].get("pbrMetallicRoughness",{}):
+                raise ValueError("FACTORY_APPEARANCE_TEXTURE_UV_REQUIRED")
+        if np.any(uv[~known_uv]!=0):
+            raise ValueError("FACTORY_APPEARANCE_UNKNOWN_UV_SENTINEL")
     predicted_uv=np.einsum("na,nad->nd",b.astype(np.float64),a["triangle_uv_gltf"][ids].astype(np.float64))
     uv_error=float(np.max(abs(predicted_uv-uv)))
     if uv_error>2e-6:raise ValueError("FACTORY_APPEARANCE_CORNER_UV_DRIFT")
@@ -107,6 +117,9 @@ def prepare_corner_appearance_candidate_v8(*,teacher,raw_candidate,face_ids,bary
         mass_sha256=array_digest_v1(mass),max_uv_error=uv_error,
         color_scope="MEASURED_NATIVE_STRAIGHT_SRGB_BASE_COLOR_NOT_LIT_RENDER",
         mass_scope="NATIVE_BIND_AREA_TIMES_EXPLICIT_QUADRATURE_FRACTION")
+    if allow_untextured_uvless:
+        provenance.update(uv_valid_sha256=array_digest_v1(known_uv),
+            uv_policy="EXPLICIT_UVLESS_UNTEXTURED_SOURCE_ALLOWED")
     appearance=NativeMaterialAppearanceV1(face_ids,barycentric,sampled_rgba,
         torch.from_numpy(mass).to(device=face_ids.device),digest_json(provenance))
     return dict(target=appearance,identity=provenance,candidate_sha256=digest_json(provenance),teacher_admission=False)

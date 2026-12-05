@@ -363,3 +363,23 @@ is emitted. Independent evaluator execution/real animation parity and
 non-glTF deformer support remain open. Two temporary-source/interpolation
 tests added; not locally executed. Previous HEAD 46a4039 unified CPU court
 reported 2045 passed, 29 skipped. No new workflow, no merge.
+
+
+## F12 immutable glTF base-colour source producer
+
+`native_source_appearance_v8` measures explicit face+bary rows, preserving
+primitive/material owner and glTF UV. PNG/JPEG bytes are reopened from the
+pinned snapshot, including embedded and external textures. RGB texels are
+decoded to linear before level-zero nearest/bilinear filtering; material
+factor and COLOR_0 are linear multipliers; RGB is encoded to straight sRGB
+once. Alpha follows OPAQUE/MASK/BLEND and texture alpha remains linear.
+Clamp/repeat/mirror are explicit. The point-sampling policy uses MAG
+filter at LOD0 (linear if unspecified); this is not a raster/mipmap match.
+Unsupported base-colour extensions or nonzero UV sets HOLD. UV-less
+untextured source rows can pass the existing F12 binder with explicit
+policy and validity hash, never a fabricated measured UV. Source sampled
+RGBA is compared with separately supplied same-policy independent RGBA;
+the existing appearance target, receipt and conditional loss owners are
+unchanged. No independent authority is minted. External evaluator
+execution, broader VRM/material shader support and real source parity
+remain open. Three fixture tests added, not run locally. No corpus output.

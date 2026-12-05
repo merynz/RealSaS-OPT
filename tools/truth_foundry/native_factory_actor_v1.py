@@ -122,7 +122,7 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         teacher_admission=False)
 
 
-def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
+def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,evaluation=False):
     """Produce kwargs for native_material_objective_v1, without training.
 
     The external material row must bind the joined candidate, in addition
@@ -137,6 +137,16 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
             or candidate.get("candidate_sha256")!=digest_json(ident)
             or candidate.get("teacher_admission") is not False):
         raise ValueError("FACTORY_ACTOR_CANDIDATE_IDENTITY")
+    from models.rss_vnext.native_factory_source_use_v8 import (
+        require_raw_factory_actor_use_v8,require_native_objective_source_v8)
+    require_raw_factory_actor_use_v8(ident,candidate_sha256=candidate["candidate_sha256"],
+        registry=registry,evaluation=evaluation)
+    if evaluation:
+        if (any(m.training for m in model.modules()) or any(p.requires_grad for p in model.parameters())
+                or torch.is_grad_enabled()):
+            raise ValueError("FACTORY_ACTOR_EVALUATION_FROZEN_REQUIRED")
+    else:
+        require_native_objective_source_v8(candidate["teacher"],registry)
     from models.rss_vnext.busted_humanoid_taxonomy_v2 import uses_factorized_joint_functions_v8
     if uses_factorized_joint_functions_v8(model.cfg):
         # New expanded V8 standardization requires an explicit selected
@@ -334,13 +344,19 @@ def prepare_factory_actor_from_structural_v8(*,structural_candidate,**kwargs):
 
 def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,scene_binding,
         sequence,axis_config,role_review,mechanical_review,independent_reference_world,
-        independent_reference_xyz,reference_world_node_ids,canonical_axis,source_review_registry,render_inputs=None):
+        independent_reference_xyz,reference_world_node_ids,canonical_axis,source_review_registry,
+        render_inputs=None,evaluation_only=False):
     """Use the real raw source candidate, F07 scene and native teacher owner."""
     from .native_source_scene_v8 import replay_raw_actor_parents_v8,verify_native_source_review_v8
     replay=replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding)
     review=verify_native_source_review_v8(raw_candidate,registry=source_review_registry)
     ident=raw_candidate["identity"];r=teacher_candidate["receipt"]
-    if ident["split"]!="TRAIN":
+    if type(evaluation_only) is not bool:
+        raise ValueError("FACTORY_RAW_ACTOR_USE_DOMAIN")
+    if evaluation_only:
+        if ident["split"]!="VAL" or render_inputs is not None:
+            raise ValueError("FACTORY_RAW_ACTOR_VAL_EVALUATION_REQUIRED")
+    elif ident["split"]!="TRAIN":
         raise ValueError("FACTORY_RAW_ACTOR_TRAIN_SPLIT_REQUIRED")
     teacher=teacher_candidate["teacher"]
     if (raw_candidate["candidate_sha256"]!=digest_json(ident)
@@ -361,7 +377,10 @@ def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,s
         inverse_bind=torch.from_numpy(teacher_candidate["inverse_bind_axis"]),
         inverse_bind_node_ids=teacher_candidate["mechanics_inputs"]["axis_nodes"],
         canonical_axis=canonical_axis,render_inputs=render_inputs)
-    candidate["identity"].update(raw_source_candidate_sha256=raw_candidate["candidate_sha256"],
+    candidate["identity"].update(raw_source_split=ident["split"],
+        raw_source_use="PHASE_EVALUATION_ONLY" if evaluation_only else "TRAINING",
+        raw_source_actor_key=ident["actor_key"],raw_source_family_key=ident["family_key"],
+        raw_source_candidate_sha256=raw_candidate["candidate_sha256"],
         raw_teacher_candidate_sha256=teacher_candidate["candidate_sha256"],
         raw_default_evaluator_sha256=scene_binding["evaluator_sha256"],
         raw_default_xyz_sha256=scene_binding["default_xyz_sha256"],

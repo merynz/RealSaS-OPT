@@ -263,6 +263,8 @@ def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manife
     is used in inference, with its emitted articulation instead of native rows.
     No optimizer is touched here; NativeMaterialTrainer owns the stage step.
     """
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     from collections.abc import Mapping
     from math import isfinite
     from .native_material_training_v1 import OBSERVATION_POSE_OWNERS,_stationary_material_replay_v1

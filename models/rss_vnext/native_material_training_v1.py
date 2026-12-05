@@ -521,6 +521,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
         indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None,
         joint_function_targets=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -944,6 +946,8 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
 
 def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
                                 canonical=None,canonical_axis=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     if (model.tessa.material_domain.training or model.mira.training
         or any(p.requires_grad for n,p in model.named_parameters()
                if not n.startswith(("axis.skin_embedding.","axis.skin_code_head.")))):
@@ -1086,6 +1090,8 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
 
 def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None,proposal=None,
         canonical=None,canonical_axis=None,observation_grid_target=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     from .contracts import RSSvNextSceneState
     domain=model.tessa.material_domain
     if (not isinstance(state,RSSvNextSceneState) or domain.training

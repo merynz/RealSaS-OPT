@@ -201,10 +201,22 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
                 dataset_manifest_sha256=plan.manifest_sha256,source_qualification_key=key,
                 source_asset_sha256=asset,source_family_id=family,split=s,independent_source_family_review=True):
             raise ValueError("NATIVE_PHASE_EXECUTION_SOURCE_SPLIT_HOLD")
-        # Existing Factory candidate/teacher binder, not an alternate
-        # evaluation-only native receipt. Strip training-only channels.
+        # Match independently reviewed F00 VAL source purpose to the
+        # predeclared phase family. UNSEEN_TEST is never phase selection.
+        ident=candidate["identity"]
+        if s=="heldout":
+            if (ident.get("raw_source_split")!="VAL"
+                    or ident.get("raw_source_use")!="PHASE_EVALUATION_ONLY"
+                    or ident.get("raw_source_family_key")!=family
+                    or not _pin(ident.get("raw_source_candidate_sha256"))):
+                raise ValueError("NATIVE_PHASE_EXECUTION_HELDOUT_VAL_SOURCE_REQUIRED")
+        elif "raw_source_split" in ident and (ident["raw_source_split"]!="TRAIN"
+                or ident.get("raw_source_family_key")!=family):
+            raise ValueError("NATIVE_PHASE_EXECUTION_FIT_SOURCE_DRIFT")
+        # Existing Factory candidate/teacher binder, with explicit frozen
+        # evaluation purpose, not an alternate numeric teacher.
         base=bind_factory_native_reconstruction_v1(model=model,candidate=candidate,
-            manifest=plan.manifest_sha256,registry=registry)
+            manifest=plan.manifest_sha256,registry=registry,evaluation=True)
         base={k:base[k] for k in ("teacher","sequence","manifest","registry","canonical","canonical_axis")}
         if _model_versions(model)!=versions:raise ValueError("NATIVE_PHASE_EXECUTION_MODEL_MUTATION")
         result=evaluators[stage](model=model,**base,**inputs)

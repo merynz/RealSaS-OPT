@@ -13,8 +13,7 @@
   "slr_roles": [
     "anatomy",
     "garment",
-    "equipment",
-    "hair_fur"
+    "accessory"
   ],
   "status_values": [
     "QUALIFIED",
@@ -76,7 +75,7 @@
         "physical_slr",
         "slr_removal"
       ],
-      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role."
+      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role. V8 product coarse physical roles are anatomy, garment, accessory; hair/fur remains morphology, its physical role requires review. Keep three render membership levels independent of physical roles."
     },
     {
       "id": "F05",
@@ -552,5 +551,11 @@
     "Factory profile is readiness inventory only, not an alternative trainer admission authority",
     "Full native and generated actor test, compiler limits, graphics/motion/proof consumption and platform closure",
     "Do not rebuild native source data solely for model schema migration; rederive affected stage receipts."
+  ],
+  "legacy_slr_roles": [
+    "anatomy",
+    "garment",
+    "equipment",
+    "hair_fur"
   ]
 }

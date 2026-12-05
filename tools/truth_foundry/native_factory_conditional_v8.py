@@ -224,6 +224,8 @@ def bind_conditional_native_v8(*,model,base,channels,slr_subset_budgets=None):
         raise ValueError("FACTORY_CONDITIONAL_SLR_POLICY_HOLD")
     if slr is not None:
         if type(slr) is not NativeMaterialSLRTargetsV1:raise ValueError("FACTORY_CONDITIONAL_SLR_TYPE")
+        if slr.role_names!=model.tessa.material_domain.record_slr.role_names:
+            raise ValueError("FACTORY_CONDITIONAL_SLR_ROLE_SCHEMA_DRIFT")
         slr.admit(w,**auth);record("slr_targets",":native_material_slr",slr.receipt_fields(w,manifest=manifest,source_key=key))
         expected=[]
         if model.cfg.material_slr_policy!="E1_ANONYMOUS_SUBSET" and bool((slr.role_ids>=0).any()):expected.append("slr_role")

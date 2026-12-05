@@ -25,10 +25,10 @@ def qualified_record_gamma_cost_v1(model,teacher,*,sequence,source_layer_ids,sou
     w=teacher.source_face_witness
     k=owner.category_count
     if canonical is not None:
-        from .material_slr_v1 import ROLES,SCHEMA
+        slr_head=model.tessa.material_domain.record_slr
         if model.cfg.material_slr_policy not in ("E2_DIRECT_SUPERVISION","E3_PREDICTED_CONDITIONING"):
             raise ValueError("MATERIAL_GAMMA_PHYSICAL_ROLE_POLICY_REQUIRED")
-        role_names,role_schema=ROLES,SCHEMA
+        role_names,role_schema=slr_head.role_names,slr_head.role_schema
     else:
         role_names,role_schema=model.cfg.semantic_role_names,model.cfg.semantic_role_schema_id
     l=len(role_names)

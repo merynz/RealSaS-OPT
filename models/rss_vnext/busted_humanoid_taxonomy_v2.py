@@ -23,6 +23,11 @@ SURFACE_ROLE_SCHEMA_V2 = "BUSTED.BroadHumanoidSLR.FourSurfaceRoles.v2"
 
 # Surface identity and occlusion ordering are separate tensors/graphs.
 SLR_ROLES_V2 = ("anatomy", "garment", "equipment", "hair_fur")
+# Product V8 coarse semantic roles. Hair remains a mechanical morphology,
+# not a mandatory fourth physical role: reviewed integument is anatomy;
+# an independent removable hairstyle/headpiece is accessory.
+SLR_ROLES_V8 = ("anatomy", "garment", "accessory")
+SURFACE_ROLE_SCHEMA_V8 = "BUSTED.BroadHumanoidSLR.ThreeSurfaceRoles.v8"
 
 # 11 BODY role regions, not an assertion that each body has eleven bones.
 BODY_V2 = (
@@ -152,9 +157,9 @@ def make_broad_humanoid_config_v2(
     labels,kinds=(LABELS_V8,KINDS_V8) if v8 else (LABELS_V2,KINDS_V2)
     cfg = replace(
         base,
-        semantic_role_names=SLR_ROLES_V2,
-        semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V2,
-        semantic_evidence_channels=4,
+        semantic_role_names=SLR_ROLES_V8 if v8 else SLR_ROLES_V2,
+        semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V8 if v8 else SURFACE_ROLE_SCHEMA_V2,
+        semantic_evidence_channels=len(SLR_ROLES_V8 if v8 else SLR_ROLES_V2),
         component_signed_field_enabled=True,
         humanoid_auxiliary_class_labels=labels,
         humanoid_auxiliary_class_kinds=kinds,
@@ -185,6 +190,7 @@ __all__ = [
     "BODY_V2", "AUX_V2", "LABELS_V2", "KINDS_V2", "UNKNOWN_V2",
     "AUX_TO_SLR_CANDIDATES_V2", "ROLE_NAMES_V2", "ROLE_PARENTS_V2",
     "AUX_V8", "LABELS_V8", "KINDS_V8", "TAXONOMY_V8_SHA256", "uses_factorized_joint_functions_v8",
+    "SLR_ROLES_V8", "SURFACE_ROLE_SCHEMA_V8",
     "ROLE_REST_XYZ_V2", "BroadHumanoidTaxonomyReceiptV2",
     "validate_broad_humanoid_v2", "make_broad_humanoid_config_v2",
 ]

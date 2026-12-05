@@ -1,7 +1,7 @@
 from dataclasses import fields
 import pytest
 from models.rss_vnext.native_material_training_v1 import NativeMaterialWeightsV1
-from models.rss_vnext.material_slr_v1 import ROLES
+from models.rss_vnext.material_slr_v1 import ROLES,ROLES_V8
 from tools.truth_foundry.review_v8_factory_coverage_v1 import (
     load_v8_standardization_draft_v1,review_v8_factory_coverage_v1)
 
@@ -10,7 +10,8 @@ def test_v8_draft_covers_weight_catalog_without_legacy_edge_face():
     c=load_v8_standardization_draft_v1()
     active={t for r in c["native_objective_routes"] for t in r["terms"]}
     assert active|set(c["legacy_native_weight_fields"])=={f.name for f in fields(NativeMaterialWeightsV1)}
-    assert tuple(c["slr_roles"])==ROLES
+    assert tuple(c["slr_roles"])==ROLES_V8
+    assert tuple(c["legacy_slr_roles"])==ROLES
     assert c["legacy_native_weight_fields"]==["edge","face"]
     assert c["stages"][11]["decision"]=="REPLACE"
     assert not c["mandatory_dense_component_fields"]

@@ -331,7 +331,8 @@ class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
                  axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
-                 record_policy=None,record_code_width=None,record_image_width=None):
+                 record_policy=None,record_code_width=None,record_image_width=None,
+                 record_slr_role_names=None):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -383,7 +384,8 @@ class MaterialDomainV1(nn.Module):
                 from .material_bind_relation_v1 import MaterialBindRelationHeadV1
                 self.record_bind_relation=MaterialBindRelationHeadV1(width)
                 from .material_slr_v1 import MaterialSLRHeadV1
-                self.record_slr=MaterialSLRHeadV1(width)
+                self.record_slr=MaterialSLRHeadV1(width,**(
+                    {} if record_slr_role_names is None else {"role_names":record_slr_role_names}))
                 from .material_control_relation_v1 import MaterialControlRelationHeadV1
                 self.record_control_relation=MaterialControlRelationHeadV1(axis_width)
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1

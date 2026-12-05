@@ -65,6 +65,7 @@ def test_single_reference_dispatch_calls_existing_owners(monkeypatch):
     out=owner.propose_single_reference_record_v1(m,**kw)
     assert seen==["B","H","TRELLIS","FLOW_AXISMIRA","POSE"]
     assert out["receipt"]["original_observation_count"]==1
+    assert [r["level"] for r in out["receipt"]["stage_b_levels"]]==[0,1,2]
     assert out["receipt"]["final_edit_selected"] is False
     assert out["mesh_candidate"] is None and not out["receipt"]["compiler_admission"]
     with pytest.raises(ValueError,match="ORIGINAL_RGBA_DOMAIN"):
@@ -93,7 +94,12 @@ def test_finalization_uses_selected_surface_and_never_native_cost(monkeypatch):
     proposal=SimpleNamespace(binding_fields=lambda:{"test":"source"})
     bootstrap=dict(state=state,reference_view=SimpleNamespace(xyz=xyz[None]),
         bind_relation=bind,bind_faces=f,mechanics=mechanics,condition_memory=memory)
-    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",original_observation_count=1,
+    from models.rss_vnext.realsas_scene_conditioning_v1 import (NativeStageBConditioningBankV1,
+        transport_native_stage_b_levels_v1,native_stage_b_level_receipts_v1)
+    rgb=torch.zeros(1,6,3,16,16);cam=torch.zeros(1,6,13)
+    levels=transport_native_stage_b_levels_v1(tuple(NativeStageBConditioningBankV1(rgb,rgb,cam,"a"*64,level=i) for i in range(3)))
+    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v2",original_observation_count=1,
+        stage_b_levels=native_stage_b_level_receipts_v1(levels),
         compiler_admission=False,final_edit_selected=False,
         original_rgba_sha256=tensor_pin_v1(state.observed_rgba[:,0]),
         trellis_proposal_binding=proposal.binding_fields(),
@@ -101,7 +107,8 @@ def test_finalization_uses_selected_surface_and_never_native_cost(monkeypatch):
         faces_sha256=tensor_pin_v1(f),hard_skin_sha256=tensor_pin_v1(hard),
         condition_memory_sha256=tensor_pin_v1(memory))
     candidate=dict(authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_BOOTSTRAP",
-        state=state,upstream=SimpleNamespace(proposal=proposal),bootstrap=bootstrap,receipt=receipt)
+        state=state,upstream=SimpleNamespace(proposal=proposal),bootstrap=bootstrap,receipt=receipt,
+        generated_level_banks=levels)
     bank=RealizedMaterialRecordsV1(xyz,h,h[:1],torch.tensor([0,3]))
     surface=MaterialEditSurfaceV1(bank,f,torch.tensor([[0,0,-1],[0,1,-1],[0,2,-1]]),
         torch.tensor([[0,0]]),torch.tensor([[0,1,2]]),xyz.new_empty(0,3),"ANATOMICAL_REFERENCE_V1")

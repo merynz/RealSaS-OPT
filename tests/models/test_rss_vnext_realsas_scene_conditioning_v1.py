@@ -172,3 +172,25 @@ def test_native_b_to_h_reorders_all_modalities_without_inventing_alpha():
     assert not result.conditioning_images_are_3d_teacher_targets
     result.scene_triplanes.square().mean().backward()
     assert net.normal_condition_proj.weight.grad is not None
+
+
+def test_generated_stage_b_levels_have_typed_identity_and_full_only_h_policy():
+    from dataclasses import replace
+    from models.rss_vnext.realsas_scene_conditioning_v1 import (
+        NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,
+        transport_native_stage_b_levels_v1,native_stage_b_level_receipts_v1)
+    rgba=torch.zeros(1,6,3,16,16);cam=camera_bank(6)
+    banks=tuple(NativeStageBConditioningBankV1(rgba+i*.2,rgba,cam,"a"*64,level=i) for i in range(3))
+    got=transport_native_stage_b_levels_v1(banks)
+    old=native_stage_b_to_shared_conditioning_v1(banks[0])
+    assert all(torch.equal(a,b) for a,b in zip(old,got[0].tensors()))
+    receipts=native_stage_b_level_receipts_v1(got)
+    assert [r["level_name"] for r in receipts]==["complete_actor","dressed_core","anatomical_core"]
+    assert [r["conditions_shared_H"] for r in receipts]==[True,False,False]
+    assert len({r["rgba_sha256"] for r in receipts})==3
+    with pytest.raises(ValueError,match="ORDERED_LEVELS"):
+        transport_native_stage_b_levels_v1((banks[0],banks[2],banks[1]))
+    with pytest.raises(ValueError,match="ORDERED_LEVELS"):
+        transport_native_stage_b_levels_v1((banks[0],banks[0],banks[2]))
+    with pytest.raises(ValueError,match="ORDERED_LEVELS"):
+        native_stage_b_level_receipts_v1((got[0],replace(got[1],level_name="anatomical_core"),got[2]))

@@ -47,7 +47,8 @@ FIELDS = frozenset(SURFACE_FIELDS + (
 ) + tuple("proposal_"+k for k in PROPOSAL_FIELDS) + tuple("axis_"+k for k in SEQ_FIELDS))
 APPEARANCE_FIELDS = frozenset(("appearance_vertex_logits","appearance_lattice_logits",
     "appearance_opacity_logits","slr_face_role_logits","slr_face_instance_embedding",
-    "graphics_region_membership_logits","graphics_region_relation_logits","graphics_region_relation_valid"))
+    "graphics_region_membership_logits","graphics_region_relation_logits","graphics_region_relation_valid",
+    "appearance_vertex_h_supported","appearance_lattice_h_supported"))
 
 def _field_domain(keys):
     return set(keys) in (FIELDS,FIELDS|APPEARANCE_FIELDS)
@@ -237,6 +238,13 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
     _domain(t["opened_record_features"],(len(counts),h.shape[1]))
     opened=OpenMaterialRecordsV1(counts,t["opened_xyz"],t["opened_features"],t["opened_record_features"])
     frame=ObservationAnatomicalFrameV1(t["frame_center"],t["frame_log_scale"])
+    if APPEARANCE_FIELDS<=set(t):
+        from .rss_vnext_final_record_appearance_v1 import final_record_h_support_v2
+        from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1
+        vertex_mask,lattice_mask=final_record_h_support_v2(t["reference_xyz"],f,frame,lattice_subdivision_v1(len(f)))
+        if (not torch.equal(vertex_mask,t["appearance_vertex_h_supported"])
+                or not torch.equal(lattice_mask,t["appearance_lattice_h_supported"])):
+            raise ValueError("FINAL_RECORD_APPEARANCE_FRAME_SUPPORT_DRIFT")
     old=len(proposal.vertices)+len(plan.splits);delta=t["edit_delta"]
     _domain(delta,(old,3))
     # ADD fusion changes only selected live features, not positions/counts.
@@ -437,6 +445,9 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
     if appearance is not None:
         envelope["appearance_binding"]=dict(
             policy="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1",
+            iris_query_frame_policy="ANATOMICAL_REFERENCE_TO_OBSERVATION_IRIS_GRID_V2",
+            observation_frame_center_sha256=meta["frame_center"]["sha256"],
+            observation_frame_log_scale_sha256=meta["frame_log_scale"]["sha256"],
             reference_xyz_sha256=meta["reference_xyz"]["sha256"],
             oriented_faces_sha256=meta["faces"]["sha256"],
             tensors={k:meta[k]["sha256"] for k in sorted(APPEARANCE_FIELDS)},
@@ -458,6 +469,9 @@ def replay_final_record_archive_v1(arrays,envelope,*,binding,budget,axis_config,
     if APPEARANCE_FIELDS<=set(t):
         meta=envelope["tensors"]
         expected=dict(policy="MATERIAL_ADDRESSED_TRIANGULAR_SURFACE_LATTICE_V1",
+            iris_query_frame_policy="ANATOMICAL_REFERENCE_TO_OBSERVATION_IRIS_GRID_V2",
+            observation_frame_center_sha256=meta["frame_center"]["sha256"],
+            observation_frame_log_scale_sha256=meta["frame_log_scale"]["sha256"],
             reference_xyz_sha256=meta["reference_xyz"]["sha256"],
             oriented_faces_sha256=meta["faces"]["sha256"],
             tensors={k:meta[k]["sha256"] for k in sorted(APPEARANCE_FIELDS)},

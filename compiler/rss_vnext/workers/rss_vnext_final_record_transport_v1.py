@@ -153,7 +153,8 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
             **runtime.bootstrap_options)
         final=m.finalize_single_reference_record_v1(bootstrap,**runtime.finalize_options)
         from .rss_vnext_final_record_appearance_v1 import produce_final_record_appearance_v1
-        appearance=produce_final_record_appearance_v1(m,bootstrap["state"],final)
+        appearance=produce_final_record_appearance_v1(m,bootstrap["state"],final,
+            observation_frame=bootstrap["bootstrap"]["observation_frame"])
     if tensor_pin_v1(original)!=original_pin:
         raise ValueError("FINAL_RECORD_ORIGINAL_MUTATION")
     arrays,envelope=encode_final_record_archive_v1(bootstrap,final,binding=consumer.binding,

@@ -40,6 +40,7 @@ def lattice_barycentric_v1(n: int, *, device, dtype) -> Tensor:
 def query_surface_appearance_lattice_v1(
     *, rest_xyz: Tensor, faces: Tensor, scene_triplanes: Tensor, iris, graphics_head,
     material_opacity_head=None,material_query=None,material_opacity:bool=False,
+    iris_query_points=None,
 ) -> tuple[int, Tensor] | tuple[int, Tensor, Tensor]:
     if (rest_xyz.ndim!=3 or rest_xyz.shape[0]!=1 or rest_xyz.shape[-1]!=3
         or faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
@@ -61,8 +62,12 @@ def query_surface_appearance_lattice_v1(
     for start in range(0,len(faces),face_chunk):
         tri=rest_xyz[0,faces[start:start+face_chunk]].float()
         points=torch.einsum("sk,fkc->fsc",bary,tri)
-        h=iris.query(scene_triplanes,
-                     points.reshape(1,-1,3).to(scene_triplanes.dtype))["H"]
+        query=points.reshape(1,-1,3)
+        # Material queries retain their own face addresses and geometry.
+        # A caller with a non-IRIS surface frame must map only the H read.
+        query=(query.to(scene_triplanes.dtype) if iris_query_points is None
+               else iris_query_points(query))
+        h=iris.query(scene_triplanes,query)["H"]
         logits=graphics_head(h)
         if logits.shape!=(1,points.shape[0]*per_face,5) or not torch.isfinite(logits).all():
             raise RuntimeError("RSS_APPEARANCE_HEAD_ABI")

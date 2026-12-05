@@ -142,6 +142,11 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
         factory_mechanical_review_sha256=ident["mechanical_review_sha256"],
         factory_axis_node_order_sha256=ident["axis_node_order_sha256"]),
         "FACTORY_ACTOR_EXTERNAL_JOIN_NOT_ADMITTED")
+    if "structural_source_candidate_sha256" in ident:
+        _matches(registry.get(key+":material_codec"),dict(
+            structural_source_candidate_sha256=ident["structural_source_candidate_sha256"],
+            structural_source_review_sha256=ident["structural_source_review_sha256"]),
+            "FACTORY_ACTOR_STRUCTURAL_JOIN_NOT_ADMITTED")
     row,*_=_admit(model,teacher,sequence,manifest,registry)
     canonical.admit(witness,skin,**authority)
     derived=axis.admit(sequence,model.axis.config,canonical,witness,skin,**authority)
@@ -239,3 +244,26 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         levels[level]=batch
     return dict(stage_a=stage_a,stage_b_by_level=levels,canonical_identity=shared,
                 teacher_registry_written=False,optimizer_started=False)
+
+
+def prepare_factory_actor_from_structural_v8(*,structural_candidate,**kwargs):
+    """Connect raw-bound structural candidate to the existing actor owner.
+
+    Candidate identity is carried into the joined external material receipt.
+    No old source status or review hash is considered qualification alone.
+    """
+    identity=structural_candidate["identity"]
+    teacher=structural_candidate["teacher"]
+    if (identity.get("schema")!="BUSTED.NativeStructuralTeacherCandidate.v8"
+            or structural_candidate.get("candidate_sha256")!=digest_json(identity)
+            or identity.get("teacher_candidate_sha256")!=teacher.receipt_sha256()
+            or structural_candidate.get("teacher_admission") is not False
+            or identity.get("source_asset_sha256")!=teacher.source_face_witness.source_asset_sha256
+            or identity.get("source_key")!=teacher.source_qualification_key
+            or identity.get("native_joint_order_sha256")!=teacher.native_skin_joint_order_sha256):
+        raise ValueError("FACTORY_ACTOR_STRUCTURAL_CANDIDATE_DRIFT")
+    candidate=prepare_native_factory_actor_v1(teacher=teacher,**kwargs)
+    candidate["identity"]["structural_source_candidate_sha256"]=structural_candidate["candidate_sha256"]
+    candidate["identity"]["structural_source_review_sha256"]=identity["source_review_sha256"]
+    candidate["candidate_sha256"]=digest_json(candidate["identity"])
+    return candidate

@@ -75,3 +75,31 @@ implement conditional F10/F12–F15 bindings and checkpoint-dependent stages.
 In parallel with Factory completion, single-image product cutover and
 compiler record admission remain first-delivery blockers. Do not call this
 map proof that the existing source archives are ready for training.
+
+
+## Historical structural packet adapter (F02/F09)
+
+`native_structural_archive_v8.read_structural_packet_v8` reopens pinned
+historical structural bytes, validates global/native face and local sample
+addresses, barycentric replay, palette bijection, full CSR simplex and
+support masks. Its report never certifies source rights, raw bind, A19
+reference or SLR. The candidate teacher adapter takes separately reviewed
+raw bind arrays and native IDs, requires exact oriented face equality,
+converts CSR columns by native node identity and invokes the existing
+palette replay court. It refuses unsupported vertices rather than inventing
+weights. The legacy -1 physical SLR labels are not the nonnegative carrier
+layer namespace of NativeFaceLayerSamplesV1; a separately reviewed
+carrier partition is required. No old bbox-normalized vertex is substituted
+for bind vertices. This is not a raw glTF/Blender extractor or a complete
+F00 admission. Independent source and stage receipts remain mandatory.
+
+Read-only local archive diagnostic: SHA-256
+3703333be9c2a83afbe2c0f2f697182642ea3911d2eaed1625072f49899c2533,
+49234 vertices, 68618 faces, 448 joints, 16384 samples. 445 palette/AXIS
+positions differ; all sample face IDs match the local-to-native map.
+Maximum float64 barycentric XYZ residual 9.107207876724033e-08;
+maximum simplex residual 5.21540641784668e-08; zero unsupported
+vertices; 1284 legacy unknown layer faces. These are numeric observations,
+not a source identity or independent teacher qualification. No corpus
+artifacts were written. Raw-source scene/corner loading and F00/F01,
+F05 and conditional-channel closure are still required.

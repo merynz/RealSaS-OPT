@@ -30,3 +30,7 @@ The native curriculum is NATIVE → TOKEN → FLOW → OBSERVATION_POSE → EDIT
 ### Ragged actor updates
 
 Equal-actor mean reduction, no vertex-count weighting between actors. Individual gradient gates precede accumulation; one live forward graph at a time, clip only the final aggregate. Failed actor aborts the group without optimizer step and invalidates the session; save only at group boundaries. Ordered profile cursor and optimizer step clock are separate, including a short final group. Single-actor default retained for baseline. Added CPU equivalence, failure and resume fixtures. This is not a guarantee of per-actor GPU fit or balanced per-term gradients.
+
+### Loss calibration
+
+Keep the existing positive NativeMaterialWeightsV1 as the first measured baseline; no unverified inverse-gradient automatic controller. Reuse the full exact gradient audit through a reviewed F16 native objective, with raw/weighted owner norms, magnitude share (not vector contribution), and per-stratum actor coverage; disconnected, connected-zero, absent supervision and missing actor remain distinct. Actual unified V8 synthetic fixture extended and analytic CPU fixture added. Real checkpoint measurements and matched-seed fixed-weight ablations remain E05/E08 evidence, not assumed success. Calibration runs a dedicated configured model without optimizer; external checkpoint/RNG provenance remains required.

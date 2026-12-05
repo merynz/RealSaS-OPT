@@ -67,6 +67,35 @@ def test_actual_unified_v8_native_objective_gradient_reachability():
             "reference_cycle":("tessa.material_domain.record_bind_relation.","axis.","mira.codec.")})
     assert report["required_routes_connected"],report["route_failures"]
     assert report["full_trainable_tensor_coverage"]
+    from models.rss_vnext.material_loss_calibration_v1 import summarize_native_gradient_audit_v1
+    summary=summarize_native_gradient_audit_v1(report)
+    assert summary["terms"]["position"]["weight"]==100.
+    assert summary["terms"]["skin"]["weight"]==1.
+    assert summary["required_routes_connected"]
+    assert not summary["optimizer_step_performed"]
+    assert any(r["weighted_norm"]>0 for r in summary["terms"]["position"]["owners"].values())
     assert all(p.grad is None for p in net.parameters())
     r["loss"].backward()
     assert all(torch.isfinite(p.grad).all() for p in net.parameters() if p.grad is not None)
+
+
+def test_calibration_distinguishes_weights_and_actor_coverage():
+    from models.rss_vnext.material_loss_calibration_v1 import (
+        summarize_native_gradient_audit_v1,aggregate_native_gradient_calibration_v1)
+    a=nn.Parameter(torch.tensor(2.));b=nn.Parameter(torch.tensor(1.))
+    terms={"position":(a*a,100.),"skin":(a*10+b*0,1.)}
+    report=audit(named_parameters=(("axis.a",a),("mira.codec.b",b)),loss_terms=terms,
+        total_loss=sum(v*w for v,w in terms.values()),max_trainable_elements=2)
+    s=summarize_native_gradient_audit_v1(report)
+    p=s["terms"]["position"]["owners"];q=s["terms"]["skin"]["owners"]
+    owner=next(k for k,v in p.items() if v["state"]=="NONZERO")
+    other=next(k for k in p if k!=owner)
+    assert p[owner]["raw_norm"]==4. and p[owner]["weighted_norm"]==400.
+    assert q[owner]["weighted_norm"]==10.
+    assert p[owner]["magnitude_share"]==pytest.approx(400/410)
+    assert p[other]["state"]=="DISCONNECTED" and q[other]["state"]=="CONNECTED_ZERO"
+    out=aggregate_native_gradient_calibration_v1({"a":"wing","b":"wing","c":"body"},{"a":s,"c":s})
+    row=next(r for r in out["rows"] if r["stratum"]=="wing" and r["term"]=="position" and r["owner"]==owner)
+    assert row["actor_count"]==2 and row["unmeasured_actor"]==1 and row["nonzero"]==1
+    assert out["unmeasured_actor_ids"]==["b"] and not out["automatic_weight_update"]
+    assert a.grad is None and b.grad is None

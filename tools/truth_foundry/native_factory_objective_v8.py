@@ -179,6 +179,32 @@ def execute_factory_objective_v8(*,model,candidate,manifest,registry,stage,input
         gradient_qualified=False,training_admission=False,teacher_registry_written=False)
 
 
+def calibrate_factory_native_objective_v8(*,model,candidate,manifest,registry,
+        max_trainable_elements,inputs=None,channels=None,slr_subset_budgets=None,
+        required_routes=None):
+    """Actual reviewed native objective, exact gradients, no optimizer step.
+
+    Runs configured native training-mode forward; caller controls RNG and
+    checkpoint identity and should use a dedicated calibration model.
+    """
+    from models.rss_vnext.training_gradient_interference_v1 import audit_exact_material_gradient_reachability_v1
+    from models.rss_vnext.material_loss_calibration_v1 import summarize_native_gradient_audit_v1
+    kw,profile=bind_factory_objective_v8(model=model,candidate=candidate,manifest=manifest,
+        registry=registry,stage=NATIVE_STAGE,inputs=inputs,channels=channels,
+        slr_subset_budgets=slr_subset_budgets)
+    pin=_require_reviewed_profile_v8(profile,registry,manifest,NATIVE_STAGE)
+    result=getattr(model,OBJECTIVES[NATIVE_STAGE])(**kw)
+    _validate_objective_result_v8(result,profile,NATIVE_STAGE)
+    weights=kw["weights"]
+    report=audit_exact_material_gradient_reachability_v1(named_parameters=model.named_parameters(),
+        loss_terms={k:(v,getattr(weights,k)) for k,v in result["terms"].items()},
+        total_loss=result["loss"],max_trainable_elements=max_trainable_elements,
+        required_routes=required_routes)
+    summary=summarize_native_gradient_audit_v1(report)
+    return dict(profile_sha256=pin,source_qualification_key=profile["source_qualification_key"],
+        calibration=summary,training_admission=False,optimizer_step_performed=False)
+
+
 def train_factory_objective_v8(*,trainer,candidate,manifest,registry,stage,inputs=None,
         channels=None,slr_subset_budgets=None,gradient_audit_max_elements=None,
         gradient_required_routes=None,max_grad_norm=None,expected_profile_sha256=None):

@@ -21,6 +21,43 @@ STAGE = "A_SINGLE_REFERENCE_CANONICALIZATION_V1"
 UPSTREAM_COMMIT = "f1b0c822689dc2539c774bb73090a67c66e2e766"
 PROMPT = "high quality, best quality"
 NATIVE_ALPHA_POLICY = "NATIVE_SD21_CLEAN_TARGET_LATENT_ALPHA_V1"
+NATIVE_PREDICTED_ALPHA_POLICY = "NATIVE_SD21_DETACHED_PREDICTED_X0_ALPHA_V1"
+NATIVE_ALPHA_TRAINING_POLICIES = (NATIVE_ALPHA_POLICY,NATIVE_PREDICTED_ALPHA_POLICY)
+
+
+def native_alpha_training_latent_v1(*,policy,clean,noisy,pred,timesteps,scheduler):
+    """Select alpha input without a gradient to the diffusion prediction.
+
+    The research profile uses the exact training noise schedule. At epsilon
+    prediction with zero cumulative alpha, x0 is not identifiable from
+    x_t/epsilon; retain the explicitly defined clean-target baseline only at
+    this singular timestep. v-prediction is well-defined at zero SNR.
+    """
+    if policy==NATIVE_ALPHA_POLICY:
+        return clean.detach().float()
+    if policy!=NATIVE_PREDICTED_ALPHA_POLICY:
+        raise ValueError("STAGE_A_NATIVE_ALPHA_POLICY")
+    if (clean.shape!=noisy.shape or clean.shape!=pred.shape
+            or timesteps.shape!=(len(clean),)):
+        raise ValueError("STAGE_A_NATIVE_ALPHA_LATENT_DOMAIN")
+    with torch.no_grad():
+        a=scheduler.alphas_cumprod.to(device=clean.device,dtype=torch.float32)[timesteps]
+        if not bool(torch.isfinite(a).all() and ((a>=0)&(a<=1)).all()):
+            raise ValueError("STAGE_A_NATIVE_ALPHA_SCHEDULE")
+        a=a.reshape(-1,*([1]*(clean.ndim-1)))
+        x=noisy.detach().float();p=pred.detach().float()
+        kind=scheduler.config.prediction_type
+        if kind=="epsilon":
+            nonzero=a>0
+            x0=(x-(1-a).sqrt()*p)/torch.where(nonzero,a.sqrt(),torch.ones_like(a))
+            x0=torch.where(nonzero,x0,clean.detach().float())
+        elif kind=="v_prediction":
+            x0=a.sqrt()*x-(1-a).sqrt()*p
+        else:
+            raise ValueError("STAGE_A_NATIVE_PREDICTION_TYPE")
+        if not bool(torch.isfinite(x0).all()):
+            raise ValueError("STAGE_A_NATIVE_ALPHA_LATENT_NONFINITE")
+        return x0
 
 
 def native_alpha_straight_rgba_v1(rgb, alpha):
@@ -137,15 +174,17 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
     a separate verified in-memory ancestor receipt. No model auto-download.
     """
     def __init__(self,*,reference,denoiser,vae,image_encoder,text_encoder,tokenizer,clip_processor,
-                 native_alpha=False):
+                 native_alpha=False,alpha_training_policy=NATIVE_ALPHA_POLICY):
         super().__init__()
         if reference is denoiser:
             raise ValueError("STAGE_A_DISTINCT_REFERENCE")
         self.reference=reference; self.denoiser=denoiser; self.vae=vae
         self.image_encoder=image_encoder; self.text_encoder=text_encoder
         self.tokenizer=tokenizer; self.clip_processor=clip_processor
-        if type(native_alpha) is not bool:
+        if (type(native_alpha) is not bool or alpha_training_policy not in NATIVE_ALPHA_TRAINING_POLICIES
+                or (not native_alpha and alpha_training_policy!=NATIVE_ALPHA_POLICY)):
             raise ValueError("STAGE_A_NATIVE_ALPHA_POLICY")
+        self.alpha_training_policy=alpha_training_policy
         self.alpha_head=None
         if native_alpha:
             # Same head architecture, NEW native weights; no SDXL task transfer.
@@ -252,9 +291,12 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         diffusion=(pred.float()-truth.float()).square().mean()
         if self.alpha_head is None:
             return diffusion
-        # Detached clean target latent: alpha does not change diffusion gradients.
+        # Alpha input choice is an explicit training policy, not an implicit
+        # checkpoint migration. Neither path changes diffusion gradients.
         with torch.autocast(device_type=target.device.type,enabled=False):
-            logits=self.alpha_head(target.detach().squeeze(2),batch.target_canonical_rgba.shape[-2:])
+            alpha_latent=native_alpha_training_latent_v1(policy=self.alpha_training_policy,
+                clean=target,noisy=noisy,pred=pred,timesteps=timesteps,scheduler=scheduler)
+            logits=self.alpha_head(alpha_latent.squeeze(2),batch.target_canonical_rgba.shape[-2:])
             alpha=F.binary_cross_entropy_with_logits(logits.float(),batch.target_canonical_rgba[:,3:4].float())
         return diffusion+alpha
 
@@ -296,7 +338,8 @@ class NativeSingleReferenceCanonicalizerV1(nn.Module):
         if (self.alpha_head is None or self.alpha_head.training or self.training
                 or not _sha(getattr(self,"_verified_native_stage_a_task_sha256",None))
                 or getattr(self,"_verified_native_sampling_scheduler_sha256",None)!=scheduler_identity_v1(scheduler)
-                or getattr(self,"_verified_native_alpha_policy",None)!=NATIVE_ALPHA_POLICY):
+                or self.alpha_training_policy not in NATIVE_ALPHA_TRAINING_POLICIES
+                or getattr(self,"_verified_native_alpha_policy",None)!=self.alpha_training_policy):
             raise ValueError("STAGE_A_NATIVE_TRAINED_ALPHA_TASK_REQUIRED")
         z=self._sample_latent(source_rgba,scheduler=scheduler,generator=generator,
             height=height,width=width,steps=steps,guidance=guidance)
@@ -379,7 +422,7 @@ class NativeStageABootstrapPinV1:
             raise ValueError("STAGE_A_NATIVE_BOOTSTRAP_PIN")
 
 def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,code_root,device="cpu",
-                                      native_alpha=True):
+                                      native_alpha=True,alpha_training_policy=NATIVE_ALPHA_POLICY):
     """Load the reference-shaped SD2.1 initialization, not a trained task.
 
     Pin metadata must come from the independent source/rights review. The
@@ -459,7 +502,7 @@ def load_native_stage_a_bootstrap_v1(*,pin,base_root,clip_root,scheduler_root,co
         raise ValueError("STAGE_A_NATIVE_TRAIN_SAMPLER_BETA_DRIFT")
     model=NativeSingleReferenceCanonicalizerV1(reference=reference,denoiser=denoiser,
         vae=vae,image_encoder=image,text_encoder=text,tokenizer=tokenizer,clip_processor=processor,
-        native_alpha=native_alpha).to(device)
+        native_alpha=native_alpha,alpha_training_policy=alpha_training_policy).to(device)
     # Keep the training graph in FP32 until a separately qualified AMP
     # policy is selected; paper does not publish the full optimizer recipe.
     from dataclasses import asdict

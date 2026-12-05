@@ -249,3 +249,27 @@ def test_native_alpha_head_adds_supervision_without_changing_diffusion_gradients
     with pytest.raises(ValueError,match="TRAINED_ALPHA_TASK_REQUIRED"):
         rgba.sample_rgba(b.source_rgba,scheduler=Scheduler(),generator=torch.Generator().manual_seed(1),
                          height=64,width=64,steps=1)
+
+
+@pytest.mark.parametrize("kind",["epsilon","v_prediction"])
+def test_detached_predicted_alpha_uses_exact_scheduler_x0(kind):
+    from models.rss_vnext.realsas_single_reference_stage_a_v1 import (
+        NATIVE_ALPHA_POLICY,NATIVE_PREDICTED_ALPHA_POLICY,native_alpha_training_latent_v1)
+    clean=torch.randn(2,4,1,2,2);noise=torch.randn_like(clean)
+    a=torch.tensor([.25,0.]).view(2,1,1,1,1)
+    noisy=a.sqrt()*clean+(1-a).sqrt()*noise
+    pred=(noise if kind=="epsilon" else a.sqrt()*noise-(1-a).sqrt()*clean).clone().requires_grad_()
+    scheduler=NS(alphas_cumprod=torch.tensor([.25,0.]),config=NS(prediction_type=kind))
+    args=dict(clean=clean,noisy=noisy,pred=pred,timesteps=torch.tensor([0,1]),scheduler=scheduler)
+    got=native_alpha_training_latent_v1(policy=NATIVE_PREDICTED_ALPHA_POLICY,**args)
+    torch.testing.assert_close(got,clean,atol=1e-6,rtol=1e-6)
+    assert not got.requires_grad
+    wrong=native_alpha_training_latent_v1(policy=NATIVE_PREDICTED_ALPHA_POLICY,**{**args,"pred":pred+1.})
+    assert not torch.allclose(wrong[0],clean[0])
+    if kind=="epsilon":
+        torch.testing.assert_close(wrong[1],clean[1],rtol=0,atol=0)
+    else:
+        assert not torch.allclose(wrong[1],clean[1])
+    head=nn.Conv2d(4,1,1);head(got.squeeze(2)).mean().backward()
+    assert head.weight.grad is not None and pred.grad is None
+    assert torch.equal(native_alpha_training_latent_v1(policy=NATIVE_ALPHA_POLICY,**args),clean)

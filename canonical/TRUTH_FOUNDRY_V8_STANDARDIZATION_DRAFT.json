@@ -119,9 +119,10 @@
         "native_axis",
         "auxiliary_semantics",
         "auxiliary_joint_morphology",
-        "native_joint_functions"
+        "native_joint_functions",
+        "native_joint_morphology"
       ],
-      "rule": "No names-as-truth, no missing-as-negative; exact native order. Independent morphology/function evidence. No legal DOF inferred from response."
+      "rule": "No names-as-truth, no missing-as-negative; exact native order. Independent morphology/function evidence. No legal DOF inferred from response. All-joint BODY/AUX morphology independent of A19 path and auxiliary part ownership."
     },
     {
       "id": "F09",
@@ -401,6 +402,16 @@
         "incidence"
       ],
       "condition": "QUALIFIED_PIN_AND_SOCKET_ONLY"
+    },
+    {
+      "terms": [
+        "joint_morphology"
+      ],
+      "channels": [
+        "native_joint_morphology",
+        "native_axis"
+      ],
+      "condition": "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY"
     }
   ],
   "legacy_native_weight_fields": [
@@ -462,7 +473,8 @@
         "QUALIFIED_PIN_AND_SOCKET_ONLY",
         "QUALIFIED_JOINT_MORPHOLOGY_ONLY",
         "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY",
-        "EXPANDED_V8_REFERENCE_SURFACE_QUALITY_REVIEW_REQUIRED"
+        "EXPANDED_V8_REFERENCE_SURFACE_QUALITY_REVIEW_REQUIRED",
+        "QUALIFIED_ALL_JOINT_MORPHOLOGY_ONLY"
       ]
     },
     {

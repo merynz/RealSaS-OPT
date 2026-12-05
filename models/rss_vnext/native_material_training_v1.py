@@ -475,6 +475,7 @@ class NativeMaterialWeightsV1:
     aux_joint_owner:float=1.
     aux_part_category:float=1.
     joint_function:float=1.
+    joint_morphology:float=1.
     component_part_attention:float=1.
     part_surface_support:float=1.
     incidence_relation:float=1.
@@ -520,7 +521,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
         indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None,
-        joint_function_targets=None):
+        joint_function_targets=None,joint_morphology_targets=None):
     from .native_factory_source_use_v8 import require_native_objective_source_v8
     require_native_objective_source_v8(teacher,registry)
     weights.validate()
@@ -662,6 +663,16 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         pred=_material_auxiliary_ownership(model,control,sequence,semantic_context)
         terms["joint_function"]=masked_joint_function_loss_v1(
             pred.function_logits,joint_function_targets.present,joint_function_targets.known)
+    if joint_morphology_targets is not None:
+        from .native_semantic_standardization_v8 import NativeJointMorphologyTargetsV8,masked_joint_morphology_loss_v8
+        head=model.humanoid_auxiliary_joint_owner
+        if (canonical is None or head is None or head.function_head is None
+                or type(joint_morphology_targets) is not NativeJointMorphologyTargetsV8):
+            raise ValueError("MATERIAL_JOINT_MORPHOLOGY_POLICY_HOLD")
+        joint_morphology_targets.admit(teacher,source_sequence,manifest=manifest,registry=registry)
+        pred=_material_auxiliary_ownership(model,control,sequence,semantic_context)
+        terms["joint_morphology"]=masked_joint_morphology_loss_v8(
+            pred.morphology_logits,joint_morphology_targets)
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
     # separately; never report teacher-forced skin as generated topology.

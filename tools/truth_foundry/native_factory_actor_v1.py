@@ -110,12 +110,16 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     if functions is not None:
         identity["joint_function_receipt_candidate_fields"]=functions.receipt_fields(
             teacher,sequence,manifest=manifest)
+    morphology=mechanics.get("joint_morphology_targets")
+    if morphology is not None:
+        identity["joint_morphology_receipt_candidate_fields"]=morphology.receipt_fields(
+            teacher,sequence,manifest=manifest)
     # receipt_fields may include qualification-required fields; they describe
     # what an external authority must verify, not assertions by this writer.
     return dict(identity=identity,candidate_sha256=digest_json(identity),
         teacher=teacher,sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
         auxiliary_joint_owner_fields=mechanics["auxiliary_joint_owner_fields"],
-        joint_function_targets=functions,
+        joint_function_targets=functions,joint_morphology_targets=morphology,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         pose=pose,mechanics=mechanics,render=render,reference_geometry_report=pose_report,
@@ -248,6 +252,16 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
             raise ValueError("FACTORY_ACTOR_JOINT_FUNCTION_BYTES_DRIFT")
         functions.admit(teacher,sequence,manifest=manifest,registry=registry)
         out["joint_function_targets"]=functions
+    morphology=candidate.get("joint_morphology_targets")
+    if (morphology is None)!=("joint_morphology_receipt_candidate_fields" not in ident):
+        raise ValueError("FACTORY_ACTOR_JOINT_MORPHOLOGY_PRESENCE_DRIFT")
+    if morphology is not None:
+        from models.rss_vnext.native_semantic_standardization_v8 import NativeJointMorphologyTargetsV8
+        if (type(morphology) is not NativeJointMorphologyTargetsV8 or
+            morphology.receipt_fields(teacher,sequence,manifest=manifest)!=ident["joint_morphology_receipt_candidate_fields"]):
+            raise ValueError("FACTORY_ACTOR_JOINT_MORPHOLOGY_BYTES_DRIFT")
+        morphology.admit(teacher,sequence,manifest=manifest,registry=registry)
+        out["joint_morphology_targets"]=morphology
     return out
 
 

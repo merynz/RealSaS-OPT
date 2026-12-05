@@ -106,6 +106,7 @@ class HumanoidAuxiliaryJointOwnershipV1:
     category_logits: Tensor  # [B,J,K+1]; final index = UNKNOWN prediction
     authority: str = "NEURAL_AUXILIARY_JOINT_SEMANTIC_PROPOSAL_NOT_ATTACHMENT_TRUTH"
     function_logits: Tensor | None = None # independent, non-authoritative predicates
+    morphology_logits: Tensor | None = None # all BODY/AUX categories; not AUX ownership
 
 
 class HumanoidAuxiliaryJointOwnerHeadV1(nn.Module):
@@ -164,13 +165,17 @@ class HumanoidAuxiliaryJointOwnerHeadV1(nn.Module):
         score=torch.bmm(q,k.transpose(1,2))/(self.category_width**0.5)
         score=score+self.category_bias[None,None,:]
         # BODY is a different stage of rigging, not an auxiliary owner.
+        unknown=self.unknown_head(joint_hidden)
+        # The same category query can classify a digit or toe outside A19
+        # as anatomical BODY. Keep the AUX-only ownership interface masked.
+        morphology=torch.cat((score,unknown),dim=-1) if self.function_head is not None else None
         score=score.masked_fill(
             ~self.auxiliary_category_mask[None,None,:],-1.e4,
         )
-        unknown=self.unknown_head(joint_hidden)
         return HumanoidAuxiliaryJointOwnershipV1(
             category_logits=torch.cat((score,unknown),dim=-1),
-            function_logits=None if self.function_head is None else self.function_head(joint_hidden)
+            function_logits=None if self.function_head is None else self.function_head(joint_hidden),
+            morphology_logits=morphology,
         )
 
     def qualified_joint_label_loss(

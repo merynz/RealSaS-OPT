@@ -220,7 +220,8 @@ def build_reviewed_joint_function_targets_v1(*,teacher,sequence,axis_nodes,revie
 def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
         source_palette,axis_nodes,source_parent_nodes,indptr,columns,weights,
         role_nodes,reviewed_chains,auxiliary_review,vertex_labels,vertex_mask,
-        auxiliary_receipt_key,taxonomy_labels=None,joint_function_review=None):
+        auxiliary_receipt_key,taxonomy_labels=None,joint_function_review=None,
+        joint_morphology_review=None):
     """Return the existing teacher and loss-side auxiliary tuple, as candidates.
 
     source_parent_nodes is the independently reviewed nearest native skin
@@ -348,8 +349,22 @@ def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
             axis_nodes=axis_nodes,review_rows=joint_function_review,manifest=manifest)
         review["joint_function_receipt_candidate_fields"]=function_target.receipt_fields(
             teacher,sequence,manifest=manifest)
+    morphology_target=None
+    if joint_morphology_review is not None:
+        if vocabulary!=LABELS_V8:
+            raise ValueError("FACTORY_JOINT_MORPHOLOGY_V8_REQUIRED")
+        from models.rss_vnext.native_semantic_standardization_v8 import build_joint_morphology_targets_v8
+        morphology_target=build_joint_morphology_targets_v8(teacher,sequence,axis_nodes,
+            review_rows=joint_morphology_review)
+        # Positive auxiliary ownership and all-joint morphology cannot
+        # disagree on the same reviewed native address.
+        both=mask&morphology_target.known
+        if bool((labels[both]!=morphology_target.labels[both]).any()):
+            raise ValueError("FACTORY_JOINT_MORPHOLOGY_AUX_CONFLICT")
+        review["joint_morphology_receipt_candidate_fields"]=morphology_target.receipt_fields(
+            teacher,sequence,manifest=manifest)
     return dict(teacher=teacher,auxiliary_joint_owner_fields=aux_fields,
-        joint_function_targets=function_target,
+        joint_function_targets=function_target,joint_morphology_targets=morphology_target,
         semantic_receipt_candidate_fields=semantic_fields,auxiliary_receipt_candidate_fields=aux_receipt_fields,
         review_sha256=digest_json(review),palette_to_axis=mapping,
         body_path_mask=body,declared_part_ids=part_ids,support=support,

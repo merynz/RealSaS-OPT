@@ -125,7 +125,11 @@ def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,
         if not bool((a>0).all()):
             raise ValueError("MATERIAL_SLR_BIND_AREA_HOLD")
         ce=F.cross_entropy(pred.role_logits[known].float(),r[known],reduction="none")
-        terms["slr_role"]=(ce*a/a.sum()).sum()
+        if head.role_names==ROLES_V8:
+            from .native_semantic_measure_v8 import class_balanced_area_mean_v8
+            terms["slr_role"]=class_balanced_area_mean_v8(ce,r[known],a)
+        else:
+            terms["slr_role"]=(ce*a/a.sum()).sum()
     if len(p):
         y=i[p[:,0]]==i[p[:,1]]
         logits=head.relation_logits(pred,p)

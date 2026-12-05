@@ -95,3 +95,35 @@ def admit_face_semantic_candidate_v8(candidate,*,witness,manifest,source_key,reg
     if registry.get(source_key+":face_semantic_review")!=row:
         raise ValueError("FACTORY_FACE_SEMANTIC_EXTERNAL_REVIEW_HOLD")
     return expected
+
+
+
+def prepare_face_semantic_ranges_v8(*,witness,manifest,source_key,
+        ordered_faces_sha256,role_ranges=(),region_ranges=(),instance_ranges=(),pair_rows=()):
+    """Compact reviewed intervals [start,end), not automatic component labels.
+
+    The reviewer supplies the range only after inspecting the exact native
+    face order. Expand into the SAME F04/F08 producer (same candidate SHA
+    as explicit rows), so no second annotation authority is introduced.
+    The SHA covers the ordered indexed faces, not component names or IDs.
+    """
+    if ordered_faces_sha256!=tensor_sha256_v1(witness.faces):
+        raise ValueError("FACTORY_FACE_SEMANTIC_RANGE_ADDRESS_DRIFT")
+    def expand(ranges):
+        if type(ranges) not in (tuple,list):
+            raise ValueError("FACTORY_FACE_SEMANTIC_RANGE_DOMAIN")
+        n=len(witness.faces);clean=[]
+        for row in ranges:
+            if type(row) not in (tuple,list) or len(row)!=4:
+                raise ValueError("FACTORY_FACE_SEMANTIC_RANGE_DOMAIN")
+            lo,hi,value,evidence=row
+            if type(lo) is not int or type(hi) is not int or not 0<=lo<hi<=n or not _sha(evidence):
+                raise ValueError("FACTORY_FACE_SEMANTIC_RANGE_DOMAIN")
+            clean.append((lo,hi,value,evidence))
+        clean.sort(key=lambda r:r[0])
+        if any(a[1]>b[0] for a,b in zip(clean,clean[1:])):
+            raise ValueError("FACTORY_FACE_SEMANTIC_RANGE_OVERLAP")
+        return [(i,value,evidence) for lo,hi,value,evidence in clean for i in range(lo,hi)]
+    return prepare_face_semantic_candidate_v8(witness=witness,manifest=manifest,source_key=source_key,
+        role_rows=expand(role_ranges),region_rows=expand(region_ranges),
+        instance_rows=expand(instance_ranges),pair_rows=pair_rows)

@@ -8,6 +8,7 @@ This is an executable model-stage API, not a production release/admission.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass,replace
+import math
 import torch
 from torch import Tensor
 import torch.nn.functional as F
@@ -1198,10 +1199,19 @@ class NativeMaterialTrainerV1:
         self.binding=qualify_rss_vnext_optimizer_ownership_v1(model,optimizer)
         if self.binding.optimizer_registered_frozen_parameter_tensors:
             raise ValueError("MATERIAL_TRAINER_FROZEN_PARAMETER_REGISTERED")
+        self.global_step=0
 
-    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,**kwargs):
+    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
+            result_validator=None,max_grad_norm=None,**kwargs):
         if tuple(n for n,p in self.model.named_parameters() if p.requires_grad)!=self.owners:
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
+        if qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.binding:
+            raise ValueError("MATERIAL_TRAINER_OPTIMIZER_BINDING_DRIFT")
+        if result_validator is not None and not callable(result_validator):
+            raise ValueError("MATERIAL_TRAINER_RESULT_VALIDATOR")
+        if max_grad_norm is not None and (type(max_grad_norm) not in (int,float)
+                or not math.isfinite(max_grad_norm) or max_grad_norm<=0):
+            raise ValueError("MATERIAL_TRAINER_GRADIENT_CLIP_DOMAIN")
         self.optimizer.zero_grad(set_to_none=True)
         objective={
             EDIT_STAGE:self.model.material_edit_training_objective_v1,
@@ -1211,6 +1221,12 @@ class NativeMaterialTrainerV1:
             FLOW_STAGE:self.model.material_flow_objective_v1,
         }[self.stage]
         result=objective(**kwargs)
+        loss=result.get("loss") if isinstance(result,Mapping) else None
+        if not isinstance(loss,Tensor) or loss.ndim!=0 or not loss.requires_grad or not bool(torch.isfinite(loss)):
+            raise ValueError("MATERIAL_TRAINER_SCALAR_DIFFERENTIABLE_FINITE_LOSS_REQUIRED")
+        # Validate the actual same forward, before any backward or update.
+        if result_validator is not None:
+            result_validator(result)
         if gradient_audit_max_elements is not None:
             from .training_gradient_interference_v1 import audit_exact_material_gradient_reachability_v1
             if self.stage==NATIVE_STAGE:
@@ -1245,7 +1261,28 @@ class NativeMaterialTrainerV1:
         if (any(not any(n.startswith(prefix) for n in gradients) for prefix in required)
             or any(not bool(torch.isfinite(g).all()) for g in gradients.values())):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")
+        # Distinguish connected zero from disconnected; do not require a
+        # nonzero gradient at convergence. Avoid full FP64 gradient copies.
+        norms={n:float(torch.linalg.vector_norm(g.detach(),dtype=torch.float64 if g.dtype==torch.float64 else torch.float32))
+               for n,g in gradients.items()}
+        total_norm=math.hypot(*norms.values())
+        if not math.isfinite(total_norm):
+            raise RuntimeError("MATERIAL_TRAINER_GRADIENT_NORM_NONFINITE")
+        if max_grad_norm is not None:
+            torch.nn.utils.clip_grad_norm_(
+                [p for p in self.model.parameters() if p.requires_grad and p.grad is not None],
+                max_grad_norm,error_if_nonfinite=True)
         self.optimizer.step()
+        self.global_step+=1
+        result["optimizer_step_receipt"]=dict(stage=self.stage,global_step=self.global_step,
+            optimizer_binding_sha256=self.binding.binding_sha256,
+            gradient_tensor_count=len(gradients),
+            connected_zero_tensor_count=sum(v==0. for v in norms.values()),
+            disconnected_tensor_count=len(self.owners)-len(gradients),
+            preclip_global_norm=total_norm,max_grad_norm=max_grad_norm,
+            required_owner_gradient_norms={prefix:math.hypot(*(v for n,v in norms.items()
+                if n.startswith(prefix))) for prefix in required},
+            exact_gradient_audit_executed=gradient_audit_max_elements is not None)
         return result
 
 

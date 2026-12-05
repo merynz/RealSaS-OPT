@@ -1,0 +1,20 @@
+# V8 execution board — first delivery before corpus standardization
+
+Source baseline: 3324ec6. Work on PR #770. Status labels distinguish implementation from verification; no claim of real actor or GPU qualification.
+
+| ID | Work package | Current implementation status |
+| --- | --- | --- |
+| E01 | Appearance coordinate contract + skin TV + Stage B identity + Stage A alpha | coded; regression and TV threshold calibration remain |
+| E02 | Source palette/rigid/forest | connected palettes and static rigid hosts coded; independent deform forest not yet supported |
+| E03 | Topology and host-local control | pending; share court, preserve source addresses, host versus affected joint list |
+| E04 | Standardization operator contract | pending; retain four roles and 11+11, separate SLR from render membership; BODY A19, default AUX preserve local |
+| E05 | V8 trainer and Factory integration | same-forward F16/optimizer bridge coded; phase dependencies, resume, accumulation, measured gradient/fit and A/B integration remain |
+| E06 | End-to-end software and Factory freeze | pending; fixture, release parent identity, capacity, regression and merge |
+| E07 | Actual corpus standardization and teachers | after E06; three contrast actors then first cohort, coverage matrix |
+| E08 | Admission, training, product qualification | after evidence; native/free, conditional, runtime; no assumed learning success |
+
+## Trainer decision
+
+A/B and shared-H conditioning training may proceed independently of native AE, using qualified teachers. Native AE jointly optimizes material, AXIS and MIRA on native addresses. Freeze native target codec for stationary FSQ token fitting and conditional flow; keep current frozen IRIS baseline, adapter/unfreeze only on evidence. Observation and edit consume the actual frozen upstream dependencies. No phase transition by epoch count alone; require held-out and source-qualified evidence. Exact topology gate is required for hard native address/skin authority, not a claim that other profiles cannot learn from an actor. First validate current baseline, not all hypothetical architectures.
+
+Current implementation: F16 forward-only and explicit training use the same binder, external reviewed profile and term validation; train entry calls actual NativeMaterialTrainerV1 once. Reject missing/nonfinite/non-differentiable objective before optimizer step, recheck optimizer binding every step, distinguish zero/disconnected gradients, log preclip norm and actual step. No self-admission. Next: durable same-stage resume with optimizer, seed, sampler position; fresh optimizer on phase handoff; ragged accumulation and phase/profile evidence matrix. Existing A/B trainers have separate owners, not silently routed through native trainer.

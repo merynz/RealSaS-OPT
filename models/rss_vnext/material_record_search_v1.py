@@ -275,4 +275,11 @@ def legal_add_face_rows_v1(surface, candidates, *, max_faces):
         if key in seen:continue
         seen.add(key);selected.append(row);covered.update(face)
     if len(f)+len(selected)>max_faces or not set(torch.where(new)[0].tolist()).issubset(covered):return ()
+    if surface.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+        # ADD is terminal. Do not choose a face set already known to fail the
+        # actual static indexed carrier court. Legacy research remains intact.
+        from .material_corner_fans_v1 import measure_material_static_carrier_v1
+        combined=torch.cat((f,candidates[selected]))
+        if not measure_material_static_carrier_v1(combined,len(x))["static_topology_eligible"]:
+            return ()
     return tuple(selected)

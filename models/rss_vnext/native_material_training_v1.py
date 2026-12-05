@@ -1826,6 +1826,11 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
             decision=select_bounded_edit_path_v1(policy,root,memory,budget=search_budget,
                 max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search)
             decision=replace(decision,realized_nodes=realized_calls)
+            from .material_corner_fans_v1 import measure_material_static_carrier_v1
+            selected=decision.selected.surface
+            topology=measure_material_static_carrier_v1(selected.retained_faces,len(selected.bank.xyz))
+            if not topology["static_topology_eligible"]:
+                raise ValueError("MATERIAL_EDIT_FINAL_STATIC_TOPOLOGY_HOLD:"+",".join(topology["failures"]))
             outcome=reevaluate_record_edit_v1(model,bootstrap,decision.selected.surface,
                 min_singular_value=min_singular_value,
                 executable_constraint_operators=executable_constraint_operators)

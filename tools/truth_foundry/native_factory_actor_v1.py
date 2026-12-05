@@ -86,7 +86,10 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     if render_inputs is not None:
         render=build_reference_render_geometry_candidate_v1(
             geometry=canonical,witness=witness,skin=teacher.native_skin,**render_inputs)
+    from models.rss_vnext.material_corner_fans_v1 import measure_material_static_carrier_v1
+    topology=measure_material_static_carrier_v1(witness.faces,len(witness.vertices))
     identity=dict(schema=SCHEMA,dataset_manifest_sha256=manifest,
+        source_static_topology=topology,
         source_asset_sha256=asset,source_qualification_key=teacher.source_qualification_key,
         source_witness_sha256=witness.receipt_sha256(),
         mechanical_review_sha256=mechanics["review_sha256"],
@@ -154,6 +157,12 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
             "raw_default_world_sha256","raw_inverse_bind_axis_sha256",
             "raw_source_review_sha256","raw_family_registry_scope_sha256")},
             "FACTORY_ACTOR_RAW_SOURCE_JOIN_NOT_ADMITTED")
+    # Source topology evidence is descriptive: native research can retain
+    # invalid carriers, but they cannot be silently labeled product-ready.
+    if "source_static_topology" in ident:
+        from models.rss_vnext.material_corner_fans_v1 import measure_material_static_carrier_v1
+        if ident["source_static_topology"]!=measure_material_static_carrier_v1(witness.faces,len(witness.vertices)):
+            raise ValueError("FACTORY_ACTOR_SOURCE_TOPOLOGY_DRIFT")
     row,*_=_admit(model,teacher,sequence,manifest,registry)
     canonical.admit(witness,skin,**authority)
     derived=axis.admit(sequence,model.axis.config,canonical,witness,skin,**authority)

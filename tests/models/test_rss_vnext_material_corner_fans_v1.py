@@ -55,3 +55,30 @@ def test_legacy_strict_and_explicit_multifan_proposal_policy():
     assert validate_material_surface_fans_v1(f,5,allow_multiple_fans=True)['vertex_fan_count']==6
     with pytest.raises(ValueError,match='WINDING_CONFLICT_HOLD'):
         validate_material_surface_fans_v1(torch.tensor([[0,1,2],[0,1,3]]),4,allow_multiple_fans=True)
+
+
+@pytest.mark.parametrize("rows,n,eligible",[
+    ([[0,1,2],[2,1,3]],4,True),
+    ([[0,1,2],[0,3,4]],5,True),
+    ([[0,1,2],[0,3,4]],6,False),
+    ([[0,1,2],[0,1,3]],4,False),
+    ([[0,1,2],[2,1,0]],3,False),
+    ([[0,1,2],[1,0,3],[0,1,4]],5,False),
+])
+def test_model_static_carrier_matches_independent_compiler(rows,n,eligible):
+    from models.rss_vnext.material_corner_fans_v1 import measure_material_static_carrier_v1
+    from compiler.realsas_compiler_core.canonical_component_surface_topology_v1 import measure_indexed_carrier_corner_topology_v1
+    f=torch.tensor(rows);before=f.clone()
+    got=measure_material_static_carrier_v1(f,n)
+    independent=measure_indexed_carrier_corner_topology_v1(rows,n)
+    assert got["summary"]==independent["summary"]
+    assert got["noncycle_boundary_fan_count"]==independent["noncycle_boundary_fan_count"]
+    assert got["static_topology_eligible"] is eligible
+    assert torch.equal(f,before) and not got["product_admission"]
+
+
+def test_empty_model_carrier_reports_hold():
+    from models.rss_vnext.material_corner_fans_v1 import measure_material_static_carrier_v1
+    got=measure_material_static_carrier_v1(torch.empty(0,3,dtype=torch.long),3)
+    assert not got["static_topology_eligible"]
+    assert "empty_face_carrier" in got["failures"]

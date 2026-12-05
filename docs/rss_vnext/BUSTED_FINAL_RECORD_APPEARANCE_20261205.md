@@ -50,3 +50,22 @@ and blocked numeric results and exercise 5000 pairs. No full actor
 runtime proof; UV page/transport limits remain unchanged (including
 65536 global preview faces). Do not equate lattice capacity with
 end-to-end Pieta support. Tests added; CI pending.
+
+
+## Explicit compact UV chart and runtime face-address policy
+
+V8 AUTO selects fixed16 charts before baking if the existing fixed32
+plan exceeds the conservative producer byte budget or cannot be packed.
+PAGED/ADAPTIVE/DETAIL remain unchanged. Fixed16 lowers chart resolution,
+not geometry, skin or face order. Existing page-plan hashes disambiguate
+the two supported layouts on CAS reopen. Paged face address ceiling is
+81920, with existing per-page, decoded, stored and GPU residency byte
+courts retained; legacy two-view RGB projection remains capped at 65536.
+Single-observation RGB projection uses the expanded face domain; Python
+preview packaging, C++ paged texture/pose and browser/GPU face consumers
+are aligned. Vertex/pose ceiling remains 65536. C++ address/depth fixture
+now crosses the 16-bit face boundary with 73728 faces and retains its
+65536 vertex stress. This is candidate transport capacity, not measured
+actual actor fit or a quality comparison. Fragment count, source/mesh
+quality, byte compression, graphics package and actual GPU capacity
+remain independent holds. No source actor output or release is issued.

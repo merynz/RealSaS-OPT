@@ -17,7 +17,11 @@ SCHEMA = "RealSaS.RSSvNext.CanonicalUVPagePlan.v1"
 MAX_PAGE_DIMENSION = 2048
 MAX_PAGE_FACES = 4096
 MAX_PAGES = 64
-MAX_GLOBAL_PREVIEW_FACES = 65536
+MAX_GLOBAL_PREVIEW_FACES = 81920
+# Face address limit is distinct from the existing vertex/pose budget.
+LEGACY_PRODUCT_PAGE_TILE = 32
+COMPACT_PRODUCT_PAGE_TILE = 16
+PRODUCT_PAGE_DIMENSION = 1024
 DEFAULT_FACE_TILE = 32
 DEFAULT_GUTTER = 2
 
@@ -145,6 +149,31 @@ def preview_uv_decoded_lower_bound_v1(plan: CanonicalUVPagePlanV1, *,
     texels=sum(p.face_count*16*16 if adaptive else
                p.atlas_width_px*p.atlas_height_px for p in plan.pages)
     return texels*(25 if generated else 18)+24*plan.global_face_count
+
+
+def plan_product_uv_pages_v1(*, canonical_mesh_lineage_hash, face_count, compact=False):
+    """Explicit fixed-density policies, with the same page-plan identity ABI."""
+    if type(compact) is not bool or type(face_count) is not int or not 1<=face_count<=MAX_GLOBAL_PREVIEW_FACES:
+        raise ValueError("RSS_UV_PRODUCT_PAGE_POLICY")
+    return plan_canonical_uv_pages_v1(canonical_mesh_lineage_hash=canonical_mesh_lineage_hash,
+        face_count=face_count, tile_px=COMPACT_PRODUCT_PAGE_TILE if compact else LEGACY_PRODUCT_PAGE_TILE,
+        page_dimension_px=PRODUCT_PAGE_DIMENSION)
+
+
+def reopen_product_uv_plan_v1(*, canonical_mesh_lineage_hash, face_count, page_count, plan_sha256):
+    """Old CAS layout stores the plan hash; resolve only the two supported policies."""
+    matches=[]
+    for compact in (False,True):
+        try:
+            plan=plan_product_uv_pages_v1(canonical_mesh_lineage_hash=canonical_mesh_lineage_hash,
+                face_count=face_count,compact=compact)
+        except ValueError:
+            continue
+        if plan.page_count==page_count and plan.plan_sha256==plan_sha256:
+            matches.append(plan)
+    if len(matches)!=1:
+        raise RuntimeError("RSS_UV_PAGED_CAS_PLAN")
+    return matches[0]
 
 
 def qualify_canonical_uv_page_plan_v1(plan: CanonicalUVPagePlanV1) -> None:

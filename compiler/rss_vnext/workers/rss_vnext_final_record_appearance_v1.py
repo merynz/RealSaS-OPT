@@ -81,9 +81,22 @@ def bake_final_record_uv_v1(*,mesh,source,tensors,policy,scene_sha256,uv_page_po
     source_blob,source_manifest=build_single_observation_rgb_candidates_v1(
         source=source,mesh=mesh,observation_xyz=tensors["observation_xyz"].double().numpy(),
         faces=tensors["faces"].numpy(),policy=policy)
+    # AUTO may choose the explicit compact chart policy when the fixed32
+    # producer's conservative byte bound cannot fit. Do not retry after a
+    # failed bake or change the requested PAGED/ADAPTIVE/DETAIL modes.
+    from .rss_vnext_uv_page_plan_v1 import plan_product_uv_pages_v1
+    compact=False
+    if uv_page_policy=="AUTO" and len(mesh.faces)>4096:
+        try:
+            p=plan_product_uv_pages_v1(canonical_mesh_lineage_hash=mesh.mesh_lineage_hash,
+                face_count=len(mesh.faces))
+            compact=sum(q.atlas_width_px*q.atlas_height_px*25+q.face_count*96+512
+                        for q in p.pages)>512*1024*1024
+        except ValueError:
+            compact=True
     atlas,manifest=compile_product_uv_candidate_v1(mesh=mesh,source_rgb_candidates=source_blob,
         paged=uv_page_policy!="AUTO" or len(mesh.faces)>4096,
-        native_preview_required=True,adaptive_flat=uv_page_policy=="ADAPTIVE",
+        native_preview_required=True,compact16=compact,adaptive_flat=uv_page_policy=="ADAPTIVE",
         adaptive_detail=uv_page_policy=="DETAIL",
         graphics_vertex_logits=fields["appearance_vertex_logits"].numpy(),
         graphics_scene_content_sha256=scene_sha256,

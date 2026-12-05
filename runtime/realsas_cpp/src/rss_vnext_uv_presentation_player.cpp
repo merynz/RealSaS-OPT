@@ -595,7 +595,7 @@ int self_test(){
         throw std::runtime_error("RSS_ILLUSTRATION_SOURCE_OR_AA_FAIL");
     // Address-boundary stress, deliberately NOT a compiler-generated atlas:
     // shared chart coordinates keep this test about index width, not texture quality.
-    constexpr std::uint32_t dense_count=65536;
+    constexpr std::uint32_t dense_count=73728; // 18 pages, face IDs above uint16
     auto u32=[](std::vector<std::uint8_t>& b,std::uint32_t v){
         for(unsigned k=0;k<4;++k)b.push_back(static_cast<std::uint8_t>(v>>(8*k)));
     };
@@ -606,9 +606,9 @@ int self_test(){
         std::uint32_t bits;std::memcpy(&bits,&v,4);u32(b,bits);
     };
     std::vector<std::uint8_t> dense_blob{'R','S','U','V','P','0','0','1'};
-    u32(dense_blob,1);u32(dense_blob,dense_count);u32(dense_blob,16);
+    u32(dense_blob,1);u32(dense_blob,dense_count);u32(dense_blob,18);
     digest(dense_blob,'a');digest(dense_blob,'b');digest(dense_blob,'c');
-    for(unsigned p=0;p<16;++p){
+    for(unsigned p=0;p<18;++p){
         std::vector<std::uint8_t> b{'R','S','U','V','T','0','0','1'};
         for(auto v:{1u,8u,8u,4096u,3u})u32(b,v);
         digest(b,'a');digest(b,'d');digest(b,'c');
@@ -617,7 +617,7 @@ int self_test(){
         b.insert(b.end(),8*64+2*64,0);
         for(unsigned i=0;i<64;++i){
             b.push_back(p==0?255:0);b.push_back(0);
-            b.push_back(p==15?255:0);b.push_back(255);
+            b.push_back(p==17?255:0);b.push_back(255);
         }
         b.insert(b.end(),64,1);b.insert(b.end(),64+2*64,0);
         u32(dense_blob,p*4096);u32(dense_blob,static_cast<std::uint32_t>(b.size()));
@@ -681,7 +681,7 @@ int self_test(){
         std::cout<<"RSS_GPU_PAGE_UPLOAD_ABI_PASS\n";
     }
     std::cout<<"RSS_CPU_COMPACT_DISPLAY_BYTES "<<dense_bytes<<" -> "<<compact_bytes<<"\n";
-    if(dense_tex.faces!=dense_count||dense_tex.first_page_faces.back()!=61440u)
+    if(dense_tex.faces!=dense_count||dense_tex.first_page_faces.back()!=69632u)
         throw std::runtime_error("RSS_DENSE_PAGE_ADDRESS_DRIFT");
     auto dense_gfx=graphics;
     dense_gfx.face_fragment_index.assign(dense_count,0);
@@ -689,19 +689,19 @@ int self_test(){
     std::vector<std::array<std::uint32_t,3>> dense_faces(dense_count,{{3,4,5}});
     dense_faces.front()={{0,1,2}};
     dense_faces.back()={{65533,65534,65535}};
-    std::vector<Projected> dense_pose(dense_count,{-100.,-100.,1.});
+    std::vector<Projected> dense_pose(65536,{-100.,-100.,1.});
     dense_pose[0]={10.,10.,2.};dense_pose[1]={54.,10.,2.};dense_pose[2]={10.,54.,2.};
     dense_pose[65533]={10.,10.,1.};dense_pose[65534]={54.,10.,1.};dense_pose[65535]={10.,54.,1.};
     // Check the parser with the high vertex index as well.
     std::vector<std::uint8_t> pose_blob_dense{'R','S','P','O','S','E','0','1'};
-    for(auto v:{1u,dense_count,dense_count,1u,64u,64u})u32(pose_blob_dense,v);
+    for(auto v:{1u,65536u,dense_count,1u,64u,64u})u32(pose_blob_dense,v);
     for(const auto& f:dense_faces)for(auto v:f)u32(pose_blob_dense,v);
     for(const auto& p:dense_pose)for(double v:{p.x,p.y,p.z}){
         std::uint64_t bits;std::memcpy(&bits,&v,8);
         for(unsigned k=0;k<8;++k)pose_blob_dense.push_back(static_cast<std::uint8_t>(bits>>(8*k)));
     }
     auto dense_parsed=parse_poses(pose_blob_dense,dense_count);
-    if(dense_parsed.faces!=dense_faces||dense_parsed.vertex_count()!=dense_count)
+    if(dense_parsed.faces!=dense_faces||dense_parsed.vertex_count()!=65536u)
         throw std::runtime_error("RSS_DENSE_POSE_ADDRESS_DRIFT");
     auto dense_cpu=realsas::rss_illustration_v1::render(dense_gfx,dense_tex,dense_parsed.faces,
         dense_parsed.projected(0,0),64,64,0,display_policy);
@@ -720,7 +720,7 @@ int self_test(){
         throw std::runtime_error("RSS_CPU_COMPACT_BACK_RENDER_DRIFT");
     if(at(dense_back,20,20)!=std::array<int,4>{255,0,0,255})
         throw std::runtime_error("RSS_DENSE_GLOBAL_PAGE_DEPTH");
-    dense_blob[12]=1; // 65537 faces
+    dense_blob[12]=1;dense_blob[13]=64;dense_blob[14]=1; // 81921 faces
     bool dense_rejected=false;
     try{(void)realsas::rss_uv_v1::parse_texture_or_pages(dense_blob);}
     catch(const std::runtime_error& e){dense_rejected=std::string(e.what())=="RSS_UV_NATIVE_PAGED_CARDINALITY";}
@@ -1415,7 +1415,7 @@ int main(int argc,char** argv){
         if(!texture.pages.empty() && !presentation_seen)
             throw std::runtime_error("RSS_UV_NATIVE_PAGED_DISPLAY_ONLY");
         if(archive_mode)validate_preview_texture_v1(manifest,texture);
-        const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:65536u);
+        const auto poses=parse_poses(pose_blob,texture.pages.empty()?4096u:81920u);
         if(frame<0||frame>=static_cast<int>(poses.frame_count())||
            view<0||view>=8||source_view < -1||source_view>1)
             throw std::runtime_error("RSS_UV_NATIVE_ARGUMENT_RANGE");

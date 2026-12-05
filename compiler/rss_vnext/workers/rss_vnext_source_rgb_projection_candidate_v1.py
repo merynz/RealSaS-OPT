@@ -270,7 +270,7 @@ def decode_raw_source_rgb_image_plane_candidates_v1(
         or manifest.get("schema") not in (SCHEMA,SINGLE_SCHEMA)
         or type(count) is not int or not 0 <= count <= 2 * MAX_PER_VIEW
         or type(manifest.get("mesh_face_count")) is not int
-        or not 1 <= manifest["mesh_face_count"] <= 65536
+        or not 1 <= manifest["mesh_face_count"] <= (81920 if manifest["schema"]==SINGLE_SCHEMA else 65536)
         or arrays["view_index_u8"].shape != (count,)
         or arrays["view_index_u8"].dtype != np.uint8
         or arrays["pixel_xy_u16"].shape != (count, 2)
@@ -320,7 +320,7 @@ def build_single_observation_rgb_candidates_v1(*,source,mesh,observation_xyz,fac
     index={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
     expected=np.asarray([[index[v] for v in face] for face in mesh.faces],dtype=np.int64)
     if (xyz.shape!=(len(mesh.vertices),3) or f.dtype.kind not in "iu"
-            or not np.array_equal(f,expected) or not 1<=len(f)<=65536):
+            or not np.array_equal(f,expected) or not 1<=len(f)<=81920):
         raise RuntimeError("SOURCE_RGB_SINGLE_FACE_ADDRESS_DRIFT")
     court=measure_single_observation_alpha_v1(source=source,observation_xyz=xyz,faces=f,policy=policy)
     if not court["accepted"]:

@@ -258,7 +258,7 @@ public:
     Session(const rss_uv_v1::Texture& texture,
             const std::vector<std::array<std::uint32_t,3>>& faces):
         faces_(faces),mesh_hash_(texture.mesh_hash){
-        if(faces.empty()||faces.size()>65536||texture.faces!=faces.size())
+        if(faces.empty()||faces.size()>81920||texture.faces!=faces.size())
             throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
         GLint major=0,minor=0,bindings=0,compute_blocks=0,images=0;GLint64 block=0;
         glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);

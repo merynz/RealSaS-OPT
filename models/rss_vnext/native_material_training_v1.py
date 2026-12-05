@@ -1201,8 +1201,7 @@ class NativeMaterialTrainerV1:
             raise ValueError("MATERIAL_TRAINER_FROZEN_PARAMETER_REGISTERED")
         self.global_step=0
 
-    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
-            result_validator=None,max_grad_norm=None,**kwargs):
+    def _validate_step(self,result_validator,max_grad_norm):
         if tuple(n for n,p in self.model.named_parameters() if p.requires_grad)!=self.owners:
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
         if qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.binding:
@@ -1212,7 +1211,8 @@ class NativeMaterialTrainerV1:
         if max_grad_norm is not None and (type(max_grad_norm) not in (int,float)
                 or not math.isfinite(max_grad_norm) or max_grad_norm<=0):
             raise ValueError("MATERIAL_TRAINER_GRADIENT_CLIP_DOMAIN")
-        self.optimizer.zero_grad(set_to_none=True)
+
+    def _forward(self,kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes):
         objective={
             EDIT_STAGE:self.model.material_edit_training_objective_v1,
             OBSERVATION_POSE_STAGE:self.model.material_observation_pose_objective_v1,
@@ -1247,8 +1247,9 @@ class NativeMaterialTrainerV1:
             result["gradient_reachability"]=audit
         elif gradient_required_routes is not None:
             raise ValueError("MATERIAL_EXACT_GRADIENT_AUDIT_REQUIRED")
-        result["loss"].backward()
-        gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
+        return result
+
+    def _gradient_gate(self,gradients):
         required={
             EDIT_STAGE:("tessa.material_domain.record_edit_policy.score.",
                         "tessa.material_domain.record_edit_policy.delta.",
@@ -1261,6 +1262,10 @@ class NativeMaterialTrainerV1:
         if (any(not any(n.startswith(prefix) for n in gradients) for prefix in required)
             or any(not bool(torch.isfinite(g).all()) for g in gradients.values())):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")
+        return required
+
+    def _commit_step(self,gradients,max_grad_norm,audit_executed):
+        required=self._gradient_gate(gradients)
         # Distinguish connected zero from disconnected; do not require a
         # nonzero gradient at convergence. Avoid full FP64 gradient copies.
         norms={n:float(torch.linalg.vector_norm(g.detach(),dtype=torch.float64 if g.dtype==torch.float64 else torch.float32))
@@ -1274,7 +1279,7 @@ class NativeMaterialTrainerV1:
                 max_grad_norm,error_if_nonfinite=True)
         self.optimizer.step()
         self.global_step+=1
-        result["optimizer_step_receipt"]=dict(stage=self.stage,global_step=self.global_step,
+        receipt=dict(stage=self.stage,global_step=self.global_step,
             optimizer_binding_sha256=self.binding.binding_sha256,
             gradient_tensor_count=len(gradients),
             connected_zero_tensor_count=sum(v==0. for v in norms.values()),
@@ -1282,8 +1287,65 @@ class NativeMaterialTrainerV1:
             preclip_global_norm=total_norm,max_grad_norm=max_grad_norm,
             required_owner_gradient_norms={prefix:math.hypot(*(v for n,v in norms.items()
                 if n.startswith(prefix))) for prefix in required},
-            exact_gradient_audit_executed=gradient_audit_max_elements is not None)
+            exact_gradient_audit_executed=audit_executed)
+        return receipt
+
+    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
+            result_validator=None,max_grad_norm=None,**kwargs):
+        self._validate_step(result_validator,max_grad_norm)
+        self.optimizer.zero_grad(set_to_none=True)
+        result=self._forward(kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes)
+        result["loss"].backward()
+        gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
+        result["optimizer_step_receipt"]=self._commit_step(
+            gradients,max_grad_norm,gradient_audit_max_elements is not None)
         return result
+
+    def train_ragged_step(self,invocations,*,actor_count,max_grad_norm=None,
+            gradient_audit_max_elements=None,gradient_required_routes=None):
+        """One equal-actor mean update; one live forward graph at a time.
+
+        Each invocation yields (objective kwargs, actual-forward validator).
+        Separate per-actor gradients prevent prior actors hiding disconnected
+        owners. A short final group divides by its actual count.
+        """
+        if type(actor_count) is not int or actor_count<1:
+            raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT")
+        self._validate_step(None,max_grad_norm)
+        named=tuple((n,p) for n,p in self.model.named_parameters() if p.requires_grad)
+        params=tuple(p for _,p in named)
+        self.optimizer.zero_grad(set_to_none=True)
+        summaries=[]
+        try:
+            for kwargs,validator in invocations:
+                if len(summaries)>=actor_count or not isinstance(kwargs,Mapping) or not callable(validator):
+                    raise ValueError("MATERIAL_RAGGED_INVOCATION_DOMAIN")
+                result=self._forward(kwargs,validator,gradient_audit_max_elements,gradient_required_routes)
+                raw=torch.autograd.grad(result["loss"],params,allow_unused=True)
+                grads={n:g for (n,_),g in zip(named,raw) if g is not None}
+                self._gradient_gate(grads)
+                with torch.no_grad():
+                    for (_,p),g in zip(named,raw):
+                        if g is None:continue
+                        if p.grad is None:p.grad=g.detach().div(actor_count)
+                        else:p.grad.add_(g.detach(),alpha=1./actor_count)
+                terms=result.get("terms")
+                if terms is None:terms={k:v[0] for k,v in result.get("weighted_terms",{}).items()}
+                if not terms and self.stage==TOKEN_STAGE:terms={"stationary_fsq_token":result["loss"]}
+                summaries.append(dict(loss=float(result["loss"].detach()),
+                    terms={k:float(v.detach()) for k,v in terms.items()},
+                    gradient_tensor_count=len(grads)))
+                del result,raw,grads,terms,kwargs,validator,g
+            if len(summaries)!=actor_count:
+                raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT_DRIFT")
+            gradients={n:p.grad for n,p in named if p.grad is not None}
+            receipt=self._commit_step(gradients,max_grad_norm,gradient_audit_max_elements is not None)
+        except Exception:
+            self.optimizer.zero_grad(set_to_none=True)
+            raise
+        receipt.update(actor_count=actor_count,reduction="EQUAL_ACTOR_MEAN_V1")
+        return dict(loss=sum(x["loss"] for x in summaries)/actor_count,
+            actor_summaries=summaries,optimizer_step_receipt=receipt)
 
 
 def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,normals,components):

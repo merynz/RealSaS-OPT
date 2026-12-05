@@ -209,6 +209,39 @@ def train_factory_objective_v8(*,trainer,candidate,manifest,registry,stage,input
         optimizer_step_receipt=result["optimizer_step_receipt"])
 
 
+def train_factory_ragged_step_v8(*,trainer,manifest,stage,actors,expected_profile_sha256s,
+        max_grad_norm=None,gradient_audit_max_elements=None,gradient_required_routes=None):
+    """One optimizer update for a pinned group of heterogeneous actor calls."""
+    from models.rss_vnext.native_material_training_v1 import NativeMaterialTrainerV1
+    if (type(trainer) is not NativeMaterialTrainerV1 or trainer.stage!=stage
+            or type(expected_profile_sha256s) is not tuple or not expected_profile_sha256s):
+        raise ValueError("FACTORY_RAGGED_STAGE_OR_SCHEDULE_DOMAIN")
+    profiles=[]
+    def invocations():
+        for i,actor in enumerate(actors):
+            if i>=len(expected_profile_sha256s) or not isinstance(actor,Mapping):
+                raise ValueError("FACTORY_RAGGED_ACTOR_COUNT_DRIFT")
+            if not {"candidate","registry"}<=set(actor) or set(actor)-{
+                    "candidate","registry","inputs","channels","slr_subset_budgets"}:
+                raise ValueError("FACTORY_RAGGED_ACTOR_FIELDS")
+            kw,profile=bind_factory_objective_v8(model=trainer.model,manifest=manifest,stage=stage,**actor)
+            pin=_require_reviewed_profile_v8(profile,actor["registry"],manifest,stage)
+            if pin!=expected_profile_sha256s[i]:
+                raise ValueError("FACTORY_OBJECTIVE_SCHEDULE_PROFILE_DRIFT")
+            row=dict(profile_sha256=pin,source_qualification_key=profile["source_qualification_key"])
+            profiles.append(row)
+            def validate(result,profile=profile,row=row):
+                row["actual_terms"]=_validate_objective_result_v8(result,profile,stage)
+            yield kw,validate
+            del kw,profile,actor,validate
+    result=trainer.train_ragged_step(invocations(),actor_count=len(expected_profile_sha256s),
+        max_grad_norm=max_grad_norm,gradient_audit_max_elements=gradient_audit_max_elements,
+        gradient_required_routes=gradient_required_routes)
+    return result,dict(stage=stage,profiles=profiles,optimizer_step_executed=True,
+        gradient_gate_passed=True,gradient_qualified=False,training_admission=False,
+        teacher_registry_written=False,optimizer_step_receipt=result["optimizer_step_receipt"])
+
+
 def execute_factory_actor_objective_v8(*,stage,**kwargs):
     """Single Factory entry; delegate to existing source/model objective owner.
 

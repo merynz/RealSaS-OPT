@@ -155,6 +155,10 @@ def load_native_phase_weights_v8(session,source_path,*,policy,rows,registry,expe
             or identity.get("phase_gate_policy_sha256")!=policy.digest()
             or type(step) is not int or type(steps) is not int or not 1<=step<=steps):
         raise ValueError("NATIVE_PHASE_SOURCE_POLICY_DRIFT")
+    group=identity.get("actors_per_step",1)
+    if (type(group) is not int or group<1 or (step!=steps and step%group)
+            or payload.get("optimizer_steps",step)!=(step+group-1)//group):
+        raise ValueError("NATIVE_PHASE_SOURCE_OPTIMIZER_CLOCK_DRIFT")
     report=evaluate_native_phase_gate_v8(policy,source_checkpoint_sha256=expected_sha256,
         manifest_sha256=p.manifest_sha256,rows=rows)
     if not report["measured_gate_passed"]:
@@ -178,6 +182,6 @@ def load_native_phase_weights_v8(session,source_path,*,policy,rows,registry,expe
     except Exception:
         session._failed=True
         raise
-    return dict(report_sha256=pin,source_global_step=step,target_global_step=0,
+    return dict(report_sha256=pin,source_global_step=(step+group-1)//group,source_actor_cursor=step,target_global_step=0,
         source_checkpoint_sha256=expected_sha256,source_stage=policy.source_stage,target_stage=p.stage,
         weights_loaded=True,optimizer_moments_imported=False,training_admission=False)

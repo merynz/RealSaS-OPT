@@ -18,7 +18,7 @@ import torch
 
 from models.rss_vnext.native_material_training_v1 import NativeMaterialTrainerV1
 from models.rss_vnext.training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
-from .native_factory_objective_v8 import train_factory_objective_v8,STAGES
+from .native_factory_objective_v8 import train_factory_objective_v8,train_factory_ragged_step_v8,STAGES
 
 SCHEMA="BUSTED.NativeFactoryTrainingSession.v8.1"
 
@@ -52,9 +52,11 @@ class NativeFactoryTrainingPlanV8:
     profile_sha256s: tuple[str,...]
     max_grad_norm: float|None=None
     phase_gate_policy_sha256: str|None=None
+    actors_per_step: int=1
 
     def identity(self):
-        if (self.stage not in STAGES or type(self.profile_sha256s) is not tuple
+        if (self.stage not in STAGES or type(self.actors_per_step) is not int or self.actors_per_step<1
+                or type(self.profile_sha256s) is not tuple
                 or not self.profile_sha256s or not all(_pin(x) for x in (
                     self.manifest_sha256,self.architecture_sha256,
                     self.objective_policy_sha256,self.parent_checkpoint_sha256,*self.profile_sha256s))
@@ -71,7 +73,16 @@ class NativeFactoryTrainingPlanV8:
         # Preserve old resume identity when no next-phase policy was declared.
         if self.phase_gate_policy_sha256 is not None:
             fields["phase_gate_policy_sha256"]=self.phase_gate_policy_sha256
+        if self.actors_per_step!=1:
+            fields.update(actors_per_step=self.actors_per_step,
+                optimizer_policy="ADAMW_CONSTANT_LR_EQUAL_ACTOR_MEAN_V1")
         return fields
+
+    def optimizer_steps_at(self,cursor):
+        n=len(self.profile_sha256s);k=self.actors_per_step
+        if type(cursor) is not int or not 0<=cursor<=n or (cursor!=n and cursor%k):
+            raise ValueError("FACTORY_TRAINING_CURSOR_NOT_GROUP_BOUNDARY")
+        return (cursor+k-1)//k
 
 
 def _validate_optimizer(opt,current,model_optimizer,step):
@@ -126,7 +137,7 @@ class NativeFactoryTrainingSessionV8:
 
     def _check(self):
         t=self.trainer
-        if (self._failed or t.global_step!=self._cursor
+        if (self._failed or t.global_step!=self.plan.optimizer_steps_at(self._cursor)
                 or qualify_rss_vnext_optimizer_ownership_v1(t.model,t.optimizer)!=t.binding
                 or t.optimizer.state_dict()["param_groups"]!=self._groups
                 or {n:m.training for n,m in t.model.named_modules()}!=self._identity["module_modes"]
@@ -141,6 +152,8 @@ class NativeFactoryTrainingSessionV8:
     def step(self,*,candidate,registry,inputs=None,channels=None,slr_subset_budgets=None,
              gradient_audit_max_elements=None,gradient_required_routes=None):
         self._check()
+        if self.plan.actors_per_step!=1:
+            raise ValueError("FACTORY_TRAINING_RAGGED_STEP_REQUIRED")
         if self.cursor>=len(self.plan.profile_sha256s):
             raise ValueError("FACTORY_TRAINING_SCHEDULE_EXHAUSTED")
         # If anything fails during a step, do not retry from potentially
@@ -159,6 +172,25 @@ class NativeFactoryTrainingSessionV8:
         report["schedule_cursor"]=self.cursor
         return result,report
 
+    def step_batch(self,actors,*,gradient_audit_max_elements=None,gradient_required_routes=None):
+        self._check()
+        end=min(self.cursor+self.plan.actors_per_step,len(self.plan.profile_sha256s))
+        if end==self.cursor:
+            raise ValueError("FACTORY_TRAINING_SCHEDULE_EXHAUSTED")
+        try:
+            result,report=train_factory_ragged_step_v8(trainer=self.trainer,
+                manifest=self.plan.manifest_sha256,stage=self.plan.stage,actors=actors,
+                expected_profile_sha256s=self.plan.profile_sha256s[self.cursor:end],
+                max_grad_norm=self.plan.max_grad_norm,
+                gradient_audit_max_elements=gradient_audit_max_elements,
+                gradient_required_routes=gradient_required_routes)
+        except Exception:
+            self._failed=True
+            raise
+        self._cursor=end
+        report["schedule_cursor"]=self.cursor
+        return result,report
+
     def save(self,path):
         self._check()
         if not 1<=self.cursor<=len(self.plan.profile_sha256s):
@@ -168,8 +200,8 @@ class NativeFactoryTrainingSessionV8:
         if not all(isinstance(v,torch.Tensor) and _finite(v) for v in state.values()):
             raise ValueError("FACTORY_RESUME_MODEL_NONFINITE")
         opt=t.optimizer.state_dict()
-        _validate_optimizer(opt,opt,t.optimizer,self.cursor)
-        payload=dict(identity=self._identity,cursor=self.cursor,model=state,optimizer=opt,
+        _validate_optimizer(opt,opt,t.optimizer,t.global_step)
+        payload=dict(identity=self._identity,cursor=self.cursor,optimizer_steps=t.global_step,model=state,optimizer=opt,
             cpu_rng=torch.get_rng_state(),cuda_rng=torch.cuda.get_rng_state_all()
                 if self.device.type=="cuda" else [])
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -193,12 +225,15 @@ class NativeFactoryTrainingSessionV8:
         cursor=payload.get("cursor")
         if type(cursor) is not int or not 1<=cursor<=len(self.plan.profile_sha256s):
             raise ValueError("FACTORY_RESUME_PROGRESS_DOMAIN")
+        optimizer_steps=self.plan.optimizer_steps_at(cursor)
+        if payload.get("optimizer_steps",cursor)!=optimizer_steps:
+            raise ValueError("FACTORY_RESUME_OPTIMIZER_CLOCK_DRIFT")
         state=payload.get("model");current=t.model.state_dict()
         if (type(state) is not dict or set(state)!=set(current)
                 or any(not isinstance(v,torch.Tensor) or v.shape!=current[k].shape
                        or v.dtype!=current[k].dtype or not _finite(v) for k,v in state.items())):
             raise ValueError("FACTORY_RESUME_MODEL_ABI")
-        _validate_optimizer(payload["optimizer"],t.optimizer.state_dict(),t.optimizer,cursor)
+        _validate_optimizer(payload["optimizer"],t.optimizer.state_dict(),t.optimizer,optimizer_steps)
         cpu=payload.get("cpu_rng");cuda=payload.get("cuda_rng")
         def rng_domain(v,reference):
             return isinstance(v,torch.Tensor) and v.device.type=="cpu" and v.dtype==torch.uint8 and v.shape==reference.shape
@@ -216,7 +251,7 @@ class NativeFactoryTrainingSessionV8:
             t.model.zero_grad(set_to_none=True)
             torch.set_rng_state(cpu)
             if cuda:torch.cuda.set_rng_state_all(cuda)
-            t.global_step=self._cursor=cursor
+            t.global_step=optimizer_steps;self._cursor=cursor
         except Exception:
             self._failed=True
             raise

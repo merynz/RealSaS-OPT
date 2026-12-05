@@ -82,3 +82,16 @@ def test_reference_bounds_do_not_require_unknown_dressed_for_known_core():
     kw["membership_bounds"][1]=[2,1]
     with pytest.raises(ValueError,match="BOUNDS_DOMAIN"):
         build_reference_render_plan_v1(**kw)
+
+
+def test_membership_only_plan_is_explicit_and_replayed():
+    kw=fixture();kw.pop("max_level");kw["membership_bounds"]=[[2,2],[0,0],[1,2]]
+    kw["membership_only"]=True
+    plan=build_reference_render_plan_v1(**kw)
+    assert plan["base"]["membership_only"] is True
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    bad=copy.deepcopy(plan);bad["base"].pop("membership_only")
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    with pytest.raises(ValueError,match="MEMBERSHIP_POLICY"):
+        build_reference_render_plan_v1(**fixture(),membership_only=True)

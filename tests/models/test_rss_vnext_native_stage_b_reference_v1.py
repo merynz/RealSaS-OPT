@@ -305,3 +305,39 @@ def test_native_bounds_receipt_and_stage_b_independent_level_authority():
     assert qualify_native_stage_b_bank_v1(registry=registry,key="no_hair",**tensors)==digest
     with pytest.raises(ValueError,match="WITHHELD_SLOT_NOT_TRAINABLE"):
         qualify_native_stage_b_bank_v1(registry=registry,key="body",**tensors)
+
+
+def test_membership_only_stage_b_does_not_require_physical_role_truth():
+    from models.rss_vnext.factory_reference_layer_bank_v1 import (
+        native_membership_only_policy_v2,membership_only_role_record_sha256_v2,
+        build_native_face_selection_bounds_v2,
+    )
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import WITHHELD_NATIVE_FACE_LEVEL
+    registry,tensors=fixture_bank();policy=native_membership_only_policy_v2()
+    _,receipt=build_native_face_selection_bounds_v2(
+        faces=[(0,1,2),(3,4,5),(6,7,8)],membership_bounds=[[2,2],[1,2],[0,0]],
+        level_reviewed=[True]*3)
+    for row in registry.values():
+        level=row["semantic_level"]
+        row.update(factory_semantic_policy=policy,semantic_policy_sha256=semantic_policy_digest(policy),
+            factory_native_face_selection=receipt,face_role_assignment_sha256=membership_only_role_record_sha256_v2(),
+            source_native_face_membership_independently_reviewed=True,
+            source_face_role_assignment_independently_reviewed=False,
+            factory_role_presence={},factory_source_face_roles_complete=False)
+        row.pop("factory_keep_roles")
+        if receipt["level_valid"][level]:
+            row["source_selected_faces_sha256"]=receipt["selected_sha256"][level]
+        else:
+            for k in NATIVE_LEVEL_FIELDS:row.pop(k)
+            row.pop("source_render_qualification_key")
+            row.update(admission_status=WITHHELD_NATIVE_FACE_LEVEL,
+                       factory_full_valid_rgb_normal_alpha=False,
+                       source_3d_renders_independently_audited=False)
+        row["factory_actor_truth_sha256"]=actor_truth_digest(row)
+    digest=native_bank_digest(list(registry.values()))
+    for row in registry.values():row["factory_layer_bank_sha256"]=digest
+    assert qualify_native_stage_b_bank_v1(registry=registry,key="all",**tensors)==digest
+    assert qualify_native_stage_b_bank_v1(registry=registry,key="no_hair",**tensors)==digest
+    registry["body"]["source_face_role_assignment_independently_reviewed"]=True
+    with pytest.raises(ValueError,match="MEMBERSHIP_ONLY_ROLE_AUTHORITY"):
+        qualify_native_stage_b_bank_v1(registry=registry,key="all",**tensors)

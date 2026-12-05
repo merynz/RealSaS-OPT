@@ -66,7 +66,7 @@ def _cameras(cameras, resolution):
     return h,w
 
 
-def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, level_reviewed, cameras,
+def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256):
     x,f=_geometry(arrays)
@@ -74,7 +74,8 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
     if any(not _sha(s) for s in (source_asset_sha256,reference_program_sha256,
                                  appearance_policy_sha256,renderer_sha256)):
         raise ValueError("FACTORY_REFERENCE_RENDER_IDENTITY")
-    if (max_level is None) == (membership_bounds is None):
+    if (type(membership_only) is not bool or (membership_only and membership_bounds is None)
+            or (max_level is None) == (membership_bounds is None)):
         raise ValueError("FACTORY_REFERENCE_RENDER_MEMBERSHIP_POLICY")
     if membership_bounds is None:
         selected,receipt=build_native_face_selection_v1(faces=f.tolist(),
@@ -84,6 +85,8 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
         selected,receipt=build_native_face_selection_bounds_v2(faces=f.tolist(),
             membership_bounds=membership_bounds,level_reviewed=level_reviewed)
         membership_fields=dict(membership_bounds=[list(b) for b in membership_bounds])
+        if membership_only:
+            membership_fields["membership_only"]=True
     base=dict(schema=SCHEMA,source_asset_sha256=source_asset_sha256,
         reference_program_sha256=reference_program_sha256,
         reference_xyz_sha256=array_digest_v1(x),
@@ -107,7 +110,7 @@ def verify_reference_render_plan_v1(plan, arrays):
     b=plan["base"]
     expected=build_reference_render_plan_v1(arrays=arrays,
         max_level=b.get("max_level"),membership_bounds=b.get("membership_bounds"),
-        level_reviewed=b["level_reviewed"],
+        membership_only=b.get("membership_only",False),level_reviewed=b["level_reviewed"],
         cameras=b["cameras"],resolution=b["height"],
         source_asset_sha256=b["source_asset_sha256"],
         reference_program_sha256=b["reference_program_sha256"],

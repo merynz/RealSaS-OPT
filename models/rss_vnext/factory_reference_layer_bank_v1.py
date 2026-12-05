@@ -37,6 +37,7 @@ def _sha(x):
 
 NATIVE_FACE_POLICY_ID = "BUSTED.StageB.NativeFaceMembership.v1"
 NATIVE_FACE_INTERVAL_SCHEMA_ID = "BUSTED.StageB.NativeFaceMembershipBounds.v2"
+NATIVE_MEMBERSHIP_ONLY_POLICY_ID = "BUSTED.StageB.NativeRenderMembershipOnly.v2"
 NATIVE_FACE_LEVELS = ("complete_actor", "dressed_core", "anatomical_core")
 NATIVE_FACE_ROLES = ("anatomy", "garment", "equipment", "hair_fur")
 
@@ -46,8 +47,36 @@ def native_face_policy_v1():
                 level_names=list(NATIVE_FACE_LEVELS))
 
 
+def native_membership_only_policy_v2():
+    """Three render interventions, no mandatory object-class ontology."""
+    return dict(schema_id=NATIVE_MEMBERSHIP_ONLY_POLICY_ID, roles=[],
+                level_names=list(NATIVE_FACE_LEVELS))
+
+
+def is_membership_only_policy_v2(policy):
+    return isinstance(policy, Mapping) and policy.get("schema_id") == NATIVE_MEMBERSHIP_ONLY_POLICY_ID
+
+
 def is_native_face_policy_v1(policy):
-    return isinstance(policy, Mapping) and policy.get("schema_id") == NATIVE_FACE_POLICY_ID
+    return isinstance(policy, Mapping) and policy.get("schema_id") in (
+        NATIVE_FACE_POLICY_ID, NATIVE_MEMBERSHIP_ONLY_POLICY_ID)
+
+
+def membership_only_role_record_sha256_v2():
+    # Existing ABI field pins an explicit absence-of-role-channel record.
+    # It does not claim the actor lacks any physical role.
+    return digest_json(dict(schema=NATIVE_MEMBERSHIP_ONLY_POLICY_ID,
+                            physical_role_channel="NOT_SUPPLIED"))
+
+
+def verify_membership_only_role_record_v2(row):
+    if (row.get("face_role_assignment_sha256") != membership_only_role_record_sha256_v2()
+        or row.get("source_face_role_assignment_independently_reviewed") is not False
+        or row.get("factory_source_face_roles_complete") is not False
+        or row.get("factory_role_presence") != {}
+        or row.get("factory_keep_roles") is not None
+        or row.get("factory_native_face_selection", {}).get("schema_id") != NATIVE_FACE_INTERVAL_SCHEMA_ID):
+        raise ValueError("FACTORY_MEMBERSHIP_ONLY_ROLE_AUTHORITY")
 
 
 def build_native_face_selection_v1(*, faces, max_level, level_reviewed):
@@ -212,7 +241,8 @@ def native_face_selection_digest_v1(receipt):
 
 def semantic_policy_digest(policy):
     if is_native_face_policy_v1(policy):
-        if policy != native_face_policy_v1():
+        expected = native_membership_only_policy_v2() if is_membership_only_policy_v2(policy) else native_face_policy_v1()
+        if policy != expected:
             raise ValueError("FACTORY_LAYER_POLICY")
         return digest_json(policy)
     if not isinstance(policy, Mapping) or set(policy) != {"schema_id", "roles", "keep_roles"}:
@@ -232,6 +262,8 @@ def actor_truth_digest(row):
     if any(not _sha(row.get(k)) for k in ACTOR_FIELDS):
         raise ValueError("FACTORY_LAYER_ACTOR_IDENTITY")
     fields = {k: row[k] for k in ACTOR_FIELDS}
+    if is_membership_only_policy_v2(row.get("factory_semantic_policy")):
+        verify_membership_only_role_record_v2(row)
     if is_native_face_policy_v1(row.get("factory_semantic_policy")):
         fields["native_face_selection_sha256"] = native_face_selection_digest_v1(
             row.get("factory_native_face_selection"))
@@ -243,7 +275,6 @@ def verify_factory_layer_row_v1(row):
         or row.get("semantic_policy_sha256") != semantic_policy_digest(row.get("factory_semantic_policy"))
         or any(row.get(k) is not True for k in (
             "source_geometry_inventory_independently_reviewed",
-            "source_face_role_assignment_independently_reviewed",
             "source_layer_selection_independently_audited",
             "source_appearance_independently_reviewed"))
         or row.get("source_missing_geometry_synthesized_as_truth") is not False
@@ -251,6 +282,10 @@ def verify_factory_layer_row_v1(row):
         or not _sha(row.get("source_selected_faces_sha256"))):
         raise ValueError("FACTORY_LAYER_SOURCE_AUTHORITY")
     policy, level = row["factory_semantic_policy"], row.get("semantic_level")
+    if is_membership_only_policy_v2(policy):
+        verify_membership_only_role_record_v2(row)
+    elif row.get("source_face_role_assignment_independently_reviewed") is not True:
+        raise ValueError("FACTORY_LAYER_SOURCE_AUTHORITY")
     if type(level) is not int or not 0 <= level < 3:
         raise ValueError("FACTORY_LAYER_INDEX")
     if is_native_face_policy_v1(policy):

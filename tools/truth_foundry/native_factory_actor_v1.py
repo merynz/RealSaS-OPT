@@ -210,6 +210,7 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
     )
     from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBBatchV1
     from models.rss_vnext.realsas_native_stage_b_reference_v1 import qualify_native_stage_b_bank_v1
+    from models.rss_vnext.factory_reference_layer_bank_v1 import is_membership_only_policy_v2
     if not all(_sha(x) for x in (manifest,source_asset_sha256,reference_program_sha256)):
         raise ValueError("FACTORY_ACTOR_RENDER_IDENTITY")
     expected=dict(dataset_manifest_sha256=manifest,source_asset_sha256=source_asset_sha256,
@@ -239,6 +240,8 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         row=registry[batch.key];row_join(row)
         if render_plan is not None:
             base=render_plan["base"]
+            if bool(base.get("membership_only",False)) != is_membership_only_policy_v2(row.get("factory_semantic_policy")):
+                raise ValueError("FACTORY_ACTOR_RENDER_MEMBERSHIP_POLICY_DRIFT")
             _matches(base,dict(source_asset_sha256=source_asset_sha256,
                 reference_program_sha256=reference_program_sha256),"FACTORY_ACTOR_RENDER_PLAN_SOURCE_DRIFT")
             if digest_json(base)!=render_plan["base_sha256"]:

@@ -134,7 +134,10 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
 
 def _require_reviewed_profile_v8(profile,registry,manifest,stage):
     pin=digest_json(profile)
-    _match(registry.get(profile["source_qualification_key"]+":factory_objective:"+stage),
+    # A repeated actor may have many independently pinned invocation profiles
+    # (e.g. flow noise seeds). Retain the legacy single-profile registry key.
+    key=profile["source_qualification_key"]+":factory_objective:"+stage
+    _match(registry.get(key+":"+pin,registry.get(key)),
         dict(schema=SCHEMA,profile_sha256=pin,dataset_manifest_sha256=manifest,
              independent_objective_input_review=True),"FACTORY_OBJECTIVE_EXTERNAL_PROFILE_HOLD")
     return pin
@@ -178,7 +181,7 @@ def execute_factory_objective_v8(*,model,candidate,manifest,registry,stage,input
 
 def train_factory_objective_v8(*,trainer,candidate,manifest,registry,stage,inputs=None,
         channels=None,slr_subset_budgets=None,gradient_audit_max_elements=None,
-        gradient_required_routes=None,max_grad_norm=None):
+        gradient_required_routes=None,max_grad_norm=None,expected_profile_sha256=None):
     """Explicit optimizer entry for a reviewed V8 reconstruction profile.
 
     Reuse the real stage trainer and identical F16 binder; one forward.
@@ -191,6 +194,8 @@ def train_factory_objective_v8(*,trainer,candidate,manifest,registry,stage,input
         manifest=manifest,registry=registry,stage=stage,inputs=inputs,
         channels=channels,slr_subset_budgets=slr_subset_budgets)
     pin=_require_reviewed_profile_v8(profile,registry,manifest,stage)
+    if expected_profile_sha256 is not None and pin!=expected_profile_sha256:
+        raise ValueError("FACTORY_OBJECTIVE_SCHEDULE_PROFILE_DRIFT")
     actual=[]
     def validate(result):
         actual.extend(_validate_objective_result_v8(result,profile,stage))

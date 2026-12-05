@@ -149,3 +149,21 @@ def test_anatomical_body_alignment_is_not_axis_grid():
     assert bool((aligner.xyz_head[-1].bias.grad.abs() > 0).all())
     bounded = aligner(vertex_xyz=x/4, vertex_features=h, material_role_alignment=True)
     assert bool((bounded.aligned_joint_xyz.abs() <= 1).all())
+
+
+def test_anatomical_scale_diagnostics_similarity_and_pose_sensitivity():
+    from models.rss_vnext.material_canonical_frame_v1 import anatomical_frame_diagnostics_v1
+    p,m,e=setup_frame()
+    q=anatomical_frame_diagnostics_v1(p,p.xyz,m,e)
+    r=p.xyz.new_tensor([[0,-1,0],[1,0,0],[0,0,1]])
+    q2=anatomical_frame_diagnostics_v1(p,8*p.xyz@r.T+2,m,e)
+    torch.testing.assert_close(torch.tensor(q["edge_ratios_relative_to_median"]),
+                               torch.tensor(q2["edge_ratios_relative_to_median"]))
+    assert q2["scale"]==pytest.approx(q["scale"]*8)
+    assert q2["lateral_up_sine"]==pytest.approx(q["lateral_up_sine"])
+    assert q2["max_abs_leave_one_out_relative_delta"]==pytest.approx(0.,abs=1e-12)
+    # A perturbed landmark is not silently overwritten by the template.
+    b=p.xyz.clone(); b[7]=b[6]+.4*(b[7]-b[6])
+    z=anatomical_frame_diagnostics_v1(p,b,m,e)
+    assert min(z["edge_ratios_relative_to_median"])<.5
+    assert z["pose_qualified"] is False

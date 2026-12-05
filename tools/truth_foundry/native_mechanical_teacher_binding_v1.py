@@ -101,6 +101,72 @@ def native_mechanical_support_v1(*, vertices,faces,native_skin,parents):
 
 
 @torch.no_grad()
+def native_joint_translation_response_v1(*, vertices, faces, native_skin, parents):
+    """Exact P1 surface response to hypothetical bind-space joint translation.
+
+    Translate a joint and every descendant by the same world-space vector
+    at bind. The derivative of LBS at vertex v is sum of the corresponding
+    descendant weights times that vector. Integrate the squared derivative
+    of the interpolated posed surface, NOT LBS of interpolated XYZ/weights.
+    Zero rows are missing support, not zero deformation labels. Only
+    complete-support positive-area triangles contribute. Output is invariant
+    under proper global similarity and actor-local joint reindexing (after
+    reordering to parent-first). It does not qualify local legal DOF,
+    authored constraints, control exposure, or semantic function.
+    """
+    if (vertices.ndim!=2 or vertices.shape[1]!=3 or not vertices.is_floating_point()
+            or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype!=torch.long
+            or not len(faces) or faces.device!=vertices.device
+            or int(faces.min())<0 or int(faces.max())>=len(vertices)
+            or native_skin.shape!=(len(vertices),len(parents))
+            or not native_skin.is_floating_point() or native_skin.device!=vertices.device
+            or not bool(torch.isfinite(vertices).all())):
+        raise ValueError("FACTORY_RESPONSE_ADDRESS")
+    native_chain_groups_v1(tuple(parents),vertices.device)
+    j=len(parents)
+    valid=torch.zeros(len(vertices),dtype=torch.bool,device=vertices.device)
+    for lo in range(0,len(vertices),max(1,262144//j)):
+        w=native_skin[lo:lo+max(1,262144//j)].double()
+        if not bool(torch.isfinite(w).all()) or bool((w<0).any()):
+            raise ValueError("FACTORY_RESPONSE_SKIN_DOMAIN")
+        total=w.sum(-1)
+        good=(total-1).abs()<=1e-5
+        if bool((~good & (total!=0)).any()):
+            raise ValueError("FACTORY_RESPONSE_SKIN_SIMPLEX")
+        valid[lo:lo+len(w)]=good
+    x=vertices.double()
+    mean=x.new_zeros(j); second=x.new_zeros(j)
+    all_area=x.new_zeros(()); known_area=x.new_zeros(())
+    # Bound transient triangle-corner x joint workspace, not actor capacity.
+    chunk=max(1,min(1024,262144//j))
+    for f in faces.split(chunk):
+        t=x[f]; a=.5*torch.cross(t[:,1]-t[:,0],t[:,2]-t[:,0],dim=-1).norm(dim=-1)
+        if not bool(torch.isfinite(a).all()):
+            raise ValueError("FACTORY_RESPONSE_AREA_DOMAIN")
+        all_area+=a.sum()
+        keep=valid[f].all(-1)&(a>0)
+        if not bool(keep.any()):
+            continue
+        a=a[keep];q=native_skin[f[keep]].double()
+        # Nonnegative sums avoid subtractive cancellation in subtree mass.
+        for i in range(j-1,0,-1):
+            q[...,parents[i]]+=q[...,i]
+        summed=q.sum(1)
+        mean+=(a[:,None]*summed/3).sum(0)
+        second+=(a[:,None]*(summed.square()+q.square().sum(1))/12).sum(0)
+        known_area+=a.sum()
+    if not bool(all_area>0):
+        raise ValueError("FACTORY_RESPONSE_NO_AREA")
+    if not bool(known_area>0):
+        return dict(complete_face_area_fraction=0.,translation_mean=None,
+                    translation_rms=None,legal_dof_qualified=False,
+                    semantic_function_qualified=False)
+    return dict(complete_face_area_fraction=float(known_area/all_area),
+                translation_mean=mean/known_area,translation_rms=(second/known_area).sqrt(),
+                legal_dof_qualified=False,semantic_function_qualified=False)
+
+
+@torch.no_grad()
 def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
         source_palette,axis_nodes,source_parent_nodes,indptr,columns,weights,
         role_nodes,reviewed_chains,auxiliary_review,vertex_labels,vertex_mask,
@@ -205,6 +271,11 @@ def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
             semantic_label_authority="REVIEWED_NATIVE_AUXILIARY_JOINT")
     support=native_mechanical_support_v1(vertices=witness.vertices,faces=witness.faces,
                                       native_skin=skin,parents=expected)
+    response=native_joint_translation_response_v1(vertices=witness.vertices,faces=witness.faces,
+        native_skin=skin,parents=expected)
+    # Measured response is a diagnostic candidate, not a semantic label or
+    # source registry assertion. Preserve historical review digest semantics.
+    support["translation_response"]=response
     review=dict(source_palette=list(source_palette),axis_nodes=list(axis_nodes),
         source_parent_nodes=list(source_parent_nodes),role_nodes=list(role_nodes),
         reviewed_chains=expected_chains,auxiliary_review=list(auxiliary_review),

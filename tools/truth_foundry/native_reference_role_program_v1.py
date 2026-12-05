@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from models.rss_vnext.material_canonical_frame_v1 import (
     CanonicalProfileV1, calibrate_anatomical_frame_v1, reference_direction_residual_v1,
+    anatomical_frame_diagnostics_v1,
 )
 from .native_reference_pose_program_v1 import evaluate_native_reference_pose_v1, _digest
 
@@ -140,7 +141,9 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
         raise ValueError("FACTORY_ROLE_REFERENCE_DIRECTION_HOLD")
     return dict(scene_program_inputs=inputs,frame=frame,review=review,replay=replay,
         role_position_valid=valid,role_direction_valid=mask,role_direction_residual=residual,
-        scale_edge_ids=frame.scale_edge_ids,teacher_admission=False)
+        scale_edge_ids=frame.scale_edge_ids,
+        frame_diagnostics=anatomical_frame_diagnostics_v1(profile,landmarks,valid,
+            torch.tensor(scale_edge_valid,dtype=torch.bool)),teacher_admission=False)
 
 
 def ancestors_role(parents, index):

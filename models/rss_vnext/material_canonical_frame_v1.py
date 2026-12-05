@@ -183,6 +183,31 @@ def calibrate_anatomical_frame_v1(profile: CanonicalProfileV1, landmarks: Tensor
     return AnatomicalFrameV1(b[0].clone(), r, s, ids, profile.sha256())
 
 
+def anatomical_frame_diagnostics_v1(profile, landmarks, landmark_valid, edge_valid):
+    """Measure selected calibration evidence, not pose legality or admission.
+
+    Ratios are source landmark chords over reference chords. Leave-one-out
+    sensitivity diagnoses dependence on a single reviewed edge; it is not an
+    automatic exclusion rule. The orientation sine is dimensionless.
+    """
+    frame=calibrate_anatomical_frame_v1(profile,landmarks,landmark_valid,edge_valid)
+    b=landmarks.double();t=profile.xyz.double()
+    ids=frame.scale_edge_ids
+    ratios=torch.stack([(b[c]-b[a]).norm()/(t[c]-t[a]).norm()
+                        for a,c in (SCALE_EDGES[i] for i in ids)])
+    relative=ratios/frame.scale
+    loo=torch.stack([torch.cat((ratios[:i],ratios[i+1:])).quantile(.5)
+                     for i in range(len(ids))])/frame.scale-1
+    lateral=b[16]-b[13];up=b[2]-b[0]
+    sine=torch.cross(lateral/lateral.norm(),up/up.norm(),dim=0).norm()
+    return dict(scale_edge_ids=list(ids),edge_scale_ratios=_rows(ratios),
+                edge_ratios_relative_to_median=_rows(relative),
+                leave_one_out_relative_scale_delta=_rows(loo),
+                max_abs_leave_one_out_relative_delta=float(loo.abs().max()),
+                lateral_up_sine=float(sine),scale=frame.scale,
+                frame_sha256=frame.sha256(),pose_qualified=False)
+
+
 @dataclass(frozen=True)
 class CanonicalGridAdapterV1:
     center: Tensor

@@ -54,3 +54,31 @@ def test_reference_render_plan_rejects_camera_order_and_aspect():
     kw=fixture();kw["cameras"][0]["ortho_width"]=2.
     with pytest.raises(ValueError,match="CAMERA_FRUSTUM"):
         build_reference_render_plan_v1(**kw)
+
+
+def test_reference_bounds_keep_known_dressed_slot_and_reject_unknown_core():
+    kw=fixture();kw.pop("max_level");kw["membership_bounds"]=[[2,2],[0,0],[1,2]]
+    plan=build_reference_render_plan_v1(**kw)
+    assert [job["status"] for job in plan["jobs"]]==[
+        "RENDER_CANDIDATE","RENDER_CANDIDATE","WITHHELD_NATIVE_FACE_LEVEL"]
+    assert plan["base"]["selection"]["level_unknown_counts"]==[0,0,1]
+    assert reference_soup_inputs_v1(plan,kw["arrays"],1)[1]==(0,2)
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    with pytest.raises(ValueError,match="LEVEL_WITHHELD"):
+        reference_soup_inputs_v1(plan,kw["arrays"],2)
+    bad=copy.deepcopy(plan);bad["base"]["membership_bounds"][2]=[2,2]
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    with pytest.raises(ValueError,match="MEMBERSHIP_POLICY"):
+        build_reference_render_plan_v1(**kw,max_level=[2,0,1])
+
+
+def test_reference_bounds_do_not_require_unknown_dressed_for_known_core():
+    # One uncertain garment-or-equipment row is known not anatomical.
+    kw=fixture();kw.pop("max_level");kw["membership_bounds"]=[[2,2],[0,1],[1,1]]
+    plan=build_reference_render_plan_v1(**kw)
+    assert plan["base"]["selection"]["level_valid"]==[True,False,True]
+    assert reference_soup_inputs_v1(plan,kw["arrays"],2)[1]==(0,)
+    kw["membership_bounds"][1]=[2,1]
+    with pytest.raises(ValueError,match="BOUNDS_DOMAIN"):
+        build_reference_render_plan_v1(**kw)

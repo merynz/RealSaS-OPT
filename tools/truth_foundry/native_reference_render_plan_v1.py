@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 from hashlib import sha256
 from models.rss_vnext.factory_reference_layer_bank_v1 import (
-    build_native_face_selection_v1, verify_native_face_selection_v1, digest_json,
+    build_native_face_selection_v1, build_native_face_selection_bounds_v2, digest_json,
 )
 
 SCHEMA = "BUSTED.NativeReferenceRenderPlan.v1"
@@ -66,7 +66,7 @@ def _cameras(cameras, resolution):
     return h,w
 
 
-def build_reference_render_plan_v1(*, arrays, max_level, level_reviewed, cameras,
+def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256):
     x,f=_geometry(arrays)
@@ -74,15 +74,23 @@ def build_reference_render_plan_v1(*, arrays, max_level, level_reviewed, cameras
     if any(not _sha(s) for s in (source_asset_sha256,reference_program_sha256,
                                  appearance_policy_sha256,renderer_sha256)):
         raise ValueError("FACTORY_REFERENCE_RENDER_IDENTITY")
-    selected,receipt=build_native_face_selection_v1(faces=f.tolist(),
-        max_level=max_level,level_reviewed=level_reviewed)
+    if (max_level is None) == (membership_bounds is None):
+        raise ValueError("FACTORY_REFERENCE_RENDER_MEMBERSHIP_POLICY")
+    if membership_bounds is None:
+        selected,receipt=build_native_face_selection_v1(faces=f.tolist(),
+            max_level=max_level,level_reviewed=level_reviewed)
+        membership_fields=dict(max_level=list(max_level))
+    else:
+        selected,receipt=build_native_face_selection_bounds_v2(faces=f.tolist(),
+            membership_bounds=membership_bounds,level_reviewed=level_reviewed)
+        membership_fields=dict(membership_bounds=[list(b) for b in membership_bounds])
     base=dict(schema=SCHEMA,source_asset_sha256=source_asset_sha256,
         reference_program_sha256=reference_program_sha256,
         reference_xyz_sha256=array_digest_v1(x),
         geometry_sha256={k:array_digest_v1(arrays[k]) for k in FACE_FIELDS},
         appearance_policy_sha256=appearance_policy_sha256,renderer_sha256=renderer_sha256,
         cameras=list(cameras),height=h,width=w,selection=receipt,
-        max_level=list(max_level),level_reviewed=list(level_reviewed))
+        **membership_fields,level_reviewed=list(level_reviewed))
     base_sha=digest_json(base)
     jobs=[]
     for i,ids in enumerate(selected):
@@ -98,7 +106,8 @@ def build_reference_render_plan_v1(*, arrays, max_level, level_reviewed, cameras
 def verify_reference_render_plan_v1(plan, arrays):
     b=plan["base"]
     expected=build_reference_render_plan_v1(arrays=arrays,
-        max_level=b["max_level"],level_reviewed=b["level_reviewed"],
+        max_level=b.get("max_level"),membership_bounds=b.get("membership_bounds"),
+        level_reviewed=b["level_reviewed"],
         cameras=b["cameras"],resolution=b["height"],
         source_asset_sha256=b["source_asset_sha256"],
         reference_program_sha256=b["reference_program_sha256"],

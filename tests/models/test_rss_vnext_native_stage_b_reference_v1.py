@@ -258,3 +258,50 @@ def test_native_stage_b_valid_full_render_survives_withheld_core():
     seal()
     with pytest.raises(ValueError,match="WITHHELD_SLOT_AUTHORITY_DRIFT"):
         qualify_native_stage_b_bank_v1(registry=registry,key="all",**tensors)
+
+
+
+def test_native_bounds_receipt_and_stage_b_independent_level_authority():
+    from models.rss_vnext.factory_reference_layer_bank_v1 import (
+        build_native_face_selection_bounds_v2, verify_native_face_selection_bounds_v2,
+        native_face_selection_digest_v1, native_face_policy_v1,
+    )
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import WITHHELD_NATIVE_FACE_LEVEL
+    faces=[(0,1,2),(3,4,5),(6,7,8)]
+    bounds=[[2,2],[0,0],[1,2]]
+    selected,receipt=build_native_face_selection_bounds_v2(
+        faces=faces,membership_bounds=bounds,level_reviewed=[True]*3)
+    assert selected==((0,1,2),(0,2),(0,))
+    assert receipt["level_valid"]==[True,True,False]
+    assert receipt["level_unknown_counts"]==[0,0,1]
+    assert verify_native_face_selection_bounds_v2(receipt,faces=faces,
+        membership_bounds=bounds,level_reviewed=[True]*3)==selected
+    native_face_selection_digest_v1(receipt)
+    with pytest.raises(ValueError,match="REPLAY_DRIFT"):
+        verify_native_face_selection_bounds_v2(receipt,faces=faces[::-1],
+            membership_bounds=bounds,level_reviewed=[True]*3)
+    with pytest.raises(ValueError,match="RECEIPT_LEVELS"):
+        native_face_selection_digest_v1({**receipt,"level_valid":[True]*3})
+    registry,tensors=fixture_bank();policy=native_face_policy_v1()
+    for row in registry.values():
+        level=row["semantic_level"]
+        row.update(factory_semantic_policy=policy,semantic_policy_sha256=semantic_policy_digest(policy),
+            factory_native_face_selection=receipt,
+            source_native_face_membership_independently_reviewed=True,
+            factory_role_presence={r:"UNKNOWN" for r in policy["roles"]},
+            factory_source_face_roles_complete=False)
+        row.pop("factory_keep_roles")
+        if receipt["level_valid"][level]:
+            row["source_selected_faces_sha256"]=receipt["selected_sha256"][level]
+        else:
+            for k in NATIVE_LEVEL_FIELDS: row.pop(k)
+            row.pop("source_render_qualification_key")
+            row.update(admission_status=WITHHELD_NATIVE_FACE_LEVEL,
+                       factory_full_valid_rgb_normal_alpha=False,
+                       source_3d_renders_independently_audited=False)
+        row["factory_actor_truth_sha256"]=actor_truth_digest(row)
+    digest=native_bank_digest(list(registry.values()))
+    for row in registry.values(): row["factory_layer_bank_sha256"]=digest
+    assert qualify_native_stage_b_bank_v1(registry=registry,key="no_hair",**tensors)==digest
+    with pytest.raises(ValueError,match="WITHHELD_SLOT_NOT_TRAINABLE"):
+        qualify_native_stage_b_bank_v1(registry=registry,key="body",**tensors)

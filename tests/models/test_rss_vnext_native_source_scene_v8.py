@@ -82,3 +82,69 @@ def test_external_review_is_required_and_family_split_leak_is_rejected(tmp_path)
     other=dict(row,actor_key="foreign",split="VAL",source_asset_sha256="d"*64)
     with pytest.raises(ValueError,match="F00_FAMILY_SPLIT_LEAK"):
         verify_native_source_review_v8(c,registry={"temporary":row,"foreign":other})
+
+
+def test_f10_source_animation_to_existing_pose_candidate(tmp_path):
+    import torch
+    from types import SimpleNamespace
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from tools.truth_foundry.native_source_animation_v8 import (
+        evaluate_native_gltf_animation_v8, prepare_gltf_authored_pose_candidate_v8,
+    )
+    p,d,x,kw=fixture(tmp_path)
+    blob=(tmp_path/"data.bin").read_bytes()
+    def add(a,kind):
+        nonlocal blob
+        a=np.asarray(a,np.float32)
+        d["bufferViews"].append(dict(buffer=0,byteOffset=len(blob),byteLength=a.nbytes))
+        d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,componentType=5126,
+                                   count=len(a),type=kind))
+        blob+=a.tobytes()
+        return len(d["accessors"])-1
+    keys=add([0,2],"SCALAR")
+    translations=add([[0,0,2],[0,0,6]],"VEC3")
+    d["animations"]=[dict(samplers=[dict(input=keys,output=translations,interpolation="LINEAR")],
+                          channels=[dict(sampler=0,target=dict(node=1,path="translation"))])]
+    d["buffers"][0]["byteLength"]=len(blob)
+    (tmp_path/"data.bin").write_bytes(blob);p.write_text(json.dumps(d))
+    kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),
+              dependencies={"data.bin":sha256(blob).hexdigest()})
+    raw=read_native_source_scene_v8(p,**kw)
+    times=[0.,1.,2.]
+    measured=evaluate_native_gltf_animation_v8(p,raw_candidate=raw,clip_index=0,times=times)
+    world=np.tile(np.eye(4),(3,3,1,1));world[:,1,2,3]=[2.,4.,6.]
+    assert np.array_equal(measured["world"],world)
+    # AXIS order differs from source palette [1,0].
+    axis=[0,1]
+    teacher=SimpleNamespace(source_face_witness=SimpleNamespace(
+        vertices=torch.from_numpy(x.copy()),faces=torch.tensor([[0,1,2]]),
+        source_asset_sha256=kw["source_sha256"]),
+        native_skin=torch.tensor([[.625,.375]]*3),
+        native_skin_joint_order_sha256=digest_json(axis),receipt_sha256=lambda:"c"*64)
+    observed=x[None].astype(np.float64)+np.array([0.,0.,1.])[None,None,:]*np.array([.75,1.5,2.25])[:,None,None]
+    args=dict(raw_candidate=raw,teacher=teacher,axis_nodes=axis,clip_index=0,times=times,
+              independent_world=world,independent_xyz=observed,known=np.ones((3,3),bool),
+              independent_evaluator_sha256="d"*64)
+    out=prepare_gltf_authored_pose_candidate_v8(p,**args)
+    assert out["teacher_admission"] is False
+    assert out["target"].matrices.shape==(1,3,2,4,4)
+    assert torch.equal(out["target"].matrices[0,:,1,2,3],torch.tensor([2.,4.,6.],dtype=torch.float64))
+    assert out["identity"]["times_seconds"]==times
+    with pytest.raises(ValueError,match="INDEPENDENT_LBS_HOLD"):
+        prepare_gltf_authored_pose_candidate_v8(p,**{**args,"independent_xyz":observed+.1})
+    with pytest.raises(ValueError,match="INDEPENDENT_WORLD_OR_ADDRESS_HOLD"):
+        prepare_gltf_authored_pose_candidate_v8(p,**{**args,"independent_world":world+.1})
+    with pytest.raises(ValueError,match="CLIP_TIME_HOLD"):
+        evaluate_native_gltf_animation_v8(p,raw_candidate=raw,clip_index=0,times=[3.])
+
+
+def test_f10_interpolation_step_slerp_and_cubic():
+    from tools.truth_foundry.native_source_animation_v8 import _sample
+    keys=np.array([0.,2.])
+    values=np.array([[0.,0.,0.],[2.,0.,0.]])
+    assert np.array_equal(_sample(keys,values,1.,"STEP",False),values[0])
+    assert np.array_equal(_sample(keys,values,3.,"STEP",False),values[1])
+    q=np.array([[0.,0.,0.,1.],[0.,0.,1.,0.]])
+    assert np.allclose(_sample(keys,q,1.,"LINEAR",True),[0.,0.,2**-.5,2**-.5])
+    hermite=np.zeros((2,3,3));hermite[1,1,0]=2.;hermite[0,2,0]=1.
+    assert np.allclose(_sample(keys,hermite,1.,"CUBICSPLINE",False),[1.25,0.,0.])

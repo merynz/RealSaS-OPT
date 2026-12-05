@@ -343,3 +343,23 @@ Skipped CUDA/BF16, pinned NVIDIA, PyTorch3D, Temporal and browser/native
 modules remain outside that proof. New raw-parent and flow-seed tests
 are not part of this previous-head result. No GPU or real source-to-puppet
 qualification and no merge.
+
+
+## F10 native glTF animation source producer
+
+`native_source_animation_v8.evaluate_native_gltf_animation_v8` reopens
+pinned source/dependency bytes, evaluates authored TRS channels (STEP,
+LINEAR including quaternion SLERP, CUBICSPLINE Hermite with tangent time
+scaling), and reconstructs the full native forest, including non-palette
+ancestors. Clip identity, explicit seconds, original source palette
+actions and world matrices are hashed. Unsupported channels/extensions,
+matrix-targeted TRS, degenerate transforms and over-budget clips HOLD.
+No inferred motion, retargeting or arbitrary default pose substitution.
+`prepare_gltf_authored_pose_candidate_v8` compares independent world
+matrices, checks the native witness and full CSR/AXIS palette, and passes
+independent posed XYZ and known mask into the existing F10 replay and
+conditional objective candidate. No source admission or corpus artifact
+is emitted. Independent evaluator execution/real animation parity and
+non-glTF deformer support remain open. Two temporary-source/interpolation
+tests added; not locally executed. Previous HEAD 46a4039 unified CPU court
+reported 2045 passed, 29 skipped. No new workflow, no merge.

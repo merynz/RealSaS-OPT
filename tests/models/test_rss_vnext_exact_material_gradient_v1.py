@@ -77,6 +77,18 @@ def test_actual_unified_v8_native_objective_gradient_reachability():
     assert all(p.grad is None for p in net.parameters())
     r["loss"].backward()
     assert all(torch.isfinite(p.grad).all() for p in net.parameters() if p.grad is not None)
+    from tools.truth_foundry.native_factory_native_evaluator_v8 import evaluate_native_reconstruction_v8
+    net.eval()
+    result=evaluate_native_reconstruction_v8(model=net,teacher=teacher,sequence=sequence,
+        manifest="e"*64,registry=registry,canonical=g,canonical_axis=a,
+        max_replay_faces=64,max_steps_per_owner=16,probe_seed=9)
+    assert result["capacity"]["budgets"]["vertex_rows"]["actual"]==len(w.vertices)
+    assert result["axis_structure_teacher_forced"] and not result["stationary_receipt_minted"]
+    assert not result["training_admission"]
+    if result["status"] in ("FREE_COUNT_HOLD","FREE_FACE_HOLD"):
+        assert result["measurements"]["free_oriented_topology_exact"]==0
+        assert result["measurements"]["hard_source_skin_tv"] is None
+
 
 
 def test_calibration_distinguishes_weights_and_actor_coverage():

@@ -7,7 +7,7 @@ from models.rss_vnext.skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
 
 @torch.no_grad()
 def measure_native_actor_capacity_v8(*,vertices,faces,skin,sequence_events,domain,cfg,
-                                    max_replay_faces,max_steps_per_owner):
+                                    max_replay_faces,max_steps_per_owner,surface_mass_vertices=None):
     if (vertices.ndim!=2 or vertices.shape[-1]!=3 or len(vertices)<3
             or skin.ndim!=2 or len(skin)!=len(vertices) or skin.shape[1]<1
             or faces.ndim!=2 or faces.shape[-1]!=3 or not len(faces)
@@ -20,7 +20,9 @@ def measure_native_actor_capacity_v8(*,vertices,faces,skin,sequence_events,domai
     k=cfg.skin_max_influences
     if type(k) is not int or k<1:raise ValueError("FACTORY_CAPACITY_SKIN_K")
     max_support=0;discarded=[]
-    mass=tessa_vertex_surface_mass_v1(vertices[None],faces)[0].double()
+    mass_xyz=vertices if surface_mass_vertices is None else surface_mass_vertices
+    if mass_xyz.shape!=vertices.shape:raise ValueError("FACTORY_CAPACITY_MASS_ADDRESS")
+    mass=tessa_vertex_surface_mass_v1(mass_xyz[None],faces)[0].double()
     # The best K-sparse simplex approximation has TV >= omitted top-K mass.
     for x in skin.split(1024):
         if (not bool(torch.isfinite(x).all()) or bool((x<0).any())

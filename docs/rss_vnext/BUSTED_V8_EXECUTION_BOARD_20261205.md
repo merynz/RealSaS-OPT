@@ -38,3 +38,7 @@ Keep the existing positive NativeMaterialWeightsV1 as the first measured baselin
 ### E05/E06 capacity and optimization closure
 
 Track measured actor capacity separately from quality and GPU fit. Added source record/owner-face/AXIS/skin budget report and source K-sparse TV lower bound; no silent influence truncation or cap increase. Stationary TV metric uses bounded FP64 vertex chunks, preserving original reduction. Next: wire the preflight into actual reviewed actor evaluation and test real actor memory/cost; report graphics transport separately. Optimize exact algebra/workspace first; attention, pointer, quantization, record structure and approximation policies require measured parity/fit. Existing single-step regression on 1e8b75e was cancelled by superseding push, not a PASS.
+
+### Native evaluator before stationary admission
+
+Actual V8 canonical encoder + free count/CPU pointer replay and exact source-oriented topology comparison now expose a pre-admission measurement path. Capacity preflight precedes encoding. Once exact addresses are earned, measure position RMSE, source-code hard FSQ TV and synthetic FK/LBS pose RMSE without a stationary receipt. Native AXIS joint structure remains teacher-forced (not emitted-token qualification); pose probes are not authored DOF truth. Count/face failure does not invent correspondence. Full generated token/flow/observation evaluators, reviewed checkpoint/actor scheduling, actual GPU measurements and real corpus fit remain. Extend actual small V8 fixture; do not claim test PASS until CI reports it.

@@ -147,6 +147,11 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
             structural_source_candidate_sha256=ident["structural_source_candidate_sha256"],
             structural_source_review_sha256=ident["structural_source_review_sha256"]),
             "FACTORY_ACTOR_STRUCTURAL_JOIN_NOT_ADMITTED")
+    if "raw_source_candidate_sha256" in ident:
+        _matches(registry.get(key+":material_codec"),{k:ident[k] for k in (
+            "raw_source_candidate_sha256","raw_teacher_candidate_sha256",
+            "raw_default_evaluator_sha256","raw_default_xyz_sha256")},
+            "FACTORY_ACTOR_RAW_SOURCE_JOIN_NOT_ADMITTED")
     row,*_=_admit(model,teacher,sequence,manifest,registry)
     canonical.admit(witness,skin,**authority)
     derived=axis.admit(sequence,model.axis.config,canonical,witness,skin,**authority)
@@ -265,5 +270,37 @@ def prepare_factory_actor_from_structural_v8(*,structural_candidate,**kwargs):
     candidate=prepare_native_factory_actor_v1(teacher=teacher,**kwargs)
     candidate["identity"]["structural_source_candidate_sha256"]=structural_candidate["candidate_sha256"]
     candidate["identity"]["structural_source_review_sha256"]=identity["source_review_sha256"]
+    candidate["candidate_sha256"]=digest_json(candidate["identity"])
+    return candidate
+
+
+def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,scene_binding,
+        sequence,axis_config,role_review,mechanical_review,independent_reference_world,
+        independent_reference_xyz,reference_world_node_ids,canonical_axis,render_inputs=None):
+    """Use the real raw source candidate, F07 scene and native teacher owner."""
+    ident=raw_candidate["identity"];r=teacher_candidate["receipt"]
+    teacher=teacher_candidate["teacher"]
+    if (raw_candidate["candidate_sha256"]!=digest_json(ident)
+            or r["source_candidate_sha256"]!=raw_candidate["candidate_sha256"]
+            or teacher_candidate["candidate_sha256"]!=digest_json(r)
+            or r["teacher_sha256"]!=teacher.receipt_sha256()
+            or scene_binding["source_candidate_sha256"]!=raw_candidate["candidate_sha256"]
+            or teacher_candidate["teacher_admission"] is not False
+            or scene_binding["teacher_admission"] is not False
+            or set(mechanical_review)&set(teacher_candidate["mechanics_inputs"])):
+        raise ValueError("FACTORY_RAW_ACTOR_PARENT_DRIFT")
+    merged={**mechanical_review,**teacher_candidate["mechanics_inputs"]}
+    # Pose/geometry builder accepts tensors in explicit AXIS palette order.
+    candidate=prepare_native_factory_actor_v1(teacher=teacher,sequence=sequence,axis_config=axis_config,
+        manifest=ident["manifest_sha256"],scene=scene_binding["scene"],role_review=role_review,
+        mechanical_review=merged,independent_reference_world=independent_reference_world,
+        independent_reference_xyz=independent_reference_xyz,reference_world_node_ids=reference_world_node_ids,
+        inverse_bind=torch.from_numpy(teacher_candidate["inverse_bind_axis"]),
+        inverse_bind_node_ids=teacher_candidate["mechanics_inputs"]["axis_nodes"],
+        canonical_axis=canonical_axis,render_inputs=render_inputs)
+    candidate["identity"].update(raw_source_candidate_sha256=raw_candidate["candidate_sha256"],
+        raw_teacher_candidate_sha256=teacher_candidate["candidate_sha256"],
+        raw_default_evaluator_sha256=scene_binding["evaluator_sha256"],
+        raw_default_xyz_sha256=scene_binding["default_xyz_sha256"])
     candidate["candidate_sha256"]=digest_json(candidate["identity"])
     return candidate

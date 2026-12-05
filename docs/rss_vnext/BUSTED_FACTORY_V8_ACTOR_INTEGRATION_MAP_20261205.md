@@ -103,3 +103,57 @@ vertices; 1284 legacy unknown layer faces. These are numeric observations,
 not a source identity or independent teacher qualification. No corpus
 artifacts were written. Raw-source scene/corner loading and F00/F01,
 F05 and conditional-channel closure are still required.
+
+
+## F00/F01/F02/F09 raw glTF candidate path
+
+`native_source_scene_v8.read_native_source_scene_v8` uses existing
+`tools/corpus/gltf_bind_scene_v1.SourceGLTF` on a temporary, byte-pinned
+source/dependency snapshot. It preserves the selected scene's exact primitive
+order and oriented face/corner indices, glTF UV convention, material IDs,
+full node TRS/default world, explicit inverse-bind and every JOINTS_n/
+WEIGHTS_n set as CSR (no top-k truncation). It does NOT claim rights or
+family split approval. The reviewed F00 registry remains external.
+The current single-native-teacher binder requires a common raw mesh-local
+skin input gauge with one explicit skin; unskinned objects, multiple
+skin gauges, active/declared morphs and unsupported extension geometry
+hold rather than disappear. This is a supported subset, not general
+heterogeneous source closure. Multiple skin and rigid attachment cases
+still require a common-gauge proof or explicit host transport.
+
+`bind_native_source_scene_v8` compares supplied independent default world
+and posed XYZ to the raw FK/LBS calculation and returns the actual F07
+scene dictionary. External evaluator identity and review remain mandatory.
+Source UV is not Blender UV; the renderer still needs explicit owner/
+material and UV-convention binding. The source coefficients are kept FP64;
+conversion into a model FP32 teacher must be an explicit replayed policy.
+No actor archive or teacher is emitted by this path.
+
+
+## Raw teacher and F05 file-to-batch bridge
+
+`prepare_native_source_teacher_v8` produces the existing native witness and
+teacher type from raw source addresses, reviewed carrier layers/components
+and sample face+bary rows. It explicitly casts FP64 coefficients to FP32,
+checks max absolute conversion residual <=1e-7 and preservation of positive
+support, and replays the existing palette verifier. Source geometry,
+full CSR and cast hashes remain distinct. The raw actor wrapper joins
+the F07 scene candidate and existing mechanical/canonical binders. The
+external material-codec row must bind their joined identity. F00 external
+review and family/split consistency can be checked with
+`verify_native_source_review_v8`; this function checks the supplied
+manifest scope, not completeness of an external corpus registry.
+
+`native_reference_batch_files_v8.bind_native_reference_files_v8` verifies
+actual existing RGBA candidate render receipts and all six PNG byte pins
+against the F05 plan. It creates the existing SingleReferenceSourceBatchV1
+and NativeStageBBatchV1, using the existing white composite/canonical crop
+operators and existing independent source courts. A can run without B
+normal/depth passes; B requires an independently pinned NPZ of measured
+normal, valid, camera, depth, semantic and native pixel-owner arrays.
+No normal/valid/owner/depth is synthesized; withheld B levels are omitted.
+Depth/semantic/owner use the explicit array_digest_v1 convention for this
+adapter. This is an input format/bridge, not the still-missing independent
+normal/depth/semantic/owner producer. The existing Blender RGBA worker
+still needs raw material owner mapping, smooth-normal/UV convention and
+independent renderer validation. No real Blender or corpus run performed.

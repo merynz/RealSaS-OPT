@@ -101,6 +101,7 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
     from compiler.realsas_compiler_core.hashing import content_sha256
     from compiler.realsas_compiler_core.graphics_v1 import (
         _adj,_rss_typed_face_graphics_candidates_v1,build_graphics_evidence_v1,
+        TYPED_PAIR_BLOCK_POLICY_V1,TYPED_PAIR_MAX_PAIRS_V1,
         compile_graphics_on_canonical_puppet_v1,compiled_graphics_hash_v1,GraphicsViewStateV1,
     )
     from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import (
@@ -141,23 +142,21 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
         raise ValueError("FINAL_RECORD_GRAPHICS_DEPLOYED_SKIN_DRIFT")
     scene_sha=refs[SCENE]["content_sha256"]
     binding=content_sha256(dict(schema="RSSvNext.FinalRecordGraphicsBinding.v1",
+        typed_pair_numeric_policy=TYPED_PAIR_BLOCK_POLICY_V1,
         archive_sha256=receipt["archive_sha256"],scene_sha256=scene_sha,
         source_binding_sha256=receipt["source_binding_sha256"],mesh=mesh.mesh_lineage_hash))
     probs=t["graphics_region_membership_logits"].double().softmax(-1)[t["faces"]].mean(1)
-    adjacent=tuple(sorted(_adj(f)))
-    # Preserve the old typed-graph work bound; general large-character
-    # vectorized pair aggregation remains a separate performance task.
-    if len(adjacent)>4096:
-        raise ValueError("FINAL_RECORD_GRAPHICS_TYPED_PAIR_BUDGET_HOLD")
+    adjacent=tuple(sorted(_adj(f,max_pairs=TYPED_PAIR_MAX_PAIRS_V1)))
     fp={i:(tuple(float(x) for x in p[:-1]),float(p[-1])) for i,p in enumerate(probs)}
     rows,coverage=_rss_typed_face_graphics_candidates_v1(
         scene=dict(region_relation_logits=t["graphics_region_relation_logits"].double().tolist(),
                    region_relation_valid_mask=t["graphics_region_relation_valid"].tolist()),
-        face_probabilities=fp,adjacent_pairs=adjacent,evidence_hash=binding)
+        face_probabilities=fp,adjacent_pairs=adjacent,evidence_hash=binding,blocked=True)
     evidence=build_graphics_evidence_v1(mesh_binding_hash=mesh.mesh_lineage_hash,
         static_relations=rows,view_relations=(),metadata=dict(
             source_neural_evidence_hash=binding,real_source_static_alpha_replayed=True,
             candidate_region_unknown_retained=True,typed_candidate_pair_coverage=coverage,
+            typed_pair_numeric_policy=TYPED_PAIR_BLOCK_POLICY_V1,
             source_2d_drawable_truth=False,original_source_camera_observed=False))
     compiled=compile_graphics_on_canonical_puppet_v1(mesh=mesh,rig=rig,skin=skin,
         source_graphics_binding_hash=binding,evidence=evidence)

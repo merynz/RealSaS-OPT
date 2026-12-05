@@ -140,14 +140,20 @@ class _UF:
         self.members[a].update(self.members.pop(b))
         return True
 
-def _adj(faces):
+def _adj(faces, *, max_pairs=None):
     e={};out=set()
     for fi,(a,b,c) in enumerate(faces):
         for u,v in ((a,b),(b,c),(c,a)):e.setdefault(tuple(sorted((u,v))),[]).append(fi)
     for rows in e.values():
         rows=sorted(set(rows))
+        # A single nonmanifold edge can exceed the entire pair budget.
+        if max_pairs is not None and len(rows)*(len(rows)-1)//2>max_pairs:
+            raise QualificationError("GRAPHICS_ADJACENCY_PAIR_BUDGET")
         for i,a in enumerate(rows):
-            for b in rows[i+1:]:out.add((a,b))
+            for b in rows[i+1:]:
+                out.add((a,b))
+                if max_pairs is not None and len(out)>max_pairs:
+                    raise QualificationError("GRAPHICS_ADJACENCY_PAIR_BUDGET")
     return out
 
 def _prob(v,label):
@@ -431,8 +437,14 @@ def compile_graphics_on_canonical_puppet_v1(
         policy=policy,
     )
 
+TYPED_PAIR_BLOCK_POLICY_V1 = "TYPED_RELATION_FP64_BLOCKED_BILINEAR_V1"
+TYPED_PAIR_MAX_PAIRS_V1 = 262144
+TYPED_PAIR_MAX_WORK_V1 = 8_388_608_000
+TYPED_PAIR_BLOCK_V1 = 512
+
+
 def _rss_typed_face_graphics_candidates_v1(
-    *, scene, face_probabilities, adjacent_pairs, evidence_hash,
+    *, scene, face_probabilities, adjacent_pairs, evidence_hash, blocked=False,
 ):
     """Preserve independent learned SAME, CUT and directed ATTACHMENT logits.
 
@@ -470,6 +482,10 @@ def _rss_typed_face_graphics_candidates_v1(
                 for channel in (0, 1)
             ):
                 raise QualificationError("GRAPHICS_TYPED_RSS_SYMMETRY_INVALID")
+    if type(blocked) is not bool:
+        raise QualificationError("GRAPHICS_TYPED_RSS_BLOCK_POLICY")
+    if blocked:
+        return _rss_blocked_typed_face_graphics_v1(raw, face_probabilities, adjacent_pairs, evidence_hash)
     relation_rows = []
     coverage = []
     for fa, fb in adjacent_pairs:
@@ -517,6 +533,51 @@ def _rss_typed_face_graphics_candidates_v1(
             min(1.0, support), evidence_hash,
         ))
     return tuple(relation_rows), tuple(coverage)
+
+
+def _rss_blocked_typed_face_graphics_v1(raw, face_probabilities, adjacent_pairs, evidence_hash):
+    """Same three independent bilinear expectations, without per-pair R² Python objects.
+
+    The common caller has validated relation logits, masks and symmetry.
+    Blocked FP64 is a separate numeric policy; legacy scalar replay stays
+    unchanged. No low-mass pruning, approximate neighbor selection or
+    change in source authority. Bound total work as well as workspace.
+    """
+    import numpy as np
+    n=len(raw)
+    count=len(adjacent_pairs)
+    if n>256 or count>TYPED_PAIR_MAX_PAIRS_V1 or count*n*n>TYPED_PAIR_MAX_WORK_V1:
+        raise QualificationError("GRAPHICS_TYPED_RSS_BLOCK_WORK_BUDGET")
+    raw=np.asarray(raw,dtype=np.float64)
+    offdiag=1.-np.eye(n,dtype=np.float64)
+    matrices=[offdiag]+[(1./(1.+np.exp(-np.clip(raw[:,:,k],-64.,64.))))*offdiag for k in range(3)]
+    rows=[];coverage=[]
+    for lo in range(0,count,TYPED_PAIR_BLOCK_V1):
+        pairs=adjacent_pairs[lo:lo+TYPED_PAIR_BLOCK_V1]
+        left=[];right=[];unknown_l=[];unknown_r=[]
+        for fa,fb in pairs:
+            a,u=face_probabilities[fa];b,v=face_probabilities[fb]
+            if len(a)!=n or len(b)!=n:
+                raise QualificationError("GRAPHICS_TYPED_RSS_MEMBERSHIP_WIDTH")
+            if not all(0<=x<=1 and math.isfinite(x) for x in (*a,*b,u,v)):
+                raise QualificationError("GRAPHICS_TYPED_RSS_MEMBERSHIP_DOMAIN")
+            if abs(sum(a)+u-1)>1e-5 or abs(sum(b)+v-1)>1e-5:
+                raise QualificationError("GRAPHICS_TYPED_RSS_UNKNOWN_MASS_DRIFT")
+            left.append(a);right.append(b);unknown_l.append(u);unknown_r.append(v)
+        l=np.asarray(left,dtype=np.float64);r=np.asarray(right,dtype=np.float64)
+        sums=[np.sum((l@m)*r,axis=1,dtype=np.float64) for m in matrices]
+        support=sums[0]
+        for i,(fa,fb) in enumerate(pairs):
+            s=float(support[i])
+            coverage.append(dict(from_canonical_face_index=fa,to_canonical_face_index=fb,
+                from_predicted_unknown_mass=unknown_l[i],to_predicted_unknown_mass=unknown_r[i],
+                nonself_known_region_pair_mass=s,state="UNQUALIFIED_TYPED_RELATION_CANDIDATE"
+                if s>1e-6 else "ABSTAIN_NO_KNOWN_CROSS_REGION_SUPPORT"))
+            if s<=1e-6:
+                continue
+            scores=tuple(float(np.clip(x[i]/s,0.,1.)) for x in sums[1:])
+            rows.append(GraphicsStaticRelationEvidenceV1(fa,fb,*scores,.5,.5,min(1.,s),evidence_hash))
+    return tuple(rows),tuple(coverage)
 
 
 def compile_neural_region_graphics_on_canonical_puppet_v1(

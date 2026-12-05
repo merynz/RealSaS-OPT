@@ -878,3 +878,39 @@ def test_neural_region_evidence_to_live_ik_skin_graphics_projection_one_carrier(
     assert turned.deformed.positions == moved.deformed.positions
     assert turned.graphics_projection.projected_faces != moved.graphics_projection.projected_faces
     assert turned.graphics_projection.source_visibility_qualified is False
+
+
+def test_blocked_typed_graphics_matches_scalar_and_keeps_all_directed_pairs():
+    import math
+    import pytest
+    from compiler.realsas_compiler_core.graphics_v1 import (
+        _rss_typed_face_graphics_candidates_v1, _adj, TYPED_PAIR_MAX_PAIRS_V1,
+    )
+    scene=dict(region_relation_logits=[[[0.,0.,0.],[2.,-1.,3.]],
+                                        [[2.,-1.,-3.],[0.,0.,0.]]],
+               region_relation_valid_mask=[[False,True],[True,False]])
+    probabilities={0:((.7,.2),.1),1:((.1,.6),.3),2:((0.,0.),1.)}
+    pairs=((0,1),(1,0),(0,2))
+    args=dict(scene=scene,face_probabilities=probabilities,adjacent_pairs=pairs,evidence_hash="e"*64)
+    expected,coverage=_rss_typed_face_graphics_candidates_v1(**args)
+    actual,ledger=_rss_typed_face_graphics_candidates_v1(**args,blocked=True)
+    assert len(actual)==len(expected)==2 and len(ledger)==len(coverage)==3
+    for a,b in zip(actual,expected):
+        assert (a.face_a,a.face_b)==(b.face_a,b.face_b)
+        for k in ("same_drawable_affinity","cut_probability","attachment_affinity","confidence"):
+            assert math.isclose(getattr(a,k),getattr(b,k),abs_tol=1e-14)
+    for a,b in zip(ledger,coverage):
+        assert a["state"]==b["state"]
+        assert math.isclose(a["nonself_known_region_pair_mass"],b["nonself_known_region_pair_mass"],abs_tol=1e-14)
+    assert actual[0].attachment_affinity!=actual[1].attachment_affinity
+    # 5000 independent face addresses exceed the old 4096 hard cap.
+    fp={i:probabilities[i%2] for i in range(5001)}
+    large=tuple((i,i+1) for i in range(5000))
+    rows,ledger=_rss_typed_face_graphics_candidates_v1(scene=scene,face_probabilities=fp,
+        adjacent_pairs=large,evidence_hash="e"*64,blocked=True)
+    assert len(rows)==len(ledger)==5000
+    assert (rows[-1].face_a,rows[-1].face_b)==large[-1]
+    with pytest.raises(Exception,match="BLOCK_WORK_BUDGET"):
+        _rss_typed_face_graphics_candidates_v1(**{**args,"adjacent_pairs":large[:1]*(TYPED_PAIR_MAX_PAIRS_V1+1)},blocked=True)
+    with pytest.raises(Exception,match="ADJACENCY_PAIR_BUDGET"):
+        _adj([(0,1,i) for i in range(2,7)],max_pairs=4)

@@ -28,3 +28,25 @@ UV page/native transport budgets (not sufficient to claim Pieta support),
 full SLR partition / reveal integration, generated view RGB donor (not
 enabled in V8), actual renderer parity, all real GPU and large-character
 tests. No training data or release authorization was created.
+
+
+## Address-preserving capacity correction (V8)
+
+The shared appearance lattice no longer rejects a face count that fits
+its existing 1,048,576 query budget at a supported subdivision. The exact
+bound is floor(1048576/6)=174762 faces at n=2; previous accepted inputs
+retain their identical subdivision. Pieta's 72,781 faces require 436,686
+queries (n=2), not a topology reduction. This is arithmetic capacity,
+not measured material quality or GPU throughput.
+
+Final-record Graphics now uses bounded FP64 blocked bilinear contraction
+of the same independent SAME/CUT/directed ATTACHMENT logits and
+non-self known membership mass. All face pairs survive; abstention and
+unknown mass remain explicit. The V8 evidence binding and metadata pin
+the new numeric policy. Legacy scalar replay is unchanged. Adjacency
+enumeration stops before exceeding the explicit 262144 pair bound;
+total region-pair work is additionally bounded. Tests compare the scalar
+and blocked numeric results and exercise 5000 pairs. No full actor
+runtime proof; UV page/transport limits remain unchanged (including
+65536 global preview faces). Do not equate lattice capacity with
+end-to-end Pieta support. Tests added; CI pending.

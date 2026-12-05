@@ -103,9 +103,9 @@ def test_impossible_dense_preview_rejected_before_atlas_bake(monkeypatch):
 
 
 def test_dense_appearance_lattice_keeps_fixed_query_budget():
-    from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1,MAX_QUERIES
-    for count in (32768,32769,65536):
+    from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1,MAX_QUERIES,MAX_LATTICE_FACES
+    for count in (32768,32769,65536,72781,MAX_LATTICE_FACES):
         n=lattice_subdivision_v1(count)
         assert count*(n+1)*(n+2)//2<=MAX_QUERIES
     with pytest.raises(ValueError,match="FACE_BUDGET"):
-        lattice_subdivision_v1(65537)
+        lattice_subdivision_v1(MAX_LATTICE_FACES+1)

@@ -106,6 +106,13 @@ def test_actual_unified_v8_native_objective_gradient_reachability():
     if result["status"] in ("FREE_COUNT_HOLD","FREE_FACE_HOLD"):
         assert result["measurements"]["free_oriented_topology_exact"]==0
         assert result["measurements"]["hard_source_skin_tv"] is None
+    from tools.truth_foundry.native_factory_token_evaluator_v8 import evaluate_native_token_transfer_v8
+    token=evaluate_native_token_transfer_v8(model=net,teacher=teacher,sequence=sequence,
+        manifest="e"*64,registry=registry,canonical=g,canonical_axis=a,
+        max_replay_faces=64,max_steps_per_owner=16,probe_seed=9)
+    assert token["status"]=="STATIONARY_PARENT_MISSING"
+    assert all(v is None for v in token["measurements"].values())
+    assert not token["training_admission"]
 
 
 
@@ -129,3 +136,47 @@ def test_calibration_distinguishes_weights_and_actor_coverage():
     assert row["actor_count"]==2 and row["unmeasured_actor"]==1 and row["nonzero"]==1
     assert out["unmeasured_actor_ids"]==["b"] and not out["automatic_weight_update"]
     assert a.grad is None and b.grad is None
+
+
+def test_fixed_native_structure_skin_payload_is_causal_and_source_code_independent():
+    from models.axis.rig_program_model_v6 import RigTokenKindV6
+    from tools.truth_foundry.native_factory_token_evaluator_v8 import emit_fixed_structure_skin_payload_v8
+    net,teacher,seq,registry=_case()
+    net.eval()
+    with torch.no_grad():
+        from models.rss_vnext.native_material_training_v1 import _encode,_memory
+        z,*_=_encode(net,teacher,seq,"e"*64,registry)
+        out=net.tessa.material_domain.decode(z)
+        memory=_memory(net,out,teacher.source_face_witness.faces)
+        emitted,slots=emit_fixed_structure_skin_payload_v8(net.axis,memory,seq)
+        altered=seq.skin_code_ids.clone()
+        altered[0,slots]=(emitted.skin_code_ids[0,slots]+1)%net.axis.config.skin_vocab_size
+        again,_=emit_fixed_structure_skin_payload_v8(net.axis,memory,replace(seq,skin_code_ids=altered))
+        assert torch.equal(emitted.skin_code_ids,again.skin_code_ids)
+        for k in vars(seq):
+            if k!="skin_code_ids":
+                assert torch.equal(getattr(seq,k),getattr(emitted,k))
+        full=net.axis(memory,emitted,material_joint_order=tuple(range(out.articulation_h.shape[1])))
+        assert torch.equal(full["skin_code_logits"][0,slots-1].argmax(-1),emitted.skin_code_ids[0,slots])
+
+
+def test_token_measurement_real_axis_and_mira_on_fixed_native_carrier():
+    # Isolate the downstream token evaluator after a real legacy native
+    # stationary replay. The canonical V8 entry still requires its own
+    # full exact stationary gate; this fixture is not V8 admission.
+    from models.rss_vnext.native_material_training_v1 import (
+        material_stationary_fields_v1,_stationary_material_replay_v1)
+    from tools.truth_foundry.native_factory_token_evaluator_v8 import _measure_emitted_payload_v8
+    net,teacher,seq,registry=_case()
+    net.eval()
+    registry["qualified:material_stationary_fsq"]={**material_stationary_fields_v1(net,teacher,seq,"e"*64),
+        "max_admitted_source_codec_weight_mae":1.}
+    with torch.no_grad():
+        replay=_stationary_material_replay_v1(net,teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+        pivots,_=axis_joint_rest_from_sequence_v1(seq,net.axis.config)
+        report=_measure_emitted_payload_v8(net,teacher,replay,reference_xyz=teacher.source_face_witness.vertices,
+            source_pivots=pivots,adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.double),1.,1.),probe_seed=9)
+    assert report["measurements"]["emitted_fsq_payload_replay_exact"]==1
+    assert 0<=report["measurements"]["free_hard_skin_tv"]<=1
+    assert report["measurements"]["free_posed_surface_rmse_anatomical"]>=0
+    assert report["hard_decoder_max_abs_error"]<=1e-5

@@ -241,7 +241,8 @@ def bind_native_source_scene_v8(candidate,*,independent_default_world,independen
         source_asset_sha256=i["source_asset_sha256"],tolerance=1e-8)
     # F07's stricter default FK tolerance must agree before returning.
     _need(np.max(abs(w-a["default_world_raw"]))<=scene["tolerance"],"F07_DEFAULT_WORLD_TOLERANCE_HOLD")
-    return dict(scene=scene,source_candidate_sha256=candidate["candidate_sha256"],
+    return dict(scene=scene,independent_default_xyz=y.copy(),comparison_tolerance=float(tolerance),
+        source_candidate_sha256=candidate["candidate_sha256"],
         evaluator_sha256=independent_evaluator_sha256,default_xyz_sha256=array_digest_v1(y),
         independent_default_world_sha256=array_digest_v1(w),default_lbs_max_l2=error,
         independent_receipt_required=True,teacher_admission=False)
@@ -342,3 +343,66 @@ def verify_native_source_review_v8(candidate,*,registry):
         _need(families.setdefault(f,sp)==sp and assets.setdefault(asset,(f,sp))==(f,sp),"F00_FAMILY_SPLIT_LEAK")
     return dict(source_candidate_sha256=candidate["candidate_sha256"],external_review_sha256=digest_json(row),
         reviewed_scope_sha256=digest_json(registry),teacher_admission=False)
+
+
+def replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding):
+    """Reopen the raw candidate, actual default evaluator arrays and CSR join.
+
+    Candidate dictionaries are mutable transport containers. Their claimed
+    digests alone do not pin a substituted scene or inverse-bind array.
+    Recompute all derived palette/parent identities at the actor boundary.
+    """
+    import torch
+    from .native_mechanical_teacher_binding_v1 import verify_native_skin_palette_v1
+    a=raw_candidate["arrays"];ident=raw_candidate["identity"];r=teacher_candidate["receipt"]
+    t=teacher_candidate["teacher"];w=t.source_face_witness
+    _need(ident.get("schema")==SCHEMA and raw_candidate["candidate_sha256"]==digest_json(ident)
+        and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
+        and raw_candidate.get("teacher_admission") is False
+        and r.get("schema")=="BUSTED.RawNativeTeacherCandidate.v8"
+        and r.get("source_candidate_sha256")==raw_candidate["candidate_sha256"]
+        and teacher_candidate["candidate_sha256"]==digest_json(r)
+        and r["teacher_sha256"]==t.receipt_sha256()
+        and teacher_candidate.get("teacher_admission") is False
+        and w.source_asset_sha256==ident["source_asset_sha256"]
+        and np.array_equal(w.vertices.detach().cpu().numpy(),a["bind_vertices"])
+        and np.array_equal(w.faces.detach().cpu().numpy(),a["faces"]),"RAW_ACTOR_PARENT_DRIFT")
+    scene=scene_binding["scene"]
+    replay=bind_native_source_scene_v8(raw_candidate,
+        independent_default_world=scene["independent_default_world"],
+        independent_default_xyz=scene_binding["independent_default_xyz"],
+        independent_evaluator_sha256=scene_binding["evaluator_sha256"],
+        tolerance=scene_binding["comparison_tolerance"])
+    for k,val in replay.items():
+        if k in ("scene","independent_default_xyz"):continue
+        _need(scene_binding.get(k)==val,"RAW_ACTOR_DEFAULT_REPLAY_DRIFT")
+    _need(set(scene)==set(replay["scene"]),"RAW_ACTOR_SCENE_FIELDS")
+    for k,val in replay["scene"].items():
+        actual=scene[k]
+        _need(np.array_equal(actual,val) if isinstance(val,np.ndarray) else actual==val,
+            "RAW_ACTOR_SCENE_DRIFT:"+k)
+    pal=a["palette_node_ids"].tolist();axis=r["axis_nodes"];j=len(pal)
+    _need(len(axis)==j and set(axis)==set(pal) and r["source_palette"]==pal
+        and t.native_skin_joint_order_sha256==digest_json(axis),"RAW_ACTOR_PALETTE_DRIFT")
+    parents=a["parent_ids"];parent_nodes=[]
+    for k in pal:
+        p=int(parents[k])
+        while p!=-1 and p not in pal:p=int(parents[p])
+        parent_nodes.append(p)
+    _need(r["source_parent_nodes"]==parent_nodes,"RAW_ACTOR_PARENT_NODE_DRIFT")
+    expected_ib=a["inverse_bind"][[pal.index(k) for k in axis]]
+    _need(np.array_equal(expected_ib,teacher_candidate["inverse_bind_axis"]),"RAW_ACTOR_INVERSE_BIND_DRIFT")
+    m=teacher_candidate["mechanics_inputs"]
+    _need(set(m)=={"source_palette","axis_nodes","source_parent_nodes","indptr","columns","weights"}
+        and m["source_palette"]==pal and m["axis_nodes"]==axis and m["source_parent_nodes"]==parent_nodes,
+        "RAW_ACTOR_MECHANICS_ADDRESS_DRIFT")
+    weights=a["weights"].astype(np.float32)
+    _need(r["raw_csr_weights_sha256"]==array_digest_v1(a["weights"])
+        and r["fp32_csr_weights_sha256"]==array_digest_v1(weights)
+        and all(isinstance(m[k],torch.Tensor) and torch.equal(m[k].detach().cpu(),torch.from_numpy(x))
+            for k,x in (("indptr",a["indptr"]),("columns",a["columns"]),("weights",weights))),
+        "RAW_ACTOR_CSR_DRIFT")
+    verify_native_skin_palette_v1(source_palette=pal,axis_nodes=axis,indptr=m["indptr"],
+        columns=m["columns"],weights=m["weights"],native_skin=t.native_skin)
+    return dict(default_world_sha256=replay["independent_default_world_sha256"],
+        default_xyz_sha256=replay["default_xyz_sha256"],inverse_bind_axis_sha256=array_digest_v1(expected_ib))

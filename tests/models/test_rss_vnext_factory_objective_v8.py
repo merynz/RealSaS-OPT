@@ -50,3 +50,32 @@ def test_missing_expected_loss_is_not_silent_skip(monkeypatch):
         owner.execute_factory_objective_v8(**kw)
     with pytest.raises(ValueError,match="NATIVE_INPUT_FIELDS"):
         owner.bind_factory_objective_v8(**kw,inputs={"teacher":object()})
+
+
+def test_flow_invocation_seed_is_bound_and_local(monkeypatch):
+    from models.rss_vnext.contracts import RSSvNextSceneState
+    model,calls=fixture(monkeypatch)
+    state=object.__new__(RSSvNextSceneState)
+    state.observed_rgba=torch.zeros(1,1,4,8,8)
+    state.camera_features=None
+    state.generated_view_count=6
+    state.scene_triplanes=torch.zeros(1,3,1,2,2)
+    flow=dict(schema="flow fixture")
+    proposal=dict(schema="proposal fixture")
+    monkeypatch.setattr(owner,"material_flow_fields_v1",lambda *a,**kw:flow)
+    monkeypatch.setattr(owner,"record_proposal_binding_fields_v1",lambda *a,**kw:proposal)
+    registry={"actor:material_flow":flow,"actor:record_proposal":dict(**proposal,
+        upstream_execution_qualified=True,dataset_manifest_sha256="a"*64,source_qualification_key="actor")}
+    kw=dict(model=model,candidate={"candidate_sha256":"b"*64},manifest="a"*64,
+        registry=registry,stage=owner.FLOW_STAGE)
+    inputs=dict(state=state,proposal=object(),observation_grid_target=object(),seed=7)
+    before=torch.random.get_rng_state().clone()
+    a,p=owner.bind_factory_objective_v8(**kw,inputs=inputs)
+    b,q=owner.bind_factory_objective_v8(**kw,inputs=inputs)
+    assert p==q and p["stage_policy"]["seed"]==7
+    assert torch.equal(torch.rand(8,generator=a["generator"]),torch.rand(8,generator=b["generator"]))
+    assert torch.equal(before,torch.random.get_rng_state())
+    _,other=owner.bind_factory_objective_v8(**kw,inputs={**inputs,"seed":8})
+    assert digest_json(other)!=digest_json(p)
+    with pytest.raises(ValueError,match="FLOW_SEED_REQUIRED"):
+        owner.bind_factory_objective_v8(**kw,inputs={**inputs,"seed":True})

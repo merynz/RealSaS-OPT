@@ -5,7 +5,6 @@ same-actor source batches and verified ancestry are accepted. The profile
 pins current task state and exact invocation, not arbitrary caller claims.
 No teacher registry is written and no backward/update is run.
 """
-from dataclasses import fields
 from collections.abc import Mapping
 import torch
 from .native_factory_actor_v1 import bind_factory_reference_batches_v1
@@ -71,6 +70,11 @@ def bind_factory_stageab_objective_v8(*,model,manifest,registry,source_asset_sha
             raise ValueError("FACTORY_AB_B_ANCESTRY_OR_SCHEDULER_HOLD")
         schedule=scheduler_identity_v1(scheduler)
         task=_task_pin((("unet",model.pipeline.unet),));policy=dict(inputs)
+    # Both native tasks must have their actual verified graph ancestry
+    # independently bound, even if a render row is valid by itself.
+    if stage=="STAGE_B":
+        _match(row,dict(stage_b_pretrained_graph_sha256=ancestor),
+            "FACTORY_AB_B_GRAPH_ANCESTRY_HOLD")
     profile=dict(schema=SCHEMA,stage=stage,dataset_manifest_sha256=manifest,
         source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
         source_qualification_key=key,source_registry_row_sha256=digest_json(row),

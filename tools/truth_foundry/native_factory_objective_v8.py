@@ -76,11 +76,16 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             common={"state","proposal","observation_grid_target"}
             required=common if stage==FLOW_STAGE else common|({"targets"} if stage==OBSERVATION_POSE_STAGE else
                 {"source_poses","source_mask","probes","policy","cost_weights"})
+            if stage==FLOW_STAGE:
+                required=required|{"seed"}
             optional=set() if stage==FLOW_STAGE else ({"weights","generated_policy"} if stage==OBSERVATION_POSE_STAGE else
                 {"gamma_source","aux_min_probability"})
             if not required<=set(inputs) or set(inputs)-required-optional:
                 raise ValueError("FACTORY_OBJECTIVE_IMAGE_INPUT_FIELDS")
             kw.update(inputs)
+            flow_seed=kw.pop("seed",None) if stage==FLOW_STAGE else None
+            if stage==FLOW_STAGE and (type(flow_seed) is not int or not 0<=flow_seed<2**63):
+                raise ValueError("FACTORY_OBJECTIVE_FLOW_SEED_REQUIRED")
             from models.rss_vnext.contracts import RSSvNextSceneState
             state=kw["state"]
             if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
@@ -96,6 +101,9 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
                 dataset_manifest_sha256=manifest,source_qualification_key=key),"FACTORY_OBJECTIVE_PROPOSAL_HOLD")
             parents.update(flow=digest_json(flow),proposal=digest_json(proposal))
             stage_fields=flow;stage_policy={}
+            if stage==FLOW_STAGE:
+                stage_policy["seed"]=flow_seed
+                kw["generator"]=torch.Generator(device=state.scene_triplanes.device).manual_seed(flow_seed)
             if stage==OBSERVATION_POSE_STAGE:
                 from models.rss_vnext.material_observation_pose_v1 import material_observation_pose_fields_v1,generated_observation_pose_fields_v1
                 stage_fields=material_observation_pose_fields_v1(model,kw["teacher"],kw["state"],manifest,

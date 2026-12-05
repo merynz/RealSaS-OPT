@@ -150,7 +150,9 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
     if "raw_source_candidate_sha256" in ident:
         _matches(registry.get(key+":material_codec"),{k:ident[k] for k in (
             "raw_source_candidate_sha256","raw_teacher_candidate_sha256",
-            "raw_default_evaluator_sha256","raw_default_xyz_sha256")},
+            "raw_default_evaluator_sha256","raw_default_xyz_sha256",
+            "raw_default_world_sha256","raw_inverse_bind_axis_sha256",
+            "raw_source_review_sha256","raw_family_registry_scope_sha256")},
             "FACTORY_ACTOR_RAW_SOURCE_JOIN_NOT_ADMITTED")
     row,*_=_admit(model,teacher,sequence,manifest,registry)
     canonical.admit(witness,skin,**authority)
@@ -276,9 +278,14 @@ def prepare_factory_actor_from_structural_v8(*,structural_candidate,**kwargs):
 
 def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,scene_binding,
         sequence,axis_config,role_review,mechanical_review,independent_reference_world,
-        independent_reference_xyz,reference_world_node_ids,canonical_axis,render_inputs=None):
+        independent_reference_xyz,reference_world_node_ids,canonical_axis,source_review_registry,render_inputs=None):
     """Use the real raw source candidate, F07 scene and native teacher owner."""
+    from .native_source_scene_v8 import replay_raw_actor_parents_v8,verify_native_source_review_v8
+    replay=replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding)
+    review=verify_native_source_review_v8(raw_candidate,registry=source_review_registry)
     ident=raw_candidate["identity"];r=teacher_candidate["receipt"]
+    if ident["split"]!="TRAIN":
+        raise ValueError("FACTORY_RAW_ACTOR_TRAIN_SPLIT_REQUIRED")
     teacher=teacher_candidate["teacher"]
     if (raw_candidate["candidate_sha256"]!=digest_json(ident)
             or r["source_candidate_sha256"]!=raw_candidate["candidate_sha256"]
@@ -301,6 +308,10 @@ def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,s
     candidate["identity"].update(raw_source_candidate_sha256=raw_candidate["candidate_sha256"],
         raw_teacher_candidate_sha256=teacher_candidate["candidate_sha256"],
         raw_default_evaluator_sha256=scene_binding["evaluator_sha256"],
-        raw_default_xyz_sha256=scene_binding["default_xyz_sha256"])
+        raw_default_xyz_sha256=scene_binding["default_xyz_sha256"],
+        raw_default_world_sha256=replay["default_world_sha256"],
+        raw_inverse_bind_axis_sha256=replay["inverse_bind_axis_sha256"],
+        raw_source_review_sha256=review["external_review_sha256"],
+        raw_family_registry_scope_sha256=review["reviewed_scope_sha256"])
     candidate["candidate_sha256"]=digest_json(candidate["identity"])
     return candidate

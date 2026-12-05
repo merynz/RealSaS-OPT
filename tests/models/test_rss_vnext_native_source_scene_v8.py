@@ -52,6 +52,8 @@ def test_raw_source_exact_faces_full_skin_sets_and_default_lbs(tmp_path):
     r=bind_native_source_scene_v8(c,independent_default_world=world,
         independent_default_xyz=posed,independent_evaluator_sha256="c"*64)
     assert r["default_lbs_max_l2"]==0 and r["teacher_admission"] is False
+    assert np.array_equal(r["independent_default_xyz"],posed)
+    assert r["comparison_tolerance"]==2e-5
     with pytest.raises(ValueError,match="INDEPENDENT_DEFAULT_LBS_HOLD"):
         bind_native_source_scene_v8(c,independent_default_world=world,
             independent_default_xyz=x,independent_evaluator_sha256="c"*64)

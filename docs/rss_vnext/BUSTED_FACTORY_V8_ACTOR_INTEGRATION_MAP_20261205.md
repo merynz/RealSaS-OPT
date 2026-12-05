@@ -311,3 +311,35 @@ explicit list; they are now included in that same workflow, and syntax
 compile covers tools/truth_foundry. No new workflow or quota-expanding
 matrix. Do not infer GPU proof or full Factory readiness from green CPU
 courts. Main unchanged. No corpus production executed.
+
+
+## Integration audit: mutable parent and random invocation bindings
+
+Raw actor preparation now reopens actual source array hashes, recomputes
+independent default LBS from retained evaluator XYZ, compares full scene
+fields and validates raw-to-AXIS inverse-bind permutation and CSR bytes.
+A stored candidate digest alone is insufficient for mutable parent
+containers. F00 review registry is now a mandatory explicit raw actor
+input; its reviewed row and family scope are pinned into the external
+material-codec join. TRAIN is required at this actor-training seam.
+This changes the raw actor wrapper ABI; callers must provide the
+independent review scope and regenerate the candidate/join receipt.
+No old registry upgraded or issued by the writer.
+
+F16 flow now requires an explicit seed in its inputs, pins that seed
+in the profile, and uses a fresh generator on the actual H device.
+The existing stochastic flow loss and trainer are unchanged. Stage B
+preflight additionally requires external graph ancestor binding in
+its source registry row. These changes close omissions in invocation
+and parent identity, not general deterministic GPU/optimizer replay.
+The new raw-parent tests are added but not executed locally.
+
+
+Exact previous head ecf99fc9af1b5ed08db182f2ec374da198c8f17f:
+unified CPU integration workflow 47457177457 / job 145473477797
+completed successfully; log reports 2041 passed, 29 skipped, 808 warnings
+in 262.89 seconds, plus native GL software conformance 1 passed.
+Skipped CUDA/BF16, pinned NVIDIA, PyTorch3D, Temporal and browser/native
+modules remain outside that proof. New raw-parent and flow-seed tests
+are not part of this previous-head result. No GPU or real source-to-puppet
+qualification and no merge.

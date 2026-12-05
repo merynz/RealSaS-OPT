@@ -144,3 +144,18 @@ def test_replay_checks_hidden_cardinality_before_decoder():
     dynamic["skin_joint_hidden_states"]=[row[:-1] for row in dynamic["skin_joint_hidden_states"]]
     with pytest.raises(QualificationError,match="JOINT_HIDDEN_ADDRESS_DRIFT"):
         _replay(net,cfg,mesh,dynamic,events)
+
+
+def test_tensor_native_replay_checks_exact_sparse_support_and_no_reencoding():
+    from compiler.rss_vnext.core.rss_vnext_discrete_skin_replay_v1 import replay_rss_vnext_discrete_skin_tensors_v1
+    net,cfg,mesh,dynamic,events=_source("POINT_QUERY_CROSS_ATTENTION")
+    weights=torch.tensor(dynamic["discrete_skin_weights"])[None]
+    kwargs=dict(decoder=net.mira,features=torch.tensor(mesh["local_features"])[None],
+        xyz=torch.tensor(mesh["rest_xyz"])[None],joint_hidden=torch.tensor(dynamic["skin_joint_hidden_states"])[None],
+        token_ids=torch.tensor([e["skin_code_id"] for e in events if e["kind"]==int(RigTokenKindV6.SKIN_CODE)]).reshape(1,2,-1),
+        normals=torch.tensor(mesh["normals_xyz"])[None],group_ids=torch.full((1,2),-1,dtype=torch.long),
+        faces=None,joint_xyz=None,joint_parents=None,candidate_weights=weights,require_exact_support=True)
+    assert replay_rss_vnext_discrete_skin_tensors_v1(**kwargs)<1.e-6
+    altered=weights.clone();altered[0,0]=altered[0,0].flip(0)
+    with pytest.raises(QualificationError,match="DISCRETE_WEIGHT_MISMATCH"):
+        replay_rss_vnext_discrete_skin_tensors_v1(**{**kwargs,"candidate_weights":altered})

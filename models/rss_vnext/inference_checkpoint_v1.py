@@ -99,11 +99,19 @@ _GEODESIC_ADDED_CONFIG_DEFAULTS = {"surface_geodesic_policy": "VERTEX_EDGE_V1"}
 _MATERIAL_ADDED_CONFIG_DEFAULTS = {"material_address_policy": "GEOMETRIC_NEAREST_V1"}
 
 
+_RECORD_ADDED_CONFIG_DEFAULTS = {
+    "material_record_cell_origin": (-1.,-1.,-1.),
+    "material_record_cell_spacing": 0.,
+    "material_record_max_vertices": 0,
+    "material_record_code_width": 0,
+}
+
+
 def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
     missing={}
     yield dict(missing)
-    for added in ({"surface_material_opacity_enabled": False},
+    for added in (_RECORD_ADDED_CONFIG_DEFAULTS,{"surface_material_opacity_enabled": False},
                   _MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
                   _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):
@@ -153,7 +161,7 @@ def _load_config(value: Any) -> RSSvNextConfig:
         TESSAStructuralizerConfigV3, payload["tessa"], "RSS_VNEXT_CHECKPOINT_TESSA_CONFIG"
     )
     for key in (
-        "semantic_role_names", "skin_fsq_levels",
+        "semantic_role_names", "skin_fsq_levels", "material_record_cell_origin",
         "humanoid_auxiliary_class_labels",
         "humanoid_auxiliary_class_kinds",
         "humanoid_body_template_joint_names",

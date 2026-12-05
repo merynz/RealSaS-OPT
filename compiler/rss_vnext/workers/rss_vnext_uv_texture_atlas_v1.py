@@ -488,7 +488,7 @@ def compile_rss_vnext_uv_texture_atlas_v1(
                            math.ceil(math.sqrt(int(per_face.max(initial=0))))))
         ),
         "per_face_chart_gutter_px": _GUTTER,
-        "source_view_count": 2,
+        "source_view_count": len(original["view_summaries"]),
         "view_color_layer_provenance": "OBSERVED_RGBA_WITH_FITTED_CAMERA_FACE_ASSOCIATION",
         "source_view_color_texel_counts": n_known,
         "source_view_conflict_texel_count": n_conflicts,
@@ -761,6 +761,10 @@ def reopen_rss_vnext_uv_texture_atlas_v1(
         ) is not has_roles
     ):
         raise RuntimeError("TEXTURE_ATLAS_REOPEN_DTYPE_OR_FALSE_AUTHORITY")
+    if meta.get("source_view_count",2) not in (1,2):
+        raise RuntimeError("TEXTURE_ATLAS_SOURCE_OBSERVATION_COUNT")
+    if meta.get("source_view_count")==1 and (np.any(m[1]) or np.any(t[1]) or np.any(counts[:,1]) or np.any(c)):
+        raise RuntimeError("TEXTURE_ATLAS_SINGLE_SOURCE_SLOT_DRIFT")
     if not material_keys.intersection(meta) and np.any(neural_texture[...,3][neural_mask==1]!=255):
         raise RuntimeError("TEXTURE_ATLAS_MATERIAL_OPACITY_POLICY_REQUIRED")
     if has_generated:

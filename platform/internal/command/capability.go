@@ -98,8 +98,9 @@ func SubmitProductCapabilityCompile(
 	}
 	if len(loaded.RootInputs) != 1 || len(loaded.ArtifactIDs) != 1 ||
 		(loaded.RootInputs[0].ArtifactType != "RealSaS.RSSvNextTwoViewSource" &&
-			loaded.RootInputs[0].ArtifactType != "RealSaS.RSSvNextUncalibratedTwoImageSource") {
-		return CapabilityReceipt{}, errors.New("PRODUCT_CAPABILITY_EXACT_TWO_IMAGE_SOURCE_ONLY")
+			loaded.RootInputs[0].ArtifactType != "RealSaS.RSSvNextUncalibratedTwoImageSource" &&
+			loaded.RootInputs[0].ArtifactType != capability.RSSvNextSingleSourceArtifact) {
+		return CapabilityReceipt{}, errors.New("PRODUCT_CAPABILITY_EXACT_RSS_SOURCE_ONLY")
 	}
 	var schemaVersion string
 	if err := pool.QueryRow(ctx, `

@@ -236,7 +236,7 @@ def _transparent_material() -> bpy.types.Material:
     return material
 
 
-def _build_triangle_soup(arrays, owners, transparent):
+def _build_triangle_soup(arrays, owners, transparent, *, selected_face_ids=None):
     faces = arrays["faces"]
     vertices = arrays["rest_vertices_source_world"]
     face_owner = arrays["face_owner_privileged"]
@@ -245,10 +245,18 @@ def _build_triangle_soup(arrays, owners, transparent):
     triangle_uv_valid = arrays["triangle_uv_valid"]
     if len(owners) == 0 or np.any(face_owner < 0) or np.any(face_owner >= len(owners)):
         raise RuntimeError("SOURCE_RAY_APPEARANCE_OWNER_BINDING")
+    if selected_face_ids is None:
+        selected_face_ids = tuple(range(len(faces)))
+    if (not len(selected_face_ids)
+            or any(type(i) is not int or not 0 <= i < len(faces) for i in selected_face_ids)
+            or tuple(sorted(set(selected_face_ids))) != tuple(selected_face_ids)):
+        raise RuntimeError("SOURCE_RAY_APPEARANCE_SELECTED_FACE_ADDRESS")
+    selection = np.zeros(len(faces),dtype=bool)
+    selection[list(selected_face_ids)] = True
     global_map = {}
     soup_objects = []
     for owner_index, source_obj in enumerate(owners):
-        global_faces = np.flatnonzero(face_owner == owner_index)
+        global_faces = np.flatnonzero((face_owner == owner_index) & selection)
         if not len(global_faces):
             continue
         local_vertices, local_faces = [], []
@@ -279,7 +287,7 @@ def _build_triangle_soup(arrays, owners, transparent):
         obj = bpy.data.objects.new("RealSaS_RaySoup_" + source_obj.name, mesh)
         bpy.context.scene.collection.objects.link(obj)
         soup_objects.append(obj)
-    if len(global_map) != len(faces):
+    if set(global_map) != set(selected_face_ids):
         raise RuntimeError("SOURCE_RAY_APPEARANCE_SOUP_FACE_COVERAGE")
     bpy.context.view_layer.update()
     return tuple(soup_objects), global_map

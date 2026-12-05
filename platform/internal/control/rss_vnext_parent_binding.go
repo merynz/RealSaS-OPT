@@ -28,7 +28,8 @@ func rssVNextMeshParentBinding(
 	for i := range refs {
 		row := &refs[i]
 		if row.ArtifactType != "RealSaS.RSSvNextTwoViewSource" &&
-			row.ArtifactType != "RealSaS.RSSvNextUncalibratedTwoImageSource" {
+			row.ArtifactType != "RealSaS.RSSvNextUncalibratedTwoImageSource" &&
+			row.ArtifactType != capability.RSSvNextSingleSourceArtifact {
 			continue
 		}
 		if row.SchemaVersion != "v1" {
@@ -62,8 +63,10 @@ func rssVNextMeshParentBinding(
 	if model.ArchitectureID != capability.RSSvNextArchitectureID {
 		return nil, errors.New("RSS_VNEXT_MESH_UNIFIED_ARCHITECTURE_DRIFT")
 	}
+	single := sourceType == capability.RSSvNextSingleSourceArtifact
 	if model.ArtifactType != "RealSaS.RSSvNextUnifiedInferenceCheckpoint" ||
-		(model.ArtifactSchemaVersion != "v1" && model.ArtifactSchemaVersion != "v2") {
+		(single && model.ArtifactSchemaVersion != "v3") ||
+		(!single && model.ArtifactSchemaVersion != "v1" && model.ArtifactSchemaVersion != "v2") {
 		return nil, errors.New("RSS_VNEXT_MESH_CHECKPOINT_ABI_DRIFT")
 	}
 	if err := semantic.ValidateSHA256(model.CheckpointContentSHA256); err != nil {
@@ -95,4 +98,18 @@ func rssVNextMeshParentBinding(
 		"checkpoint_sha256":             model.CheckpointContentSHA256,
 		"model_release_behavior_sha256": behaviorSHA,
 	}, nil
+}
+
+// Mesh replays an already selected V8 release; it never selects a new model.
+// Paired sources retain their historical model-free Mesh request.
+func rssVNextMeshReplayModelRefs(refs []orchestration.ArtifactRef, selected []modelselection.Selection) ([]orchestration.ModelReleaseRef, error) {
+	for _, row := range refs {
+		if row.ArtifactType == capability.RSSvNextSingleSourceArtifact {
+			if _, err := rssVNextMeshParentBinding(refs, selected); err != nil {
+				return nil, err
+			}
+			return modelselection.EngineRefs(selected), nil
+		}
+	}
+	return nil, nil
 }

@@ -95,6 +95,14 @@ def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decode
     assert net.humanoid_body_aligner.template.joint_count==len(ROLE_NAMES_V2)
 
 
+# Historical fixtures represent exact chronological keysets, not hybrid
+# archives containing record options that did not exist at that revision.
+_RECORD_FIELDS = (
+    "material_record_cell_origin", "material_record_cell_spacing",
+    "material_record_max_vertices", "material_record_code_width",
+)
+
+
 def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
     from dataclasses import asdict
     from models.rss_vnext.inference_checkpoint_v1 import _load_config
@@ -107,6 +115,7 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
     cfg=RSSvNextConfig.tiny_for_test()
     legacy=asdict(cfg)
     for key in (
+        *_RECORD_FIELDS,
         "axis_dense_joint_structure_boost",
         "axis_dense_joint_threshold",
         "axis_body_role_policy",
@@ -200,7 +209,7 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     current=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     raw=asdict(current)
     raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    for key in ("attachment_face_conditioning_policy","surface_conditioning_policy",
+    for key in (*_RECORD_FIELDS,"attachment_face_conditioning_policy","surface_conditioning_policy",
                 "skeleton_context_policy","surface_geodesic_policy","material_address_policy",
                 "surface_material_opacity_enabled"):
         del raw[key]
@@ -273,7 +282,8 @@ def test_surface_material_opacity_config_is_explicit_and_legacy_checkpoint_has_n
     import hashlib,json
     cfg=RSSvNextConfig.tiny_for_test()
     raw=asdict(cfg)
-    raw.pop("surface_material_opacity_enabled")
+    for key in (*_RECORD_FIELDS,"surface_material_opacity_enabled"):
+        raw.pop(key)
     old=_load_config(raw)
     assert old==cfg and not old.surface_material_opacity_enabled
     digest=hashlib.sha256(json.dumps(raw,sort_keys=True,separators=(",",":"),
@@ -291,3 +301,29 @@ def test_surface_material_opacity_config_is_explicit_and_legacy_checkpoint_has_n
         "graphics_material_opacity.1.weight","graphics_material_opacity.1.bias"}
     with pytest.raises(RuntimeError):
         b.load_state_dict(a.state_dict(),strict=True)
+
+
+def test_record_config_migration_is_chronological_and_never_erases_active_trial():
+    from dataclasses import asdict
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+
+    base=RSSvNextConfig.tiny_for_test()
+    raw=asdict(base)
+    # A real pre-record checkpoint has all four fields absent.
+    legacy={k:v for k,v in raw.items() if k not in _RECORD_FIELDS}
+    assert _load_config(legacy)==base
+    for key in _RECORD_FIELDS:
+        with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+            _load_config({k:v for k,v in raw.items() if k!=key})
+    # A hybrid containing later record keys but missing earlier opacity
+    # cannot be treated as a historical release.
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config({k:v for k,v in raw.items() if k!="surface_material_opacity_enabled"})
+    trial=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+        material_record_cell_spacing=.25,material_record_max_vertices=32,
+        material_record_code_width=24)
+    trial.validate()
+    assert _load_config(asdict(trial))==trial
+    with pytest.raises(RuntimeError,match="CONFIG_INVALID"):
+        _load_config({k:v for k,v in asdict(trial).items() if k not in _RECORD_FIELDS})

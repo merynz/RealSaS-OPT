@@ -1,0 +1,119 @@
+import pytest
+import torch
+from models.rss_vnext.material_canonical_frame_v1 import CanonicalProfileV1, SCALE_EDGES, calibrate_anatomical_frame_v1
+from models.rss_vnext.native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+from models.rss_vnext.material_domain_v1 import MaterialDomainV1
+from models.rss_vnext.material_record_address_v1 import MaterialRecordPolicyV1
+from models.rss_vnext.surface_conditioning_measure_v1 import native_bone_surface_pool_v1
+
+
+def fixture():
+    p=CanonicalProfileV1.provisional_a()
+    frame=calibrate_anatomical_frame_v1(p,p.xyz,torch.ones(19,dtype=torch.bool),
+                                      torch.ones(len(SCALE_EDGES),dtype=torch.bool))
+    x=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    f=torch.tensor([[0,1,2]])
+    w=NativeFaceLayerSamplesV1(x,f,torch.tensor([0]),torch.tensor([0]),torch.tensor([0]),
+                              torch.tensor([[.25,.25,.5]]),"a"*64,"b"*64)
+    skin=torch.ones(3,1)
+    posed=torch.eye(4)[None]
+    posed[0,0,3]=2.
+    g=NativeCanonicalRecordGeometryV1(frame,posed,torch.eye(4)[None],
+                                      x+torch.tensor([2.,0.,0.]),"c"*64)
+    fields=g.receipt_fields(w,skin,manifest="d"*64,source_key="fixture")
+    auth=dict(manifest="d"*64,source_key="fixture",registry={"fixture:native_canonical_geometry":fields})
+    return w,skin,g,auth
+
+
+def test_canonical_pose_partition_preserves_bind_and_faces():
+    w,s,g,a=fixture()
+    y,j,fr=g.admit(w,s,**a)
+    torch.testing.assert_close(y,w.vertices.double()+torch.tensor([2.,0.,0.]))
+    torch.testing.assert_close(j,torch.tensor([[2.,0.,0.]],dtype=torch.double))
+    assert torch.equal(fr,torch.tensor([[1.,0.,0.,0.,1.,0.]],dtype=torch.double))
+    p=MaterialRecordPolicyV1((0.,0.,0.),.5,4,"ANATOMICAL_REFERENCE_V1")
+    t=MaterialDomainV1.native_record_targets_v1(w,policy=p,canonical_xyz=y)
+    assert int(t.record_cells[:,0].min())==4
+    assert torch.equal(t.restore_faces(),w.faces)
+    assert float(w.vertices[:,0].min())==0.
+    with pytest.raises(ValueError,match="COORDINATE_AUTHORITY"):
+        MaterialDomainV1.native_record_targets_v1(w,policy=p)
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        g.admit(w,s,**dict(a,registry={}))
+
+
+def test_bind_area_canonical_centroid_and_drift():
+    from dataclasses import replace
+    w,s,g,a=fixture()
+    y,_,_=g.admit(w,s,**a)
+    pool=native_bone_surface_pool_v1(witness=w,vertex_features=torch.ones(3,2),
+                                    vertex_weights=s,centroid_xyz=y)
+    torch.testing.assert_close(pool["total_area"],torch.tensor(.5,dtype=torch.double))
+    torch.testing.assert_close(pool["centroid"],y.mean(0)[None])
+    wrong=replace(g,observed_reference_xyz=g.observed_reference_xyz+1.)
+    with pytest.raises(ValueError,match="INDEPENDENT_REPLAY"):
+        wrong.evaluate(w,s)
+
+
+def test_public_behavior_objective_does_not_suppress_grad(monkeypatch):
+    from models.rss_vnext import native_material_training_v1 as training
+    from models.rss_vnext.unified_character_model import RSSvNextUnifiedCharacterModel
+    x=torch.tensor(2.,requires_grad=True)
+    monkeypatch.setattr(training,"record_behavior_edit_objective_v1",
+                        lambda *args,**kwargs: x.square())
+    result=RSSvNextUnifiedCharacterModel.record_behavior_edit_objective_v1(None,None,None,None,None)
+    result.backward()
+    assert x.grad.item()==4.
+
+
+def test_actual_record_encoder_and_objective_use_canonical_coordinates():
+    w,s,g,a=fixture()
+    policy=MaterialRecordPolicyV1((0.,0.,0.),.5,4,"ANATOMICAL_REFERENCE_V1")
+    domain=MaterialDomainV1(width=16,latent_width=8,heads=2,pool_tokens=2,layers=1,
+        axis_width=16,axis_surface_tokens=2,role_count=19,vertex_cap=32,joint_cap=8,
+        plane_channels=4,record_policy=policy,record_code_width=8)
+    kwargs=dict(witness=w,skin=s,joint_xyz=torch.zeros(1,3),
+        parents=torch.tensor([-1]),role_ids=torch.tensor([0]),
+        frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]),dof=torch.zeros(1,9))
+    z,targets=domain.encode_native_records_v1(canonical=g,canonical_authority=a,**kwargs)
+    torch.testing.assert_close(z.articulation[0,:,:3],torch.tensor([[2.,0.,0.]]))
+    assert int(targets.record_cells[:,0].min())==4
+    out,terms=domain.native_record_objective_v1(z,targets,w,negative_budget=32,seed=0,
+                                               canonical=g,canonical_authority=a,skin=s)
+    assert out.xyz.shape==(1,3,3)
+    assert bool(torch.isfinite(terms["position"]))
+    expected=((out.xyz[0]-(w.vertices+torch.tensor([2.,0.,0.])))**2).mean()
+    torch.testing.assert_close(terms["position"],expected)
+    terms["position"].backward()
+    assert domain.record_codec.xyz_head.weight.grad is not None
+    assert bool(torch.isfinite(domain.record_codec.xyz_head.weight.grad).all())
+    with pytest.raises(ValueError,match="COORDINATE_AUTHORITY"):
+        domain.encode_native_records_v1(**kwargs)
+
+
+def test_factory_reference_candidate_binds_program_but_cannot_admit_itself():
+    from tools.truth_foundry.native_reference_geometry_candidate_v1 import (
+        build_native_reference_geometry_candidate_v1,
+    )
+    w,skin,g,auth=fixture()
+    local=g.posed_global.double().numpy()
+    inputs=dict(node_ids=[23],parent_ids=[-1],source_local=local,
+        independent_default_world=local.copy(),palette_node_ids=[23],edits=[],
+        source_asset_sha256=w.source_asset_sha256,
+        profile_sha256=g.frame.profile_sha256,frame_sha256=g.frame.sha256())
+    kw=dict(scene_program_inputs=inputs,frame=g.frame,witness=w,native_skin=skin,
+        inverse_bind=g.inverse_bind,native_skin_node_ids=[23],
+        native_joint_order_sha256=g.native_joint_order_sha256,
+        independent_reference_world=g.posed_global,
+        independent_reference_xyz=g.observed_reference_xyz)
+    candidate,report=build_native_reference_geometry_candidate_v1(**kw)
+    assert report["teacher_admission"] is False
+    assert report["program_sha256"]==candidate.reference_program_sha256
+    with pytest.raises(ValueError,match="NOT_ADMITTED"):
+        candidate.admit(w,skin,**auth)  # old receipt lacks reference program
+    with pytest.raises(ValueError,match="PALETTE_ORDER_HOLD"):
+        build_native_reference_geometry_candidate_v1(**{**kw,"native_skin_node_ids":[24]})
+    with pytest.raises(ValueError,match="INDEPENDENT_REPLAY"):
+        build_native_reference_geometry_candidate_v1(**{**kw,
+            "independent_reference_xyz":g.observed_reference_xyz+1})

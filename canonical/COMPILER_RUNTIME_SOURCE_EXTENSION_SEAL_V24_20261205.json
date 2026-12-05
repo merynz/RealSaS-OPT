@@ -1,0 +1,54 @@
+{
+  "schema": "realsas.compiler_runtime_source_extension_seal.v24",
+  "sealed_on": "2026-12-05",
+  "prior_extension": {
+    "path": "canonical/COMPILER_RUNTIME_SOURCE_EXTENSION_SEAL_V23_20261203.json",
+    "git_blob_sha1": "7a7152d4c0b7c4968b1444731507282f4ce9d615",
+    "role": "IMMUTABLE_PRIOR_EXTENSION_PROVENANCE"
+  },
+  "authority": {
+    "extension_scope": "V8_PAGED_UV_FACE_ADDRESS_CAPACITY_CONSUMERS",
+    "historical_base_seal_mutated": false,
+    "prior_extension_mutated": false,
+    "product_pass_claimed": false,
+    "scientific_pass_claimed": false,
+    "runtime_role": "subordinate_deployment_consumer",
+    "subtree_closure": "ALL_REPOSITORY_BLOBS_UNDER_RUNTIME_REALSAS_CPP_AT_SEAL_TIME",
+    "source_review_commit_sha1": "98921366308f39127cb9802858e4da7eaad15c4a",
+    "scope_note": "Seal exact runtime bytes from the reviewed compact UV/face capacity change. No behavioral, product, scientific or deployment approval implied."
+  },
+  "replacements": [
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp",
+      "size_bytes": 12185,
+      "git_blob_sha1": "14f9c6bea569a08f8d29349fceedcb876880b477",
+      "reason": "V8 paged face address capacity and native address/depth stress."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_gpu_presentation_v1.hpp",
+      "size_bytes": 25047,
+      "git_blob_sha1": "485ca34dbec2f778f9e781d7efb3857d0484780a",
+      "reason": "V8 paged face address capacity and native address/depth stress."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp",
+      "size_bytes": 82526,
+      "git_blob_sha1": "72e3319fca1af3d5a24347aa719cb16456e30c69",
+      "reason": "V8 paged face address capacity and native address/depth stress."
+    },
+    {
+      "path": "runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp",
+      "size_bytes": 40724,
+      "git_blob_sha1": "ea42f1e68c9572a36ad50728ab0fc3ffe33e4d9e",
+      "reason": "V8 paged face address capacity and native address/depth stress."
+    }
+  ],
+  "additions": [],
+  "closure": {
+    "runtime_realsas_cpp_blob_count": 44,
+    "replacement_count": 4,
+    "addition_count": 0,
+    "resulting_sealed_blob_count": 44,
+    "unsealed_repository_blob_count_under_subtree": 0
+  }
+}

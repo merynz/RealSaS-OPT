@@ -140,7 +140,7 @@ def _raw_shape_hybrid_open_policy_v1(
     return open_policy,signed
 
 
-def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
+def _tessa_candidate_tensors_v1(proposal: dict[str, Any], *, record_binding=None, record_budget=None) -> tuple[dict, dict]:
     """Persist *all* decoded TESSA topology/surface proposals in the H(x) CAS.
 
     Model inference has already happened. Dropping the topology token stream
@@ -153,7 +153,11 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
 
     if type(proposal) is not dict:
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_TESSA_PROPOSAL_REQUIRED")
-    material_abi=proposal.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    from .rss_vnext_material_record_archive_v1 import ABI as RECORD_ABI, AUTHORITY as RECORD_AUTHORITY
+    record_abi=proposal.get("topology_candidate_abi")==RECORD_ABI
+    material_abi=record_abi or proposal.get("topology_candidate_abi")=="EXPLICIT_MATERIAL_MESH_V1"
+    if not record_abi and "record_topology_evidence" in proposal:
+        raise RuntimeError("MATERIAL_SHAPE_FOREIGN_RECORD_EVIDENCE")
     tokens = proposal.get("structural_token_proposal")
     if (
         not isinstance(tokens, torch.Tensor)
@@ -177,12 +181,12 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
         "tessa_mesh_candidate_face_count": 0,
         "tessa_mesh_candidate_role_schema_id": None,
         "tessa_mesh_candidate_authority": (
-            "UNQUALIFIED_EXPLICIT_MATERIAL_SURFACE_ONLY" if material_abi
+            RECORD_AUTHORITY if record_abi else "UNQUALIFIED_EXPLICIT_MATERIAL_SURFACE_ONLY" if material_abi
             else "UNQUALIFIED_IRIS_SEEDED_SURFACE_ONLY" if seeded_abi
             else "UNQUALIFIED_LEARNED_PROPOSAL_ONLY"
         ),
         "topology_candidate_abi": (
-            "EXPLICIT_MATERIAL_MESH_V1" if material_abi
+            RECORD_ABI if record_abi else "EXPLICIT_MATERIAL_MESH_V1" if material_abi
             else "ONE_IRIS_SEEDED_MESH_V1" if seeded_abi
             else "LEGACY_INDEPENDENT_TESSA_GRAMMAR"
         ),
@@ -213,6 +217,8 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     hybrid_counts = proposal.get("hybrid_open_slot_component_counts") or ()
     hybrid_hashes = proposal.get("hybrid_open_candidate_sample_sha256s") or ()
     if mesh is None:
+        if record_abi and "record_topology_evidence" in proposal:
+            raise RuntimeError("MATERIAL_SHAPE_ABSTAIN_RECORD_EVIDENCE")
         if (hybrid_kinds or hybrid_authority is not None or hybrid_slot is not None
             or hybrid_slots or hybrid_counts or hybrid_hashes):
             raise RuntimeError("RSS_VNEXT_SHAPE_V4_ABSTAIN_HYBRID_AUTHORITY")
@@ -290,7 +296,16 @@ def _tessa_candidate_tensors_v1(proposal: dict[str, Any]) -> tuple[dict, dict]:
     ):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_TESSA_PREMATURE_SOURCE_AUTHORITY")
     mesh.validate()
-    if material_abi:
+    if record_abi:
+        from .rss_vnext_material_record_archive_v1 import encode_record_archive_v1
+        if "material_topology_evidence" in proposal or mesh.mechanics_local_features is None:
+            raise RuntimeError("MATERIAL_SHAPE_RECORD_FOREIGN_PROOF")
+        proof=proposal.get("record_topology_evidence")
+        arrays,record_receipt=encode_record_archive_v1(proof,faces=mesh.faces,
+            xyz=mesh.rest_vertices_iris,binding=record_binding,budget=record_budget)
+        tensors.update(arrays,tessa_candidate_mechanics_local_features=mesh.mechanics_local_features)
+        receipt["tessa_record_replay"]=record_receipt
+    elif material_abi:
         proof=proposal.get("material_topology_evidence")
         tensor_fields=("edge_embedding","face_embedding","raw_rest_xyz",
             "incidence_embedding","incidence_representatives")
@@ -604,6 +619,7 @@ def execute_rss_vnext_shape_capability_v4(
     read_object: Callable[[dict[str, Any]], bytes],
     put_bytes: Callable[[bytes], dict[str, Any]],
     test_vision_encoder_factory: Callable[[], Any] | None = None,
+    single_reference_runtime=None,
 ) -> dict[str, Any]:
     metadata = request.get("capability_metadata") or {}
     if (
@@ -615,6 +631,14 @@ def execute_rss_vnext_shape_capability_v4(
         or (request.get("goal_parameters") or {}).get("product_mode") is False
     ):
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_ROLE_OR_MODE_CONTRACT")
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+    refs=request.get("input_artifacts") or ()
+    if any(isinstance(r,dict) and r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in refs):
+        from .rss_vnext_final_record_transport_v1 import execute_single_reference_shape_v1
+        return execute_single_reference_shape_v1(request,read_object=read_object,put_bytes=put_bytes,
+            runtime=single_reference_runtime)
+    if single_reference_runtime is not None:
+        raise RuntimeError("FINAL_RECORD_RUNTIME_FOREIGN_SOURCE")
     source = _raw_source_ref(request)
     if source is None:
         # The same role accepts legacy calibrated V1 source as an explicitly
@@ -729,11 +753,14 @@ def execute_rss_vnext_shape_capability_v4(
         ):
             raise ValueError("BUSTED_HUMANOID_STUDIO_AUXILIARY_CONTROL_INVALID")
         requested=tuple(requested)
+    material_selected=model.cfg.tessa_surface_requirement=="REQUIRE_EXPLICIT_MATERIAL"
+    # The platform's historical maximum_new_tokens is a TESSA token budget,
+    # not material vertex/edge capacity. Never reinterpret it as one.
     construction = run_uncalibrated_two_image_neural_scene_v1(
         raw_cas_bytes=raw,
         expected_raw_cas_sha256=source["content_sha256"],
         neural_bundle=bundle,
-        max_topology_tokens=metadata.get("maximum_new_tokens"),
+        max_topology_tokens=None if material_selected else metadata.get("maximum_new_tokens"),
         hybrid_open_policy=hybrid_open_policy,
         hybrid_signed_layer=hybrid_signed_layer,
         **({"emit_open_pin_candidate":True} if emit_pin else {}),
@@ -752,6 +779,17 @@ def execute_rss_vnext_shape_capability_v4(
     if state.camera_features is not None:
         raise RuntimeError("RSS_VNEXT_SHAPE_V4_SOURCE_CAMERA_WAS_INVENTED")
     tessa_tensors, tessa_receipt = _tessa_candidate_tensors_v1(proposal)
+    if material_selected:
+        from models.rss_vnext.native_material_training_v1 import (
+            MATERIAL_DISPATCH_POLICY_V1,MATERIAL_DISPATCH_STEPS_V1,material_dispatch_seed_v1)
+        expected_dispatch=dict(policy=MATERIAL_DISPATCH_POLICY_V1,
+            seed=material_dispatch_seed_v1(source_object.source_binding_sha256,state.generating_checkpoint_sha256),
+            steps=MATERIAL_DISPATCH_STEPS_V1,native_source_conditioned=False)
+        if (proposal.get("topology_candidate_abi")!="EXPLICIT_MATERIAL_MESH_V1"
+            or proposal.get("material_dispatch")!=expected_dispatch):
+            raise RuntimeError("MATERIAL_SHAPE_DISPATCH_RECEIPT_DRIFT")
+        tessa_receipt["material_dispatch"]=expected_dispatch
+        tessa_receipt["material_dispatch_hold_reason"]=proposal.get("mesh_failure")
     from models.rss_vnext.surface_appearance_lattice_v1 import (
         POLICY as APPEARANCE_POLICY, MATERIAL_POLICY, MATERIAL_OPACITY_POLICY,
         query_surface_appearance_lattice_v1,

@@ -387,6 +387,7 @@ class RSSvNextSkinCoupler(nn.Module):
         return_dense_weights: bool = False,
         geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
         use_emitted_skin_codes: bool = False,
+        canonical_adapter=None,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
         # Teacher forcing must predict code IDs; an independent rollout
         # must decode the IDs actually emitted by the deployed generator.
@@ -499,6 +500,13 @@ class RSSvNextSkinCoupler(nn.Module):
                         sequence,self.cfg.axis_config(),batch_index=bi,
                     )
                 )
+            if canonical_adapter is not None and source_joint_xyz is not None:
+                from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+                if not isinstance(canonical_adapter,CanonicalGridAdapterV1) or b!=1:
+                    raise ValueError("MATERIAL_GENERATED_MIRA_ADAPTER_DOMAIN")
+                if bool((source_joint_xyz.abs()>1+1e-9).any()):
+                    raise ValueError("MATERIAL_GENERATED_MIRA_GRID_SUPPORT_HOLD")
+                source_joint_xyz=canonical_adapter.to_anatomical(source_joint_xyz).to(vertex_xyz)
             weights=self._skin_group_weights_v1(
                 joint_logits=logits,
                 vertex_features=vfeat[bi],
@@ -793,12 +801,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         # No copied scene encoder, AXIS or MIRA. Legacy seeded worker is
         # retained during migration, not admitted as the new representation.
         from .material_domain_v1 import MaterialDomainV1
+        record_policy=cfg.material_record_policy_v1()
         self.tessa.material_domain=MaterialDomainV1(
             width=h,latent_width=cfg.material_latent_width,heads=cfg.control_heads,
             pool_tokens=cfg.material_pool_tokens,layers=cfg.material_layers,
             axis_width=cfg.tessa.d_model,axis_surface_tokens=cfg.tessa.total_conditioning_tokens,
             role_count=len(cfg.humanoid_body_template_joint_names),
             vertex_cap=cfg.material_vertex_cap,joint_cap=cfg.control_max_pointer_entities,
+            plane_channels=cfg.iris.plane_channels,
+            record_policy=record_policy,
+            record_code_width=cfg.material_record_code_width if record_policy is not None else None,
+            record_image_width=cfg.iris.image_token_dim if record_policy is not None else None,
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(
@@ -1343,7 +1356,41 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         from .native_material_training_v1 import material_flow_objective_v1
         return material_flow_objective_v1(self,**kwargs)
 
-    @torch.no_grad()
+    def material_observation_pose_objective_v1(self,**kwargs):
+        """Frozen native replay + original-observation pose bridge training."""
+        from .material_observation_pose_v1 import material_observation_pose_objective_v1
+        return material_observation_pose_objective_v1(self,**kwargs)
+
+    def material_edit_training_objective_v1(self,**kwargs):
+        """Qualified free-generated counterfactual policy training."""
+        from .material_edit_training_v1 import material_edit_training_objective_v1
+        return material_edit_training_objective_v1(self,**kwargs)
+
+    def record_behavior_edit_objective_v1(self,state,proposal,bootstrap,choices,**kwargs):
+        """Independent native/generated trace comparison, research only."""
+        from .native_material_training_v1 import record_behavior_edit_objective_v1
+        return record_behavior_edit_objective_v1(self,state,proposal,bootstrap,choices,**kwargs)
+
+    def evaluate_record_edit_alternatives_v1(self,state,proposal,bootstrap,choices,**kwargs):
+        """Research objective with a fresh actual mechanics rerun per edit."""
+        from .native_material_training_v1 import evaluate_record_edit_alternatives_v1
+        return evaluate_record_edit_alternatives_v1(self,state,proposal,bootstrap,choices,**kwargs)
+
+    def propose_single_reference_record_v1(self,**kwargs):
+        """Explicit V8 single-original inference candidate, not legacy mesh ABI."""
+        from .material_single_reference_inference_v1 import propose_single_reference_record_v1
+        return propose_single_reference_record_v1(self,**kwargs)
+
+    def finalize_single_reference_record_v1(self,candidate,**kwargs):
+        """Teacher-free learned edit path, with fresh mechanical replay."""
+        from .material_single_reference_inference_v1 import finalize_single_reference_record_v1
+        return finalize_single_reference_record_v1(self,candidate,**kwargs)
+
+    def propose_record_bind_mechanics_v1(self,state,proposal,**kwargs):
+        """Explicit research bootstrap; no final mesh or product authority."""
+        from .native_material_training_v1 import propose_record_bind_mechanics_v1
+        return propose_record_bind_mechanics_v1(self,state,proposal,**kwargs)
+
     def propose_material_candidate_v1(self,state,**kwargs):
         """Pure-noise explicit topology, real AXIS and MIRA, proposal only."""
         from .native_material_training_v1 import propose_material_candidate_v1
@@ -1494,6 +1541,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         flexicubes_extractor=None, flexicubes_layer: RSSvNextSemanticLayerSpec | None = None,
         flexicubes_sparse_resolution: tuple[int,int,int] | None = None,
     ) -> RSSvNextOutput:
+        if self.tessa.material_domain.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
         surface_witness = None
         if (flexicubes_extractor is None) != (flexicubes_layer is None):
             raise ValueError("RSS_VNEXT_FC_OPERATOR_AND_LAYER_MUST_BE_TOGETHER")
@@ -1917,6 +1966,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         Invalid/untrained topology remains ABSTAIN; never substitute a fake
         grid mesh to make the pipeline green.
         """
+        if self.tessa.material_domain.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_DOWNSTREAM_MIGRATION_REQUIRED")
         if self.training:
             raise RuntimeError("RSS_VNEXT_TEACHER_FREE_REQUIRES_EVAL")
         if requested_auxiliary_labels is not None and (
@@ -1944,6 +1995,51 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             raise ValueError("RSS_VNEXT_UNUSED_COMPILER_CAPABILITIES")
         if rgba.shape[0] != 1:
             raise ValueError("RSS_VNEXT_MESH_GENERATION_BATCH_ONE_ONLY")
+        if self.cfg.tessa_surface_requirement=="REQUIRE_EXPLICIT_MATERIAL":
+            # Single material owner, before any old IRIS surface extraction
+            # or independent topology token generation. Same H encoder as
+            # frozen flow training. No fallback if the material graph fails.
+            if (not generate_controls or requested_auxiliary_labels is not None
+                or emit_unqualified_open_pin_research_candidate
+                or any(v is not None for v in (flexicubes_extractor,flexicubes_layer,
+                    flexicubes_layers,flexicubes_sparse_resolution,hybrid_open_policy,
+                    max_topology_tokens))):
+                raise ValueError("MATERIAL_DISPATCH_LEGACY_OR_UNSUPPORTED_OPTION")
+            supplied=(generated_rgba,generated_cameras,generated_normals,
+                      generation_checkpoint_sha256,source_binding_sha256)
+            if any(v is None for v in supplied):
+                raise ValueError("MATERIAL_DISPATCH_PINNED_GENERATED_SCENE_REQUIRED")
+            from .native_material_training_v1 import (
+                material_dispatch_seed_v1,MATERIAL_DISPATCH_STEPS_V1,MATERIAL_DISPATCH_POLICY_V1,
+            )
+            seed=material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256)
+            state=self.encode_generated_multiview(
+                rgba,camera_features,generated_rgba=generated_rgba,
+                generated_cameras=generated_cameras,generated_normals=generated_normals,
+                generation_checkpoint_sha256=generation_checkpoint_sha256,
+                source_binding_sha256=source_binding_sha256)
+            generator=torch.Generator(device=state.local_features.device).manual_seed(seed)
+            dispatch=dict(policy=MATERIAL_DISPATCH_POLICY_V1,
+                seed=seed,steps=MATERIAL_DISPATCH_STEPS_V1,
+                native_source_conditioned=False)
+            from .material_domain_v1 import MATERIAL_MESH_ABI_V1
+            try:
+                result=self.propose_material_candidate_v1(state,
+                    steps=MATERIAL_DISPATCH_STEPS_V1,generator=generator,
+                    executable_constraint_operators=executable_constraint_operators)
+            except ValueError as exc:
+                # A learned invalid candidate is an evidence-bearing HOLD.
+                # Unexpected runtime/kernel failures still propagate.
+                result=dict(state=state,mesh_candidate=None,mesh_status="ABSTAIN",
+                    mesh_failure=str(exc),control_status="ABSTAIN_NO_VALID_PREDICTED_MESH",
+                    structural_token_proposal=torch.empty((1,0),device=rgba.device,dtype=torch.long),
+                    topology_candidate_abi=MATERIAL_MESH_ABI_V1,
+                    qualification_status="UNQUALIFIED_NEURAL_PROPOSAL",
+                    observed_view_count=rgba.shape[1],auxiliary_view_authority="LEARNED_PREDICTED_ONLY")
+            if result.get("topology_candidate_abi")!=MATERIAL_MESH_ABI_V1 or result.get("state") is not state:
+                raise RuntimeError("MATERIAL_DISPATCH_RESULT_OWNER_DRIFT")
+            result["material_dispatch"]=dispatch
+            return result
         if flexicubes_sparse_resolution is not None and (
             flexicubes_extractor is None or flexicubes_layer is None
         ):

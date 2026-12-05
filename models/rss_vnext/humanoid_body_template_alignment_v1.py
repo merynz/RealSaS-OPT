@@ -82,7 +82,7 @@ class HumanoidBodyTemplateV1:
 
 @dataclass(frozen=True)
 class HumanoidBodyAlignmentPredictionV1:
-    aligned_joint_xyz: Tensor   # [B,J,3] normalized in original M* domain
+    aligned_joint_xyz: Tensor   # [B,J,3] in the selected input coordinate domain
     body_joint_tokens: Tensor   # [B,J,H] template-identity preserving
     parents: tuple[int,...]
     template_sha256: str
@@ -191,7 +191,10 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
         self, *, vertex_xyz: Tensor, vertex_features: Tensor,
         vertex_mass: Tensor | None = None,
         material_role_alignment: bool = False,
+        anatomical_reference: bool = False,
     ) -> HumanoidBodyAlignmentPredictionV1:
+        if type(anatomical_reference) is not bool or (anatomical_reference and not material_role_alignment):
+            raise ValueError("HUMANOID_BODY_ALIGNER_ANATOMICAL_POLICY")
         if (
             vertex_xyz.ndim!=3 or vertex_xyz.shape[-1]!=3
             or vertex_features.shape[:2]!=vertex_xyz.shape[:2]
@@ -200,7 +203,7 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
             or vertex_xyz.device!=vertex_features.device
             or not bool(torch.isfinite(vertex_xyz).all())
             or not bool(torch.isfinite(vertex_features).all())
-            or bool((vertex_xyz.abs()>1.0001).any())
+            or (not anatomical_reference and bool((vertex_xyz.abs()>1.0001).any()))
         ):
             raise ValueError("HUMANOID_BODY_ALIGNER_MSTAR_DOMAIN_INVALID")
         b=vertex_xyz.shape[0]
@@ -211,13 +214,23 @@ class HumanoidBodyTemplateAlignerV1(nn.Module):
             [i if p<0 else p for i,p in enumerate(self.template.parents)],
             device=ref.device,dtype=torch.long,
         )
+        if anatomical_reference:
+            # CanonicalProfileV1 uses the pelvis as the origin. Keep the
+            # anatomical reference in this domain, not the AXIS grid.
+            ref=ref-ref[:,:1]
         relative=ref-ref[:,idx]
         joints=self.template_proj(torch.cat((ref,relative),dim=-1))
         mesh=self.mesh_proj(torch.cat((vertex_xyz,vertex_features),dim=-1))
         for layer in self.layers:
             joints=layer(joints,mesh,self.template.parents,vertex_mass)
-        # Bound the aligned joints to AXIS's canonical [-1,1] coord bins.
-        if material_role_alignment:
+        # The anatomical record route is not a bounded quantization grid.
+        # AXIS's explicit adapter owns the later bin encoding; no clipping
+        # or per-actor rescaling is permitted in this conditioning head.
+        if anatomical_reference:
+            aligned=ref+self.xyz_head(joints)
+            if not bool(torch.isfinite(aligned).all()):
+                raise ValueError("HUMANOID_BODY_ALIGNER_ANATOMICAL_NONFINITE")
+        elif material_role_alignment:
             # Exact zero-residual identity; full interior coordinate range.
             u=torch.tanh(self.xyz_head(joints))
             aligned=ref+torch.where(u>=0,1-ref,1+ref)*u

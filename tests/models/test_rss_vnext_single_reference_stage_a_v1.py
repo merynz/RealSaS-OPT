@@ -224,3 +224,28 @@ def test_native_import_uses_verified_checkout_and_restores_path(tmp_path,monkeyp
     with pytest.raises(ValueError,match="NATIVE_IMPORT_DRIFT"):
         a.native_classes_v1(tmp_path)
     assert sys.path==original
+
+
+def test_native_alpha_head_adds_supervision_without_changing_diffusion_gradients():
+    from copy import deepcopy
+    from models.rss_vnext.realsas_sdxl_stage_a_source_training_v2 import SDXLCanonicalAlphaHeadV2
+    from models.rss_vnext.realsas_single_reference_stage_a_trainer_v1 import _tensor_snapshot
+    rgb,b=fixture()
+    b.source_rgba[:,:3]=.8
+    b.target_canonical_rgba[:,3:4,:,:4]=.25
+    rgba=deepcopy(rgb)
+    rgba.alpha_head=SDXLCanonicalAlphaHeadV2()
+    n=torch.randn(1,4,1,8,8,generator=torch.Generator().manual_seed(17))
+    kw=dict(scheduler=Scheduler(),timesteps=torch.tensor([10]),noise=n)
+    rgb.objective(b,**kw).backward()
+    rgba.objective(b,**kw).backward()
+    for a,z in ((rgb.reference,rgba.reference),(rgb.denoiser,rgba.denoiser)):
+        torch.testing.assert_close(a.w.grad,z.w.grad,atol=0,rtol=0)
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in rgba.alpha_head.parameters())
+    assert sum(float(p.grad.abs().sum()) for p in rgba.alpha_head.parameters())>0
+    assert rgba.vae.w.grad is None
+    assert any(k.startswith("alpha_head.") for k in _tensor_snapshot(rgba))
+    rgba.eval()
+    with pytest.raises(ValueError,match="TRAINED_ALPHA_TASK_REQUIRED"):
+        rgba.sample_rgba(b.source_rgba,scheduler=Scheduler(),generator=torch.Generator().manual_seed(1),
+                         height=64,width=64,steps=1)

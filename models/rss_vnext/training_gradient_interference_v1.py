@@ -351,3 +351,125 @@ __all__ = [
     "SCHEMA", "RSSvNextGradientCourtPolicyV1",
     "audit_rss_vnext_gradient_interference_v1",
 ]
+
+
+# Exact reachability complements (does not replace) the sampled interference
+# estimator. Store scalar observations, not task x parameter gradient banks.
+_EXACT_MATERIAL_PREFIXES=(
+    ("NATIVE_SURFACE_ENCODER",("tessa.material_domain.surface_in.",
+        "tessa.material_domain.surface_graph.")),
+    ("NATIVE_ARTICULATION_ENCODER",("tessa.material_domain.joint_in.",
+        "tessa.material_domain.joint_graph.","tessa.material_domain.articulation_code.")),
+    ("MATERIAL_RECORD_CODEC",("tessa.material_domain.record_codec.",)),
+    ("MATERIAL_RECORD_POINTER",("tessa.material_domain.record_pointer.",)),
+    ("MATERIAL_RECORD_EXCHANGE",("tessa.material_domain.record_coupler.",)),
+    ("MATERIAL_BIND_RELATION",("tessa.material_domain.record_bind_relation.",)),
+    ("MATERIAL_SLR",("tessa.material_domain.record_slr.",)),
+    ("MATERIAL_CONTROL_RELATION",("tessa.material_domain.record_control_relation.",)),
+    ("MATERIAL_OBSERVATION_BRIDGE",("tessa.material_domain.record_pose_bridge.",)),
+    ("MATERIAL_EDIT_POLICY",("tessa.material_domain.record_edit_policy.",)),
+    ("MATERIAL_FLOW",("tessa.material_domain.flow.",)),
+    ("AXIS_FSQ_TOKEN",("axis.skin_embedding.","axis.skin_code_head.")),
+    ("MATERIAL_OTHER",("tessa.material_domain.",)),
+)
+
+
+def _exact_owner(name):
+    for owner,prefixes in _EXACT_MATERIAL_PREFIXES:
+        if name.startswith(prefixes):
+            return owner
+    return _owner(name) or "UNMAPPED"
+
+
+def audit_exact_material_gradient_reachability_v1(*,named_parameters,loss_terms,
+        total_loss,max_trainable_elements,required_routes=None):
+    """All trainable named tensors, each admitted weighted objective once.
+
+    Distinguish disconnected, connected zero, and observed nonzero. Frozen
+    parameters are counted separately. No optimizer or .grad mutation, no
+    sampled proxy, no automatic weight changes. Resource budget is explicit.
+    required_routes maps active term names to nonempty parameter prefixes;
+    connected-zero is reported, not asserted to demonstrate learning.
+    """
+    if (type(max_trainable_elements) is not int or max_trainable_elements<1
+            or not isinstance(loss_terms,Mapping) or not loss_terms):
+        raise ValueError("MATERIAL_EXACT_GRADIENT_POLICY")
+    all_named=tuple(named_parameters)
+    if (not all(type(n) is str and isinstance(p,nn.Parameter) for n,p in all_named)
+            or len({n for n,_ in all_named})!=len(all_named)
+            or len({id(p) for _,p in all_named})!=len(all_named)):
+        raise ValueError("MATERIAL_EXACT_GRADIENT_PARAMETER_DOMAIN")
+    trainable=tuple((n,p) for n,p in all_named if p.requires_grad)
+    elements=sum(p.numel() for _,p in trainable)
+    if not trainable or elements>max_trainable_elements:
+        raise ValueError("MATERIAL_EXACT_GRADIENT_BUDGET_HOLD")
+    terms=tuple(sorted(loss_terms.items()))
+    for name,pair in terms:
+        if (type(name) is not str or type(pair) is not tuple or len(pair)!=2
+                or not isinstance(pair[0],Tensor) or pair[0].numel()!=1
+                or not bool(torch.isfinite(pair[0]).all())
+                or type(pair[1]) not in (int,float)
+                or not isfinite(pair[1]) or pair[1]<=0):
+            raise ValueError("MATERIAL_EXACT_GRADIENT_LOSS_DOMAIN")
+    if (not isinstance(total_loss,Tensor) or total_loss.numel()!=1
+            or not total_loss.requires_grad or not bool(torch.isfinite(total_loss).all())):
+        raise ValueError("MATERIAL_EXACT_GRADIENT_TOTAL_DOMAIN")
+    expected=sum(v.detach()*w for _,(v,w) in terms)
+    if not torch.allclose(expected.to(total_loss),total_loss.detach(),rtol=1e-5,atol=1e-7):
+        raise ValueError("MATERIAL_EXACT_GRADIENT_TOTAL_DRIFT")
+    if required_routes is None:
+        required_routes={}
+    if (not isinstance(required_routes,Mapping)
+            or any(k not in loss_terms or not isinstance(v,(tuple,list)) or not v
+                   or any(type(p) is not str or not p for p in v)
+                   for k,v in required_routes.items())):
+        raise ValueError("MATERIAL_EXACT_GRADIENT_ROUTE_DOMAIN")
+    frozen={}
+    for name,p in all_named:
+        if not p.requires_grad:
+            owner=_exact_owner(name)
+            frozen[owner]=frozen.get(owner,0)+1
+    report=dict(schema="RSSvNext.ExactMaterialGradientReachability.v1",
+        authority="OBSERVED_FULL_TRAINABLE_TENSOR_REACHABILITY_NOT_LEARNING_QUALITY",
+        full_trainable_tensor_coverage=True,trainable_tensors=len(trainable),
+        trainable_elements=elements,frozen_tensor_counts=frozen,
+        optimizer_step_performed=False,modifies_gradient=False,
+        terms={},route_failures=[])
+    params=tuple(p for _,p in trainable)
+    for name,(loss,weight) in terms:
+        raw=(torch.autograd.grad(loss,params,retain_graph=True,create_graph=False,
+             allow_unused=True,materialize_grads=False) if loss.requires_grad
+             else (None,)*len(params))
+        rows={}
+        for (key,p),g in zip(trainable,raw):
+            if g is None:
+                state,norm="DISCONNECTED",None
+            else:
+                if not bool(torch.isfinite(g).all()):
+                    raise RuntimeError("MATERIAL_EXACT_GRADIENT_NONFINITE:"+name+":"+key)
+                norm=float(torch.linalg.vector_norm(g.detach().double()).item())
+                state="NONZERO" if norm>0 else "CONNECTED_ZERO"
+            rows[key]=dict(owner=_exact_owner(key),state=state,norm=norm,
+                           elements=p.numel())
+        owners={}
+        for key,row in rows.items():
+            o=owners.setdefault(row["owner"],dict(disconnected=0,connected_zero=0,
+                        nonzero=0,weighted_norm_squared=0.))
+            o[row["state"].lower()]+=1
+            if row["norm"] is not None:
+                o["weighted_norm_squared"]+=(weight*row["norm"])**2
+        for o in owners.values():
+            o["weighted_norm"]=o.pop("weighted_norm_squared")**.5
+        report["terms"][name]=dict(value=float(loss.detach()),weight=weight,
+            detached=not loss.requires_grad,owners=owners,parameters=rows)
+        for prefix in required_routes.get(name,()):
+            hits=[r for k,r in rows.items() if k.startswith(prefix)]
+            if not hits or all(r["state"]=="DISCONNECTED" for r in hits):
+                report["route_failures"].append(dict(term=name,prefix=prefix,
+                    reason="NO_TRAINABLE_PARAMETER" if not hits else "DISCONNECTED"))
+        del raw
+    report["required_routes_connected"]=not report["route_failures"]
+    return report
+
+
+__all__.append("audit_exact_material_gradient_reachability_v1")

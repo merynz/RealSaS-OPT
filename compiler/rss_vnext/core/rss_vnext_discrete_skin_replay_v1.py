@@ -56,6 +56,53 @@ class RSSvNextDiscreteSkinReplayReceiptV1:
     canonical_rig_authority: bool = False
     canonical_skin_authority: bool = False
     deform_motion_parity_qualified: bool = False
+    coordinate_space: str = "LEGACY_NORMALIZED_REST_V1"
+    canonical_grid_adapter_sha256: str | None = None
+
+
+@torch.no_grad()
+def replay_rss_vnext_discrete_skin_tensors_v1(*,decoder,features,xyz,joint_hidden,
+        token_ids,normals,group_ids,faces,joint_xyz,joint_parents,candidate_weights,
+        require_exact_support=False):
+    """One tensor-native replay owner shared by legacy and final record courts.
+
+    Inputs are transported student tensors, not recomputed IRIS/AXIS features.
+    The caller must resolve the frozen decoder from the trusted checkpoint.
+    Avoid Python V*J lists at the V8 boundary.
+    """
+    if (type(decoder) is not RSSvNextSkinCoupler or decoder.training
+            or any(p.requires_grad for p in decoder.parameters())
+            or type(require_exact_support) is not bool):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_PINNED_DECODER_REQUIRED")
+    if (not isinstance(xyz,torch.Tensor) or xyz.ndim!=3 or xyz.shape[0]!=1
+            or xyz.shape[-1]!=3 or not isinstance(joint_hidden,torch.Tensor)
+            or joint_hidden.ndim!=3 or joint_hidden.shape[0]!=1):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_TENSOR_ADDRESS_DRIFT")
+    n,j=xyz.shape[1],joint_hidden.shape[1]
+    if (not 1<=n or not 1<=j<=decoder.cfg.control_max_seq
+            or n*j>_MAX_REPLAY_WEIGHTS):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_WEIGHT_BUDGET")
+    expected=((features,(1,n,decoder.cfg.iris.local_feature_dim)),
+        (xyz,(1,n,3)),(joint_hidden,(1,j,decoder.cfg.control_hidden_dim)),
+        (normals,(1,n,3)),(candidate_weights,(1,n,j)))
+    if any(not isinstance(t,torch.Tensor) or t.shape!=shape or t.device.type!="cpu"
+            or t.dtype!=torch.float32 or not bool(torch.isfinite(t).all()) for t,shape in expected):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_TENSOR_ADDRESS_DRIFT")
+    if (bool((candidate_weights<0).any()) or
+            not bool(torch.allclose(candidate_weights.sum(-1),torch.ones_like(candidate_weights[...,0]),atol=1.e-5,rtol=0.))):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_CANDIDATE_SIMPLEX_DRIFT")
+    replay=decoder.decode_discrete_skin_v1(
+        features,xyz,joint_hidden,token_ids,vertex_normals=normals,
+        joint_group_ids=group_ids,faces=faces,joint_xyz=joint_xyz,joint_parents=joint_parents)
+    if (replay.shape!=candidate_weights.shape or not replay.is_floating_point()
+        or not bool(torch.isfinite(replay).all()) or bool((replay<0).any())
+        or not bool(torch.allclose(replay.sum(-1),torch.ones_like(replay[...,0]),atol=1.e-5,rtol=0.))):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_OUTPUT_DOMAIN_DRIFT")
+    maximum=float((replay-candidate_weights).abs().max())
+    if (maximum>_REPLAY_ATOL or (require_exact_support and
+            not torch.equal(replay>0,candidate_weights>0))):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_DISCRETE_WEIGHT_MISMATCH")
+    return maximum
 
 
 @torch.no_grad()
@@ -68,6 +115,7 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
     checkpoint_sha256: str,
     inference_evidence_hash: str,
     embedded_decoder_sha256: str,
+    canonical_adapter=None,
 ) -> RSSvNextDiscreteSkinReplayReceiptV1:
     """Recompute stored hard weights from actual AXIS token IDs and joint H.
 
@@ -88,6 +136,13 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         or any(p.requires_grad for p in decoder.parameters())
     ):
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_PINNED_DECODER_REQUIRED")
+    canonical=model_config.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+    if canonical != (canonical_adapter is not None):
+        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_COORDINATE_AUTHORITY")
+    if canonical:
+        from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1
+        if (type(canonical_adapter) is not CanonicalGridAdapterV1 or not model_config.uses_reciprocal_skin):
+            raise QualificationError("RSS_VNEXT_SKIN_REPLAY_ANATOMICAL_ADAPTER_REQUIRED")
     if not isinstance(mesh, Mapping) or not isinstance(dynamic, Mapping):
         raise QualificationError("RSS_VNEXT_SKIN_REPLAY_BOUND_MESH_AND_SKIN_REQUIRED")
     for field in ("local_features", "rest_xyz", "normals_xyz"):
@@ -173,24 +228,20 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         )
         if geodesic_joint_xyz.shape!=(j,3):
             raise QualificationError("RSS_VNEXT_RECIPROCAL_COMPILER_JOINT_ORDER")
+        if canonical:
+            # The vertices/features are already anatomical reference rows.
+            # Only the emitted coordinate bins need the inverse grid map.
+            if bool((geodesic_joint_xyz.abs()>1+1e-9).any()):
+                raise QualificationError("RSS_VNEXT_SKIN_REPLAY_ANATOMICAL_GRID_HOLD")
+            geodesic_joint_xyz=canonical_adapter.to_anatomical(geodesic_joint_xyz).to(xyz)
         geodesic_joint_xyz=geodesic_joint_xyz[None]
         geodesic_joint_parents=torch.tensor(
             parents,dtype=torch.long,
         )[None]
-    replay = decoder.decode_discrete_skin_v1(
-        features, xyz, joint_hidden, token_ids, vertex_normals=normals,
-        joint_group_ids=group_ids[None],
-        faces=faces,joint_xyz=geodesic_joint_xyz,
-        joint_parents=geodesic_joint_parents,
-    )
-    if (replay.shape!=candidate_weights.shape or not replay.is_floating_point()
-        or not bool(torch.isfinite(replay).all()) or bool((replay<0).any())
-        or not bool(torch.allclose(replay.sum(-1),torch.ones_like(replay[...,0]),atol=1.e-5,rtol=0.))):
-        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_OUTPUT_DOMAIN_DRIFT")
-    diff = (replay - candidate_weights).abs()
-    maximum = float(diff.max().item())
-    if maximum > _REPLAY_ATOL:
-        raise QualificationError("RSS_VNEXT_SKIN_REPLAY_DISCRETE_WEIGHT_MISMATCH")
+    maximum=replay_rss_vnext_discrete_skin_tensors_v1(decoder=decoder,features=features,
+        xyz=xyz,joint_hidden=joint_hidden,token_ids=token_ids,normals=normals,
+        group_ids=group_ids[None],faces=faces,joint_xyz=geodesic_joint_xyz,
+        joint_parents=geodesic_joint_parents,candidate_weights=candidate_weights)
     return RSSvNextDiscreteSkinReplayReceiptV1(
         checkpoint_sha256=checkpoint_sha256,
         inference_evidence_hash=inference_evidence_hash,
@@ -204,10 +255,12 @@ def replay_rss_vnext_discrete_skin_candidate_v1(
         soft_to_discrete_mean_abs_difference=float(
             dynamic["soft_to_discrete_mean_abs_difference"],
         ),
+        coordinate_space="ANATOMICAL_REFERENCE_V1" if canonical else "LEGACY_NORMALIZED_REST_V1",
+        canonical_grid_adapter_sha256=canonical_adapter.sha256() if canonical else None,
     )
 
 
 __all__ = [
     "SCHEMA", "RSSvNextDiscreteSkinReplayReceiptV1",
-    "replay_rss_vnext_discrete_skin_candidate_v1",
+    "replay_rss_vnext_discrete_skin_candidate_v1","replay_rss_vnext_discrete_skin_tensors_v1",
 ]

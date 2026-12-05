@@ -68,7 +68,7 @@ def test_dense_address_plan_does_not_promise_decoded_texture_fit():
         MAX_GLOBAL_PREVIEW_FACES, preview_uv_decoded_lower_bound_v1,
     )
     plan=plan_canonical_uv_pages_v1(
-        canonical_mesh_lineage_hash="a"*64,face_count=MAX_GLOBAL_PREVIEW_FACES,
+        canonical_mesh_lineage_hash="a"*64,face_count=65536,
         tile_px=32,page_dimension_px=1024)
     assert plan.global_face_count==65536 and plan.page_count==64
     assert plan.pages[-1].first_global_face_id==64512
@@ -103,9 +103,34 @@ def test_impossible_dense_preview_rejected_before_atlas_bake(monkeypatch):
 
 
 def test_dense_appearance_lattice_keeps_fixed_query_budget():
-    from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1,MAX_QUERIES
-    for count in (32768,32769,65536):
+    from models.rss_vnext.surface_appearance_lattice_v1 import lattice_subdivision_v1,MAX_QUERIES,MAX_LATTICE_FACES
+    for count in (32768,32769,65536,72781,MAX_LATTICE_FACES):
         n=lattice_subdivision_v1(count)
         assert count*(n+1)*(n+2)//2<=MAX_QUERIES
     with pytest.raises(ValueError,match="FACE_BUDGET"):
-        lattice_subdivision_v1(65537)
+        lattice_subdivision_v1(MAX_LATTICE_FACES+1)
+
+
+def test_compact_product_page_plan_reopens_pieta_without_dropping_faces():
+    from compiler.rss_vnext.workers.rss_vnext_uv_page_plan_v1 import (
+        plan_product_uv_pages_v1,reopen_product_uv_plan_v1,preview_uv_decoded_lower_bound_v1,
+        MAX_GLOBAL_PREVIEW_FACES,
+    )
+    import pytest
+    n=72781
+    with pytest.raises(ValueError,match="RESOURCE_POLICY"):
+        plan_product_uv_pages_v1(canonical_mesh_lineage_hash="a"*64,face_count=n)
+    p=plan_product_uv_pages_v1(canonical_mesh_lineage_hash="a"*64,face_count=n,compact=True)
+    assert p.page_count==18 and p.pages[-1].first_global_face_id==69632
+    assert sum(x.face_count for x in p.pages)==n
+    assert all(x.face_tile_px==16 for x in p.pages)
+    assert sum(x.atlas_width_px*x.atlas_height_px*25+x.face_count*96+512 for x in p.pages)<512*1024*1024
+    assert preview_uv_decoded_lower_bound_v1(p,generated=False,adaptive=False)<512*1024*1024
+    assert reopen_product_uv_plan_v1(canonical_mesh_lineage_hash="a"*64,face_count=n,
+        page_count=p.page_count,plan_sha256=p.plan_sha256)==p
+    with pytest.raises(RuntimeError,match="CAS_PLAN"):
+        reopen_product_uv_plan_v1(canonical_mesh_lineage_hash="a"*64,face_count=n,
+            page_count=p.page_count,plan_sha256="b"*64)
+    with pytest.raises(ValueError,match="PRODUCT_PAGE_POLICY"):
+        plan_product_uv_pages_v1(canonical_mesh_lineage_hash="a"*64,
+            face_count=MAX_GLOBAL_PREVIEW_FACES+1,compact=True)

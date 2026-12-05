@@ -129,3 +129,37 @@ func TestRSSVNextMeshParentBindingRejectsWrongSourceCheckpointOrModelFamily(t *t
 		})
 	}
 }
+
+func TestRSSVNextSingleMeshParentAndReplayReleaseAreSameAttempt(t *testing.T) {
+	refs, models := rssMeshParentFixture()
+	refs[0].ArtifactType = "RealSaS.RSSvNextUncalibratedSingleImageSource"
+	models[0].ArtifactSchemaVersion = "v3"
+	copied := refs[0]
+	copied.ID = "copy"
+	parents := []orchestration.ArtifactRef{refs[0], copied}
+	binding, err := rssVNextMeshParentBinding(parents, models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding["checkpoint_sha256"] != models[0].CheckpointContentSHA256 {
+		t.Fatalf("parent mismatch: %+v", binding)
+	}
+	replay, err := rssVNextMeshReplayModelRefs(parents, models)
+	if err != nil || len(replay) != 1 {
+		t.Fatalf("expected exact Attempt release: %+v %v", replay, err)
+	}
+	models[0].ArtifactSchemaVersion = "v2"
+	if _, err := rssVNextMeshReplayModelRefs(parents, models); err == nil {
+		t.Fatal("paired release accepted on single source")
+	}
+	models[0].ArtifactSchemaVersion = "v3"
+	copied.ContentSHA256 = strings.Repeat("d", 64)
+	if _, err := rssVNextMeshReplayModelRefs([]orchestration.ArtifactRef{refs[0], copied}, models); err == nil {
+		t.Fatal("foreign source copy accepted")
+	}
+	refs[0].ArtifactType = "RealSaS.RSSvNextTwoViewSource"
+	replay, err = rssVNextMeshReplayModelRefs(refs, models)
+	if err != nil || len(replay) != 0 {
+		t.Fatal("legacy Mesh unexpectedly receives release")
+	}
+}

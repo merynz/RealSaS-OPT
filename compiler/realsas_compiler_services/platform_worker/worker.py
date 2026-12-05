@@ -432,8 +432,17 @@ async def execute_capability(request: dict[str, Any]) -> dict[str, Any]:
             execute_rss_vnext_shape_capability_v4,
         )
         def run_rss_shape_v4(value):
+            from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+            runtime=None
+            if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in value.get("input_artifacts",())):
+                from compiler.rss_vnext.workers.rss_vnext_native_release_v8 import (
+                    read_worker_authorization_v1,resolve_native_v8_runtime_v1,
+                )
+                runtime=resolve_native_v8_runtime_v1(value,read_object=_read_cas_object,
+                    authorization=read_worker_authorization_v1())
             return execute_rss_vnext_shape_capability_v4(
                 value, read_object=_read_cas_object, put_bytes=_put_cas_bytes,
+                single_reference_runtime=runtime,
             )
         return await _with_heartbeat(run_rss_shape_v4, request)
 
@@ -444,11 +453,20 @@ async def execute_capability(request: dict[str, Any]) -> dict[str, Any]:
         from compiler.rss_vnext.workers.rss_vnext_mesh_executor_v3 import (
             execute_rss_vnext_mesh_capability_v3,
         )
-        return await _with_heartbeat(
-            lambda value: execute_rss_vnext_mesh_capability_v3(
+        def run_rss_mesh_v3(value):
+            from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+            consumer=None
+            if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in value.get("input_artifacts",())):
+                from compiler.rss_vnext.workers.rss_vnext_native_release_v8 import (
+                    read_worker_authorization_v1,resolve_native_v8_consumer_v1,
+                )
+                consumer=resolve_native_v8_consumer_v1(value,read_object=_read_cas_object,
+                    authorization=read_worker_authorization_v1())
+            return execute_rss_vnext_mesh_capability_v3(
                 value, read_object=_read_cas_object, put_bytes=_put_cas_bytes,
-            ), request,
-        )
+                final_record_consumer=consumer,
+            )
+        return await _with_heartbeat(run_rss_mesh_v3,request)
 
     if (
         str(request.get("kind") or "") == "MODULE"
@@ -528,11 +546,20 @@ async def execute_capability(request: dict[str, Any]) -> dict[str, Any]:
         from compiler.rss_vnext.workers.rss_vnext_rig_executor_v4 import (
             execute_rss_vnext_rig_capability_v4,
         )
-        return await _with_heartbeat(
-            lambda value: execute_rss_vnext_rig_capability_v4(
+        def run_rss_rig_v4(value):
+            from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+            consumer=None
+            if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in value.get("input_artifacts",())):
+                from compiler.rss_vnext.workers.rss_vnext_native_release_v8 import (
+                    read_worker_authorization_v1,resolve_native_v8_consumer_v1,
+                )
+                consumer=resolve_native_v8_consumer_v1(value,read_object=_read_cas_object,
+                    authorization=read_worker_authorization_v1())
+            return execute_rss_vnext_rig_capability_v4(
                 value, read_object=_read_cas_object, put_bytes=_put_cas_bytes,
-            ), request,
-        )
+                final_record_consumer=consumer,
+            )
+        return await _with_heartbeat(run_rss_rig_v4,request)
 
     # RSS.vNext one-checkpoint Rig worker consumes the exact original Shape
     # fanout and a separately qualified canonical static mesh. It must not
@@ -571,11 +598,20 @@ async def execute_capability(request: dict[str, Any]) -> dict[str, Any]:
         from compiler.rss_vnext.workers.rss_vnext_skin_executor_v4 import (
             execute_rss_vnext_skin_capability_v4,
         )
-        return await _with_heartbeat(
-            lambda value: execute_rss_vnext_skin_capability_v4(
+        def run_rss_skin_v4(value):
+            from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+            consumer=None
+            if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in value.get("input_artifacts",())):
+                from compiler.rss_vnext.workers.rss_vnext_native_release_v8 import (
+                    read_worker_authorization_v1,resolve_native_v8_consumer_v1,
+                )
+                consumer=resolve_native_v8_consumer_v1(value,read_object=_read_cas_object,
+                    authorization=read_worker_authorization_v1())
+            return execute_rss_vnext_skin_capability_v4(
                 value, read_object=_read_cas_object, put_bytes=_put_cas_bytes,
-            ), request,
-        )
+                final_record_consumer=consumer,
+            )
+        return await _with_heartbeat(run_rss_skin_v4,request)
 
     if (
         str(request.get("kind") or "") == "MODULE"
@@ -614,11 +650,18 @@ async def execute_capability(request: dict[str, Any]) -> dict[str, Any]:
         from compiler.realsas_compiler_services.platform_worker.product_downstream_executor_v1 import (
             execute_graphics_capability_v1,
         )
-        return await _with_heartbeat(
-            lambda value: execute_graphics_capability_v1(
-                value, read_object=_read_cas_object, put_bytes=_put_cas_bytes,
-            ), request,
-        )
+        def run_rss_graphics(value):
+            from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+            consumer=None
+            if any(r.get("artifact_type")==SINGLE_ARTIFACT_TYPE for r in value.get("input_artifacts",())):
+                from compiler.rss_vnext.workers.rss_vnext_native_release_v8 import (
+                    read_worker_authorization_v1,resolve_native_v8_consumer_v1,
+                )
+                consumer=resolve_native_v8_consumer_v1(value,read_object=_read_cas_object,
+                    authorization=read_worker_authorization_v1())
+            return execute_graphics_capability_v1(value,read_object=_read_cas_object,
+                put_bytes=_put_cas_bytes,final_record_consumer=consumer)
+        return await _with_heartbeat(run_rss_graphics,request)
 
     if (
         str(request.get("kind") or "") == "MODULE"

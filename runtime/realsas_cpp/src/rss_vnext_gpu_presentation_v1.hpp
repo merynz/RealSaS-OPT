@@ -143,7 +143,7 @@ class Session {
     std::size_t bind_precedence(const graphics_v1::State& graphics,std::uint32_t view){
         const auto n=graphics.fragment_ids.size();
         const auto& v=graphics.views[view];
-        if(!n||n>faces_.size()||v.precedes.size()!=n*n||
+        if(!n||n>faces_.size()||(!v.precedes.empty()&&v.precedes.size()!=n*n)||
             v.visible_fragment.size()!=n||
             std::any_of(graphics.face_fragment_index.begin(),graphics.face_fragment_index.end(),
                 [n](auto f){return f>=n;}))
@@ -258,7 +258,7 @@ public:
     Session(const rss_uv_v1::Texture& texture,
             const std::vector<std::array<std::uint32_t,3>>& faces):
         faces_(faces),mesh_hash_(texture.mesh_hash){
-        if(faces.empty()||faces.size()>65536||texture.faces!=faces.size())
+        if(faces.empty()||faces.size()>81920||texture.faces!=faces.size())
             throw std::runtime_error("RSS_GPU_FACE_DOMAIN");
         GLint major=0,minor=0,bindings=0,compute_blocks=0,images=0;GLint64 block=0;
         glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);

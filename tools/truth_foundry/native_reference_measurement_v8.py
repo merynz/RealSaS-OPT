@@ -1,0 +1,145 @@
+"""F05 measured file producer + F06 bounded rectangular native ray bank.
+
+Use actual RGBA and actual rendered normal images. Unknown owner/depth is
+never a fabricated visible face. Normal convention and material opacity
+review are independent inputs; this writer does not issue registry rows.
+"""
+from pathlib import Path
+from hashlib import sha256
+from io import BytesIO
+import json
+import numpy as np
+from PIL import Image
+from .native_reference_render_plan_v1 import (
+    verify_reference_render_plan_v1,array_digest_v1,VIEWS,
+)
+from .native_reference_ray_bank_v8 import (
+    measure_rectangular_ray_bank_v8,replay_ray_bank_v8,opaque_pixel_candidates_v8,
+)
+from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+
+SCHEMA="BUSTED.NativeReferenceMeasurementCandidate.v8"
+NORMAL_POLICY="CAMERA_X_RIGHT_Y_UP_Z_TOWARD_CAMERA_GEOMETRY_TRUE_NORMAL_LINEAR_RGB_V1"
+
+
+def _image(root,row,expected_file,hw):
+    if row["file"]!=expected_file:raise ValueError("FACTORY_MEASURE_RENDER_ADDRESS")
+    with (Path(root)/expected_file).open("rb") as f:raw=f.read(32*1024**2+1)
+    if len(raw)>32*1024**2 or sha256(raw).hexdigest()!=row["sha256"]:
+        raise ValueError("FACTORY_MEASURE_RENDER_BYTES_DRIFT")
+    with Image.open(BytesIO(raw)) as im:
+        if im.format!="PNG" or im.mode!="RGBA" or im.size!=(hw[1],hw[0]):
+            raise ValueError("FACTORY_MEASURE_RENDER_IMAGE_DOMAIN")
+        return np.array(im,copy=True)
+
+
+def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_receipt,
+        expected_render_receipt_sha256,face_opaque,face_semantic,target_cameras,
+        reviewed_measurement_binding,output,max_pairs,max_hits,tie_epsilon,
+        alpha_tolerance_u8=0):
+    """Produce the actual F05 pass archive and separate F06 ray evidence.
+
+    The input review binds source geometry, candidate normal encoding,
+    opaque face mask, face labels and camera tensor bytes. It does not prove
+    correctness alone. Alpha comparisons are exact by default. A nonzero
+    mismatch is retained as an invalid pixel, never hidden by filling valid.
+    This stage may run in a disposable diagnostic directory before admission.
+    """
+    verify_reference_render_plan_v1(plan,arrays)
+    if (type(level) is not int or not 0<=level<3 or plan["jobs"][level]["status"]!="RENDER_CANDIDATE"
+            or digest_json(render_receipt)!=expected_render_receipt_sha256
+            or render_receipt.get("teacher_admission") is not False
+            or render_receipt.get("normal_policy")!=NORMAL_POLICY
+            or render_receipt.get("schema")!="BUSTED.NativeReferenceRGBACandidate.v1"):
+        raise ValueError("FACTORY_MEASURE_RENDER_RECEIPT")
+    base=plan["base"];job=plan["jobs"][level];h,w=base["height"],base["width"]
+    if any(render_receipt.get(k)!=job[k] for k in ("base_sha256","recipe_sha256","selected_faces_sha256")):
+        raise ValueError("FACTORY_MEASURE_RENDER_JOB_DRIFT")
+    rows=render_receipt["views"];normals=render_receipt["normal_views"]
+    if tuple(r["view"] for r in rows)!=VIEWS or tuple(r["view"] for r in normals)!=VIEWS:
+        raise ValueError("FACTORY_MEASURE_RENDER_VIEW_ORDER")
+    v=arrays["reference_vertices_source_world"];f=arrays["faces"];m=len(f)
+    opacity=np.asarray(face_opaque);sem=np.asarray(face_semantic);cam=np.asarray(target_cameras)
+    expected=dict(schema="BUSTED.NativeReferenceMeasurementReview.v8",
+        render_plan_sha256=plan["base_sha256"],render_receipt_sha256=expected_render_receipt_sha256,
+        level=level,normal_policy=NORMAL_POLICY,face_opaque_sha256=array_digest_v1(opacity),
+        face_semantic_sha256=array_digest_v1(sem),target_cameras_sha256=array_digest_v1(cam),
+        camera_convention_independently_reviewed=True,normal_convention_independently_reviewed=True,
+        material_opacity_and_semantics_independently_reviewed=True)
+    if (any(reviewed_measurement_binding.get(k)!=val for k,val in expected.items())
+            or opacity.shape!=(m,) or opacity.dtype!=np.bool_
+            or sem.shape!=(m,) or sem.dtype.kind!="i" or np.any(sem< -1)
+            or cam.shape!=(1,6,13) or cam.dtype!=np.float32 or not np.isfinite(cam).all()
+            or type(alpha_tolerance_u8) is not int or not 0<=alpha_tolerance_u8<=2):
+        raise ValueError("FACTORY_MEASURE_EXTERNAL_BINDING_REQUIRED")
+    root=Path(output);root.mkdir(parents=True,exist_ok=False)
+    fields={k:[] for k in ("normal_encoded_rgb","valid","depth","semantic","pixel_owner")}
+    evidence=[]
+    remaining_pairs=max_pairs;remaining_hits=max_hits
+    for i,c in enumerate(base["cameras"]):
+        rgba=_image(render_root,rows[i],f"V{i}.png",(h,w))
+        normal=_image(render_root,normals[i],f"N{i}.png",(h,w))
+        if remaining_pairs<=0 or remaining_hits<=0:raise ValueError("FACTORY_MEASURE_BANK_BUDGET_HOLD")
+        ray=measure_rectangular_ray_bank_v8(v,f,job["selected_faces"],c,height=h,width=w,
+            max_pairs=remaining_pairs,max_hits=remaining_hits,tie_epsilon=tie_epsilon)
+        remaining_pairs-=ray["tested_pairs"];remaining_hits-=ray["geometric_hit_count"]
+        error=replay_ray_bank_v8(ray,v,f,c)
+        pix=opaque_pixel_candidates_v8(ray,rgba=rgba,face_opaque=opacity,face_semantic=sem)
+        delta=np.abs(rgba[...,3].astype(np.int16)-normal[...,3].astype(np.int16))
+        valid=delta<=alpha_tolerance_u8
+        # Normal is a real linear-vector image pass, white-composited in
+        # the existing Stage B RGB convention. Do not substitute normals
+        # from a geometry-only first-hit heuristic.
+        a=normal[...,3:4].astype(np.float32)/255
+        color=normal[...,:3].astype(np.float32)/255
+        fields["normal_encoded_rgb"].append((color*a+1-a).transpose(2,0,1))
+        fields["valid"].append(valid[None].astype(np.float32))
+        for k in ("depth","semantic","pixel_owner"):fields[k].append(pix[k])
+        side=root/f"RAY_{i}.npz"
+        np.savez_compressed(side,**{k:ray[k] for k in ("indptr","face_ids","barycentric","depth","depth_tie","parallel_uncertain")},
+            centre_candidate_known=pix["centre_candidate_known"],background_candidate=pix["background_candidate"])
+        evidence.append(dict(view=c["view"],ray_file=side.name,ray_sha256=sha256(side.read_bytes()).hexdigest(),
+            tested_pairs=ray["tested_pairs"],hits=ray["geometric_hit_count"],max_hit_replay_abs=error,
+            ambiguous_depth_pixels=int(ray["depth_tie"].sum()),parallel_uncertain_pixels=int(ray["parallel_uncertain"].sum()),
+            owner_candidates=int((pix["pixel_owner"]>=0).sum()),unknown_pixels=int((~pix["centre_candidate_known"]).sum()),
+            alpha_mismatch_pixels=int((~valid).sum()),alpha_max_delta_u8=int(delta.max()),
+            geometry_only_stack=True,transmittance_measured=False))
+    payload={k:np.stack(rows)[None] for k,rows in fields.items()}
+    payload["target_cameras"]=cam.copy()
+    file=root/"PASSES.npz";np.savez_compressed(file,**payload)
+    receipt=dict(schema=SCHEMA,render_receipt_sha256=expected_render_receipt_sha256,
+        render_plan_sha256=plan["base_sha256"],recipe_sha256=job["recipe_sha256"],
+        selected_faces_sha256=job["selected_faces_sha256"],level=level,
+        reviewed_measurement_binding_sha256=digest_json(reviewed_measurement_binding),
+        passes_sha256=sha256(file.read_bytes()).hexdigest(),pass_arrays_sha256={k:array_digest_v1(x) for k,x in payload.items()},
+        rays=evidence,normal_policy=NORMAL_POLICY,alpha_tolerance_u8=alpha_tolerance_u8,
+        rgb_normal_alpha_parity=bool(np.all(payload["valid"]==1)),
+        source_pixel_owner_independently_qualified=False,source_transmittance_qualified=False,
+        teacher_admission=False)
+    (root/"MEASUREMENT.json").write_text(json.dumps(receipt,sort_keys=True,indent=2,allow_nan=False)+"\n")
+    return receipt
+
+
+def qualify_measured_reference_ray_v8(bank,*,pixel_x,pixel_y,face_ids,barycentric,
+        standalone_alpha,standalone_premultiplied_linear_rgb,measured_full_alpha,
+        measured_full_premultiplied_linear_rgb,measured_removal_alpha,
+        measured_removal_premultiplied_linear_rgb,measurement_tolerance,tie_epsilon,footprint_converged):
+    """Reuse existing measured appearance court on exact F06 ray addresses.
+
+    Full/standalone/removal must come from real material interventions at
+    this pixel; no opaque heuristic is substituted. The caller must bind
+    the actual intervention receipts to the render plan independently.
+    """
+    from models.iris.truth.ray_appearance_measurement_v1 import qualify_measured_ray_appearance_v1
+    h,w=bank["height"],bank["width"]
+    if type(pixel_x) is not int or type(pixel_y) is not int or not 0<=pixel_x<w or not 0<=pixel_y<h:
+        raise ValueError("FACTORY_MEASURE_RAY_PIXEL")
+    p=pixel_y*w+pixel_x;sl=slice(bank["indptr"][p],bank["indptr"][p+1])
+    if (not np.array_equal(np.asarray(face_ids),bank["face_ids"][sl])
+            or not np.array_equal(np.asarray(barycentric),bank["barycentric"][sl])):
+        raise ValueError("FACTORY_MEASURE_INTERVENTION_ADDRESS_DRIFT")
+    return qualify_measured_ray_appearance_v1(bank["depth"][sl],standalone_alpha,
+        standalone_premultiplied_linear_rgb,measured_full_alpha,measured_full_premultiplied_linear_rgb,
+        measured_removal_alpha,measured_removal_premultiplied_linear_rgb,
+        complete=not bool(bank["parallel_uncertain"][pixel_y,pixel_x]),tie_epsilon=tie_epsilon,
+        measurement_tolerance=measurement_tolerance,footprint_converged=footprint_converged)

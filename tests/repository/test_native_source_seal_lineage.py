@@ -79,3 +79,28 @@ def test_v23_reconciles_existing_main_runtime_without_rewriting_prior_seals():
     assert ext["closure"]["resulting_sealed_blob_count"] == 44
     seal._verify_chain(base, extensions)
     assert seal.verify()["status"] == "PASS__NATIVE_RUNTIME_SOURCE_SEAL_CHAIN"
+
+
+def test_v24_seals_paged_uv_runtime_consumers_without_promoting_product():
+    base, extensions = chain()
+    ext = extensions[23]
+    assert ext["schema"] == "realsas.compiler_runtime_source_extension_seal.v24"
+    assert ext["additions"] == []
+    assert {row["path"] for row in ext["replacements"]} == {"runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp","runtime/realsas_cpp/src/rss_vnext_gpu_presentation_v1.hpp","runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp","runtime/realsas_cpp/src/rss_vnext_uv_presentation_v1.hpp"}
+    assert ext["authority"]["product_pass_claimed"] is False
+    assert ext["authority"]["scientific_pass_claimed"] is False
+    assert ext["closure"]["resulting_sealed_blob_count"] == 44
+    seal._verify_chain(base, extensions)
+    assert seal.verify()["extension_v24_change_count"] == 4
+
+
+def test_v25_seals_depth_only_fragment_consumers_without_promoting_product():
+    base, extensions = chain()
+    ext = extensions[24]
+    assert ext["schema"] == "realsas.compiler_runtime_source_extension_seal.v25"
+    assert ext["additions"] == []
+    assert {row["path"] for row in ext["replacements"]} == {"runtime/realsas_cpp/src/graphics_v1.hpp","runtime/realsas_cpp/src/rss_vnext_browser_preview_v1.cpp","runtime/realsas_cpp/src/rss_vnext_gpu_presentation_v1.hpp","runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp","runtime/realsas_cpp/tests/graphics_v1_contract_test.cpp"}
+    assert ext["authority"]["product_pass_claimed"] is False
+    assert ext["authority"]["scientific_pass_claimed"] is False
+    seal._verify_chain(base, extensions)
+    assert seal.verify()["extension_v25_change_count"] == 5

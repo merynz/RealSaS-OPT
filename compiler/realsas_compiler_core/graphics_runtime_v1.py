@@ -21,12 +21,13 @@ def _topological_order(n,edges):
     for a,b in edges:
         if a==b or not 0<=a<n or not 0<=b<n:raise QualificationError("RUNTIME_GRAPHICS_ORDER_EDGE_INVALID")
         out[a].append(b);deg[b]+=1
-    ready=sorted(i for i,d in enumerate(deg) if d==0);order=[]
+    from heapq import heapify,heappop,heappush
+    ready=[i for i,d in enumerate(deg) if d==0];heapify(ready);order=[]
     while ready:
-        x=ready.pop(0);order.append(x)
+        x=heappop(ready);order.append(x)
         for y in sorted(out[x]):
             deg[y]-=1
-            if deg[y]==0:ready.append(y);ready.sort()
+            if deg[y]==0:heappush(ready,y)
     if len(order)!=n:raise QualificationError("RUNTIME_GRAPHICS_ORDER_CYCLE")
     return tuple(order)
 def validate_runtime_graphics_v1(

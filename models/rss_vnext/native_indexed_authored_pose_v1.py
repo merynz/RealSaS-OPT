@@ -20,7 +20,16 @@ class NativeIndexedAuthoredPoseV1:
 def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin,
         tri,bary,mass,registry:Mapping,manifest:str,source_key:str,
         axis_sequence_sha256:str,native_joint_order_sha256:str,step:int,
-        student_fk=None,student_xyz:Tensor|None=None,retain_nonrotation:bool=False):
+        student_fk=None,student_xyz:Tensor|None=None,retain_nonrotation:bool=False,
+        anatomical_frame=None):
+    # A canonical-first decoder may provide an explicit predicted BIND in
+    # anatomical units. Do not apply source actions directly to posed Y.
+    # Source actions are privileged native loss-only, never inference input.
+    if anatomical_frame is not None:
+        from .material_canonical_frame_v1 import AnatomicalFrameV1
+        if (not isinstance(anatomical_frame, AnatomicalFrameV1) or student_xyz is None
+                or student_fk is not None or retain_nonrotation):
+            raise ValueError("CANONICAL_AUTHORED_BIND_REPLAY_DOMAIN")
     # Existing matched-rollout callers still request a rotation-only subset.
     # Material reconstruction can preserve all measured LBS evidence while
     # replaying only qualified rotation actions around predicted pivots.
@@ -83,8 +92,13 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
         inverse=inverse.reshape_as(tri)
         x=witness.vertices.detach()[None,ids].float()
         scale=(witness.vertices.detach().float().amax(0)-witness.vertices.detach().float().amin(0)).norm().clamp_min(1.e-6)
+        if anatomical_frame is not None:
+            x=anatomical_frame.to_anatomical(witness.vertices.detach()[None,ids]).float()
+            scale=x.new_tensor(1.)  # anatomical length units, not full actor bbox
     with torch.autocast(device_type=student_skin.device.type,enabled=False):
         actions=m[:,chosen].detach().float()
+        if anatomical_frame is not None:
+            actions=anatomical_frame.source_skin_to_anatomical(m[:,chosen].detach()).float()
         if student_fk is not None:
             from .axis_rollout_pose_fk_v1 import replay_rotation_actions_on_student_v1
             if retain_nonrotation:
@@ -101,8 +115,10 @@ def native_indexed_authored_pose_loss_v1(*,pose,witness,native_skin,student_skin
                     actions[0],source_pivots,student_pivots,parents)[None]
         predicted_x=x if student_xyz is None else student_xyz[:,ids].float()
         pred=posed_lbs_from_joint_matrices(predicted_x,student_skin[:,ids].float(),actions)
-        target=y[0,chosen[:,None],ids[None,:]].detach().float()[None]
-        delta=pred-target
+        target=y[0,chosen[:,None],ids[None,:]].detach()[None]
+        if anatomical_frame is not None:
+            target=anatomical_frame.to_anatomical(target)
+        delta=pred-target.float()
         samples=sum(delta[:,:,inverse[:,k]]*bary[None,None,:,k,None].detach().float()
                     for k in range(3))
         valid=mask[0,chosen[:,None,None],tri[None]].all(-1)

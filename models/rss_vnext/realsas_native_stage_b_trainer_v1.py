@@ -297,4 +297,5 @@ def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256):
         raise ValueError("NATIVE_B_TASK_IDENTITY")
     model.pipeline.unet.load_state_dict(d["unet"],strict=True)
     model.pipeline.unet.to(dtype=torch.float16).eval()
+    model._verified_native_stage_b_task_sha256=expected_sha256
     return expected_sha256

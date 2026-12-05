@@ -239,14 +239,19 @@ def derive_uncalibrated_pair_conditioning_v1(
     Transparent padding does not license generated anatomy or 3D depth.
     EXIF orientation is applied only to this separately hashed derivative.
     """
-    from PIL import Image, ImageOps
     source.validate()
+    return _derive_raw_conditioning_rows_v1(source.original_files,source.source_binding_sha256,
+        target_square_size=target_square_size,schema=CONDITIONING_SCHEMA)
+
+
+def _derive_raw_conditioning_rows_v1(original_files,source_binding_sha256,*,target_square_size,schema):
+    from PIL import Image, ImageOps
     if type(target_square_size) is not int or not 64 <= target_square_size <= 1024:
         _fail("CONDITIONING_TARGET_SIZE_INVALID")
     images = []
     masks = []
     rows = []
-    for index, blob in enumerate(source.original_files):
+    for index, blob in enumerate(original_files):
         with Image.open(io.BytesIO(blob)) as raw:
             oriented = ImageOps.exif_transpose(raw)
             rgba = oriented.convert("RGBA")
@@ -285,18 +290,20 @@ def derive_uncalibrated_pair_conditioning_v1(
     pixels.setflags(write=False)
     footprints.setflags(write=False)
     digest = content_sha256({
-        "schema": CONDITIONING_SCHEMA,
-        "source_binding_sha256": source.source_binding_sha256,
+        "schema": schema,
+        "source_binding_sha256": source_binding_sha256,
         "pixel_transform_rows": rows,
         "derived_rgba_sha256": sha256(pixels.tobytes(order="C")).hexdigest(),
         "derived_footprint_sha256": sha256(footprints.tobytes(order="C")).hexdigest(),
         "authority": "DERIVED_RESAMPLED_CONDITIONING_NOT_ORIGINAL_SOURCE",
     })
-    return RSSvNextDerivedConditioningPairV1(
+    result_type=(RSSvNextDerivedConditioningPairV1 if schema==CONDITIONING_SCHEMA
+                 else RSSvNextDerivedSingleConditioningV1)
+    return result_type(
         rgba_uint8=pixels, original_footprint=footprints,
-        source_binding_sha256=source.source_binding_sha256,
+        source_binding_sha256=source_binding_sha256,
         pixel_transform_rows=tuple(rows),
-        conditioning_sha256=digest,
+        conditioning_sha256=digest,schema=schema,
     )
 
 
@@ -308,3 +315,81 @@ __all__ = [
     "decode_uncalibrated_two_image_source_v1",
     "derive_uncalibrated_pair_conditioning_v1",
 ]
+
+
+SINGLE_SCHEMA = "RealSaS.RSSvNext.UncalibratedSingleImageSource.v1"
+SINGLE_ARTIFACT_TYPE = "RealSaS.RSSvNextUncalibratedSingleImageSource"
+
+
+@dataclass(frozen=True)
+class RSSvNextDerivedSingleConditioningV1:
+    rgba_uint8: np.ndarray
+    original_footprint: np.ndarray
+    source_binding_sha256: str
+    pixel_transform_rows: tuple[dict[str, Any], ...]
+    conditioning_sha256: str
+    schema: str
+    authority: str = "DERIVED_RESAMPLED_CONDITIONING_NOT_ORIGINAL_SOURCE"
+
+
+@dataclass(frozen=True)
+class RSSvNextUncalibratedSingleImageSourceV1:
+    original_file: bytes
+    source_rights_claim_sha256: str
+    view_claim: str = "UNKNOWN"
+
+    def manifest(self):
+        if (not _hex64(self.source_rights_claim_sha256) or type(self.view_claim) is not str
+                or self.view_claim not in _ALLOWED_CLAIMS):
+            raise ValueError("RSS_VNEXT_RAW_SINGLE_SOURCE_DOMAIN")
+        fields=dict(schema=SINGLE_SCHEMA,source_image=_inspect_image(self.original_file),
+            source_rights_claim_sha256=self.source_rights_claim_sha256,view_claim=self.view_claim,
+            original_observation_count=1,generated_view_count=0,source_cameras_known=False,
+            source_pose_canonicalized=False,foreground_mask_qualified=False,
+            source_rights_verified=False,is_product_ready=False)
+        return dict(fields,source_binding_sha256=content_sha256(fields))
+
+    @property
+    def source_binding_sha256(self):
+        return self.manifest()["source_binding_sha256"]
+
+
+def encode_uncalibrated_single_image_source_v1(source):
+    if type(source) is not RSSvNextUncalibratedSingleImageSourceV1:
+        raise ValueError("RSS_VNEXT_RAW_SINGLE_TYPED_SOURCE_REQUIRED")
+    stream=io.BytesIO()
+    with ZipFile(stream,"w") as z:
+        z.writestr(_fixed_zipinfo("manifest.json"),json.dumps(source.manifest(),
+            sort_keys=True,separators=(",",":"),allow_nan=False).encode())
+        z.writestr(_fixed_zipinfo("source_0"),source.original_file)
+    return stream.getvalue()
+
+
+def decode_uncalibrated_single_image_source_v1(packed):
+    if type(packed) is not bytes or not 1<=len(packed)<=_MAX_IMAGE_BYTES+16384:
+        raise ValueError("RSS_VNEXT_RAW_SINGLE_ARCHIVE_BUDGET")
+    with ZipFile(io.BytesIO(packed)) as z:
+        rows=z.infolist()
+        if (len(rows)!=2 or {r.filename for r in rows}!={"manifest.json","source_0"}
+                or any(r.compress_type!=ZIP_STORED or r.file_size>
+                       (8192 if r.filename=="manifest.json" else _MAX_IMAGE_BYTES) for r in rows)):
+            raise ValueError("RSS_VNEXT_RAW_SINGLE_ARCHIVE_FIELDS")
+        manifest=json.loads(z.read("manifest.json"))
+        source=RSSvNextUncalibratedSingleImageSourceV1(z.read("source_0"),
+            manifest["source_rights_claim_sha256"],manifest["view_claim"])
+    if manifest!=source.manifest():
+        raise ValueError("RSS_VNEXT_RAW_SINGLE_MANIFEST_DRIFT")
+    return source
+
+
+def derive_uncalibrated_single_conditioning_v1(source,*,target_square_size=512):
+    """One image, same deterministic EXIF/letterbox operator as paired intake."""
+    if type(source) is not RSSvNextUncalibratedSingleImageSourceV1:
+        raise ValueError("RSS_VNEXT_RAW_SINGLE_TYPED_SOURCE_REQUIRED")
+    source.manifest()
+    return _derive_raw_conditioning_rows_v1((source.original_file,),source.source_binding_sha256,
+        target_square_size=target_square_size,schema="RealSaS.RSSvNext.DerivedSingleImageConditioning.v1")
+
+__all__ += ["SINGLE_SCHEMA","SINGLE_ARTIFACT_TYPE","RSSvNextUncalibratedSingleImageSourceV1",
+    "RSSvNextDerivedSingleConditioningV1","encode_uncalibrated_single_image_source_v1",
+    "decode_uncalibrated_single_image_source_v1","derive_uncalibrated_single_conditioning_v1"]

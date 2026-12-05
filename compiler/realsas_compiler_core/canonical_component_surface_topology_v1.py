@@ -119,4 +119,92 @@ def qualify_canonical_component_surface_topology_v1(
     return report
 
 
-__all__=["SCHEMA","qualify_canonical_component_surface_topology_v1"]
+
+def measure_indexed_carrier_corner_topology_v1(faces, vertex_count):
+    """Independent raw-index corner incidence court for static indexed LBS.
+
+    Fan addresses are minimum flattened corner indices. Multiple fans can
+    share one deformation vertex without sharing a sheet boundary. This is
+    not an OPEN/CLOSED physical-component or source instance certificate.
+    """
+    if type(vertex_count) is not int or not 1 <= vertex_count <= 1_000_000:
+        raise QualificationError("CANONICAL_INDEXED_CORNER_VERTEX_DOMAIN")
+    if not 1 <= len(faces) <= 2_000_000:
+        raise QualificationError("CANONICAL_INDEXED_CORNER_FACE_DOMAIN")
+    parent=list(range(3*len(faces)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    def union(a,b):
+        a,b=root(a),root(b)
+        if a!=b:
+            parent[max(a,b)]=min(a,b)
+    edge_rows=defaultdict(list)
+    seen=set()
+    duplicate=0
+    for i,face in enumerate(faces):
+        if len(face)!=3 or len(set(face))!=3 or any(
+                type(v) is not int or not 0<=v<vertex_count for v in face):
+            raise QualificationError("CANONICAL_INDEXED_CORNER_FACE_ADDRESS")
+        k=tuple(sorted(face))
+        duplicate+=k in seen
+        seen.add(k)
+        for j in range(3):
+            a,b=face[j],face[(j+1)%3]
+            edge_rows[min(a,b),max(a,b)].append((a,b,3*i+j,3*i+(j+1)%3))
+    ambiguous=0
+    boundary=[]
+    for rows in edge_rows.values():
+        if len(rows)==1:
+            boundary.append(rows[0])
+        elif len(rows)==2 and rows[0][0]==rows[1][1]:
+            a,b=rows
+            union(a[2],b[3])
+            union(a[3],b[2])
+        else:
+            ambiguous+=1
+    fan_ids=tuple(root(i) for i in range(len(parent)))
+    counts=[0]*vertex_count
+    for i,f in enumerate(fan_ids):
+        if i==f:
+            counts[faces[i//3][i%3]]+=1
+    # Boundary degree is meaningful at fan addresses, not XYZ or the
+    # shared deformation vertex. Do not make a physical hem claim.
+    degree=Counter()
+    for _,_,a,b in boundary:
+        degree[fan_ids[a]]+=1
+        degree[fan_ids[b]]+=1
+    summary=dict(vertex_count=vertex_count,face_count=len(faces),
+        corner_fan_count=sum(counts),multi_fan_vertex_count=sum(c>1 for c in counts),
+        extra_corner_fan_count=sum(max(c-1,0) for c in counts),
+        isolated_vertex_count=counts.count(0),boundary_edge_count=len(boundary),
+        ambiguous_edge_count=ambiguous,duplicate_unordered_face_count=duplicate)
+    return dict(schema="BUSTED.CanonicalIndexedCarrierCornerTopology.v1",
+        summary=summary,corner_fan_address_sha256=sha256(json.dumps(
+            fan_ids,separators=(",",":")).encode()).hexdigest(),
+        noncycle_boundary_fan_count=sum(n!=2 for n in degree.values()),
+        raw_vertex_address_preserved=True,physical_hem_qualified=False,
+        source_instance_identity_qualified=False)
+
+
+def qualify_canonical_indexed_carrier_topology_v1(mesh):
+    """Reopen canonical face order and check raw indexed carrier incidence."""
+    validate_canonical_mesh_domain_v1(mesh)
+    if mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh):
+        raise QualificationError("CANONICAL_COMPONENT_MESH_LINEAGE_DRIFT")
+    index={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    f=tuple(tuple(index[v] for v in face) for face in mesh.faces)
+    report=measure_indexed_carrier_corner_topology_v1(f,len(index))
+    summary=report["summary"]
+    if any(summary[k] for k in ("isolated_vertex_count","ambiguous_edge_count",
+                                "duplicate_unordered_face_count")):
+        raise QualificationError("CANONICAL_INDEXED_CARRIER_TOPOLOGY_HOLD")
+    if report["noncycle_boundary_fan_count"]:
+        raise QualificationError("CANONICAL_INDEXED_CARRIER_BOUNDARY_FAN_HOLD")
+    return report
+
+
+__all__=["SCHEMA","qualify_canonical_component_surface_topology_v1",
+         "measure_indexed_carrier_corner_topology_v1","qualify_canonical_indexed_carrier_topology_v1"]

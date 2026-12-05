@@ -195,23 +195,43 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         if type(mesh) is not RSSvNextStructuralMeshCandidate:
             raise ValueError("RSS_VNEXT_SOCKET_FACE_INDEXED_TESSA_MESH_REQUIRED")
         mesh.validate()
-        faces=mesh.faces
+        return self.forward_indexed(faces=mesh.faces,xyz_rows=mesh.rest_vertices_iris,
+            local_features=mesh.local_features,normals=mesh.normals,semantic_logits=mesh.semantic_logits,
+            vertex_component_ids=mesh.vertex_component_ids,face_component_ids=mesh.face_component_ids,
+            presentation_role_logits=mesh.presentation_role_logits,
+            presentation_role_schema_id=mesh.presentation_role_schema_id,
+            topology_digest=mesh_topology_digest_v1(mesh),axis_hidden=axis_hidden,
+            axis_sequence=axis_sequence,region_relation_logits=region_relation_logits)
+
+    def forward_indexed(self,*,faces,xyz_rows,local_features,normals,semantic_logits,
+            vertex_component_ids,face_component_ids,presentation_role_logits,
+            presentation_role_schema_id,topology_digest,axis_hidden,axis_sequence,
+            region_relation_logits=None,face_context=None):
+        """Same classifier on current indexed geometry, no fabricated mesh candidate."""
         nfaces=int(faces.shape[0])
         if (
-            nfaces<1 or nfaces>self.max_faces
-            or mesh.local_features.shape!=(1,mesh.rest_vertices_iris.shape[1],self.field_width)
-            or mesh.semantic_logits.shape!=(1,mesh.rest_vertices_iris.shape[1],self.region_slots+1)
+            faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+            or xyz_rows.ndim!=3 or xyz_rows.shape[0]!=1 or xyz_rows.shape[-1]!=3
+            or normals.shape!=xyz_rows.shape
+            or vertex_component_ids.shape!=(xyz_rows.shape[1],)
+            or face_component_ids.shape!=(nfaces,)
+            or vertex_component_ids.dtype!=torch.long or face_component_ids.dtype!=torch.long
+            or any(t.device!=faces.device for t in (vertex_component_ids,face_component_ids,semantic_logits))
+            or bool(((faces<0)|(faces>=xyz_rows.shape[1])).any())
+            or nfaces<1 or nfaces>self.max_faces
+            or local_features.shape!=(1,xyz_rows.shape[1],self.field_width)
+            or semantic_logits.shape!=(1,xyz_rows.shape[1],self.region_slots+1)
             or axis_hidden.ndim!=3
             or axis_hidden.shape!=(1,axis_sequence.kind_ids.shape[1],self.axis_width)
             or (region_relation_logits is not None
                 and region_relation_logits.shape!=(1,self.region_slots,self.region_slots,3))
-            or len({t.device for t in (mesh.local_features,mesh.rest_vertices_iris,
-                     mesh.normals,faces,axis_hidden,region_relation_logits) if t is not None})!=1
-            or len({t.dtype for t in (mesh.local_features,mesh.rest_vertices_iris,
-                     mesh.normals,axis_hidden,region_relation_logits) if t is not None})!=1
+            or len({t.device for t in (local_features,xyz_rows,
+                     normals,faces,axis_hidden,region_relation_logits) if t is not None})!=1
+            or len({t.dtype for t in (local_features,xyz_rows,
+                     normals,axis_hidden,region_relation_logits) if t is not None})!=1
             or not all(bool(torch.isfinite(t).all()) for t in (
-                mesh.local_features,mesh.rest_vertices_iris,mesh.normals,
-                axis_hidden,region_relation_logits,mesh.semantic_logits
+                local_features,xyz_rows,normals,
+                axis_hidden,region_relation_logits,semantic_logits
             ) if t is not None)
         ):
             raise ValueError("RSS_VNEXT_SOCKET_FACE_HEAD_ADDRESS_OR_FIELD_DRIFT")
@@ -219,33 +239,37 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
         if (len(indices)>self.max_anchors or
             len(indices)*(nfaces+1)>self.max_anchor_face_pairs):
             raise ValueError("RSS_VNEXT_SOCKET_FACE_ANCHOR_BUDGET")
-        probs=torch.softmax(mesh.semantic_logits[0],dim=-1)
-        feat=mesh.local_features[0,faces].mean(dim=1)
-        xyz=mesh.rest_vertices_iris[0,faces].mean(dim=1)
-        normal=F.normalize(mesh.normals[0,faces].mean(dim=1),dim=-1,eps=1e-8)
+        probs=torch.softmax(semantic_logits[0],dim=-1)
+        feat=local_features[0,faces].mean(dim=1)
+        if face_context is not None:
+            if face_context.shape!=feat.shape or face_context.device!=feat.device or not bool(torch.isfinite(face_context).all()):
+                raise ValueError("MATERIAL_SOCKET_FACE_CONTEXT_DOMAIN")
+            feat=feat+face_context.to(feat)
+        xyz=xyz_rows[0,faces].mean(dim=1)
+        normal=F.normalize(normals[0,faces].mean(dim=1),dim=-1,eps=1e-8)
         regional=probs[faces].mean(dim=1)
         fstate=self.face_projection(torch.cat((feat,xyz,normal,regional),dim=-1))
         if self.component_semantic_context is not None and indices:
             if (
-                mesh.presentation_role_schema_id!=self.surface_role_schema_id
-                or mesh.presentation_role_logits.shape!=(1,mesh.rest_vertices_iris.shape[1],self.surface_role_count)
-                or mesh.face_component_ids.dtype!=torch.long
-                or mesh.vertex_component_ids.dtype!=torch.long
-                or not torch.equal(mesh.vertex_component_ids[faces],
-                                   mesh.face_component_ids[:,None].expand(-1,3))
+                presentation_role_schema_id!=self.surface_role_schema_id
+                or presentation_role_logits.shape!=(1,xyz_rows.shape[1],self.surface_role_count)
+                or face_component_ids.dtype!=torch.long
+                or vertex_component_ids.dtype!=torch.long
+                or not torch.equal(vertex_component_ids[faces],
+                                   face_component_ids[:,None].expand(-1,3))
             ):
                 raise ValueError("RSS_VNEXT_SOCKET_COMPONENT_SEMANTIC_ADDRESS_DRIFT")
             # Area-weighted component summaries avoid vertex/triangle count
             # bias when TESSA refines only a small region of a component.
-            tri=mesh.rest_vertices_iris[0,faces]
+            tri=xyz_rows[0,faces]
             area=torch.linalg.vector_norm(torch.cross(
                 tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1,
             ),dim=-1).detach()
             if not bool((area>0).all()):
                 raise ValueError("RSS_VNEXT_SOCKET_COMPONENT_DEGENERATE_FACE")
-            _,inverse=torch.unique(mesh.face_component_ids,sorted=True,return_inverse=True)
+            _,inverse=torch.unique(face_component_ids,sorted=True,return_inverse=True)
             count=int(inverse.max().item())+1
-            role=torch.softmax(mesh.presentation_role_logits[0],dim=-1)[faces].mean(1)
+            role=torch.softmax(presentation_role_logits[0],dim=-1)[faces].mean(1)
             x=torch.cat((fstate,role),dim=-1)
             sums=x.new_zeros((count,x.shape[-1])).index_add(0,inverse,x*area[:,None])
             mass=area.new_zeros((count,)).index_add(0,inverse,area)
@@ -271,12 +295,12 @@ class RSSvNextSocketFaceCorrespondenceHeadV1(nn.Module):
             socket_control_indices=controls,
             held_face_logits=held,
             holder_face_logits=holder,
-            face_component_ids=mesh.face_component_ids,
+            face_component_ids=face_component_ids,
             face_region_probabilities=regional,
             region_relation_logits=(
                 region_relation_logits[0] if region_relation_logits is not None else None
             ),
-            mesh_topology_digest=mesh_topology_digest_v1(mesh),
+            mesh_topology_digest=topology_digest,
             axis_sequence_digest=axis_sequence_digest_v1(axis_sequence),
         )
 

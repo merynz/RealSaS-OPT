@@ -158,7 +158,7 @@ def iter_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ...]
         ):
             raise RuntimeError("RSS_NATIVE_UV_PAGED_PLAN_DRIFT")
         binding = tuple(meta.get(k) for k in (
-            "original_source_binding_sha256","original_rgb_candidate_sha256",
+            "original_source_binding_sha256","original_rgb_candidate_sha256","source_view_count",
             "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
             "surface_material_opacity_policy","surface_material_opacity_logits_sha256",
@@ -195,18 +195,21 @@ def encode_native_rss_vnext_uv_pages_v1(*, plan, page_atlas_cas: tuple[bytes, ..
 
 PAGED_CAS_MAGIC = b"RSUVPC01"
 MAX_PAGED_CAS_BYTES = 96 * 1024 * 1024
-# Fixed production-preview bake policy; changes require a new policy version.
-PRODUCT_PAGE_TILE = 32
-PRODUCT_PAGE_DIMENSION = 1024
+from .rss_vnext_uv_page_plan_v1 import (
+    plan_product_uv_pages_v1, reopen_product_uv_plan_v1,
+    LEGACY_PRODUCT_PAGE_TILE as PRODUCT_PAGE_TILE, COMPACT_PRODUCT_PAGE_TILE,
+    PRODUCT_PAGE_DIMENSION, MAX_PAGES,
+)
 
 
 def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
                                     paged: bool = False, adaptive_flat: bool = False,
                                     adaptive_detail: bool = False,
-                                    native_preview_required: bool = False, **kwargs):
+                                    native_preview_required: bool = False, compact16: bool = False, **kwargs):
     from .rss_vnext_uv_texture_atlas_v1 import (
         compile_rss_vnext_uv_texture_atlas_v1, compile_rss_vnext_uv_texture_pages_v1)
-    if (type(native_preview_required) is not bool or type(adaptive_flat) is not bool or type(adaptive_detail) is not bool
+    if (type(compact16) is not bool or (compact16 and (not paged or adaptive_flat or adaptive_detail))
+        or type(native_preview_required) is not bool or type(adaptive_flat) is not bool or type(adaptive_detail) is not bool
         or (adaptive_flat and adaptive_detail) or ((adaptive_flat or adaptive_detail) and not paged)):
         raise RuntimeError("UV_FLAT_COMPACTION_PAGED_ONLY")
     if not paged:
@@ -217,9 +220,8 @@ def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
             preview_uv_decoded_lower_bound_v1, MAX_GLOBAL_PREVIEW_FACES)
         if len(mesh.faces)>MAX_GLOBAL_PREVIEW_FACES:
             raise RuntimeError("RSS_UV_PREVIEW_GLOBAL_ADDRESS_BUDGET")
-        preflight=plan_canonical_uv_pages_v1(
-            canonical_mesh_lineage_hash=mesh.mesh_lineage_hash, face_count=len(mesh.faces),
-            tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION)
+        preflight=plan_product_uv_pages_v1(
+            canonical_mesh_lineage_hash=mesh.mesh_lineage_hash, face_count=len(mesh.faces),compact=compact16)
         minimum=preview_uv_decoded_lower_bound_v1(preflight,
             generated=kwargs.get("generated_view_rgba") is not None,
             adaptive=adaptive_flat or adaptive_detail)
@@ -227,7 +229,7 @@ def compile_product_uv_candidate_v1(*, mesh, source_rgb_candidates: bytes,
             raise RuntimeError(f"RSS_UV_PREVIEW_DECODED_BUDGET_LOWER_BOUND:{minimum}>{MAX_PAGED_NATIVE_BYTES}")
     plan,pages=compile_rss_vnext_uv_texture_pages_v1(
         mesh=mesh,source_rgb_candidates=source_rgb_candidates,
-        tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,
+        tile_px=COMPACT_PRODUCT_PAGE_TILE if compact16 else PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION,
         adaptive_flat=adaptive_flat,adaptive_detail=adaptive_detail,**kwargs)
     output=bytearray(PAGED_CAS_MAGIC)
     output.extend(struct.pack("<II",plan.global_face_count,plan.page_count))
@@ -249,7 +251,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
             or not 152<=len(blob)<=MAX_PAGED_CAS_BYTES):
         raise RuntimeError("RSS_UV_PAGED_CAS_FORMAT")
     faces,count=struct.unpack_from("<II",blob,8)
-    if not 1<=faces<=MAX_GLOBAL_PREVIEW_FACES or not 1<=count<=64:
+    if not 1<=faces<=MAX_GLOBAL_PREVIEW_FACES or not 1<=count<=MAX_PAGES:
         raise RuntimeError("RSS_UV_PAGED_CAS_CARDINALITY")
     pos=16
     def read_digest():
@@ -263,11 +265,8 @@ def reopen_product_uv_pages_v1(blob: bytes):
         return value
     mesh_hash=read_digest()
     plan_hash=read_digest()
-    plan=plan_canonical_uv_pages_v1(
-        canonical_mesh_lineage_hash=mesh_hash,face_count=faces,
-        tile_px=PRODUCT_PAGE_TILE,page_dimension_px=PRODUCT_PAGE_DIMENSION)
-    if plan.page_count!=count or plan.plan_sha256!=plan_hash:
-        raise RuntimeError("RSS_UV_PAGED_CAS_PLAN")
+    plan=reopen_product_uv_plan_v1(canonical_mesh_lineage_hash=mesh_hash,
+        face_count=faces,page_count=count,plan_sha256=plan_hash)
     pages=[]
     manifests=[]
     for page in plan.pages:
@@ -294,7 +293,7 @@ def reopen_product_uv_pages_v1(blob: bytes):
                 meta.get("generated_rgb_uv_donor_present")):
             raise RuntimeError("RSS_UV_PAGED_CAS_PAGE_PARENT")
         if manifests:
-            for key in ("original_source_binding_sha256","original_rgb_candidate_sha256",
+            for key in ("original_source_binding_sha256","original_rgb_candidate_sha256","source_view_count",
                         "neural_graphics_scene_content_sha256","neural_graphics_logits_sha256",
             "surface_appearance_policy","surface_appearance_subdivision","surface_appearance_logits_sha256",
             "surface_material_opacity_policy","surface_material_opacity_logits_sha256",
@@ -315,6 +314,8 @@ def reopen_product_uv_pages_v1(blob: bytes):
         "original_source_binding_sha256":first["original_source_binding_sha256"],
         "face_count":faces,"page_count":count,"page_plan_sha256":plan_hash,
         "atlas_size":None,"page_atlas_sizes":[m["atlas_size"] for m in manifests],
+        "page_chart_policy":"FIXED16_V1" if plan.pages[0].face_tile_px==COMPACT_PRODUCT_PAGE_TILE else "LEGACY32_V1",
+        "source_view_count":first.get("source_view_count",2),
         "source_view_color_texel_counts":[sum(m["source_view_color_texel_counts"][i]
                                              for m in manifests) for i in range(2)],
         "source_view_conflict_texel_count":sum(m["source_view_conflict_texel_count"] for m in manifests),

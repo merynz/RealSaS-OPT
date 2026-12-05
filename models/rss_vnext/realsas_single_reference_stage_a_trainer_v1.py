@@ -14,13 +14,14 @@ import json, math, os, tempfile
 import torch
 
 from .realsas_single_reference_stage_a_v1 import (
-    STAGE, NativeSingleReferenceCanonicalizerV1, SingleReferenceSourceBatchV1,
+    STAGE, NativeSingleReferenceCanonicalizerV1, SingleReferenceSourceBatchV1,NATIVE_ALPHA_POLICY,
     curriculum_lr_v1, qualified_stage_a_update_v1, scheduler_identity_v1,
 )
 from .realsas_stageab_source_court_v2 import digest_stageab_registry_v2
 
 SCHEMA="BUSTED.NativeSingleReferenceStageAOptimizer.v1"
 TASK_SCHEMA="BUSTED.NativeSingleReferenceStageATaskWeights.v1"
+RGBA_TASK_SCHEMA="BUSTED.NativeSingleReferenceStageARGBATaskWeights.v2"
 
 def _digest(x):
     return sha256(json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
@@ -99,12 +100,12 @@ def _tensor_snapshot(model):
     # Both UNets include the native unused frozen projection, because it
     # was initialized independently when the base graph was expanded.
     return {prefix+"."+k:v.detach().cpu().contiguous()
-            for prefix,module in (("reference",model.reference),("denoiser",model.denoiser))
+            for prefix,module in model.task_modules()
             for k,v in module.state_dict().items()}
 
 def _validate_task_tensors(model,tensors):
     expected={prefix+"."+k:v for prefix,module in
-              (("reference",model.reference),("denoiser",model.denoiser))
+              model.task_modules()
               for k,v in module.state_dict().items()}
     if type(tensors) is not dict or set(tensors)!=set(expected):
         raise ValueError("NATIVE_A_TASK_TENSOR_KEYS")
@@ -115,7 +116,7 @@ def _validate_task_tensors(model,tensors):
 
 def _load_task_tensors(model,tensors):
     _validate_task_tensors(model,tensors)
-    for prefix,module in (("reference",model.reference),("denoiser",model.denoiser)):
+    for prefix,module in model.task_modules():
         module.load_state_dict({k[len(prefix)+1:]:v for k,v in tensors.items()
                                if k.startswith(prefix+".")},strict=True)
 
@@ -161,7 +162,8 @@ class NativeStageAOptimizerV1:
         if self.amp_dtype=="BF16" and (self.device.type!="cuda" or not torch.cuda.is_bf16_supported()):
             raise ValueError("NATIVE_A_BF16_DEVICE")
         named=_trainable(model)
-        if (not named or any(not n.startswith(("reference.","denoiser.")) for n in named)
+        prefixes=tuple(n+"." for n,_ in model.task_modules())
+        if (not named or any(not n.startswith(prefixes) for n in named)
             or any(p.dtype!=torch.float32 or p.device!=self.device for p in named.values())):
             raise ValueError("NATIVE_A_TRAINABLE_OWNERSHIP")
         self.optimizer_binding=_digest([(n,list(p.shape),str(p.dtype)) for n,p in named.items()])
@@ -175,6 +177,11 @@ class NativeStageAOptimizerV1:
             "training_noise_schedule_sha256":schedule,"optimizer_binding":self.optimizer_binding,
             "curriculum_sha256":curriculum.digest,"amp_dtype":self.amp_dtype,
             "device_type":self.device.type}
+        if model.alpha_head is not None:
+            sampling=getattr(model,"_verified_native_sampling_scheduler_sha256",None)
+            if not _sha(sampling):
+                raise ValueError("NATIVE_A_ALPHA_SAMPLER_ANCESTRY")
+            self._identity.update(alpha_policy=NATIVE_ALPHA_POLICY,sampling_scheduler_sha256=sampling)
         self.objective_policy_sha256=_digest(self._identity)
 
     def assert_pilot_batch_source_asset_v1(self,batch,expected_source_asset_sha256):
@@ -274,7 +281,11 @@ class NativeStageAOptimizerV1:
             raise ValueError("NATIVE_A_INCOMPLETE_CURRICULUM_EXPORT")
         if not all(self.nonidentity_pose_steps.values()):
             raise ValueError("NATIVE_A_POSE_TRANSFER_CURRICULUM_COVERAGE_MISSING")
-        return _atomic_torch_save({"schema":TASK_SCHEMA,"stage":STAGE,
+        rgba=self.model.alpha_head is not None
+        alpha_fields=({"alpha_policy":NATIVE_ALPHA_POLICY,
+            "sampling_scheduler_sha256":self._identity["sampling_scheduler_sha256"]} if rgba else {})
+        return _atomic_torch_save({"schema":RGBA_TASK_SCHEMA if rgba else TASK_SCHEMA,"stage":STAGE,
+            **alpha_fields,
             "ancestor_sha256":self.pretrained_source_sha256,
             "curriculum_sha256":self.curriculum.digest,
             "qualified_corpus_sha256":self.dataset_manifest_sha256,
@@ -290,7 +301,11 @@ def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum
         or _file_sha(path)!=expected_sha256):
         raise ValueError("NATIVE_A_TASK_FILE")
     d=torch.load(path,map_location="cpu",weights_only=True)
-    if (d.get("schema")!=TASK_SCHEMA or d.get("stage")!=STAGE
+    rgba=model.alpha_head is not None
+    if (d.get("schema")!=(RGBA_TASK_SCHEMA if rgba else TASK_SCHEMA) or d.get("stage")!=STAGE
+        or (rgba and (d.get("alpha_policy")!=NATIVE_ALPHA_POLICY
+            or not _sha(d.get("sampling_scheduler_sha256"))
+            or d["sampling_scheduler_sha256"]!=getattr(model,"_verified_native_sampling_scheduler_sha256",None)))
         or not _sha(getattr(model,"_verified_native_stage_a_ancestor_sha256",None))
         or d.get("ancestor_sha256")!=model._verified_native_stage_a_ancestor_sha256
         or d.get("curriculum_sha256")!=expected_curriculum_sha256
@@ -305,6 +320,8 @@ def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum
         raise ValueError("NATIVE_A_TASK_IDENTITY")
     _load_task_tensors(model,d["tensors"])
     model.eval()
+    model._verified_native_stage_a_task_sha256=expected_sha256
+    model._verified_native_alpha_policy=NATIVE_ALPHA_POLICY if rgba else None
     return {"stage":STAGE,"task_sha256":expected_sha256,"trained_steps":d["trained_steps"],
-            "product_release_qualified":False}
+            "product_release_qualified":False,**({"alpha_policy":NATIVE_ALPHA_POLICY} if rgba else {})}
 

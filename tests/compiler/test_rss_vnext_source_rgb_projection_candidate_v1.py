@@ -101,3 +101,31 @@ def test_missing_real_alpha_is_not_silently_promoted_to_rgb_surface_support():
         build_raw_source_rgb_image_plane_candidates_v1(
             source=changed, mesh=mesh,
         )
+
+
+def test_single_observation_projection_and_uv_do_not_fabricate_second_view():
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import RSSvNextUncalibratedSingleImageSourceV1
+    from compiler.rss_vnext.workers.rss_vnext_raw_mesh_admission_v1 import SingleObservationStaticPolicyV1
+    from compiler.rss_vnext.workers.rss_vnext_source_rgb_projection_candidate_v1 import build_single_observation_rgb_candidates_v1
+    from compiler.rss_vnext.workers.rss_vnext_uv_texture_atlas_v1 import (
+        compile_rss_vnext_uv_texture_atlas_v1,reopen_rss_vnext_uv_texture_atlas_v1,
+    )
+    paired,scene,receipt=_triangle_source_and_scene()
+    mesh,_,_=admit_raw_two_view_mesh_v1(source=paired,scene=scene,receipt=receipt,scene_digest="c"*64)
+    assert mesh is not None
+    source=RSSvNextUncalibratedSingleImageSourceV1(paired.original_files[0],"a"*64,"FRONT")
+    xyz=np.asarray([v.P for v in mesh.vertices],dtype=np.float64)
+    index={v.canonical_mesh_vertex_id:i for i,v in enumerate(mesh.vertices)}
+    faces=np.asarray([[index[v] for v in row] for row in mesh.faces],dtype=np.int64)
+    policy=SingleObservationStaticPolicyV1((0,180),384,1000000)
+    raw,manifest=build_single_observation_rgb_candidates_v1(
+        source=source,mesh=mesh,observation_xyz=xyz,faces=faces,policy=policy)
+    assert manifest["original_observation_count"]==1
+    arrays,_=decode_raw_source_rgb_image_plane_candidates_v1(raw)
+    assert manifest["sample_count"]>0 and set(arrays["view_index_u8"])=={0}
+    atlas,meta=compile_rss_vnext_uv_texture_atlas_v1(mesh=mesh,source_rgb_candidates=raw)
+    reopened,_=reopen_rss_vnext_uv_texture_atlas_v1(atlas)
+    assert meta["source_view_count"]==1 and meta["source_view_color_texel_counts"][1]==0
+    assert not reopened["texture_source_sample_mask_u8"][1].any()
+    assert not reopened["texture_rgba_u8"][1].any()
+    assert meta["source_3d_surface_ownership_verified"] is False

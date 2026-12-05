@@ -19,6 +19,8 @@ from torch import Tensor
 
 from .factory_reference_layer_bank_v1 import (
     ACTOR_FIELDS, LEVEL_FIELDS, digest_json, verify_factory_layer_row_v1,
+    is_native_face_policy_v1, actor_truth_digest, semantic_policy_digest,
+    SCHEMA as FACTORY_LAYER_SCHEMA,
 )
 from .realsas_stageab_source_court_v2 import (
     AUTHORITY, source_tensor_bytes_sha256_v2,
@@ -298,6 +300,35 @@ def native_bank_digest(rows):
         {k: v for k, v in row.items() if k != "factory_layer_bank_sha256"} for row in rows]))
 
 
+WITHHELD_NATIVE_FACE_LEVEL = "WITHHELD_NATIVE_FACE_LEVEL"
+
+
+def _verify_withheld_native_stage_b_member_v1(member, *, level, keys, requested_row):
+    """A bank slot without an admitted render. It must not carry fake targets."""
+    policy = member.get("factory_semantic_policy")
+    if (not is_native_face_policy_v1(policy)
+        or member.get("factory_render_contract_schema") != FACTORY_LAYER_SCHEMA
+        or member.get("schema") != SCHEMA or member.get("stage") != STAGE
+        or member.get("semantic_policy_sha256") != semantic_policy_digest(policy)
+        or member.get("factory_actor_truth_sha256") != actor_truth_digest(member)
+        or member.get("admission_status") != WITHHELD_NATIVE_FACE_LEVEL
+        or member.get("semantic_level") != level
+        or tuple(member.get("factory_layer_bank_member_keys", ())) != tuple(keys)
+        or member.get("split") != requested_row.get("split")
+        or member.get("source_geometry_inventory_independently_reviewed") is not True
+        or member.get("source_native_face_membership_independently_reviewed") is not True
+        or member.get("factory_native_face_selection", {}).get("level_valid", [])[level]
+        or member.get("source_missing_geometry_synthesized_as_truth") is not False
+        or member.get("generated_model_prediction_as_teacher") is not False
+        or member.get("factory_full_valid_rgb_normal_alpha") is not False
+        or member.get("source_3d_renders_independently_audited") is True
+        or member.get("source_render_qualification_key") is not None
+        or any(k in member for k in NATIVE_LEVEL_FIELDS)
+        or any(not _sha(member.get(k)) or member.get(k) != requested_row.get(k)
+               for k in NATIVE_SHARED_FIELDS)):
+        raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_AUTHORITY_DRIFT")
+
+
 def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canonical_rgb, rgb,
                                    normal_encoded_rgb, alpha, valid, target_cameras):
     """Bind real native source render bytes before using a teacher.
@@ -322,9 +353,16 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
     keys = row.get("factory_layer_bank_member_keys")
     if not isinstance(keys, (list, tuple)) or len(keys) != 3 or len(set(keys)) != 3 or key not in keys:
         raise ValueError("NATIVE_STAGE_B_BANK_MEMBERS")
+    if row.get("admission_status") == WITHHELD_NATIVE_FACE_LEVEL:
+        raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_NOT_TRAINABLE")
     members = [registry.get(k, {}) for k in keys]
     for i, (member_key, member) in enumerate(zip(keys, members)):
+        if member.get("admission_status") == WITHHELD_NATIVE_FACE_LEVEL:
+            _verify_withheld_native_stage_b_member_v1(
+                member,level=i,keys=keys,requested_row=row)
+            continue
         verify_factory_layer_row_v1(member)
+        native_face_policy = is_native_face_policy_v1(member.get("factory_semantic_policy"))
         if (member.get("schema") != SCHEMA or member.get("stage") != STAGE
             or member.get("admission_status") != AUTHORITY or member.get("semantic_level") != i
             or member.get("source_render_qualification_key") != member_key
@@ -341,8 +379,9 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             or tuple(member.get("view_order", ())) != VIEWS
             or member.get("source_3d_renders_independently_audited") is not True
             or member.get("factory_full_valid_rgb_normal_alpha") is not True
-            or member.get("factory_source_face_roles_complete") is not True
-            or "UNKNOWN" in member["factory_role_presence"].values()
+            or (not native_face_policy and (
+                member.get("factory_source_face_roles_complete") is not True
+                or "UNKNOWN" in member["factory_role_presence"].values()))
             or member["factory_role_presence"] != row["factory_role_presence"]
             or any(not _sha(member.get(k)) for k in NATIVE_SHARED_FIELDS + NATIVE_LEVEL_FIELDS)
             or any(member.get(k) != row.get(k) for k in NATIVE_SHARED_FIELDS)):

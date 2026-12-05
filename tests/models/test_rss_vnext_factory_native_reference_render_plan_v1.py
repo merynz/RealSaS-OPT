@@ -1,0 +1,56 @@
+import copy
+import numpy as np
+import pytest
+from tools.truth_foundry.native_reference_render_plan_v1 import (
+    VIEWS,build_reference_render_plan_v1,verify_reference_render_plan_v1,reference_soup_inputs_v1,
+)
+
+
+def fixture():
+    arrays=dict(reference_vertices_source_world=np.arange(27,dtype=np.float64).reshape(9,3),
+        faces=np.arange(9,dtype=np.int64).reshape(3,3),
+        face_owner_privileged=np.array([0,1,0]),face_material_privileged=np.array([1,0,2]),
+        triangle_uv=np.zeros((3,3,2)),triangle_uv_valid=np.ones(3,dtype=bool))
+    cameras=[dict(view=v,origin=[0.,0.,10.],right=[1.,0.,0.],up=[0.,1.,0.],
+                  forward=[0.,0.,-1.],ortho_width=1.125,ortho_height=2.,clip_start=.1,clip_end=20.)
+             for v in VIEWS]
+    return dict(arrays=arrays,max_level=[2,0,1],level_reviewed=[True]*3,cameras=cameras,
+        resolution=512,source_asset_sha256="a"*64,reference_program_sha256="b"*64,
+        appearance_policy_sha256="c"*64,renderer_sha256="d"*64)
+
+
+def test_reference_render_plan_preserves_face_addresses_and_common_pose():
+    kw=fixture(); plan=build_reference_render_plan_v1(**kw)
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    assert [j["selected_faces"] for j in plan["jobs"]]==[[0,1,2],[0,2],[0]]
+    assert len(set(j["base_sha256"] for j in plan["jobs"]))==1
+    payload,ids=reference_soup_inputs_v1(plan,kw["arrays"],1)
+    assert ids==(0,2)
+    np.testing.assert_array_equal(payload["faces"],kw["arrays"]["faces"])
+    np.testing.assert_array_equal(payload["face_material_privileged"],kw["arrays"]["face_material_privileged"])
+    payload["faces"][0,0]=5
+    assert kw["arrays"]["faces"][0,0]==0
+    assert not plan["teacher_admission"]
+
+
+def test_reference_render_plan_drift_and_withheld_slot():
+    kw=fixture();kw["max_level"]=[2,-1,1]
+    plan=build_reference_render_plan_v1(**kw)
+    assert plan["jobs"][1]==dict(level=1,status="WITHHELD_NATIVE_FACE_LEVEL")
+    with pytest.raises(ValueError,match="LEVEL_WITHHELD"):
+        reference_soup_inputs_v1(plan,kw["arrays"],1)
+    bad=copy.deepcopy(plan);bad["base"]["cameras"][0]["origin"][0]+=1
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    kw["arrays"]["reference_vertices_source_world"][0,0]+=1
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(plan,kw["arrays"])
+
+
+def test_reference_render_plan_rejects_camera_order_and_aspect():
+    kw=fixture();kw["cameras"].reverse()
+    with pytest.raises(ValueError,match="CAMERA_ORDER"):
+        build_reference_render_plan_v1(**kw)
+    kw=fixture();kw["cameras"][0]["ortho_width"]=2.
+    with pytest.raises(ValueError,match="CAMERA_FRUSTUM"):
+        build_reference_render_plan_v1(**kw)

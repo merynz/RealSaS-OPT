@@ -213,38 +213,27 @@ class HumanoidAuxiliarySemanticFieldV1(nn.Module):
             )
         # Soft labels, including UNKNOWN in the normalizer. No teacher,
         # argmax classification, or category-specific instance count.
-        probability=logits[0].softmax(dim=-1).index_select(1,categories)
         embedding=self.label_embedding.index_select(0,categories)
         if vertex_mass is not None:
             from .surface_conditioning_measure_v1 import normalized_measure_v1
+            from .material_component_bank_v1 import component_area_pool_v1
             measure=normalized_measure_v1(vertex_mass,batch=1,keys=vertex_h.shape[1],device=vertex_h.device)[0]
-        else:
-            measure=vertex_h.new_ones(vertex_h.shape[1])
+            pooled,local_mass,components=component_area_pool_v1(
+                vertex_h[0],logits[0],measure,vertex_component_ids,categories)
+            tokens=self.token_map(pooled+embedding[None])*local_mass[...,None]
+            return (tokens.flatten(0,1)[None],
+                components.repeat_interleave(categories.numel()),categories.repeat(components.numel()))
+        # Preserve legacy token-count arithmetic for archived policies.
+        probability=logits[0].softmax(dim=-1).index_select(1,categories)
         tokens=[]
         for component in components:
             index=torch.where(vertex_component_ids==component)[0]
             local_h=vertex_h[0].index_select(0,index)
             local_p=probability.index_select(0,index)
-            if vertex_mass is not None:
-                with torch.autocast(device_type=vertex_h.device.type,enabled=False):
-                    dtype=torch.float64 if vertex_h.dtype==torch.float64 else torch.float32
-                    local_measure=measure.index_select(0,index).to(dtype)
-                    local_p=logits[0,index].to(dtype).softmax(-1).index_select(1,categories)
-                    # Renormalize inside each component before multiplying:
-                    # local conditioning must not erase tiny accessories.
-                    local_measure=local_measure/local_measure.sum().clamp_min(torch.finfo(dtype).tiny)
-                    local_p=local_p*local_measure[:,None]
-                    total=local_p.sum(dim=0)
-                    pooled=((local_p.T@local_h.to(dtype))/
-                            total.clamp_min(torch.finfo(dtype).tiny)[:,None]).to(vertex_h.dtype)
-                    local_mass=total.to(vertex_h.dtype)
-            else:
-                total=local_p.sum(dim=0)
-                pooled=(local_p.T@local_h)/total.clamp_min(1.e-8)[:,None]
-                local_mass=total/len(index)
-            tokens.append(
-                self.token_map(pooled+embedding)*local_mass[:,None]
-            )
+            total=local_p.sum(dim=0)
+            pooled=(local_p.T@local_h)/total.clamp_min(1.e-8)[:,None]
+            local_mass=total/len(index)
+            tokens.append(self.token_map(pooled+embedding)*local_mass[:,None])
         return (
             torch.cat(tokens,dim=0)[None],
             components.repeat_interleave(categories.numel()),

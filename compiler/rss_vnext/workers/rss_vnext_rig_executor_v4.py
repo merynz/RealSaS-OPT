@@ -87,6 +87,7 @@ def execute_rss_vnext_rig_capability_v4(
     request: dict[str, Any], *,
     read_object: Callable[[dict[str, Any]], bytes],
     put_bytes: Callable[[bytes], dict[str, Any]],
+    final_record_consumer=None,
 ) -> dict[str, Any]:
     meta = request.get("capability_metadata")
     if (
@@ -95,12 +96,19 @@ def execute_rss_vnext_rig_capability_v4(
         or type(meta) is not dict
         or meta.get("executor_contract") != EXECUTOR_CONTRACT
         or meta.get("required_models") not in (None, [])
-        or request.get("model_releases")
     ):
         raise RuntimeError("RSS_VNEXT_RIG_V4_ROLE_OR_MODEL_CONTRACT")
     refs = request.get("input_artifacts") or ()
     if type(refs) not in (list, tuple) or any(type(r) is not dict for r in refs):
         raise RuntimeError("RSS_VNEXT_RIG_V4_PARENT_LIST_INVALID")
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import SINGLE_ARTIFACT_TYPE
+    if any(isinstance(r,dict) and r.get("artifact_type")==SINGLE_ARTIFACT_TYPE
+            for r in request.get("input_artifacts",())):
+        from .rss_vnext_final_record_mechanics_v1 import execute_single_reference_rig_v1
+        return execute_single_reference_rig_v1(request,read_object=read_object,put_bytes=put_bytes,
+            consumer=final_record_consumer)
+    if request.get("model_releases") or final_record_consumer is not None:
+        raise RuntimeError("RSS_VNEXT_RIG_V4_ROLE_OR_MODEL_CONTRACT")
     sources = [r for r in refs if r.get("artifact_type") == RAW_SOURCE]
     if not sources:
         legacy = {

@@ -15,10 +15,12 @@ MATERIAL_OPACITY_POLICY = "MATERIAL_ADDRESSED_SURFACE_OPACITY_V1"
 MAX_QUERIES = 1_048_576
 CHUNK = 8192
 LEVELS = (16, 8, 4, 2)
+# Derived from the smallest supported per-face lattice, not a mesh cap.
+MAX_LATTICE_FACES = MAX_QUERIES // ((min(LEVELS)+1)*(min(LEVELS)+2)//2)
 
 
 def lattice_subdivision_v1(face_count: int) -> int:
-    if type(face_count) is not int or not 1 <= face_count <= 65536:
+    if type(face_count) is not int or not 1 <= face_count <= MAX_LATTICE_FACES:
         raise ValueError("RSS_APPEARANCE_FACE_BUDGET")
     for n in LEVELS:
         if face_count * ((n+1)*(n+2)//2) <= MAX_QUERIES:

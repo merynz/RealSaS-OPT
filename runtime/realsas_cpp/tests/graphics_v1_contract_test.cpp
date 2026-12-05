@@ -18,6 +18,20 @@ std::vector<std::uint8_t> fixture(){
     return b;
 }
 
+std::vector<std::uint8_t> depth_fixture(std::uint32_t n,bool explicit_edge=false){
+    std::vector<std::uint8_t> b{'R','S','G','F','X','0','0','1'};
+    u32(b,1);u32(b,n);u32(b,n);u32(b,8);u32(b,0);
+    text(b,"mesh-hash");text(b,"compiled-graphics");text(b,"runtime-graphics");
+    for(std::uint32_t i=0;i<n;++i)u32(b,i);
+    for(std::uint32_t i=0;i<n;++i){text(b,"f"+std::to_string(i));u32(b,0);}
+    for(std::uint32_t v=0;v<8;++v){
+        u32(b,v);u32(b,n);for(std::uint32_t i=0;i<n;++i)u32(b,i);
+        u32(b,n);for(std::uint32_t i=0;i<n;++i)u32(b,i);
+        u32(b,explicit_edge?1:0);if(explicit_edge){u32(b,0);u32(b,1);}
+    }
+    return b;
+}
+
 template<class F>
 void require_error(F&& f,const std::string& expected){
     try{f();}
@@ -70,6 +84,23 @@ int main(){
             pair_faces,pair_depths,std::vector<Edge>{{0,1},{1,0}},1e-12);
     },"GRAPHICS_V2_LOCAL_EDGE_CONTRADICTION");
 
+    // One fragment per face is a legal conservative partition when learned
+    // relation evidence abstains. Keep all high addresses without N^2 zeros.
+    const auto depth=realsas::graphics_v1::parse(depth_fixture(72781));
+    assert(depth.fragment_ids.size()==72781&&depth.views.size()==8);
+    for(const auto& v:depth.views)assert(v.precedes.empty());
+    assert(realsas::graphics_v1::face_visible(depth,7,72780));
+    assert(!realsas::graphics_v1::explicit_precedence(depth,7,0,72780));
+    assert(realsas::graphics_v1::compare_layers(depth,7,0,2.,72780,1.,1e-12)>0);
+    const auto high_order=realsas::graphics_v1::order_pixel_layers(
+        depth,7,{0,72780},{2.,1.},1e-12);
+    assert(high_order==std::vector<std::size_t>({1,0}));
+    require_error([&]{(void)realsas::graphics_v1::parse(depth_fixture(4097,true));},
+                  "GRAPHICS_V1_EXPLICIT_ORDER_RESOURCE_BUDGET");
+    // Smaller explicit legacy graphs still allocate actual precedence.
+    const auto ordered=realsas::graphics_v1::parse(depth_fixture(3,true));
+    assert(realsas::graphics_v1::explicit_precedence(ordered,0,0,1));
+    std::cout<<"GRAPHICS_V1_LARGE_DEPTH_ONLY_ADDRESS_PASS\n";
     std::cout<<"GRAPHICS_V1_NATIVE_CONSUMPTION_PASS\n";
     std::cout<<"GRAPHICS_V2_RAY_LOCAL_CONSUMPTION_PASS\n";
 }

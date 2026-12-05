@@ -171,6 +171,11 @@ def run_two_view_to_compiler_proposal_v1(
         product_mode=product_mode,
     )
     bundle = getattr(model, "_pinned_neural_bundle", None)
+    if model.cfg.tessa_surface_requirement=="REQUIRE_EXPLICIT_MATERIAL":
+        # Legacy calibrated evidence IR still serializes token/seed
+        # topology, not material incidence+FSQ proofs. Do not silently
+        # downgrade a selected material checkpoint to an older ABI.
+        raise RuntimeError("MATERIAL_CALIBRATED_EXPORT_MIGRATION_REQUIRED")
     if (
         model.cfg.tessa_surface_requirement == "REQUIRE_SIGNED_IRIS_SURFACE"
         and flexicubes_extractor is None

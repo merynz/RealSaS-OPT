@@ -226,6 +226,7 @@ def decode_axis_v6_events(
     carrier_geometry_hash: str,
     model_provenance: str,
     codec_binding: AXISV6CodecBinding,
+    canonical_adapter=None,
 ) -> tuple[RigProgramProposalIR, SkinCodeProposalIR]:
     validate_axis_v6_product_event_stream(
         events, config=config, codec_binding=codec_binding,
@@ -236,6 +237,19 @@ def decode_axis_v6_events(
     scale = float(normalization_scale)
     if not math.isfinite(scale) or scale <= 0.0:
         raise ValueError("AXIS_V6_NORMALIZATION_SCALE_INVALID")
+    canonical_metadata = {}
+    if canonical_adapter is not None:
+        from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1
+        if (not isinstance(canonical_adapter, CanonicalGridAdapterV1)
+                or center != tuple(canonical_adapter.center.tolist())
+                or not math.isclose(scale, 1. / canonical_adapter.factor, rel_tol=1e-12, abs_tol=0.)
+                or config.coord_min < -1. or config.coord_max > 1.):
+            raise ValueError("AXIS_V6_CANONICAL_ADAPTER_BINDING")
+        canonical_metadata = {
+            "coordinate_space": "ANATOMICAL_REFERENCE_V1",
+            "canonical_grid_adapter_sha256": canonical_adapter.sha256(),
+            "anchor_coordinate_policy": "HOST_LOCAL_VECTOR_SCALE_ONLY",
+        }
     if codec_binding.tokens_per_joint < 1 or codec_binding.codebook_size < 2:
         raise ValueError("AXIS_V6_CODEC_BINDING_INVALID")
 
@@ -420,6 +434,7 @@ def decode_axis_v6_events(
             "variable_arity_control_targets": True,
             "variable_arity_constraint_relations": True,
             "skin_codes_generated_in_same_causal_run": True,
+            **canonical_metadata,
         },
     ))
 

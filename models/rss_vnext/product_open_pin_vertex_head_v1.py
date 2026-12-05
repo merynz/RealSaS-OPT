@@ -118,34 +118,67 @@ class OpenPinVertexHeadV1(nn.Module):
         axis_hidden: Tensor, axis_sequence: AXISSequenceV6,
     )->OpenPinVertexNeuralOutputV1:
         mesh.validate()
-        indices,parents,_ = (
-            RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(
-                axis_sequence
-            )
-        )
-        v=int(mesh.rest_vertices_iris.shape[1])
-        if (
-            v>self.max_vertices or len(indices)>self.max_anchors
-            or v*len(indices)>2_097_152
-            or axis_hidden.ndim!=3
-            or axis_hidden.shape[:2]!=axis_sequence.kind_ids.shape
-            or mesh.local_features.shape!=(1,v,self.vertex[1].in_features-7)
-            or axis_hidden.shape[-1]*2+3!=self.anchor[1].in_features
-            or any(x.device!=mesh.rest_vertices_iris.device for x in
-                   (axis_hidden,axis_sequence.kind_ids))
-            or not bool(torch.isfinite(axis_hidden).all())
-        ):
-            raise ValueError("RSS_VNEXT_PIN_VERTEX_HEAD_ADDRESS_INVALID")
-        boundary=open_hem_boundary_mask_v1(mesh)
-        position=mesh.rest_vertices_iris
-        normal=mesh.normals
         features=mesh.mechanics_local_features
         if features is None:
             features=mesh.local_features
         if features.shape!=mesh.local_features.shape:
             raise ValueError("RSS_VNEXT_PIN_VERTEX_MECHANICS_H_ABI")
+        return self._score_indexed(xyz=mesh.rest_vertices_iris,features=features,
+            normals=mesh.normals,boundary=open_hem_boundary_mask_v1(mesh),
+            face_components=mesh.face_component_ids,vertex_components=mesh.vertex_component_ids,
+            topology_digest=mesh_topology_digest_v1(mesh),
+            axis_hidden=axis_hidden,axis_sequence=axis_sequence)
+
+    def forward_indexed(self,*,xyz,features,normals,faces,vertex_components,
+                        topology_digest,axis_hidden,axis_sequence):
+        """V8 shares the existing parameters, but has no M* token/address dependency."""
+        from .native_layer_open_boundary_v1 import exact_open_boundary_edges_v1
+        v=xyz.shape[1]
+        if (faces.ndim!=2 or faces.shape[-1]!=3 or faces.dtype!=torch.long
+                or faces.device!=xyz.device or not len(faces)
+                or bool(((faces<0)|(faces>=v)).any())
+                or vertex_components.shape!=(v,) or vertex_components.dtype!=torch.long
+                or vertex_components.device!=xyz.device):
+            raise ValueError("MATERIAL_PIN_INDEX_DOMAIN")
+        anchors,_,_=RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(axis_sequence)
+        if (v>self.max_vertices or len(faces)*3>1572864
+                or len(anchors)>self.max_anchors or v*len(anchors)>2097152):
+            raise ValueError("MATERIAL_PIN_INDEX_BUDGET_HOLD")
+        fc=vertex_components[faces[:,0]]
+        if not bool((vertex_components[faces]==fc[:,None]).all()):
+            raise ValueError("MATERIAL_PIN_COMPONENT_DOMAIN")
+        edges=exact_open_boundary_edges_v1(faces)
+        boundary=torch.zeros(v,dtype=torch.bool,device=xyz.device)
+        boundary[edges.flatten()]=True
+        return self._score_indexed(xyz=xyz,features=features,normals=normals,
+            boundary=boundary,face_components=fc,vertex_components=vertex_components,
+            topology_digest=topology_digest,axis_hidden=axis_hidden,axis_sequence=axis_sequence)
+
+    def _score_indexed(self,*,xyz,features,normals,boundary,face_components,
+                       vertex_components,topology_digest,axis_hidden,axis_sequence):
+        indices,parents,_ = (
+            RSSvNextSocketFaceCorrespondenceHeadV1._socket_anchor_positions(
+                axis_sequence
+            )
+        )
+        v=int(xyz.shape[1])
+        if (
+            v>self.max_vertices or len(indices)>self.max_anchors
+            or v*len(indices)>2_097_152
+            or axis_hidden.ndim!=3
+            or axis_hidden.shape[:2]!=axis_sequence.kind_ids.shape
+            or features.shape!=(1,v,self.vertex[1].in_features-7)
+            or xyz.shape!=(1,v,3) or normals.shape!=xyz.shape
+            or boundary.shape!=(v,) or boundary.dtype!=torch.bool
+            or vertex_components.shape!=(v,)
+            or axis_hidden.shape[-1]*2+3!=self.anchor[1].in_features
+            or any(x.device!=xyz.device for x in
+                   (features,normals,boundary,axis_hidden,axis_sequence.kind_ids))
+            or not all(bool(torch.isfinite(x).all()) for x in (axis_hidden,features,xyz,normals))
+        ):
+            raise ValueError("RSS_VNEXT_PIN_VERTEX_HEAD_ADDRESS_INVALID")
         state=self.vertex(torch.cat(
-            (features,position,normal,boundary[None,:,None].float()),dim=-1
+            (features,xyz,normals,boundary[None,:,None].to(features)),dim=-1
         ))[0]
         if indices:
             anchor=axis_hidden[0,list(indices)]
@@ -161,9 +194,9 @@ class OpenPinVertexHeadV1(nn.Module):
         return OpenPinVertexNeuralOutputV1(
             anchor_event_indices=indices,pin_logits=logits,
             open_boundary_mask=boundary,
-            face_component_ids=mesh.face_component_ids,
-            vertex_component_ids=mesh.vertex_component_ids,
-            mesh_topology_digest=mesh_topology_digest_v1(mesh),
+            face_component_ids=face_components,
+            vertex_component_ids=vertex_components,
+            mesh_topology_digest=topology_digest,
             axis_sequence_digest=axis_sequence_digest_v1(axis_sequence),
         )
 

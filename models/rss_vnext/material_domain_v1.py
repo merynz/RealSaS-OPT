@@ -47,6 +47,16 @@ def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
     return total/count.clamp_min(1)[None,:,None]
 
 
+@dataclass(frozen=True)
+class MaterialRecordMechanicsViewV1:
+    """Native teacher-forced serialization view, not free-running topology."""
+    xyz: Tensor
+    surface_h: Tensor
+    articulation_h: Tensor
+    surface_memory: Tensor
+    incidence_embedding: Tensor
+
+
 class _SetExchange(nn.Module):
     """Fixed-size global relay, not VxV attention or fixed vertex slots.
 
@@ -198,7 +208,7 @@ def directed_face_loss_v1(embedding,triangles,target,*,chunk=8192):
 
 class MaterialJointFlowV1(nn.Module):
     """Joint rectified flow in two exchangeable, variable-cardinality sets."""
-    def __init__(self,*,width,latent,heads,slots,layers,vertex_cap,joint_cap):
+    def __init__(self,*,width,latent,heads,slots,layers,vertex_cap,joint_cap,plane_channels):
         super().__init__()
         self.vertex_cap=vertex_cap
         self.joint_cap=joint_cap
@@ -211,6 +221,11 @@ class MaterialJointFlowV1(nn.Module):
         # pooled count condition sensitive to feature/location association.
         self.condition_address=nn.Sequential(nn.Linear(width+3,width),nn.SiLU(),
                                              nn.Linear(width,width))
+        # Read every addressed cell of the SAME IRIS carrier in addition
+        # to sparse H samples. No fabricated missing-axis XYZ, no new scene.
+        self.condition_plane_channels=plane_channels
+        self.condition_plane=nn.Linear(plane_channels+5,width)
+        self.condition_bank_type=nn.Parameter(torch.zeros(2,width))
         self.s_image=nn.MultiheadAttention(width,heads,batch_first=True)
         self.a_image=nn.MultiheadAttention(width,heads,batch_first=True)
         self.blocks=nn.ModuleList(_SetExchange(width,heads,slots) for _ in range(layers))
@@ -218,7 +233,7 @@ class MaterialJointFlowV1(nn.Module):
         self.a_out=nn.Linear(width,latent)
         self.count=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.GELU(),nn.Linear(width,2))
 
-    def _condition_memory(self,condition:Tensor,query_xyz:Tensor)->Tensor:
+    def _condition_memory(self,condition:Tensor,query_xyz:Tensor,scene_triplanes:Tensor)->Tensor:
         if (not isinstance(condition,Tensor) or not isinstance(query_xyz,Tensor)
             or condition.ndim!=3 or condition.shape[0]!=1 or not condition.shape[1]
             or condition.shape[-1]!=self.s_in.out_features
@@ -233,10 +248,25 @@ class MaterialJointFlowV1(nn.Module):
         # The canonical coordinate tensor stays exact in the receipt; only
         # this feature projection uses the carrier's neural arithmetic dtype.
         position=query_xyz.detach().to(dtype=condition.dtype)
-        return condition+self.condition_address(torch.cat((condition,position),dim=-1))
+        if (not isinstance(scene_triplanes,Tensor) or scene_triplanes.ndim!=5
+            or scene_triplanes.shape[:3]!=(1,3,self.condition_plane_channels)
+            or min(scene_triplanes.shape[-2:])<1 or max(scene_triplanes.shape[-2:])>128
+            or scene_triplanes.device!=condition.device or not scene_triplanes.is_floating_point()
+            or not bool(torch.isfinite(scene_triplanes).all())):
+            raise ValueError("MATERIAL_FLOW_CONDITION_PLANE_DOMAIN")
+        from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
+        # Existing coordinate convention: exact cell centers in TESSA
+        # units plus plane one-hot. Use FP32 addresses even in BF16.
+        carrier=scene_triplanes.to(torch.float64 if scene_triplanes.dtype==torch.float64 else torch.float32)
+        tokens=triplane_addressed_scene_tokens_v1(carrier)
+        plane=self.condition_plane(tokens.to(condition.dtype))+self.condition_bank_type[1].to(condition.dtype)
+        local=condition+self.condition_address(torch.cat((condition,position),dim=-1))
+        local=local+self.condition_bank_type[0].to(condition.dtype)
+        return torch.cat((local,plane),dim=1)
 
-    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor,*,query_xyz:Tensor)->MaterialLatentsV1:
-        return self._velocity(z,t,self._condition_memory(condition,query_xyz))
+    def velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor,*,query_xyz:Tensor,
+                 scene_triplanes:Tensor)->MaterialLatentsV1:
+        return self._velocity(z,t,self._condition_memory(condition,query_xyz,scene_triplanes))
 
     def _velocity(self,z:MaterialLatentsV1,t:Tensor,condition:Tensor)->MaterialLatentsV1:
         s,a=z.surface,z.articulation
@@ -256,8 +286,9 @@ class MaterialJointFlowV1(nn.Module):
             s,a=block(s,a)
         return MaterialLatentsV1(self.s_out(s),self.a_out(a))
 
-    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,query_xyz:Tensor,generator=None):
-        condition=self._condition_memory(condition,query_xyz)
+    def loss(self,clean:MaterialLatentsV1,condition:Tensor,*,query_xyz:Tensor,
+             scene_triplanes:Tensor,generator=None):
+        condition=self._condition_memory(condition,query_xyz,scene_triplanes)
         s,a=clean.surface.detach(),clean.articulation.detach()
         e=torch.randn(s.shape,device=s.device,dtype=s.dtype,generator=generator)
         f=torch.randn(a.shape,device=a.device,dtype=a.dtype,generator=generator)
@@ -271,8 +302,9 @@ class MaterialJointFlowV1(nn.Module):
         return dict(loss=ls+la+lc,surface_flow=ls,articulation_flow=la,count=lc)
 
     @torch.no_grad()
-    def generate(self,condition:Tensor,*,query_xyz:Tensor,steps:int,vertex_count=None,joint_count=None,generator=None):
-        condition=self._condition_memory(condition,query_xyz)
+    def generate(self,condition:Tensor,*,query_xyz:Tensor,scene_triplanes:Tensor,
+                 steps:int,vertex_count=None,joint_count=None,generator=None):
+        condition=self._condition_memory(condition,query_xyz,scene_triplanes)
         if type(steps) is not int or not 1<=steps<=256:
             raise ValueError("MATERIAL_FLOW_STEPS")
         predicted=self.count(condition.mean(1))[0].float()
@@ -298,7 +330,8 @@ class MaterialJointFlowV1(nn.Module):
 class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
-                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap):
+                 axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
+                 record_policy=None,record_code_width=None,record_image_width=None):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -333,13 +366,331 @@ class MaterialDomainV1(nn.Module):
         self.axis_relay=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_pool=nn.MultiheadAttention(width,heads,batch_first=True)
         self.axis_projection=nn.Linear(width,axis_width)
-        self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
-            slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap)
+        # Explicit development configuration only. No active unified-model
+        # checkpoint or production dispatch selects records before migration.
+        if (record_policy is None)!=(record_code_width is None):
+            raise ValueError("MATERIAL_RECORD_EXPLICIT_TRIAL_CONFIG")
+        self.record_codec=None
+        self.record_pointer=None
+        self.record_coupler=None
+        self.record_pose_bridge=None
+        self.record_edit_policy=None
+        self.record_bind_relation=None
+        self.record_slr=None
+        self.record_control_relation=None
+        if record_policy is not None:
+            if record_policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+                from .material_bind_relation_v1 import MaterialBindRelationHeadV1
+                self.record_bind_relation=MaterialBindRelationHeadV1(width)
+                from .material_slr_v1 import MaterialSLRHeadV1
+                self.record_slr=MaterialSLRHeadV1(width)
+                from .material_control_relation_v1 import MaterialControlRelationHeadV1
+                self.record_control_relation=MaterialControlRelationHeadV1(axis_width)
+            from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
+            self.record_codec=MaterialRecordCodecV1(width=width,code_width=record_code_width,
+                                                   heads=heads,policy=record_policy)
+            self.record_pointer=MaterialOrientedPointerV1(width)
+            from .material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
+            self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
+            from .material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
+            self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads)
+            from .material_record_edit_policy_v1 import MaterialEditPolicyV1
+            self.record_edit_policy=MaterialEditPolicyV1(width,heads)
+            from .material_record_flow_v1 import MaterialRecordFlowV1
+            self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
+                articulation_width=self.latent,heads=heads,layers=layers,policy=record_policy,
+                record_cap=vertex_cap,joint_cap=joint_cap)
+            from .material_record_condition_v1 import MaterialRecordConditionerV1
+            self.flow.conditioner=MaterialRecordConditionerV1(width=width,
+                image_width=width if record_image_width is None else record_image_width,
+                plane_channels=plane_channels)
+            if record_policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+                from .material_observation_anatomical_frame_v1 import ObservationAnatomicalFrameHeadV1
+                self.flow.observation_frame=ObservationAnatomicalFrameHeadV1(width)
+        else:
+            self.flow=MaterialJointFlowV1(width=width,latent=self.latent,heads=heads,
+                slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
+                plane_channels=plane_channels)
+
+    def record_flow_memory_v1(self,state,proposal,*,return_frame=False,max_tokens=524288):
+        """Same observation-only conditioning owner for training and generation."""
+        from .contracts import RSSvNextSceneState
+        from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
+        from models.iris.vnext.coordinate_contract_v1 import triplane_addressed_scene_tokens_v1
+        if self.record_codec is None or type(proposal) is not MaterialShapeProposalV1:
+            raise ValueError("MATERIAL_RECORD_PROPOSAL_REQUIRED")
+        if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+            or state.observed_rgba.shape[0]!=1 or not state.observed_rgba.shape[1]
+            or proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0])):
+            raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        planes=state.scene_triplanes
+        if (planes.ndim!=5 or planes.shape[:3]!=(1,3,self.flow.conditioner.plane_channels)
+            or min(planes.shape[-2:])<1 or max(planes.shape[-2:])>128
+            or planes.requires_grad or not planes.is_floating_point()
+            or not bool(torch.isfinite(planes).all())):
+            raise ValueError("MATERIAL_RECORD_CONDITION_PLANE_DOMAIN")
+        tokens=triplane_addressed_scene_tokens_v1(planes.to(
+            torch.float64 if planes.dtype==torch.float64 else torch.float32))
+        args=(state.observed_image_tokens,state.local_features,state.query_xyz,tokens,proposal)
+        base=self.flow.conditioner(*args,max_tokens=max_tokens)
+        if self.record_codec.policy.coordinate_space=="SOURCE_BIND_V1":
+            if return_frame:
+                raise ValueError("MATERIAL_LEGACY_NO_ANATOMICAL_FRAME")
+            return base
+        frame,token=self.flow.observation_frame(base)
+        originals=state.observed_image_tokens.shape[1]*state.observed_image_tokens.shape[2]
+        if 2*base.shape[1]-originals+1>max_tokens:
+            raise ValueError("MATERIAL_CANONICAL_DUAL_BANK_BUDGET_HOLD")
+        aligned=self.flow.conditioner(*args,max_tokens=max_tokens,anatomical_frame=frame)
+        # Raw grid and original image tokens survive even a bad frame estimate.
+        memory=torch.cat((base,aligned[:,originals:]+self.flow.observation_frame.aligned_type,token),dim=1)
+        if not bool(torch.isfinite(memory).all()):
+            raise ValueError("MATERIAL_CANONICAL_DUAL_BANK_NONFINITE")
+        return (memory,frame) if return_frame else memory
+
+    @staticmethod
+    def native_record_targets_v1(witness, *, policy, canonical_xyz=None):
+        """Same raw faces; explicit learning coordinate, never a decoder input."""
+        from .material_record_address_v1 import native_material_record_targets_v1
+        if (canonical_xyz is not None) != (policy.coordinate_space == "ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        xyz = witness.vertices if canonical_xyz is None else canonical_xyz
+        if xyz.shape != witness.vertices.shape or xyz.device != witness.vertices.device:
+            raise ValueError("MATERIAL_RECORD_COORDINATE_DOMAIN")
+        return native_material_record_targets_v1(xyz, witness.faces, policy=policy)
 
     def encode_native(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
                       appearance=None)->MaterialLatentsV1:
-        v=witness.vertices.detach()
+        if self.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_LEGACY_CODEC_DISABLED")
+        v,joint_xyz,s,a=self._encode_native_features(witness=witness,skin=skin,
+            joint_xyz=joint_xyz,parents=parents,role_ids=role_ids,frames=frames,dof=dof,
+            appearance=appearance)
+        return MaterialLatentsV1(torch.cat((v[None],self.surface_code(s)),dim=-1),
+                                torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
+
+    def encode_native_records_v1(self,*,witness,canonical=None,canonical_authority=None,**kwargs):
+        """Existing record encoder with explicit, receipt-bound canonical evaluation.
+
+        Canonical mode preserves bind relation in the same latent. Image flow
+        and product dispatch remain held until their coordinate migration.
+        """
+        if self.record_codec is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        policy=self.record_codec.policy
+        if (canonical is not None) != (policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        xyz=None
+        bind_context=None
+        if canonical is not None:
+            from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+            if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None:
+                raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
+            xyz,joints,frames=canonical.admit(witness,kwargs["skin"],**canonical_authority)
+            kwargs=dict(kwargs,joint_xyz=joints,frames=frames)
+            b,bj,br=canonical.bind_evaluation(witness,kwargs["skin"],**canonical_authority)
+            bind_context=self.record_bind_relation.encode_context(xyz,joints,b,bj,br)
+        elif canonical_authority is not None:
+            raise ValueError("MATERIAL_RECORD_FOREIGN_CANONICAL_AUTHORITY")
+        _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,
+                                                    canonical_xyz=xyz,bind_context=bind_context,**kwargs)
+        targets=self.native_record_targets_v1(witness,policy=policy,canonical_xyz=xyz)
+        v=witness.vertices if xyz is None else xyz
+        z=self.record_codec.encode(v.detach(),s[0],targets)
+        return self.record_coupler.encode(self.record_codec,z,joint_xyz,a[0],
+                                          self.articulation_code),targets
+
+    def decode_native_records_v1(self,latent):
+        """Only D,Z enter decoding. Native addresses/counts/faces are not memory."""
+        if self.record_codec is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        return self.record_coupler.decode(self.record_codec,latent,self.articulation_decode)
+
+    def record_proposal_features_v1(self,state,proposal,iris):
+        """Initial A-space H/G read, before any inferred skin is available."""
+        if self.record_pose_bridge is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        from .material_record_condition_v1 import tensor_pin_v1
+        if proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0]):
+            raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        _,a=proposal.validate()
+        h=iris.query(state.scene_triplanes,a[None].to(state.local_features))["H"][0]
+        return self.record_pose_bridge.read_a(proposal,a,h,
+            coverage_gated=self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1")
+
+    def prepare_record_edit_v1(self,latent,proposal,proposal_features,plan,*,
+            predicted_skin=None,predicted_pivots=None,parents=None,condition_memory=None,
+            material_joint_order=None,delta_a=None,max_faces,observation_frame=None):
+        """Shared decoder + pose bridge before ADD. Predicted mechanics inputs
+        come from the shared generated AXIS/MIRA bootstrap on the new path.
+        No external A coordinate override on this owner.
+        """
+        from dataclasses import replace
+        from .material_record_edit_v1 import MaterialEditPlanV1,prepare_material_edit_v1
+        if type(plan) is not MaterialEditPlanV1:
+            raise ValueError("MATERIAL_EDIT_TYPED_INPUT_REQUIRED")
+        opened,ah=self.decode_native_records_v1(latent)
+        a=None
+        canonical=self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+        if canonical != (observation_frame is not None):
+            raise ValueError("MATERIAL_EDIT_COORDINATE_AUTHORITY")
+        if canonical:
+            if any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
+                raise ValueError("MATERIAL_EDIT_CANONICAL_FOREIGN_BIND_PAYLOAD")
+            if plan.add_records:
+                from .material_record_pose_v1 import fuse_selected_canonical_records_v1
+                opened,a,_=fuse_selected_canonical_records_v1(self.record_pose_bridge,
+                    proposal,opened,plan.add_records,observation_frame)
+        elif plan.add_records:
+            if any(x is None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
+                raise ValueError("MATERIAL_EDIT_ADD_PREDICTED_MECHANICS_REQUIRED")
+            from .material_record_joint_order_v1 import emitted_articulation_rows_v1
+            realized=opened.realize()
+            emitted=emitted_articulation_rows_v1(ah,material_joint_order)
+            matrices=self.record_pose_bridge.matrices(emitted,condition_memory,predicted_pivots,parents)
+            a,h,_=self.record_pose_bridge.transport(proposal,realized.xyz,realized.features,predicted_skin,matrices)
+            valid=torch.arange(opened.count_logits.shape[1],device=h.device)[None]<realized.offsets.diff()[:,None]
+            # Feature transport modifies only the free-opened slots. Counts
+            # and original bind coordinates remain decoder outputs.
+            features=opened.features.clone()
+            features[valid]=h
+            opened=replace(opened,features=features)
+        elif any(x is not None for x in (predicted_skin,predicted_pivots,parents,condition_memory,material_joint_order)):
+            raise ValueError("MATERIAL_EDIT_UNUSED_ADD_PAYLOAD")
+        surface=prepare_material_edit_v1(proposal,proposal_features,plan,
+            opened=opened if plan.add_records else None,predicted_a_xyz=a,
+            delta_a=delta_a,record_capacity=self.record_codec.policy.max_vertices,
+            max_vertices=self.vertex_cap,max_faces=max_faces,observation_frame=observation_frame)
+        return surface,ah
+
+    def apply_record_add_faces_v1(self,surface,selected,**budgets):
+        from .material_record_edit_v1 import apply_material_add_faces_v1
+        if self.record_codec is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        return apply_material_add_faces_v1(surface,self.record_pointer,selected,**budgets)
+
+    def record_edit_decision_v1(self,latent,proposal,proposal_features,condition_memory,choices,*,
+            max_choices,max_delta,max_faces,max_candidate_faces,max_steps_per_owner,
+            predicted_skin=None,predicted_pivots=None,parents=None,material_joint_order=None,
+            evaluate=None,cost_weights=None,observation_frame=None):
+        """Shared research execution for training and inference choice scoring.
+
+        The model-level edit objective supplies the actual generated AXIS/MIRA
+        rerun. This lower-level research method cannot mint qualification.
+        All candidate plans are proposed in actor-local addresses.
+        """
+        if self.record_edit_policy is None:
+            raise ValueError("MATERIAL_RECORD_TRIAL_NOT_CONFIGURED")
+        def realize(choice,delta):
+            mechanics=dict(predicted_skin=predicted_skin,predicted_pivots=predicted_pivots,
+                parents=parents,condition_memory=condition_memory,
+                material_joint_order=material_joint_order) if choice.plan.add_records and observation_frame is None else {}
+            surface,_=self.prepare_record_edit_v1(latent,proposal,proposal_features,choice.plan,
+                delta_a=delta,max_faces=max_faces,observation_frame=observation_frame,**mechanics)
+            return self.apply_record_add_faces_v1(surface,choice.add_faces,
+                max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,
+                max_faces=max_faces)
+        kw=dict(choices=choices,features=proposal_features,faces=proposal.faces,
+            memory=condition_memory,realize=realize,max_choices=max_choices,max_delta=max_delta)
+        if evaluate is None:
+            if cost_weights is not None:
+                raise ValueError("MATERIAL_EDIT_EVALUATOR_REQUIRED")
+            logits,surfaces=self.record_edit_policy.alternatives(**kw)
+            return logits,surfaces
+        return self.record_edit_policy.objective(evaluate=evaluate,cost_weights=cost_weights,**kw)
+
+    def native_record_objective_v1(self,latent,targets,witness,*,negative_budget,seed,
+                                   canonical=None,canonical_authority=None,skin=None):
+        """Teacher forcing is explicit: compare counts/faces, serialize decoded rows
+        to raw native loss addresses for existing AXIS/MIRA objectives. The inverse
+        is within the same actor, never a generated-to-native correspondence.
+        """
+        opened,ah=self.decode_native_records_v1(latent)
+        xyz=witness.vertices
+        if (canonical is not None) != (targets.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        if canonical is not None:
+            from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+            if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None or skin is None:
+                raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
+            xyz,_,_=canonical.admit(witness,skin,**canonical_authority)
+            expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=xyz)
+            if any(not torch.equal(getattr(targets,k),getattr(expected,k))
+                   for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
+                             "face_addresses","face_corner_ids","owner_offsets","cross_record")):
+                raise ValueError("MATERIAL_RECORD_CANONICAL_TARGET_DRIFT")
+        terms=self.record_codec.native_loss(opened,xyz,targets)
+        terms["record_count"]=terms.pop("count")
+        realized=opened.realize(targets.counts)
+        for name,value in self.record_pointer.native_loss(realized,targets).items():
+            terms["record_"+name]=value
+        out=self.native_record_mechanics_view_v1(realized,ah,targets)
+        if witness.incidence_vertex_representatives is not None:
+            from .material_incidence_v1 import native_incidence_relation_loss_v1
+            terms["incidence_relation"]=native_incidence_relation_loss_v1(
+                out.incidence_embedding,witness,negative_budget=negative_budget,seed=seed)["loss"]
+        return out,terms
+
+    def record_mechanics_view_v1(self,xyz,sh,ah):
+        """Same material feature owner for native and generated addresses."""
+        if (xyz.ndim!=3 or xyz.shape[0]!=1 or xyz.shape[-1]!=3
+                or not xyz.shape[1] or sh.shape!=(1,xyz.shape[1],self.width)
+                or ah.ndim!=3 or ah.shape[0]!=1 or not ah.shape[1] or ah.shape[-1]!=self.width
+                or not bool(torch.isfinite(xyz).all() and torch.isfinite(sh).all() and torch.isfinite(ah).all())):
+            raise ValueError("MATERIAL_RECORD_MECHANICS_VIEW_DOMAIN")
+        relay=self.axis_relay(self.axis_relay_queries,sh,sh,need_weights=False)[0]
+        mem=self.axis_projection(self.axis_pool(self.axis_pool_queries,relay,relay,need_weights=False)[0])
+        return MaterialRecordMechanicsViewV1(xyz,sh,ah,mem,self.incidence_head(sh)[0])
+
+    def native_record_mechanics_view_v1(self,realized,ah,targets):
+        """Same-actor loss serialization; no source address enters generation."""
+        if not torch.equal(realized.offsets,targets.record_offsets):
+            raise ValueError("MATERIAL_RECORD_MECHANICS_ADDRESS_DRIFT")
+        return self.record_mechanics_view_v1(realized.xyz[targets.raw_to_flat][None],
+            realized.features[targets.raw_to_flat][None],ah)
+
+    @torch.no_grad()
+    def native_record_stationary_view_v1(self,latent,targets,witness,*,max_faces,
+            max_steps_per_owner,max_position_error,canonical=None,
+            canonical_authority=None,skin=None):
+        """Require actual predicted count/topology before native FSQ fitting.
+        
+        Native face order is reused by existing face-addressed objectives only
+        AFTER equality of the oriented face multiset has been established.
+        """
+        from .material_record_replay_v1 import replay_material_records_v1,require_native_record_topology_v1
+        if (type(max_position_error) not in (float,int) or not math.isfinite(max_position_error)
+                or max_position_error<0):
+            raise ValueError("MATERIAL_RECORD_STATIONARY_POSITION_THRESHOLD")
+        opened,ah=self.decode_native_records_v1(latent)
+        replay=replay_material_records_v1(opened,self.record_pointer,max_faces=max_faces,
+            max_steps_per_owner=max_steps_per_owner,max_vertices=self.vertex_cap)
+        require_native_record_topology_v1(replay,targets)
+        # Predicted count (no teacher override), exact same serialized candidate slots.
+        out=self.native_record_mechanics_view_v1(opened.realize(),ah,targets)
+        xyz=witness.vertices
+        if (canonical is not None)!=(targets.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_RECORD_COORDINATE_AUTHORITY")
+        if canonical is not None:
+            from .native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+            if not isinstance(canonical,NativeCanonicalRecordGeometryV1) or canonical_authority is None or skin is None:
+                raise ValueError("MATERIAL_RECORD_CANONICAL_RECEIPT_REQUIRED")
+            xyz,_,_=canonical.admit(witness,skin,**canonical_authority)
+            expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=xyz)
+            if any(not torch.equal(getattr(targets,k),getattr(expected,k))
+                   for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
+                             "face_addresses","face_corner_ids","owner_offsets","cross_record")):
+                raise ValueError("MATERIAL_RECORD_CANONICAL_TARGET_DRIFT")
+        error=(out.xyz[0].double()-xyz.detach().double()).norm(dim=-1).max()
+        if not bool(error<=float(max_position_error)):
+            raise ValueError("MATERIAL_RECORD_STATIONARY_POSITION_HOLD")
+        return out,error
+
+    def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
+                      parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
+                      appearance=None,exchange_vertices=True,canonical_xyz=None,bind_context=None):
+        v=(witness.vertices if canonical_xyz is None else canonical_xyz).detach()
         native_skin=skin.detach()
         f=witness.faces
         n,j=len(v),len(joint_xyz)
@@ -361,12 +712,17 @@ class MaterialDomainV1(nn.Module):
         a=self.joint_in(torch.cat((joint_xyz,relative,roots[:,None].to(dtype),
                                   frames.detach().to(dtype),dof.detach().to(dtype)),dim=-1))[None]
         a=a+self.role_embedding(role_ids+1)[None]
+        if bind_context is not None:
+            a=a+bind_context[1][None]
         children=torch.where(~roots)[0]
         e=torch.stack((parents[children],children),dim=-1)
         a=a+self.joint_graph(torch.cat((a,_mean_messages(a,e,directed=True),
                                       _mean_messages(a,e.flip(-1),directed=True)),dim=-1))
-        incidence,_=iris_surface_incidence_v1(witness.vertices.detach()[None].float(),f)
+        incidence_xyz=witness.vertices if canonical_xyz is None else canonical_xyz
+        incidence,_=iris_surface_incidence_v1(incidence_xyz.detach()[None].float(),f)
         s=self.surface_in(torch.cat((v[None],incidence.to(dtype)),dim=-1))
+        if bind_context is not None:
+            s=s+bind_context[0][None]
         edges=witness.explicit_topology_targets_v1()["raw_edges"]
         s=s+self.surface_graph(torch.cat((s,_mean_messages(s,edges)),dim=-1))
         if appearance is not None:
@@ -385,14 +741,17 @@ class MaterialDomainV1(nn.Module):
             s=s+self.incidence_graph(pooled)*(local>1)[None,:,None]
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
-        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],vertex_weights=native_skin)
+        pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],
+            vertex_weights=native_skin,centroid_xyz=canonical_xyz)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
-        for block in self.encode_blocks:
-            s,a=block(s,a)
-        return MaterialLatentsV1(torch.cat((v[None],self.surface_code(s)),dim=-1),
-                                torch.cat((joint_xyz[None],self.articulation_code(a)),dim=-1))
+        if exchange_vertices:
+            for block in self.encode_blocks:
+                s,a=block(s,a)
+        return v,joint_xyz,s,a
 
     def decode(self,z:MaterialLatentsV1)->MaterialDecodeV1:
+        if self.record_codec is not None:
+            raise ValueError("MATERIAL_RECORD_LEGACY_CODEC_DISABLED")
         s,a=z.surface,z.articulation
         if (s.ndim!=3 or a.ndim!=3 or s.shape[0]!=1 or a.shape[0]!=1
             or s.shape[-1]!=self.latent or a.shape[-1]!=self.latent

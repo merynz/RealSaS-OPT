@@ -115,8 +115,9 @@ def test_vertex_and_joint_sets_are_independently_permutation_equivariant():
     torch.testing.assert_close(da.surface_memory,db.surface_memory,atol=3e-5,rtol=2e-4)
     h=torch.randn(1,7,net.cfg.iris.local_feature_dim)
     query_xyz=torch.rand(1,7,3)*2-1
-    va=d.flow.velocity(a,torch.tensor(.3),h,query_xyz=query_xyz)
-    vb=d.flow.velocity(b,torch.tensor(.3),h,query_xyz=query_xyz)
+    planes=torch.randn(1,3,net.cfg.iris.plane_channels,4,4)
+    va=d.flow.velocity(a,torch.tensor(.3),h,query_xyz=query_xyz,scene_triplanes=planes)
+    vb=d.flow.velocity(b,torch.tensor(.3),h,query_xyz=query_xyz,scene_triplanes=planes)
     torch.testing.assert_close(va.surface[:,p],vb.surface,atol=3e-5,rtol=2e-4)
     torch.testing.assert_close(va.articulation[:,q],vb.articulation,atol=3e-5,rtol=2e-4)
     f=torch.tensor([[0,1,2]])
@@ -175,7 +176,8 @@ def test_real_unified_native_step_then_frozen_image_conditioned_flow():
                for p in net.tessa.material_domain.flow.condition_address.parameters())
     assert all(p.grad is None for p in net.axis.parameters())
     net.eval()
-    z=net.tessa.material_domain.flow.generate(state.local_features,query_xyz=state.query_xyz,steps=2,
+    z=net.tessa.material_domain.flow.generate(state.local_features,query_xyz=state.query_xyz,
+        scene_triplanes=state.scene_triplanes,steps=2,
         vertex_count=6,joint_count=2,generator=torch.Generator().manual_seed(1))
     assert z.surface.shape==(1,6,net.tessa.material_domain.latent)
     assert z.articulation.shape==(1,2,net.tessa.material_domain.latent)
@@ -551,17 +553,18 @@ def test_material_flow_conditions_on_canonical_feature_address_pairs():
     p=torch.tensor([3,0,5,1,7,6,2,4])
     z=MaterialLatentsV1(torch.randn(1,6,flow.latent),torch.randn(1,2,flow.latent))
     t=torch.tensor(.3)
-    a=flow.velocity(z,t,h,query_xyz=xyz)
-    b=flow.velocity(z,t,h[:,p],query_xyz=xyz[:,p])
-    c=flow.velocity(z,t,h[:,p],query_xyz=xyz)
+    planes=torch.randn(1,3,net.cfg.iris.plane_channels,4,4)
+    a=flow.velocity(z,t,h,query_xyz=xyz,scene_triplanes=planes)
+    b=flow.velocity(z,t,h[:,p],query_xyz=xyz[:,p],scene_triplanes=planes)
+    c=flow.velocity(z,t,h[:,p],query_xyz=xyz,scene_triplanes=planes)
     for x,y in ((a.surface,b.surface),(a.articulation,b.articulation)):
         torch.testing.assert_close(x,y,atol=3e-6,rtol=2e-5)
     assert not torch.allclose(a.surface,c.surface,atol=1e-6,rtol=1e-5)
     assert not torch.allclose(a.articulation,c.articulation,atol=1e-6,rtol=1e-5)
-    counts=lambda H,X:flow.count(flow._condition_memory(H,X).mean(1))
+    counts=lambda H,X:flow.count(flow._condition_memory(H,X,planes).mean(1))
     torch.testing.assert_close(counts(h,xyz),counts(h[:,p],xyz[:,p]),atol=3e-6,rtol=2e-5)
     assert not torch.allclose(counts(h,xyz),counts(h[:,p],xyz),atol=1e-6,rtol=1e-5)
-    gen=lambda H,X:flow.generate(H,query_xyz=X,steps=2,vertex_count=6,joint_count=2,
+    gen=lambda H,X:flow.generate(H,query_xyz=X,scene_triplanes=planes,steps=2,vertex_count=6,joint_count=2,
                                 generator=torch.Generator().manual_seed(17))
     g1,g2,g3=gen(h,xyz),gen(h[:,p],xyz[:,p]),gen(h[:,p],xyz)
     torch.testing.assert_close(g1.surface,g2.surface,atol=3e-6,rtol=2e-5)
@@ -569,7 +572,7 @@ def test_material_flow_conditions_on_canonical_feature_address_pairs():
     assert not torch.allclose(g1.surface,g3.surface,atol=1e-6,rtol=1e-5)
     for invalid in (xyz[:,:-1],xyz.half(),xyz+3,xyz*float("nan")):
         with pytest.raises(ValueError,match="MATERIAL_FLOW_CONDITION_ADDRESS_DOMAIN"):
-            flow.velocity(z,t,h,query_xyz=invalid)
+            flow.velocity(z,t,h,query_xyz=invalid,scene_triplanes=planes)
     with pytest.raises(TypeError):
         flow.generate(h,steps=2,vertex_count=6,joint_count=2)
 
@@ -582,8 +585,9 @@ def test_material_flow_each_objective_reaches_address_readout_not_native_endpoin
     xyz=(torch.rand(1,8,3)*2-1).requires_grad_()
     z=MaterialLatentsV1(torch.randn(1,6,flow.latent,requires_grad=True),
                         torch.randn(1,2,flow.latent,requires_grad=True))
-    losses=flow.loss(z,h,query_xyz=xyz,generator=torch.Generator().manual_seed(17))
-    params=tuple(flow.condition_address.parameters())
+    planes=torch.randn(1,3,net.cfg.iris.plane_channels,4,4)
+    losses=flow.loss(z,h,query_xyz=xyz,scene_triplanes=planes,generator=torch.Generator().manual_seed(17))
+    params=tuple(flow.condition_address.parameters())+tuple(flow.condition_plane.parameters())+(flow.condition_bank_type,)
     for key in ("surface_flow","articulation_flow","count"):
         grads=torch.autograd.grad(losses[key],params,retain_graph=True)
         assert all(torch.isfinite(g).all() for g in grads)
@@ -1112,3 +1116,341 @@ def test_material_appearance_lattice_uses_actual_addressed_features():
     assert torch.all(logits[0,:,0]==0) and torch.all(logits[1,:,0]==1)
     assert torch.all(logits[...,3]==.7)
     assert torch.all(opacity[0]==-1) and torch.all(opacity[1]==1)
+
+
+def test_material_checkpoint_dispatch_uses_actual_generated_scene_encoder_without_seeded_forward(monkeypatch):
+    from models.rss_vnext.native_material_training_v1 import (
+        MATERIAL_DISPATCH_POLICY_V1,MATERIAL_DISPATCH_STEPS_V1,material_dispatch_seed_v1)
+    from models.rss_vnext.material_domain_v1 import MATERIAL_MESH_ABI_V1
+    cfg=replace(RSSvNextConfig.tiny_for_test(),tessa_surface_requirement="REQUIRE_EXPLICIT_MATERIAL")
+    net=model(cfg).eval()
+    img,cam=sample()
+    img=torch.rand(1,2,4,16,16)
+    gen=torch.rand(1,6,4,16,16)
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+    _,gc=target_canonical_and_six_cameras_v1(batch_size=1)
+    normals=torch.rand(1,6,3,16,16)*2-1
+    # Execute the real shared-H encoder. Only the stochastic decoder is
+    # controlled because random untrained weights cannot prove a puppet.
+    original=net.encode_generated_multiview
+    captured={}
+    def encode(*a,**kw):
+        state=original(*a,**kw)
+        captured["state"]=state
+        return state
+    monkeypatch.setattr(net,"encode_generated_multiview",encode)
+    def retired(*a,**kw):
+        raise AssertionError("old seeded forward must never execute")
+    monkeypatch.setattr(net,"forward_generated_multiview",retired)
+    def candidate(state,**kw):
+        assert state is captured["state"]
+        assert kw["steps"]==MATERIAL_DISPATCH_STEPS_V1
+        assert kw["generator"].initial_seed()==material_dispatch_seed_v1("a"*64,"b"*64)
+        assert kw["executable_constraint_operators"]==()
+        return dict(state=state,topology_candidate_abi=MATERIAL_MESH_ABI_V1)
+    monkeypatch.setattr(net,"propose_material_candidate_v1",candidate)
+    args=dict(generated_rgba=gen,generated_cameras=gc,generated_normals=normals,
+        generation_checkpoint_sha256="b"*64,source_binding_sha256="a"*64,
+        generate_controls=True,executable_constraint_operators=())
+    result=net.propose_teacher_free(img,cam,**args)
+    assert result["state"].scene_conditioning_authority=="GENERATED_SIX_VIEW_SHARED_SCENE"
+    assert result["state"].observed_rgba.shape[1]==2
+    assert result["material_dispatch"]["policy"]==MATERIAL_DISPATCH_POLICY_V1
+    def hold(*a,**kw):
+        raise ValueError("MATERIAL_FLOW_COUNT_BUDGET_HOLD")
+    monkeypatch.setattr(net,"propose_material_candidate_v1",hold)
+    result=net.propose_teacher_free(img,cam,**args)
+    assert result["mesh_status"]=="ABSTAIN" and result["mesh_candidate"] is None
+    assert result["mesh_failure"]=="MATERIAL_FLOW_COUNT_BUDGET_HOLD"
+    assert result["structural_token_proposal"].shape==(1,0)
+    from compiler.rss_vnext.workers.rss_vnext_shape_executor_v4 import (
+        _tessa_candidate_tensors_v1,_raw_axis_mira_candidates_v1)
+    _,receipt=_tessa_candidate_tensors_v1(result)
+    assert not receipt["tessa_mesh_candidate_present"]
+    _,receipt=_raw_axis_mira_candidates_v1(result)
+    assert receipt["axis_mira_control_status"]=="ABSTAIN_NO_VALID_PREDICTED_MESH"
+    with pytest.raises(ValueError,match="LEGACY_OR_UNSUPPORTED_OPTION"):
+        net.propose_teacher_free(img,cam,**args,max_topology_tokens=20)
+    with pytest.raises(ValueError,match="LEGACY_OR_UNSUPPORTED_OPTION"):
+        net.propose_teacher_free(img,cam,**args,flexicubes_extractor=object())
+
+
+def test_material_dispatch_seed_exact_and_source_dependent():
+    from models.rss_vnext.native_material_training_v1 import material_dispatch_seed_v1
+    a=material_dispatch_seed_v1("a"*64,"b"*64)
+    assert a==material_dispatch_seed_v1("a"*64,"b"*64)
+    assert a!=material_dispatch_seed_v1("b"*64,"b"*64)
+    assert a!=material_dispatch_seed_v1("a"*64,"c"*64)
+    with pytest.raises(ValueError,match="SOURCE_GENERATION_PIN"):
+        material_dispatch_seed_v1("invalid","b"*64)
+
+
+def test_complete_carrier_detects_texel_in_sparse_H_sampling_nullspace():
+    from models.iris.vnext.scene_core_v1 import LocalEvidenceFieldV1
+    net,_,_,_=_case()
+    flow=net.tessa.material_domain.flow.eval()
+    # Real default grid/plane resolution, even with test feature width.
+    xyz=net._make_query_grid(8)
+    planes=torch.zeros(1,3,net.cfg.iris.plane_channels,32,32)
+    mutated=planes.clone()
+    # A cell not touched by either neighboring endpoint-grid samples.
+    mutated[0,0,0,14,16]=1.
+    raw=LocalEvidenceFieldV1.sample_triplanes
+    assert torch.equal(raw(planes,xyz),raw(mutated,xyz))
+    fine=torch.tensor([[[2*(16+.5)/32-1,2*(14+.5)/32-1,0.]]])
+    assert not torch.equal(raw(planes,fine),raw(mutated,fine))
+    h=torch.zeros(1,512,net.cfg.iris.local_feature_dim)
+    a=flow._condition_memory(h,xyz,planes)
+    b=flow._condition_memory(h,xyz,mutated)
+    assert a.shape[1]==512+3*32*32
+    assert torch.equal(a[:,:512],b[:,:512])
+    assert int(((a-b).abs().amax(-1)>0).sum())==1
+    # Both velocity banks and count consume the same complete memory.
+    z=MaterialLatentsV1(torch.randn(1,6,flow.latent),torch.randn(1,2,flow.latent))
+    x=flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=planes)
+    y=flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=mutated)
+    assert not torch.equal(x.surface,y.surface)
+    assert not torch.equal(x.articulation,y.articulation)
+    assert not torch.equal(flow.count(a.mean(1)),flow.count(b.mean(1)))
+    with pytest.raises(ValueError,match="CONDITION_PLANE_DOMAIN"):
+        flow.velocity(z,torch.tensor(.3),h,query_xyz=xyz,scene_triplanes=planes[:,:,:0])
+
+
+def test_trial_record_codec_uses_existing_native_surface_and_articulation_encoder():
+    from models.rss_vnext.material_domain_v1 import MaterialDomainV1
+    from models.rss_vnext.material_record_address_v1 import MaterialRecordPolicyV1
+    net,teacher,seq,registry=_case()
+    old=net.tessa.material_domain
+    domain=MaterialDomainV1(width=old.width,latent_width=old.latent-3,heads=4,
+        pool_tokens=4,layers=1,axis_width=old.axis_projection.out_features,
+        axis_surface_tokens=old.axis_pool_queries.shape[1],role_count=old.role_count,
+        vertex_cap=old.vertex_cap,joint_cap=old.joint_cap,
+        plane_channels=old.flow.condition_plane_channels,
+        record_policy=MaterialRecordPolicyV1((-1.,-1.,-1.),.5,4),record_code_width=24,
+        record_image_width=net.cfg.iris.image_token_dim)
+    w=teacher.source_face_witness
+    z,t=domain.encode_native_records_v1(witness=w,skin=teacher.native_skin,
+        joint_xyz=torch.tensor([[0.,0.,0.],[0.,.5,0.]]),parents=torch.tensor([-1,0]),
+        role_ids=torch.full((2,),-1,dtype=torch.long),
+        frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]).repeat(2,1),dof=torch.zeros(2,9))
+    out,terms=domain.native_record_objective_v1(z,t,w,negative_budget=64,seed=0)
+    (sum(terms.values())+out.articulation_h.square().mean()).backward()
+    assert domain.surface_in.weight.grad is not None
+    assert domain.articulation_code[-1].weight.grad is not None
+    assert domain.record_codec.encode_code.weight.grad is not None
+    assert domain.record_pointer.stop.weight.grad is not None
+
+
+    # Exercise existing unified trainer, actual AXIS and MIRA, on the same
+    # explicit trial domain. No separate product/trainer implementation.
+    net.tessa.material_domain=domain
+    registry["qualified:material_codec"].update(
+        material_teacher_fields_v1(net,teacher,seq,"e"*64))
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    opt=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
+    trial=NativeMaterialTrainerV1(net,opt,NATIVE_STAGE).train_step(
+        teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,negative_budget=64,seed=1)
+    assert trial["authority"]=="NATIVE_RECORD_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH"
+    assert trial["skin"].shape==(1,len(w.vertices),2)
+    assert "record_count" in trial["terms"] and "record_stop" in trial["terms"]
+    assert "edge" not in trial["terms"]
+    assert domain.face_head.weight.grad is None and not domain.face_head.weight.requires_grad
+    for param in (domain.record_codec.encode_code.weight,domain.record_pointer.stop.weight,
+            domain.record_coupler.decoder[0].s_read.in_proj_weight,
+            domain.record_coupler.decoder[0].a_read.in_proj_weight,
+            net.axis.coord_head.weight,net.mira.codec.latent_head.weight):
+        assert param.grad is not None and torch.isfinite(param.grad).all()
+    owners=configure_material_stage_v1(net,FLOW_STAGE)
+    assert owners and all(n.startswith("tessa.material_domain.flow.") for n in owners)
+    assert any(n.startswith("tessa.material_domain.flow.conditioner.") for n in owners)
+    image,camera=sample()
+    with torch.no_grad():
+        state,_,_=net.encode_observations(image,camera)
+    with pytest.raises(ValueError,match="PROPOSAL_REQUIRED"):
+        net.material_flow_objective_v1(state=state,teacher=teacher,sequence=seq,
+            manifest="e"*64,registry=registry)
+
+    # Stationary FSQ no longer rejects the new representation categorically.
+    # A forged receipt and teacher-forced native training still cannot pass
+    # the free topology check. Force an actual wrong count for all records.
+    with torch.no_grad():
+        domain.record_codec.count_head.weight.zero_()
+        domain.record_codec.count_head.bias.fill_(-100.)
+        domain.record_codec.count_head.bias[-1]=100.
+        domain.record_pointer.stop.weight.zero_()
+        domain.record_pointer.stop.bias.fill_(100.)
+    configure_material_stage_v1(net,TOKEN_STAGE)
+    fields=material_stationary_fields_v1(net,teacher,seq,"e"*64)
+    assert fields["schema"]=="RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
+    registry["qualified:material_stationary_fsq"]={**fields,
+        "max_admitted_source_codec_weight_mae":1.,
+        "max_record_replay_faces":64,"max_record_replay_steps_per_owner":16,
+        "max_record_native_position_error":1.}
+    with pytest.raises(ValueError,match="MATERIAL_RECORD_NATIVE_FREE_(COUNT|FACE)_HOLD"):
+        net.material_token_objective_v1(teacher=teacher,sequence=seq,manifest="e"*64,registry=registry)
+    assert all(n.startswith(("axis.skin_embedding.","axis.skin_code_head."))
+               for n,p in net.named_parameters() if p.requires_grad)
+
+
+def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_path):
+    from dataclasses import asdict
+    from hashlib import sha256
+    from models.rss_vnext.inference_checkpoint_v1 import (
+        _load_config,checkpoint_payload_v1,load_inference_checkpoint_v1,
+    )
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    from compiler.rss_vnext.workers.rss_vnext_material_record_release_v1 import resolve_record_pointer_checkpoint_v1
+    from compiler.rss_vnext.workers.rss_vnext_material_record_replay_v1 import record_pointer_state_sha256_v1
+    import json
+    base=RSSvNextConfig.tiny_for_test()
+    cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    net=model(cfg).eval()
+    domain=net.tessa.material_domain
+    assert domain.record_codec is not None and domain.record_codec.policy.max_vertices==4
+    assert domain.record_codec.code_width==24
+    from models.rss_vnext.material_record_flow_v1 import MaterialRecordFlowV1
+    assert type(domain.flow) is MaterialRecordFlowV1
+    assert domain.flow.surface_width==domain.record_codec.code_width
+    assert domain.flow.articulation_width==domain.latent
+    assert not hasattr(domain.flow,"condition_plane_channels")
+    assert domain.flow.conditioner.image_width==cfg.iris.image_token_dim
+    from models.rss_vnext.material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
+    assert type(domain.record_pose_bridge) is MaterialCanonicalPoseBridgeV1
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditPolicyV1
+    assert type(domain.record_edit_policy) is MaterialEditPolicyV1
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    assert not any(p.requires_grad for p in domain.record_pose_bridge.parameters())
+    assert not any(p.requires_grad for p in domain.record_edit_policy.parameters())
+    net.eval()
+    old=asdict(base)
+    for k in tuple(old):
+        if k.startswith("material_record_"):
+            del old[k]
+    assert _load_config(old)==base
+    historical=sha256(json.dumps(old,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+    assert matches_model_config_digest_v1(base,historical)
+    assert not matches_model_config_digest_v1(cfg,historical)
+    with pytest.raises(ValueError,match="RECORD_TRIAL_CONFIG"):
+        replace(cfg,tessa_surface_requirement="REQUIRE_SIGNED_IRIS_SURFACE").validate()
+    with pytest.raises(ValueError,match="RECORD_DISABLED_FIELDS"):
+        replace(base,material_record_max_vertices=4).validate()
+    path=tmp_path/"record.pt"
+    torch.save(checkpoint_payload_v1(net),path)
+    pin=sha256(path.read_bytes()).hexdigest()
+    frozen=load_inference_checkpoint_v1(path,expected_sha256=pin,vision_encoder=net.vision,product_mode=False)
+    assert frozen.cfg==cfg
+    assert frozen.tessa.material_domain.record_codec is not None
+    assert type(frozen.tessa.material_domain.flow) is MaterialRecordFlowV1
+    assert type(frozen.tessa.material_domain.record_pose_bridge) is MaterialCanonicalPoseBridgeV1
+    assert type(frozen.tessa.material_domain.record_edit_policy) is MaterialEditPolicyV1
+    pointer=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=path.stat().st_size*2)
+    assert pointer.pointer_sha256==record_pointer_state_sha256_v1(frozen.tessa.material_domain.record_pointer)
+    with pytest.raises(ValueError,match="DOWNSTREAM_MIGRATION_REQUIRED"):
+        frozen.propose_teacher_free(None,None)
+
+
+def test_record_flow_external_proposal_binding_and_actual_condition_owner():
+    from models.rss_vnext.material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
+    from models.rss_vnext.native_material_training_v1 import record_proposal_binding_fields_v1
+    net,teacher,seq,registry=_case()
+    base=net.cfg
+    cfg=replace(base,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    net=model(cfg)
+    registry["qualified:material_codec"].update(material_teacher_fields_v1(net,teacher,seq,"e"*64))
+    configure_material_stage_v1(net,FLOW_STAGE)
+    image,camera=sample()
+    with torch.no_grad():
+        state,_,_=net.encode_observations(image,camera)
+    # Synthetic fixture ONLY: registry rows emulate independently admitted
+    # producer evidence to exercise the real trainer, not actual TRELLIS.
+    grid=torch.eye(4);grid[:3,:3]*=.25;grid[:3,3]=-.5
+    p=MaterialShapeProposalV1(tensor_pin_v1(state.observed_rgba[:,0]),"b"*40,"c"*64,"d"*64,4,
+        torch.tensor([[0,0,0],[1,1,1]]),torch.randn(2,32),
+        torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]),torch.tensor([[0,1,2]]),grid,torch.eye(4))
+    registry["qualified:material_flow"]=material_flow_fields_v1(net,teacher,state,"e"*64,proposal=p)
+    kw=dict(state=state,teacher=teacher,sequence=seq,manifest="e"*64,registry=registry,proposal=p)
+    with pytest.raises(ValueError,match="UPSTREAM_PROPOSAL_NOT_ADMITTED"):
+        net.material_flow_objective_v1(**kw)
+    registry["qualified:record_proposal"]={**record_proposal_binding_fields_v1(state,p),
+        "upstream_execution_qualified":True,"dataset_manifest_sha256":"e"*64,
+        "source_qualification_key":"qualified"}
+    with pytest.raises(ValueError,match="FLOW_SOURCE_BINDING"):
+        net.material_flow_objective_v1(**{**kw,"proposal":replace(p,features=p.features+1.)})
+    with pytest.raises(ValueError,match="FLOW_SOURCE_BINDING"):
+        net.material_flow_objective_v1(**{**kw,"state":replace(state,observed_image_tokens=state.observed_image_tokens+.1)})
+    opt=torch.optim.AdamW([p for p in net.parameters() if p.requires_grad],lr=1e-3)
+    result=NativeMaterialTrainerV1(net,opt,FLOW_STAGE).train_step(**kw,generator=torch.Generator().manual_seed(11))
+    assert torch.isfinite(result["loss"])
+    assert all(p.grad is not None and torch.isfinite(p.grad).all()
+        for p in net.tessa.material_domain.flow.conditioner.parameters())
+    assert all(p.grad is None for p in net.axis.parameters())
+    assert all(p.grad is None for p in net.tessa.material_domain.record_codec.parameters())
+
+
+def test_record_bind_mechanics_shared_actual_axis_mira_replay(monkeypatch):
+    from models.rss_vnext.native_material_training_v1 import run_generated_material_mechanics_v1
+    net,teacher,seq,registry=_case()
+    cfg=replace(net.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        material_domain_policy="ADAPTIVE_RECORD_NATIVE_TRIAL_V7",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    net=model(cfg).eval()
+    d=net.tessa.material_domain
+    w=teacher.source_face_witness
+    # A controlled synthetic causal event stream, not a trained free-run
+    # claim. The actual AXIS causal replay and both MIRA decodes execute.
+    events=[]
+    for i in range(seq.kind_ids.shape[1]):
+        events.append(RigProgramEventV6(RigTokenKindV6(int(seq.kind_ids[0,i])),
+            coord_indices=tuple(seq.coord_indices[0,i].tolist()),
+            pointer_a=int(seq.pointer_a[0,i]),pointer_b=int(seq.pointer_b[0,i]),
+            pointer_c=int(seq.pointer_c[0,i]),aux_type_id=int(seq.aux_type_ids[0,i]),
+            dof_mask=tuple(seq.dof_masks[0,i].tolist()),frame_6d=tuple(seq.frame_6d[0,i].tolist()),
+            scalar_params=tuple(seq.scalar_params[0,i].tolist()),
+            skin_code_id=int(seq.skin_code_ids[0,i]),anchor_parent_kind=int(seq.anchor_parent_kind[0,i])))
+    def generate(memory,**kwargs):
+        assert kwargs["required_joint_count"]==2 and kwargs["material_joint_addressing"]
+        return tuple(events),(1,0)
+    monkeypatch.setattr(net.axis,"generate_events",generate)
+    x=w.vertices[None]
+    h=torch.randn(1,len(w.vertices),d.width)
+    ah=torch.randn(1,2,d.width)
+    out=d.record_mechanics_view_v1(x,h,ah)
+    r=run_generated_material_mechanics_v1(net,out,w.faces,executable_constraint_operators=())
+    assert torch.equal(r["emitted_articulation"],ah[:,[1,0]])
+    assert r["hard"].shape==(1,len(w.vertices),2)
+    torch.testing.assert_close(r["hard"],r["skin"],atol=5.e-5,rtol=0.)
+    assert r["parents"]==(-1,0)
+    # Changing topology recomputes the actual surface conditioning.
+    other=run_generated_material_mechanics_v1(net,out,w.faces[:1],executable_constraint_operators=())
+    assert not torch.equal(r["components"],other["components"])
+
+    # Real hard MIRA seed on edited A addresses, followed by fresh actual
+    # causal replay and hard MIRA on reconstructed B. Controlled event
+    # fixture only; no free-generation claim.
+    from models.rss_vnext.material_record_condition_v1 import MaterialShapeProposalV1
+    from models.rss_vnext.material_record_edit_v1 import MaterialEditPlanV1,prepare_material_edit_v1
+    from models.rss_vnext.native_material_training_v1 import reevaluate_record_edit_v1
+    from models.rss_vnext.material_record_pose_v1 import bind_to_canonical_v1
+    memory=torch.randn(1,7,d.width)
+    matrices=d.record_pose_bridge.matrices(r["emitted_articulation"],memory,r["joint_xyz"],r["parents"])
+    a=bind_to_canonical_v1(x[0],r["hard"][0],matrices).detach()
+    # A synthetic predicted pose fixture, not a source->generated map.
+    proposal=MaterialShapeProposalV1("a"*64,"b"*40,"c"*64,"d"*64,2,
+        torch.tensor([[0,0,0]]),torch.zeros(1,32),a,w.faces,
+        torch.eye(4),torch.eye(4))
+    bootstrap=dict(authority="UNQUALIFIED_RECORD_BIND_MECHANICS_BOOTSTRAP",
+        mechanics=r,bind_view=out,condition_memory=memory,canonical_skin_matrices=matrices)
+    feature=h[0].detach().requires_grad_()
+    surface=prepare_material_edit_v1(proposal,feature,MaterialEditPlanV1(),
+        record_capacity=4,max_vertices=20,max_faces=20)
+    fresh=reevaluate_record_edit_v1(net,bootstrap,surface,min_singular_value=.01)
+    assert fresh["mechanics"] is not r
+    assert fresh["provisional_a_skin"].shape==r["hard"].shape
+    assert not fresh["compiler_admission"]
+    assert torch.isfinite(fresh["canonical_cycle_loss"])
+    grad=torch.autograd.grad(fresh["canonical_cycle_loss"],feature)[0]
+    assert torch.isfinite(grad).all()

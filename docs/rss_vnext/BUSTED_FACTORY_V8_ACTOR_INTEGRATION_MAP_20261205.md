@@ -262,3 +262,52 @@ passed (3/3); core Git blob 3a11cb8038967e04d0e07e0b746411068a9fe8c3,
 test blob 6a9758db56a344e1521d36e1e231fa1da1d05041. F16 dispatch tests
 added but not executed; no actual model objective or optimizer executed.
 No corpus actor teacher generated. Main remains unchanged.
+
+
+## F03 on-demand geometry and unified objective dispatch
+
+The new F03 producer measures the full raw indexed triangle surface. A
+nearest REFERENCED vertex supplies an upper bound only; exact triangle
+closest points are evaluated for every bounding-box candidate below that
+bound. UDF remains valid when several different material addresses have
+the same distance. Closest-face/barycentric is withheld on ties, and flat
+normal is withheld on ties and edge/corner nearest hits. No welding,
+component truncation or vertex distance proxy. Degenerate surfaces and
+over-budget queries HOLD this optional channel, not the native actor.
+
+The optional signed candidate requires independently reviewed complete
+non-self-intersecting closed solid on the SAME raw faces and chosen pose,
+and numeric volume/single-shell checks plus near-integer oriented solid
+angle winding. Negative inside; boundary sign unknown. No sign on open,
+mixed or unreviewed geometry. F03 adapter binds actual admitted native
+reference/bind coordinate space and query bytes; it cannot pass these
+anatomical arrays as legacy normalized-grid IRIS supervision. No active
+V8 objective currently requires F03. Legacy component-field route remains
+explicit opt-in and unchanged. Initial absolute distance/tie/degenerate
+thresholds and query budgets are provisional, not accuracy guarantees.
+
+Local exact core tests 3/3 passed; verified source Git blob
+6eef3e5d9aa8728fc42a07f5eac9a835dc86ed6d, test blob
+e437a6eeb7bee04fd615f64102bf27b0774b784e. Read-only historical complex448
+49234 V / 68618 F diagnostic: 64 seeded queries; 4391552 AABB tests,
+1503 exact triangle tests; 28 unique nearest addresses, 25 valid flat
+normals; 8/8 exhaustive distance comparisons maximum absolute difference
+0.0. Elapsed about 0.279 s in this CPU environment. Not A19, not signed
+source, no training or corpus admission.
+
+F16 now has one entry `execute_factory_actor_objective_v8` which delegates
+to the existing five reconstruction stages or existing native A/B objective
+owners. A/B source courts remain independent of reconstruction. A/B preflight
+pins exact task state, verified ancestor, scheduler, source registry row and
+noise/seed, and requires external F16 profile review before computing loss.
+It does not schedule training, create optimizers, establish gradient
+reachability or certify entire frozen dependency graph. Real A/B preflight
+execution and test remain pending. No source teacher is minted.
+
+CI audit: model-mainline-source-gate has an explicit narrow list, but the
+existing unified product CPU court already includes all test_rss_vnext_*
+model tests via glob. Newly added compiler tests were missing from its
+explicit list; they are now included in that same workflow, and syntax
+compile covers tools/truth_foundry. No new workflow or quota-expanding
+matrix. Do not infer GPU proof or full Factory readiness from green CPU
+courts. Main unchanged. No corpus production executed.

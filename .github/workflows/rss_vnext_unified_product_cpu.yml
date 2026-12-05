@@ -111,7 +111,7 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Compile unified graph and compiler boundary
         run: |
-          python -m compileall -q models/rss_vnext models/iris/vnext models/tessa/v31 models/axis models/mira compiler/realsas_compiler_core compiler/rss_vnext
+          python -m compileall -q models/rss_vnext models/iris/vnext models/tessa/v31 models/axis models/mira compiler/realsas_compiler_core compiler/rss_vnext tools/truth_foundry
       - name: Model and compiler product regression
         env:
           PYTHONPATH: .
@@ -159,6 +159,19 @@ jobs:
             tests/compiler/test_rss_vnext_raw_anchor_face_evidence_v1.py \
             tests/compiler/test_rss_vnext_raw_canonical_rig_v4.py \
             tests/compiler/test_rss_vnext_raw_canonical_skin_v4.py \
+            tests/compiler/test_reference_control_program_v1.py \
+            tests/compiler/test_reference_host_anchor_transport_v1.py \
+            tests/compiler/test_rss_vnext_final_record_appearance_v1.py \
+            tests/compiler/test_rss_vnext_final_record_mechanics_v1.py \
+            tests/compiler/test_rss_vnext_native_release_v8.py \
+            tests/compiler/test_rss_vnext_single_observation_static_admission_v1.py \
+            tests/compiler/test_rss_vnext_single_reference_final_record_transport_v1.py \
+            tests/compiler/test_v8_bind_reference_socket_v1.py \
+            tests/compiler/test_v8_bind_reference_static_v1.py \
+            tests/compiler/test_v8_candidate_archive_v1.py \
+            tests/compiler/test_v8_declared_attachment_runtime_v1.py \
+            tests/compiler/test_v8_neural_attachment_receipts_v1.py \
+            tests/compiler/test_v8_open_pin_wire_v1.py \
             tests/compiler/test_rss_vnext_raw_graphics_consumer_v1.py \
             tests/compiler/test_rss_vnext_source_rgb_projection_candidate_v1.py \
             tests/compiler/test_rss_vnext_uv_texture_atlas_v1.py \

@@ -162,3 +162,16 @@ def execute_factory_objective_v8(*,model,candidate,manifest,registry,stage,input
     return result,dict(profile_sha256=pin,stage=stage,actual_terms=sorted(terms),
         loss_finite=True,objective_executed=True,optimizer_started=False,backward_executed=False,
         gradient_qualified=False,training_admission=False,teacher_registry_written=False)
+
+
+def execute_factory_actor_objective_v8(*,stage,**kwargs):
+    """Single Factory entry; delegate to existing source/model objective owner.
+
+    Stage A/B remain independently admissible even when native mechanics
+    is not available. Reconstruction stages retain the actor candidate
+    and checkpoint dependency contracts. No stage advance is implied.
+    """
+    if stage in ("STAGE_A","STAGE_B"):
+        from .native_factory_stageab_objective_v8 import execute_factory_stageab_objective_v8
+        return execute_factory_stageab_objective_v8(stage=stage,**kwargs)
+    return execute_factory_objective_v8(stage=stage,**kwargs)

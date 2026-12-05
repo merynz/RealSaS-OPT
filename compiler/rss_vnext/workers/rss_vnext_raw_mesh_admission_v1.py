@@ -278,6 +278,23 @@ def _quality_metrics(xyz: np.ndarray, faces: np.ndarray) -> dict[str, Any]:
     }
 
 
+def measure_v8_indexed_bind_quality_v1(xyz: np.ndarray, faces: np.ndarray) -> dict[str, Any]:
+    """Static indexed carrier validity is not remeshing or solver quality.
+
+    Preserve the archive's area floor and report the legacy shape quality
+    thresholds separately. Finite skinny triangles are valid raw addresses;
+    they are not evidence of physical or simulation mesh quality.
+    """
+    shape=_quality_metrics(xyz,faces)
+    if shape.get("reason")=="DEGENERATE_OR_NONFINITE_SURFACE":
+        return dict(passed=False,shape_quality=shape,
+            policy="FINITE_NONDEGENERATE_INDEXED_CARRIER_V1",physical_mesh_quality_qualified=False)
+    return dict(passed=True,shape_quality=shape,
+        policy="FINITE_NONDEGENERATE_INDEXED_CARRIER_V1",
+        shape_quality_repair_advisory=not shape["passed"],
+        physical_mesh_quality_qualified=False)
+
+
 def _candidate_from_tessa(
     *, xyz: np.ndarray, faces: np.ndarray, component_ids: np.ndarray,
     receipt: dict[str, Any], scene_digest: str,
@@ -565,6 +582,9 @@ class SingleObservationStaticPolicyV1:
         return dict(**asdict(self),thresholds=dict(_THRESHOLDS),
             alpha_threshold=128,component_min_foreground_fraction=.005,
             bind_minimum_angle_deg=7.5,bind_maximum_aspect=16.,
+            bind_shape_threshold_scope="ADVISORY_NOT_STATIC_ADDRESS_REJECTION",
+            bind_carrier_policy="FINITE_NONDEGENERATE_INDEXED_CARRIER_V1",
+            bind_minimum_double_area_exclusive=1e-10,
             indexed_topology_policy="RAW_INDEXED_CORNER_FANS_STATIC_CARRIER_V1",
             scope="PROVISIONAL_ONE_ORIGINAL_ALPHA_WITH_FITTED_CAMERA_HYPOTHESIS")
 
@@ -704,7 +724,7 @@ def admit_final_record_single_observation_mesh_v1(*,source,arrays,receipt,scene_
     policy.validate()
     b=t["bind_xyz"].double().numpy();f=t["faces"].numpy()
     observation=t["observation_xyz"].double().numpy()
-    quality=_quality_metrics(b,f)
+    quality=measure_v8_indexed_bind_quality_v1(b,f)
     witness.update(bind_quality=quality,policy_sha256=content_sha256(policy.binding_fields()),
         bind_xyz_sha256=receipt["archive"]["tensors"]["bind_xyz"]["sha256"],
         observation_xyz_sha256=receipt["archive"]["tensors"]["observation_xyz"]["sha256"],
@@ -742,6 +762,8 @@ def admit_final_record_single_observation_mesh_v1(*,source,arrays,receipt,scene_
         geometry_gate_binding_hash=content_sha256(witness),partition_binding_hash=candidate.partition_binding_hash,
         qualification_report=dict(status="PASS_STATIC_CANONICAL_CARRIER",static_quality_policy_passed=True,
             source_fidelity_qualification_passed=True,source_fidelity_scope=witness["qualification_scope"],
+            indexed_bind_carrier_validated=True,bind_shape_quality_policy_passed=quality["shape_quality"]["passed"],
+            physical_mesh_quality_qualified=False,
             source_3d_geometry_qualified=False,source_original_camera_qualified=False,
             source_rgb_surface_ownership_qualified=False,source_hidden_surface_truth_claimed=False,
             demo_geometry_lineage=False),

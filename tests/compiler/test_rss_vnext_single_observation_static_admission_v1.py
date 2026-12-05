@@ -127,3 +127,35 @@ def test_independent_indexed_corner_court_preserves_invalid_incidence_holds(face
     result=measure_indexed_carrier_corner_topology_v1(faces,vertices)
     assert result["summary"]==material_corner_fans_v1(torch.tensor(faces),vertices).summary()
     assert result["summary"][field]>0
+
+
+def test_skinny_bind_triangles_remain_addresses_without_shape_quality_claim(monkeypatch):
+    # Same observation and exact indexed source addresses. Bind positions
+    # have a skinny but finite, nondegenerate triangle. No repair or remesh.
+    src=source();x,f=surface()
+    b=x.clone();b[1]=torch.tensor([-.99,-1.,0.])
+    q=owner.measure_v8_indexed_bind_quality_v1(b.double().numpy(),f.numpy())
+    assert q["passed"] and not q["shape_quality"]["passed"]
+    assert q["shape_quality_repair_advisory"]
+    assert not q["physical_mesh_quality_qualified"]
+    assert not owner._quality_metrics(b.double().numpy(),f.numpy())["passed"]
+    t=dict(bind_xyz=b,observation_xyz=x,faces=f)
+    report=dict(fsq_independently_redecoded=True,corner_fans=material_corner_fans_v1(f,len(b)).summary())
+    monkeypatch.setattr(archive,"replay_final_record_archive_v1",lambda *a,**kw:(report,t))
+    receipt=dict(source_binding_sha256=src.source_binding_sha256,scene_content_sha256="b"*64,
+        checkpoint_sha256="c"*64,original_rgba_sha256="d"*64,archive_sha256="e"*64,
+        archive={"tensors":{k:{"sha256":tensor_pin_v1(v)} for k,v in t.items()}})
+    kw=dict(source=src,arrays={},receipt=receipt,scene_digest="b"*64,
+        binding=SimpleNamespace(checkpoint_sha256="c"*64),budget=object(),axis_config=object(),
+        source_rgba_sha256="d"*64,mira_decoder=object(),policy=policy())
+    mesh,static,w=owner.admit_final_record_single_observation_mesh_v1(**kw)
+    assert mesh is not None and len(mesh.vertices)==4 and len(mesh.faces)==2
+    assert not static.qualification_report["bind_shape_quality_policy_passed"]
+    assert static.qualification_report["indexed_bind_carrier_validated"]
+    assert not static.qualification_report["physical_mesh_quality_qualified"]
+    assert all(tuple(v.P)==tuple(float(a) for a in b[int(v.source_candidate_vertex_id.split(":")[-1])])
+               for v in mesh.vertices)
+    b[1]=b[0]
+    assert not owner.measure_v8_indexed_bind_quality_v1(b.double().numpy(),f.numpy())["passed"]
+    mesh,static,w=owner.admit_final_record_single_observation_mesh_v1(**kw)
+    assert mesh is None and w["blocker"]=="FINAL_RECORD_BIND_STATIC_QUALITY_HOLD"

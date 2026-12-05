@@ -52,3 +52,34 @@ OPEN/CLOSED court remains unchanged for physics and component-level
 claims. Static carrier admission is not physical hem, instance or
 cloth qualification. Tests use a temporary two-sheet fixture and
 invalid incidence cases; no real actor output, no training admission.
+
+
+## Read-only Pieta archive diagnostic and static carrier policy
+
+Historical SK190 V4 source numeric NPZ reopened from private Drive
+file 1JLlG4DDUzI1awkTk5soj3PwQ0QKTB4mC; exact SHA-256
+34e165f241ac98908725cb3420f6160ccfee2a98d425b2176daaae386195423c
+matches teacher_file_manifest_v4.json. No source bytes committed or
+changed. Local independent NumPy/SciPy diagnostic on raw source units:
+55794 vertices, 72781 faces, 56073 fans, 279 multi-fan vertices,
+36723 boundary edges, zero isolated/ambiguous/duplicate faces,
+zero noncycle boundary fans. Minimum-flattened-corner fan JSON SHA-256
+e9911ee5066e81fef3e888e118922c72e2dcd19ac23cd322a624af5624e344f0.
+Legacy shape thresholds reject 3366 faces (angle < 7.5 degrees),
+615 faces with aspect > 16 (subset), minimum angle 0.162260174 deg,
+max aspect 354.915964126, min double area 3.051147468e-8 source units.
+These are actual raw source metrics, not V8 model-predicted bind values,
+not an independently qualified anatomical frame or physics mesh.
+ 
+V8 single observation static admission now distinguishes indexed
+carrier nondegeneracy (existing double-area > 1e-10, finite) from
+legacy remeshing-shape thresholds. The latter remain measured,
+explicitly advisory, and never certify physical mesh quality.
+Independent archive replay, exact topology, original-alpha fit,
+existing source/rig/skin authorities and strict physical component
+courts remain unchanged. Legacy two-view quality gate remains strict.
+Policy binding includes the distinction; old release receipts require
+the corresponding policy identity. No vertex, face, or weight changes.
+Fixture tests for skinny versus degenerate bind added, CI pending.
+Actual full actor source-to-model inference/release and independent
+runtime replay remain unverified. No new actor standardization or teacher.

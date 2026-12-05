@@ -205,3 +205,60 @@ the projected raster: all face IDs matched; max depth residual
 1.304512053934559e-15. Local single-view measurement took about 0.13 s
 on this geometry (not a renderer or six-view performance claim). These are numeric mechanism tests, not
 material, Blender, Stage B or production qualification.
+
+
+## F10–F16 conditional channel and actual objective bridge
+
+F10: `native_pose_replay_v8.replay_native_pose_bank_v8` compares bounded
+native affine LBS against independently evaluated same-address posed XYZ
+on explicitly known vertices, in source units (provisional 2e-5 L2
+tolerance). It never infers the known mask or calls affine replay rigid
+FK qualification. `prepare_authored_pose_candidate_v8` emits the existing
+NativeIndexedAuthoredPoseV1 and a candidate identity with source pose
+IDs, evaluator, axis palette and numeric replay. The external native
+authored-pose row must pin the new producer candidate if this wrapper
+is used. Raw animation clip/time evaluation is still external.
+
+F12: `prepare_corner_appearance_candidate_v8` verifies raw source face
+and bind addresses, replays glTF TEXCOORD_0 corner barycentric UV and
+derives sample mass from true native triangle area times explicit
+quadrature fraction. Source measured straight sRGB base color/effective
+opacity must be supplied independently, never lit RGB; actual texture/
+shader evaluation and source sample acquisition remain open. Supports
+only reviewed TEXCOORD_0 UV samples. No missing colors are filled.
+
+F04/F13/F15: `bind_conditional_native_v8` validates typed SLR and subset
+receipts via existing admit methods, control bind/reference frame rows,
+directed socket rows (F is explicit reviewed NO_FACE, unknown masked),
+and indexed open pin rows (directed socket + both raw/physical boundary
+support). The actual native loss owners still check their domains.
+Optional missing channels are omitted, not converted to negatives;
+provided but invalid evidence holds. Actual host interventions, control
+frame and attachment/socket measurements, and pin/hem/contact/physics
+source producers remain external. No XPBD parameter authority.
+
+F16: `bind_factory_objective_v8` joins the existing actor binder and
+conditional channels to the five existing native reconstruction, stationary
+FSQ, generated flow, observation and edit objectives. The profile pins
+actual stage fields and checkpoint-dependent parent receipts; flow/obs/
+edit require one original and six generated views, never native inputs
+as generated conditioning. The same appearance teacher must persist
+through stationary and image-conditioned stages. F14 optional regional
+Gamma and common-role/instance probe inputs go to the existing
+counterfactual edit owner, which performs its own external trace/Gamma
+receipt validation; no regional source producer is fabricated.
+`execute_factory_objective_v8` requires an independently reviewed F16
+profile row, calls the real model objective and checks finite scalar loss,
+actual loss terms and presence of every supplied optional native term.
+It is not an optimizer or gradient court. It does not mutate stage modes;
+the caller configures existing stage owners. Stage A/B retain their
+existing independent batch/source courts; unified corpus runner, actual
+A/B objective execution, checkpoint-specific receipts and cross-stage
+training execution remain open. Profile numeric native seed/budgets are
+bound per invocation; no production batch scheduling is implied.
+
+Local isolated tests: exact F10 replay core and its three fixture tests
+passed (3/3); core Git blob 3a11cb8038967e04d0e07e0b746411068a9fe8c3,
+test blob 6a9758db56a344e1521d36e1e231fa1da1d05041. F16 dispatch tests
+added but not executed; no actual model objective or optimizer executed.
+No corpus actor teacher generated. Main remains unchanged.

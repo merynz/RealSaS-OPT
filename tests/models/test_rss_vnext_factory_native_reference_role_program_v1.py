@@ -57,3 +57,26 @@ def test_reviewed_role_recipe_unknown_direction_not_negative():
     assert not out["role_position_valid"][8]
     assert not out["role_direction_valid"][7]
     assert out["role_direction_valid"].sum()==1
+
+
+def test_scale_path_review_distinguishes_native_rigid_chord_and_reference_chord():
+    kw=fixture()
+    out=compile_reviewed_reference_pose_v1(**kw)
+    by={x["edge_id"]:x for x in out["scale_path_diagnostics"]}
+    assert not by[0]["conditional_rigid_chord"] # pelvis -> lumbar -> chest
+    assert by[2]["conditional_rigid_chord"] # hip siblings in same parent frame
+    assert by[3]["conditional_rigid_chord"] # shoulder to elbow
+    kw["scale_edge_review"]=[dict(edge_id=i,mode=(
+        "CONDITIONAL_RIGID_CHORD" if d["conditional_rigid_chord"] else "REVIEWED_REFERENCE_CHORD"),
+        evidence_sha256="b"*64) for i,d in by.items()]
+    checked=compile_reviewed_reference_pose_v1(**kw)
+    assert checked["frame"].sha256()==out["frame"].sha256()
+    assert checked["replay"]["program_sha256"]!=out["replay"]["program_sha256"]
+    assert all(abs(d["reference_chord_delta_anatomical"])<1e-6 for d in checked["scale_path_diagnostics"]
+               if d["review"]["mode"]=="CONDITIONAL_RIGID_CHORD")
+    kw["scale_edge_review"][0]["mode"]="CONDITIONAL_RIGID_CHORD"
+    with pytest.raises(ValueError,match="SCALE_EDGE_RIGID_PATH_HOLD"):
+        compile_reviewed_reference_pose_v1(**kw)
+    kw["scale_edge_review"].pop(0)
+    with pytest.raises(ValueError,match="SCALE_EDGE_REVIEW_COVERAGE"):
+        compile_reviewed_reference_pose_v1(**kw)

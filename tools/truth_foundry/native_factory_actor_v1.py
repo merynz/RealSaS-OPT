@@ -103,6 +103,8 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         render_plan_sha256=None if render is None else render[0]["base_sha256"])
+    if "scale_edge_review" in pose["review"]:
+        identity["canonical_scale_review_sha256"]=digest_json(pose["review"]["scale_edge_review"])
     functions=mechanics.get("joint_function_targets")
     if functions is not None:
         identity["joint_function_receipt_candidate_fields"]=functions.receipt_fields(
@@ -133,6 +135,19 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry):
             or candidate.get("candidate_sha256")!=digest_json(ident)
             or candidate.get("teacher_admission") is not False):
         raise ValueError("FACTORY_ACTOR_CANDIDATE_IDENTITY")
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import uses_factorized_joint_functions_v8
+    if uses_factorized_joint_functions_v8(model.cfg):
+        # New expanded V8 standardization requires an explicit selected
+        # chord review. Historical candidates retain their original ABI.
+        pose=candidate.get("pose",{});review=pose.get("review",{})
+        replay=pose.get("replay",{});program=replay.get("program",{})
+        rows=review.get("scale_edge_review")
+        if (not isinstance(rows,list) or not rows
+            or ident.get("canonical_scale_review_sha256")!=digest_json(rows)
+            or program.get("review_sha256")!=digest_json(review)
+            or replay.get("program_sha256")!=ident.get("reference_program_sha256")
+            or digest_json(program)!=ident.get("reference_program_sha256")):
+            raise ValueError("FACTORY_ACTOR_CANONICAL_SCALE_REVIEW_HOLD")
     teacher=candidate["teacher"];sequence=candidate["sequence"]
     canonical=candidate["canonical"];axis=candidate["canonical_axis"]
     witness=teacher.source_face_witness;skin=teacher.native_skin;key=teacher.source_qualification_key

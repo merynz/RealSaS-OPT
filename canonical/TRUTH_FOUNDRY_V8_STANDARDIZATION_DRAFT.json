@@ -38,7 +38,7 @@
       "id": "F01",
       "decision": "EXTEND",
       "lifecycle": "SOURCE",
-      "payload": "Native scene graph, exact local/global TRS, node and palette order, inverse bind; independently measured A19 landmarks/edge masks, anatomical frame",
+      "payload": "Native scene graph, exact local/global TRS, node and palette order, inverse bind; independently measured A19 landmarks/edge masks, anatomical frame; selected scale chord review with conditional rigid-path proof or independently reviewed reference chord; fixed scale through native pose replay.",
       "channels": [
         "source_scene",
         "anatomical_frame"
@@ -114,12 +114,14 @@
       "id": "F08",
       "decision": "EXTEND",
       "lifecycle": "SOURCE_AND_DERIVED",
-      "payload": "Exact parent forest and source AXIS event stream with neutral FSQ slots, frames, qualified DOF/absence, 11 AUX taxonomy incl WING, native joint categories/masks and semantic vertex labels/masks",
+      "payload": "Exact native parent graph, neutral FSQ AXIS stream, independently reviewed frame/DOF/absence; V8 11 BODY + 14 AUX morphology, independent vertex and joint category masks, and authored joint-function predicate targets with individual known masks.",
       "channels": [
         "native_axis",
-        "auxiliary_semantics"
+        "auxiliary_semantics",
+        "auxiliary_joint_morphology",
+        "native_joint_functions"
       ],
-      "rule": "No names-as-truth; source joint order preserved."
+      "rule": "No names-as-truth, no missing-as-negative; exact native order. Independent morphology/function evidence. No legal DOF inferred from response."
     },
     {
       "id": "F09",
@@ -282,16 +284,34 @@
     },
     {
       "terms": [
-        "native_semantic",
+        "native_semantic"
+      ],
+      "channels": [
+        "auxiliary_semantics"
+      ],
+      "condition": "QUALIFIED_LABELS_ONLY"
+    },
+    {
+      "terms": [
         "aux_joint_owner",
         "aux_part_category"
       ],
       "channels": [
-        "auxiliary_semantics",
+        "auxiliary_joint_morphology",
         "body_roles",
         "mechanical_parts"
       ],
-      "condition": "QUALIFIED_LABELS_ONLY"
+      "condition": "QUALIFIED_JOINT_MORPHOLOGY_ONLY"
+    },
+    {
+      "terms": [
+        "joint_function"
+      ],
+      "channels": [
+        "native_joint_functions",
+        "native_axis"
+      ],
+      "condition": "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY"
     },
     {
       "terms": [
@@ -439,7 +459,9 @@
         "QUALIFIED_REMOVAL_AND_RENDER_BUDGET_ONLY",
         "QUALIFIED_CONTROL_ONLY",
         "QUALIFIED_DIRECTED_SOCKET_ONLY",
-        "QUALIFIED_PIN_AND_SOCKET_ONLY"
+        "QUALIFIED_PIN_AND_SOCKET_ONLY",
+        "QUALIFIED_JOINT_MORPHOLOGY_ONLY",
+        "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY"
       ]
     },
     {

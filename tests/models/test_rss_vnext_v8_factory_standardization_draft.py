@@ -30,3 +30,12 @@ def test_reported_source_coverage_does_not_admit_even_when_complete():
     assert r["profiles"]["STAGE_A"]["reported_source_coverage_complete"]
     with pytest.raises(ValueError,match="STATUS_DOMAIN"):
         review_v8_factory_coverage_v1({"made_up":"QUALIFIED"})
+
+
+def test_joint_function_and_vertex_morphology_have_independent_coverage():
+    c=load_v8_standardization_draft_v1()
+    r=review_v8_factory_coverage_v1({"native_joint_functions":"QUALIFIED","native_axis":"QUALIFIED"})
+    assert r["native_objectives"]["joint_function"]["reported_missing"]=={}
+    assert r["native_objectives"]["native_semantic"]["reported_missing"]=={"auxiliary_semantics":"UNKNOWN"}
+    assert "auxiliary_semantics" not in r["native_objectives"]["aux_joint_owner"]["reported_missing"]
+    assert not r["training_admission"]

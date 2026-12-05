@@ -1720,6 +1720,7 @@
       "body_alignment": 1,
       "aux_joint_owner": 1,
       "aux_part_category": 1,
+      "joint_function": 1,
       "component_part_attention": 1,
       "part_surface_support": 1,
       "incidence_relation": 1,

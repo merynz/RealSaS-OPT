@@ -34,13 +34,39 @@ def _unit(x):
     return x / np.linalg.norm(x)
 
 
+def _proper_group_rotation(source, target):
+    """Solve one proper rotation for multiple direction targets.
+
+    Noncollinear evidence is required: no implicit twist choice. The
+    Gram test is necessary, and the final residual also excludes an
+    orientation reversal on a full-rank set. No least-squares compromise
+    is accepted as an exact anatomical target.
+    """
+    u=np.stack([_unit(x) for x in source])
+    v=np.stack([_unit(x) for x in target])
+    if u.shape!=v.shape or len(u)<2:
+        raise ValueError("FACTORY_REFERENCE_GROUP_DOMAIN")
+    if (np.linalg.svd(u,compute_uv=False)[1]<1e-4
+            or np.linalg.svd(v,compute_uv=False)[1]<1e-4):
+        raise ValueError("FACTORY_REFERENCE_GROUP_TWIST_UNDERDETERMINED")
+    if np.max(np.abs(u@u.T-v@v.T))>1e-6:
+        raise ValueError("FACTORY_REFERENCE_GROUP_GRAM_HOLD")
+    a,_,bt=np.linalg.svd(v.T@u)
+    r=a@np.diag([1.,1.,np.linalg.det(a@bt)])@bt
+    if (np.linalg.det(r)<=0 or
+            np.max(np.linalg.norm(u@r.T-v,axis=1))>1e-6):
+        raise ValueError("FACTORY_REFERENCE_GROUP_PROPER_ROTATION_HOLD")
+    return r
+
+
 def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
         independent_default_world, palette_node_ids, edits, source_asset_sha256,
         profile_sha256, frame_sha256, tolerance=1e-8, review_sha256=None):
     """Replay ordered manual edits on the full scene, including nonpalette nodes.
 
-    Each edit aims a native descendant in a reviewed world direction or applies
-    an explicit world-axis rotation. Aim twist is an explicit angle about the
+    Each edit aims a native descendant, jointly aims multiple noncollinear
+    descendants with one proper rotation, or applies an explicit world-axis
+    rotation. Aim twist is an explicit angle about the
     target direction, not an inferred source DOF. The ordered recipe includes
     evidence identifiers and caller-declared angular bounds. A proper parent
     similarity is required for a world rotation to preserve the local metric.
@@ -89,7 +115,7 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
         raise ValueError("FACTORY_REFERENCE_DEFAULT_REPLAY_HOLD")
     realized = []
     for edit in edits:
-        if (not isinstance(edit, dict) or edit.get('kind') not in ('aim','rotate')
+        if (not isinstance(edit, dict) or edit.get('kind') not in ('aim','aim_group','rotate')
                 or type(edit.get('node')) is not int or edit['node'] not in row
                 or not isinstance(edit.get('evidence'), str) or not edit['evidence'].strip()):
             raise ValueError("FACTORY_REFERENCE_EDIT_DOMAIN")
@@ -114,6 +140,24 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
             if not np.isfinite(twist) or abs(twist)>np.pi:
                 raise ValueError("FACTORY_REFERENCE_TWIST_DOMAIN")
             r = _rotation(v,twist) @ swing
+        elif edit['kind']=='aim_group':
+            if (set(edit)!={'kind','node','descendants','directions','max_angle_rad','evidence'}
+                    or not isinstance(edit['descendants'],(tuple,list))
+                    or not isinstance(edit['directions'],(tuple,list))
+                    or len(edit['descendants'])!=len(edit['directions'])
+                    or len(edit['descendants'])<2
+                    or any(type(d) is not int or d not in row or d==j for d in edit['descendants'])
+                    or len(set(edit['descendants']))!=len(edit['descendants'])):
+                raise ValueError("FACTORY_REFERENCE_GROUP_DOMAIN")
+            source=[]
+            for d in edit['descendants']:
+                a=parents[row[d]]
+                while a!=-1 and a!=j:
+                    a=parents[row[a]]
+                if a!=j:
+                    raise ValueError("FACTORY_REFERENCE_DESCENDANT_ADDRESS")
+                source.append(world[row[d],:3,3]-world[i,:3,3])
+            r=_proper_group_rotation(source,edit['directions'])
         else:
             if set(edit) != {'kind','node','axis','angle_rad','max_angle_rad','evidence'}:
                 raise ValueError("FACTORY_REFERENCE_EDIT_DOMAIN")
@@ -138,10 +182,13 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
         realized.append(dict(node=j, rotation_angle_rad=angle))
     # Earlier aims can be invalidated by later edits. Check final directions.
     for edit in edits:
-        if edit['kind']=='aim':
-            u=_unit(world[row[edit['descendant']],:3,3]-world[row[edit['node']],:3,3])
-            if np.linalg.norm(u-_unit(edit['direction'])) > 1e-6:
-                raise ValueError("FACTORY_REFERENCE_FINAL_DIRECTION_HOLD")
+        if edit['kind'] in ('aim','aim_group'):
+            pairs=([(edit['descendant'],edit['direction'])] if edit['kind']=='aim'
+                   else zip(edit['descendants'],edit['directions']))
+            for d,v in pairs:
+                u=_unit(world[row[d],:3,3]-world[row[edit['node']],:3,3])
+                if np.linalg.norm(u-_unit(v)) > 1e-6:
+                    raise ValueError("FACTORY_REFERENCE_FINAL_DIRECTION_HOLD")
     program = dict(schema=SCHEMA, source_asset_sha256=source_asset_sha256,
         profile_sha256=profile_sha256, frame_sha256=frame_sha256, node_ids=ids,
         parent_ids=parents, palette_node_ids=palette, source_local_sha256=_digest(original.tolist()),

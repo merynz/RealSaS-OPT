@@ -85,7 +85,9 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
         scale_edge_valid, body_edges, auxiliary_decisions,scale_edge_review=None):
     """Compile explicitly reviewed manual decisions; do not infer missing roles.
 
-    body_edges is 18 records in A19 child-role order: AIM, NATIVE, UNKNOWN.
+    body_edges is 18 records in A19 child-role order: AIM, AIM_GROUP,
+    NATIVE, UNKNOWN. AIM_GROUP is explicit shared-parent exact direction
+    alignment; it cannot silently discard an individual twist decision.
     AIM aligns the mapped parent's descendant to the profile direction with
     explicit swing/twist authority and a declared angular bound. NATIVE
     records why a profile direction is not imposed; it is not a target.
@@ -140,25 +142,45 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
     frame=calibrate_anatomical_frame_v1(profile,landmarks,valid,torch.tensor(scale_edge_valid,dtype=torch.bool))
     scale_paths=_scale_edge_review_diagnostics(scene,role_nodes,frame,scale_edge_review)
     edits=[];aim_mask=torch.zeros(18,dtype=torch.bool)
+    groups={};single_nodes=set()
     for i,decision in enumerate(body_edges,1):
-        if not isinstance(decision,dict) or decision.get("mode") not in ("AIM","NATIVE","UNKNOWN"):
+        if not isinstance(decision,dict) or decision.get("mode") not in ("AIM","AIM_GROUP","NATIVE","UNKNOWN"):
             raise ValueError("FACTORY_ROLE_EDGE_DECISION")
         mode=decision["mode"];p=profile.parents[i]
-        if mode!="AIM":
+        if mode not in ("AIM","AIM_GROUP"):
             if set(decision)!={"mode","evidence"} or (mode=="NATIVE" and not evidence(decision["evidence"])) or (mode=="UNKNOWN" and decision["evidence"] is not None):
                 raise ValueError("FACTORY_ROLE_EDGE_DECISION")
             if mode=="NATIVE" and not bool(valid[i] and valid[p]):
                 raise ValueError("FACTORY_ROLE_EDGE_SUPPORT")
             continue
-        if (set(decision)!={"mode","evidence","twist_rad","max_angle_rad"}
+        fields={"mode","evidence","max_angle_rad"}|({"twist_rad"} if mode=="AIM" else set())
+        if (set(decision)!=fields
                 or not evidence(decision["evidence"]) or not bool(valid[i] and valid[p])):
             raise ValueError("FACTORY_ROLE_EDGE_SUPPORT")
         d=profile.xyz[i]-profile.xyz[p]
         d=frame.rotation @ (d/d.norm())
-        edits.append(dict(kind="aim",node=role_nodes[p],descendant=role_nodes[i],
-            direction=d.tolist(),twist_rad=decision["twist_rad"],
-            max_angle_rad=decision["max_angle_rad"],evidence=decision["evidence"]))
+        node=role_nodes[p]
+        if mode=="AIM":
+            single_nodes.add(node)
+            edits.append(dict(kind="aim",node=node,descendant=role_nodes[i],
+                direction=d.tolist(),twist_rad=decision["twist_rad"],
+                max_angle_rad=decision["max_angle_rad"],evidence=decision["evidence"]))
+        else:
+            # Insert the group at its first role edge, before any child
+            # edit. Later descendants may still invalidate its targets:
+            # the existing final-direction court checks every target.
+            if node not in groups:
+                group=dict(kind="aim_group",node=node,descendants=[],directions=[],
+                           max_angle_rad=decision["max_angle_rad"],evidence=decision["evidence"])
+                groups[node]=group;edits.append(group)
+            group=groups[node]
+            if (group["max_angle_rad"]!=decision["max_angle_rad"]
+                    or group["evidence"]!=decision["evidence"]):
+                raise ValueError("FACTORY_ROLE_SHARED_AIM_REVIEW_DRIFT")
+            group["descendants"].append(role_nodes[i]);group["directions"].append(d.tolist())
         aim_mask[i-1]=True
+    if set(groups)&single_nodes or any(len(g["descendants"])<2 for g in groups.values()):
+        raise ValueError("FACTORY_ROLE_SHARED_AIM_MODE_HOLD")
     aux_nodes=set(); preserved=[]
     for decision in auxiliary_decisions:
         if not isinstance(decision,dict) or decision.get("mode") not in ("PRESERVE_LOCAL","ROTATE_LOCAL_AXIS"):

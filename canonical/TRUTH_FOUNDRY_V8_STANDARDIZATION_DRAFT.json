@@ -108,7 +108,7 @@
         "body_roles",
         "reference_pose"
       ],
-      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton."
+      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton. Explicit shared-parent AIM_GROUP solves a single proper rotation for compatible noncollinear targets; individual twist remains separate; final replay required."
     },
     {
       "id": "F08",

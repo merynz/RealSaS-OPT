@@ -80,3 +80,21 @@ def test_scale_path_review_distinguishes_native_rigid_chord_and_reference_chord(
     kw["scale_edge_review"].pop(0)
     with pytest.raises(ValueError,match="SCALE_EDGE_REVIEW_COVERAGE"):
         compile_reviewed_reference_pose_v1(**kw)
+
+
+def test_shared_role_aim_is_one_reviewed_rotation_not_sequential_twist():
+    kw=fixture()
+    p=CanonicalProfileV1.provisional_a()
+    # Pelvis has three children. Use two noncollinear compatible directions;
+    # no individual twist decision is present.
+    kw["body_edges"]=[dict(mode="UNKNOWN",evidence=None) for _ in range(18)]
+    for i in (13,16):
+        kw["body_edges"][i-1]=dict(mode="AIM_GROUP",evidence="shared hip review",max_angle_rad=2.)
+    out=compile_reviewed_reference_pose_v1(**kw)
+    assert out["role_direction_valid"].sum()==2
+    assert len(out["scene_program_inputs"]["edits"])==1
+    assert out["scene_program_inputs"]["edits"][0]["kind"]=="aim_group"
+    assert out["role_direction_residual"].max()<1e-10
+    kw["body_edges"][15]=dict(mode="AIM",evidence="individual twist",twist_rad=0.,max_angle_rad=2.)
+    with pytest.raises(ValueError,match="SHARED_AIM_MODE_HOLD"):
+        compile_reviewed_reference_pose_v1(**kw)

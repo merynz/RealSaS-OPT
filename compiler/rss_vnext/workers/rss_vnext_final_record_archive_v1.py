@@ -50,8 +50,12 @@ APPEARANCE_FIELDS = frozenset(("appearance_vertex_logits","appearance_lattice_lo
     "graphics_region_membership_logits","graphics_region_relation_logits","graphics_region_relation_valid",
     "appearance_vertex_h_supported","appearance_lattice_h_supported"))
 
+CONTROL_FIELDS=frozenset(("control_event_indices","control_parent_indices","bind_control_xyz",
+    "reference_control_xyz","reference_control_rotation"))
+
 def _field_domain(keys):
-    return set(keys) in (FIELDS,FIELDS|APPEARANCE_FIELDS)
+    return set(keys) in (FIELDS,FIELDS|APPEARANCE_FIELDS,FIELDS|CONTROL_FIELDS,
+                         FIELDS|APPEARANCE_FIELDS|CONTROL_FIELDS)
 
 DTYPES = {str(t):t for t in (torch.float16,torch.bfloat16,torch.float32,torch.float64,torch.long,torch.bool)}
 
@@ -112,6 +116,37 @@ def _proper(r,tol):
             or not torch.allclose(d.transpose(-1,-2)@d,torch.eye(3,dtype=torch.double).expand_as(d),atol=tol,rtol=0)
             or bool((torch.linalg.det(d)<=0).any())):
         raise ValueError("FINAL_RECORD_RIGID_FRAME_HOLD")
+
+
+def validate_final_control_relation_v1(t,receipt,seq,adapter,axis_config,tol):
+    """Verify event identity, parent order and reference frame convention.
+
+    Learned bind deltas/rotations are transported predictions, not independently
+    decoded head outputs or qualified attachment/contact truth.
+    """
+    ix=torch.where(seq.attention_mask[0].bool()&
+                   (seq.kind_ids[0]==int(RigTokenKindV6.CONTROL)))[0]
+    count=len(ix)
+    if not CONTROL_FIELDS<=set(t):
+        if count or "control_relation_sha256" in receipt:
+            raise ValueError("FINAL_RECORD_CONTROL_RELATION_REQUIRED")
+        return 0
+    if receipt.get("control_relation_sha256")!={k:tensor_pin_v1(t[k]) for k in CONTROL_FIELDS}:
+        raise ValueError("FINAL_RECORD_CONTROL_RELATION_PIN_DRIFT")
+    _exact(t["control_event_indices"],ix,"FINAL_RECORD_CONTROL_EVENT_DRIFT")
+    parents=seq.pointer_a[0,ix]
+    _exact(t["control_parent_indices"],parents,"FINAL_RECORD_CONTROL_PARENT_DRIFT")
+    if any(p< -1 or p>=i for i,p in enumerate(parents.tolist())):
+        raise ValueError("FINAL_RECORD_CONTROL_PARENT_DOMAIN")
+    for name,shape in (("bind_control_xyz",(count,3)),("reference_control_xyz",(count,3)),
+                       ("reference_control_rotation",(count,3,3))):
+        _domain(t[name],shape)
+    _proper(t["reference_control_rotation"],tol)
+    from models.rss_vnext.material_canonical_frame_v1 import canonical_axis_unbins_v1
+    ref=canonical_axis_unbins_v1(seq.coord_indices[0,ix],adapter,coord_min=axis_config.coord_min,
+        coord_max=axis_config.coord_max,coord_bins=axis_config.coord_bins).float()
+    _require_close(ref,t["reference_control_xyz"],tol,"FINAL_RECORD_CONTROL_REFERENCE_DRIFT")
+    return count
 
 
 def _pose(m,x,skin,parents,tol,chunk):
@@ -300,6 +335,7 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         raise ValueError("FINAL_RECORD_AXIS_SEQUENCE_DRIFT")
     grid_adapter=CanonicalGridAdapterV1(t["axis_grid_center"],grid["radius_inf"],grid["fill"])
     grid_adapter.require_support(x)
+    control_count=validate_final_control_relation_v1(t,receipt,seq,grid_adapter,axis_config,tol)
     q,parents=axis_joint_rest_from_sequence_v1(seq,axis_config)
     _require_close(grid_adapter.to_anatomical(q).to(joints),joints,tol,"FINAL_RECORD_AXIS_PIVOT_DRIFT")
     fp=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.FRAME))[0]
@@ -369,6 +405,7 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         checkpoint_sha256=binding.checkpoint_sha256,pointer_sha256=binding.pointer_sha256,
         vertices=n,faces=len(f),joints=j,reference_cycle=cycle,rigid_local_offset=offset,
         corner_fans=fans.summary(),topology_transaction_replayed=True,
+        control_relation_count=control_count,control_relation_independently_decoded=False,
         bind_reference_observation_numeric_replayed=True,
         neural_policy_independently_replayed=False,fsq_independently_redecoded=fsq_error is not None,
         fsq_max_abs_replay_error=fsq_error,upstream_mira_context_independently_generated=False,
@@ -434,6 +471,15 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         opened_record_features=opened.record_features,
         **{"proposal_"+k:getattr(p,k) for k in PROPOSAL_FIELDS},
         **{"axis_"+k:getattr(m["seq"],k) for k in SEQ_FIELDS})
+    cr=m.get("control_relation")
+    if cr is not None:
+        from models.rss_vnext.material_control_relation_v1 import MaterialControlRelationV1
+        if type(cr) is not MaterialControlRelationV1:
+            raise ValueError("FINAL_RECORD_CONTROL_RELATION_TYPE")
+        t.update(control_event_indices=torch.tensor(cr.event_indices,dtype=torch.long),
+            control_parent_indices=torch.tensor(cr.parent_indices,dtype=torch.long),
+            bind_control_xyz=cr.bind_xyz,reference_control_xyz=cr.reference_xyz,
+            reference_control_rotation=cr.reference_rotation)
     if appearance is not None:
         if set(appearance)!=APPEARANCE_FIELDS:
             raise ValueError("FINAL_RECORD_APPEARANCE_FIELDS")

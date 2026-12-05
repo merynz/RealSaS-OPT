@@ -2,9 +2,9 @@
 
 All three consumers reopen the SAME Attempt release and immutable source.
 No new model inference, topology/weight transfer, control or constraint synthesis.
-Reference AXIS world-space controls need an explicit transport policy;
-only a common declared target action is supported here. Control-host anchors
-without a defined orientation transport fail closed.
+Reference AXIS controls use the existing learned control-event bind relation.
+Target joints are affected joints, not coordinate hosts. Identity-oriented
+Compiler rest frames preserve control-local anchor offsets.
 """
 from dataclasses import replace
 import torch
@@ -61,8 +61,9 @@ def _transport_bind_program(program,t,*,tol):
 
     AXIS/CanonicalRig bases are ROWS of axes; the model relation uses columns.
     Joint-host anchor offsets already use host-local units and remain exact.
-    A target relation is not a general attachment ownership proof: a control
-    with no declared target or inconsistent target actions is withheld.
+    Control coordinates come from the separately transported learned relation.
+    Targets and parent controls retain their original program semantics.
+    No source contact/attachment authority is inferred.
     """
     bj=t["bind_joint_xyz"].double();bb=t["bind_joint_basis"].double()
     rj=t["reference_joint_xyz"].double();rb=t["reference_basis"].double()
@@ -80,27 +81,40 @@ def _transport_bind_program(program,t,*,tol):
         frames.append(replace(f,basis=tuple(_tuple(row) for row in bb[i].T),
             metadata={**f.metadata,"coordinate_space":"LEARNED_BIND_FRAME"}))
     controls=[]
-    # Reference -> bind rigid actions. No nearest joint, no target averaging.
-    rot=bb@rb.transpose(-1,-2)
-    trans=bj-(rot@rj[...,None]).squeeze(-1)
-    for c in program.controls:
-        targets=[ids[x] for x in c.target_proposal_joint_ids]
-        if not targets:
-            raise QualificationError("FINAL_RECORD_CONTROL_BIND_HOST_UNKNOWN")
-        i=targets[0]
-        if any(not torch.allclose(rot[k],rot[i],rtol=0,atol=tol) or
-               not torch.allclose(trans[k],trans[i],rtol=0,atol=tol) for k in targets):
-            raise QualificationError("FINAL_RECORD_CONTROL_BIND_ACTION_AMBIGUOUS")
-        point=rot[i]@torch.tensor(c.rest_P,dtype=torch.double)+trans[i]
-        controls.append(replace(c,rest_P=_tuple(point),metadata={**c.metadata,
-            "bind_transport":"COMMON_DECLARED_TARGET_RIGID_ACTION_NOT_HOST_TRUTH"}))
-    if any(a.parent_proposal_control_id is not None for a in program.attachment_anchors):
-        raise QualificationError("FINAL_RECORD_CONTROL_HOST_ANCHOR_BIND_FRAME_UNKNOWN")
+    # Archive replay has already bound these rows to actual CONTROL events.
+    # Direct callers still validate coordinates, proper rotations and parents.
+    if program.controls:
+        from .rss_vnext_final_record_archive_v1 import CONTROL_FIELDS,_proper
+        if not CONTROL_FIELDS<=set(t):
+            raise QualificationError("FINAL_RECORD_CONTROL_RELATION_REQUIRED")
+        cb=t["bind_control_xyz"].double();cr=t["reference_control_xyz"].double()
+        rr=t["reference_control_rotation"].double()
+        nc=len(program.controls)
+        if (cb.shape!=(nc,3) or cr.shape!=(nc,3) or rr.shape!=(nc,3,3)
+                or not bool(torch.isfinite(cb).all() and torch.isfinite(cr).all())):
+            raise QualificationError("FINAL_RECORD_CONTROL_RELATION_DOMAIN")
+        _proper(rr,tol)
+        ci={c.proposal_control_id:i for i,c in enumerate(program.controls)}
+        parent=tuple(-1 if c.parent_proposal_control_id is None else ci[c.parent_proposal_control_id]
+                     for c in program.controls)
+        if tuple(t["control_parent_indices"].tolist())!=parent:
+            raise QualificationError("FINAL_RECORD_CONTROL_PARENT_DRIFT")
+        for i,c in enumerate(program.controls):
+            _require_close(torch.tensor(c.rest_P,dtype=torch.double),cr[i],tol,
+                "FINAL_RECORD_CONTROL_REFERENCE_DRIFT")
+            controls.append(replace(c,rest_P=_tuple(cb[i]),metadata={**c.metadata,
+                "bind_transport":"LEARNED_CONTROL_EVENT_RELATION_V1",
+                "reference_rotation_columns":rr[i].tolist(),
+                "reference_control_xyz":cr[i].tolist(),
+                "control_rest_basis":"IDENTITY",
+                "attachment_host_truth_qualified":False}))
+    # Control-host local offsets are already in the identity-oriented rest
+    # basis. Preserve them; the predicted reference rotation is relative.
     return seal_rig_program_proposal_v1(replace(program,joints=tuple(joints),local_frames=tuple(frames),
         controls=tuple(controls),metadata={**program.metadata,
             "coordinate_space":"ANATOMICAL_BIND_V1",
             "reference_program_sha256":program.proposal_lineage_hash,
-            "bind_transport_policy":"EXACT_LEARNED_BIND_PIVOTS_FRAMES_COMMON_TARGET_CONTROL_V1",
+            "bind_transport_policy":"EXACT_LEARNED_BIND_PIVOTS_FRAMES_CONTROL_EVENT_RELATION_V2",
             "attachment_host_truth_qualified":False}))
 
 

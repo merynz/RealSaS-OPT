@@ -262,6 +262,16 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         original_observation_count=1,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=True)
+    cr=m.get("control_relation")
+    if cr is not None:
+        from .material_control_relation_v1 import MaterialControlRelationV1
+        if type(cr) is not MaterialControlRelationV1:
+            raise ValueError("MATERIAL_FINAL_CONTROL_RELATION_TYPE")
+        final_receipt["control_relation_sha256"]={k:tensor_pin_v1(v) for k,v in dict(
+            control_event_indices=torch.tensor(cr.event_indices,dtype=torch.long),
+            control_parent_indices=torch.tensor(cr.parent_indices,dtype=torch.long),
+            bind_control_xyz=cr.bind_xyz,reference_control_xyz=cr.reference_xyz,
+            reference_control_rotation=cr.reference_rotation).items()}
     return dict(surface=surface,decision=decision,outcome=outcome,observation_pose=observation,
         receipt=final_receipt,receipt_sha256=digest_json(final_receipt),
         mesh_candidate=None,authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE")

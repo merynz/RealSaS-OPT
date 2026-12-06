@@ -142,3 +142,16 @@ def test_factored_record_open_preserves_all_slots_and_parameter_gradients():
         if a.grad is None:assert b.grad is None
         else:torch.testing.assert_close(a.grad,b.grad,rtol=1e-7,atol=1e-7)
     assert got.features.shape==(len(cells),4,16)
+
+
+def test_pointer_grammar_forces_stop_on_impossible_last_two_owners(monkeypatch):
+    x,f,t,codec,ptr=fixture()
+    opened=codec.open(codec.encode(x,torch.randn(len(x),16),t)).realize(t.counts)
+    # Force all legal owners to stop, impossible owners to continue.
+    def context(h,owner,prev,step):
+        out=h.new_zeros(len(owner),ptr.width);out[:,0]=torch.where(owner+2<len(h),1.,-1.)
+        return out
+    monkeypatch.setattr(ptr,"_context",context)
+    with torch.no_grad():
+        ptr.stop.weight.zero_();ptr.stop.weight[0,0]=1.;ptr.stop.bias.zero_()
+    assert ptr.emit(opened,max_faces=10,max_steps_per_owner=2).shape==(0,3)

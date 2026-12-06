@@ -21,12 +21,12 @@ from .native_factory_capacity_v8 import measure_native_actor_capacity_v8
 
 @torch.no_grad()
 def evaluate_native_reconstruction_v8(*,model,teacher,sequence,manifest,registry,
-        canonical,canonical_axis,max_replay_faces,max_steps_per_owner,probe_seed=0):
+        canonical,canonical_axis,max_replay_faces,max_steps_per_owner,probe_seed=0,record_diagnostics=False):
     if any(m.training for m in model.modules()):
         raise ValueError("FACTORY_NATIVE_EVALUATOR_EVAL_MODEL_REQUIRED")
     if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
         raise ValueError("FACTORY_NATIVE_EVALUATOR_V8_REQUIRED")
-    if type(probe_seed) is not int or probe_seed<0:
+    if type(record_diagnostics) is not bool or type(probe_seed) is not int or probe_seed<0:
         raise ValueError("FACTORY_NATIVE_EVALUATOR_PROBE_SEED")
     w=teacher.source_face_witness;skin=teacher.native_skin
     authority=dict(manifest=manifest,source_key=teacher.source_qualification_key,registry=registry)
@@ -51,6 +51,10 @@ def evaluate_native_reconstruction_v8(*,model,teacher,sequence,manifest,registry
     result.update(generated_vertex_count=int(counts.sum()),
         native_vertex_count=len(xyz),record_count=len(counts),
         exact_record_count_fraction=float((counts==targets.counts.to(counts.device)).float().mean()))
+    if record_diagnostics:
+        from .native_factory_record_diagnostic_v8 import measure_native_record_opening_v8
+        result["record_diagnostics"]=measure_native_record_opening_v8(opened,domain.record_pointer,targets,
+            max_faces=max_replay_faces,max_steps_per_owner=max_steps_per_owner,max_vertices=domain.vertex_cap)
     # Count failure remains measured rather than fabricating correspondence.
     if not torch.equal(counts.cpu(),targets.counts.cpu()):
         result["measurements"]["free_oriented_topology_exact"]=0

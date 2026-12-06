@@ -335,7 +335,10 @@ class MaterialOrientedPointerV1(nn.Module):
             prev = owners.new_full((len(owners), 2), -1)
             for step in range(max_steps_per_owner + 1):
                 c = self._context(h, owners, prev, owners.new_full(owners.shape, step))
-                keep = self.stop(c).squeeze(-1) < 0
+                # An owner needs TWO distinct strictly greater addresses.
+                # Impossible owners have a grammar-forced STOP regardless
+                # of the learned logit. Training still scores their STOP.
+                keep = (self.stop(c).squeeze(-1) < 0) & (owners+2<len(h))
                 if not bool(keep.any()):
                     break
                 if step == max_steps_per_owner:

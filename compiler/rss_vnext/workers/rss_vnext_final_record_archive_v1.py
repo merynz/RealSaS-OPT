@@ -54,11 +54,14 @@ CONTROL_FIELDS=frozenset(("control_event_indices","control_parent_indices","bind
     "reference_control_xyz","reference_control_rotation"))
 
 POST_ADD_FIELDS=frozenset(("post_add_delta",))
+TRANSACTION_FIELDS=frozenset(("transaction_delta",))
 
 
 def _field_domain(keys):
     keys=set(keys)
+    if POST_ADD_FIELDS<=keys and TRANSACTION_FIELDS<=keys:return False
     if POST_ADD_FIELDS<=keys:keys-=POST_ADD_FIELDS
+    if TRANSACTION_FIELDS<=keys:keys-=TRANSACTION_FIELDS
     return keys in (FIELDS,FIELDS|APPEARANCE_FIELDS,FIELDS|CONTROL_FIELDS,
                          FIELDS|APPEARANCE_FIELDS|CONTROL_FIELDS)
 
@@ -209,6 +212,12 @@ def _trace(receipt,budget):
             or len(trace)>receipt["search_budget"]["depth"]
             or (expected_stop=="DEPTH_LIMIT" and len(trace)!=receipt["search_budget"]["depth"])):
         raise ValueError("FINAL_RECORD_TRACE_STOP_DRIFT")
+    from models.rss_vnext.material_edit_transaction_v8 import POLICY
+    transaction=receipt.get("edit_transaction_policy")
+    if transaction is not None:
+        if transaction!=POLICY or _plan(receipt["plan"])!=MaterialEditPlanV1():
+            raise ValueError("FINAL_RECORD_TRANSACTION_POLICY")
+        return MaterialEditPlanV1(),(),()
     splits=[]; deletes=[]; adds=[]; added_faces=();post_edits=[]
     for a in actions:
         p=_plan(a["plan"]);kind=a["kind"]
@@ -230,6 +239,51 @@ def _trace(receipt,budget):
     if plan!=MaterialEditPlanV1(tuple(splits),tuple(deletes),tuple(adds)):
         raise ValueError("FINAL_RECORD_TRACE_PLAN_DRIFT")
     return plan,added_faces,tuple(post_edits)
+
+
+def _replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget):
+    from models.rss_vnext.material_edit_transaction_v8 import MaterialEditTransactionStateV8,apply_live_edit_v8
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditChoiceV1
+    h=t["reference_bank_features"];n=len(proposal.vertices)
+    _domain(t["edit_delta"],(n,3))
+    if bool(t["edit_delta"].any()):raise ValueError("FINAL_RECORD_TRANSACTION_ROOT_DELTA")
+    displacement=t["transaction_delta"]
+    if displacement.ndim!=2 or displacement.shape[-1]!=3 or not displacement.is_floating_point():
+        raise ValueError("FINAL_RECORD_TRANSACTION_DELTA_DOMAIN")
+    # Claimed fused features are immutable after opening. Reconstruct the
+    # same per-slot values from final lineage; each intermediate pointer sees
+    # exactly the bank existing at that step. No arbitrary face payload.
+    line=t["vertex_lineage"];counts=opened.count_logits.argmax(-1)+1
+    if line.shape!=(len(h),3) or line.dtype!=torch.long:
+        raise ValueError("FINAL_RECORD_TRANSACTION_VERTEX_LINEAGE")
+    features=opened.features.clone();seen=set()
+    for i in torch.where(line[:,0]==2)[0].tolist():
+        rid,slot=line[i,1:].tolist()
+        if not 0<=rid<len(counts) or not 0<=slot<int(counts[rid]) or (rid,slot) in seen:
+            raise ValueError("FINAL_RECORD_TRANSACTION_ADD_ADDRESS")
+        seen.add((rid,slot));features[rid,slot]=h[i].to(features)
+    opened=replace(opened,features=features)
+    s=prepare_material_edit_v1(proposal,h[:n],MaterialEditPlanV1(),record_capacity=budget.record_capacity,
+        max_vertices=budget.max_vertices,max_faces=budget.max_faces,observation_frame=frame,delta_a=t["edit_delta"])
+    state=MaterialEditTransactionStateV8(s);cursor=0
+    cap=receipt["search_budget"].get("max_add_group_records")
+    if type(cap) is not int or not 1<=cap<=64:raise ValueError("FINAL_RECORD_TRANSACTION_GROUP_CAP")
+    for raw in receipt["actions"]:
+        if set(raw)!={"kind","plan","add_faces","edit_vertices"}:
+            raise ValueError("FINAL_RECORD_TRANSACTION_ACTION_FIELDS")
+        choice=MaterialEditChoiceV1(raw["kind"],_plan(raw["plan"]),tuple(raw["add_faces"]),tuple(raw["edit_vertices"]))
+        if len(choice.plan.add_records)>cap:raise ValueError("FINAL_RECORD_TRANSACTION_GROUP_CAP")
+        count=len(choice.edit_vertices);packed=None
+        if choice.kind=="EDIT":
+            packed=displacement[cursor:cursor+count];cursor+=count
+        is_add=choice.kind=="ADD"
+        state=apply_live_edit_v8(state,choice,max_vertices=budget.max_vertices,max_faces=receipt["max_faces"],
+            max_delta=receipt.get("max_delta"),displacement=packed,
+            opened=opened if is_add and choice.plan.add_records else None,pointer=binding.pointer if is_add else None,
+            max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"])
+    if cursor!=len(displacement) or type(receipt.get("next_face_id")) is not int or receipt["next_face_id"]!=state.next_face_id:
+        raise ValueError("FINAL_RECORD_TRANSACTION_CLOCK_DRIFT")
+    return state.surface
 
 
 @torch.no_grad()
@@ -261,6 +315,11 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
             or receipt["max_steps_per_owner"]>budget.max_steps_per_owner):
         raise ValueError("FINAL_RECORD_PRODUCER_BUDGET_HOLD")
     plan,selected,post_edits=_trace(receipt,budget)
+    transaction=receipt.get("edit_transaction_policy") is not None
+    if transaction!=("transaction_delta" in t) or transaction!=("transaction_delta_sha256" in receipt):
+        raise ValueError("FINAL_RECORD_TRANSACTION_DELTA_PRESENCE")
+    if transaction and receipt["transaction_delta_sha256"]!=tensor_pin_v1(t["transaction_delta"]):
+        raise ValueError("FINAL_RECORD_TRANSACTION_DELTA_PIN_DRIFT")
     if bool(post_edits)!=("post_add_delta" in t) or bool(post_edits)!=("post_add_delta_sha256" in receipt):
         raise ValueError("FINAL_RECORD_POST_ADD_DELTA_PRESENCE")
     if post_edits and receipt["post_add_delta_sha256"]!=tensor_pin_v1(t["post_add_delta"]):
@@ -300,74 +359,83 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         if (not torch.equal(vertex_mask,t["appearance_vertex_h_supported"])
                 or not torch.equal(lattice_mask,t["appearance_lattice_h_supported"])):
             raise ValueError("FINAL_RECORD_APPEARANCE_FRAME_SUPPORT_DRIFT")
-    old=len(proposal.vertices)+len(plan.splits);delta=t["edit_delta"]
-    _domain(delta,(old,3))
-    # ADD fusion changes only selected live features, not positions/counts.
-    # These claimed fused features are bound by the archive, NOT recomputed
-    # from the image encoder. The independently pinned pointer reads them.
-    extra={}
-    if plan.add_records:
-        ids=plan.add_records
-        group_cap=receipt["search_budget"].get("max_add_group_records",1)
-        if (type(group_cap) is not int or not 1<=group_cap<=64 or not 1<=len(ids)<=group_cap
-                or len(set(ids))!=len(ids) or not selected):
-            raise ValueError("FINAL_RECORD_ADD_PLAN_HOLD")
-        if any(type(rid) is not int or not 0<=rid<len(counts) for rid in ids):
-            raise ValueError("FINAL_RECORD_ADD_ADDRESS")
-        sizes=[int(counts[rid].argmax())+1 for rid in ids]
-        k=sum(sizes)
-        if old+k!=n:
-            raise ValueError("FINAL_RECORD_ADD_COUNT_DRIFT")
-        features=opened.features.clone()
-        offset=old
-        for rid,size in zip(ids,sizes):
-            features[rid,:size]=h[offset:offset+size].to(features)
-            offset+=size
-        opened=replace(opened,features=features)
-        extra=dict(opened=opened,predicted_a_xyz=opened.realize().xyz)
-        delta=torch.cat((delta,delta.new_zeros(k,3)))
-    elif selected or old!=n:
-        raise ValueError("FINAL_RECORD_VERTEX_COUNT_DRIFT")
-    surface=prepare_material_edit_v1(proposal,h[:len(proposal.vertices)],plan,
-        record_capacity=budget.record_capacity,max_vertices=budget.max_vertices,
-        max_faces=budget.max_faces,observation_frame=frame,delta_a=delta,**extra)
     tol=budget.numeric_tolerance
-    if post_edits:
-        post=t["post_add_delta"];_domain(post,(n,3))
-        if any(i>=n for i in post_edits):
-            raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
-        from collections import Counter
-        counts_per_vertex=Counter(post_edits)
-        allowed=post.new_zeros(n)
-        max_delta=receipt.get("max_delta")
-        if type(max_delta) not in (float,int) or not math.isfinite(max_delta) or max_delta<=0:
-            raise ValueError("FINAL_RECORD_POST_ADD_DELTA_POLICY")
-        for i,count in counts_per_vertex.items():allowed[i]=count*max_delta
-        inactive=allowed==0
-        if bool((post[inactive]!=0).any()) or bool((post.abs()>allowed[:,None]+tol).any()):
-            raise ValueError("FINAL_RECORD_POST_ADD_DELTA_SUPPORT_HOLD")
-        _require_close(surface.bank.xyz+post.to(surface.bank.xyz),x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
-    else:
+    if transaction:
+        surface=_replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget)
         _require_close(surface.bank.xyz,x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
-    _exact(surface.vertex_lineage,t["vertex_lineage"],"FINAL_RECORD_VERTEX_LINEAGE_DRIFT")
-    _exact(surface.bank.offsets,t["record_offsets"],"FINAL_RECORD_RECORD_OFFSETS_DRIFT")
-    _require_close(surface.bank.features,h,tol,"FINAL_RECORD_EDIT_FEATURE_DRIFT")
-    _require_close(surface.bank.record_features,t["record_features"],tol,"FINAL_RECORD_RECORD_FEATURE_DRIFT")
-    if selected:
-        # Pointer decision uses exact transported final bank features and
-        # original edit owner; no arbitrary added face table accepted.
-        # Pointer was evaluated BEFORE post-ADD coordinate edits.
-        pointer_xyz=surface.bank.xyz if post_edits else x
-        bank=RealizedMaterialRecordsV1(pointer_xyz,h,t["record_features"],t["record_offsets"])
-        surface=replace(surface,bank=bank)
-        surface=apply_material_add_faces_v1(surface,binding.pointer,selected,
-            max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"],
-            max_faces=receipt["max_faces"])
-    if post_edits:
-        degree=torch.bincount(surface.retained_faces.flatten(),minlength=n)
-        if any(int(degree[i])==0 for i in post_edits):
-            raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
-        surface=replace(surface,bank=replace(surface.bank,xyz=x))
+        _exact(surface.vertex_lineage,t["vertex_lineage"],"FINAL_RECORD_VERTEX_LINEAGE_DRIFT")
+        _exact(surface.bank.offsets,t["record_offsets"],"FINAL_RECORD_RECORD_OFFSETS_DRIFT")
+        _require_close(surface.bank.features,h,tol,"FINAL_RECORD_EDIT_FEATURE_DRIFT")
+        _require_close(surface.bank.record_features,t["record_features"],tol,"FINAL_RECORD_RECORD_FEATURE_DRIFT")
+    else:
+        old=len(proposal.vertices)+len(plan.splits);delta=t["edit_delta"]
+        _domain(delta,(old,3))
+        # ADD fusion changes only selected live features, not positions/counts.
+        # These claimed fused features are bound by the archive, NOT recomputed
+        # from the image encoder. The independently pinned pointer reads them.
+        extra={}
+        if plan.add_records:
+            ids=plan.add_records
+            group_cap=receipt["search_budget"].get("max_add_group_records",1)
+            if (type(group_cap) is not int or not 1<=group_cap<=64 or not 1<=len(ids)<=group_cap
+                    or len(set(ids))!=len(ids) or not selected):
+                raise ValueError("FINAL_RECORD_ADD_PLAN_HOLD")
+            if any(type(rid) is not int or not 0<=rid<len(counts) for rid in ids):
+                raise ValueError("FINAL_RECORD_ADD_ADDRESS")
+            sizes=[int(counts[rid].argmax())+1 for rid in ids]
+            k=sum(sizes)
+            if old+k!=n:
+                raise ValueError("FINAL_RECORD_ADD_COUNT_DRIFT")
+            features=opened.features.clone()
+            offset=old
+            for rid,size in zip(ids,sizes):
+                features[rid,:size]=h[offset:offset+size].to(features)
+                offset+=size
+            opened=replace(opened,features=features)
+            extra=dict(opened=opened,predicted_a_xyz=opened.realize().xyz)
+            delta=torch.cat((delta,delta.new_zeros(k,3)))
+        elif selected or old!=n:
+            raise ValueError("FINAL_RECORD_VERTEX_COUNT_DRIFT")
+        surface=prepare_material_edit_v1(proposal,h[:len(proposal.vertices)],plan,
+            record_capacity=budget.record_capacity,max_vertices=budget.max_vertices,
+            max_faces=budget.max_faces,observation_frame=frame,delta_a=delta,**extra)
+        tol=budget.numeric_tolerance
+        if post_edits:
+            post=t["post_add_delta"];_domain(post,(n,3))
+            if any(i>=n for i in post_edits):
+                raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
+            from collections import Counter
+            counts_per_vertex=Counter(post_edits)
+            allowed=post.new_zeros(n)
+            max_delta=receipt.get("max_delta")
+            if type(max_delta) not in (float,int) or not math.isfinite(max_delta) or max_delta<=0:
+                raise ValueError("FINAL_RECORD_POST_ADD_DELTA_POLICY")
+            for i,count in counts_per_vertex.items():allowed[i]=count*max_delta
+            inactive=allowed==0
+            if bool((post[inactive]!=0).any()) or bool((post.abs()>allowed[:,None]+tol).any()):
+                raise ValueError("FINAL_RECORD_POST_ADD_DELTA_SUPPORT_HOLD")
+            _require_close(surface.bank.xyz+post.to(surface.bank.xyz),x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
+        else:
+            _require_close(surface.bank.xyz,x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
+        _exact(surface.vertex_lineage,t["vertex_lineage"],"FINAL_RECORD_VERTEX_LINEAGE_DRIFT")
+        _exact(surface.bank.offsets,t["record_offsets"],"FINAL_RECORD_RECORD_OFFSETS_DRIFT")
+        _require_close(surface.bank.features,h,tol,"FINAL_RECORD_EDIT_FEATURE_DRIFT")
+        _require_close(surface.bank.record_features,t["record_features"],tol,"FINAL_RECORD_RECORD_FEATURE_DRIFT")
+        if selected:
+            # Pointer decision uses exact transported final bank features and
+            # original edit owner; no arbitrary added face table accepted.
+            # Pointer was evaluated BEFORE post-ADD coordinate edits.
+            pointer_xyz=surface.bank.xyz if post_edits else x
+            bank=RealizedMaterialRecordsV1(pointer_xyz,h,t["record_features"],t["record_offsets"])
+            surface=replace(surface,bank=bank)
+            surface=apply_material_add_faces_v1(surface,binding.pointer,selected,
+                max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"],
+                max_faces=receipt["max_faces"])
+        if post_edits:
+            degree=torch.bincount(surface.retained_faces.flatten(),minlength=n)
+            if any(int(degree[i])==0 for i in post_edits):
+                raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
+            surface=replace(surface,bank=replace(surface.bank,xyz=x))
     for k,a in (("faces",surface.retained_faces),("face_lineage",surface.face_lineage),
                 ("original_corner_ids",surface.original_corner_ids)):
         _exact(a,t[k],"FINAL_RECORD_"+k.upper()+"_DRIFT")
@@ -527,7 +595,9 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         opened_record_features=opened.record_features,
         **{"proposal_"+k:getattr(p,k) for k in PROPOSAL_FIELDS},
         **{"axis_"+k:getattr(m["seq"],k) for k in SEQ_FIELDS})
-    post=final["decision"].selected.post_add_delta
+    selected=final["decision"].selected
+    if selected.transaction is not None:t["transaction_delta"]=selected.packed_transaction_delta()
+    post=selected.post_add_delta
     if post is not None:t["post_add_delta"]=post
     cr=m.get("control_relation")
     if cr is not None:

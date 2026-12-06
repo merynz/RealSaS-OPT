@@ -15,6 +15,7 @@ from torch import Tensor
 from .material_record_edit_v1 import MaterialEditPlanV1, MaterialSplitV1, MaterialEditSurfaceV1
 from .material_record_edit_policy_v1 import MaterialEditChoiceV1, MaterialEditOutcomeV1, KINDS, counterfactual_expected_cost_v1
 from .material_component_bank_v1 import axis_full_bank_attention_v1
+from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,face_addresses_v8
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,12 @@ class MaterialEditContinuationV1:
     actions: tuple[MaterialEditChoiceV1,...] = ()
     # Separate pointer-time coordinates from subsequent EDIT coordinates.
     post_add_delta: Tensor | None = None
+    transaction: MaterialEditTransactionStateV8 | None = None
+    transaction_deltas: tuple[Tensor,...] = ()
+
+    def packed_transaction_delta(self):
+        if self.transaction is None:raise ValueError("MATERIAL_EDIT_TRANSACTION_REQUIRED")
+        return torch.cat(self.transaction_deltas,0) if self.transaction_deltas else self.delta.new_empty((0,3))
 
 
 @dataclass(frozen=True)
@@ -80,7 +87,7 @@ def rank_edit_addresses_v1(policy,kind,h,global_h,memory,stats,*,limit,chunk):
 
 
 @torch.no_grad()
-def ranked_add_record_groups_v8(cells,counts,ranked,*,available_vertices,max_groups,max_group_records):
+def ranked_add_record_groups_v8(cells,counts,ranked,*,available_vertices,max_groups,max_group_records,excluded=()):
     """Bounded, source-free ADD alternatives from learned ranked seeds.
 
     Preserve singleton alternatives and enumerate cell-neighborhood prefixes
@@ -100,6 +107,9 @@ def ranked_add_record_groups_v8(cells,counts,ranked,*,available_vertices,max_gro
         or type(max_groups) is not int or max_groups<0
         or type(max_group_records) is not int or not 1<=max_group_records<=64):
         raise ValueError("MATERIAL_EDIT_ADD_GROUP_DOMAIN")
+    if (type(excluded) is not tuple or any(type(i) is not int or not 0<=i<len(cells) for i in excluded)):
+        raise ValueError("MATERIAL_EDIT_ADD_GROUP_DOMAIN")
+    excluded=set(excluded)
     if not max_groups or not available_vertices:return ()
     # Build alternatives lazily per seed; the only large temporary is O(P).
     # Sorting by Chebyshev distance is safe on the supported integer cells.
@@ -107,7 +117,7 @@ def ranked_add_record_groups_v8(cells,counts,ranked,*,available_vertices,max_gro
     sizes=counts.detach().cpu().tolist()
     result=[];seen=set()
     for seed in ranked:
-        if sizes[seed]>available_vertices:continue
+        if seed in excluded or sizes[seed]>available_vertices:continue
         group=[seed];used=sizes[seed]
         def append():
             key=tuple(sorted(group))
@@ -118,7 +128,7 @@ def ranked_add_record_groups_v8(cells,counts,ranked,*,available_vertices,max_gro
         if max_group_records==1:continue
         distance=(cells-cells[seed]).abs().amax(-1)
         for rid in distance.argsort(stable=True).tolist():
-            if rid==seed or used+sizes[rid]>available_vertices:continue
+            if rid==seed or rid in excluded or used+sizes[rid]>available_vertices:continue
             group.append(rid);used+=sizes[rid]
             append()
             if len(result)>=max_groups or len(group)>=max_group_records:break
@@ -134,6 +144,8 @@ def _stats(h,dv=0,df=0,de=0):
 def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,budget,max_vertices):
     """Score legal original-address DELETE/SPLIT/EDIT candidates in chunks."""
     budget.validate(); s=state.surface; h=s.bank.features; f=s.retained_faces
+    if state.transaction is not None:
+        return _search_live_edits_v8(policy,state,memory,budget=budget,max_vertices=max_vertices)
     if state.plan.add_records or any(c.kind=='ADD' for c in state.actions):
         if s.coordinate_space!="ANATOMICAL_REFERENCE_V1" or not budget.continue_after_add:
             raise ValueError('MATERIAL_EDIT_CONTINUATION_AFTER_ADD_HOLD')
@@ -184,11 +196,48 @@ def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,bu
     return tuple(result)
 
 
-def advance_material_edit_v1(policy,state,choice,memory,*,max_delta,realize):
+@torch.no_grad()
+def _search_live_edits_v8(policy,state,memory,*,budget,max_vertices):
+    s=state.surface;h=s.bank.features;f=s.retained_faces
+    addresses=face_addresses_v8(s);degree=torch.bincount(f.flatten(),minlength=len(h))
+    gh=h.mean(0);result=[]
+    if len(f)>1:
+        ids=torch.where((degree[f]>1).all(-1))[0];hh=h[f[ids]].mean(1)
+        for i in rank_edit_addresses_v1(policy,"DELETE",hh,gh,memory,_stats(hh,df=1),
+                limit=budget.per_kind,chunk=budget.score_chunk):
+            result.append(MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(int(addresses[ids[i]]),))))
+    if len(h)<max_vertices:
+        flat=f.flatten();loc=torch.where(degree[flat]>1)[0]
+        hh=(h[flat[loc]]+h[f[loc//3]].mean(1))*.5
+        for i in rank_edit_addresses_v1(policy,"SPLIT",hh,gh,memory,_stats(hh,dv=1),
+                limit=budget.per_kind,chunk=budget.score_chunk):
+            row,corner=divmod(int(loc[i]),3)
+            result.append(MaterialEditChoiceV1("SPLIT",MaterialEditPlanV1(splits=(
+                MaterialSplitV1(int(f[row,corner]),((int(addresses[row]),corner),)),))))
+    ids=torch.where(degree>0)[0];new=ids[s.vertex_lineage[ids,0]!=0]
+    selected=[int(new[i]) for i in rank_edit_addresses_v1(policy,"EDIT",h[new],gh,memory,
+        _stats(h[new],de=1),limit=1,chunk=budget.score_chunk)]
+    for i in rank_edit_addresses_v1(policy,"EDIT",h[ids],gh,memory,_stats(h[ids],de=1),
+            limit=budget.per_kind,chunk=budget.score_chunk):
+        v=int(ids[i])
+        if v not in selected and len(selected)<budget.per_kind:selected.append(v)
+    result.extend(MaterialEditChoiceV1("EDIT",edit_vertices=(v,)) for v in selected)
+    return tuple(result)
+
+
+def advance_material_edit_v1(policy,state,choice,memory,*,max_delta,realize,live_apply=None):
     """Replay cumulative plan on original P; preserve split-time displacement."""
     if choice.kind=='KEEP':
         raise ValueError('MATERIAL_EDIT_CONTINUATION_ACTION_DOMAIN')
     choice.validate(len(state.surface.bank.xyz)); p=state.plan; d=state.delta
+    if state.transaction is not None:
+        if not callable(live_apply):raise ValueError("MATERIAL_EDIT_TRANSACTION_EXECUTOR_REQUIRED")
+        packed=None
+        if choice.kind=="EDIT":
+            packed=policy._displacement(choice,state.surface.bank.features,memory,max_delta)[list(choice.edit_vertices)].to(state.surface.bank.xyz)
+        transaction=live_apply(state.transaction,choice,packed)
+        return MaterialEditContinuationV1(p,d,transaction.surface,state.actions+(choice,),
+            transaction=transaction,transaction_deltas=state.transaction_deltas+(() if packed is None else (packed,)))
     if p.add_records or any(c.kind=='ADD' for c in state.actions):
         if state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1" or choice.kind!="EDIT":
             raise ValueError('MATERIAL_EDIT_CONTINUATION_ACTION_DOMAIN')
@@ -230,17 +279,19 @@ def _realized_action_logit_v1(policy,state,choice,child,memory):
     """Same realized-address score in counterfactual training and inference."""
     s=state.surface; h=s.bank.features; gh=h.mean(0)
     cs=child.surface
+    addresses=face_addresses_v8(s) if state.transaction is not None else s.face_lineage[:,1]
     if choice.kind=='DELETE':
-        row=torch.where(s.face_lineage[:,1]==choice.plan.delete_faces[0])[0]
+        row=torch.where(addresses==choice.plan.delete_faces[0])[0]
         local=h[s.retained_faces[row]].reshape(-1,policy.width).mean(0)
     elif choice.kind=='SPLIT':
         split=choice.plan.splits[0]
-        row=torch.where(s.face_lineage[:,1]==split.corners[0][0])[0]
+        row=torch.where(addresses==split.corners[0][0])[0]
         local=(h[split.vertex]+h[s.retained_faces[row]].reshape(-1,policy.width).mean(0))*.5
     elif choice.kind=='EDIT':
         local=h[list(choice.edit_vertices)].mean(0)
     elif choice.kind=='ADD':
-        local=cs.bank.features[cs.retained_faces[cs.face_lineage[:,0]==1]].reshape(-1,policy.width).mean(0)
+        faces=cs.retained_faces[len(s.retained_faces):] if state.transaction is not None else cs.retained_faces[cs.face_lineage[:,0]==1]
+        local=cs.bank.features[faces].reshape(-1,policy.width).mean(0)
     else:
         raise ValueError("MATERIAL_EDIT_REALIZED_ACTION_KIND")
     stats=_stats(local[None],dv=abs(len(cs.bank.xyz)-len(h)),
@@ -258,7 +309,7 @@ class MaterialEditInferenceV1:
 
 @torch.no_grad()
 def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_delta,
-        realize,add_search):
+        realize,add_search,live_apply=None):
     """Greedy path of the trained rollout policy, with no counterfactual cost.
 
     All siblings at a visited node are realized for the SAME training logits.
@@ -278,13 +329,13 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
     for depth in range(budget.depth):
         h=state.surface.bank.features; gh=h.mean(0)
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
-        if budget.add_records and not state.plan.add_records: choices+=add_search(state)
+        if budget.add_records and (state.transaction is not None or not state.plan.add_records): choices+=add_search(state)
         if nodes+len(choices)>budget.max_nodes:
             raise ValueError("MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD")
         logits=[score_edit_addresses_v1(policy,"KEEP",gh[None],gh,memory,_stats(gh[None]))[0]]
         children=[state]
         for choice in choices:
-            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize)
+            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize,live_apply=live_apply)
             children.append(child)
             logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
             nodes+=1
@@ -304,7 +355,7 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
 
 
 def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delta,edit_penalty,
-        realize,add_search,evaluate,cost_weights):
+        realize,add_search,evaluate,cost_weights,live_apply=None):
     """Bounded tree expectation, KEEP=stop; every realized node evaluated.
 
     Search/argmax indices are discrete. Nested expected costs retain gradients
@@ -328,12 +379,12 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
             return cost,state
         h=state.surface.bank.features; gh=h.mean(0); s=state.surface
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
-        if budget.add_records and not state.plan.add_records: choices+=add_search(state)
+        if budget.add_records and (state.transaction is not None or not state.plan.add_records): choices+=add_search(state)
         logits=[score_edit_addresses_v1(policy,'KEEP',gh[None],gh,memory,_stats(gh[None]))[0]]
         values=[cost]; terminals=[state]
         for choice in choices:
             if evaluated>=budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
-            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize)
+            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize,live_apply=live_apply)
             logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
             future,terminal=visit(child,depth-1)
             values.append(future+edit_penalty);terminals.append(terminal)
@@ -346,7 +397,7 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
 
 
 @torch.no_grad()
-def legal_add_face_rows_v1(surface, candidates, *, max_faces,max_subset_trials=64):
+def legal_add_face_rows_v1(surface, candidates, *, max_faces,max_subset_trials=64,new_vertex_start=None):
     """Select real pointer rows covering all opened slots, no duplicate faces.
 
     Empty result means this proposed record has no complete legal ADD in
@@ -359,8 +410,17 @@ def legal_add_face_rows_v1(surface, candidates, *, max_faces,max_subset_trials=6
             or bool(((candidates<0)|(candidates>=len(x))).any())):
         raise ValueError('MATERIAL_EDIT_ADD_SEARCH_DOMAIN')
     new=surface.vertex_lineage[:,0]==2
-    if not bool(new.any()) or not len(candidates):return ()
-    eligible=torch.where(new[candidates].any(-1))[0]
+    if new_vertex_start is not None:
+        if (surface.coordinate_space!="ANATOMICAL_REFERENCE_V1" or type(new_vertex_start) is not int
+                or not 0<=new_vertex_start<=len(x)):
+            raise ValueError("MATERIAL_EDIT_ADD_SEARCH_DOMAIN")
+        new=torch.arange(len(x),device=x.device)>=new_vertex_start
+        # Face-only repair can connect existing addresses. When opening
+        # slots, allow old-only candidates too if needed to restore support.
+        eligible=torch.arange(len(candidates),device=x.device)
+    else:
+        if not bool(new.any()) or not len(candidates):return ()
+        eligible=torch.where(new[candidates].any(-1))[0]
     tri=x[candidates[eligible]].double()
     area=torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)
     eligible=eligible[area>1e-10]

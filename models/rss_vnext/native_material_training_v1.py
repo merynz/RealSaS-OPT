@@ -1891,12 +1891,38 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 observation_frame=observation_frame,**extra)
             return domain.apply_record_add_faces_v1(surface,selected,
                 max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
+        from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,preview_live_add_v8,apply_live_edit_v8
+        from .material_record_pose_v1 import fuse_selected_canonical_records_v1
+        def opened_for(group):
+            if not group:return None
+            opened,_=domain.decode_native_records_v1(z)
+            opened,_,_=fuse_selected_canonical_records_v1(domain.record_pose_bridge,proposal,opened,group,observation_frame)
+            return opened
+        def count_live():
+            nonlocal realized_calls
+            realized_calls+=1
+            if realized_calls>search_budget.max_nodes:
+                raise ValueError("MATERIAL_EDIT_TRANSACTION_REALIZE_BUDGET_HOLD")
+        def live_apply(transaction,choice,packed):
+            count_live()
+            is_add=choice.kind=="ADD"
+            return apply_live_edit_v8(transaction,choice,max_vertices=domain.vertex_cap,max_faces=max_faces,
+                max_delta=max_delta,displacement=packed,
+                opened=opened_for(choice.plan.add_records) if is_add else None,
+                pointer=domain.record_pointer if is_add else None,max_candidate_faces=max_candidate_faces,
+                max_steps_per_owner=max_steps_per_owner)
         @torch.no_grad()
         def add_search(current):
             # Rank learned record seeds, then test bounded joint openings
             # on the actual mixed proposal/decoded pointer bank.
             available=domain.vertex_cap-len(current.surface.bank.xyz)
-            admissible=torch.where(counts<=available)[0]
+            excluded=()
+            if current.transaction is not None:
+                line=current.surface.vertex_lineage
+                excluded=tuple(sorted(set(line[line[:,0]==2,1].tolist())))
+            eligible=counts<=available
+            if excluded:eligible[list(excluded)]=False
+            admissible=torch.where(eligible)[0]
             features=decoded.record_features[admissible]
             stats=features.new_zeros(len(features),3)
             stats[:,0]=counts[admissible].to(features).log1p()
@@ -1906,25 +1932,40 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
             seeds=tuple(int(admissible[i]) for i in ranked)
             groups=(ranked_add_record_groups_v8(z.surface.cells,counts,seeds,
                 available_vertices=available,max_groups=search_budget.add_records,
-                max_group_records=search_budget.max_add_group_records) if canonical
+                max_group_records=search_budget.max_add_group_records,excluded=excluded) if canonical
                 else tuple((rid,) for rid in seeds))
+            if current.transaction is not None:
+                # Reserve a face-only repair alternative after ADD, or when
+                # no additional decoded record fits. Still obey total cap.
+                if not groups:groups=((),)
+                elif search_budget.add_records>1 and current.actions:
+                    groups=groups[:search_budget.add_records-1]+((),)
             result=[]
             for group in groups:
-                plan=replace(current.plan,add_records=group)
-                preview=realize(plan,current.delta,())
+                if current.transaction is not None:
+                    count_live()
+                    preview=preview_live_add_v8(current.transaction,group,opened=opened_for(group),
+                        max_vertices=domain.vertex_cap,max_faces=max_faces)
+                else:
+                    plan=replace(current.plan,add_records=group)
+                    preview=realize(plan,current.delta,())
                 candidates=propose_material_add_faces_v1(preview,domain.record_pointer,
                     max_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner)
                 rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces,
-                    max_subset_trials=search_budget.max_add_subset_trials)
+                    max_subset_trials=search_budget.max_add_subset_trials,
+                    new_vertex_start=len(current.surface.bank.xyz) if current.transaction is not None else None)
                 if rows:
                     result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=group),rows))
             return tuple(result)
         plan=MaterialEditPlanV1()
         delta=h.new_zeros(len(h),3)
-        root=MaterialEditContinuationV1(plan,delta,realize(plan,delta,()))
+        root_surface=realize(plan,delta,())
+        root=MaterialEditContinuationV1(plan,delta,root_surface,
+            transaction=MaterialEditTransactionStateV8(root_surface) if canonical else None)
         if inference_only:
             decision=select_bounded_edit_path_v1(policy,root,memory,budget=search_budget,
-                max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search)
+                max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search,
+                live_apply=live_apply if canonical else None)
             decision=replace(decision,realized_nodes=realized_calls)
             from .material_corner_fans_v1 import measure_material_static_carrier_v1
             selected=decision.selected.surface
@@ -1937,7 +1978,8 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
             return decision,(outcome,)
         decision=bounded_edit_rollout_v1(policy,root,memory,budget=search_budget,
             max_vertices=domain.vertex_cap,max_delta=max_delta,edit_penalty=edit_penalty,
-            realize=realize,add_search=add_search,evaluate=evaluate,cost_weights=cost_weights)
+            realize=realize,add_search=add_search,evaluate=evaluate,cost_weights=cost_weights,
+            live_apply=live_apply if canonical else None)
         return decision,tuple(outcomes)
     if search_budget is not None or edit_penalty!=0.:
         raise ValueError("MATERIAL_EDIT_SEARCH_FOREIGN_POLICY")

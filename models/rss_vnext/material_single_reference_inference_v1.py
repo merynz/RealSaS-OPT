@@ -268,6 +268,11 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         original_observation_count=1,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=True)
+    if decision.selected.transaction is not None:
+        from .material_edit_transaction_v8 import POLICY
+        final_receipt.update(edit_transaction_policy=POLICY,
+            transaction_delta_sha256=tensor_pin_v1(decision.selected.packed_transaction_delta()),
+            next_face_id=decision.selected.transaction.next_face_id)
     post=decision.selected.post_add_delta
     if post is not None:
         final_receipt["post_add_delta_sha256"]=tensor_pin_v1(post)

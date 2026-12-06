@@ -45,16 +45,12 @@ def test_live_add_split_edit_delete_add_stable_addresses(monkeypatch):
     with pytest.raises(ValueError,match="DELETE_ORPHAN"):
         apply_live_edit_v8(c,MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(-1,))),**kw)
     # Restore extra support via a face-only ADD before deleting one face.
-    def emit_more(self,bank,**kwargs):
-        if len(bank.xyz)==5:return torch.tensor([[0,4,2]])
-        if len(bank.xyz)==7:return torch.tensor([[4,5,6]])
-        raise AssertionError(len(bank.xyz))
-    monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit_more)
     # Choose a valid alternate face with an opposite edge to original.
     def emit_more(self,bank,**kwargs):
         if len(bank.xyz)==5:return torch.tensor([[2,1,4]])
         if len(bank.xyz)==7:return torch.tensor([[4,5,6]])
         raise AssertionError(len(bank.xyz))
+    monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit_more)
     monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit_more)
     d=apply_live_edit_v8(c,MaterialEditChoiceV1("ADD",add_faces=(0,)),pointer=pointer,**kw)
     e=apply_live_edit_v8(d,MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(-1,))),**kw)

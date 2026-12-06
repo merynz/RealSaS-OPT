@@ -492,8 +492,11 @@ def frozen_mira_codec_state_sha256_v6(model: RSSvNextUnifiedCharacterModel) -> s
 def architecture_digest(cfg: RSSvNextConfig) -> str:
     """Hash relevant model-shape config; mismatched checkpoint must not resume."""
     from dataclasses import asdict
+    fields=asdict(cfg)
+    if cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+        fields["native_render_membership_abi"]="DEEPEST_LEVEL_3_LOGITS_V1"
     value = json.dumps(
-        asdict(cfg), sort_keys=True, separators=(",", ":"),
+        fields, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf8")
     return hashlib.sha256(value).hexdigest()

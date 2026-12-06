@@ -12,7 +12,7 @@ from models.rss_vnext.busted_humanoid_taxonomy_v2 import SLR_ROLES_V8,SURFACE_RO
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.realsas_scene_conditioning_v1 import native_single_generation_binding_v1
 from models.rss_vnext.realsas_slrm_training_driver_v1 import (
-    RealSaSSLRMTrainerV1,RealSaSSLRMBatchV1,V8_SHARED_H_FULL_ACTOR_PROFILE)
+    RealSaSSLRMTrainerV1,RealSaSSLRMBatchV1,V8_SHARED_H_PROFILE)
 from models.rss_vnext.training_phase_handoff_v1 import (
     _model_state_digest,import_rss_vnext_training_phase_handoff_v1)
 from models.rss_vnext.training_engine import architecture_digest
@@ -22,7 +22,7 @@ from .native_factory_stageab_session_v8 import EXPORT as AB_EXPORT
 
 SCHEMA="BUSTED.FactorySharedHTrainingPlan.v8.1"
 HANDOFF="BUSTED.FactorySharedHNativeHandoff.v8.1"
-OWNERS=("iris.","early_semantics.","normal_condition_proj.","graphics.","presentation_role_head.")
+OWNERS=("iris.","early_semantics.","normal_condition_proj.","graphics.","presentation_role_head.","render_membership_head.")
 REQUIRED=("iris.","normal_condition_proj.","graphics.","presentation_role_head.")
 
 
@@ -65,8 +65,8 @@ class SharedHPlanV8:
             if (type(r) is not tuple or len(r)!=5 or any(type(r[i]) is not str or not r[i].strip() for i in (0,2))
                 or not all(_pin(r[i]) for i in (1,3,4))):
                 raise ValueError("FACTORY_H_SOURCE_DOMAIN")
-        return dict(schema=SCHEMA,**asdict(self),profile=V8_SHARED_H_FULL_ACTOR_PROFILE,
-            ownership=list(OWNERS),required_nonzero_gradient=list(REQUIRED))
+        return dict(schema=SCHEMA,**asdict(self),profile=V8_SHARED_H_PROFILE,
+            ownership=list(OWNERS),required_gradient_connectivity=list(REQUIRED),peeled_required_owner="render_membership_head.")
 
 
 def _check_ab_parent(stage,sha,path,receipt,manifest,registry):
@@ -91,7 +91,7 @@ class SharedHTrainingSessionV8:
             raise ValueError("FACTORY_H_SESSION_DOMAIN")
         fields=plan.fields()
         if (trainer.global_step or trainer.optimizer.state
-            or trainer.input_profile!=V8_SHARED_H_FULL_ACTOR_PROFILE
+            or trainer.input_profile!=V8_SHARED_H_PROFILE
             or trainer.manifest_sha256!=plan.manifest_sha256
             or trainer.architecture_sha256!=plan.architecture_sha256
             or trainer.policy_sha256!=plan.objective_policy_sha256
@@ -112,7 +112,20 @@ class SharedHTrainingSessionV8:
         self._groups=trainer.optimizer.state_dict()["param_groups"]
         self._modes={n:m.training for n,m in trainer.model.named_modules()}
         self._check()
-        for r in plan.sources:self._source(r)
+        per_actor={}
+        for r in plan.sources:
+            row=self._source(r)
+            info=per_actor.setdefault((r[1],r[2],r[3]),dict(levels=set(),condition=None))
+            condition=tuple(row.get(n) for n in ("native_render_plan_sha256",
+                "original_source_rgba_sha256","conditioning_rgba_sha256",
+                "conditioning_normals_sha256","conditioning_cameras_sha256"))
+            if not all(_pin(x) for x in condition) or (info["condition"] is not None and info["condition"]!=condition):
+                raise ValueError("FACTORY_H_NESTED_CONDITION_DRIFT")
+            info["condition"]=condition;info["levels"].add(row["native_render_level"])
+        if any(0 not in info["levels"] for info in per_actor.values()):
+            raise ValueError("FACTORY_H_FULL_ACTOR_ANCHOR_REQUIRED")
+        if not any(info["levels"] & {1,2} for info in per_actor.values()):
+            raise ValueError("FACTORY_H_PEELED_SUPERVISION_REQUIRED")
 
     def _check(self):
         t=self.trainer
@@ -130,11 +143,15 @@ class SharedHTrainingSessionV8:
         if (not isinstance(row,Mapping) or digest_json(dict(row))!=row_sha
             or any(row.get(k)!=v for k,v in dict(split="TRAIN",
                 dataset_manifest_sha256=p.manifest_sha256,source_asset_sha256=asset,
-                canonical_pose_program_sha256=pose,native_render_level=0,
+                canonical_pose_program_sha256=pose,
                 stage_a_checkpoint_sha256=p.stage_a_task_sha256,
                 stage_b_checkpoint_sha256=p.stage_b_task_sha256,
                 native_ab_execution_independently_qualified=True).items())):
             raise ValueError("FACTORY_H_SOURCE_ROW_DRIFT")
+        if (type(row.get("native_render_level")) is not int or not 0<=row["native_render_level"]<=2
+            or not _pin(row.get("native_render_plan_sha256")) or not _pin(row.get("native_render_selection_sha256"))
+            or row.get("native_render_selection_independently_reviewed") is not True):
+            raise ValueError("FACTORY_H_MEMBERSHIP_SOURCE_HOLD")
         if self.registry.get(key+":phase_source_split")!=dict(
             schema="BUSTED.PhaseSourceSplitReview.v8.1",dataset_manifest_sha256=p.manifest_sha256,
             source_qualification_key=key,source_asset_sha256=asset,source_family_id=family,

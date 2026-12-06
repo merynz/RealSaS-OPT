@@ -734,6 +734,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.presentation_role_head = nn.Sequential(
             nn.LayerNorm(h), nn.Linear(h, cfg.semantic_role_schema().count),
         )
+        self.render_membership_head = (
+            nn.Sequential(nn.LayerNorm(h),nn.Linear(h,3))
+            if cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8" else None
+        )
         self.presentation_roles_to_memory = nn.Linear(
             cfg.semantic_role_schema().count, h, bias=False,
         )

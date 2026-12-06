@@ -89,6 +89,7 @@ def render_realsas_joint_rays_v1(
     *, density_logit: Tensor, rgb_logit: Tensor, role_logits: Tensor,
     ray_delta: Tensor, ray_depth: Tensor, inside_cube: Tensor,
     keep_roles: Tensor,
+    retention_mass: Tensor | None = None,
 ) -> RealSaSJointRayOutputV1:
     """Continuous-field adaptation: semantic keep mass scales optical depth.
 
@@ -105,7 +106,15 @@ def render_realsas_joint_rays_v1(
     # Positive NeRF density is a geometry head conditioned by shared H(x).
     density=F.softplus(density_logit.float())
     sem=F.softmax(role_logits.float(),dim=-1)
-    role_mass=(sem*keep_roles[:, :, None].float()).sum(dim=-1).clamp(0.,1.)
+    if retention_mass is None:
+        role_mass=(sem*keep_roles[:, :, None].float()).sum(dim=-1).clamp(0.,1.)
+    else:
+        if (not bool(keep_roles.all()) or retention_mass.shape!=(b,r,s)
+                or retention_mass.device!=density_logit.device or not retention_mass.is_floating_point()
+                or not bool(torch.isfinite(retention_mass).all())
+                or bool(((retention_mass<0)|(retention_mass>1)).any())):
+            raise ValueError("RSS_VNEXT_RENDER_MEMBERSHIP_MASS_DOMAIN")
+        role_mass=retention_mass.float()
     # Treat soft roles as fractions of continuous extinction, not as a
     # Bernoulli mask after interval opacity. In a homogeneous cell,
     # splitting the interval must not change retained optical thickness.
@@ -256,6 +265,8 @@ def render_realsas_joint_from_shared_scene_v1(
     ray_direction: Tensor, keep_roles: Tensor,
     shared_graphics_head: nn.Module, shared_semantic_role_head: nn.Module,
     adaptive_hit_mask: Tensor | None = None,
+    shared_membership_head: nn.Module | None = None,
+    render_level: int = 0,
 ) -> RealSaSJointRayOutputV1:
     """Live model path, not synthetic logits: query the exact IRIS H(x).
 
@@ -280,6 +291,10 @@ def render_realsas_joint_from_shared_scene_v1(
     # Native C uses verified camera-derived coarse cells. Other callers
     # supply independently admitted fixed quadrature (structural and
     # calibrated diagnostic photometry), not an alternate C product route.
+    if (type(render_level) is not int or not 0<=render_level<=2
+            or (shared_membership_head is None and render_level!=0)
+            or (shared_membership_head is not None and not bool(keep_roles.all()))):
+        raise ValueError("RSS_VNEXT_RENDER_MEMBERSHIP_LEVEL_DOMAIN")
     adaptive=adaptive_hit_mask is not None
     if adaptive and (s!=_NATIVE_COARSE_CELLS
         or adaptive_hit_mask.shape!=(b,r) or adaptive_hit_mask.dtype!=torch.bool
@@ -302,10 +317,14 @@ def render_realsas_joint_from_shared_scene_v1(
             raise ValueError("RSS_VNEXT_REALSAS_JOINT_GRAPHICS_FIVE_CHANNELS")
         if semantic.shape[-1]!=keep.shape[-1]:
             raise ValueError("RSS_VNEXT_REALSAS_JOINT_SEMANTIC_ROLE_WIDTH")
+        retention=None
+        if shared_membership_head is not None:
+            from .native_render_membership_v8 import retained_render_mass_v8
+            retention=retained_render_mass_v8(shared_membership_head(h).reshape(br,n,ns,3),render_level)
         out=render_realsas_joint_rays_v1(
             density_logit=graphics[...,3],rgb_logit=graphics[...,:3],
             role_logits=semantic,ray_delta=delta,ray_depth=depth,
-            inside_cube=(xyz.abs()<=1.).all(-1)&hit[...,None],keep_roles=keep)
+            inside_cube=(xyz.abs()<=1.).all(-1)&hit[...,None],keep_roles=keep,retention_mass=retention)
         return out
     def evaluate(planes,xyz,delta,depth,keep,direction,hit):
         if adaptive:

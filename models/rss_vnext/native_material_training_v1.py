@@ -782,7 +782,7 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     """
     from .training_engine import source_surface_tensor_sha256,content_fields_sha256
     names=("tessa.material_domain.","axis.","mira.","iris.",
-           "surface_mechanics_context.","presentation_role_head.","semantic.",
+           "surface_mechanics_context.","render_membership_head.","presentation_role_head.","semantic.",
            "affordance.","vision.","early_semantics.","normal_condition_proj.",
            "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
            "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.")

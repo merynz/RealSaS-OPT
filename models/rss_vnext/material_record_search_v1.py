@@ -199,9 +199,10 @@ def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,bu
 def _search_live_edits_v8(policy,state,memory,*,budget,max_vertices):
     s=state.surface;h=s.bank.features;f=s.retained_faces
     addresses=face_addresses_v8(s);degree=torch.bincount(f.flatten(),minlength=len(h))
-    gh=h.mean(0);result=[]
+    gh=h[degree>0].mean(0);result=[]
     if len(f)>1:
-        ids=torch.where((degree[f]>1).all(-1))[0];hh=h[f[ids]].mean(1)
+        ids=(torch.arange(len(f),device=f.device) if state.transaction.allow_retirement
+             else torch.where((degree[f]>1).all(-1))[0]);hh=h[f[ids]].mean(1)
         for i in rank_edit_addresses_v1(policy,"DELETE",hh,gh,memory,_stats(hh,df=1),
                 limit=budget.per_kind,chunk=budget.score_chunk):
             result.append(MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(int(addresses[ids[i]]),))))
@@ -274,9 +275,16 @@ def _cost(outcome,weights):
     return torch.stack(terms).sum()
 
 
+def _live_global_v8(state):
+    s=state.surface;h=s.bank.features
+    if state.transaction is not None and state.transaction.allow_retirement:
+        return h[torch.bincount(s.retained_faces.flatten(),minlength=len(h))>0].mean(0)
+    return h.mean(0)
+
+
 def _realized_action_logit_v1(policy,state,choice,child,memory):
     """Same realized-address score in counterfactual training and inference."""
-    s=state.surface; h=s.bank.features; gh=h.mean(0)
+    s=state.surface; h=s.bank.features; gh=_live_global_v8(state)
     cs=child.surface
     addresses=face_addresses_v8(s) if state.transaction is not None else s.face_lineage[:,1]
     if choice.kind=='DELETE':
@@ -326,7 +334,7 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
         raise ValueError("MATERIAL_EDIT_INFERENCE_POLICY_DOMAIN")
     state=initial; nodes=1; trace=[]; stop="DEPTH_LIMIT"
     for depth in range(budget.depth):
-        h=state.surface.bank.features; gh=h.mean(0)
+        h=state.surface.bank.features; gh=_live_global_v8(state)
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
         if budget.add_records and (state.transaction is not None or not state.plan.add_records): choices+=add_search(state)
         if nodes+len(choices)>budget.max_nodes:
@@ -376,7 +384,7 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
         if depth==0 or (state.actions and state.actions[-1].kind=='ADD'
                 and (not budget.continue_after_add or state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1")):
             return cost,state
-        h=state.surface.bank.features; gh=h.mean(0); s=state.surface
+        h=state.surface.bank.features; gh=_live_global_v8(state); s=state.surface
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
         if budget.add_records and (state.transaction is not None or not state.plan.add_records): choices+=add_search(state)
         logits=[score_edit_addresses_v1(policy,'KEEP',gh[None],gh,memory,_stats(gh[None]))[0]]

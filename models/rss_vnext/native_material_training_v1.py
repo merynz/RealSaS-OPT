@@ -1851,6 +1851,9 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     initial=bootstrap["mechanics"]
     outcomes=[]
     def evaluate(surface):
+        if canonical and choices is None:
+            from .material_edit_transaction_v8 import project_live_surface_v8
+            surface,_=project_live_surface_v8(surface)
         outcome=reevaluate_record_edit_v1(model,bootstrap,surface,
             min_singular_value=min_singular_value,
             executable_constraint_operators=executable_constraint_operators)
@@ -1891,7 +1894,7 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 observation_frame=observation_frame,**extra)
             return domain.apply_record_add_faces_v1(surface,selected,
                 max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
-        from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,preview_live_add_v8,apply_live_edit_v8
+        from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,preview_live_add_v8,apply_live_edit_v8,project_live_surface_v8
         from .material_record_pose_v1 import fuse_selected_canonical_records_v1
         def opened_for(group):
             if not group:return None
@@ -1927,7 +1930,9 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
             stats=features.new_zeros(len(features),3)
             stats[:,0]=counts[admissible].to(features).log1p()
             stats[:,1]=.6931471805599453  # one-face proxy, real score follows realization
-            ranked=rank_edit_addresses_v1(policy,"ADD",features,current.surface.bank.features.mean(0),
+            current_bank=(project_live_surface_v8(current.surface)[0].bank
+                          if current.transaction is not None else current.surface.bank)
+            ranked=rank_edit_addresses_v1(policy,"ADD",features,current_bank.features.mean(0),
                 memory,stats,limit=search_budget.add_records,chunk=search_budget.score_chunk)
             seeds=tuple(int(admissible[i]) for i in ranked)
             groups=(ranked_add_record_groups_v8(z.surface.cells,counts,seeds,
@@ -1949,11 +1954,15 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 else:
                     plan=replace(current.plan,add_records=group)
                     preview=realize(plan,current.delta,())
+                start=len(current.surface.bank.xyz)
+                if current.transaction is not None:
+                    preview,_=project_live_surface_v8(preview,new_vertex_start=start)
+                    start=len(current_bank.xyz)
                 candidates=propose_material_add_faces_v1(preview,domain.record_pointer,
                     max_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner)
                 rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces,
                     max_subset_trials=search_budget.max_add_subset_trials,
-                    new_vertex_start=len(current.surface.bank.xyz) if current.transaction is not None else None)
+                    new_vertex_start=start if current.transaction is not None else None)
                 if rows:
                     result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=group),rows))
             return tuple(result)
@@ -1961,14 +1970,15 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
         delta=h.new_zeros(len(h),3)
         root_surface=realize(plan,delta,())
         root=MaterialEditContinuationV1(plan,delta,root_surface,
-            transaction=MaterialEditTransactionStateV8(root_surface) if canonical else None)
+            transaction=MaterialEditTransactionStateV8(root_surface,allow_retirement=True) if canonical else None)
         if inference_only:
             decision=select_bounded_edit_path_v1(policy,root,memory,budget=search_budget,
                 max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search,
                 live_apply=live_apply if canonical else None)
             decision=replace(decision,realized_nodes=realized_calls)
             from .material_corner_fans_v1 import measure_material_static_carrier_v1
-            selected=decision.selected.surface
+            selected,_=project_live_surface_v8(decision.selected.surface)
+            decision=replace(decision,selected=replace(decision.selected,surface=selected))
             topology=measure_material_static_carrier_v1(selected.retained_faces,len(selected.bank.xyz))
             if not topology["static_topology_eligible"]:
                 raise ValueError("MATERIAL_EDIT_FINAL_STATIC_TOPOLOGY_HOLD:"+",".join(topology["failures"]))

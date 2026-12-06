@@ -14,12 +14,14 @@ from .material_record_edit_policy_v1 import MaterialEditChoiceV1
 from .material_corner_fans_v1 import measure_material_static_carrier_v1
 
 POLICY="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V1"
+RETIREMENT_POLICY="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V2"
 
 
 @dataclass(frozen=True)
 class MaterialEditTransactionStateV8:
     surface:MaterialEditSurfaceV1
     next_face_id:int=0
+    allow_retirement:bool=False
 
 
 def face_addresses_v8(surface):
@@ -40,6 +42,7 @@ def _validate(state,max_vertices,max_faces):
     s=state.surface;b=s.bank;n=len(b.xyz);f=s.retained_faces
     if (s.coordinate_space!="ANATOMICAL_REFERENCE_V1" or s.generated_bind_xyz.numel()
         or type(state.next_face_id) is not int or state.next_face_id<0
+        or type(state.allow_retirement) is not bool
         or type(max_vertices) is not int or type(max_faces) is not int or not 1<=n<=max_vertices
         or not 1<=len(f)<=max_faces or f.dtype!=torch.long or f.shape!=(len(f),3)
         or bool(((f<0)|(f>=n)).any()) or bool((f==f.roll(1,1)).any())
@@ -57,6 +60,31 @@ def _validate(state,max_vertices,max_faces):
         or not all(bool(torch.isfinite(v).all()) for v in (b.xyz,b.features,b.record_features))):
         raise ValueError("MATERIAL_TRANSACTION_STATE_DOMAIN")
     return s
+
+
+def project_live_surface_v8(surface,*,new_vertex_start=None):
+    """Compact execution rows without changing persistent ledger IDs.
+
+    Unreferenced historical rows are retired. Only the newly opened suffix
+    of a preview may be temporarily unreferenced. Keep routing keys of
+    surviving record groups, not recomputed means or welded coordinates.
+    """
+    s=surface;b=s.bank;n=len(b.xyz);f=s.retained_faces
+    live=torch.bincount(f.flatten(),minlength=n)>0
+    if new_vertex_start is not None:
+        if type(new_vertex_start) is not int or not 0<=new_vertex_start<=n:
+            raise ValueError("MATERIAL_TRANSACTION_PROJECTION_DOMAIN")
+        live[new_vertex_start:]=True
+    ids=torch.where(live)[0]
+    if len(ids)==n:return s,ids
+    inverse=torch.full((n,),-1,dtype=torch.long,device=f.device)
+    inverse[ids]=torch.arange(len(ids),device=f.device)
+    prefix=torch.cat((b.offsets.new_zeros(1),live.long().cumsum(0)))
+    counts=prefix[b.offsets[1:]]-prefix[b.offsets[:-1]]
+    keep=counts>0
+    bank=RealizedMaterialRecordsV1(b.xyz[ids],b.features[ids],b.record_features[keep],
+        torch.cat((b.offsets.new_zeros(1),counts[keep].cumsum(0))))
+    return replace(s,bank=bank,retained_faces=inverse[f],vertex_lineage=s.vertex_lineage[ids]),ids
 
 
 def _append_bank(bank,xyz,features,record_features,counts):
@@ -121,7 +149,7 @@ def apply_live_edit_v8(state,choice,*,max_vertices,max_faces,max_delta,
         rows=[_row(s,i) for i in p.delete_faces]
         keep=torch.ones(len(f),dtype=torch.bool,device=f.device);keep[rows]=False
         before=torch.bincount(f.flatten(),minlength=n);after=torch.bincount(f[keep].flatten(),minlength=n)
-        if not bool(keep.any()) or bool(((before>0)&(after==0)).any()):
+        if not bool(keep.any()) or (not state.allow_retirement and bool(((before>0)&(after==0)).any())):
             raise ValueError("MATERIAL_TRANSACTION_DELETE_ORPHAN_HOLD")
         result=replace(s,retained_faces=f[keep],face_lineage=s.face_lineage[keep],original_corner_ids=s.original_corner_ids[keep])
     elif choice.kind=="SPLIT":
@@ -145,14 +173,21 @@ def apply_live_edit_v8(state,choice,*,max_vertices,max_faces,max_delta,
         result=replace(s,bank=bank,retained_faces=redirected,vertex_lineage=torch.cat((s.vertex_lineage,line)))
     elif choice.kind=="ADD":
         preview=preview_live_add_v8(state,p.add_records,opened=opened,max_vertices=max_vertices,max_faces=max_faces)
-        result=apply_material_add_faces_v1(preview,pointer,choice.add_faces,max_candidate_faces=max_candidate_faces,
+        if state.allow_retirement:
+            bank_view,ids=project_live_surface_v8(preview,new_vertex_start=n)
+        else:
+            bank_view=preview;ids=torch.arange(len(preview.bank.xyz),device=f.device)
+        result_view=apply_material_add_faces_v1(bank_view,pointer,choice.add_faces,max_candidate_faces=max_candidate_faces,
             max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
+        # The compact pointer indices never become transaction addresses.
+        result=replace(preview,retained_faces=ids[result_view.retained_faces],
+            face_lineage=result_view.face_lineage,original_corner_ids=result_view.original_corner_ids)
         added=len(result.retained_faces)-len(f)
         if added!=len(choice.add_faces) or not added:
             raise ValueError("MATERIAL_TRANSACTION_ADD_FACE_DOMAIN")
         ids=torch.arange(state.next_face_id,state.next_face_id+added,device=f.device)
         result=replace(result,face_lineage=torch.cat((s.face_lineage,torch.stack((torch.ones_like(ids),ids),1))))
-        if not measure_material_static_carrier_v1(result.retained_faces,len(result.bank.xyz))["static_topology_eligible"]:
+        if not measure_material_static_carrier_v1(result_view.retained_faces,len(result_view.bank.xyz))["static_topology_eligible"]:
             raise ValueError("MATERIAL_TRANSACTION_ADD_TOPOLOGY_HOLD")
         state=replace(state,next_face_id=state.next_face_id+added)
     else:raise ValueError("MATERIAL_TRANSACTION_ACTION")

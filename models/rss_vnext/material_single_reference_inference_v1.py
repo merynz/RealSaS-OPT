@@ -269,10 +269,16 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=True)
     if decision.selected.transaction is not None:
-        from .material_edit_transaction_v8 import POLICY
-        final_receipt.update(edit_transaction_policy=POLICY,
+        from .material_edit_transaction_v8 import POLICY,RETIREMENT_POLICY,project_live_surface_v8
+        tx=decision.selected.transaction
+        final_receipt.update(edit_transaction_policy=RETIREMENT_POLICY if tx.allow_retirement else POLICY,
             transaction_delta_sha256=tensor_pin_v1(decision.selected.packed_transaction_delta()),
-            next_face_id=decision.selected.transaction.next_face_id)
+            next_face_id=tx.next_face_id)
+        if tx.allow_retirement:
+            _,ids=project_live_surface_v8(tx.surface)
+            final_receipt["transaction_ledger_sha256"]={k:tensor_pin_v1(v) for k,v in dict(
+                ledger_features=tx.surface.bank.features,ledger_vertex_lineage=tx.surface.vertex_lineage,
+                live_vertex_ids=ids).items()}
     post=decision.selected.post_add_delta
     if post is not None:
         final_receipt["post_add_delta_sha256"]=tensor_pin_v1(post)

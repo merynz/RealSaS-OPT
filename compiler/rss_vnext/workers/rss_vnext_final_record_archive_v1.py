@@ -55,12 +55,16 @@ CONTROL_FIELDS=frozenset(("control_event_indices","control_parent_indices","bind
 
 POST_ADD_FIELDS=frozenset(("post_add_delta",))
 TRANSACTION_FIELDS=frozenset(("transaction_delta",))
+RETIREMENT_FIELDS=frozenset(("ledger_features","ledger_vertex_lineage","live_vertex_ids"))
 
 
 def _field_domain(keys):
     keys=set(keys)
     if POST_ADD_FIELDS<=keys and TRANSACTION_FIELDS<=keys:return False
     if POST_ADD_FIELDS<=keys:keys-=POST_ADD_FIELDS
+    if RETIREMENT_FIELDS<=keys:
+        if not TRANSACTION_FIELDS<=keys:return False
+        keys-=RETIREMENT_FIELDS
     if TRANSACTION_FIELDS<=keys:keys-=TRANSACTION_FIELDS
     return keys in (FIELDS,FIELDS|APPEARANCE_FIELDS,FIELDS|CONTROL_FIELDS,
                          FIELDS|APPEARANCE_FIELDS|CONTROL_FIELDS)
@@ -212,10 +216,10 @@ def _trace(receipt,budget):
             or len(trace)>receipt["search_budget"]["depth"]
             or (expected_stop=="DEPTH_LIMIT" and len(trace)!=receipt["search_budget"]["depth"])):
         raise ValueError("FINAL_RECORD_TRACE_STOP_DRIFT")
-    from models.rss_vnext.material_edit_transaction_v8 import POLICY
+    from models.rss_vnext.material_edit_transaction_v8 import POLICY,RETIREMENT_POLICY
     transaction=receipt.get("edit_transaction_policy")
     if transaction is not None:
-        if transaction!=POLICY or _plan(receipt["plan"])!=MaterialEditPlanV1():
+        if transaction not in (POLICY,RETIREMENT_POLICY) or _plan(receipt["plan"])!=MaterialEditPlanV1():
             raise ValueError("FINAL_RECORD_TRANSACTION_POLICY")
         return MaterialEditPlanV1(),(),()
     splits=[]; deletes=[]; adds=[]; added_faces=();post_edits=[]
@@ -242,9 +246,16 @@ def _trace(receipt,budget):
 
 
 def _replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget):
-    from models.rss_vnext.material_edit_transaction_v8 import MaterialEditTransactionStateV8,apply_live_edit_v8
+    from models.rss_vnext.material_edit_transaction_v8 import MaterialEditTransactionStateV8,apply_live_edit_v8,RETIREMENT_POLICY,project_live_surface_v8
     from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditChoiceV1
-    h=t["reference_bank_features"];n=len(proposal.vertices)
+    retire=receipt.get("edit_transaction_policy")==RETIREMENT_POLICY
+    if retire!=(RETIREMENT_FIELDS<=set(t)) or retire!=("transaction_ledger_sha256" in receipt):
+        raise ValueError("FINAL_RECORD_RETIREMENT_FIELDS")
+    if retire and receipt["transaction_ledger_sha256"]!={k:tensor_pin_v1(t[k]) for k in RETIREMENT_FIELDS}:
+        raise ValueError("FINAL_RECORD_RETIREMENT_PIN_DRIFT")
+    h=t["ledger_features"] if retire else t["reference_bank_features"];n=len(proposal.vertices)
+    if h.ndim!=2 or not n<=len(h)<=budget.max_vertices or h.shape[1]!=binding.pointer.width:
+        raise ValueError("FINAL_RECORD_TRANSACTION_LEDGER_BUDGET")
     _domain(t["edit_delta"],(n,3))
     if bool(t["edit_delta"].any()):raise ValueError("FINAL_RECORD_TRANSACTION_ROOT_DELTA")
     displacement=t["transaction_delta"]
@@ -253,7 +264,7 @@ def _replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget):
     # Claimed fused features are immutable after opening. Reconstruct the
     # same per-slot values from final lineage; each intermediate pointer sees
     # exactly the bank existing at that step. No arbitrary face payload.
-    line=t["vertex_lineage"];counts=opened.count_logits.argmax(-1)+1
+    line=t["ledger_vertex_lineage"] if retire else t["vertex_lineage"];counts=opened.count_logits.argmax(-1)+1
     if line.shape!=(len(h),3) or line.dtype!=torch.long:
         raise ValueError("FINAL_RECORD_TRANSACTION_VERTEX_LINEAGE")
     features=opened.features.clone();seen=set()
@@ -265,7 +276,7 @@ def _replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget):
     opened=replace(opened,features=features)
     s=prepare_material_edit_v1(proposal,h[:n],MaterialEditPlanV1(),record_capacity=budget.record_capacity,
         max_vertices=budget.max_vertices,max_faces=budget.max_faces,observation_frame=frame,delta_a=t["edit_delta"])
-    state=MaterialEditTransactionStateV8(s);cursor=0
+    state=MaterialEditTransactionStateV8(s,allow_retirement=retire);cursor=0
     cap=receipt["search_budget"].get("max_add_group_records")
     if type(cap) is not int or not 1<=cap<=64:raise ValueError("FINAL_RECORD_TRANSACTION_GROUP_CAP")
     for raw in receipt["actions"]:
@@ -283,6 +294,12 @@ def _replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget):
             max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"])
     if cursor!=len(displacement) or type(receipt.get("next_face_id")) is not int or receipt["next_face_id"]!=state.next_face_id:
         raise ValueError("FINAL_RECORD_TRANSACTION_CLOCK_DRIFT")
+    if retire:
+        _exact(state.surface.vertex_lineage,line,"FINAL_RECORD_RETIREMENT_LEDGER_LINEAGE_DRIFT")
+        _require_close(state.surface.bank.features,h,budget.numeric_tolerance,"FINAL_RECORD_RETIREMENT_LEDGER_FEATURE_DRIFT")
+        surface,ids=project_live_surface_v8(state.surface)
+        _exact(ids,t["live_vertex_ids"],"FINAL_RECORD_RETIREMENT_LIVE_IDS_DRIFT")
+        return surface
     return state.surface
 
 
@@ -332,7 +349,9 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         raise ValueError("FINAL_RECORD_PROPOSAL_PARENT_DRIFT")
     x=t["reference_bank_xyz"];h=t["reference_bank_features"];f=t["faces"];n=len(x)
     if (not 1<=n<=budget.max_vertices or not 1<=len(f)<=receipt["max_faces"]
-            or not 1<=len(proposal.vertices)<=n or len(proposal.faces)>budget.max_faces):
+            or not 1<=len(proposal.vertices)<=budget.max_vertices
+            or (not RETIREMENT_FIELDS<=set(t) and len(proposal.vertices)>n)
+            or len(proposal.faces)>budget.max_faces):
         raise ValueError("FINAL_RECORD_GEOMETRY_BUDGET")
     _domain(x,(n,3));_domain(h,(n,binding.pointer.width))
     if APPEARANCE_FIELDS<=set(t):
@@ -596,7 +615,14 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         **{"proposal_"+k:getattr(p,k) for k in PROPOSAL_FIELDS},
         **{"axis_"+k:getattr(m["seq"],k) for k in SEQ_FIELDS})
     selected=final["decision"].selected
-    if selected.transaction is not None:t["transaction_delta"]=selected.packed_transaction_delta()
+    if selected.transaction is not None:
+        t["transaction_delta"]=selected.packed_transaction_delta()
+        tx=selected.transaction
+        if tx.allow_retirement:
+            from models.rss_vnext.material_edit_transaction_v8 import project_live_surface_v8
+            _,ids=project_live_surface_v8(tx.surface)
+            t.update(ledger_features=tx.surface.bank.features,ledger_vertex_lineage=tx.surface.vertex_lineage,
+                live_vertex_ids=ids)
     post=selected.post_add_delta
     if post is not None:t["post_add_delta"]=post
     cr=m.get("control_relation")

@@ -47,7 +47,7 @@ class MaterialEditTrainingPolicyV1:
             objective_policy="BOUNDED_COUNTERFACTUAL_EXPECTED_MECHANICAL_COST_V1",
             feature_transport_policy="V8_COVERAGE_GATED_SHARED_RETAINED_AND_ADD_SLOT_RESIDUAL_V1",
             add_group_policy="V8_RANKED_SEED_CELL_NEIGHBORHOOD_PREFIX_V2",
-            edit_transaction_policy="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V1",
+            edit_transaction_policy="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V2",
             invalid_alternative_policy="HOLD_WHOLE_ATTEMPT")
 
 

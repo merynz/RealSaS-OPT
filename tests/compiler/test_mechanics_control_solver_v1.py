@@ -391,3 +391,29 @@ def test_long_chain_pole_preserves_every_segment_and_endpoints():
         assert not np.allclose(out[1],points[1])
     full=_apply_pole(points,np.array([0.,0.,2.]),1.)
     assert abs(full[1][0])<1e-12 and full[1][2]>0
+
+
+def test_copy_overwrite_and_fractional_follow_measure_achieved_postconditions():
+    rig=_rig(_mesh())
+    copy=CanonicalRigConstraintIRV2("Q_COPY","COPY_TRANSFORM",("C_POLE",),("J1",),None,{},"P_COPY")
+    later=replace(copy,canonical_constraint_id="Q_LATER",input_canonical_control_ids=("C_IK",))
+    pose=solve_control_pose_v1(replace(rig,constraints=(copy,later)))
+    rows=dict(pose.constraint_residuals)
+    assert rows["Q_COPY"]>1. and rows["Q_LATER"]==0.
+    e=pose.metadata["constraint_execution_evidence"]
+    assert e[0]["committed_position_error_world"]==rows["Q_COPY"]
+    follow=replace(copy,operator_id="FOLLOW",parameters={"p0":.5})
+    half=solve_control_pose_v1(replace(rig,constraints=(follow,)))
+    assert half.constraint_residuals[0][1]==0.
+    np.testing.assert_allclose(half.joints[1].solved_P,(.5,1.,0.))
+
+
+def test_aim_final_direction_is_measured_separately_from_world_length():
+    rig=_rig(_mesh())
+    aim=CanonicalRigConstraintIRV2("Q_AIM","AIM",("C_POLE",),("J1",),None,{"p0":1.},"P_AIM")
+    copy=CanonicalRigConstraintIRV2("Q_COPY","COPY_TRANSFORM",("C_IK",),("J1",),None,{},"P_COPY")
+    pose=solve_control_pose_v1(replace(rig,constraints=(aim,copy)))
+    evidence=pose.metadata["constraint_execution_evidence"][0]
+    assert evidence["aim_direction_defined"] is True
+    assert evidence["aim_target_error_rad"]>0.5
+    assert evidence["endpoint_or_position_residual_world"]==0.

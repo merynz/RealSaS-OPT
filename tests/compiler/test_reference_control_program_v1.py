@@ -34,3 +34,35 @@ def test_control_replay_does_not_imply_constraint_feasibility():
     assert bad["status"]=="FAIL_MEASURED_REFERENCE_PROGRAM"
     assert bad["errors"]["constraint_residual"]>1.
     assert not bad["compiler_admission"] and not bad["global_ik_feasibility_certified"]
+
+
+def test_declared_dof_audit_is_parent_relative_and_distinguishes_missing_limits():
+    from compiler.realsas_compiler_core.mechanics_declared_dof_court_v1 import measure_rigid_declared_dof_v1
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import solve_control_pose_v1
+    rig=_branched_rig();pose=solve_control_pose_v1(rig)
+    angle=.4
+    R=np.array([[np.cos(angle),-np.sin(angle),0.],[np.sin(angle),np.cos(angle),0.],[0.,0.,1.]])
+    rotated=replace(pose,joints=tuple(replace(j,solved_P=tuple(R@np.array(j.rest_P)),
+        rotation_basis=tuple(map(tuple,R))) for j in pose.joints))
+    measure=lambda r,p:measure_rigid_declared_dof_v1(r,p,position_tolerance=1e-6,rotation_tolerance=1e-6)
+    ok=measure(rig,rotated)
+    assert ok["status"]=="PASS_MEASURED_RIGID_DECLARED_DOF"
+    assert ok["source_limits_qualified"] is False
+    # A locked child inherits world rotation but has no relative motion.
+    assert next(x for x in ok["rows"] if x["joint_id"]=="A2")["status"]=="PASS_DECLARED_CHART"
+    limited=replace(rig,local_frames=(replace(rig.local_frames[0],metadata={"rotation_limits_rad":{"RZ":[-.1,.1]}}),)+rig.local_frames[1:])
+    bad=measure(limited,rotated)
+    assert bad["status"]=="HOLD_RIGID_DECLARED_DOF"
+    assert next(x for x in bad["rows"] if x["joint_id"]=="BASE")["status"]=="HOLD_ROTATION_CHART"
+    moved=replace(rotated,joints=tuple(replace(j,solved_P=tuple(np.array(j.solved_P)+[0,0,.2]))
+        if j.canonical_joint_id=="A2" else j for j in rotated.joints))
+    assert measure(rig,moved)["status"]=="HOLD_RIGID_DECLARED_DOF"
+
+
+def test_two_axis_chart_rejects_forbidden_rotation_and_nonidentity_basis():
+    from compiler.realsas_compiler_core.mechanics_declared_dof_court_v1 import _rotation_chart
+    from scipy.spatial.transform import Rotation
+    R=Rotation.from_euler("XY",[.6,-.7]).as_matrix()
+    assert _rotation_chart(R,("RX","RY"),{},1e-7)[0]
+    assert not _rotation_chart(Rotation.from_euler("Z",.5).as_matrix(),("RX","RY"),{},1e-7)[0]
+    assert not _rotation_chart(R,("RX","RY"),{"RX":[-.1,.1]},1e-7)[0]

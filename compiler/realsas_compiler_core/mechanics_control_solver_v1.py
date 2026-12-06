@@ -327,8 +327,22 @@ def evaluate_rigid_reference_program_v1(rig,*,world_frames,joint_targets,limits)
     if any(not math.isfinite(v) or v<0 for v in values):
         raise QualificationError("REFERENCE_PROGRAM_CONSTRAINT_RESIDUAL_DOMAIN")
     errors=dict(joint_position=pos,joint_rotation_frobenius=rot,constraint_residual=max(values,default=0.))
-    passed=all(v<=limits[k] for k,v in errors.items())
-    return dict(state=state,pose=pose,errors=errors,
+    from .mechanics_declared_dof_court_v1 import measure_rigid_declared_dof_v1
+    dof=measure_rigid_declared_dof_v1(rig,pose,position_tolerance=limits["joint_position"],
+        rotation_tolerance=limits["joint_rotation_frobenius"])
+    evidence=pose.metadata["constraint_execution_evidence"]
+    operators_pass=all(e["committed_position_error_world"]<=limits["constraint_residual"]
+        and e["committed_rotation_error_frobenius"]<=limits["joint_rotation_frobenius"]
+        and e["committed_scale_error"]<=limits["joint_rotation_frobenius"]
+        and (e["aim_direction_defined"] is not False)
+        and (e["operator"]!="AIM" or e["weight"]<1. or
+             (e["aim_target_error_rad"] is not None and
+              2.*math.sqrt(2.)*math.sin(e["aim_target_error_rad"]/2.)<=limits["joint_rotation_frobenius"]))
+        for e in evidence)
+    passed=(all(v<=limits[k] for k,v in errors.items()) and
+            dof["status"]=="PASS_MEASURED_RIGID_DECLARED_DOF" and operators_pass)
+    return dict(state=state,pose=pose,errors=errors,declared_dof_measurement=dof,
+        constraint_execution_evidence=evidence,ordered_constraint_postconditions_passed=operators_pass,
         status="PASS_MEASURED_REFERENCE_PROGRAM" if passed else "FAIL_MEASURED_REFERENCE_PROGRAM",
         global_ik_feasibility_certified=False,attachment_qualified=False,compiler_admission=False)
 
@@ -628,6 +642,10 @@ def solve_control_pose_v1(
 
         chain_by = {c.canonical_chain_id: c for c in rig.chains}
     residuals: list[tuple[str, float]] = []
+    # Capture the weighted write of each ordered operator before a later
+    # operator can invalidate it. Keep dimensionless rotation/scale evidence
+    # separate from world-length endpoint residuals.
+    committed={}
     for constraint in rig.constraints:
         validate_rig_constraint_operator_v1(
             operator_id=constraint.operator_id,
@@ -674,6 +692,10 @@ def solve_control_pose_v1(
                         explicit_scale.get(jid, np.ones(3, dtype=np.float64))
                         * (1.0 - alpha) + target_s * alpha
                     )
+            if alpha>0.:
+                committed[constraint.canonical_constraint_id]={
+                    j:(pos[j].copy(),explicit_rot[j].copy(),explicit_scale[j].copy())
+                    for j in constraint.output_canonical_joint_ids}
             residuals.append((constraint.canonical_constraint_id, 0.0))
         elif op == "AIM":
             target_p = inputs[0][0]
@@ -689,6 +711,10 @@ def solve_control_pose_v1(
                         explicit_rot.get(jid, np.eye(3, dtype=np.float64)),
                         aimed, weight,
                     )
+            if weight>0.:
+                committed[constraint.canonical_constraint_id]={
+                    j:(None,explicit_rot[j].copy() if j in explicit_rot else None,None)
+                    for j in constraint.output_canonical_joint_ids}
             residuals.append((constraint.canonical_constraint_id, 0.0))
         elif op == "STRETCH":
             chain = chain_by[str(constraint.canonical_chain_id)]
@@ -759,6 +785,33 @@ def solve_control_pose_v1(
                 jid, np.ones(3, dtype=np.float64)
             )),
         ))
+    by={j.canonical_joint_id:j for j in solved_rows}
+    frames={f.canonical_joint_id:f for f in rig.local_frames}
+    evidence=[]
+    for index,c in enumerate(rig.constraints):
+        cid=c.canonical_constraint_id
+        weight=1. if c.operator_id=="COPY_TRANSFORM" else min(max(float(c.parameters.get("p0",1.)),0.),1.)
+        p_error=r_error=s_error=0.;aim_error=None;defined=True
+        for jid,(p,R,S) in committed.get(cid,{}).items():
+            row=by[jid];actual_R=np.asarray(row.rotation_basis)
+            if p is not None:p_error=max(p_error,float(np.linalg.norm(np.asarray(row.solved_P)-p)))
+            if R is not None:r_error=max(r_error,float(np.linalg.norm(actual_R-R)))
+            if S is not None:s_error=max(s_error,float(np.linalg.norm(np.asarray(row.scale)-S)))
+            if c.operator_id=="AIM":
+                direction=cw[c.input_canonical_control_ids[0]][0]-np.asarray(row.solved_P)
+                axis=actual_R@np.asarray(frames[jid].basis[0])
+                if min(np.linalg.norm(direction),np.linalg.norm(axis))<=1e-10:
+                    defined=False
+                else:
+                    rad=math.acos(float(np.clip(np.dot(_normalize(axis),_normalize(direction)),-1.,1.)))
+                    aim_error=max(aim_error or 0.,rad)
+        if c.operator_id in {"COPY_TRANSFORM","FOLLOW"}:
+            residuals[index]=(cid,p_error)
+        evidence.append(dict(constraint_id=cid,operator=c.operator_id,weight=weight,
+            endpoint_or_position_residual_world=residuals[index][1],
+            committed_position_error_world=p_error,committed_rotation_error_frobenius=r_error,
+            committed_scale_error=s_error,aim_target_error_rad=aim_error,
+            aim_direction_defined=defined if c.operator_id=="AIM" and weight>0. else None))
     return MechanicsPoseIRV1(
         joints=tuple(solved_rows),
         rig_lineage_hash=rig.rig_lineage_hash,
@@ -769,6 +822,8 @@ def solve_control_pose_v1(
             "rig_program_mutated": False,
             "learned_inference_performed": False,
             "solver_family": "DIRECT_CONTROL_PLUS_FABRIK_V1",
+            "constraint_execution_evidence":evidence,
+            "global_constraint_feasibility_certified":False,
         },
     )
 

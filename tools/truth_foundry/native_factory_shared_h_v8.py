@@ -126,6 +126,9 @@ class SharedHTrainingSessionV8:
             raise ValueError("FACTORY_H_FULL_ACTOR_ANCHOR_REQUIRED")
         if not any(info["levels"] & {1,2} for info in per_actor.values()):
             raise ValueError("FACTORY_H_PEELED_SUPERVISION_REQUIRED")
+        if trainer.native_membership_point_weight>0 and not any(
+                "native_membership_points" in self._source(r) for r in plan.sources):
+            raise ValueError("FACTORY_H_MEMBERSHIP_POINT_SCHEDULE_EMPTY")
 
     def _check(self):
         t=self.trainer

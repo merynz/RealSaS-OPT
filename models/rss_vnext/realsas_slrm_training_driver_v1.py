@@ -118,6 +118,7 @@ class RealSaSSLRMBatchV1:
     native_render_level: int = 0
     native_render_plan_sha256: str | None = None
     native_render_selection_sha256: str | None = None
+    native_membership_points: object | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,7 @@ class RealSaSSLRMTrainerV1:
         input_profile: str=REALSAS_SIX_VIEW_TRAINING_PROFILE,
         required_gradient_prefixes: tuple[str, ...] = (),
         semantic_class_weights: tuple[float,...] | None = None,
+        native_membership_point_weight: float=0.,
     ) -> None:
         weights.validate()
         if input_profile not in (
@@ -197,6 +199,12 @@ class RealSaSSLRMTrainerV1:
                 or min(weights.rgb,weights.alpha,weights.semantic)<=0
                 or not {"iris.","normal_condition_proj.","graphics.","presentation_role_head."}<=set(required_gradient_prefixes)):
                 raise ValueError("RSS_VNEXT_V8_H_PROFILE_DOMAIN")
+        import math
+        if (type(native_membership_point_weight) not in (float,int)
+            or not math.isfinite(native_membership_point_weight) or native_membership_point_weight<0
+            or (native_membership_point_weight>0 and not v8)):
+            raise ValueError("V8_MEMBERSHIP_POINT_WEIGHT_DOMAIN")
+        self.native_membership_point_weight=float(native_membership_point_weight)
         self.model=model;self.optimizer=optimizer;self.weights=weights
         # The published class weights attach to role semantics, never to
         # coincidentally equal cardinality of the broad product taxonomy.
@@ -262,6 +270,8 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_ORIGINAL_SOURCE_REGISTRY_REQUIRED")
         self.policy_sha256=sha256(json.dumps(
             {"weights":asdict(weights),"input_profile":input_profile,
+             **({"native_membership_point_weight":self.native_membership_point_weight,
+                 "native_membership_point_policy":"NATIVE_REFERENCE_FACE_CENTROID_INTERVAL_AREA_V8_1"} if v8 else {}),
              "semantic_class_weights":self.semantic_class_weights,
              "required_gradient_prefixes":list(required_gradient_prefixes),
              "stage3_raster_backend":self.stage3_raster_backend_id,
@@ -546,7 +556,23 @@ class RealSaSSLRMTrainerV1:
             batch.stage3_normal_mask,batch.stage3_depth_mask,
         )):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_MESH_TEACHER_ON_NERF_STAGE")
+        if batch.native_membership_points is not None:
+            from .native_render_membership_v8 import MembershipPointTargetsV8
+            points=batch.native_membership_points
+            if (self.input_profile!=V8_SHARED_H_PROFILE or self.native_membership_point_weight<=0
+                or batch.native_render_level!=0 or type(points) is not MembershipPointTargetsV8
+                or points.render_plan_sha256!=batch.native_render_plan_sha256):
+                raise ValueError("V8_MEMBERSHIP_POINT_FOREIGN_TARGET")
+            point_fields=points.receipt_fields()
+            if point_fields["reviewed_area_fraction"]<=0:
+                raise ValueError("V8_MEMBERSHIP_POINT_NO_SUPPORTED_AREA")
+            inputs.update(native_membership_points=point_fields,
+                native_membership_point_frame_independently_reviewed=True,
+                native_membership_point_source_is_loss_only=True,
+                canonical_pose_program_sha256=points.reference_program_sha256)
         receipt=self.trusted_source_3d_render_registry.get(batch.admitted_3d_render_key)
+        if receipt is not None and (("native_membership_points" in receipt)!=(batch.native_membership_points is not None)):
+            raise ValueError("V8_MEMBERSHIP_POINT_PRESENCE_DRIFT")
         if receipt is None or any(receipt.get(key)!=value for key,value in inputs.items()):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_RENDER_RECEIPT_DRIFT")
         native_hits=None
@@ -846,7 +872,12 @@ class RealSaSSLRMTrainerV1:
             parts.update(original_observed_source_photometric_loss_v1(
                 selected_rgb,selected_alpha,observed,
             ))
+        if batch.native_membership_points is not None:
+            from .native_render_membership_v8 import shared_h_membership_point_loss_v8
+            parts["native_membership_interval"]=shared_h_membership_point_loss_v8(
+                self.model,state.scene_triplanes,batch.native_membership_points)
         weighted={
+            "native_membership_interval":self.native_membership_point_weight,
             "rgb_mse":self.weights.rgb,"mask_mse":self.weights.alpha,
             "semantic_ce":self.weights.semantic,"lpips":self.weights.lpips,
             "normal_cosine":self.weights.mesh_normal,"depth_l1":self.weights.mesh_depth,
@@ -879,7 +910,7 @@ class RealSaSSLRMTrainerV1:
         # Fail before optimizer.step, not afterwards: a disconnected shared-H
         # head must not allow the other task heads to update a bad checkpoint.
         required=self.required_gradient_prefixes
-        if self.input_profile==V8_SHARED_H_PROFILE and batch.native_render_level>0:
+        if self.input_profile==V8_SHARED_H_PROFILE and (batch.native_render_level>0 or batch.native_membership_points is not None):
             required=(*required,"render_membership_head.")
         for prefix in required:
             gradients = [

@@ -648,7 +648,7 @@ def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
         tagged_path=src.parent/"busted_address_tagged_v8.gltf"
         row_path=src.parent/URI
         _need(not any(p.exists() for p in (control_path,tagged_path,row_path)),"ADDRESS_SNAPSHOT_COLLISION")
-        cb=json.dumps(doc,allow_nan=False).encode();tb=json.dumps(tagged,allow_nan=False).encode()
+        cb=json.dumps(doc,indent=2,allow_nan=False).encode();tb=json.dumps(tagged,indent=2,allow_nan=False).encode()
         # Include original dependency bytes and all added snapshot bytes in the caller budget.
         used=sum(p.stat().st_size for p in src.parent.rglob("*") if p.is_file())
         _need(used+len(cb)+len(tb)+len(blob)<=max_bytes,"ADDRESS_SNAPSHOT_BUDGET_HOLD")
@@ -659,3 +659,67 @@ def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
             control_snapshot_sha256=sha(cb),tagged_snapshot_sha256=sha(tb),
             row_buffer_sha256=sha(blob),reference_scope="DECLARED_DEFAULT_DIAGNOSTIC_ONLY",
             teacher_admission=False)
+
+
+def bind_default_source_world_evidence_v8(source, *, candidate, evidence_paths,
+        evidence_pins, max_bytes, max_evidence_bytes):
+    """Reopen source bytes and measured V4/V5 default evidence; existing F01/F07 binder.
+
+    Caller supplies externally pinned worker/evidence lineage; this function
+    does not issue an independent review. Derived partial/animated snapshots
+    are deliberately excluded. FP64 forest and Blender cross-check remain
+    distinct. The returned evaluator digest pins their actual input identities.
+    """
+    import io,json,zipfile
+    from .native_source_world_probe_v8 import evaluate_source_document
+    from .native_source_world_join_v8 import audit_default_world_surface_v8
+    _need(candidate["identity"]["source_axes"]=="RH_Y_UP","WORLD_SOURCE_AXIS_HOLD")
+    names=("world_report","world_npz","address_report","address_npz")
+    keys={"source_candidate_sha256","source_scene_sha256","control_snapshot_sha256",
+        "tagged_snapshot_sha256","row_buffer_sha256","world_worker_sha256","address_worker_sha256",
+        *[k+"_sha256" for k in names]}
+    _need(set(evidence_paths)==set(names) and set(evidence_pins)==keys
+        and all(_sha(v) for v in evidence_pins.values())
+        and type(max_evidence_bytes) is int and 0<max_evidence_bytes<=2*1024**3,
+        "WORLD_EVIDENCE_PIN_DOMAIN")
+    here=Path(__file__).resolve().parent
+    for key,name in (("world_worker_sha256","blender_source_world_probe_v8.py"),
+                     ("address_worker_sha256","blender_source_address_probe_v8.py")):
+        _need(sha256((here/name).read_bytes()).hexdigest()==evidence_pins[key],"WORLD_WORKER_DRIFT")
+    with pinned_native_source_address_snapshot_v8(source,candidate=candidate,max_bytes=max_bytes) as snap:
+        for k in ("source_candidate_sha256","source_scene_sha256","control_snapshot_sha256",
+                  "tagged_snapshot_sha256","row_buffer_sha256"):
+            _need(evidence_pins[k]==snap[k],"WORLD_SNAPSHOT_PIN_DRIFT")
+        doc=json.loads(snap["control_path"].read_bytes())
+        measured=evaluate_source_document(doc)
+        remaining=max_evidence_bytes; blobs={}
+        for k in names:
+            data=_read(evidence_paths[k],evidence_pins[k+"_sha256"],remaining)
+            remaining-=len(data);blobs[k]=data
+        def arrays(key):
+            nonlocal remaining
+            data=blobs[key]
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                entries=z.infolist(); size=sum(e.file_size for e in entries)
+                _need(size<=remaining and len({e.filename for e in entries})==len(entries)
+                    and all(e.filename.endswith(".npy") and "/" not in e.filename for e in entries),
+                    "WORLD_NPZ_BUDGET_HOLD")
+                remaining-=size
+            with np.load(io.BytesIO(data),allow_pickle=False) as z:
+                return {k:z[k] for k in z.files}
+        wr=json.loads(blobs["world_report"]);ar=json.loads(blobs["address_report"])
+        _need(wr.get("evaluator")=="BLENDER_EMPTY_OBJECT_FOREST_RAW_GLTF_BASIS"
+            and wr.get("blender_version")=="4.0.2" and wr.get("teacher_admission") is False
+            and wr.get("importer_bone_frame_join") is False and wr.get("nodes")==len(measured["node_ids"])
+            and ar.get("blender_version")=="4.0.2","WORLD_REPORT_POLICY_HOLD")
+        audit,w,y=audit_default_world_surface_v8(candidate["arrays"],measured,
+            arrays("world_npz"),ar,arrays("address_npz"))
+    lineage=dict(schema="BUSTED.DefaultSourceWorldEvidence.v8",pins=dict(evidence_pins),
+        fp64_evaluator_sha256=sha256((here/"native_source_world_probe_v8.py").read_bytes()).hexdigest(),
+        join_sha256=sha256((here/"native_source_world_join_v8.py").read_bytes()).hexdigest(),
+        surface_address_sha256=sha256((here/"native_source_address_v8.py").read_bytes()).hexdigest(),
+        basis="BLENDER_Z_UP_TO_GLTF_Y_UP",state="DECLARED_DEFAULT")
+    binding=bind_native_source_scene_v8(candidate,independent_default_world=w,
+        independent_default_xyz=y,independent_evaluator_sha256=digest_json(lineage),tolerance=2e-5)
+    return dict(binding=binding,lineage=lineage,audit=audit,teacher_admission=False,
+        independent_review_required=True)

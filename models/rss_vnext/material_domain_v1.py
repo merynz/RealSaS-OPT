@@ -524,6 +524,14 @@ class MaterialDomainV1(nn.Module):
             bind_context=self.record_bind_relation.encode_context(xyz,joints,b,bj,br)
         elif canonical_authority is not None:
             raise ValueError("MATERIAL_RECORD_FOREIGN_CANONICAL_AUTHORITY")
+        return self._encode_record_payload_v1(witness=witness,xyz=xyz,bind_context=bind_context,**kwargs)
+
+    def _encode_record_payload_v1(self,*,witness,xyz,bind_context,**kwargs):
+        """Shared tensor execution, after authority check in public encoder.
+        Diagnostic may relabel an already admitted payload in memory; it
+        cannot mint a source receipt or enter the trainer through this owner.
+        """
+        policy=self.record_codec.policy
         _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,
                                                     canonical_xyz=xyz,bind_context=bind_context,**kwargs)
         targets=self.native_record_targets_v1(witness,policy=policy,canonical_xyz=xyz)

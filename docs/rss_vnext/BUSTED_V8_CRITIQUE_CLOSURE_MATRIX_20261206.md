@@ -26,9 +26,9 @@ Status key: **IMPLEMENTED** = concrete addressed engineering defect/scope, fixtu
 | ID | Status | Mechanism / remaining evidence |
 |---|---|---|
 | N00 | KEEP | Immutable indexed native addresses, oriented faces, no M* donor mapping. |
-| N01 | BLOCKER | Raw-ID tie-break and slot embedding remain. Need metamorphic native reindex diagnostic, especially coincident distinct sheets, without weld. No invariance claim. |
+| N01 | PARTIAL | Actual coupled native reindex court (known vertex/face/corner/joint relabeling, skin/appearance/incidence, record membership, latent/decoder errors). Raw-ID tie-break and slot embeddings remain; actual actor outcomes and stable policy decision pending. No invariance claim. |
 | N02 | PARTIAL | Lossless partition and explicit capacity preflight, codec block activations. Local code width/B capacity is empirical; per-record error diagnostics still incomplete. |
-| N03 | PARTIAL | Actual free count and oriented face evaluator, owner/vertex/face budgets. Oracle-count vs free-count and region/STOP breakdown on dense actors remain. |
+| N03 | PARTIAL | Free count and oriented face gate plus optional oracle-count pointer, per-count errors, within/cross recall and raw STOP/first/second prefix diagnostics. Structurally impossible owners force STOP. Actual dense actors and region-stratified metrics remain. |
 | N04 | PARTIAL | Exact topology gate retained, independent phase evaluation and per-actor readiness/coverage. Actual family/AUX survival from NATIVE through EDIT not measured. |
 | N05 | IMPLEMENTED | Native forest source/encoder/AXIS/MIRA/compiler/runtime representation, independent roots without synthetic skin joint. Real source qualification still required. |
 | N06 | EXPERIMENT | Cell partition remains explicit canonical gauge; measure mask/scale perturbation cell churn and same-actor permutation. |

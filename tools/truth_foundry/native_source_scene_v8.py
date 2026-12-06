@@ -526,6 +526,10 @@ def verify_native_source_review_v8(candidate,*,registry):
         expected.update(common_bind_world_review=ident["common_bind_world_review"],
             common_bind_world_independently_verified=True,
             common_bind_world_source_candidate_sha256=candidate["candidate_sha256"])
+    if "blender_source_evidence" in ident:
+        expected.update(blender_source_evidence=ident["blender_source_evidence"],
+            blender_source_evidence_independently_verified=True,
+            blender_source_candidate_sha256=candidate["candidate_sha256"])
     if "actor_scope_review" in ident:
         expected.update(actor_scope_review=ident["actor_scope_review"],
             actor_scope_independently_verified=True,

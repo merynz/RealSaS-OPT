@@ -73,7 +73,8 @@ class ObservationAnatomicalFrameHeadV1(nn.Module):
 
     def forward(self,base):
         q=self.query[None]
-        y=self.head((q+self.read(q,base,base,need_weights=False)[0]).mean(1))[0].float()
+        from .material_component_bank_v1 import axis_full_bank_attention_v1
+        y=self.head((q+axis_full_bank_attention_v1(self.read,q,base)).mean(1))[0].float()
         frame=ObservationAnatomicalFrameV1(y[:3],y[3])
         frame.scale()
         return frame,self.frame_token(y.to(self.frame_token.weight))[None,None]

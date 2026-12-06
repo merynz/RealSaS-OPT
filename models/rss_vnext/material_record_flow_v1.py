@@ -12,8 +12,8 @@ import math
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
 
+from .material_component_bank_v1 import project_full_bank_kv_v1,read_projected_full_bank_v1
 from .material_record_address_v1 import MaterialRecordPolicyV1
 from .material_record_codec_v1 import MaterialRecordCodeV1
 from .material_record_exchange_v1 import CoupledMaterialRecordLatentsV1, MaterialRecordExchangeV1
@@ -99,14 +99,11 @@ class MaterialRecordFlowV1(nn.Module):
     def _centers(self,cells,like):
         return (cells.double()+.5).mul(self.policy.cell_spacing).add(cells.new_tensor(self.policy.cell_origin,dtype=torch.float64)).to(like)
 
-    def _read(self,attention,q,memory,chunk):
+    def _read(self,attention,q,memory,chunk,projected=None):
         if type(chunk) is not int or chunk<1:
             raise ValueError('MATERIAL_RECORD_FLOW_CHUNK')
-        def block(x,m):
-            return attention(x,m,m,need_weights=False)[0]
-        return torch.cat([checkpoint(block,x,memory,use_reentrant=False)
-            if self.training and torch.is_grad_enabled() else block(x,memory)
-            for x in q.split(chunk,dim=1)],dim=1)
+        kv=project_full_bank_kv_v1(attention,memory) if projected is None else projected
+        return read_projected_full_bank_v1(attention,q,kv,max_query_chunk=chunk)
 
     def structure_logits(self,memory,*,chunk=256):
         self._memory(memory)
@@ -158,6 +155,9 @@ class MaterialRecordFlowV1(nn.Module):
         return MaterialRecordStructureV1(self.lattice[ix],j)
 
     def velocity(self,z,t,memory,*,chunk=256):
+        return self._velocity(z,t,memory,chunk=chunk)
+
+    def _velocity(self,z,t,memory,*,chunk,projected=None):
         self._memory(memory)
         s,a=z.surface.codes,z.articulation
         if a.ndim!=3:
@@ -172,8 +172,10 @@ class MaterialRecordFlowV1(nn.Module):
         time=self.time(torch.stack((t,torch.sin(math.pi*t),torch.cos(math.pi*t)))[None])
         sh=self.s_in(torch.cat((s,self._centers(z.surface.cells,s)),-1))+time
         ah=self.a_in(a[0])+time
-        sh=sh+self._read(self.s_image,sh[None],memory,chunk)[0]
-        ah=ah+self._read(self.a_image,ah[None],memory,chunk)[0]
+        sh=sh+self._read(self.s_image,sh[None],memory,chunk,
+            None if projected is None else projected[0])[0]
+        ah=ah+self._read(self.a_image,ah[None],memory,chunk,
+            None if projected is None else projected[1])[0]
         for block in self.blocks:
             sh,ah=block(sh,ah,chunk=chunk)
         return CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(z.surface.cells,self.s_out(sh)),self.a_out(ah)[None])
@@ -206,8 +208,13 @@ class MaterialRecordFlowV1(nn.Module):
         d=self.sample_structure(memory,chunk=chunk,generator=generator)
         s=torch.randn((len(d.cells),self.surface_width),device=memory.device,dtype=memory.dtype,generator=generator)
         a=torch.randn((1,d.joint_count,self.articulation_width),device=memory.device,dtype=memory.dtype,generator=generator)
+        # Observation memory and checkpoint weights are fixed throughout
+        # this synchronous no-grad integration. Do not store K/V on self.
+        projected=(project_full_bank_kv_v1(self.s_image,memory),
+                   project_full_bank_kv_v1(self.a_image,memory))
         for i in range(steps):
-            v=self.velocity(CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(d.cells,s),a),s.new_tensor(i/steps),memory,chunk=chunk)
+            v=self._velocity(CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(d.cells,s),a),
+                s.new_tensor(i/steps),memory,chunk=chunk,projected=projected)
             s=s+v.surface.codes/steps
             a=a+v.articulation/steps
         if not bool(torch.isfinite(s).all() and torch.isfinite(a).all()):

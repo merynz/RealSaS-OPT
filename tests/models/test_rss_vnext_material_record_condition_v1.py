@@ -62,3 +62,32 @@ def test_every_condition_bank_reaches_joint_and_surface_velocity():
     r=flow.loss(z,memory,generator=torch.Generator().manual_seed(11))
     r['loss'].backward()
     assert all(v.grad is not None and torch.isfinite(v.grad).all() for v in c.parameters())
+
+
+def test_ode_reuses_observation_projection_without_changing_flow(monkeypatch):
+    import models.rss_vnext.material_record_flow_v1 as module
+    p,c,x=fixture();memory=c(*x,p).detach()
+    flow=MaterialRecordFlowV1(width=8,surface_width=12,articulation_width=7,heads=2,layers=1,
+        policy=MaterialRecordPolicyV1((-1.,-1.,-1.),1.,4),record_cap=32,joint_cap=16).eval()
+    d=module.MaterialRecordStructureV1(flow.lattice[:3],2)
+    monkeypatch.setattr(flow,"sample_structure",lambda *args,**kwargs:d)
+    calls=[];original=module.project_full_bank_kv_v1
+    def project(attention,keys):
+        calls.append(attention)
+        return original(attention,keys)
+    monkeypatch.setattr(module,"project_full_bank_kv_v1",project)
+    with torch.no_grad():
+        got=flow.generate(memory,steps=3,chunk=2,generator=torch.Generator().manual_seed(13))
+        assert calls==[flow.s_image,flow.a_image]
+        gen=torch.Generator().manual_seed(13)
+        s=torch.randn(3,12,generator=gen);a=torch.randn(1,2,7,generator=gen)
+        for i in range(3):
+            z=CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(d.cells,s),a)
+            v=flow.velocity(z,torch.tensor(i/3),memory,chunk=2)
+            s=s+v.surface.codes/3;a=a+v.articulation/3
+        torch.testing.assert_close(got.surface.codes,s)
+        torch.testing.assert_close(got.articulation,a)
+        assert calls.count(flow.s_image)==4 and calls.count(flow.a_image)==4
+        # Subsequent invocation with a changed observation reprojects it.
+        flow.generate(memory+.1,steps=1,chunk=2,generator=torch.Generator().manual_seed(13))
+        assert calls.count(flow.s_image)==5 and calls.count(flow.a_image)==5

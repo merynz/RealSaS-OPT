@@ -4,7 +4,8 @@ Vertex rows are stable for the lifetime of an edit program. Face addresses
 are (origin, monotonically issued id), encoded as nonnegative original rows
 or negative generated ids. Pointer candidate rows are transaction-local.
 No native correspondence, welding, topology repair by relabeling or neural
-qualification. A DELETE may not orphan a previously supported vertex.
+qualification. V1 DELETE may not orphan a supported vertex; V2 keeps
+retired ledger addresses but excludes them from all execution carriers.
 """
 from dataclasses import dataclass,replace
 import torch

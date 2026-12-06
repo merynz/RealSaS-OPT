@@ -20,7 +20,8 @@ from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import (
 from models.rss_vnext.material_record_condition_v1 import tensor_pin_v1
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from .rss_vnext_final_record_archive_v1 import (
-    ABI,FIELDS,APPEARANCE_FIELDS,PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
+    ABI,FIELDS,APPEARANCE_FIELDS,CONTROL_FIELDS,POST_ADD_FIELDS,TRANSACTION_FIELDS,RETIREMENT_FIELDS,
+    PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
     replay_final_record_archive_v1,
 )
 from .rss_vnext_material_record_release_v1 import RecordPointerCheckpointBindingV1
@@ -205,7 +206,7 @@ def load_single_reference_mesh_parents_v1(request,*,read_object,consumer,extra_t
             or any(receipt.get(k)!=v for k,v in expected.items())):
         raise ValueError("FINAL_RECORD_SHAPE_PARENT_DRIFT")
     keys={PREFIX+k for k in FIELDS}
-    allowed=keys|{PREFIX+k for k in APPEARANCE_FIELDS}
+    allowed=keys|{PREFIX+k for k in APPEARANCE_FIELDS|CONTROL_FIELDS|POST_ADD_FIELDS|TRANSACTION_FIELDS|RETIREMENT_FIELDS}
     arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=allowed)
     return source_ref,by_type,source,source_pin,receipt,arrays
 

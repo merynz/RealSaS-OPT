@@ -103,3 +103,53 @@ def test_v8_rollout_and_inference_continue_after_add(monkeypatch):
     torch.testing.assert_close(infer.selected.surface.bank.xyz,train.selected.surface.bank.xyz)
     assert torch.equal(infer.selected.surface.face_lineage,train.selected.surface.face_lineage)
     assert infer.stop_reason=="DEPTH_LIMIT"
+
+
+def test_retire_generated_component_then_add_never_reuses_ledger_rows(monkeypatch):
+    from dataclasses import replace
+    from models.rss_vnext.material_edit_transaction_v8 import project_live_surface_v8
+    state,_,pointer=fixture();state=replace(state,allow_retirement=True)
+    xyz=torch.tensor([[[.2,.1,.3]],[[.4,.1,.3]],[[.1,.4,.3]],
+                      [[.2,.1,.6]],[[.4,.1,.6]],[[.1,.4,.6]]])
+    opened=OpenMaterialRecordsV1(torch.zeros(6,1),xyz,torch.randn(6,1,8),torch.randn(6,8))
+    calls=[]
+    def emit(self,bank,**kwargs):
+        calls.append(bank.xyz.clone())
+        assert len(bank.xyz)==6
+        return torch.tensor([[3,4,5]])
+    monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit)
+    kw=dict(max_vertices=20,max_faces=20,max_delta=.1,max_candidate_faces=20,max_steps_per_owner=4)
+    def add(s,ids):
+        return apply_live_edit_v8(s,MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=ids),(0,)),
+            opened=opened,pointer=pointer,**kw)
+    a=add(state,(0,1,2))
+    b=apply_live_edit_v8(a,MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(-1,))),**kw)
+    compact,ids=project_live_surface_v8(b.surface)
+    assert ids.tolist()==[0,1,2] and len(b.surface.bank.xyz)==6
+    assert len(compact.bank.xyz)==3 and compact.bank.offsets.tolist()==[0,3]
+    with pytest.raises(ValueError,match="EDIT_DOMAIN"):
+        apply_live_edit_v8(b,MaterialEditChoiceV1("EDIT",edit_vertices=(3,)),displacement=torch.zeros(1,3),**kw)
+    c=add(b,(3,4,5));compact,ids=project_live_surface_v8(c.surface)
+    assert ids.tolist()==[0,1,2,6,7,8]
+    assert c.surface.retained_faces.tolist()==[[0,1,2],[6,7,8]]
+    assert compact.retained_faces.tolist()==[[0,1,2],[3,4,5]]
+    assert face_addresses_v8(c.surface).tolist()==[0,-2]
+    torch.testing.assert_close(calls[1][3:],xyz[3:,0])
+    with pytest.raises(ValueError,match="ADD_REOPEN"):add(c,(0,))
+
+
+def test_component_delete_candidate_has_one_budget_slot():
+    from dataclasses import replace
+    from models.rss_vnext.material_record_condition_v1 import MaterialShapeProposalV1
+    from models.rss_vnext.material_record_search_v1 import MaterialEditContinuationV1,MaterialEditSearchBudgetV1,search_existing_edits_v1
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditPolicyV1
+    p=MaterialShapeProposalV1("a"*64,"b"*40,"c"*64,"d"*64,2,torch.tensor([[0,0,0]]),torch.zeros(1,32),
+        torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.],[.1,.1,.5],[.4,.1,.5],[.1,.4,.5],[.4,.4,.5]]),
+        torch.tensor([[0,1,2],[3,4,5],[4,6,5]]),torch.eye(4),torch.eye(4))
+    s=prepare_material_edit_v1(p,torch.randn(7,8),MaterialEditPlanV1(),record_capacity=4,max_vertices=20,max_faces=20,
+        observation_frame=ObservationAnatomicalFrameV1(torch.zeros(3),torch.tensor(0.)))
+    tx=MaterialEditTransactionStateV8(s,allow_retirement=True)
+    state=MaterialEditContinuationV1(MaterialEditPlanV1(),torch.zeros(7,3),s,transaction=tx)
+    choices=search_existing_edits_v1(MaterialEditPolicyV1(8,2),state,torch.randn(1,4,8),
+        budget=MaterialEditSearchBudgetV1(1,0,1,16,4),max_vertices=20)
+    assert [c.plan.delete_faces for c in choices if c.kind=="DELETE"]==[(1,2)]

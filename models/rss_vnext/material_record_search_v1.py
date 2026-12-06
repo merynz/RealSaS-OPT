@@ -203,9 +203,36 @@ def _search_live_edits_v8(policy,state,memory,*,budget,max_vertices):
     if len(f)>1:
         ids=(torch.arange(len(f),device=f.device) if state.transaction.allow_retirement
              else torch.where((degree[f]>1).all(-1))[0]);hh=h[f[ids]].mean(1)
-        for i in rank_edit_addresses_v1(policy,"DELETE",hh,gh,memory,_stats(hh,df=1),
-                limit=budget.per_kind,chunk=budget.score_chunk):
-            result.append(MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(int(addresses[ids[i]]),))))
+        # At most one whole connected-component alternative, sharing the
+        # DELETE budget with individual faces. Connectivity is indexed,
+        # not inferred from spatial proximity or semantic labels.
+        if state.transaction.allow_retirement:
+            from scipy.sparse import coo_matrix
+            from scipy.sparse.csgraph import connected_components
+            ff=f.detach().cpu().numpy()
+            edges=ff[:,[0,1,1,2,2,0]].reshape(-1,2)
+            graph=coo_matrix((torch.ones(len(edges),dtype=torch.int8).numpy(),
+                (edges[:,0],edges[:,1])),shape=(len(h),len(h))).tocsr()
+            _,labels=connected_components(graph,directed=False)
+            lab=torch.as_tensor(labels[ff[:,0]],device=f.device,dtype=torch.long)
+            _,group=lab.unique(sorted=True,return_inverse=True)
+            count=torch.bincount(group)
+            # Ignore singleton-face groups (already in the face shortlist).
+            eligible=torch.where((count>1)&(count<len(f)))[0]
+            if len(eligible):
+                sums=hh.new_zeros((len(count),policy.width)).index_add_(0,group,hh)
+                pooled=sums[eligible]/count[eligible,None].to(hh)
+                stats=_stats(pooled).clone();stats[:,1]=count[eligible].to(stats).log1p()
+                best=rank_edit_addresses_v1(policy,"DELETE",pooled,gh,memory,stats,
+                    limit=1,chunk=budget.score_chunk)
+                chosen=eligible[best[0]]
+                result.append(MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(
+                    delete_faces=tuple(int(v) for v in addresses[group==chosen].tolist()))))
+        remaining=budget.per_kind-len(result)
+        if remaining:
+            for i in rank_edit_addresses_v1(policy,"DELETE",hh,gh,memory,_stats(hh,df=1),
+                    limit=remaining,chunk=budget.score_chunk):
+                result.append(MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(int(addresses[ids[i]]),))))
     if len(h)<max_vertices:
         flat=f.flatten();loc=torch.where(degree[flat]>1)[0]
         hh=(h[flat[loc]]+h[f[loc//3]].mean(1))*.5
@@ -288,7 +315,8 @@ def _realized_action_logit_v1(policy,state,choice,child,memory):
     cs=child.surface
     addresses=face_addresses_v8(s) if state.transaction is not None else s.face_lineage[:,1]
     if choice.kind=='DELETE':
-        row=torch.where(addresses==choice.plan.delete_faces[0])[0]
+        requested=addresses.new_tensor(choice.plan.delete_faces)
+        row=torch.where(torch.isin(addresses,requested))[0]
         local=h[s.retained_faces[row]].reshape(-1,policy.width).mean(0)
     elif choice.kind=='SPLIT':
         split=choice.plan.splits[0]

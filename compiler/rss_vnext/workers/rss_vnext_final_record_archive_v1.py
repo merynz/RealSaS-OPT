@@ -333,6 +333,10 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         raise ValueError("FINAL_RECORD_PRODUCER_BUDGET_HOLD")
     plan,selected,post_edits=_trace(receipt,budget)
     transaction=receipt.get("edit_transaction_policy") is not None
+    from models.rss_vnext.material_edit_transaction_v8 import RETIREMENT_POLICY
+    retire=receipt.get("edit_transaction_policy")==RETIREMENT_POLICY
+    if retire!=(RETIREMENT_FIELDS<=set(t)) or retire!=("transaction_ledger_sha256" in receipt):
+        raise ValueError("FINAL_RECORD_RETIREMENT_FIELDS")
     if transaction!=("transaction_delta" in t) or transaction!=("transaction_delta_sha256" in receipt):
         raise ValueError("FINAL_RECORD_TRANSACTION_DELTA_PRESENCE")
     if transaction and receipt["transaction_delta_sha256"]!=tensor_pin_v1(t["transaction_delta"]):

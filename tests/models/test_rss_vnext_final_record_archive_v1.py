@@ -219,3 +219,56 @@ def test_general_transaction_archive_replays_each_intermediate_bank(monkeypatch)
         replay(dict(t,transaction_delta=wrong),dict(r,transaction_delta_sha256=tensor_pin_v1(wrong)),b,bu,c)
     with pytest.raises(ValueError,match="TRANSACTION_CLOCK_DRIFT"):
         replay(t,dict(r,next_face_id=99),b,bu,c)
+
+
+def test_retirement_archive_preserves_deleted_history_and_dense_final_carrier(monkeypatch):
+    from models.rss_vnext.material_edit_transaction_v8 import (
+        RETIREMENT_POLICY,MaterialEditTransactionStateV8,apply_live_edit_v8,project_live_surface_v8)
+    from models.rss_vnext.material_record_codec_v1 import OpenMaterialRecordsV1
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditChoiceV1
+    from dataclasses import replace
+    t,r,b,bu,c=fixture();bu=replace(bu,max_candidate_slots=24)
+    p=MaterialShapeProposalV1("a"*64,"b"*40,"c"*64,"d"*64,2,**{k:t["proposal_"+k] for k in PROPOSAL_FIELDS})
+    h=t["reference_bank_features"];frame=ObservationAnatomicalFrameV1(t["frame_center"],t["frame_log_scale"])
+    counts=torch.zeros(6,4);counts[:,0]=1.
+    xyz=torch.zeros(6,4,3);xyz[:,0]=torch.tensor([[.2,.1,.3],[.4,.1,.3],[.1,.4,.3],
+                                                [.2,.1,.6],[.4,.1,.6],[.1,.4,.6]])
+    opened=OpenMaterialRecordsV1(counts,xyz,torch.randn(6,4,8),torch.randn(6,8))
+    base=prepare_material_edit_v1(p,h,MaterialEditPlanV1(),record_capacity=4,max_vertices=20,max_faces=20,observation_frame=frame)
+    actions=(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=(0,1,2)),(0,)),
+        MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(-1,))),
+        MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=(3,4,5)),(0,)))
+    calls=[]
+    def emit(self,bank,**kwargs):
+        calls.append(bank.xyz.clone())
+        assert len(bank.xyz)==6
+        return torch.tensor([[3,4,5]])
+    monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit)
+    state=MaterialEditTransactionStateV8(base,allow_retirement=True)
+    for action in actions:
+        state=apply_live_edit_v8(state,action,max_vertices=20,max_faces=20,max_delta=.1,
+            opened=opened if action.kind=="ADD" else None,pointer=b.pointer if action.kind=="ADD" else None,
+            max_candidate_faces=20,max_steps_per_owner=4)
+    s,ids=project_live_surface_v8(state.surface);x=s.bank.xyz
+    ledger=dict(ledger_features=state.surface.bank.features,ledger_vertex_lineage=state.surface.vertex_lineage,live_vertex_ids=ids)
+    t.update(reference_bank_xyz=x,reference_bank_features=s.bank.features,record_features=s.bank.record_features,
+        record_offsets=s.bank.offsets,vertex_lineage=s.vertex_lineage,face_lineage=s.face_lineage,
+        original_corner_ids=s.original_corner_ids,faces=s.retained_faces,reference_xyz=x.float()[None],
+        bind_xyz=x.float(),reference_replay_xyz=x.float(),observation_xyz=x.float()+torch.tensor([.25,0.,0.]),
+        skin=torch.ones(1,len(x),1),mira_context=s.bank.features[None],mira_normals=torch.zeros(1,len(x),3),
+        opened_count_logits=counts,opened_xyz=xyz,opened_features=opened.features,
+        opened_record_features=opened.record_features,transaction_delta=torch.empty(0,3),**ledger)
+    raw=[asdict(action) for action in actions]
+    r.update(search_budget=dict(depth=3,max_add_group_records=3,continue_after_add=True),realization_count=4,
+        decision_trace=[dict(depth=i,choices=[{"kind":"KEEP"},action],logits=[0.,1.],selected_index=1)
+                        for i,action in enumerate(raw)],actions=raw,plan=asdict(MaterialEditPlanV1()),
+        stop_reason="DEPTH_LIMIT",max_delta=.1,edit_transaction_policy=RETIREMENT_POLICY,
+        next_face_id=state.next_face_id,transaction_delta_sha256=tensor_pin_v1(t["transaction_delta"]),
+        transaction_ledger_sha256={k:tensor_pin_v1(v) for k,v in ledger.items()})
+    assert replay(t,r,b,bu,c)["topology_transaction_replayed"]
+    assert len(calls)==4
+    for a,z in zip(calls[:2],calls[2:]):torch.testing.assert_close(a,z)
+    wrong=ids.clone();wrong[-1]=5
+    with pytest.raises(ValueError,match="RETIREMENT_LIVE_IDS_DRIFT"):
+        replay(dict(t,live_vertex_ids=wrong),dict(r,transaction_ledger_sha256={
+            **r["transaction_ledger_sha256"],"live_vertex_ids":tensor_pin_v1(wrong)}),b,bu,c)

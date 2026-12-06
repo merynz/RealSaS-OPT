@@ -106,3 +106,34 @@ def normalize_native_reference_gauge_v8(raw_candidate):
     identity["arrays"]={k:array_digest_v1(v) for k,v in out.items()}
     return dict(raw_candidate,identity=identity,arrays=out,candidate_sha256=digest_json(identity),
         default_pose_independently_replayed=False,teacher_admission=False)
+
+
+def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids):
+    """Source-addressed diagnostic only; never extends the accepted gauge ABI.
+
+    States are full node worlds in the current candidate input gauge, ordered
+    by its native node rows. First state is the candidate default. Any later
+    states must be independently supplied before a real review, not inferred
+    from this measurement. Existing F07/F08/F11 and F10 owners remain normative.
+    """
+    from .native_bind_frame_transport_v8 import measure_constant_bind_frame_transport_v8
+    a,i=_valid(raw_candidate)
+    w=np.asarray(state_worlds)
+    _need(w.ndim==4 and w.shape[1:]==a["default_world_raw"].shape
+          and 1<=len(w)<=4096 and w.dtype.kind=="f" and np.isfinite(w).all()
+          and type(state_ids) is tuple and len(state_ids)==len(w)
+          and all(type(k) is str and k.strip() for k in state_ids)
+          and len(set(state_ids))==len(state_ids),"BIND_FRAME_STATE_DOMAIN")
+    _need(np.array_equal(w[0],a["default_world_raw"]),"BIND_FRAME_DEFAULT_STATE_DRIFT")
+    pal=a["palette_node_ids"]
+    _need(pal.ndim==1 and pal.dtype.kind in "iu" and len(pal)>0
+          and np.all(pal>=0) and np.all(pal<w.shape[1])
+          and len(np.unique(pal))==len(pal),"BIND_FRAME_PALETTE_DOMAIN")
+    measured=measure_constant_bind_frame_transport_v8(a["inverse_bind"],w[:,pal])
+    ident=dict(schema="BUSTED.NativeBindFrameTransportDiagnostic.v8",
+        source_candidate_sha256=raw_candidate["candidate_sha256"],
+        source_asset_sha256=i["source_asset_sha256"],state_ids=list(state_ids),
+        source_worlds_sha256=array_digest_v1(w),palette_sha256=array_digest_v1(pal),
+        gauge_sha256=array_digest_v1(measured["gauge"]),report=measured["report"])
+    return dict(identity=ident,diagnostic_sha256=digest_json(ident),
+        measured=measured,teacher_admission=False)

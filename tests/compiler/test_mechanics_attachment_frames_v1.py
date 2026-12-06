@@ -119,9 +119,11 @@ def test_attachment_frame_is_evaluated_in_primary_mechanics_before_secondary():
     mesh,rig,skin,mechanics=_case()
     frame=evaluate_mechanics_intervention_frame_v1(
         mesh,rig,skin,mechanics,
-        overrides=(ControlTransformIRV1("A_HANDLE",translation=(-0.2,0.2,0.)),),
+        # Reachable arc with B pinned at full extension (A1 + unit link).
+        overrides=(ControlTransformIRV1("A_HANDLE",translation=(-0.4,0.8,0.)),),
         solver_mode="DECLARED_MULTI_GOAL_V1",
         pinned_contact_control_ids=("B_HANDLE",),
+        max_allowed_constraint_residual=1e-3,
     )
     assert frame.status=="PASS_MECHANICS_BEHAVIORAL_COURT",frame.failures
     assert frame.attachment_frames is not None

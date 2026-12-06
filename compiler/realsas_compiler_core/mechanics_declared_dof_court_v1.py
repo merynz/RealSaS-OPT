@@ -35,8 +35,8 @@ def _rotation_chart(R,labels,limits,tolerance):
         return np.linalg.norm(R-np.eye(3))<=tolerance,()
     if len(labels)==3 and not limits:return True,None
     if len(labels)==3:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore",UserWarning)
             q=Rotation.from_matrix(R).as_euler("".join(k[-1] for k in labels))
         # At a bounded gimbal singularity a continuum of charts can exist.
         # Test principal and alternate witnesses only; absence means HOLD.

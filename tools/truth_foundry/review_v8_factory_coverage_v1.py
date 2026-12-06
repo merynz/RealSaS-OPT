@@ -39,6 +39,15 @@ def load_v8_standardization_draft_v1(path=DRAFT_PATH):
     if len({p["id"] for p in profiles})!=len(profiles) or any(
             not p["required"] or not set(p["required"])<=known for p in profiles):
         raise ValueError("FACTORY_V8_DRAFT_PROFILE_DOMAIN")
+    policy=contract.get("coverage_inventory_policy",{})
+    derived=policy.get("model_derived_channels",[])
+    if len(set(derived))!=len(derived) or not set(derived)<=known:
+        raise ValueError("FACTORY_V8_DRAFT_DERIVED_CHANNEL_DOMAIN")
+    by_id={p["id"]:p for p in profiles}
+    for p in profiles:
+        for parent in p.get("inherits_required_profiles",[]):
+            if parent==p["id"] or parent not in by_id or not set(by_id[parent]["required"])<=set(p["required"]):
+                raise ValueError("FACTORY_V8_DRAFT_INHERITED_PROFILE_DOMAIN")
     return contract
 
 
@@ -55,10 +64,16 @@ def review_v8_factory_coverage_v1(channel_status,*,contract=None):
         raise ValueError("FACTORY_V8_DRAFT_STATUS_DOMAIN")
     status={k:channel_status.get(k,"UNKNOWN") for k in sorted(channels)}
     profiles={}
+    derived=set(c.get("coverage_inventory_policy",{}).get("model_derived_channels",[]))
     for p in c["profiles"]:
         missing={k:status[k] for k in p["required"] if status[k]!="QUALIFIED"}
+        source_missing={k:v for k,v in missing.items() if k not in derived}
+        model_missing={k:v for k,v in missing.items() if k in derived}
         profiles[p["id"]]=dict(required_channels=p["required"],reported_missing=missing,
-            reported_source_coverage_complete=not missing,
+            reported_source_coverage_complete=not missing, # legacy all-input summary
+            reported_source_prerequisites_complete=not source_missing,
+            reported_source_missing=source_missing,reported_model_input_missing=model_missing,
+            reported_model_inputs_complete=not model_missing,
             derived_model_receipt_required=p.get("derived_receipt"),
             training_admission=False)
     return dict(schema="BUSTED.TruthFoundry.V8CoverageReview.v1",

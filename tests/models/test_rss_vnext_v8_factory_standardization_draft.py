@@ -40,3 +40,42 @@ def test_joint_function_and_vertex_morphology_have_independent_coverage():
     assert r["native_objectives"]["native_semantic"]["reported_missing"]=={"auxiliary_semantics":"UNKNOWN"}
     assert "auxiliary_semantics" not in r["native_objectives"]["aux_joint_owner"]["reported_missing"]
     assert not r["training_admission"]
+
+
+def test_expanded_native_prerequisites_inherited_by_all_downstream_native_binders():
+    c=load_v8_standardization_draft_v1()
+    p={x["id"]:x for x in c["profiles"]}
+    native=p["NATIVE_MATERIAL_RECONSTRUCTION_V1"]
+    assert "reference_surface_quality" in native["required"]
+    assert "full_canonical_reference_pose" not in native["required"]
+    for name in ("NATIVE_MATERIAL_STATIONARY_FSQ_V1",
+                 "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
+                 "IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1",
+                 "IMAGE_CONDITIONED_COUNTERFACTUAL_MATERIAL_EDIT_V1"):
+        assert set(native["required"])<=set(p[name]["required"])
+    states={k:"QUALIFIED" for row in c["stages"] for k in row["channels"]}
+    states.pop("reference_surface_quality")
+    r=review_v8_factory_coverage_v1(states,contract=c)
+    for name in p:
+        if name==native["id"] or name.startswith(("NATIVE_MATERIAL_STATIONARY","IMAGE_CONDITIONED")):
+            assert r["profiles"][name]["reported_missing"]["reference_surface_quality"]=="UNKNOWN"
+    assert r["profiles"]["STAGE_A"]["reported_source_coverage_complete"]
+
+
+def test_partial_native_reference_and_model_derived_inputs_are_separate():
+    c=load_v8_standardization_draft_v1()
+    states={k:"QUALIFIED" for row in c["stages"] for k in row["channels"]}
+    states.pop("full_canonical_reference_pose")
+    r=review_v8_factory_coverage_v1(states,contract=c)
+    assert r["profiles"]["NATIVE_MATERIAL_RECONSTRUCTION_V1"]["reported_source_prerequisites_complete"]
+    for name in ("STAGE_A","STAGE_B","SHARED_H"):
+        assert r["profiles"][name]["reported_source_missing"]=={"full_canonical_reference_pose":"UNKNOWN"}
+    states["full_canonical_reference_pose"]="QUALIFIED"
+    states.pop("generated_raw_condition")
+    states.pop("generated_record_proposal")
+    r=review_v8_factory_coverage_v1(states,contract=c)
+    flow=r["profiles"]["IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1"]
+    assert flow["reported_source_prerequisites_complete"]
+    assert not flow["reported_model_inputs_complete"]
+    assert not flow["reported_source_coverage_complete"]
+    assert not flow["training_admission"]

@@ -109,9 +109,10 @@
       "channels": [
         "body_roles",
         "reference_pose",
-        "reference_surface_quality"
+        "reference_surface_quality",
+        "full_canonical_reference_pose"
       ],
-      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton. Explicit shared-parent AIM_GROUP solves a single proper rotation for compatible noncollinear targets; individual twist remains separate; final replay required."
+      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton. Explicit shared-parent AIM_GROUP solves a single proper rotation for compatible noncollinear targets; individual twist remains separate; final replay required. Reference_pose can denote independently qualified partial native reference; full_canonical_reference_pose is the separate A_POSE requirement of the image reference courts. Neither means writer qualification."
     },
     {
       "id": "F08",
@@ -431,7 +432,8 @@
         "source_identity",
         "source_scene",
         "reference_pose",
-        "stage_a_pair"
+        "stage_a_pair",
+        "full_canonical_reference_pose"
       ],
       "conditional": []
     },
@@ -442,7 +444,8 @@
       "required": [
         "source_identity",
         "reference_pose",
-        "stage_b_bank"
+        "stage_b_bank",
+        "full_canonical_reference_pose"
       ],
       "conditional": []
     },
@@ -455,7 +458,8 @@
         "stage_a_pair",
         "stage_b_bank",
         "ray_evidence",
-        "generated_raw_condition"
+        "generated_raw_condition",
+        "full_canonical_reference_pose"
       ],
       "conditional": [
         "reviewed render membership/peeled cohort required across schedule, not per actor",
@@ -478,7 +482,8 @@
         "native_skin",
         "chain_partition",
         "native_record_addresses",
-        "canonical_axis"
+        "canonical_axis",
+        "reference_surface_quality"
       ],
       "conditional": [
         "QUALIFIED_INCIDENCE_ONLY",
@@ -494,7 +499,6 @@
         "QUALIFIED_PIN_AND_SOCKET_ONLY",
         "QUALIFIED_JOINT_MORPHOLOGY_ONLY",
         "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY",
-        "EXPANDED_V8_REFERENCE_SURFACE_QUALITY_REVIEW_REQUIRED",
         "QUALIFIED_ALL_JOINT_MORPHOLOGY_ONLY"
       ]
     },
@@ -504,15 +508,23 @@
       "entry": "material_token_objective_v1",
       "required": [
         "source_identity",
+        "source_scene",
+        "anatomical_frame",
         "native_surface",
-        "native_skin",
-        "native_axis",
-        "native_record_addresses",
         "reference_pose",
-        "canonical_axis"
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
+        "native_record_addresses",
+        "canonical_axis",
+        "reference_surface_quality"
       ],
       "conditional": [],
-      "derived_receipt": "material_stationary_fsq"
+      "derived_receipt": "material_stationary_fsq",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     },
     {
       "id": "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
@@ -520,19 +532,28 @@
       "entry": "material_flow_objective_v1",
       "required": [
         "source_identity",
-        "stage_a_pair",
-        "stage_b_bank",
+        "source_scene",
+        "anatomical_frame",
         "native_surface",
-        "native_skin",
         "reference_pose",
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
         "native_record_addresses",
         "canonical_axis",
-        "anatomical_frame",
+        "reference_surface_quality",
+        "stage_a_pair",
+        "stage_b_bank",
         "generated_raw_condition",
-        "generated_record_proposal"
+        "generated_record_proposal",
+        "full_canonical_reference_pose"
       ],
       "conditional": [],
-      "derived_receipt": "material_flow"
+      "derived_receipt": "material_flow",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     },
     {
       "id": "IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1",
@@ -540,18 +561,30 @@
       "entry": "material_observation_pose_objective_v1",
       "required": [
         "source_identity",
+        "source_scene",
+        "anatomical_frame",
+        "native_surface",
+        "reference_pose",
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
+        "native_record_addresses",
+        "canonical_axis",
+        "reference_surface_quality",
         "stage_a_pair",
         "observation_pose",
-        "native_skin",
-        "reference_pose",
-        "canonical_axis",
         "generated_raw_condition",
-        "generated_record_proposal"
+        "generated_record_proposal",
+        "full_canonical_reference_pose"
       ],
       "conditional": [
         "full_observation_support required for generated refinement"
       ],
-      "derived_receipt": "native_observation_pose"
+      "derived_receipt": "native_observation_pose",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     },
     {
       "id": "IMAGE_CONDITIONED_COUNTERFACTUAL_MATERIAL_EDIT_V1",
@@ -559,20 +592,31 @@
       "entry": "material_edit_training_objective_v1",
       "required": [
         "source_identity",
-        "stage_a_pair",
-        "stage_b_bank",
+        "source_scene",
+        "anatomical_frame",
         "native_surface",
         "reference_pose",
-        "role_aux_probes",
+        "body_roles",
+        "native_axis",
         "native_skin",
+        "chain_partition",
+        "native_record_addresses",
         "canonical_axis",
+        "reference_surface_quality",
+        "stage_a_pair",
+        "stage_b_bank",
+        "role_aux_probes",
         "generated_raw_condition",
-        "generated_record_proposal"
+        "generated_record_proposal",
+        "full_canonical_reference_pose"
       ],
       "conditional": [
         "regional_gamma"
       ],
-      "derived_receipt": "material_edit_training"
+      "derived_receipt": "material_edit_training",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     }
   ],
   "derived_model_evidence": [
@@ -593,12 +637,25 @@
     "Actual actor-by-actor coverage/readiness and independent source review for the fixed first-delivery cohort and future incremental actors",
     "Actual Blender renderer/independent evaluator parity, real A/B/TRELLIS sampling and full trainer/Compiler/Platform integration on one main SHA",
     "Resource qualification at target scale, measured learning and stage survival; no implicit architecture or source admission from fixture CI",
-    "Do not rebuild immutable native source data solely for model schema migration; rederive affected stage receipts."
+    "Do not rebuild immutable native source data solely for model schema migration; rederive affected stage receipts.",
+    "V4 explicit source row transport diagnostic passes real Pieta default and partial pose imports; corner/UV and full-node world join remain unqualified. No complete corpus standardization claim."
   ],
   "legacy_slr_roles": [
     "anatomy",
     "garment",
     "equipment",
     "hair_fur"
-  ]
+  ],
+  "coverage_inventory_policy": {
+    "purpose": "Non-authoritative expanded V8 worker prerequisite inventory. Actual typed source and objective courts remain normative.",
+    "model_derived_channels": [
+      "generated_raw_condition",
+      "generated_record_proposal"
+    ],
+    "full_canonical_reference_pose": "Independent A_POSE evidence required by image reference courts; not inferred from partial native FK.",
+    "source_qualification_not_implied_by_channel_status": true,
+    "downstream_native_prerequisites": "Every native F16 objective first invokes bind_factory_native_reconstruction_v1; inherit expanded V8 native requirements.",
+    "native_reference_surface_quality": "Required for expanded V8 factorized joint-function policy; historical ABI remains unchanged.",
+    "source_coverage_excludes_model_derived_inputs": true
+  }
 }

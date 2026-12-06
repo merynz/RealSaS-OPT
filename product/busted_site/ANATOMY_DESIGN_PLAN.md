@@ -15,3 +15,6 @@ Carbon and parchment, restrained red joint annotations, an original SVG anatomic
 
 ## Open
 Real browser visual review, single-image gateway integration, existing frontend contract tests and Studio redesign are not yet completed. Historical styles and runtime JS remain in Git as currently used by other routes or pending migration. No deployment or promotion in this branch.
+
+## Revision 02
+Integrated parchment opening composition, detailed vector linework, dark dissection contrast and an actual analytic two-link IK study with drag, keyboard sliders, reach limits and reset. This is a mathematical exhibit, not an inference or product witness. Existing Pages publish authority is main-only; no live deployment branch bypass. Portable HTML review should inline these exact assets, omit external calls and clearly identify Studio links as the current public editor. Visual acceptance still requires human review.

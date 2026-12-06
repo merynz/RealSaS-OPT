@@ -120,3 +120,70 @@ def test_h_gate_requires_peeled_measurement_and_exact_ab_parents():
     last["stage_b_checkpoint_sha256"]=pin("wrong")
     ms[-1]=measured(last)
     with pytest.raises(ValueError,match="H_PARENT_DRIFT"):evaluate()
+
+
+def strict_ab_fixture():
+    from tools.truth_foundry.native_factory_reference_gate_v8 import METRIC_POLICY,reference_prefit_fields_v8
+    p,e,m=fixture();p["metric_policy"]=METRIC_POLICY
+    for profile in ("A","B","AB"):
+        p["thresholds"][profile]["rgb_white_rmse" if profile=="A" else "rgb_rmse"]=.2
+    for x in m:
+        x.pop("measurement_sha256")
+        if x["stage"]=="STAGE_A":
+            x["measurements"].update(rgb_white_rmse=.1,valid_pixels=20)
+        else:
+            for view in x["measurements"]:view["rgb_rmse"]=.1
+        x["measurement_sha256"]=pin(x)
+    # Cascade must pin the re-sealed A measurement.
+    by_asset={x["source_asset_sha256"]:x for x in m if x["stage"]=="STAGE_A"}
+    for x in m:
+        if x.get("conditioning_profile")=="CASCADE_B_GENERATED_A_FRONT":
+            x.pop("measurement_sha256")
+            x["stage_a_measurement_sha256"]=by_asset[x["source_asset_sha256"]]["measurement_sha256"]
+            x["measurement_sha256"]=pin(x)
+    pre=reference_prefit_fields_v8(p);sha=pin(pre)
+    for x in e.values():x["reference_gate_prefit_sha256"]=sha
+    return p,e,m,pre,sha
+
+
+def test_prefit_gate_detects_empty_view_error_and_postfit_threshold_change():
+    p,e,m,pre,sha=strict_ab_fixture()
+    assert report(p,e,m)["passed"]
+    x=m[-1];x.pop("measurement_sha256")
+    x["measurements"][-1].update(foreground_pixels=0,foreground_rgb_rmse=None,
+        foreground_encoded_normal_angle_deg=None,rgb_rmse=.8)
+    x["measurement_sha256"]=pin(x)
+    assert not report(p,e,m)["passed"]
+    p["thresholds"]["AB"]["rgb_rmse"]=.9
+    with pytest.raises(ValueError,match="PREFIT_EXPORT_DRIFT"):report(p,e,m)
+
+
+def test_prefit_review_and_split_must_exist_before_fit():
+    from tools.truth_foundry.native_factory_reference_gate_v8 import require_reference_prefit_v8,PREFIT
+    p,e,m,pre,sha=strict_ab_fixture()
+    reg={"factory_reference_prefit:"+sha:pre}
+    with pytest.raises(ValueError,match="PREFIT_REVIEW_HOLD"):
+        require_reference_prefit_v8(sha,"AB",MAN,(),reg)
+    reg["factory_reference_prefit:"+sha+":review"]=dict(schema=PREFIT,plan_sha256=sha,
+        dataset_manifest_sha256=MAN,independent_heldout_schedule_and_threshold_review_before_fit=True)
+    for r in pre["rows"]:
+        reg[r["source_key"]+":phase_source_split"]=dict(schema="BUSTED.PhaseSourceSplitReview.v8.1",
+            dataset_manifest_sha256=MAN,source_qualification_key=r["source_key"],source_asset_sha256=r["source_asset_sha256"],
+            source_family_id=r["source_family_id"],split="heldout",independent_source_family_review=True)
+    assert require_reference_prefit_v8(sha,"AB",MAN,(("fit","f"*64,"fit"),),reg)==pre
+    with pytest.raises(ValueError,match="PREFIT_SPLIT_LEAKAGE"):
+        require_reference_prefit_v8(sha,"AB",MAN,(("fit","f"*64,"a"),),reg)
+
+
+def test_unknown_role_cohort_is_not_negative_truth_or_a_semantic_pass():
+    from tools.truth_foundry.native_factory_reference_gate_v8 import _metrics
+    limits=dict(rgb_white_rmse=.2,foreground_rgb_white_rmse=.2,alpha_rmse=.2,silhouette_iou=.8,role_balanced_recall=.8)
+    row=dict(rgb_white_rmse=.1,foreground_rgb_white_rmse=.1,alpha_rmse=.1,silhouette_iou=.9,
+        source_foreground_pixels=10,valid_alpha_pixels=20,role_balanced_recall=None,role_counts={})
+    assert _metrics("H",row,limits,strict=True,role_known=False)
+    assert not _metrics("H",row,limits,strict=True,role_known=True)
+    row.update(role_balanced_recall=.9,role_counts={"0":{"known":10,"correct":9}})
+    assert _metrics("H",row,limits,strict=True,role_known=True)
+    assert not _metrics("H",row,limits,strict=True,role_known=False)
+    row["role_counts"]["0"]["correct"]=1
+    assert not _metrics("H",row,limits,strict=True,role_known=True)

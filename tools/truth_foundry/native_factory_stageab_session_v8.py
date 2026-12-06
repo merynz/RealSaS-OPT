@@ -54,6 +54,7 @@ class ReferenceTrainingPlanV8:
     parent_checkpoint_sha256:str
     actors_per_step:int
     sources:tuple[ReferenceTrainingSourceV8,...]
+    reference_gate_prefit_sha256:str|None=None
 
     def identity(self):
         if (self.stage not in ("STAGE_A","STAGE_B")
@@ -66,12 +67,16 @@ class ReferenceTrainingPlanV8:
             or len(self.sources)%self.actors_per_step
             or any(type(s) is not ReferenceTrainingSourceV8 for s in self.sources)):
             raise ValueError("FACTORY_AB_SCHEDULE_DOMAIN")
-        return dict(schema=SCHEMA,stage=self.stage,manifest_sha256=self.manifest_sha256,
+        result=dict(schema=SCHEMA,stage=self.stage,manifest_sha256=self.manifest_sha256,
             initial_task_state_sha256=self.initial_task_state_sha256,
             trainer_policy_sha256=self.trainer_policy_sha256,source_registry_sha256=self.source_registry_sha256,
             scheduler_sha256=self.scheduler_sha256,parent_checkpoint_sha256=self.parent_checkpoint_sha256,
             actors_per_step=self.actors_per_step,steps=len(self.sources)//self.actors_per_step,
             source_schedule_sha256=digest_json([s.fields(self.stage) for s in self.sources]))
+        if self.reference_gate_prefit_sha256 is not None:
+            if not _pin(self.reference_gate_prefit_sha256):raise ValueError("FACTORY_AB_PREFIT_PIN")
+            result["reference_gate_prefit_sha256"]=self.reference_gate_prefit_sha256
+        return result
 
 
 def _registry(trainer,stage):
@@ -116,6 +121,10 @@ class ReferenceTrainingSessionV8:
             independent_source_schedule_review=True,initial_task_and_optimizer_reviewed=True)
         if review_registry.get("factory_reference_training_plan:"+pin)!=expected:
             raise ValueError("FACTORY_AB_SESSION_EXTERNAL_PLAN_HOLD")
+        if plan.reference_gate_prefit_sha256 is not None:
+            from .native_factory_reference_gate_v8 import require_reference_prefit_v8
+            require_reference_prefit_v8(plan.reference_gate_prefit_sha256,"AB",plan.manifest_sha256,
+                [(s.key,s.asset_sha256,s.family) for s in plan.sources],review_registry)
         self.trainer,self.plan,self.review_registry=trainer,plan,review_registry
         self.plan_sha256=pin
         self._cursor=0;self._failed=False
@@ -225,7 +234,10 @@ class ReferenceTrainingSessionV8:
         if self.cursor!=len(self.plan.sources):
             raise ValueError("FACTORY_AB_EXPORT_UNFINISHED")
         self.trainer.export_trained_task_weights(path)
-        return dict(schema=EXPORT,plan_sha256=self.plan_sha256,stage=self.plan.stage,
+        result=dict(schema=EXPORT,plan_sha256=self.plan_sha256,stage=self.plan.stage,
             task_checkpoint_sha256=_file_sha(path),dataset_manifest_sha256=self.plan.manifest_sha256,
             optimizer_steps=self.trainer.step,product_release_qualified=False,
             heldout_evaluation_qualified=False)
+        if self.plan.reference_gate_prefit_sha256 is not None:
+            result["reference_gate_prefit_sha256"]=self.plan.reference_gate_prefit_sha256
+        return result

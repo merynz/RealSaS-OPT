@@ -122,6 +122,7 @@ def _plan_export(plan,receipt,path,stage):
     sha=_file_sha(path)
     if (receipt.get("schema")!=(HANDOFF if stage=="H" else EXPORT)
         or receipt.get("plan_sha256")!=digest_json(h)
+        or receipt.get("reference_gate_prefit_sha256")!=h.get("reference_gate_prefit_sha256")
         or receipt.get("dataset_manifest_sha256")!=plan.manifest_sha256
         or receipt.get("source_checkpoint_sha256" if stage=="H" else "task_checkpoint_sha256")!=sha
         or (stage!="H" and (plan.stage!=stage or receipt.get("stage")!=stage))):

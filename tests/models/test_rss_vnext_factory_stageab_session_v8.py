@@ -57,3 +57,29 @@ def test_source_mutation_fails_before_optimizer_and_invalidates_session(monkeypa
     with pytest.raises(ValueError,match="SOURCE_ROW_DRIFT"):a.step(((batch,None),))
     assert not c and t.step==0
     with pytest.raises(ValueError,match="SESSION_DRIFT"):a.step(((batch,None),))
+
+
+def test_prefit_pin_is_checked_before_first_optimizer_step(monkeypatch):
+    from dataclasses import replace
+    from tests.models.test_rss_vnext_reference_gate_v8 import strict_ab_fixture
+    from tools.truth_foundry.native_factory_reference_gate_v8 import PREFIT
+    t,p,r,c=setup(monkeypatch)
+    _,_,_,pre,_=strict_ab_fixture()
+    sha=s.digest_json(pre);p=replace(p,reference_gate_prefit_sha256=sha)
+    pin=s.digest_json(p.identity())
+    r["factory_reference_training_plan:"+pin]=dict(schema=s.SCHEMA,plan_sha256=pin,
+        dataset_manifest_sha256=p.manifest_sha256,independent_source_schedule_review=True,
+        initial_task_and_optimizer_reviewed=True)
+    with pytest.raises(ValueError,match="PREFIT_PLAN_HOLD"):
+        s.ReferenceTrainingSessionV8(t,p,review_registry=r)
+    r["factory_reference_prefit:"+sha]=pre
+    r["factory_reference_prefit:"+sha+":review"]=dict(schema=PREFIT,plan_sha256=sha,
+        dataset_manifest_sha256=p.manifest_sha256,independent_heldout_schedule_and_threshold_review_before_fit=True)
+    for row in pre["rows"]:
+        r[row["source_key"]+":phase_source_split"]=dict(schema="BUSTED.PhaseSourceSplitReview.v8.1",
+            dataset_manifest_sha256=p.manifest_sha256,source_qualification_key=row["source_key"],
+            source_asset_sha256=row["source_asset_sha256"],source_family_id=row["source_family_id"],
+            split="heldout",independent_source_family_review=True)
+    session=s.ReferenceTrainingSessionV8(t,p,review_registry=r)
+    assert session.plan.reference_gate_prefit_sha256==sha
+    assert not c and t.step==0

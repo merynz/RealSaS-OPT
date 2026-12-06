@@ -53,6 +53,7 @@ class SharedHPlanV8:
     # Ordered source key / asset / family / per-actor canonical pose program /
     # exact existing S-LRM render receipt digest.
     sources:tuple[tuple[str,str,str,str,str],...]
+    reference_gate_prefit_sha256:str|None=None
 
     def fields(self):
         if (not all(_pin(v) for v in (self.manifest_sha256,self.architecture_sha256,
@@ -65,8 +66,11 @@ class SharedHPlanV8:
             if (type(r) is not tuple or len(r)!=5 or any(type(r[i]) is not str or not r[i].strip() for i in (0,2))
                 or not all(_pin(r[i]) for i in (1,3,4))):
                 raise ValueError("FACTORY_H_SOURCE_DOMAIN")
-        return dict(schema=SCHEMA,**asdict(self),profile=V8_SHARED_H_PROFILE,
+        result=dict(schema=SCHEMA,**asdict(self),profile=V8_SHARED_H_PROFILE,
             ownership=list(OWNERS),required_gradient_connectivity=list(REQUIRED),peeled_required_owner="render_membership_head.")
+        if self.reference_gate_prefit_sha256 is None:result.pop("reference_gate_prefit_sha256")
+        elif not _pin(self.reference_gate_prefit_sha256):raise ValueError("FACTORY_H_PREFIT_PIN")
+        return result
 
 
 def _check_ab_parent(stage,sha,path,receipt,manifest,registry):
@@ -111,6 +115,12 @@ class SharedHTrainingSessionV8:
         from .native_factory_reference_gate_v8 import require_reference_gate_v8
         require_reference_gate_v8("AB",plan.manifest_sha256,
             {"STAGE_A":a_export,"STAGE_B":b_export},review_registry)
+        if plan.reference_gate_prefit_sha256 is not None:
+            from .native_factory_reference_gate_v8 import require_reference_prefit_v8
+            require_reference_prefit_v8(plan.reference_gate_prefit_sha256,"H",plan.manifest_sha256,
+                [(r[0],r[1],r[2]) for r in plan.sources],review_registry)
+            if any(not _pin(v.get("reference_gate_prefit_sha256")) for v in (a_export,b_export)):
+                raise ValueError("FACTORY_H_AB_PREFIT_REQUIRED")
         self._failed=False;self._cursor=0
         self._groups=trainer.optimizer.state_dict()["param_groups"]
         self._modes={n:m.training for n,m in trainer.model.named_modules()}
@@ -208,13 +218,16 @@ class SharedHTrainingSessionV8:
         self._check()
         if self._cursor!=len(self.plan.sources):raise ValueError("FACTORY_H_EXPORT_UNFINISHED")
         h=self.trainer.export_phase_handoff(path,target_kind="NATIVE_MATERIAL")
-        return dict(schema=HANDOFF,plan_sha256=self.plan_sha256,source_checkpoint_sha256=_file_sha(path),
+        result=dict(schema=HANDOFF,plan_sha256=self.plan_sha256,source_checkpoint_sha256=_file_sha(path),
             architecture_sha256=self.plan.architecture_sha256,dataset_manifest_sha256=self.plan.manifest_sha256,
             stage_a_task_sha256=self.plan.stage_a_task_sha256,stage_b_task_sha256=self.plan.stage_b_task_sha256,
             objective_policy_sha256=h.source_objective_policy_sha256,
             optimizer_binding_sha256=h.source_optimizer_binding_sha256,
             model_state_sha256=h.model_state_sha256,source_steps=self._cursor,
             training_admission=False)
+        if self.plan.reference_gate_prefit_sha256 is not None:
+            result["reference_gate_prefit_sha256"]=self.plan.reference_gate_prefit_sha256
+        return result
 
 
 def load_shared_h_into_native_v8(session,path,*,receipt,registry):

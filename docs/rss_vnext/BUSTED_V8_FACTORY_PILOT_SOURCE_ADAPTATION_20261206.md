@@ -6,3 +6,6 @@ Opt-in raw glTF actor scope requires complete explicit mesh-node partition and i
 Zero-default morph base opt-in reads and checks every target delta accessor, retains digest and source addresses and weights animation provenance. Nonzero default remains HOLD. Existing F10 evaluator refuses weights-animation channels; no claim of state-selective F10 support yet. F00 independent profile review required. Source bytes unchanged. Neither option permits canonical reference or teacher admission by itself.
 
 Knight Blender effective-skin adapter and source-address independent scene binding remain next. No global standard freeze. FLOW structure distribution and deferred runtime backlog unchanged. Four actor shards and global min 200/domain remain the target.
+
+## Blender effective skin candidate
+New reusable helper consumes pilot extractor's same-address rest/current arrays. Requires single linear unmasked ARMATURE, exact original topology/loop/weight identity, positive deform support, independent evaluated vertices and a distinct deformation state. Computes effective normalized deform groups while retaining all raw groups, includes exact polygon and loop provenance. Full Blender scene -> native teacher ABI, independent source evidence registry, canonicalization remain open. Not admission. CI pending.

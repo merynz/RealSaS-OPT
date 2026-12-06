@@ -1,7 +1,7 @@
 """A19 candidate graph diagnostics, not role review or pose authorization."""
 import numpy as np
 import torch
-from models.rss_vnext.material_canonical_frame_v1 import CanonicalProfileV1,SCALE_EDGES,anatomical_frame_diagnostics_v1
+from models.rss_vnext.material_canonical_frame_v1 import CanonicalProfileV1,SCALE_EDGES,anatomical_frame_diagnostics_v1,calibrate_anatomical_frame_v1
 
 def audit_reference_role_addresses_v8(scene,role_nodes,*,scale_edge_candidates):
     profile=CanonicalProfileV1.provisional_a()
@@ -39,7 +39,18 @@ def audit_reference_role_addresses_v8(scene,role_nodes,*,scale_edge_candidates):
     except ValueError as exc:
         if not str(exc).startswith("CANONICAL_"):raise
         hold=str(exc)
-    return dict(schema="BUSTED.A19CandidateAddressAudit.v8",role_names=list(profile.names),
+    from .native_reference_target_policy_v8 import reference_target_inventory_v8
+    from .native_reference_branch_audit_v8 import audit_reference_branch_angles_v8
+    targets=None
+    if diagnostics is not None:
+        frame=calibrate_anatomical_frame_v1(profile,xyz,valid,torch.tensor(scale_edge_candidates))
+        targets=reference_target_inventory_v8(scene,role_nodes,profile.parents,
+            profile.xyz.detach().cpu().numpy(),frame.rotation.detach().cpu().numpy())
+    branches=None
+    if "source_local" in scene:
+        branches=audit_reference_branch_angles_v8(scene,role_nodes,profile.parents,profile.xyz.detach().cpu().numpy())
+    return dict(schema="BUSTED.A19CandidateAddressAudit.v8",reference_target_inventory=targets,
+        native_branch_angle_diagnostic=branches,role_names=list(profile.names),
         role_nodes=list(role_nodes),position_candidates=valid.tolist(),direct_fk_edge_candidates=direct,
         ancestry_conflicts=violations,frame_candidate=diagnostics,frame_hold=hold,
         strict_reference_role_compiler_eligible=not violations and diagnostics is not None,

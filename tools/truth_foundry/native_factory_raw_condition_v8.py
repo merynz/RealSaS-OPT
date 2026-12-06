@@ -142,3 +142,37 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
         identity=identity,candidate_sha256=pin,
         receipt_candidate_fields=condition.fields(manifest=manifest,source_key=source_key,asset=asset),
         teacher_admission=False)
+
+
+@torch.no_grad()
+def prepare_raw_condition_proposal_candidate_v8(*,candidate,trellis_runtime,trellis_request,output_device=None):
+    from models.rss_vnext.trellis2_shape_producer_v1 import TrellisShapeRuntimeV1,TrellisShapeRequestV1
+    if (type(trellis_runtime) is not TrellisShapeRuntimeV1 or type(trellis_request) is not TrellisShapeRequestV1
+            or not isinstance(candidate,Mapping) or candidate.get("teacher_admission") is not False):
+        raise ValueError("FACTORY_RAW_PROPOSAL_DOMAIN")
+    body=candidate["identity"];raw=candidate["condition"];a=candidate["predicted_canonical_rgba"]
+    fields=body["condition_fields"]
+    if (type(raw) is not LiveIRISConditionV8 or digest_json(body)!=candidate["candidate_sha256"]
+            or raw.execution_sha256!=candidate["candidate_sha256"]
+            or raw.fields(manifest=fields["dataset_manifest_sha256"],source_key=fields["source_qualification_key"],
+                asset=fields["source_asset_sha256"])!=dict(fields,execution_sha256=raw.execution_sha256)
+            or tensor_pin_v1(a)!=body["predicted_canonical_rgba_sha256"]
+            or trellis_request.canonical_generator_sha256!=body["stage_a_checkpoint_sha256"]):
+        raise ValueError("FACTORY_RAW_PROPOSAL_PARENT_DRIFT")
+    result=trellis_runtime.produce(original_rgba=raw.original_rgba[:,0],predicted_canonical_rgba=a,
+        request=trellis_request,output_device=raw.original_rgba.device if output_device is None else output_device)
+    e=result.execution_fields;proposal=result.proposal
+    if (e.get("canonical_rgba_sha256")!=body["predicted_canonical_rgba_sha256"]
+            or e.get("canonical_generator_sha256")!=body["stage_a_checkpoint_sha256"]
+            or e.get("proposal_binding")!=proposal.binding_fields()
+            or e.get("upstream_execution_qualified") is not False
+            or proposal.source_rgba_sha256!=tensor_pin_v1(raw.original_rgba[:,0])):
+        raise ValueError("FACTORY_RAW_PROPOSAL_EXECUTION_DRIFT")
+    # This is a candidate for independent review, never a trusted row writer.
+    expected=dict(schema="BUSTED.RawConditionProposalExecution.v8.1",
+        dataset_manifest_sha256=fields["dataset_manifest_sha256"],source_qualification_key=fields["source_qualification_key"],
+        source_asset_sha256=fields["source_asset_sha256"],raw_condition_execution_sha256=raw.execution_sha256,
+        execution_fields=dict(e),execution_sha256=digest_json(dict(e)),
+        independent_exact_trellis_execution_review=True,generated_proposal_is_not_source_truth=True)
+    return dict(proposal=proposal,execution_candidate_fields=expected,
+        candidate_sha256=digest_json(expected),teacher_admission=False)

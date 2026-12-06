@@ -215,3 +215,30 @@ def downstream_condition_evidence_v8(fields):
         historical_live_flow_source_sha256=fields["historical_live_flow_source_sha256"],
         evaluated_H_sha256=fields["condition_H_sha256"],
         evaluated_triplanes_sha256=fields["condition_triplanes_sha256"])
+
+
+def require_raw_condition_proposal_join_v8(condition,proposal,*,manifest,source_key,asset,registry):
+    """The two generated priors must share the EXACT predicted A image."""
+    from .factory_reference_layer_bank_v1 import digest_json
+    from .material_record_condition_v1 import MaterialShapeProposalV1
+    body=require_raw_condition_execution_v8(condition,manifest=manifest,source_key=source_key,asset=asset,registry=registry)
+    if type(proposal) is not MaterialShapeProposalV1:
+        raise ValueError("MATERIAL_RAW_PROPOSAL_DOMAIN")
+    proposal.validate()
+    evidence=registry.get(source_key+":record_proposal_execution")
+    execution=evidence.get("execution_fields") if isinstance(evidence,Mapping) else None
+    if (not isinstance(execution,Mapping)
+            or execution.get("canonical_rgba_sha256")!=body["predicted_canonical_rgba_sha256"]
+            or execution.get("canonical_generator_sha256")!=body["stage_a_checkpoint_sha256"]
+            or execution.get("proposal_binding")!=proposal.binding_fields()
+            or execution.get("upstream_execution_qualified") is not False
+            or proposal.source_rgba_sha256!=tensor_pin_v1(condition.original_rgba[:,0])):
+        raise ValueError("MATERIAL_RAW_PROPOSAL_CANONICAL_JOIN_HOLD")
+    expected=dict(schema="BUSTED.RawConditionProposalExecution.v8.1",
+        dataset_manifest_sha256=manifest,source_qualification_key=source_key,source_asset_sha256=asset,
+        raw_condition_execution_sha256=condition.execution_sha256,
+        execution_fields=dict(execution),execution_sha256=digest_json(dict(execution)),
+        independent_exact_trellis_execution_review=True,generated_proposal_is_not_source_truth=True)
+    if evidence!=expected:
+        raise ValueError("MATERIAL_RAW_PROPOSAL_EXECUTION_REVIEW_HOLD")
+    return digest_json(expected)

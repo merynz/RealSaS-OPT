@@ -53,3 +53,25 @@ def test_raw_condition_rejects_resealed_wrong_checkpoint_generation_binding():
     reg["actor:live_iris_condition"]=raw.fields(**KW)
     with pytest.raises(ValueError,match="GENERATION_DRIFT"):
         require_live_iris_source_v8(raw,registry=reg,**KW)
+
+
+def test_raw_condition_and_proposal_must_share_predicted_a():
+    from models.rss_vnext.material_live_iris_v8 import require_raw_condition_proposal_join_v8
+    from models.rss_vnext.material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
+    raw,reg,key,review=fixture();reg[key+":review"]=review
+    proposal=MaterialShapeProposalV1(tensor_pin_v1(raw.original_rgba[:,0]),"a"*40,"b"*64,"c"*64,2,
+        torch.tensor([[0,0,0]]),torch.zeros(1,32),
+        torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]),torch.tensor([[0,1,2]]),torch.eye(4),torch.eye(4))
+    with pytest.raises(ValueError,match="CANONICAL_JOIN_HOLD"):
+        require_raw_condition_proposal_join_v8(raw,proposal,registry=reg,**KW)
+    execution=dict(canonical_rgba_sha256="4"*64,canonical_generator_sha256=A,
+        proposal_binding=proposal.binding_fields(),upstream_execution_qualified=False)
+    row=dict(schema="BUSTED.RawConditionProposalExecution.v8.1",dataset_manifest_sha256=MAN,
+        source_qualification_key="actor",source_asset_sha256=ASSET,raw_condition_execution_sha256=raw.execution_sha256,
+        execution_fields=execution,execution_sha256=digest_json(execution),
+        independent_exact_trellis_execution_review=True,generated_proposal_is_not_source_truth=True)
+    reg["actor:record_proposal_execution"]=row
+    assert require_raw_condition_proposal_join_v8(raw,proposal,registry=reg,**KW)==digest_json(row)
+    execution["canonical_rgba_sha256"]="0"*64;row["execution_sha256"]=digest_json(execution)
+    with pytest.raises(ValueError,match="CANONICAL_JOIN_HOLD"):
+        require_raw_condition_proposal_join_v8(raw,proposal,registry=reg,**KW)

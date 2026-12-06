@@ -1096,6 +1096,11 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             conditioning=dict(live_condition_source_sha256=content_fields_sha256(source),
                 condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
                 frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model,native_target_only=True))
+            if live_condition.execution_sha256 is not None:
+                from .material_live_iris_v8 import require_raw_condition_proposal_join_v8
+                conditioning["raw_condition_proposal_join_sha256"]=require_raw_condition_proposal_join_v8(
+                    live_condition,proposal,manifest=manifest,source_key=teacher.source_qualification_key,
+                    asset=teacher.source_face_witness.source_asset_sha256,registry=registry)
         else:
             proposal_fields=record_proposal_binding_fields_v1(state,proposal)
             conditioning=dict(original_image_tokens_sha256=source_surface_tensor_sha256(state.observed_image_tokens),

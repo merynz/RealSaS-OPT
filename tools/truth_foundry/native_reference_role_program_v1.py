@@ -133,7 +133,7 @@ def derive_reviewed_axis_role_subset_v8(scene,role_nodes,calibration_only_review
 
 def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
         scale_edge_valid, body_edges, auxiliary_decisions,scale_edge_review=None,
-        calibration_only_review=None):
+        calibration_only_review=None,native_reference_selection=None):
     """Compile explicitly reviewed manual decisions; do not infer missing roles.
 
     body_edges is 18 records in A19 child-role order: AIM, AIM_GROUP,
@@ -278,6 +278,9 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
         review["axis_role_nodes"]=subset["axis_role_nodes"]
         review["native_ancestry_conflicts"]=subset["ancestry_conflicts"]
         review["reference_scope"]="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+    if native_reference_selection is not None:
+        from .native_reference_selection_v8 import validate_native_reference_selection_v8
+        review["native_reference_selection"]=validate_native_reference_selection_v8(native_reference_selection,edits)
     inputs=dict(scene,edits=edits,profile_sha256=profile.sha256(),
                 frame_sha256=frame.sha256(),review_sha256=_digest(review))
     replay=evaluate_native_reference_pose_v1(**inputs)

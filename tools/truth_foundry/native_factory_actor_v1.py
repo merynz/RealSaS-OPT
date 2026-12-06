@@ -58,6 +58,11 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         raise ValueError("FACTORY_ACTOR_MANIFEST")
     witness=teacher.source_face_witness
     asset=witness.source_asset_sha256
+    selection=role_review.get("native_reference_selection")
+    if selection is not None and render_inputs is not None:
+        # A/B admission migration must land before source-native references can
+        # enter an image bank. Do not mislabel the reference as A_POSE.
+        raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_MIGRATION_HOLD")
     subset=derive_reviewed_axis_role_subset_v8(scene,role_review["role_nodes"],role_review.get("calibration_only_review"))
     if subset["calibration_only_review"]:
         if render_inputs is not None:
@@ -116,6 +121,14 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         render_plan_sha256=None if render is None else render[0]["base_sha256"])
+    if selection is not None:
+        from .native_reference_selection_v8 import native_reference_selection_fields_v8
+        selection_fields,selection_diagnostic=native_reference_selection_fields_v8(
+            pose["review"]["native_reference_selection"],pose["replay"]["program"],
+            canonical.posed_global.detach().double().cpu().numpy(),
+            canonical.inverse_bind.detach().double().cpu().numpy())
+        identity["native_reference_selection"]=selection_fields
+        pose_report["native_reference_selection_diagnostic"]=selection_diagnostic
     if "scale_edge_review" in pose["review"]:
         identity["canonical_scale_review_sha256"]=digest_json(pose["review"]["scale_edge_review"])
     if subset["calibration_only_review"]:
@@ -200,6 +213,30 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
         factory_mechanical_review_sha256=ident["mechanical_review_sha256"],
         factory_axis_node_order_sha256=ident["axis_node_order_sha256"]),
         "FACTORY_ACTOR_EXTERNAL_JOIN_NOT_ADMITTED")
+    # The native-reference policy is an explicit, independently reviewed
+    # actor-level selection; old partial-A evidence cannot authorize it.
+    pose=candidate.get("pose",{});review=pose.get("review",{})
+    selection=review.get("native_reference_selection")
+    selection_fields=ident.get("native_reference_selection")
+    if (selection is None)!=(selection_fields is None):
+        raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_SELECTION_DRIFT")
+    if selection is not None:
+        from .native_reference_selection_v8 import (
+            native_reference_selection_fields_v8,require_native_reference_selection_v8)
+        program=pose.get("replay",{}).get("program",{})
+        if (program.get("review_sha256")!=digest_json(review)
+                or digest_json(program)!=ident["reference_program_sha256"]
+                or candidate.get("render") is not None):
+            raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_PROGRAM_DRIFT")
+        actual,_=native_reference_selection_fields_v8(selection,program,
+            canonical.posed_global.detach().double().cpu().numpy(),
+            canonical.inverse_bind.detach().double().cpu().numpy())
+        if actual!=selection_fields:
+            raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_SELECTION_DRIFT")
+        reference_review_sha=require_native_reference_selection_v8(actual,manifest=manifest,registry=registry)
+        _matches(registry.get(key+":material_codec"),dict(
+            native_reference_selection_review_sha256=reference_review_sha),
+            "FACTORY_ACTOR_NATIVE_REFERENCE_JOIN_NOT_ADMITTED")
     if "partial_reference_role_review_sha256" in ident:
         review=candidate.get("pose",{}).get("review",{})
         program=candidate.get("pose",{}).get("replay",{}).get("program",{})

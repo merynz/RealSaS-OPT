@@ -135,7 +135,7 @@ def measure_generated_flow_candidate_v8(model,candidate,native,probes,*,policy,a
 
 
 @torch.no_grad()
-def evaluate_native_flow_generation_v8(*,model,teacher,sequence,manifest,registry,
+def _prepare_flow_measurement_v8(*,model,teacher,sequence,manifest,registry,
         canonical,canonical_axis,state=None,proposal,observation_grid_target,policy,
         source_poses,source_mask,probes,aux_min_probability=None,live_condition=None):
     live=live_condition is not None
@@ -169,6 +169,20 @@ def evaluate_native_flow_generation_v8(*,model,teacher,sequence,manifest,registr
         source_poses=source_poses,source_mask=source_mask,probes=probes,manifest=manifest,
         registry=registry,max_samples=policy.max_samples,canonical=canonical,
         aux_min_probability=aux_min_probability)
+    return state,flow,native,trace_fields,policy_fields
+
+
+@torch.no_grad()
+def evaluate_native_flow_generation_v8(*,model,teacher,sequence,manifest,registry,
+        canonical,canonical_axis,state=None,proposal,observation_grid_target,policy,
+        source_poses,source_mask,probes,aux_min_probability=None,live_condition=None):
+    live=live_condition is not None
+    key=teacher.source_qualification_key
+    state,flow,native,trace_fields,policy_fields=_prepare_flow_measurement_v8(
+        model=model,teacher=teacher,sequence=sequence,manifest=manifest,registry=registry,
+        canonical=canonical,canonical_axis=canonical_axis,state=state,proposal=proposal,
+        observation_grid_target=observation_grid_target,policy=policy,source_poses=source_poses,
+        source_mask=source_mask,probes=probes,aux_min_probability=aux_min_probability,live_condition=live_condition)
     report=dict(schema="BUSTED.NativeGeneratedFlowMeasurement.v8.1",
         source_qualification_key=key,flow_source_sha256=digest_json(flow),
         trace_source_sha256=digest_json(trace_fields),generation_policy_sha256=digest_json(policy_fields),
@@ -195,3 +209,83 @@ def evaluate_native_flow_generation_v8(*,model,teacher,sequence,manifest,registr
     report["generated_faces_sha256"]=tensor_sha256_v1(candidate["bind_faces"])
     report["generated_skin_sha256"]=tensor_sha256_v1(candidate["mechanics"]["hard"])
     return report
+
+
+@torch.no_grad()
+def _measure_flow_latent_case_v8(*,model,state,proposal,z,memory,frame,native,probes,policy,
+        aux_min_probability,case):
+    from models.rss_vnext.native_material_training_v1 import _decode_record_bind_mechanics_v1
+    result=dict(case=case,native_structure_teacher_forced=case!="SAMPLED_D_SAMPLED_Z",
+        native_latent_teacher_forced=case=="NATIVE_D_NATIVE_Z",compiler_admission=False,
+        training_admission=False,record_count=len(z.surface.cells),joint_count=z.articulation.shape[1])
+    try:
+        candidate=_decode_record_bind_mechanics_v1(model,state,proposal,z,memory,
+            observation_frame=frame,max_faces=policy.max_faces,max_steps_per_owner=policy.max_steps_per_owner,
+            max_candidate_slots=policy.max_candidate_slots,chunk=policy.generation_chunk,
+            executable_constraint_operators=policy.executable_constraint_operators,
+            canonical_limits=dict(reference_cycle=policy.reference_cycle_limit,
+                rigid_local_offset=policy.rigid_local_offset_limit))
+    except ValueError as exc:
+        if str(exc) not in _BOOTSTRAP_HOLDS:raise
+        return dict(result,status=str(exc),measurements=dict(generated_bootstrap_valid=0,
+            generated_surface_distance_anatomical=None,qualified_part_recall=None,generated_behavior_distance=None))
+    result.update(measure_generated_flow_candidate_v8(model,candidate,native,probes,
+        policy=policy,aux_min_probability=aux_min_probability))
+    # Never return the oracle candidate or allow it into edit/compiler paths.
+    return result
+
+
+@torch.no_grad()
+def evaluate_native_flow_structure_diagnostic_v8(*,model,teacher,sequence,manifest,registry,
+        canonical,canonical_axis,state=None,proposal,observation_grid_target,policy,
+        source_poses,source_mask,probes,aux_min_probability=None,live_condition=None,draws=8):
+    """Actual reviewed native actor and same decoder in three diagnostic arms.
+    This does not participate in the production phase gate and cannot issue
+    a candidate. The fourth (final edit) arm remains a separate product test.
+    """
+    from models.rss_vnext.native_material_training_v1 import _encode
+    from models.rss_vnext.material_record_flow_v1 import MaterialRecordStructureV1
+    from .native_factory_flow_structure_v8 import measure_flow_structure_v8,sample_latent_on_native_structure_v8
+    state,flow,native,trace_fields,policy_fields=_prepare_flow_measurement_v8(
+        model=model,teacher=teacher,sequence=sequence,manifest=manifest,registry=registry,
+        canonical=canonical,canonical_axis=canonical_axis,state=state,proposal=proposal,
+        observation_grid_target=observation_grid_target,policy=policy,source_poses=source_poses,
+        source_mask=source_mask,probes=probes,aux_min_probability=aux_min_probability,live_condition=live_condition)
+    domain=model.tessa.material_domain
+    (z,targets),_,_,_=_encode(model,teacher,sequence,manifest,registry,canonical=canonical)
+    if not torch.equal(z.surface.cells,targets.record_cells):
+        raise ValueError("FACTORY_FLOW_DIAGNOSTIC_NATIVE_STRUCTURE_DRIFT")
+    structure=MaterialRecordStructureV1(z.surface.cells,z.articulation.shape[1])
+    memory,frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
+    # Seed derivation is explicit; same latent seed for fixed and sampled D
+    # diagnostic arms, unlike ordinary product's combined RNG stream.
+    seed=policy.seed%(2**63-1)
+    support=measure_flow_structure_v8(domain.flow,memory,structure,seed=seed,draws=draws,chunk=policy.generation_chunk)
+    common=dict(model=model,state=state,proposal=proposal,memory=memory,frame=frame,native=native,
+        probes=probes,policy=policy,aux_min_probability=aux_min_probability)
+    cases=[_measure_flow_latent_case_v8(z=z,case="NATIVE_D_NATIVE_Z",**common)]
+    fixed=sample_latent_on_native_structure_v8(domain.flow,memory,structure,
+        seed=seed,steps=policy.steps,chunk=policy.generation_chunk)
+    cases.append(_measure_flow_latent_case_v8(z=fixed["latent"],case="NATIVE_D_SAMPLED_Z",**common))
+    try:
+        sampled_d=domain.flow.sample_structure(memory,chunk=policy.generation_chunk,
+            generator=torch.Generator(device=memory.device).manual_seed(seed+1))
+    except ValueError as exc:
+        if str(exc) not in ("MATERIAL_RECORD_FLOW_STRUCTURE_BUDGET_HOLD","MATERIAL_ANATOMICAL_CELL_PRECISION_HOLD"):raise
+        cases.append(dict(case="SAMPLED_D_SAMPLED_Z",native_structure_teacher_forced=False,
+            native_latent_teacher_forced=False,status=str(exc),compiler_admission=False,training_admission=False,
+            measurements=dict(generated_bootstrap_valid=0,generated_surface_distance_anatomical=None,
+                qualified_part_recall=None,generated_behavior_distance=None)))
+    else:
+        sampled=domain.flow._integrate_structure_v1(sampled_d,memory,steps=policy.steps,
+            chunk=policy.generation_chunk,generator=torch.Generator(device=memory.device).manual_seed(seed))
+        cases.append(_measure_flow_latent_case_v8(z=sampled,case="SAMPLED_D_SAMPLED_Z",**common))
+    result=dict(schema="BUSTED.NativeFlowStructureLatentDiagnostic.v8.1",
+        source_qualification_key=teacher.source_qualification_key,flow_source_sha256=digest_json(flow),
+        trace_source_sha256=digest_json(trace_fields),generation_policy_sha256=digest_json(policy_fields),
+        evaluated_H_sha256=tensor_sha256_v1(state.local_features),
+        evaluated_triplanes_sha256=tensor_sha256_v1(state.scene_triplanes),
+        support=support,cases=cases,latent_noise_seed=seed,sampled_structure_seed=seed+1,
+        final_edit_arm_measured=False,native_to_generated_correspondence=False,
+        compiler_admission=False,training_admission=False)
+    return dict(result,report_sha256=digest_json(result))

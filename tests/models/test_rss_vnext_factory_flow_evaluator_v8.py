@@ -55,3 +55,27 @@ def test_bootstrap_reference_actions_compose_bind_lbs_and_missing_role_holds():
     assert r["measurements"]["qualified_part_recall"]==.5
     assert r["measurements"]["generated_behavior_distance"] is None
     assert r["status"]=="GENERATED_ACTION_SUPPORT_HOLD"
+
+
+def test_oracle_decode_case_is_measurement_only_and_retains_holds(monkeypatch):
+    import models.rss_vnext.native_material_training_v1 as n
+    from tools.truth_foundry import native_factory_flow_evaluator_v8 as e
+    z=SimpleNamespace(surface=SimpleNamespace(cells=torch.zeros(3,3,dtype=torch.long)),
+                      articulation=torch.zeros(1,2,4))
+    kw=dict(model=object(),state=object(),proposal=object(),z=z,memory=object(),frame=object(),
+        native=object(),probes=(),aux_min_probability=None,
+        policy=GeneratedObservationPosePolicyV1(seed=1,steps=1,max_faces=8,max_steps_per_owner=4,
+            max_candidate_slots=8,max_samples=3,bandwidths=(.2,),reference_cycle_limit=.1,rigid_local_offset_limit=.1))
+    calls=[]
+    def decode(*a,**k):
+        calls.append(a[3]);return {"private_oracle_payload":object()}
+    monkeypatch.setattr(n,"_decode_record_bind_mechanics_v1",decode)
+    monkeypatch.setattr(e,"measure_generated_flow_candidate_v8",lambda *a,**k:dict(status="MEASURED_NOT_ADMITTED",measurements={}))
+    r=e._measure_flow_latent_case_v8(case="NATIVE_D_NATIVE_Z",**kw)
+    assert calls==[z] and r["native_structure_teacher_forced"] and r["native_latent_teacher_forced"]
+    assert "private_oracle_payload" not in r and not r["compiler_admission"]
+    def hold(*a,**k):raise ValueError("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD")
+    monkeypatch.setattr(n,"_decode_record_bind_mechanics_v1",hold)
+    r=e._measure_flow_latent_case_v8(case="NATIVE_D_SAMPLED_Z",**kw)
+    assert r["measurements"]["generated_bootstrap_valid"]==0
+    assert r["native_structure_teacher_forced"] and not r["native_latent_teacher_forced"]

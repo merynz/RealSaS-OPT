@@ -1646,6 +1646,27 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_LIMITS")
         memory=domain.record_flow_memory_v1(state,proposal)
     z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
+    return _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,
+        observation_frame=observation_frame if canonical else None,max_faces=max_faces,
+        max_steps_per_owner=max_steps_per_owner,max_candidate_slots=max_candidate_slots,chunk=chunk,
+        executable_constraint_operators=executable_constraint_operators,canonical_limits=canonical_limits,
+        slr_partition_policy=slr_partition_policy,slr_mechanical_budget=slr_mechanical_budget)
+
+
+@torch.no_grad()
+def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation_frame,
+        max_faces,max_steps_per_owner,max_candidate_slots,chunk=512,
+        executable_constraint_operators=(),canonical_limits=None,
+        slr_partition_policy=None,slr_mechanical_budget=None):
+    """Shared decoder. Product entry above never accepts externally supplied Z.
+    Factory diagnostic may call this private owner with native oracle Z/D.
+    """
+    from .material_record_replay_v1 import replay_material_records_v1
+    from .material_corner_fans_v1 import material_corner_fans_v1
+    domain=model.tessa.material_domain
+    canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if model.training or domain.training:
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_REQUIRES_EVAL")
     if len(z.surface.cells)*domain.record_codec.policy.max_vertices>max_candidate_slots:
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_SLOT_BUDGET_HOLD")
     opened,ah=domain.decode_native_records_v1(z)

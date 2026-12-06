@@ -360,14 +360,17 @@ class GeneratedObservationPosePolicyV1:
             executable_constraint_operators=list(self.executable_constraint_operators),
             surface_measure_policy="REFERENCE_TRACE_AND_POSED_AREA_QUADRATURE_MMD_V1")
 
-    def bootstrap(self,model,state,proposal):
+    def bootstrap(self,model,state,proposal,*,allow_proposal_recovery=False):
         self.binding_fields()
+        if type(allow_proposal_recovery) is not bool:
+            raise ValueError("MATERIAL_BOOTSTRAP_RECOVERY_POLICY_DOMAIN")
         # Never permit external callers to inject an outcome or source counts.
         generator=torch.Generator(device=state.scene_triplanes.device).manual_seed(self.seed)
         return model.propose_record_bind_mechanics_v1(state,proposal,steps=self.steps,
             max_faces=self.max_faces,max_steps_per_owner=self.max_steps_per_owner,
             max_candidate_slots=self.max_candidate_slots,chunk=self.generation_chunk,
             generator=generator,executable_constraint_operators=self.executable_constraint_operators,
+            **({"allow_proposal_recovery":True} if allow_proposal_recovery else {}),
             canonical_limits=dict(reference_cycle=self.reference_cycle_limit,
                 rigid_local_offset=self.rigid_local_offset_limit))
 

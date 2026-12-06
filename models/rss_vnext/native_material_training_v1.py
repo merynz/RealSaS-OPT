@@ -1620,7 +1620,8 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
 @torch.no_grad()
 def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
         max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=(),
-        canonical_limits=None,slr_partition_policy=None,slr_mechanical_budget=None):
+        canonical_limits=None,slr_partition_policy=None,slr_mechanical_budget=None,
+        allow_proposal_recovery=False):
     """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
 
     A complete free native record surface seeds the pose bridge. It is NOT
@@ -1637,6 +1638,8 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
     if any(type(v) is not int or v<1 for v in (max_faces,max_steps_per_owner,max_candidate_slots,chunk)):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_BUDGET_DOMAIN")
     canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if type(allow_proposal_recovery) is not bool or (allow_proposal_recovery and not canonical):
+        raise ValueError("MATERIAL_BOOTSTRAP_RECOVERY_POLICY_DOMAIN")
     if canonical:
         from .material_bind_relation_v1 import validate_generated_bind_limits_v1
         validate_generated_bind_limits_v1(canonical_limits)
@@ -1650,14 +1653,37 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         observation_frame=observation_frame if canonical else None,max_faces=max_faces,
         max_steps_per_owner=max_steps_per_owner,max_candidate_slots=max_candidate_slots,chunk=chunk,
         executable_constraint_operators=executable_constraint_operators,canonical_limits=canonical_limits,
-        slr_partition_policy=slr_partition_policy,slr_mechanical_budget=slr_mechanical_budget)
+        slr_partition_policy=slr_partition_policy,slr_mechanical_budget=slr_mechanical_budget,
+        allow_proposal_recovery=allow_proposal_recovery)
+
+
+@torch.no_grad()
+def _recover_bootstrap_carrier_v8(model,state,proposal,observation_frame,*,max_faces):
+    """Existing proposal features and same anatomical frame; no native mesh.
+
+    Only a fully static-eligible, nondegenerate proposal is eligible. Keep
+    its original indexed rows; do not silently delete, weld or reorient.
+    """
+    from .material_record_edit_v1 import prepare_material_edit_v1,MaterialEditPlanV1
+    from .material_corner_fans_v1 import measure_material_static_carrier_v1
+    domain=model.tessa.material_domain
+    h,_=domain.record_proposal_features_v1(state,proposal,model.iris)
+    surface=prepare_material_edit_v1(proposal,h,MaterialEditPlanV1(),
+        record_capacity=domain.record_codec.policy.max_vertices,max_vertices=domain.vertex_cap,
+        max_faces=max_faces,observation_frame=observation_frame)
+    bank=surface.bank;faces=surface.retained_faces
+    tri=bank.xyz.double()[faces]
+    if (not measure_material_static_carrier_v1(faces,len(bank.xyz))["static_topology_eligible"]
+            or bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any())):
+        raise ValueError("MATERIAL_BOOTSTRAP_RECOVERY_PROPOSAL_HOLD")
+    return bank,faces
 
 
 @torch.no_grad()
 def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation_frame,
         max_faces,max_steps_per_owner,max_candidate_slots,chunk=512,
         executable_constraint_operators=(),canonical_limits=None,
-        slr_partition_policy=None,slr_mechanical_budget=None):
+        slr_partition_policy=None,slr_mechanical_budget=None,allow_proposal_recovery=False):
     """Shared decoder. Product entry above never accepts externally supplied Z.
     Factory diagnostic may call this private owner with native oracle Z/D.
     """
@@ -1676,13 +1702,29 @@ def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation
     if not torch.equal(realized.offsets.cpu(),replay.realized.offsets):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_COUNT_DRIFT")
     faces=replay.faces.to(realized.xyz.device)
-    if (not len(faces) or not bool(torch.isfinite(realized.xyz).all())
+    if (not bool(torch.isfinite(realized.xyz).all())
             or (not canonical and bool((realized.xyz.abs()>1.00001).any()))):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD")
     tri=realized.xyz.double()[faces]
-    if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
-        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_DEGENERATE_FACE_HOLD")
-    out=domain.record_mechanics_view_v1(realized.xyz[None],realized.features[None],ah)
+    rejection=("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD" if not len(faces) else
+        "MATERIAL_RECORD_BOOTSTRAP_DEGENERATE_FACE_HOLD"
+        if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any())
+        else None)
+    recovery=None
+    if allow_proposal_recovery:
+        from .material_corner_fans_v1 import measure_material_static_carrier_v1
+        if rejection is None and not measure_material_static_carrier_v1(faces,len(realized.xyz))["static_topology_eligible"]:
+            rejection="MATERIAL_RECORD_BOOTSTRAP_STATIC_TOPOLOGY_HOLD"
+        if rejection is not None:
+            from .material_record_condition_v1 import tensor_pin_v1
+            recovery=dict(policy="SAME_DZ_PROPOSAL_CARRIER_RECOVERY_V1",free_failure=rejection,
+                free_vertex_count=len(realized.xyz),free_face_count=len(faces),
+                free_faces_sha256=tensor_pin_v1(faces),free_xyz_sha256=tensor_pin_v1(realized.xyz),
+                proposal_binding=proposal.binding_fields(),native_target_used=False)
+            realized,faces=_recover_bootstrap_carrier_v8(model,state,proposal,observation_frame,max_faces=max_faces)
+    elif rejection is not None:
+        raise ValueError(rejection)
+    out=domain.record_mechanics_view_v1(realized.xyz.to(realized.features)[None],realized.features[None],ah)
     if canonical:
         from .material_canonical_frame_v1 import CanonicalGridAdapterV1
         from .material_bind_relation_v1 import basis6d_v1,require_generated_bind_replay_v1
@@ -1729,6 +1771,7 @@ def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation
             compiler_admission=False,mesh_candidate=None)
         from .material_reference_anchor_v1 import replay_reference_anchors_v1
         result["anchor_frame_replay"]=replay_reference_anchors_v1(result,model.axis.config)
+        if recovery is not None:result["bootstrap_recovery"]=recovery
         if slr_mechanical_budget is not None:
             from .material_instance_mechanics_v1 import measure_instance_mechanics_v1
             result["instance_mechanics"]=measure_instance_mechanics_v1(result,

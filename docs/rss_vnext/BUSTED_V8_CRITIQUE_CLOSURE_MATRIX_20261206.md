@@ -44,10 +44,10 @@ Status key: **IMPLEMENTED** = concrete addressed engineering defect/scope, fixtu
 | ID | Status | Mechanism / remaining evidence |
 |---|---|---|
 | T00 | KEEP | Typed indexed edits, actual mechanics rerun and compiler transaction replay. |
-| T01 | BLOCKER | Native bootstrap still prerequisite. Free count/topology/behavior measurements exist; no independent proposal fallback for failed bootstrap. Do not claim edit fixes an actor that never reaches edit. |
+| T01 | PARTIAL | Same-D/Z proposal-carrier recovery for empty/degenerate/static-ineligible free surfaces, product/EDIT policy; fresh mechanics/bind required. No recovery for resource, D/Z or AXIS failure, invalid proposal or bind HOLD. Real recovery rate and behavior remain unmeasured. |
 | T02 | IMPLEMENTED | General stable-ID KEEP/EDIT/SPLIT/DELETE/ADD, multiple additions, live projection and retirement. Bounded action vocabulary and search are not arbitrary remeshing. |
 | T03 | PARTIAL | Mixed proposal bank and grouped ADD replay, legal face subset search, coverage-gated fusion. Learned mixed-bank pointer transfer quality and source-free actor tests remain. |
-| T04 | PARTIAL | Bounded counterfactual tree and greedy compiler trace, subset budget. Candidate recall/regret and invalid sibling handling need further audit; no claim of globally optimal search. |
+| T04 | PARTIAL | Typed static/geometric sibling rejection, budget and trace evidence, accepted child static court and compiler selected replay. Candidate recall/regret, mechanical HOLD and repair requiring invalid intermediate remain. |
 | T05 | EXPERIMENT | Independent area quadrature geometry and behavior MMD with action support recall. Regional/small-part error and action probe limitations remain. |
 | A01 | KEEP | Independent anatomical role, all-joint BODY/AUX morphology, function masks, native forest, part/instance identity. Final 11 BODY + 14 AUX, not older 11+11. |
 | A02 | EXPERIMENT | Articulation proposal and emitted hard AXIS pivots still distinct; exact replay uses emitted frames. Double prediction ablation and coupling remain. |

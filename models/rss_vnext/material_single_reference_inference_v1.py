@@ -38,11 +38,13 @@ class SingleReferenceRecordBudgetV1:
     reference_cycle_limit: float
     rigid_local_offset_limit: float
     chunk: int = 512
+    allow_proposal_recovery: bool = True
 
     def limits(self):
         if (any(type(v) is not int or not 0<=v<2**63 for v in (self.stage_b_seed,self.flow_seed))
                 or type(self.steps) is not int or not 1<=self.steps<=256
                 or type(self.chunk) is not int or not 1<=self.chunk<=1024
+                or type(self.allow_proposal_recovery) is not bool
                 or any(type(v) is not int or v<1 for v in (
                     self.max_faces,self.max_steps_per_owner,self.max_candidate_slots))):
             raise ValueError("MATERIAL_SINGLE_REFERENCE_BUDGET")
@@ -151,7 +153,8 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         max_faces=budget.max_faces,max_steps_per_owner=budget.max_steps_per_owner,
         max_candidate_slots=budget.max_candidate_slots,chunk=budget.chunk,
         generator=gen,canonical_limits=limits,
-        executable_constraint_operators=executable_constraint_operators)
+        executable_constraint_operators=executable_constraint_operators,
+        allow_proposal_recovery=budget.allow_proposal_recovery)
     observation=predict_v8_observation_pose_v1(model,bootstrap,
         condition_memory=bootstrap["condition_memory"])
     replay=replay_v8_observation_pose_v1(bootstrap,observation,bootstrap["mechanics"]["hard"][0])
@@ -177,6 +180,7 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         generated_views_as_original_source=False,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=False)
+    if "bootstrap_recovery" in bootstrap:receipt["bootstrap_recovery"]=bootstrap["bootstrap_recovery"]
     return dict(state=state,upstream=upstream,bootstrap=bootstrap,
         observation_pose=observation,generated_level_banks=tuple(banks),
         receipt=receipt,mesh_candidate=None,
@@ -219,6 +223,7 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         hard_skin_sha256=tensor_pin_v1(bootstrap["mechanics"]["hard"]),
         condition_memory_sha256=tensor_pin_v1(bootstrap["condition_memory"]))
     if (state.observed_rgba.shape[1]!=1 or bootstrap["state"] is not state
+            or receipt.get("bootstrap_recovery")!=bootstrap.get("bootstrap_recovery")
             or any(receipt.get(k)!=v for k,v in expected.items())):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_PARENT_DRIFT")
     limits=dict(reference_cycle=reference_cycle_limit,rigid_local_offset=rigid_local_offset_limit)
@@ -268,6 +273,7 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         original_observation_count=1,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=True)
+    if "bootstrap_recovery" in bootstrap:final_receipt["bootstrap_recovery"]=bootstrap["bootstrap_recovery"]
     if decision.selected.transaction is not None:
         from .material_edit_transaction_v8 import POLICY,RETIREMENT_POLICY,project_live_surface_v8
         tx=decision.selected.transaction

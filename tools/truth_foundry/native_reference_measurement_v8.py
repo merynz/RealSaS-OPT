@@ -110,6 +110,17 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
             owner_candidates=int((pix["pixel_owner"]>=0).sum()),unknown_pixels=int((~pix["centre_candidate_known"]).sum()),
             alpha_mismatch_pixels=int((~valid).sum()),alpha_max_delta_u8=int(delta.max()),
             geometry_only_stack=True,transmittance_measured=False))
+        if base.get("native_reference_selection") is not None:
+            from .native_neutral_pose_v8 import measure_neutral_ray_region_support_v8
+            selected=np.zeros(len(f),dtype=bool);selected[job["selected_faces"]]=True
+            # F06 pixel-centre support only; physical role is not an anatomical
+            # limb mask. No anatomy, opacity or pose authority minted here.
+            evidence[-1]["native_neutral_ray_support"]=dict(
+                full_selected=measure_neutral_ray_region_support_v8(ray,pix["pixel_owner"],selected),
+                reviewed_semantic_ids={str(int(k)):measure_neutral_ray_region_support_v8(
+                    ray,pix["pixel_owner"],selected & (sem==k))
+                    for k in np.unique(sem[selected]) if k>=0})
+
     payload={k:np.stack(rows)[None] for k,rows in fields.items()}
     payload["target_cameras"]=cam.copy()
     file=root/"PASSES.npz";np.savez_compressed(file,**payload)

@@ -28,3 +28,25 @@ def test_heldout_same_family_or_asset_cannot_pass():
     with pytest.raises(ValueError,match="HELDOUT_SOURCE_DRIFT"):_heldout_source(**kw)
     kw.update(fit_families=set(),fit_assets={"a"*64})
     with pytest.raises(ValueError,match="HELDOUT_SOURCE_DRIFT"):_heldout_source(**kw)
+
+
+def test_cascade_uses_product_white_composite_and_rejects_alpha_hold():
+    from models.rss_vnext.material_single_reference_inference_v1 import canonical_stage_b_front_v1
+    a=torch.zeros(1,4,16,16)
+    a[:,3,:8]=1
+    a[:,3,8:12]=.5
+    a[:,0]=.25
+    front=canonical_stage_b_front_v1(a)
+    assert torch.equal(front[0,:,0,0],torch.tensor([.25,0.,0.]))
+    assert torch.equal(front[0,:,9,0],torch.tensor([.625,.5,.5]))
+    assert torch.equal(front[0,:,15,0],torch.ones(3))
+    for alpha in (0.,1.):
+        a[:,3]=alpha
+        with pytest.raises(ValueError,match="CANONICAL_ALPHA_HOLD"):
+            canonical_stage_b_front_v1(a)
+
+
+def test_isolated_b_cannot_accept_generated_condition():
+    from tools.truth_foundry.native_factory_reference_evaluator_v8 import evaluate_stage_b_heldout_v8
+    with pytest.raises(ValueError,match="B_ISOLATED_ONLY"):
+        evaluate_stage_b_heldout_v8(generated_a=object())

@@ -1,7 +1,7 @@
 """Actual A/B/H heldout prediction courts. No optimizer, no target conditioning.
 
 Metrics are per exact source/render/seed. Aggregate qualification and
-cascade A->B evaluation remain separate from these measurement operators.
+curriculum qualification remains separate from these measurement operators.
 No scalar training loss substitutes for generated output.
 """
 import math
@@ -144,7 +144,7 @@ def _result(stage,sha,key,row_sha,metrics,predictions,**extra):
 
 
 @torch.no_grad()
-def evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,asset,family,pose,
+def _evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,asset,family,pose,
         source_registry,review_registry,seed):
     if type(model) is not NativeSingleReferenceCanonicalizerV1 or type(batch) is not SingleReferenceSourceBatchV1:
         raise ValueError("FACTORY_REF_EVAL_A_DOMAIN")
@@ -164,14 +164,20 @@ def evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,ass
         generator=_seed(seed,batch.source_rgba.device),height=batch.target_canonical_rgba.shape[-2],
         width=batch.target_canonical_rgba.shape[-1],steps=40,guidance=5.)
     if _model_state_digest(_tensor_snapshot(model))!=before:raise ValueError("FACTORY_REF_EVAL_A_MUTATION")
-    return _result("STAGE_A",sha,key,row,rgba_metrics_v8(pred,batch.target_canonical_rgba,batch.target_valid),(pred,),
+    receipt=_result("STAGE_A",sha,key,row,rgba_metrics_v8(pred,batch.target_canonical_rgba,batch.target_valid),(pred,),
         seed=seed,scheduler_sha256=scheduler_identity_v1(scheduler),steps=40,guidance=5.,
         source_pose_relation=source_registry[key]["source_to_canonical_pose_relation"])
+    return receipt,pred
+
+
+def evaluate_stage_a_heldout_v8(**kwargs):
+    receipt,_=_evaluate_stage_a_heldout_v8(**kwargs)
+    return receipt
 
 
 @torch.no_grad()
-def evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_plan,asset,family,pose,
-        source_registry,review_registry,seed):
+def _evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_plan,asset,family,pose,
+        source_registry,review_registry,seed,generated_a=None):
     if type(model) is not NativeStageBReferenceV1 or not batches or any(type(b) is not NativeStageBBatchV1 for b in batches):
         raise ValueError("FACTORY_REF_EVAL_B_DOMAIN")
     sha=_plan_export(fit_plan,export,path,"STAGE_B");manifest=fit_plan.manifest_sha256
@@ -190,8 +196,32 @@ def evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_plan
     if any(m.training for m in (pipe.unet,pipe.vae,pipe.image_encoder,pipe.text_encoder)):
         raise ValueError("FACTORY_REF_EVAL_B_MODE")
     before=_model_state_digest(dict(pipe.unet.state_dict()))
-    front=joined["stage_b_by_level"][0].canonical_front_rgb
-    pred=model.sample_reference(front,generator=_seed(seed,pipe._execution_device))
+    extra={}
+    profile="ISOLATED_B_QUALIFIED_CANONICAL_FRONT_NOT_A_GENERATION"
+    generator=_seed(seed,pipe._execution_device)
+    if generated_a is None:
+        front=joined["stage_b_by_level"][0].canonical_front_rgb
+    else:
+        from models.rss_vnext.material_single_reference_inference_v1 import canonical_stage_b_front_v1
+        a_receipt,a_rgba=generated_a
+        if a_receipt["prediction_sha256"]!=[tensor_sha256_v1(a_rgba)]:
+            raise ValueError("FACTORY_REF_EVAL_CASCADE_A_DRIFT")
+        profile="CASCADE_B_GENERATED_A_FRONT"
+        extra=dict(stage_a_measurement_sha256=a_receipt["measurement_sha256"],
+            stage_a_checkpoint_sha256=a_receipt["checkpoint_sha256"],
+            stage_a_seed=a_receipt["seed"],generated_canonical_rgba_sha256=tensor_sha256_v1(a_rgba))
+        try:
+            front=canonical_stage_b_front_v1(a_rgba)
+        except ValueError as exc:
+            if str(exc)!="MATERIAL_SINGLE_REFERENCE_CANONICAL_ALPHA_HOLD":
+                raise
+            # Retain every qualified level in the denominator. No GT fallback.
+            return tuple(_result("STAGE_B",sha,b.key,rows[b.key],None,(),seed=seed,level=level,
+                conditioning_profile=profile,render_plan_sha256=digest_json(render_plan),
+                status="HOLD",hold_reason=str(exc),sampler_executed=False,**extra)
+                for level,b in sorted(joined["stage_b_by_level"].items()))
+        extra.update(conditioning_rgb_sha256=tensor_sha256_v1(front),status="MEASURED",sampler_executed=True)
+    pred=model.sample_reference(front,generator=generator)
     if _model_state_digest(dict(pipe.unet.state_dict()))!=before:raise ValueError("FACTORY_REF_EVAL_B_MUTATION")
     result=[]
     for level,b in sorted(joined["stage_b_by_level"].items()):
@@ -199,9 +229,48 @@ def evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_plan
         rgb,norm=pred[level];rgb=rgb[...,224:800];norm=norm[...,224:800]
         metrics=b_view_metrics_v8(rgb,norm,b.rgb,b.normal_encoded_rgb,b.alpha,b.valid)
         result.append(_result("STAGE_B",sha,b.key,rows[b.key],metrics,(rgb,norm),seed=seed,level=level,
-            conditioning_profile="ISOLATED_B_QUALIFIED_CANONICAL_FRONT_NOT_A_GENERATION",
-            render_plan_sha256=digest_json(render_plan),steps=40,guidance=3.))
+            conditioning_profile=profile,
+            render_plan_sha256=digest_json(render_plan),steps=40,guidance=3.,**extra))
     return tuple(result)
+
+
+def evaluate_stage_b_heldout_v8(**kwargs):
+    """Isolated B baseline; cannot accept caller-generated conditioning."""
+    if "generated_a" in kwargs:
+        raise ValueError("FACTORY_REF_EVAL_B_ISOLATED_ONLY")
+    return _evaluate_stage_b_heldout_v8(**kwargs)
+
+
+@torch.no_grad()
+def evaluate_stage_ab_cascade_heldout_v8(*,a_model,a_scheduler,a_path,a_export,a_fit_plan,a_batch,
+        b_model,b_path,b_export,b_fit_plan,b_batches,render_plan,asset,family,pose,
+        source_registry,review_registry,a_seed,b_seed):
+    """Exact loaded A -> product compositing -> exact loaded B, same source.
+
+    Both fit plans must exclude this actor AND family. Native source RGB
+    and normals are used solely as evaluation targets, not B conditioning.
+    No generated image is accepted from the caller.
+    """
+    if (type(a_fit_plan) is not ReferenceTrainingPlanV8
+        or type(b_fit_plan) is not ReferenceTrainingPlanV8
+        or a_fit_plan.stage!="STAGE_A" or b_fit_plan.stage!="STAGE_B"
+        or a_fit_plan.manifest_sha256!=b_fit_plan.manifest_sha256):
+        raise ValueError("FACTORY_REF_EVAL_CASCADE_PLAN_DRIFT")
+    for plan in (a_fit_plan,b_fit_plan):
+        if any(s.family==family or s.asset_sha256==asset for s in plan.sources):
+            raise ValueError("FACTORY_REF_EVAL_CASCADE_SPLIT_LEAKAGE")
+    a=_evaluate_stage_a_heldout_v8(model=a_model,scheduler=a_scheduler,path=a_path,
+        export=a_export,fit_plan=a_fit_plan,batch=a_batch,asset=asset,family=family,pose=pose,
+        source_registry=source_registry,review_registry=review_registry,seed=a_seed)
+    b=_evaluate_stage_b_heldout_v8(model=b_model,path=b_path,export=b_export,fit_plan=b_fit_plan,
+        batches=b_batches,render_plan=render_plan,asset=asset,family=family,pose=pose,
+        source_registry=source_registry,review_registry=review_registry,seed=b_seed,generated_a=a)
+    receipt=dict(schema="BUSTED.ReferenceCascadeMeasurement.v8.1",
+        dataset_manifest_sha256=a_fit_plan.manifest_sha256,source_asset_sha256=asset,
+        source_family_id=family,canonical_pose_program_sha256=pose,
+        stage_a=a[0],stage_b=list(b),
+        optimizer_executed=False,training_admission=False,product_release_qualified=False)
+    return dict(receipt,measurement_sha256=digest_json(receipt))
 
 
 @torch.no_grad()

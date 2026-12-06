@@ -60,6 +60,15 @@ def _rgba(x, *, name):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_"+name+"_RGBA_DOMAIN")
 
 
+def canonical_stage_b_front_v1(predicted_canonical_rgba):
+    """Product A->B bridge: generated alpha, straight RGB, white background."""
+    _rgba(predicted_canonical_rgba,name="PREDICTED_CANONICAL")
+    alpha=predicted_canonical_rgba[:,3:4]
+    if not bool((alpha<254.5/255).any() and (alpha>.8).any()):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_CANONICAL_ALPHA_HOLD")
+    return predicted_canonical_rgba[:,:3]*alpha+(1-alpha)
+
+
 @torch.no_grad()
 def propose_single_reference_record_v1(model, *, original_rgba,
         predicted_canonical_rgba, stage_a_checkpoint_sha256, stage_b_checkpoint_sha256,
@@ -96,9 +105,7 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         source_binding_sha256=source_binding_sha256,
         pose_program_sha256=canonicalization_policy_sha256)
     a=predicted_canonical_rgba
-    alpha=a[:,3:4]
-    if not bool((alpha<254.5/255).any() and (alpha>.8).any()):
-        raise ValueError("MATERIAL_SINGLE_REFERENCE_CANONICAL_ALPHA_HOLD")
+    rgb=canonical_stage_b_front_v1(a)
     if (not isinstance(virtual_cameras,torch.Tensor) or virtual_cameras.shape!=(1,6,13)
             or virtual_cameras.dtype!=torch.float32 or virtual_cameras.requires_grad
             or not bool(torch.isfinite(virtual_cameras).all())):
@@ -106,7 +113,6 @@ def propose_single_reference_record_v1(model, *, original_rgba,
     # Stage B receives the full canonical front, with the existing white
     # compositing convention. TRELLIS receives the actual predicted RGBA.
     # Do not use the B RGB transport alpha as a TRELLIS mask.
-    rgb=a[:,:3]*alpha+(1-alpha)
     bgen=torch.Generator(device=stage_b.pipeline._execution_device).manual_seed(budget.stage_b_seed)
     levels=stage_b.sample_reference(rgb,generator=bgen)
     if type(levels) is not tuple or len(levels)!=3:

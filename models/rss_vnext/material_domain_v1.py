@@ -47,6 +47,29 @@ def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
     return total/count.clamp_min(1)[None,:,None]
 
 
+def _require_native_parent_forest_v1(parents:Tensor,*,allow_forest:bool):
+    """Native graph addresses need not be in AXIS causal emission order.
+
+    A parent vector is a rooted forest iff all paths terminate at -1.
+    Check in O(J) time/space, without synthetic roots or reindexing.
+    The caller validates the tensor shape, integer dtype and index range.
+    """
+    rows=parents.detach().cpu().tolist()
+    roots=rows.count(-1)
+    if roots<1 or (not allow_forest and roots!=1):
+        raise ValueError("MATERIAL_NATIVE_ENCODER_DOMAIN")
+    # 0 unseen, 1 active path, 2 verified root-reaching path.
+    marks=[0]*len(rows)
+    for i in range(len(rows)):
+        j=i;path=[]
+        while j!=-1 and marks[j]==0:
+            marks[j]=1;path.append(j);j=rows[j]
+        if j!=-1 and marks[j]==1:
+            raise ValueError("MATERIAL_NATIVE_ENCODER_PARENT_CYCLE")
+        for k in path:
+            marks[k]=2
+
+
 @dataclass(frozen=True)
 class MaterialRecordMechanicsViewV1:
     """Native teacher-forced serialization view, not free-running topology."""
@@ -707,10 +730,15 @@ class MaterialDomainV1(nn.Module):
             or frames.shape!=(j,6) or dof.shape!=(j,9)
             or parents.dtype!=torch.long or role_ids.dtype!=torch.long
             or bool(((parents< -1)|(parents>=j)).any())
-            or int((parents==-1).sum())!=1
             or bool((parents==torch.arange(j,device=parents.device)).any())
             or bool(((role_ids< -1)|(role_ids>=self.role_count)).any())):
             raise ValueError("MATERIAL_NATIVE_ENCODER_DOMAIN")
+        # V8 canonical records share AXIS's deform-forest policy. Legacy
+        # material profiles retain their single-root contract. Do not impose
+        # causal parent-before-child order on permutation-equivariant encoding.
+        allow_forest=(self.record_codec is not None and
+                      self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1")
+        _require_native_parent_forest_v1(parents,allow_forest=allow_forest)
         dtype=self.surface_in.weight.dtype
         v=v.to(dtype)
         joint_xyz=joint_xyz.detach().to(dtype)

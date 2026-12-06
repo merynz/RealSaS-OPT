@@ -10,7 +10,7 @@ from dataclasses import fields
 from collections.abc import Mapping
 import torch
 
-from .native_reference_role_program_v1 import compile_reviewed_reference_pose_v1
+from .native_reference_role_program_v1 import compile_reviewed_reference_pose_v1,derive_reviewed_axis_role_subset_v8
 from .native_reference_geometry_candidate_v1 import build_native_reference_geometry_candidate_v1
 from .native_reference_render_geometry_v1 import build_reference_render_geometry_candidate_v1
 from .native_mechanical_teacher_binding_v1 import bind_reviewed_native_mechanics_v1
@@ -57,9 +57,20 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         raise ValueError("FACTORY_ACTOR_MANIFEST")
     witness=teacher.source_face_witness
     asset=witness.source_asset_sha256
+    subset=derive_reviewed_axis_role_subset_v8(scene,role_review["role_nodes"],role_review.get("calibration_only_review"))
+    if subset["calibration_only_review"]:
+        if render_inputs is not None:
+            raise ValueError("FACTORY_ACTOR_PARTIAL_REFERENCE_RENDER_HOLD")
+        if any(row[0] in subset["anatomical_body_path"] for row in mechanical_review["auxiliary_review"]):
+            raise ValueError("FACTORY_ACTOR_CALIBRATION_ONLY_AUX_OWNERSHIP_HOLD")
+        # Do not convert excluded body landmark nodes into AUX morphology.
+        if any(row[0] in {r["node"] for r in subset["calibration_only_review"]}
+                and row[1] not in __import__("models.rss_vnext.busted_humanoid_taxonomy_v2",fromlist=["BODY_V2"]).BODY_V2
+                for row in (mechanical_review.get("joint_morphology_review") or ())):
+            raise ValueError("FACTORY_ACTOR_CALIBRATION_ONLY_MORPHOLOGY_HOLD")
     if (scene.get("source_asset_sha256")!=asset
             or tuple(scene.get("palette_node_ids",()))!=tuple(mechanical_review["source_palette"])
-            or tuple(role_review["role_nodes"])!=tuple(mechanical_review["role_nodes"])
+            or tuple(subset["axis_role_nodes"])!=tuple(mechanical_review["role_nodes"])
             or tuple(reference_world_node_ids)!=tuple(mechanical_review["axis_nodes"])
             or tuple(inverse_bind_node_ids)!=tuple(reference_world_node_ids)):
         raise ValueError("FACTORY_ACTOR_SOURCE_ADDRESS_DRIFT")
@@ -106,6 +117,9 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         render_plan_sha256=None if render is None else render[0]["base_sha256"])
     if "scale_edge_review" in pose["review"]:
         identity["canonical_scale_review_sha256"]=digest_json(pose["review"]["scale_edge_review"])
+    if subset["calibration_only_review"]:
+        identity["partial_reference_role_review_sha256"]=digest_json(pose["review"])
+        identity["reference_scope"]="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
     functions=mechanics.get("joint_function_targets")
     if functions is not None:
         identity["joint_function_receipt_candidate_fields"]=functions.receipt_fields(
@@ -185,6 +199,18 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
         factory_mechanical_review_sha256=ident["mechanical_review_sha256"],
         factory_axis_node_order_sha256=ident["axis_node_order_sha256"]),
         "FACTORY_ACTOR_EXTERNAL_JOIN_NOT_ADMITTED")
+    if "partial_reference_role_review_sha256" in ident:
+        review=candidate.get("pose",{}).get("review",{})
+        if (digest_json(review)!=ident["partial_reference_role_review_sha256"]
+                or review.get("reference_scope")!="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+                or ident.get("reference_scope")!=review["reference_scope"]
+                or candidate.get("render") is not None):
+            raise ValueError("FACTORY_ACTOR_PARTIAL_REFERENCE_DRIFT")
+        _matches(registry.get(key+":material_codec"),dict(
+            partial_reference_role_review_sha256=ident["partial_reference_role_review_sha256"],
+            partial_native_reference_independently_qualified=True,
+            reference_scope=ident["reference_scope"]),
+            "FACTORY_ACTOR_PARTIAL_REFERENCE_NOT_ADMITTED")
     if "structural_source_candidate_sha256" in ident:
         _matches(registry.get(key+":material_codec"),dict(
             structural_source_candidate_sha256=ident["structural_source_candidate_sha256"],

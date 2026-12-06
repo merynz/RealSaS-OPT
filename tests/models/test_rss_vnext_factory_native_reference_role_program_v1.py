@@ -98,3 +98,33 @@ def test_shared_role_aim_is_one_reviewed_rotation_not_sequential_twist():
     kw["body_edges"][15]=dict(mode="AIM",evidence="individual twist",twist_rad=0.,max_angle_rad=2.)
     with pytest.raises(ValueError,match="SHARED_AIM_MODE_HOLD"):
         compile_reviewed_reference_pose_v1(**kw)
+
+
+def test_detached_calibration_landmark_preserved_without_axis_role_or_fk_claim():
+    from tools.truth_foundry.native_reference_role_program_v1 import derive_reviewed_axis_role_subset_v8
+    kw=fixture();scene=kw["scene"];scene["parent_ids"][8]=-1
+    scene["source_local"][8]=scene["independent_default_world"][8]
+    with pytest.raises(ValueError,match="MAPPING_ANCESTRY"):
+        compile_reviewed_reference_pose_v1(**kw)
+    kw["calibration_only_review"]=[dict(role_id=8,node=8,reason="NATIVE_ANCESTRY_CONFLICT",evidence_sha256="b"*64)]
+    subset=derive_reviewed_axis_role_subset_v8(scene,kw["role_nodes"],kw["calibration_only_review"])
+    assert subset["axis_role_nodes"][8] is None
+    assert 8 in subset["anatomical_body_path"]
+    with pytest.raises(ValueError,match="CALIBRATION_CHORD_REVIEW_REQUIRED"):
+        compile_reviewed_reference_pose_v1(**kw)
+    kw["scale_edge_valid"][4]=False
+    with pytest.raises(ValueError,match="CALIBRATION_DIRECTION_HOLD"):
+        compile_reviewed_reference_pose_v1(**kw)
+    kw["body_edges"][7]=dict(mode="UNKNOWN",evidence=None)
+    out=compile_reviewed_reference_pose_v1(**kw)
+    assert out["role_position_valid"][8] and not out["role_direction_valid"][7]
+    assert out["review"]["axis_role_nodes"][8] is None
+    assert out["review"]["reference_scope"]=="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+    np.testing.assert_array_equal(out["replay"]["local"][8],scene["source_local"][8])
+    assert not out["teacher_admission"]
+    kw["calibration_only_review"].append(dict(role_id=6,node=6,reason="NATIVE_ANCESTRY_CONFLICT",evidence_sha256="c"*64))
+    # 6 participates in detached wrist conflict, but masking an unrelated
+    # landmark must be rejected.
+    kw["calibration_only_review"].append(dict(role_id=12,node=12,reason="NATIVE_ANCESTRY_CONFLICT",evidence_sha256="c"*64))
+    with pytest.raises(ValueError,match="UNSUPPORTED_EXCLUSION"):
+        compile_reviewed_reference_pose_v1(**kw)

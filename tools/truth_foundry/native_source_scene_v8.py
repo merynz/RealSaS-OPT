@@ -468,6 +468,12 @@ def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes
     axis_nodes=list(axis_nodes)
     _need(len(axis_nodes)==j and set(axis_nodes)==set(pal)
         and all(type(k) is int for k in axis_nodes) and a["support"].all(),"TEACHER_PALETTE_SUPPORT_HOLD")
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    graph=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],axis_nodes)
+    from models.axis.rig_program_model_v6 import RigTokenKindV6
+    joint_rows=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+    _need(sequence.pointer_a[0,joint_rows].tolist()==graph["axis_parents"],
+          "TEACHER_NATIVE_PARENT_REPLAY_HOLD")
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
     l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)
     sf=np.asarray(sample_face_ids);b=np.asarray(sample_barycentric);mask=np.asarray(sample_mask)
@@ -481,7 +487,7 @@ def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes
     _need(err<=1e-7 and np.all(w>0),"TEACHER_FP32_SKIN_CAST_HOLD")
     ip=torch.from_numpy(a["indptr"].copy());cols=torch.from_numpy(a["columns"].copy())
     weight=torch.from_numpy(w)
-    perm=torch.tensor([axis_nodes.index(k) for k in pal],dtype=torch.long)
+    perm=torch.tensor(graph["palette_to_axis"],dtype=torch.long)
     rows=torch.repeat_interleave(torch.arange(n),ip[1:]-ip[:-1],output_size=len(w))
     dense=weight.new_zeros(n,j);dense[rows,perm[cols]]=weight
     verify_native_skin_palette_v1(source_palette=pal,axis_nodes=axis_nodes,indptr=ip,
@@ -494,12 +500,8 @@ def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes
     witness.replay()
     teacher=SourceNativeR3SkinFieldTeacherV1(witness,dense,source_key,
         axis_teacher_sequence_sha256_v6(sequence),digest_json(axis_nodes),torch.from_numpy(mask.copy()))
-    # Reconstruct nearest native palette ancestor from the full source graph.
-    parents=a["parent_ids"];lookup=set(pal);source_parents=[]
-    for k in pal:
-        p=int(parents[k])
-        while p!=-1 and p not in lookup:p=int(parents[p])
-        source_parents.append(p)
+    # Reuse the validated full-forest projection, never infer reparenting.
+    source_parents=graph["source_parent_nodes"]
     receipt=dict(schema="BUSTED.RawNativeTeacherCandidate.v8",source_candidate_sha256=candidate["candidate_sha256"],
         teacher_sha256=teacher.receipt_sha256(),raw_csr_weights_sha256=array_digest_v1(a["weights"]),
         fp32_csr_weights_sha256=array_digest_v1(w),max_fp32_cast_abs_error=err,
@@ -598,11 +600,9 @@ def replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding):
     pal=a["palette_node_ids"].tolist();axis=r["axis_nodes"];j=len(pal)
     _need(len(axis)==j and set(axis)==set(pal) and r["source_palette"]==pal
         and t.native_skin_joint_order_sha256==digest_json(axis),"RAW_ACTOR_PALETTE_DRIFT")
-    parents=a["parent_ids"];parent_nodes=[]
-    for k in pal:
-        p=int(parents[k])
-        while p!=-1 and p not in pal:p=int(parents[p])
-        parent_nodes.append(p)
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    graph=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],axis)
+    parent_nodes=graph["source_parent_nodes"]
     _need(r["source_parent_nodes"]==parent_nodes,"RAW_ACTOR_PARENT_NODE_DRIFT")
     expected_ib=a["inverse_bind"][[pal.index(k) for k in axis]]
     _need(np.array_equal(expected_ib,teacher_candidate["inverse_bind_axis"]),"RAW_ACTOR_INVERSE_BIND_DRIFT")

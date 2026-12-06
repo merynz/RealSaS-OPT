@@ -142,6 +142,8 @@ class RealSaSSLRMTrainingLossWeightsV1:
 
 REALSAS_SIX_VIEW_TRAINING_PROFILE="REALSAS_2025_SIX_PREDICTED_RGB_SLRM_BASELINE"
 RESEARCH_ONE_VIEW_TRAINING_PROFILE="BUSTED_DIRECT_SINGLE_VIEW_SLRM_ABLATION_NOT_REALSAS"
+V8_SHARED_H_FULL_ACTOR_PROFILE="BUSTED_V8_SHARED_H_FULL_ACTOR_RGB_ALPHA_SLR_V1"
+_GENERATED_PROFILES=(REALSAS_SIX_VIEW_TRAINING_PROFILE,V8_SHARED_H_FULL_ACTOR_PROFILE)
 
 
 class RealSaSSLRMTrainerV1:
@@ -167,7 +169,7 @@ class RealSaSSLRMTrainerV1:
     ) -> None:
         weights.validate()
         if input_profile not in (
-            REALSAS_SIX_VIEW_TRAINING_PROFILE,RESEARCH_ONE_VIEW_TRAINING_PROFILE,
+            *_GENERATED_PROFILES,RESEARCH_ONE_VIEW_TRAINING_PROFILE,
         ):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_TRAINING_PROFILE_INVALID")
         if not _sha(dataset_manifest_sha256) or not isinstance(model,RSSvNextUnifiedCharacterModel):
@@ -182,6 +184,16 @@ class RealSaSSLRMTrainerV1:
         ):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_REQUIRED_GRADIENT_POLICY_INVALID")
         self.required_gradient_prefixes = required_gradient_prefixes
+        v8=input_profile==V8_SHARED_H_FULL_ACTOR_PROFILE
+        if v8:
+            from .busted_humanoid_taxonomy_v2 import SLR_ROLES_V8,SURFACE_ROLE_SCHEMA_V8
+            if (model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+                or model.cfg.semantic_role_schema_id!=SURFACE_ROLE_SCHEMA_V8
+                or model.cfg.semantic_role_names!=SLR_ROLES_V8
+                or weights.observed_source_rgb or weights.observed_source_alpha
+                or min(weights.rgb,weights.alpha,weights.semantic)<=0
+                or not {"iris.","normal_condition_proj.","graphics.","presentation_role_head."}<=set(required_gradient_prefixes)):
+                raise ValueError("RSS_VNEXT_V8_H_PROFILE_DOMAIN")
         self.model=model;self.optimizer=optimizer;self.weights=weights
         # The published class weights attach to role semantics, never to
         # coincidentally equal cardinality of the broad product taxonomy.
@@ -277,7 +289,7 @@ class RealSaSSLRMTrainerV1:
         # S-LRM is BUSTED-specific ablation, never advertised as baseline.
         input_views=batch.conditioning_rgba.shape[1] if batch.conditioning_rgba.ndim==5 else -1
         if (
-            (self.input_profile==REALSAS_SIX_VIEW_TRAINING_PROFILE and (
+            (self.input_profile in _GENERATED_PROFILES and (
                 input_views!=6 or batch.conditioning_authority!=SIX_VIEW_PRIOR
             )) or
             (self.input_profile==RESEARCH_ONE_VIEW_TRAINING_PROFILE and (
@@ -291,7 +303,7 @@ class RealSaSSLRMTrainerV1:
         # images are camera-free conditioning, and never require a 3D ray
         # calibration receipt. This separation is required for product input.
         original_rgba = batch.original_source_rgba
-        generated_source = self.input_profile == REALSAS_SIX_VIEW_TRAINING_PROFILE
+        generated_source = self.input_profile in _GENERATED_PROFILES
         if generated_source:
             if (
                 not isinstance(original_rgba, Tensor)
@@ -317,7 +329,7 @@ class RealSaSSLRMTrainerV1:
         # without the input it was designed to learn. The direct one-view
         # research profile has no generated normal teacher.
         normals=batch.conditioning_normals
-        if self.input_profile==REALSAS_SIX_VIEW_TRAINING_PROFILE:
+        if self.input_profile in _GENERATED_PROFILES:
             if (
                 not isinstance(normals,Tensor)
                 or normals.shape!=(
@@ -336,6 +348,16 @@ class RealSaSSLRMTrainerV1:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_SOURCE_TARGET_REQUIRED")
         if t.stage not in (STAGE_1,STAGE_2,STAGE_3):
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_UNKNOWN_STAGE")
+        if self.input_profile==V8_SHARED_H_FULL_ACTOR_PROFILE:
+            # Membership is not physical SLR. A peeled teacher cannot
+            # supervise the old role-extinction operator by ordinal reuse.
+            if (t.stage!=STAGE_1 or batch.original_observed_view_count!=1
+                or type(batch.native_stage_b_bank) is not NativeStageBConditioningBankV1
+                or not bool(batch.keep_roles.all())
+                or any(x.requires_grad for x in (batch.conditioning_rgba,batch.conditioning_normals,
+                    batch.conditioning_cameras,original_rgba,batch.ray_xyz,batch.ray_deltas,batch.ray_depths,
+                    t.rgb_white,t.alpha))):
+                raise ValueError("RSS_VNEXT_V8_H_FULL_ACTOR_REQUIRED")
         # SkinTokens/AniGen-style curriculum: the same trainable H(x) may
         # enter independent stages. Do not require ray RGB/semantic losses
         # during a source-qualified PyTorch3D mesh-only refinement stage.
@@ -388,6 +410,12 @@ class RealSaSSLRMTrainerV1:
             "source_rights_independently_admitted":True,
             "role_visibility_from_source_3d":True,
         }
+        if self.input_profile==V8_SHARED_H_FULL_ACTOR_PROFILE:
+            inputs.update(split="TRAIN",native_render_level=0,
+                semantic_role_schema_id=self.model.cfg.semantic_role_schema_id,
+                semantic_role_names=list(self.model.cfg.semantic_role_names),
+                render_membership_is_not_slr=True,
+                source_3d_render_is_full_native_actor=True)
         if self.weights.lpips>0 and t.stage!=STAGE_3 and batch.lpips_image_hw is None:
             raise ValueError("RSS_VNEXT_REALSAS_SLRM_EXPLICIT_LPIPS_IMAGE_LAYOUT_REQUIRED")
         if batch.lpips_image_hw is not None:
@@ -565,7 +593,7 @@ class RealSaSSLRMTrainerV1:
             if (
                 type(source) is not RSSvNextOriginalObservedRayBatchV1
                 or not key
-                or self.input_profile!=REALSAS_SIX_VIEW_TRAINING_PROFILE
+                or self.input_profile not in _GENERATED_PROFILES
                 or batch.original_observed_view_count != 2
                 or t.stage not in (STAGE_1,STAGE_2,STAGE_3)
             ):
@@ -847,6 +875,13 @@ class RealSaSSLRMTrainerV1:
                 raise RuntimeError(
                     "RSS_VNEXT_REALSAS_SLRM_REQUIRED_OWNER_GRADIENT_NONFINITE:" + prefix
                 )
+        if self.input_profile==V8_SHARED_H_FULL_ACTOR_PROFILE:
+            for prefix in self.required_gradient_prefixes:
+                gradients=[p.grad for n,p in self.model.named_parameters()
+                    if n.startswith(prefix) and p.requires_grad and p.grad is not None]
+                if not any(bool(g.detach().abs().amax()>0) for g in gradients):
+                    self.optimizer.zero_grad(set_to_none=True)
+                    raise RuntimeError("RSS_VNEXT_V8_H_ZERO_OWNER_GRADIENT:"+prefix)
         torch.nn.utils.clip_grad_norm_(
             (p for p in self.model.parameters() if p.requires_grad),
             self.clip_gradient_norm,error_if_nonfinite=True,
@@ -857,7 +892,8 @@ class RealSaSSLRMTrainerV1:
 
     def export_phase_handoff(self,path:str|Path,*,target_kind:str="STRUCTURAL"):
         """Transfer S-LRM -> codec or structural weights, never optimizer moments."""
-        if target_kind not in ("MIRA_CODEC","STRUCTURAL"):
+        if target_kind not in ("MIRA_CODEC","STRUCTURAL","NATIVE_MATERIAL") or (
+                target_kind=="NATIVE_MATERIAL" and self.input_profile!=V8_SHARED_H_FULL_ACTOR_PROFILE):
             raise ValueError("RSS_VNEXT_SLRM_HANDOFF_TARGET_UNSUPPORTED")
         from .training_phase_handoff_v1 import (
             export_rss_vnext_training_phase_handoff_v1,
@@ -936,4 +972,4 @@ class RealSaSSLRMTrainerV1:
 
 __all__=["RealSaSSLRMBatchV1","RealSaSSLRMTrainingLossWeightsV1",
     "RealSaSSLRMTrainerV1","REALSAS_SIX_VIEW_TRAINING_PROFILE",
-    "RESEARCH_ONE_VIEW_TRAINING_PROFILE"]
+    "RESEARCH_ONE_VIEW_TRAINING_PROFILE","V8_SHARED_H_FULL_ACTOR_PROFILE"]

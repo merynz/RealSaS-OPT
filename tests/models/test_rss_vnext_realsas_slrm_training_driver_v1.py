@@ -443,7 +443,7 @@ def test_peeled_role_teacher_rejected_even_if_receipt_is_rehashed():
         _trainer(net,receipt)._verify_receipt(replace(batch,source_3d_render_target=target))
 
 
-def test_native_c_requires_replayed_independent_raster_camera_and_runs_adaptive_step():
+def _native_c_batch():
     from models.rss_vnext.realsas_scene_conditioning_v1 import (
         NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,
         NATIVE_B_TO_H_POLICY,H_VIEW_NAMES)
@@ -489,6 +489,12 @@ def test_native_c_requires_replayed_independent_raster_camera_and_runs_adaptive_
         native_nerf_ray_policy=NATIVE_NERF_RAY_POLICY_V1,
         native_nerf_camera_frame_independently_qualified=True,
         native_nerf_camera_frame_evidence_sha256="a"*64)
+    return net,batch,receipt
+
+
+def test_native_c_requires_replayed_independent_raster_camera_and_runs_adaptive_step():
+    net,batch,receipt=_native_c_batch()
+    xyz=batch.ray_xyz
     with pytest.raises(ValueError,match="SOURCE_RASTER_CAMERA_REQUIRED"):
         _trainer(net,receipt)._verify_receipt(replace(batch,native_nerf_render_cameras=None))
     shifted=xyz+.01
@@ -499,3 +505,33 @@ def test_native_c_requires_replayed_independent_raster_camera_and_runs_adaptive_
     trainer=_trainer(net,receipt)
     out=trainer.train_step(batch)
     assert trainer.global_step==1 and torch.isfinite(out["total"])
+
+
+def test_v8_full_actor_h_actual_gradient_ownership_and_no_role_peeling():
+    from tools.truth_foundry.native_factory_shared_h_v8 import configure_shared_h_v8,OWNERS,REQUIRED
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import SLR_ROLES_V8,SURFACE_ROLE_SCHEMA_V8
+    from models.rss_vnext.realsas_slrm_training_driver_v1 import V8_SHARED_H_FULL_ACTOR_PROFILE
+    old,batch,receipt=_native_c_batch()
+    cfg=replace(old.cfg,material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
+        tessa_surface_requirement="OPTIONAL_RESEARCH",material_record_cell_spacing=.5,
+        material_record_max_vertices=4,material_record_code_width=24,
+        semantic_role_names=SLR_ROLES_V8,semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V8)
+    net=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
+    names=configure_shared_h_v8(net)
+    assert names and all(n.startswith(OWNERS) for n in names)
+    receipt.update(slrm_training_input_profile=V8_SHARED_H_FULL_ACTOR_PROFILE,
+        split="TRAIN",native_render_level=0,semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V8,
+        semantic_role_names=list(SLR_ROLES_V8),render_membership_is_not_slr=True,
+        source_3d_render_is_full_native_actor=True)
+    tr=RealSaSSLRMTrainerV1(net,torch.optim.AdamW((p for p in net.parameters() if p.requires_grad),lr=.001),
+        dataset_manifest_sha256="f"*64,trusted_source_3d_render_registry={"admitted":receipt},
+        input_profile=V8_SHARED_H_FULL_ACTOR_PROFILE,required_gradient_prefixes=REQUIRED,
+        weights=RealSaSSLRMTrainingLossWeightsV1(lpips=0.))
+    with pytest.raises(ValueError,match="FULL_ACTOR_REQUIRED"):
+        tr.objective(replace(batch,source_3d_render_target=replace(batch.source_3d_render_target,stage=STAGE_2)))
+    before={n:p.detach().clone() for n,p in net.named_parameters() if not p.requires_grad}
+    out=tr.train_step(batch)
+    assert tr.global_step==1 and torch.isfinite(out["total"])
+    assert all(torch.equal(before[n],p) and p.grad is None for n,p in net.named_parameters() if n in before)
+    for prefix in REQUIRED:
+        assert any(p.grad is not None and p.grad.abs().sum()>0 for n,p in net.named_parameters() if n.startswith(prefix))

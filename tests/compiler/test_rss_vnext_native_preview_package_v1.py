@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAYER_CPP = ROOT / "runtime/realsas_cpp/src/rss_vnext_uv_presentation_player.cpp"
 
 
-def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False, blocked=False, before_preview_compile=None):
+def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonical=False, compressed=False, blocked=False, before_preview_compile=None, rig_skin_frames_transform=None):
     cas, request, mechanics, skin_out = _full_parent_fixture(
         tmp_path, active_mechanics_courts=True,
     )
@@ -101,6 +101,8 @@ def _compiled_preview_fixture(tmp_path, *, eight_way=False, paged=False, canonic
             canonical_control_id=cid, translation=(0.18,0.,0.),
         ),),
     )
+    if rig_skin_frames_transform is not None:
+        rig,skin,controls=rig_skin_frames_transform(mesh,rig,skin,controls)
     if before_preview_compile is not None:
         before_preview_compile()
     blob, manifest = compile_rss_vnext_native_preview_package_v1(
@@ -1174,3 +1176,104 @@ int main(int argc,char** argv){
     assert m["pose_storage_policy"]==STREAMED_POSE_STORAGE
     assert reopen_rss_vnext_native_preview_package_v1(edit)["pose_bytes"][:8]==b"RSPOSE04"
     assert read_rss_v2(edit)["texture.bin"]==entries["texture.bin"]
+
+
+def test_native_forest_preview_roundtrip_edit_and_cpp_projection_parity(tmp_path):
+    """Synthetic two-root mechanics on actual compiled fixture mesh/UV.
+
+    This exercises the existing package writer/reopen/editor and native
+    consumer, not learned free-generation or source attachment authority.
+    """
+    import torch
+    from hashlib import sha256
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
+    from models.axis.rig_program_decode_v6 import AXISV6CodecBinding,decode_axis_v6_events
+    from models.mira.conditioning_v6 import build_mira_conditioning_v6,carrier_skin_proposal_from_decoded_v6
+    from compiler.realsas_compiler_core.carrier_skin_v1 import qualify_carrier_skin_v1
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import (
+        mint_canonical_rig_v2,canonical_rig_lineage_hash_v2)
+    from compiler.realsas_compiler_core.canonical_skin_ir_v2 import mint_canonical_skin_v2
+    from compiler.realsas_compiler_core.rig_program_ir_v1 import qualify_rig_program_v1
+    from compiler.realsas_compiler_core.types import QualificationError
+    from compiler.realsas_compiler_core.playback_full_surface_v3 import qualify_camera_v3,project_points_xyz_v3
+    from compiler.rss_vnext.workers.rss_vnext_native_preview_package_v1 import _make_pose_binary
+    from tests.compiler.test_rss_vnext_native_forest_compiler_v8 import _events
+
+    delta_a=(.12,.03,0.);delta_b=(-.04,.16,0.)
+    def weights(n):
+        # Explicit exactly representable mixed coefficients across roots.
+        a=torch.tensor([1.,.25,0.,.75])[torch.arange(n)%4]
+        return torch.stack((a,1-a),dim=-1)
+
+    def transform(mesh,_rig,_skin,_frames):
+        cfg=AXISRigProgramConfigV6(scene_dim=8,allow_deform_forest=True)
+        p,codes=decode_axis_v6_events(_events(controls=True),config=cfg,
+            normalization_center=(0.,0.,0.),normalization_scale=1.,
+            mesh_lineage_hash=mesh.mesh_lineage_hash,feature_evidence_binding_hash=mesh.source_evidence_binding_hash,
+            carrier_evidence_hash=mesh.carrier_evidence_hash,carrier_topology_hash=mesh.carrier_topology_hash,
+            carrier_geometry_hash=mesh.carrier_geometry_hash,model_provenance="SYNTHETIC_FOREST_PREVIEW",
+            codec_binding=AXISV6CodecBinding("RealSaS.MIRA.FSQSkinCodec.v6","a"*64,cfg.skin_vocab_size,2))
+        rig=mint_canonical_rig_v2(mesh,qualified_program=qualify_rig_program_v1(p))
+        context=build_mira_conditioning_v6(mesh,rig,device="cpu")
+        proposal=carrier_skin_proposal_from_decoded_v6(weights(len(mesh.vertices)),context,
+            model_provenance="SYNTHETIC_FOREST_PREVIEW",max_influences=2)
+        qualified=qualify_carrier_skin_v1(context.carrier,context.skeleton,proposal,
+            max_simplex_repair_l1=1e-7,max_total_correction_l1=1e-7,negative_tolerance=0.,max_influences=2)
+        skin=mint_canonical_skin_v2(mesh,rig,qualified_skin=qualified,
+            skin_code_proposal_hash=codes.proposal_lineage_hash,
+            skin_codec_architecture_id=codes.codec_architecture_id,skin_codec_checkpoint_hash=codes.codec_checkpoint_hash)
+        ca,cb=[c.canonical_control_id for c in rig.controls]
+        frames=((),(ControlTransformIRV1(ca,translation=delta_a),),
+            (ControlTransformIRV1(cb,translation=delta_b),))
+        return rig,skin,frames
+
+    archive,manifest,mesh,rig,skin,frames=_compiled_preview_fixture(
+        tmp_path,eight_way=True,paged=True,canonical=True,rig_skin_frames_transform=transform)
+    reopened=reopen_rss_vnext_native_preview_package_v1(archive)
+    assert reopened["rig"]==rig and reopened["skin"]==skin and reopened["control_frames"]==frames
+    assert len(rig.deform_root_joint_ids)==2
+    a,b=[j.canonical_joint_id for j in rig.joints]
+    # A rehashed role map cannot silently move primary anatomy across roots.
+    bad=replace(rig,metadata={**rig.metadata,"predicted_anatomical_role_joint_ids_unqualified":{"0":a,"1":b}})
+    bad=replace(bad,rig_lineage_hash=canonical_rig_lineage_hash_v2(bad))
+    with pytest.raises(QualificationError,match="ANATOMICAL_ROLES_ACROSS_ROOTS"):
+        canonical_rig_from_dict_v2(bad.to_dict())
+
+    entries=read_rss_v2(archive)
+    n=len(mesh.vertices);base=np.asarray([v.P for v in mesh.vertices],dtype=np.float64)
+    w=weights(n).numpy().astype(np.float64)
+    expected=np.stack((base,base+w[:,0,None]*np.asarray(delta_a),base+w[:,1,None]*np.asarray(delta_b)))
+    off=36+12*len(mesh.faces)+8*104
+    xyz=np.frombuffer(entries["pose.bin"][off:],dtype="<f8").reshape(3,n,3)
+    np.testing.assert_allclose(xyz,expected,atol=1e-12,rtol=0)
+    legacy,hashes=_make_pose_binary(mesh,rig,skin,frames,reopened["virtual_camera"])
+    projected=np.frombuffer(legacy[36+12*len(mesh.faces):],dtype="<f8").reshape(3,8,n,3)
+    for k,c in enumerate(reopened["virtual_camera"]):
+        camera=qualify_camera_v3(c,view_id=f"V{k}",view_index=k)
+        for i in range(3):
+            np.testing.assert_allclose(projected[i,k],project_points_xyz_v3(expected[i],camera),atol=1e-10,rtol=0)
+    assert hashes==json.loads(entries["controls.json"])["mechanics_pose_hashes"]
+    other=entries.copy();other["pose.bin"]=legacy
+    m=dict(manifest);del m["pose_storage_policy"];m["sha256:pose.bin"]=sha256(legacy).hexdigest()
+    other["manifest.txt"]=("\n".join(f"{k}={v}" for k,v in sorted(m.items()))+"\n").encode()
+    old=tmp_path/"forest-projected.rss";old.write_bytes(_entry_bytes(other))
+    assert reopen_rss_vnext_native_preview_package_v1(old)["rig"]==rig
+    exe=_build_player(tmp_path)
+    for i in range(3):
+        for view in (0,3,7):
+            x,_=_render(exe,archive,tmp_path,i,view=view,source_view=-1)
+            y,_=_render(exe,old,tmp_path,i,view=view,source_view=-1)
+            np.testing.assert_allclose(x.astype(int),y.astype(int),atol=1,rtol=0)
+    # Saving an independent root edit preserves every immutable entry.
+    edited,_=edit_rss_vnext_native_preview_controls_v1(source_package_path=archive,
+        control_frames=((frames[1][0],frames[2][0]),))
+    path=tmp_path/"forest-edited.rss";path.write_bytes(edited)
+    after=read_rss_v2(path)
+    for k in ("mesh.json","rig.json","skin.json","graphics.bin","texture.bin"):
+        assert after[k]==entries[k]
+    assert reopen_rss_vnext_native_preview_package_v1(path)["rig"]==rig
+    combined=np.frombuffer(after["pose.bin"][off:],dtype="<f8").reshape(n,3)
+    np.testing.assert_allclose(combined,base+w[:,0,None]*np.asarray(delta_a)+w[:,1,None]*np.asarray(delta_b),
+        atol=1e-12,rtol=0)
+    pixels,_=_render(exe,path,tmp_path,0,view=0,source_view=-1)
+    assert np.count_nonzero(pixels[:,:,3])>0

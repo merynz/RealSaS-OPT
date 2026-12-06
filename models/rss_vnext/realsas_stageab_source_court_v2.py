@@ -66,10 +66,12 @@ def qualify_stageab_training_source_v2(
     *,stage:str,batch:Any,
     dataset_manifest_sha256:str,
     trusted_source_registry:Mapping[str,Mapping[str,Any]],
+    evaluation_only:bool=False,
 )->str:
     """Reject unregistered/altered targets before any optimizer operation."""
     if (
-        stage not in STAGES or not _hex(dataset_manifest_sha256)
+        type(evaluation_only) is not bool or (evaluation_only and stage!=SINGLE_A)
+        or stage not in STAGES or not _hex(dataset_manifest_sha256)
         or not isinstance(trusted_source_registry,Mapping)
     ):
         raise ValueError("RSS_VNEXT_STAGE_AB_TRUTH_REGISTRY_POLICY")
@@ -90,7 +92,7 @@ def qualify_stageab_training_source_v2(
         batch.validate()
         required.update(
             original_observed_view_count=1,canonical_reference_count=1,
-            split="TRAIN",
+            split="VAL" if evaluation_only else "TRAIN",
             pose_policy=POSE_POLICY,canonical_pose_kind="A_POSE",
             source_pose_independently_replayed=True,canonical_pose_independently_replayed=True,
             same_native_rig_and_actor_independently_verified=True,

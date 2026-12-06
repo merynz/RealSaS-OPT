@@ -295,7 +295,10 @@ class RealSaSSLRMTrainerV1:
         return (tuple(cfg.extraction_refinement_resolution) if batch.stage3_high_resolution_training
                 else (cfg.extraction_training_resolution,)*3)
 
-    def _verify_receipt(self,batch:RealSaSSLRMBatchV1) -> Tensor | None:
+    def _verify_receipt(self,batch:RealSaSSLRMBatchV1,*,evaluation_only=False) -> Tensor | None:
+        if type(evaluation_only) is not bool or (evaluation_only and (
+                self.input_profile!=V8_SHARED_H_PROFILE or torch.is_grad_enabled() or self.model.training)):
+            raise ValueError("FACTORY_H_HELDOUT_RECEIPT_DOMAIN")
         t=batch.source_3d_render_target
         # Published CVPR 2025 baseline: ONE input -> canonicalization ->
         # SIX generated orthographic RGBs -> S-LRM. Direct one-view
@@ -432,7 +435,7 @@ class RealSaSSLRMTrainerV1:
             "role_visibility_from_source_3d":True,
         }
         if self.input_profile==V8_SHARED_H_PROFILE:
-            inputs.update(split="TRAIN",native_render_level=batch.native_render_level,
+            inputs.update(split="VAL" if evaluation_only else "TRAIN",native_render_level=batch.native_render_level,
                 native_render_plan_sha256=batch.native_render_plan_sha256,
                 native_render_selection_sha256=batch.native_render_selection_sha256,
                 native_render_selection_independently_reviewed=True,
@@ -666,9 +669,18 @@ class RealSaSSLRMTrainerV1:
         return native_hits
 
     def objective(self,batch:RealSaSSLRMBatchV1) -> dict[str,Tensor]:
-        if not self.model.training:
-            raise RuntimeError("RSS_VNEXT_REALSAS_SLRM_REQUIRES_MODEL_TRAIN_MODE")
-        native_hits=self._verify_receipt(batch)
+        return self._objective(batch,evaluation_only=False)
+
+    @torch.no_grad()
+    def predict_heldout_v8(self,batch):
+        if self.input_profile!=V8_SHARED_H_PROFILE or any(m.training for m in self.model.modules()):
+            raise ValueError("FACTORY_H_HELDOUT_FROZEN_EVAL_REQUIRED")
+        return self._objective(batch,evaluation_only=True)
+
+    def _objective(self,batch,*,evaluation_only):
+        if self.model.training==evaluation_only:
+            raise RuntimeError("RSS_VNEXT_REALSAS_SLRM_REQUIRES_CORRECT_MODEL_MODE")
+        native_hits=self._verify_receipt(batch,evaluation_only=True) if evaluation_only else self._verify_receipt(batch)
         # Product-style source-bound S-LRM can no longer train a
         # generated-only scene: the independently received original photos
         # are CAMERA-FREE scene-memory inputs alongside virtual-camera views.
@@ -712,6 +724,9 @@ class RealSaSSLRMTrainerV1:
                     render_level=batch.native_render_level)
                     if self.input_profile==V8_SHARED_H_PROFILE else {}),
             )
+        if evaluation_only:
+            if pred is None:raise ValueError("FACTORY_H_HELDOUT_RAY_REQUIRED")
+            return pred
         mesh=None
         extra={}
         if type(batch.stage3_high_resolution_training) is not bool:

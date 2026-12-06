@@ -553,3 +553,36 @@ def test_v8_full_actor_h_actual_gradient_ownership_and_no_role_peeling():
     out=tr.train_step(peeled)
     assert torch.isfinite(out["total"]) and net.render_membership_head[-1].weight.grad.abs().sum()>0
     assert not torch.equal(prior,net.render_membership_head[-1].weight)
+
+
+def test_v8_heldout_h_ray_prediction_does_not_enter_optimizer():
+    from tools.truth_foundry.native_factory_shared_h_v8 import configure_shared_h_v8,REQUIRED
+    from tools.truth_foundry.native_factory_reference_evaluator_v8 import h_ray_metrics_v8
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import SLR_ROLES_V8,SURFACE_ROLE_SCHEMA_V8
+    from models.rss_vnext.realsas_slrm_training_driver_v1 import V8_SHARED_H_PROFILE
+    old,batch,receipt=_native_c_batch()
+    cfg=replace(old.cfg,material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
+        tessa_surface_requirement="OPTIONAL_RESEARCH",material_record_cell_spacing=.5,
+        material_record_max_vertices=4,material_record_code_width=24,
+        semantic_role_names=SLR_ROLES_V8,semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V8)
+    net=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
+    configure_shared_h_v8(net)
+    receipt.update(slrm_training_input_profile=V8_SHARED_H_PROFILE,
+        split="VAL",native_render_level=0,native_render_plan_sha256="1"*64,
+        native_render_selection_sha256="2"*64,native_render_selection_independently_reviewed=True,
+        semantic_role_schema_id=SURFACE_ROLE_SCHEMA_V8,semantic_role_names=list(SLR_ROLES_V8),
+        render_membership_is_not_slr=True,source_3d_render_is_full_native_actor=True)
+    batch=replace(batch,native_render_plan_sha256="1"*64,native_render_selection_sha256="2"*64)
+    tr=RealSaSSLRMTrainerV1(net,torch.optim.AdamW((p for p in net.parameters() if p.requires_grad),lr=.001),
+        dataset_manifest_sha256="f"*64,trusted_source_3d_render_registry={"admitted":receipt},
+        input_profile=V8_SHARED_H_PROFILE,required_gradient_prefixes=REQUIRED,
+        weights=RealSaSSLRMTrainingLossWeightsV1(lpips=0.))
+    with pytest.raises(ValueError,match="RENDER_RECEIPT_DRIFT"):tr.train_step(batch)
+    assert tr.global_step==0 and not tr.optimizer.state
+    net.eval()
+    state={k:v.detach().clone() for k,v in net.state_dict().items()}
+    pred=tr.predict_heldout_v8(batch)
+    metrics=h_ray_metrics_v8(pred,batch.source_3d_render_target)
+    assert metrics["valid_alpha_pixels"]==64 and metrics["rgb_white_rmse"]>=0
+    assert not pred.alpha.requires_grad and tr.global_step==0 and not tr.optimizer.state
+    assert all(torch.equal(state[k],v) for k,v in net.state_dict().items())

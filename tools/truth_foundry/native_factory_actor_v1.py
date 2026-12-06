@@ -288,7 +288,7 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
 
 
 def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
-        reference_program_sha256,stage_a=None,stage_b=(),render_plan=None):
+        reference_program_sha256,stage_a=None,stage_b=(),render_plan=None,evaluation_only=False):
     """Bind existing A and B batches independently; no missing slot fabricated.
 
     When both are supplied, their independently audited source/canonical
@@ -301,10 +301,10 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
     from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBBatchV1
     from models.rss_vnext.realsas_native_stage_b_reference_v1 import qualify_native_stage_b_bank_v1
     from models.rss_vnext.factory_reference_layer_bank_v1 import is_membership_only_policy_v2
-    if not all(_sha(x) for x in (manifest,source_asset_sha256,reference_program_sha256)):
+    if type(evaluation_only) is not bool or not all(_sha(x) for x in (manifest,source_asset_sha256,reference_program_sha256)):
         raise ValueError("FACTORY_ACTOR_RENDER_IDENTITY")
     expected=dict(dataset_manifest_sha256=manifest,source_asset_sha256=source_asset_sha256,
-                  canonical_pose_program_sha256=reference_program_sha256,split="TRAIN")
+                  canonical_pose_program_sha256=reference_program_sha256,split="VAL" if evaluation_only else "TRAIN")
     shared=None
     def row_join(row):
         nonlocal shared
@@ -318,7 +318,7 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         if type(stage_a) is not SingleReferenceSourceBatchV1:
             raise ValueError("FACTORY_ACTOR_STAGE_A_TYPE")
         qualify_stageab_training_source_v2(stage=SINGLE_A,batch=stage_a,
-            dataset_manifest_sha256=manifest,trusted_source_registry=registry)
+            dataset_manifest_sha256=manifest,trusted_source_registry=registry,evaluation_only=evaluation_only)
         row_join(registry[stage_a.source_render_qualification_key])
     levels={};seen_keys=set()
     for batch in stage_b:

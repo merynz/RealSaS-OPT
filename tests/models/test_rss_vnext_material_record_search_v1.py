@@ -178,3 +178,33 @@ def test_v8_add_subset_removes_conflict_without_losing_new_addresses():
     assert measure_material_static_carrier_v1(combined,len(x))["static_topology_eligible"]
     assert legal_add_face_rows_v1(surface,candidates,max_faces=8,max_subset_trials=1)==()
     assert legal_add_face_rows_v1(surface,candidates[:1],max_faces=8,max_subset_trials=16)==()
+
+
+def test_v8_post_add_edit_has_own_delta_and_preserves_lineage():
+    from dataclasses import replace
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditChoiceV1
+    policy,state,m,_=fixture()
+    s=state.surface
+    bank=replace(s.bank,xyz=torch.cat((s.bank.xyz,torch.tensor([[.1,.1,.5]]))),
+        features=torch.cat((s.bank.features,torch.ones(1,8))),
+        record_features=torch.cat((s.bank.record_features,torch.ones(1,8))),offsets=torch.tensor([0,4,5,6]))
+    s=replace(s,bank=bank,coordinate_space="ANATOMICAL_REFERENCE_V1",
+        retained_faces=torch.cat((s.retained_faces,torch.tensor([[1,0,5]]))),
+        vertex_lineage=torch.cat((s.vertex_lineage,torch.tensor([[2,0,0]]))),
+        face_lineage=torch.cat((s.face_lineage,torch.tensor([[1,0]]))),
+        original_corner_ids=torch.cat((s.original_corner_ids,torch.full((1,3),-1))))
+    plan=MaterialEditPlanV1(add_records=(0,))
+    add=MaterialEditChoiceV1("ADD",plan,(0,))
+    state=MaterialEditContinuationV1(plan,state.delta,s,(add,))
+    choices=search_existing_edits_v1(policy,state,m,budget=MaterialEditSearchBudgetV1(1,2,3,16,4),max_vertices=12)
+    assert len(choices)==1 and choices[0].edit_vertices==(5,)
+    with torch.no_grad():policy.delta[-1].bias.fill_(.2)
+    def no_reemit(*args):raise AssertionError("pointer must not be re-emitted")
+    end=advance_material_edit_v1(policy,state,choices[0],m,max_delta=.1,realize=no_reemit)
+    assert torch.equal(end.delta,state.delta)
+    torch.testing.assert_close(end.surface.bank.xyz,s.bank.xyz+end.post_add_delta)
+    assert end.post_add_delta[5].abs().sum()>0 and not bool(end.post_add_delta[:5].any())
+    for name in ("vertex_lineage","face_lineage","original_corner_ids","retained_faces"):
+        assert torch.equal(getattr(end.surface,name),getattr(s,name))
+    end.surface.bank.xyz.square().mean().backward()
+    assert policy.delta[-1].bias.grad.abs().sum()>0

@@ -3,8 +3,9 @@ from __future__ import annotations
 """Bounded actor-local edit search and counterfactual continuation.
 
 Original proposal identity is never replaced with a synthetic proposal. ADD
-is terminal, but V8 may open a bounded group of records in one transaction.
-Continuation after ADD would require an expanded lineage ABI.
+may open a bounded group. V8 supports coordinate EDIT after opening while
+retaining the exact mixed-bank pointer transaction and pre-ADD delta.
+Further topology-changing transactions require expanded lineage.
 """
 from dataclasses import dataclass
 from collections.abc import Mapping
@@ -27,6 +28,7 @@ class MaterialEditSearchBudgetV1:
     # the number of distinct decoded records opened by one V8 ADD action.
     max_add_group_records: int=4
     max_add_subset_trials: int=64
+    continue_after_add: bool=True
 
     def validate(self):
         if (any(type(v) is not int or v < 1 for v in (self.per_kind,self.depth,self.max_nodes,self.score_chunk))
@@ -34,7 +36,8 @@ class MaterialEditSearchBudgetV1:
                 or type(self.max_add_group_records) is not int
                 or not 1<=self.max_add_group_records<=64
                 or type(self.max_add_subset_trials) is not int
-                or not 1<=self.max_add_subset_trials<=512):
+                or not 1<=self.max_add_subset_trials<=512
+                or type(self.continue_after_add) is not bool):
             raise ValueError('MATERIAL_EDIT_SEARCH_BUDGET_DOMAIN')
 
 
@@ -44,6 +47,8 @@ class MaterialEditContinuationV1:
     delta: Tensor
     surface: MaterialEditSurfaceV1
     actions: tuple[MaterialEditChoiceV1,...] = ()
+    # Separate pointer-time coordinates from subsequent EDIT coordinates.
+    post_add_delta: Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -130,7 +135,24 @@ def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,bu
     """Score legal original-address DELETE/SPLIT/EDIT candidates in chunks."""
     budget.validate(); s=state.surface; h=s.bank.features; f=s.retained_faces
     if state.plan.add_records or any(c.kind=='ADD' for c in state.actions):
-        raise ValueError('MATERIAL_EDIT_CONTINUATION_AFTER_ADD_HOLD')
+        if s.coordinate_space!="ANATOMICAL_REFERENCE_V1" or not budget.continue_after_add:
+            raise ValueError('MATERIAL_EDIT_CONTINUATION_AFTER_ADD_HOLD')
+        # A stable live vertex address includes added records and split rows.
+        # No pointer re-emission against moved coordinates.
+        degree=torch.bincount(f.flatten(),minlength=len(h))
+        ids=torch.where(degree>0)[0];hh=h[ids];gh=h.mean(0)
+        # A separate new-slot candidate quota prevents the original proposal
+        # from monopolizing the shortlist. Still obey per_kind total.
+        new=ids[s.vertex_lineage[ids,0]==2]
+        ranked_new=rank_edit_addresses_v1(policy,"EDIT",h[new],gh,memory,
+            _stats(h[new],de=1),limit=1,chunk=budget.score_chunk)
+        selected=[int(new[i]) for i in ranked_new]
+        ranked=rank_edit_addresses_v1(policy,"EDIT",hh,gh,memory,_stats(hh,de=1),
+            limit=budget.per_kind,chunk=budget.score_chunk)
+        for i in ranked:
+            v=int(ids[i])
+            if v not in selected and len(selected)<budget.per_kind:selected.append(v)
+        return tuple(MaterialEditChoiceV1("EDIT",edit_vertices=(v,)) for v in selected)
     if not len(f) or bool((s.face_lineage[:,0]!=0).any()):
         raise ValueError('MATERIAL_EDIT_SEARCH_FACE_DOMAIN')
     gh=h.mean(0); result=[]
@@ -164,9 +186,23 @@ def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,bu
 
 def advance_material_edit_v1(policy,state,choice,memory,*,max_delta,realize):
     """Replay cumulative plan on original P; preserve split-time displacement."""
-    if choice.kind=='KEEP' or state.plan.add_records or any(c.kind=='ADD' for c in state.actions):
+    if choice.kind=='KEEP':
         raise ValueError('MATERIAL_EDIT_CONTINUATION_ACTION_DOMAIN')
     choice.validate(len(state.surface.bank.xyz)); p=state.plan; d=state.delta
+    if p.add_records or any(c.kind=='ADD' for c in state.actions):
+        if state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1" or choice.kind!="EDIT":
+            raise ValueError('MATERIAL_EDIT_CONTINUATION_ACTION_DOMAIN')
+        from dataclasses import replace
+        s=state.surface
+        displacement=policy._displacement(choice,s.bank.features,memory,max_delta).to(s.bank.xyz)
+        accumulated=displacement if state.post_add_delta is None else state.post_add_delta+displacement
+        x=s.bank.xyz+displacement
+        if not bool(torch.isfinite(x).all()):
+            raise ValueError("MATERIAL_EDIT_POST_ADD_NONFINITE")
+        # Keep the same material address, corner lineage, routing and faces.
+        # Every child is subsequently evaluated by the actual mechanics owner.
+        surface=replace(s,bank=replace(s.bank,xyz=x))
+        return MaterialEditContinuationV1(p,d,surface,state.actions+(choice,),accumulated)
     if choice.kind=='SPLIT':
         sources=[v.vertex for v in choice.plan.splits]
         d=torch.cat((d,d[sources]))
@@ -228,7 +264,8 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
     All siblings at a visited node are realized for the SAME training logits.
     The winning child is continued; no other subtree or native target is
     evaluated. A malformed candidate or exhausted budget fails closed.
-    ADD remains terminal. No mechanically invalid choice is replaced by KEEP.
+    Legacy ADD is terminal; V8 may continue with coordinate EDIT.
+    No mechanically invalid choice is replaced by KEEP.
     The outer model owner also counts ADD previews against its realize budget.
     """
     from dataclasses import asdict
@@ -241,7 +278,7 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
     for depth in range(budget.depth):
         h=state.surface.bank.features; gh=h.mean(0)
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
-        if budget.add_records: choices+=add_search(state)
+        if budget.add_records and not state.plan.add_records: choices+=add_search(state)
         if nodes+len(choices)>budget.max_nodes:
             raise ValueError("MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD")
         logits=[score_edit_addresses_v1(policy,"KEEP",gh[None],gh,memory,_stats(gh[None]))[0]]
@@ -260,7 +297,8 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
         if index==0:
             stop="KEEP";break
         state=children[index]
-        if state.actions[-1].kind=="ADD":
+        if state.actions[-1].kind=="ADD" and (not budget.continue_after_add
+                or state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1"):
             stop="ADD_TERMINAL";break
     return MaterialEditInferenceV1(state,tuple(trace),nodes,stop)
 
@@ -271,7 +309,7 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
 
     Search/argmax indices are discrete. Nested expected costs retain gradients
     through both selected address scores and continuous outcomes. No partial
-    tree on budget failure. ADD is a terminal edit in this version.
+    tree on budget failure. V8 coordinate EDIT may follow ADD.
     """
     budget.validate()
     if (type(edit_penalty) not in (int,float) or not math.isfinite(edit_penalty) or edit_penalty<0
@@ -285,11 +323,12 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
         evaluated+=1
         if evaluated>budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
         cost=_cost(evaluate(state.surface),cost_weights)
-        if depth==0 or (state.actions and state.actions[-1].kind=='ADD'):
+        if depth==0 or (state.actions and state.actions[-1].kind=='ADD'
+                and (not budget.continue_after_add or state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1")):
             return cost,state
         h=state.surface.bank.features; gh=h.mean(0); s=state.surface
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
-        if budget.add_records: choices+=add_search(state)
+        if budget.add_records and not state.plan.add_records: choices+=add_search(state)
         logits=[score_edit_addresses_v1(policy,'KEEP',gh[None],gh,memory,_stats(gh[None]))[0]]
         values=[cost]; terminals=[state]
         for choice in choices:

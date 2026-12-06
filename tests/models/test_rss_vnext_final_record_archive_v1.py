@@ -112,3 +112,50 @@ def test_archive_exact_bfloat16_bytes_and_corruption():
     assert tensor_pin_v1(restored["opened_features"])==tensor_pin_v1(t["opened_features"])
     arrays[PREFIX+"opened_features"][0]^=1
     with pytest.raises(ValueError,match="ARCHIVE_BYTES_DRIFT"): _unpack(arrays,meta,bu)
+
+
+def test_grouped_add_then_edit_compiler_replays_pointer_before_displacement(monkeypatch):
+    from models.rss_vnext.material_record_codec_v1 import OpenMaterialRecordsV1
+    from models.rss_vnext.material_record_edit_v1 import apply_material_add_faces_v1
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditChoiceV1
+    t,r,b,bu,c=fixture()
+    p=MaterialShapeProposalV1("a"*64,"b"*40,"c"*64,"d"*64,2,
+        **{k:t["proposal_"+k] for k in PROPOSAL_FIELDS})
+    h=t["reference_bank_features"];frame=ObservationAnatomicalFrameV1(t["frame_center"],t["frame_log_scale"])
+    count=torch.zeros(3,4);count[:,0]=1.
+    xyz=torch.zeros(3,4,3);xyz[:,0]=torch.tensor([[.1,.1,.5],[.4,.1,.5],[.1,.4,.5]])
+    opened=OpenMaterialRecordsV1(count,xyz,torch.randn(3,4,8),torch.randn(3,8))
+    plan=MaterialEditPlanV1(add_records=(0,1,2))
+    add=asdict(MaterialEditChoiceV1("ADD",plan,(0,)))
+    edit=asdict(MaterialEditChoiceV1("EDIT",edit_vertices=(5,)))
+    s=prepare_material_edit_v1(p,h,plan,opened=opened,predicted_a_xyz=opened.realize().xyz,
+        record_capacity=4,max_vertices=20,max_faces=20,observation_frame=frame)
+    before=s.bank.xyz.clone()
+    calls=[]
+    def emit(self,bank,**kwargs):
+        calls.append(bank.xyz.clone())
+        torch.testing.assert_close(bank.xyz,before)
+        return torch.tensor([[3,4,5]])
+    # Synthetic pointer emission, actual archive transport and numeric replay.
+    monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit)
+    s=apply_material_add_faces_v1(s,b.pointer,(0,),max_candidate_faces=20,max_steps_per_owner=4,max_faces=20)
+    post=torch.zeros_like(before);post[5,2]=.03
+    x=before+post
+    t.update(reference_bank_xyz=x,reference_bank_features=s.bank.features,
+        record_features=s.bank.record_features,record_offsets=s.bank.offsets,vertex_lineage=s.vertex_lineage,
+        face_lineage=s.face_lineage,original_corner_ids=s.original_corner_ids,faces=s.retained_faces,
+        reference_xyz=x.float()[None],bind_xyz=x.float(),reference_replay_xyz=x.float(),
+        observation_xyz=x.float()+torch.tensor([.25,0.,0.]),skin=torch.ones(1,6,1),
+        mira_context=s.bank.features[None],mira_normals=torch.zeros(1,6,3),
+        opened_count_logits=count,opened_xyz=xyz,opened_features=opened.features,
+        opened_record_features=opened.record_features,post_add_delta=post)
+    r.update(search_budget=dict(depth=2,max_add_group_records=3,continue_after_add=True),
+        realization_count=3,decision_trace=[dict(depth=0,choices=[{"kind":"KEEP"},add],logits=[0.,1.],selected_index=1),
+            dict(depth=1,choices=[{"kind":"KEEP"},edit],logits=[0.,1.],selected_index=1)],
+        actions=[add,edit],plan=asdict(plan),stop_reason="DEPTH_LIMIT",max_delta=.1,
+        post_add_delta_sha256=tensor_pin_v1(post))
+    assert replay(t,r,b,bu,c)["topology_transaction_replayed"]
+    assert len(calls)==2
+    wrong=post.clone();wrong[4,0]=.01
+    with pytest.raises(ValueError,match="POST_ADD_DELTA_SUPPORT_HOLD"):
+        replay(dict(t,post_add_delta=wrong),dict(r,post_add_delta_sha256=tensor_pin_v1(wrong)),b,bu,c)

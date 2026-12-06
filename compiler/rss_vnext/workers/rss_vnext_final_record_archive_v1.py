@@ -53,8 +53,13 @@ APPEARANCE_FIELDS = frozenset(("appearance_vertex_logits","appearance_lattice_lo
 CONTROL_FIELDS=frozenset(("control_event_indices","control_parent_indices","bind_control_xyz",
     "reference_control_xyz","reference_control_rotation"))
 
+POST_ADD_FIELDS=frozenset(("post_add_delta",))
+
+
 def _field_domain(keys):
-    return set(keys) in (FIELDS,FIELDS|APPEARANCE_FIELDS,FIELDS|CONTROL_FIELDS,
+    keys=set(keys)
+    if POST_ADD_FIELDS<=keys:keys-=POST_ADD_FIELDS
+    return keys in (FIELDS,FIELDS|APPEARANCE_FIELDS,FIELDS|CONTROL_FIELDS,
                          FIELDS|APPEARANCE_FIELDS|CONTROL_FIELDS)
 
 DTYPES = {str(t):t for t in (torch.float16,torch.bfloat16,torch.float32,torch.float64,torch.long,torch.bool)}
@@ -179,6 +184,9 @@ def _trace(receipt,budget):
             or not 1<=receipt["realization_count"]<=budget.max_trace_nodes):
         raise ValueError("FINAL_RECORD_TRACE_BUDGET")
     chosen=[]; stopped=False; realized=1
+    continuation=receipt["search_budget"].get("continue_after_add",False)
+    if type(continuation) is not bool:
+        raise ValueError("FINAL_RECORD_TRACE_ACTION_DOMAIN")
     for depth,row in enumerate(trace):
         c,l,i=row["choices"],row["logits"],row["selected_index"]
         if (stopped or row["depth"]!=depth or not 1<=len(c)<=budget.max_trace_nodes
@@ -191,29 +199,37 @@ def _trace(receipt,budget):
             raise ValueError('FINAL_RECORD_TRACE_REALIZATION_DRIFT')
         if i==0: stopped=True
         else:
-            chosen.append(c[i]); stopped=c[i]["kind"]=="ADD"
+            chosen.append(c[i]); stopped=c[i]["kind"]=="ADD" and not continuation
     # Normalize tuple/list JSON representation when crossing archive boundary.
     if digest_json(chosen)!=digest_json(actions):
         raise ValueError("FINAL_RECORD_TRACE_ACTION_DRIFT")
     expected_stop=("KEEP" if trace[-1]["selected_index"]==0 else
-                   "ADD_TERMINAL" if chosen[-1]["kind"]=="ADD" else "DEPTH_LIMIT")
+                   "ADD_TERMINAL" if chosen[-1]["kind"]=="ADD" and not continuation else "DEPTH_LIMIT")
     if (receipt["stop_reason"]!=expected_stop
             or len(trace)>receipt["search_budget"]["depth"]
             or (expected_stop=="DEPTH_LIMIT" and len(trace)!=receipt["search_budget"]["depth"])):
         raise ValueError("FINAL_RECORD_TRACE_STOP_DRIFT")
-    splits=[]; deletes=[]; adds=[]; added_faces=()
+    splits=[]; deletes=[]; adds=[]; added_faces=();post_edits=[]
     for a in actions:
         p=_plan(a["plan"]);kind=a["kind"]
         flags=(bool(p.splits),bool(p.delete_faces),bool(p.add_records),bool(a["edit_vertices"]))
         if kind not in ("SPLIT","DELETE","ADD","EDIT") or flags!=tuple(kind==k for k in ("SPLIT","DELETE","ADD","EDIT")):
             raise ValueError("FINAL_RECORD_TRACE_ACTION_DOMAIN")
+        if adds:
+            if not continuation or kind!="EDIT":
+                raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ACTION_DOMAIN")
+            ids=a["edit_vertices"]
+            if (not isinstance(ids,(tuple,list)) or not ids
+                    or any(type(i) is not int or i<0 for i in ids) or len(set(ids))!=len(ids)):
+                raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
+            post_edits.extend(ids)
         splits.extend(p.splits);deletes.extend(p.delete_faces);adds.extend(p.add_records)
         if kind=="ADD": added_faces=tuple(a["add_faces"])
         elif a["add_faces"]: raise ValueError("FINAL_RECORD_TRACE_ACTION_DOMAIN")
     plan=_plan(receipt["plan"])
     if plan!=MaterialEditPlanV1(tuple(splits),tuple(deletes),tuple(adds)):
         raise ValueError("FINAL_RECORD_TRACE_PLAN_DRIFT")
-    return plan,added_faces
+    return plan,added_faces,tuple(post_edits)
 
 
 @torch.no_grad()
@@ -244,7 +260,11 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
             or receipt["max_faces"]>budget.max_faces or receipt["max_candidate_faces"]>budget.max_candidate_faces
             or receipt["max_steps_per_owner"]>budget.max_steps_per_owner):
         raise ValueError("FINAL_RECORD_PRODUCER_BUDGET_HOLD")
-    plan,selected=_trace(receipt,budget)
+    plan,selected,post_edits=_trace(receipt,budget)
+    if bool(post_edits)!=("post_add_delta" in t) or bool(post_edits)!=("post_add_delta_sha256" in receipt):
+        raise ValueError("FINAL_RECORD_POST_ADD_DELTA_PRESENCE")
+    if post_edits and receipt["post_add_delta_sha256"]!=tensor_pin_v1(t["post_add_delta"]):
+        raise ValueError("FINAL_RECORD_POST_ADD_DELTA_PIN_DRIFT")
     p=receipt["proposal_binding"]
     proposal=MaterialShapeProposalV1(p["source_rgba_sha256"],p["upstream_revision"],
         p["checkpoint_manifest_sha256"],p["preprocessing_sha256"],p["grid_resolution"],
@@ -312,7 +332,23 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         record_capacity=budget.record_capacity,max_vertices=budget.max_vertices,
         max_faces=budget.max_faces,observation_frame=frame,delta_a=delta,**extra)
     tol=budget.numeric_tolerance
-    _require_close(surface.bank.xyz,x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
+    if post_edits:
+        post=t["post_add_delta"];_domain(post,(n,3))
+        if any(i>=n for i in post_edits):
+            raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
+        from collections import Counter
+        counts_per_vertex=Counter(post_edits)
+        allowed=post.new_zeros(n)
+        max_delta=receipt.get("max_delta")
+        if type(max_delta) not in (float,int) or not math.isfinite(max_delta) or max_delta<=0:
+            raise ValueError("FINAL_RECORD_POST_ADD_DELTA_POLICY")
+        for i,count in counts_per_vertex.items():allowed[i]=count*max_delta
+        inactive=allowed==0
+        if bool((post[inactive]!=0).any()) or bool((post.abs()>allowed[:,None]+tol).any()):
+            raise ValueError("FINAL_RECORD_POST_ADD_DELTA_SUPPORT_HOLD")
+        _require_close(surface.bank.xyz+post.to(surface.bank.xyz),x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
+    else:
+        _require_close(surface.bank.xyz,x,tol,"FINAL_RECORD_EDIT_XYZ_DRIFT")
     _exact(surface.vertex_lineage,t["vertex_lineage"],"FINAL_RECORD_VERTEX_LINEAGE_DRIFT")
     _exact(surface.bank.offsets,t["record_offsets"],"FINAL_RECORD_RECORD_OFFSETS_DRIFT")
     _require_close(surface.bank.features,h,tol,"FINAL_RECORD_EDIT_FEATURE_DRIFT")
@@ -320,11 +356,18 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
     if selected:
         # Pointer decision uses exact transported final bank features and
         # original edit owner; no arbitrary added face table accepted.
-        bank=RealizedMaterialRecordsV1(x,h,t["record_features"],t["record_offsets"])
+        # Pointer was evaluated BEFORE post-ADD coordinate edits.
+        pointer_xyz=surface.bank.xyz if post_edits else x
+        bank=RealizedMaterialRecordsV1(pointer_xyz,h,t["record_features"],t["record_offsets"])
         surface=replace(surface,bank=bank)
         surface=apply_material_add_faces_v1(surface,binding.pointer,selected,
             max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"],
             max_faces=receipt["max_faces"])
+    if post_edits:
+        degree=torch.bincount(surface.retained_faces.flatten(),minlength=n)
+        if any(int(degree[i])==0 for i in post_edits):
+            raise ValueError("FINAL_RECORD_TRACE_POST_ADD_ADDRESS")
+        surface=replace(surface,bank=replace(surface.bank,xyz=x))
     for k,a in (("faces",surface.retained_faces),("face_lineage",surface.face_lineage),
                 ("original_corner_ids",surface.original_corner_ids)):
         _exact(a,t[k],"FINAL_RECORD_"+k.upper()+"_DRIFT")
@@ -484,6 +527,8 @@ def encode_final_record_archive_v1(bootstrap_candidate,final,*,binding,budget,ax
         opened_record_features=opened.record_features,
         **{"proposal_"+k:getattr(p,k) for k in PROPOSAL_FIELDS},
         **{"axis_"+k:getattr(m["seq"],k) for k in SEQ_FIELDS})
+    post=final["decision"].selected.post_add_delta
+    if post is not None:t["post_add_delta"]=post
     cr=m.get("control_relation")
     if cr is not None:
         from models.rss_vnext.material_control_relation_v1 import MaterialControlRelationV1

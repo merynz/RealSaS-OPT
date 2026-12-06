@@ -41,6 +41,7 @@ class FinalRecordConsumerV1:
     mira_decoder: object=None
     static_observation_policy: object=None
     reconstruction_checkpoint_sha256: str|None=None
+    slr_partition_policy: object=None
 
     def validate(self):
         if (type(self.binding) is not RecordPointerCheckpointBindingV1
@@ -61,6 +62,11 @@ class FinalRecordConsumerV1:
             if type(self.static_observation_policy) is not SingleObservationStaticPolicyV1:
                 raise ValueError("FINAL_RECORD_STATIC_POLICY_REQUIRED")
             self.static_observation_policy.validate()
+        if self.slr_partition_policy is not None:
+            from models.rss_vnext.material_slr_v1 import MaterialSLRPartitionPolicyV1
+            if type(self.slr_partition_policy) is not MaterialSLRPartitionPolicyV1:
+                raise ValueError("FINAL_RECORD_SLR_POLICY_REQUIRED")
+            self.slr_partition_policy.validate()
 
 
 @dataclass(frozen=True)

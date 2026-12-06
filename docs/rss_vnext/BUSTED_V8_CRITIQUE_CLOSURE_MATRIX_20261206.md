@@ -75,7 +75,7 @@ Status key: **IMPLEMENTED** = concrete addressed engineering defect/scope, fixtu
 | RUN02 | IMPLEMENTED | Anatomical→IRIS grid query and support mask, tested nonidentity frame; source and generated appearance separate. |
 | RUN03 | PARTIAL | Explicit first-delivery meaningful-original-alpha scope; Shape preflight before model execution, Mesh replay. Opaque/full-frame input remains unsupported; yaw-only camera. Wider scope needs independently derived matte policy, never Stage A alpha as source. |
 | RUN04 | PARTIAL | Shared static topology court, stable edit replay, legal subset and retirement. Real source/generation/release survival, candidate sibling legality remain. |
-| RUN05 | PARTIAL | Conservative original RGB projection, disjoint raster reason/face coverage accounting and graphics receipt, UV source/learned masks preserved. Hypothesis not intrinsic albedo. Independent SLR instance removal/replay still open. |
+| RUN05 | PARTIAL | RGB raster coverage and separate UV authorities; optional release-owned predicted SLR partition refines drawable addresses, reversible runtime visibility mask retains canonical mesh. Physical removal, actual native intervention/render proof and independent motion remain open. |
 | RUN06 | PARTIAL | Learned control relation, host offset bind transport, IK rotation/side branches, long pole, declared DOF and measured constraints. Ordered solver not full simultaneous DOF/physics; real sword/wing/cape intervention, motion and XPBD remain. |
 | RUN07 | BLOCKER | Paged UV transport, native runtime fixture and selected model path exist. One exact main/release trace and actual target-scale GPU/CPU/browser residency/latency, real weights and platform parent scheduling remain unqualified. |
 

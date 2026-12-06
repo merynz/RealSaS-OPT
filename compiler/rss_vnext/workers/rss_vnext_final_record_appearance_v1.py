@@ -218,6 +218,8 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
             source_2d_drawable_truth=False,original_source_camera_observed=False))
     compiled=compile_graphics_on_canonical_puppet_v1(mesh=mesh,rig=rig,skin=skin,
         source_graphics_binding_hash=binding,evidence=evidence)
+    from .rss_vnext_instance_graphics_v8 import refine_instance_graphics_v8
+    compiled,instance_report=refine_instance_graphics_v8(compiled,t,policy=getattr(consumer,"slr_partition_policy",None))
     candidates=tuple(sorted(x.fragment_id for x in compiled.fragments))
     views=tuple(GraphicsViewStateV1(i,candidates,(),metadata=dict(
         camera_authority="VIRTUAL_PRODUCT_DIRECTION_NOT_SOURCE_CAMERA",
@@ -243,6 +245,7 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
         candidate_graph_hash=compiled.graph_hash,source_evidence_binding_court_hash=content_sha256(witness),
         original_observation_count=1,appearance_binding=receipt["archive"]["appearance_binding"],
         slr_face_role_and_instance_predictions_carried=True,slr_partition_execution_qualified=False,
+        predicted_instance_graphics=instance_report,
         appearance_frame_policy=APPEARANCE_FRAME_POLICY,
         appearance_vertex_h_supported_count=int(t["appearance_vertex_h_supported"].sum()),
         appearance_lattice_h_supported_count=int(t["appearance_lattice_h_supported"].sum()),

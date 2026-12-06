@@ -112,7 +112,9 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
                   and np.all((ids[q]>=rec["face_start"])&(ids[q]<rec["face_start"]+rec["face_count"])),
                   "APPEARANCE_PRIMITIVE_DRIFT")
             mat={} if mid==-1 else d["materials"][mid]
-            _need(set(mat.get("extensions",{}))<={"KHR_materials_unlit"},"APPEARANCE_MATERIAL_EXTENSION_HOLD")
+            _need(set(mat.get("extensions",{}))<={"KHR_materials_unlit","KHR_materials_clearcoat","KHR_materials_specular"},"APPEARANCE_MATERIAL_EXTENSION_HOLD")
+            # These extensions do not replace the core base-color/opacity parameter.
+            # This is NOT an approximation or approval of their full shader.
             pbr=mat.get("pbrMetallicRoughness",{})
             factor=np.asarray(pbr.get("baseColorFactor",[1.,1.,1.,1.]),np.float64)
             _need(factor.shape==(4,) and np.isfinite(factor).all() and np.all((factor>=0)&(factor<=1)),

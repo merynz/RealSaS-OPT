@@ -298,8 +298,58 @@ def decode_raw_source_rgb_image_plane_candidates_v1(
         or manifest.get("product_revision_minted") is not False
     ):
         raise RuntimeError("SOURCE_RGB_REOPEN_TYPED_OR_AUTHORITY_INVALID")
+    if "raster_coverage" in manifest:
+        if manifest["schema"]!=SINGLE_SCHEMA:raise RuntimeError("SOURCE_RGB_SINGLE_COVERAGE_DOMAIN")
+        _validate_single_rgb_coverage_v1(manifest["raster_coverage"],arrays,manifest)
     return arrays, manifest
 
+
+
+def _single_rgb_coverage_v1(mask,original,owners,stored_faces,face_count):
+    """Disjoint reasons over original raster, not inferred surface coverage."""
+    interior=_interior(mask)
+    opaque=interior&(original[...,3]==255)
+    unique=opaque&(owners>=0)
+    n=int(len(stored_faces))
+    counts=dict(background=int((~mask).sum()),
+        foreground_boundary=int((mask&~interior).sum()),
+        interior_nonopaque=int((interior&~opaque).sum()),
+        interior_overlap=int((opaque&(owners==-2)).sum()),
+        interior_uncovered=int((opaque&(owners==-1)).sum()),
+        unique_not_stored=int(unique.sum())-n,stored_original_rgb=n)
+    if min(counts.values())<0 or sum(counts.values())!=mask.size:
+        raise RuntimeError("SOURCE_RGB_SINGLE_COVERAGE_PARTITION")
+    return dict(schema="RealSaS.SourceRGBRasterCoverage.v1",pixel_counts=counts,
+        raster_pixels=int(mask.size),foreground_pixels=int(mask.sum()),
+        eligible_unique_pixels=int(unique.sum()),stored_face_count=int(len(np.unique(stored_faces))),
+        mesh_face_count=int(face_count),surface_area_coverage_measured=False,
+        surface_ownership_qualified=False,original_rgb_is_not_intrinsic_albedo=True)
+
+
+def _validate_single_rgb_coverage_v1(coverage,arrays,manifest):
+    keys={"background","foreground_boundary","interior_nonopaque","interior_overlap",
+        "interior_uncovered","unique_not_stored","stored_original_rgb"}
+    if not isinstance(coverage,dict):raise RuntimeError("SOURCE_RGB_SINGLE_COVERAGE_DOMAIN")
+    counts=coverage.get("pixel_counts")
+    view=manifest["view_summaries"][0]
+    if (coverage.get("schema")!="RealSaS.SourceRGBRasterCoverage.v1"
+            or not isinstance(counts,dict) or set(counts)!=keys
+            or any(type(x) is not int or x<0 for x in counts.values())
+            or coverage.get("raster_pixels")!=view["raster_width"]*view["raster_height"]
+            or sum(counts.values())!=coverage["raster_pixels"]
+            or coverage.get("foreground_pixels")!=coverage["raster_pixels"]-counts["background"]
+            or coverage.get("eligible_unique_pixels")!=counts["unique_not_stored"]+counts["stored_original_rgb"]
+            or counts["stored_original_rgb"]!=manifest["sample_count"]
+            or coverage.get("eligible_unique_pixels")!=view["fitted_unique_face_pixel_count"]
+            or counts["interior_overlap"]!=view["fitted_overlap_ambiguous_pixel_count"]
+            or counts["interior_uncovered"]!=view["fitted_uncovered_pixel_count"]
+            or sum(counts[k] for k in ("interior_overlap","interior_uncovered","unique_not_stored","stored_original_rgb"))!=view["alpha_interior_opaque_pixel_count"]
+            or coverage.get("mesh_face_count")!=manifest["mesh_face_count"]
+            or coverage.get("stored_face_count")!=len(np.unique(arrays["face_index_i32"]))
+            or coverage.get("surface_area_coverage_measured") is not False
+            or coverage.get("surface_ownership_qualified") is not False
+            or coverage.get("original_rgb_is_not_intrinsic_albedo") is not True):
+        raise RuntimeError("SOURCE_RGB_SINGLE_COVERAGE_DOMAIN")
 
 
 def build_single_observation_rgb_candidates_v1(*,source,mesh,observation_xyz,faces,policy):
@@ -362,7 +412,8 @@ def build_single_observation_rgb_candidates_v1(*,source,mesh,observation_xyz,fac
         unobserved_hidden_surfaces_color_unqualified=True,source_rgb_surface_ownership_qualified=False,
         source_camera_observed=False,source_depth_observed=False,
         pose_conditioned_source_visibility_qualified=False,native_source_rgb_render_parity_qualified=False,
-        product_revision_minted=False,sample_count=count,max_samples_per_original_view=MAX_PER_VIEW)
+        product_revision_minted=False,sample_count=count,max_samples_per_original_view=MAX_PER_VIEW,
+        raster_coverage=_single_rgb_coverage_v1(mask,original,owners,owners[yy,xx],len(f)))
     arrays=dict(manifest_utf8=np.frombuffer(json.dumps(manifest,sort_keys=True,separators=(",",":"),
         allow_nan=False).encode(),dtype=np.uint8).copy(),view_index_u8=np.zeros(count,dtype=np.uint8),
         pixel_xy_u16=np.column_stack((xx,yy)).astype(np.uint16),face_index_i32=owners[yy,xx].astype(np.int32),

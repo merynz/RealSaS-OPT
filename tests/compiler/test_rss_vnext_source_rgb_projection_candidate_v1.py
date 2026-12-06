@@ -123,9 +123,31 @@ def test_single_observation_projection_and_uv_do_not_fabricate_second_view():
     assert manifest["original_observation_count"]==1
     arrays,_=decode_raw_source_rgb_image_plane_candidates_v1(raw)
     assert manifest["sample_count"]>0 and set(arrays["view_index_u8"])=={0}
+    assert manifest["raster_coverage"]["pixel_counts"]["stored_original_rgb"]==manifest["sample_count"]
+    assert manifest["raster_coverage"]["stored_face_count"]==len(np.unique(arrays["face_index_i32"]))
+    import json
+    from compiler.rss_vnext.workers.rss_vnext_source_rgb_projection_candidate_v1 import _encode_npz_deterministic
+    manifest["raster_coverage"]["pixel_counts"]["stored_original_rgb"]+=1
+    arrays["manifest_utf8"]=np.frombuffer(json.dumps(manifest).encode(),dtype=np.uint8).copy()
+    with pytest.raises(RuntimeError,match="SINGLE_COVERAGE_DOMAIN"):
+        decode_raw_source_rgb_image_plane_candidates_v1(_encode_npz_deterministic(arrays))
     atlas,meta=compile_rss_vnext_uv_texture_atlas_v1(mesh=mesh,source_rgb_candidates=raw)
     reopened,_=reopen_rss_vnext_uv_texture_atlas_v1(atlas)
     assert meta["source_view_count"]==1 and meta["source_view_color_texel_counts"][1]==0
     assert not reopened["texture_source_sample_mask_u8"][1].any()
     assert not reopened["texture_rgba_u8"][1].any()
     assert meta["source_3d_surface_ownership_verified"] is False
+
+
+def test_single_rgb_coverage_disjoint_and_does_not_claim_surface_area():
+    from compiler.rss_vnext.workers.rss_vnext_source_rgb_projection_candidate_v1 import _single_rgb_coverage_v1
+    mask=np.zeros((7,7),dtype=bool);mask[1:6,1:6]=True
+    original=np.zeros((7,7,4),dtype=np.uint8);original[mask,3]=255
+    original[2,2,3]=128
+    owners=np.full((7,7),-1,dtype=np.int32)
+    owners[3,3]=-2;owners[3,4]=0;owners[4,3]=1
+    r=_single_rgb_coverage_v1(mask,original,owners,np.array([0],dtype=np.int32),2)
+    assert r["pixel_counts"]==dict(background=24,foreground_boundary=16,interior_nonopaque=1,
+        interior_overlap=1,interior_uncovered=5,unique_not_stored=1,stored_original_rgb=1)
+    assert r["stored_face_count"]==1 and not r["surface_area_coverage_measured"]
+    assert not r["surface_ownership_qualified"]

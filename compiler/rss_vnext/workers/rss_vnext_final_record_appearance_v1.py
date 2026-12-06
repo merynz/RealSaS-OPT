@@ -246,6 +246,8 @@ def compile_final_record_graphics_v1(request,*,mesh,rig,skin,read_object,consume
         appearance_frame_policy=APPEARANCE_FRAME_POLICY,
         appearance_vertex_h_supported_count=int(t["appearance_vertex_h_supported"].sum()),
         appearance_lattice_h_supported_count=int(t["appearance_lattice_h_supported"].sum()),
+        source_rgb_raster_coverage=source_manifest["raster_coverage"],
+        source_rgb_is_hypothesis_addressed_not_intrinsic_albedo=True,
         graphics_source_observation_qualified=False,source_hidden_surface_qualified=False,
         pose_conditioned_visibility_qualified=False,virtual_runtime_view_count=8,
         virtual_runtime_views_are_original_observations=False,attachment_socket_authority=False,

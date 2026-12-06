@@ -228,3 +228,6 @@ Opt-in canonical bootstrap recovery only for empty/degenerate/static-ineligible 
 
 ### RUN03 explicit first-delivery alpha scope
 Shape preflights exact original bytes with the same static policy before model forward, emits HOLD/no artifact for no alpha or empty/full-frame matte; successful preflight pinned and Mesh owner rechecks. Letterbox transparency is not foreground evidence. No matte estimator or opaque product path introduced; orthographic yaw hypotheses remain limited. Explicit first-delivery scope decision. CI pending.
+
+### RUN05 original RGB raster accounting
+Source candidate manifest now records disjoint raster reasons (background, boundary, nonopaque interior, overlapping/uncovered, eligible but not stored, stored original RGB), distinct face coverage count; reopen validates accounting and authority fields; Graphics receipt carries coverage. Face count is not surface area or texture truth; source color remains fitted hypothesis, not intrinsic albedo. Instance edit execution still unqualified. CI pending.

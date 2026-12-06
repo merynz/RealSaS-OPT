@@ -2,9 +2,9 @@
 
 All three consumers reopen the SAME Attempt release and immutable source.
 No new model inference, topology/weight transfer, control or constraint synthesis.
-Reference AXIS world-space controls need an explicit transport policy;
-only a common declared target action is supported here. Control-host anchors
-without a defined orientation transport fail closed.
+Reference AXIS controls use the existing learned control-event bind relation.
+Target joints are affected joints, not coordinate hosts. Identity-oriented
+Compiler rest frames preserve control-local anchor offsets.
 """
 from dataclasses import replace
 import torch
@@ -60,9 +60,12 @@ def _transport_bind_program(program,t,*,tol):
     """Replace only coordinate fields with the verified learned bind relation.
 
     AXIS/CanonicalRig bases are ROWS of axes; the model relation uses columns.
-    Joint-host anchor offsets already use host-local units and remain exact.
-    A target relation is not a general attachment ownership proof: a control
-    with no declared target or inconsistent target actions is withheld.
+    AXIS anchor vectors are expressed in the physical host-local basis.
+    Canonical socket runtime consumes bind-world offsets, so joint-host
+    vectors must be rotated once by the bind basis (columns).
+    Control coordinates come from the separately transported learned relation.
+    Targets and parent controls retain their original program semantics.
+    No source contact/attachment authority is inferred.
     """
     bj=t["bind_joint_xyz"].double();bb=t["bind_joint_basis"].double()
     rj=t["reference_joint_xyz"].double();rb=t["reference_basis"].double()
@@ -80,27 +83,63 @@ def _transport_bind_program(program,t,*,tol):
         frames.append(replace(f,basis=tuple(_tuple(row) for row in bb[i].T),
             metadata={**f.metadata,"coordinate_space":"LEARNED_BIND_FRAME"}))
     controls=[]
-    # Reference -> bind rigid actions. No nearest joint, no target averaging.
-    rot=bb@rb.transpose(-1,-2)
-    trans=bj-(rot@rj[...,None]).squeeze(-1)
-    for c in program.controls:
-        targets=[ids[x] for x in c.target_proposal_joint_ids]
-        if not targets:
-            raise QualificationError("FINAL_RECORD_CONTROL_BIND_HOST_UNKNOWN")
-        i=targets[0]
-        if any(not torch.allclose(rot[k],rot[i],rtol=0,atol=tol) or
-               not torch.allclose(trans[k],trans[i],rtol=0,atol=tol) for k in targets):
-            raise QualificationError("FINAL_RECORD_CONTROL_BIND_ACTION_AMBIGUOUS")
-        point=rot[i]@torch.tensor(c.rest_P,dtype=torch.double)+trans[i]
-        controls.append(replace(c,rest_P=_tuple(point),metadata={**c.metadata,
-            "bind_transport":"COMMON_DECLARED_TARGET_RIGID_ACTION_NOT_HOST_TRUTH"}))
-    if any(a.parent_proposal_control_id is not None for a in program.attachment_anchors):
-        raise QualificationError("FINAL_RECORD_CONTROL_HOST_ANCHOR_BIND_FRAME_UNKNOWN")
+    # Archive replay has already bound these rows to actual CONTROL events.
+    # Direct callers still validate coordinates, proper rotations and parents.
+    if program.controls:
+        from .rss_vnext_final_record_archive_v1 import CONTROL_FIELDS,_proper
+        if not CONTROL_FIELDS<=set(t):
+            raise QualificationError("FINAL_RECORD_CONTROL_RELATION_REQUIRED")
+        cb=t["bind_control_xyz"].double();cr=t["reference_control_xyz"].double()
+        rr=t["reference_control_rotation"].double()
+        nc=len(program.controls)
+        if (cb.shape!=(nc,3) or cr.shape!=(nc,3) or rr.shape!=(nc,3,3)
+                or not bool(torch.isfinite(cb).all() and torch.isfinite(cr).all())):
+            raise QualificationError("FINAL_RECORD_CONTROL_RELATION_DOMAIN")
+        _proper(rr,tol)
+        ci={c.proposal_control_id:i for i,c in enumerate(program.controls)}
+        parent=tuple(-1 if c.parent_proposal_control_id is None else ci[c.parent_proposal_control_id]
+                     for c in program.controls)
+        if tuple(t["control_parent_indices"].tolist())!=parent:
+            raise QualificationError("FINAL_RECORD_CONTROL_PARENT_DRIFT")
+        for i,c in enumerate(program.controls):
+            _require_close(torch.tensor(c.rest_P,dtype=torch.double),cr[i],tol,
+                "FINAL_RECORD_CONTROL_REFERENCE_DRIFT")
+            controls.append(replace(c,rest_P=_tuple(cb[i]),metadata={**c.metadata,
+                "bind_transport":"LEARNED_CONTROL_EVENT_RELATION_V1",
+                "reference_rotation_columns":rr[i].tolist(),
+                "reference_control_xyz":cr[i].tolist(),
+                "control_rest_basis":"IDENTITY",
+                "attachment_host_truth_qualified":False}))
+    # Runtime uses the same relative rotation and rest-world offset as LBS.
+    # Do not reparent an anchor, infer contact, or apply the reference basis
+    # twice. The original host-local vector remains available as evidence.
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import transport_reference_host_local_anchor_v1
+    anchors=[]
+    for anchor in program.attachment_anchors:
+        jid=anchor.parent_proposal_joint_id;cid=anchor.parent_proposal_control_id
+        if (jid is None)==(cid is None):
+            raise QualificationError("FINAL_RECORD_ANCHOR_HOST_DOMAIN")
+        if jid is not None:
+            if jid not in ids:raise QualificationError("FINAL_RECORD_ANCHOR_JOINT_ADDRESS")
+            i=ids[jid]
+            replay=transport_reference_host_local_anchor_v1(bind_origin=bj[i],bind_basis=bb[i],
+                reference_origin=rj[i],reference_basis=rb[i],host_local_P=anchor.local_P)
+            anchors.append(replace(anchor,local_P=_tuple(replay["bind_rest_world_offset"]),metadata={
+                **anchor.metadata,"host_local_P":list(anchor.local_P),
+                "offset_coordinate_space":"BIND_REST_WORLD_OFFSET",
+                "reference_world_P":replay["reference_world_point"].tolist(),
+                "attachment_host_truth_qualified":False}))
+        else:
+            if not program.controls or cid not in ci:
+                raise QualificationError("FINAL_RECORD_ANCHOR_CONTROL_ADDRESS")
+            # Control rest basis is identity by ABI. Its vector is already
+            # the correct rest-world offset; preserve the exact old row.
+            anchors.append(anchor)
     return seal_rig_program_proposal_v1(replace(program,joints=tuple(joints),local_frames=tuple(frames),
-        controls=tuple(controls),metadata={**program.metadata,
+        controls=tuple(controls),attachment_anchors=tuple(anchors),metadata={**program.metadata,
             "coordinate_space":"ANATOMICAL_BIND_V1",
             "reference_program_sha256":program.proposal_lineage_hash,
-            "bind_transport_policy":"EXACT_LEARNED_BIND_PIVOTS_FRAMES_COMMON_TARGET_CONTROL_V1",
+            "bind_transport_policy":"EXACT_LEARNED_BIND_PIVOTS_FRAMES_CONTROL_EVENT_RELATION_V3",
             "attachment_host_truth_qualified":False}))
 
 
@@ -117,6 +156,14 @@ def lower_final_bind_rig_v1(mesh,t,receipt,consumer):
     grid=receipt["archive"]["axis_grid"]
     adapter=CanonicalGridAdapterV1(t["axis_grid_center"],grid["radius_inf"],grid["fill"])
     events=_events(seq)
+    graph=None
+    if getattr(consumer.axis_config,"allow_deform_forest",False):
+        from dataclasses import asdict
+        from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import validate_native_v8_deform_graph_v1
+        cfg=consumer.mira_decoder.cfg
+        if cfg.axis_config()!=consumer.axis_config:
+            raise QualificationError("FINAL_RECORD_FOREST_CONFIG_DRIFT")
+        graph=validate_native_v8_deform_graph_v1(tuple(asdict(e) for e in events),model_config=cfg)
     p,codes=decode_axis_v6_events(events,config=consumer.axis_config,
         normalization_center=tuple(adapter.center.tolist()),normalization_scale=1./adapter.factor,
         canonical_adapter=adapter,mesh_lineage_hash=mesh.mesh_lineage_hash,
@@ -136,6 +183,17 @@ def lower_final_bind_rig_v1(mesh,t,receipt,consumer):
     validate_skin_code_proposal_v1(codes,expected_proposal_joint_ids=tuple(j.proposal_joint_id for j in p.joints),
         expected_rig_program_proposal_hash=p.proposal_lineage_hash)
     rig=mint_canonical_rig_v2(mesh,qualified_program=qualified)
+    if graph is not None:
+        # Check actual minted canonical parents, root set and skin-code row
+        # identity against the persisted causal graph; no sorted-root guess.
+        order={v.canonical_joint_id:i for i,v in enumerate(rig.joints)}
+        parents=tuple(-1 if v.parent_canonical_joint_id is None else order[v.parent_canonical_joint_id]
+            for v in rig.joints)
+        root_ids=tuple(sorted(rig.joints[i].canonical_joint_id for i in graph["root_indices"]))
+        if (parents!=graph["parents"] or rig.deform_root_joint_ids!=root_ids
+                or tuple(v.source_proposal_joint_id for v in rig.joints)
+                    !=tuple(row.proposal_joint_id for row in codes.rows)):
+            raise QualificationError("FINAL_RECORD_FOREST_LOWERING_ADDRESS_DRIFT")
     return rig,codes,qualified,reference_hash
 
 

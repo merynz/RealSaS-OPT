@@ -27,6 +27,14 @@ class ObservationAnatomicalFrameV1:
     def points(self, grid_xyz):
         return grid_xyz.double()*self.scale()+self.center.double()
 
+    def grid_points(self, anatomical_xyz):
+        """Inverse of points(), retaining FP64 address arithmetic."""
+        if (anatomical_xyz.shape[-1:]!=(3,) or not anatomical_xyz.is_floating_point()
+                or anatomical_xyz.device!=self.center.device
+                or not bool(torch.isfinite(anatomical_xyz).all())):
+            raise ValueError("OBSERVATION_ANATOMICAL_QUERY_DOMAIN")
+        return (anatomical_xyz.double()-self.center.double())/self.scale()
+
     def plane_tokens(self, tokens):
         # Existing plane addresses are TESSA half-grid UV plus XY/XZ/YZ.
         # Transform only the represented axes; never fabricate a third one.
@@ -65,7 +73,8 @@ class ObservationAnatomicalFrameHeadV1(nn.Module):
 
     def forward(self,base):
         q=self.query[None]
-        y=self.head((q+self.read(q,base,base,need_weights=False)[0]).mean(1))[0].float()
+        from .material_component_bank_v1 import axis_full_bank_attention_v1
+        y=self.head((q+axis_full_bank_attention_v1(self.read,q,base)).mean(1))[0].float()
         frame=ObservationAnatomicalFrameV1(y[:3],y[3])
         frame.scale()
         return frame,self.frame_token(y.to(self.frame_token.weight))[None,None]

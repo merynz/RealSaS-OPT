@@ -8,6 +8,7 @@ This is an executable model-stage API, not a production release/admission.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass,replace
+import math
 import torch
 from torch import Tensor
 import torch.nn.functional as F
@@ -46,6 +47,10 @@ def _record_trial_binding_v1(model):
               "material_slr_policy":getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION"),
               "material_control_relation_policy":"LEARNED_CONTROL_BIND_DELTA_REFERENCE_RELATIVE_ROTATION_V1"}
              if policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else {})
+    if binding and getattr(getattr(model,"humanoid_auxiliary_joint_owner",None),"function_head",None) is not None:
+        from .humanoid_auxiliary_joint_owner_v1 import JOINT_FUNCTION_SCHEMA_V1
+        binding.update(native_joint_function_policy=JOINT_FUNCTION_SCHEMA_V1,
+                       native_morphology_taxonomy_sha256=model.cfg.humanoid_auxiliary_taxonomy_sha256)
     return dict(**binding,material_record_policy=("RECIPROCAL_CANONICAL_NATIVE_V8"
         if binding else "RECIPROCAL_NATIVE_RECORD_TRIAL_V7_EDIT_POLICY"),
         record_cell_origin=list(policy.cell_origin),record_cell_spacing=policy.cell_spacing,
@@ -172,7 +177,7 @@ def _material_role_alignment_loss(model,alignment,sequence,pivots):
     jp=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
     role=sequence.pointer_b[0,jp]
     source_body_path_mask_v2(joint_parents=sequence.pointer_a[0,jp],
-        joint_roles=role,role_parents=alignment.parents)
+        joint_roles=role,role_parents=alignment.parents,allow_forest=model.axis.config.allow_deform_forest)
     known=role>=0
     if not bool(known.any()):
         raise ValueError("MATERIAL_REVIEWED_BODY_ROLES_EMPTY")
@@ -234,7 +239,6 @@ def _material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
         or row.get("body_roles_qualified") is not True
         or row.get("mechanical_part_graph_qualified") is not True
         or row.get("structural_chains_qualified") is not True
-        or teacher.native_humanoid_labels is None or teacher.native_humanoid_mask is None
         or not model.cfg.humanoid_body_template_parents
         or model.humanoid_auxiliary_joint_owner is None):
         raise ValueError("MATERIAL_AUXILIARY_SOURCE_GRAPH_REQUIRED")
@@ -258,7 +262,8 @@ def _material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
         raise ValueError("MATERIAL_AUXILIARY_SOURCE_RECEIPT_DRIFT")
     jp=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
     body=source_body_path_mask_v2(joint_parents=sequence.pointer_a[0,jp],
-        joint_roles=sequence.pointer_b[0,jp],role_parents=model.cfg.humanoid_body_template_parents)[None]
+        joint_roles=sequence.pointer_b[0,jp],role_parents=model.cfg.humanoid_body_template_parents,
+        allow_forest=model.axis.config.allow_deform_forest)[None]
     if (not bool(body.any()) or mask.dtype!=torch.bool or mask.shape!=body.shape
         or mask.device!=body.device or bool((mask & body).any())):
         raise ValueError("MATERIAL_AUXILIARY_BODY_PATH_CONFLICT")
@@ -366,7 +371,8 @@ def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapte
         raise ValueError("MATERIAL_PREDICTED_PIVOT_NONFINITE")
     hard,parents=axis_joint_geometry_v1(
         coord_indices=logits.argmax(-1),parents=sequence.pointer_a[0,positions],
-        coord_min=config.coord_min,coord_max=config.coord_max,coord_bins=config.coord_bins)
+        coord_min=config.coord_min,coord_max=config.coord_max,coord_bins=config.coord_bins,
+        allow_forest=getattr(config,"allow_deform_forest",False))
     grid=config.coord_min+torch.arange(config.coord_bins,device=logits.device,
         dtype=torch.float32)/(config.coord_bins-1)*(config.coord_max-config.coord_min)
     soft=(logits.softmax(-1)*grid).sum(-1)
@@ -402,11 +408,18 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
         raise ValueError("MATERIAL_NATIVE_CAUSAL_JOINT_ADDRESS")
     joints=control["hidden"][:,joint_pos-1]
     gt=teacher.native_skin.detach()
+    # Admission must precede pair allocation in the native FSQ path too.
+    from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    if mira.hierarchical_skin is not None:
+        qualify_humanoid_skin_capacity_v1(vertex_count=gt.shape[0],joint_count=gt.shape[1])
     # Preserve ALL native influences, or HOLD before an unsupported fit.
-    k=int((gt>0).sum(-1).max())
+    # Source selection is detached, but even its mask can be large.
+    chunk=max(1,min(1024,(1<<20)//gt.shape[1]))
+    k=max(int((row>0).sum(-1).max()) for row in gt.split(chunk))
     if not 1<=k<=12:
         raise ValueError("MATERIAL_NATIVE_FSQ_INFLUENCE_CAPACITY_HOLD")
-    values,indices=torch.topk(gt,k,dim=-1)
+    rows=[torch.topk(row,k,dim=-1) for row in gt.split(chunk)]
+    values=torch.cat([row.values for row in rows]);indices=torch.cat([row.indices for row in rows])
     mass=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)
     features=torch.cat((context,xyz),dim=-1)
     code_ids,codes,quant=sparse_source_ste_fsq_tokens_v1(
@@ -426,6 +439,33 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
                                straight_through=model.mira.training and torch.is_grad_enabled())
     return dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
                 joints=joints,context=context,normals=normal,groups=groups)
+
+
+def native_material_skin_loss_v1(dense,skin,target,area,*,max_pairs=1<<20):
+    """Exact native area-weighted KL + hard STE L1; block-local FP32 scratch.
+
+    Dense continuous and hard output ABIs remain unchanged. Target and
+    quadrature are loss-only; no per-chunk renormalization or pruning.
+    """
+    from torch.utils.checkpoint import checkpoint
+    if (dense.ndim!=2 or skin.shape!=dense.shape or target.shape!=dense.shape
+            or not dense.numel() or area.shape!=(len(dense),)
+            or type(max_pairs) is not int or max_pairs<dense.shape[1]
+            or any(x.device!=dense.device or not x.is_floating_point()
+                for x in (dense,skin,target,area))):
+        raise ValueError("MATERIAL_NATIVE_SKIN_LOSS_DOMAIN")
+    chunk=max(1,min(1024,max_pairs//dense.shape[1]))
+    def block(p,h,t,m):
+        with torch.autocast(device_type=p.device.type,enabled=False):
+            p,h,t,m=p.float(),h.float(),t.float(),m.float()
+            kl=(t*(t.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)
+            return (m*(kl+(h-t).abs().sum(-1))).sum()
+    total=dense.new_zeros((),dtype=torch.float32)
+    for args in zip(dense.split(chunk),skin.split(chunk),target.detach().split(chunk),area.detach().split(chunk)):
+        total=total+(checkpoint(block,*args,use_reentrant=False)
+            if torch.is_grad_enabled() and (dense.requires_grad or skin.requires_grad) and len(dense)>chunk
+            else block(*args))
+    return total
 
 
 def _material_influence_loss(w,pred,target):
@@ -470,6 +510,8 @@ class NativeMaterialWeightsV1:
     body_alignment:float=1.
     aux_joint_owner:float=1.
     aux_part_category:float=1.
+    joint_function:float=1.
+    joint_morphology:float=1.
     component_part_attention:float=1.
     part_surface_support:float=1.
     incidence_relation:float=1.
@@ -514,7 +556,10 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         weights=NativeMaterialWeightsV1(),seed:int=0,negative_budget:int=262144,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
-        indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None):
+        indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None,
+        joint_function_targets=None,joint_morphology_targets=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     weights.validate()
     if (not model.tessa.material_domain.training or model.tessa.material_domain.flow.training
         or not model.mira.codec.training):
@@ -644,6 +689,26 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     if auxiliary_joint_owner_fields is not None:
         terms.update(_material_auxiliary_losses(model,teacher,source_sequence,manifest,registry,row,
             semantic_context,control,auxiliary_joint_owner_fields))
+    if joint_function_targets is not None:
+        from .humanoid_auxiliary_joint_owner_v1 import NativeJointFunctionTargetsV1,masked_joint_function_loss_v1
+        head=model.humanoid_auxiliary_joint_owner
+        if (canonical is None or head is None or head.function_head is None
+            or type(joint_function_targets) is not NativeJointFunctionTargetsV1):
+            raise ValueError("MATERIAL_JOINT_FUNCTION_POLICY_HOLD")
+        joint_function_targets.admit(teacher,source_sequence,manifest=manifest,registry=registry)
+        pred=_material_auxiliary_ownership(model,control,sequence,semantic_context)
+        terms["joint_function"]=masked_joint_function_loss_v1(
+            pred.function_logits,joint_function_targets.present,joint_function_targets.known)
+    if joint_morphology_targets is not None:
+        from .native_semantic_standardization_v8 import NativeJointMorphologyTargetsV8,masked_joint_morphology_loss_v8
+        head=model.humanoid_auxiliary_joint_owner
+        if (canonical is None or head is None or head.function_head is None
+                or type(joint_morphology_targets) is not NativeJointMorphologyTargetsV8):
+            raise ValueError("MATERIAL_JOINT_MORPHOLOGY_POLICY_HOLD")
+        joint_morphology_targets.admit(teacher,source_sequence,manifest=manifest,registry=registry)
+        pred=_material_auxiliary_ownership(model,control,sequence,semantic_context)
+        terms["joint_morphology"]=masked_joint_morphology_loss_v8(
+            pred.morphology_logits,joint_morphology_targets)
     # Native adjacency is teacher-forced in codec reconstruction, not a
     # separate candidate mesh mapped back to source. Hard assembly is tested
     # separately; never report teacher-forced skin as generated topology.
@@ -668,8 +733,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         if part_loss is not None:
             terms["part_surface_support"]=part_loss
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
-    kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
-    skin_loss=(area*(kl+(skin[0].float()-gt).abs().sum(-1))).sum()
+    skin_loss=native_material_skin_loss_v1(dense[0],skin[0],gt,area)
     influence=_material_influence_loss(w,dense[0],gt)
     bind_relation=None
     if canonical is not None:
@@ -743,7 +807,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                     if codec.record_codec is not None else "NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH"))
 
 
-def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False):
+def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False,native_target_only=False):
     """Exact frozen target encoder, decoder and carrier weights for Stage II.
 
     Flow weights are excluded. For production launcher cache the digest only
@@ -751,7 +815,7 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     """
     from .training_engine import source_surface_tensor_sha256,content_fields_sha256
     names=("tessa.material_domain.","axis.","mira.","iris.",
-           "surface_mechanics_context.","presentation_role_head.","semantic.",
+           "surface_mechanics_context.","render_membership_head.","presentation_role_head.","semantic.",
            "affordance.","vision.","early_semantics.","normal_condition_proj.",
            "humanoid_semantic_auxiliary.","humanoid_body_aligner.",
            "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.")
@@ -763,6 +827,12 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     excluded=("tessa.material_domain.flow.",)
     if model.cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
         excluded+=OBSERVATION_POSE_OWNERS+EDIT_OWNERS
+    if native_target_only:
+        if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+            raise ValueError("MATERIAL_NATIVE_TARGET_DIGEST_V8_REQUIRED")
+        # Only IRIS is mutable in the live-H candidate profile. Other
+        # semantic/graphics/native weights retain their existing pins.
+        excluded+=("iris.",)
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith(excluded)
@@ -770,8 +840,17 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     })
 
 
+NATIVE_ONLY_STATIONARY_SCHEMA_V8="RSSvNext.NativeCanonicalRecordStationaryFSQ.v6"
+
+
 def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=None,
-                                  canonical_axis=None,registry=None):
+                                  canonical_axis=None,registry=None,native_target_only=None):
+    if native_target_only is None:
+        row=registry.get(teacher.source_qualification_key+":material_stationary_fsq",{}) if isinstance(registry,Mapping) else {}
+        native_target_only=isinstance(row,Mapping) and row.get("schema")==NATIVE_ONLY_STATIONARY_SCHEMA_V8
+    if type(native_target_only) is not bool or (native_target_only and (
+            canonical is None or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+        raise ValueError("MATERIAL_NATIVE_TARGET_STATIONARY_DOMAIN")
     record_binding=_record_trial_binding_v1(model)
     canonical_binding={}
     if record_binding.get("material_coordinate_space")=="ANATOMICAL_REFERENCE_V1":
@@ -793,7 +872,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
                 sequence,model.axis.config,canonical,w,skin,manifest=manifest,
                 source_key=teacher.source_qualification_key)),
             derived_axis_sequence_sha256=axis_teacher_sequence_sha256_v6(derived),
-            canonical_bind_and_reference_cycle_required=True)
+            canonical_bind_and_reference_cycle_required=True,
+            skin_acceptance_metric="SURFACE_MASS_WEIGHTED_TOTAL_VARIATION_V1")
     elif canonical is not None or canonical_axis is not None:
         raise ValueError("MATERIAL_FOREIGN_CANONICAL_STATIONARY")
     if record_binding:
@@ -806,7 +886,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v4"
+    return dict(**record_binding,**canonical_binding,schema=(NATIVE_ONLY_STATIONARY_SCHEMA_V8
+        if native_target_only else "RSSvNext.NativeCanonicalRecordStationaryFSQ.v5"
         if canonical_binding else "RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
         if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
@@ -828,8 +909,13 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         native_skin_sha256=tensor_sha256_v1(teacher.native_skin),
         source_structure_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
         frozen_material_token_target_sha256=frozen_material_stage_state_sha256_v1(
-            model,stationary_token_target=True),
+            model,stationary_token_target=True,native_target_only=native_target_only),
         source_codec_hard_reconstruction_qualified=True)
+
+
+def _stationary_skin_limit_v1(row,*,canonical):
+    from .material_skin_metrics_v1 import stationary_skin_limit_v1
+    return stationary_skin_limit_v1(row,canonical=canonical)
 
 
 @torch.no_grad()
@@ -845,9 +931,10 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
     row=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_STATIONARY_FSQ_NOT_ADMITTED")
-    limit=row.get("max_admitted_source_codec_weight_mae")
-    if type(limit) not in (float,int) or not 0<=limit<=1:
-        raise ValueError("MATERIAL_STATIONARY_FSQ_THRESHOLD")
+    # Historical noncanonical profiles retain their original metric/receipt.
+    # Canonical V8 requires an explicitly authorized TV tolerance; no silent
+    # reuse or conversion of a historical MAE threshold.
+    limit=_stationary_skin_limit_v1(row,canonical=canonical is not None)
     with torch.no_grad():
         z,_,pivots,parents=_encode(model,teacher,sequence,manifest,registry,canonical=canonical)
         domain=model.tessa.material_domain
@@ -890,8 +977,10 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
             raise RuntimeError("MATERIAL_STATIONARY_FSQ_HARD_REPLAY_DRIFT")
         mass=tessa_vertex_surface_mass_v1(teacher.source_face_witness.vertices[None],
                                           teacher.source_face_witness.faces)
-        mae=(mass*(hard.float()-teacher.native_skin[None].float()).abs().mean(-1)).sum()
-        if not bool(mae<=float(limit)):
+        from .material_skin_metrics_v1 import surface_skin_metrics_v1
+        metrics=surface_skin_metrics_v1(hard,teacher.native_skin[None],mass)
+        mae,tv=metrics["mae"],metrics["tv"]
+        if not bool((tv if canonical is not None else mae)<=float(limit)):
             raise ValueError("MATERIAL_STATIONARY_FSQ_RECONSTRUCTION_HOLD")
         if canonical is not None:
             from .material_bind_relation_v1 import basis6d_v1,require_stationary_bind_replay_v1
@@ -913,12 +1002,14 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
         actual=replace(sequence,skin_code_ids=labels)
     return dict(out=out,bind=bind if canonical is not None else None,
         hard=hard,parents=parents,sequence=actual,memory=memory,
-        material_order=material_order,slots=slots,codes=codes,mae=mae,
+        material_order=material_order,slots=slots,codes=codes,mae=mae,tv=tv,
         record_position_error=record_position_error,bind_errors=bind_errors,expected=expected)
 
 
 def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
                                 canonical=None,canonical_axis=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     if (model.tessa.material_domain.training or model.mira.training
         or any(p.requires_grad for n,p in model.named_parameters()
                if not n.startswith(("axis.skin_embedding.","axis.skin_code_head.")))):
@@ -938,6 +1029,9 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
     logits=model.axis(memory,actual,material_joint_order=material_order)["skin_code_logits"][0,slots-1]
     loss=F.cross_entropy(logits,codes)
     result=dict(loss=loss,token_ids=codes,source_codec_weight_mae=mae,
+                source_codec_weight_tv=replay["tv"],
+                source_codec_acceptance_metric=("SURFACE_MASS_WEIGHTED_TOTAL_VARIATION_V1"
+                    if canonical is not None else "LEGACY_SURFACE_JOINT_MEAN_ABSOLUTE_ERROR"),
                 frozen_target_sha256=expected["frozen_material_token_target_sha256"])
     if record_position_error is not None:
         result.update(native_free_record_topology_verified=True,
@@ -948,16 +1042,23 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
 
 
 def record_proposal_binding_fields_v1(state,proposal):
+    return record_proposal_source_fields_v1(state.observed_rgba,proposal)
+
+
+def record_proposal_source_fields_v1(observed_rgba,proposal):
     from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
     if type(proposal) is not MaterialShapeProposalV1:
         raise ValueError("MATERIAL_RECORD_PROPOSAL_REQUIRED")
-    if proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0]):
+    if proposal.source_rgba_sha256!=tensor_pin_v1(observed_rgba[:,0]):
         raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
     return proposal.binding_fields()
 
 
 def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequence=None,
-                            canonical=None,canonical_axis=None,observation_grid_target=None,registry=None):
+                            canonical=None,canonical_axis=None,observation_grid_target=None,registry=None,live_condition=None):
+    live=live_condition is not None
+    if live and (state is not None or canonical is None or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"):
+        raise ValueError("MATERIAL_LIVE_FLOW_RAW_CONDITION_REQUIRED")
     if model.tessa.material_domain.record_codec is not None:
         canonical_binding={}
         if model.tessa.material_domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
@@ -971,20 +1072,50 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             admitted=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
             if not isinstance(admitted,Mapping) or any(admitted.get(k)!=v for k,v in stationary.items()):
                 raise ValueError("MATERIAL_CANONICAL_FLOW_STATIONARY_RECEIPT_HOLD")
+            if live and stationary["schema"]!=NATIVE_ONLY_STATIONARY_SCHEMA_V8:
+                raise ValueError("MATERIAL_LIVE_FLOW_NATIVE_TARGET_RECEIPT_REQUIRED")
+            tv_limit=_stationary_skin_limit_v1(admitted,canonical=True)
             canonical_binding=dict(
                 observation_frame_policy=FRAME_POLICY,
                 observation_grid_target_sha256=observation_grid_target.sha256(),
                 independently_aligned_iris_trellis_reference_grid_qualified=True,
                 observation_grid_target_is_loss_only=True,
-                canonical_stationary_receipt_sha256=content_fields_sha256(stationary))
+                canonical_stationary_receipt_sha256=content_fields_sha256(dict(stationary,
+                    max_admitted_source_codec_weight_tv=tv_limit)))
         elif any(x is not None for x in (canonical,canonical_axis,observation_grid_target)):
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_FLOW")
         from .training_engine import source_surface_tensor_sha256,architecture_digest,content_fields_sha256
         from .material_record_condition_v1 import POLICY
         from .native_material_appearance_v1 import appearance_binding_v1
-        proposal_fields=record_proposal_binding_fields_v1(state,proposal)
-        return dict(**_record_trial_binding_v1(model),**canonical_binding,
-            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v4" if canonical_binding
+        if live:
+            from .material_live_iris_v8 import require_live_iris_source_v8
+            source=require_live_iris_source_v8(live_condition,manifest=manifest,
+                source_key=teacher.source_qualification_key,asset=teacher.source_face_witness.source_asset_sha256,
+                registry=registry)
+            proposal_fields=record_proposal_source_fields_v1(live_condition.original_rgba,proposal)
+            conditioning=dict(live_condition_source_sha256=content_fields_sha256(source),
+                condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
+                frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model,native_target_only=True))
+            if live_condition.execution_sha256 is not None:
+                from .material_live_iris_v8 import require_raw_condition_proposal_join_v8
+                conditioning["raw_condition_proposal_join_sha256"]=require_raw_condition_proposal_join_v8(
+                    live_condition,proposal,manifest=manifest,source_key=teacher.source_qualification_key,
+                    asset=teacher.source_face_witness.source_asset_sha256,registry=registry)
+        else:
+            proposal_fields=record_proposal_binding_fields_v1(state,proposal)
+            conditioning=dict(original_image_tokens_sha256=source_surface_tensor_sha256(state.observed_image_tokens),
+                condition_H_sha256=source_surface_tensor_sha256(state.local_features),
+                condition_query_xyz_sha256=source_surface_tensor_sha256(state.query_xyz),
+                condition_triplanes_sha256=source_surface_tensor_sha256(state.scene_triplanes),
+                observed_rgba_sha256=source_surface_tensor_sha256(state.observed_rgba),
+                observed_camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
+                generated_view_count=state.generated_view_count,
+                scene_conditioning_authority=state.scene_conditioning_authority,
+                generation_checkpoint_sha256=state.generating_checkpoint_sha256,
+                frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model))
+        return dict(**_record_trial_binding_v1(model),**canonical_binding,**conditioning,
+            schema=("RSSvNext.ImageConditionedCanonicalRecordLiveFlowSource.v8.1" if live
+                    else "RSSvNext.ImageConditionedCanonicalRecordFlowSource.v5" if canonical_binding
                     else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -996,17 +1127,7 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
             material_condition_policy=POLICY,
             proposal_binding_sha256=content_fields_sha256(proposal_fields),
-            original_image_tokens_sha256=source_surface_tensor_sha256(state.observed_image_tokens),
-            condition_H_sha256=source_surface_tensor_sha256(state.local_features),
-            condition_query_xyz_sha256=source_surface_tensor_sha256(state.query_xyz),
-            condition_triplanes_sha256=source_surface_tensor_sha256(state.scene_triplanes),
-            observed_rgba_sha256=source_surface_tensor_sha256(state.observed_rgba),
-            observed_camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
-            generated_view_count=state.generated_view_count,
-            scene_conditioning_authority=state.scene_conditioning_authority,
-            generation_checkpoint_sha256=state.generating_checkpoint_sha256,
             architecture_sha256=architecture_digest(model.cfg),
-            frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model),
             same_actor_independently_qualified=True,
             native_material_codec_and_stationary_fsq_qualified=True,
             native_latent_target_only_not_flow_condition=True,
@@ -1054,30 +1175,40 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         native_latent_target_only_not_flow_condition=True)
 
 
-def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None,proposal=None,
-        canonical=None,canonical_axis=None,observation_grid_target=None):
+def material_flow_objective_v1(model,*,state=None,teacher,sequence,manifest,registry,generator=None,proposal=None,
+        canonical=None,canonical_axis=None,observation_grid_target=None,live_condition=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     from .contracts import RSSvNextSceneState
     domain=model.tessa.material_domain
-    if (not isinstance(state,RSSvNextSceneState) or domain.training
-        or not domain.flow.training
+    live=live_condition is not None
+    if (domain.training or not domain.flow.training
+        or (live and state is not None)
+        or (not live and (not isinstance(state,RSSvNextSceneState) or any(p.requires_grad for p in model.iris.parameters())))
         or any(p.requires_grad for n,p in domain.named_parameters() if not n.startswith("flow."))
         or any(p.requires_grad for p in model.axis.parameters())
         or any(p.requires_grad for p in model.mira.parameters())):
         raise ValueError("MATERIAL_FLOW_FROZEN_CODEC_REQUIRED")
+    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
+        sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
+        observation_grid_target=observation_grid_target,registry=registry,live_condition=live_condition)
+    row=registry.get(teacher.source_qualification_key+":material_flow")
+    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+        raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
+    if live:
+        from .material_live_iris_v8 import encode_live_iris_condition_v8
+        state=encode_live_iris_condition_v8(model,live_condition,manifest=manifest,
+            source_key=teacher.source_qualification_key,asset=teacher.source_face_witness.source_asset_sha256,
+            registry=registry)
     if (state.local_features.ndim!=3 or state.local_features.shape[0]!=1
         or state.local_features.shape[-1]!=model.cfg.iris.local_feature_dim
         or state.query_xyz.shape!=(*state.local_features.shape[:2],3)
         or state.scene_triplanes.ndim!=5 or state.scene_triplanes.shape[:2]!=(1,3)
         or any(not bool(torch.isfinite(v).all()) for v in
             (state.local_features,state.query_xyz,state.scene_triplanes))
-        or any(v.requires_grad for v in (state.local_features,state.query_xyz,state.scene_triplanes))):
+        or state.query_xyz.requires_grad
+        or any(v.requires_grad!=live for v in (state.local_features,state.scene_triplanes))):
         raise ValueError("MATERIAL_FLOW_FROZEN_CONDITION_DOMAIN")
-    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
-        sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
-        observation_grid_target=observation_grid_target,registry=registry)
-    row=registry.get(teacher.source_qualification_key+":material_flow")
-    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
-        raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
     if domain.record_codec is not None:
         # Separate external execution receipt; matching tensor digests alone
         # cannot establish actual upstream checkpoint execution.
@@ -1093,7 +1224,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
         # targets are source-only reconstruction addresses, never memory.
         del targets
         if canonical is not None:
-            memory,frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
+            memory,frame=domain.record_flow_memory_v1(state,proposal,return_frame=True,live_h=live)
             result=domain.flow.loss(z,memory,generator=generator)
             frame_loss=frame.supervision_loss(observation_grid_target)
             result.update(loss=result["loss"]+frame_loss,observation_frame_loss=frame_loss)
@@ -1109,10 +1240,13 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
                             scene_triplanes=state.scene_triplanes.detach(),generator=generator)
 
 
-def configure_material_stage_v1(model,stage):
+def configure_material_stage_v1(model,stage,*,live_iris=False):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
     if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE):
         raise ValueError("MATERIAL_TRAINING_STAGE")
+    if type(live_iris) is not bool or (live_iris and (stage!=FLOW_STAGE
+            or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+        raise ValueError("MATERIAL_LIVE_IRIS_STAGE")
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
@@ -1141,6 +1275,8 @@ def configure_material_stage_v1(model,stage):
         model.axis.skin_code_head.requires_grad_(True)
     elif stage==FLOW_STAGE:
         domain.flow.train();domain.flow.requires_grad_(True)
+        if live_iris:
+            model.iris.train();model.iris.requires_grad_(True)
     elif stage==EDIT_STAGE:
         if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
             raise ValueError("MATERIAL_EDIT_TRAINING_V8_REQUIRED")
@@ -1163,8 +1299,12 @@ def configure_material_stage_v1(model,stage):
 
 class NativeMaterialTrainerV1:
     """Executable stage trainer, fresh optimizer scope and finite gradient gate."""
-    def __init__(self,model,optimizer,stage):
+    def __init__(self,model,optimizer,stage,*,live_iris=False):
         self.model,self.optimizer,self.stage=model,optimizer,stage
+        if type(live_iris) is not bool or (live_iris and (stage!=FLOW_STAGE
+                or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+            raise ValueError("MATERIAL_LIVE_IRIS_STAGE")
+        self.live_iris=live_iris
         if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE) or optimizer.state:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
@@ -1178,17 +1318,30 @@ class NativeMaterialTrainerV1:
                           "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.",
                           "anchor_face_correspondence.","open_pin_vertex."),
         }[stage]
+        if self.live_iris:
+            expected_prefixes+=("iris.",)
+            if not all(any(n.startswith(p) for n in self.owners) for p in expected_prefixes):
+                raise ValueError("MATERIAL_LIVE_IRIS_OWNERS")
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
         self.binding=qualify_rss_vnext_optimizer_ownership_v1(model,optimizer)
         if self.binding.optimizer_registered_frozen_parameter_tensors:
             raise ValueError("MATERIAL_TRAINER_FROZEN_PARAMETER_REGISTERED")
+        self.global_step=0
 
-    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,**kwargs):
+    def _validate_step(self,result_validator,max_grad_norm):
         if tuple(n for n,p in self.model.named_parameters() if p.requires_grad)!=self.owners:
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
-        self.optimizer.zero_grad(set_to_none=True)
+        if qualify_rss_vnext_optimizer_ownership_v1(self.model,self.optimizer)!=self.binding:
+            raise ValueError("MATERIAL_TRAINER_OPTIMIZER_BINDING_DRIFT")
+        if result_validator is not None and not callable(result_validator):
+            raise ValueError("MATERIAL_TRAINER_RESULT_VALIDATOR")
+        if max_grad_norm is not None and (type(max_grad_norm) not in (int,float)
+                or not math.isfinite(max_grad_norm) or max_grad_norm<=0):
+            raise ValueError("MATERIAL_TRAINER_GRADIENT_CLIP_DOMAIN")
+
+    def _forward(self,kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes):
         objective={
             EDIT_STAGE:self.model.material_edit_training_objective_v1,
             OBSERVATION_POSE_STAGE:self.model.material_observation_pose_objective_v1,
@@ -1196,7 +1349,15 @@ class NativeMaterialTrainerV1:
             TOKEN_STAGE:self.model.material_token_objective_v1,
             FLOW_STAGE:self.model.material_flow_objective_v1,
         }[self.stage]
+        if self.stage==FLOW_STAGE and (kwargs.get("live_condition") is not None)!=self.live_iris:
+            raise ValueError("MATERIAL_LIVE_IRIS_TRAINER_PROFILE_DRIFT")
         result=objective(**kwargs)
+        loss=result.get("loss") if isinstance(result,Mapping) else None
+        if not isinstance(loss,Tensor) or loss.ndim!=0 or not loss.requires_grad or not bool(torch.isfinite(loss)):
+            raise ValueError("MATERIAL_TRAINER_SCALAR_DIFFERENTIABLE_FINITE_LOSS_REQUIRED")
+        # Validate the actual same forward, before any backward or update.
+        if result_validator is not None:
+            result_validator(result)
         if gradient_audit_max_elements is not None:
             from .training_gradient_interference_v1 import audit_exact_material_gradient_reachability_v1
             if self.stage==NATIVE_STAGE:
@@ -1217,8 +1378,9 @@ class NativeMaterialTrainerV1:
             result["gradient_reachability"]=audit
         elif gradient_required_routes is not None:
             raise ValueError("MATERIAL_EXACT_GRADIENT_AUDIT_REQUIRED")
-        result["loss"].backward()
-        gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
+        return result
+
+    def _gradient_gate(self,gradients):
         required={
             EDIT_STAGE:("tessa.material_domain.record_edit_policy.score.",
                         "tessa.material_domain.record_edit_policy.delta.",
@@ -1228,11 +1390,94 @@ class NativeMaterialTrainerV1:
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.codec."),
         }[self.stage]
+        if self.live_iris:required+=("iris.",)
         if (any(not any(n.startswith(prefix) for n in gradients) for prefix in required)
             or any(not bool(torch.isfinite(g).all()) for g in gradients.values())):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")
+        return required
+
+    def _commit_step(self,gradients,max_grad_norm,audit_executed):
+        required=self._gradient_gate(gradients)
+        # Distinguish connected zero from disconnected; do not require a
+        # nonzero gradient at convergence. Avoid full FP64 gradient copies.
+        norms={n:float(torch.linalg.vector_norm(g.detach(),dtype=torch.float64 if g.dtype==torch.float64 else torch.float32))
+               for n,g in gradients.items()}
+        total_norm=math.hypot(*norms.values())
+        if not math.isfinite(total_norm):
+            raise RuntimeError("MATERIAL_TRAINER_GRADIENT_NORM_NONFINITE")
+        if max_grad_norm is not None:
+            torch.nn.utils.clip_grad_norm_(
+                [p for p in self.model.parameters() if p.requires_grad and p.grad is not None],
+                max_grad_norm,error_if_nonfinite=True)
         self.optimizer.step()
+        self.global_step+=1
+        receipt=dict(stage=self.stage,global_step=self.global_step,
+            optimizer_binding_sha256=self.binding.binding_sha256,
+            gradient_tensor_count=len(gradients),
+            connected_zero_tensor_count=sum(v==0. for v in norms.values()),
+            disconnected_tensor_count=len(self.owners)-len(gradients),
+            preclip_global_norm=total_norm,max_grad_norm=max_grad_norm,
+            required_owner_gradient_norms={prefix:math.hypot(*(v for n,v in norms.items()
+                if n.startswith(prefix))) for prefix in required},
+            exact_gradient_audit_executed=audit_executed)
+        return receipt
+
+    def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
+            result_validator=None,max_grad_norm=None,**kwargs):
+        self._validate_step(result_validator,max_grad_norm)
+        self.optimizer.zero_grad(set_to_none=True)
+        result=self._forward(kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes)
+        result["loss"].backward()
+        gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
+        result["optimizer_step_receipt"]=self._commit_step(
+            gradients,max_grad_norm,gradient_audit_max_elements is not None)
         return result
+
+    def train_ragged_step(self,invocations,*,actor_count,max_grad_norm=None,
+            gradient_audit_max_elements=None,gradient_required_routes=None):
+        """One equal-actor mean update; one live forward graph at a time.
+
+        Each invocation yields (objective kwargs, actual-forward validator).
+        Separate per-actor gradients prevent prior actors hiding disconnected
+        owners. A short final group divides by its actual count.
+        """
+        if type(actor_count) is not int or actor_count<1:
+            raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT")
+        self._validate_step(None,max_grad_norm)
+        named=tuple((n,p) for n,p in self.model.named_parameters() if p.requires_grad)
+        params=tuple(p for _,p in named)
+        self.optimizer.zero_grad(set_to_none=True)
+        summaries=[]
+        try:
+            for kwargs,validator in invocations:
+                if len(summaries)>=actor_count or not isinstance(kwargs,Mapping) or not callable(validator):
+                    raise ValueError("MATERIAL_RAGGED_INVOCATION_DOMAIN")
+                result=self._forward(kwargs,validator,gradient_audit_max_elements,gradient_required_routes)
+                raw=torch.autograd.grad(result["loss"],params,allow_unused=True)
+                grads={n:g for (n,_),g in zip(named,raw) if g is not None}
+                self._gradient_gate(grads)
+                with torch.no_grad():
+                    for (_,p),g in zip(named,raw):
+                        if g is None:continue
+                        if p.grad is None:p.grad=g.detach().div(actor_count)
+                        else:p.grad.add_(g.detach(),alpha=1./actor_count)
+                terms=result.get("terms")
+                if terms is None:terms={k:v[0] for k,v in result.get("weighted_terms",{}).items()}
+                if not terms and self.stage==TOKEN_STAGE:terms={"stationary_fsq_token":result["loss"]}
+                summaries.append(dict(loss=float(result["loss"].detach()),
+                    terms={k:float(v.detach()) for k,v in terms.items()},
+                    gradient_tensor_count=len(grads)))
+                del result,raw,grads,terms,kwargs,validator,g
+            if len(summaries)!=actor_count:
+                raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT_DRIFT")
+            gradients={n:p.grad for n,p in named if p.grad is not None}
+            receipt=self._commit_step(gradients,max_grad_norm,gradient_audit_max_elements is not None)
+        except Exception:
+            self.optimizer.zero_grad(set_to_none=True)
+            raise
+        receipt.update(actor_count=actor_count,reduction="EQUAL_ACTOR_MEAN_V1")
+        return dict(loss=sum(x["loss"] for x in summaries)/actor_count,
+            actor_summaries=summaries,optimizer_step_receipt=receipt)
 
 
 def build_material_mesh_candidate_v1(model,state,out,faces,*,mechanics_context,normals,components):
@@ -1375,7 +1620,8 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
 @torch.no_grad()
 def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
         max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=(),
-        canonical_limits=None,slr_partition_policy=None,slr_mechanical_budget=None):
+        canonical_limits=None,slr_partition_policy=None,slr_mechanical_budget=None,
+        allow_proposal_recovery=False):
     """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
 
     A complete free native record surface seeds the pose bridge. It is NOT
@@ -1392,6 +1638,8 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
     if any(type(v) is not int or v<1 for v in (max_faces,max_steps_per_owner,max_candidate_slots,chunk)):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_BUDGET_DOMAIN")
     canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if type(allow_proposal_recovery) is not bool or (allow_proposal_recovery and not canonical):
+        raise ValueError("MATERIAL_BOOTSTRAP_RECOVERY_POLICY_DOMAIN")
     if canonical:
         from .material_bind_relation_v1 import validate_generated_bind_limits_v1
         validate_generated_bind_limits_v1(canonical_limits)
@@ -1401,6 +1649,50 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_LIMITS")
         memory=domain.record_flow_memory_v1(state,proposal)
     z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
+    return _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,
+        observation_frame=observation_frame if canonical else None,max_faces=max_faces,
+        max_steps_per_owner=max_steps_per_owner,max_candidate_slots=max_candidate_slots,chunk=chunk,
+        executable_constraint_operators=executable_constraint_operators,canonical_limits=canonical_limits,
+        slr_partition_policy=slr_partition_policy,slr_mechanical_budget=slr_mechanical_budget,
+        allow_proposal_recovery=allow_proposal_recovery)
+
+
+@torch.no_grad()
+def _recover_bootstrap_carrier_v8(model,state,proposal,observation_frame,*,max_faces):
+    """Existing proposal features and same anatomical frame; no native mesh.
+
+    Only a fully static-eligible, nondegenerate proposal is eligible. Keep
+    its original indexed rows; do not silently delete, weld or reorient.
+    """
+    from .material_record_edit_v1 import prepare_material_edit_v1,MaterialEditPlanV1
+    from .material_corner_fans_v1 import measure_material_static_carrier_v1
+    domain=model.tessa.material_domain
+    h,_=domain.record_proposal_features_v1(state,proposal,model.iris)
+    surface=prepare_material_edit_v1(proposal,h,MaterialEditPlanV1(),
+        record_capacity=domain.record_codec.policy.max_vertices,max_vertices=domain.vertex_cap,
+        max_faces=max_faces,observation_frame=observation_frame)
+    bank=surface.bank;faces=surface.retained_faces
+    tri=bank.xyz.double()[faces]
+    if (not measure_material_static_carrier_v1(faces,len(bank.xyz))["static_topology_eligible"]
+            or bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any())):
+        raise ValueError("MATERIAL_BOOTSTRAP_RECOVERY_PROPOSAL_HOLD")
+    return bank,faces
+
+
+@torch.no_grad()
+def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation_frame,
+        max_faces,max_steps_per_owner,max_candidate_slots,chunk=512,
+        executable_constraint_operators=(),canonical_limits=None,
+        slr_partition_policy=None,slr_mechanical_budget=None,allow_proposal_recovery=False):
+    """Shared decoder. Product entry above never accepts externally supplied Z.
+    Factory diagnostic may call this private owner with native oracle Z/D.
+    """
+    from .material_record_replay_v1 import replay_material_records_v1
+    from .material_corner_fans_v1 import material_corner_fans_v1
+    domain=model.tessa.material_domain
+    canonical=domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1"
+    if model.training or domain.training:
+        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_REQUIRES_EVAL")
     if len(z.surface.cells)*domain.record_codec.policy.max_vertices>max_candidate_slots:
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_SLOT_BUDGET_HOLD")
     opened,ah=domain.decode_native_records_v1(z)
@@ -1410,13 +1702,30 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
     if not torch.equal(realized.offsets.cpu(),replay.realized.offsets):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_COUNT_DRIFT")
     faces=replay.faces.to(realized.xyz.device)
-    if (not len(faces) or not bool(torch.isfinite(realized.xyz).all())
+    if (not bool(torch.isfinite(realized.xyz).all())
             or (not canonical and bool((realized.xyz.abs()>1.00001).any()))):
         raise ValueError("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD")
     tri=realized.xyz.double()[faces]
-    if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
-        raise ValueError("MATERIAL_RECORD_BOOTSTRAP_DEGENERATE_FACE_HOLD")
-    out=domain.record_mechanics_view_v1(realized.xyz[None],realized.features[None],ah)
+    rejection=("MATERIAL_RECORD_BOOTSTRAP_GEOMETRY_HOLD" if not len(faces) else
+        "MATERIAL_RECORD_BOOTSTRAP_DEGENERATE_FACE_HOLD"
+        if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any())
+        else None)
+    recovery=None
+    if allow_proposal_recovery:
+        from .material_corner_fans_v1 import measure_material_static_carrier_v1
+        if rejection is None and not measure_material_static_carrier_v1(faces,len(realized.xyz))["static_topology_eligible"]:
+            rejection="MATERIAL_RECORD_BOOTSTRAP_STATIC_TOPOLOGY_HOLD"
+        if rejection is not None:
+            from .material_record_condition_v1 import tensor_pin_v1
+            recovery=dict(policy="SAME_DZ_PROPOSAL_CARRIER_RECOVERY_V1",free_failure=rejection,
+                free_vertex_count=len(realized.xyz),free_face_count=len(faces),
+                free_faces_sha256=tensor_pin_v1(faces),free_xyz_sha256=tensor_pin_v1(realized.xyz),
+                proposal_binding=proposal.binding_fields(),native_target_used=False)
+            realized,faces=_recover_bootstrap_carrier_v8(model,state,proposal,observation_frame,max_faces=max_faces)
+    elif rejection is not None:
+        raise ValueError(rejection)
+    mechanics_xyz=realized.xyz.to(realized.features) if recovery is not None else realized.xyz
+    out=domain.record_mechanics_view_v1(mechanics_xyz[None],realized.features[None],ah)
     if canonical:
         from .material_canonical_frame_v1 import CanonicalGridAdapterV1
         from .material_bind_relation_v1 import basis6d_v1,require_generated_bind_replay_v1
@@ -1463,6 +1772,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
             compiler_admission=False,mesh_candidate=None)
         from .material_reference_anchor_v1 import replay_reference_anchors_v1
         result["anchor_frame_replay"]=replay_reference_anchors_v1(result,model.axis.config)
+        if recovery is not None:result["bootstrap_recovery"]=recovery
         if slr_mechanical_budget is not None:
             from .material_instance_mechanics_v1 import measure_instance_mechanics_v1
             result["instance_mechanics"]=measure_instance_mechanics_v1(result,
@@ -1644,6 +1954,9 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     initial=bootstrap["mechanics"]
     outcomes=[]
     def evaluate(surface):
+        if canonical and choices is None:
+            from .material_edit_transaction_v8 import project_live_surface_v8
+            surface,_=project_live_surface_v8(surface)
         outcome=reevaluate_record_edit_v1(model,bootstrap,surface,
             min_singular_value=min_singular_value,
             executable_constraint_operators=executable_constraint_operators)
@@ -1652,7 +1965,7 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     if choices is None:
         from .material_record_search_v1 import (MaterialEditSearchBudgetV1,MaterialEditContinuationV1,
             bounded_edit_rollout_v1,rank_edit_addresses_v1,legal_add_face_rows_v1,
-            select_bounded_edit_path_v1)
+            select_bounded_edit_path_v1,ranked_add_record_groups_v8)
         from .material_record_edit_v1 import MaterialEditPlanV1,propose_material_add_faces_v1
         from .material_record_edit_policy_v1 import MaterialEditChoiceV1
         if type(search_budget) is not MaterialEditSearchBudgetV1:
@@ -1684,42 +1997,102 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 observation_frame=observation_frame,**extra)
             return domain.apply_record_add_faces_v1(surface,selected,
                 max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
+        from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,preview_live_add_v8,apply_live_edit_v8,project_live_surface_v8
+        from .material_record_pose_v1 import fuse_selected_canonical_records_v1
+        def opened_for(group):
+            if not group:return None
+            opened,_=domain.decode_native_records_v1(z)
+            opened,_,_=fuse_selected_canonical_records_v1(domain.record_pose_bridge,proposal,opened,group,observation_frame)
+            return opened
+        def count_live():
+            nonlocal realized_calls
+            realized_calls+=1
+            if realized_calls>search_budget.max_nodes:
+                raise ValueError("MATERIAL_EDIT_TRANSACTION_REALIZE_BUDGET_HOLD")
+        def live_apply(transaction,choice,packed):
+            count_live()
+            is_add=choice.kind=="ADD"
+            return apply_live_edit_v8(transaction,choice,max_vertices=domain.vertex_cap,max_faces=max_faces,
+                max_delta=max_delta,displacement=packed,
+                opened=opened_for(choice.plan.add_records) if is_add else None,
+                pointer=domain.record_pointer if is_add else None,max_candidate_faces=max_candidate_faces,
+                max_steps_per_owner=max_steps_per_owner,enforce_static_topology=True)
         @torch.no_grad()
         def add_search(current):
-            # Score each candidate record before opening it on the actual
-            # mixed native/proposal bank. One complete record per action.
-            admissible=torch.where(counts+len(current.surface.bank.xyz)<=domain.vertex_cap)[0]
+            # Rank learned record seeds, then test bounded joint openings
+            # on the actual mixed proposal/decoded pointer bank.
+            available=domain.vertex_cap-len(current.surface.bank.xyz)
+            excluded=()
+            if current.transaction is not None:
+                line=current.surface.vertex_lineage
+                excluded=tuple(sorted(set(line[line[:,0]==2,1].tolist())))
+            eligible=counts<=available
+            if excluded:eligible[list(excluded)]=False
+            admissible=torch.where(eligible)[0]
             features=decoded.record_features[admissible]
             stats=features.new_zeros(len(features),3)
             stats[:,0]=counts[admissible].to(features).log1p()
             stats[:,1]=.6931471805599453  # one-face proxy, real score follows realization
-            ranked=rank_edit_addresses_v1(policy,"ADD",features,current.surface.bank.features.mean(0),
+            current_bank=(project_live_surface_v8(current.surface)[0].bank
+                          if current.transaction is not None else current.surface.bank)
+            ranked=rank_edit_addresses_v1(policy,"ADD",features,current_bank.features.mean(0),
                 memory,stats,limit=search_budget.add_records,chunk=search_budget.score_chunk)
+            seeds=tuple(int(admissible[i]) for i in ranked)
+            groups=(ranked_add_record_groups_v8(z.surface.cells,counts,seeds,
+                available_vertices=available,max_groups=search_budget.add_records,
+                max_group_records=search_budget.max_add_group_records,excluded=excluded) if canonical
+                else tuple((rid,) for rid in seeds))
+            if current.transaction is not None:
+                # Reserve a face-only repair alternative after ADD, or when
+                # no additional decoded record fits. Still obey total cap.
+                if not groups:groups=((),)
+                elif search_budget.add_records>1 and current.actions:
+                    groups=groups[:search_budget.add_records-1]+((),)
             result=[]
-            for i in ranked:
-                rid=int(admissible[i])
-                plan=replace(current.plan,add_records=(rid,))
-                preview=realize(plan,current.delta,())
+            for group in groups:
+                if current.transaction is not None:
+                    count_live()
+                    preview=preview_live_add_v8(current.transaction,group,opened=opened_for(group),
+                        max_vertices=domain.vertex_cap,max_faces=max_faces)
+                else:
+                    plan=replace(current.plan,add_records=group)
+                    preview=realize(plan,current.delta,())
+                start=len(current.surface.bank.xyz)
+                if current.transaction is not None:
+                    preview,_=project_live_surface_v8(preview,new_vertex_start=start)
+                    start=len(current_bank.xyz)
                 candidates=propose_material_add_faces_v1(preview,domain.record_pointer,
                     max_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner)
-                rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces)
+                rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces,
+                    max_subset_trials=search_budget.max_add_subset_trials,
+                    new_vertex_start=start if current.transaction is not None else None)
                 if rows:
-                    result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=(rid,)),rows))
+                    result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=group),rows))
             return tuple(result)
         plan=MaterialEditPlanV1()
         delta=h.new_zeros(len(h),3)
-        root=MaterialEditContinuationV1(plan,delta,realize(plan,delta,()))
+        root_surface=realize(plan,delta,())
+        root=MaterialEditContinuationV1(plan,delta,root_surface,
+            transaction=MaterialEditTransactionStateV8(root_surface,allow_retirement=True) if canonical else None)
         if inference_only:
             decision=select_bounded_edit_path_v1(policy,root,memory,budget=search_budget,
-                max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search)
+                max_vertices=domain.vertex_cap,max_delta=max_delta,realize=realize,add_search=add_search,
+                live_apply=live_apply if canonical else None)
             decision=replace(decision,realized_nodes=realized_calls)
+            from .material_corner_fans_v1 import measure_material_static_carrier_v1
+            selected,_=project_live_surface_v8(decision.selected.surface)
+            decision=replace(decision,selected=replace(decision.selected,surface=selected))
+            topology=measure_material_static_carrier_v1(selected.retained_faces,len(selected.bank.xyz))
+            if not topology["static_topology_eligible"]:
+                raise ValueError("MATERIAL_EDIT_FINAL_STATIC_TOPOLOGY_HOLD:"+",".join(topology["failures"]))
             outcome=reevaluate_record_edit_v1(model,bootstrap,decision.selected.surface,
                 min_singular_value=min_singular_value,
                 executable_constraint_operators=executable_constraint_operators)
             return decision,(outcome,)
         decision=bounded_edit_rollout_v1(policy,root,memory,budget=search_budget,
             max_vertices=domain.vertex_cap,max_delta=max_delta,edit_penalty=edit_penalty,
-            realize=realize,add_search=add_search,evaluate=evaluate,cost_weights=cost_weights)
+            realize=realize,add_search=add_search,evaluate=evaluate,cost_weights=cost_weights,
+            live_apply=live_apply if canonical else None)
         return decision,tuple(outcomes)
     if search_budget is not None or edit_penalty!=0.:
         raise ValueError("MATERIAL_EDIT_SEARCH_FOREIGN_POLICY")

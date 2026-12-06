@@ -47,6 +47,29 @@ def _mean_messages(x:Tensor,edges:Tensor,*,directed:bool=False)->Tensor:
     return total/count.clamp_min(1)[None,:,None]
 
 
+def _require_native_parent_forest_v1(parents:Tensor,*,allow_forest:bool):
+    """Native graph addresses need not be in AXIS causal emission order.
+
+    A parent vector is a rooted forest iff all paths terminate at -1.
+    Check in O(J) time/space, without synthetic roots or reindexing.
+    The caller validates the tensor shape, integer dtype and index range.
+    """
+    rows=parents.detach().cpu().tolist()
+    roots=rows.count(-1)
+    if roots<1 or (not allow_forest and roots!=1):
+        raise ValueError("MATERIAL_NATIVE_ENCODER_DOMAIN")
+    # 0 unseen, 1 active path, 2 verified root-reaching path.
+    marks=[0]*len(rows)
+    for i in range(len(rows)):
+        j=i;path=[]
+        while j!=-1 and marks[j]==0:
+            marks[j]=1;path.append(j);j=rows[j]
+        if j!=-1 and marks[j]==1:
+            raise ValueError("MATERIAL_NATIVE_ENCODER_PARENT_CYCLE")
+        for k in path:
+            marks[k]=2
+
+
 @dataclass(frozen=True)
 class MaterialRecordMechanicsViewV1:
     """Native teacher-forced serialization view, not free-running topology."""
@@ -331,7 +354,8 @@ class MaterialDomainV1(nn.Module):
     """One native surface codec and one coupled flow, no copied AXIS/MIRA."""
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
                  axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
-                 record_policy=None,record_code_width=None,record_image_width=None):
+                 record_policy=None,record_code_width=None,record_image_width=None,
+                 record_slr_role_names=None):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -383,7 +407,8 @@ class MaterialDomainV1(nn.Module):
                 from .material_bind_relation_v1 import MaterialBindRelationHeadV1
                 self.record_bind_relation=MaterialBindRelationHeadV1(width)
                 from .material_slr_v1 import MaterialSLRHeadV1
-                self.record_slr=MaterialSLRHeadV1(width)
+                self.record_slr=MaterialSLRHeadV1(width,**(
+                    {} if record_slr_role_names is None else {"role_names":record_slr_role_names}))
                 from .material_control_relation_v1 import MaterialControlRelationHeadV1
                 self.record_control_relation=MaterialControlRelationHeadV1(axis_width)
             from .material_record_codec_v1 import MaterialRecordCodecV1,MaterialOrientedPointerV1
@@ -412,7 +437,7 @@ class MaterialDomainV1(nn.Module):
                 slots=pool_tokens,layers=layers,vertex_cap=vertex_cap,joint_cap=joint_cap,
                 plane_channels=plane_channels)
 
-    def record_flow_memory_v1(self,state,proposal,*,return_frame=False,max_tokens=524288):
+    def record_flow_memory_v1(self,state,proposal,*,return_frame=False,max_tokens=524288,live_h=False):
         """Same observation-only conditioning owner for training and generation."""
         from .contracts import RSSvNextSceneState
         from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
@@ -423,16 +448,22 @@ class MaterialDomainV1(nn.Module):
             or state.observed_rgba.shape[0]!=1 or not state.observed_rgba.shape[1]
             or proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0])):
             raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        if (type(live_h) is not bool or (live_h and (
+                self.record_codec.policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"
+                or not self.flow.training or not torch.is_grad_enabled()
+                or not state.scene_triplanes.requires_grad or not state.local_features.requires_grad
+                or state.observed_image_tokens.requires_grad or state.query_xyz.requires_grad))):
+            raise ValueError("MATERIAL_RECORD_LIVE_H_DOMAIN")
         planes=state.scene_triplanes
         if (planes.ndim!=5 or planes.shape[:3]!=(1,3,self.flow.conditioner.plane_channels)
             or min(planes.shape[-2:])<1 or max(planes.shape[-2:])>128
-            or planes.requires_grad or not planes.is_floating_point()
+            or (planes.requires_grad and not live_h) or not planes.is_floating_point()
             or not bool(torch.isfinite(planes).all())):
             raise ValueError("MATERIAL_RECORD_CONDITION_PLANE_DOMAIN")
         tokens=triplane_addressed_scene_tokens_v1(planes.to(
             torch.float64 if planes.dtype==torch.float64 else torch.float32))
         args=(state.observed_image_tokens,state.local_features,state.query_xyz,tokens,proposal)
-        base=self.flow.conditioner(*args,max_tokens=max_tokens)
+        base=self.flow.conditioner(*args,max_tokens=max_tokens,live_h=live_h)
         if self.record_codec.policy.coordinate_space=="SOURCE_BIND_V1":
             if return_frame:
                 raise ValueError("MATERIAL_LEGACY_NO_ANATOMICAL_FRAME")
@@ -441,7 +472,7 @@ class MaterialDomainV1(nn.Module):
         originals=state.observed_image_tokens.shape[1]*state.observed_image_tokens.shape[2]
         if 2*base.shape[1]-originals+1>max_tokens:
             raise ValueError("MATERIAL_CANONICAL_DUAL_BANK_BUDGET_HOLD")
-        aligned=self.flow.conditioner(*args,max_tokens=max_tokens,anatomical_frame=frame)
+        aligned=self.flow.conditioner(*args,max_tokens=max_tokens,anatomical_frame=frame,live_h=live_h)
         # Raw grid and original image tokens survive even a bad frame estimate.
         memory=torch.cat((base,aligned[:,originals:]+self.flow.observation_frame.aligned_type,token),dim=1)
         if not bool(torch.isfinite(memory).all()):
@@ -493,6 +524,14 @@ class MaterialDomainV1(nn.Module):
             bind_context=self.record_bind_relation.encode_context(xyz,joints,b,bj,br)
         elif canonical_authority is not None:
             raise ValueError("MATERIAL_RECORD_FOREIGN_CANONICAL_AUTHORITY")
+        return self._encode_record_payload_v1(witness=witness,xyz=xyz,bind_context=bind_context,**kwargs)
+
+    def _encode_record_payload_v1(self,*,witness,xyz,bind_context,**kwargs):
+        """Shared tensor execution, after authority check in public encoder.
+        Diagnostic may relabel an already admitted payload in memory; it
+        cannot mint a source receipt or enter the trainer through this owner.
+        """
+        policy=self.record_codec.policy
         _,joint_xyz,s,a=self._encode_native_features(witness=witness,exchange_vertices=False,
                                                     canonical_xyz=xyz,bind_context=bind_context,**kwargs)
         targets=self.native_record_targets_v1(witness,policy=policy,canonical_xyz=xyz)
@@ -699,10 +738,15 @@ class MaterialDomainV1(nn.Module):
             or frames.shape!=(j,6) or dof.shape!=(j,9)
             or parents.dtype!=torch.long or role_ids.dtype!=torch.long
             or bool(((parents< -1)|(parents>=j)).any())
-            or int((parents==-1).sum())!=1
             or bool((parents==torch.arange(j,device=parents.device)).any())
             or bool(((role_ids< -1)|(role_ids>=self.role_count)).any())):
             raise ValueError("MATERIAL_NATIVE_ENCODER_DOMAIN")
+        # V8 canonical records share AXIS's deform-forest policy. Legacy
+        # material profiles retain their single-root contract. Do not impose
+        # causal parent-before-child order on permutation-equivariant encoding.
+        allow_forest=(self.record_codec is not None and
+                      self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1")
+        _require_native_parent_forest_v1(parents,allow_forest=allow_forest)
         dtype=self.surface_in.weight.dtype
         v=v.to(dtype)
         joint_xyz=joint_xyz.detach().to(dtype)

@@ -20,7 +20,8 @@ from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import (
 from models.rss_vnext.material_record_condition_v1 import tensor_pin_v1
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from .rss_vnext_final_record_archive_v1 import (
-    ABI,FIELDS,APPEARANCE_FIELDS,PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
+    ABI,FIELDS,APPEARANCE_FIELDS,CONTROL_FIELDS,POST_ADD_FIELDS,TRANSACTION_FIELDS,RETIREMENT_FIELDS,
+    PREFIX,FinalRecordReplayBudgetV1,encode_final_record_archive_v1,
     replay_final_record_archive_v1,
 )
 from .rss_vnext_material_record_release_v1 import RecordPointerCheckpointBindingV1
@@ -40,6 +41,7 @@ class FinalRecordConsumerV1:
     mira_decoder: object=None
     static_observation_policy: object=None
     reconstruction_checkpoint_sha256: str|None=None
+    slr_partition_policy: object=None
 
     def validate(self):
         if (type(self.binding) is not RecordPointerCheckpointBindingV1
@@ -60,6 +62,11 @@ class FinalRecordConsumerV1:
             if type(self.static_observation_policy) is not SingleObservationStaticPolicyV1:
                 raise ValueError("FINAL_RECORD_STATIC_POLICY_REQUIRED")
             self.static_observation_policy.validate()
+        if self.slr_partition_policy is not None:
+            from models.rss_vnext.material_slr_v1 import MaterialSLRPartitionPolicyV1
+            if type(self.slr_partition_policy) is not MaterialSLRPartitionPolicyV1:
+                raise ValueError("FINAL_RECORD_SLR_POLICY_REQUIRED")
+            self.slr_partition_policy.validate()
 
 
 @dataclass(frozen=True)
@@ -136,6 +143,13 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
     refs=request.get("input_artifacts") or ()
     ref,_=_single_source_refs(refs)
     source,derived,original=_source(ref,read_object,consumer.target_square_size)
+    from .rss_vnext_raw_mesh_admission_v1 import single_observation_input_preflight_v1
+    if consumer.static_observation_policy is None:
+        raise ValueError("SINGLE_OBSERVATION_STATIC_POLICY_NOT_AUTHORIZED")
+    preflight=single_observation_input_preflight_v1(source=source,policy=consumer.static_observation_policy)
+    if not preflight["original_alpha_eligible"]:
+        return dict(capability_id="product.shape",status="HOLD",
+            failure=preflight["blocker"],outputs=[],diagnostics=preflight)
     m=runtime.model
     if (m.training or m.axis.config!=consumer.axis_config
             or getattr(getattr(m,"_pinned_neural_bundle",None),"checkpoint_sha256",None)
@@ -153,7 +167,8 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
             **runtime.bootstrap_options)
         final=m.finalize_single_reference_record_v1(bootstrap,**runtime.finalize_options)
         from .rss_vnext_final_record_appearance_v1 import produce_final_record_appearance_v1
-        appearance=produce_final_record_appearance_v1(m,bootstrap["state"],final)
+        appearance=produce_final_record_appearance_v1(m,bootstrap["state"],final,
+            observation_frame=bootstrap["bootstrap"]["observation_frame"])
     if tensor_pin_v1(original)!=original_pin:
         raise ValueError("FINAL_RECORD_ORIGINAL_MUTATION")
     arrays,envelope=encode_final_record_archive_v1(bootstrap,final,binding=consumer.binding,
@@ -164,7 +179,8 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
     receipt=dict(schema=SCHEMA,topology_candidate_abi=ABI,source_content_sha256=ref["content_sha256"],
         source_binding_sha256=source.source_binding_sha256,source_rights_claim_sha256=source.source_rights_claim_sha256,
         derived_conditioning_sha256=derived.conditioning_sha256,original_rgba_sha256=original_pin,
-        original_observation_count=1,checkpoint_sha256=consumer.binding.checkpoint_sha256,
+        original_observation_count=1,original_input_preflight=preflight,
+        checkpoint_sha256=consumer.binding.checkpoint_sha256,
         model_release_behavior_identity_sha256=consumer.behavior_identity_sha256,
         scene_content_sha256=scene_ref["content_sha256"],archive=envelope,archive_sha256=digest_json(envelope),
         source_rights_verified=False,source_camera_calibrated=False,canonical_mesh_qualified=False,
@@ -204,7 +220,7 @@ def load_single_reference_mesh_parents_v1(request,*,read_object,consumer,extra_t
             or any(receipt.get(k)!=v for k,v in expected.items())):
         raise ValueError("FINAL_RECORD_SHAPE_PARENT_DRIFT")
     keys={PREFIX+k for k in FIELDS}
-    allowed=keys|{PREFIX+k for k in APPEARANCE_FIELDS}
+    allowed=keys|{PREFIX+k for k in APPEARANCE_FIELDS|CONTROL_FIELDS|POST_ADD_FIELDS|TRANSACTION_FIELDS|RETIREMENT_FIELDS}
     arrays=_archive(_cas(scene_ref,read_object),required=keys,allowed=allowed)
     return source_ref,by_type,source,source_pin,receipt,arrays
 

@@ -119,9 +119,13 @@ def test_attachment_frame_is_evaluated_in_primary_mechanics_before_secondary():
     mesh,rig,skin,mechanics=_case()
     frame=evaluate_mechanics_intervention_frame_v1(
         mesh,rig,skin,mechanics,
-        overrides=(ControlTransformIRV1("A_HANDLE",translation=(-0.2,0.2,0.)),),
+        # Reachable arc with B pinned at full extension (A1 + unit link).
+        overrides=(ControlTransformIRV1("A_HANDLE",translation=(-0.4,0.8,0.)),),
+        solver_mode="DECLARED_MULTI_GOAL_V1",
+        pinned_contact_control_ids=("B_HANDLE",),
+        max_allowed_constraint_residual=1e-3,
     )
-    assert frame.status=="PASS_MECHANICS_BEHAVIORAL_COURT"
+    assert frame.status=="PASS_MECHANICS_BEHAVIORAL_COURT",frame.failures
     assert frame.attachment_frames is not None
     assert len(frame.attachment_frames.frames)==1
     assert frame.metadata["attachment_frames_evaluated_before_secondary"] is True
@@ -201,3 +205,15 @@ def test_control_joint_transport_compares_bind_to_pose_not_parent_origins():
                 if j.canonical_joint_id=="BASE" else j for j in pose.joints))
     with pytest.raises(QualificationError,match="CONTROL_JOINT_DRIFT"):
         verify_attachment_host_transport_v1(rig,drift,control_state=state,**args)
+
+
+def test_sequential_shared_root_ik_does_not_certify_overwritten_target():
+    mesh,rig,skin,mechanics=_case()
+    frame=evaluate_mechanics_intervention_frame_v1(mesh,rig,skin,mechanics,
+        overrides=(ControlTransformIRV1("A_HANDLE",translation=(-.2,.2,0.)),))
+    # A chain's side-branch transport can invalidate another ordered goal
+    # at their shared BASE. Never discard that measured residual to keep
+    # the attachment frame test green.
+    assert frame.status=="FAIL_MECHANICS_BEHAVIORAL_COURT"
+    assert "CONSTRAINT_RESIDUAL_EXCEEDED" in frame.failures
+    assert frame.max_constraint_residual>1e-4

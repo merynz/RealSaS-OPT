@@ -14,17 +14,17 @@ SCHEMA="RSSvNext.NativeIndexedChainDeformation.v1"
 
 
 def native_chain_groups_v1(parents:tuple[int,...],device)->Tensor:
-    if not parents or parents[0]!=-1 or any(
-        p<0 or p>=i for i,p in enumerate(parents) if i>0
-    ):
+    # Parent-first forest, each physical root owns a separate chain.
+    # A root is a point seed, never an edge to a fabricated global joint.
+    if not parents or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents)):
         raise ValueError("RSS_VNEXT_NATIVE_CHAIN_PARENT_DOMAIN")
     children=[0]*len(parents)
-    for p in parents[1:]:
-        children[p]+=1
-    groups=[0]
-    next_id=1
-    for p in parents[1:]:
-        if p==0 or children[p]!=1:
+    for p in parents:
+        if p>=0:children[p]+=1
+    groups=[]
+    next_id=0
+    for p in parents:
+        if p==-1 or parents[p]==-1 or children[p]!=1:
             groups.append(next_id)
             next_id+=1
         else:

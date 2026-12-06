@@ -217,3 +217,104 @@ def test_f12_repeat_mirror_and_nearest_texture_sampling():
     mirror=_texture_sample(im,uv,wrap_s=33648,wrap_t=33071,mag=9728)
     assert np.array_equal(repeat,[[0,1,0,1],[1,0,0,1]])
     assert np.array_equal(mirror,[[1,0,0,1],[0,1,0,1]])
+
+
+def test_connected_palettes_and_rigid_host_exact_under_changed_pose(tmp_path):
+    from copy import deepcopy
+    p,d,x,kw=fixture(tmp_path)
+    blob=(tmp_path/"data.bin").read_bytes()
+    c=np.eye(4,dtype=np.float32);c[:3,3]=[3.,-1.,.5]
+    raw=np.tile(c.T.reshape(1,16),(2,1))
+    d["bufferViews"].append(dict(buffer=0,byteOffset=len(blob),byteLength=raw.nbytes))
+    d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,componentType=5126,count=2,type="MAT4"))
+    blob+=raw.tobytes()
+    d["skins"].append(dict(joints=[0,1],inverseBindMatrices=len(d["accessors"])-1))
+    d["nodes"].append(dict(mesh=0,skin=1))
+    rigid=deepcopy(d["meshes"][0])
+    rigid["primitives"][0]["attributes"]={k:v for k,v in rigid["primitives"][0]["attributes"].items()
+                                           if not k.startswith(("JOINTS_","WEIGHTS_"))}
+    d["meshes"].append(rigid)
+    d["nodes"].append(dict(mesh=1,translation=[1.,2.,3.]))
+    d["nodes"][1]["children"]=[4]
+    d["scenes"][0]["nodes"].append(3)
+    d["buffers"][0]["byteLength"]=len(blob)
+    (tmp_path/"data.bin").write_bytes(blob);p.write_text(json.dumps(d))
+    kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),dependencies={"data.bin":sha256(blob).hexdigest()})
+    out=read_native_source_scene_v8(p,**kw);a=out["arrays"]
+    assert np.array_equal(a["raw_primitive_vertices"],np.tile(x,(3,1)))
+    assert np.allclose(a["bind_vertices"][3:6],x+c[:3,3])
+    assert np.allclose(a["bind_vertices"][6:],x+[1.,2.,3.])
+    assert out["identity"]["primitive_records"][2]["rigid_host_node"]==1
+    world=np.tile(np.eye(4),(5,1,1));world[1,2,3]=2.;world[4,:3,3]=[1.,2.,5.]
+    expected=np.concatenate((x+[0,0,.75],x+c[:3,3]+[0,0,1.25],x+[1,2,5]))
+    assert bind_native_source_scene_v8(out,independent_default_world=world,
+        independent_default_xyz=expected,independent_evaluator_sha256="c"*64)["default_lbs_max_l2"]<1e-7
+    # Exact operator identity for a non-default pose; source and joined gauges
+    # are compared without relying on the default-pose coincidence.
+    from scipy.sparse import csr_matrix
+    from scipy.spatial.transform import Rotation
+    world[1,:3,:3]=Rotation.from_euler("x",37,degrees=True).as_matrix()
+    world[0,:3,:3]=Rotation.from_euler("z",-29,degrees=True).as_matrix()
+    world[0,:3,3]=[.3,.2,-.1]
+    def act(m,v):return v@m[:3,:3].T+m[:3,3]
+    expected=np.concatenate((.375*act(world[1],x)+.625*act(world[0],x),
+        .375*act(world[0]@c,x)+.625*act(world[1]@c,x),
+        act(world[1],x+[1,2,3])))
+    w=csr_matrix((a["weights"],a["columns"],a["indptr"]),shape=(9,2)).toarray()
+    got=sum(w[:,k,None]*act(world[node]@a["inverse_bind"][k],a["bind_vertices"])
+            for k,node in enumerate(a["palette_node_ids"]))
+    np.testing.assert_allclose(got,expected,atol=1e-7,rtol=0)
+    # A disagreement on another shared joint cannot be absorbed into a gauge.
+    bad=raw.copy();bad[1,12]+=1.
+    badblob=blob[:-raw.nbytes]+bad.tobytes()
+    (tmp_path/"data.bin").write_bytes(badblob)
+    with pytest.raises(ValueError,match="INCONSISTENT_SHARED_INVERSE_BIND_HOLD"):
+        read_native_source_scene_v8(p,**{**kw,"dependencies":{"data.bin":sha256(badblob).hexdigest()}})
+
+
+def test_disconnected_palettes_need_common_bind_review_and_preserve_pose_actions(tmp_path):
+    p,d,x,kw=fixture(tmp_path)
+    # Two disjoint two-joint palettes, identical inverse binds but distinct
+    # independently supplied bind-world frames. They have no shared node
+    # from which to determine the relative gauge.
+    d["nodes"] += [{"children":[4],"translation":[4.,0.,0.]},
+                   {"translation":[0.,0.,3.]},{"mesh":0,"skin":1}]
+    d["skins"].append(dict(joints=[4,3],inverseBindMatrices=d["skins"][0]["inverseBindMatrices"]))
+    d["scenes"][0]["nodes"] += [3,5]
+    p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="DISCONNECTED_SKIN_GAUGES_HOLD"):
+        read_native_source_scene_v8(p,**kw)
+    b=np.tile(np.eye(4),(4,1,1));b[2:,:3,3]=[6.,-2.,1.]
+    review=dict(node_ids=[0,1,3,4],bind_world=b,evidence_sha256="f"*64)
+    c=read_native_source_scene_v8(p,bind_world_review=review,**kw);a=c["arrays"]
+    np.testing.assert_allclose(a["bind_vertices"],np.concatenate((x,x+[6,-2,1])))
+    np.testing.assert_allclose(np.linalg.inv(a["inverse_bind"]),b[[1,0,3,2]])
+    world=np.tile(np.eye(4),(6,1,1));world[1,2,3]=2.;world[3,:3,3]=[4,0,0];world[4,:3,3]=[4,0,3]
+    expected=np.concatenate((x+[0,0,.75],x+[4,0,1.125]))
+    assert bind_native_source_scene_v8(c,independent_default_world=world,
+        independent_default_xyz=expected,independent_evaluator_sha256="c"*64)["default_lbs_max_l2"]<1e-7
+    # Independent changes of both roots, not only the original default pose.
+    from scipy.spatial.transform import Rotation
+    from scipy.sparse import csr_matrix
+    world[0,:3,:3]=Rotation.from_euler("y",31,degrees=True).as_matrix()
+    world[3,:3,:3]=Rotation.from_euler("x",-37,degrees=True).as_matrix()
+    world[4,:3,3]=[-2,7,1]
+    def act(m,v):return v@m[:3,:3].T+m[:3,3]
+    expected=np.concatenate((.375*act(world[1],x)+.625*act(world[0],x),
+        .375*act(world[4],x)+.625*act(world[3],x)))
+    weights=csr_matrix((a["weights"],a["columns"],a["indptr"]),shape=(6,4)).toarray()
+    got=sum(weights[:,k,None]*act(world[node]@a["inverse_bind"][k],a["bind_vertices"])
+        for k,node in enumerate(a["palette_node_ids"]))
+    np.testing.assert_allclose(got,expected,atol=1e-7,rtol=0)
+    row={k:c["identity"][k] for k in ("source_asset_sha256","dependencies","manifest_sha256","actor_key",
+        "family_key","split","rights_review_sha256")}
+    row.update(source_rights_independently_verified=True,noai_exclusion_independently_verified=True,
+        family_split_independently_reviewed=True)
+    with pytest.raises(ValueError,match="EXTERNAL_F00_REVIEW_REQUIRED"):
+        verify_native_source_review_v8(c,registry={"temporary":row})
+    row.update(common_bind_world_review=c["identity"]["common_bind_world_review"],
+        common_bind_world_independently_verified=True,common_bind_world_source_candidate_sha256=c["candidate_sha256"])
+    assert not verify_native_source_review_v8(c,registry={"temporary":row})["teacher_admission"]
+    bad=b.copy();bad[3,0,3]+=1
+    with pytest.raises(ValueError,match="GAUGE_INCONSISTENT_HOLD"):
+        read_native_source_scene_v8(p,bind_world_review=dict(review,bind_world=bad),**kw)

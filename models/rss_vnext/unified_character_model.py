@@ -301,7 +301,8 @@ class RSSvNextSkinCoupler(nn.Module):
         )
         from .hierarchical_skeleton_encoder_v1 import HierarchicalSkeletonEncoderV1
         self.skeleton_context = (
-            HierarchicalSkeletonEncoderV1(cfg.control_hidden_dim)
+            HierarchicalSkeletonEncoderV1(cfg.control_hidden_dim,
+                allow_forest=cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")
             if cfg.skeleton_context_policy == "JOINT_CHAIN_PART_V1" else None
         )
         reciprocal_skin = (
@@ -347,17 +348,18 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
             raise ValueError("RSS_VNEXT_RECIPROCAL_MSTAR_GEODESIC_INPUT_REQUIRED")
+        allow_forest=self.cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
         if geodesic_workspace is None:
             geodesic,components=surface_bone_geodesic_for_policy_v1(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-                joint_parents=joint_parents,return_component_ids=True,
+                joint_parents=joint_parents,return_component_ids=True,allow_forest=allow_forest,
             )
         else:
             if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
                 raise TypeError("RSS_VNEXT_MIRA_GEODESIC_WORKSPACE_TYPE")
             geodesic,components=geodesic_workspace.evaluate(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-                joint_parents=joint_parents,
+                joint_parents=joint_parents,allow_forest=allow_forest,
             )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]
@@ -732,6 +734,10 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         self.presentation_role_head = nn.Sequential(
             nn.LayerNorm(h), nn.Linear(h, cfg.semantic_role_schema().count),
         )
+        self.render_membership_head = (
+            nn.Sequential(nn.LayerNorm(h),nn.Linear(h,3))
+            if cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8" else None
+        )
         self.presentation_roles_to_memory = nn.Linear(
             cfg.semantic_role_schema().count, h, bias=False,
         )
@@ -812,6 +818,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             record_policy=record_policy,
             record_code_width=cfg.material_record_code_width if record_policy is not None else None,
             record_image_width=cfg.iris.image_token_dim if record_policy is not None else None,
+            record_slr_role_names=(cfg.semantic_role_names
+                if cfg.semantic_role_schema_id=="BUSTED.BroadHumanoidSLR.FourHairAccessoryRoles.v8" else None),
         )
         # Structural memory queries all raw local H without a reduced 7D carrier.
         self.control_cross = nn.MultiheadAttention(
@@ -884,9 +892,11 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             hidden_width=cfg.relation_width,
         )
         self.mira = RSSvNextSkinCoupler(cfg)
+        from .busted_humanoid_taxonomy_v2 import uses_factorized_joint_functions_v8
         self.humanoid_auxiliary_joint_owner = (
             HumanoidAuxiliaryJointOwnerHeadV1(
                 joint_width=cfg.control_hidden_dim,category_width=h,
+                function_enabled=uses_factorized_joint_functions_v8(cfg),
                 auxiliary_category_mask=tuple(
                     kind=="AUXILIARY"
                     for kind in cfg.humanoid_auxiliary_class_kinds

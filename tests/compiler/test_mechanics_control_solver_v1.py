@@ -343,3 +343,77 @@ def test_stretch_fractional_weight_blends_positions_and_reports_achieved_endpoin
     assert np.allclose(full.joints[-1].solved_P, (1.0, 2.0, 0.0), atol=1e-8)
     actual = np.linalg.norm(np.asarray(j2.solved_P) - (1., 2., 0.))
     assert np.isclose(half.constraint_residuals[0][1], actual, atol=1e-8)
+
+
+def test_ik_updates_root_fk_skin_rotation_and_transports_side_branch():
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import prepare_articulation_graph_v1
+    rig=_rig(_mesh())
+    # Side branch on elbow, independent second physical root. Both must
+    # remain separate from the IK chain; only the elbow branch follows.
+    side=CanonicalDeformJointIRV2("SIDE",(0.,1.,.4),"J1","PSIDE")
+    other=CanonicalDeformJointIRV2("OTHER",(4.,0.,0.),None,"POTHER")
+    rig=replace(rig,joints=rig.joints+(side,other),deform_root_joint_ids=("J0","OTHER"))
+    q=(float(np.sqrt(.5)),0.,0.,float(np.sqrt(.5)))
+    state=(ControlTransformIRV1("C_ROOT",rotation_quat_wxyz=q),
+           ControlTransformIRV1("C_IK",translation=(1.,-.5,0.)))
+    posed=solve_control_pose_v1(rig,state)
+    fast=solve_control_pose_v1(rig,state,prepared_articulation=prepare_articulation_graph_v1(rig))
+    assert posed.joints==fast.joints
+    by={j.canonical_joint_id:j for j in posed.joints}
+    for a,b in (("J0","J1"),("J1","J2")):
+        j,k=by[a],by[b];R=np.asarray(j.rotation_basis)
+        rest=np.asarray(k.rest_P)-j.rest_P
+        actual=np.asarray(k.solved_P)-j.solved_P
+        np.testing.assert_allclose(R@rest,actual,atol=2e-5)
+        np.testing.assert_allclose(R.T@R,np.eye(3),atol=1e-9)
+        assert np.linalg.det(R)>0
+    elbow=by["J1"];R=np.asarray(elbow.rotation_basis)
+    np.testing.assert_allclose(by["SIDE"].solved_P,np.asarray(elbow.solved_P)+R@np.array([0.,0.,.4]),atol=1e-9)
+    np.testing.assert_allclose(by["OTHER"].solved_P,other.P,atol=1e-12)
+    np.testing.assert_allclose(by["OTHER"].rotation_basis,np.eye(3),atol=1e-12)
+    # Actual skinning, not just a reported joint direction: use a vertex
+    # at the child pivot, with a parent-only skin row.
+    mesh=_mesh();skin=_skin(mesh,rig)
+    skin=replace(skin,rows=(skin.rows[0],replace(skin.rows[1],influences=(("J0",1.),)),skin.rows[2]))
+    deform=deform_mesh_lbs_v1(mesh,rig,skin,posed)
+    np.testing.assert_allclose(deform.positions[1],by["J1"].solved_P,atol=2e-5)
+
+
+def test_long_chain_pole_preserves_every_segment_and_endpoints():
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import _apply_pole
+    points=[np.asarray(p,dtype=np.float64) for p in ((0,0,0),(1,.3,0),(.4,1.2,.7),(-.5,2.1,.3),(0,3,0))]
+    lengths=np.linalg.norm(np.diff(points,axis=0),axis=-1)
+    for weight in (.2,1.):
+        out=_apply_pole(points,np.array([0.,0.,2.]),weight)
+        np.testing.assert_allclose(np.linalg.norm(np.diff(out,axis=0),axis=-1),lengths,atol=1e-12)
+        np.testing.assert_array_equal(out[0],points[0])
+        np.testing.assert_array_equal(out[-1],points[-1])
+        assert not np.allclose(out[1],points[1])
+    full=_apply_pole(points,np.array([0.,0.,2.]),1.)
+    assert abs(full[1][0])<1e-12 and full[1][2]>0
+
+
+def test_copy_overwrite_and_fractional_follow_measure_achieved_postconditions():
+    rig=_rig(_mesh())
+    copy=CanonicalRigConstraintIRV2("Q_COPY","COPY_TRANSFORM",("C_POLE",),("J1",),None,{},"P_COPY")
+    later=replace(copy,canonical_constraint_id="Q_LATER",input_canonical_control_ids=("C_IK",))
+    pose=solve_control_pose_v1(replace(rig,constraints=(copy,later)))
+    rows=dict(pose.constraint_residuals)
+    assert rows["Q_COPY"]>1. and rows["Q_LATER"]==0.
+    e=pose.metadata["constraint_execution_evidence"]
+    assert e[0]["committed_position_error_world"]==rows["Q_COPY"]
+    follow=replace(copy,operator_id="FOLLOW",parameters={"p0":.5})
+    half=solve_control_pose_v1(replace(rig,constraints=(follow,)))
+    assert half.constraint_residuals[0][1]==0.
+    np.testing.assert_allclose(half.joints[1].solved_P,(.5,1.,0.))
+
+
+def test_aim_final_direction_is_measured_separately_from_world_length():
+    rig=_rig(_mesh())
+    aim=CanonicalRigConstraintIRV2("Q_AIM","AIM",("C_POLE",),("J1",),None,{"p0":1.},"P_AIM")
+    copy=CanonicalRigConstraintIRV2("Q_COPY","COPY_TRANSFORM",("C_IK",),("J1",),None,{},"P_COPY")
+    pose=solve_control_pose_v1(replace(rig,constraints=(aim,copy)))
+    evidence=pose.metadata["constraint_execution_evidence"][0]
+    assert evidence["aim_direction_defined"] is True
+    assert evidence["aim_target_error_rad"]>0.5
+    assert evidence["endpoint_or_position_residual_world"]==0.

@@ -67,3 +67,20 @@ class HumanoidAuxiliaryJointOwnerTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+def test_independent_joint_functions_coexist_and_unknown_has_zero_gradient():
+    from models.rss_vnext.humanoid_auxiliary_joint_owner_v1 import masked_joint_function_loss_v1
+    head=HumanoidAuxiliaryJointOwnerHeadV1(joint_width=8,category_width=8,
+        auxiliary_category_mask=(False,True),function_enabled=True)
+    h=torch.randn(1,3,8,requires_grad=True)
+    p=head(joint_hidden=h,predicted_category_context=torch.randn(1,2,8))
+    logits=p.function_logits;logits.retain_grad()
+    known=torch.tensor([[[True,True,False],[False,False,False],[False,True,True]]])
+    present=torch.tensor([[[True,True,False],[False,False,False],[False,False,True]]])
+    loss=masked_joint_function_loss_v1(logits,present,known)
+    loss.backward()
+    assert torch.equal(logits.grad[~known],torch.zeros_like(logits.grad[~known]))
+    assert bool((logits.grad[known].abs()>0).all())
+    assert h.grad[0,0].abs().sum()>0
+    assert p.category_logits[0,0,0]<-1000 # BODY morphology mask doesn't mask function

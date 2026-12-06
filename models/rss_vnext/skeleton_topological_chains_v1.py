@@ -16,14 +16,14 @@ class SkeletonTopologicalChainsV1:
     joint_memberships: tuple[tuple[int, ...], ...]
 
 
-def skeleton_topological_chains_v1(parents: Sequence[int]) -> SkeletonTopologicalChainsV1:
+def skeleton_topological_chains_v1(parents: Sequence[int],*,allow_forest:bool=False) -> SkeletonTopologicalChainsV1:
     parents = tuple(parents)
     n = len(parents)
     if not 1 <= n <= 4096 or any(type(p) is not int or p < -1 or p >= n or p == i
                                for i, p in enumerate(parents)):
         raise ValueError("RSS_VNEXT_SKELETON_PARENT_DOMAIN")
     roots = [i for i, p in enumerate(parents) if p == -1]
-    if len(roots) != 1:
+    if not roots or (not allow_forest and len(roots)!=1):
         raise ValueError("RSS_VNEXT_SKELETON_ROOT_COUNT")
     children = [[] for _ in parents]
     for i, p in enumerate(parents):
@@ -47,12 +47,11 @@ def skeleton_topological_chains_v1(parents: Sequence[int]) -> SkeletonTopologica
                 while len(children[path[-1]]) == 1:
                     path.append(children[path[-1]][0])
                 paths.append(tuple(path))
-    if n == 1:
-        paths = [(roots[0],)]
+    paths.extend((r,) for r in roots if not children[r])
     memberships = [[] for _ in parents]
     for k, path in enumerate(paths):
         for j in path:
             memberships[j].append(k)
-    if any(not row for row in memberships) or sum(len(p)-1 for p in paths) != n-1:
+    if any(not row for row in memberships) or sum(len(p)-1 for p in paths) != n-len(roots):
         raise RuntimeError("RSS_VNEXT_SKELETON_CHAIN_COVERAGE")
     return SkeletonTopologicalChainsV1(tuple(paths), tuple(tuple(x) for x in memberships))

@@ -26,6 +26,7 @@ class MaterialEditTrainingPolicyV1:
     max_delta: float
     max_candidate_faces: int
     edit_penalty: float
+    allow_proposal_recovery: bool=True
 
     def binding_fields(self):
         if (type(self.bootstrap) is not GeneratedObservationPosePolicyV1
@@ -39,6 +40,7 @@ class MaterialEditTrainingPolicyV1:
                 or self.search.score_chunk>1024
                 or type(self.max_candidate_faces) is not int or self.max_candidate_faces<1
                 or type(self.max_delta) not in (float,int) or not isfinite(self.max_delta) or self.max_delta<=0
+                or type(self.allow_proposal_recovery) is not bool
                 or type(self.edit_penalty) not in (float,int) or not isfinite(self.edit_penalty) or self.edit_penalty<0):
             raise ValueError("MATERIAL_EDIT_TRAINING_POLICY_BUDGET_HOLD")
         return dict(bootstrap=boot,search=asdict(self.search),
@@ -46,7 +48,10 @@ class MaterialEditTrainingPolicyV1:
             max_candidate_faces=self.max_candidate_faces,edit_penalty=self.edit_penalty,
             objective_policy="BOUNDED_COUNTERFACTUAL_EXPECTED_MECHANICAL_COST_V1",
             feature_transport_policy="V8_COVERAGE_GATED_SHARED_RETAINED_AND_ADD_SLOT_RESIDUAL_V1",
-            invalid_alternative_policy="HOLD_WHOLE_ATTEMPT")
+            add_group_policy="V8_RANKED_SEED_CELL_NEIGHBORHOOD_PREFIX_V2",
+            edit_transaction_policy="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V2",
+            invalid_alternative_policy="EXCLUDE_TYPED_STATIC_REJECTION_V8",
+            bootstrap_recovery_policy=("SAME_DZ_PROPOSAL_CARRIER_RECOVERY_V1" if self.allow_proposal_recovery else "DISABLED"))
 
 
 def frozen_edit_parent_sha256_v1(model):
@@ -88,24 +93,23 @@ def _cost_policy(cost_weights,gamma_source,aux_min_probability):
 
 def material_edit_training_fields_v1(model,*,teacher,state,proposal,sequence,manifest,registry,
         canonical,canonical_axis,observation_grid_target,source_poses,source_mask,probes,
-        policy,cost_weights,gamma_source=None,aux_min_probability=None):
-    from .native_material_training_v1 import material_flow_fields_v1,record_proposal_binding_fields_v1
+        policy,cost_weights,gamma_source=None,aux_min_probability=None,live_condition=None,return_state=False):
+    from .native_material_training_v1 import record_proposal_binding_fields_v1
+    from .material_live_iris_v8 import downstream_material_flow_condition_v8,downstream_condition_evidence_v8
     from .training_engine import content_fields_sha256
     from .contracts import RSSvNextSceneState
     if (model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
-            or not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
-            or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
             or type(policy) is not MaterialEditTrainingPolicyV1
             or type(probes) is not tuple or not probes
             or any(type(p) not in (RoleRotationProbeV1,AuxiliaryRotationProbeV1) for p in probes)):
         raise ValueError("MATERIAL_EDIT_TRAINING_SOURCE_DOMAIN")
-    flow=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
+    state,flow=downstream_material_flow_condition_v8(model,teacher,state,manifest,proposal=proposal,
         sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
-        observation_grid_target=observation_grid_target,registry=registry)
+        observation_grid_target=observation_grid_target,registry=registry,live_condition=live_condition)
+    if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+            or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None):
+        raise ValueError("MATERIAL_EDIT_TRAINING_SOURCE_DOMAIN")
     key=teacher.source_qualification_key
-    row=registry.get(key+":material_flow")
-    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in flow.items()):
-        raise ValueError("MATERIAL_EDIT_TRAINING_FLOW_PARENT_HOLD")
     pf=record_proposal_binding_fields_v1(state,proposal)
     upstream=registry.get(key+":record_proposal")
     if (not isinstance(upstream,Mapping) or upstream.get("upstream_execution_qualified") is not True
@@ -117,7 +121,8 @@ def material_edit_training_fields_v1(model,*,teacher,state,proposal,sequence,man
             or source_poses.requires_grad or source_mask.dtype!=torch.bool):
         raise ValueError("MATERIAL_EDIT_TRAINING_SOURCE_TARGET_DOMAIN")
     cost=_cost_policy(cost_weights,gamma_source,aux_min_probability)
-    return dict(schema="RSSvNext.CounterfactualMaterialEditTeacher.v2",
+    result=dict(schema="RSSvNext.CounterfactualMaterialEditTeacher.v2",
+        **downstream_condition_evidence_v8(flow),
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -134,28 +139,31 @@ def material_edit_training_fields_v1(model,*,teacher,state,proposal,sequence,man
         common_role_or_instance_intervention_semantics_independently_qualified=True,
         actual_counterfactual_mechanics_replay_required=True,
         source_teacher_is_loss_only=True,rights_source_qualified=True)
+    return (result,state) if return_state else result
 
 
 def material_edit_training_objective_v1(model,*,teacher,state,proposal,sequence,manifest,registry,
         canonical,canonical_axis,observation_grid_target,source_poses,source_mask,probes,
-        policy,cost_weights,gamma_source=None,aux_min_probability=None):
+        policy,cost_weights,gamma_source=None,aux_min_probability=None,live_condition=None):
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     from .native_material_training_v1 import EDIT_OWNERS
     domain=model.tessa.material_domain
     if (model.training or domain.training or not domain.record_edit_policy.training
             or any(p.requires_grad!=n.startswith(EDIT_OWNERS) for n,p in model.named_parameters())):
         raise ValueError("MATERIAL_EDIT_TRAINING_STAGE_NOT_CONFIGURED")
-    expected=material_edit_training_fields_v1(model,teacher=teacher,state=state,proposal=proposal,
+    expected,state=material_edit_training_fields_v1(model,teacher=teacher,state=state,proposal=proposal,
         sequence=sequence,manifest=manifest,registry=registry,canonical=canonical,
         canonical_axis=canonical_axis,observation_grid_target=observation_grid_target,
         source_poses=source_poses,source_mask=source_mask,probes=probes,
         policy=policy,cost_weights=cost_weights,gamma_source=gamma_source,
-        aux_min_probability=aux_min_probability)
+        aux_min_probability=aux_min_probability,live_condition=live_condition,return_state=True)
     row=registry.get(teacher.source_qualification_key+":material_edit_training")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_EDIT_TRAINING_RECEIPT_HOLD")
     # Native targets do not enter the generated bootstrap.
     with torch.no_grad():
-        bootstrap=policy.bootstrap.bootstrap(model,state,proposal)
+        bootstrap=policy.bootstrap.bootstrap(model,state,proposal,allow_proposal_recovery=policy.allow_proposal_recovery)
     if (bootstrap.get("authority")!="UNQUALIFIED_CANONICAL_RECORD_BIND_MECHANICS_BOOTSTRAP"
             or bootstrap.get("compiler_admission") is not False):
         raise ValueError("MATERIAL_EDIT_TRAINING_BOOTSTRAP_DOMAIN")
@@ -205,6 +213,8 @@ def material_edit_training_objective_v1(model,*,teacher,state,proposal,sequence,
     return dict(loss=decision.loss,
         weighted_terms={"counterfactual_mechanical_expected_cost":(decision.loss,1.)},
         expected_cost=decision.expected_cost,evaluated_nodes=decision.evaluated_nodes,
+        attempted_nodes=decision.attempted_nodes,rejected_candidate_counts=dict(decision.rejected_candidate_counts),
+        bootstrap_recovery=bootstrap.get("bootstrap_recovery"),
         evaluated_add_nodes=add_nodes,evaluated_add_slots=add_slots,
         sparse_supported_add_slots=supported_add_slots,
         add_feature_transport_status=("SPARSE_SUPPORT_EVALUATED_NOT_LEARNING_PROOF"

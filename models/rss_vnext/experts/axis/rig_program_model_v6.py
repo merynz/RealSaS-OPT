@@ -104,6 +104,7 @@ class AXISRigProgramConfigV6:
     # Unified material checkpoints select typed payload-only conditioning.
     skin_payload_only: bool = False
     material_joint_readout: bool = False
+    allow_deform_forest: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -124,6 +125,7 @@ class AXISRigProgramConfigV6:
             "articulation_input_dim": self.articulation_input_dim,
             **({"skin_payload_only":True} if self.skin_payload_only else {}),
             **({"material_joint_readout":True} if self.material_joint_readout else {}),
+            **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
         }
 
     @classmethod
@@ -834,11 +836,10 @@ class AXISRigProgramModelV6(nn.Module):
                 else:
                     pa = -1 if state.joint_count == 0 else self._pointer(
                         last["pointer_a_logits"],state.joint_count,
-                        # A humanoid-with-auxiliaries has ONE connected rig
-                        # root. Detached props use typed ATTACHMENT/ANCHOR
-                        # evidence; a second deform root is not an implied
-                        # socket and would break single-humanoid MIRA geodesics.
-                        allow_null=not bool(required_body_joints or body_role_count or required_joint_count),
+                        # A second physical root is not a socket. Explicit
+                        # V8 permits learned NULL, not invented graph edges.
+                        allow_null=(self.config.allow_deform_forest and not required_body_joints)
+                            or not bool(required_body_joints or body_role_count or required_joint_count),
                     )
                 if body_role_count:
                     # A role ordinal is not a physical joint index. Role names
@@ -861,7 +862,7 @@ class AXISRigProgramModelV6(nn.Module):
                             role_parents=dynamic_body_role_parents,
                             joint_parents=tuple(e.pointer_a for e in prior),
                             joint_roles=tuple(e.pointer_b for e in prior),
-                            new_parent=pa,
+                            new_parent=pa,allow_forest=self.config.allow_deform_forest,
                         )
                     else:
                         roles=tuple(role for role in range(body_role_count)

@@ -83,3 +83,75 @@ def test_tiny_native_overfit_free_open_and_free_face_emission():
         assert (realized.xyz-x[t.raw_vertex_ids]).abs().max()<.05
         got=ptr.emit(realized,max_faces=20,max_steps_per_owner=8)
         assert sorted(map(tuple,got.tolist()))==sorted(map(tuple,t.face_addresses.tolist()))
+
+
+def test_record_encoder_blocked_exact_values_and_gradients_with_unequal_counts():
+    import copy
+    x,f,t,codec,_=fixture()
+    # Counts 3, 3 in fixture; split a cell to exercise uneven padding.
+    from dataclasses import replace
+    policy=replace(t.policy,max_vertices=2)
+    t=native_material_record_targets_v1(x,f,policy=policy)
+    codec=MaterialRecordCodecV1(width=16,code_width=24,heads=4,policy=policy).double()
+    reference=copy.deepcopy(codec)
+    h=torch.randn(len(x),16,dtype=torch.double,requires_grad=True)
+    rh=h.detach().clone().requires_grad_()
+    z=codec.encode(x,h,t,max_records_per_block=1)
+    raw=t.raw_vertex_ids
+    r,slot=t.handles(torch.arange(len(x))).unbind(-1)
+    cells=t.record_cells
+    rel=((x[raw].double()-x.new_tensor(policy.cell_origin,dtype=torch.double))/policy.cell_spacing-cells[r].double())
+    values=reference.native_input(torch.cat((rh[raw],rel),-1))+reference.slots[slot]
+    packed=values.new_zeros(len(cells),policy.max_vertices,16)
+    packed[r,slot]=values
+    invalid=torch.arange(policy.max_vertices)[None]>=t.counts[:,None]
+    pooled=reference.pool(reference.pool_queries[None].expand(len(cells),-1,-1),
+        packed,packed,key_padding_mask=invalid,need_weights=False)[0]
+    expected=reference.encode_code(pooled.flatten(1))
+    torch.testing.assert_close(z.codes,expected)
+    z.codes.square().sum().backward();expected.square().sum().backward()
+    torch.testing.assert_close(h.grad,rh.grad)
+    for a,b in zip(codec.parameters(),reference.parameters()):
+        if a.grad is None:assert b.grad is None
+        else:torch.testing.assert_close(a.grad,b.grad)
+    assert len(set(t.counts.tolist()))>1
+
+
+def test_factored_record_open_preserves_all_slots_and_parameter_gradients():
+    import copy
+    _,_,_,codec,_=fixture()
+    codec=codec.double()
+    reference=copy.deepcopy(codec)
+    cells=torch.tensor([[0,0,0],[0,0,0],[3,-1,0],[8,2,1],[0,2,3]])
+    h=torch.randn(len(cells),16,dtype=torch.double,requires_grad=True)
+    rh=h.detach().clone().requires_grad_()
+    z=MaterialRecordCodeV1(cells,torch.zeros(len(cells),24,dtype=torch.double))
+    got=codec.open_from_hidden(z,h,max_records_per_block=2)
+    expected_features=reference.open_slots(torch.cat((rh[:,None].expand(-1,4,-1),
+        reference.slots[None].expand(len(cells),-1,-1)),-1))
+    center=h.new_tensor(codec.policy.cell_origin)+(cells.double()+.5)*codec.policy.cell_spacing
+    expected_xyz=(center[:,None]+codec.policy.cell_spacing*reference.xyz_head(expected_features)).float()
+    expected_count=reference.count_head(rh)
+    torch.testing.assert_close(got.features,expected_features)
+    torch.testing.assert_close(got.xyz,expected_xyz)
+    torch.testing.assert_close(got.count_logits,expected_count)
+    (got.features.square().sum()+got.xyz.double().square().sum()+got.count_logits.square().sum()).backward()
+    (expected_features.square().sum()+expected_xyz.double().square().sum()+expected_count.square().sum()).backward()
+    torch.testing.assert_close(h.grad,rh.grad,rtol=1e-7,atol=1e-7)
+    for a,b in zip(codec.parameters(),reference.parameters()):
+        if a.grad is None:assert b.grad is None
+        else:torch.testing.assert_close(a.grad,b.grad,rtol=1e-7,atol=1e-7)
+    assert got.features.shape==(len(cells),4,16)
+
+
+def test_pointer_grammar_forces_stop_on_impossible_last_two_owners(monkeypatch):
+    x,f,t,codec,ptr=fixture()
+    opened=codec.open(codec.encode(x,torch.randn(len(x),16),t)).realize(t.counts)
+    # Force all legal owners to stop, impossible owners to continue.
+    def context(h,owner,prev,step):
+        out=h.new_zeros(len(owner),ptr.width);out[:,0]=torch.where(owner+2<len(h),1.,-1.)
+        return out
+    monkeypatch.setattr(ptr,"_context",context)
+    with torch.no_grad():
+        ptr.stop.weight.zero_();ptr.stop.weight[0,0]=1.;ptr.stop.bias.zero_()
+    assert ptr.emit(opened,max_faces=10,max_steps_per_owner=2).shape==(0,3)

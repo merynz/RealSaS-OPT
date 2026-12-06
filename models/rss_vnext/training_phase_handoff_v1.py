@@ -32,6 +32,7 @@ TRANSITIONS = frozenset({
     # Preserve the learned same-H S-LRM state BEFORE fitting the embedded
     # codec, then carry the full reconstruction state into structural.
     ("SLRM", "MIRA_CODEC"),
+    ("SLRM", "NATIVE_MATERIAL"),
     ("MIRA_CODEC", "STRUCTURAL"),
     ("STRUCTURAL", "STRUCTURAL"),
 })

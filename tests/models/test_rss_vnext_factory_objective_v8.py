@@ -79,3 +79,59 @@ def test_flow_invocation_seed_is_bound_and_local(monkeypatch):
     assert digest_json(other)!=digest_json(p)
     with pytest.raises(ValueError,match="FLOW_SEED_REQUIRED"):
         owner.bind_factory_objective_v8(**kw,inputs={**inputs,"seed":True})
+
+
+def test_factory_optimizer_uses_same_reviewed_forward_and_fails_before_step(monkeypatch):
+    # Real CPU parameters, backward, AdamW; not a real actor/model fit.
+    fake,calls=fixture(monkeypatch)
+    net=torch.nn.Module()
+    net.cfg=fake.cfg
+    net.tessa=torch.nn.Module();net.tessa.material_domain=torch.nn.Linear(1,1,bias=False)
+    net.axis=torch.nn.Linear(1,1,bias=False)
+    net.mira=torch.nn.Module();net.mira.codec=torch.nn.Linear(1,1,bias=False)
+    net.iris=torch.nn.Linear(1,1,bias=False);net.iris.requires_grad_(False)
+    active=[p for p in net.parameters() if p.requires_grad]
+    with torch.no_grad():
+        for p in active:p.fill_(2.)
+    mode=["skin"]
+    def objective(**kwargs):
+        calls.append(kwargs)
+        loss=sum(p.square().sum() for p in active)
+        if mode[0]=="nonfinite":loss=loss*float("nan")
+        return dict(loss=loss,terms={mode[0]:loss})
+    for name in owner.OBJECTIVES.values():setattr(net,name,objective)
+    opt=torch.optim.AdamW(active,lr=.01)
+    trainer=native.NativeMaterialTrainerV1(net,opt,owner.NATIVE_STAGE)
+    registry={}
+    kw=dict(candidate={"candidate_sha256":"b"*64},manifest="a"*64,
+        registry=registry,stage=owner.NATIVE_STAGE)
+    _,profile=owner.bind_factory_objective_v8(model=net,**kw)
+    before=[p.detach().clone() for p in net.parameters()]
+    with pytest.raises(ValueError,match="EXTERNAL_PROFILE_HOLD"):
+        owner.train_factory_objective_v8(trainer=trainer,**kw)
+    assert not calls and not opt.state and trainer.global_step==0
+    registry["actor:factory_objective:"+owner.NATIVE_STAGE]=dict(schema=owner.SCHEMA,
+        profile_sha256=digest_json(profile),dataset_manifest_sha256="a"*64,independent_objective_input_review=True)
+    mode[0]="face"
+    with pytest.raises(ValueError,match="EXPECTED_TERM_MISSING"):
+        owner.train_factory_objective_v8(trainer=trainer,**kw)
+    mode[0]="nonfinite"
+    with pytest.raises(ValueError,match="FINITE_LOSS_REQUIRED"):
+        owner.train_factory_objective_v8(trainer=trainer,**kw)
+    assert all(torch.equal(p,v) for p,v in zip(net.parameters(),before))
+    assert not opt.state and trainer.global_step==0
+    mode[0]="skin"
+    _,report=owner.train_factory_objective_v8(trainer=trainer,max_grad_norm=.5,**kw)
+    assert len(calls)==3 and report["actual_terms"]==["skin"]
+    assert report["optimizer_step_executed"] and not report["training_admission"]
+    step=report["optimizer_step_receipt"]
+    assert step["global_step"]==1 and step["preclip_global_norm"]==pytest.approx(4*3**.5)
+    assert step["gradient_tensor_count"]==3 and step["connected_zero_tensor_count"]==0
+    assert step["disconnected_tensor_count"]==0 and step["max_grad_norm"]==.5
+    assert all(not torch.equal(p,v) for p,v in zip(active,before[:3]))
+    assert torch.equal(net.iris.weight,before[3]) and net.iris.weight.grad is None
+    assert len(opt.state)==3
+    opt.param_groups[0]["params"].reverse()
+    with pytest.raises(ValueError,match="OPTIMIZER_BINDING_DRIFT"):
+        owner.train_factory_objective_v8(trainer=trainer,**kw)
+    assert trainer.global_step==1 and len(calls)==3

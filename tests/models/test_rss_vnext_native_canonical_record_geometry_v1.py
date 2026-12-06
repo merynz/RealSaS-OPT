@@ -117,3 +117,109 @@ def test_factory_reference_candidate_binds_program_but_cannot_admit_itself():
     with pytest.raises(ValueError,match="INDEPENDENT_REPLAY"):
         build_native_reference_geometry_candidate_v1(**{**kw,
             "independent_reference_xyz":g.observed_reference_xyz+1})
+
+
+def test_reference_distortion_same_native_faces_and_review_limits():
+    from tools.truth_foundry.native_reference_surface_distortion_v1 import (
+        measure_reference_surface_distortion_v1,verify_reference_surface_review_v1)
+    w,s,g,a=fixture()
+    def measure(x):return measure_reference_surface_distortion_v1(w,x,reference_program_sha256="b"*64)
+    r=measure(g.observed_reference_xyz)
+    assert r["actor"]["source_area_coverage"]==1.
+    assert r["actor"]["min_stretch_q01"]==1.
+    assert r["actor"]["max_stretch_q99"]==1.
+    assert r["actor"]["area_below_half_stretch"]==0.
+    assert not r["teacher_admission"]
+    y=w.vertices.double()*torch.tensor([3.,.25,1.],dtype=torch.double)
+    t=measure(y)
+    assert t["actor"]["min_stretch_q01"]==.25
+    assert t["actor"]["max_stretch_q99"]==3.
+    assert t["actor"]["area_ratio_q01"]==.75
+    assert t["actor"]["area_below_half_stretch"]==1.
+    assert t["actor"]["area_above_double_stretch"]==1.
+    rotated=y[:,[1,2,0]]+5.
+    z=measure(rotated)
+    assert t["actor"]==z["actor"]
+    collapsed=measure(w.vertices.double()*torch.tensor([1.,0.,1.]))
+    assert collapsed["actor"]["area_near_rank_loss"]==1.
+    limits=dict(min_source_area_coverage=1.,max_area_below_half_stretch=.01,
+        max_area_above_double_stretch=.01,max_area_near_rank_loss=0.)
+    review=dict(schema="BUSTED.ReferenceSurfaceQualityReview.v1",
+        metric_identity_sha256=r["identity_sha256"],independently_reviewed=True,
+        policy_sha256="c"*64,evidence_sha256="d"*64,
+        actor_limits=limits,component_limits={"0":limits})
+    assert verify_reference_surface_review_v1(r,review)
+    with pytest.raises(ValueError,match="REVIEW_HOLD"):
+        verify_reference_surface_review_v1(t,review)
+    with pytest.raises(ValueError,match="LIMIT_HOLD"):
+        verify_reference_surface_review_v1(t,dict(review,metric_identity_sha256=t["identity_sha256"]))
+    with pytest.raises(ValueError,match="REVIEW_HOLD"):
+        verify_reference_surface_review_v1(r,dict(review,component_limits={}))
+
+
+def test_v8_native_record_forest_and_joint_permutation_preserve_actor_addresses():
+    from dataclasses import replace
+    from models.rss_vnext.material_record_pose_v1 import (
+        predicted_canonical_skin_matrices_v1,bind_to_canonical_v1)
+    torch.manual_seed(109)
+    w,_,g,auth=fixture()
+    policy=MaterialRecordPolicyV1((0.,0.,0.),.5,4,"ANATOMICAL_REFERENCE_V1")
+    domain=MaterialDomainV1(width=16,latent_width=8,heads=2,pool_tokens=2,layers=1,
+        axis_width=16,axis_surface_tokens=2,role_count=19,vertex_cap=32,joint_cap=8,
+        plane_channels=4,record_policy=policy,record_code_width=8).eval()
+    # Two disjoint two-joint trees. First root has no direct skin mass
+    # but its descendant carries mass; second tree influences another corner.
+    parents=torch.tensor([-1,0,-1,2])
+    pivots=torch.tensor([[0.,0.,0.],[0.,.5,0.],[1.,0.,0.],[1.,.5,0.]])
+    skin=torch.tensor([[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,.25,0.,.75]])
+    basis=torch.tensor([[1.,0.,0.,0.,1.,0.]]).repeat(4,1)
+    bind=torch.eye(4).repeat(4,1,1);bind[:,:3,3]=pivots
+    delta=torch.tensor([[.25,0.,0.],[0.,0.,0.],[-.25,0.,0.],[0.,0.,0.]])
+    matrices=predicted_canonical_skin_matrices_v1(pivots,tuple(parents.tolist()),basis,delta)
+    ref=bind_to_canonical_v1(w.vertices,skin,matrices)
+    g=replace(g,posed_global=matrices@bind,inverse_bind=torch.linalg.inv(bind),observed_reference_xyz=ref)
+    roles=torch.tensor([0,1,-1,-1]);dof=torch.zeros(4,9)
+    def encode(g,skin,parents,roles,perm):
+        fields=g.receipt_fields(w,skin,manifest=auth["manifest"],source_key=auth["source_key"])
+        authority=dict(auth,registry={"fixture:native_canonical_geometry":fields})
+        return domain.encode_native_records_v1(witness=w,skin=skin,joint_xyz=pivots[perm],
+            parents=parents,role_ids=roles,frames=basis[perm],dof=dof[perm],
+            canonical=g,canonical_authority=authority)
+    z,targets=encode(g,skin,parents,roles,torch.arange(4))
+    assert z.articulation.shape[1]==4
+    assert torch.equal(targets.restore_faces(),w.faces)
+    torch.testing.assert_close(z.articulation[0,:,:3],g.frame.to_anatomical(g.posed_global[:,:3,3]).float())
+    torch.testing.assert_close(ref,w.vertices+skin@delta[torch.tensor([0,0,2,2])])
+    # Deliberately put children before parents: the native encoder is a set
+    # encoder, not a causal sequence parser. AXIS separately validates its
+    # topologically ordered event addresses.
+    p=torch.tensor([3,1,0,2]);ip=p.argsort()
+    pp=parents[p];pp=torch.where(pp<0,pp,ip[pp.clamp_min(0)])
+    gp=replace(g,posed_global=g.posed_global[p],inverse_bind=g.inverse_bind[p],
+               native_joint_order_sha256="f"*64)
+    zp,tp=encode(gp,skin[:,p],pp,roles[p],p)
+    assert torch.equal(zp.surface.cells,z.surface.cells)
+    torch.testing.assert_close(zp.surface.codes,z.surface.codes,rtol=2e-4,atol=3e-5)
+    torch.testing.assert_close(zp.articulation,z.articulation[:,p],rtol=2e-4,atol=3e-5)
+    assert torch.equal(tp.restore_faces(),targets.restore_faces())
+    z.articulation.square().mean().backward()
+    assert domain.joint_graph.weight.grad is not None
+    assert torch.isfinite(domain.joint_graph.weight.grad).all()
+    # A root plus a disconnected two-cycle is not a forest.
+    with pytest.raises(ValueError,match="PARENT_CYCLE"):
+        encode(g,skin,torch.tensor([-1,2,1,-1]),roles,torch.arange(4))
+
+
+def test_legacy_native_encoder_still_requires_single_root_and_rejects_cycles():
+    w,_,_,_=fixture()
+    domain=MaterialDomainV1(width=16,latent_width=8,heads=2,pool_tokens=2,layers=1,
+        axis_width=16,axis_surface_tokens=2,role_count=19,vertex_cap=32,joint_cap=8,plane_channels=4)
+    kwargs=dict(witness=w,skin=torch.full((3,4),.25),joint_xyz=torch.zeros(4,3),
+        role_ids=torch.full((4,),-1,dtype=torch.long),
+        frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]).repeat(4,1),dof=torch.zeros(4,9))
+    with pytest.raises(ValueError,match="MATERIAL_NATIVE_ENCODER_DOMAIN"):
+        domain.encode_native(parents=torch.tensor([-1,0,-1,2]),**kwargs)
+    with pytest.raises(ValueError,match="PARENT_CYCLE"):
+        domain.encode_native(parents=torch.tensor([-1,2,1,0]),**kwargs)
+    z=domain.encode_native(parents=torch.tensor([-1,0,0,2]),**kwargs)
+    assert z.articulation.shape[1]==4

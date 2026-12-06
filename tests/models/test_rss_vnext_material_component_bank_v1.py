@@ -53,3 +53,39 @@ def test_pieta_size_component_bank_retains_all_addresses():
     assert p.shape==(n,a,16) and len(c)==n and p.numel()//16==16566
     (p*m[...,None]).square().mean().backward()
     assert torch.isfinite(h.grad).all() and torch.isfinite(l.grad).all()
+
+
+def test_projected_full_bank_matches_all_parameter_and_live_memory_gradients():
+    import copy
+    from models.rss_vnext.material_component_bank_v1 import project_full_bank_kv_v1,read_projected_full_bank_v1
+    torch.manual_seed(7)
+    a=nn.MultiheadAttention(16,4,batch_first=True).double()
+    reference=copy.deepcopy(a)
+    q=torch.randn(1,9,16,dtype=torch.double,requires_grad=True)
+    k=torch.randn(1,23,16,dtype=torch.double,requires_grad=True)
+    rq=q.detach().clone().requires_grad_();rk=k.detach().clone().requires_grad_()
+    y=read_projected_full_bank_v1(a,q,project_full_bank_kv_v1(a,k),max_query_chunk=7,max_pairs=46)
+    r=reference(rq,rk,rk,need_weights=False)[0]
+    torch.testing.assert_close(y,r)
+    y.square().sum().backward();r.square().sum().backward()
+    for x,z in zip((q,k,*a.parameters()),(rq,rk,*reference.parameters())):
+        torch.testing.assert_close(x.grad,z.grad)
+    assert k.grad[-1].abs().sum()>0
+
+
+def test_projected_bank_respects_query_pair_budget(monkeypatch):
+    import pytest
+    import torch.nn.functional as F
+    from models.rss_vnext.material_component_bank_v1 import project_full_bank_kv_v1,read_projected_full_bank_v1
+    a=nn.MultiheadAttention(8,2,batch_first=True).eval()
+    q=torch.randn(1,7,8);k=torch.randn(1,17,8)
+    original=F.scaled_dot_product_attention;calls=[]
+    def counted(q,k,v,**kwargs):
+        calls.append((q.shape[2],k.shape[2]))
+        return original(q,k,v,**kwargs)
+    monkeypatch.setattr(F,"scaled_dot_product_attention",counted)
+    projected=project_full_bank_kv_v1(a,k)
+    read_projected_full_bank_v1(a,q,projected,max_query_chunk=7,max_pairs=34)
+    assert calls==[(2,17),(2,17),(2,17),(1,17)]
+    with pytest.raises(ValueError,match="KEY_BUDGET_HOLD"):
+        read_projected_full_bank_v1(a,q,projected,max_pairs=16)

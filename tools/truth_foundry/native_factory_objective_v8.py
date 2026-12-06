@@ -14,7 +14,7 @@ from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.native_material_training_v1 import (
     NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE,
     NativeMaterialWeightsV1,material_stationary_fields_v1,material_flow_fields_v1,
-    record_proposal_binding_fields_v1,
+    record_proposal_binding_fields_v1,record_proposal_source_fields_v1,
 )
 
 SCHEMA="BUSTED.NativeFactoryObjectiveProfile.v8"
@@ -64,7 +64,10 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             raise ValueError("FACTORY_OBJECTIVE_UNUSED_NATIVE_CHANNELS")
         # Appearance contributes to the frozen native codec/FSQ identity.
         # Preserve the SAME measured teacher through all later stages.
-        parent_base,parent_teacher_channels=bind_conditional_native_v8(model=model,base=base,channels=channels)
+        # Function labels are native loss-only and must not enter frozen
+        # token/flow/observation/edit inputs or their objective channel set.
+        parent_base,parent_teacher_channels=bind_conditional_native_v8(model=model,
+            base={k:v for k,v in base.items() if k not in ("joint_function_targets","joint_morphology_targets","slr_targets")},channels=channels)
         kw={k:v for k,v in parent_base.items() if k!="auxiliary_joint_owner_fields"}
         if stage==TOKEN_STAGE:
             if inputs:raise ValueError("FACTORY_OBJECTIVE_TOKEN_INPUT_FIELDS")
@@ -73,7 +76,9 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             _match(registry.get(key+":material_stationary_fsq"),stage_fields,"FACTORY_OBJECTIVE_STATIONARY_HOLD")
             parents["stationary_fsq"]=digest_json(stage_fields);stage_policy={}
         else:
-            common={"state","proposal","observation_grid_target"}
+            raw_profile="live_condition" in inputs
+            live=stage==FLOW_STAGE and raw_profile
+            common={"live_condition" if raw_profile else "state","proposal","observation_grid_target"}
             required=common if stage==FLOW_STAGE else common|({"targets"} if stage==OBSERVATION_POSE_STAGE else
                 {"source_poses","source_mask","probes","policy","cost_weights"})
             if stage==FLOW_STAGE:
@@ -87,29 +92,42 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             if stage==FLOW_STAGE and (type(flow_seed) is not int or not 0<=flow_seed<2**63):
                 raise ValueError("FACTORY_OBJECTIVE_FLOW_SEED_REQUIRED")
             from models.rss_vnext.contracts import RSSvNextSceneState
-            state=kw["state"]
-            if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
-                    or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
-                    or state.generated_view_count!=6):
-                raise ValueError("FACTORY_OBJECTIVE_SINGLE_ORIGINAL_CONDITION_REQUIRED")
-            flow=material_flow_fields_v1(model,kw["teacher"],kw["state"],manifest,proposal=kw["proposal"],
+            state=kw.get("state")
+            if raw_profile:
+                from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8
+                raw=kw["live_condition"]
+                if not live:kw["state"]=None
+                if type(raw) is not LiveIRISConditionV8:
+                    raise ValueError("FACTORY_OBJECTIVE_LIVE_IRIS_INPUT")
+                flow_extra=dict(live_condition=raw)
+                device=raw.original_rgba.device
+            else:
+                if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+                        or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
+                        or state.generated_view_count!=6):
+                    raise ValueError("FACTORY_OBJECTIVE_SINGLE_ORIGINAL_CONDITION_REQUIRED")
+                flow_extra={}
+                device=state.scene_triplanes.device
+            flow=material_flow_fields_v1(model,kw["teacher"],state,manifest,proposal=kw["proposal"],
                 sequence=kw["sequence"],canonical=kw["canonical"],canonical_axis=kw["canonical_axis"],
-                observation_grid_target=kw["observation_grid_target"],registry=registry)
+                observation_grid_target=kw["observation_grid_target"],registry=registry,**flow_extra)
             _match(registry.get(key+":material_flow"),flow,"FACTORY_OBJECTIVE_FLOW_HOLD")
-            proposal=record_proposal_binding_fields_v1(kw["state"],kw["proposal"])
+            proposal=(record_proposal_source_fields_v1(raw.original_rgba,kw["proposal"]) if raw_profile
+                      else record_proposal_binding_fields_v1(state,kw["proposal"]))
             _match(registry.get(key+":record_proposal"),dict(**proposal,upstream_execution_qualified=True,
                 dataset_manifest_sha256=manifest,source_qualification_key=key),"FACTORY_OBJECTIVE_PROPOSAL_HOLD")
             parents.update(flow=digest_json(flow),proposal=digest_json(proposal))
             stage_fields=flow;stage_policy={}
             if stage==FLOW_STAGE:
                 stage_policy["seed"]=flow_seed
-                kw["generator"]=torch.Generator(device=state.scene_triplanes.device).manual_seed(flow_seed)
+                if live:stage_policy["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
+                kw["generator"]=torch.Generator(device=device).manual_seed(flow_seed)
             if stage==OBSERVATION_POSE_STAGE:
                 from models.rss_vnext.material_observation_pose_v1 import material_observation_pose_fields_v1,generated_observation_pose_fields_v1
                 stage_fields=material_observation_pose_fields_v1(model,kw["teacher"],kw["state"],manifest,
                     sequence=kw["sequence"],canonical=kw["canonical"],canonical_axis=kw["canonical_axis"],
                     observation_grid_target=kw["observation_grid_target"],proposal=kw["proposal"],
-                    targets=kw["targets"],registry=registry)
+                    targets=kw["targets"],registry=registry,live_condition=kw.get("live_condition"))
                 _match(registry.get(key+":native_observation_pose"),stage_fields,"FACTORY_OBJECTIVE_OBSERVATION_HOLD")
                 if kw.get("generated_policy") is not None:
                     generated=generated_observation_pose_fields_v1(stage_fields,kw["generated_policy"])
@@ -122,6 +140,12 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
                 stage_fields=material_edit_training_fields_v1(model,**kw)
                 _match(registry.get(key+":material_edit_training"),stage_fields,"FACTORY_OBJECTIVE_EDIT_HOLD")
                 parents["edit"]=digest_json(stage_fields)
+            if raw_profile and not live:
+                from models.rss_vnext.material_live_iris_v8 import FROZEN_DOWNSTREAM_POLICY_V8
+                if stage_fields.get("condition_execution_policy")!=FROZEN_DOWNSTREAM_POLICY_V8:
+                    raise ValueError("FACTORY_OBJECTIVE_DOWNSTREAM_CONDITION_POLICY")
+                stage_policy["condition_execution_policy"]=FROZEN_DOWNSTREAM_POLICY_V8
+                parents["frozen_downstream_condition"]=stage_fields["material_flow_receipt_sha256"]
     profile=dict(schema=SCHEMA,stage=stage,objective=OBJECTIVES[stage],
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         factory_actor_candidate_sha256=candidate["candidate_sha256"],
@@ -132,22 +156,18 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
     return kw,profile
 
 
-def execute_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=None,
-        channels=None,slr_subset_budgets=None):
-    """Invoke the actual model objective; no optimizer/backward/approval.
-
-    The external F16 row must pin the prepared profile. A successful return
-    measures loss presence and finiteness, not gradient reachability, quality,
-    production admission or a completed training step. Existing objective
-    errors propagate; they cannot be converted into silent optional skips.
-    """
-    kw,profile=bind_factory_objective_v8(model=model,candidate=candidate,manifest=manifest,
-        registry=registry,stage=stage,inputs=inputs,channels=channels,slr_subset_budgets=slr_subset_budgets)
+def _require_reviewed_profile_v8(profile,registry,manifest,stage):
     pin=digest_json(profile)
-    _match(registry.get(profile["source_qualification_key"]+":factory_objective:"+stage),
+    # A repeated actor may have many independently pinned invocation profiles
+    # (e.g. flow noise seeds). Retain the legacy single-profile registry key.
+    key=profile["source_qualification_key"]+":factory_objective:"+stage
+    _match(registry.get(key+":"+pin,registry.get(key)),
         dict(schema=SCHEMA,profile_sha256=pin,dataset_manifest_sha256=manifest,
              independent_objective_input_review=True),"FACTORY_OBJECTIVE_EXTERNAL_PROFILE_HOLD")
-    result=getattr(model,OBJECTIVES[stage])(**kw)
+    return pin
+
+
+def _validate_objective_result_v8(result,profile,stage):
     loss=result.get("loss")
     if not isinstance(loss,torch.Tensor) or loss.ndim!=0 or not bool(torch.isfinite(loss)):
         raise ValueError("FACTORY_OBJECTIVE_LOSS_HOLD")
@@ -167,9 +187,109 @@ def execute_factory_objective_v8(*,model,candidate,manifest,registry,stage,input
         expected={v for group in report["expected_terms"].values() for v in group}
         if not expected<=set(terms):
             raise ValueError("FACTORY_OBJECTIVE_EXPECTED_TERM_MISSING:"+str(sorted(expected-set(terms))))
-    return result,dict(profile_sha256=pin,stage=stage,actual_terms=sorted(terms),
+    return sorted(terms)
+
+
+def execute_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=None,
+        channels=None,slr_subset_budgets=None):
+    """Read-only objective execution: no optimizer, backward or admission."""
+    kw,profile=bind_factory_objective_v8(model=model,candidate=candidate,manifest=manifest,
+        registry=registry,stage=stage,inputs=inputs,channels=channels,slr_subset_budgets=slr_subset_budgets)
+    pin=_require_reviewed_profile_v8(profile,registry,manifest,stage)
+    result=getattr(model,OBJECTIVES[stage])(**kw)
+    terms=_validate_objective_result_v8(result,profile,stage)
+    return result,dict(profile_sha256=pin,stage=stage,actual_terms=terms,
         loss_finite=True,objective_executed=True,optimizer_started=False,backward_executed=False,
         gradient_qualified=False,training_admission=False,teacher_registry_written=False)
+
+
+def calibrate_factory_native_objective_v8(*,model,candidate,manifest,registry,
+        max_trainable_elements,inputs=None,channels=None,slr_subset_budgets=None,
+        required_routes=None):
+    """Actual reviewed native objective, exact gradients, no optimizer step.
+
+    Runs configured native training-mode forward; caller controls RNG and
+    checkpoint identity and should use a dedicated calibration model.
+    """
+    from models.rss_vnext.training_gradient_interference_v1 import audit_exact_material_gradient_reachability_v1
+    from models.rss_vnext.material_loss_calibration_v1 import summarize_native_gradient_audit_v1
+    kw,profile=bind_factory_objective_v8(model=model,candidate=candidate,manifest=manifest,
+        registry=registry,stage=NATIVE_STAGE,inputs=inputs,channels=channels,
+        slr_subset_budgets=slr_subset_budgets)
+    pin=_require_reviewed_profile_v8(profile,registry,manifest,NATIVE_STAGE)
+    result=getattr(model,OBJECTIVES[NATIVE_STAGE])(**kw)
+    _validate_objective_result_v8(result,profile,NATIVE_STAGE)
+    weights=kw["weights"]
+    report=audit_exact_material_gradient_reachability_v1(named_parameters=model.named_parameters(),
+        loss_terms={k:(v,getattr(weights,k)) for k,v in result["terms"].items()},
+        total_loss=result["loss"],max_trainable_elements=max_trainable_elements,
+        required_routes=required_routes)
+    summary=summarize_native_gradient_audit_v1(report)
+    return dict(profile_sha256=pin,source_qualification_key=profile["source_qualification_key"],
+        calibration=summary,training_admission=False,optimizer_step_performed=False)
+
+
+def train_factory_objective_v8(*,trainer,candidate,manifest,registry,stage,inputs=None,
+        channels=None,slr_subset_budgets=None,gradient_audit_max_elements=None,
+        gradient_required_routes=None,max_grad_norm=None,expected_profile_sha256=None):
+    """Explicit optimizer entry for a reviewed V8 reconstruction profile.
+
+    Reuse the real stage trainer and identical F16 binder; one forward.
+    No self-admission or registry mutation. Stage A/B retain their trainers.
+    """
+    from models.rss_vnext.native_material_training_v1 import NativeMaterialTrainerV1
+    if type(trainer) is not NativeMaterialTrainerV1 or trainer.stage!=stage:
+        raise ValueError("FACTORY_OBJECTIVE_TRAINER_STAGE_DRIFT")
+    kw,profile=bind_factory_objective_v8(model=trainer.model,candidate=candidate,
+        manifest=manifest,registry=registry,stage=stage,inputs=inputs,
+        channels=channels,slr_subset_budgets=slr_subset_budgets)
+    pin=_require_reviewed_profile_v8(profile,registry,manifest,stage)
+    if expected_profile_sha256 is not None and pin!=expected_profile_sha256:
+        raise ValueError("FACTORY_OBJECTIVE_SCHEDULE_PROFILE_DRIFT")
+    actual=[]
+    def validate(result):
+        actual.extend(_validate_objective_result_v8(result,profile,stage))
+    result=trainer.train_step(**kw,result_validator=validate,
+        gradient_audit_max_elements=gradient_audit_max_elements,
+        gradient_required_routes=gradient_required_routes,max_grad_norm=max_grad_norm)
+    return result,dict(profile_sha256=pin,stage=stage,actual_terms=actual,
+        loss_finite=True,objective_executed=True,optimizer_started=True,backward_executed=True,
+        optimizer_step_executed=True,gradient_gate_passed=True,
+        gradient_qualified=False,training_admission=False,teacher_registry_written=False,
+        optimizer_step_receipt=result["optimizer_step_receipt"])
+
+
+def train_factory_ragged_step_v8(*,trainer,manifest,stage,actors,expected_profile_sha256s,
+        max_grad_norm=None,gradient_audit_max_elements=None,gradient_required_routes=None):
+    """One optimizer update for a pinned group of heterogeneous actor calls."""
+    from models.rss_vnext.native_material_training_v1 import NativeMaterialTrainerV1
+    if (type(trainer) is not NativeMaterialTrainerV1 or trainer.stage!=stage
+            or type(expected_profile_sha256s) is not tuple or not expected_profile_sha256s):
+        raise ValueError("FACTORY_RAGGED_STAGE_OR_SCHEDULE_DOMAIN")
+    profiles=[]
+    def invocations():
+        for i,actor in enumerate(actors):
+            if i>=len(expected_profile_sha256s) or not isinstance(actor,Mapping):
+                raise ValueError("FACTORY_RAGGED_ACTOR_COUNT_DRIFT")
+            if not {"candidate","registry"}<=set(actor) or set(actor)-{
+                    "candidate","registry","inputs","channels","slr_subset_budgets"}:
+                raise ValueError("FACTORY_RAGGED_ACTOR_FIELDS")
+            kw,profile=bind_factory_objective_v8(model=trainer.model,manifest=manifest,stage=stage,**actor)
+            pin=_require_reviewed_profile_v8(profile,actor["registry"],manifest,stage)
+            if pin!=expected_profile_sha256s[i]:
+                raise ValueError("FACTORY_OBJECTIVE_SCHEDULE_PROFILE_DRIFT")
+            row=dict(profile_sha256=pin,source_qualification_key=profile["source_qualification_key"])
+            profiles.append(row)
+            def validate(result,profile=profile,row=row):
+                row["actual_terms"]=_validate_objective_result_v8(result,profile,stage)
+            yield kw,validate
+            del kw,profile,actor,validate
+    result=trainer.train_ragged_step(invocations(),actor_count=len(expected_profile_sha256s),
+        max_grad_norm=max_grad_norm,gradient_audit_max_elements=gradient_audit_max_elements,
+        gradient_required_routes=gradient_required_routes)
+    return result,dict(stage=stage,profiles=profiles,optimizer_step_executed=True,
+        gradient_gate_passed=True,gradient_qualified=False,training_admission=False,
+        teacher_registry_written=False,optimizer_step_receipt=result["optimizer_step_receipt"])
 
 
 def execute_factory_actor_objective_v8(*,stage,**kwargs):

@@ -43,7 +43,7 @@ def _sha(v: object) -> bool:
 
 def derive_body_role_coverage_v2(
     control_events: Sequence[Mapping[str, Any]],
-    role_parents: Sequence[int],
+    role_parents: Sequence[int], *, allow_forest: bool=False,
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Derive role-to-joint address and all intermediate BODY joint paths.
 
@@ -64,8 +64,9 @@ def derive_body_role_coverage_v2(
     if not joints:
         _deny("NO_JOINTS")
     parents=tuple(e.get("pointer_a") for e in joints)
-    if any(type(p) is not int or p>=i or (i==0 and p!=-1)
-           or (i>0 and p<0) for i,p in enumerate(parents)):
+    if type(allow_forest) is not bool or any(type(p) is not int or p < -1 or p>=i
+           or (i==0 and p!=-1) or (i>0 and p<0 and not allow_forest)
+           for i,p in enumerate(parents)):
         _deny("PHYSICAL_JOINT_TREE_INVALID")
     role_to_joint=[-1]*len(role_parents)
     for joint_index,event in enumerate(joints):
@@ -112,6 +113,7 @@ def validate_humanoid_rig_proposal_v2(
     expected_taxonomy_sha256: str | None = None,
     allowed_auxiliary_labels: Sequence[str] | None = None,
     expected_role_parents: Sequence[int] | None = None,
+    allow_forest: bool=False,
 ) -> dict[str, Any]:
     if (
         not isinstance(proposal, Mapping)
@@ -140,7 +142,7 @@ def validate_humanoid_rig_proposal_v2(
     ):
         _deny("CHECKPOINT_ROLE_PARENT_GRAPH_DRIFT")
     expected_roles,expected_body=derive_body_role_coverage_v2(
-        control_events,roles,
+        control_events,roles,allow_forest=allow_forest,
     )
     joint_count=sum(isinstance(x,Mapping) and x.get("kind")==2
                     for x in control_events)
@@ -201,7 +203,36 @@ def validate_humanoid_rig_proposal_v2(
     }
 
 
+def validate_native_v8_deform_graph_v1(control_events,*,model_config):
+    """Independent checkpoint-owned forest/primary-role court.
+
+    Callers supply the trusted reconstruction config, not a candidate
+    boolean. The native V8 route does not consume two-view proposal metadata.
+    Return exact causal parent/root addresses, not a repaired skeleton.
+    """
+    if model_config.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+        _deny("NATIVE_V8_POLICY_REQUIRED")
+    axis=model_config.axis_config()
+    if getattr(axis,"allow_deform_forest",False) is not True:
+        _deny("NATIVE_V8_FOREST_CONFIG_REQUIRED")
+    joints=[e for e in control_events if isinstance(e,Mapping) and e.get("kind")==2]
+    parents=tuple(e.get("pointer_a") for e in joints)
+    if not parents or any(type(p) is not int or not -1<=p<i for i,p in enumerate(parents)):
+        _deny("PHYSICAL_JOINT_TREE_INVALID")
+    roles=model_config.humanoid_body_template_parents
+    if roles:
+        if model_config.axis_body_role_policy!="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2":
+            _deny("NATIVE_V8_DYNAMIC_ROLE_POLICY_REQUIRED")
+        role_map,body=derive_body_role_coverage_v2(control_events,roles,allow_forest=True)
+    else:
+        if any(type(e.get("pointer_b",-1)) is not int or e.get("pointer_b",-1)!=-1 for e in joints):
+            _deny("NATIVE_V8_UNCONFIGURED_ROLE")
+        role_map=body=()
+    return dict(parents=parents,root_indices=tuple(i for i,p in enumerate(parents) if p==-1),
+        body_role_joint_indices=role_map,body_joint_indices=body)
+
+
 __all__ = (
     "SCHEMA", "AUTHORITY", "FIELDS", "derive_body_role_coverage_v2",
-    "validate_humanoid_rig_proposal_v2",
+    "validate_humanoid_rig_proposal_v2","validate_native_v8_deform_graph_v1",
 )

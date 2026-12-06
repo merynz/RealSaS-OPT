@@ -10,7 +10,8 @@ from dataclasses import dataclass
 import torch
 from .material_record_condition_v1 import tensor_pin_v1
 from .realsas_scene_conditioning_v1 import (
-    NativeStageBConditioningBankV1, native_stage_b_to_shared_conditioning_v1,
+    NativeStageBConditioningBankV1, transport_native_stage_b_levels_v1,
+    native_stage_b_level_receipts_v1,
     native_single_generation_binding_v1,
 )
 from .realsas_native_stage_b_reference_v1 import NativeStageBReferenceV1
@@ -37,11 +38,13 @@ class SingleReferenceRecordBudgetV1:
     reference_cycle_limit: float
     rigid_local_offset_limit: float
     chunk: int = 512
+    allow_proposal_recovery: bool = True
 
     def limits(self):
         if (any(type(v) is not int or not 0<=v<2**63 for v in (self.stage_b_seed,self.flow_seed))
                 or type(self.steps) is not int or not 1<=self.steps<=256
                 or type(self.chunk) is not int or not 1<=self.chunk<=1024
+                or type(self.allow_proposal_recovery) is not bool
                 or any(type(v) is not int or v<1 for v in (
                     self.max_faces,self.max_steps_per_owner,self.max_candidate_slots))):
             raise ValueError("MATERIAL_SINGLE_REFERENCE_BUDGET")
@@ -57,6 +60,15 @@ def _rgba(x, *, name):
             or x.dtype!=torch.float32 or x.requires_grad
             or not bool(torch.isfinite(x).all()) or not bool(((x>=0)&(x<=1)).all())):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_"+name+"_RGBA_DOMAIN")
+
+
+def canonical_stage_b_front_v1(predicted_canonical_rgba):
+    """Product A->B bridge: generated alpha, straight RGB, white background."""
+    _rgba(predicted_canonical_rgba,name="PREDICTED_CANONICAL")
+    alpha=predicted_canonical_rgba[:,3:4]
+    if not bool((alpha<254.5/255).any() and (alpha>.8).any()):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_CANONICAL_ALPHA_HOLD")
+    return predicted_canonical_rgba[:,:3]*alpha+(1-alpha)
 
 
 @torch.no_grad()
@@ -95,9 +107,7 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         source_binding_sha256=source_binding_sha256,
         pose_program_sha256=canonicalization_policy_sha256)
     a=predicted_canonical_rgba
-    alpha=a[:,3:4]
-    if not bool((alpha<254.5/255).any() and (alpha>.8).any()):
-        raise ValueError("MATERIAL_SINGLE_REFERENCE_CANONICAL_ALPHA_HOLD")
+    rgb=canonical_stage_b_front_v1(a)
     if (not isinstance(virtual_cameras,torch.Tensor) or virtual_cameras.shape!=(1,6,13)
             or virtual_cameras.dtype!=torch.float32 or virtual_cameras.requires_grad
             or not bool(torch.isfinite(virtual_cameras).all())):
@@ -105,7 +115,6 @@ def propose_single_reference_record_v1(model, *, original_rgba,
     # Stage B receives the full canonical front, with the existing white
     # compositing convention. TRELLIS receives the actual predicted RGBA.
     # Do not use the B RGB transport alpha as a TRELLIS mask.
-    rgb=a[:,:3]*alpha+(1-alpha)
     bgen=torch.Generator(device=stage_b.pipeline._execution_device).manual_seed(budget.stage_b_seed)
     levels=stage_b.sample_reference(rgb,generator=bgen)
     if type(levels) is not tuple or len(levels)!=3:
@@ -120,10 +129,9 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         color,normal=(v.detach().to(device=device,dtype=torch.float32) for v in pair)
         # Validate all generated slots using the same image/camera contract,
         # while only full-actor level 0 conditions the existing shared H.
-        bank=NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256)
-        transported=native_stage_b_to_shared_conditioning_v1(bank)
-        banks.append(transported)
-    rgba,cam,normals=banks[0]
+        banks.append(NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256,level=level))
+    banks=transport_native_stage_b_levels_v1(tuple(banks))
+    rgba,cam,normals=banks[0].tensors()
     state=model.encode_generated_multiview(original_rgba[:,None],None,
         generated_rgba=rgba,generated_cameras=cam,generated_normals=normals,
         generation_checkpoint_sha256=generation_pin,source_binding_sha256=source_binding_sha256)
@@ -145,21 +153,21 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         max_faces=budget.max_faces,max_steps_per_owner=budget.max_steps_per_owner,
         max_candidate_slots=budget.max_candidate_slots,chunk=budget.chunk,
         generator=gen,canonical_limits=limits,
-        executable_constraint_operators=executable_constraint_operators)
+        executable_constraint_operators=executable_constraint_operators,
+        allow_proposal_recovery=budget.allow_proposal_recovery)
     observation=predict_v8_observation_pose_v1(model,bootstrap,
         condition_memory=bootstrap["condition_memory"])
     replay=replay_v8_observation_pose_v1(bootstrap,observation,bootstrap["mechanics"]["hard"][0])
     if not torch.equal(replay,observation.xyz):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_OBSERVATION_REPLAY_DRIFT")
     from dataclasses import asdict
-    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",
+    receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v2",
         source_binding_sha256=source_binding_sha256,
         original_rgba_sha256=tensor_pin_v1(original_rgba),
         predicted_canonical_rgba_sha256=tensor_pin_v1(a),
         generated_multiview_binding_sha256=generation_pin,
         camera_frame_evidence_sha256=camera_frame_evidence_sha256,
-        stage_b_level_tensor_sha256=[
-            [tensor_pin_v1(v) for v in group] for group in banks],
+        stage_b_levels=native_stage_b_level_receipts_v1(banks),
         trellis_proposal_binding=proposal.binding_fields(),budget=asdict(budget),
         reference_xyz_sha256=tensor_pin_v1(bootstrap["reference_view"].xyz),
         bind_xyz_sha256=tensor_pin_v1(bootstrap["bind_relation"].xyz),
@@ -172,6 +180,7 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         generated_views_as_original_source=False,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=False)
+    if "bootstrap_recovery" in bootstrap:receipt["bootstrap_recovery"]=bootstrap["bootstrap_recovery"]
     return dict(state=state,upstream=upstream,bootstrap=bootstrap,
         observation_pose=observation,generated_level_banks=tuple(banks),
         receipt=receipt,mesh_candidate=None,
@@ -203,7 +212,8 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_BUDGET")
     state=candidate["state"]; proposal=candidate["upstream"].proposal
     bootstrap=candidate["bootstrap"]; receipt=candidate["receipt"]
-    expected=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v1",
+    expected=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v2",
+        stage_b_levels=native_stage_b_level_receipts_v1(candidate["generated_level_banks"]),
         original_observation_count=1,compiler_admission=False,final_edit_selected=False,
         original_rgba_sha256=tensor_pin_v1(state.observed_rgba[:,0]),
         trellis_proposal_binding=proposal.binding_fields(),
@@ -213,6 +223,7 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         hard_skin_sha256=tensor_pin_v1(bootstrap["mechanics"]["hard"]),
         condition_memory_sha256=tensor_pin_v1(bootstrap["condition_memory"]))
     if (state.observed_rgba.shape[1]!=1 or bootstrap["state"] is not state
+            or receipt.get("bootstrap_recovery")!=bootstrap.get("bootstrap_recovery")
             or any(receipt.get(k)!=v for k,v in expected.items())):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_FINALIZE_PARENT_DRIFT")
     limits=dict(reference_cycle=reference_cycle_limit,rigid_local_offset=rigid_local_offset_limit)
@@ -262,6 +273,31 @@ def finalize_single_reference_record_v1(model,candidate,*,search_budget,max_choi
         original_observation_count=1,source_camera_calibrated=False,
         source_geometry_qualified=False,compiler_admission=False,
         final_edit_selected=True)
+    if "bootstrap_recovery" in bootstrap:final_receipt["bootstrap_recovery"]=bootstrap["bootstrap_recovery"]
+    if decision.selected.transaction is not None:
+        from .material_edit_transaction_v8 import POLICY,RETIREMENT_POLICY,project_live_surface_v8
+        tx=decision.selected.transaction
+        final_receipt.update(edit_transaction_policy=RETIREMENT_POLICY if tx.allow_retirement else POLICY,
+            transaction_delta_sha256=tensor_pin_v1(decision.selected.packed_transaction_delta()),
+            next_face_id=tx.next_face_id)
+        if tx.allow_retirement:
+            _,ids=project_live_surface_v8(tx.surface)
+            final_receipt["transaction_ledger_sha256"]={k:tensor_pin_v1(v) for k,v in dict(
+                ledger_features=tx.surface.bank.features,ledger_vertex_lineage=tx.surface.vertex_lineage,
+                live_vertex_ids=ids).items()}
+    post=decision.selected.post_add_delta
+    if post is not None:
+        final_receipt["post_add_delta_sha256"]=tensor_pin_v1(post)
+    cr=m.get("control_relation")
+    if cr is not None:
+        from .material_control_relation_v1 import MaterialControlRelationV1
+        if type(cr) is not MaterialControlRelationV1:
+            raise ValueError("MATERIAL_FINAL_CONTROL_RELATION_TYPE")
+        final_receipt["control_relation_sha256"]={k:tensor_pin_v1(v) for k,v in dict(
+            control_event_indices=torch.tensor(cr.event_indices,dtype=torch.long),
+            control_parent_indices=torch.tensor(cr.parent_indices,dtype=torch.long),
+            bind_control_xyz=cr.bind_xyz,reference_control_xyz=cr.reference_xyz,
+            reference_control_rotation=cr.reference_rotation).items()}
     return dict(surface=surface,decision=decision,outcome=outcome,observation_pose=observation,
         receipt=final_receipt,receipt_sha256=digest_json(final_receipt),
         mesh_candidate=None,authority="UNQUALIFIED_SINGLE_REFERENCE_RECORD_EDIT_CANDIDATE")

@@ -211,23 +211,22 @@ def frozen_observation_pose_parent_sha256_v1(model):
 
 
 def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,canonical,
-        canonical_axis,observation_grid_target,proposal,targets,registry):
-    from .native_material_training_v1 import material_flow_fields_v1,record_proposal_binding_fields_v1
+        canonical_axis,observation_grid_target,proposal,targets,registry,live_condition=None,return_state=False):
+    from .native_material_training_v1 import record_proposal_binding_fields_v1
+    from .material_live_iris_v8 import downstream_material_flow_condition_v8,downstream_condition_evidence_v8
     from .contracts import RSSvNextSceneState
     from .training_engine import content_fields_sha256
     from collections.abc import Mapping
     if (model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
-            or not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
-            or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
             or type(targets) is not NativeObservationPoseTargetsV1):
         raise ValueError("MATERIAL_OBSERVATION_SINGLE_SOURCE_REQUIRED")
-    fields=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
+    state,fields=downstream_material_flow_condition_v8(model,teacher,state,manifest,proposal=proposal,
         sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
-        observation_grid_target=observation_grid_target,registry=registry)
+        observation_grid_target=observation_grid_target,registry=registry,live_condition=live_condition)
+    if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+            or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None):
+        raise ValueError("MATERIAL_OBSERVATION_SINGLE_SOURCE_REQUIRED")
     key=teacher.source_qualification_key
-    row=registry.get(key+":material_flow")
-    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in fields.items()):
-        raise ValueError("MATERIAL_OBSERVATION_FLOW_PARENT_HOLD")
     pf=record_proposal_binding_fields_v1(state,proposal)
     upstream=registry.get(key+":record_proposal")
     if (not isinstance(upstream,Mapping) or upstream.get("upstream_execution_qualified") is not True
@@ -235,7 +234,8 @@ def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,
             or upstream.get("source_qualification_key")!=key
             or any(upstream.get(k)!=v for k,v in pf.items())):
         raise ValueError("MATERIAL_OBSERVATION_PROPOSAL_PARENT_HOLD")
-    return dict(schema="RSSvNext.NativeObservationPoseTeacher.v3",
+    result=dict(schema="RSSvNext.NativeObservationPoseTeacher.v3",
+        **downstream_condition_evidence_v8(fields),
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         source_asset_sha256=teacher.source_face_witness.source_asset_sha256,
         source_face_witness_sha256=teacher.source_face_witness.receipt_sha256(),
@@ -250,11 +250,12 @@ def material_observation_pose_fields_v1(model,teacher,state,manifest,*,sequence,
         native_pose_target_loss_only=True,
         frozen_native_codec_stationary_fsq_and_flow_qualified=True,
         rights_source_qualified=True)
+    return (result,state) if return_state else result
 
 
 def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manifest,registry,
         canonical,canonical_axis,observation_grid_target,proposal,targets,weights=None,
-        generated_policy=None):
+        generated_policy=None,live_condition=None):
     """Native-address warmup or explicitly qualified free-generated refinement.
 
     With no generated policy this is the native-address warmup.
@@ -263,6 +264,8 @@ def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manife
     is used in inference, with its emitted articulation instead of native rows.
     No optimizer is touched here; NativeMaterialTrainer owns the stage step.
     """
+    from .native_factory_source_use_v8 import require_native_objective_source_v8
+    require_native_objective_source_v8(teacher,registry)
     from collections.abc import Mapping
     from math import isfinite
     from .native_material_training_v1 import OBSERVATION_POSE_OWNERS,_stationary_material_replay_v1
@@ -271,10 +274,10 @@ def material_observation_pose_objective_v1(model,*,teacher,state,sequence,manife
             or any(p.requires_grad!=n.startswith(OBSERVATION_POSE_OWNERS)
                    for n,p in model.named_parameters())):
         raise ValueError("MATERIAL_OBSERVATION_POSE_STAGE_NOT_CONFIGURED")
-    expected=material_observation_pose_fields_v1(model,teacher,state,manifest,
+    expected,state=material_observation_pose_fields_v1(model,teacher,state,manifest,
         sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
         observation_grid_target=observation_grid_target,proposal=proposal,targets=targets,
-        registry=registry)
+        registry=registry,live_condition=live_condition,return_state=True)
     row=registry.get(teacher.source_qualification_key+":native_observation_pose")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_OBSERVATION_POSE_RECEIPT_HOLD")
@@ -357,14 +360,17 @@ class GeneratedObservationPosePolicyV1:
             executable_constraint_operators=list(self.executable_constraint_operators),
             surface_measure_policy="REFERENCE_TRACE_AND_POSED_AREA_QUADRATURE_MMD_V1")
 
-    def bootstrap(self,model,state,proposal):
+    def bootstrap(self,model,state,proposal,*,allow_proposal_recovery=False):
         self.binding_fields()
+        if type(allow_proposal_recovery) is not bool:
+            raise ValueError("MATERIAL_BOOTSTRAP_RECOVERY_POLICY_DOMAIN")
         # Never permit external callers to inject an outcome or source counts.
         generator=torch.Generator(device=state.scene_triplanes.device).manual_seed(self.seed)
         return model.propose_record_bind_mechanics_v1(state,proposal,steps=self.steps,
             max_faces=self.max_faces,max_steps_per_owner=self.max_steps_per_owner,
             max_candidate_slots=self.max_candidate_slots,chunk=self.generation_chunk,
             generator=generator,executable_constraint_operators=self.executable_constraint_operators,
+            **({"allow_proposal_recovery":True} if allow_proposal_recovery else {}),
             canonical_limits=dict(reference_cycle=self.reference_cycle_limit,
                 rigid_local_offset=self.rigid_local_offset_limit))
 

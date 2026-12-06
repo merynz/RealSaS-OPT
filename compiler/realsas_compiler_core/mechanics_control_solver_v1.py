@@ -327,8 +327,22 @@ def evaluate_rigid_reference_program_v1(rig,*,world_frames,joint_targets,limits)
     if any(not math.isfinite(v) or v<0 for v in values):
         raise QualificationError("REFERENCE_PROGRAM_CONSTRAINT_RESIDUAL_DOMAIN")
     errors=dict(joint_position=pos,joint_rotation_frobenius=rot,constraint_residual=max(values,default=0.))
-    passed=all(v<=limits[k] for k,v in errors.items())
-    return dict(state=state,pose=pose,errors=errors,
+    from .mechanics_declared_dof_court_v1 import measure_rigid_declared_dof_v1
+    dof=measure_rigid_declared_dof_v1(rig,pose,position_tolerance=limits["joint_position"],
+        rotation_tolerance=limits["joint_rotation_frobenius"])
+    evidence=pose.metadata["constraint_execution_evidence"]
+    operators_pass=all(e["committed_position_error_world"]<=limits["constraint_residual"]
+        and e["committed_rotation_error_frobenius"]<=limits["joint_rotation_frobenius"]
+        and e["committed_scale_error"]<=limits["joint_rotation_frobenius"]
+        and (e["aim_direction_defined"] is not False)
+        and (e["operator"]!="AIM" or e["weight"]<1. or
+             (e["aim_target_error_rad"] is not None and
+              2.*math.sqrt(2.)*math.sin(e["aim_target_error_rad"]/2.)<=limits["joint_rotation_frobenius"]))
+        for e in evidence)
+    passed=(all(v<=limits[k] for k,v in errors.items()) and
+            dof["status"]=="PASS_MEASURED_RIGID_DECLARED_DOF" and operators_pass)
+    return dict(state=state,pose=pose,errors=errors,declared_dof_measurement=dof,
+        constraint_execution_evidence=evidence,ordered_constraint_postconditions_passed=operators_pass,
         status="PASS_MEASURED_REFERENCE_PROGRAM" if passed else "FAIL_MEASURED_REFERENCE_PROGRAM",
         global_ik_feasibility_certified=False,attachment_qualified=False,compiler_admission=False)
 
@@ -391,21 +405,65 @@ def _apply_pole(points: list[np.ndarray], pole: np.ndarray, weight: float) -> li
     if float(np.linalg.norm(pole_plane)) <= 1e-10:
         return points
     pole_dir = _normalize(pole_plane)
-    out = [p.copy() for p in points]
-    for i in range(1, len(points)-1):
-        rel = out[i] - root
-        along = axis * float(np.dot(rel, axis))
-        radial = rel - along
-        radius = float(np.linalg.norm(radial))
-        if radius <= 1e-10:
-            continue
-        current_dir = radial / radius
-        cross = float(np.dot(axis, np.cross(current_dir, pole_dir)))
-        dot = float(np.clip(np.dot(current_dir, pole_dir), -1.0, 1.0))
-        angle = math.atan2(cross, dot) * min(max(float(weight), 0.0), 1.0)
-        rotated = _axis_angle(axis, angle) @ radial
-        out[i] = root + along + rotated
-    return out
+    # A single rotation about the root-end axis preserves EVERY segment
+    # length, including interior-interior segments of long chains. Independent
+    # pole angles for each interior joint silently alter those lengths.
+    # Use the first nondegenerate radial as the declared bend reference.
+    for point in points[1:-1]:
+        rel=point-root
+        radial=rel-axis*float(np.dot(rel,axis))
+        if float(np.linalg.norm(radial))<=1e-10:continue
+        current_dir=_normalize(radial)
+        cross=float(np.dot(axis,np.cross(current_dir,pole_dir)))
+        dot=float(np.clip(np.dot(current_dir,pole_dir),-1.,1.))
+        angle=math.atan2(cross,dot)*min(max(float(weight),0.),1.)
+        R=_axis_angle(axis,angle)
+        return [root.copy()]+[root+R@(p-root) for p in points[1:-1]]+[end.copy()]
+    return points
+
+
+def _transport_chain_solution_v1(ids,rest,pos,desired,rotations,scales,children,weight):
+    """Commit achieved chain points AND coherent rest-relative skin frames.
+
+    Preserve prior twist by applying only the swing needed to align the
+    previously authored (scaled) rest segment to the achieved segment.
+    Terminal inherits the last swing; explicit later operators can override.
+    Off-chain descendants follow their nearest solved ancestor once, using
+    its incremental rigid motion. No new joint/control or source inference.
+    Segment length changes remain positional (not invented scale DOFs).
+    """
+    if weight<=0.:return
+    before={j:pos[j].copy() for j in ids}
+    achieved={j:before[j]*(1.-weight)+p*weight for j,p in zip(ids,desired)}
+    I=np.eye(3,dtype=np.float64);one=np.ones(3,dtype=np.float64)
+    corrections={}
+    last=I
+    for i,j in enumerate(ids):
+        prior=rotations.get(j,I)
+        if i+1<len(ids):
+            child=ids[i+1]
+            # Compare to the actual rest-world affine skin transform, not
+            # a stale previous point direction after another constraint.
+            source=prior@((rest[child]-rest[j])*scales.get(j,one))
+            target=achieved[child]-achieved[j]
+            if min(float(np.linalg.norm(source)),float(np.linalg.norm(target)))>1e-10:
+                last=_minimal_rotation(source,target)
+            else:
+                last=I
+        corrections[j]=last
+        rotations[j]=last@prior
+        pos[j]=achieved[j]
+    chain=set(ids)
+    for j in ids:
+        correction=corrections[j]
+        # Nested chain roots are not transported twice.
+        queue=[c for c in children[j] if c not in chain]
+        while queue:
+            c=queue.pop()
+            if c in chain:continue
+            pos[c]=achieved[j]+correction@(pos[c]-before[j])
+            rotations[c]=correction@rotations.get(c,I)
+            queue.extend(children[c])
 
 
 @dataclass(frozen=True, eq=False)
@@ -509,6 +567,7 @@ def solve_control_pose_v1(
             explicit_rot[jid]=world_r
             explicit_scale[jid]=world_s.copy()
         chain_by=prepared_articulation.chain_by
+        children=prepared_articulation.children
     else:
         # Direct animator controls apply rigid transforms to the entire declared
         # deform subtree. Earlier V1 logic moved only target joints, tearing the
@@ -583,6 +642,10 @@ def solve_control_pose_v1(
 
         chain_by = {c.canonical_chain_id: c for c in rig.chains}
     residuals: list[tuple[str, float]] = []
+    # Capture the weighted write of each ordered operator before a later
+    # operator can invalidate it. Keep dimensionless rotation/scale evidence
+    # separate from world-length endpoint residuals.
+    committed={}
     for constraint in rig.constraints:
         validate_rig_constraint_operator_v1(
             operator_id=constraint.operator_id,
@@ -610,8 +673,7 @@ def solve_control_pose_v1(
                 pole_weight = float(constraint.parameters.get("p1", 1.0))
                 solved = _apply_pole(solved, inputs[1][0], pole_weight)
                 residual = float(np.linalg.norm(solved[-1] - target))
-            for jid, value in zip(ids, solved):
-                pos[jid] = pos[jid] * (1.0 - weight) + value * weight
+            _transport_chain_solution_v1(ids,rest,pos,solved,explicit_rot,explicit_scale,children,weight)
             # Record an achieved endpoint, never the pre-weight FABRIK result.
             residuals.append((constraint.canonical_constraint_id, float(np.linalg.norm(pos[ids[-1]] - target))))
         elif op in {"COPY_TRANSFORM", "FOLLOW"}:
@@ -630,6 +692,10 @@ def solve_control_pose_v1(
                         explicit_scale.get(jid, np.ones(3, dtype=np.float64))
                         * (1.0 - alpha) + target_s * alpha
                     )
+            if alpha>0.:
+                committed[constraint.canonical_constraint_id]={
+                    j:(pos[j].copy(),explicit_rot[j].copy(),explicit_scale[j].copy())
+                    for j in constraint.output_canonical_joint_ids}
             residuals.append((constraint.canonical_constraint_id, 0.0))
         elif op == "AIM":
             target_p = inputs[0][0]
@@ -645,6 +711,10 @@ def solve_control_pose_v1(
                         explicit_rot.get(jid, np.eye(3, dtype=np.float64)),
                         aimed, weight,
                     )
+            if weight>0.:
+                committed[constraint.canonical_constraint_id]={
+                    j:(None,explicit_rot[j].copy() if j in explicit_rot else None,None)
+                    for j in constraint.output_canonical_joint_ids}
             residuals.append((constraint.canonical_constraint_id, 0.0))
         elif op == "STRETCH":
             chain = chain_by[str(constraint.canonical_chain_id)]
@@ -662,14 +732,12 @@ def solve_control_pose_v1(
             # STRETCH weight is an influence on the entire solved chain,
             # not only the extension ratio. Otherwise p0=0 still straightens
             # a bent limb and silently changes the puppet.
-            before = [pos[jid].copy() for jid in ids]
             desired = [root]
             cursor = root
             for length in rest_lengths:
                 cursor = cursor + direction * length * ratio
                 desired.append(cursor.copy())
-            for jid, prior, stretched in zip(ids, before, desired):
-                pos[jid] = prior * (1.0 - weight) + stretched * weight
+            _transport_chain_solution_v1(ids,rest,pos,desired,explicit_rot,explicit_scale,children,weight)
             residuals.append((constraint.canonical_constraint_id, float(np.linalg.norm(pos[ids[-1]] - target))))
         else:  # schema validator should make this unreachable.
             raise QualificationError(f"MECHANICS_OPERATOR_UNREACHABLE:{op}")
@@ -717,6 +785,33 @@ def solve_control_pose_v1(
                 jid, np.ones(3, dtype=np.float64)
             )),
         ))
+    by={j.canonical_joint_id:j for j in solved_rows}
+    frames={f.canonical_joint_id:f for f in rig.local_frames}
+    evidence=[]
+    for index,c in enumerate(rig.constraints):
+        cid=c.canonical_constraint_id
+        weight=1. if c.operator_id=="COPY_TRANSFORM" else min(max(float(c.parameters.get("p0",1.)),0.),1.)
+        p_error=r_error=s_error=0.;aim_error=None;defined=True
+        for jid,(p,R,S) in committed.get(cid,{}).items():
+            row=by[jid];actual_R=np.asarray(row.rotation_basis)
+            if p is not None:p_error=max(p_error,float(np.linalg.norm(np.asarray(row.solved_P)-p)))
+            if R is not None:r_error=max(r_error,float(np.linalg.norm(actual_R-R)))
+            if S is not None:s_error=max(s_error,float(np.linalg.norm(np.asarray(row.scale)-S)))
+            if c.operator_id=="AIM":
+                direction=cw[c.input_canonical_control_ids[0]][0]-np.asarray(row.solved_P)
+                axis=actual_R@np.asarray(frames[jid].basis[0])
+                if min(np.linalg.norm(direction),np.linalg.norm(axis))<=1e-10:
+                    defined=False
+                else:
+                    rad=math.acos(float(np.clip(np.dot(_normalize(axis),_normalize(direction)),-1.,1.)))
+                    aim_error=max(aim_error or 0.,rad)
+        if c.operator_id in {"COPY_TRANSFORM","FOLLOW"}:
+            residuals[index]=(cid,p_error)
+        evidence.append(dict(constraint_id=cid,operator=c.operator_id,weight=weight,
+            endpoint_or_position_residual_world=residuals[index][1],
+            committed_position_error_world=p_error,committed_rotation_error_frobenius=r_error,
+            committed_scale_error=s_error,aim_target_error_rad=aim_error,
+            aim_direction_defined=defined if c.operator_id=="AIM" and weight>0. else None))
     return MechanicsPoseIRV1(
         joints=tuple(solved_rows),
         rig_lineage_hash=rig.rig_lineage_hash,
@@ -727,6 +822,8 @@ def solve_control_pose_v1(
             "rig_program_mutated": False,
             "learned_inference_performed": False,
             "solver_family": "DIRECT_CONTROL_PLUS_FABRIK_V1",
+            "constraint_execution_evidence":evidence,
+            "global_constraint_feasibility_certified":False,
         },
     )
 

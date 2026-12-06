@@ -246,6 +246,8 @@ def test_slrm_owner_gradient_gate_runs_before_optimizer_step():
     trainer.global_step = 0
     trainer.clip_gradient_norm = 1.
     trainer.required_gradient_prefixes = ("iris.",)
+    from models.rss_vnext.realsas_slrm_training_driver_v1 import REALSAS_SIX_VIEW_TRAINING_PROFILE
+    trainer.input_profile = REALSAS_SIX_VIEW_TRAINING_PROFILE
     trainer._assert_optimizer_ownership = lambda: None
     trainer.objective = lambda batch: {
         "total": model.unrelated.weight.square().sum()

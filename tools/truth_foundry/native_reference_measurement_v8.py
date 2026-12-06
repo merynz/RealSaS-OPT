@@ -64,8 +64,14 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
         render_plan_sha256=plan["base_sha256"],render_receipt_sha256=expected_render_receipt_sha256,
         level=level,normal_policy=NORMAL_POLICY,face_opaque_sha256=array_digest_v1(opacity),
         face_semantic_sha256=array_digest_v1(sem),target_cameras_sha256=array_digest_v1(cam),
-        camera_convention_independently_reviewed=True,normal_convention_independently_reviewed=True,
-        material_opacity_and_semantics_independently_reviewed=True)
+        camera_convention_independently_reviewed=True,normal_convention_independently_reviewed=True)
+    if base.get("membership_only",False):
+        expected.update(material_opacity_independently_reviewed=True,
+                        physical_role_channel="NOT_SUPPLIED")
+        if np.any(sem != -1):
+            raise ValueError("FACTORY_MEASURE_MEMBERSHIP_ONLY_SEMANTIC_CLAIM")
+    else:
+        expected["material_opacity_and_semantics_independently_reviewed"]=True
     if (any(reviewed_measurement_binding.get(k)!=val for k,val in expected.items())
             or opacity.shape!=(m,) or opacity.dtype!=np.bool_
             or sem.shape!=(m,) or sem.dtype.kind!="i" or np.any(sem< -1)

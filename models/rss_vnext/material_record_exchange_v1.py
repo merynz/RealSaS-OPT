@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
-from torch.utils.checkpoint import checkpoint
+from .material_component_bank_v1 import project_full_bank_kv_v1,read_projected_full_bank_v1
 
 from .material_record_codec_v1 import MaterialRecordCodeV1, MaterialRecordCodecV1, OpenMaterialRecordsV1
 
@@ -36,11 +36,8 @@ class MaterialRecordExchangeV1(nn.Module):
         self.a_ff = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 2 * width), nn.GELU(), nn.Linear(2 * width, width))
 
     def _read(self, attention, query: Tensor, memory: Tensor, chunk: int) -> Tensor:
-        def block(q, m):
-            return attention(q, m, m, need_weights=False)[0]
-        return torch.cat([checkpoint(block, q, memory, use_reentrant=False)
-                          if self.training and torch.is_grad_enabled() else block(q, memory)
-                          for q in query.split(chunk, dim=1)], dim=1)
+        return read_projected_full_bank_v1(attention,query,
+            project_full_bank_kv_v1(attention,memory),max_query_chunk=chunk)
 
     def forward(self, surface: Tensor, articulation: Tensor, *, chunk: int = 256):
         if (type(chunk) is not int or chunk < 1 or surface.ndim != 2 or articulation.ndim != 2

@@ -84,8 +84,59 @@ def test_existing_native_teacher_and_auxiliary_tuple_binding():
     assert mask.sum()==4 and result["declared_part_ids"].tolist()==[-1,0,0,1,1]
     assert result["teacher"].native_skin is skin and teacher.native_humanoid_labels is None
     assert result["teacher_admission"] is False
+    # Independently reviewed AUX joint identity remains usable without a
+    # source vertex category mask; predicted-only geometry context is intact.
+    independent=bind_reviewed_native_mechanics_v1(**{**kw,"vertex_labels":None,"vertex_mask":None})
+    assert independent["semantic_receipt_candidate_fields"] is None
+    assert independent["auxiliary_joint_owner_fields"][1].sum()==4
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V8
+    reviewed=bind_reviewed_native_mechanics_v1(**{**kw,"taxonomy_labels":LABELS_V8,
+        "joint_function_review":[(10,"twist",True,"AUTHORED_AXIAL_ROTATION_DISTRIBUTION","a"*64),
+                                 (10,"correction",True,"AUTHORED_POSE_DEPENDENT_CORRECTION","b"*64),
+                                 (30,"muscle",False,"REVIEWED_COMPLETE_PREDICATE_ABSENCE","c"*64)]})
+    functions=reviewed["joint_function_targets"]
+    assert functions.known.sum()==3 and functions.present.sum()==2
+    assert functions.present[0,0].tolist()==[True,True,False]
+    fields=functions.receipt_fields(reviewed["teacher"],seq,manifest="d"*64)
+    assert functions.admit(reviewed["teacher"],seq,manifest="d"*64,
+        registry={"test:native_joint_functions":fields}) is functions
+    with pytest.raises(ValueError,match="SOURCE_RECEIPT_HOLD"):
+        functions.admit(reviewed["teacher"],seq,manifest="d"*64,registry={})
+    with pytest.raises(ValueError,match="AUTHORED_EVIDENCE_REQUIRED"):
+        bind_reviewed_native_mechanics_v1(**{**kw,"taxonomy_labels":LABELS_V8,
+            "joint_function_review":[(20,"twist",True,"SOURCE_NAME_HINT","a"*64)]})
     assert "admission_status" not in result["auxiliary_receipt_candidate_fields"]
     with pytest.raises(ValueError,match="AUX_OWNERSHIP_HOLD"):
         bind_reviewed_native_mechanics_v1(**{**kw,"auxiliary_review":[(10,"wing",0,"shared host")]})
     with pytest.raises(ValueError,match="PART_CATEGORY_CONFLICT"):
         bind_reviewed_native_mechanics_v1(**{**kw,"auxiliary_review":[(20,"wing",0,"a"),(30,"tail",0,"b")]})
+
+
+def test_translation_response_exact_p1_and_similarity():
+    from tools.truth_foundry.native_mechanical_teacher_binding_v1 import native_joint_translation_response_v1
+    v=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],dtype=torch.double)
+    f=torch.tensor([[0,1,2]])
+    w=torch.tensor([[0.,1.,0.],[0.,0.,1.],[0.,0.,1.]],dtype=torch.double)
+    kw=dict(vertices=v,faces=f,native_skin=w,parents=(-1,0,0))
+    r=native_joint_translation_response_v1(**kw)
+    torch.testing.assert_close(r["translation_mean"],v.new_tensor([1,1/3,2/3]))
+    torch.testing.assert_close(r["translation_rms"].square(),v.new_tensor([1,1/6,1/2]))
+    assert r["complete_face_area_fraction"]==1.
+    assert not r["legal_dof_qualified"] and not r["semantic_function_qualified"]
+    R=v.new_tensor([[0,-1,0],[1,0,0],[0,0,1]])
+    r2=native_joint_translation_response_v1(**{**kw,"vertices":7*v@R.T+13})
+    torch.testing.assert_close(r2["translation_rms"],r["translation_rms"],atol=1e-12,rtol=0)
+    r3=native_joint_translation_response_v1(**{**kw,"native_skin":w[:,[0,2,1]]})
+    torch.testing.assert_close(r3["translation_rms"],r["translation_rms"][[0,2,1]])
+
+
+def test_translation_response_withholds_missing_support_not_negative():
+    from tools.truth_foundry.native_mechanical_teacher_binding_v1 import native_joint_translation_response_v1
+    v=torch.tensor([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[1.,1.,0.]])
+    f=torch.tensor([[0,1,2],[1,3,2]])
+    w=torch.tensor([[0.,1.],[0.,1.],[0.,1.],[0.,0.]])
+    r=native_joint_translation_response_v1(vertices=v,faces=f,native_skin=w,parents=(-1,0))
+    assert r["complete_face_area_fraction"]==.5
+    torch.testing.assert_close(r["translation_rms"],torch.ones(2,dtype=torch.double))
+    r=native_joint_translation_response_v1(vertices=v,faces=f,native_skin=w*0,parents=(-1,0))
+    assert r["complete_face_area_fraction"]==0. and r["translation_rms"] is None

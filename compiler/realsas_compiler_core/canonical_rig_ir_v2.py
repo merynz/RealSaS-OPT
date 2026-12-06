@@ -335,6 +335,7 @@ def validate_canonical_rig_domain_v2(value: CanonicalRigIRV2) -> None:
             raise QualificationError("CANONICAL_RIG_V2_PARENT_UNKNOWN")
     visiting: set[str] = set()
     complete: set[str] = set()
+    root_by_joint: dict[str,str] = {}
     for jid in joints:
         node = jid
         path: list[str] = []
@@ -344,6 +345,10 @@ def validate_canonical_rig_domain_v2(value: CanonicalRigIRV2) -> None:
             visiting.add(node)
             path.append(node)
             node = parents[node]
+        # Each joint inherits its actual physical root. Reuse the same
+        # linear traversal for persisted primary-role validation.
+        root = path[-1] if node is None else root_by_joint[node]
+        root_by_joint.update((j,root) for j in path)
         complete.update(path)
         visiting.difference_update(path)
     roots = tuple(sorted(jid for jid, parent in parents.items() if parent is None))
@@ -365,6 +370,8 @@ def validate_canonical_rig_domain_v2(value: CanonicalRigIRV2) -> None:
         or len(set(role_map.values()))!=len(role_map)
     ):
         raise QualificationError("CANONICAL_RIG_V2_ANATOMICAL_ROLE_REPLAY_DRIFT")
+    if role_map and len({root_by_joint[jid] for jid in role_map.values()})!=1:
+        raise QualificationError("CANONICAL_RIG_V2_ANATOMICAL_ROLES_ACROSS_ROOTS")
 
     frames = ids(value.local_frames, "canonical_joint_id", "CANONICAL_RIG_V2_FRAME_IDS_INVALID")
     if frames != joints:

@@ -73,7 +73,13 @@ def _native_semantic_loss(*,head,h,witness,labels,mask,receipt,manifest,source_k
         if not bool(area>0):
             raise ValueError("RSS_VNEXT_NATIVE_INDEXED_SEMANTIC_NO_AREA")
     logits=head(h).vertex_logits[0,mask].float()
-    loss=(mass[mask]*F.cross_entropy(logits,known,reduction="none")).sum()/area
+    ce=F.cross_entropy(logits,known,reduction="none")
+    from .busted_humanoid_taxonomy_v2 import TAXONOMY_V8_SHA256
+    if material_indexed and head.taxonomy_sha256==TAXONOMY_V8_SHA256:
+        from .native_semantic_measure_v8 import class_balanced_area_mean_v8
+        loss=class_balanced_area_mean_v8(ce,known,mass[mask])
+    else:
+        loss=(mass[mask]*ce).sum()/area
     return loss,int(mask.sum()),area
 
 

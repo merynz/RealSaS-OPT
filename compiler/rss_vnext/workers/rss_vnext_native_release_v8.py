@@ -52,7 +52,7 @@ def _digest(path):
 
 
 def _pin_policy(p):
-    if type(p) is not dict or set(p) not in (POLICY_KEYS,POLICY_KEYS|{"static_observation_policy"}):
+    if type(p) is not dict or not POLICY_KEYS<=set(p) or set(p)-POLICY_KEYS-{"static_observation_policy","slr_partition_policy"}:
         raise ValueError("NATIVE_V8_RELEASE_POLICY_FIELDS")
     if any(not _sha(p[k]) for k in ("stage_a_curriculum_sha256","corpus_sha256",
             "trellis_manifest_sha256","camera_frame_evidence_sha256","vision_tree_sha256")):
@@ -112,9 +112,19 @@ def _pin_policy(p):
             or len(set(p["executable_constraint_operators"]))!=len(p["executable_constraint_operators"])):
         raise ValueError("NATIVE_V8_RELEASE_OPERATOR_DOMAIN")
     _static_observation_policy(p)
+    _slr_partition_policy(p)
     # Enforce JSON-safe policy and an exact stable identity.
     digest_json(p)
     return budget
+
+
+def _slr_partition_policy(p):
+    from models.rss_vnext.material_slr_v1 import MaterialSLRPartitionPolicyV1
+    raw=p.get("slr_partition_policy")
+    if raw is None:return None
+    if type(raw) is not dict:raise ValueError("NATIVE_V8_RELEASE_SLR_POLICY")
+    policy=MaterialSLRPartitionPolicyV1(**raw);policy.validate()
+    return policy
 
 
 def _static_observation_policy(p):
@@ -248,7 +258,8 @@ def _consumer(package,path,pin,allowed):
     binding=resolve_record_pointer_checkpoint_v1(path,trusted_checkpoint_sha256=pin,max_bytes=allowed["max_bytes"])
     consumer=FinalRecordConsumerV1(binding,_pin_policy(package["policy"]),config.axis_config(),
         allowed["behavior_identity_sha256"],package["policy"]["target_square_size"],decoder,
-        _static_observation_policy(package["policy"]),package["component_sha256"]["reconstruction"])
+        _static_observation_policy(package["policy"]),package["component_sha256"]["reconstruction"],
+        _slr_partition_policy(package["policy"]))
     consumer.validate()
     return consumer
 

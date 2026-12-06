@@ -3,7 +3,8 @@ from __future__ import annotations
 """Bounded actor-local edit search and counterfactual continuation.
 
 Original proposal identity is never replaced with a synthetic proposal. ADD
-is terminal in this trial, since subsequent edits need an expanded lineage ABI.
+is terminal, but V8 may open a bounded group of records in one transaction.
+Continuation after ADD would require an expanded lineage ABI.
 """
 from dataclasses import dataclass
 from collections.abc import Mapping
@@ -22,10 +23,15 @@ class MaterialEditSearchBudgetV1:
     depth: int
     max_nodes: int
     score_chunk: int
+    # Number of candidate groups is add_records; this independently bounds
+    # the number of distinct decoded records opened by one V8 ADD action.
+    max_add_group_records: int=4
 
     def validate(self):
         if (any(type(v) is not int or v < 1 for v in (self.per_kind,self.depth,self.max_nodes,self.score_chunk))
-                or type(self.add_records) is not int or self.add_records < 0):
+                or type(self.add_records) is not int or self.add_records < 0
+                or type(self.max_add_group_records) is not int
+                or not 1<=self.max_add_group_records<=64):
             raise ValueError('MATERIAL_EDIT_SEARCH_BUDGET_DOMAIN')
 
 
@@ -63,6 +69,53 @@ def rank_edit_addresses_v1(policy,kind,h,global_h,memory,stats,*,limit,chunk):
     scores=torch.cat([score_edit_addresses_v1(policy,kind,a,global_h,memory,b)
         for a,b in zip(h.split(chunk),stats.split(chunk))])
     return tuple(scores.argsort(descending=True,stable=True)[:limit].tolist())
+
+
+@torch.no_grad()
+def ranked_add_record_groups_v8(cells,counts,ranked,*,available_vertices,max_groups,max_group_records):
+    """Bounded, source-free ADD alternatives from learned ranked seeds.
+
+    Preserve singleton alternatives and enumerate cell-neighborhood prefixes
+    up to the declared width. Include same-cell distinct records; never
+    identify or weld them by XYZ. Only candidate construction is heuristic:
+    actual mixed-bank pointer emission and static topology decide legality.
+    No quadratic P x P distance matrix or source labels.
+    """
+    if (not isinstance(cells,Tensor) or cells.ndim!=2 or cells.shape[-1]!=3
+        or cells.dtype!=torch.long or not len(cells)
+        or bool(((cells<=-(2**53))|(cells>=2**53)).any())
+        or not isinstance(counts,Tensor) or counts.shape!=(len(cells),)
+        or counts.dtype!=torch.long or counts.device!=cells.device or bool((counts<1).any())
+        or type(ranked) is not tuple or len(set(ranked))!=len(ranked)
+        or any(type(i) is not int or not 0<=i<len(cells) for i in ranked)
+        or type(available_vertices) is not int or available_vertices<0
+        or type(max_groups) is not int or max_groups<0
+        or type(max_group_records) is not int or not 1<=max_group_records<=64):
+        raise ValueError("MATERIAL_EDIT_ADD_GROUP_DOMAIN")
+    if not max_groups or not available_vertices:return ()
+    # Build alternatives lazily per seed; the only large temporary is O(P).
+    # Sorting by Chebyshev distance is safe on the supported integer cells.
+    # Stable tie order is actor-local decoded record order, not source IDs.
+    sizes=counts.detach().cpu().tolist()
+    result=[];seen=set()
+    for seed in ranked:
+        if sizes[seed]>available_vertices:continue
+        group=[seed];used=sizes[seed]
+        def append():
+            key=tuple(sorted(group))
+            if key not in seen:
+                seen.add(key);result.append(key)
+        append()
+        if len(result)>=max_groups:break
+        if max_group_records==1:continue
+        distance=(cells-cells[seed]).abs().amax(-1)
+        for rid in distance.argsort(stable=True).tolist():
+            if rid==seed or used+sizes[rid]>available_vertices:continue
+            group.append(rid);used+=sizes[rid]
+            append()
+            if len(result)>=max_groups or len(group)>=max_group_records:break
+        if len(result)>=max_groups:break
+    return tuple(result)
 
 
 def _stats(h,dv=0,df=0,de=0):

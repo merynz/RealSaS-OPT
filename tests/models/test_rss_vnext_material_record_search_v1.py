@@ -110,3 +110,51 @@ def test_teacher_free_selection_does_not_force_keep_on_realization_failure():
         select_bounded_edit_path_v1(policy,state,m,
             budget=MaterialEditSearchBudgetV1(1,0,1,10,2),max_vertices=12,max_delta=.1,
             realize=rejected,add_search=lambda _:())
+
+
+def test_v8_group_search_preserves_coincident_record_identity_and_budget():
+    from models.rss_vnext.material_record_search_v1 import ranked_add_record_groups_v8
+    cells=torch.tensor([[0,0,0],[0,0,0],[1,0,0],[100,0,0]])
+    counts=torch.tensor([1,1,1,2])
+    groups=ranked_add_record_groups_v8(cells,counts,(1,3,0,2),
+        available_vertices=3,max_groups=4,max_group_records=4)
+    assert groups==((1,),(0,1),(0,1,2),(3,))
+    assert all(sum(int(counts[i]) for i in group)<=3 for group in groups)
+    assert ranked_add_record_groups_v8(cells,counts,(1,3),available_vertices=3,
+        max_groups=2,max_group_records=1)==((1,),(3,))
+    with pytest.raises(ValueError,match="ADD_GROUP_DOMAIN"):
+        ranked_add_record_groups_v8(cells,counts,(1,1),available_vertices=3,max_groups=3,max_group_records=3)
+    with pytest.raises(ValueError,match="SEARCH_BUDGET"):
+        MaterialEditSearchBudgetV1(1,3,1,16,4,max_add_group_records=0).validate()
+
+
+def test_joint_record_opening_can_complete_surface_when_singletons_cannot():
+    from dataclasses import replace
+    from models.rss_vnext.material_record_codec_v1 import OpenMaterialRecordsV1
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditChoiceV1
+    from models.rss_vnext.material_record_search_v1 import ranked_add_record_groups_v8,legal_add_face_rows_v1
+    # A separate triangle consists of three single-slot decoded records.
+    # No single record can cover it. Use synthetic pointer candidate tables
+    # (not learned emissions); execute the actual mixed-bank opener.
+    policy,state,m,_=fixture()
+    p=MaterialShapeProposalV1('a'*64,'b'*40,'c'*64,'d'*64,2,torch.tensor([[0,0,0]]),torch.zeros(1,32),
+        state.surface.bank.xyz.detach(),state.surface.retained_faces,torch.eye(4),torch.eye(4))
+    h=state.surface.bank.features
+    x=torch.tensor([[[.1,.1,.5]],[[.4,.1,.5]],[[.1,.4,.5]]])
+    opened=OpenMaterialRecordsV1(torch.zeros(3,1),x,torch.randn(3,1,8),torch.randn(3,8))
+    def preview(group):
+        return prepare_material_edit_v1(p,h,MaterialEditPlanV1(add_records=group),
+            opened=opened,predicted_a_xyz=x[:,0],record_capacity=1,max_vertices=8,max_faces=8)
+    cells=torch.tensor([[0,0,0],[0,0,0],[1,0,0]])
+    groups=ranked_add_record_groups_v8(cells,torch.ones(3,dtype=torch.long),(0,1,2),
+        available_vertices=3,max_groups=3,max_group_records=3)
+    assert groups==((0,),(0,1),(0,1,2))
+    for group in groups[:-1]:
+        s=preview(group)
+        assert legal_add_face_rows_v1(s,torch.empty(0,3,dtype=torch.long),max_faces=8)==()
+    s=preview(groups[-1])
+    assert torch.equal(s.vertex_lineage[-3:],torch.tensor([[2,0,0],[2,1,0],[2,2,0]]))
+    assert torch.equal(s.retained_faces,state.surface.retained_faces)
+    assert legal_add_face_rows_v1(s,torch.tensor([[5,6,7]]),max_faces=8)==(0,)
+    c=MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=groups[-1]),(0,))
+    c.validate(len(state.surface.bank.xyz))

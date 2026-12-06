@@ -1859,7 +1859,7 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
     if choices is None:
         from .material_record_search_v1 import (MaterialEditSearchBudgetV1,MaterialEditContinuationV1,
             bounded_edit_rollout_v1,rank_edit_addresses_v1,legal_add_face_rows_v1,
-            select_bounded_edit_path_v1)
+            select_bounded_edit_path_v1,ranked_add_record_groups_v8)
         from .material_record_edit_v1 import MaterialEditPlanV1,propose_material_add_faces_v1
         from .material_record_edit_policy_v1 import MaterialEditChoiceV1
         if type(search_budget) is not MaterialEditSearchBudgetV1:
@@ -1893,25 +1893,30 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 max_candidate_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner,max_faces=max_faces)
         @torch.no_grad()
         def add_search(current):
-            # Score each candidate record before opening it on the actual
-            # mixed native/proposal bank. One complete record per action.
-            admissible=torch.where(counts+len(current.surface.bank.xyz)<=domain.vertex_cap)[0]
+            # Rank learned record seeds, then test bounded joint openings
+            # on the actual mixed proposal/decoded pointer bank.
+            available=domain.vertex_cap-len(current.surface.bank.xyz)
+            admissible=torch.where(counts<=available)[0]
             features=decoded.record_features[admissible]
             stats=features.new_zeros(len(features),3)
             stats[:,0]=counts[admissible].to(features).log1p()
             stats[:,1]=.6931471805599453  # one-face proxy, real score follows realization
             ranked=rank_edit_addresses_v1(policy,"ADD",features,current.surface.bank.features.mean(0),
                 memory,stats,limit=search_budget.add_records,chunk=search_budget.score_chunk)
+            seeds=tuple(int(admissible[i]) for i in ranked)
+            groups=(ranked_add_record_groups_v8(z.surface.cells,counts,seeds,
+                available_vertices=available,max_groups=search_budget.add_records,
+                max_group_records=search_budget.max_add_group_records) if canonical
+                else tuple((rid,) for rid in seeds))
             result=[]
-            for i in ranked:
-                rid=int(admissible[i])
-                plan=replace(current.plan,add_records=(rid,))
+            for group in groups:
+                plan=replace(current.plan,add_records=group)
                 preview=realize(plan,current.delta,())
                 candidates=propose_material_add_faces_v1(preview,domain.record_pointer,
                     max_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner)
                 rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces)
                 if rows:
-                    result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=(rid,)),rows))
+                    result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=group),rows))
             return tuple(result)
         plan=MaterialEditPlanV1()
         delta=h.new_zeros(len(h),3)

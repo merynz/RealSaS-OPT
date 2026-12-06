@@ -201,6 +201,10 @@ def evaluate_live_h_retention_v8(*,trainer,baseline_path,checkpoint_path,checkpo
                 fit_assets=assets,fit_families=families,source_registry=trainer.trusted_source_3d_render_registry,
                 review_registry=review_registry)
             if sha!=r["source_receipt_sha256"]:raise ValueError("FACTORY_LIVE_H_RETENTION_SOURCE_DRIFT")
+            from models.rss_vnext.material_live_iris_v8 import require_h_raw_condition_v8
+            require_h_raw_condition_v8(batch,trainer.trusted_source_3d_render_registry[key],
+                manifest=phase_plan.manifest_sha256,asset=r["source_asset_sha256"],family=r["source_family_id"],
+                pose=r["canonical_pose_program_sha256"],registry=review_registry,evaluation_only=True)
             pred=trainer.predict_heldout_v8(batch)
             out[key]=(h_ray_metrics_v8(pred,batch.source_3d_render_target),
                 [tensor_sha256_v1(x) for x in (pred.rgb_white_composite,pred.alpha,pred.semantic_posterior)])

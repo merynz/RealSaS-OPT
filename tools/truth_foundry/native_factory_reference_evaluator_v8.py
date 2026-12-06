@@ -293,6 +293,10 @@ def evaluate_h_heldout_v8(*,trainer,path,export,fit_plan,batch,asset,family,pose
         or source.get("stage_b_checkpoint_sha256")!=fit_plan.stage_b_task_sha256
         or source.get("native_ab_execution_independently_qualified") is not True):
         raise ValueError("FACTORY_REF_EVAL_H_PARENT_DRIFT")
+    if fit_plan.reference_gate_prefit_sha256 is not None:
+        from models.rss_vnext.material_live_iris_v8 import require_h_raw_condition_v8
+        require_h_raw_condition_v8(batch,source,manifest=manifest,asset=asset,family=family,pose=pose,
+            registry=review_registry,evaluation_only=True)
     d=torch.load(path,map_location="cpu",weights_only=True)
     before=_model_state_digest(dict(trainer.model.state_dict()))
     h=d["receipt"]

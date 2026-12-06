@@ -75,3 +75,33 @@ def test_raw_condition_and_proposal_must_share_predicted_a():
     execution["canonical_rgba_sha256"]="0"*64;row["execution_sha256"]=digest_json(execution)
     with pytest.raises(ValueError,match="CANONICAL_JOIN_HOLD"):
         require_raw_condition_proposal_join_v8(raw,proposal,registry=reg,**KW)
+
+
+def test_h_render_targets_join_exact_full_condition_and_split():
+    from types import SimpleNamespace
+    from models.rss_vnext.material_live_iris_v8 import require_h_raw_condition_v8
+    from models.rss_vnext.realsas_scene_conditioning_v1 import H_VIEW_NAMES
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import VIEWS
+    raw,reg,key,review=fixture()
+    body=dict(reg[key],source_family_id="family",split="fit")
+    pin=digest_json(body);raw=replace(raw,execution_sha256=pin)
+    key="factory_raw_condition_execution:"+pin
+    reg[key]=body;reg[key+":review"]=dict(review,execution_sha256=pin)
+    # Invert the named B->H permutation. Use exact binary normal values
+    # so that the signed conversion roundtrip is bitwise replayable.
+    idx=[H_VIEW_NAMES.index(v) for v in VIEWS]
+    bank=NativeStageBConditioningBankV1(raw.generated_rgba[:,idx,:3],
+        (raw.generated_normals[:,idx]+1)*.5,raw.generated_cameras[:,idx],"1"*64)
+    batch=SimpleNamespace(original_source_rgba=raw.original_rgba,conditioning_rgba=raw.generated_rgba,
+        conditioning_cameras=raw.generated_cameras,conditioning_normals=raw.generated_normals,
+        generating_checkpoint_sha256=raw.generation_checkpoint_sha256,
+        source_binding_sha256=raw.source_binding_sha256,native_stage_b_bank=bank)
+    row=dict(raw_condition_source_key="actor",raw_condition_execution_sha256=pin,
+        stage_a_checkpoint_sha256=A,stage_b_checkpoint_sha256=B)
+    args=dict(manifest=MAN,asset=ASSET,family="family",pose=POSE,registry=reg,evaluation_only=False)
+    assert require_h_raw_condition_v8(batch,row,**args)==pin
+    with pytest.raises(ValueError,match="ANCESTRY_HOLD"):
+        require_h_raw_condition_v8(batch,row,**dict(args,evaluation_only=True))
+    batch.conditioning_rgba=raw.generated_rgba*.5
+    with pytest.raises(ValueError,match="EXECUTION_DRIFT"):
+        require_h_raw_condition_v8(batch,row,**args)

@@ -242,3 +242,34 @@ def require_raw_condition_proposal_join_v8(condition,proposal,*,manifest,source_
     if evidence!=expected:
         raise ValueError("MATERIAL_RAW_PROPOSAL_EXECUTION_REVIEW_HOLD")
     return digest_json(expected)
+
+
+def require_h_raw_condition_v8(batch,source_row,*,manifest,asset,family,pose,registry,evaluation_only):
+    """Join the independently reviewed H ray target to the same raw A/B prior.
+
+    Ray target key need not be the raw actor key. All removal levels consume
+    the same full actor condition; target membership never changes B input.
+    """
+    if not isinstance(source_row,Mapping) or type(evaluation_only) is not bool:
+        raise ValueError("MATERIAL_H_RAW_CONDITION_DOMAIN")
+    key=source_row.get("raw_condition_source_key")
+    pin=source_row.get("raw_condition_execution_sha256")
+    if type(key) is not str or not key.strip() or not _pin(pin):
+        raise ValueError("MATERIAL_H_RAW_CONDITION_REQUIRED")
+    condition=LiveIRISConditionV8(batch.original_source_rgba,batch.conditioning_rgba,
+        batch.conditioning_cameras,batch.conditioning_normals,batch.generating_checkpoint_sha256,
+        batch.source_binding_sha256,pin)
+    body=require_raw_condition_execution_v8(condition,manifest=manifest,source_key=key,asset=asset,registry=registry)
+    if (body.get("canonical_pose_program_sha256")!=pose
+            or body.get("source_family_id")!=family
+            or body.get("split")!=("heldout" if evaluation_only else "fit")
+            or any(body.get(k)!=source_row.get(k) for k in ("stage_a_checkpoint_sha256","stage_b_checkpoint_sha256"))):
+        raise ValueError("MATERIAL_H_RAW_CONDITION_ANCESTRY_HOLD")
+    # Also replay B's native level-0 view permutation, normal conversion
+    # and constant transport alpha, not merely its transported image hash.
+    from .realsas_scene_conditioning_v1 import native_stage_b_to_shared_conditioning_v1
+    expected=native_stage_b_to_shared_conditioning_v1(batch.native_stage_b_bank)
+    if any(not torch.equal(a,b) for a,b in zip(expected,
+            (condition.generated_rgba,condition.generated_cameras,condition.generated_normals))):
+        raise ValueError("MATERIAL_H_RAW_CONDITION_TRANSPORT_DRIFT")
+    return pin

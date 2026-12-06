@@ -132,7 +132,12 @@ class SharedHTrainingSessionV8:
             condition=tuple(row.get(n) for n in ("native_render_plan_sha256",
                 "original_source_rgba_sha256","conditioning_rgba_sha256",
                 "conditioning_normals_sha256","conditioning_cameras_sha256"))
-            if not all(_pin(x) for x in condition) or (info["condition"] is not None and info["condition"]!=condition):
+            if plan.reference_gate_prefit_sha256 is not None:
+                raw_key=row.get("raw_condition_source_key");raw_pin=row.get("raw_condition_execution_sha256")
+                if type(raw_key) is not str or not raw_key.strip() or not _pin(raw_pin):
+                    raise ValueError("FACTORY_H_RAW_CONDITION_REQUIRED")
+                condition=condition+(raw_key,raw_pin)
+            if not all(_pin(x) for x in condition[:5]) or (info["condition"] is not None and info["condition"]!=condition):
                 raise ValueError("FACTORY_H_NESTED_CONDITION_DRIFT")
             info["condition"]=condition;info["levels"].add(row["native_render_level"])
         if any(0 not in info["levels"] for info in per_actor.values()):
@@ -185,6 +190,10 @@ class SharedHTrainingSessionV8:
                     stage_a_checkpoint_sha256=p.stage_a_task_sha256,stage_b_checkpoint_sha256=p.stage_b_task_sha256,
                     source_binding_sha256=batch.source_binding_sha256,pose_program_sha256=r[3])):
                 raise ValueError("FACTORY_H_GENERATION_PARENT_DRIFT")
+            if p.reference_gate_prefit_sha256 is not None:
+                from models.rss_vnext.material_live_iris_v8 import require_h_raw_condition_v8
+                require_h_raw_condition_v8(batch,row,manifest=p.manifest_sha256,asset=r[1],family=r[2],
+                    pose=r[3],registry=self.registry,evaluation_only=False)
             result=self.trainer.train_step(batch)
             self._cursor+=1;self._check()
         except Exception:

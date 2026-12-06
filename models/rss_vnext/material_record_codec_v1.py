@@ -108,6 +108,7 @@ class MaterialRecordCodecV1(nn.Module):
         # One host copy avoids a GPU synchronization per block. Padding is
         # local to each block and every original slot remains in support.
         offsets=targets.record_offsets.detach().cpu().tolist()
+        counts_all=targets.counts
         slot_ids=torch.arange(b,device=values.device)
         def block(x,counts):
             starts=torch.cat((counts.new_zeros(1),counts.cumsum(0)[:-1]))
@@ -121,7 +122,7 @@ class MaterialRecordCodecV1(nn.Module):
         for lo in range(0,p,chunk):
             hi=min(p,lo+chunk)
             x=values[offsets[lo]:offsets[hi]]
-            counts=targets.counts[lo:hi]
+            counts=counts_all[lo:hi]
             parts.append(checkpoint(block,x,counts,use_reentrant=False)
                 if self.training and torch.is_grad_enabled() and p>chunk else block(x,counts))
         return MaterialRecordCodeV1(cells,torch.cat(parts,dim=0))

@@ -63,7 +63,12 @@ def sparse_skin_support_v1(
         denominator=selected_weights.sum(dim=-1,keepdim=True)
         if not bool((denominator>0).all()):
             raise ValueError("RSS_VNEXT_SKIN_SPARSE_SUPPORT_ZERO_ROW")
-        return selected_weights/denominator
+        sparse=selected_weights/denominator
+        if straight_through:
+            # Apply the same surrogate inside the block: no second
+            # actor-wide dense subtraction/addition allocation.
+            sparse=sparse+(row-row.detach())
+        return sparse
     for start in range(0,len(rows),chunk):
         row=rows[start:start+chunk]
         selected=torch.argsort(
@@ -74,13 +79,7 @@ def sparse_skin_support_v1(
             out.append(checkpoint(normalized,row,selected,use_reentrant=False))
         else:
             out.append(normalized(row,selected))
-    sparse=torch.cat(out,dim=0).reshape_as(dense)
-    if straight_through:
-        # Exactly sparse forward; dense surrogate derivative reaches joints
-        # that are currently outside the selected K (important for teachers
-        # whose truly weighted joints were initially ranked too low).
-        return sparse + (dense - dense.detach())
-    return sparse
+    return torch.cat(out,dim=0).reshape_as(dense)
 
 
 __all__ = ["sparse_skin_support_v1"]

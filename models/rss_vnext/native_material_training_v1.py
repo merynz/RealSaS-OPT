@@ -408,11 +408,18 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
         raise ValueError("MATERIAL_NATIVE_CAUSAL_JOINT_ADDRESS")
     joints=control["hidden"][:,joint_pos-1]
     gt=teacher.native_skin.detach()
+    # Admission must precede pair allocation in the native FSQ path too.
+    from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    if mira.hierarchical_skin is not None:
+        qualify_humanoid_skin_capacity_v1(vertex_count=gt.shape[0],joint_count=gt.shape[1])
     # Preserve ALL native influences, or HOLD before an unsupported fit.
-    k=int((gt>0).sum(-1).max())
+    # Source selection is detached, but even its mask can be large.
+    chunk=max(1,min(1024,(1<<20)//gt.shape[1]))
+    k=max(int((row>0).sum(-1).max()) for row in gt.split(chunk))
     if not 1<=k<=12:
         raise ValueError("MATERIAL_NATIVE_FSQ_INFLUENCE_CAPACITY_HOLD")
-    values,indices=torch.topk(gt,k,dim=-1)
+    rows=[torch.topk(row,k,dim=-1) for row in gt.split(chunk)]
+    values=torch.cat([row.values for row in rows]);indices=torch.cat([row.indices for row in rows])
     mass=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)
     features=torch.cat((context,xyz),dim=-1)
     code_ids,codes,quant=sparse_source_ste_fsq_tokens_v1(
@@ -432,6 +439,33 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
                                straight_through=model.mira.training and torch.is_grad_enabled())
     return dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
                 joints=joints,context=context,normals=normal,groups=groups)
+
+
+def native_material_skin_loss_v1(dense,skin,target,area,*,max_pairs=1<<20):
+    """Exact native area-weighted KL + hard STE L1; block-local FP32 scratch.
+
+    Dense continuous and hard output ABIs remain unchanged. Target and
+    quadrature are loss-only; no per-chunk renormalization or pruning.
+    """
+    from torch.utils.checkpoint import checkpoint
+    if (dense.ndim!=2 or skin.shape!=dense.shape or target.shape!=dense.shape
+            or not dense.numel() or area.shape!=(len(dense),)
+            or type(max_pairs) is not int or max_pairs<dense.shape[1]
+            or any(x.device!=dense.device or not x.is_floating_point()
+                for x in (dense,skin,target,area))):
+        raise ValueError("MATERIAL_NATIVE_SKIN_LOSS_DOMAIN")
+    chunk=max(1,min(1024,max_pairs//dense.shape[1]))
+    def block(p,h,t,m):
+        with torch.autocast(device_type=p.device.type,enabled=False):
+            p,h,t,m=p.float(),h.float(),t.float(),m.float()
+            kl=(t*(t.clamp_min(1.e-8).log()-p.clamp_min(1.e-8).log())).sum(-1)
+            return (m*(kl+(h-t).abs().sum(-1))).sum()
+    total=dense.new_zeros((),dtype=torch.float32)
+    for args in zip(dense.split(chunk),skin.split(chunk),target.detach().split(chunk),area.detach().split(chunk)):
+        total=total+(checkpoint(block,*args,use_reentrant=False)
+            if torch.is_grad_enabled() and (dense.requires_grad or skin.requires_grad) and len(dense)>chunk
+            else block(*args))
+    return total
 
 
 def _material_influence_loss(w,pred,target):
@@ -699,8 +733,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         if part_loss is not None:
             terms["part_surface_support"]=part_loss
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
-    kl=(gt*(gt.clamp_min(1.e-8).log()-dense[0].float().clamp_min(1.e-8).log())).sum(-1)
-    skin_loss=(area*(kl+(skin[0].float()-gt).abs().sum(-1))).sum()
+    skin_loss=native_material_skin_loss_v1(dense[0],skin[0],gt,area)
     influence=_material_influence_loss(w,dense[0],gt)
     bind_relation=None
     if canonical is not None:

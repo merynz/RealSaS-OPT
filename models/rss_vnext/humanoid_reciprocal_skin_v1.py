@@ -584,12 +584,24 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         ],dim=1)
         for layer in self.coarse:
             vh,ch=layer(vh,ch,gd,self.coarse_scale,vertex_mass=vertex_mass)
-        scores=(self.chain_scorer(vh)@ch.T)/math.sqrt(vh.shape[-1])
-        if component_chain_prior is not None:
-            scores=scores+component_chain_prior
-        chain_prob=torch.softmax(
-            scores-F.softplus(self.coarse_scale)*gd,dim=-1,
-        )
+        # Keep global chain normalization, but avoid retaining another
+        # actor-wide score matrix for backward. The probability bank itself
+        # is still needed for every fine reciprocal round.
+        from torch.utils.checkpoint import checkpoint
+        def chain_block(q,keys,distance,temperature,permission):
+            scores=(q@keys.T)/math.sqrt(q.shape[-1])
+            if permission is not None:scores=scores+permission
+            return torch.softmax(scores-F.softplus(temperature)*distance,dim=-1)
+        q=self.chain_scorer(vh)
+        chunk=self.coarse[0].chunk
+        rows=[]
+        for start in range(0,n,chunk):
+            stop=min(n,start+chunk)
+            args=(q[start:stop],ch,gd[start:stop],self.coarse_scale,
+                  None if component_chain_prior is None else component_chain_prior[start:stop])
+            rows.append(checkpoint(chain_block,*args,use_reentrant=False)
+                if torch.is_grad_enabled() and n>chunk else chain_block(*args))
+        chain_prob=torch.cat(rows,dim=0)
         # Continuous coarse chain mass is explicitly passed to the
         # bone refinement stages as log(P(chain|vertex)).
         # Expand the chain prior to joint columns only inside each chunk.

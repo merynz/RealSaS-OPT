@@ -7,6 +7,16 @@ import math
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
+
+# Bound intermediate feature elements (not total live memory).
+RECORD_FEATURE_BLOCK_ELEMENTS = 1 << 20
+
+def _record_chunk_v1(width,slots,*,max_records=None):
+    if max_records is not None and (type(max_records) is not int or max_records<1):
+        raise ValueError("MATERIAL_RECORD_CHUNK_DOMAIN")
+    n=max(1,RECORD_FEATURE_BLOCK_ELEMENTS//(2*width*slots))
+    return n if max_records is None else min(n,max_records)
 
 from .material_record_address_v1 import MaterialRecordPolicyV1, NativeMaterialRecordTargetsV1
 
@@ -76,7 +86,7 @@ class MaterialRecordCodecV1(nn.Module):
         self.xyz_head = nn.Linear(width, 3)
 
     def encode(self, vertices: Tensor, features: Tensor,
-               targets: NativeMaterialRecordTargetsV1) -> MaterialRecordCodeV1:
+               targets: NativeMaterialRecordTargetsV1,*,max_records_per_block=None) -> MaterialRecordCodeV1:
         n, b = len(vertices), self.policy.max_vertices
         if (targets.policy != self.policy or vertices.shape != (n, 3)
                 or features.shape != (n, self.width) or len(targets.raw_vertex_ids) != n
@@ -93,12 +103,28 @@ class MaterialRecordCodecV1(nn.Module):
                     - cells[r].double()).to(features.dtype)
         values = self.native_input(torch.cat((features[raw], relative), -1)) + self.slots[slot]
         p = len(cells)
-        packed = values.new_zeros((p, b, self.width))
-        packed[r, slot] = values
-        invalid = torch.arange(b, device=vertices.device)[None] >= targets.counts[:, None]
-        pooled = self.pool(self.pool_queries[None].expand(p, -1, -1), packed, packed,
-                           key_padding_mask=invalid, need_weights=False)[0]
-        return MaterialRecordCodeV1(cells, self.encode_code(pooled.flatten(1)))
+        chunk=_record_chunk_v1(self.width,b,max_records=max_records_per_block)
+        # Offsets are already the authoritative flat record serialization.
+        # One host copy avoids a GPU synchronization per block. Padding is
+        # local to each block and every original slot remains in support.
+        offsets=targets.record_offsets.detach().cpu().tolist()
+        slot_ids=torch.arange(b,device=values.device)
+        def block(x,counts):
+            starts=torch.cat((counts.new_zeros(1),counts.cumsum(0)[:-1]))
+            invalid=slot_ids[None]>=counts[:,None]
+            index=(starts[:,None]+slot_ids[None]).masked_fill(invalid,0)
+            packed=x[index].masked_fill(invalid[...,None],0)
+            pooled=self.pool(self.pool_queries[None].expand(len(counts),-1,-1),packed,packed,
+                key_padding_mask=invalid,need_weights=False)[0]
+            return self.encode_code(pooled.flatten(1))
+        parts=[]
+        for lo in range(0,p,chunk):
+            hi=min(p,lo+chunk)
+            x=values[offsets[lo]:offsets[hi]]
+            counts=targets.counts[lo:hi]
+            parts.append(checkpoint(block,x,counts,use_reentrant=False)
+                if self.training and torch.is_grad_enabled() and p>chunk else block(x,counts))
+        return MaterialRecordCodeV1(cells,torch.cat(parts,dim=0))
 
     def project(self, z: MaterialRecordCodeV1) -> Tensor:
         p = len(z.cells)
@@ -117,16 +143,28 @@ class MaterialRecordCodecV1(nn.Module):
     def open(self, z: MaterialRecordCodeV1) -> OpenMaterialRecordsV1:
         return self.open_from_hidden(z, self.project(z))
 
-    def open_from_hidden(self, z: MaterialRecordCodeV1, h: Tensor) -> OpenMaterialRecordsV1:
+    def open_from_hidden(self, z: MaterialRecordCodeV1, h: Tensor,*,max_records_per_block=None) -> OpenMaterialRecordsV1:
         p, b = len(z.cells), self.policy.max_vertices
         if h.shape != (p, self.width) or h.device != z.cells.device or not bool(torch.isfinite(h).all()):
             raise ValueError("MATERIAL_RECORD_HIDDEN_DOMAIN")
         center = h.new_tensor(self.policy.cell_origin, dtype=torch.float64) + (z.cells.double() + .5) * self.policy.cell_spacing
-        features = self.open_slots(torch.cat((h[:, None].expand(-1, b, -1),
-                                              self.slots[None].expand(p, -1, -1)), -1))
-        # Continuous local coordinates, support is a conditioning anchor, not a
-        # hard clamp (native boundary vertices remain representable).
-        xyz = (center[:, None] + self.policy.cell_spacing * self.xyz_head(features).double()).float()
+        chunk=_record_chunk_v1(self.width,b,max_records=max_records_per_block)
+        # Exact factorization of W[h;slot]+bias, with unchanged parameters.
+        # Slot projection is shared by all records, never detached.
+        first,activation,last=self.open_slots
+        w=self.width
+        slot_projection=F.linear(self.slots,first.weight[:,w:],None)
+        def block(x,center,slot_projection):
+            record_projection=F.linear(x,first.weight[:,:w],first.bias)
+            features=last(activation(record_projection[:,None]+slot_projection[None]))
+            # Continuous local coordinates, not a hard cell clamp.
+            xyz=(center[:,None]+self.policy.cell_spacing*self.xyz_head(features).double()).float()
+            return xyz,features
+        parts=[checkpoint(block,x,c,slot_projection,use_reentrant=False)
+               if self.training and torch.is_grad_enabled() and p>chunk else block(x,c,slot_projection)
+               for x,c in zip(h.split(chunk),center.split(chunk))]
+        xyz=torch.cat([x for x,_ in parts],dim=0)
+        features=torch.cat([y for _,y in parts],dim=0)
         return OpenMaterialRecordsV1(self.count_head(h), xyz, features, h)
 
     def native_loss(self, opened: OpenMaterialRecordsV1, vertices: Tensor,

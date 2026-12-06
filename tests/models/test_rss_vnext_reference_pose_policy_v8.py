@@ -75,3 +75,14 @@ def test_ab_export_pair_never_mixes_reference_policies():
     a={"reference_pose_policy":NATIVE_REFERENCE_POLICY}
     assert require_reference_export_pair_v8(a,a)==NATIVE_REFERENCE_POLICY
     with pytest.raises(ValueError,match="EXPORT_PAIR_DRIFT"):require_reference_export_pair_v8(a,{})
+
+
+def test_generated_condition_identity_changes_with_reference_policy():
+    from models.rss_vnext.realsas_scene_conditioning_v1 import native_single_generation_binding_v1
+    kw=dict(stage_a_checkpoint_sha256="a"*64,stage_b_checkpoint_sha256="b"*64,
+            source_binding_sha256="c"*64,pose_program_sha256="d"*64)
+    legacy=native_single_generation_binding_v1(**kw)
+    assert legacy==native_single_generation_binding_v1(**kw,reference_pose_policy=LEGACY_REFERENCE_POLICY)
+    assert legacy!=native_single_generation_binding_v1(**kw,reference_pose_policy=NATIVE_REFERENCE_POLICY)
+    with pytest.raises(ValueError,match="POLICY_DOMAIN"):
+        native_single_generation_binding_v1(**kw,reference_pose_policy="A_POSE")

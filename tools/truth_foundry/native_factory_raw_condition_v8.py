@@ -54,6 +54,14 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
             or type(family) is not str or not family.strip()
             or not all(_pin(x) for x in (asset,pose,source_binding_sha256))):
         raise ValueError("FACTORY_RAW_CONDITION_DOMAIN")
+    from models.rss_vnext.reference_pose_policy_v8 import (
+        NATIVE_REFERENCE_POLICY,require_reference_export_pair_v8,reference_row_policy_v8,
+        reference_pose_policy_fields_v8)
+    policy=require_reference_export_pair_v8(a_export,b_export)
+    if a_fit_plan.reference_pose_policy!=policy or b_fit_plan.reference_pose_policy!=policy:
+        raise ValueError("FACTORY_RAW_CONDITION_REFERENCE_POLICY_DRIFT")
+    policy_fields=reference_pose_policy_fields_v8(policy)
+    policy_arg={"expected_reference_pose_policy":policy} if policy==NATIVE_REFERENCE_POLICY else {}
     manifest=a_fit_plan.manifest_sha256
     a_sha=_plan_export(a_fit_plan,a_export,a_path,"STAGE_A")
     b_sha=_plan_export(b_fit_plan,b_export,b_path,"STAGE_B")
@@ -63,6 +71,8 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
     a_key=a_batch.source_render_qualification_key
     bind_factory_reference_batches_v1(manifest=manifest,registry=source_registry,source_asset_sha256=asset,
         reference_program_sha256=pose,stage_a=a_batch,evaluation_only=evaluation_only)
+    if policy==NATIVE_REFERENCE_POLICY and reference_row_policy_v8(source_registry[a_key],source_registry)!=policy:
+        raise ValueError("FACTORY_RAW_CONDITION_REFERENCE_POLICY_DRIFT")
     row_sha=digest_json(dict(source_registry[a_key]))
     split="heldout" if evaluation_only else "fit"
     for key in {a_key,source_key}:
@@ -79,6 +89,7 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
     # Original binding is shared with H and TRELLIS. It is an externally
     # reviewed identity, not a hash invented from predicted pixels.
     binding=dict(schema="BUSTED.OriginalConditionBindingReview.v8.1",dataset_manifest_sha256=manifest,
+        **policy_fields,
         source_qualification_key=source_key,source_asset_sha256=asset,source_family_id=family,
         source_a_key=a_key,source_a_receipt_sha256=row_sha,original_rgba_sha256=tensor_pin_v1(original),
         source_binding_sha256=source_binding_sha256,canonical_pose_program_sha256=pose,
@@ -92,8 +103,8 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
         raise ValueError("FACTORY_RAW_CONDITION_CAMERA_REVIEW_HOLD")
     payload=torch.load(a_path,map_location="cpu",weights_only=True)
     load_native_stage_a_task_v1(model=a_model,path=a_path,expected_sha256=a_sha,
-        expected_curriculum_sha256=payload["curriculum_sha256"],expected_corpus_sha256=manifest)
-    load_native_stage_b_task_v1(b_model,b_path,expected_sha256=b_sha,manifest_sha256=manifest)
+        expected_curriculum_sha256=payload["curriculum_sha256"],expected_corpus_sha256=manifest,**policy_arg)
+    load_native_stage_b_task_v1(b_model,b_path,expected_sha256=b_sha,manifest_sha256=manifest,**policy_arg)
     pipe=b_model.pipeline
     if (any(m.training for m in a_model.modules())
             or any(m.training for m in (pipe.unet,pipe.vae,pipe.image_encoder,pipe.text_encoder,pipe.image_normalizer))):
@@ -124,9 +135,9 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
             or _file_sha(a_path)!=a_sha or _file_sha(b_path)!=b_sha):
         raise ValueError("FACTORY_RAW_CONDITION_PARENT_MUTATION")
     generation=native_single_generation_binding_v1(stage_a_checkpoint_sha256=a_sha,stage_b_checkpoint_sha256=b_sha,
-        source_binding_sha256=source_binding_sha256,pose_program_sha256=pose)
+        source_binding_sha256=source_binding_sha256,pose_program_sha256=pose,reference_pose_policy=policy)
     condition=LiveIRISConditionV8(original[:,None],*transported[0].tensors(),generation,source_binding_sha256)
-    identity=dict(schema=EXECUTION_SCHEMA,
+    identity=dict(schema=EXECUTION_SCHEMA,**policy_fields,
         condition_fields=condition.fields(manifest=manifest,source_key=source_key,asset=asset),
         stage_a_checkpoint_sha256=a_sha,stage_b_checkpoint_sha256=b_sha,canonical_pose_program_sha256=pose,
         source_a_receipt_sha256=row_sha,original_binding_review_sha256=digest_json(binding),

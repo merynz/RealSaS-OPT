@@ -136,9 +136,12 @@ def _hash(value: str) -> bool:
 
 
 def native_single_generation_binding_v1(*,stage_a_checkpoint_sha256:str,
-        stage_b_checkpoint_sha256:str,source_binding_sha256:str,pose_program_sha256:str)->str:
+        stage_b_checkpoint_sha256:str,source_binding_sha256:str,pose_program_sha256:str,
+        reference_pose_policy="SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1")->str:
     """Exact native task pair + canonical pose program, not a source proof."""
+    from .reference_pose_policy_v8 import reference_pose_policy_fields_v8
     fields=dict(schema=NATIVE_SINGLE_GENERATION_ABI,original_observation_count=1,
+        **reference_pose_policy_fields_v8(reference_pose_policy),
         stage_a_checkpoint_sha256=stage_a_checkpoint_sha256,
         stage_b_checkpoint_sha256=stage_b_checkpoint_sha256,
         source_binding_sha256=source_binding_sha256,pose_program_sha256=pose_program_sha256)

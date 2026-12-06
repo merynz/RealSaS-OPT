@@ -54,6 +54,7 @@ class SharedHPlanV8:
     # exact existing S-LRM render receipt digest.
     sources:tuple[tuple[str,str,str,str,str],...]
     reference_gate_prefit_sha256:str|None=None
+    reference_pose_policy:str="SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"
 
     def fields(self):
         if (not all(_pin(v) for v in (self.manifest_sha256,self.architecture_sha256,
@@ -68,6 +69,11 @@ class SharedHPlanV8:
                 raise ValueError("FACTORY_H_SOURCE_DOMAIN")
         result=dict(schema=SCHEMA,**asdict(self),profile=V8_SHARED_H_PROFILE,
             ownership=list(OWNERS),required_gradient_connectivity=list(REQUIRED),peeled_required_owner="render_membership_head.")
+        from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY,require_reference_policy_v8
+        if require_reference_policy_v8(self.reference_pose_policy)!=NATIVE_REFERENCE_POLICY:
+            result.pop("reference_pose_policy")
+        elif self.reference_gate_prefit_sha256 is None:
+            raise ValueError("FACTORY_H_NATIVE_REFERENCE_PREFIT_REQUIRED")
         if self.reference_gate_prefit_sha256 is None:result.pop("reference_gate_prefit_sha256")
         elif not _pin(self.reference_gate_prefit_sha256):raise ValueError("FACTORY_H_PREFIT_PIN")
         return result
@@ -109,6 +115,9 @@ class SharedHTrainingSessionV8:
             initial_model_and_optimizer_reviewed=True,dataset_manifest_sha256=plan.manifest_sha256)
         if review_registry.get("factory_shared_h_plan:"+self.plan_sha256)!=expected:
             raise ValueError("FACTORY_H_PLAN_REVIEW_HOLD")
+        from models.rss_vnext.reference_pose_policy_v8 import require_reference_export_pair_v8
+        if require_reference_export_pair_v8(a_export,b_export)!=plan.reference_pose_policy:
+            raise ValueError("FACTORY_H_REFERENCE_POLICY_DRIFT")
         for args in (("STAGE_A",plan.stage_a_task_sha256,a_path,a_export),
                      ("STAGE_B",plan.stage_b_task_sha256,b_path,b_export)):
             _check_ab_parent(*args,plan.manifest_sha256,review_registry)
@@ -169,6 +178,8 @@ class SharedHTrainingSessionV8:
                 stage_b_checkpoint_sha256=p.stage_b_task_sha256,
                 native_ab_execution_independently_qualified=True).items())):
             raise ValueError("FACTORY_H_SOURCE_ROW_DRIFT")
+        from models.rss_vnext.reference_pose_policy_v8 import require_checkpoint_reference_policy_v8
+        require_checkpoint_reference_policy_v8(row,p.reference_pose_policy)
         if (type(row.get("native_render_level")) is not int or not 0<=row["native_render_level"]<=2
             or not _pin(row.get("native_render_plan_sha256")) or not _pin(row.get("native_render_selection_sha256"))
             or row.get("native_render_selection_independently_reviewed") is not True):
@@ -188,7 +199,8 @@ class SharedHTrainingSessionV8:
             if (type(batch) is not RealSaSSLRMBatchV1 or batch.admitted_3d_render_key!=r[0]
                 or batch.generating_checkpoint_sha256!=native_single_generation_binding_v1(
                     stage_a_checkpoint_sha256=p.stage_a_task_sha256,stage_b_checkpoint_sha256=p.stage_b_task_sha256,
-                    source_binding_sha256=batch.source_binding_sha256,pose_program_sha256=r[3])):
+                    source_binding_sha256=batch.source_binding_sha256,pose_program_sha256=r[3],
+                     reference_pose_policy=p.reference_pose_policy)):
                 raise ValueError("FACTORY_H_GENERATION_PARENT_DRIFT")
             if p.reference_gate_prefit_sha256 is not None:
                 from models.rss_vnext.material_live_iris_v8 import require_h_raw_condition_v8
@@ -227,7 +239,9 @@ class SharedHTrainingSessionV8:
         self._check()
         if self._cursor!=len(self.plan.sources):raise ValueError("FACTORY_H_EXPORT_UNFINISHED")
         h=self.trainer.export_phase_handoff(path,target_kind="NATIVE_MATERIAL")
+        from models.rss_vnext.reference_pose_policy_v8 import reference_pose_policy_fields_v8
         result=dict(schema=HANDOFF,plan_sha256=self.plan_sha256,source_checkpoint_sha256=_file_sha(path),
+             **reference_pose_policy_fields_v8(self.plan.reference_pose_policy),
             architecture_sha256=self.plan.architecture_sha256,dataset_manifest_sha256=self.plan.manifest_sha256,
             stage_a_task_sha256=self.plan.stage_a_task_sha256,stage_b_task_sha256=self.plan.stage_b_task_sha256,
             objective_policy_sha256=h.source_objective_policy_sha256,

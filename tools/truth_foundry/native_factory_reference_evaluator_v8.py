@@ -121,8 +121,7 @@ def _plan_export(plan,receipt,path,stage):
     h=plan.identity() if type(plan) is ReferenceTrainingPlanV8 else plan.fields()
     sha=_file_sha(path)
     from models.rss_vnext.reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
-    if stage!="H":
-        require_checkpoint_reference_policy_v8(receipt,getattr(plan,"reference_pose_policy",LEGACY_REFERENCE_POLICY))
+    require_checkpoint_reference_policy_v8(receipt,getattr(plan,"reference_pose_policy",LEGACY_REFERENCE_POLICY))
     if (receipt.get("schema")!=(HANDOFF if stage=="H" else EXPORT)
         or receipt.get("plan_sha256")!=digest_json(h)
         or receipt.get("reference_gate_prefit_sha256")!=h.get("reference_gate_prefit_sha256")
@@ -311,6 +310,8 @@ def evaluate_h_heldout_v8(*,trainer,path,export,fit_plan,batch,asset,family,pose
         fit_families={s[2] for s in fit_plan.sources},fit_assets={s[1] for s in fit_plan.sources},
         source_registry=trainer.trusted_source_3d_render_registry,review_registry=review_registry)
     source=trainer.trusted_source_3d_render_registry[key]
+    from models.rss_vnext.reference_pose_policy_v8 import require_checkpoint_reference_policy_v8,reference_pose_policy_fields_v8
+    require_checkpoint_reference_policy_v8(source,fit_plan.reference_pose_policy)
     if (trainer.manifest_sha256!=manifest or trainer.architecture_sha256!=fit_plan.architecture_sha256
         or trainer.policy_sha256!=fit_plan.objective_policy_sha256
         or source.get("stage_a_checkpoint_sha256")!=fit_plan.stage_a_task_sha256
@@ -338,4 +339,5 @@ def evaluate_h_heldout_v8(*,trainer,path,export,fit_plan,batch,asset,family,pose
         render_plan_sha256=batch.native_render_plan_sha256,
         dataset_manifest_sha256=manifest,source_asset_sha256=asset,source_family_id=family,
         canonical_pose_program_sha256=pose,fit_plan_sha256=digest_json(fit_plan.fields()),
-        stage_a_checkpoint_sha256=fit_plan.stage_a_task_sha256,stage_b_checkpoint_sha256=fit_plan.stage_b_task_sha256)
+        stage_a_checkpoint_sha256=fit_plan.stage_a_task_sha256,stage_b_checkpoint_sha256=fit_plan.stage_b_task_sha256,
+        **reference_pose_policy_fields_v8(fit_plan.reference_pose_policy))

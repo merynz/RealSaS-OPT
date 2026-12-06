@@ -80,11 +80,13 @@ def require_raw_condition_execution_v8(condition,*,manifest,source_key,asset,reg
                 "source_a_receipt_sha256","camera_review_sha256","reference_gate_report_sha256",
                 "predicted_canonical_rgba_sha256","stage_b_conditioning_rgb_sha256"))):
         raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_DRIFT")
+    from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY
     if condition.generation_checkpoint_sha256!=native_single_generation_binding_v1(
             stage_a_checkpoint_sha256=body["stage_a_checkpoint_sha256"],
             stage_b_checkpoint_sha256=body["stage_b_checkpoint_sha256"],
             source_binding_sha256=condition.source_binding_sha256,
-            pose_program_sha256=body["canonical_pose_program_sha256"]):
+            pose_program_sha256=body["canonical_pose_program_sha256"],
+            reference_pose_policy=body.get("reference_pose_policy",LEGACY_REFERENCE_POLICY)):
         raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_GENERATION_DRIFT")
     if registry.get(key+":review")!=dict(schema=EXECUTION_SCHEMA,execution_sha256=pin,
             dataset_manifest_sha256=manifest,source_qualification_key=source_key,source_asset_sha256=asset,
@@ -260,6 +262,8 @@ def require_h_raw_condition_v8(batch,source_row,*,manifest,asset,family,pose,reg
         batch.conditioning_cameras,batch.conditioning_normals,batch.generating_checkpoint_sha256,
         batch.source_binding_sha256,pin)
     body=require_raw_condition_execution_v8(condition,manifest=manifest,source_key=key,asset=asset,registry=registry)
+    from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
+    require_checkpoint_reference_policy_v8(body,source_row.get("reference_pose_policy",LEGACY_REFERENCE_POLICY))
     if (body.get("canonical_pose_program_sha256")!=pose
             or body.get("source_family_id")!=family
             or body.get("split")!=("heldout" if evaluation_only else "fit")

@@ -1096,7 +1096,26 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             conditioning=dict(live_condition_source_sha256=content_fields_sha256(source),
                 condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
                 frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model,native_target_only=True))
+            # Native-reference latent targets cannot consume priors from
+            # a different reference program or pose policy.
+            from .reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY,LEGACY_REFERENCE_POLICY
+            asset=teacher.source_face_witness.source_asset_sha256
+            selected=registry.get("factory_native_reference_selection:"+asset)
+            if selected is not None and live_condition.execution_sha256 is None:
+                raise ValueError("MATERIAL_NATIVE_REFERENCE_RAW_EXECUTION_HOLD")
             if live_condition.execution_sha256 is not None:
+                from .material_live_iris_v8 import require_raw_condition_execution_v8
+                body=require_raw_condition_execution_v8(live_condition,manifest=manifest,
+                    source_key=teacher.source_qualification_key,asset=asset,registry=registry)
+                policy=body.get("reference_pose_policy",LEGACY_REFERENCE_POLICY)
+                if selected is not None or policy==NATIVE_REFERENCE_POLICY:
+                    if (not isinstance(selected,Mapping) or policy!=NATIVE_REFERENCE_POLICY
+                            or selected.get("dataset_manifest_sha256")!=manifest
+                            or selected.get("source_asset_sha256")!=asset
+                            or selected.get("reference_program_sha256")!=canonical.reference_program_sha256
+                            or body.get("canonical_pose_program_sha256")!=canonical.reference_program_sha256):
+                        raise ValueError("MATERIAL_NATIVE_REFERENCE_FLOW_PROGRAM_DRIFT")
+                    conditioning["reference_pose_policy"]=policy
                 from .material_live_iris_v8 import require_raw_condition_proposal_join_v8
                 conditioning["raw_condition_proposal_join_sha256"]=require_raw_condition_proposal_join_v8(
                     live_condition,proposal,manifest=manifest,source_key=teacher.source_qualification_key,

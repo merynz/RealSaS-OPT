@@ -620,3 +620,42 @@ def replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding):
         columns=m["columns"],weights=m["weights"],native_skin=t.native_skin)
     return dict(default_world_sha256=replay["independent_default_world_sha256"],
         default_xyz_sha256=replay["default_xyz_sha256"],inverse_bind_axis_sha256=array_digest_v1(expected_ib))
+
+
+@contextmanager
+def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
+    """F02 default-only tagged/control import inputs on the existing byte-pinned snapshot.
+
+    This is a diagnostic producer, not the independent world join or F16.
+    No caller-supplied node edits; authored/partial pose snapshots have separate policy.
+    GLB, shared meshes and partial actor scopes remain HOLD in this initial route.
+    """
+    import json
+    from .native_source_address_v8 import tag_scene, sha, URI
+    i=candidate["identity"]; a=candidate["arrays"]
+    _need(i.get("schema")==SCHEMA and candidate.get("candidate_sha256")==digest_json(i)
+        and i["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
+        and candidate.get("teacher_admission") is False,"ADDRESS_CANDIDATE_DRIFT")
+    _need(Path(source).suffix.lower()==".gltf","ADDRESS_GLTF_ONLY_HOLD")
+    n=len(a["bind_vertices"])
+    _need(np.array_equal(a["native_vertex_rows"],np.arange(n)),"ADDRESS_ROW_DOMAIN")
+    with pinned_native_gltf_snapshot_v8(source,source_sha256=i["source_asset_sha256"],
+            dependencies=i["dependencies"],max_bytes=max_bytes) as (src,doc):
+        # The original scene and external dependency bytes remain untouched.
+        doc.pop("animations",None)
+        tagged,blob=tag_scene(doc,i["primitive_records"],n)
+        control_path=src.parent/"busted_address_control_v8.gltf"
+        tagged_path=src.parent/"busted_address_tagged_v8.gltf"
+        row_path=src.parent/URI
+        _need(not any(p.exists() for p in (control_path,tagged_path,row_path)),"ADDRESS_SNAPSHOT_COLLISION")
+        cb=json.dumps(doc,allow_nan=False).encode();tb=json.dumps(tagged,allow_nan=False).encode()
+        # Include original dependency bytes and all added snapshot bytes in the caller budget.
+        used=sum(p.stat().st_size for p in src.parent.rglob("*") if p.is_file())
+        _need(used+len(cb)+len(tb)+len(blob)<=max_bytes,"ADDRESS_SNAPSHOT_BUDGET_HOLD")
+        control_path.write_bytes(cb);tagged_path.write_bytes(tb);row_path.write_bytes(blob)
+        yield dict(control_path=control_path,tagged_path=tagged_path,
+            source_candidate_sha256=candidate["candidate_sha256"],
+            source_scene_sha256=i["source_asset_sha256"],
+            control_snapshot_sha256=sha(cb),tagged_snapshot_sha256=sha(tb),
+            row_buffer_sha256=sha(blob),reference_scope="DECLARED_DEFAULT_DIAGNOSTIC_ONLY",
+            teacher_admission=False)

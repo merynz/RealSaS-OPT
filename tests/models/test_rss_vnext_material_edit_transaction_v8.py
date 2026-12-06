@@ -134,7 +134,7 @@ def test_retire_generated_component_then_add_never_reuses_ledger_rows(monkeypatc
     assert c.surface.retained_faces.tolist()==[[0,1,2],[6,7,8]]
     assert compact.retained_faces.tolist()==[[0,1,2],[3,4,5]]
     assert face_addresses_v8(c.surface).tolist()==[0,-2]
-    torch.testing.assert_close(calls[1][3:],xyz[3:,0])
+    torch.testing.assert_close(calls[1][3:],xyz[3:,0].to(calls[1]))
     with pytest.raises(ValueError,match="ADD_REOPEN"):add(c,(0,))
 
 

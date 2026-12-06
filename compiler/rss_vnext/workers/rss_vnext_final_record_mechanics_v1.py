@@ -60,7 +60,9 @@ def _transport_bind_program(program,t,*,tol):
     """Replace only coordinate fields with the verified learned bind relation.
 
     AXIS/CanonicalRig bases are ROWS of axes; the model relation uses columns.
-    Joint-host anchor offsets already use host-local units and remain exact.
+    AXIS anchor vectors are expressed in the physical host-local basis.
+    Canonical socket runtime consumes bind-world offsets, so joint-host
+    vectors must be rotated once by the bind basis (columns).
     Control coordinates come from the separately transported learned relation.
     Targets and parent controls retain their original program semantics.
     No source contact/attachment authority is inferred.
@@ -108,13 +110,36 @@ def _transport_bind_program(program,t,*,tol):
                 "reference_control_xyz":cr[i].tolist(),
                 "control_rest_basis":"IDENTITY",
                 "attachment_host_truth_qualified":False}))
-    # Control-host local offsets are already in the identity-oriented rest
-    # basis. Preserve them; the predicted reference rotation is relative.
+    # Runtime uses the same relative rotation and rest-world offset as LBS.
+    # Do not reparent an anchor, infer contact, or apply the reference basis
+    # twice. The original host-local vector remains available as evidence.
+    from compiler.realsas_compiler_core.mechanics_attachment_socket_runtime_v1 import transport_reference_host_local_anchor_v1
+    anchors=[]
+    for anchor in program.attachment_anchors:
+        jid=anchor.parent_proposal_joint_id;cid=anchor.parent_proposal_control_id
+        if (jid is None)==(cid is None):
+            raise QualificationError("FINAL_RECORD_ANCHOR_HOST_DOMAIN")
+        if jid is not None:
+            if jid not in ids:raise QualificationError("FINAL_RECORD_ANCHOR_JOINT_ADDRESS")
+            i=ids[jid]
+            replay=transport_reference_host_local_anchor_v1(bind_origin=bj[i],bind_basis=bb[i],
+                reference_origin=rj[i],reference_basis=rb[i],host_local_P=anchor.local_P)
+            anchors.append(replace(anchor,local_P=_tuple(replay["bind_rest_world_offset"]),metadata={
+                **anchor.metadata,"host_local_P":list(anchor.local_P),
+                "offset_coordinate_space":"BIND_REST_WORLD_OFFSET",
+                "reference_world_P":replay["reference_world_point"].tolist(),
+                "attachment_host_truth_qualified":False}))
+        else:
+            if not program.controls or cid not in ci:
+                raise QualificationError("FINAL_RECORD_ANCHOR_CONTROL_ADDRESS")
+            # Control rest basis is identity by ABI. Its vector is already
+            # the correct rest-world offset; preserve the exact old row.
+            anchors.append(anchor)
     return seal_rig_program_proposal_v1(replace(program,joints=tuple(joints),local_frames=tuple(frames),
-        controls=tuple(controls),metadata={**program.metadata,
+        controls=tuple(controls),attachment_anchors=tuple(anchors),metadata={**program.metadata,
             "coordinate_space":"ANATOMICAL_BIND_V1",
             "reference_program_sha256":program.proposal_lineage_hash,
-            "bind_transport_policy":"EXACT_LEARNED_BIND_PIVOTS_FRAMES_CONTROL_EVENT_RELATION_V2",
+            "bind_transport_policy":"EXACT_LEARNED_BIND_PIVOTS_FRAMES_CONTROL_EVENT_RELATION_V3",
             "attachment_host_truth_qualified":False}))
 
 

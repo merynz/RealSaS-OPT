@@ -586,7 +586,10 @@ def _unpack(arrays,meta,budget):
                 or any(type(s) is not int or s<0 for s in shape)
                 or math.prod(shape)*torch.empty((),dtype=dtype).element_size()!=a.size):
             raise ValueError("FINAL_RECORD_ARCHIVE_ARRAY_DOMAIN")
-        v=torch.from_numpy(a.copy()).view(dtype).reshape(shape)
+        # Empty NumPy byte arrays have zero stride; dtype reinterpretation
+        # requires stride 1 even when no elements exist.
+        v=(torch.empty(shape,dtype=dtype) if not a.size else
+           torch.from_numpy(a.copy()).view(dtype).reshape(shape))
         if tensor_pin_v1(v)!=m["sha256"]:
             raise ValueError("FINAL_RECORD_ARCHIVE_BYTES_DRIFT")
         t[k]=v

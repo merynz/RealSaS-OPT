@@ -158,3 +158,23 @@ def test_joint_record_opening_can_complete_surface_when_singletons_cannot():
     assert legal_add_face_rows_v1(s,torch.tensor([[5,6,7]]),max_faces=8)==(0,)
     c=MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=groups[-1]),(0,))
     c.validate(len(state.surface.bank.xyz))
+
+
+def test_v8_add_subset_removes_conflict_without_losing_new_addresses():
+    from dataclasses import replace
+    from models.rss_vnext.material_record_search_v1 import legal_add_face_rows_v1
+    from models.rss_vnext.material_corner_fans_v1 import measure_material_static_carrier_v1
+    _,state,_,_=fixture();s=state.surface
+    # Existing face 0->1, new face must use 1->0. The first emitted
+    # orientation is invalid; the second covers the same new address.
+    x=torch.cat((s.bank.xyz,torch.tensor([[.2,.1,.3]])))
+    bank=replace(s.bank,xyz=x,features=torch.cat((s.bank.features,torch.zeros(1,8))))
+    surface=replace(s,bank=bank,coordinate_space="ANATOMICAL_REFERENCE_V1",
+        vertex_lineage=torch.cat((s.vertex_lineage,torch.tensor([[2,0,0]]))))
+    candidates=torch.tensor([[0,1,5],[1,0,5]])
+    rows=legal_add_face_rows_v1(surface,candidates,max_faces=8,max_subset_trials=16)
+    assert rows==(1,)
+    combined=torch.cat((surface.retained_faces,candidates[list(rows)]))
+    assert measure_material_static_carrier_v1(combined,len(x))["static_topology_eligible"]
+    assert legal_add_face_rows_v1(surface,candidates,max_faces=8,max_subset_trials=1)==()
+    assert legal_add_face_rows_v1(surface,candidates[:1],max_faces=8,max_subset_trials=16)==()

@@ -1914,7 +1914,8 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 preview=realize(plan,current.delta,())
                 candidates=propose_material_add_faces_v1(preview,domain.record_pointer,
                     max_faces=max_candidate_faces,max_steps_per_owner=max_steps_per_owner)
-                rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces)
+                rows=legal_add_face_rows_v1(preview,candidates,max_faces=max_faces,
+                    max_subset_trials=search_budget.max_add_subset_trials)
                 if rows:
                     result.append(MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=group),rows))
             return tuple(result)

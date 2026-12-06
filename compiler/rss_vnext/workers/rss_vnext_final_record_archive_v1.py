@@ -287,16 +287,22 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
     # from the image encoder. The independently pinned pointer reads them.
     extra={}
     if plan.add_records:
-        if len(plan.add_records)!=1 or not selected:
+        ids=plan.add_records
+        group_cap=receipt["search_budget"].get("max_add_group_records",1)
+        if (type(group_cap) is not int or not 1<=group_cap<=64 or not 1<=len(ids)<=group_cap
+                or len(set(ids))!=len(ids) or not selected):
             raise ValueError("FINAL_RECORD_ADD_PLAN_HOLD")
-        rid=plan.add_records[0]
-        if type(rid) is not int or not 0<=rid<len(counts):
+        if any(type(rid) is not int or not 0<=rid<len(counts) for rid in ids):
             raise ValueError("FINAL_RECORD_ADD_ADDRESS")
-        k=int(counts[rid].argmax())+1
+        sizes=[int(counts[rid].argmax())+1 for rid in ids]
+        k=sum(sizes)
         if old+k!=n:
             raise ValueError("FINAL_RECORD_ADD_COUNT_DRIFT")
         features=opened.features.clone()
-        features[rid,:k]=h[old:].to(features)
+        offset=old
+        for rid,size in zip(ids,sizes):
+            features[rid,:size]=h[offset:offset+size].to(features)
+            offset+=size
         opened=replace(opened,features=features)
         extra=dict(opened=opened,predicted_a_xyz=opened.realize().xyz)
         delta=torch.cat((delta,delta.new_zeros(k,3)))

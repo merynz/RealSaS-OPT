@@ -26,12 +26,15 @@ class MaterialEditSearchBudgetV1:
     # Number of candidate groups is add_records; this independently bounds
     # the number of distinct decoded records opened by one V8 ADD action.
     max_add_group_records: int=4
+    max_add_subset_trials: int=64
 
     def validate(self):
         if (any(type(v) is not int or v < 1 for v in (self.per_kind,self.depth,self.max_nodes,self.score_chunk))
                 or type(self.add_records) is not int or self.add_records < 0
                 or type(self.max_add_group_records) is not int
-                or not 1<=self.max_add_group_records<=64):
+                or not 1<=self.max_add_group_records<=64
+                or type(self.max_add_subset_trials) is not int
+                or not 1<=self.max_add_subset_trials<=512):
             raise ValueError('MATERIAL_EDIT_SEARCH_BUDGET_DOMAIN')
 
 
@@ -304,14 +307,15 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
 
 
 @torch.no_grad()
-def legal_add_face_rows_v1(surface, candidates, *, max_faces):
+def legal_add_face_rows_v1(surface, candidates, *, max_faces,max_subset_trials=64):
     """Select real pointer rows covering all opened slots, no duplicate faces.
 
     Empty result means this proposed record has no complete legal ADD in
     the emitted bank, not that native truth lacks a surface there.
     """
     f=surface.retained_faces; x=surface.bank.xyz
-    if (type(max_faces) is not int or max_faces<1 or candidates.ndim!=2 or candidates.shape[-1]!=3
+    if (type(max_faces) is not int or max_faces<1
+            or type(max_subset_trials) is not int or not 1<=max_subset_trials<=512 or candidates.ndim!=2 or candidates.shape[-1]!=3
             or candidates.dtype!=torch.long or candidates.device!=f.device
             or bool(((candidates<0)|(candidates>=len(x))).any())):
         raise ValueError('MATERIAL_EDIT_ADD_SEARCH_DOMAIN')
@@ -321,6 +325,9 @@ def legal_add_face_rows_v1(surface, candidates, *, max_faces):
     tri=x[candidates[eligible]].double()
     area=torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)
     eligible=eligible[area>1e-10]
+    if surface.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+        return _bounded_add_face_subset_v8(f,candidates,eligible,new,len(x),
+            max_faces=max_faces,max_trials=max_subset_trials)
     seen={tuple(r) for r in f.sort(-1).values.cpu().tolist()}
     selected=[]; covered=set()
     for row,face in zip(eligible.tolist(),candidates[eligible].cpu().tolist()):
@@ -328,11 +335,75 @@ def legal_add_face_rows_v1(surface, candidates, *, max_faces):
         if key in seen:continue
         seen.add(key);selected.append(row);covered.update(face)
     if len(f)+len(selected)>max_faces or not set(torch.where(new)[0].tolist()).issubset(covered):return ()
-    if surface.coordinate_space=="ANATOMICAL_REFERENCE_V1":
-        # ADD is terminal. Do not choose a face set already known to fail the
-        # actual static indexed carrier court. Legacy research remains intact.
-        from .material_corner_fans_v1 import measure_material_static_carrier_v1
-        combined=torch.cat((f,candidates[selected]))
-        if not measure_material_static_carrier_v1(combined,len(x))["static_topology_eligible"]:
-            return ()
     return tuple(selected)
+
+
+def _bounded_add_face_subset_v8(retained,candidates,eligible,new,vertex_count,*,max_faces,max_trials):
+    """Conflict-directed, deterministic subset search on pointer row IDs.
+
+    Retained faces are immutable in this ADD transaction. Every legal
+    solution must drop at least one selectable row in an overfull edge or
+    duplicate face conflict. Branch on that conflict; keep all vertex
+    addresses covered. Opposite winding alternatives are NOT deduplicated
+    before solving. No native labels, invented faces, vertex weld or repair.
+    The shared corner-fan court is authoritative for the final subset.
+    Budget exhaustion is not proof of impossibility.
+    """
+    from collections import defaultdict
+    from .material_corner_fans_v1 import measure_material_static_carrier_v1
+    fixed=[tuple(r) for r in retained.detach().cpu().tolist()]
+    ids=tuple(eligible.detach().cpu().tolist())
+    rows=dict(zip(ids,map(tuple,candidates[eligible].detach().cpu().tolist())))
+    if not ids or len(fixed)>=max_faces:return ()
+    required=set(range(vertex_count))
+    covered_fixed={v for face in fixed for v in face}
+    # Use directed edge uses (unordered key, direction), and face keys.
+    face_map=defaultdict(list);edge_map=defaultdict(list)
+    def index(face,row):
+        face_map[tuple(sorted(face))].append(row)
+        for u,v in zip(face,face[1:]+face[:1]):
+            edge_map[(min(u,v),max(u,v))].append((row,u<v))
+    for face in fixed:index(face,-1)
+    for row,face in rows.items():index(face,row)
+    # A retained duplicate or same-direction retained edge cannot be fixed
+    # by ADD alone. Fail closed rather than changing existing faces.
+    for group in face_map.values():
+        if group.count(-1)>1:return ()
+    for group in edge_map.values():
+        fixed_dirs=[d for r,d in group if r==-1]
+        if len(fixed_dirs)>2 or (len(fixed_dirs)==2 and fixed_dirs[0]==fixed_dirs[1]):return ()
+    stack=[frozenset(ids)];seen={stack[0]};trials=0
+    while stack and trials<max_trials:
+        active=stack.pop();trials+=1
+        covered=covered_fixed|{v for r in active for v in rows[r]}
+        if not required<=covered:continue
+        conflict=None
+        for group in face_map.values():
+            live=[r for r in group if r==-1 or r in active]
+            if len(live)>1:
+                conflict=[r for r in live if r!=-1];break
+        if conflict is None:
+            for group in edge_map.values():
+                live=[(r,d) for r,d in group if r==-1 or r in active]
+                if len(live)>2:
+                    conflict=[r for r,d in live if r!=-1];break
+                if len(live)==2 and live[0][1]==live[1][1]:
+                    conflict=[r for r,d in live if r!=-1];break
+        if conflict is None and len(fixed)+len(active)>max_faces:
+            conflict=sorted(active)
+        if conflict is None:
+            selected=tuple(sorted(active))
+            if selected:
+                combined=torch.cat((retained,candidates[list(selected)]))
+                if measure_material_static_carrier_v1(combined,vertex_count)["static_topology_eligible"]:
+                    return selected
+            # A noncycle boundary fan may also be repaired by removing
+            # candidate faces; keep bounded completeness within the budget.
+            conflict=sorted(active)
+        # Prefer retaining earlier pointer rows; DFS tries removing later
+        # rows first. Never allocate an unbounded frontier of full sets.
+        for row in sorted(set(conflict)):
+            if len(seen)>=max_trials:break
+            child=active-{row}
+            if child not in seen:seen.add(child);stack.append(child)
+    return ()

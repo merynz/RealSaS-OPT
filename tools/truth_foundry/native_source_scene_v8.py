@@ -442,38 +442,28 @@ def bind_native_source_scene_v8(candidate,*,independent_default_world,independen
         independent_receipt_required=True,teacher_admission=False)
 
 
-def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes,source_key,
+def _prepare_native_source_payload_v8(candidate,*,axis_nodes,
         carrier_layer_ids,carrier_component_ids,carrier_layer_namespace_sha256,
         sample_face_ids,sample_barycentric,sample_mask):
-    """Actual model teacher type, on explicitly reviewed native addresses.
+    """Sequence-independent native witness and skin, on explicit addresses.
 
-    FP32 conversion is a recorded derivation from the complete FP64 CSR.
-    The raw source bytes and coefficient identity remain in the candidate.
-    No normalization, support fill or independent admission.
+    Shared by the raw teacher and native reference structural bootstrap.
+    FP32 conversion retains the original FP64 CSR evidence. No admission.
     """
     import torch
     from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
-    from models.rss_vnext.native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
     from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
-    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
     from .native_mechanical_teacher_binding_v1 import verify_native_skin_palette_v1
     a=candidate["arrays"];ident=candidate["identity"]
     _need(ident["schema"]==SCHEMA and candidate["candidate_sha256"]==digest_json(ident)
         and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate["teacher_admission"] is False,"CANDIDATE_DRIFT")
-    sequence.validate(axis_config)
-    _need(sequence.kind_ids.device.type=="cpu" and sequence.kind_ids.shape[0]==1
-        and type(source_key) is str and source_key,"TEACHER_CPU_OR_KEY")
     n=len(a["bind_vertices"]);m=len(a["faces"]);pal=a["palette_node_ids"].tolist();j=len(pal)
     axis_nodes=list(axis_nodes)
     _need(len(axis_nodes)==j and set(axis_nodes)==set(pal)
         and all(type(k) is int for k in axis_nodes) and a["support"].all(),"TEACHER_PALETTE_SUPPORT_HOLD")
     from .native_palette_graph_v8 import project_native_palette_graph_v8
     graph=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],axis_nodes)
-    from models.axis.rig_program_model_v6 import RigTokenKindV6
-    joint_rows=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
-    _need(sequence.pointer_a[0,joint_rows].tolist()==graph["axis_parents"],
-          "TEACHER_NATIVE_PARENT_REPLAY_HOLD")
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
     l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)
     sf=np.asarray(sample_face_ids);b=np.asarray(sample_barycentric);mask=np.asarray(sample_mask)
@@ -498,19 +488,52 @@ def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes
         torch.from_numpy(sf.astype(np.int64)),torch.from_numpy(b.astype(np.float32)),
         ident["source_asset_sha256"],carrier_layer_namespace_sha256)
     witness.replay()
-    teacher=SourceNativeR3SkinFieldTeacherV1(witness,dense,source_key,
-        axis_teacher_sequence_sha256_v6(sequence),digest_json(axis_nodes),torch.from_numpy(mask.copy()))
-    # Reuse the validated full-forest projection, never infer reparenting.
-    source_parents=graph["source_parent_nodes"]
-    receipt=dict(schema="BUSTED.RawNativeTeacherCandidate.v8",source_candidate_sha256=candidate["candidate_sha256"],
-        teacher_sha256=teacher.receipt_sha256(),raw_csr_weights_sha256=array_digest_v1(a["weights"]),
+    return dict(witness=witness,skin=dense,graph=graph,sample_mask=torch.from_numpy(mask.copy()),
+        source_candidate_sha256=candidate["candidate_sha256"],
+        raw_csr_weights_sha256=array_digest_v1(a["weights"]),
         fp32_csr_weights_sha256=array_digest_v1(w),max_fp32_cast_abs_error=err,
-        source_palette=pal,axis_nodes=axis_nodes,source_parent_nodes=source_parents,
-        source_review_required=True)
+        mechanics_inputs=dict(source_palette=pal,axis_nodes=axis_nodes,
+            source_parent_nodes=graph["source_parent_nodes"],indptr=ip,columns=cols,weights=weight),
+        inverse_bind_axis=a["inverse_bind"][[pal.index(k) for k in axis_nodes]].copy())
+
+
+def _finish_native_source_teacher_v8(payload,*,sequence,axis_config,source_key):
+    """Internal shared finalizer; public paths derive payload from raw bytes."""
+    from models.axis.rig_program_model_v6 import RigTokenKindV6
+    from models.rss_vnext.native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    sequence.validate(axis_config)
+    _need(sequence.kind_ids.device.type=="cpu" and sequence.kind_ids.shape[0]==1
+        and type(source_key) is str and source_key,"TEACHER_CPU_OR_KEY")
+    graph=payload["graph"];axis_nodes=graph["axis_nodes"]
+    joint_rows=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+    _need(sequence.pointer_a[0,joint_rows].tolist()==graph["axis_parents"],
+          "TEACHER_NATIVE_PARENT_REPLAY_HOLD")
+    teacher=SourceNativeR3SkinFieldTeacherV1(payload["witness"],payload["skin"],source_key,
+        axis_teacher_sequence_sha256_v6(sequence),digest_json(axis_nodes),payload["sample_mask"])
+    receipt=dict(schema="BUSTED.RawNativeTeacherCandidate.v8",
+        source_candidate_sha256=payload["source_candidate_sha256"],
+        teacher_sha256=teacher.receipt_sha256(),
+        raw_csr_weights_sha256=payload["raw_csr_weights_sha256"],
+        fp32_csr_weights_sha256=payload["fp32_csr_weights_sha256"],
+        max_fp32_cast_abs_error=payload["max_fp32_cast_abs_error"],
+        source_palette=graph["source_palette"],axis_nodes=axis_nodes,
+        source_parent_nodes=graph["source_parent_nodes"],source_review_required=True)
     return dict(teacher=teacher,receipt=receipt,candidate_sha256=digest_json(receipt),
-        mechanics_inputs=dict(source_palette=pal,axis_nodes=axis_nodes,source_parent_nodes=source_parents,
-            indptr=ip,columns=cols,weights=weight),inverse_bind_axis=a["inverse_bind"][
-                [pal.index(k) for k in axis_nodes]].copy(),teacher_admission=False)
+        mechanics_inputs=payload["mechanics_inputs"],inverse_bind_axis=payload["inverse_bind_axis"],
+        teacher_admission=False)
+
+
+def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes,source_key,
+        carrier_layer_ids,carrier_component_ids,carrier_layer_namespace_sha256,
+        sample_face_ids,sample_barycentric,sample_mask):
+    """Original raw teacher API, with the same receipt ABI and shared payload."""
+    payload=_prepare_native_source_payload_v8(candidate,axis_nodes=axis_nodes,
+        carrier_layer_ids=carrier_layer_ids,carrier_component_ids=carrier_component_ids,
+        carrier_layer_namespace_sha256=carrier_layer_namespace_sha256,
+        sample_face_ids=sample_face_ids,sample_barycentric=sample_barycentric,sample_mask=sample_mask)
+    return _finish_native_source_teacher_v8(payload,sequence=sequence,axis_config=axis_config,
+        source_key=source_key)
 
 
 def verify_native_source_review_v8(candidate,*,registry):

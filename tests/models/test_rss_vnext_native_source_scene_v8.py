@@ -394,3 +394,81 @@ def test_constant_source_gauge_preserves_indexed_lbs_and_original_bytes(tmp_path
     d["nodes"][0]["scale"]=[.01,.01,.02];p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
     with pytest.raises(ValueError,match="NON_SIMILARITY_HOLD"):
         read_native_source_scene_v8(p,**kw,normalize_reference_gauge=True)
+
+
+def test_sequence_independent_source_payload_keeps_original_teacher_abi(tmp_path):
+    import torch
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6, AXISRigProgramConfigV6, RigProgramEventV6 as E, RigTokenKindV6 as K)
+    from tools.truth_foundry.native_source_scene_v8 import (
+        _prepare_native_source_payload_v8,_finish_native_source_teacher_v8,
+        prepare_native_source_teacher_v8,replay_raw_actor_parents_v8)
+    p,d,x,kw=fixture(tmp_path)
+    raw=read_native_source_scene_v8(p,**kw)
+    args=dict(axis_nodes=[0,1],carrier_layer_ids=np.array([0]),
+        carrier_component_ids=np.array([0]),carrier_layer_namespace_sha256="c"*64,
+        sample_face_ids=np.array([0]),sample_barycentric=np.array([[.25,.25,.5]],np.float32),
+        sample_mask=np.array([True]))
+    payload=_prepare_native_source_payload_v8(raw,**args)
+    seq=AXISSequenceV6.from_events([E(K.BOS),E(K.JOINT,pointer_a=-1),
+        E(K.JOINT,pointer_a=0),E(K.EOS)],device=torch.device("cpu"))
+    cfg=AXISRigProgramConfigV6(scene_dim=8)
+    teacher=_finish_native_source_teacher_v8(payload,sequence=seq,axis_config=cfg,source_key="fixture")
+    original=prepare_native_source_teacher_v8(raw,sequence=seq,axis_config=cfg,source_key="fixture",**args)
+    assert teacher["receipt"]==original["receipt"]
+    assert torch.equal(teacher["teacher"].native_skin,torch.tensor([[.625,.375]]*3))
+    assert teacher["teacher"].source_face_witness is payload["witness"]
+    assert not teacher["teacher_admission"]
+    world=np.eye(4)[None].repeat(3,axis=0);world[1,2,3]=2.
+    scene=bind_native_source_scene_v8(raw,independent_default_world=world,
+        independent_default_xyz=x.astype(np.float64)+[0,0,.75],independent_evaluator_sha256="d"*64)
+    assert replay_raw_actor_parents_v8(raw,teacher,scene)["default_xyz_sha256"]==scene["default_xyz_sha256"]
+    seq.pointer_a[0,2]=-1
+    with pytest.raises(ValueError,match="TEACHER_NATIVE_PARENT_REPLAY_HOLD"):
+        _finish_native_source_teacher_v8(payload,sequence=seq,axis_config=cfg,source_key="fixture")
+
+
+def test_native_reference_structural_source_bootstrap_uses_same_teacher_and_geometry():
+    import torch
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6,RigTokenKindV6 as K
+    from models.rss_vnext.material_canonical_frame_v1 import CanonicalProfileV1,CanonicalGridAdapterV1,SCALE_EDGES
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from tools.truth_foundry.native_reference_render_plan_v1 import array_digest_v1
+    from tools.truth_foundry.native_factory_actor_v1 import prepare_factory_structural_source_teacher_v8
+    profile=CanonicalProfileV1.provisional_a()
+    parents=np.array(profile.parents,dtype=np.int64);nodes=list(range(19));pal=np.array(nodes[::-1])
+    world=np.broadcast_to(np.eye(4),(19,4,4)).copy();world[:,:3,3]=profile.xyz.numpy()
+    local=np.stack([world[i] if p==-1 else np.linalg.inv(world[p])@world[i] for i,p in enumerate(parents)])
+    x=np.array([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.]],np.float32)
+    arrays=dict(bind_vertices=x,faces=np.array([[0,1,2]],np.int64),parent_ids=parents,
+        palette_node_ids=pal,default_world_raw=world,source_local=local,
+        inverse_bind=np.linalg.inv(world[pal]),support=np.ones(3,bool),
+        indptr=np.arange(4,dtype=np.int64),columns=np.full(3,18,np.int64),weights=np.ones(3,np.float64))
+    ident=dict(schema="BUSTED.NativeSourceSceneCandidate.v8",source_asset_sha256="a"*64,
+        arrays={k:array_digest_v1(v) for k,v in arrays.items()})
+    raw=dict(identity=ident,arrays=arrays,candidate_sha256=digest_json(ident),teacher_admission=False)
+    role=dict(role_nodes=nodes,role_evidence=["synthetic fixture"]*19,
+        scale_edge_valid=[True]*len(SCALE_EDGES),
+        body_edges=[dict(mode="NATIVE",evidence="synthetic fixture") for _ in range(18)],
+        auxiliary_decisions=[],native_reference_selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",
+            state_kind="SOURCE_BIND_REST",source_state_evidence_sha256="b"*64))
+    adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.float64),10.,.95)
+    kw=dict(raw_candidate=raw,axis_nodes=nodes,axis_config=AXISRigProgramConfigV6(scene_dim=8),
+        tokens_per_joint=4,source_key="fixture",carrier_layer_ids=np.array([0]),
+        carrier_component_ids=np.array([0]),carrier_layer_namespace_sha256="c"*64,
+        sample_face_ids=np.array([0]),sample_barycentric=np.array([[.25,.25,.5]],np.float32),
+        sample_mask=np.array([True]),independent_default_world=world,
+        independent_default_xyz=x.astype(np.float64),independent_evaluator_sha256="d"*64,
+        role_review=role,adapter=adapter)
+    out=prepare_factory_structural_source_teacher_v8(**kw)
+    t=out["teacher_candidate"]["teacher"];s=out["structural_axis"]["sequence"]
+    assert t.native_skin[:,0].tolist()==[1.,1.,1.]
+    assert t.axis_teacher_sequence_sha256==out["structural_axis"]["identity"]["axis_sequence_sha256"]
+    assert s.pointer_a[s.kind_ids==int(K.JOINT)].tolist()==parents.tolist()
+    assert out["reference_world_node_ids"]==nodes and not out["teacher_admission"]
+    assert out["identity"]["native_reference_selection"]["reference_program_sha256"]==out["canonical"].reference_program_sha256
+    bad=dict(role);bad.pop("native_reference_selection")
+    with pytest.raises(ValueError,match="NATIVE_SELECTION_REQUIRED"):
+        prepare_factory_structural_source_teacher_v8(**dict(kw,role_review=bad))
+    with pytest.raises(ValueError,match="INDEPENDENT_DEFAULT_LBS_HOLD"):
+        prepare_factory_structural_source_teacher_v8(**dict(kw,independent_default_xyz=x+.1))

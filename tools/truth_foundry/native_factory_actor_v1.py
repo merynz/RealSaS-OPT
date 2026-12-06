@@ -137,6 +137,77 @@ def prepare_factory_structural_axis_candidate_v8(*, canonical, witness, native_s
             skin_codes_qualified=False),teacher_admission=False)
 
 
+
+@torch.no_grad()
+def prepare_factory_structural_source_teacher_v8(*,raw_candidate,axis_nodes,axis_config,
+        tokens_per_joint,source_key,carrier_layer_ids,carrier_component_ids,
+        carrier_layer_namespace_sha256,sample_face_ids,sample_barycentric,sample_mask,
+        independent_default_world,independent_default_xyz,independent_evaluator_sha256,
+        role_review,adapter):
+    """Raw source -> F07 -> F11 -> existing raw teacher, candidate only.
+
+    This zero-edit route selects the independently evaluated source default
+    (or authored bind/rest if it passes the bind action court). No alternate
+    pose, frame gauge, role labels, carrier partition or F00 review is invented.
+    For subsequent full actor preparation use the existing raw-source owner.
+    """
+    import numpy as np
+    from .native_source_scene_v8 import (_prepare_native_source_payload_v8,
+        _finish_native_source_teacher_v8,bind_native_source_scene_v8,replay_raw_actor_parents_v8)
+    from .native_reference_selection_v8 import native_reference_selection_fields_v8
+    if role_review.get("native_reference_selection") is None:
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_NATIVE_SELECTION_REQUIRED")
+    payload=_prepare_native_source_payload_v8(raw_candidate,axis_nodes=axis_nodes,
+        carrier_layer_ids=carrier_layer_ids,carrier_component_ids=carrier_component_ids,
+        carrier_layer_namespace_sha256=carrier_layer_namespace_sha256,
+        sample_face_ids=sample_face_ids,sample_barycentric=sample_barycentric,sample_mask=sample_mask)
+    scene_binding=bind_native_source_scene_v8(raw_candidate,
+        independent_default_world=independent_default_world,
+        independent_default_xyz=independent_default_xyz,
+        independent_evaluator_sha256=independent_evaluator_sha256)
+    graph=payload["graph"];nodes=graph["axis_nodes"]
+    scene=dict(scene_binding["scene"],palette_node_ids=nodes)
+    pose=compile_reviewed_reference_pose_v1(scene=scene,**role_review)
+    subset=derive_reviewed_axis_role_subset_v8(scene,role_review["role_nodes"],
+        role_review.get("calibration_only_review"))
+    w=payload["witness"];skin=payload["skin"]
+    independent_world=torch.from_numpy(np.ascontiguousarray(
+        scene["independent_default_world"][nodes]))
+    independent_xyz=torch.from_numpy(np.ascontiguousarray(scene_binding["independent_default_xyz"]))
+    ib=torch.from_numpy(payload["inverse_bind_axis"])
+    canonical,report=build_native_reference_geometry_candidate_v1(
+        scene_program_inputs=pose["scene_program_inputs"],frame=pose["frame"],
+        witness=w,native_skin=skin,inverse_bind=ib,native_skin_node_ids=nodes,
+        native_joint_order_sha256=digest_json(nodes),independent_reference_world=independent_world,
+        independent_reference_xyz=independent_xyz)
+    selection,diagnostic=native_reference_selection_fields_v8(
+        pose["review"]["native_reference_selection"],pose["replay"]["program"],
+        independent_world.numpy(),ib.numpy())
+    a=raw_candidate["arrays"]
+    structural=prepare_factory_structural_axis_candidate_v8(canonical=canonical,witness=w,
+        native_skin=skin,parent_ids=a["parent_ids"],palette_node_ids=a["palette_node_ids"],
+        axis_nodes=nodes,axis_role_nodes=subset["axis_role_nodes"],adapter=adapter,
+        axis_config=axis_config,tokens_per_joint=tokens_per_joint)
+    teacher=_finish_native_source_teacher_v8(payload,sequence=structural["sequence"],
+        axis_config=axis_config,source_key=source_key)
+    # Reopen the actual raw arrays, source graph, CSR and independent state
+    # through the pre-existing raw actor boundary, not a new review registry.
+    replay=replay_raw_actor_parents_v8(raw_candidate,teacher,scene_binding)
+    identity=dict(schema="BUSTED.NativeStructuralSourceTeacherCandidate.v8",
+        raw_source_candidate_sha256=raw_candidate["candidate_sha256"],
+        raw_teacher_candidate_sha256=teacher["candidate_sha256"],
+        structural_axis_candidate_sha256=structural["candidate_sha256"],
+        native_reference_selection=selection,
+        independent_evaluator_sha256=independent_evaluator_sha256,
+        independent_source_replay=replay)
+    return dict(identity=identity,candidate_sha256=digest_json(identity),
+        teacher_candidate=teacher,structural_axis=structural,scene_binding=scene_binding,
+        canonical=canonical,pose=pose,geometry_report=report,selection_diagnostic=diagnostic,
+        independent_reference_world=independent_world,
+        independent_reference_xyz=independent_xyz,reference_world_node_ids=nodes,
+        teacher_admission=False)
+
+
 @torch.no_grad()
 def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         scene, role_review, mechanical_review, independent_reference_world,

@@ -210,6 +210,7 @@ def material_edit_training_objective_v1(model,*,teacher,state,proposal,sequence,
     return dict(loss=decision.loss,
         weighted_terms={"counterfactual_mechanical_expected_cost":(decision.loss,1.)},
         expected_cost=decision.expected_cost,evaluated_nodes=decision.evaluated_nodes,
+        attempted_nodes=decision.attempted_nodes,rejected_candidate_counts=dict(decision.rejected_candidate_counts),
         evaluated_add_nodes=add_nodes,evaluated_add_slots=add_slots,
         sparse_supported_add_slots=supported_add_slots,
         add_feature_transport_status=("SPARSE_SUPPORT_EVALUATED_NOT_LEARNING_PROOF"

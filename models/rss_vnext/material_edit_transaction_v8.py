@@ -17,6 +17,21 @@ from .material_corner_fans_v1 import measure_material_static_carrier_v1
 POLICY="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V1"
 RETIREMENT_POLICY="V8_APPEND_ONLY_INDEXED_EDIT_TRANSACTIONS_V2"
 
+CANDIDATE_REJECTION_CODES_V8=frozenset({
+    "MATERIAL_TRANSACTION_DELETE_ORPHAN_HOLD",
+    "MATERIAL_TRANSACTION_SPLIT_ORPHAN_HOLD",
+    "MATERIAL_TRANSACTION_ADD_TOPOLOGY_HOLD",
+    "MATERIAL_TRANSACTION_DEGENERATE_FACE_HOLD",
+    "MATERIAL_TRANSACTION_STATIC_TOPOLOGY_HOLD",
+})
+
+class MaterialEditCandidateRejectedV8(ValueError):
+    """Well-formed action with an illegal geometric/topological result."""
+    def __init__(self,code):
+        if code not in CANDIDATE_REJECTION_CODES_V8:
+            raise ValueError("MATERIAL_TRANSACTION_REJECTION_CODE_DOMAIN")
+        super().__init__(code)
+
 
 @dataclass(frozen=True)
 class MaterialEditTransactionStateV8:
@@ -121,13 +136,16 @@ def preview_live_add_v8(state,record_ids,*,opened=None,max_vertices,max_faces):
 
 
 def apply_live_edit_v8(state,choice,*,max_vertices,max_faces,max_delta,
-        displacement=None,opened=None,pointer=None,max_candidate_faces=1,max_steps_per_owner=1):
+        displacement=None,opened=None,pointer=None,max_candidate_faces=1,max_steps_per_owner=1,
+        enforce_static_topology=False):
     """One deterministic action. EDIT displacement is packed in selected-id order.
 
     All ADD faces are re-emitted from the current mixed bank, not supplied
     triangles. New face IDs are monotonically assigned in selected-row order.
     """
     import math
+    if type(enforce_static_topology) is not bool:
+        raise ValueError("MATERIAL_TRANSACTION_STATIC_POLICY_DOMAIN")
     s=_validate(state,max_vertices,max_faces);b=s.bank;f=s.retained_faces;n=len(b.xyz)
     if type(choice) is not MaterialEditChoiceV1 or choice.kind=="KEEP":
         raise ValueError("MATERIAL_TRANSACTION_ACTION")
@@ -151,7 +169,7 @@ def apply_live_edit_v8(state,choice,*,max_vertices,max_faces,max_delta,
         keep=torch.ones(len(f),dtype=torch.bool,device=f.device);keep[rows]=False
         before=torch.bincount(f.flatten(),minlength=n);after=torch.bincount(f[keep].flatten(),minlength=n)
         if not bool(keep.any()) or (not state.allow_retirement and bool(((before>0)&(after==0)).any())):
-            raise ValueError("MATERIAL_TRANSACTION_DELETE_ORPHAN_HOLD")
+            raise MaterialEditCandidateRejectedV8("MATERIAL_TRANSACTION_DELETE_ORPHAN_HOLD")
         result=replace(s,retained_faces=f[keep],face_lineage=s.face_lineage[keep],original_corner_ids=s.original_corner_ids[keep])
     elif choice.kind=="SPLIT":
         if n+len(p.splits)>max_vertices:raise ValueError("MATERIAL_TRANSACTION_VERTEX_BUDGET")
@@ -167,7 +185,7 @@ def apply_live_edit_v8(state,choice,*,max_vertices,max_faces,max_delta,
                 seen.add((row,corner));redirected[row,corner]=n+len(sources)
             sources.append(split.vertex)
         if bool((torch.bincount(redirected.flatten(),minlength=n+len(sources))[sources]==0).any()):
-            raise ValueError("MATERIAL_TRANSACTION_SPLIT_ORPHAN_HOLD")
+            raise MaterialEditCandidateRejectedV8("MATERIAL_TRANSACTION_SPLIT_ORPHAN_HOLD")
         src=torch.tensor(sources,dtype=torch.long,device=f.device)
         line=torch.stack((torch.ones_like(src),src,torch.full_like(src,-1)),1)
         bank=_append_bank(b,b.xyz[src],b.features[src],b.features[src],torch.ones_like(src))
@@ -189,12 +207,16 @@ def apply_live_edit_v8(state,choice,*,max_vertices,max_faces,max_delta,
         ids=torch.arange(state.next_face_id,state.next_face_id+added,device=f.device)
         result=replace(result,face_lineage=torch.cat((s.face_lineage,torch.stack((torch.ones_like(ids),ids),1))))
         if not measure_material_static_carrier_v1(result_view.retained_faces,len(result_view.bank.xyz))["static_topology_eligible"]:
-            raise ValueError("MATERIAL_TRANSACTION_ADD_TOPOLOGY_HOLD")
+            raise MaterialEditCandidateRejectedV8("MATERIAL_TRANSACTION_ADD_TOPOLOGY_HOLD")
         state=replace(state,next_face_id=state.next_face_id+added)
     else:raise ValueError("MATERIAL_TRANSACTION_ACTION")
     result_state=replace(state,surface=result)
     _validate(result_state,max_vertices,max_faces)
     tri=result.bank.xyz.double()[result.retained_faces]
     if bool((torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)<=1e-10).any()):
-        raise ValueError("MATERIAL_TRANSACTION_DEGENERATE_FACE_HOLD")
+        raise MaterialEditCandidateRejectedV8("MATERIAL_TRANSACTION_DEGENERATE_FACE_HOLD")
+    if enforce_static_topology:
+        live=project_live_surface_v8(result)[0] if state.allow_retirement else result
+        if not measure_material_static_carrier_v1(live.retained_faces,len(live.bank.xyz))["static_topology_eligible"]:
+            raise MaterialEditCandidateRejectedV8("MATERIAL_TRANSACTION_STATIC_TOPOLOGY_HOLD")
     return result_state

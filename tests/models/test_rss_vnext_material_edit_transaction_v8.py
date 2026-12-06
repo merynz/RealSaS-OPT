@@ -153,3 +153,39 @@ def test_component_delete_candidate_has_one_budget_slot():
     choices=search_existing_edits_v1(MaterialEditPolicyV1(8,2),state,torch.randn(1,4,8),
         budget=MaterialEditSearchBudgetV1(1,0,1,16,4),max_vertices=20)
     assert [c.plan.delete_faces for c in choices if c.kind=="DELETE"]==[(1,2)]
+
+
+def test_rejected_degenerate_sibling_is_not_keep_or_fatal(monkeypatch):
+    from models.rss_vnext.material_record_search_v1 import (
+        MaterialEditContinuationV1,MaterialEditSearchBudgetV1,bounded_edit_rollout_v1,select_bounded_edit_path_v1)
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditPolicyV1,MaterialEditOutcomeV1
+    from models.rss_vnext import material_record_search_v1 as search
+    state,_,_=fixture()
+    root=MaterialEditContinuationV1(MaterialEditPlanV1(),torch.zeros(3,3),state.surface,transaction=state)
+    policy=MaterialEditPolicyV1(8,2).eval();memory=torch.randn(1,4,8)
+    bad=MaterialEditChoiceV1("EDIT",edit_vertices=(1,))
+    good=MaterialEditChoiceV1("EDIT",edit_vertices=(2,))
+    monkeypatch.setattr(search,"search_existing_edits_v1",lambda *a,**k:(bad,good))
+    def displacement(choice,h,m,max_delta):
+        d=h.new_zeros((len(h),3))
+        d[1 if choice==bad else 2]=h.new_tensor([-.5,0.,0.] if choice==bad else [0.,0.,.1])
+        return d
+    monkeypatch.setattr(policy,"_displacement",displacement)
+    monkeypatch.setattr(search,"score_edit_addresses_v1",
+        lambda p,k,h,*a:h.new_full((len(h),),0. if k=="KEEP" else 1.))
+    def apply(state,choice,packed):
+        return apply_live_edit_v8(state,choice,max_vertices=20,max_faces=20,max_delta=.6,
+            displacement=packed,enforce_static_topology=True)
+    kw=dict(budget=MaterialEditSearchBudgetV1(2,0,1,3,4),max_vertices=20,max_delta=.6,
+        realize=None,add_search=lambda s:(),live_apply=apply)
+    pred=select_bounded_edit_path_v1(policy,root,memory,**kw)
+    assert pred.selected.actions==(good,) and pred.realized_nodes==3
+    assert pred.trace[0]["rejected_candidates"][0]["reason"]=="MATERIAL_TRANSACTION_DEGENERATE_FACE_HOLD"
+    assert len(pred.trace[0]["logits"])==2
+    fit=bounded_edit_rollout_v1(policy,root,memory,evaluate=lambda s:MaterialEditOutcomeV1(
+        {"q":s.bank.xyz.square().mean()}),cost_weights={"q":1.},edit_penalty=0.,**kw)
+    assert fit.selected.actions==(good,) and fit.evaluated_nodes==2 and fit.attempted_nodes==3
+    assert dict(fit.rejected_candidate_counts)=={"MATERIAL_TRANSACTION_DEGENERATE_FACE_HOLD":1}
+    def malformed(*a):raise ValueError("MATERIAL_TRANSACTION_EDIT_DOMAIN")
+    with pytest.raises(ValueError,match="EDIT_DOMAIN"):
+        select_bounded_edit_path_v1(policy,root,memory,**dict(kw,live_apply=malformed))

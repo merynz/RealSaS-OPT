@@ -194,14 +194,31 @@ def _trace(receipt,budget):
     continuation=receipt["search_budget"].get("continue_after_add",False)
     if type(continuation) is not bool:
         raise ValueError("FINAL_RECORD_TRACE_ACTION_DOMAIN")
+    from models.rss_vnext.material_edit_transaction_v8 import CANDIDATE_REJECTION_CODES_V8
+    typed_rejection=any("rejected_candidates" in row for row in trace)
+    if typed_rejection and receipt.get("edit_transaction_policy") is None:
+        raise ValueError("FINAL_RECORD_TRACE_REJECTION_POLICY")
     for depth,row in enumerate(trace):
         c,l,i=row["choices"],row["logits"],row["selected_index"]
+        rejected=row.get("rejected_candidates",[])
+        if (typed_rejection and "rejected_candidates" not in row
+                or not isinstance(rejected,(list,tuple))
+                or len(rejected)>budget.max_trace_nodes
+                or any(not isinstance(r,dict) or set(r)!={"choice","reason"}
+                       or not isinstance(r["choice"],dict)
+                       or set(r["choice"])!={"kind","plan","add_faces","edit_vertices"}
+                       or r["choice"]["kind"] not in ("ADD","EDIT","DELETE","SPLIT")
+                       or r["reason"] not in CANDIDATE_REJECTION_CODES_V8 for r in rejected)):
+            raise ValueError("FINAL_RECORD_TRACE_REJECTION_DOMAIN")
+        # Rejected alternatives are producer evidence, not replayed proof.
+        if any(digest_json(r["choice"]) in {digest_json(x) for x in c} for r in rejected):
+            raise ValueError("FINAL_RECORD_TRACE_REJECTION_OVERLAP")
         if (stopped or row["depth"]!=depth or not 1<=len(c)<=budget.max_trace_nodes
                 or len(c)!=len(l) or c[0]!={"kind":"KEEP"} or type(i) is not int
                 or not all(type(v) in (float,int) and math.isfinite(v) for v in l)
                 or i!=max(range(len(l)),key=l.__getitem__)):
             raise ValueError("FINAL_RECORD_TRACE_SELECTION_HOLD")
-        realized+=len(c)-1
+        realized+=len(c)-1+len(rejected)
         if realized>receipt['realization_count']:
             raise ValueError('FINAL_RECORD_TRACE_REALIZATION_DRIFT')
         if i==0: stopped=True
@@ -291,7 +308,8 @@ def _replay_transaction_v8(t,receipt,proposal,opened,frame,binding,budget):
         state=apply_live_edit_v8(state,choice,max_vertices=budget.max_vertices,max_faces=receipt["max_faces"],
             max_delta=receipt.get("max_delta"),displacement=packed,
             opened=opened if is_add and choice.plan.add_records else None,pointer=binding.pointer if is_add else None,
-            max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"])
+            max_candidate_faces=receipt["max_candidate_faces"],max_steps_per_owner=receipt["max_steps_per_owner"],
+            enforce_static_topology=any("rejected_candidates" in row for row in receipt["decision_trace"]))
     if cursor!=len(displacement) or type(receipt.get("next_face_id")) is not int or receipt["next_face_id"]!=state.next_face_id:
         raise ValueError("FINAL_RECORD_TRANSACTION_CLOCK_DRIFT")
     if retire:

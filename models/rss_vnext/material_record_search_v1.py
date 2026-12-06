@@ -14,7 +14,7 @@ from torch import Tensor
 from .material_record_edit_v1 import MaterialEditPlanV1, MaterialSplitV1, MaterialEditSurfaceV1
 from .material_record_edit_policy_v1 import MaterialEditChoiceV1, MaterialEditOutcomeV1, KINDS, counterfactual_expected_cost_v1
 from .material_component_bank_v1 import axis_full_bank_attention_v1
-from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,face_addresses_v8
+from .material_edit_transaction_v8 import MaterialEditTransactionStateV8,face_addresses_v8,MaterialEditCandidateRejectedV8
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,8 @@ class MaterialEditRolloutV1:
     expected_cost: Tensor
     selected: MaterialEditContinuationV1
     evaluated_nodes: int
+    rejected_candidate_counts: tuple[tuple[str,int],...] = ()
+    attempted_nodes: int = 0
 
 
 def score_edit_addresses_v1(policy, kind, h, global_h, memory, stats):
@@ -351,7 +353,8 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
     The winning child is continued; no other subtree or native target is
     evaluated. A malformed candidate or exhausted budget fails closed.
     Legacy ADD is terminal; V8 may continue with coordinate EDIT.
-    No mechanically invalid choice is replaced by KEEP.
+    Typed static candidate rejection excludes only that alternative.
+    It is not scored as KEEP; malformed/unsupported outcomes still HOLD.
     The outer model owner also counts ADD previews against its realize budget.
     """
     from dataclasses import asdict
@@ -368,18 +371,25 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
         if nodes+len(choices)>budget.max_nodes:
             raise ValueError("MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD")
         logits=[score_edit_addresses_v1(policy,"KEEP",gh[None],gh,memory,_stats(gh[None]))[0]]
-        children=[state]
+        children=[state];accepted=[];rejected=[]
         for choice in choices:
-            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize,live_apply=live_apply)
-            children.append(child)
-            logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
             nodes+=1
+            try:
+                child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize,live_apply=live_apply)
+            except MaterialEditCandidateRejectedV8 as exc:
+                if state.transaction is None:raise
+                rejected.append(dict(choice=asdict(choice),reason=str(exc)))
+                continue
+            children.append(child);accepted.append(choice)
+            logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
         scores=torch.stack(logits)
         if not bool(torch.isfinite(scores).all()):
             raise ValueError("MATERIAL_EDIT_SEARCH_NONFINITE")
         index=int(scores.argmax())
-        trace.append(dict(depth=depth,choices=[dict(kind="KEEP")]+[asdict(c) for c in choices],
-            logits=scores.detach().cpu().tolist(),selected_index=index))
+        row=dict(depth=depth,choices=[dict(kind="KEEP")]+[asdict(c) for c in accepted],
+            logits=scores.detach().cpu().tolist(),selected_index=index)
+        if state.transaction is not None:row["rejected_candidates"]=rejected
+        trace.append(row)
         if index==0:
             stop="KEEP";break
         state=children[index]
@@ -403,11 +413,11 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
             or not isinstance(cost_weights,Mapping) or not cost_weights
             or any(type(v) not in (int,float) or not math.isfinite(v) or v<=0 for v in cost_weights.values())):
         raise ValueError('MATERIAL_EDIT_ROLLOUT_POLICY_DOMAIN')
-    evaluated=0
+    evaluated=0;attempted=1;rejected={}
     def visit(state,depth):
-        nonlocal evaluated
+        nonlocal evaluated,attempted
         evaluated+=1
-        if evaluated>budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
+        if attempted>budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
         cost=_cost(evaluate(state.surface),cost_weights)
         if depth==0 or (state.actions and state.actions[-1].kind=='ADD'
                 and (not budget.continue_after_add or state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1")):
@@ -418,8 +428,14 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
         logits=[score_edit_addresses_v1(policy,'KEEP',gh[None],gh,memory,_stats(gh[None]))[0]]
         values=[cost]; terminals=[state]
         for choice in choices:
-            if evaluated>=budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
-            child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize,live_apply=live_apply)
+            if attempted>=budget.max_nodes: raise ValueError('MATERIAL_EDIT_ROLLOUT_NODE_BUDGET_HOLD')
+            attempted+=1
+            try:
+                child=advance_material_edit_v1(policy,state,choice,memory,max_delta=max_delta,realize=realize,live_apply=live_apply)
+            except MaterialEditCandidateRejectedV8 as exc:
+                if state.transaction is None:raise
+                code=str(exc);rejected[code]=rejected.get(code,0)+1
+                continue
             logits.append(_realized_action_logit_v1(policy,state,choice,child,memory))
             future,terminal=visit(child,depth-1)
             values.append(future+edit_penalty);terminals.append(terminal)
@@ -428,7 +444,7 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
         _,loss,_=counterfactual_expected_cost_v1(l,q)
         return loss,terminals[int(l.detach().argmax())]
     loss,selected=visit(initial,budget.depth)
-    return MaterialEditRolloutV1(loss,loss.detach(),selected,evaluated)
+    return MaterialEditRolloutV1(loss,loss.detach(),selected,evaluated,tuple(sorted(rejected.items())),attempted)
 
 
 @torch.no_grad()

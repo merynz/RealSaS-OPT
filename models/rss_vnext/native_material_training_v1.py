@@ -1972,7 +1972,7 @@ def evaluate_record_edit_alternatives_v1(model,state,proposal,bootstrap,choices,
                 max_delta=max_delta,displacement=packed,
                 opened=opened_for(choice.plan.add_records) if is_add else None,
                 pointer=domain.record_pointer if is_add else None,max_candidate_faces=max_candidate_faces,
-                max_steps_per_owner=max_steps_per_owner)
+                max_steps_per_owner=max_steps_per_owner,enforce_static_topology=True)
         @torch.no_grad()
         def add_search(current):
             # Rank learned record seeds, then test bounded joint openings

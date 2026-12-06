@@ -1259,11 +1259,21 @@ def test_native_forest_preview_roundtrip_edit_and_cpp_projection_parity(tmp_path
     old=tmp_path/"forest-projected.rss";old.write_bytes(_entry_bytes(other))
     assert reopen_rss_vnext_native_preview_package_v1(old)["rig"]==rig
     exe=_build_player(tmp_path)
+    # Paged UV is explicitly display-only, not raw-pixel witness authority.
+    # Use the real display mode and retain stderr on failure.
+    def render_forest(path,frame,view):
+        rgba=tmp_path/"forest.rgba";mask=tmp_path/"forest.unknown"
+        proc=subprocess.run([str(exe),"--rss",str(path),str(frame),str(view),"-1",str(rgba),
+            "--presentation=source",f"--unknown-mask={mask}"],capture_output=True,text=True)
+        assert proc.returncode==0,proc.stderr
+        assert "raw_pixel_witness=0" in proc.stdout
+        return np.frombuffer(rgba.read_bytes(),np.uint8).reshape(96,96,4),mask.read_bytes()
     for i in range(3):
         for view in (0,3,7):
-            x,_=_render(exe,archive,tmp_path,i,view=view,source_view=-1)
-            y,_=_render(exe,old,tmp_path,i,view=view,source_view=-1)
+            x,xmask=render_forest(archive,i,view)
+            y,ymask=render_forest(old,i,view)
             np.testing.assert_allclose(x.astype(int),y.astype(int),atol=1,rtol=0)
+            assert xmask==ymask
     # Saving an independent root edit preserves every immutable entry.
     edited,_=edit_rss_vnext_native_preview_controls_v1(source_package_path=archive,
         control_frames=((frames[1][0],frames[2][0]),))
@@ -1275,5 +1285,5 @@ def test_native_forest_preview_roundtrip_edit_and_cpp_projection_parity(tmp_path
     combined=np.frombuffer(after["pose.bin"][off:],dtype="<f8").reshape(n,3)
     np.testing.assert_allclose(combined,base+w[:,0,None]*np.asarray(delta_a)+w[:,1,None]*np.asarray(delta_b),
         atol=1e-12,rtol=0)
-    pixels,_=_render(exe,path,tmp_path,0,view=0,source_view=-1)
+    pixels,_=render_forest(path,0,0)
     assert np.count_nonzero(pixels[:,:,3])>0

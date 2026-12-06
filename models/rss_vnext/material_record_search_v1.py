@@ -2,10 +2,9 @@ from __future__ import annotations
 
 """Bounded actor-local edit search and counterfactual continuation.
 
-Original proposal identity is never replaced with a synthetic proposal. ADD
-may open a bounded group. V8 supports coordinate EDIT after opening while
-retaining the exact mixed-bank pointer transaction and pre-ADD delta.
-Further topology-changing transactions require expanded lineage.
+Original proposal identity is never replaced with a synthetic proposal.
+V8 learned search uses append-only live transactions; legacy cumulative
+plans and the earlier coordinate-only continuation remain readable.
 """
 from dataclasses import dataclass
 from collections.abc import Mapping
@@ -453,6 +452,11 @@ def _bounded_add_face_subset_v8(retained,candidates,eligible,new,vertex_count,*,
     fixed=[tuple(r) for r in retained.detach().cpu().tolist()]
     ids=tuple(eligible.detach().cpu().tolist())
     rows=dict(zip(ids,map(tuple,candidates[eligible].detach().cpu().tolist())))
+    # Exact duplicates of immutable retained faces can never participate.
+    # Remove all in one pass, rather than consuming one trial per old face.
+    fixed_keys={tuple(sorted(face)) for face in fixed}
+    rows={i:face for i,face in rows.items() if tuple(sorted(face)) not in fixed_keys}
+    ids=tuple(rows)
     if not ids or len(fixed)>=max_faces:return ()
     required=set(range(vertex_count))
     covered_fixed={v for face in fixed for v in face}
@@ -471,19 +475,22 @@ def _bounded_add_face_subset_v8(retained,candidates,eligible,new,vertex_count,*,
     for group in edge_map.values():
         fixed_dirs=[d for r,d in group if r==-1]
         if len(fixed_dirs)>2 or (len(fixed_dirs)==2 and fixed_dirs[0]==fixed_dirs[1]):return ()
-    stack=[frozenset(ids)];seen={stack[0]};trials=0
+    # Store only removed rows per branch, not a full O(F) set per trial.
+    # The maximum search depth is bounded by the trial budget.
+    stack=[frozenset()];seen={stack[0]};trials=0
     while stack and trials<max_trials:
-        active=stack.pop();trials+=1
+        removed=stack.pop();trials+=1
+        active=tuple(r for r in ids if r not in removed)
         covered=covered_fixed|{v for r in active for v in rows[r]}
         if not required<=covered:continue
         conflict=None
         for group in face_map.values():
-            live=[r for r in group if r==-1 or r in active]
+            live=[r for r in group if r==-1 or r not in removed]
             if len(live)>1:
                 conflict=[r for r in live if r!=-1];break
         if conflict is None:
             for group in edge_map.values():
-                live=[(r,d) for r,d in group if r==-1 or r in active]
+                live=[(r,d) for r,d in group if r==-1 or r not in removed]
                 if len(live)>2:
                     conflict=[r for r,d in live if r!=-1];break
                 if len(live)==2 and live[0][1]==live[1][1]:
@@ -503,6 +510,6 @@ def _bounded_add_face_subset_v8(retained,candidates,eligible,new,vertex_count,*,
         # rows first. Never allocate an unbounded frontier of full sets.
         for row in sorted(set(conflict)):
             if len(seen)>=max_trials:break
-            child=active-{row}
+            child=removed|{row}
             if child not in seen:seen.add(child);stack.append(child)
     return ()

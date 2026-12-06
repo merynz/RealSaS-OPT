@@ -62,3 +62,44 @@ def test_live_add_split_edit_delete_add_stable_addresses(monkeypatch):
     with pytest.raises(ValueError,match="ADD_REOPEN"):add(g,(0,),(0,))
     with pytest.raises(ValueError,match="FACE_ADDRESS"):
         apply_live_edit_v8(g,MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(-1,))),**kw)
+
+
+def test_v8_rollout_and_inference_continue_after_add(monkeypatch):
+    from dataclasses import replace
+    from models.rss_vnext.material_record_search_v1 import (
+        MaterialEditContinuationV1,MaterialEditSearchBudgetV1,advance_material_edit_v1,
+        bounded_edit_rollout_v1,select_bounded_edit_path_v1,search_existing_edits_v1)
+    from models.rss_vnext.material_record_edit_policy_v1 import MaterialEditPolicyV1,MaterialEditOutcomeV1
+    state,opened,pointer=fixture()
+    def emit(self,bank,**kwargs):
+        assert len(bank.xyz)==4
+        return torch.tensor([[1,0,3],[0,2,3]])
+    monkeypatch.setattr(MaterialOrientedPointerV1,"emit",emit)
+    policy=MaterialEditPolicyV1(8,2).eval()
+    # Deterministic scores: ADD first, EDIT next. The search still generates
+    # all legal alternatives and the same rollout/inference code executes them.
+    import models.rss_vnext.material_record_search_v1 as search
+    def score(policy,kind,h,global_h,memory,stats):
+        return h.new_full((len(h),),{"KEEP":-2.,"ADD":3.,"EDIT":2.,"SPLIT":1.,"DELETE":0.}[kind])
+    monkeypatch.setattr(search,"score_edit_addresses_v1",score)
+    root=MaterialEditContinuationV1(MaterialEditPlanV1(),torch.zeros(3,3),state.surface,transaction=state)
+    memory=torch.randn(1,4,8)
+    add=MaterialEditChoiceV1("ADD",MaterialEditPlanV1(add_records=(0,)),(0,1))
+    def live_apply(state,choice,packed):
+        return apply_live_edit_v8(state,choice,max_vertices=20,max_faces=20,max_delta=.1,
+            displacement=packed,opened=opened if choice.kind=="ADD" else None,
+            pointer=pointer if choice.kind=="ADD" else None,max_candidate_faces=20,max_steps_per_owner=4)
+    def no_legacy(*args):raise AssertionError("legacy executor used")
+    def add_search(s):return () if s.actions else (add,)
+    common=dict(budget=MaterialEditSearchBudgetV1(1,1,2,30,4),max_vertices=20,max_delta=.1,
+        realize=no_legacy,add_search=add_search,live_apply=live_apply)
+    infer=select_bounded_edit_path_v1(policy,root,memory,**common)
+    train=bounded_edit_rollout_v1(policy,root,memory,evaluate=lambda s:MaterialEditOutcomeV1(
+        {"q":s.bank.xyz.square().mean()}),cost_weights={"q":1.},edit_penalty=.01,**common)
+    assert [a.kind for a in infer.selected.actions]==["ADD","EDIT"]
+    assert infer.selected.actions==train.selected.actions
+    assert infer.selected.actions[-1].edit_vertices==(3,)
+    assert infer.selected.packed_transaction_delta().shape==(1,3)
+    torch.testing.assert_close(infer.selected.surface.bank.xyz,train.selected.surface.bank.xyz)
+    assert torch.equal(infer.selected.surface.face_lineage,train.selected.surface.face_lineage)
+    assert infer.stop_reason=="DEPTH_LIMIT"

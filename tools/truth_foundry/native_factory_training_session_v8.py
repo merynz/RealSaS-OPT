@@ -204,10 +204,15 @@ class NativeFactoryTrainingSessionV8:
         if row!=expected:
             raise ValueError("FACTORY_TRAINING_SOURCE_SPLIT_HOLD")
 
-    def _check_condition_policy(self,inputs):
+    def _check_condition_policy(self,inputs,candidate=None,registry=None):
         raw=inputs is not None and "live_condition" in inputs
         if raw!=(self.plan.live_iris or self.plan.frozen_iris_from_raw):
             raise ValueError("FACTORY_TRAINING_CONDITION_POLICY_DRIFT")
+        if raw and self.plan.phase_evaluation_plan_sha256 is not None:
+            from models.rss_vnext.material_live_iris_v8 import require_raw_condition_execution_v8
+            ident=candidate["identity"]
+            require_raw_condition_execution_v8(inputs["live_condition"],manifest=self.plan.manifest_sha256,
+                source_key=ident["source_qualification_key"],asset=ident["source_asset_sha256"],registry=registry)
 
     def step(self,*,candidate,registry,inputs=None,channels=None,slr_subset_budgets=None,
              gradient_audit_max_elements=None,gradient_required_routes=None):
@@ -220,7 +225,7 @@ class NativeFactoryTrainingSessionV8:
         # mutated optimizer/weights/RNG. Reopen the last durable checkpoint.
         try:
             self._check_source_address(candidate,registry,self.cursor)
-            self._check_condition_policy(inputs)
+            self._check_condition_policy(inputs,candidate,registry)
             result,report=train_factory_objective_v8(trainer=self.trainer,candidate=candidate,
                 manifest=self.plan.manifest_sha256,registry=registry,stage=self.plan.stage,
                 inputs=inputs,channels=channels,slr_subset_budgets=slr_subset_budgets,
@@ -245,7 +250,7 @@ class NativeFactoryTrainingSessionV8:
                     if self.cursor+i>=end:
                         raise ValueError("FACTORY_TRAINING_SOURCE_ADDRESS_DRIFT")
                     self._check_source_address(actor["candidate"],actor["registry"],self.cursor+i)
-                    self._check_condition_policy(actor.get("inputs"))
+                    self._check_condition_policy(actor.get("inputs"),actor["candidate"],actor["registry"])
                     yield actor
             from models.rss_vnext.native_material_training_v1 import OBSERVATION_POSE_STAGE,EDIT_STAGE
             source=(checked() if self.plan.phase_evaluation_plan_sha256 is not None

@@ -1,0 +1,55 @@
+import pytest
+import torch
+from dataclasses import replace
+from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+from models.rss_vnext.material_live_iris_v8 import (
+    LiveIRISConditionV8,EXECUTION_SCHEMA,require_live_iris_source_v8,require_raw_condition_execution_v8)
+from models.rss_vnext.realsas_scene_conditioning_v1 import (
+    NativeStageBConditioningBankV1,native_stage_b_to_shared_conditioning_v1,native_single_generation_binding_v1)
+from tools.truth_foundry.native_factory_raw_condition_v8 import raw_condition_camera_fields_v8
+
+MAN="a"*64;ASSET="b"*64;POSE="c"*64;A="d"*64;B="e"*64;BIND="f"*64
+KW=dict(manifest=MAN,source_key="actor",asset=ASSET)
+
+def fixture():
+    rgb=torch.rand(1,6,3,16,16);n=torch.rand_like(rgb);cams=torch.randn(1,6,13)
+    bank=NativeStageBConditioningBankV1(rgb,n,cams,"1"*64)
+    generation=native_single_generation_binding_v1(stage_a_checkpoint_sha256=A,stage_b_checkpoint_sha256=B,
+        source_binding_sha256=BIND,pose_program_sha256=POSE)
+    raw=LiveIRISConditionV8(torch.rand(1,1,4,16,16),*native_stage_b_to_shared_conditioning_v1(bank),generation,BIND)
+    camera=raw_condition_camera_fields_v8(manifest=MAN,asset=ASSET,pose=POSE,cameras=cams,frame_evidence_sha256="1"*64)
+    body=dict(schema=EXECUTION_SCHEMA,condition_fields=raw.fields(**KW),
+        stage_a_checkpoint_sha256=A,stage_b_checkpoint_sha256=B,canonical_pose_program_sha256=POSE,
+        source_a_receipt_sha256="2"*64,camera_review_sha256=digest_json(camera),
+        reference_gate_report_sha256="3"*64,predicted_canonical_rgba_sha256="4"*64,
+        stage_b_conditioning_rgb_sha256="5"*64,native_target_conditioning_used=False,
+        optimizer_executed=False,training_admission=False,original_observation_count=1,condition_level=0)
+    pin=digest_json(body);raw=replace(raw,execution_sha256=pin)
+    key="factory_raw_condition_execution:"+pin
+    registry={key:body,"actor:live_iris_condition":raw.fields(**KW)}
+    review=dict(schema=EXECUTION_SCHEMA,execution_sha256=pin,dataset_manifest_sha256=MAN,
+        source_qualification_key="actor",source_asset_sha256=ASSET,independent_exact_generation_execution_review=True,
+        original_source_and_virtual_camera_frame_reviewed=True)
+    return raw,registry,key,review
+
+def test_raw_condition_requires_independent_execution_review_and_exact_tensor_bytes():
+    raw,reg,key,review=fixture()
+    with pytest.raises(ValueError,match="EXECUTION_REVIEW_HOLD"):
+        require_live_iris_source_v8(raw,registry=reg,**KW)
+    reg[key+":review"]=review
+    assert require_live_iris_source_v8(raw,registry=reg,**KW)==raw.fields(**KW)
+    changed=replace(raw,generated_normals=raw.generated_normals*.5)
+    reg["actor:live_iris_condition"]=changed.fields(**KW)
+    with pytest.raises(ValueError,match="EXECUTION_DRIFT"):
+        require_live_iris_source_v8(changed,registry=reg,**KW)
+    with pytest.raises(ValueError,match="EXECUTION_REQUIRED"):
+        require_raw_condition_execution_v8(replace(raw,execution_sha256=None),registry=reg,**KW)
+
+def test_raw_condition_rejects_resealed_wrong_checkpoint_generation_binding():
+    raw,reg,key,review=fixture()
+    body=dict(reg[key],stage_b_checkpoint_sha256="9"*64)
+    pin=digest_json(body);raw=replace(raw,execution_sha256=pin)
+    reg["factory_raw_condition_execution:"+pin]=body
+    reg["actor:live_iris_condition"]=raw.fields(**KW)
+    with pytest.raises(ValueError,match="GENERATION_DRIFT"):
+        require_live_iris_source_v8(raw,registry=reg,**KW)

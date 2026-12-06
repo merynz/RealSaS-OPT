@@ -27,6 +27,7 @@ class LiveIRISConditionV8:
     generated_normals:torch.Tensor
     generation_checkpoint_sha256:str
     source_binding_sha256:str
+    execution_sha256:str|None=None
 
     def fields(self,*,manifest,source_key,asset):
         x=self.original_rgba;y=self.generated_rgba;c=self.generated_cameras;n=self.generated_normals
@@ -41,13 +42,56 @@ class LiveIRISConditionV8:
                 or not all(bool(((v>=0)&(v<=1)).all()) for v in (x,y))
                 or not bool(((n>=-1.0001)&(n<=1.0001)).all())):
             raise ValueError("MATERIAL_LIVE_IRIS_INPUT_DOMAIN")
-        return dict(schema=SCHEMA,dataset_manifest_sha256=manifest,source_qualification_key=source_key,
+        result=dict(schema=SCHEMA,dataset_manifest_sha256=manifest,source_qualification_key=source_key,
             source_asset_sha256=asset,generation_checkpoint_sha256=self.generation_checkpoint_sha256,
             source_binding_sha256=self.source_binding_sha256,
             original_rgba_sha256=tensor_pin_v1(x),generated_rgba_sha256=tensor_pin_v1(y),
             generated_cameras_sha256=tensor_pin_v1(c),generated_normals_sha256=tensor_pin_v1(n),
             independent_original_and_generated_condition_review=True,
             generated_conditions_are_prior_not_source_truth=True)
+        if self.execution_sha256 is not None:
+            if not _pin(self.execution_sha256):raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_PIN")
+            result["execution_sha256"]=self.execution_sha256
+        return result
+
+
+EXECUTION_SCHEMA="BUSTED.RawConditionExecution.v8.1"
+
+
+def require_raw_condition_execution_v8(condition,*,manifest,source_key,asset,registry):
+    """Verify a separately reviewed actual generation execution; no self-admission."""
+    from .factory_reference_layer_bank_v1 import digest_json
+    from .realsas_scene_conditioning_v1 import native_single_generation_binding_v1
+    if type(condition) is not LiveIRISConditionV8 or not _pin(condition.execution_sha256):
+        raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_REQUIRED")
+    pin=condition.execution_sha256;key="factory_raw_condition_execution:"+pin
+    fields=condition.fields(manifest=manifest,source_key=source_key,asset=asset)
+    fields.pop("execution_sha256")
+    body=registry.get(key)
+    if (not isinstance(body,Mapping) or body.get("schema")!=EXECUTION_SCHEMA
+            or digest_json(dict(body))!=pin or body.get("condition_fields")!=fields
+            or body.get("optimizer_executed") is not False
+            or body.get("training_admission") is not False
+            or body.get("native_target_conditioning_used") is not False
+            or body.get("original_observation_count")!=1
+            or body.get("condition_level")!=0
+            or not all(_pin(body.get(k)) for k in (
+                "stage_a_checkpoint_sha256","stage_b_checkpoint_sha256","canonical_pose_program_sha256",
+                "source_a_receipt_sha256","camera_review_sha256","reference_gate_report_sha256",
+                "predicted_canonical_rgba_sha256","stage_b_conditioning_rgb_sha256"))):
+        raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_DRIFT")
+    if condition.generation_checkpoint_sha256!=native_single_generation_binding_v1(
+            stage_a_checkpoint_sha256=body["stage_a_checkpoint_sha256"],
+            stage_b_checkpoint_sha256=body["stage_b_checkpoint_sha256"],
+            source_binding_sha256=condition.source_binding_sha256,
+            pose_program_sha256=body["canonical_pose_program_sha256"]):
+        raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_GENERATION_DRIFT")
+    if registry.get(key+":review")!=dict(schema=EXECUTION_SCHEMA,execution_sha256=pin,
+            dataset_manifest_sha256=manifest,source_qualification_key=source_key,source_asset_sha256=asset,
+            independent_exact_generation_execution_review=True,
+            original_source_and_virtual_camera_frame_reviewed=True):
+        raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_REVIEW_HOLD")
+    return dict(body)
 
 
 def live_iris_native_target_digest_v8(model,*,stationary_token_target=False):
@@ -61,6 +105,8 @@ def require_live_iris_source_v8(condition,*,manifest,source_key,asset,registry):
     expected=condition.fields(manifest=manifest,source_key=source_key,asset=asset)
     if registry.get(source_key+":live_iris_condition")!=expected:
         raise ValueError("MATERIAL_LIVE_IRIS_SOURCE_HOLD")
+    if condition.execution_sha256 is not None:
+        require_raw_condition_execution_v8(condition,manifest=manifest,source_key=source_key,asset=asset,registry=registry)
     return expected
 
 

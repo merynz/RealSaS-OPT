@@ -254,6 +254,10 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
             manifest=plan.manifest_sha256,registry=registry,evaluation=True)
         base={k:base[k] for k in ("teacher","sequence","manifest","registry","canonical","canonical_axis")}
         if _model_versions(model)!=versions:raise ValueError("NATIVE_PHASE_EXECUTION_MODEL_MUTATION")
+        if plan.live_iris or plan.frozen_iris_from_raw:
+            from models.rss_vnext.material_live_iris_v8 import require_raw_condition_execution_v8
+            require_raw_condition_execution_v8(inputs["live_condition"],manifest=plan.manifest_sha256,
+                source_key=key,asset=asset,registry=registry)
         result=evaluators[stage](model=model,**base,**inputs)
         if (_model_versions(model)!=versions or any(m.training for m in model.modules())
                 or result.get("training_admission") is not False

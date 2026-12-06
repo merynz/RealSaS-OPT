@@ -47,7 +47,8 @@ def test_expanded_native_prerequisites_inherited_by_all_downstream_native_binder
     p={x["id"]:x for x in c["profiles"]}
     native=p["NATIVE_MATERIAL_RECONSTRUCTION_V1"]
     assert "reference_surface_quality" in native["required"]
-    assert "full_canonical_reference_pose" not in native["required"]
+    assert "native_reference_image_eligibility" not in native["required"]
+    assert "native_reference_selection" in native["required"]
     for name in ("NATIVE_MATERIAL_STATIONARY_FSQ_V1",
                  "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
                  "IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1",
@@ -65,12 +66,12 @@ def test_expanded_native_prerequisites_inherited_by_all_downstream_native_binder
 def test_partial_native_reference_and_model_derived_inputs_are_separate():
     c=load_v8_standardization_draft_v1()
     states={k:"QUALIFIED" for row in c["stages"] for k in row["channels"]}
-    states.pop("full_canonical_reference_pose")
+    states.pop("native_reference_image_eligibility")
     r=review_v8_factory_coverage_v1(states,contract=c)
     assert r["profiles"]["NATIVE_MATERIAL_RECONSTRUCTION_V1"]["reported_source_prerequisites_complete"]
     for name in ("STAGE_A","STAGE_B","SHARED_H"):
-        assert r["profiles"][name]["reported_source_missing"]=={"full_canonical_reference_pose":"UNKNOWN"}
-    states["full_canonical_reference_pose"]="QUALIFIED"
+        assert r["profiles"][name]["reported_source_missing"]=={"native_reference_image_eligibility":"UNKNOWN"}
+    states["native_reference_image_eligibility"]="QUALIFIED"
     states.pop("generated_raw_condition")
     states.pop("generated_record_proposal")
     r=review_v8_factory_coverage_v1(states,contract=c)
@@ -79,3 +80,25 @@ def test_partial_native_reference_and_model_derived_inputs_are_separate():
     assert not flow["reported_model_inputs_complete"]
     assert not flow["reported_source_coverage_complete"]
     assert not flow["training_admission"]
+
+
+def test_new_pose_selection_required_without_image_eligibility_for_native_codec():
+    c=load_v8_standardization_draft_v1()
+    assert c["reference_pose_policy"]=="SOURCE_NATIVE_REFERENCE_V1"
+    states={k:"QUALIFIED" for row in c["stages"] for k in row["channels"]}
+    assert "full_canonical_reference_pose" not in states
+    states.pop("native_reference_selection")
+    r=review_v8_factory_coverage_v1(states,contract=c)
+    assert all(p["reported_source_missing"]["native_reference_selection"]=="UNKNOWN"
+               for p in r["profiles"].values())
+    states["native_reference_selection"]="QUALIFIED"
+    states.pop("native_reference_image_eligibility")
+    r=review_v8_factory_coverage_v1(states,contract=c)
+    for name in ("NATIVE_MATERIAL_RECONSTRUCTION_V1","NATIVE_MATERIAL_STATIONARY_FSQ_V1"):
+        assert r["profiles"][name]["reported_source_prerequisites_complete"]
+    for name,p in r["profiles"].items():
+        if name not in ("NATIVE_MATERIAL_RECONSTRUCTION_V1","NATIVE_MATERIAL_STATIONARY_FSQ_V1"):
+            assert p["reported_source_missing"]=={"native_reference_image_eligibility":"UNKNOWN"}
+    assert not r["training_admission"]
+    with pytest.raises(ValueError,match="STATUS_DOMAIN"):
+        review_v8_factory_coverage_v1({"full_canonical_reference_pose":"QUALIFIED"},contract=c)

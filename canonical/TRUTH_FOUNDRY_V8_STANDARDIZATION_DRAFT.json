@@ -105,14 +105,15 @@
       "id": "F07",
       "decision": "EXTEND",
       "lifecycle": "DERIVED",
-      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices; source-area intrinsic P1 face singular values and explicit per-component reference surface-quality review for expanded V8 native admission",
+      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices; source-area intrinsic P1 face singular values and explicit per-component reference surface-quality review for expanded V8 native admission; actor-stable authored bind/rest or declared default state, zero pose edits, independent neutral-reference visibility/anatomy/mechanics/surface eligibility for image objectives",
       "channels": [
         "body_roles",
         "reference_pose",
         "reference_surface_quality",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
-      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton. Explicit shared-parent AIM_GROUP solves a single proper rotation for compatible noncollinear targets; individual twist remains separate; final replay required. Reference_pose can denote independently qualified partial native reference; full_canonical_reference_pose is the separate A_POSE requirement of the image reference courts. Neither means writer qualification."
+      "rule": "Retain the A19 anatomical frame and independent native FK/LBS replay. SOURCE_NATIVE_REFERENCE_V1 selects one independently reviewed, source-authored state per actor/manifest without forced A/T-pose deformation. Native reference selection is required for native codec and image objectives; native reference image eligibility is a distinct requirement only for image profiles. Partial AXIS role support is not partial surface geometry. No writer qualification. Historical A-pose receipts are not native-reference authority."
     },
     {
       "id": "F08",
@@ -433,7 +434,8 @@
         "source_scene",
         "reference_pose",
         "stage_a_pair",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": []
     },
@@ -445,7 +447,8 @@
         "source_identity",
         "reference_pose",
         "stage_b_bank",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": []
     },
@@ -459,7 +462,8 @@
         "stage_b_bank",
         "ray_evidence",
         "generated_raw_condition",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [
         "reviewed render membership/peeled cohort required across schedule, not per actor",
@@ -483,7 +487,8 @@
         "chain_partition",
         "native_record_addresses",
         "canonical_axis",
-        "reference_surface_quality"
+        "reference_surface_quality",
+        "native_reference_selection"
       ],
       "conditional": [
         "QUALIFIED_INCIDENCE_ONLY",
@@ -518,7 +523,8 @@
         "chain_partition",
         "native_record_addresses",
         "canonical_axis",
-        "reference_surface_quality"
+        "reference_surface_quality",
+        "native_reference_selection"
       ],
       "conditional": [],
       "derived_receipt": "material_stationary_fsq",
@@ -547,7 +553,8 @@
         "stage_b_bank",
         "generated_raw_condition",
         "generated_record_proposal",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [],
       "derived_receipt": "material_flow",
@@ -576,7 +583,8 @@
         "observation_pose",
         "generated_raw_condition",
         "generated_record_proposal",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [
         "full_observation_support required for generated refinement"
@@ -608,7 +616,8 @@
         "role_aux_probes",
         "generated_raw_condition",
         "generated_record_proposal",
-        "full_canonical_reference_pose"
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [
         "regional_gamma"
@@ -638,7 +647,8 @@
     "Actual Blender renderer/independent evaluator parity, real A/B/TRELLIS sampling and full trainer/Compiler/Platform integration on one main SHA",
     "Resource qualification at target scale, measured learning and stage survival; no implicit architecture or source admission from fixture CI",
     "Do not rebuild immutable native source data solely for model schema migration; rederive affected stage receipts.",
-    "V4 explicit source row transport diagnostic passes real Pieta default and partial pose imports; corner/UV and full-node world join remain unqualified. No complete corpus standardization claim."
+    "V4 explicit source row transport diagnostic passes real Pieta default and partial pose imports; corner/UV and full-node world join remain unqualified. No complete corpus standardization claim.",
+    "Neutral-reference common quantitative acceptance limits and independently measured F05/F06 visibility, anatomical posture, mechanics and surface-quality evidence; do not turn diagnostic angles into fixed pose targets."
   ],
   "legacy_slr_roles": [
     "anatomy",
@@ -652,10 +662,12 @@
       "generated_raw_condition",
       "generated_record_proposal"
     ],
-    "full_canonical_reference_pose": "Independent A_POSE evidence required by image reference courts; not inferred from partial native FK.",
     "source_qualification_not_implied_by_channel_status": true,
     "downstream_native_prerequisites": "Every native F16 objective first invokes bind_factory_native_reconstruction_v1; inherit expanded V8 native requirements.",
     "native_reference_surface_quality": "Required for expanded V8 factorized joint-function policy; historical ABI remains unchanged.",
-    "source_coverage_excludes_model_derived_inputs": true
-  }
+    "source_coverage_excludes_model_derived_inputs": true,
+    "native_reference_selection": "Independent source state selection and replay for the same actor and manifest; no forced reposing; old A_POSE evidence does not satisfy this channel.",
+    "native_reference_image_eligibility": "Separate independent visibility, anatomy, mechanics and surface quality eligibility for image reference profiles; unknown is not qualified. No requirement for native-only reconstruction or stationary FSQ."
+  },
+  "reference_pose_policy": "SOURCE_NATIVE_REFERENCE_V1"
 }

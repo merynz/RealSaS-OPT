@@ -1724,7 +1724,8 @@ def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation
             realized,faces=_recover_bootstrap_carrier_v8(model,state,proposal,observation_frame,max_faces=max_faces)
     elif rejection is not None:
         raise ValueError(rejection)
-    out=domain.record_mechanics_view_v1(realized.xyz.to(realized.features)[None],realized.features[None],ah)
+    mechanics_xyz=realized.xyz.to(realized.features) if recovery is not None else realized.xyz
+    out=domain.record_mechanics_view_v1(mechanics_xyz[None],realized.features[None],ah)
     if canonical:
         from .material_canonical_frame_v1 import CanonicalGridAdapterV1
         from .material_bind_relation_v1 import basis6d_v1,require_generated_bind_replay_v1

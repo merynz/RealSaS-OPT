@@ -25,7 +25,7 @@ def test_proposal_recovery_preserves_indexed_proposal_and_predicted_frame():
     bank,f=n._recover_bootstrap_carrier_v8(model,object(),p,frame,max_faces=10)
     torch.testing.assert_close(bank.xyz,frame.points(p.validate()[1]))
     assert torch.equal(f,p.faces) and torch.equal(bank.features,h)
-    with pytest.raises(ValueError,match="INPUT_BUDGET"):
+    with pytest.raises(ValueError,match="BUDGET_DOMAIN"):
         n._recover_bootstrap_carrier_v8(model,object(),p,frame,max_faces=0)
 
 def test_empty_free_surface_recovery_uses_same_decoded_articulation(monkeypatch):

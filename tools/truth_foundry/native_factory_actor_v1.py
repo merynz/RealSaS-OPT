@@ -16,6 +16,7 @@ from .native_reference_render_geometry_v1 import build_reference_render_geometry
 from .native_mechanical_teacher_binding_v1 import bind_reviewed_native_mechanics_v1
 from models.rss_vnext.native_canonical_axis_v1 import NativeCanonicalAXISPayloadV1
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+from models.rss_vnext.busted_humanoid_taxonomy_v2 import BODY_V2
 from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
 
 SCHEMA = "BUSTED.NativeFactoryActorCandidate.v1"
@@ -64,8 +65,8 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         if any(row[0] in subset["anatomical_body_path"] for row in mechanical_review["auxiliary_review"]):
             raise ValueError("FACTORY_ACTOR_CALIBRATION_ONLY_AUX_OWNERSHIP_HOLD")
         # Do not convert excluded body landmark nodes into AUX morphology.
-        if any(row[0] in {r["node"] for r in subset["calibration_only_review"]}
-                and row[1] not in __import__("models.rss_vnext.busted_humanoid_taxonomy_v2",fromlist=["BODY_V2"]).BODY_V2
+        withheld_nodes={r["node"] for r in subset["calibration_only_review"]}
+        if any(row[0] in withheld_nodes and row[1] not in BODY_V2
                 for row in (mechanical_review.get("joint_morphology_review") or ())):
             raise ValueError("FACTORY_ACTOR_CALIBRATION_ONLY_MORPHOLOGY_HOLD")
     if (scene.get("source_asset_sha256")!=asset
@@ -201,7 +202,10 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
         "FACTORY_ACTOR_EXTERNAL_JOIN_NOT_ADMITTED")
     if "partial_reference_role_review_sha256" in ident:
         review=candidate.get("pose",{}).get("review",{})
-        if (digest_json(review)!=ident["partial_reference_role_review_sha256"]
+        program=candidate.get("pose",{}).get("replay",{}).get("program",{})
+        if (digest_json(program)!=ident["reference_program_sha256"]
+                or program.get("review_sha256")!=digest_json(review)
+                or digest_json(review)!=ident["partial_reference_role_review_sha256"]
                 or review.get("reference_scope")!="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
                 or ident.get("reference_scope")!=review["reference_scope"]
                 or candidate.get("render") is not None):

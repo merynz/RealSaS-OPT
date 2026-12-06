@@ -20,9 +20,7 @@ def test_live_iris_real_flow_graph_and_stationary_target_pin():
         humanoid_auxiliary_taxonomy_sha256=TAXONOMY_V8_SHA256,
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
         material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24))
-    configure_material_stage_v1(net,FLOW_STAGE)
-    # Explicit candidate scope only, not yet enabled in F16 sessions.
-    net.iris.train();net.iris.requires_grad_(True)
+    configure_material_stage_v1(net,FLOW_STAGE,live_iris=True)
     x=torch.rand(1,1,4,16,16);y=torch.rand(1,6,4,16,16)
     raw=LiveIRISConditionV8(x,y,camera_bank(6),torch.rand(1,6,3,16,16)*2-1,"a"*64,"b"*64)
     kw=dict(manifest="e"*64,source_key="actor",asset="d"*64)
@@ -41,7 +39,7 @@ def test_live_iris_real_flow_graph_and_stationary_target_pin():
     flow=domain.flow
     s=torch.randn(2,flow.surface_width,requires_grad=True)
     a=torch.randn(1,2,flow.articulation_width,requires_grad=True)
-    z=CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(flow.lattice[:2],s),a)
+    z=CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(torch.tensor([[0,0,0],[1,0,0]],dtype=torch.long),s),a)
     native_before=live_iris_native_target_digest_v8(net)
     whole_before=frozen_material_stage_state_sha256_v1(net)
     opt=torch.optim.AdamW([v for v in net.parameters() if v.requires_grad],lr=1e-3)
@@ -61,3 +59,96 @@ def test_live_iris_real_flow_graph_and_stationary_target_pin():
     with torch.no_grad():
         next(domain.record_codec.parameters()).add_(1.)
     assert native_before!=live_iris_native_target_digest_v8(net)
+
+
+def test_live_iris_f16_schedule_two_updates_and_resume(monkeypatch,tmp_path):
+    # Synthetic native source and externally reviewed receipt fixture.
+    # Only the F00/F08 actor binder is substituted; the F16 profile,
+    # objective, actual native encoder, FLOW, optimizer and resume are real.
+    from models.rss_vnext import native_material_training_v1 as n
+    from models.rss_vnext.material_canonical_frame_v1 import (
+        CanonicalProfileV1,SCALE_EDGES,calibrate_anatomical_frame_v1,CanonicalGridAdapterV1)
+    from models.rss_vnext.native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+    from models.rss_vnext.native_canonical_axis_v1 import NativeCanonicalAXISPayloadV1
+    from models.rss_vnext.humanoid_reciprocal_skin_v1 import axis_joint_rest_from_sequence_v1
+    from models.rss_vnext.training_engine import architecture_digest
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from tools.truth_foundry import native_factory_objective_v8 as f16
+    from tools.truth_foundry.native_factory_training_session_v8 import (
+        NativeFactoryTrainingPlanV8,NativeFactoryTrainingSessionV8)
+    old,teacher,sequence,registry=_case(auxiliary=True)
+    cfg=replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        humanoid_auxiliary_class_labels=LABELS_V8,humanoid_auxiliary_class_kinds=KINDS_V8,
+        humanoid_auxiliary_taxonomy_sha256=TAXONOMY_V8_SHA256,
+        material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24)
+    net=model(cfg)
+    manifest="e"*64;key="qualified";w=teacher.source_face_witness
+    profile=CanonicalProfileV1.provisional_a()
+    frame=calibrate_anatomical_frame_v1(profile,profile.xyz,torch.ones(19,dtype=torch.bool),
+        torch.ones(len(SCALE_EDGES),dtype=torch.bool))
+    pivots,_=axis_joint_rest_from_sequence_v1(sequence,net.axis.config)
+    bind=torch.eye(4).repeat(len(pivots),1,1);bind[:,:3,3]=pivots
+    canonical=NativeCanonicalRecordGeometryV1(frame,bind,torch.linalg.inv(bind),w.vertices.clone(),
+        teacher.native_skin_joint_order_sha256)
+    adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.double),4.,.8)
+    canonical_axis=NativeCanonicalAXISPayloadV1(adapter,torch.empty(0,3),torch.empty(0,3),torch.empty(0,4))
+    authority=dict(manifest=manifest,source_key=key)
+    registry[key+":native_canonical_geometry"]=canonical.receipt_fields(w,teacher.native_skin,**authority)
+    registry[key+":native_canonical_axis"]=canonical_axis.receipt_fields(sequence,net.axis.config,canonical,w,teacher.native_skin,**authority)
+    registry[key+":material_codec"].update(n.material_teacher_fields_v1(net,teacher,sequence,manifest))
+    base=dict(teacher=teacher,sequence=sequence,manifest=manifest,registry=registry,
+        canonical=canonical,canonical_axis=canonical_axis)
+    def trainer(net):
+        configure_material_stage_v1(net,FLOW_STAGE,live_iris=True)
+        return n.NativeMaterialTrainerV1(net,torch.optim.AdamW(
+            [p for p in net.parameters() if p.requires_grad],lr=1.e-4),FLOW_STAGE,live_iris=True)
+    tr=trainer(net)
+    registry[key+":material_stationary_fsq"]=dict(n.material_stationary_fields_v1(net,teacher,sequence,manifest,
+        canonical=canonical,canonical_axis=canonical_axis,registry=registry,native_target_only=True),
+        max_admitted_source_codec_weight_tv=.1)
+    x=torch.rand(1,1,4,16,16);y=torch.rand(1,6,4,16,16)
+    raw=LiveIRISConditionV8(x,y,camera_bank(6),torch.rand(1,6,3,16,16)*2-1,"a"*64,"b"*64)
+    registry[key+":live_iris_condition"]=raw.fields(manifest=manifest,source_key=key,asset=w.source_asset_sha256)
+    grid=torch.eye(4);grid[:3,:3]*=.5;grid[:3,3]=-.5
+    p=MaterialShapeProposalV1(tensor_pin_v1(x[:,0]),"b"*40,"c"*64,"d"*64,3,
+        torch.tensor([[0,0,0],[1,1,1]]),torch.randn(2,32),
+        torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]),torch.tensor([[0,1,2]]),grid,torch.eye(4))
+    registry[key+":record_proposal"]=dict(n.record_proposal_source_fields_v1(x,p),
+        upstream_execution_qualified=True,dataset_manifest_sha256=manifest,source_qualification_key=key)
+    flow_fields=lambda net:n.material_flow_fields_v1(net,teacher,None,manifest,proposal=p,sequence=sequence,
+        canonical=canonical,canonical_axis=canonical_axis,observation_grid_target=adapter,registry=registry,live_condition=raw)
+    registry[key+":material_flow"]=flow_fields(net)
+    monkeypatch.setattr(f16,"bind_factory_native_reconstruction_v1",lambda **kw:dict(base,registry=kw["registry"]))
+    monkeypatch.setattr(f16,"bind_conditional_native_v8",lambda **kw:(kw["base"],None))
+    candidate={"candidate_sha256":"c"*64}
+    inputs=dict(live_condition=raw,proposal=p,observation_grid_target=adapter,seed=9)
+    call=dict(candidate=candidate,manifest=manifest,registry=registry,stage=FLOW_STAGE,inputs=inputs)
+    _,objective_profile=f16.bind_factory_objective_v8(model=net,**call)
+    pin=digest_json(objective_profile)
+    registry[key+":factory_objective:"+FLOW_STAGE]=dict(schema=f16.SCHEMA,profile_sha256=pin,
+        dataset_manifest_sha256=manifest,independent_objective_input_review=True)
+    plan=NativeFactoryTrainingPlanV8(manifest,architecture_digest(net.cfg),"d"*64,"f"*64,
+        FLOW_STAGE,(pin,pin),live_iris=True)
+    session=NativeFactoryTrainingSessionV8(tr,plan)
+    with pytest.raises(ValueError,match="FRESH_SESSION_REQUIRED"):
+        NativeFactoryTrainingSessionV8(tr,replace(plan,live_iris=False))
+    original_native=live_iris_native_target_digest_v8(net)
+    original_iris=frozen_material_stage_state_sha256_v1(net)
+    step_args=dict(candidate=candidate,registry=registry,inputs=inputs)
+    _,r=session.step(**step_args)
+    assert r["optimizer_step_receipt"]["required_owner_gradient_norms"]["iris."]>0
+    assert flow_fields(net)==registry[key+":material_flow"]
+    assert live_iris_native_target_digest_v8(net)==original_native
+    assert frozen_material_stage_state_sha256_v1(net)!=original_iris
+    path=tmp_path/"live-iris.pt";sha=session.save(path)
+    expected,_=session.step(**step_args)
+    resumed=NativeFactoryTrainingSessionV8(trainer(model(cfg)),plan)
+    assert resumed.restore(path,expected_sha256=sha)==1
+    actual,_=resumed.step(**step_args)
+    torch.testing.assert_close(actual["loss"],expected["loss"],rtol=0.,atol=0.)
+    for k,v in net.state_dict().items():
+        torch.testing.assert_close(resumed.trainer.model.state_dict()[k],v,rtol=0.,atol=0.)
+    assert live_iris_native_target_digest_v8(resumed.trainer.model)==original_native
+    with pytest.raises(ValueError,match="IMAGE_INPUT_FIELDS"):
+        f16.bind_factory_objective_v8(model=net,**{**call,"inputs":{**inputs,"state":object()}})

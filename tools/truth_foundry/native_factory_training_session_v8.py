@@ -16,7 +16,7 @@ from pathlib import Path
 import tempfile
 import torch
 
-from models.rss_vnext.native_material_training_v1 import NativeMaterialTrainerV1
+from models.rss_vnext.native_material_training_v1 import NativeMaterialTrainerV1,FLOW_STAGE
 from models.rss_vnext.training_optimizer_ownership_v1 import qualify_rss_vnext_optimizer_ownership_v1
 from .native_factory_objective_v8 import train_factory_objective_v8,train_factory_ragged_step_v8,STAGES
 
@@ -57,6 +57,7 @@ class NativeFactoryTrainingPlanV8:
     # (source key, source asset SHA, reviewed source family).
     phase_evaluation_plan_sha256: str|None=None
     training_source_addresses: tuple[tuple[str,str,str],...]=()
+    live_iris: bool=False
 
     def identity(self):
         if (self.stage not in STAGES or type(self.actors_per_step) is not int or self.actors_per_step<1
@@ -74,6 +75,9 @@ class NativeFactoryTrainingPlanV8:
             parent_checkpoint_sha256=self.parent_checkpoint_sha256,stage=self.stage,
             schedule_sha256=_digest(self.profile_sha256s),steps=len(self.profile_sha256s),
             max_grad_norm=self.max_grad_norm,optimizer_policy="ADAMW_CONSTANT_LR_ONE_ACTOR_V1")
+        if type(self.live_iris) is not bool or (self.live_iris and self.stage!=FLOW_STAGE):
+            raise ValueError("FACTORY_TRAINING_LIVE_IRIS_STAGE")
+        if self.live_iris:fields["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
         # Preserve old resume identity when no next-phase policy was declared.
         if self.phase_gate_policy_sha256 is not None:
             fields["phase_gate_policy_sha256"]=self.phase_gate_policy_sha256
@@ -134,7 +138,8 @@ class NativeFactoryTrainingSessionV8:
     def __init__(self,trainer,plan):
         if (type(trainer) is not NativeMaterialTrainerV1
                 or type(plan) is not NativeFactoryTrainingPlanV8
-                or trainer.stage!=plan.stage or trainer.global_step or trainer.optimizer.state
+                or trainer.stage!=plan.stage or trainer.live_iris!=plan.live_iris
+                or trainer.global_step or trainer.optimizer.state
                 or type(trainer.optimizer) is not torch.optim.AdamW):
             raise ValueError("FACTORY_TRAINING_FRESH_SESSION_REQUIRED")
         self.trainer,self.plan=trainer,plan

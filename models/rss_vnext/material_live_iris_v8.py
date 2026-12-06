@@ -55,6 +55,15 @@ def live_iris_native_target_digest_v8(model,*,stationary_token_target=False):
         native_target_only=True)
 
 
+def require_live_iris_source_v8(condition,*,manifest,source_key,asset,registry):
+    if type(condition) is not LiveIRISConditionV8 or not isinstance(registry,Mapping):
+        raise ValueError("MATERIAL_LIVE_IRIS_SOURCE_DOMAIN")
+    expected=condition.fields(manifest=manifest,source_key=source_key,asset=asset)
+    if registry.get(source_key+":live_iris_condition")!=expected:
+        raise ValueError("MATERIAL_LIVE_IRIS_SOURCE_HOLD")
+    return expected
+
+
 def encode_live_iris_condition_v8(model,condition,*,manifest,source_key,asset,registry):
     if (type(condition) is not LiveIRISConditionV8 or not isinstance(registry,Mapping)
             or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
@@ -65,9 +74,7 @@ def encode_live_iris_condition_v8(model,condition,*,manifest,source_key,asset,re
     if (any(not n.startswith(IRIS_OWNERS+FLOW_OWNERS) for n in owners)
             or not all(any(n.startswith(k) for n in owners) for k in IRIS_OWNERS+FLOW_OWNERS)):
         raise ValueError("MATERIAL_LIVE_IRIS_OWNERS")
-    expected=condition.fields(manifest=manifest,source_key=source_key,asset=asset)
-    if registry.get(source_key+":live_iris_condition")!=expected:
-        raise ValueError("MATERIAL_LIVE_IRIS_SOURCE_HOLD")
+    require_live_iris_source_v8(condition,manifest=manifest,source_key=source_key,asset=asset,registry=registry)
     # Fresh graph every forward, no cached H accepted. Same encoder as
     # product inference; native teacher is not a function argument.
     state=model.encode_generated_multiview(condition.original_rgba,None,

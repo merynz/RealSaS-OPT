@@ -807,8 +807,17 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False,
     })
 
 
+NATIVE_ONLY_STATIONARY_SCHEMA_V8="RSSvNext.NativeCanonicalRecordStationaryFSQ.v6"
+
+
 def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=None,
-                                  canonical_axis=None,registry=None):
+                                  canonical_axis=None,registry=None,native_target_only=None):
+    if native_target_only is None:
+        row=registry.get(teacher.source_qualification_key+":material_stationary_fsq",{}) if isinstance(registry,Mapping) else {}
+        native_target_only=isinstance(row,Mapping) and row.get("schema")==NATIVE_ONLY_STATIONARY_SCHEMA_V8
+    if type(native_target_only) is not bool or (native_target_only and (
+            canonical is None or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+        raise ValueError("MATERIAL_NATIVE_TARGET_STATIONARY_DOMAIN")
     record_binding=_record_trial_binding_v1(model)
     canonical_binding={}
     if record_binding.get("material_coordinate_space")=="ANATOMICAL_REFERENCE_V1":
@@ -844,7 +853,8 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
     from .native_material_appearance_v1 import appearance_binding_v1
-    return dict(**record_binding,**canonical_binding,schema=("RSSvNext.NativeCanonicalRecordStationaryFSQ.v5"
+    return dict(**record_binding,**canonical_binding,schema=(NATIVE_ONLY_STATIONARY_SCHEMA_V8
+        if native_target_only else "RSSvNext.NativeCanonicalRecordStationaryFSQ.v5"
         if canonical_binding else "RSSvNext.NativeMaterialRecordStationaryFSQ.v1"
         if record_binding else "RSSvNext.NativeMaterialStationaryFSQ.v11"),
         native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
@@ -866,7 +876,7 @@ def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=No
         native_skin_sha256=tensor_sha256_v1(teacher.native_skin),
         source_structure_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
         frozen_material_token_target_sha256=frozen_material_stage_state_sha256_v1(
-            model,stationary_token_target=True),
+            model,stationary_token_target=True,native_target_only=native_target_only),
         source_codec_hard_reconstruction_qualified=True)
 
 
@@ -999,16 +1009,23 @@ def material_token_objective_v1(model,*,teacher,sequence,manifest,registry,
 
 
 def record_proposal_binding_fields_v1(state,proposal):
+    return record_proposal_source_fields_v1(state.observed_rgba,proposal)
+
+
+def record_proposal_source_fields_v1(observed_rgba,proposal):
     from .material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
     if type(proposal) is not MaterialShapeProposalV1:
         raise ValueError("MATERIAL_RECORD_PROPOSAL_REQUIRED")
-    if proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0]):
+    if proposal.source_rgba_sha256!=tensor_pin_v1(observed_rgba[:,0]):
         raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
     return proposal.binding_fields()
 
 
 def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequence=None,
-                            canonical=None,canonical_axis=None,observation_grid_target=None,registry=None):
+                            canonical=None,canonical_axis=None,observation_grid_target=None,registry=None,live_condition=None):
+    live=live_condition is not None
+    if live and (state is not None or canonical is None or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"):
+        raise ValueError("MATERIAL_LIVE_FLOW_RAW_CONDITION_REQUIRED")
     if model.tessa.material_domain.record_codec is not None:
         canonical_binding={}
         if model.tessa.material_domain.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
@@ -1022,6 +1039,8 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             admitted=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
             if not isinstance(admitted,Mapping) or any(admitted.get(k)!=v for k,v in stationary.items()):
                 raise ValueError("MATERIAL_CANONICAL_FLOW_STATIONARY_RECEIPT_HOLD")
+            if live and stationary["schema"]!=NATIVE_ONLY_STATIONARY_SCHEMA_V8:
+                raise ValueError("MATERIAL_LIVE_FLOW_NATIVE_TARGET_RECEIPT_REQUIRED")
             tv_limit=_stationary_skin_limit_v1(admitted,canonical=True)
             canonical_binding=dict(
                 observation_frame_policy=FRAME_POLICY,
@@ -1035,9 +1054,30 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         from .training_engine import source_surface_tensor_sha256,architecture_digest,content_fields_sha256
         from .material_record_condition_v1 import POLICY
         from .native_material_appearance_v1 import appearance_binding_v1
-        proposal_fields=record_proposal_binding_fields_v1(state,proposal)
-        return dict(**_record_trial_binding_v1(model),**canonical_binding,
-            schema=("RSSvNext.ImageConditionedCanonicalRecordFlowSource.v5" if canonical_binding
+        if live:
+            from .material_live_iris_v8 import require_live_iris_source_v8
+            source=require_live_iris_source_v8(live_condition,manifest=manifest,
+                source_key=teacher.source_qualification_key,asset=teacher.source_face_witness.source_asset_sha256,
+                registry=registry)
+            proposal_fields=record_proposal_source_fields_v1(live_condition.original_rgba,proposal)
+            conditioning=dict(live_condition_source_sha256=content_fields_sha256(source),
+                condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
+                frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model,native_target_only=True))
+        else:
+            proposal_fields=record_proposal_binding_fields_v1(state,proposal)
+            conditioning=dict(original_image_tokens_sha256=source_surface_tensor_sha256(state.observed_image_tokens),
+                condition_H_sha256=source_surface_tensor_sha256(state.local_features),
+                condition_query_xyz_sha256=source_surface_tensor_sha256(state.query_xyz),
+                condition_triplanes_sha256=source_surface_tensor_sha256(state.scene_triplanes),
+                observed_rgba_sha256=source_surface_tensor_sha256(state.observed_rgba),
+                observed_camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
+                generated_view_count=state.generated_view_count,
+                scene_conditioning_authority=state.scene_conditioning_authority,
+                generation_checkpoint_sha256=state.generating_checkpoint_sha256,
+                frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model))
+        return dict(**_record_trial_binding_v1(model),**canonical_binding,**conditioning,
+            schema=("RSSvNext.ImageConditionedCanonicalRecordLiveFlowSource.v8.1" if live
+                    else "RSSvNext.ImageConditionedCanonicalRecordFlowSource.v5" if canonical_binding
                     else "RSSvNext.ImageConditionedRecordFlowSource.v1"),
             admission_status="QUALIFIED_SAME_ACTOR_NATIVE_AND_OBSERVATIONS",
             dataset_manifest_sha256=manifest,source_qualification_key=teacher.source_qualification_key,
@@ -1049,17 +1089,7 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
             native_material_appearance_binding_sha256=appearance_binding_v1(teacher,manifest),
             material_condition_policy=POLICY,
             proposal_binding_sha256=content_fields_sha256(proposal_fields),
-            original_image_tokens_sha256=source_surface_tensor_sha256(state.observed_image_tokens),
-            condition_H_sha256=source_surface_tensor_sha256(state.local_features),
-            condition_query_xyz_sha256=source_surface_tensor_sha256(state.query_xyz),
-            condition_triplanes_sha256=source_surface_tensor_sha256(state.scene_triplanes),
-            observed_rgba_sha256=source_surface_tensor_sha256(state.observed_rgba),
-            observed_camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
-            generated_view_count=state.generated_view_count,
-            scene_conditioning_authority=state.scene_conditioning_authority,
-            generation_checkpoint_sha256=state.generating_checkpoint_sha256,
             architecture_sha256=architecture_digest(model.cfg),
-            frozen_material_stage_state_sha256=frozen_material_stage_state_sha256_v1(model),
             same_actor_independently_qualified=True,
             native_material_codec_and_stationary_fsq_qualified=True,
             native_latent_target_only_not_flow_condition=True,
@@ -1107,32 +1137,40 @@ def material_flow_fields_v1(model,teacher,state,manifest,*,proposal=None,sequenc
         native_latent_target_only_not_flow_condition=True)
 
 
-def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,generator=None,proposal=None,
-        canonical=None,canonical_axis=None,observation_grid_target=None):
+def material_flow_objective_v1(model,*,state=None,teacher,sequence,manifest,registry,generator=None,proposal=None,
+        canonical=None,canonical_axis=None,observation_grid_target=None,live_condition=None):
     from .native_factory_source_use_v8 import require_native_objective_source_v8
     require_native_objective_source_v8(teacher,registry)
     from .contracts import RSSvNextSceneState
     domain=model.tessa.material_domain
-    if (not isinstance(state,RSSvNextSceneState) or domain.training
-        or not domain.flow.training
+    live=live_condition is not None
+    if (domain.training or not domain.flow.training
+        or (live and state is not None)
+        or (not live and (not isinstance(state,RSSvNextSceneState) or any(p.requires_grad for p in model.iris.parameters())))
         or any(p.requires_grad for n,p in domain.named_parameters() if not n.startswith("flow."))
         or any(p.requires_grad for p in model.axis.parameters())
         or any(p.requires_grad for p in model.mira.parameters())):
         raise ValueError("MATERIAL_FLOW_FROZEN_CODEC_REQUIRED")
+    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
+        sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
+        observation_grid_target=observation_grid_target,registry=registry,live_condition=live_condition)
+    row=registry.get(teacher.source_qualification_key+":material_flow")
+    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
+        raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
+    if live:
+        from .material_live_iris_v8 import encode_live_iris_condition_v8
+        state=encode_live_iris_condition_v8(model,live_condition,manifest=manifest,
+            source_key=teacher.source_qualification_key,asset=teacher.source_face_witness.source_asset_sha256,
+            registry=registry)
     if (state.local_features.ndim!=3 or state.local_features.shape[0]!=1
         or state.local_features.shape[-1]!=model.cfg.iris.local_feature_dim
         or state.query_xyz.shape!=(*state.local_features.shape[:2],3)
         or state.scene_triplanes.ndim!=5 or state.scene_triplanes.shape[:2]!=(1,3)
         or any(not bool(torch.isfinite(v).all()) for v in
             (state.local_features,state.query_xyz,state.scene_triplanes))
-        or any(v.requires_grad for v in (state.local_features,state.query_xyz,state.scene_triplanes))):
+        or state.query_xyz.requires_grad
+        or any(v.requires_grad!=live for v in (state.local_features,state.scene_triplanes))):
         raise ValueError("MATERIAL_FLOW_FROZEN_CONDITION_DOMAIN")
-    expected=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,
-        sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
-        observation_grid_target=observation_grid_target,registry=registry)
-    row=registry.get(teacher.source_qualification_key+":material_flow")
-    if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
-        raise ValueError("MATERIAL_FLOW_SOURCE_BINDING")
     if domain.record_codec is not None:
         # Separate external execution receipt; matching tensor digests alone
         # cannot establish actual upstream checkpoint execution.
@@ -1148,7 +1186,7 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
         # targets are source-only reconstruction addresses, never memory.
         del targets
         if canonical is not None:
-            memory,frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
+            memory,frame=domain.record_flow_memory_v1(state,proposal,return_frame=True,live_h=live)
             result=domain.flow.loss(z,memory,generator=generator)
             frame_loss=frame.supervision_loss(observation_grid_target)
             result.update(loss=result["loss"]+frame_loss,observation_frame_loss=frame_loss)
@@ -1164,10 +1202,13 @@ def material_flow_objective_v1(model,*,state,teacher,sequence,manifest,registry,
                             scene_triplanes=state.scene_triplanes.detach(),generator=generator)
 
 
-def configure_material_stage_v1(model,stage):
+def configure_material_stage_v1(model,stage,*,live_iris=False):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
     if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE):
         raise ValueError("MATERIAL_TRAINING_STAGE")
+    if type(live_iris) is not bool or (live_iris and (stage!=FLOW_STAGE
+            or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+        raise ValueError("MATERIAL_LIVE_IRIS_STAGE")
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
@@ -1196,6 +1237,8 @@ def configure_material_stage_v1(model,stage):
         model.axis.skin_code_head.requires_grad_(True)
     elif stage==FLOW_STAGE:
         domain.flow.train();domain.flow.requires_grad_(True)
+        if live_iris:
+            model.iris.train();model.iris.requires_grad_(True)
     elif stage==EDIT_STAGE:
         if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
             raise ValueError("MATERIAL_EDIT_TRAINING_V8_REQUIRED")
@@ -1218,8 +1261,12 @@ def configure_material_stage_v1(model,stage):
 
 class NativeMaterialTrainerV1:
     """Executable stage trainer, fresh optimizer scope and finite gradient gate."""
-    def __init__(self,model,optimizer,stage):
+    def __init__(self,model,optimizer,stage,*,live_iris=False):
         self.model,self.optimizer,self.stage=model,optimizer,stage
+        if type(live_iris) is not bool or (live_iris and (stage!=FLOW_STAGE
+                or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+            raise ValueError("MATERIAL_LIVE_IRIS_STAGE")
+        self.live_iris=live_iris
         if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE) or optimizer.state:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
@@ -1233,6 +1280,10 @@ class NativeMaterialTrainerV1:
                           "body_aligned_xyz_to_control.","humanoid_auxiliary_joint_owner.",
                           "anchor_face_correspondence.","open_pin_vertex."),
         }[stage]
+        if self.live_iris:
+            expected_prefixes+=("iris.",)
+            if not all(any(n.startswith(p) for n in self.owners) for p in expected_prefixes):
+                raise ValueError("MATERIAL_LIVE_IRIS_OWNERS")
         if (not self.owners or any(not n.startswith(expected_prefixes) for n in self.owners)
             or (stage==NATIVE_STAGE and any(n.startswith("tessa.material_domain.flow.") for n in self.owners))):
             raise ValueError("MATERIAL_TRAINER_OWNER_DRIFT")
@@ -1260,6 +1311,8 @@ class NativeMaterialTrainerV1:
             TOKEN_STAGE:self.model.material_token_objective_v1,
             FLOW_STAGE:self.model.material_flow_objective_v1,
         }[self.stage]
+        if self.stage==FLOW_STAGE and (kwargs.get("live_condition") is not None)!=self.live_iris:
+            raise ValueError("MATERIAL_LIVE_IRIS_TRAINER_PROFILE_DRIFT")
         result=objective(**kwargs)
         loss=result.get("loss") if isinstance(result,Mapping) else None
         if not isinstance(loss,Tensor) or loss.ndim!=0 or not loss.requires_grad or not bool(torch.isfinite(loss)):
@@ -1299,6 +1352,7 @@ class NativeMaterialTrainerV1:
             TOKEN_STAGE:("axis.skin_embedding.","axis.skin_code_head."),
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.codec."),
         }[self.stage]
+        if self.live_iris:required+=("iris.",)
         if (any(not any(n.startswith(prefix) for n in gradients) for prefix in required)
             or any(not bool(torch.isfinite(g).all()) for g in gradients.values())):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")

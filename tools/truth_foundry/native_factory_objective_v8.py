@@ -14,7 +14,7 @@ from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.native_material_training_v1 import (
     NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE,
     NativeMaterialWeightsV1,material_stationary_fields_v1,material_flow_fields_v1,
-    record_proposal_binding_fields_v1,
+    record_proposal_binding_fields_v1,record_proposal_source_fields_v1,
 )
 
 SCHEMA="BUSTED.NativeFactoryObjectiveProfile.v8"
@@ -76,7 +76,8 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             _match(registry.get(key+":material_stationary_fsq"),stage_fields,"FACTORY_OBJECTIVE_STATIONARY_HOLD")
             parents["stationary_fsq"]=digest_json(stage_fields);stage_policy={}
         else:
-            common={"state","proposal","observation_grid_target"}
+            live=stage==FLOW_STAGE and "live_condition" in inputs
+            common={"live_condition" if live else "state","proposal","observation_grid_target"}
             required=common if stage==FLOW_STAGE else common|({"targets"} if stage==OBSERVATION_POSE_STAGE else
                 {"source_poses","source_mask","probes","policy","cost_weights"})
             if stage==FLOW_STAGE:
@@ -90,23 +91,35 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             if stage==FLOW_STAGE and (type(flow_seed) is not int or not 0<=flow_seed<2**63):
                 raise ValueError("FACTORY_OBJECTIVE_FLOW_SEED_REQUIRED")
             from models.rss_vnext.contracts import RSSvNextSceneState
-            state=kw["state"]
-            if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
-                    or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
-                    or state.generated_view_count!=6):
-                raise ValueError("FACTORY_OBJECTIVE_SINGLE_ORIGINAL_CONDITION_REQUIRED")
-            flow=material_flow_fields_v1(model,kw["teacher"],kw["state"],manifest,proposal=kw["proposal"],
+            state=kw.get("state")
+            if live:
+                from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8
+                raw=kw["live_condition"]
+                if type(raw) is not LiveIRISConditionV8:
+                    raise ValueError("FACTORY_OBJECTIVE_LIVE_IRIS_INPUT")
+                flow_extra=dict(live_condition=raw)
+                device=raw.original_rgba.device
+            else:
+                if (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+                        or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
+                        or state.generated_view_count!=6):
+                    raise ValueError("FACTORY_OBJECTIVE_SINGLE_ORIGINAL_CONDITION_REQUIRED")
+                flow_extra={}
+                device=state.scene_triplanes.device
+            flow=material_flow_fields_v1(model,kw["teacher"],state,manifest,proposal=kw["proposal"],
                 sequence=kw["sequence"],canonical=kw["canonical"],canonical_axis=kw["canonical_axis"],
-                observation_grid_target=kw["observation_grid_target"],registry=registry)
+                observation_grid_target=kw["observation_grid_target"],registry=registry,**flow_extra)
             _match(registry.get(key+":material_flow"),flow,"FACTORY_OBJECTIVE_FLOW_HOLD")
-            proposal=record_proposal_binding_fields_v1(kw["state"],kw["proposal"])
+            proposal=(record_proposal_source_fields_v1(raw.original_rgba,kw["proposal"]) if live
+                      else record_proposal_binding_fields_v1(state,kw["proposal"]))
             _match(registry.get(key+":record_proposal"),dict(**proposal,upstream_execution_qualified=True,
                 dataset_manifest_sha256=manifest,source_qualification_key=key),"FACTORY_OBJECTIVE_PROPOSAL_HOLD")
             parents.update(flow=digest_json(flow),proposal=digest_json(proposal))
             stage_fields=flow;stage_policy={}
             if stage==FLOW_STAGE:
                 stage_policy["seed"]=flow_seed
-                kw["generator"]=torch.Generator(device=state.scene_triplanes.device).manual_seed(flow_seed)
+                if live:stage_policy["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
+                kw["generator"]=torch.Generator(device=device).manual_seed(flow_seed)
             if stage==OBSERVATION_POSE_STAGE:
                 from models.rss_vnext.material_observation_pose_v1 import material_observation_pose_fields_v1,generated_observation_pose_fields_v1
                 stage_fields=material_observation_pose_fields_v1(model,kw["teacher"],kw["state"],manifest,

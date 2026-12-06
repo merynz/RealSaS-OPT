@@ -152,6 +152,44 @@ def test_live_iris_f16_schedule_two_updates_and_resume(monkeypatch,tmp_path):
     assert live_iris_native_target_digest_v8(resumed.trainer.model)==original_native
     with pytest.raises(ValueError,match="IMAGE_INPUT_FIELDS"):
         f16.bind_factory_objective_v8(model=net,**{**call,"inputs":{**inputs,"state":object()}})
+    # H is now a different model output, but the historical raw FLOW row
+    # and native target receipt must remain byte-for-byte valid.
+    from models.rss_vnext.material_live_iris_v8 import (
+        downstream_material_flow_condition_v8,FROZEN_DOWNSTREAM_POLICY_V8)
+    from models.rss_vnext.material_observation_pose_v1 import (
+        NativeObservationPoseTargetsV1,material_observation_pose_fields_v1)
+    historical=dict(registry[key+":material_flow"])
+    configure_material_stage_v1(net,n.OBSERVATION_POSE_STAGE)
+    target=NativeObservationPoseTargetsV1(torch.eye(4).repeat(len(pivots),1,1),
+        w.vertices.clone(),torch.ones(len(w.vertices),dtype=torch.bool),
+        torch.ones(len(pivots),dtype=torch.bool),torch.zeros(len(pivots),dtype=torch.bool))
+    args=dict(sequence=sequence,canonical=canonical,canonical_axis=canonical_axis,
+        observation_grid_target=adapter,proposal=p,registry=registry,live_condition=raw)
+    frozen,fields=downstream_material_flow_condition_v8(net,teacher,None,manifest,**args)
+    assert fields["condition_execution_policy"]==FROZEN_DOWNSTREAM_POLICY_V8
+    assert not frozen.local_features.requires_grad and not frozen.scene_triplanes.requires_grad
+    observation=material_observation_pose_fields_v1(net,teacher,None,manifest,targets=target,**args)
+    registry[key+":native_observation_pose"]=observation
+    obs_call=dict(candidate=candidate,manifest=manifest,registry=registry,stage=n.OBSERVATION_POSE_STAGE,
+        inputs=dict(live_condition=raw,proposal=p,observation_grid_target=adapter,targets=target))
+    kw,profile=f16.bind_factory_objective_v8(model=net,**obs_call)
+    assert kw["state"] is None and kw["live_condition"] is raw
+    assert profile["stage_policy"]["condition_execution_policy"]==FROZEN_DOWNSTREAM_POLICY_V8
+    assert registry[key+":material_flow"]==historical
+    with pytest.raises(ValueError,match="RAW_CONDITION_REQUIRED"):
+        downstream_material_flow_condition_v8(net,teacher,frozen,manifest,**args)
+    with pytest.raises(ValueError,match="SOURCE_HOLD"):
+        downstream_material_flow_condition_v8(net,teacher,None,manifest,**dict(args,
+            live_condition=replace(raw,generated_normals=raw.generated_normals*.5)))
+    with torch.no_grad():net.iris.view_bank.image_projection.weight.add_(.02)
+    assert flow_fields(net)==historical
+    with pytest.raises(ValueError,match="FACTORY_OBJECTIVE_OBSERVATION_HOLD"):
+        f16.bind_factory_objective_v8(model=net,**obs_call)
+    configure_material_stage_v1(net,n.EDIT_STAGE)
+    fresh,newfields=downstream_material_flow_condition_v8(net,teacher,None,manifest,**args)
+    assert newfields["condition_H_sha256"]!=fields["condition_H_sha256"] or newfields["condition_triplanes_sha256"]!=fields["condition_triplanes_sha256"]
+    assert registry[key+":material_flow"]==historical
+    assert not fresh.local_features.requires_grad
 
 
 def test_frozen_recompute_uses_current_iris_not_stale_cache():

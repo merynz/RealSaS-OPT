@@ -59,6 +59,7 @@ class NativeFactoryTrainingPlanV8:
     training_source_addresses: tuple[tuple[str,str,str],...]=()
     live_iris: bool=False
     retention_plan_sha256: str|None=None
+    frozen_iris_from_raw: bool=False
 
     def identity(self):
         if (self.stage not in STAGES or type(self.actors_per_step) is not int or self.actors_per_step<1
@@ -88,6 +89,12 @@ class NativeFactoryTrainingPlanV8:
                 raise ValueError("FACTORY_TRAINING_LIVE_H_RETENTION_PLAN_REQUIRED")
         elif self.retention_plan_sha256 is not None:
             raise ValueError("FACTORY_TRAINING_FOREIGN_RETENTION_PLAN")
+        from models.rss_vnext.native_material_training_v1 import OBSERVATION_POSE_STAGE,EDIT_STAGE
+        from models.rss_vnext.material_live_iris_v8 import FROZEN_DOWNSTREAM_POLICY_V8
+        if (type(self.frozen_iris_from_raw) is not bool or (self.frozen_iris_from_raw and
+                (self.live_iris or self.stage not in (OBSERVATION_POSE_STAGE,EDIT_STAGE)))):
+            raise ValueError("FACTORY_TRAINING_DOWNSTREAM_IRIS_STAGE")
+        if self.frozen_iris_from_raw:fields["condition_execution_policy"]=FROZEN_DOWNSTREAM_POLICY_V8
         # Preserve old resume identity when no next-phase policy was declared.
         if self.phase_gate_policy_sha256 is not None:
             fields["phase_gate_policy_sha256"]=self.phase_gate_policy_sha256
@@ -197,6 +204,11 @@ class NativeFactoryTrainingSessionV8:
         if row!=expected:
             raise ValueError("FACTORY_TRAINING_SOURCE_SPLIT_HOLD")
 
+    def _check_condition_policy(self,inputs):
+        raw=inputs is not None and "live_condition" in inputs
+        if raw!=(self.plan.live_iris or self.plan.frozen_iris_from_raw):
+            raise ValueError("FACTORY_TRAINING_CONDITION_POLICY_DRIFT")
+
     def step(self,*,candidate,registry,inputs=None,channels=None,slr_subset_budgets=None,
              gradient_audit_max_elements=None,gradient_required_routes=None):
         self._check()
@@ -208,6 +220,7 @@ class NativeFactoryTrainingSessionV8:
         # mutated optimizer/weights/RNG. Reopen the last durable checkpoint.
         try:
             self._check_source_address(candidate,registry,self.cursor)
+            self._check_condition_policy(inputs)
             result,report=train_factory_objective_v8(trainer=self.trainer,candidate=candidate,
                 manifest=self.plan.manifest_sha256,registry=registry,stage=self.plan.stage,
                 inputs=inputs,channels=channels,slr_subset_budgets=slr_subset_budgets,
@@ -227,15 +240,14 @@ class NativeFactoryTrainingSessionV8:
         if end==self.cursor:
             raise ValueError("FACTORY_TRAINING_SCHEDULE_EXHAUSTED")
         try:
-            if self.plan.phase_evaluation_plan_sha256 is not None:
-                def checked():
-                    for i,actor in enumerate(actors):
-                        if self.cursor+i>=end:
-                            raise ValueError("FACTORY_TRAINING_SOURCE_ADDRESS_DRIFT")
-                        self._check_source_address(actor["candidate"],actor["registry"],self.cursor+i)
-                        yield actor
-                source=checked()
-            else:source=actors
+            def checked():
+                for i,actor in enumerate(actors):
+                    if self.cursor+i>=end:
+                        raise ValueError("FACTORY_TRAINING_SOURCE_ADDRESS_DRIFT")
+                    self._check_source_address(actor["candidate"],actor["registry"],self.cursor+i)
+                    self._check_condition_policy(actor.get("inputs"))
+                    yield actor
+            source=checked()
             result,report=train_factory_ragged_step_v8(trainer=self.trainer,
                 manifest=self.plan.manifest_sha256,stage=self.plan.stage,actors=source,
                 expected_profile_sha256s=self.plan.profile_sha256s[self.cursor:end],

@@ -76,8 +76,9 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
             _match(registry.get(key+":material_stationary_fsq"),stage_fields,"FACTORY_OBJECTIVE_STATIONARY_HOLD")
             parents["stationary_fsq"]=digest_json(stage_fields);stage_policy={}
         else:
-            live=stage==FLOW_STAGE and "live_condition" in inputs
-            common={"live_condition" if live else "state","proposal","observation_grid_target"}
+            raw_profile="live_condition" in inputs
+            live=stage==FLOW_STAGE and raw_profile
+            common={"live_condition" if raw_profile else "state","proposal","observation_grid_target"}
             required=common if stage==FLOW_STAGE else common|({"targets"} if stage==OBSERVATION_POSE_STAGE else
                 {"source_poses","source_mask","probes","policy","cost_weights"})
             if stage==FLOW_STAGE:
@@ -92,9 +93,10 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
                 raise ValueError("FACTORY_OBJECTIVE_FLOW_SEED_REQUIRED")
             from models.rss_vnext.contracts import RSSvNextSceneState
             state=kw.get("state")
-            if live:
+            if raw_profile:
                 from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8
                 raw=kw["live_condition"]
+                if not live:kw["state"]=None
                 if type(raw) is not LiveIRISConditionV8:
                     raise ValueError("FACTORY_OBJECTIVE_LIVE_IRIS_INPUT")
                 flow_extra=dict(live_condition=raw)
@@ -110,7 +112,7 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
                 sequence=kw["sequence"],canonical=kw["canonical"],canonical_axis=kw["canonical_axis"],
                 observation_grid_target=kw["observation_grid_target"],registry=registry,**flow_extra)
             _match(registry.get(key+":material_flow"),flow,"FACTORY_OBJECTIVE_FLOW_HOLD")
-            proposal=(record_proposal_source_fields_v1(raw.original_rgba,kw["proposal"]) if live
+            proposal=(record_proposal_source_fields_v1(raw.original_rgba,kw["proposal"]) if raw_profile
                       else record_proposal_binding_fields_v1(state,kw["proposal"]))
             _match(registry.get(key+":record_proposal"),dict(**proposal,upstream_execution_qualified=True,
                 dataset_manifest_sha256=manifest,source_qualification_key=key),"FACTORY_OBJECTIVE_PROPOSAL_HOLD")
@@ -125,7 +127,7 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
                 stage_fields=material_observation_pose_fields_v1(model,kw["teacher"],kw["state"],manifest,
                     sequence=kw["sequence"],canonical=kw["canonical"],canonical_axis=kw["canonical_axis"],
                     observation_grid_target=kw["observation_grid_target"],proposal=kw["proposal"],
-                    targets=kw["targets"],registry=registry)
+                    targets=kw["targets"],registry=registry,live_condition=kw.get("live_condition"))
                 _match(registry.get(key+":native_observation_pose"),stage_fields,"FACTORY_OBJECTIVE_OBSERVATION_HOLD")
                 if kw.get("generated_policy") is not None:
                     generated=generated_observation_pose_fields_v1(stage_fields,kw["generated_policy"])
@@ -138,6 +140,12 @@ def bind_factory_objective_v8(*,model,candidate,manifest,registry,stage,inputs=N
                 stage_fields=material_edit_training_fields_v1(model,**kw)
                 _match(registry.get(key+":material_edit_training"),stage_fields,"FACTORY_OBJECTIVE_EDIT_HOLD")
                 parents["edit"]=digest_json(stage_fields)
+            if raw_profile and not live:
+                from models.rss_vnext.material_live_iris_v8 import FROZEN_DOWNSTREAM_POLICY_V8
+                if stage_fields.get("condition_execution_policy")!=FROZEN_DOWNSTREAM_POLICY_V8:
+                    raise ValueError("FACTORY_OBJECTIVE_DOWNSTREAM_CONDITION_POLICY")
+                stage_policy["condition_execution_policy"]=FROZEN_DOWNSTREAM_POLICY_V8
+                parents["frozen_downstream_condition"]=stage_fields["material_flow_receipt_sha256"]
     profile=dict(schema=SCHEMA,stage=stage,objective=OBJECTIVES[stage],
         dataset_manifest_sha256=manifest,source_qualification_key=key,
         factory_actor_candidate_sha256=candidate["candidate_sha256"],

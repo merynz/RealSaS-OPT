@@ -164,18 +164,19 @@ def measure_generated_observation_candidate_v8(model,candidate,*,native_referenc
 
 @torch.no_grad()
 def evaluate_native_observation_generation_v8(*,model,teacher,sequence,manifest,registry,
-        canonical,canonical_axis,state,proposal,observation_grid_target,targets,policy,
-        selected_roles,role_evidence_sha256):
+        canonical,canonical_axis,state=None,proposal,observation_grid_target,targets,policy,
+        selected_roles,role_evidence_sha256,live_condition=None):
     if (any(m.training for m in model.modules())
         or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
-        or type(policy) is not GeneratedObservationPosePolicyV1
-        or not isinstance(state,RSSvNextSceneState) or state.generated_view_count!=6
+        or type(policy) is not GeneratedObservationPosePolicyV1):
+        raise ValueError("FACTORY_OBSERVATION_EVALUATOR_V8_SINGLE_SOURCE_REQUIRED")
+    fields,state=material_observation_pose_fields_v1(model,teacher,state,manifest,sequence=sequence,
+        canonical=canonical,canonical_axis=canonical_axis,observation_grid_target=observation_grid_target,
+        proposal=proposal,targets=targets,registry=registry,live_condition=live_condition,return_state=True)
+    if (not isinstance(state,RSSvNextSceneState) or state.generated_view_count!=6
         or state.observed_rgba.ndim!=5 or state.observed_rgba.shape[:3]!=(1,1,4)
         or state.camera_features is not None):
         raise ValueError("FACTORY_OBSERVATION_EVALUATOR_V8_SINGLE_SOURCE_REQUIRED")
-    fields=material_observation_pose_fields_v1(model,teacher,state,manifest,sequence=sequence,
-        canonical=canonical,canonical_axis=canonical_axis,observation_grid_target=observation_grid_target,
-        proposal=proposal,targets=targets,registry=registry)
     key=teacher.source_qualification_key
     _require(registry.get(key+":native_observation_pose"),fields)
     generated_fields=generated_observation_pose_fields_v1(fields,policy)
@@ -202,6 +203,9 @@ def evaluate_native_observation_generation_v8(*,model,teacher,sequence,manifest,
             observation_role_pivot_rmse_anatomical=None),native_to_generated_correspondence=False,
         source_pose_teacher_forced=False,source_skin_teacher_forced=False,training_admission=False,
         compiler_admission=False)
+    for k in ("condition_execution_policy","historical_live_flow_source_sha256",
+              "evaluated_H_sha256","evaluated_triplanes_sha256"):
+        if k in fields:report[k]=fields[k]
     try:
         candidate=policy.bootstrap(model,state,proposal)
     except ValueError as exc:

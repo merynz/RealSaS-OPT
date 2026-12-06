@@ -44,6 +44,7 @@ class NativePhaseEvaluationPlanV8:
     actors: tuple[tuple[str,str,str,str,str],...]
     live_iris: bool=False
     retention_plan_sha256: str|None=None
+    frozen_iris_from_raw: bool=False
 
     def fields(self):
         if type(self.gate) is not NativePhaseGatePolicyV8 or not _pin(self.manifest_sha256):
@@ -59,7 +60,9 @@ class NativePhaseEvaluationPlanV8:
                     or r[1] in keys or r[2] in assets or not all(_pin(v) for v in r[2:])):
                 raise ValueError("NATIVE_PHASE_EXECUTION_PLAN_ACTORS")
             seen.add(r[0]);keys.add(r[1]);assets.add(r[2])
-        if type(self.live_iris) is not bool or (self.live_iris and self.gate.source_stage!=FLOW_STAGE):
+        if (type(self.live_iris) is not bool or (self.live_iris and self.gate.source_stage!=FLOW_STAGE)
+                or type(self.frozen_iris_from_raw) is not bool
+                or (self.frozen_iris_from_raw and (self.live_iris or self.gate.source_stage!=OBSERVATION_POSE_STAGE))):
             raise ValueError("NATIVE_PHASE_EXECUTION_LIVE_IRIS_PLAN")
         result=dict(schema=SCHEMA,manifest_sha256=self.manifest_sha256,
             gate_policy_sha256=self.gate.digest(),actors=sorted(self.actors))
@@ -69,19 +72,24 @@ class NativePhaseEvaluationPlanV8:
                 retention_plan_sha256=self.retention_plan_sha256)
         elif self.retention_plan_sha256 is not None:
             raise ValueError("NATIVE_PHASE_FOREIGN_RETENTION_PLAN")
+        if self.frozen_iris_from_raw:
+            from models.rss_vnext.material_live_iris_v8 import FROZEN_DOWNSTREAM_POLICY_V8
+            result["condition_execution_policy"]=FROZEN_DOWNSTREAM_POLICY_V8
         return result
 
     def digest(self):return _digest(self.fields())
 
 
-def evaluation_input_fields_v8(stage,inputs,*,live_iris=False,manifest=None,source_key=None,asset=None):
+def evaluation_input_fields_v8(stage,inputs,*,live_iris=False,frozen_iris_from_raw=False,manifest=None,source_key=None,asset=None):
     """Bind non-checkpoint-dependent evaluation inputs before training.
     State/proposal are frozen upstream bytes, not regenerated to pick a
     favorable evaluation. Native teacher and canonical bytes are bound
     separately by the exact Factory candidate and external receipts.
     """
     if (not isinstance(inputs,Mapping) or type(live_iris) is not bool
-            or (live_iris and stage!=FLOW_STAGE)):
+            or (live_iris and stage!=FLOW_STAGE)
+            or type(frozen_iris_from_raw) is not bool
+            or (frozen_iris_from_raw and (live_iris or stage!=OBSERVATION_POSE_STAGE))):
         raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
     if stage in (NATIVE_STAGE,TOKEN_STAGE):
         if set(inputs)!={"max_replay_faces","max_steps_per_owner","probe_seed"}:
@@ -89,20 +97,20 @@ def evaluation_input_fields_v8(stage,inputs,*,live_iris=False,manifest=None,sour
         if any(type(v) is not int or v<(0 if k=="probe_seed" else 1) for k,v in inputs.items()):
             raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
         return dict(inputs)
-    common={"live_condition" if live_iris else "state","proposal","observation_grid_target","policy"}
+    common={"live_condition" if live_iris or frozen_iris_from_raw else "state","proposal","observation_grid_target","policy"}
     extra=({"source_poses","source_mask","probes","aux_min_probability"} if stage==FLOW_STAGE
            else {"targets","selected_roles","role_evidence_sha256"} if stage==OBSERVATION_POSE_STAGE else set())
     if not extra or set(inputs)!=common|extra:
         raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
     fields=dict(policy=inputs["policy"].binding_fields(),
         observation_grid_target_sha256=inputs["observation_grid_target"].sha256())
-    if live_iris:
-        from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8
+    if live_iris or frozen_iris_from_raw:
+        from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8,FROZEN_DOWNSTREAM_POLICY_V8
         from models.rss_vnext.native_material_training_v1 import record_proposal_source_fields_v1
         raw=inputs["live_condition"]
         if type(raw) is not LiveIRISConditionV8:
             raise ValueError("NATIVE_PHASE_EXECUTION_LIVE_CONDITION_DOMAIN")
-        fields.update(condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
+        fields.update(condition_execution_policy=("FRESH_IRIS_PER_FORWARD_V8" if live_iris else FROZEN_DOWNSTREAM_POLICY_V8),
             live_condition=raw.fields(manifest=manifest,source_key=source_key,asset=asset),
             proposal=record_proposal_source_fields_v1(raw.original_rgba,inputs["proposal"]))
     else:
@@ -222,7 +230,7 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
                 or candidate["identity"].get("source_qualification_key")!=key
                 or candidate["identity"].get("source_asset_sha256")!=asset
                 or _digest(evaluation_input_fields_v8(stage,inputs,live_iris=plan.live_iris,
-                    manifest=plan.manifest_sha256,source_key=key,asset=asset))!=input_sha):
+                    frozen_iris_from_raw=plan.frozen_iris_from_raw,manifest=plan.manifest_sha256,source_key=key,asset=asset))!=input_sha):
             raise ValueError("NATIVE_PHASE_EXECUTION_ACTOR_INPUT_DRIFT")
         if registry.get(key+":phase_source_split")!=dict(schema="BUSTED.PhaseSourceSplitReview.v8.1",
                 dataset_manifest_sha256=plan.manifest_sha256,source_qualification_key=key,
@@ -250,7 +258,8 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
         if (_model_versions(model)!=versions or any(m.training for m in model.modules())
                 or result.get("training_admission") is not False
                 or result.get("source_qualification_key")!=key
-                or (plan.live_iris and (result.get("condition_execution_policy")!="FRESH_IRIS_PER_FORWARD_V8"
+                or ((plan.live_iris or plan.frozen_iris_from_raw) and (
+                    result.get("condition_execution_policy")!=fields["condition_execution_policy"]
                     or not all(_pin(result.get(k)) for k in ("evaluated_H_sha256","evaluated_triplanes_sha256"))))
                 or set(result.get("measurements",{}))!=set(METRICS[stage])):
             raise ValueError("NATIVE_PHASE_EXECUTION_MEASUREMENT_DOMAIN")
@@ -271,7 +280,7 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
         measurement_rows_sha256=_digest(rows),missing_actor_ids=sorted(set(expected)-set(details)),
         phase_gate_report_sha256=_digest(gate),training_admission=False,
         optimizer_step_performed=False,external_evaluation_review_required=True)
-    if plan.live_iris:report["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
+    if "condition_execution_policy" in fields:report["condition_execution_policy"]=fields["condition_execution_policy"]
     return dict(report=report,rows=rows,actor_details=details,phase_gate=gate)
 
 

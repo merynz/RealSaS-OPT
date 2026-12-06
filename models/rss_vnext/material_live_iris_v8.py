@@ -101,3 +101,71 @@ def _encode_condition_v8(model,condition,*,live):
         or state.scene_triplanes.requires_grad!=live):
         raise ValueError("MATERIAL_LIVE_IRIS_GRAPH_HOLD")
     return state
+
+
+FROZEN_DOWNSTREAM_POLICY_V8="RECOMPUTE_FROZEN_IRIS_FROM_REVIEWED_RAW_V8"
+LIVE_FLOW_SCHEMA_V8="RSSvNext.ImageConditionedCanonicalRecordLiveFlowSource.v8.1"
+
+
+def _require_downstream_encoder_frozen_v8(model):
+    from .native_material_training_v1 import OBSERVATION_POSE_OWNERS,EDIT_OWNERS
+    # Only downstream owners may be training. Do not temporarily toggle
+    # modules, mutate requires_grad, or allow FLOW or IRIS to learn here.
+    prefixes=OBSERVATION_POSE_OWNERS+EDIT_OWNERS
+    if (model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            or any(m.training and not any((n+".").startswith(k) for k in prefixes)
+                   for n,m in model.named_modules())
+            or any(p.requires_grad and not n.startswith(prefixes) for n,p in model.named_parameters())):
+        raise ValueError("MATERIAL_DOWNSTREAM_FROZEN_IRIS_MODE")
+
+
+@torch.no_grad()
+def downstream_material_flow_condition_v8(model,teacher,state,manifest,*,sequence,canonical,
+        canonical_axis,observation_grid_target,proposal,registry,live_condition=None):
+    """Resolve the consumed carrier; keep historic FLOW source authority.
+
+    Live FLOW source rows remain unchanged. The downstream receipt binds
+    freshly encoded H and the frozen parent through separate evidence.
+    Neither cached state nor a replacement v5 FLOW row is accepted for the
+    raw-condition profile. Ordinary frozen FLOW rows retain their ABI.
+    """
+    from .native_material_training_v1 import material_flow_fields_v1
+    from .training_engine import content_fields_sha256
+    key=teacher.source_qualification_key
+    row=registry.get(key+":material_flow")
+    if not isinstance(row,Mapping):
+        raise ValueError("MATERIAL_DOWNSTREAM_FLOW_PARENT_HOLD")
+    kwargs=dict(proposal=proposal,sequence=sequence,canonical=canonical,
+        canonical_axis=canonical_axis,observation_grid_target=observation_grid_target,registry=registry)
+    is_live=row.get("schema")==LIVE_FLOW_SCHEMA_V8
+    if is_live:
+        if state is not None or live_condition is None:
+            raise ValueError("MATERIAL_DOWNSTREAM_RAW_CONDITION_REQUIRED")
+        _require_downstream_encoder_frozen_v8(model)
+        historical=material_flow_fields_v1(model,teacher,None,manifest,live_condition=live_condition,**kwargs)
+        if any(row.get(k)!=v for k,v in historical.items()):
+            raise ValueError("MATERIAL_DOWNSTREAM_FLOW_PARENT_HOLD")
+        state=_encode_condition_v8(model,live_condition,live=False)
+        frozen=material_flow_fields_v1(model,teacher,state,manifest,**kwargs)
+        frozen.update(schema="RSSvNext.FrozenDownstreamMaterialCondition.v8.1",
+            condition_execution_policy=FROZEN_DOWNSTREAM_POLICY_V8,
+            historical_live_flow_source_sha256=content_fields_sha256(historical),
+            live_condition_source_sha256=historical["live_condition_source_sha256"])
+        return state,frozen
+    if live_condition is not None or state is None:
+        raise ValueError("MATERIAL_DOWNSTREAM_FROZEN_CONDITION_REQUIRED")
+    # A native-only stationary receipt is also valid for a frozen FLOW;
+    # never infer historical live training from the stationary schema.
+    fields=material_flow_fields_v1(model,teacher,state,manifest,**kwargs)
+    if any(row.get(k)!=v for k,v in fields.items()):
+        raise ValueError("MATERIAL_DOWNSTREAM_FLOW_PARENT_HOLD")
+    return state,fields
+
+
+def downstream_condition_evidence_v8(fields):
+    if fields.get("condition_execution_policy")!=FROZEN_DOWNSTREAM_POLICY_V8:
+        return {}
+    return dict(condition_execution_policy=FROZEN_DOWNSTREAM_POLICY_V8,
+        historical_live_flow_source_sha256=fields["historical_live_flow_source_sha256"],
+        evaluated_H_sha256=fields["condition_H_sha256"],
+        evaluated_triplanes_sha256=fields["condition_triplanes_sha256"])

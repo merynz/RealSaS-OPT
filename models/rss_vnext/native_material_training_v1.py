@@ -633,6 +633,16 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
             manifest=manifest,source_key=teacher.source_qualification_key)
     # Existing source-qualified causal objective, no invented absence/DOF.
     roles=row.get("body_roles_qualified") is True
+    from .reference_pose_policy_v8 import (
+        NATIVE_REFERENCE_POLICY,require_manifest_reference_policy_v8)
+    native_reference=(require_manifest_reference_policy_v8(registry,manifest)==NATIVE_REFERENCE_POLICY
+        if "factory_reference_pose_policy:"+manifest in registry else False)
+    # New native reference role evidence is positive-only unless a future
+    # independently reviewed exhaustive-negative contract is introduced.
+    # Calibration-only roles in older partial-reference actors are also
+    # UNKNOWN to the causal role classifier, not confirmed non-role labels.
+    role_positive_only=roles and (native_reference
+        or row.get("partial_reference_role_review_sha256") is not None)
     material_order=tuple(range(out.articulation_h.shape[1]))
     axis,_=qualified_axis_rig_skin_sequence_loss_v6(
         model.axis,memory,sequence,
@@ -646,6 +656,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         mechanical_part_graph_qualified=row.get("mechanical_part_graph_qualified") is True,
         source_body_roles_qualified=roles,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if roles else 0,
+        source_body_role_positive_only=role_positive_only,
         skin_codes_qualified=False)
     graph=None
     if row.get("mechanical_part_graph_qualified") is True:

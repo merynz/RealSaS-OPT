@@ -42,6 +42,101 @@ def derive_factory_canonical_axis_v1(*, canonical, canonical_axis, teacher, sequ
     return canonical_axis._derive(sequence,axis_config,joints,frames)
 
 
+
+@torch.no_grad()
+def prepare_factory_structural_axis_candidate_v8(*, canonical, witness, native_skin,
+        parent_ids, palette_node_ids, axis_nodes, axis_role_nodes, adapter,
+        axis_config, tokens_per_joint):
+    """F11 bootstrap on existing F07 geometry; no control/DOF invention.
+
+    Caller must supply the explicit reviewed causal role subset (not merely
+    calibration landmarks). This is a candidate, not a source review. A
+    complete grammar sequence does NOT mean complete source mechanics.
+    The existing raw teacher/actor binding rechecks graph, CSR, geometry,
+    role mapping, and independently reviewed source authority.
+    """
+    import numpy as np
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6, RigProgramEventV6 as E, RigTokenKindV6 as K,
+        AXISRigProgramGrammarV6Product, RigGrammarStateV6, RigSectionV6)
+    from models.rss_vnext.native_canonical_record_geometry_v1 import NativeCanonicalRecordGeometryV1
+    from models.rss_vnext.axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import ROLE_PARENTS_V2
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    from .native_reference_render_plan_v1 import array_digest_v1
+    if (not isinstance(canonical,NativeCanonicalRecordGeometryV1)
+            or not _sha(canonical.reference_program_sha256)
+            or type(tokens_per_joint) is not int or tokens_per_joint<1
+            or native_skin.device.type!="cpu"):
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_INPUT_DOMAIN")
+    graph=project_native_palette_graph_v8(parent_ids,palette_node_ids,axis_nodes)
+    nodes=graph["axis_nodes"];parents=graph["axis_parents"];j=len(nodes)
+    if (canonical.native_joint_order_sha256!=digest_json(nodes)
+            or native_skin.shape!=(len(witness.vertices),j)
+            or canonical.posed_global.shape!=(j,4,4)):
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_ADDRESS_DRIFT")
+    if (j>axis_config.max_pointer_entities or
+            j*(2+tokens_per_joint)+8>axis_config.max_sequence_length):
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_CAPACITY_HOLD")
+    if (not isinstance(axis_role_nodes,(list,tuple))
+            or len(axis_role_nodes)!=len(ROLE_PARENTS_V2)
+            or any(n is not None and (type(n) is not int or n not in nodes) for n in axis_role_nodes)
+            or len(set(n for n in axis_role_nodes if n is not None))
+                !=sum(n is not None for n in axis_role_nodes)):
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_ROLE_DOMAIN")
+    role_by_node={n:i for i,n in enumerate(axis_role_nodes) if n is not None}
+    roles=[role_by_node.get(n,-1) for n in nodes]
+    if role_by_node and axis_role_nodes[0] is None:
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_PELVIS_HOLD")
+    if any(r>=axis_config.max_pointer_entities for r in roles):
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_CAPACITY_HOLD")
+    source_body_path_mask_v2(joint_parents=torch.tensor(parents,dtype=torch.long),
+        joint_roles=torch.tensor(roles,dtype=torch.long),role_parents=ROLE_PARENTS_V2,
+        allow_forest=axis_config.allow_deform_forest)
+    xyz,joints,frames=canonical.evaluate(witness,native_skin)
+    adapter.require_support(xyz)
+    events=[E(K.BOS)]
+    events.extend(E(K.JOINT,pointer_a=p,pointer_b=r) for p,r in zip(parents,roles))
+    events.append(E(K.FRAMES_START))
+    events.extend(E(K.FRAME,pointer_a=i) for i in range(j))
+    events.extend(E(k) for k in (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,
+                                K.ANCHORS_START,K.SKIN_START))
+    events.extend(E(K.SKIN_CODE,skin_code_id=0) for _ in range(j*tokens_per_joint))
+    events.append(E(K.EOS))
+    state=RigGrammarStateV6()
+    for event in events:
+        state=AXISRigProgramGrammarV6Product.advance(state,event.kind,tokens_per_joint=tokens_per_joint)
+    if state.section!=RigSectionV6.DONE:
+        raise ValueError("FACTORY_AXIS_STRUCTURAL_GRAMMAR_HOLD")
+    skeleton=AXISSequenceV6.from_events(events,device=torch.device("cpu"))
+    payload=NativeCanonicalAXISPayloadV1(adapter,torch.empty(0,3),torch.empty(0,3),torch.empty(0,4))
+    sequence=payload._derive(skeleton,axis_config,joints,frames)
+    sequence.validate(axis_config)
+    identity=dict(schema="BUSTED.NativeStructuralAXISCandidate.v8",
+        source_asset_sha256=witness.source_asset_sha256,
+        source_witness_sha256=witness.receipt_sha256(),
+        native_skin_sha256=tensor_sha256_v1(native_skin),
+        native_joint_order_sha256=canonical.native_joint_order_sha256,
+        reference_program_sha256=canonical.reference_program_sha256,
+        reference_world_sha256=tensor_sha256_v1(canonical.posed_global),
+        inverse_bind_sha256=tensor_sha256_v1(canonical.inverse_bind),
+        source_parent_ids_sha256=array_digest_v1(np.asarray(parent_ids)),
+        source_palette_sha256=array_digest_v1(np.asarray(palette_node_ids)),
+        axis_nodes=nodes,axis_parents=parents,axis_role_nodes=list(axis_role_nodes),
+        adapter_sha256=adapter.sha256(),axis_config_sha256=digest_json(axis_config.to_dict()),
+        tokens_per_joint=tokens_per_joint,
+        axis_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
+        unknown_sections=["CONTROL","CHAIN","CONSTRAINT","ANCHOR","DOF","SKIN_CODE"],
+        role_label_policy="POSITIVE_MAPPINGS_ONLY")
+    return dict(identity=identity,candidate_sha256=digest_json(identity),
+        sequence=sequence,canonical_axis=payload,graph=graph,
+        supervision=dict(control_intervention_qualified=False,control_absence_qualified=False,
+            structural_chains_qualified=False,chain_absence_qualified=False,
+            frame_dof_qualified=False,mechanical_part_graph_qualified=False,
+            skin_codes_qualified=False),teacher_admission=False)
+
+
 @torch.no_grad()
 def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         scene, role_review, mechanical_review, independent_reference_world,

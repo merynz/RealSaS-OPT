@@ -1114,6 +1114,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     dense_joint_threshold: int = 64,
     source_body_roles_qualified: bool = False,
     source_body_role_count: int = 0,
+    source_body_role_positive_only: bool = False,
     student_coordinate_prefix_mix: float = 0.,
     skin_codes_qualified: bool = True,
     material_joint_order: tuple[int,...]|None=None,
@@ -1145,6 +1146,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         raise ValueError("AXIS_V6_DENSE_TEACHER_BOOST_POLICY_INVALID")
     if (
         type(source_body_roles_qualified) is not bool
+        or type(source_body_role_positive_only) is not bool
+        or (source_body_role_positive_only and not source_body_roles_qualified)
         or type(source_body_role_count) is not int
         or not 0 <= source_body_role_count <= model.config.max_pointer_entities
         or (source_body_roles_qualified and source_body_role_count < 1)
@@ -1380,11 +1383,12 @@ def qualified_axis_rig_skin_sequence_loss_v6(
                 )
 
         if source_body_roles_qualified:
-            # The source receipt independently reviews ALL joint/role addresses.
-            # -1 is an explicit confirmed non-role joint (twist, wing, helper),
-            # NOT an unobserved/unknown annotation. Unknown-only sources must
-            # never assert source_body_roles_qualified.
+            # Legacy exhaustive reviews can supervise explicit non-role -1.
+            # Partial/native-reference reviews supervise only positive mapped
+            # roles: a calibration-only or unreviewed -1 is not a negative.
             role_mask=positions(RigTokenKindV6.JOINT)
+            if source_body_role_positive_only:
+                role_mask &= teacher.pointer_b[:,1:]>=0
             if not bool(role_mask.any()):
                 raise ValueError("AXIS_V6_NO_QUALIFIED_BODY_ROLE_TARGET")
             logits_roles=logits_by_target["pointer_b_logits"][role_mask]

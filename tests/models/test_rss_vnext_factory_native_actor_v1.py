@@ -83,3 +83,33 @@ def test_f11_candidate_derivation_does_not_change_causal_addresses():
     assert torch.equal(derived.pointer_b,seq.pointer_b)
     assert torch.equal(derived.kind_ids,seq.kind_ids)
     assert not torch.equal(derived.coord_indices,seq.coord_indices)
+
+
+def test_f11_structural_builder_uses_geometry_owner_and_unknown_sections():
+    from dataclasses import replace
+    import numpy as np
+    from tools.truth_foundry.native_factory_actor_v1 import prepare_factory_structural_axis_candidate_v8
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6,RigTokenKindV6 as K
+    from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1
+    w,s,g,_=fixture()
+    g=replace(g,native_joint_order_sha256=digest_json([1]),reference_program_sha256="f"*64)
+    adapter=CanonicalGridAdapterV1(torch.tensor([2.5,.5,0.],dtype=torch.double),1.,.95)
+    kw=dict(canonical=g,witness=w,native_skin=s,parent_ids=np.array([-1,0]),
+        palette_node_ids=np.array([1]),axis_nodes=[1],axis_role_nodes=[1]+[None]*18,
+        adapter=adapter,axis_config=AXISRigProgramConfigV6(scene_dim=8),tokens_per_joint=4)
+    result=prepare_factory_structural_axis_candidate_v8(**kw)
+    seq=result["sequence"]
+    assert result["identity"]["axis_parents"]==[-1]
+    assert seq.pointer_b[seq.kind_ids==int(K.JOINT)].tolist()==[0]
+    assert seq.pointer_a[seq.kind_ids==int(K.FRAME)].tolist()==[0]
+    assert len(seq.skin_code_ids[seq.kind_ids==int(K.SKIN_CODE)])==4
+    assert not bool(seq.dof_masks.any()) and not result["teacher_admission"]
+    assert all(not x for x in result["supervision"].values())
+    assert not any(bool((seq.kind_ids==int(k)).any()) for k in
+        (K.CONTROL,K.CHAIN,K.CONSTRAINT,K.ANCHOR))
+    _,joints,frames=g.evaluate(w,s)
+    torch.testing.assert_close(seq.frame_6d[seq.kind_ids==int(K.FRAME)],frames.float())
+    with pytest.raises(ValueError,match="ADDRESS_DRIFT"):
+        prepare_factory_structural_axis_candidate_v8(**dict(kw,canonical=replace(g,native_joint_order_sha256="0"*64)))
+    with pytest.raises(ValueError,match="PELVIS_HOLD"):
+        prepare_factory_structural_axis_candidate_v8(**dict(kw,axis_role_nodes=[None,1]+[None]*17))

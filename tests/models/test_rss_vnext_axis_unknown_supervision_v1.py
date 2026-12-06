@@ -101,3 +101,30 @@ def test_source_native_frame_does_not_claim_unknown_dof_limits():
     assert model.kind_head.weight.grad is not None
     _,parts=run(True)
     assert "dof" in parts
+
+
+def test_partial_role_review_supervises_only_positive_native_addresses():
+    import torch.nn.functional as F
+    model,seq=_setup()
+    joints=torch.where(seq.kind_ids[0]==int(K.JOINT))[0]
+    seq.pointer_b[0,joints[0]]=0
+    assert seq.pointer_b[0,joints[1]]==-1
+    memory=torch.zeros(1,4,32)
+    kw=dict(tokens_per_joint=4,executable_constraint_operators=("IK",),
+        control_intervention_qualified=False,structural_chains_qualified=True,
+        source_body_roles_qualified=True,source_body_role_count=2)
+    logits=model(memory,seq)["pointer_b_logits"][0,joints-1]
+    _,partial=qualified_axis_rig_skin_sequence_loss_v6(model,memory,seq,
+        source_body_role_positive_only=True,**kw)
+    _,complete=qualified_axis_rig_skin_sequence_loss_v6(model,memory,seq,**kw)
+    torch.testing.assert_close(partial["anatomical_joint_role"],
+        F.cross_entropy(logits[:1],torch.tensor([1])))
+    torch.testing.assert_close(complete["anatomical_joint_role"],
+        F.cross_entropy(logits,torch.tensor([1,0])))
+    model.zero_grad(set_to_none=True)
+    partial["anatomical_joint_role"].backward()
+    assert model.pointer_b_head.weight.grad is not None
+    assert torch.count_nonzero(model.pointer_b_head.weight.grad)>0
+    with pytest.raises(ValueError,match="BODY_ROLE_TEACHER_POLICY_INVALID"):
+        qualified_axis_rig_skin_sequence_loss_v6(model,memory,seq,
+            source_body_role_positive_only=True,**dict(kw,source_body_roles_qualified=False))

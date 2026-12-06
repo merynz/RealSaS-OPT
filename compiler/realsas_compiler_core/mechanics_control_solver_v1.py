@@ -391,21 +391,65 @@ def _apply_pole(points: list[np.ndarray], pole: np.ndarray, weight: float) -> li
     if float(np.linalg.norm(pole_plane)) <= 1e-10:
         return points
     pole_dir = _normalize(pole_plane)
-    out = [p.copy() for p in points]
-    for i in range(1, len(points)-1):
-        rel = out[i] - root
-        along = axis * float(np.dot(rel, axis))
-        radial = rel - along
-        radius = float(np.linalg.norm(radial))
-        if radius <= 1e-10:
-            continue
-        current_dir = radial / radius
-        cross = float(np.dot(axis, np.cross(current_dir, pole_dir)))
-        dot = float(np.clip(np.dot(current_dir, pole_dir), -1.0, 1.0))
-        angle = math.atan2(cross, dot) * min(max(float(weight), 0.0), 1.0)
-        rotated = _axis_angle(axis, angle) @ radial
-        out[i] = root + along + rotated
-    return out
+    # A single rotation about the root-end axis preserves EVERY segment
+    # length, including interior-interior segments of long chains. Independent
+    # pole angles for each interior joint silently alter those lengths.
+    # Use the first nondegenerate radial as the declared bend reference.
+    for point in points[1:-1]:
+        rel=point-root
+        radial=rel-axis*float(np.dot(rel,axis))
+        if float(np.linalg.norm(radial))<=1e-10:continue
+        current_dir=_normalize(radial)
+        cross=float(np.dot(axis,np.cross(current_dir,pole_dir)))
+        dot=float(np.clip(np.dot(current_dir,pole_dir),-1.,1.))
+        angle=math.atan2(cross,dot)*min(max(float(weight),0.),1.)
+        R=_axis_angle(axis,angle)
+        return [root.copy()]+[root+R@(p-root) for p in points[1:-1]]+[end.copy()]
+    return points
+
+
+def _transport_chain_solution_v1(ids,rest,pos,desired,rotations,scales,children,weight):
+    """Commit achieved chain points AND coherent rest-relative skin frames.
+
+    Preserve prior twist by applying only the swing needed to align the
+    previously authored (scaled) rest segment to the achieved segment.
+    Terminal inherits the last swing; explicit later operators can override.
+    Off-chain descendants follow their nearest solved ancestor once, using
+    its incremental rigid motion. No new joint/control or source inference.
+    Segment length changes remain positional (not invented scale DOFs).
+    """
+    if weight<=0.:return
+    before={j:pos[j].copy() for j in ids}
+    achieved={j:before[j]*(1.-weight)+p*weight for j,p in zip(ids,desired)}
+    I=np.eye(3,dtype=np.float64);one=np.ones(3,dtype=np.float64)
+    corrections={}
+    last=I
+    for i,j in enumerate(ids):
+        prior=rotations.get(j,I)
+        if i+1<len(ids):
+            child=ids[i+1]
+            # Compare to the actual rest-world affine skin transform, not
+            # a stale previous point direction after another constraint.
+            source=prior@((rest[child]-rest[j])*scales.get(j,one))
+            target=achieved[child]-achieved[j]
+            if min(float(np.linalg.norm(source)),float(np.linalg.norm(target)))>1e-10:
+                last=_minimal_rotation(source,target)
+            else:
+                last=I
+        corrections[j]=last
+        rotations[j]=last@prior
+        pos[j]=achieved[j]
+    chain=set(ids)
+    for j in ids:
+        correction=corrections[j]
+        # Nested chain roots are not transported twice.
+        queue=[c for c in children[j] if c not in chain]
+        while queue:
+            c=queue.pop()
+            if c in chain:continue
+            pos[c]=achieved[j]+correction@(pos[c]-before[j])
+            rotations[c]=correction@rotations.get(c,I)
+            queue.extend(children[c])
 
 
 @dataclass(frozen=True, eq=False)
@@ -509,6 +553,7 @@ def solve_control_pose_v1(
             explicit_rot[jid]=world_r
             explicit_scale[jid]=world_s.copy()
         chain_by=prepared_articulation.chain_by
+        children=prepared_articulation.children
     else:
         # Direct animator controls apply rigid transforms to the entire declared
         # deform subtree. Earlier V1 logic moved only target joints, tearing the
@@ -610,8 +655,7 @@ def solve_control_pose_v1(
                 pole_weight = float(constraint.parameters.get("p1", 1.0))
                 solved = _apply_pole(solved, inputs[1][0], pole_weight)
                 residual = float(np.linalg.norm(solved[-1] - target))
-            for jid, value in zip(ids, solved):
-                pos[jid] = pos[jid] * (1.0 - weight) + value * weight
+            _transport_chain_solution_v1(ids,rest,pos,solved,explicit_rot,explicit_scale,children,weight)
             # Record an achieved endpoint, never the pre-weight FABRIK result.
             residuals.append((constraint.canonical_constraint_id, float(np.linalg.norm(pos[ids[-1]] - target))))
         elif op in {"COPY_TRANSFORM", "FOLLOW"}:
@@ -662,14 +706,12 @@ def solve_control_pose_v1(
             # STRETCH weight is an influence on the entire solved chain,
             # not only the extension ratio. Otherwise p0=0 still straightens
             # a bent limb and silently changes the puppet.
-            before = [pos[jid].copy() for jid in ids]
             desired = [root]
             cursor = root
             for length in rest_lengths:
                 cursor = cursor + direction * length * ratio
                 desired.append(cursor.copy())
-            for jid, prior, stretched in zip(ids, before, desired):
-                pos[jid] = prior * (1.0 - weight) + stretched * weight
+            _transport_chain_solution_v1(ids,rest,pos,desired,explicit_rot,explicit_scale,children,weight)
             residuals.append((constraint.canonical_constraint_id, float(np.linalg.norm(pos[ids[-1]] - target))))
         else:  # schema validator should make this unreachable.
             raise QualificationError(f"MECHANICS_OPERATOR_UNREACHABLE:{op}")

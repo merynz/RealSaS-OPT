@@ -18,11 +18,12 @@ HIERARCHICAL = "JOINT_CHAIN_PART_V1"
 
 
 class HierarchicalSkeletonEncoderV1(nn.Module):
-    def __init__(self, width: int, *, include_groups: bool = True):
+    def __init__(self, width: int, *, include_groups: bool = True,allow_forest:bool=False):
         super().__init__()
         if width < 1:
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_WIDTH")
         self.width = width
+        self.allow_forest=allow_forest
         self.chain_map = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU())
         self.group_map = (nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU())
                           if include_groups else None)
@@ -38,7 +39,7 @@ class HierarchicalSkeletonEncoderV1(nn.Module):
                 or joints.shape[-1] != self.width
                 or not bool(torch.isfinite(joints).all())):
             raise ValueError("RSS_VNEXT_SKELETON_CONTEXT_DOMAIN")
-        graph = skeleton_topological_chains_v1(parents)
+        graph = skeleton_topological_chains_v1(parents,allow_forest=self.allow_forest)
         b, j, h = joints.shape
         # Linear in graph incidence, not a dense J x J attention matrix.
         js = torch.tensor([x for p in graph.paths for x in p],

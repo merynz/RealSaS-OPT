@@ -28,7 +28,7 @@ EDGE_SUBDIVISIONS = 4
 @torch.no_grad()
 def surface_intrinsic_geodesic_v2(*, vertex_xyz: Tensor, faces: Tensor,
                                  joint_xyz: Tensor, joint_parents,
-                                 return_component_ids: bool = False):
+                                 return_component_ids: bool = False,allow_forest: bool = False):
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import connected_components, dijkstra
     from scipy.spatial import cKDTree
@@ -53,7 +53,7 @@ def surface_intrinsic_geodesic_v2(*, vertex_xyz: Tensor, faces: Tensor,
             or not 1 <= len(f) <= MAX_FACES or f.min() < 0 or f.max() >= nv
             or not np.isfinite(v).all() or not np.isfinite(j).all()
             or len(joint_parents) != nj or any(type(p) is not int or
-                (p != -1 if i == 0 else not 0 <= p < i)
+                (p != -1 if i == 0 else not (-1 if allow_forest else 0) <= p < i)
                 for i, p in enumerate(joint_parents))):
         raise ValueError("RSS_VNEXT_INTRINSIC_GEODESIC_DOMAIN")
     edges, inverse = np.unique(np.sort(np.concatenate((f[:, [0,1]], f[:, [1,2]],

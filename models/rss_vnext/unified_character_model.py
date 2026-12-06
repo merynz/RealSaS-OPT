@@ -301,7 +301,8 @@ class RSSvNextSkinCoupler(nn.Module):
         )
         from .hierarchical_skeleton_encoder_v1 import HierarchicalSkeletonEncoderV1
         self.skeleton_context = (
-            HierarchicalSkeletonEncoderV1(cfg.control_hidden_dim)
+            HierarchicalSkeletonEncoderV1(cfg.control_hidden_dim,
+                allow_forest=cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")
             if cfg.skeleton_context_policy == "JOINT_CHAIN_PART_V1" else None
         )
         reciprocal_skin = (
@@ -347,17 +348,18 @@ class RSSvNextSkinCoupler(nn.Module):
             or joint_xyz.shape!=(joint_logits.shape[1],3)
         ):
             raise ValueError("RSS_VNEXT_RECIPROCAL_MSTAR_GEODESIC_INPUT_REQUIRED")
+        allow_forest=self.cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
         if geodesic_workspace is None:
             geodesic,components=surface_bone_geodesic_for_policy_v1(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-                joint_parents=joint_parents,return_component_ids=True,
+                joint_parents=joint_parents,return_component_ids=True,allow_forest=allow_forest,
             )
         else:
             if type(geodesic_workspace) is not ExactGeodesicReplayWorkspaceV1:
                 raise TypeError("RSS_VNEXT_MIRA_GEODESIC_WORKSPACE_TYPE")
             geodesic,components=geodesic_workspace.evaluate(
                 policy=self.cfg.surface_geodesic_policy,vertex_xyz=vertex_xyz,faces=faces,joint_xyz=joint_xyz,
-                joint_parents=joint_parents,
+                joint_parents=joint_parents,allow_forest=allow_forest,
             )
         from .skin_surface_mass_v1 import tessa_vertex_surface_mass_v1
         surface_mass=tessa_vertex_surface_mass_v1(vertex_xyz[None],faces)[0]

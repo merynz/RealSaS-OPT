@@ -352,6 +352,7 @@ class RSSvNextConfig:
             articulation_input_dim=self.iris.local_feature_dim,
             skin_payload_only=True,
             material_joint_readout=True,
+            allow_deform_forest=self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,
             max_pointer_entities=self.control_max_pointer_entities,

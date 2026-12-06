@@ -274,7 +274,8 @@ def bind_reviewed_native_mechanics_v1(*, teacher,sequence,axis_config,manifest,
     if (roles.tolist()!=[role_by_node.get(n,-1) for n in axis_nodes]
             or (bool((roles>=0).any()) and not bool((roles==0).any()))):
         raise ValueError("FACTORY_MECHANICS_ROLE_REPLAY_HOLD")
-    body=source_body_path_mask_v2(joint_parents=parents,joint_roles=roles,role_parents=ROLE_PARENTS_V2)
+    body=source_body_path_mask_v2(joint_parents=parents,joint_roles=roles,role_parents=ROLE_PARENTS_V2,
+        allow_forest=getattr(axis_config,"allow_deform_forest",False))
     graph=decode_axis_mechanical_part_graph_v1(sequence)
     expected_chains=[(axis_nodes[p[0]],axis_nodes[p[-1]],part)
                      for p,part in zip(graph.chain_paths,graph.part_by_chain)]

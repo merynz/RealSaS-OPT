@@ -177,7 +177,7 @@ def _material_role_alignment_loss(model,alignment,sequence,pivots):
     jp=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
     role=sequence.pointer_b[0,jp]
     source_body_path_mask_v2(joint_parents=sequence.pointer_a[0,jp],
-        joint_roles=role,role_parents=alignment.parents)
+        joint_roles=role,role_parents=alignment.parents,allow_forest=model.axis.config.allow_deform_forest)
     known=role>=0
     if not bool(known.any()):
         raise ValueError("MATERIAL_REVIEWED_BODY_ROLES_EMPTY")
@@ -262,7 +262,8 @@ def _material_auxiliary_losses(model,teacher,sequence,manifest,registry,row,
         raise ValueError("MATERIAL_AUXILIARY_SOURCE_RECEIPT_DRIFT")
     jp=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
     body=source_body_path_mask_v2(joint_parents=sequence.pointer_a[0,jp],
-        joint_roles=sequence.pointer_b[0,jp],role_parents=model.cfg.humanoid_body_template_parents)[None]
+        joint_roles=sequence.pointer_b[0,jp],role_parents=model.cfg.humanoid_body_template_parents,
+        allow_forest=model.axis.config.allow_deform_forest)[None]
     if (not bool(body.any()) or mask.dtype!=torch.bool or mask.shape!=body.shape
         or mask.device!=body.device or bool((mask & body).any())):
         raise ValueError("MATERIAL_AUXILIARY_BODY_PATH_CONFLICT")
@@ -370,7 +371,8 @@ def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapte
         raise ValueError("MATERIAL_PREDICTED_PIVOT_NONFINITE")
     hard,parents=axis_joint_geometry_v1(
         coord_indices=logits.argmax(-1),parents=sequence.pointer_a[0,positions],
-        coord_min=config.coord_min,coord_max=config.coord_max,coord_bins=config.coord_bins)
+        coord_min=config.coord_min,coord_max=config.coord_max,coord_bins=config.coord_bins,
+        allow_forest=getattr(config,"allow_deform_forest",False))
     grid=config.coord_min+torch.arange(config.coord_bins,device=logits.device,
         dtype=torch.float32)/(config.coord_bins-1)*(config.coord_max-config.coord_min)
     soft=(logits.softmax(-1)*grid).sum(-1)

@@ -58,6 +58,8 @@ def test_reference_identity_drift(key,value):
 def test_legacy_receipts_cannot_be_relabelled():
     assert reference_row_policy_v8({"canonical_pose_kind":"A_POSE"},{})==LEGACY_REFERENCE_POLICY
     row,registry=native_fixture();row["pose_policy"]=LEGACY_REFERENCE_POLICY
+    with pytest.raises(ValueError,match="MANIFEST_POLICY_DRIFT"):reference_row_policy_v8(row,registry)
+    registry.pop("factory_reference_pose_policy:"+row["dataset_manifest_sha256"])
     with pytest.raises(ValueError,match="LEGACY_DRIFT"):reference_row_policy_v8(row,registry)
 
 

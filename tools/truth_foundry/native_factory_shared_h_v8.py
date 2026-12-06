@@ -108,6 +108,9 @@ class SharedHTrainingSessionV8:
         for args in (("STAGE_A",plan.stage_a_task_sha256,a_path,a_export),
                      ("STAGE_B",plan.stage_b_task_sha256,b_path,b_export)):
             _check_ab_parent(*args,plan.manifest_sha256,review_registry)
+        from .native_factory_reference_gate_v8 import require_reference_gate_v8
+        require_reference_gate_v8("AB",plan.manifest_sha256,
+            {"STAGE_A":a_export,"STAGE_B":b_export},review_registry)
         self._failed=False;self._cursor=0
         self._groups=trainer.optimizer.state_dict()["param_groups"]
         self._modes={n:m.training for n,m in trainer.model.named_modules()}
@@ -230,6 +233,8 @@ def load_shared_h_into_native_v8(session,path,*,receipt,registry):
         independent_full_actor_render_evaluation_passed=True,source_family_split_verified=True)
     if registry.get("factory_shared_h_heldout:"+sha)!=review:
         raise ValueError("FACTORY_H_NATIVE_EVALUATION_HOLD")
+    from .native_factory_reference_gate_v8 import require_reference_gate_v8
+    require_reference_gate_v8("H",p.manifest_sha256,{"H":receipt},registry)
     # Independently check export receipt against actual stored weights BEFORE mutation.
     d=torch.load(path,map_location="cpu",weights_only=True)
     h=d["receipt"]

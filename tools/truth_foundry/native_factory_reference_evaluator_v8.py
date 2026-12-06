@@ -166,6 +166,8 @@ def _evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,as
     if _model_state_digest(_tensor_snapshot(model))!=before:raise ValueError("FACTORY_REF_EVAL_A_MUTATION")
     receipt=_result("STAGE_A",sha,key,row,rgba_metrics_v8(pred,batch.target_canonical_rgba,batch.target_valid),(pred,),
         seed=seed,scheduler_sha256=scheduler_identity_v1(scheduler),steps=40,guidance=5.,
+        dataset_manifest_sha256=manifest,source_asset_sha256=asset,source_family_id=family,
+        canonical_pose_program_sha256=pose,fit_plan_sha256=digest_json(fit_plan.identity()),
         source_pose_relation=source_registry[key]["source_to_canonical_pose_relation"])
     return receipt,pred
 
@@ -196,7 +198,8 @@ def _evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_pla
     if any(m.training for m in (pipe.unet,pipe.vae,pipe.image_encoder,pipe.text_encoder)):
         raise ValueError("FACTORY_REF_EVAL_B_MODE")
     before=_model_state_digest(dict(pipe.unet.state_dict()))
-    extra={}
+    extra=dict(dataset_manifest_sha256=manifest,source_asset_sha256=asset,source_family_id=family,
+        canonical_pose_program_sha256=pose,fit_plan_sha256=digest_json(fit_plan.identity()))
     profile="ISOLATED_B_QUALIFIED_CANONICAL_FRONT_NOT_A_GENERATION"
     generator=_seed(seed,pipe._execution_device)
     if generated_a is None:
@@ -207,7 +210,7 @@ def _evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_pla
         if a_receipt["prediction_sha256"]!=[tensor_sha256_v1(a_rgba)]:
             raise ValueError("FACTORY_REF_EVAL_CASCADE_A_DRIFT")
         profile="CASCADE_B_GENERATED_A_FRONT"
-        extra=dict(stage_a_measurement_sha256=a_receipt["measurement_sha256"],
+        extra.update(stage_a_measurement_sha256=a_receipt["measurement_sha256"],
             stage_a_checkpoint_sha256=a_receipt["checkpoint_sha256"],
             stage_a_seed=a_receipt["seed"],generated_canonical_rgba_sha256=tensor_sha256_v1(a_rgba))
         try:
@@ -303,4 +306,7 @@ def evaluate_h_heldout_v8(*,trainer,path,export,fit_plan,batch,asset,family,pose
         raise ValueError("FACTORY_REF_EVAL_H_MUTATION")
     return _result("H",sha,key,row,h_ray_metrics_v8(pred,batch.source_3d_render_target),
         (pred.rgb_white_composite,pred.alpha,pred.semantic_posterior),level=batch.native_render_level,
-        render_plan_sha256=batch.native_render_plan_sha256)
+        render_plan_sha256=batch.native_render_plan_sha256,
+        dataset_manifest_sha256=manifest,source_asset_sha256=asset,source_family_id=family,
+        canonical_pose_program_sha256=pose,fit_plan_sha256=digest_json(fit_plan.fields()),
+        stage_a_checkpoint_sha256=fit_plan.stage_a_task_sha256,stage_b_checkpoint_sha256=fit_plan.stage_b_task_sha256)

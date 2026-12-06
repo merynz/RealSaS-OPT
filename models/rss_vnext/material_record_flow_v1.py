@@ -206,6 +206,15 @@ class MaterialRecordFlowV1(nn.Module):
         if type(steps) is not int or not 1<=steps<=256:
             raise ValueError('MATERIAL_RECORD_FLOW_STEPS')
         d=self.sample_structure(memory,chunk=chunk,generator=generator)
+        return self._integrate_structure_v1(d,memory,steps=steps,chunk=chunk,generator=generator)
+
+    @torch.no_grad()
+    def _integrate_structure_v1(self,d,memory,*,steps,chunk=256,generator=None):
+        # Shared numerical integrator. The public product generator still
+        # always samples D itself; only a separate diagnostic supplies D*.
+        self._memory(memory);self._structure(d)
+        if type(steps) is not int or not 1<=steps<=256:
+            raise ValueError('MATERIAL_RECORD_FLOW_STEPS')
         s=torch.randn((len(d.cells),self.surface_width),device=memory.device,dtype=memory.dtype,generator=generator)
         a=torch.randn((1,d.joint_count,self.articulation_width),device=memory.device,dtype=memory.dtype,generator=generator)
         # Observation memory and checkpoint weights are fixed throughout

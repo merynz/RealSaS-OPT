@@ -352,3 +352,45 @@ def test_reviewed_scope_and_zero_morph_base_preserve_source_identity(tmp_path):
     d["meshes"][0]["weights"]=[0.]
     d["scenes"][0]["nodes"].remove(3);d["nodes"][1]["children"]=[3]
     with pytest.raises(ValueError,match="ACTOR_SCOPE_EXCLUDED_HOSTED"):read(actor_scope_review=review,allow_zero_default_morphs=True)
+
+
+def test_constant_source_gauge_preserves_indexed_lbs_and_original_bytes(tmp_path):
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from tools.truth_foundry.native_source_gauge_v8 import transport_original_world_v8
+    p,d,x,kw=fixture(tmp_path)
+    # Entire source forest scales by 0.01, but inverse bind and mesh input
+    # still use original unscaled units. Add authored translation track.
+    d["nodes"][0]["scale"]=[.01]*3
+    d["nodes"][2]["scale"]=[.01]*3
+    blob=(tmp_path/"data.bin").read_bytes()
+    def add(v,kind):
+        nonlocal blob
+        a=np.asarray(v,np.float32)
+        d["bufferViews"].append(dict(buffer=0,byteOffset=len(blob),byteLength=a.nbytes))
+        d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,componentType=5126,count=len(a),type=kind))
+        blob+=a.tobytes();return len(d["accessors"])-1
+    keys=add([0,1],"SCALAR");values=add([[0,0,2],[0,0,4]],"VEC3")
+    d["animations"]=[dict(samplers=[dict(input=keys,output=values)],channels=[dict(sampler=0,target=dict(node=1,path="translation"))])]
+    d["buffers"][0]["byteLength"]=len(blob);(tmp_path/"data.bin").write_bytes(blob);p.write_text(json.dumps(d))
+    kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),dependencies={"data.bin":sha256(blob).hexdigest()})
+    raw=read_native_source_scene_v8(p,**kw);c=read_native_source_scene_v8(p,**kw,normalize_reference_gauge=True);a=c["arrays"]
+    assert c["identity"]["reference_coordinate_gauge"]["original_source_candidate_sha256"]==raw["candidate_sha256"]
+    assert np.array_equal(a["original_bind_vertices"],x)
+    assert np.allclose(a["bind_vertices"],.01*x)
+    assert np.allclose(a["default_world_raw"][a["palette_node_ids"],:3,:3],np.eye(3))
+    assert np.allclose(np.linalg.inv(a["inverse_bind"])[:,:3,:3],np.eye(3))
+    assert np.array_equal(a["faces"],raw["arrays"]["faces"])
+    assert a["original_inverse_bind"].shape==a["inverse_bind"].shape
+    assert c["identity"]["source_asset_sha256"]==raw["identity"]["source_asset_sha256"]
+    w=transport_original_world_v8(c,raw["arrays"]["default_world_raw"])
+    y=.01*x.astype(np.float64)+[0,0,.0075]
+    assert bind_native_source_scene_v8(c,independent_default_world=w,independent_default_xyz=y,
+        independent_evaluator_sha256="c"*64)["default_lbs_max_l2"]<1e-8
+    from tools.truth_foundry.native_source_animation_v8 import evaluate_native_gltf_animation_v8
+    old=evaluate_native_gltf_animation_v8(p,raw_candidate=raw,clip_index=0,times=[0.,1.])
+    new=evaluate_native_gltf_animation_v8(p,raw_candidate=c,clip_index=0,times=[0.,1.])
+    C=np.diag([.01,.01,.01,1.])
+    assert np.allclose(new["actions"]@C,old["actions"],atol=1e-12)
+    d["nodes"][0]["scale"]=[.01,.01,.02];p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="NON_SIMILARITY_HOLD"):
+        read_native_source_scene_v8(p,**kw,normalize_reference_gauge=True)

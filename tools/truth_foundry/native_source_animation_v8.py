@@ -58,10 +58,11 @@ def evaluate_native_gltf_animation_v8(source, *, raw_candidate, clip_index, time
             dependencies=ident["dependencies"],max_bytes=max_bytes) as (p,d):
         g=SourceGLTF(p); nodes=d["nodes"]; n=len(nodes)
         parent=[g.parents.get(i,-1) for i in range(n)]
+        original_local=a.get("original_source_local",a["source_local"])
         _need(not d.get("extensionsRequired") and 0<n<=16384
               and all(-1<=k<n for k in parent)
               and np.array_equal(parent,a["parent_ids"])
-              and np.array_equal(np.stack([_local(row) for row in nodes]),a["source_local"]),
+              and np.array_equal(np.stack([_local(row) for row in nodes]),original_local),
               "ANIMATION_SOURCE_SCENE_DRIFT")
         pal=a["palette_node_ids"]; j=len(pal)
         _need(len(times)*(n+j)*16<=max_matrix_values, "ANIMATION_MATRIX_BUDGET")
@@ -106,7 +107,7 @@ def evaluate_native_gltf_animation_v8(source, *, raw_candidate, clip_index, time
         _need(times[0]>=lo and times[-1]<=hi, "ANIMATION_CLIP_TIME_HOLD")
         worlds=np.empty((len(times),n,4,4),np.float64)
         for i,t in enumerate(times):
-            local=a["source_local"].copy()
+            local=original_local.copy()
             changed={}
             for (k,kind),(keys,values,interp) in tracks.items():
                 if k not in changed: changed[k]=deepcopy(nodes[k])
@@ -114,6 +115,9 @@ def evaluate_native_gltf_animation_v8(source, *, raw_candidate, clip_index, time
             for k,row in changed.items(): local[k]=_local(row)
             for k in order:
                 worlds[i,k]=local[k] if parent[k]==-1 else worlds[i,parent[k]]@local[k]
+        if "reference_coordinate_gauge" in ident:
+            from .native_source_gauge_v8 import transport_original_world_v8
+            worlds=transport_original_world_v8(raw_candidate,worlds)
         actions=worlds[:,pal]@a["inverse_bind"][None]
     _need(np.isfinite(worlds).all() and np.isfinite(actions).all(), "ANIMATION_WORLD_NONFINITE")
     base=dict(schema="BUSTED.NativeSourceAnimationCandidate.v8",

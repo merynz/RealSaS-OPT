@@ -259,7 +259,7 @@ def _zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,enabled):
 def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha256,
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
         max_vertices=262144,max_faces=524288,bind_world_review=None,
-        actor_scope_review=None,allow_zero_default_morphs=False):
+        actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -291,7 +291,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             active.add(i);queue.extend(nodes[i].get("children",()))
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
-        _need(type(allow_zero_default_morphs) is bool,"MORPH_POLICY_DOMAIN")
+        _need(type(allow_zero_default_morphs) is bool and type(normalize_reference_gauge) is bool,"SOURCE_PROFILE_DOMAIN")
         mesh_nodes,scope_record=_review_actor_mesh_scope_v8(d,mesh_nodes,parents,actor_scope_review)
         palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
             bind_world_review=bind_world_review)
@@ -401,9 +401,13 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 node_ids=list(bind_world_review["node_ids"]),
                 bind_world_sha256=array_digest_v1(np.asarray(bind_world_review["bind_world"],dtype=np.float64)),
                 policy="B_J_I_SJ_EQUALS_C_S_ALL_JOINTS")
-        return dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
+        result=dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
             source_rights_qualified=False,family_split_approved=False,default_pose_independently_replayed=False,
             teacher_admission=False,unsupported_vertices=int((~support).sum()))
+        if normalize_reference_gauge:
+            from .native_source_gauge_v8 import normalize_native_reference_gauge_v8
+            result=normalize_native_reference_gauge_v8(result)
+        return result
 
 
 def bind_native_source_scene_v8(candidate,*,independent_default_world,independent_default_xyz,
@@ -526,6 +530,10 @@ def verify_native_source_review_v8(candidate,*,registry):
         expected.update(common_bind_world_review=ident["common_bind_world_review"],
             common_bind_world_independently_verified=True,
             common_bind_world_source_candidate_sha256=candidate["candidate_sha256"])
+    if "reference_coordinate_gauge" in ident:
+        expected.update(reference_coordinate_gauge=ident["reference_coordinate_gauge"],
+            reference_coordinate_gauge_independently_verified=True,
+            reference_coordinate_gauge_source_candidate_sha256=candidate["candidate_sha256"])
     if "blender_source_evidence" in ident:
         expected.update(blender_source_evidence=ident["blender_source_evidence"],
             blender_source_evidence_independently_verified=True,

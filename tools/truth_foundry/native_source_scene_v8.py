@@ -200,9 +200,66 @@ def _rigid_input_gauge_v8(d,node,parents,local,palette,ib):
     return h,_proper_gauge_v8(np.linalg.solve(ib[h],l)),path
 
 
+def _review_actor_mesh_scope_v8(d,mesh_nodes,parents,review):
+    """Only explicit reviewed scene geometry exclusions; never drop hosted parts."""
+    if review is None:return mesh_nodes,None
+    _need(type(review) is dict and set(review)=={"included_mesh_nodes","excluded_scene_mesh_nodes","evidence_sha256"}
+        and _sha(review["evidence_sha256"]),"ACTOR_SCOPE_REVIEW_DOMAIN")
+    included=review["included_mesh_nodes"];excluded=review["excluded_scene_mesh_nodes"]
+    _need(type(included) is list and type(excluded) is list and included and excluded
+        and all(type(k) is int for k in included+excluded)
+        and len(set(included+excluded))==len(included+excluded)
+        and set(included+excluded)==set(mesh_nodes),"ACTOR_SCOPE_PARTITION_HOLD")
+    nodes=d["nodes"];palette={j for skin in d.get("skins",()) for j in skin["joints"]}
+    records=[]
+    for k in sorted(excluded):
+        path=[];p=k
+        while p!=-1:
+            path.append(p);p=parents[p]
+        _need("skin" not in nodes[k] and not palette.intersection(path)
+            and not any(k in _ancestor_path_v8(v,parents) for v in included),
+            "ACTOR_SCOPE_EXCLUDED_HOSTED_OR_ANCESTOR_HOLD")
+        records.append(dict(node=k,mesh=nodes[k]["mesh"],ancestor_path=path,
+            primitives=[dict(primitive=i,attributes=dict(q["attributes"]),
+                indices=q.get("indices"),material=q.get("material",-1),
+                targets=q.get("targets",[])) for i,q in enumerate(d["meshes"][nodes[k]["mesh"]]["primitives"])]))
+    return sorted(included),dict(policy="REVIEWED_NON_ACTOR_SCENE_GEOMETRY_V8",
+        evidence_sha256=review["evidence_sha256"],included_mesh_nodes=sorted(included),
+        excluded_scene_mesh_nodes=sorted(excluded),excluded_source_records=records)
+
+
+def _ancestor_path_v8(k,parents):
+    path=[]
+    while k!=-1:
+        path.append(k);k=parents[k]
+    return path
+
+
+def _zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,enabled):
+    targets=prim.get("targets",())
+    if not targets:return None
+    _need(enabled,"PRIMITIVE_OR_MORPH_HOLD")
+    weights=node.get("weights",mesh.get("weights",[0.]*len(targets)))
+    _need(len(weights)==len(targets) and all(type(w) in (int,float) and w==0 for w in weights),
+          "ACTIVE_MORPH_HOLD")
+    records=[]
+    for target in targets:
+        _need(type(target) is dict and target and set(target)<={"POSITION","NORMAL","TANGENT"},
+              "MORPH_TARGET_DOMAIN")
+        channels={}
+        for kind,idx in sorted(target.items()):
+            a=_checked_accessor(g,idx,max_vertices)
+            _need(a.dtype==np.float32 and a.shape==x.shape,"MORPH_TARGET_DOMAIN")
+            channels[kind]=dict(accessor=idx,array_sha256=array_digest_v1(a))
+        records.append(channels)
+    return dict(default_weights=list(weights),targets=records,
+        policy="ZERO_DEFAULT_BASE_ONLY_V8",nonzero_morph_replay_qualified=False)
+
+
 def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha256,
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
-        max_vertices=262144,max_faces=524288,bind_world_review=None):
+        max_vertices=262144,max_faces=524288,bind_world_review=None,
+        actor_scope_review=None,allow_zero_default_morphs=False):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -234,6 +291,8 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             active.add(i);queue.extend(nodes[i].get("children",()))
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
+        _need(type(allow_zero_default_morphs) is bool,"MORPH_POLICY_DOMAIN")
+        mesh_nodes,scope_record=_review_actor_mesh_scope_v8(d,mesh_nodes,parents,actor_scope_review)
         palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
             bind_world_review=bind_world_review)
         j=len(palette);lookup={node:i for i,node in enumerate(palette)}
@@ -252,9 +311,9 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             _need(not node.get("extensions"),"MESH_NODE_EXTENSION_HOLD")
             for pi,prim in enumerate(mesh["primitives"]):
                 attrs=prim["attributes"]
-                _need(prim.get("mode",4)==4 and not prim.get("extensions")
-                      and not prim.get("targets"),"PRIMITIVE_OR_MORPH_HOLD")
+                _need(prim.get("mode",4)==4 and not prim.get("extensions"),"PRIMITIVE_OR_MORPH_HOLD")
                 x=_checked_accessor(g,attrs["POSITION"],max_vertices)
+                morph_record=_zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,allow_zero_default_morphs)
                 _need(x.dtype==np.float32 and x.shape[1]==3 and nv+len(x)<=max_vertices,"POSITION_DOMAIN")
                 f=(_checked_accessor(g,prim["indices"],max_faces*3).reshape(-1) if "indices" in prim
                    else np.arange(len(x),dtype=np.int64))
@@ -287,6 +346,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 _need(type(material) is int and -1<=material<len(d.get("materials",())),"MATERIAL_ADDRESS")
                 records.append(dict(node=i,mesh=node["mesh"],primitive=pi,skin=skin_id,vertex_start=nv,
                     vertex_count=len(x),face_start=nf,face_count=len(f),material=material,attributes=dict(attrs)))
+                if morph_record is not None:records[-1]["morph_base_profile"]=morph_record
                 if expanded:
                     raw_vs.append(x.copy());primitive_gauges.append(c.copy())
                     transformed=x.astype(np.float64)@c[:3,:3].T+c[:3,3]
@@ -325,6 +385,12 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                               else "COMMON_RAW_MESH_LOCAL_LBS"),
             primitive_records=records,materials=d.get("materials",[]),textures=d.get("textures",[]),
             images=d.get("images",[]),arrays={k:array_digest_v1(v) for k,v in arrays.items()})
+        if scope_record is not None:ident["actor_scope_review"]=scope_record
+        if any("morph_base_profile" in r for r in records):
+            ident["morph_base_policy"]="ZERO_DEFAULT_BASE_ONLY_V8"
+            ident["morph_animation_channels"]=[dict(clip_index=i,channel_index=k,channel=ch,
+                sampler=clip["samplers"][ch["sampler"]]) for i,clip in enumerate(d.get("animations",()))
+                for k,ch in enumerate(clip.get("channels",())) if ch.get("target",{}).get("path")=="weights"]
         if expanded:
             ident["source_skin_palettes"]=[dict(skin=sid,joints=list(pal),inverse_bind=raw.tolist(),
                    source_to_common_gauge=gauges[sid].tolist()) for sid,(pal,raw) in sorted(source_skins.items())]
@@ -460,6 +526,14 @@ def verify_native_source_review_v8(candidate,*,registry):
         expected.update(common_bind_world_review=ident["common_bind_world_review"],
             common_bind_world_independently_verified=True,
             common_bind_world_source_candidate_sha256=candidate["candidate_sha256"])
+    if "actor_scope_review" in ident:
+        expected.update(actor_scope_review=ident["actor_scope_review"],
+            actor_scope_independently_verified=True,
+            actor_scope_source_candidate_sha256=candidate["candidate_sha256"])
+    if "morph_base_policy" in ident:
+        expected.update(morph_base_policy=ident["morph_base_policy"],
+            morph_base_independently_verified=True,
+            morph_base_source_candidate_sha256=candidate["candidate_sha256"])
     _need(all(row.get(k)==v for k,v in expected.items()),"EXTERNAL_F00_REVIEW_REQUIRED")
     families={};assets={}
     for key,item in registry.items():

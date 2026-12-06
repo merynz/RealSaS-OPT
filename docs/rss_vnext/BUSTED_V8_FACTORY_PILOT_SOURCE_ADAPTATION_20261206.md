@@ -1,0 +1,8 @@
+# Factory pilot source adaptation V8 (2026-12-06)
+Baseline 04405af. Pilot V2 measured actual Pieta default LBS max 7.71e-7; Knight effective normalized rest skin max 4.80e-7 and current 7.15e-7; Faputa 47263 skeletal, 1297 joint-hosted, 536 scene-root vertices, four declared zero-default morph primitives. See PR #770 comment 7453404139. No source admission.
+
+Opt-in raw glTF actor scope requires complete explicit mesh-node partition and independent review. Excluded nodes must be unskinned and outside palette descendants; never exclude a mesh ancestor of included geometry. Excluded original primitive addresses/accessors remain in identity, entire original bytes/dependencies pinned. Exclusion denotes actor scope, not deletion of source geometry. Compact included vertex/face indices are puppet-local; original node/mesh/primitive/local addresses are recoverable from records. F00 registry independently pins scope and exact candidate. Faputa node154 is only a review candidate, not automatically excluded.
+
+Zero-default morph base opt-in reads and checks every target delta accessor, retains digest and source addresses and weights animation provenance. Nonzero default remains HOLD. Existing F10 evaluator refuses weights-animation channels; no claim of state-selective F10 support yet. F00 independent profile review required. Source bytes unchanged. Neither option permits canonical reference or teacher admission by itself.
+
+Knight Blender effective-skin adapter and source-address independent scene binding remain next. No global standard freeze. FLOW structure distribution and deferred runtime backlog unchanged. Four actor shards and global min 200/domain remain the target.

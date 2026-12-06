@@ -318,3 +318,37 @@ def test_disconnected_palettes_need_common_bind_review_and_preserve_pose_actions
     bad=b.copy();bad[3,0,3]+=1
     with pytest.raises(ValueError,match="GAUGE_INCONSISTENT_HOLD"):
         read_native_source_scene_v8(p,bind_world_review=dict(review,bind_world=bad),**kw)
+
+
+def test_reviewed_scope_and_zero_morph_base_preserve_source_identity(tmp_path):
+    from copy import deepcopy
+    p,d,x,kw=fixture(tmp_path)
+    blob=(tmp_path/"data.bin").read_bytes()
+    delta=np.ones_like(x);d["bufferViews"].append(dict(buffer=0,byteOffset=len(blob),byteLength=delta.nbytes))
+    d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,componentType=5126,count=len(x),type="VEC3"))
+    blob+=delta.tobytes();d["buffers"][0]["byteLength"]=len(blob)
+    d["meshes"][0]["primitives"][0]["targets"]=[{"POSITION":len(d["accessors"])-1}]
+    d["meshes"][0]["weights"]=[0.]
+    other=deepcopy(d["meshes"][0]);other["primitives"][0].pop("targets")
+    other.pop("weights");other["primitives"][0]["attributes"]={k:v for k,v in other["primitives"][0]["attributes"].items() if not k.startswith(("JOINTS_","WEIGHTS_"))}
+    d["meshes"].append(other);d["nodes"].append(dict(mesh=1));d["scenes"][0]["nodes"].append(3)
+    def read(**args):
+        p.write_text(json.dumps(d));(tmp_path/"data.bin").write_bytes(blob)
+        kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),dependencies={"data.bin":sha256(blob).hexdigest()})
+        return read_native_source_scene_v8(p,**kw,**args)
+    review=dict(included_mesh_nodes=[2],excluded_scene_mesh_nodes=[3],evidence_sha256="d"*64)
+    with pytest.raises(ValueError,match="PRIMITIVE_OR_MORPH_HOLD"):read(actor_scope_review=review)
+    c=read(actor_scope_review=review,allow_zero_default_morphs=True)
+    assert np.array_equal(c["arrays"]["bind_vertices"],x)
+    assert c["identity"]["actor_scope_review"]["excluded_source_records"][0]["node"]==3
+    assert c["identity"]["primitive_records"][0]["morph_base_profile"]["targets"][0]["POSITION"]["accessor"]==len(d["accessors"])-1
+    row={k:c["identity"][k] for k in ("source_asset_sha256","dependencies","manifest_sha256","actor_key","family_key","split","rights_review_sha256")}
+    row.update(source_rights_independently_verified=True,noai_exclusion_independently_verified=True,family_split_independently_reviewed=True)
+    with pytest.raises(ValueError,match="EXTERNAL_F00_REVIEW_REQUIRED"):verify_native_source_review_v8(c,registry={"temporary":row})
+    row.update(actor_scope_review=c["identity"]["actor_scope_review"],actor_scope_independently_verified=True,actor_scope_source_candidate_sha256=c["candidate_sha256"],morph_base_policy="ZERO_DEFAULT_BASE_ONLY_V8",morph_base_independently_verified=True,morph_base_source_candidate_sha256=c["candidate_sha256"])
+    assert not verify_native_source_review_v8(c,registry={"temporary":row})["teacher_admission"]
+    d["meshes"][0]["weights"]=[.1]
+    with pytest.raises(ValueError,match="ACTIVE_MORPH_HOLD"):read(actor_scope_review=review,allow_zero_default_morphs=True)
+    d["meshes"][0]["weights"]=[0.]
+    d["scenes"][0]["nodes"].remove(3);d["nodes"][1]["children"]=[3]
+    with pytest.raises(ValueError,match="ACTOR_SCOPE_EXCLUDED_HOSTED"):read(actor_scope_review=review,allow_zero_default_morphs=True)

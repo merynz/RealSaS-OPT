@@ -73,7 +73,7 @@ Status key: **IMPLEMENTED** = concrete addressed engineering defect/scope, fixtu
 | FAC08 | IMPLEMENTED | Surface mass normalized TV replaces J-dependent admission metric; explicit legacy version, hard replay. Thresholds must be measured/independently reviewed. |
 | RUN01 | KEEP | Model candidate is not canonical artifact or product proof. |
 | RUN02 | IMPLEMENTED | Anatomical→IRIS grid query and support mask, tested nonidentity frame; source and generated appearance separate. |
-| RUN03 | BLOCKER | Original alpha admission excludes opaque/full-frame images; yaw-only camera hypothesis. First-delivery scope must be explicit or independently derived mask pathway added; never treat Stage A alpha as source alpha. |
+| RUN03 | PARTIAL | Explicit first-delivery meaningful-original-alpha scope; Shape preflight before model execution, Mesh replay. Opaque/full-frame input remains unsupported; yaw-only camera. Wider scope needs independently derived matte policy, never Stage A alpha as source. |
 | RUN04 | PARTIAL | Shared static topology court, stable edit replay, legal subset and retirement. Real source/generation/release survival, candidate sibling legality remain. |
 | RUN05 | BLOCKER | Source RGB unique-face projection conservative, overlaps unknown; independent SLR editability not proven. Need typed original/derived/unknown coverage and real instance removal/replay. |
 | RUN06 | PARTIAL | Learned control relation, host offset bind transport, IK rotation/side branches, long pole, declared DOF and measured constraints. Ordered solver not full simultaneous DOF/physics; real sword/wing/cape intervention, motion and XPBD remain. |

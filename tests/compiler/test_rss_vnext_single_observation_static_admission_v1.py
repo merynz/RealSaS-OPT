@@ -159,3 +159,21 @@ def test_skinny_bind_triangles_remain_addresses_without_shape_quality_claim(monk
     assert not owner.measure_v8_indexed_bind_quality_v1(b.double().numpy(),f.numpy())["passed"]
     mesh,static,w=owner.admit_final_record_single_observation_mesh_v1(**kw)
     assert mesh is None and w["blocker"]=="FINAL_RECORD_BIND_STATIC_QUALITY_HOLD"
+
+
+def test_preflight_uses_original_alpha_not_letterbox_or_background_color():
+    from compiler.realsas_compiler_core.rss_vnext_uncalibrated_upload_v1 import derive_uncalibrated_single_conditioning_v1
+    for mode,alpha,reason in (("RGB",None,"SOURCE_HAS_NO_OBSERVED_ALPHA"),
+        ("RGBA",255,"SOURCE_ALPHA_IS_EMPTY_OR_FULL_FRAME"),("RGBA",0,"SOURCE_ALPHA_IS_EMPTY_OR_FULL_FRAME")):
+        image=Image.new(mode,(64,32),(20,30,40) if mode=="RGB" else (20,30,40,alpha))
+        stream=io.BytesIO();image.save(stream,format="PNG")
+        src=RSSvNextUncalibratedSingleImageSourceV1(stream.getvalue(),"a"*64,"FRONT")
+        derived=derive_uncalibrated_single_conditioning_v1(src,target_square_size=64)
+        assert not derived.original_footprint.all()
+        p=owner.single_observation_input_preflight_v1(source=src,policy=policy())
+        assert not p["original_alpha_eligible"] and p["blocker"]==reason
+        assert not p["mesh_admission"] and not p["generated_alpha_used"]
+    src=source();p=owner.single_observation_input_preflight_v1(source=src,policy=policy())
+    x,f=surface()
+    court=owner.measure_single_observation_alpha_v1(source=src,observation_xyz=x.numpy(),faces=f.numpy(),policy=policy())
+    assert p["original_alpha_eligible"] and p["original_mask_sha256"]==court["raster_source_alpha_sha256"]

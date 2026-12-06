@@ -611,6 +611,27 @@ def _single_original_alpha(source,policy):
     return mask,None
 
 
+def single_observation_input_preflight_v1(*,source,policy):
+    """Exact original eligibility only; no segmentation or geometry proof."""
+    if type(policy) is not SingleObservationStaticPolicyV1:
+        raise ValueError("RSS_VNEXT_SINGLE_STATIC_POLICY_REQUIRED")
+    policy.validate()
+    mask,blocker=_single_original_alpha(source,policy)
+    result=dict(schema="RealSaS.RSSvNext.SingleObservationInputPreflight.v1",
+        source_binding_sha256=source.source_binding_sha256,
+        original_bytes_sha256=sha256(source.original_file).hexdigest(),
+        policy_sha256=content_sha256(policy.binding_fields()),
+        scope="MEANINGFUL_ORIGINAL_ALPHA_REQUIRED",
+        original_alpha_eligible=blocker is None,blocker=blocker,
+        generated_alpha_used=False,foreground_extracted=False,
+        camera_calibrated=False,mesh_admission=False,product_admission=False)
+    if mask is not None:
+        result.update(raster_resolution=[mask.shape[1],mask.shape[0]],
+            original_foreground_pixels=int(mask.sum()),
+            original_mask_sha256=sha256(mask.astype(np.uint8).tobytes(order="C")).hexdigest())
+    return dict(result,preflight_sha256=content_sha256(result))
+
+
 def measure_single_observation_alpha_v1(*,source,observation_xyz,faces,policy):
     """Render the posed hypothesis against ONE immutable original alpha."""
     if type(policy) is not SingleObservationStaticPolicyV1:
@@ -722,6 +743,8 @@ def admit_final_record_single_observation_mesh_v1(*,source,arrays,receipt,scene_
     if type(policy) is not SingleObservationStaticPolicyV1:
         raise ValueError("RSS_VNEXT_SINGLE_STATIC_POLICY_REQUIRED")
     policy.validate()
+    if "original_input_preflight" in receipt and receipt["original_input_preflight"]!=single_observation_input_preflight_v1(source=source,policy=policy):
+        raise ValueError("FINAL_RECORD_ORIGINAL_PREFLIGHT_DRIFT")
     b=t["bind_xyz"].double().numpy();f=t["faces"].numpy()
     observation=t["observation_xyz"].double().numpy()
     quality=measure_v8_indexed_bind_quality_v1(b,f)

@@ -247,7 +247,9 @@ class NativeFactoryTrainingSessionV8:
                     self._check_source_address(actor["candidate"],actor["registry"],self.cursor+i)
                     self._check_condition_policy(actor.get("inputs"))
                     yield actor
-            source=checked()
+            from models.rss_vnext.native_material_training_v1 import OBSERVATION_POSE_STAGE,EDIT_STAGE
+            source=(checked() if self.plan.phase_evaluation_plan_sha256 is not None
+                or self.plan.stage in (FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE) else actors)
             result,report=train_factory_ragged_step_v8(trainer=self.trainer,
                 manifest=self.plan.manifest_sha256,stage=self.plan.stage,actors=source,
                 expected_profile_sha256s=self.plan.profile_sha256s[self.cursor:end],

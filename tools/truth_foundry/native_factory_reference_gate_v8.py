@@ -316,6 +316,9 @@ def require_reference_gate_v8(kind,manifest,exports,registry):
         independent_heldout_schedule_and_threshold_review_before_fit=True)
     if registry.get("factory_reference_gate_plan:"+plan_sha)!=review:
         raise ValueError("FACTORY_REFERENCE_GATE_PLAN_REVIEW_HOLD")
+    if isinstance(plan,Mapping) and plan.get("metric_policy")==METRIC_POLICY:
+        prefit=reference_prefit_fields_v8(plan)
+        require_reference_prefit_v8(digest_json(prefit),kind,manifest,(),registry)
     report=reference_gate_report_v8(kind,manifest,plan=plan,exports=exports,measurements=evidence.get("measurements"))
     expected=dict(schema=REPORT,report_sha256=report["report_sha256"],plan_sha256=plan_sha,
         independent_exact_evaluator_execution_review=True,source_family_split_verified=True)

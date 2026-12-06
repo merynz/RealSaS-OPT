@@ -131,6 +131,14 @@ def lower_final_bind_rig_v1(mesh,t,receipt,consumer):
     grid=receipt["archive"]["axis_grid"]
     adapter=CanonicalGridAdapterV1(t["axis_grid_center"],grid["radius_inf"],grid["fill"])
     events=_events(seq)
+    graph=None
+    if getattr(consumer.axis_config,"allow_deform_forest",False):
+        from dataclasses import asdict
+        from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import validate_native_v8_deform_graph_v1
+        cfg=consumer.mira_decoder.cfg
+        if cfg.axis_config()!=consumer.axis_config:
+            raise QualificationError("FINAL_RECORD_FOREST_CONFIG_DRIFT")
+        graph=validate_native_v8_deform_graph_v1(tuple(asdict(e) for e in events),model_config=cfg)
     p,codes=decode_axis_v6_events(events,config=consumer.axis_config,
         normalization_center=tuple(adapter.center.tolist()),normalization_scale=1./adapter.factor,
         canonical_adapter=adapter,mesh_lineage_hash=mesh.mesh_lineage_hash,
@@ -150,6 +158,17 @@ def lower_final_bind_rig_v1(mesh,t,receipt,consumer):
     validate_skin_code_proposal_v1(codes,expected_proposal_joint_ids=tuple(j.proposal_joint_id for j in p.joints),
         expected_rig_program_proposal_hash=p.proposal_lineage_hash)
     rig=mint_canonical_rig_v2(mesh,qualified_program=qualified)
+    if graph is not None:
+        # Check actual minted canonical parents, root set and skin-code row
+        # identity against the persisted causal graph; no sorted-root guess.
+        order={v.canonical_joint_id:i for i,v in enumerate(rig.joints)}
+        parents=tuple(-1 if v.parent_canonical_joint_id is None else order[v.parent_canonical_joint_id]
+            for v in rig.joints)
+        root_ids=tuple(sorted(rig.joints[i].canonical_joint_id for i in graph["root_indices"]))
+        if (parents!=graph["parents"] or rig.deform_root_joint_ids!=root_ids
+                or tuple(v.source_proposal_joint_id for v in rig.joints)
+                    !=tuple(row.proposal_joint_id for row in codes.rows)):
+            raise QualificationError("FINAL_RECORD_FOREST_LOWERING_ADDRESS_DRIFT")
     return rig,codes,qualified,reference_hash
 
 

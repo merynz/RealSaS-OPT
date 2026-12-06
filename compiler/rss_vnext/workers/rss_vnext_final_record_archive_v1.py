@@ -363,6 +363,13 @@ def replay_final_record_tensors_v1(t,receipt,*,binding,budget,axis_config,source
         if (mira_decoder.cfg.axis_config()!=axis_config
                 or mira_decoder.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"):
             raise ValueError("FINAL_RECORD_MIRA_CONFIG_DRIFT")
+        if getattr(axis_config,"allow_deform_forest",False):
+            from compiler.rss_vnext.core.rss_vnext_humanoid_rig_proposal_v2 import validate_native_v8_deform_graph_v1
+            jp=torch.where(seq.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+            rows=[dict(kind=2,pointer_a=int(seq.pointer_a[0,i]),pointer_b=int(seq.pointer_b[0,i])) for i in jp]
+            graph=validate_native_v8_deform_graph_v1(rows,model_config=mira_decoder.cfg)
+            if graph["parents"]!=parents:
+                raise ValueError("FINAL_RECORD_FOREST_PARENT_DRIFT")
         code_ids=seq.skin_code_ids[0,seq.kind_ids[0]==int(RigTokenKindV6.SKIN_CODE)]
         if len(code_ids)!=j*mira_decoder.cfg.skin_tokens_per_joint:
             raise ValueError("FINAL_RECORD_FSQ_CODE_CARDINALITY")

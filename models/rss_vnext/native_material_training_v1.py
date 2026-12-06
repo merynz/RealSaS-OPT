@@ -774,7 +774,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
                     if codec.record_codec is not None else "NATIVE_TEACHER_FORCED_CODEC_NOT_GENERATED_MESH"))
 
 
-def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False):
+def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False,native_target_only=False):
     """Exact frozen target encoder, decoder and carrier weights for Stage II.
 
     Flow weights are excluded. For production launcher cache the digest only
@@ -794,6 +794,12 @@ def frozen_material_stage_state_sha256_v1(model,*,stationary_token_target=False)
     excluded=("tessa.material_domain.flow.",)
     if model.cfg.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
         excluded+=OBSERVATION_POSE_OWNERS+EDIT_OWNERS
+    if native_target_only:
+        if model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8":
+            raise ValueError("MATERIAL_NATIVE_TARGET_DIGEST_V8_REQUIRED")
+        # Only IRIS is mutable in the live-H candidate profile. Other
+        # semantic/graphics/native weights retain their existing pins.
+        excluded+=("iris.",)
     return content_fields_sha256({
         n:source_surface_tensor_sha256(t) for n,t in model.state_dict().items()
         if n.startswith(names) and not n.startswith(excluded)

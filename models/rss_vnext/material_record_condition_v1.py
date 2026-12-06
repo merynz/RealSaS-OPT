@@ -99,16 +99,21 @@ class MaterialRecordConditionerV1(nn.Module):
 
     def forward(self,original: Tensor,h: Tensor,xyz: Tensor,plane_tokens: Tensor,
                 proposal: MaterialShapeProposalV1,*,max_tokens: int=524288,
-                anatomical_frame=None):
+                anatomical_frame=None,live_h=False):
         if type(proposal) is not MaterialShapeProposalV1:
             raise ValueError('MATERIAL_RECORD_PROPOSAL_REQUIRED')
         a,v=proposal.validate()
+        if (type(live_h) is not bool or original.requires_grad or xyz.requires_grad
+                or (live_h and (not self.training or not torch.is_grad_enabled()
+                    or not h.requires_grad or not plane_tokens.requires_grad))
+                or (not live_h and (h.requires_grad or plane_tokens.requires_grad))):
+            raise ValueError('MATERIAL_RECORD_CONDITION_DOMAIN')
         if (original.ndim!=4 or original.shape[0]!=1 or min(original.shape[1:3])<1
                 or original.shape[-1]!=self.image_width or h.ndim!=3 or h.shape[0]!=1
                 or not h.shape[1] or h.shape[-1]!=self.width or xyz.shape!=(*h.shape[:2],3)
                 or plane_tokens.ndim!=3 or plane_tokens.shape[0]!=1 or not plane_tokens.shape[1]
                 or plane_tokens.shape[-1]!=self.plane_channels+5
-                or any(t.device!=h.device or not t.is_floating_point() or t.requires_grad or not bool(torch.isfinite(t).all())
+                or any(t.device!=h.device or not t.is_floating_point() or not bool(torch.isfinite(t).all())
                     for t in (original,h,xyz,plane_tokens)) or proposal.features.device!=h.device
                 or bool((xyz.abs()>1.00001).any())):
             raise ValueError('MATERIAL_RECORD_CONDITION_DOMAIN')

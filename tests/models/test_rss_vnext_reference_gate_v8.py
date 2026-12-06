@@ -116,7 +116,7 @@ def test_h_gate_requires_peeled_measurement_and_exact_ab_parents():
     last["measurements"]["role_balanced_recall"]=None
     ms.append(measured(last))
     assert not evaluate()["passed"]
-    last.pop("measurement_sha256")
+    last=dict(ms[-1]);last.pop("measurement_sha256")
     last["stage_b_checkpoint_sha256"]=pin("wrong")
     ms[-1]=measured(last)
     with pytest.raises(ValueError,match="H_PARENT_DRIFT"):evaluate()

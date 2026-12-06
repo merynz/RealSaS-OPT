@@ -68,3 +68,10 @@ def test_task_checkpoint_policy_is_explicit():
     with pytest.raises(ValueError,match="CHECKPOINT_POLICY_DRIFT"):require_checkpoint_reference_policy_v8({},NATIVE_REFERENCE_POLICY)
     with pytest.raises(ValueError,match="CHECKPOINT_POLICY_DRIFT"):require_checkpoint_reference_policy_v8(
         {"reference_pose_policy":NATIVE_REFERENCE_POLICY},LEGACY_REFERENCE_POLICY)
+
+
+def test_ab_export_pair_never_mixes_reference_policies():
+    from models.rss_vnext.reference_pose_policy_v8 import require_reference_export_pair_v8
+    a={"reference_pose_policy":NATIVE_REFERENCE_POLICY}
+    assert require_reference_export_pair_v8(a,a)==NATIVE_REFERENCE_POLICY
+    with pytest.raises(ValueError,match="EXPORT_PAIR_DRIFT"):require_reference_export_pair_v8(a,{})

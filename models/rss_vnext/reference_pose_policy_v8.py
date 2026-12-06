@@ -98,3 +98,37 @@ def require_checkpoint_reference_policy_v8(fields, expected):
     if fields.get("reference_pose_policy", LEGACY_REFERENCE_POLICY) != expected:
         raise ValueError("REFERENCE_POSE_CHECKPOINT_POLICY_DRIFT")
     return expected
+
+
+def validate_native_reference_render_selection_v8(fields, *, asset, program):
+    """Candidate only: bind F05 geometry recipe to F07 source selection."""
+    keys = {"schema", "selection", "source_asset_sha256", "reference_state_sha256",
+            "reference_program_sha256", "anatomical_frame_sha256"}
+    if (not isinstance(fields, Mapping) or set(fields) != keys
+            or fields.get("schema") != "BUSTED.NativeReferenceSelection.v8"
+            or fields.get("source_asset_sha256") != asset
+            or fields.get("reference_program_sha256") != program
+            or not all(_pin(fields.get(k)) for k in keys - {"schema", "selection"})):
+        raise ValueError("REFERENCE_POSE_RENDER_SELECTION_DRIFT")
+    selection = fields["selection"]
+    if (not isinstance(selection, Mapping)
+            or set(selection) != {"policy", "state_kind", "source_state_evidence_sha256"}
+            or selection["policy"] != NATIVE_REFERENCE_POLICY
+            or selection["state_kind"] not in NATIVE_REFERENCE_KINDS
+            or not _pin(selection["source_state_evidence_sha256"])):
+        raise ValueError("REFERENCE_POSE_RENDER_SELECTION_DRIFT")
+    return dict(fields, selection=dict(selection))
+
+
+def reference_pose_policy_fields_v8(policy):
+    """Preserve legacy receipt digest ABI; native always carries explicit policy."""
+    return ({"reference_pose_policy": NATIVE_REFERENCE_POLICY}
+            if require_reference_policy_v8(policy) == NATIVE_REFERENCE_POLICY else {})
+
+
+def require_reference_export_pair_v8(a_export, b_export):
+    a = require_reference_policy_v8(a_export.get("reference_pose_policy", LEGACY_REFERENCE_POLICY))
+    b = require_reference_policy_v8(b_export.get("reference_pose_policy", LEGACY_REFERENCE_POLICY))
+    if a != b:
+        raise ValueError("REFERENCE_POSE_EXPORT_PAIR_DRIFT")
+    return a

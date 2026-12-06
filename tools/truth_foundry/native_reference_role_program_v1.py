@@ -281,6 +281,8 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
     if native_reference_selection is not None:
         from .native_reference_selection_v8 import validate_native_reference_selection_v8
         review["native_reference_selection"]=validate_native_reference_selection_v8(native_reference_selection,edits)
+        if withheld:
+            review["reference_scope"]="NATIVE_REFERENCE_PARTIAL_AXIS_ROLE_SUPPORT"
     inputs=dict(scene,edits=edits,profile_sha256=profile.sha256(),
                 frame_sha256=frame.sha256(),review_sha256=_digest(review))
     replay=evaluate_native_reference_pose_v1(**inputs)

@@ -59,13 +59,9 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     witness=teacher.source_face_witness
     asset=witness.source_asset_sha256
     selection=role_review.get("native_reference_selection")
-    if selection is not None and render_inputs is not None:
-        # A/B admission migration must land before source-native references can
-        # enter an image bank. Do not mislabel the reference as A_POSE.
-        raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_MIGRATION_HOLD")
     subset=derive_reviewed_axis_role_subset_v8(scene,role_review["role_nodes"],role_review.get("calibration_only_review"))
     if subset["calibration_only_review"]:
-        if render_inputs is not None:
+        if render_inputs is not None and selection is None:
             raise ValueError("FACTORY_ACTOR_PARTIAL_REFERENCE_RENDER_HOLD")
         if any(row[0] in subset["anatomical_body_path"] for row in mechanical_review["auxiliary_review"]):
             raise ValueError("FACTORY_ACTOR_CALIBRATION_ONLY_AUX_OWNERSHIP_HOLD")
@@ -99,10 +95,21 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     derived=derive_factory_canonical_axis_v1(canonical=canonical,canonical_axis=canonical_axis,
         teacher=teacher,sequence=sequence,axis_config=axis_config)
     from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    selection_fields=None
+    if selection is not None:
+        from .native_reference_selection_v8 import native_reference_selection_fields_v8
+        selection_fields,selection_diagnostic=native_reference_selection_fields_v8(
+            pose["review"]["native_reference_selection"],pose["replay"]["program"],
+            canonical.posed_global.detach().double().cpu().numpy(),
+            canonical.inverse_bind.detach().double().cpu().numpy())
+        pose_report["native_reference_selection_diagnostic"]=selection_diagnostic
     render=None
     if render_inputs is not None:
+        if "native_reference_selection" in render_inputs:
+            raise ValueError("FACTORY_ACTOR_EXTERNAL_RENDER_SELECTION_HOLD")
         render=build_reference_render_geometry_candidate_v1(
-            geometry=canonical,witness=witness,skin=teacher.native_skin,**render_inputs)
+            geometry=canonical,witness=witness,skin=teacher.native_skin,
+            native_reference_selection=selection_fields,**render_inputs)
     from models.rss_vnext.material_corner_fans_v1 import measure_material_static_carrier_v1
     topology=measure_material_static_carrier_v1(witness.faces,len(witness.vertices))
     identity=dict(schema=SCHEMA,dataset_manifest_sha256=manifest,
@@ -121,19 +128,13 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         render_plan_sha256=None if render is None else render[0]["base_sha256"])
-    if selection is not None:
-        from .native_reference_selection_v8 import native_reference_selection_fields_v8
-        selection_fields,selection_diagnostic=native_reference_selection_fields_v8(
-            pose["review"]["native_reference_selection"],pose["replay"]["program"],
-            canonical.posed_global.detach().double().cpu().numpy(),
-            canonical.inverse_bind.detach().double().cpu().numpy())
+    if selection_fields is not None:
         identity["native_reference_selection"]=selection_fields
-        pose_report["native_reference_selection_diagnostic"]=selection_diagnostic
     if "scale_edge_review" in pose["review"]:
         identity["canonical_scale_review_sha256"]=digest_json(pose["review"]["scale_edge_review"])
     if subset["calibration_only_review"]:
         identity["partial_reference_role_review_sha256"]=digest_json(pose["review"])
-        identity["reference_scope"]="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+        identity["reference_scope"]=pose["review"]["reference_scope"]
     functions=mechanics.get("joint_function_targets")
     if functions is not None:
         identity["joint_function_receipt_candidate_fields"]=functions.receipt_fields(
@@ -225,14 +226,27 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
             native_reference_selection_fields_v8,require_native_reference_selection_v8)
         program=pose.get("replay",{}).get("program",{})
         if (program.get("review_sha256")!=digest_json(review)
-                or digest_json(program)!=ident["reference_program_sha256"]
-                or candidate.get("render") is not None):
+                or digest_json(program)!=ident["reference_program_sha256"]):
             raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_PROGRAM_DRIFT")
         actual,_=native_reference_selection_fields_v8(selection,program,
             canonical.posed_global.detach().double().cpu().numpy(),
             canonical.inverse_bind.detach().double().cpu().numpy())
         if actual!=selection_fields:
             raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_SELECTION_DRIFT")
+        render=candidate.get("render")
+        if (render is None)!=(ident.get("render_plan_sha256") is None):
+            raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_PRESENCE_DRIFT")
+        if render is not None:
+            from .native_reference_render_plan_v1 import verify_reference_render_plan_v1
+            plan,arrays=render
+            verify_reference_render_plan_v1(plan,arrays)
+            if (plan["base"].get("native_reference_selection")!=actual
+                    or plan["base_sha256"]!=ident.get("render_plan_sha256")):
+                raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_DRIFT")
+            import numpy as np
+            if not np.array_equal(arrays["reference_vertices_source_world"],
+                                  canonical.observed_reference_xyz.detach().cpu().numpy()):
+                raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_XYZ_DRIFT")
         reference_review_sha=require_native_reference_selection_v8(actual,manifest=manifest,registry=registry)
         _matches(registry.get(key+":material_codec"),dict(
             native_reference_selection_review_sha256=reference_review_sha),
@@ -243,9 +257,10 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
         if (digest_json(program)!=ident["reference_program_sha256"]
                 or program.get("review_sha256")!=digest_json(review)
                 or digest_json(review)!=ident["partial_reference_role_review_sha256"]
-                or review.get("reference_scope")!="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+                or review.get("reference_scope")!=("PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+                    if selection is None else "NATIVE_REFERENCE_PARTIAL_AXIS_ROLE_SUPPORT")
                 or ident.get("reference_scope")!=review["reference_scope"]
-                or candidate.get("render") is not None):
+                or (selection is None and candidate.get("render") is not None)):
             raise ValueError("FACTORY_ACTOR_PARTIAL_REFERENCE_DRIFT")
         _matches(registry.get(key+":material_codec"),dict(
             partial_reference_role_review_sha256=ident["partial_reference_role_review_sha256"],
@@ -404,8 +419,20 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         qualify_native_stage_b_bank_v1(registry=registry,key=batch.key,
             **{f.name:getattr(batch,f.name) for f in fields(batch) if f.name!="key"})
         row=registry[batch.key];row_join(row)
+        from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY,reference_row_policy_v8
+        native=reference_row_policy_v8(row,registry)==NATIVE_REFERENCE_POLICY
+        if native and render_plan is None:
+            raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_PLAN_REQUIRED")
         if render_plan is not None:
             base=render_plan["base"]
+            if native:
+                selection_review=registry["factory_native_reference_selection:"+source_asset_sha256]
+                selected={k:selection_review[k] for k in ("schema","selection","source_asset_sha256",
+                    "reference_state_sha256","reference_program_sha256","anatomical_frame_sha256")}
+                if base.get("native_reference_selection")!=selected:
+                    raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_SELECTION_DRIFT")
+            elif "native_reference_selection" in base:
+                raise ValueError("FACTORY_ACTOR_LEGACY_REFERENCE_RENDER_SELECTION_DRIFT")
             if bool(base.get("membership_only",False)) != is_membership_only_policy_v2(row.get("factory_semantic_policy")):
                 raise ValueError("FACTORY_ACTOR_RENDER_MEMBERSHIP_POLICY_DRIFT")
             _matches(base,dict(source_asset_sha256=source_asset_sha256,

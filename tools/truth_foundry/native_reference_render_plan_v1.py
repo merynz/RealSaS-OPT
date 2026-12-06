@@ -68,7 +68,7 @@ def _cameras(cameras, resolution):
 
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
-        appearance_policy_sha256, renderer_sha256):
+        appearance_policy_sha256, renderer_sha256, native_reference_selection=None):
     x,f=_geometry(arrays)
     h,w=_cameras(cameras,resolution)
     if any(not _sha(s) for s in (source_asset_sha256,reference_program_sha256,
@@ -94,6 +94,10 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
         appearance_policy_sha256=appearance_policy_sha256,renderer_sha256=renderer_sha256,
         cameras=list(cameras),height=h,width=w,selection=receipt,
         **membership_fields,level_reviewed=list(level_reviewed))
+    if native_reference_selection is not None:
+        from models.rss_vnext.reference_pose_policy_v8 import validate_native_reference_render_selection_v8
+        base["native_reference_selection"]=validate_native_reference_render_selection_v8(
+            native_reference_selection,asset=source_asset_sha256,program=reference_program_sha256)
     base_sha=digest_json(base)
     jobs=[]
     for i,ids in enumerate(selected):
@@ -114,7 +118,8 @@ def verify_reference_render_plan_v1(plan, arrays):
         cameras=b["cameras"],resolution=b["height"],
         source_asset_sha256=b["source_asset_sha256"],
         reference_program_sha256=b["reference_program_sha256"],
-        appearance_policy_sha256=b["appearance_policy_sha256"],renderer_sha256=b["renderer_sha256"])
+        appearance_policy_sha256=b["appearance_policy_sha256"],renderer_sha256=b["renderer_sha256"],
+        native_reference_selection=b.get("native_reference_selection"))
     if plan!=expected:
         raise ValueError("FACTORY_REFERENCE_RENDER_PLAN_DRIFT")
     return expected

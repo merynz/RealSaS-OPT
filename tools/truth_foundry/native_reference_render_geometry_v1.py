@@ -6,7 +6,7 @@ from .native_reference_render_plan_v1 import build_reference_render_plan_v1
 
 def build_reference_render_geometry_candidate_v1(*, geometry,witness,skin,
         source_arrays,max_level=None,membership_bounds=None,membership_only=False,level_reviewed,cameras,resolution,
-        appearance_policy_sha256,renderer_sha256):
+        appearance_policy_sha256,renderer_sha256,native_reference_selection=None):
     # The F07 evaluator checks same-address independent posed vertex replay.
     geometry.evaluate(witness,skin)
     if geometry.reference_program_sha256 is None:
@@ -20,5 +20,6 @@ def build_reference_render_geometry_candidate_v1(*, geometry,witness,skin,
         level_reviewed=level_reviewed,cameras=cameras,resolution=resolution,
         source_asset_sha256=witness.source_asset_sha256,
         reference_program_sha256=geometry.reference_program_sha256,
-        appearance_policy_sha256=appearance_policy_sha256,renderer_sha256=renderer_sha256)
+        appearance_policy_sha256=appearance_policy_sha256,renderer_sha256=renderer_sha256,
+        native_reference_selection=native_reference_selection)
     return plan,arrays

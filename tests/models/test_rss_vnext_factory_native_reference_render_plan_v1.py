@@ -95,3 +95,23 @@ def test_membership_only_plan_is_explicit_and_replayed():
         verify_reference_render_plan_v1(bad,kw["arrays"])
     with pytest.raises(ValueError,match="MEMBERSHIP_POLICY"):
         build_reference_render_plan_v1(**fixture(),membership_only=True)
+
+
+def test_native_reference_plan_pins_selection_to_existing_render_recipe():
+    kw=fixture()
+    fields=dict(schema="BUSTED.NativeReferenceSelection.v8",
+        selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",state_kind="SOURCE_BIND_REST",
+                       source_state_evidence_sha256="e"*64),
+        source_asset_sha256=kw["source_asset_sha256"],
+        reference_program_sha256=kw["reference_program_sha256"],
+        reference_state_sha256="f"*64,anatomical_frame_sha256="1"*64)
+    plan=build_reference_render_plan_v1(**kw,native_reference_selection=fields)
+    assert plan["base"]["native_reference_selection"]==fields
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    assert plan["base_sha256"]!=build_reference_render_plan_v1(**kw)["base_sha256"]
+    assert not plan["teacher_admission"]
+    bad=copy.deepcopy(plan);bad["base"]["native_reference_selection"]["reference_state_sha256"]="2"*64
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    with pytest.raises(ValueError,match="RENDER_SELECTION_DRIFT"):
+        build_reference_render_plan_v1(**kw,native_reference_selection=dict(fields,reference_program_sha256="3"*64))

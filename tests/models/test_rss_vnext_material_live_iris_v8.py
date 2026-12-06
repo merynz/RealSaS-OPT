@@ -152,3 +152,29 @@ def test_live_iris_f16_schedule_two_updates_and_resume(monkeypatch,tmp_path):
     assert live_iris_native_target_digest_v8(resumed.trainer.model)==original_native
     with pytest.raises(ValueError,match="IMAGE_INPUT_FIELDS"):
         f16.bind_factory_objective_v8(model=net,**{**call,"inputs":{**inputs,"state":object()}})
+
+
+def test_frozen_recompute_uses_current_iris_not_stale_cache():
+    from models.rss_vnext.material_live_iris_v8 import encode_frozen_iris_condition_v8
+    old,_,_,_=_case()
+    net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        humanoid_auxiliary_class_labels=LABELS_V8,humanoid_auxiliary_class_kinds=KINDS_V8,
+        humanoid_auxiliary_taxonomy_sha256=TAXONOMY_V8_SHA256,
+        material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24))
+    net.eval().requires_grad_(False)
+    x=torch.rand(1,1,4,16,16);y=torch.rand(1,6,4,16,16)
+    raw=LiveIRISConditionV8(x,y,camera_bank(6),torch.rand(1,6,3,16,16)*2-1,"a"*64,"b"*64)
+    kw=dict(manifest="e"*64,source_key="actor",asset="d"*64)
+    registry={"actor:live_iris_condition":raw.fields(**kw)}
+    first=encode_frozen_iris_condition_v8(net,raw,registry=registry,**kw)
+    with torch.no_grad():
+        net.iris.view_bank.image_projection.weight.add_(.02)
+    second=encode_frozen_iris_condition_v8(net,raw,registry=registry,**kw)
+    assert not torch.equal(first.scene_triplanes,second.scene_triplanes)
+    assert not second.local_features.requires_grad
+    with pytest.raises(ValueError,match="SOURCE_HOLD"):
+        encode_frozen_iris_condition_v8(net,replace(raw,generated_normals=raw.generated_normals*.5),registry=registry,**kw)
+    net.iris.train()
+    with pytest.raises(ValueError,match="EVAL_MODE"):
+        encode_frozen_iris_condition_v8(net,raw,registry=registry,**kw)

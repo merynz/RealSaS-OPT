@@ -31,7 +31,8 @@ def evaluator_implementation_sha256_v8():
     root=Path(__file__).resolve().parent
     files=("native_factory_phase_execution_v8.py","native_factory_phase_transition_v8.py",
            "native_factory_native_evaluator_v8.py","native_factory_token_evaluator_v8.py",
-           "native_factory_flow_evaluator_v8.py","native_factory_observation_evaluator_v8.py")
+           "native_factory_flow_evaluator_v8.py","native_factory_observation_evaluator_v8.py",
+           "native_factory_live_h_retention_v8.py","native_factory_reference_evaluator_v8.py")
     return _digest({n:_file_sha(root/n) for n in files})
 
 
@@ -41,6 +42,8 @@ class NativePhaseEvaluationPlanV8:
     manifest_sha256: str
     # (actor id, source key, raw asset SHA, Factory candidate SHA, input SHA)
     actors: tuple[tuple[str,str,str,str,str],...]
+    live_iris: bool=False
+    retention_plan_sha256: str|None=None
 
     def fields(self):
         if type(self.gate) is not NativePhaseGatePolicyV8 or not _pin(self.manifest_sha256):
@@ -56,41 +59,62 @@ class NativePhaseEvaluationPlanV8:
                     or r[1] in keys or r[2] in assets or not all(_pin(v) for v in r[2:])):
                 raise ValueError("NATIVE_PHASE_EXECUTION_PLAN_ACTORS")
             seen.add(r[0]);keys.add(r[1]);assets.add(r[2])
-        return dict(schema=SCHEMA,manifest_sha256=self.manifest_sha256,
+        if type(self.live_iris) is not bool or (self.live_iris and self.gate.source_stage!=FLOW_STAGE):
+            raise ValueError("NATIVE_PHASE_EXECUTION_LIVE_IRIS_PLAN")
+        result=dict(schema=SCHEMA,manifest_sha256=self.manifest_sha256,
             gate_policy_sha256=self.gate.digest(),actors=sorted(self.actors))
+        if self.live_iris:
+            if not _pin(self.retention_plan_sha256):raise ValueError("NATIVE_PHASE_LIVE_H_RETENTION_PLAN_REQUIRED")
+            result.update(condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
+                retention_plan_sha256=self.retention_plan_sha256)
+        elif self.retention_plan_sha256 is not None:
+            raise ValueError("NATIVE_PHASE_FOREIGN_RETENTION_PLAN")
+        return result
 
     def digest(self):return _digest(self.fields())
 
 
-def evaluation_input_fields_v8(stage,inputs):
+def evaluation_input_fields_v8(stage,inputs,*,live_iris=False,manifest=None,source_key=None,asset=None):
     """Bind non-checkpoint-dependent evaluation inputs before training.
     State/proposal are frozen upstream bytes, not regenerated to pick a
     favorable evaluation. Native teacher and canonical bytes are bound
     separately by the exact Factory candidate and external receipts.
     """
-    if not isinstance(inputs,Mapping):raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
+    if (not isinstance(inputs,Mapping) or type(live_iris) is not bool
+            or (live_iris and stage!=FLOW_STAGE)):
+        raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
     if stage in (NATIVE_STAGE,TOKEN_STAGE):
         if set(inputs)!={"max_replay_faces","max_steps_per_owner","probe_seed"}:
             raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
         if any(type(v) is not int or v<(0 if k=="probe_seed" else 1) for k,v in inputs.items()):
             raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
         return dict(inputs)
-    common={"state","proposal","observation_grid_target","policy"}
+    common={"live_condition" if live_iris else "state","proposal","observation_grid_target","policy"}
     extra=({"source_poses","source_mask","probes","aux_min_probability"} if stage==FLOW_STAGE
            else {"targets","selected_roles","role_evidence_sha256"} if stage==OBSERVATION_POSE_STAGE else set())
     if not extra or set(inputs)!=common|extra:
         raise ValueError("NATIVE_PHASE_EXECUTION_INPUTS")
-    state=inputs["state"]
-    # Bind every carrier actually read by the flow / observation route.
     fields=dict(policy=inputs["policy"].binding_fields(),
-        proposal=record_proposal_binding_fields_v1(state,inputs["proposal"]),
-        observation_grid_target_sha256=inputs["observation_grid_target"].sha256(),
-        state={n:source_surface_tensor_sha256(getattr(state,n)) for n in (
-            "observed_rgba","observed_image_tokens","local_features","query_xyz","scene_triplanes")},
-        camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
-        generated_view_count=state.generated_view_count,
-        scene_conditioning_authority=state.scene_conditioning_authority,
-        generating_checkpoint_sha256=state.generating_checkpoint_sha256)
+        observation_grid_target_sha256=inputs["observation_grid_target"].sha256())
+    if live_iris:
+        from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8
+        from models.rss_vnext.native_material_training_v1 import record_proposal_source_fields_v1
+        raw=inputs["live_condition"]
+        if type(raw) is not LiveIRISConditionV8:
+            raise ValueError("NATIVE_PHASE_EXECUTION_LIVE_CONDITION_DOMAIN")
+        fields.update(condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
+            live_condition=raw.fields(manifest=manifest,source_key=source_key,asset=asset),
+            proposal=record_proposal_source_fields_v1(raw.original_rgba,inputs["proposal"]))
+    else:
+        state=inputs["state"]
+        # Frozen profile pins every carrier actually consumed.
+        fields.update(proposal=record_proposal_binding_fields_v1(state,inputs["proposal"]),
+            state={n:source_surface_tensor_sha256(getattr(state,n)) for n in (
+                "observed_rgba","observed_image_tokens","local_features","query_xyz","scene_triplanes")},
+            camera_sha256=None if state.camera_features is None else source_surface_tensor_sha256(state.camera_features),
+            generated_view_count=state.generated_view_count,
+            scene_conditioning_authority=state.scene_conditioning_authority,
+            generating_checkpoint_sha256=state.generating_checkpoint_sha256)
     if stage==FLOW_STAGE:
         fields.update(source_poses_sha256=tensor_sha256_v1(inputs["source_poses"]),
             source_mask_sha256=tensor_sha256_v1(inputs["source_mask"]),
@@ -104,7 +128,9 @@ def evaluation_input_fields_v8(stage,inputs):
 
 def _check_split(plan,identity,cursor):
     if (identity.get("phase_evaluation_plan_sha256")!=plan.digest()
-            or identity.get("phase_gate_policy_sha256")!=plan.gate.digest()):
+            or identity.get("phase_gate_policy_sha256")!=plan.gate.digest()
+            or identity.get("condition_execution_policy")!=plan.fields().get("condition_execution_policy")
+            or identity.get("retention_plan_sha256")!=plan.retention_plan_sha256):
         raise ValueError("NATIVE_PHASE_EXECUTION_PLAN_CHECKPOINT_DRIFT")
     rows=identity.get("training_source_addresses")
     if type(rows) is not tuple or len(rows)!=identity["steps"]:
@@ -195,7 +221,8 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
         if (candidate.get("candidate_sha256")!=candidate_sha
                 or candidate["identity"].get("source_qualification_key")!=key
                 or candidate["identity"].get("source_asset_sha256")!=asset
-                or _digest(evaluation_input_fields_v8(stage,inputs))!=input_sha):
+                or _digest(evaluation_input_fields_v8(stage,inputs,live_iris=plan.live_iris,
+                    manifest=plan.manifest_sha256,source_key=key,asset=asset))!=input_sha):
             raise ValueError("NATIVE_PHASE_EXECUTION_ACTOR_INPUT_DRIFT")
         if registry.get(key+":phase_source_split")!=dict(schema="BUSTED.PhaseSourceSplitReview.v8.1",
                 dataset_manifest_sha256=plan.manifest_sha256,source_qualification_key=key,
@@ -223,6 +250,8 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
         if (_model_versions(model)!=versions or any(m.training for m in model.modules())
                 or result.get("training_admission") is not False
                 or result.get("source_qualification_key")!=key
+                or (plan.live_iris and (result.get("condition_execution_policy")!="FRESH_IRIS_PER_FORWARD_V8"
+                    or not all(_pin(result.get(k)) for k in ("evaluated_H_sha256","evaluated_triplanes_sha256"))))
                 or set(result.get("measurements",{}))!=set(METRICS[stage])):
             raise ValueError("NATIVE_PHASE_EXECUTION_MEASUREMENT_DOMAIN")
         detail=dict(actor_id=a,source_key=key,source_family_id=family,split=s,
@@ -242,6 +271,7 @@ def execute_native_phase_evaluation_v8(*,model,checkpoint_path,checkpoint_sha256
         measurement_rows_sha256=_digest(rows),missing_actor_ids=sorted(set(expected)-set(details)),
         phase_gate_report_sha256=_digest(gate),training_admission=False,
         optimizer_step_performed=False,external_evaluation_review_required=True)
+    if plan.live_iris:report["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
     return dict(report=report,rows=rows,actor_details=details,phase_gate=gate)
 
 
@@ -257,7 +287,8 @@ def verify_phase_execution_v8(execution,*,policy,identity,rows,checkpoint_sha256
         or report.get("checkpoint_identity_sha256")!=_digest(identity)
         or report.get("evaluator_sha256")!=policy.evaluator_sha256
         or report.get("measurement_rows_sha256")!=_digest(sorted(rows,key=lambda r:r["actor_id"]))
-        or report.get("training_admission") is not False):
+        or report.get("training_admission") is not False
+        or report.get("condition_execution_policy")!=identity.get("condition_execution_policy")):
         raise ValueError("NATIVE_PHASE_EXECUTION_REPORT_DRIFT")
     if registry.get("native_phase_execution:"+pin)!=dict(schema=SCHEMA,report_sha256=pin,
             independent_execution_and_release_review=True,source_checkpoint_sha256=checkpoint_sha256):

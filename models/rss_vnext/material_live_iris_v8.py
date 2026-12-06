@@ -75,15 +75,29 @@ def encode_live_iris_condition_v8(model,condition,*,manifest,source_key,asset,re
             or not all(any(n.startswith(k) for n in owners) for k in IRIS_OWNERS+FLOW_OWNERS)):
         raise ValueError("MATERIAL_LIVE_IRIS_OWNERS")
     require_live_iris_source_v8(condition,manifest=manifest,source_key=source_key,asset=asset,registry=registry)
-    # Fresh graph every forward, no cached H accepted. Same encoder as
-    # product inference; native teacher is not a function argument.
+    return _encode_condition_v8(model,condition,live=True)
+
+
+@torch.no_grad()
+def encode_frozen_iris_condition_v8(model,condition,*,manifest,source_key,asset,registry):
+    """Recompute the current loaded checkpoint's H, never consume cached H."""
+    if (model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            or any(m.training for m in model.modules())
+            or any(p.requires_grad for p in model.parameters())):
+        raise ValueError("MATERIAL_FROZEN_IRIS_EVAL_MODE")
+    require_live_iris_source_v8(condition,manifest=manifest,source_key=source_key,asset=asset,registry=registry)
+    return _encode_condition_v8(model,condition,live=False)
+
+
+def _encode_condition_v8(model,condition,*,live):
+    # Same product encoder for training and evaluation; no native input.
     state=model.encode_generated_multiview(condition.original_rgba,None,
         generated_rgba=condition.generated_rgba,generated_cameras=condition.generated_cameras,
         generated_normals=condition.generated_normals,generation_checkpoint_sha256=condition.generation_checkpoint_sha256,
         source_binding_sha256=condition.source_binding_sha256)
     if (state.observed_rgba is not condition.original_rgba or state.camera_features is not None
         or state.generated_view_count!=6 or state.observed_image_tokens.requires_grad
-        or state.query_xyz.requires_grad or not state.local_features.requires_grad
-        or not state.scene_triplanes.requires_grad):
+        or state.query_xyz.requires_grad or state.local_features.requires_grad!=live
+        or state.scene_triplanes.requires_grad!=live):
         raise ValueError("MATERIAL_LIVE_IRIS_GRAPH_HOLD")
     return state

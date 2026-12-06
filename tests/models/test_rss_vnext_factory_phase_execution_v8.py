@@ -47,3 +47,37 @@ def test_execution_handoff_requires_exact_rows_and_external_review():
     assert verify_phase_execution_v8(execution,registry=reg,**kw)==pin
     with pytest.raises(ValueError,match="REPORT_DRIFT"):
         verify_phase_execution_v8(execution,registry=reg,**dict(kw,rows=[]))
+
+
+def test_live_flow_plan_pins_raw_condition_not_stale_h():
+    from dataclasses import replace
+    from types import SimpleNamespace
+    import torch
+    from models.rss_vnext.native_material_training_v1 import FLOW_STAGE
+    from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8
+    from models.rss_vnext.material_record_condition_v1 import MaterialShapeProposalV1,tensor_pin_v1
+    p,_=fixture()
+    g=replace(p.gate,source_stage=FLOW_STAGE,thresholds=tuple((k,1.) for k in METRICS[FLOW_STAGE]))
+    raw=LiveIRISConditionV8(torch.rand(1,1,4,16,16),torch.rand(1,6,4,16,16),
+        torch.zeros(1,6,13),torch.zeros(1,6,3,16,16),"a"*64,"b"*64)
+    proposal=MaterialShapeProposalV1(tensor_pin_v1(raw.original_rgba[:,0]),"a"*40,"b"*64,"c"*64,2,
+        torch.tensor([[0,0,0]]),torch.zeros(1,32),
+        torch.tensor([[0.,0.,0.],[.5,0.,0.],[0.,.5,0.]]),torch.tensor([[0,1,2]]),torch.eye(4),torch.eye(4))
+    inputs=dict(live_condition=raw,proposal=proposal,observation_grid_target=SimpleNamespace(sha256=lambda:"a"*64),
+        policy=SimpleNamespace(binding_fields=lambda:{"seed":3}),source_poses=torch.zeros(1,3,3),
+        source_mask=torch.ones(1,3,dtype=torch.bool),probes=(),aux_min_probability=None)
+    args=dict(live_iris=True,manifest=p.manifest_sha256,source_key="source-a",asset="c"*64)
+    fields=evaluation_input_fields_v8(FLOW_STAGE,inputs,**args)
+    other=evaluation_input_fields_v8(FLOW_STAGE,dict(inputs,live_condition=replace(raw,generated_rgba=raw.generated_rgba*.5)),**args)
+    assert _digest(fields)!=_digest(other)
+    assert "state" not in fields
+    with pytest.raises(ValueError,match="INPUTS"):
+        evaluation_input_fields_v8(FLOW_STAGE,dict(inputs,state=object()),**args)
+    live=replace(p,gate=g,live_iris=True,retention_plan_sha256="7"*64)
+    identity=dict(phase_evaluation_plan_sha256=live.digest(),phase_gate_policy_sha256=g.digest(),
+        steps=1,training_source_addresses=(("source-a","c"*64,"family-a"),))
+    with pytest.raises(ValueError,match="CHECKPOINT_DRIFT"):_check_split(live,identity,1)
+    identity["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
+    with pytest.raises(ValueError,match="CHECKPOINT_DRIFT"):_check_split(live,identity,1)
+    identity["retention_plan_sha256"]="7"*64
+    _check_split(live,identity,1)

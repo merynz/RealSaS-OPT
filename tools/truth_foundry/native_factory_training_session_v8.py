@@ -58,6 +58,7 @@ class NativeFactoryTrainingPlanV8:
     phase_evaluation_plan_sha256: str|None=None
     training_source_addresses: tuple[tuple[str,str,str],...]=()
     live_iris: bool=False
+    retention_plan_sha256: str|None=None
 
     def identity(self):
         if (self.stage not in STAGES or type(self.actors_per_step) is not int or self.actors_per_step<1
@@ -77,7 +78,16 @@ class NativeFactoryTrainingPlanV8:
             max_grad_norm=self.max_grad_norm,optimizer_policy="ADAMW_CONSTANT_LR_ONE_ACTOR_V1")
         if type(self.live_iris) is not bool or (self.live_iris and self.stage!=FLOW_STAGE):
             raise ValueError("FACTORY_TRAINING_LIVE_IRIS_STAGE")
-        if self.live_iris:fields["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
+        if self.live_iris:
+            fields["condition_execution_policy"]="FRESH_IRIS_PER_FORWARD_V8"
+            if self.phase_evaluation_plan_sha256 is not None:
+                if not _pin(self.retention_plan_sha256):
+                    raise ValueError("FACTORY_TRAINING_LIVE_H_RETENTION_PLAN_REQUIRED")
+                fields["retention_plan_sha256"]=self.retention_plan_sha256
+            elif self.retention_plan_sha256 is not None:
+                raise ValueError("FACTORY_TRAINING_LIVE_H_RETENTION_PLAN_REQUIRED")
+        elif self.retention_plan_sha256 is not None:
+            raise ValueError("FACTORY_TRAINING_FOREIGN_RETENTION_PLAN")
         # Preserve old resume identity when no next-phase policy was declared.
         if self.phase_gate_policy_sha256 is not None:
             fields["phase_gate_policy_sha256"]=self.phase_gate_policy_sha256

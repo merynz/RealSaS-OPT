@@ -136,25 +136,32 @@ def measure_generated_flow_candidate_v8(model,candidate,native,probes,*,policy,a
 
 @torch.no_grad()
 def evaluate_native_flow_generation_v8(*,model,teacher,sequence,manifest,registry,
-        canonical,canonical_axis,state,proposal,observation_grid_target,policy,
-        source_poses,source_mask,probes,aux_min_probability=None):
+        canonical,canonical_axis,state=None,proposal,observation_grid_target,policy,
+        source_poses,source_mask,probes,aux_min_probability=None,live_condition=None):
+    live=live_condition is not None
+    if live and state is not None:
+        raise ValueError("FACTORY_FLOW_EVALUATOR_CACHED_LIVE_CONDITION")
     if (any(m.training for m in model.modules())
             or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
             or type(policy) is not GeneratedObservationPosePolicyV1
-            or not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
-            or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
-            or state.generated_view_count!=6):
+            or (not live and (not isinstance(state,RSSvNextSceneState) or state.observed_rgba.ndim!=5
+                or state.observed_rgba.shape[:3]!=(1,1,4) or state.camera_features is not None
+                or state.generated_view_count!=6))):
         raise ValueError("FACTORY_FLOW_EVALUATOR_V8_SINGLE_OBSERVATION_REQUIRED")
     policy_fields=policy.binding_fields()
     key=teacher.source_qualification_key
     # Same pre-existing flow source and upstream execution pins as F16.
     flow=material_flow_fields_v1(model,teacher,state,manifest,proposal=proposal,sequence=sequence,
         canonical=canonical,canonical_axis=canonical_axis,observation_grid_target=observation_grid_target,
-        registry=registry)
+        registry=registry,**({"live_condition":live_condition} if live else {}))
     def require(row,expected):
         if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
             raise ValueError("FACTORY_FLOW_EVALUATOR_SOURCE_RECEIPT_HOLD")
     require(registry.get(key+":material_flow"),flow)
+    if live:
+        from models.rss_vnext.material_live_iris_v8 import encode_frozen_iris_condition_v8
+        state=encode_frozen_iris_condition_v8(model,live_condition,manifest=manifest,source_key=key,
+            asset=teacher.source_face_witness.source_asset_sha256,registry=registry)
     proposal_fields=record_proposal_binding_fields_v1(state,proposal)
     require(registry.get(key+":record_proposal"),dict(**proposal_fields,
         upstream_execution_qualified=True,dataset_manifest_sha256=manifest,source_qualification_key=key))
@@ -171,6 +178,10 @@ def evaluate_native_flow_generation_v8(*,model,teacher,sequence,manifest,registr
             qualified_part_recall=None,generated_behavior_distance=None),
         native_to_generated_correspondence=False,native_structure_teacher_forced=False,
         native_skin_teacher_forced=False,training_admission=False,compiler_admission=False)
+    if live:
+        report.update(condition_execution_policy="FRESH_IRIS_PER_FORWARD_V8",
+            evaluated_H_sha256=tensor_sha256_v1(state.local_features),
+            evaluated_triplanes_sha256=tensor_sha256_v1(state.scene_triplanes))
     try:
         # The ONLY call producing candidate geometry/mechanics.
         candidate=policy.bootstrap(model,state,proposal)

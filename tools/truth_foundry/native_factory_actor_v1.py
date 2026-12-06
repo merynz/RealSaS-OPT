@@ -219,6 +219,10 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
     pose=candidate.get("pose",{});review=pose.get("review",{})
     selection=review.get("native_reference_selection")
     selection_fields=ident.get("native_reference_selection")
+    from models.rss_vnext.reference_pose_policy_v8 import (
+        LEGACY_REFERENCE_POLICY,NATIVE_REFERENCE_POLICY,require_manifest_reference_policy_v8)
+    expected_policy=NATIVE_REFERENCE_POLICY if selection is not None else LEGACY_REFERENCE_POLICY
+    require_manifest_reference_policy_v8(registry,manifest,expected=expected_policy)
     if (selection is None)!=(selection_fields is None):
         raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_SELECTION_DRIFT")
     if selection is not None:

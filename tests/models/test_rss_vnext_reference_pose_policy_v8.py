@@ -19,7 +19,11 @@ def native_fixture():
         anatomical_frame_sha256="f"*64,dataset_manifest_sha256=manifest,
         native_reference_independently_qualified=True,stable_actor_reference_independently_verified=True,
         source_state_kind_independently_verified=True)
+    policy=dict(schema="BUSTED.ManifestReferencePosePolicy.v8",dataset_manifest_sha256=manifest,
+        reference_pose_policy=NATIVE_REFERENCE_POLICY,neutral_eligibility_policy_sha256="2"*64,
+        independent_manifest_reference_policy_review=True)
     eligible=dict(schema="BUSTED.NativeReferenceImageEligibility.v8",source_asset_sha256=asset,
+        neutral_eligibility_policy_sha256=policy["neutral_eligibility_policy_sha256"],
         dataset_manifest_sha256=manifest,reference_program_sha256=program,reference_state_sha256=state,
         native_reference_selection_review_sha256=digest(review),
         visibility_independently_qualified=True,anatomy_independently_qualified=True,
@@ -31,7 +35,8 @@ def native_fixture():
         canonical_pose_program_sha256=program,canonical_pose_state_sha256=state,
         native_reference_selection_review_sha256=digest(review),
         native_reference_eligibility_review_sha256=digest(eligible))
-    return row,{"factory_native_reference_selection:"+asset:review,
+    return row,{"factory_reference_pose_policy:"+manifest:policy,
+                "factory_native_reference_selection:"+asset:review,
                 "factory_native_reference_image_eligibility:"+asset:eligible,"source":row}
 
 
@@ -60,7 +65,7 @@ def test_registry_rejects_mixed_pose_policies():
     row,registry=native_fixture();manifest=row["dataset_manifest_sha256"]
     assert reference_registry_policy_v8(registry,stage="A",manifest=manifest)==NATIVE_REFERENCE_POLICY
     registry["old"]=dict(stage="A",split="VAL",dataset_manifest_sha256=manifest,canonical_pose_kind="A_POSE")
-    with pytest.raises(ValueError,match="MIXED_OR_EMPTY"):reference_registry_policy_v8(registry,stage="A",manifest=manifest)
+    with pytest.raises(ValueError,match="MANIFEST_POLICY_DRIFT"):reference_registry_policy_v8(registry,stage="A",manifest=manifest)
 
 
 def test_task_checkpoint_policy_is_explicit():
@@ -86,3 +91,25 @@ def test_generated_condition_identity_changes_with_reference_policy():
     assert legacy!=native_single_generation_binding_v1(**kw,reference_pose_policy=NATIVE_REFERENCE_POLICY)
     with pytest.raises(ValueError,match="POLICY_DOMAIN"):
         native_single_generation_binding_v1(**kw,reference_pose_policy="A_POSE")
+
+
+def test_manifest_policy_does_not_default_to_native_or_mix_legacy():
+    from models.rss_vnext.reference_pose_policy_v8 import require_manifest_reference_policy_v8
+    row,registry=native_fixture();manifest=row["dataset_manifest_sha256"]
+    key="factory_reference_pose_policy:"+manifest
+    assert require_manifest_reference_policy_v8(registry,manifest)==NATIVE_REFERENCE_POLICY
+    with pytest.raises(ValueError,match="MANIFEST_POLICY_DRIFT"):
+        reference_row_policy_v8(dict(canonical_pose_kind="A_POSE",dataset_manifest_sha256=manifest),registry)
+    registry.pop(key)
+    assert require_manifest_reference_policy_v8(registry,manifest)==LEGACY_REFERENCE_POLICY
+    with pytest.raises(ValueError,match="MANIFEST_POLICY_DRIFT"):
+        reference_row_policy_v8(row,registry)
+
+
+def test_actor_cannot_choose_individual_image_eligibility_policy():
+    row,registry=native_fixture()
+    k="factory_native_reference_image_eligibility:"+row["source_asset_sha256"]
+    registry[k]["neutral_eligibility_policy_sha256"]="3"*64
+    row["native_reference_eligibility_review_sha256"]=digest(registry[k])
+    with pytest.raises(ValueError,match="IMAGE_ELIGIBILITY_HOLD"):
+        reference_row_policy_v8(row,registry)

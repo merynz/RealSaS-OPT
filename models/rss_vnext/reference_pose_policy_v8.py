@@ -27,12 +27,42 @@ def require_reference_policy_v8(policy):
     return policy
 
 
+def require_manifest_reference_policy_v8(registry, manifest, *, expected=None):
+    """One independently reviewed pose policy across all actor shards/stages.
+
+    Absent manifest authority preserves the historical legacy ABI only.
+    Native policy cannot be enabled by changing a source-row label.
+    """
+    if not isinstance(registry, Mapping) or not _pin(manifest):
+        raise ValueError("REFERENCE_POSE_MANIFEST_DOMAIN")
+    row = registry.get("factory_reference_pose_policy:" + manifest)
+    if row is None:
+        policy = LEGACY_REFERENCE_POLICY
+    else:
+        if (not isinstance(row, Mapping)
+                or set(row) != {"schema", "dataset_manifest_sha256",
+                               "reference_pose_policy", "neutral_eligibility_policy_sha256",
+                               "independent_manifest_reference_policy_review"}
+                or row.get("schema") != "BUSTED.ManifestReferencePosePolicy.v8"
+                or row.get("dataset_manifest_sha256") != manifest
+                or row.get("independent_manifest_reference_policy_review") is not True
+                or not _pin(row.get("neutral_eligibility_policy_sha256"))):
+            raise ValueError("REFERENCE_POSE_MANIFEST_REVIEW_HOLD")
+        policy = require_reference_policy_v8(row.get("reference_pose_policy"))
+    if expected is not None and policy != require_reference_policy_v8(expected):
+        raise ValueError("REFERENCE_POSE_MANIFEST_POLICY_DRIFT")
+    return policy
+
+
 def reference_row_policy_v8(row, registry):
     """Verify native reference identity and image eligibility against registry."""
     if not isinstance(row, Mapping):
         raise ValueError("REFERENCE_POSE_ROW_DOMAIN")
     policy = require_reference_policy_v8(row.get("pose_policy", LEGACY_REFERENCE_POLICY))
     if policy == LEGACY_REFERENCE_POLICY:
+        manifest = row.get("dataset_manifest_sha256")
+        if _pin(manifest):
+            require_manifest_reference_policy_v8(registry, manifest, expected=policy)
         if (row.get("canonical_pose_kind") != "A_POSE"
                 or any(k in row for k in ("native_reference_selection_review_sha256",
                                           "native_reference_eligibility_review_sha256"))):
@@ -63,6 +93,8 @@ def reference_row_policy_v8(row, registry):
                 source_state_kind_independently_verified=True).items())
             or row.get("native_reference_selection_review_sha256") != _digest(dict(review))):
         raise ValueError("REFERENCE_POSE_SELECTION_DRIFT")
+    require_manifest_reference_policy_v8(registry, manifest, expected=policy)
+    manifest_policy = registry["factory_reference_pose_policy:" + manifest]
     eligibility = registry.get("factory_native_reference_image_eligibility:" + asset)
     if (not isinstance(eligibility, Mapping)
             or any(eligibility.get(k) != v for k, v in dict(
@@ -70,6 +102,7 @@ def reference_row_policy_v8(row, registry):
                 dataset_manifest_sha256=manifest, reference_program_sha256=program,
                 reference_state_sha256=state,
                 native_reference_selection_review_sha256=_digest(dict(review)),
+                neutral_eligibility_policy_sha256=manifest_policy["neutral_eligibility_policy_sha256"],
                 visibility_independently_qualified=True,
                 anatomy_independently_qualified=True,
                 mechanics_independently_qualified=True,

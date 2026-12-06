@@ -134,6 +134,8 @@ class NativeStageBOptimizerV1:
         self.manifest=manifest_sha256
         self.dataset_manifest_sha256=manifest_sha256
         self.source_registry_sha256=digest_json(self.registry)
+        from .reference_pose_policy_v8 import reference_registry_policy_v8
+        self.reference_pose_policy=reference_registry_policy_v8(self.registry,stage=STAGE,manifest=manifest_sha256)
         self.pretrained_source_sha256=model.ancestor_sha256
         self.gradient_accumulation_steps=plan.actors_per_update
         if not 1<=self.gradient_accumulation_steps<=32:
@@ -166,7 +168,7 @@ class NativeStageBOptimizerV1:
               registry_sha256=digest_json(self.registry),manifest_sha256=self.manifest,
               ancestor_sha256=model.ancestor_sha256,scheduler=dict(s),
               optimizer="ADAMW_FP16_EMA",lr=5e-5,optimizer_binding=self.optimizer_binding,
-              canonical_input_policy=CANONICAL_INPUT_POLICY)
+              canonical_input_policy=CANONICAL_INPUT_POLICY,reference_pose_policy=self.reference_pose_policy)
         self.objective_policy_sha256=digest_json(self.identity)
         self.level_steps=[0,0,0]
 
@@ -279,11 +281,13 @@ class NativeStageBOptimizerV1:
             self.ema.restore(self.params.values())
 
 
-def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256):
+def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256,expected_reference_pose_policy=None):
     if not _sha(expected_sha256) or _file_sha(Path(path))!=expected_sha256:
         raise ValueError("NATIVE_B_TASK_FILE")
     d=torch.load(path,map_location="cpu",weights_only=True)
     identity=d.get("identity",{})
+    from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
+    pose_policy=require_checkpoint_reference_policy_v8(identity,LEGACY_REFERENCE_POLICY if expected_reference_pose_policy is None else expected_reference_pose_policy)
     if (d.get("schema")!=TASK_SCHEMA or identity.get("schema")!=SCHEMA
         or identity.get("ancestor_sha256")!=model.ancestor_sha256
         or identity.get("manifest_sha256")!=manifest_sha256 or identity.get("policy")!=POLICY
@@ -298,4 +302,5 @@ def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256):
     model.pipeline.unet.load_state_dict(d["unet"],strict=True)
     model.pipeline.unet.to(dtype=torch.float16).eval()
     model._verified_native_stage_b_task_sha256=expected_sha256
+    model._verified_reference_pose_policy=pose_policy
     return expected_sha256

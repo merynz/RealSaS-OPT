@@ -19,7 +19,8 @@ import torch
 from torch import Tensor
 
 SINGLE_A="A_SINGLE_REFERENCE_CANONICALIZATION_V1"
-POSE_POLICY="SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"
+from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,reference_row_policy_v8
+POSE_POLICY=LEGACY_REFERENCE_POLICY
 STAGES=(SINGLE_A,"B_PAIRED_RGB_NORMAL_MVADAPTER")
 SCHEMA="RealSaS.RSSvNext.SourceQualifiedSDXLMVAdapterStageAB.v2"
 AUTHORITY="QUALIFIED_INDEPENDENT_NATIVE_3D_RENDER_NOT_GENERATED"
@@ -90,10 +91,11 @@ def qualify_stageab_training_source_v2(
     }
     if stage==SINGLE_A:
         batch.validate()
+        policy=reference_row_policy_v8(receipt,trusted_source_registry)
         required.update(
             original_observed_view_count=1,canonical_reference_count=1,
             split="VAL" if evaluation_only else "TRAIN",
-            pose_policy=POSE_POLICY,canonical_pose_kind="A_POSE",
+            pose_policy=policy,
             source_pose_independently_replayed=True,canonical_pose_independently_replayed=True,
             same_native_rig_and_actor_independently_verified=True,
             source_appearance_independently_reviewed=True,

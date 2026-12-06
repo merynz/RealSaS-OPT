@@ -1,0 +1,100 @@
+"""Reference pose authority, shared by A/B sources and task checkpoints.
+
+Legacy A-pose remains readable for regression, never as native-reference
+authority. The source selection is actor-stable; render eligibility is a
+separate independent review, not something a render producer may mint.
+"""
+from collections.abc import Mapping
+from hashlib import sha256
+import json
+
+LEGACY_REFERENCE_POLICY = "SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"
+NATIVE_REFERENCE_POLICY = "SOURCE_NATIVE_REFERENCE_V1"
+NATIVE_REFERENCE_KINDS = ("SOURCE_BIND_REST", "SOURCE_DECLARED_DEFAULT")
+
+
+def _pin(x):
+    return type(x) is str and len(x) == 64 and all(c in "0123456789abcdef" for c in x)
+
+
+def _digest(x):
+    return sha256(json.dumps(x, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def require_reference_policy_v8(policy):
+    if policy not in (LEGACY_REFERENCE_POLICY, NATIVE_REFERENCE_POLICY):
+        raise ValueError("REFERENCE_POSE_POLICY_DOMAIN")
+    return policy
+
+
+def reference_row_policy_v8(row, registry):
+    """Verify native reference identity and image eligibility against registry."""
+    if not isinstance(row, Mapping):
+        raise ValueError("REFERENCE_POSE_ROW_DOMAIN")
+    policy = require_reference_policy_v8(row.get("pose_policy", LEGACY_REFERENCE_POLICY))
+    if policy == LEGACY_REFERENCE_POLICY:
+        if (row.get("canonical_pose_kind") != "A_POSE"
+                or any(k in row for k in ("native_reference_selection_review_sha256",
+                                          "native_reference_eligibility_review_sha256"))):
+            raise ValueError("REFERENCE_POSE_LEGACY_DRIFT")
+        return policy
+    asset = row.get("source_asset_sha256")
+    manifest = row.get("dataset_manifest_sha256")
+    program = row.get("canonical_pose_program_sha256")
+    state = row.get("canonical_pose_state_sha256")
+    if not all(_pin(x) for x in (asset, manifest, program, state)):
+        raise ValueError("REFERENCE_POSE_NATIVE_IDENTITY")
+    review = registry.get("factory_native_reference_selection:" + asset)
+    if not isinstance(review, Mapping):
+        raise ValueError("REFERENCE_POSE_SELECTION_HOLD")
+    selection = review.get("selection")
+    if (not isinstance(selection, Mapping)
+            or set(selection) != {"policy", "state_kind", "source_state_evidence_sha256"}
+            or selection.get("policy") != policy
+            or selection.get("state_kind") not in NATIVE_REFERENCE_KINDS
+            or selection.get("state_kind") != row.get("canonical_pose_kind")
+            or not _pin(selection.get("source_state_evidence_sha256"))
+            or not _pin(review.get("anatomical_frame_sha256"))
+            or any(review.get(k) != v for k, v in dict(
+                schema="BUSTED.NativeReferenceSelection.v8", source_asset_sha256=asset,
+                dataset_manifest_sha256=manifest, reference_program_sha256=program,
+                reference_state_sha256=state, native_reference_independently_qualified=True,
+                stable_actor_reference_independently_verified=True,
+                source_state_kind_independently_verified=True).items())
+            or row.get("native_reference_selection_review_sha256") != _digest(dict(review))):
+        raise ValueError("REFERENCE_POSE_SELECTION_DRIFT")
+    eligibility = registry.get("factory_native_reference_image_eligibility:" + asset)
+    if (not isinstance(eligibility, Mapping)
+            or any(eligibility.get(k) != v for k, v in dict(
+                schema="BUSTED.NativeReferenceImageEligibility.v8", source_asset_sha256=asset,
+                dataset_manifest_sha256=manifest, reference_program_sha256=program,
+                reference_state_sha256=state,
+                native_reference_selection_review_sha256=_digest(dict(review)),
+                visibility_independently_qualified=True,
+                anatomy_independently_qualified=True,
+                mechanics_independently_qualified=True,
+                surface_quality_independently_qualified=True).items())
+            or any(not _pin(eligibility.get(k)) for k in (
+                "visibility_evidence_sha256", "anatomy_evidence_sha256",
+                "mechanics_evidence_sha256", "surface_quality_review_sha256"))
+            or row.get("native_reference_eligibility_review_sha256") != _digest(dict(eligibility))):
+        raise ValueError("REFERENCE_POSE_IMAGE_ELIGIBILITY_HOLD")
+    return policy
+
+
+def reference_registry_policy_v8(registry, *, stage, manifest):
+    """Do not fit a single task on mixed pose policies in one manifest."""
+    policies = {reference_row_policy_v8(r, registry) for r in registry.values()
+                if isinstance(r, Mapping) and r.get("stage") == stage
+                and r.get("dataset_manifest_sha256") == manifest
+                and r.get("split") in ("TRAIN", "VAL", "UNSEEN_TEST")}
+    if len(policies) != 1:
+        raise ValueError("REFERENCE_POSE_REGISTRY_MIXED_OR_EMPTY")
+    return next(iter(policies))
+
+
+def require_checkpoint_reference_policy_v8(fields, expected):
+    expected = require_reference_policy_v8(expected)
+    if fields.get("reference_pose_policy", LEGACY_REFERENCE_POLICY) != expected:
+        raise ValueError("REFERENCE_POSE_CHECKPOINT_POLICY_DRIFT")
+    return expected

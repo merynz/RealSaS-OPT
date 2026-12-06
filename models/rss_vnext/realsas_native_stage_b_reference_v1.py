@@ -355,8 +355,13 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
         raise ValueError("NATIVE_STAGE_B_BANK_MEMBERS")
     if row.get("admission_status") == WITHHELD_NATIVE_FACE_LEVEL:
         raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_NOT_TRAINABLE")
+    from .reference_pose_policy_v8 import reference_row_policy_v8
     members = [registry.get(k, {}) for k in keys]
+    policy=reference_row_policy_v8(row,registry)
     for i, (member_key, member) in enumerate(zip(keys, members)):
+        # Even a withheld level must belong to the same reviewed reference.
+        if reference_row_policy_v8(member,registry)!=policy:
+            raise ValueError("NATIVE_STAGE_B_BANK_REFERENCE_POLICY_DRIFT")
         if member.get("admission_status") == WITHHELD_NATIVE_FACE_LEVEL:
             _verify_withheld_native_stage_b_member_v1(
                 member,level=i,keys=keys,requested_row=row)
@@ -373,7 +378,6 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             or member.get("canonical_reference_is_full_front") is not True
             or member.get("canonical_input_policy")!=CANONICAL_INPUT_POLICY
             or tuple(member.get("canonical_crop_hw",()))!=(h,w)
-            or member.get("canonical_pose_kind")!="A_POSE"
             or member.get("canonical_pose_independently_replayed") is not True
             or member.get("reference_profile_not_product_slr") is not True
             or tuple(member.get("view_order", ())) != VIEWS

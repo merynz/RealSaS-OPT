@@ -376,9 +376,18 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
     def row_join(row):
         nonlocal shared
         _matches(row,expected,"FACTORY_ACTOR_RENDER_SOURCE_DRIFT")
+        from models.rss_vnext.reference_pose_policy_v8 import reference_row_policy_v8,NATIVE_REFERENCE_POLICY
+        policy=reference_row_policy_v8(row,registry)
         pin={k:row.get(k) for k in ("native_source_receipt_sha256","native_rig_binding_sha256",
                                    "canonical_state_sha256","canonical_pose_state_sha256")}
-        if not all(_sha(v) for v in pin.values()) or (shared is not None and pin!=shared):
+        if policy==NATIVE_REFERENCE_POLICY:
+            pin.update({k:row.get(k) for k in ("native_reference_selection_review_sha256",
+                                               "native_reference_eligibility_review_sha256")})
+        if not all(_sha(v) for v in pin.values()):
+            raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
+        if policy==NATIVE_REFERENCE_POLICY:
+            pin["reference_pose_policy"]=policy
+        if shared is not None and pin!=shared:
             raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
         shared=pin
     if stage_a is not None:

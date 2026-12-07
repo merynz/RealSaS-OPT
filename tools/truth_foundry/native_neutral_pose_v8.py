@@ -64,3 +64,51 @@ def measure_neutral_ray_region_support_v8(bank, pixel_owner, region_face_mask):
         opaque_other_owner_pixels=other,unknown_opportunity_pixels=n-k-other,
         conservative_opaque_support_fraction=k/n if n else None,
         transmittance_measured=False,teacher_admission=False)
+
+
+def measure_neutral_surface_hit_support_v8(vertices, faces, selected_faces, pixel_owners, region_masks):
+    """Union of conservative owner face addresses; not physical area visibility.
+
+    Every hit credits the entire face's posed area, once across views.
+    Denominator includes all selected region faces, including subpixel and
+    occluded faces. No hits does not establish that a surface is invisible.
+    Empty/degenerate regions return unknown. Region masks are supplied by
+    the caller; this helper neither labels anatomy nor issues qualification.
+    """
+    v=np.asarray(vertices,dtype=np.float64); f=np.asarray(faces)
+    ids=np.asarray(selected_faces); owners=np.asarray(pixel_owners)
+    if (v.ndim!=2 or v.shape[1]!=3 or not np.isfinite(v).all()
+            or f.ndim!=2 or f.shape[1]!=3 or f.dtype.kind not in "iu"
+            or np.any(f<0) or np.any(f>=len(v))
+            or ids.ndim!=1 or ids.dtype.kind not in "iu" or not len(ids)
+            or np.any(ids<0) or np.any(ids>=len(f)) or np.any(ids[1:]<=ids[:-1])
+            or owners.ndim!=3 or min(owners.shape)<1 or owners.dtype.kind!="i"
+            or np.any(owners< -1) or np.any(owners>=len(f))
+            or not isinstance(region_masks,dict)):
+        raise ValueError("FACTORY_NEUTRAL_SURFACE_SUPPORT_DOMAIN")
+    selected=np.zeros(len(f),bool);selected[ids]=True
+    if np.any(~selected[owners[owners>=0]]):
+        raise ValueError("FACTORY_NEUTRAL_SURFACE_OWNER_DRIFT")
+    t=v[f];area=np.linalg.norm(np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0]),axis=1)*.5
+    if not np.isfinite(area).all() or not np.isfinite(area[selected].sum()) or area[selected].sum()<=0:
+        raise ValueError("FACTORY_NEUTRAL_SURFACE_AREA_HOLD")
+    masks={"full_selected":selected}
+    for name,mask in region_masks.items():
+        mask=np.asarray(mask)
+        if (type(name) is not str or not name or name in masks
+                or mask.shape!=selected.shape or mask.dtype!=np.bool_):
+            raise ValueError("FACTORY_NEUTRAL_SURFACE_REGION_DOMAIN")
+        masks[name]=selected & mask
+    hit=np.zeros(len(f),bool);front=np.zeros(len(f),bool)
+    front[owners[0][owners[0]>=0]]=True
+    hit[owners[owners>=0]]=True
+    result={}
+    for name,m in masks.items():
+        total=float(area[m].sum()); first=float(area[m&front].sum());union=float(area[m&hit].sum())
+        result[name]=dict(selected_faces=int(m.sum()),selected_area=total,
+            front_hit_faces=int((m&front).sum()),bank_hit_faces=int((m&hit).sum()),
+            front_face_area_hit_fraction=first/total if total>0 else None,
+            bank_face_area_hit_fraction=union/total if total>0 else None)
+    return dict(schema="BUSTED.NeutralSurfaceHitSupport.v8",view_count=len(owners),
+        regions=result,physical_surface_visibility_measured=False,
+        transmittance_measured=False,teacher_admission=False)

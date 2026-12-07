@@ -36,7 +36,7 @@ def _image(root,row,expected_file,hw):
 def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_receipt,
         expected_render_receipt_sha256,face_opaque,face_semantic,target_cameras,
         reviewed_measurement_binding,output,max_pairs,max_hits,tie_epsilon,
-        alpha_tolerance_u8=0):
+        alpha_tolerance_u8=0,anatomical_face_regions=None):
     """Produce the actual F05 pass archive and separate F06 ray evidence.
 
     The input review binds source geometry, candidate normal encoding,
@@ -72,6 +72,20 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
             raise ValueError("FACTORY_MEASURE_MEMBERSHIP_ONLY_SEMANTIC_CLAIM")
     else:
         expected["material_opacity_and_semantics_independently_reviewed"]=True
+    # Optional independently reviewed anatomical regions are separate from
+    # physical SLR labels and from skin influence proxies.
+    if anatomical_face_regions is not None:
+        if ("native_reference_selection" not in base
+                or not isinstance(anatomical_face_regions,dict) or not anatomical_face_regions
+                or any(type(k) is not str or not k or k.startswith("semantic:") or k=="full_selected"
+                    or np.asarray(a).shape!=(m,) or np.asarray(a).dtype!=np.bool_
+                    for k,a in anatomical_face_regions.items())):
+            raise ValueError("FACTORY_MEASURE_ANATOMICAL_REGION_DOMAIN")
+        expected.update(anatomical_region_masks_sha256={k:array_digest_v1(a)
+            for k,a in anatomical_face_regions.items()},anatomical_regions_independently_reviewed=True)
+    elif ("anatomical_region_masks_sha256" in reviewed_measurement_binding
+            or "anatomical_regions_independently_reviewed" in reviewed_measurement_binding):
+        raise ValueError("FACTORY_MEASURE_ANATOMICAL_REGION_MISSING")
     if (any(reviewed_measurement_binding.get(k)!=val for k,val in expected.items())
             or opacity.shape!=(m,) or opacity.dtype!=np.bool_
             or sem.shape!=(m,) or sem.dtype.kind!="i" or np.any(sem< -1)
@@ -81,6 +95,11 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
     root=Path(output);root.mkdir(parents=True,exist_ok=False)
     fields={k:[] for k in ("normal_encoded_rgb","valid","depth","semantic","pixel_owner")}
     evidence=[]
+    selected=np.zeros(len(f),dtype=bool);selected[job["selected_faces"]]=True
+    neutral_regions={f"semantic:{int(k)}":sem==k for k in np.unique(sem[selected]) if k>=0}
+    if anatomical_face_regions is not None:
+        neutral_regions.update(anatomical_face_regions)
+    neutral_owners=[]
     remaining_pairs=max_pairs;remaining_hits=max_hits
     for i,c in enumerate(base["cameras"]):
         rgba=_image(render_root,rows[i],f"V{i}.png",(h,w))
@@ -112,14 +131,19 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
             geometry_only_stack=True,transmittance_measured=False))
         if base.get("native_reference_selection") is not None:
             from .native_neutral_pose_v8 import measure_neutral_ray_region_support_v8
-            selected=np.zeros(len(f),dtype=bool);selected[job["selected_faces"]]=True
-            # F06 pixel-centre support only; physical role is not an anatomical
-            # limb mask. No anatomy, opacity or pose authority minted here.
+            # An RGB/normal alpha disagreement cannot provide positive
+            # neutral image support. Unknown remains in opportunity count.
+            owner=np.where(valid,pix["pixel_owner"],-1)
+            neutral_owners.append(owner)
             evidence[-1]["native_neutral_ray_support"]=dict(
-                full_selected=measure_neutral_ray_region_support_v8(ray,pix["pixel_owner"],selected),
+                full_selected=measure_neutral_ray_region_support_v8(ray,owner,selected),
                 reviewed_semantic_ids={str(int(k)):measure_neutral_ray_region_support_v8(
-                    ray,pix["pixel_owner"],selected & (sem==k))
+                    ray,owner,selected & (sem==k))
                     for k in np.unique(sem[selected]) if k>=0})
+            if anatomical_face_regions is not None:
+                evidence[-1]["native_neutral_ray_support"]["reviewed_anatomical_regions"]={
+                    k:measure_neutral_ray_region_support_v8(ray,owner,selected & a)
+                    for k,a in anatomical_face_regions.items()}
 
     payload={k:np.stack(rows)[None] for k,rows in fields.items()}
     payload["target_cameras"]=cam.copy()
@@ -133,6 +157,10 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
         rgb_normal_alpha_parity=bool(np.all(payload["valid"]==1)),
         source_pixel_owner_independently_qualified=False,source_transmittance_qualified=False,
         teacher_admission=False)
+    if neutral_owners:
+        from .native_neutral_pose_v8 import measure_neutral_surface_hit_support_v8
+        receipt["native_neutral_surface_hit_support"]=measure_neutral_surface_hit_support_v8(
+            v,f,job["selected_faces"],np.stack(neutral_owners),neutral_regions)
     (root/"MEASUREMENT.json").write_text(json.dumps(receipt,sort_keys=True,indent=2,allow_nan=False)+"\n")
     return receipt
 

@@ -32,3 +32,22 @@ def test_ray_unknown_retained_and_not_double_counted():
     assert a['conservative_opaque_support_fraction']==1/3
     assert ray(b,o,np.array([False,False]))['conservative_opaque_support_fraction'] is None
     with pytest.raises(ValueError,match='OWNER_DRIFT'):ray(b,np.array([[0,0,-1,-1]]),m)
+
+
+def test_surface_hit_union_uses_native_area_and_keeps_unknown_regions():
+    from tools.truth_foundry.native_neutral_pose_v8 import measure_neutral_surface_hit_support_v8 as support
+    v=np.array([[0,0,0],[1,0,0],[0,1,0],[2,0,0],[0,2,0]],float)
+    f=np.array([[0,1,2],[0,3,4],[0,0,0]])
+    owners=np.array([[[0,0,-1]],[[1,0,1]]])
+    masks={"arm":np.array([False,True,False]),"unknown":np.array([False,False,False]),
+        "degenerate":np.array([False,False,True])}
+    a=support(v,f,[0,1,2],owners,masks)
+    assert a["regions"]["full_selected"]["front_face_area_hit_fraction"]==pytest.approx(.2)
+    assert a["regions"]["full_selected"]["bank_face_area_hit_fraction"]==1
+    assert a["regions"]["arm"]["front_face_area_hit_fraction"]==0
+    assert a["regions"]["arm"]["bank_face_area_hit_fraction"]==1
+    assert a["regions"]["unknown"]["bank_face_area_hit_fraction"] is None
+    assert a["regions"]["degenerate"]["bank_face_area_hit_fraction"] is None
+    assert not a["physical_surface_visibility_measured"] and not a["teacher_admission"]
+    with pytest.raises(ValueError,match="OWNER_DRIFT"):support(v,f,[0],owners,masks)
+    with pytest.raises(ValueError,match="REGION_DOMAIN"):support(v,f,[0,1,2],owners,{"arm":np.array([0,1,0])})

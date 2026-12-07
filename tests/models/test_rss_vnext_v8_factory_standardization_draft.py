@@ -141,3 +141,49 @@ def test_four_worker_scope_reducer_counts_actors_not_views_or_qualification():
     bad=dict(a,report_sha256="0"*64)
     with pytest.raises(ValueError,match="REPORT_DRIFT"):
         reduce_v8_worker_reports_v1(scope=scope,reports=[bad])
+
+def test_worker_delivery_rehashes_payload_and_projects_existing_report(tmp_path):
+    from tools.truth_foundry.review_v8_factory_coverage_v1 import (
+        build_v8_worker_scope_v1,build_v8_actor_delivery_v1,verify_v8_actor_delivery_v1,
+        build_v8_worker_report_from_deliveries_v1,reduce_v8_worker_reports_v1)
+    c=load_v8_standardization_draft_v1()
+    scope=build_v8_worker_scope_v1(manifest_sha256='e'*64,repository_commit='f'*40,
+        assignments=[dict(actor_key='actor',source_asset_sha256='a'*64,family_key='family',split='TRAIN',shard='A')],contract=c)
+    channels={x:dict(status='UNKNOWN',files=[],reason='NOT_MEASURED') for s in c['stages'] for x in s['channels']
+        if x not in c['coverage_inventory_policy']['model_derived_channels'] and x!='qualification'}
+    (tmp_path/'source.bin').write_bytes(b'example payload')
+    (tmp_path/'diagnostic.txt').write_bytes(b'not supervision')
+    channels['source_scene']=dict(status='CANDIDATE',files=['source.bin'],reason=None)
+    channels['native_skin']=dict(status='CANDIDATE',files=['source.bin'],reason=None)
+    kw=dict(scope=scope,actor_key='actor',root=tmp_path,channels=channels,diagnostics=['diagnostic.txt'],
+            max_bytes=1024,contract=c)
+    d=build_v8_actor_delivery_v1(**kw)
+    assert d['total_bytes']==len(b'example payload')+len(b'not supervision')
+    assert verify_v8_actor_delivery_v1(scope=scope,root=tmp_path,delivery=d,max_bytes=1024,contract=c)==d['worker_row']
+    r=build_v8_worker_report_from_deliveries_v1(scope=scope,shard='A',deliveries=[(tmp_path,d)],max_bytes_per_actor=1024,contract=c)
+    coverage=reduce_v8_worker_reports_v1(scope=scope,reports=[r],contract=c)
+    assert coverage['channel_counts_by_split']['TRAIN']['native_skin']['CANDIDATE']==1
+    assert coverage['qualified_expert_supervision_counts'] is None and not d['training_admission']
+    with pytest.raises(ValueError,match='REPORT_ACTOR'):
+        build_v8_worker_report_from_deliveries_v1(scope=scope,shard='B',deliveries=[(tmp_path,d)],max_bytes_per_actor=1024,contract=c)
+    (tmp_path/'source.bin').write_bytes(b'modified')
+    with pytest.raises(ValueError,match='DELIVERY_DRIFT'):
+        verify_v8_actor_delivery_v1(scope=scope,root=tmp_path,delivery=d,max_bytes=1024,contract=c)
+    with pytest.raises(ValueError,match='BYTE_BUDGET'):
+        build_v8_actor_delivery_v1(**dict(kw,max_bytes=1))
+    with pytest.raises(ValueError,match='DELIVERY_DOMAIN'):
+        build_v8_actor_delivery_v1(**dict(kw,channels={}))
+    with pytest.raises(ValueError,match='DELIVERY_DOMAIN'):
+        build_v8_actor_delivery_v1(**dict(kw,channels=dict(channels,generated_raw_condition=channels['native_skin'])))
+    with pytest.raises(ValueError,match='DELIVERY_REFERENCE_REQUIRED'):
+        build_v8_actor_delivery_v1(**dict(kw,channels=dict(channels,reference_pose=channels['native_skin'])))
+    with pytest.raises(ValueError,match='DELIVERY_DIAGNOSTIC_AS_CANDIDATE'):
+        build_v8_actor_delivery_v1(**dict(kw,diagnostics=['source.bin']))
+    (tmp_path/'alias.bin').write_bytes(b'modified')
+    with pytest.raises(ValueError,match='DELIVERY_DIAGNOSTIC_AS_CANDIDATE'):
+        build_v8_actor_delivery_v1(**dict(kw,diagnostics=['alias.bin']))
+    with pytest.raises(ValueError,match='DELIVERY_PATH'):
+        build_v8_actor_delivery_v1(**dict(kw,diagnostics=['../outside']))
+    (tmp_path/'symlink.bin').symlink_to(tmp_path/'source.bin')
+    with pytest.raises(ValueError,match='DELIVERY_SYMLINK'):
+        build_v8_actor_delivery_v1(**dict(kw,diagnostics=['symlink.bin']))

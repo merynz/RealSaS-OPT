@@ -702,7 +702,19 @@
       "MIRA"
     ],
     "minimum_count_unit": "DISTINCT_INDEPENDENTLY_QUALIFIED_TRAIN_ACTORS_PER_EXPERT_NOT_RENDER_COUNT",
-    "coverage_reducer": "tools/truth_foundry/review_v8_factory_coverage_v1.py"
+    "coverage_reducer": "tools/truth_foundry/review_v8_factory_coverage_v1.py",
+    "actor_delivery": {
+      "schema": "BUSTED.V8FactoryActorDelivery.v1",
+      "status": "BYTE_TRANSPORT_IMPLEMENTED_NOT_FACTORY_FREEZE",
+      "source_channels_explicit": true,
+      "reference_candidate_channels_require_joint_state_and_program_pins": true,
+      "diagnostics_separate_from_candidate_files": true,
+      "model_derived_channels_excluded": true,
+      "coordinator_rehashes_received_files": true,
+      "qualified_typed_binders_remain_normative": true,
+      "producer": "tools/truth_foundry/review_v8_factory_coverage_v1.py:build_v8_actor_delivery_v1",
+      "coordinator": "tools/truth_foundry/review_v8_factory_coverage_v1.py:build_v8_worker_report_from_deliveries_v1"
+    }
   },
   "supplemental_camera_policy": {
     "production_views": 6,

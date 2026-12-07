@@ -230,3 +230,97 @@ def reduce_v8_worker_reports_v1(*,scope,reports,contract=None):
         train_source_profile_candidate_actor_keys=profile_candidates,
         qualified_expert_supervision_counts=None,qualification_issued=False,training_admission=False)
     return dict(body,coverage_sha256=_digest(body))
+
+
+# Byte-verified transport, not a source qualification or a new teacher ABI.
+from pathlib import PurePosixPath
+from hashlib import sha256
+
+REFERENCE_CHANNELS = frozenset({"reference_pose", "reference_surface_quality",
+    "native_reference_selection", "native_reference_image_eligibility", "stage_a_pair",
+    "stage_b_bank", "ray_evidence", "native_record_addresses", "canonical_axis", "role_aux_probes"})
+
+
+def _delivery_file(root, name, remaining):
+    if (type(name) is not str or not name or "\\" in name or ":" in name
+            or PurePosixPath(name).is_absolute() or PurePosixPath(name).as_posix()!=name
+            or any(p in (".","..") for p in PurePosixPath(name).parts)):
+        raise ValueError("FACTORY_DELIVERY_PATH")
+    p=root
+    for part in PurePosixPath(name).parts:
+        p=p/part
+        if p.is_symlink():raise ValueError("FACTORY_DELIVERY_SYMLINK")
+    if not p.is_file():raise ValueError("FACTORY_DELIVERY_FILE_MISSING")
+    h=sha256();size=0
+    with p.open("rb") as f:
+        while True:
+            block=f.read(1024*1024)
+            if not block:break
+            size+=len(block)
+            if size>remaining:raise ValueError("FACTORY_DELIVERY_BYTE_BUDGET")
+            h.update(block)
+    if not size:raise ValueError("FACTORY_DELIVERY_EMPTY_FILE")
+    return dict(path=name,sha256=h.hexdigest(),size_bytes=size)
+
+
+def build_v8_actor_delivery_v1(*,scope,actor_key,root,channels,diagnostics,
+        reference_program_sha256=None,reference_state_sha256=None,max_bytes,contract=None):
+    """All source channels explicit; candidate files physically exist and are hashed.
+
+    Diagnostics are not channel evidence. No model outputs or qualification
+    in a worker package. Reference pins identify one state, but only the
+    existing typed source binders and independent reviews can authorize it.
+    """
+    c=load_v8_standardization_draft_v1() if contract is None else contract
+    assigned=_verify_worker_scope(scope,c)
+    source={x for s in c['stages'] for x in s['channels']}-set(c['coverage_inventory_policy']['model_derived_channels'])-{'qualification'}
+    if (actor_key not in assigned or not isinstance(channels,Mapping) or set(channels)!=source
+            or type(max_bytes) is not int or max_bytes<1 or type(diagnostics) is not list
+            or (reference_program_sha256 is None)!=(reference_state_sha256 is None)
+            or (reference_program_sha256 is not None and not all(_sha(x) for x in (reference_program_sha256,reference_state_sha256)))):
+        raise ValueError('FACTORY_DELIVERY_DOMAIN')
+    root=Path(root).resolve(strict=True);files={};used=0
+    def get(names):
+        nonlocal used
+        if type(names) is not list or any(type(n) is not str for n in names) or len(set(names))!=len(names):
+            raise ValueError('FACTORY_DELIVERY_FILE_LIST')
+        for name in sorted(names):
+            if name not in files:
+                files[name]=_delivery_file(root,name,max_bytes-used);used+=files[name]['size_bytes']
+        return sorted(names)
+    clean={};evidence={}
+    for name,e in sorted(channels.items()):
+        if not isinstance(e,Mapping) or set(e)!={'status','files','reason'}:
+            raise ValueError('FACTORY_DELIVERY_CHANNEL')
+        paths=get(e['files']);status=e['status']
+        if status=='CANDIDATE' and name in REFERENCE_CHANNELS and reference_program_sha256 is None:
+            raise ValueError('FACTORY_DELIVERY_REFERENCE_REQUIRED')
+        clean[name]=dict(status=status,files=paths,reason=e['reason'])
+        evidence[name]=dict(status=status,evidence_sha256=sorted({files[p]['sha256'] for p in paths}),reason=e['reason'])
+    diag=get(diagnostics)
+    if {files[p]['sha256'] for p in diag}&{files[p]['sha256'] for e in clean.values() if e['status']=='CANDIDATE' for p in e['files']}:
+        raise ValueError('FACTORY_DELIVERY_DIAGNOSTIC_AS_CANDIDATE')
+    a=assigned[actor_key]
+    report=build_v8_worker_report_v1(scope=scope,shard=a['shard'],rows=[dict(actor_key=actor_key,
+        source_asset_sha256=a['source_asset_sha256'],channels=evidence)],contract=c)
+    body=dict(schema='BUSTED.V8FactoryActorDelivery.v1',scope_sha256=scope['scope_sha256'],assignment=a,
+        reference_program_sha256=reference_program_sha256,reference_state_sha256=reference_state_sha256,
+        channels=clean,diagnostics=diag,files=[files[p] for p in sorted(files)],total_bytes=used,
+        worker_row=report['rows'][0],qualification_issued=False,training_admission=False)
+    return dict(body,delivery_sha256=_digest(body))
+
+
+def verify_v8_actor_delivery_v1(*,scope,root,delivery,max_bytes,contract=None):
+    expected=build_v8_actor_delivery_v1(scope=scope,actor_key=delivery['assignment']['actor_key'],root=root,
+        channels=delivery['channels'],diagnostics=delivery['diagnostics'],
+        reference_program_sha256=delivery['reference_program_sha256'],reference_state_sha256=delivery['reference_state_sha256'],
+        max_bytes=max_bytes,contract=contract)
+    if delivery!=expected:raise ValueError('FACTORY_DELIVERY_DRIFT')
+    return expected['worker_row']
+
+
+def build_v8_worker_report_from_deliveries_v1(*,scope,shard,deliveries,max_bytes_per_actor,contract=None):
+    """Coordinator checks the received files before projecting existing report rows."""
+    rows=[verify_v8_actor_delivery_v1(scope=scope,root=root,delivery=d,max_bytes=max_bytes_per_actor,contract=contract)
+          for root,d in deliveries]
+    return build_v8_worker_report_v1(scope=scope,shard=shard,rows=rows,contract=contract)

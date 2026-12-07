@@ -102,3 +102,42 @@ def test_new_pose_selection_required_without_image_eligibility_for_native_codec(
     assert not r["training_admission"]
     with pytest.raises(ValueError,match="STATUS_DOMAIN"):
         review_v8_factory_coverage_v1({"full_canonical_reference_pose":"QUALIFIED"},contract=c)
+
+
+def test_four_worker_scope_reducer_counts_actors_not_views_or_qualification():
+    from tools.truth_foundry.review_v8_factory_coverage_v1 import (
+        build_v8_worker_scope_v1,build_v8_worker_report_v1,reduce_v8_worker_reports_v1)
+    rows=[dict(actor_key=k,source_asset_sha256=h*64,family_key=k,split=s,shard=sh)
+        for k,h,s,sh in (("pieta","a","TRAIN","A"),("knight","b","TRAIN","B"),
+            ("val","c","VAL","C"),("missing","d","TRAIN","D"))]
+    args=dict(manifest_sha256="e"*64,repository_commit="f"*40,assignments=rows)
+    scope=build_v8_worker_scope_v1(**args)
+    assert scope==build_v8_worker_scope_v1(**dict(args,assignments=list(reversed(rows))))
+    c=load_v8_standardization_draft_v1()
+    profile=next(p for p in c["profiles"] if p["id"]=="NATIVE_MATERIAL_RECONSTRUCTION_V1")
+    chans={k:dict(status="CANDIDATE",evidence_sha256=["1"*64,"2"*64],reason=None)
+        for k in profile["required"]}
+    def report(i,channels=chans):
+        a=rows[i]
+        return build_v8_worker_report_v1(scope=scope,shard=a["shard"],rows=[
+            dict(actor_key=a["actor_key"],source_asset_sha256=a["source_asset_sha256"],channels=channels)])
+    a,b,v=report(0),report(1,{}),report(2)
+    r=reduce_v8_worker_reports_v1(scope=scope,reports=[a,b,v])
+    assert r["missing_actor_keys"]==["missing"] and r["reported_actor_count"]==3
+    assert r["channel_counts_by_split"]["TRAIN"]["native_skin"]==dict(
+        CANDIDATE=1,UNKNOWN=1,UNAVAILABLE=0,REJECTED=0,NOT_REPORTED=1)
+    assert r["train_source_profile_candidate_counts"][profile["id"]]==1
+    assert r["qualified_expert_supervision_counts"] is None and not r["training_admission"]
+    with pytest.raises(ValueError,match="DUPLICATE_SHARD"):
+        reduce_v8_worker_reports_v1(scope=scope,reports=[a,a])
+    with pytest.raises(ValueError,match="FAMILY_LEAK"):
+        build_v8_worker_scope_v1(**dict(args,assignments=[rows[0],dict(rows[2],family_key="pieta")]))
+    with pytest.raises(ValueError,match="DUPLICATE"):
+        build_v8_worker_scope_v1(**dict(args,assignments=[rows[0],dict(rows[1],source_asset_sha256="a"*64)]))
+    with pytest.raises(ValueError,match="CHANNEL_EVIDENCE"):
+        report(0,{"native_skin":dict(status="QUALIFIED",evidence_sha256=["1"*64],reason=None)})
+    with pytest.raises(ValueError,match="REPORT_ACTOR"):
+        build_v8_worker_report_v1(scope=scope,shard="B",rows=a["rows"])
+    bad=dict(a,report_sha256="0"*64)
+    with pytest.raises(ValueError,match="REPORT_DRIFT"):
+        reduce_v8_worker_reports_v1(scope=scope,reports=[bad])

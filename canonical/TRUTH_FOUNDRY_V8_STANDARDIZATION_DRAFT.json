@@ -669,5 +669,50 @@
     "native_reference_selection": "Independent source state selection and replay for the same actor and manifest; no forced reposing; old A_POSE evidence does not satisfy this channel.",
     "native_reference_image_eligibility": "Separate independent visibility, anatomy, mechanics and surface quality eligibility for image reference profiles; unknown is not qualified. No requirement for native-only reconstruction or stationary FSQ."
   },
-  "reference_pose_policy": "SOURCE_NATIVE_REFERENCE_V1"
+  "reference_pose_policy": "SOURCE_NATIVE_REFERENCE_V1",
+  "worker_standardization_policy": {
+    "status": "PREPARATION_PROTOCOL_IMPLEMENTED_NOT_FACTORY_FREEZE",
+    "assignment_unit": "ACTOR",
+    "shards": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "single_owner_per_actor": true,
+    "scope_pins": [
+      "dataset_manifest_sha256",
+      "repository_commit",
+      "contract_sha256"
+    ],
+    "worker_allowed_statuses": [
+      "CANDIDATE",
+      "UNKNOWN",
+      "UNAVAILABLE",
+      "REJECTED"
+    ],
+    "model_derived_channels_produced_after_source_standardization": true,
+    "source_review_by_independent_authority": true,
+    "reported_coverage_is_not_qualification": true,
+    "first_fit_minimum_per_expert": 200,
+    "first_fit_experts": [
+      "IRIS",
+      "TESSA",
+      "AXIS",
+      "MIRA"
+    ],
+    "minimum_count_unit": "DISTINCT_INDEPENDENTLY_QUALIFIED_TRAIN_ACTORS_PER_EXPERT_NOT_RENDER_COUNT",
+    "coverage_reducer": "tools/truth_foundry/review_v8_factory_coverage_v1.py"
+  },
+  "supplemental_camera_policy": {
+    "production_views": 6,
+    "fixed_extra_full_body_views": 12,
+    "conditional_head_views": 1,
+    "max_random_candidates": 20,
+    "seed": "ACTOR_SOURCE_DIGEST_PCG64",
+    "random_selection": "MARGINAL_FACE_AREA_HIT_PER_ESTIMATED_BYTE",
+    "pilot_min_random_area_gain": 0.001,
+    "actual_storage_and_visibility_qualification_pending": true,
+    "stage_b_abi_changed": false
+  }
 }

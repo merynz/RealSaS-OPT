@@ -51,13 +51,65 @@ def transport_original_world_v8(candidate,world):
         and np.isfinite(world).all() and np.allclose(world[...,3,:],[0,0,0,1],atol=1e-10,rtol=0),"WORLD_DOMAIN")
     return world@_diag(1/d)
 
-def normalize_native_reference_gauge_v8(raw_candidate):
+def _review_rigid_palette_v8(a, review):
+    """Explicit candidate domain; retain full source forest and zero-weight controls.
+
+    Exclusion is not inferred from weight support. The review remains external;
+    positive influence or retained-palette ancestry can never be excluded.
+    """
+    _need(type(review) is dict and set(review)=={"excluded_palette_node_ids","evidence_sha256"}
+        and type(review["evidence_sha256"]) is str and len(review["evidence_sha256"])==64
+        and all(c in "0123456789abcdef" for c in review["evidence_sha256"]),"PALETTE_REVIEW_DOMAIN")
+    p=a["parent_ids"]; pal=a["palette_node_ids"]; cols=a["columns"]; weights=a["weights"]
+    excluded=review["excluded_palette_node_ids"]
+    _need(type(excluded) is list and bool(excluded) and all(type(n) is int for n in excluded)
+        and len(set(excluded))==len(excluded) and set(excluded)<set(pal.tolist()),"PALETTE_REVIEW_ADDRESS")
+    _need(p.ndim==pal.ndim==cols.ndim==1 and p.dtype.kind=="i" and pal.dtype.kind in "iu"
+        and cols.dtype.kind in "iu" and len(p)==len(a["default_world_raw"])
+        and len(set(pal.tolist()))==len(pal) and np.all((pal>=0)&(pal<len(p)))
+        and np.all((p>=-1)&(p<len(p))) and np.all((cols>=0)&(cols<len(pal)))
+        and weights.shape==cols.shape and np.isfinite(weights).all() and np.all(weights>0),"PALETTE_REVIEW_SOURCE_DOMAIN")
+    keep=~np.isin(pal,excluded); rows=np.flatnonzero(keep)
+    _need(np.all(keep[cols]),"PALETTE_REVIEW_POSITIVE_SUPPORT_HOLD")
+    closure=set()
+    for n in pal[keep]:
+        path=set(); k=int(n)
+        while k!=-1 and k not in closure:
+            _need(k not in path,"PALETTE_REVIEW_CYCLE")
+            path.add(k); k=int(p[k])
+        closure.update(path)
+    _need(not closure.intersection(excluded),"PALETTE_REVIEW_ANCESTOR_HOLD")
+    remap=np.full(len(pal),-1,dtype=np.int64);remap[rows]=np.arange(len(rows))
+    domain=np.asarray(sorted(closure),dtype=np.int64)
+    projected=dict(a,palette_node_ids=pal[keep].copy(),inverse_bind=a["inverse_bind"][keep].copy(),
+        columns=remap[cols])
+    record=dict(policy="REVIEWED_RIGID_PALETTE_SUBDOMAIN_V8",excluded_palette_node_ids=sorted(excluded),
+        retained_palette_node_ids=pal[keep].tolist(),retained_palette_source_rows=rows.tolist(),
+        similarity_ancestor_nodes=domain.tolist(),evidence_sha256=review["evidence_sha256"],
+        full_source_forest_retained=True,external_review_required=True)
+    return projected,domain,record
+
+
+def normalize_native_reference_gauge_v8(raw_candidate, *, rigid_palette_review=None):
     """One immutable derived candidate; HOLD if a common rigid gauge cannot exist."""
     a,i=_valid(raw_candidate)
     _need("reference_coordinate_gauge" not in i,"ALREADY_NORMALIZED")
+    original=a; domain=None; scope=None
+    if rigid_palette_review is not None:
+        a,domain,scope=_review_rigid_palette_v8(a,rigid_palette_review)
     x=a["bind_vertices"];w=a["default_world_raw"];l=a["source_local"]
     ib=a["inverse_bind"];pal=a["palette_node_ids"];par=a["parent_ids"]
-    s=_scale(w);_scale(l);b=np.linalg.inv(ib);bs=_scale(b)
+    if domain is None:
+        s=_scale(w);_scale(l)
+    else:
+        # All source rows are still present. Outside the retained causal domain,
+        # leave the node-local unit basis unchanged; no rigid claim is made.
+        for m in (w,l):
+            _need(m.shape==(len(par),4,4) and np.isfinite(m).all()
+                and np.allclose(m[:,3],[0,0,0,1],atol=1e-10,rtol=0)
+                and np.all(np.linalg.det(m[:,:3,:3])!=0),"SCOPED_FOREST_AFFINE_HOLD")
+        s=np.ones(len(w),dtype=np.float64);s[domain]=_scale(w[domain]);_scale(l[domain])
+    b=np.linalg.inv(ib);bs=_scale(b)
     ratios=s[pal]/bs;c=float(np.median(ratios))
     _need(np.isfinite(c) and c>1e-12 and np.max(abs(ratios/c-1))<=3e-6,
           "INCOMPATIBLE_BIND_POSE_SCALE_HOLD")
@@ -90,7 +142,10 @@ def normalize_native_reference_gauge_v8(raw_candidate):
     _need(err<=2e-6,"INDEXED_LBS_CAST_HOLD")
     out={k:v.copy() for k,v in a.items()}
     for k in ("bind_vertices","source_local","default_world_raw","inverse_bind"):
-        out["original_"+k]=a[k].copy()
+        out["original_"+k]=original[k].copy()
+    if scope is not None:
+        for k in ("palette_node_ids","columns"):
+            out["original_"+k]=original[k].copy()
     out.update(bind_vertices=xn,source_local=ln,default_world_raw=wn,inverse_bind=inn,
         gauge_node_unit_scales=s,gauge_bind_input_scale=np.asarray([c],np.float64))
     # Earlier primitive/common mappings remain explicitly in ORIGINAL input
@@ -103,6 +158,8 @@ def normalize_native_reference_gauge_v8(raw_candidate):
         posed_frame_max_orthogonality_error=posed_error,bind_frame_max_orthogonality_error=bind_error,
         max_action_abs_error=action_error,max_bind_fp32_cast_abs_error=cast,max_default_lbs_l2=err,
         constant_over_all_source_states=True,independent_reference_review_required=True)
+    if scope is not None:
+        identity["reference_coordinate_gauge"]["rigid_palette_review"]=scope
     identity["arrays"]={k:array_digest_v1(v) for k,v in out.items()}
     return dict(raw_candidate,identity=identity,arrays=out,candidate_sha256=digest_json(identity),
         default_pose_independently_replayed=False,teacher_admission=False)

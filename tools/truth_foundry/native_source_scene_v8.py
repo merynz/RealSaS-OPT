@@ -259,7 +259,8 @@ def _zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,enabled):
 def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha256,
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
         max_vertices=262144,max_faces=524288,bind_world_review=None,
-        actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False):
+        actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False,
+        rigid_palette_review=None):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -292,6 +293,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
         _need(type(allow_zero_default_morphs) is bool and type(normalize_reference_gauge) is bool,"SOURCE_PROFILE_DOMAIN")
+        _need(rigid_palette_review is None or normalize_reference_gauge,"PALETTE_REVIEW_REQUIRES_GAUGE")
         mesh_nodes,scope_record=_review_actor_mesh_scope_v8(d,mesh_nodes,parents,actor_scope_review)
         palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
             bind_world_review=bind_world_review)
@@ -406,7 +408,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             teacher_admission=False,unsupported_vertices=int((~support).sum()))
         if normalize_reference_gauge:
             from .native_source_gauge_v8 import normalize_native_reference_gauge_v8
-            result=normalize_native_reference_gauge_v8(result)
+            result=normalize_native_reference_gauge_v8(result,rigid_palette_review=rigid_palette_review)
         return result
 
 

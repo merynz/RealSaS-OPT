@@ -445,6 +445,8 @@ def test_native_reference_structural_source_bootstrap_uses_same_teacher_and_geom
         inverse_bind=np.linalg.inv(world[pal]),support=np.ones(3,bool),
         indptr=np.arange(4,dtype=np.int64),columns=np.full(3,18,np.int64),weights=np.ones(3,np.float64))
     ident=dict(schema="BUSTED.NativeSourceSceneCandidate.v8",source_asset_sha256="a"*64,
+        dependencies={},manifest_sha256="d"*64,actor_key="fixture",family_key="fixture-family",
+        split="TRAIN",rights_review_sha256="e"*64,
         arrays={k:array_digest_v1(v) for k,v in arrays.items()})
     raw=dict(identity=ident,arrays=arrays,candidate_sha256=digest_json(ident),teacher_admission=False)
     role=dict(role_nodes=nodes,role_evidence=["synthetic fixture"]*19,
@@ -467,6 +469,30 @@ def test_native_reference_structural_source_bootstrap_uses_same_teacher_and_geom
     assert s.pointer_a[s.kind_ids==int(K.JOINT)].tolist()==parents.tolist()
     assert out["reference_world_node_ids"]==nodes and not out["teacher_admission"]
     assert out["identity"]["native_reference_selection"]["reference_program_sha256"]==out["canonical"].reference_program_sha256
+    from tools.truth_foundry.native_factory_actor_v1 import prepare_factory_actor_from_structural_source_v8
+    args=dict(raw_candidate=raw,bootstrap=out,axis_config=kw["axis_config"],role_review=role)
+    with pytest.raises(ValueError,match="EXTERNAL_F00_REVIEW_REQUIRED"):
+        prepare_factory_actor_from_structural_source_v8(**args,source_review_registry={})
+    # This synthetic fixture authority must never be used for real actors.
+    row={k:ident[k] for k in ("source_asset_sha256","dependencies","manifest_sha256","actor_key",
+        "family_key","split","rights_review_sha256")}
+    row.update(source_rights_independently_verified=True,noai_exclusion_independently_verified=True,
+        family_split_independently_reviewed=True)
+    candidate=prepare_factory_actor_from_structural_source_v8(**args,source_review_registry={"fixture":row})
+    assert candidate["identity"]["raw_source_candidate_sha256"]==raw["candidate_sha256"]
+    assert candidate["identity"]["raw_teacher_candidate_sha256"]==out["teacher_candidate"]["candidate_sha256"]
+    assert candidate["identity"]["canonical_axis_sequence_sha256"]==t.axis_teacher_sequence_sha256
+    assert candidate["identity"]["canonical_axis_fields"]["source_mechanics_scope"]=="STRUCTURAL_JOINT_FRAME_ONLY_V8"
+    assert candidate["semantic_receipt_candidate_fields"] is None
+    assert candidate["auxiliary_receipt_candidate_fields"] is None
+    assert not candidate["teacher_admission"]
+    with pytest.raises(ValueError,match="BOOTSTRAP_DRIFT"):
+        prepare_factory_actor_from_structural_source_v8(**dict(args,bootstrap=dict(out,candidate_sha256="0"*64)),
+            source_review_registry={"fixture":row})
+    with pytest.raises(ValueError,match="EVALUATOR_DRIFT"):
+        prepare_factory_actor_from_structural_source_v8(**dict(args,bootstrap=dict(out,
+            independent_reference_xyz=out["independent_reference_xyz"]+.01)),
+            source_review_registry={"fixture":row})
     bad=dict(role);bad.pop("native_reference_selection")
     with pytest.raises(ValueError,match="NATIVE_SELECTION_REQUIRED"):
         prepare_factory_structural_source_teacher_v8(**dict(kw,role_review=bad))

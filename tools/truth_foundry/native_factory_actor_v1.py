@@ -702,3 +702,81 @@ def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,s
         raw_family_registry_scope_sha256=review["reviewed_scope_sha256"])
     candidate["candidate_sha256"]=digest_json(candidate["identity"])
     return candidate
+
+
+@torch.no_grad()
+def prepare_factory_actor_from_structural_source_v8(*,raw_candidate,bootstrap,
+        axis_config,role_review,source_review_registry,evaluation_only=False):
+    """Finish a native reconstruction candidate through the existing raw actor owner.
+
+    Accept a completed F07/F11 bootstrap, not a caller-authored replacement
+    sequence, skin, graph or control review. Source rights/split authority
+    remains mandatory and is verified by prepare_factory_actor_from_raw_source_v8.
+    The result is still a candidate; it does not qualify the objective or write
+    any registry row. Optional reviewed semantics/controls require their
+    existing separate preparation paths.
+    """
+    from models.rss_vnext.native_canonical_axis_v1 import (
+        NativeCanonicalAXISPayloadV1,STRUCTURAL_MECHANICS_SCOPE)
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V8
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    from .native_reference_render_plan_v1 import array_digest_v1
+    import numpy as np
+    b=bootstrap["identity"];s=bootstrap["structural_axis"];i=s["identity"]
+    t=bootstrap["teacher_candidate"];scene=bootstrap["scene_binding"]
+    seq=s["sequence"];axis=s["canonical_axis"];g=bootstrap["canonical"]
+    w=t["teacher"].source_face_witness;skin=t["teacher"].native_skin
+    if (b.get("schema")!="BUSTED.NativeStructuralSourceTeacherCandidate.v8"
+            or i.get("schema")!="BUSTED.NativeStructuralAXISCandidate.v8"
+            or bootstrap.get("teacher_admission") is not False
+            or s.get("teacher_admission") is not False
+            or bootstrap.get("candidate_sha256")!=digest_json(b)
+            or s.get("candidate_sha256")!=digest_json(i)
+            or b.get("raw_source_candidate_sha256")!=raw_candidate["candidate_sha256"]
+            or b.get("raw_teacher_candidate_sha256")!=t["candidate_sha256"]
+            or b.get("structural_axis_candidate_sha256")!=s["candidate_sha256"]
+            or b.get("independent_evaluator_sha256")!=scene["evaluator_sha256"]
+            or not isinstance(axis,NativeCanonicalAXISPayloadV1)
+            or axis.source_mechanics_scope!=STRUCTURAL_MECHANICS_SCOPE
+            or i.get("source_mechanics_scope")!=STRUCTURAL_MECHANICS_SCOPE
+            or i.get("axis_config_sha256")!=digest_json(axis_config.to_dict())
+            or i.get("axis_sequence_sha256")!=axis_teacher_sequence_sha256_v6(seq)
+            or i.get("axis_sequence_sha256")!=t["teacher"].axis_teacher_sequence_sha256
+            or i.get("source_witness_sha256")!=w.receipt_sha256()
+            or i.get("native_skin_sha256")!=tensor_sha256_v1(skin)
+            or i.get("reference_program_sha256")!=g.reference_program_sha256
+            or i.get("reference_world_sha256")!=tensor_sha256_v1(g.posed_global)
+            or i.get("inverse_bind_sha256")!=tensor_sha256_v1(g.inverse_bind)
+            or i.get("adapter_sha256")!=axis.adapter.sha256()
+            or bootstrap["reference_world_node_ids"]!=i.get("axis_nodes")):
+        raise ValueError("FACTORY_STRUCTURAL_SOURCE_BOOTSTRAP_DRIFT")
+    axis._validate_scope(seq)
+    if (b.get("independent_source_replay")!={
+            "default_world_sha256":scene["independent_default_world_sha256"],
+            "default_xyz_sha256":scene["default_xyz_sha256"],
+            "inverse_bind_axis_sha256":array_digest_v1(t["inverse_bind_axis"])}
+            or not np.array_equal(bootstrap["independent_reference_world"].cpu().numpy(),
+                scene["scene"]["independent_default_world"][i["axis_nodes"]])
+            or not np.array_equal(bootstrap["independent_reference_xyz"].cpu().numpy(),
+                scene["independent_default_xyz"])):
+        raise ValueError("FACTORY_STRUCTURAL_SOURCE_EVALUATOR_DRIFT")
+    # Empty collections describe the projection, not a review of absence.
+    mechanics=dict(role_nodes=i["axis_role_nodes"],reviewed_chains=[],
+        auxiliary_review=[],vertex_labels=None,vertex_mask=None,
+        auxiliary_receipt_key=None,taxonomy_labels=LABELS_V8)
+    out=prepare_factory_actor_from_raw_source_v8(raw_candidate=raw_candidate,
+        teacher_candidate=t,scene_binding=scene,sequence=seq,axis_config=axis_config,
+        role_review=role_review,mechanical_review=mechanics,
+        independent_reference_world=bootstrap["independent_reference_world"],
+        independent_reference_xyz=bootstrap["independent_reference_xyz"],
+        reference_world_node_ids=bootstrap["reference_world_node_ids"],canonical_axis=axis,
+        source_review_registry=source_review_registry,evaluation_only=evaluation_only)
+    ident=out["identity"]
+    if (ident.get("native_reference_selection")!=b["native_reference_selection"]
+            or ident["reference_program_sha256"]!=g.reference_program_sha256
+            or ident["canonical_axis_sequence_sha256"]!=i["axis_sequence_sha256"]
+            or ident["canonical_geometry_fields"]!=g.receipt_fields(w,skin,
+                manifest=ident["dataset_manifest_sha256"],source_key=t["teacher"].source_qualification_key)
+            or ident["canonical_axis_fields"].get("source_mechanics_scope")!=STRUCTURAL_MECHANICS_SCOPE):
+        raise ValueError("FACTORY_STRUCTURAL_SOURCE_ACTOR_DRIFT")
+    return out

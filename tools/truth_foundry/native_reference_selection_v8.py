@@ -71,3 +71,58 @@ def require_native_reference_selection_v8(fields, *, manifest, registry):
     if registry.get(key) != expected:
         raise ValueError("FACTORY_NATIVE_REFERENCE_SELECTION_NOT_ADMITTED")
     return _digest(expected)
+
+
+def derive_native_bind_reference_candidate_v8(source_local, parent_ids, palette_node_ids,
+        inverse_bind, bind_input_to_world, *, alignment_evidence_sha256):
+    """Recover a bind-state scene candidate, not an authored default or admission.
+
+    C is an independently reviewable positive proper similarity from the common
+    bind-input domain to scene world. For each palette node j set W_j=C I_j^-1;
+    recover L_j from its actual parent. Nonpalette locals stay byte-identical
+    in the FP64 input domain. No pose-specific polar projection or reparenting.
+    Even exact palette replay does not prove source engine/constraint legality.
+    """
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    l=np.asarray(source_local,dtype=np.float64)
+    par=np.asarray(parent_ids); pal=np.asarray(palette_node_ids)
+    ib=np.asarray(inverse_bind,dtype=np.float64); c=np.asarray(bind_input_to_world,dtype=np.float64)
+    project_native_palette_graph_v8(par,pal)
+    def affine(a,shape):
+        return (a.shape==shape and np.isfinite(a).all()
+                and np.array_equal(a[...,3,:],np.broadcast_to([0.,0.,0.,1.],a.shape[:-2]+(4,)))
+                and np.all(np.linalg.det(a[...,:3,:3])>0)
+                and np.all(np.linalg.cond(a[...,:3,:3])<=1e6))
+    if (not _pin(alignment_evidence_sha256) or not affine(l,(len(par),4,4))
+            or not affine(ib,(len(pal),4,4)) or not affine(c,(4,4))):
+        raise ValueError("FACTORY_BIND_REFERENCE_INPUT_HOLD")
+    s=float(np.cbrt(np.linalg.det(c[:3,:3]))); r=c[:3,:3]/s
+    if s<=1e-12 or np.max(abs(r.T@r-np.eye(3)))>3e-6:
+        raise ValueError("FACTORY_BIND_REFERENCE_ALIGNMENT_HOLD")
+    target=c@np.linalg.inv(ib)
+    by_node={int(node):i for i,node in enumerate(pal)}
+    children=[[] for _ in par]; order=[]
+    for node,p in enumerate(par):
+        if p==-1:order.append(node)
+        else:children[int(p)].append(node)
+    for node in order:order.extend(children[node])
+    local=l.copy(); world=np.empty_like(l)
+    for node in order:
+        pw=np.eye(4) if par[node]==-1 else world[par[node]]
+        if node in by_node:local[node]=np.linalg.solve(pw,target[by_node[node]])
+        world[node]=pw@local[node]
+    actions=world[pal]@ib
+    if (not np.isfinite(world).all() or not np.allclose(world[pal],target,atol=1e-9,rtol=1e-10)
+            or not np.allclose(actions,c,atol=1e-9,rtol=1e-10)):
+        raise ValueError("FACTORY_BIND_REFERENCE_REPLAY_HOLD")
+    # A matrix may be exactly replayable but not glTF TRS/rigid admissible.
+    q=local[pal,:3,:3]; q=q/np.linalg.norm(q,axis=1)[:,None,:]
+    e=np.max(abs(q.transpose(0,2,1)@q-np.eye(3)),axis=(1,2))
+    report=dict(schema="BUSTED.NativeBindReferenceCandidateDiagnostic.v8",
+        source_alignment_evidence_sha256=alignment_evidence_sha256,common_scale=s,
+        palette_world_max_abs=float(np.max(abs(world[pal]-target))),
+        skin_action_max_abs=float(np.max(abs(actions-c))),
+        local_trs_gram_max_abs=float(e.max()),local_trs_outside_1e5=int((e>1e-5).sum()),
+        independent_engine_replay=False,source_constraint_transport_qualified=False,
+        full_neutral_eligibility=False,teacher_admission=False)
+    return dict(local=local,world=world,actions=actions,report=report,teacher_admission=False)

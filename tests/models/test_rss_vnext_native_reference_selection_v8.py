@@ -55,3 +55,26 @@ def test_external_review_required_and_state_drift_rejected():
 def test_nonaffine_rejected():
     s,p,w,b=fixture();w[0,3,3]=2
     with pytest.raises(ValueError,match="MATRIX_DOMAIN"):native_reference_selection_fields_v8(s,p,w,b)
+
+def test_bind_state_candidate_keeps_native_forest_and_distinguishes_authority():
+    from tools.truth_foundry.native_reference_selection_v8 import derive_native_bind_reference_candidate_v8 as recover
+    l=np.repeat(np.eye(4)[None],4,axis=0);l[2,1,3]=.5;l[3,0,3]=1.
+    p=np.array([-1,0,1,2]);j=np.array([3,1]);b=np.repeat(np.eye(4)[None],2,axis=0);b[0,2,3]=-3;b[1,1,3]=-2
+    c=np.diag([.2,.2,.2,1.]);before=l.copy();o=recover(l,p,j,b,c,alignment_evidence_sha256='a'*64)
+    np.testing.assert_array_equal(l,before);np.testing.assert_array_equal(o['local'][[0,2]],l[[0,2]])
+    np.testing.assert_allclose(o['world'][j]@b,np.broadcast_to(c,(2,4,4)),atol=1e-12)
+    assert not o['teacher_admission'] and not o['report']['independent_engine_replay']
+    for n in range(1,4):np.testing.assert_allclose(o['world'][p[n]]@o['local'][n],o['world'][n],atol=1e-12)
+    with pytest.raises(ValueError,match='ALIGNMENT_HOLD'):recover(l,p,j,b,np.diag([.2,.3,.2,1]),alignment_evidence_sha256='a'*64)
+    with pytest.raises(ValueError,match='CYCLE'):recover(l,np.array([-1,2,1,2]),j,b,c,alignment_evidence_sha256='a'*64)
+    with pytest.raises(ValueError,match='INPUT_HOLD'):recover(l,p,j,b,c,alignment_evidence_sha256='not a pin')
+
+
+def test_bind_state_candidate_never_erases_affine_local_residual():
+    from tools.truth_foundry.native_reference_selection_v8 import derive_native_bind_reference_candidate_v8 as recover
+    l=np.repeat(np.eye(4)[None],2,axis=0);p=np.array([-1,0]);j=np.array([1])
+    b=np.eye(4)[None];b[0,0,1]=.01
+    o=recover(l,p,j,b,np.eye(4),alignment_evidence_sha256='a'*64)
+    assert o['report']['local_trs_outside_1e5']==1
+    np.testing.assert_allclose(o['world'][j]@b,np.eye(4)[None],atol=1e-12)
+    assert not o['report']['full_neutral_eligibility']

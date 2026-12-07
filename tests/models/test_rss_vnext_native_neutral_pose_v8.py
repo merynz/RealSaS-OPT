@@ -64,3 +64,25 @@ def test_native_neutral_posture_screen_separates_failure_unknown_and_candidate()
     assert evaluate_native_neutral_posture_v8(row,limits)["status"]=="POSTURE_UNKNOWN"
     row["chord_angle_to_source_up_deg"]["torso"]=107.
     assert evaluate_native_neutral_posture_v8(row,limits)["status"]=="POSTURE_HOLD"
+
+def test_alpha_visibility_unknown_and_same_region_opportunity():
+    from tools.truth_foundry.native_neutral_pose_v8 import measure_neutral_alpha_region_support_v8 as m
+    b=dict(height=1,width=5,indptr=np.array([0,2,4,6,8,8]),face_ids=np.array([0,1,0,1,1,1,0,1]),depth=np.array([1,2,1,2,1,2,1,1.]),depth_tie=np.zeros((1,5),bool),parallel_uncertain=np.array([[False,False,False,False,True]]))
+    a=np.array([.5,1,1,1,.5,.5,.1,.9]);k=np.ones(8,bool);k[2]=False
+    args=dict(standalone_alpha=a,hit_alpha_known=k,pixel_valid=np.ones((1,5),bool),
+              region_masks={'target':np.array([False,True]),'all':np.array([True,True]),'empty':np.array([False,False])})
+    r=m(b,**args);t=r['regions']['target']
+    assert t['known_opportunity_alpha']==pytest.approx(1.75)
+    assert t['known_visible_alpha']==pytest.approx(1.25)
+    assert t['conditional_visible_fraction']==pytest.approx(1.25/1.75)
+    assert t['unknown_possible_pixels']==3
+    assert t['conservative_visible_fraction_bounds']==pytest.approx([1.25/4.75,4.25/4.75])
+    assert r['regions']['all']['conditional_visible_fraction']==1
+    assert r['regions']['empty']['conservative_visible_fraction_bounds'] is None
+    assert not r['source_transmittance_qualified'] and not r['teacher_admission']
+    u=m(b,**dict(args,pixel_valid=np.zeros((1,5),bool)))['regions']['target']
+    assert u['conditional_visible_fraction'] is None and u['conservative_visible_fraction_bounds']==[0,1]
+    b['depth'][0]=3
+    with pytest.raises(ValueError,match='DEPTH_ORDER'):m(b,**args)
+    b['depth'][0]=1;a[0]=2
+    with pytest.raises(ValueError,match='DOMAIN'):m(b,**args)

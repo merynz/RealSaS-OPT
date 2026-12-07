@@ -187,3 +187,24 @@ def test_compact_membership_review_pins_unknown_and_level_evidence_to_f05():
         compile_native_membership_ranges_v8(**dict(args,ordered_faces_sha256="0"*64))
     with pytest.raises(ValueError,match="MEMBERSHIP_REVIEW_DRIFT"):
         build_reference_render_plan_v1(**dict(kw,membership_bounds=[[2,2]]*3))
+
+def test_neutral_slr_visibility_uses_verified_native_membership_and_same_target():
+    from tools.truth_foundry.native_neutral_pose_v8 import measure_neutral_slr_visibility_v8
+    from tools.truth_foundry.native_reference_ray_bank_v8 import measure_rectangular_ray_bank_v8
+    kw=fixture();kw.pop("max_level");kw["membership_bounds"]=[[2,2],[0,0],[1,2]]
+    x=np.array([[-.2,-.2,0],[.2,-.2,0],[0,.2,0]])
+    kw["arrays"]["reference_vertices_source_world"]=np.concatenate([x,x+[0,0,2],x-[0,0,1]])
+    plan=build_reference_render_plan_v1(**kw);a=kw["arrays"]
+    bank=measure_rectangular_ray_bank_v8(a["reference_vertices_source_world"],a["faces"],
+        np.arange(3),plan["base"]["cameras"][0],height=512,width=288,
+        max_pairs=1000000,max_hits=1000000,tie_epsilon=1e-9)
+    ids=bank["face_ids"];alpha=np.ones(len(ids))
+    out=measure_neutral_slr_visibility_v8(plan=plan,arrays=a,view_index=0,bank=bank,
+        standalone_alpha=alpha,hit_alpha_known=np.ones(len(ids),bool),pixel_valid=np.ones((512,288),bool),
+        region_masks={"target":np.array([True,False,False]),"removed":np.array([False,True,False])})
+    d=out["comparisons"][0]
+    assert d["full_same_target"]["regions"]["target"]["conditional_visible_fraction"]==0
+    assert d["retained"]["regions"]["target"]["conditional_visible_fraction"]==1
+    assert d["retained"]["regions"]["removed"]["conditional_visible_fraction"] is None
+    assert out["comparisons"][1]["status"]=="WITHHELD_NATIVE_FACE_LEVEL"
+    assert not out["teacher_admission"] and not out["independent_removal_render_measured"]

@@ -144,3 +144,125 @@ def evaluate_native_neutral_posture_v8(measurement, limits):
             "POSTURE_UNKNOWN" if any(x["status"]=="UNKNOWN" for x in rows.values()) else
             "POSTURE_CANDIDATE_PASS")
     return dict(status=status,checks=rows,full_neutral_eligibility=False,teacher_admission=False)
+
+def measure_neutral_alpha_region_support_v8(bank, *, standalone_alpha, hit_alpha_known,
+        pixel_valid, region_masks):
+    """Conditional alpha contribution on F06's ordered, original native hit rows.
+
+    Input alpha must be effective standalone centre-ray opacity, including
+    culling/MASK policy. Source texture alpha alone is not renderer authority.
+    Only complete valid rays enter the measured ratio. Ambiguous/unknown rays
+    are retained in conservative opportunity bounds, never treated as occluded.
+    Overlapping regions are permitted and are NOT summed across regions.
+    """
+    h,w=bank['height'],bank['width'];ip=np.asarray(bank['indptr']);ids=np.asarray(bank['face_ids'])
+    z=np.asarray(bank['depth']);tie=np.asarray(bank['depth_tie']);parallel=np.asarray(bank['parallel_uncertain'])
+    a=np.asarray(standalone_alpha,dtype=np.float64);known=np.asarray(hit_alpha_known);valid=np.asarray(pixel_valid)
+    if (type(h) is not int or type(w) is not int or min(h,w)<1 or h*w>2048**2
+            or ip.shape!=(h*w+1,) or ip.dtype.kind not in 'iu' or ip[0]!=0 or ip[-1]!=len(ids)
+            or np.any(ip[1:]<ip[:-1]) or ids.ndim!=1 or ids.dtype.kind not in 'iu' or np.any(ids<0)
+            or z.shape!=ids.shape or not np.isfinite(z).all() or a.shape!=ids.shape
+            or known.shape!=ids.shape or known.dtype!=np.bool_
+            or not np.isfinite(a[known]).all() or np.any((a[known]<0)|(a[known]>1))
+            or any(x.shape!=(h,w) or x.dtype!=np.bool_ for x in (tie,parallel,valid))
+            or not isinstance(region_masks,dict) or not region_masks):
+        raise ValueError('FACTORY_NEUTRAL_ALPHA_DOMAIN')
+    counts=np.diff(ip.astype(np.int64));rows=np.repeat(np.arange(h*w),counts)
+    if np.any((rows[1:]==rows[:-1])&(z[1:]<z[:-1])):
+        raise ValueError('FACTORY_NEUTRAL_ALPHA_DEPTH_ORDER')
+    # Exact ties cannot be made valid by a caller clearing a flag. Near ties
+    # are the responsibility of the pinned F06 tie epsilon and replay court.
+    exact_tie=np.zeros(h*w,bool)
+    exact_tie[rows[1:][(rows[1:]==rows[:-1])&(z[1:]==z[:-1])]]=True
+    bad=np.bincount(rows,weights=~known,minlength=h*w)>0
+    clear=valid.ravel()&~tie.ravel()&~parallel.ravel()&~exact_tie&~bad
+    t=np.ones(h*w);contribution=np.zeros(len(ids));active=np.flatnonzero(clear&(counts>0));k=0
+    while len(active):
+        j=ip[active].astype(np.int64)+k
+        contribution[j]=t[active]*a[j];t[active]*=1-a[j]
+        k+=1;active=active[counts[active]>k]
+    result={};face_count=None
+    for name,mask in region_masks.items():
+        mask=np.asarray(mask)
+        if (type(name) is not str or not name or mask.ndim!=1 or mask.dtype!=np.bool_
+                or np.any(ids>=len(mask)) or (face_count is not None and len(mask)!=face_count)):
+            raise ValueError('FACTORY_NEUTRAL_ALPHA_REGION_DOMAIN')
+        face_count=len(mask);member=mask[ids];member_rows=rows[member]
+        opportunity_pixels=np.zeros(h*w,bool);opportunity_pixels[member_rows]=True
+        good=member&clear[rows];isolated=np.ones(h*w)
+        np.multiply.at(isolated,rows[good],1-a[good])
+        opportunity=float(np.sum(1-isolated));visible=float(np.sum(contribution[good]))
+        unknown=int(np.count_nonzero(~clear&(opportunity_pixels|(parallel.ravel()&bool(mask.any())))))
+        denom=opportunity+unknown
+        ratio=visible/opportunity if opportunity>0 else None
+        bounds=None if denom==0 else [visible/denom,(visible+unknown)/denom]
+        result[name]=dict(known_opportunity_alpha=opportunity,known_visible_alpha=visible,
+            conditional_visible_fraction=ratio,unknown_possible_pixels=unknown,
+            conservative_visible_fraction_bounds=bounds,region_face_count=int(mask.sum()))
+    return dict(schema='BUSTED.NeutralAlphaRegionSupport.v8',regions=result,
+        complete_ray_pixels=int(np.count_nonzero(clear)),total_pixels=h*w,
+        source_transmittance_qualified=False,physical_surface_visibility_measured=False,
+        full_neutral_eligibility=False,teacher_admission=False)
+
+
+def measure_neutral_slr_visibility_v8(*,plan,arrays,view_index,bank,standalone_alpha,
+        hit_alpha_known,pixel_valid,region_masks):
+    """Same-pose, same-camera candidate interventions from F04/F05 membership.
+
+    Replay full native ray addresses and only use valid selected-face jobs.
+    Compare the SAME retained target region on common valid rays, not a
+    differently sized full-role denominator. Carry original ray uncertainty
+    across removal, including unknown alpha and exact ties. This is a
+    fixed-opacity centre-ray counterfactual, not an independently rendered
+    removal, material parity, anatomical existence or qualification claim.
+    """
+    from .native_reference_render_plan_v1 import verify_reference_render_plan_v1,array_digest_v1
+    from .native_reference_ray_bank_v8 import replay_ray_bank_v8
+    verify_reference_render_plan_v1(plan,arrays)
+    base=plan["base"];jobs=plan["jobs"];faces=np.asarray(arrays["faces"]);n=len(faces)
+    if (type(view_index) is not int or not 0<=view_index<len(base["cameras"])
+            or (bank["height"],bank["width"])!=(base["height"],base["width"])
+            or jobs[0]["status"]!="RENDER_CANDIDATE"
+            or jobs[0]["selected_faces"]!=list(range(n))
+            or not isinstance(region_masks,dict) or not region_masks
+            or any(np.asarray(m).shape!=(n,) or np.asarray(m).dtype!=np.bool_ for m in region_masks.values())):
+        raise ValueError("FACTORY_NEUTRAL_SLR_DOMAIN")
+    h,w=bank["height"],bank["width"]
+    args=dict(standalone_alpha=standalone_alpha,hit_alpha_known=hit_alpha_known,pixel_valid=pixel_valid)
+    full=measure_neutral_alpha_region_support_v8(bank,region_masks=region_masks,**args)
+    replay_error=replay_ray_bank_v8(bank,arrays["reference_vertices_source_world"],faces,base["cameras"][view_index])
+    ip=np.asarray(bank["indptr"]);ids=np.asarray(bank["face_ids"]);z=np.asarray(bank["depth"])
+    rows=np.repeat(np.arange(h*w),np.diff(ip.astype(np.int64)))
+    known=np.asarray(hit_alpha_known);alpha=np.asarray(standalone_alpha)
+    bad=np.bincount(rows,weights=~known,minlength=h*w)>0
+    bad[rows[1:][(rows[1:]==rows[:-1])&(z[1:]==z[:-1])]]=True
+    common_valid=np.asarray(pixel_valid)&~bad.reshape(h,w)
+    comparisons=[]
+    for job in jobs[1:]:
+        if job["status"]!="RENDER_CANDIDATE":
+            comparisons.append(dict(level=job["level"],status="WITHHELD_NATIVE_FACE_LEVEL"))
+            continue
+        keep=np.zeros(n,bool);keep[job["selected_faces"]]=True
+        m=keep[ids];target={k:np.asarray(v)&keep for k,v in region_masks.items()}
+        reduced=dict(bank,indptr=np.r_[0,np.cumsum(np.bincount(rows[m],minlength=h*w))],
+                     face_ids=ids[m],depth=z[m],barycentric=np.asarray(bank["barycentric"])[m])
+        before=measure_neutral_alpha_region_support_v8(bank,standalone_alpha=alpha,
+            hit_alpha_known=known,pixel_valid=common_valid,region_masks=target)
+        after=measure_neutral_alpha_region_support_v8(reduced,standalone_alpha=alpha[m],
+            hit_alpha_known=known[m],pixel_valid=common_valid,region_masks=target)
+        for k in target:
+            a,b=before["regions"][k],after["regions"][k]
+            if (not np.isclose(a["known_opportunity_alpha"],b["known_opportunity_alpha"],atol=1e-8,rtol=1e-10)
+                    or b["known_visible_alpha"]+1e-8<a["known_visible_alpha"]):
+                raise ValueError("FACTORY_NEUTRAL_SLR_COUNTERFACTUAL_DRIFT")
+        comparisons.append(dict(level=job["level"],status="COUNTERFACTUAL_CANDIDATE",
+            selected_faces_sha256=job["selected_faces_sha256"],full_same_target=before,retained=after))
+    return dict(schema="BUSTED.NeutralSLRVisibility.v8",render_plan_sha256=plan["base_sha256"],
+        view_index=view_index,view=base["cameras"][view_index]["view"],full=full,comparisons=comparisons,
+        ray_arrays_sha256={k:array_digest_v1(bank[k]) for k in
+            ("indptr","face_ids","barycentric","depth","depth_tie","parallel_uncertain")},
+        standalone_alpha_sha256=array_digest_v1(alpha),hit_alpha_known_sha256=array_digest_v1(known),
+        pixel_valid_sha256=array_digest_v1(pixel_valid),
+        region_masks_sha256={k:array_digest_v1(v) for k,v in region_masks.items()},
+        max_ray_replay_abs=replay_error,independent_removal_render_measured=False,
+        source_transmittance_qualified=False,full_neutral_eligibility=False,teacher_admission=False)

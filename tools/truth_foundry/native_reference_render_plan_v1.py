@@ -68,12 +68,20 @@ def _cameras(cameras, resolution, *, views=VIEWS):
 
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
-        appearance_policy_sha256, renderer_sha256, native_reference_selection=None):
+        appearance_policy_sha256, renderer_sha256, native_reference_selection=None,
+        membership_review_candidate=None):
     x,f=_geometry(arrays)
     h,w=_cameras(cameras,resolution)
     if any(not _sha(s) for s in (source_asset_sha256,reference_program_sha256,
                                  appearance_policy_sha256,renderer_sha256)):
         raise ValueError("FACTORY_REFERENCE_RENDER_IDENTITY")
+    if membership_review_candidate is not None:
+        from models.rss_vnext.factory_reference_layer_bank_v1 import replay_native_membership_ranges_v8
+        review=replay_native_membership_ranges_v8(membership_review_candidate,
+            faces=f.tolist(),source_asset_sha256=source_asset_sha256)
+        if (max_level is not None or membership_bounds!=review["membership_bounds"]
+                or list(level_reviewed)!=review["level_reviewed"]):
+            raise ValueError("FACTORY_REFERENCE_MEMBERSHIP_REVIEW_DRIFT")
     if (type(membership_only) is not bool or (membership_only and membership_bounds is None)
             or (max_level is None) == (membership_bounds is None)):
         raise ValueError("FACTORY_REFERENCE_RENDER_MEMBERSHIP_POLICY")
@@ -98,6 +106,9 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
         from models.rss_vnext.reference_pose_policy_v8 import validate_native_reference_render_selection_v8
         base["native_reference_selection"]=validate_native_reference_render_selection_v8(
             native_reference_selection,asset=source_asset_sha256,program=reference_program_sha256)
+    if membership_review_candidate is not None:
+        base["membership_review_candidate"]=membership_review_candidate["identity"]
+        base["membership_review_candidate_sha256"]=membership_review_candidate["candidate_sha256"]
     base_sha=digest_json(base)
     jobs=[]
     for i,ids in enumerate(selected):
@@ -112,6 +123,14 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
 
 def verify_reference_render_plan_v1(plan, arrays):
     b=plan["base"]
+    membership_review_candidate=None
+    if "membership_review_candidate" in b:
+        from models.rss_vnext.factory_reference_layer_bank_v1 import compile_native_membership_ranges_v8
+        i=b["membership_review_candidate"]
+        membership_review_candidate=compile_native_membership_ranges_v8(
+            faces=arrays["faces"].tolist(),source_asset_sha256=b["source_asset_sha256"],
+            ordered_faces_sha256=i["ordered_faces_sha256"],membership_ranges=i["membership_ranges"],
+            level_review_sha256=i["level_review_sha256"])
     expected=build_reference_render_plan_v1(arrays=arrays,
         max_level=b.get("max_level"),membership_bounds=b.get("membership_bounds"),
         membership_only=b.get("membership_only",False),level_reviewed=b["level_reviewed"],
@@ -119,7 +138,8 @@ def verify_reference_render_plan_v1(plan, arrays):
         source_asset_sha256=b["source_asset_sha256"],
         reference_program_sha256=b["reference_program_sha256"],
         appearance_policy_sha256=b["appearance_policy_sha256"],renderer_sha256=b["renderer_sha256"],
-        native_reference_selection=b.get("native_reference_selection"))
+        native_reference_selection=b.get("native_reference_selection"),
+        membership_review_candidate=membership_review_candidate)
     if plan!=expected:
         raise ValueError("FACTORY_REFERENCE_RENDER_PLAN_DRIFT")
     return expected

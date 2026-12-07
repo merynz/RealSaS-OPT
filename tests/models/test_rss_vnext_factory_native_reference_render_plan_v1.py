@@ -157,3 +157,33 @@ def test_supplemental_views_preserve_production_abi_and_budget():
     bad=copy.deepcopy(s);bad["identity"]["cameras"][0]["origin"][0]+=1
     with pytest.raises(ValueError,match="PLAN_DRIFT"):
         verify_supplemental_render_plan_v8(bad,plan,arrays)
+
+
+def test_compact_membership_review_pins_unknown_and_level_evidence_to_f05():
+    from models.rss_vnext.factory_reference_layer_bank_v1 import (
+        compile_native_membership_ranges_v8,digest_json)
+    kw=fixture();kw.pop("max_level")
+    faces=kw["arrays"]["faces"].tolist()
+    args=dict(faces=faces,source_asset_sha256=kw["source_asset_sha256"],
+        ordered_faces_sha256=digest_json(faces),membership_ranges=[
+            [0,1,2,2,"e"*64],[1,2,0,1,"f"*64]],
+        level_review_sha256=["1"*64,"2"*64,"3"*64])
+    candidate=compile_native_membership_ranges_v8(**args)
+    assert candidate["membership_bounds"]==[[2,2],[0,1],[0,2]]
+    assert not candidate["teacher_admission"]
+    kw.update(membership_bounds=candidate["membership_bounds"],membership_only=True,
+        level_reviewed=candidate["level_reviewed"],membership_review_candidate=candidate)
+    plan=build_reference_render_plan_v1(**kw)
+    assert plan["base"]["selection"]["level_valid"]==[True,False,False]
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    bad=copy.deepcopy(plan)
+    bad["base"]["membership_review_candidate"]["membership_ranges"][0][-1]="4"*64
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    with pytest.raises(ValueError,match="RANGE_OVERLAP"):
+        compile_native_membership_ranges_v8(**dict(args,membership_ranges=[
+            [0,2,2,2,"e"*64],[1,3,0,0,"f"*64]]))
+    with pytest.raises(ValueError,match="SOURCE_DRIFT"):
+        compile_native_membership_ranges_v8(**dict(args,ordered_faces_sha256="0"*64))
+    with pytest.raises(ValueError,match="MEMBERSHIP_REVIEW_DRIFT"):
+        build_reference_render_plan_v1(**dict(kw,membership_bounds=[[2,2]]*3))

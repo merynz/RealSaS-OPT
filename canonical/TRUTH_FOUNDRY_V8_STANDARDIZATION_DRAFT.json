@@ -648,7 +648,8 @@
     "Resource qualification at target scale, measured learning and stage survival; no implicit architecture or source admission from fixture CI",
     "Do not rebuild immutable native source data solely for model schema migration; rederive affected stage receipts.",
     "V4 explicit source row transport diagnostic passes real Pieta default and partial pose imports; corner/UV and full-node world join remain unqualified. No complete corpus standardization claim.",
-    "Neutral-reference common quantitative acceptance limits and independently measured F05/F06 visibility, anatomical posture, mechanics and surface-quality evidence; do not turn diagnostic angles into fixed pose targets."
+    "Neutral-reference common quantitative acceptance limits and independently measured F05/F06 visibility, anatomical posture, mechanics and surface-quality evidence; do not turn diagnostic angles into fixed pose targets.",
+    "Production instruction v1 authorizes source preparation only; common numerical screen and camera framing still require real pilot/independent review, actual typed F16, and any derived reference kind ABI extension before training."
   ],
   "legacy_slr_roles": [
     "anatomy",
@@ -714,6 +715,15 @@
       "qualified_typed_binders_remain_normative": true,
       "producer": "tools/truth_foundry/review_v8_factory_coverage_v1.py:build_v8_actor_delivery_v1",
       "coordinator": "tools/truth_foundry/review_v8_factory_coverage_v1.py:build_v8_worker_report_from_deliveries_v1"
+    },
+    "production_instruction": {
+      "id": "BUSTED.V8FactoryProductionStandard.v1",
+      "path": "docs/rss_vnext/BUSTED_V8_FACTORY_PRODUCTION_STANDARD_20261207.md",
+      "status": "SOURCE_PREPARATION_AUTHORIZED_NOT_ADMISSION_OR_FREEZE",
+      "actor_specific_methods": true,
+      "source_truth_and_model_abi_invariant": true,
+      "initial_engineering_limits_not_learned_optimum": true,
+      "derived_reference_kinds_not_currently_admitted": true
     }
   },
   "supplemental_camera_policy": {

@@ -87,6 +87,11 @@ def _admit(model,teacher,sequence,manifest,registry):
     row=registry.get(teacher.source_qualification_key+":material_codec")
     if not isinstance(row,Mapping) or any(row.get(k)!=v for k,v in expected.items()):
         raise ValueError("MATERIAL_NATIVE_CODEC_NOT_ADMITTED")
+    from .native_canonical_axis_v1 import require_canonical_axis_mechanics_scope_v8
+    axis_row=registry.get(teacher.source_qualification_key+":native_canonical_axis",{})
+    if not isinstance(axis_row,Mapping):
+        raise ValueError("CANONICAL_AXIS_MECHANICS_SCOPE_DRIFT")
+    require_canonical_axis_mechanics_scope_v8(row,axis_row)
     if bool((sequence.skin_code_ids[
             sequence.kind_ids==int(RigTokenKindV6.SKIN_CODE)]!=0).any()):
         raise ValueError("MATERIAL_NATIVE_UNQUALIFIED_FSQ_SLOT")

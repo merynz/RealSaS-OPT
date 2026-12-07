@@ -110,7 +110,9 @@ def prepare_factory_structural_axis_candidate_v8(*, canonical, witness, native_s
     if state.section!=RigSectionV6.DONE:
         raise ValueError("FACTORY_AXIS_STRUCTURAL_GRAMMAR_HOLD")
     skeleton=AXISSequenceV6.from_events(events,device=torch.device("cpu"))
-    payload=NativeCanonicalAXISPayloadV1(adapter,torch.empty(0,3),torch.empty(0,3),torch.empty(0,4))
+    from models.rss_vnext.native_canonical_axis_v1 import STRUCTURAL_MECHANICS_SCOPE
+    payload=NativeCanonicalAXISPayloadV1(adapter,torch.empty(0,3),torch.empty(0,3),torch.empty(0,4),
+        source_mechanics_scope=STRUCTURAL_MECHANICS_SCOPE)
     sequence=payload._derive(skeleton,axis_config,joints,frames)
     sequence.validate(axis_config)
     identity=dict(schema="BUSTED.NativeStructuralAXISCandidate.v8",
@@ -125,6 +127,7 @@ def prepare_factory_structural_axis_candidate_v8(*, canonical, witness, native_s
         source_palette_sha256=array_digest_v1(np.asarray(palette_node_ids)),
         axis_nodes=nodes,axis_parents=parents,axis_role_nodes=list(axis_role_nodes),
         adapter_sha256=adapter.sha256(),axis_config_sha256=digest_json(axis_config.to_dict()),
+        source_mechanics_scope=STRUCTURAL_MECHANICS_SCOPE,
         tokens_per_joint=tokens_per_joint,
         axis_sequence_sha256=axis_teacher_sequence_sha256_v6(sequence),
         unknown_sections=["CONTROL","CHAIN","CONSTRAINT","ANCHOR","DOF","SKIN_CODE"],

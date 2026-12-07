@@ -105,6 +105,9 @@ def test_f11_structural_builder_uses_geometry_owner_and_unknown_sections():
     assert len(seq.skin_code_ids[seq.kind_ids==int(K.SKIN_CODE)])==4
     assert not bool(seq.dof_masks.any()) and not result["teacher_admission"]
     assert all(not x for x in result["supervision"].values())
+    from models.rss_vnext.native_canonical_axis_v1 import STRUCTURAL_MECHANICS_SCOPE
+    assert result["canonical_axis"].source_mechanics_scope==STRUCTURAL_MECHANICS_SCOPE
+    assert result["identity"]["source_mechanics_scope"]==STRUCTURAL_MECHANICS_SCOPE
     assert not any(bool((seq.kind_ids==int(k)).any()) for k in
         (K.CONTROL,K.CHAIN,K.CONSTRAINT,K.ANCHOR))
     _,joints,frames=g.evaluate(w,s)

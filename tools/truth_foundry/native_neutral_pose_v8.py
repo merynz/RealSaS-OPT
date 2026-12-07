@@ -112,3 +112,35 @@ def measure_neutral_surface_hit_support_v8(vertices, faces, selected_faces, pixe
     return dict(schema="BUSTED.NeutralSurfaceHitSupport.v8",view_count=len(owners),
         regions=result,physical_surface_visibility_measured=False,
         transmittance_measured=False,teacher_admission=False)
+
+def evaluate_native_neutral_posture_v8(measurement, limits):
+    """Numeric posture screen, never the image eligibility/admission authority.
+
+    A shared explicit policy must supply these limits in degrees. No per-actor
+    adaptation or built-in threshold. Known violation wins over unknown;
+    a pass only covers these measured chords, not limb opening/feet, actual
+    rendered visibility, mechanics, source rights or legal constraints.
+    """
+    keys = {"torso_max_deg", "elbow_max_deg", "knee_max_deg"}
+    if (not isinstance(measurement,dict) or measurement.get("schema")!=SCHEMA
+            or not isinstance(limits,dict) or set(limits)!=keys
+            or any(type(v) not in (int,float) or not np.isfinite(v) or not 0<=v<=180
+                   for v in limits.values())):
+        raise ValueError("FACTORY_NEUTRAL_POSTURE_POLICY_DOMAIN")
+    chord=measurement.get("chord_angle_to_source_up_deg")
+    bend=measurement.get("chord_bend_deg")
+    if not isinstance(chord,dict) or not isinstance(bend,dict):
+        raise ValueError("FACTORY_NEUTRAL_POSTURE_MEASUREMENT_DOMAIN")
+    checks=[("torso",chord.get("torso"),limits["torso_max_deg"])]
+    checks += [(k,bend.get(k),limits["elbow_max_deg"]) for k in ("elbow_l","elbow_r")]
+    checks += [(k,bend.get(k),limits["knee_max_deg"]) for k in ("knee_l","knee_r")]
+    rows={}
+    for name,value,limit in checks:
+        if value is not None and (type(value) not in (int,float) or not np.isfinite(value) or not 0<=value<=180):
+            raise ValueError("FACTORY_NEUTRAL_POSTURE_MEASUREMENT_DOMAIN")
+        rows[name]=dict(measured_deg=value,max_deg=limit,
+                        status="UNKNOWN" if value is None else ("PASS" if value<=limit else "HOLD"))
+    status=("POSTURE_HOLD" if any(x["status"]=="HOLD" for x in rows.values()) else
+            "POSTURE_UNKNOWN" if any(x["status"]=="UNKNOWN" for x in rows.values()) else
+            "POSTURE_CANDIDATE_PASS")
+    return dict(status=status,checks=rows,full_neutral_eligibility=False,teacher_admission=False)

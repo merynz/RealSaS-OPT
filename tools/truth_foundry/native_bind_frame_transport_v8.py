@@ -84,3 +84,28 @@ def transport_bind_local_operator_v8(gauge, operator):
         euclidean_gram_error=_rigid_error(q),
         transported_metric_error=np.max(np.abs(r.swapaxes(-1, -2) @ g @ r-g), axis=(-2,-1)),
         authored_operator_qualified=False)
+
+def measure_source_unit_action_v8(inverse_bind, worlds, source_unit_transform):
+    """Separate a supplied common input-unit similarity from relative affine actions.
+
+    The transform must be source-evidenced; this numeric function does not
+    establish its provenance. Only its positive scalar is applied to the
+    bind input coordinates; no per-joint or per-state fit/projection is made.
+    This is a diagnostic, not an admissible gauge or rigid AXIS teacher.
+    """
+    ib, w, t = _affine(inverse_bind), _affine(worlds), _affine(source_unit_transform)
+    if ib.ndim != 3 or w.ndim != 4 or w.shape[1:] != ib.shape or t.shape != (4, 4):
+        raise ValueError("FACTORY_SOURCE_UNIT_ACTION_ADDRESS_HOLD")
+    scale = float(np.cbrt(np.linalg.det(t[:3, :3])))
+    r = t[:3, :3] / scale
+    if scale <= 1e-12 or np.max(np.abs(r.T @ r - np.eye(3))) > 3e-6:
+        raise ValueError("FACTORY_SOURCE_UNIT_SIMILARITY_HOLD")
+    raw = w @ ib
+    c_inv = np.diag([1 / scale, 1 / scale, 1 / scale, 1.])
+    normalized = raw @ c_inv
+    raw_error, error = _rigid_error(raw), _rigid_error(normalized)
+    singular = np.linalg.svd(normalized[..., :3, :3], compute_uv=False)
+    return dict(source_unit_scale=scale, normalized_actions=normalized,
+        raw_gram_error=raw_error, normalized_gram_error=error,
+        normalized_singular_values=singular,
+        rigid_action_support=error <= 1e-5, teacher_admission=False)

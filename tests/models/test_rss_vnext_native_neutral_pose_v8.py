@@ -51,3 +51,16 @@ def test_surface_hit_union_uses_native_area_and_keeps_unknown_regions():
     assert not a["physical_surface_visibility_measured"] and not a["teacher_admission"]
     with pytest.raises(ValueError,match="OWNER_DRIFT"):support(v,f,[0],owners,masks)
     with pytest.raises(ValueError,match="REGION_DOMAIN"):support(v,f,[0,1,2],owners,{"arm":np.array([0,1,0])})
+
+def test_native_neutral_posture_screen_separates_failure_unknown_and_candidate():
+    from tools.truth_foundry.native_neutral_pose_v8 import evaluate_native_neutral_posture_v8,SCHEMA
+    limits=dict(torso_max_deg=20,elbow_max_deg=45,knee_max_deg=45)
+    row=dict(schema=SCHEMA,chord_angle_to_source_up_deg={"torso":4.},
+             chord_bend_deg=dict(elbow_l=7.,elbow_r=8.,knee_l=21.,knee_r=20.))
+    result=evaluate_native_neutral_posture_v8(row,limits)
+    assert result["status"]=="POSTURE_CANDIDATE_PASS"
+    assert not result["full_neutral_eligibility"] and not result["teacher_admission"]
+    row["chord_bend_deg"]["elbow_l"]=None
+    assert evaluate_native_neutral_posture_v8(row,limits)["status"]=="POSTURE_UNKNOWN"
+    row["chord_angle_to_source_up_deg"]["torso"]=107.
+    assert evaluate_native_neutral_posture_v8(row,limits)["status"]=="POSTURE_HOLD"

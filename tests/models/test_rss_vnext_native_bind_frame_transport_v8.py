@@ -56,3 +56,20 @@ def test_source_gauge_diagnostic_pins_full_world_and_does_not_mutate_candidate()
     assert c["identity"]==identity and np.array_equal(c["arrays"]["default_world_raw"],world)
     with pytest.raises(ValueError,match="DEFAULT_STATE_DRIFT"):
         audit_native_bind_frame_gauge_v8(c,state_worlds=np.tile(np.eye(4),(1,2,1,1)),state_ids=("default",))
+
+def test_source_unit_action_separates_common_scale_without_erasing_affine():
+    from tools.truth_foundry.native_bind_frame_transport_v8 import measure_source_unit_action_v8
+    ib=np.repeat(np.eye(4)[None],2,axis=0)
+    t=np.diag([.2,.2,.2,1.])
+    w=np.repeat(t[None,None],2,axis=1)
+    w[0,1,1,1]*=.9
+    r=measure_source_unit_action_v8(ib,w,t)
+    assert r["rigid_action_support"].tolist()==[[True,False]]
+    np.testing.assert_allclose(r["normalized_actions"][0,0],np.eye(4),atol=1e-12)
+    assert r["raw_gram_error"].min()>.9
+    assert not r["teacher_admission"]
+    # Unit conversion preserves point actions when the input is scaled.
+    x=np.array([.4,.2,.3,1.])
+    np.testing.assert_allclose(r["normalized_actions"]@(t@x), (w@ib)@x,atol=1e-12)
+    with pytest.raises(ValueError,match="SIMILARITY_HOLD"):
+        measure_source_unit_action_v8(ib,w,np.diag([.2,.3,.2,1.]))

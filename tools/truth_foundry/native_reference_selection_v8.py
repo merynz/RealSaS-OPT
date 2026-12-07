@@ -74,7 +74,8 @@ def require_native_reference_selection_v8(fields, *, manifest, registry):
 
 
 def derive_native_bind_reference_candidate_v8(source_local, parent_ids, palette_node_ids,
-        inverse_bind, bind_input_to_world, *, alignment_evidence_sha256):
+        inverse_bind, bind_input_to_world, *, alignment_evidence_sha256,
+        palette_skin_support=None):
     """Recover a bind-state scene candidate, not an authored default or admission.
 
     C is an independently reviewable positive proper similarity from the common
@@ -82,6 +83,11 @@ def derive_native_bind_reference_candidate_v8(source_local, parent_ids, palette_
     recover L_j from its actual parent. Nonpalette locals stay byte-identical
     in the FP64 input domain. No pose-specific polar projection or reparenting.
     Even exact palette replay does not prove source engine/constraint legality.
+    With an explicit positive skin-support mask, unweighted palette locals
+    are preserved rather than treating unused inverse binds as anatomy.
+    None retains the historical all-palette hypothetical diagnostic only.
+    The caller must derive the mask from verified native effective CSR.
+    A support-only result is not an all-palette SOURCE_BIND_REST claim.
     """
     from .native_palette_graph_v8 import project_native_palette_graph_v8
     l=np.asarray(source_local,dtype=np.float64)
@@ -99,8 +105,12 @@ def derive_native_bind_reference_candidate_v8(source_local, parent_ids, palette_
     s=float(np.cbrt(np.linalg.det(c[:3,:3]))); r=c[:3,:3]/s
     if s<=1e-12 or np.max(abs(r.T@r-np.eye(3)))>3e-6:
         raise ValueError("FACTORY_BIND_REFERENCE_ALIGNMENT_HOLD")
+    support=(np.ones(len(pal),dtype=bool) if palette_skin_support is None
+             else np.asarray(palette_skin_support))
+    if support.shape!=(len(pal),) or support.dtype!=np.bool_ or not support.any():
+        raise ValueError("FACTORY_BIND_REFERENCE_SUPPORT_HOLD")
     target=c@np.linalg.inv(ib)
-    by_node={int(node):i for i,node in enumerate(pal)}
+    by_node={int(node):i for i,node in enumerate(pal) if support[i]}
     children=[[] for _ in par]; order=[]
     for node,p in enumerate(par):
         if p==-1:order.append(node)
@@ -112,8 +122,8 @@ def derive_native_bind_reference_candidate_v8(source_local, parent_ids, palette_
         if node in by_node:local[node]=np.linalg.solve(pw,target[by_node[node]])
         world[node]=pw@local[node]
     actions=world[pal]@ib
-    if (not np.isfinite(world).all() or not np.allclose(world[pal],target,atol=1e-9,rtol=1e-10)
-            or not np.allclose(actions,c,atol=1e-9,rtol=1e-10)):
+    if (not np.isfinite(world).all() or not np.allclose(world[pal[support]],target[support],atol=1e-9,rtol=1e-10)
+            or not np.allclose(actions[support],c,atol=1e-9,rtol=1e-10)):
         raise ValueError("FACTORY_BIND_REFERENCE_REPLAY_HOLD")
     # A matrix may be exactly replayable but not glTF TRS/rigid admissible.
     q=local[pal,:3,:3]; q=q/np.linalg.norm(q,axis=1)[:,None,:]
@@ -122,6 +132,11 @@ def derive_native_bind_reference_candidate_v8(source_local, parent_ids, palette_
         source_alignment_evidence_sha256=alignment_evidence_sha256,common_scale=s,
         palette_world_max_abs=float(np.max(abs(world[pal]-target))),
         skin_action_max_abs=float(np.max(abs(actions-c))),
+        supported_palette_world_max_abs=float(np.max(abs(world[pal[support]]-target[support]))),
+        supported_skin_action_max_abs=float(np.max(abs(actions[support]-c))),
+        support_mode="ALL_PALETTE_HYPOTHESIS" if palette_skin_support is None else "EXPLICIT_POSITIVE_SKIN_SUPPORT",
+        supported_palette_count=int(support.sum()),unsupported_palette_count=int((~support).sum()),
+        unsupported_palette_locals_preserved=bool(np.array_equal(local[pal[~support]],l[pal[~support]])),
         local_trs_gram_max_abs=float(e.max()),local_trs_outside_1e5=int((e>1e-5).sum()),
         independent_engine_replay=False,source_constraint_transport_qualified=False,
         full_neutral_eligibility=False,teacher_admission=False)

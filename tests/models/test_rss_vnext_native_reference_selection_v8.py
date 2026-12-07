@@ -78,3 +78,20 @@ def test_bind_state_candidate_never_erases_affine_local_residual():
     assert o['report']['local_trs_outside_1e5']==1
     np.testing.assert_allclose(o['world'][j]@b,np.eye(4)[None],atol=1e-12)
     assert not o['report']['full_neutral_eligibility']
+
+def test_bind_recovery_preserves_unsupported_palette_locals_and_replays_supported_descendants():
+    from tools.truth_foundry.native_reference_selection_v8 import derive_native_bind_reference_candidate_v8 as recover
+    l=np.repeat(np.eye(4)[None],4,axis=0);l[1,0,3]=2;l[2,1,3]=1;l[3,2,3]=3
+    p=np.array([-1,0,1,2]);j=np.array([1,3]);b=np.repeat(np.eye(4)[None],2,axis=0)
+    b[1,2,3]=-4
+    out=recover(l,p,j,b,np.eye(4),alignment_evidence_sha256='a'*64,
+                palette_skin_support=np.array([False,True]))
+    np.testing.assert_array_equal(out['local'][[0,1,2]],l[[0,1,2]])
+    np.testing.assert_allclose(out['world'][3]@b[1],np.eye(4),atol=1e-12)
+    assert out['report']['supported_skin_action_max_abs']<1e-12
+    assert out['report']['skin_action_max_abs']>0
+    assert out['report']['unsupported_palette_count']==1
+    assert not out['report']['full_neutral_eligibility'] and not out['teacher_admission']
+    for invalid in (np.array([0,1]),np.array([False,False]),np.array([True])):
+        with pytest.raises(ValueError,match='SUPPORT_HOLD'):
+            recover(l,p,j,b,np.eye(4),alignment_evidence_sha256='a'*64,palette_skin_support=invalid)

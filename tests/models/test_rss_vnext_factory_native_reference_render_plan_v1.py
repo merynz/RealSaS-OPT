@@ -115,3 +115,45 @@ def test_native_reference_plan_pins_selection_to_existing_render_recipe():
         verify_reference_render_plan_v1(bad,kw["arrays"])
     with pytest.raises(ValueError,match="RENDER_SELECTION_DRIFT"):
         build_reference_render_plan_v1(**kw,native_reference_selection=dict(fields,reference_program_sha256="3"*64))
+
+
+def test_supplemental_views_preserve_production_abi_and_budget():
+    from tools.truth_foundry.native_reference_render_plan_v1 import (
+        build_supplemental_render_plan_v8,verify_supplemental_render_plan_v8,
+        select_supplemental_views_v8)
+    kw=fixture()
+    for i in (2,5,8):kw["arrays"]["reference_vertices_source_world"][i,0]+=1
+    fields=dict(schema="BUSTED.NativeReferenceSelection.v8",
+        selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",state_kind="SOURCE_BIND_REST",
+                       source_state_evidence_sha256="e"*64),
+        source_asset_sha256=kw["source_asset_sha256"],reference_program_sha256=kw["reference_program_sha256"],
+        reference_state_sha256="f"*64,anatomical_frame_sha256="1"*64)
+    plan=build_reference_render_plan_v1(**kw,native_reference_selection=fields)
+    arrays=kw["arrays"];original=copy.deepcopy(plan)
+    args=dict(plan=plan,arrays=arrays)
+    s=build_supplemental_render_plan_v8(**args,head_landmarks=[[0.,0.,0.],[0.,1.,0.]],
+        head_review_sha256="2"*64)
+    assert len(s["identity"]["cameras"])==33
+    assert len(plan["base"]["cameras"])==6 and plan==original
+    assert verify_supplemental_render_plan_v8(s,plan,arrays)==s
+    no_head=build_supplemental_render_plan_v8(**args)
+    assert len(no_head["identity"]["cameras"])==32
+    assert no_head["identity"]["head_status"]=="WITHHELD_NO_REVIEWED_HEAD"
+    names=[c["view"] for c in s["identity"]["cameras"]]
+    hits={n:[0] for n in list(VIEWS)+names}
+    hits["random_00"]=[1];hits["random_01"]=[1];hits["random_02"]=[2]
+    cost={n:10 for n in names};cost["random_00"]=20
+    select=dict(**args,supplemental=s,level=0,visible_face_rows=hits,
+        estimated_bytes=cost,max_bytes=150,min_random_area_gain=.001)
+    r=select_supplemental_views_v8(**select)
+    assert set(r["selected_views"][-2:])=={"random_01","random_02"}
+    assert r["estimated_total_bytes"]==150
+    assert r["selected_face_area_fraction"]==pytest.approx(1.)
+    assert not r["teacher_admission"] and not r["visibility_qualified"]
+    with pytest.raises(ValueError,match="FIXED_BUDGET_HOLD"):
+        select_supplemental_views_v8(**dict(select,max_bytes=129))
+    with pytest.raises(ValueError,match="FACE_ADDRESS"):
+        select_supplemental_views_v8(**dict(select,visible_face_rows=dict(hits,random_00=[9])))
+    bad=copy.deepcopy(s);bad["identity"]["cameras"][0]["origin"][0]+=1
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_supplemental_render_plan_v8(bad,plan,arrays)

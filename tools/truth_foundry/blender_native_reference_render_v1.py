@@ -88,6 +88,35 @@ def render_native_reference_rgba_candidate_v1(*, plan, arrays, level, owners, ou
     if type(render_geometry_normals) is not bool:
         raise ValueError("FACTORY_REFERENCE_NORMAL_POLICY")
     plan=verify_reference_render_plan_v1(plan,arrays)
+    return _render_reference_views(plan=plan,arrays=arrays,level=level,owners=owners,
+        output=output,render_geometry_normals=render_geometry_normals,cameras=plan["base"]["cameras"])
+
+
+def render_native_supplemental_rgba_candidate_v8(*,plan,arrays,level,supplemental,
+        visible_face_rows,estimated_bytes,max_bytes,min_random_area_gain,owners,output,
+        render_geometry_normals=True):
+    """Use the original material renderer, with a distinct extra-view receipt."""
+    from .native_reference_render_plan_v1 import select_supplemental_views_v8
+    if type(render_geometry_normals) is not bool:
+        raise ValueError("FACTORY_REFERENCE_NORMAL_POLICY")
+    selection=select_supplemental_views_v8(supplemental=supplemental,plan=plan,
+        arrays=arrays,level=level,visible_face_rows=visible_face_rows,
+        estimated_bytes=estimated_bytes,max_bytes=max_bytes,min_random_area_gain=min_random_area_gain)
+    by_name={c["view"]:c for c in supplemental["identity"]["cameras"]}
+    receipt=_render_reference_views(plan=plan,arrays=arrays,level=level,owners=owners,
+        output=output,render_geometry_normals=render_geometry_normals,
+        cameras=[by_name[n] for n in selection["selected_views"]])
+    receipt.update(schema="BUSTED.NativeSupplementalRGBACandidate.v8",
+        supplemental_plan_sha256=supplemental["plan_sha256"],selection=selection)
+    actual=sum((Path(output)/r["file"]).stat().st_size
+        for k in ("views","normal_views") for r in receipt[k])
+    if actual>max_bytes:
+        raise ValueError("FACTORY_SUPPLEMENTAL_ACTUAL_BYTE_BUDGET_HOLD")
+    receipt["actual_png_bytes"]=actual
+    return receipt
+
+
+def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_normals,cameras):
     payload,selected=reference_soup_inputs_v1(plan,arrays,level)
     # This is a disposable worker scene. Refuse other visible geometry instead
     # of hiding arbitrary meshes and silently changing the source inventory.
@@ -119,7 +148,7 @@ def render_native_reference_rgba_candidate_v1(*, plan, arrays, level, owners, ou
         cam=bpy.data.objects.new(data.name,data)
         scene.collection.objects.link(cam);scene.camera=cam
         rows=[];normal_rows=[]
-        for i,c in enumerate(plan["base"]["cameras"]):
+        for i,c in enumerate(cameras):
             r,u,d,o=(c[k] for k in ("right","up","forward","origin"))
             cam.matrix_world=Matrix(tuple((r[j],u[j],-d[j],o[j]) for j in range(3))+((0.,0.,0.,1.),))
             data.ortho_scale=c["ortho_width"]

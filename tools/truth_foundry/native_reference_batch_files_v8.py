@@ -145,7 +145,7 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
             continue
         rgba=banks[level];a=passes[level]
         b.append(NativeStageBBatchV1(job["key"],full_front,crop,
-            rgba[:,:,:3]*rgba[:,:,3:4]+1-rgba[:,:,3:4],torch.from_numpy(a["normal_encoded_rgb"]),
+            rgba[:,:,:3]*rgba[:,:,3:4]+(1-rgba[:,:,3:4]),torch.from_numpy(a["normal_encoded_rgb"]),
             rgba[:,:,3:4],torch.from_numpy(a["valid"]),torch.from_numpy(a["target_cameras"])))
     native_a=None
     if stage_a is not None:

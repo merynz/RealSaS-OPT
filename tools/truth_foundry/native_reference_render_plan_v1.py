@@ -43,14 +43,14 @@ def _geometry(arrays):
     return x,f
 
 
-def _cameras(cameras, resolution):
+def _cameras(cameras, resolution, *, views=VIEWS):
     if type(resolution) is not int or resolution not in (512,768,1024):
         raise ValueError("FACTORY_REFERENCE_RENDER_RESOLUTION")
     h,w=resolution,resolution*9//16
-    if not isinstance(cameras,(list,tuple)) or len(cameras)!=6:
+    if not isinstance(cameras,(list,tuple)) or len(cameras)!=len(views):
         raise ValueError("FACTORY_REFERENCE_CAMERA_COUNT")
     keys={"view","origin","right","up","forward","ortho_width","ortho_height","clip_start","clip_end"}
-    for view,c in zip(VIEWS,cameras):
+    for view,c in zip(views,cameras):
         if not isinstance(c,dict) or set(c)!=keys or c["view"]!=view:
             raise ValueError("FACTORY_REFERENCE_CAMERA_ORDER")
         r,u,d,o=(np.asarray(c[k],dtype=np.float64) for k in ("right","up","forward","origin"))
@@ -136,3 +136,148 @@ def reference_soup_inputs_v1(plan, arrays, level):
     payload={k:np.asarray(arrays[k]).copy() for k in FACE_FIELDS}
     payload["rest_vertices_source_world"]=np.asarray(arrays["reference_vertices_source_world"]).copy()
     return payload,tuple(job["selected_faces"])
+
+
+# Factory-only cameras. The original six-view Stage B ABI is immutable.
+SUPPLEMENTAL_FIXED=(("top",0,90),("bottom",0,-90),("head",0,0),
+    ("rear_right",135,0),("rear_left",225,0))+tuple(
+    (f"{label}_{az}",az,el) for label,el in (("high",35),("low",-35))
+    for az in (45,135,225,315))
+SUPPLEMENTAL_RANDOM_COUNT=20
+
+
+def build_supplemental_render_plan_v8(*,plan,arrays,head_landmarks=None,head_review_sha256=None):
+    """Extra camera candidates, never new Stage B slots or source authority.
+
+    Fit full actor once for all membership levels. Inherit the pinned front
+    basis. Head crop is conditional on an independently supplied chord.
+    """
+    verify_reference_render_plan_v1(plan,arrays)
+    base=plan["base"]
+    if "native_reference_selection" not in base:
+        raise ValueError("FACTORY_SUPPLEMENTAL_NATIVE_REFERENCE_REQUIRED")
+    if (head_landmarks is None)!=(head_review_sha256 is None):
+        raise ValueError("FACTORY_SUPPLEMENTAL_HEAD_REVIEW")
+    head=None if head_landmarks is None else np.asarray(head_landmarks,dtype=np.float64)
+    if head is not None and (head.shape!=(2,3) or not np.isfinite(head).all()
+            or np.linalg.norm(head[1]-head[0])<=1e-12 or not _sha(head_review_sha256)):
+        raise ValueError("FACTORY_SUPPLEMENTAL_HEAD_REVIEW")
+    x,_=_geometry(arrays);c0=base["cameras"][0]
+    frame=np.stack((c0["right"],c0["up"],-np.asarray(c0["forward"])),axis=1)
+    centre=x.mean(0);v=(x-centre)@frame
+    extent=float(np.max(np.ptp(v,axis=0)))
+    if not np.isfinite(extent) or extent<=1e-12:
+        raise ValueError("FACTORY_SUPPLEMENTAL_EXTENT")
+    h,w=base["height"],base["width"]
+    seed=int(sha256(("BUSTED.SupplementalCamera.v8:"+base["source_asset_sha256"]).encode()).hexdigest()[:16],16)
+    rng=np.random.Generator(np.random.PCG64(seed))
+    random=tuple((f"random_{i:02d}",float(a),float(np.degrees(np.arcsin(z))))
+        for i,(a,z) in enumerate(zip(rng.uniform(0.,360.,SUPPLEMENTAL_RANDOM_COUNT),
+                                    rng.uniform(-1.,1.,SUPPLEMENTAL_RANDOM_COUNT))))
+    cameras=[];directions=[]
+    for name,az,el in SUPPLEMENTAL_FIXED+random:
+        if name=="head" and head is None:continue
+        t,e=np.deg2rad([az,el])
+        d=np.array([np.sin(t)*np.cos(e),np.sin(e),np.cos(t)*np.cos(e)])
+        r=np.array([np.cos(t),0.,-np.sin(t)])
+        u=np.cross(d,r);basis=np.stack((r,u,d),axis=1)
+        q=v@basis;lo=q.min(0);hi=q.max(0)
+        xy=(lo[:2]+hi[:2])/2
+        span=max((hi[0]-lo[0])*h/w,hi[1]-lo[1])*1.08
+        if name=="head":
+            hp=(head-centre)@frame@basis
+            xy=(hp[1]+.35*(hp[1]-hp[0]))[:2]
+            span=max(float(np.linalg.norm(head[1]-head[0]))*3.5,span*.15)
+        if not np.isfinite(span) or span<=1e-12:
+            raise ValueError("FACTORY_SUPPLEMENTAL_EXTENT")
+        distance=extent*2
+        origin=centre+frame@basis@np.array([xy[0],xy[1],hi[2]+distance])
+        cameras.append(dict(view=name,origin=origin.tolist(),right=(frame@r).tolist(),
+            up=(frame@u).tolist(),forward=(-frame@d).tolist(),
+            ortho_width=float(span*w/h),ortho_height=float(span),
+            clip_start=float(distance*.5),clip_end=float(distance*1.5+hi[2]-lo[2])))
+        directions.append(dict(view=name,azimuth_deg=float(az),elevation_deg=float(el)))
+    _cameras(cameras,h,views=tuple(c["view"] for c in cameras))
+    identity=dict(schema="BUSTED.NativeSupplementalRenderPlan.v8",parent_plan_sha256=plan["base_sha256"],
+        source_asset_sha256=base["source_asset_sha256"],reference_program_sha256=base["reference_program_sha256"],
+        height=h,width=w,head_landmarks=None if head is None else head.tolist(),
+        head_review_sha256=head_review_sha256,head_status="WITHHELD_NO_REVIEWED_HEAD" if head is None else "CANDIDATE",
+        seed=seed,directions=directions,cameras=cameras)
+    return dict(identity=identity,plan_sha256=digest_json(identity),teacher_admission=False)
+
+
+def verify_supplemental_render_plan_v8(supplemental,plan,arrays):
+    i=supplemental["identity"]
+    expected=build_supplemental_render_plan_v8(plan=plan,arrays=arrays,
+        head_landmarks=i["head_landmarks"],head_review_sha256=i["head_review_sha256"])
+    if expected!=supplemental:
+        raise ValueError("FACTORY_SUPPLEMENTAL_PLAN_DRIFT")
+    return expected
+
+
+def select_supplemental_views_v8(*,supplemental,plan,arrays,level,visible_face_rows,
+        estimated_bytes,max_bytes,min_random_area_gain):
+    """Fixed extras plus greedy marginal area-hit proxy per estimated byte.
+
+    Face-hit rows and cost estimates are external diagnostic inputs. This
+    function does not certify physical visibility, opacity or storage usage.
+    Budget is per level and supplemental retained channels only.
+    """
+    verify_supplemental_render_plan_v8(supplemental,plan,arrays)
+    _,selected=reference_soup_inputs_v1(plan,arrays,level)
+    names=[c["view"] for c in supplemental["identity"]["cameras"]]
+    if (type(max_bytes) is not int or max_bytes<1
+            or type(min_random_area_gain) not in (float,int)
+            or not np.isfinite(min_random_area_gain) or not 0<=min_random_area_gain<=1
+            or set(visible_face_rows)!=set(VIEWS)|set(names)
+            or set(estimated_bytes)!=set(names)
+            or any(type(v) is not int or v<1 for v in estimated_bytes.values())):
+        raise ValueError("FACTORY_SUPPLEMENTAL_SELECTION_DOMAIN")
+    x,f=_geometry(arrays);tri=x[f]
+    area=np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]),axis=1)*.5
+    allowed=np.zeros(len(f),bool);allowed[list(selected)]=True
+    mass=float(area[allowed].sum())
+    if not np.isfinite(mass) or mass<=0:
+        raise ValueError("FACTORY_SUPPLEMENTAL_AREA_HOLD")
+    area/=mass;hits={}
+    for name,rows in visible_face_rows.items():
+        ids=np.asarray(rows)
+        if (ids.ndim!=1 or (len(ids) and (ids.dtype.kind not in "iu"
+                or np.any(ids<0) or np.any(ids>=len(f))))):
+            raise ValueError("FACTORY_SUPPLEMENTAL_FACE_ADDRESS")
+        ids=ids.astype(np.int64)
+        if np.any(~allowed[ids]) or len(np.unique(ids))!=len(ids):
+            raise ValueError("FACTORY_SUPPLEMENTAL_FACE_ADDRESS")
+        hits[name]=ids
+    union=np.zeros(len(f),bool)
+    for name in VIEWS:union[hits[name]]=True
+    initial=float(area[union].sum())
+    fixed=[n for n in names if not n.startswith("random_")]
+    cost=sum(estimated_bytes[n] for n in fixed)
+    if cost>max_bytes:
+        raise ValueError("FACTORY_SUPPLEMENTAL_FIXED_BUDGET_HOLD")
+    kept=list(fixed)
+    for name in fixed:union[hits[name]]=True
+    fixed_area=float(area[union].sum())
+    random=[n for n in names if n.startswith("random_")];trace=[]
+    while random:
+        feasible=[]
+        for name in random:
+            gain=float(area[hits[name][~union[hits[name]]]].sum())
+            nb=estimated_bytes[name]
+            if gain>0 and gain>=min_random_area_gain and cost+nb<=max_bytes:
+                feasible.append((gain/nb,gain,-names.index(name),name))
+        if not feasible:break
+        _,gain,_,name=max(feasible)
+        union[hits[name]]=True;kept.append(name);random.remove(name)
+        cost+=estimated_bytes[name]
+        trace.append(dict(view=name,marginal_face_area_fraction=gain,estimated_bytes=estimated_bytes[name]))
+    body=dict(schema="BUSTED.NativeSupplementalViewSelection.v8",
+        supplemental_plan_sha256=supplemental["plan_sha256"],level=level,
+        parent_recipe_sha256=plan["jobs"][level]["recipe_sha256"],
+        face_hit_sha256={k:array_digest_v1(np.sort(v)) for k,v in hits.items()},
+        estimated_bytes=dict(estimated_bytes),max_bytes=max_bytes,min_random_area_gain=min_random_area_gain,
+        selected_views=kept,initial_face_area_fraction=initial,fixed_face_area_fraction=fixed_area,
+        selected_face_area_fraction=float(area[union].sum()),estimated_total_bytes=cost,
+        random_selection_trace=trace,teacher_admission=False,visibility_qualified=False)
+    return dict(body,selection_sha256=digest_json(body))

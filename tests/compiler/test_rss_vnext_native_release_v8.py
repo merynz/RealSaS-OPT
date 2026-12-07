@@ -48,3 +48,42 @@ def test_envelope_rejects_paired_or_resealed_component(monkeypatch):
     bad=copy.deepcopy(payload);bad["component_bytes"]["stage_a"]=b"replacement"
     with pytest.raises(ValueError,match="COMPONENT_DRIFT"):
         v8.inspect_native_v8_release_v1(bad,max_bytes=1000)
+
+
+def test_native_reference_release_requires_matching_ab_and_external_reconstruction_ancestry():
+    from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY,LEGACY_REFERENCE_POLICY
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    review=dict(schema="BUSTED.NativeReconstructionReferenceReleaseReview.v8",
+        reconstruction_checkpoint_sha256="a"*64,dataset_manifest_sha256="b"*64,
+        reference_pose_policy=NATIVE_REFERENCE_POLICY,
+        reconstruction_training_ancestry_independently_reviewed=True,
+        reviewed_training_checkpoint_sha256="c"*64,training_lineage_evidence_sha256="d"*64)
+    policy=dict(reference_pose_policy=NATIVE_REFERENCE_POLICY,corpus_sha256="b"*64,
+        reconstruction_reference_review_sha256=digest_json(review))
+    package=dict(policy=policy,component_sha256={"reconstruction":"a"*64})
+    a={"reference_pose_policy":NATIVE_REFERENCE_POLICY}
+    b={"identity":{"reference_pose_policy":NATIVE_REFERENCE_POLICY}}
+    assert v8._require_reference_component_policy(policy,a,b)==NATIVE_REFERENCE_POLICY
+    for x,y in (({},b),(a,{"identity":{}})):
+        with pytest.raises(ValueError,match="CHECKPOINT_POLICY_DRIFT"):
+            v8._require_reference_component_policy(policy,x,y)
+    assert v8._require_reference_component_policy({}, {},{"identity":{}})==LEGACY_REFERENCE_POLICY
+    with pytest.raises(ValueError,match="REFERENCE_REVIEW_REQUIRED"):
+        v8._reference_policy({"reference_pose_policy":NATIVE_REFERENCE_POLICY})
+    with pytest.raises(ValueError,match="REFERENCE_REVIEW_HOLD"):
+        v8._require_reconstruction_reference_review(package,{})
+    allowed={"reconstruction_reference_review":review}
+    assert v8._require_reconstruction_reference_review(package,allowed)==NATIVE_REFERENCE_POLICY
+    for key,value in (("reconstruction_checkpoint_sha256","e"*64),
+                      ("dataset_manifest_sha256","e"*64),
+                      ("reference_pose_policy",LEGACY_REFERENCE_POLICY),
+                      ("reconstruction_training_ancestry_independently_reviewed",False),
+                      ("training_lineage_evidence_sha256","e"*64)):
+        bad=dict(review,**{key:value})
+        with pytest.raises(ValueError,match="REFERENCE_REVIEW_HOLD"):
+            v8._require_reconstruction_reference_review(package,{"reconstruction_reference_review":bad})
+    with pytest.raises(ValueError,match="REFERENCE_REVIEW_HOLD"):
+        v8._require_reconstruction_reference_review(dict(package,component_sha256={"reconstruction":"f"*64}),allowed)
+    with pytest.raises(ValueError,match="FOREIGN_REFERENCE_REVIEW"):
+        v8._require_reconstruction_reference_review(dict(package,policy={}),allowed)
+    assert v8._require_reconstruction_reference_review(dict(package,policy={}),{})==LEGACY_REFERENCE_POLICY

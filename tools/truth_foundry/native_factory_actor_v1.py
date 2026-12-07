@@ -547,7 +547,8 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
     """Bind existing A and B batches independently; no missing slot fabricated.
 
     When both are supplied, their independently audited source/canonical
-    identities must match. The optional actual F05 plan pins each B job.
+    identities must match. Native reference requires the actual F05 plan
+    for A alone as well as B; both use the same full-actor front bytes.
     """
     from models.rss_vnext.realsas_single_reference_stage_a_v1 import SingleReferenceSourceBatchV1
     from models.rss_vnext.realsas_stageab_source_court_v2 import (
@@ -578,12 +579,54 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         if shared is not None and pin!=shared:
             raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
         shared=pin
+        return policy
+
+    def plan_job(level, native):
+        if native and render_plan is None:
+            raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_PLAN_REQUIRED")
+        if render_plan is None:
+            return None,None
+        base=render_plan["base"]
+        if native:
+            review=registry["factory_native_reference_selection:"+source_asset_sha256]
+            selected={k:review[k] for k in ("schema","selection","source_asset_sha256",
+                "reference_state_sha256","reference_program_sha256","anatomical_frame_sha256")}
+            if base.get("native_reference_selection")!=selected:
+                raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_SELECTION_DRIFT")
+        elif "native_reference_selection" in base:
+            raise ValueError("FACTORY_ACTOR_LEGACY_REFERENCE_RENDER_SELECTION_DRIFT")
+        _matches(base,dict(source_asset_sha256=source_asset_sha256,
+            reference_program_sha256=reference_program_sha256),"FACTORY_ACTOR_RENDER_PLAN_SOURCE_DRIFT")
+        if digest_json(base)!=render_plan["base_sha256"]:
+            raise ValueError("FACTORY_ACTOR_RENDER_PLAN_DIGEST_DRIFT")
+        if type(level) is not int or not 0<=level<3:
+            raise ValueError("FACTORY_ACTOR_RENDER_JOB_HOLD")
+        job=render_plan["jobs"][level]
+        _matches(job,dict(status="RENDER_CANDIDATE",level=level,
+            base_sha256=render_plan["base_sha256"]),"FACTORY_ACTOR_RENDER_JOB_HOLD")
+        if digest_json({k:v for k,v in job.items() if k!="recipe_sha256"})!=job["recipe_sha256"]:
+            raise ValueError("FACTORY_ACTOR_RENDER_JOB_DIGEST_DRIFT")
+        return base,job
+
+    from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY
+    native_front=None
     if stage_a is not None:
         if type(stage_a) is not SingleReferenceSourceBatchV1:
             raise ValueError("FACTORY_ACTOR_STAGE_A_TYPE")
         qualify_stageab_training_source_v2(stage=SINGLE_A,batch=stage_a,
             dataset_manifest_sha256=manifest,trusted_source_registry=registry,evaluation_only=evaluation_only)
-        row_join(registry[stage_a.source_render_qualification_key])
+        row=registry[stage_a.source_render_qualification_key]
+        if row_join(row)==NATIVE_REFERENCE_POLICY:
+            base,job=plan_job(0,True)
+            _matches(row,dict(factory_base_render_recipe_sha256=render_plan["base_sha256"],
+                canonical_render_recipe_sha256=job["recipe_sha256"]),
+                "FACTORY_ACTOR_STAGE_A_RENDER_JOB_DRIFT")
+            if not _sha(row.get("factory_render_receipt_sha256")):
+                raise ValueError("FACTORY_ACTOR_STAGE_A_RENDER_RECEIPT_HOLD")
+            if tuple(stage_a.target_canonical_rgba.shape[-2:])!=(base["height"],base["width"]):
+                raise ValueError("FACTORY_ACTOR_RENDER_JOB_RESOLUTION_DRIFT")
+            from models.rss_vnext.realsas_single_reference_stage_a_v1 import composite_white
+            native_front=composite_white(stage_a.target_canonical_rgba)
     levels={};seen_keys=set()
     for batch in stage_b:
         if type(batch) is not NativeStageBBatchV1 or batch.key in seen_keys:
@@ -591,32 +634,18 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         seen_keys.add(batch.key)
         qualify_native_stage_b_bank_v1(registry=registry,key=batch.key,
             **{f.name:getattr(batch,f.name) for f in fields(batch) if f.name!="key"})
-        row=registry[batch.key];row_join(row)
-        from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY,reference_row_policy_v8
-        native=reference_row_policy_v8(row,registry)==NATIVE_REFERENCE_POLICY
-        if native and render_plan is None:
-            raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_PLAN_REQUIRED")
-        if render_plan is not None:
-            base=render_plan["base"]
-            if native:
-                selection_review=registry["factory_native_reference_selection:"+source_asset_sha256]
-                selected={k:selection_review[k] for k in ("schema","selection","source_asset_sha256",
-                    "reference_state_sha256","reference_program_sha256","anatomical_frame_sha256")}
-                if base.get("native_reference_selection")!=selected:
-                    raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_SELECTION_DRIFT")
-            elif "native_reference_selection" in base:
-                raise ValueError("FACTORY_ACTOR_LEGACY_REFERENCE_RENDER_SELECTION_DRIFT")
+        row=registry[batch.key];native=row_join(row)==NATIVE_REFERENCE_POLICY
+        base,job=plan_job(row["semantic_level"],native)
+        if native:
+            if native_front is not None and (native_front.shape!=batch.canonical_front_rgb.shape
+                    or not torch.equal(native_front, batch.canonical_front_rgb)):
+                raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_FRONT_DRIFT")
+            native_front=batch.canonical_front_rgb
+            if row["semantic_level"]==0 and not torch.equal(batch.rgb[:,0],native_front):
+                raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_FRONT_DRIFT")
+        if base is not None:
             if bool(base.get("membership_only",False)) != is_membership_only_policy_v2(row.get("factory_semantic_policy")):
                 raise ValueError("FACTORY_ACTOR_RENDER_MEMBERSHIP_POLICY_DRIFT")
-            _matches(base,dict(source_asset_sha256=source_asset_sha256,
-                reference_program_sha256=reference_program_sha256),"FACTORY_ACTOR_RENDER_PLAN_SOURCE_DRIFT")
-            if digest_json(base)!=render_plan["base_sha256"]:
-                raise ValueError("FACTORY_ACTOR_RENDER_PLAN_DIGEST_DRIFT")
-            job=render_plan["jobs"][row["semantic_level"]]
-            _matches(job,dict(status="RENDER_CANDIDATE",level=row["semantic_level"],
-                base_sha256=render_plan["base_sha256"]),"FACTORY_ACTOR_RENDER_JOB_HOLD")
-            if digest_json({k:v for k,v in job.items() if k!="recipe_sha256"})!=job["recipe_sha256"]:
-                raise ValueError("FACTORY_ACTOR_RENDER_JOB_DIGEST_DRIFT")
             if tuple(row["canonical_crop_hw"])!=(base["height"],base["width"]):
                 raise ValueError("FACTORY_ACTOR_RENDER_JOB_RESOLUTION_DRIFT")
             _matches(row,dict(factory_base_render_recipe_sha256=render_plan["base_sha256"],

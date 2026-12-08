@@ -88,6 +88,11 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
     """
     verify_reference_render_plan_v1(plan,arrays)
     base=plan["base"];hw=(base["height"],base["width"]);asset=base["source_asset_sha256"]
+    # R15E source-observation ray diagnostics intentionally do not emit a
+    # qualified Stage B pass archive. Never relabel them as legacy normals
+    # or use alpha coherence to bypass the independent normal/footprint court.
+    if "observation_identity" in base:
+        raise ValueError("FACTORY_F05_SOURCE_OBSERVATION_CONSUMER_QUALIFICATION_HOLD")
     banks={};passes={}
     if not isinstance(levels,dict) or 0 not in levels:raise ValueError("FACTORY_F05_FULL_FRONT_REQUIRED")
     for level,job in levels.items():

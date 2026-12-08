@@ -216,6 +216,19 @@ class SourceObservationAdapterV8:
             else: bpy.data.meshes.remove(mesh)
             raise
 
+    def verify_projection(self, scene, camera, row):
+        from bpy_extras.object_utils import world_to_camera_view
+        from mathutils import Vector
+        x = np.asarray(self.arrays["reference_vertices_source_world"])
+        points = x[np.linspace(0, len(x)-1, min(len(x), 17), dtype=np.int64)]
+        b = np.stack((row["right"], row["up"], -np.asarray(row["forward"])))
+        q = (points - np.asarray(row["origin"])) @ b.T
+        expected = q[:, :2] / np.array([row["ortho_width"], row["ortho_height"]]) + .5
+        actual = np.array([tuple(world_to_camera_view(scene, camera, Vector(v)))[:2] for v in points])
+        error = float(np.max(abs(actual-expected)))
+        _need(np.isfinite(error) and error <= 2e-5, "CAMERA_PROJECTION_DRIFT")
+        return error
+
     def use_normal(self, scene):
         for i, mat in enumerate(self.normal_materials): self.obj.data.materials[i] = mat
         scene.view_settings.view_transform = "Raw"

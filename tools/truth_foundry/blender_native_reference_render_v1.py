@@ -84,18 +84,20 @@ def _render_normal_candidate(scene,soup,mapping,output,index):
         for material in copies.values():bpy.data.materials.remove(material)
         scene.view_settings.view_transform=old
 
-def render_native_reference_rgba_candidate_v1(*, plan, arrays, level, owners, output, render_geometry_normals=False):
+def render_native_reference_rgba_candidate_v1(*, plan, arrays, level, owners, output,
+        render_geometry_normals=False, source_observation=None):
     if type(render_geometry_normals) is not bool:
         raise ValueError("FACTORY_REFERENCE_NORMAL_POLICY")
     plan=verify_reference_render_plan_v1(plan,arrays)
     return _render_reference_views(plan=plan,arrays=arrays,level=level,owners=owners,
-        output=output,render_geometry_normals=render_geometry_normals,cameras=plan["base"]["cameras"])
+        output=output,render_geometry_normals=render_geometry_normals,cameras=plan["base"]["cameras"],
+        source_observation=source_observation)
 
 
 def render_native_supplemental_rgba_candidate_v8(*,plan,arrays,level,supplemental,
         visible_face_rows,estimated_bytes,max_bytes,min_random_area_gain,owners,output,
-        render_geometry_normals=True):
-    """Use the original material renderer, with a distinct extra-view receipt."""
+        render_geometry_normals=True, source_observation=None):
+    """Use the existing material renderer, with a distinct extra-view receipt."""
     from .native_reference_render_plan_v1 import select_supplemental_views_v8
     if type(render_geometry_normals) is not bool:
         raise ValueError("FACTORY_REFERENCE_NORMAL_POLICY")
@@ -105,7 +107,7 @@ def render_native_supplemental_rgba_candidate_v8(*,plan,arrays,level,supplementa
     by_name={c["view"]:c for c in supplemental["identity"]["cameras"]}
     receipt=_render_reference_views(plan=plan,arrays=arrays,level=level,owners=owners,
         output=output,render_geometry_normals=render_geometry_normals,
-        cameras=[by_name[n] for n in selection["selected_views"]])
+        cameras=[by_name[n] for n in selection["selected_views"]],source_observation=source_observation)
     receipt.update(schema="BUSTED.NativeSupplementalRGBACandidate.v8",
         supplemental_plan_sha256=supplemental["plan_sha256"],selection=selection)
     actual=sum((Path(output)/r["file"]).stat().st_size
@@ -116,8 +118,12 @@ def render_native_supplemental_rgba_candidate_v8(*,plan,arrays,level,supplementa
     return receipt
 
 
-def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_normals,cameras):
+def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_normals,cameras,
+        source_observation=None):
     payload,selected=reference_soup_inputs_v1(plan,arrays,level)
+    source_mode="observation_identity" in plan["base"]
+    if source_mode!=(source_observation is not None) or (source_mode and render_geometry_normals):
+        raise ValueError("FACTORY_REFERENCE_OBSERVATION_POLICY_REQUIRED")
     # This is a disposable worker scene. Refuse other visible geometry instead
     # of hiding arbitrary meshes and silently changing the source inventory.
     owners=tuple(owners)
@@ -136,13 +142,18 @@ def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_no
     scene.render.pixel_aspect_x=scene.render.pixel_aspect_y=1.
     hidden={o:o.hide_render for o in owners}
     old_camera=scene.camera
-    soup=();cam=None;data=None;transparent=None
+    soup=();cam=None;data=None;transparent=None;adapter=None
     try:
         for o in owners: o.hide_render=True
-        transparent=_transparent_material()
-        soup,mapping=_build_triangle_soup(payload,owners,transparent,selected_face_ids=selected)
-        if set(mapping)!=set(selected):
-            raise ValueError("FACTORY_REFERENCE_RENDER_FACE_COVERAGE")
+        if source_mode:
+            from .blender_native_reference_observation_v8 import SourceObservationAdapterV8
+            adapter=SourceObservationAdapterV8(plan,arrays,source_observation)
+            adapter.prepare(scene)
+        else:
+            transparent=_transparent_material()
+            soup,mapping=_build_triangle_soup(payload,owners,transparent,selected_face_ids=selected)
+            if set(mapping)!=set(selected):
+                raise ValueError("FACTORY_REFERENCE_RENDER_FACE_COVERAGE")
         data=bpy.data.cameras.new("BUSTED_NativeReferenceCamera")
         data.type="ORTHO";data.sensor_fit="HORIZONTAL"
         cam=bpy.data.objects.new(data.name,data)
@@ -154,13 +165,28 @@ def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_no
             data.ortho_scale=c["ortho_width"]
             data.clip_start=c["clip_start"];data.clip_end=c["clip_end"]
             bpy.context.view_layer.update()
+            view_fields={}
+            if adapter is not None:
+                view_fields=adapter.build_view(selected,c)
+                bpy.context.view_layer.update()
+                view_fields["camera_projection_max_error"]=adapter.verify_projection(scene,cam,c)
+                scene.cycles.seed=100+i
+                view_fields.update(pixel_filter_type=scene.cycles.pixel_filter_type,
+                    filter_width=float(scene.cycles.filter_width),samples=int(scene.cycles.samples),seed=int(scene.cycles.seed))
+                scene.view_settings.view_transform="Standard"
             path=output/f"V{i}.png"
             scene.render.filepath=str(path)
             bpy.ops.render.render(write_still=True)
-            rows.append(dict(view=c["view"],file=path.name,sha256=sha256(path.read_bytes()).hexdigest()))
-            if render_geometry_normals:
+            rows.append(dict(view=c["view"],file=path.name,sha256=sha256(path.read_bytes()).hexdigest(),**view_fields))
+            if adapter is not None:
+                adapter.use_normal(scene)
+                path=output/f"N{i}.png";scene.render.filepath=str(path)
+                bpy.ops.render.render(write_still=True)
+                normal_rows.append(dict(view=c["view"],file=path.name,sha256=sha256(path.read_bytes()).hexdigest(),**view_fields))
+                adapter.close_view();scene.view_settings.view_transform="Standard"
+            elif render_geometry_normals:
                 normal_rows.append(dict(view=c["view"],**_render_normal_candidate(scene,soup,mapping,output,i)))
-        return dict(schema="BUSTED.NativeReferenceRGBACandidate.v1",
+        receipt=dict(schema="BUSTED.NativeReferenceRGBACandidate.v1",
             base_sha256=plan["base_sha256"],recipe_sha256=plan["jobs"][level]["recipe_sha256"],
             selected_faces_sha256=plan["jobs"][level]["selected_faces_sha256"],views=rows,
             teacher_admission=False,normal_depth_semantic_owner_status=(
@@ -168,7 +194,20 @@ def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_no
             normal_views=normal_rows,normal_policy=(
                 "CAMERA_X_RIGHT_Y_UP_Z_TOWARD_CAMERA_GEOMETRY_TRUE_NORMAL_LINEAR_RGB_V1"
                 if render_geometry_normals else None))
+        if adapter is not None:
+            identity=plan["base"]["observation_identity"]
+            receipt.update(observation_policy_sha256=plan["base"]["appearance_policy_sha256"],
+                rgb_policy=identity["rgb_policy"],normal_policy=identity["normal_policy"],
+                normal_depth_semantic_owner_status="SOURCE_OBSERVATION_RENDER_CANDIDATE_ONLY",
+                source_address_independently_qualified=False,normal_transport_independently_qualified=False,
+                source_transmittance_qualified=False,source_scope_changed=False,
+                render_filter=dict(type=scene.cycles.pixel_filter_type,width=float(scene.cycles.filter_width),
+                    samples=int(scene.cycles.samples),adaptive_sampling=bool(scene.cycles.use_adaptive_sampling),
+                    denoising=bool(scene.cycles.use_denoising),transparent_max_bounces=int(scene.cycles.transparent_max_bounces)))
+        return receipt
     finally:
+        if adapter is not None:
+            adapter.close();scene.view_settings.view_transform="Standard"
         scene.camera=old_camera
         if cam is not None: bpy.data.objects.remove(cam,do_unlink=True)
         if data is not None: bpy.data.cameras.remove(data)

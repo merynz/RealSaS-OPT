@@ -165,6 +165,118 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
     return receipt
 
 
+
+def measure_source_observation_rays_v8(*,plan,arrays,level,render_root,render_receipt,
+        expected_render_receipt_sha256,source,output,max_pairs,max_hits,tie_epsilon):
+    """R15E diagnostic bridge to the existing F06 native-address ray owner.
+
+    Separate the complete geometric stack from the actual view-culled render
+    stack. Opaque centre candidates are NOT pixel-footprint owner truth.
+    Do not emit PASSES.npz, a registry row, or Stage B validity: source normal
+    transport and pixel-footprint/material interventions need independent review.
+    """
+    from .native_reference_observation_v8 import (
+        material_specs_v8, observation_view_faces_v8, _array_pin,
+    )
+    verify_reference_render_plan_v1(plan,arrays)
+    base=plan["base"]
+    identity=base.get("observation_identity")
+    if (identity is None or type(level) is not int or not 0<=level<3
+            or plan["jobs"][level]["status"]!="RENDER_CANDIDATE"
+            or digest_json(render_receipt)!=expected_render_receipt_sha256
+            or render_receipt.get("schema")!="BUSTED.NativeReferenceRGBACandidate.v1"
+            or render_receipt.get("teacher_admission") is not False
+            or render_receipt.get("observation_policy_sha256")!=base["appearance_policy_sha256"]
+            or render_receipt.get("normal_policy")!=identity["normal_policy"]
+            or render_receipt.get("rgb_policy")!=identity["rgb_policy"]):
+        raise ValueError("FACTORY_OBSERVATION_RAY_RECEIPT")
+    job=plan["jobs"][level]
+    if any(render_receipt.get(k)!=job[k] for k in ("base_sha256","recipe_sha256","selected_faces_sha256")):
+        raise ValueError("FACTORY_OBSERVATION_RAY_JOB_DRIFT")
+    if (type(max_pairs) is not int or not 0<max_pairs<=96_000_000
+            or type(max_hits) is not int or not 0<max_hits<=16_000_000):
+        raise ValueError("FACTORY_OBSERVATION_RAY_BUDGET")
+    with Path(source).open("rb") as file:
+        raw=file.read(32*1024**2+1)
+    if len(raw)>32*1024**2 or sha256(raw).hexdigest()!=base["source_asset_sha256"]:
+        raise ValueError("FACTORY_OBSERVATION_RAY_SOURCE_DRIFT")
+    specs=material_specs_v8(json.loads(raw))
+    double_sided=np.array([m["double_sided"] for m in specs],dtype=bool)
+    mat=np.asarray(arrays["face_material_privileged"])
+    if np.any(mat<0) or np.any(mat>=len(specs)):
+        raise ValueError("FACTORY_OBSERVATION_RAY_MATERIAL_ADDRESS")
+    # Raw OPAQUE mode is a candidate rule, not independent alpha evidence.
+    opaque=np.array([m["alpha_mode"]=="OPAQUE" for m in specs],dtype=bool)[mat]
+    sem=np.full(len(mat),-1,dtype=np.int64)
+    rows=render_receipt["views"];normals=render_receipt["normal_views"]
+    if tuple(r["view"] for r in rows)!=VIEWS or tuple(r["view"] for r in normals)!=VIEWS:
+        raise ValueError("FACTORY_OBSERVATION_RAY_VIEW_ORDER")
+    root=Path(output);root.mkdir(parents=True,exist_ok=False)
+    v=arrays["reference_vertices_source_world"];f=arrays["faces"]
+    h,w=base["height"],base["width"];selected=np.asarray(job["selected_faces"],dtype=np.int64)
+    remaining_pairs=max_pairs;remaining_hits=max_hits;reports=[]
+    def cast(ids,c):
+        nonlocal remaining_pairs,remaining_hits
+        if remaining_pairs<=0 or remaining_hits<=0:
+            raise ValueError("FACTORY_OBSERVATION_RAY_BUDGET_HOLD")
+        bank=measure_rectangular_ray_bank_v8(v,f,ids,c,height=h,width=w,
+            max_pairs=remaining_pairs,max_hits=remaining_hits,tie_epsilon=tie_epsilon)
+        remaining_pairs-=bank["tested_pairs"];remaining_hits-=bank["geometric_hit_count"]
+        replay=replay_ray_bank_v8(bank,v,f,c)
+        return bank,replay
+    def save(bank,path):
+        np.savez_compressed(path,**{k:bank[k] for k in (
+            "indptr","face_ids","barycentric","depth","depth_tie","parallel_uncertain")})
+        return dict(file=path.name,sha256=sha256(path.read_bytes()).hexdigest(),
+            tested_pairs=bank["tested_pairs"],hits=bank["geometric_hit_count"])
+    for i,c in enumerate(base["cameras"]):
+        rgba=_image(render_root,rows[i],f"V{i}.png",(h,w))
+        normal=_image(render_root,normals[i],f"N{i}.png",(h,w))
+        visible,_=observation_view_faces_v8(arrays,selected,c,double_sided)
+        for row in (rows[i],normals[i]):
+            if (row.get("render_face_ids_sha256")!=_array_pin(visible)
+                    or row.get("render_face_count")!=len(visible)
+                    or row.get("native_selected_face_count")!=len(selected)
+                    or row.get("pixel_filter_type")!=identity["pixel_filter"]
+                    or row.get("filter_width")!=identity["filter_width"]
+                    or row.get("samples")!=identity["samples"]):
+                raise ValueError("FACTORY_OBSERVATION_RAY_RENDER_SUPPORT_DRIFT")
+        geometric,gerr=cast(selected,c)
+        gp=save(geometric,root/f"GEOMETRIC_{i}.npz")
+        gp["replay_max_abs"]=gerr
+        if np.array_equal(visible,selected):
+            rendered,rerr=geometric,gerr
+            rp=dict(gp,identical_to_geometric=True)
+        else:
+            rendered,rerr=cast(visible,c)
+            rp=save(rendered,root/f"RENDER_{i}.npz")
+            rp.update(replay_max_abs=rerr,identical_to_geometric=False)
+        pix=opaque_pixel_candidates_v8(rendered,rgba=rgba,face_opaque=opaque,face_semantic=sem)
+        fg=rgba[...,3]>0
+        count=np.diff(rendered["indptr"]).reshape(h,w)
+        delta=np.abs(rgba[...,3].astype(np.int16)-normal[...,3].astype(np.int16))
+        # A centre candidate is never renamed a qualified footprint owner.
+        reports.append(dict(view=c["view"],native_selected_faces=len(selected),
+            render_faces=len(visible),render_face_ids_sha256=_array_pin(visible),
+            geometric_stack=gp,render_stack=rp,foreground_pixels=int(fg.sum()),
+            foreground_without_render_centre_hit=int((fg&(count==0)).sum()),
+            foreground_without_opaque_centre_candidate=int((fg&(pix["pixel_owner"]<0)).sum()),
+            rgba_normal_alpha_mismatch_pixels=int((delta!=0).sum()),
+            rgba_normal_alpha_max_delta_u8=int(delta.max()),
+            centre_owner_candidates=int((pix["pixel_owner"]>=0).sum()),
+            centre_candidates_are_footprint_truth=False))
+    receipt=dict(schema="BUSTED.SourceObservationRayDiagnostic.v8",
+        render_plan_sha256=plan["base_sha256"],recipe_sha256=job["recipe_sha256"],
+        render_receipt_sha256=expected_render_receipt_sha256,level=level,
+        observation_policy_sha256=base["appearance_policy_sha256"],source_asset_sha256=base["source_asset_sha256"],
+        tie_epsilon=float(tie_epsilon),views=reports,
+        normal_transport_independently_qualified=False,source_transmittance_qualified=False,
+        source_pixel_owner_independently_qualified=False,stage_b_validity_qualified=False,
+        teacher_admission=False)
+    (root/"RAY_DIAGNOSTIC.json").write_text(json.dumps(receipt,sort_keys=True,indent=2,allow_nan=False)+"\\n")
+    return receipt
+
+
 def qualify_measured_reference_ray_v8(bank,*,pixel_x,pixel_y,face_ids,barycentric,
         standalone_alpha,standalone_premultiplied_linear_rgb,measured_full_alpha,
         measured_full_premultiplied_linear_rgb,measured_removal_alpha,

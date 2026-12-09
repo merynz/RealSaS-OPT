@@ -273,7 +273,7 @@ def measure_source_observation_rays_v8(*,plan,arrays,level,render_root,render_re
         normal_transport_independently_qualified=False,source_transmittance_qualified=False,
         source_pixel_owner_independently_qualified=False,stage_b_validity_qualified=False,
         teacher_admission=False)
-    (root/"RAY_DIAGNOSTIC.json").write_text(json.dumps(receipt,sort_keys=True,indent=2,allow_nan=False)+"\\n")
+    (root/"RAY_DIAGNOSTIC.json").write_text(json.dumps(receipt,sort_keys=True,indent=2,allow_nan=False)+"\n")
     return receipt
 
 

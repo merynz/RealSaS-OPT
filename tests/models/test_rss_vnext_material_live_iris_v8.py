@@ -13,13 +13,19 @@ from tests.models.test_rss_vnext_unified_character_model import model
 from tests.models.test_rss_vnext_realsas_scene_conditioning_v1 import camera_bank
 
 
-def test_live_iris_real_flow_graph_and_stationary_target_pin():
+@pytest.mark.parametrize("native_only_graph",[False,True])
+def test_live_iris_real_flow_graph_and_stationary_target_pin(native_only_graph):
     old,_,_,_=_case()
+    capacity=dict(material_native_only_graph=True,
+        control_max_seq=max(old.cfg.control_max_seq,old.cfg.control_max_pointer_entities*(2+old.cfg.skin_tokens_per_joint)+8),
+        material_flow_hidden_dim=64,material_flow_layers=2,material_flow_heads=4,
+        material_cell_mixture_components=16) if native_only_graph else {}
     net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
         humanoid_auxiliary_class_labels=LABELS_V8,humanoid_auxiliary_class_kinds=KINDS_V8,
         humanoid_auxiliary_taxonomy_sha256=TAXONOMY_V8_SHA256,
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
-        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24))
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24,
+        **capacity))
     configure_material_stage_v1(net,FLOW_STAGE,live_iris=True)
     x=torch.rand(1,1,4,16,16);y=torch.rand(1,6,4,16,16)
     raw=LiveIRISConditionV8(x,y,camera_bank(6),torch.rand(1,6,3,16,16)*2-1,"a"*64,"b"*64)

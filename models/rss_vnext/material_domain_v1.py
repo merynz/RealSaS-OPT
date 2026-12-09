@@ -355,7 +355,9 @@ class MaterialDomainV1(nn.Module):
     def __init__(self,*,width,latent_width,heads,pool_tokens,layers,
                  axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
                  record_policy=None,record_code_width=None,record_image_width=None,
-                 record_slr_role_names=None):
+                 record_slr_role_names=None,native_only_graph=False,
+                 flow_hidden_dim=None,flow_layers=None,flow_heads=None,cell_mixture_components=8,
+                 pose_context_layers=0,edit_context_layers=0,structure_modes=0):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -375,16 +377,23 @@ class MaterialDomainV1(nn.Module):
         self.joint_graph=nn.Linear(3*width,width)
         self.skin_to_surface=nn.Linear(width,width,bias=False)
         self.surface_to_bone=nn.Linear(width+3,width,bias=False)
-        self.encode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
-        self.surface_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
+        if native_only_graph and (record_policy is None or record_policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_NATIVE_ONLY_GRAPH_DOMAIN")
+        # Preserve historical module construction order, including seed and
+        # parameter-order ABI. Native-only configurations omit these modules.
+        self.encode_blocks=None if native_only_graph else nn.ModuleList(
+            _SetExchange(width,heads,pool_tokens) for _ in range(layers))
+        self.surface_code=None if native_only_graph else nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
         self.articulation_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
-        self.surface_decode=nn.Linear(self.latent,width)
+        self.surface_decode=None if native_only_graph else nn.Linear(self.latent,width)
         self.articulation_decode=nn.Linear(self.latent,width)
-        self.decode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
-        self.xyz_delta=nn.Linear(width,3)
-        nn.init.zeros_(self.xyz_delta.weight);nn.init.zeros_(self.xyz_delta.bias)
-        self.edge_head=nn.Linear(width,32)
-        self.face_head=nn.Linear(width,48)
+        self.decode_blocks=None if native_only_graph else nn.ModuleList(
+            _SetExchange(width,heads,pool_tokens) for _ in range(layers))
+        self.xyz_delta=None if native_only_graph else nn.Linear(width,3)
+        if self.xyz_delta is not None:
+            nn.init.zeros_(self.xyz_delta.weight);nn.init.zeros_(self.xyz_delta.bias)
+        self.edge_head=None if native_only_graph else nn.Linear(width,32)
+        self.face_head=None if native_only_graph else nn.Linear(width,48)
         self.axis_pool_queries=nn.Parameter(torch.randn(1,axis_surface_tokens,width)/math.sqrt(width))
         self.axis_relay_queries=nn.Parameter(torch.randn(1,pool_tokens,width)/math.sqrt(width))
         self.axis_relay=nn.MultiheadAttention(width,heads,batch_first=True)
@@ -418,13 +427,15 @@ class MaterialDomainV1(nn.Module):
             from .material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
             self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
             from .material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
-            self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads)
+            self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads,context_layers=pose_context_layers)
             from .material_record_edit_policy_v1 import MaterialEditPolicyV1
-            self.record_edit_policy=MaterialEditPolicyV1(width,heads)
+            self.record_edit_policy=MaterialEditPolicyV1(width,heads,context_layers=edit_context_layers)
             from .material_record_flow_v1 import MaterialRecordFlowV1
             self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
-                articulation_width=self.latent,heads=heads,layers=layers,policy=record_policy,
-                record_cap=vertex_cap,joint_cap=joint_cap)
+                articulation_width=self.latent,heads=heads,layers=flow_layers or layers,policy=record_policy,
+                record_cap=vertex_cap,joint_cap=joint_cap,velocity_width=flow_hidden_dim,
+                velocity_heads=flow_heads,cell_mixture_components=cell_mixture_components,
+                structure_modes=structure_modes)
             from .material_record_condition_v1 import MaterialRecordConditionerV1
             self.flow.conditioner=MaterialRecordConditionerV1(width=width,
                 image_width=width if record_image_width is None else record_image_width,
@@ -789,6 +800,8 @@ class MaterialDomainV1(nn.Module):
             vertex_weights=native_skin,centroid_xyz=canonical_xyz)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         if exchange_vertices:
+            if self.encode_blocks is None:
+                raise ValueError("MATERIAL_LEGACY_VERTEX_CODEC_RETIRED")
             for block in self.encode_blocks:
                 s,a=block(s,a)
         return v,joint_xyz,s,a

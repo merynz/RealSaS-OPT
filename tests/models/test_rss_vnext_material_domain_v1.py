@@ -1325,10 +1325,18 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     assert not any(p.requires_grad for p in domain.record_edit_policy.parameters())
     net.eval()
     old=asdict(base)
-    for k in tuple(old):
-        if k.startswith("material_record_"):
-            del old[k]
+    # A pre-record archive predates both record and native capacity fields.
+    # Do not manufacture a hybrid historical/new keyset.
+    from models.rss_vnext.inference_checkpoint_v1 import (
+        _RECORD_ADDED_CONFIG_DEFAULTS,_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,
+        _NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS,
+    )
+    for k in (*_RECORD_ADDED_CONFIG_DEFAULTS,*_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,*_NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS):
+        del old[k]
     assert _load_config(old)==base
+    hybrid=dict(old,material_flow_hidden_dim=0)
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config(hybrid)
     historical=sha256(json.dumps(old,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
     assert matches_model_config_digest_v1(base,historical)
     assert not matches_model_config_digest_v1(cfg,historical)

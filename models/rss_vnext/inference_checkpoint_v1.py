@@ -107,11 +107,27 @@ _RECORD_ADDED_CONFIG_DEFAULTS = {
 }
 
 
+_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS = {
+    "material_native_only_graph": False,
+    "material_flow_hidden_dim": 0,
+    "material_flow_layers": 0,
+    "material_flow_heads": 0,
+    "material_cell_mixture_components": 0,
+}
+
+
+_NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS = {
+    "material_pose_context_layers": 0,
+    "material_edit_context_layers": 0,
+    "material_structure_modes": 0,
+}
+
+
 def _historical_config_defaults_v1():
     """Cumulative missing fields for exact released historical key sets."""
     missing={}
     yield dict(missing)
-    for added in (_RECORD_ADDED_CONFIG_DEFAULTS,{"surface_material_opacity_enabled": False},
+    for added in (_NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS,_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,_RECORD_ADDED_CONFIG_DEFAULTS,{"surface_material_opacity_enabled": False},
                   _MATERIAL_ADDED_CONFIG_DEFAULTS,_GEODESIC_ADDED_CONFIG_DEFAULTS,
                   _SKELETON_ADDED_CONFIG_DEFAULTS,_MEASURE_ADDED_CONFIG_DEFAULTS,
                   _ATTACHMENT_ADDED_CONFIG_DEFAULTS,_V2_ADDED_CONFIG_DEFAULTS):

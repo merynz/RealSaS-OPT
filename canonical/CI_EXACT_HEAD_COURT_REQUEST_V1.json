@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr773-stageab-image-only-20261209",
-  "pr_number": 773,
-  "purpose": "Exact-head regression for Stage A/B image-only supervision, independent external proof, and native ray authority separation. No source/training admission.",
+  "request_id": "rss-vnext-pr774-native-capacity-20261209",
+  "pr_number": 774,
+  "purpose": "Exact-head regression of selected native-only V8 capacity, archived config compatibility, real native encoder and live IRIS/FLOW gradient paths; no admission.",
   "admission_granted": false
 }

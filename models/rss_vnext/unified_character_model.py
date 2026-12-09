@@ -797,12 +797,17 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             )
             self.aux_to_scene = nn.Linear(cfg.iris.image_token_dim, cfg.iris.plane_channels)
 
-        self.tessa = TESSAStructuralizerV31(
-            scene_input_dim=cfg.iris.plane_channels+TRIPLANE_ADDRESS_CHANNELS_V1,
-            surface_input_dim=h,
-            presentation_input_dim=h,
-            config=cfg.tessa,
-        )
+        if cfg.material_native_only_graph:
+            # The record codec is the V8 topology owner. Do not allocate the
+            # unreachable legacy autoregressive decoder or its memory banks.
+            self.tessa = nn.Module()
+        else:
+            self.tessa = TESSAStructuralizerV31(
+                scene_input_dim=cfg.iris.plane_channels+TRIPLANE_ADDRESS_CHANNELS_V1,
+                surface_input_dim=h,
+                presentation_input_dim=h,
+                config=cfg.tessa,
+            )
         # Material representation belongs to the existing TESSA owner.
         # No copied scene encoder, AXIS or MIRA. Legacy seeded worker is
         # retained during migration, not admitted as the new representation.
@@ -815,6 +820,14 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             role_count=len(cfg.humanoid_body_template_joint_names),
             vertex_cap=cfg.material_vertex_cap,joint_cap=cfg.control_max_pointer_entities,
             plane_channels=cfg.iris.plane_channels,
+            native_only_graph=cfg.material_native_only_graph,
+            flow_hidden_dim=cfg.material_flow_hidden_dim or None,
+            flow_layers=cfg.material_flow_layers or None,
+            flow_heads=cfg.material_flow_heads or None,
+            cell_mixture_components=cfg.material_cell_mixture_components or 8,
+            pose_context_layers=cfg.material_pose_context_layers,
+            edit_context_layers=cfg.material_edit_context_layers,
+            structure_modes=cfg.material_structure_modes,
             record_policy=record_policy,
             record_code_width=cfg.material_record_code_width if record_policy is not None else None,
             record_image_width=cfg.iris.image_token_dim if record_policy is not None else None,
@@ -1248,6 +1261,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             surface_source = torch.cat(
                 (surface_source, witness_features, face_tokens), dim=1,
             )
+        if self.cfg.material_native_only_graph:
+            raise ValueError("RSS_VNEXT_LEGACY_TESSA_GRAPH_RETIRED")
         return self.tessa.encode_memory(
             scene_source=scene_src,
             surface_source=surface_source,

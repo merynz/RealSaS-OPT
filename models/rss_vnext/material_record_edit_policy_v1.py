@@ -73,16 +73,25 @@ def counterfactual_expected_cost_v1(logits: Tensor, costs: Tensor):
 
 
 class MaterialEditPolicyV1(nn.Module):
-    def __init__(self, width: int, heads: int):
+    def __init__(self, width: int, heads: int, *, context_layers=0):
         super().__init__()
+        if type(context_layers) is not int or not 0<=context_layers<=16:
+            raise ValueError("MATERIAL_EDIT_CONTEXT_CAPACITY")
         self.width = width
         self.kind = nn.Embedding(len(KINDS), width)
         self.query = nn.Linear(2*width+3, width)
         self.read = nn.MultiheadAttention(width, heads, batch_first=True)
-        self.score = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, 1))
-        self.delta = nn.Sequential(nn.Linear(2*width, width), nn.GELU(), nn.Linear(width, 3))
+        self.score = (nn.Sequential(nn.LayerNorm(width),nn.Linear(width,4*width),nn.GELU(),
+                                    nn.Linear(4*width,width),nn.GELU(),nn.Linear(width,1))
+                      if context_layers else nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, 1)))
+        self.delta = (nn.Sequential(nn.Linear(2*width,4*width),nn.GELU(),
+                                    nn.Linear(4*width,width),nn.GELU(),nn.Linear(width,3))
+                      if context_layers else nn.Sequential(nn.Linear(2*width, width), nn.GELU(), nn.Linear(width, 3)))
         nn.init.zeros_(self.delta[-1].weight)
         nn.init.zeros_(self.delta[-1].bias)
+        from .material_observation_context_v8 import ObservationReadBlockV8
+        self.action_context=nn.ModuleList(ObservationReadBlockV8(width,heads) for _ in range(context_layers))
+        self.delta_context=nn.ModuleList(ObservationReadBlockV8(width,heads) for _ in range(context_layers))
 
     def _check(self, choices, features, memory, max_choices, max_delta):
         if (type(max_choices) is not int or max_choices < 2 or type(choices) is not tuple
@@ -101,7 +110,15 @@ class MaterialEditPolicyV1(nn.Module):
     def _displacement(self, choice, features, memory, max_delta):
         if choice.kind != 'EDIT': return None
         ids = torch.tensor(choice.edit_vertices, device=features.device, dtype=torch.long)
-        d = self.delta(torch.cat((features[ids],memory.mean(1).expand(len(ids),-1)), -1)).tanh()*max_delta
+        if len(self.delta_context):
+            # One full observation read per selected vertex, not a global mean.
+            h=features[ids][None]
+            for block in self.delta_context:
+                h=block(h,memory)
+            condition=h[0]
+        else:
+            condition=memory.mean(1).expand(len(ids),-1)
+        d = self.delta(torch.cat((features[ids],condition), -1)).tanh()*max_delta
         return features.new_zeros((len(features),3)).index_copy(0,ids,d)
 
     def alternatives(self, *, choices: tuple[MaterialEditChoiceV1,...], features: Tensor, faces: Tensor,
@@ -136,7 +153,10 @@ class MaterialEditPolicyV1(nn.Module):
             surfaces.append(s);queries.append(q)
         q=torch.stack(queries)[None]
         from .material_component_bank_v1 import axis_full_bank_attention_v1
-        logits=self.score(q+axis_full_bank_attention_v1(self.read,q,memory))[0,:,0]
+        q=q+axis_full_bank_attention_v1(self.read,q,memory)
+        for block in self.action_context:
+            q=block(q,memory)
+        logits=self.score(q)[0,:,0]
         if not bool(torch.isfinite(logits).all()): raise ValueError('MATERIAL_EDIT_POLICY_NONFINITE')
         return logits,tuple(surfaces)
 

@@ -1304,7 +1304,8 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
             for m in (domain.encode_blocks,domain.decode_blocks,domain.surface_code,
                       domain.surface_decode,domain.xyz_delta,domain.edge_head,domain.face_head,
                       domain.record_pose_bridge,domain.record_edit_policy):
-                m.eval();m.requires_grad_(False)
+                if m is not None:
+                    m.eval();m.requires_grad_(False)
     elif stage==TOKEN_STAGE:
         model.axis.skin_embedding.requires_grad_(True)
         model.axis.skin_code_head.requires_grad_(True)

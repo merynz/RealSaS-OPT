@@ -71,6 +71,13 @@ class RSSvNextConfig:
     material_record_cell_spacing: float = 0.
     material_record_max_vertices: int = 0
     material_record_code_width: int = 0
+    # Historical defaults preserve exact old checkpoint layout. The native
+    # capacity preset explicitly selects the single record-only owner graph.
+    material_native_only_graph: bool = False
+    material_flow_hidden_dim: int = 0
+    material_flow_layers: int = 0
+    material_flow_heads: int = 0
+    material_cell_mixture_components: int = 0
     material_slr_policy: str = "E2_DIRECT_SUPERVISION"
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
@@ -273,6 +280,21 @@ class RSSvNextConfig:
             or self.iris.local_feature_dim%self.control_heads):
             raise ValueError("RSS_VNEXT_MATERIAL_DOMAIN_CONFIG")
         self.material_record_policy_v1()
+        flow_dims=(self.material_flow_hidden_dim,self.material_flow_layers,
+                   self.material_flow_heads,self.material_cell_mixture_components)
+        if (type(self.material_native_only_graph) is not bool
+                or any(type(x) is not int or x<0 for x in flow_dims)
+                or ((self.material_native_only_graph or any(flow_dims))
+                    and self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")
+                or (any(flow_dims) and not all(flow_dims))):
+            raise ValueError("RSS_VNEXT_NATIVE_CAPACITY_POLICY")
+        if any(flow_dims):
+            w,l,heads,mix=flow_dims
+            if w%heads or not 16<=w<=2048 or not 1<=l<=32 or not 1<=mix<=128:
+                raise ValueError("RSS_VNEXT_NATIVE_FLOW_CAPACITY")
+        if self.material_native_only_graph and self.control_max_seq<(
+                self.control_max_pointer_entities*(2+self.skin_tokens_per_joint)+8):
+            raise ValueError("RSS_VNEXT_NATIVE_AXIS_EVENT_ADDRESS_CAPACITY")
         if (self.material_slr_policy not in ("E0_GEOMETRY","E1_ANONYMOUS_SUBSET",
                 "E2_DIRECT_SUPERVISION","E3_PREDICTED_CONDITIONING")
                 or (self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"

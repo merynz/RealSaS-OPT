@@ -35,18 +35,29 @@ class MaterialRecordFlowV1(nn.Module):
     """
     def __init__(self, *, width: int, surface_width: int, articulation_width: int,
                  heads: int, layers: int, policy: MaterialRecordPolicyV1,
-                 record_cap: int, joint_cap: int, max_cells: int = 262144):
+                 record_cap: int, joint_cap: int, max_cells: int = 262144,
+                 velocity_width: int | None = None, velocity_heads: int | None = None,
+                 cell_mixture_components: int = 8):
         super().__init__()
         policy.validate()
         if (min(width, surface_width, articulation_width, heads, layers, record_cap, joint_cap, max_cells) < 1
                 or width % heads):
             raise ValueError('MATERIAL_RECORD_FLOW_CONFIG')
         self.width, self.surface_width, self.articulation_width = width, surface_width, articulation_width
+        vw=width if velocity_width is None else velocity_width
+        vh=heads if velocity_heads is None else velocity_heads
+        if (type(vw) is not int or type(vh) is not int or min(vw,vh)<1 or vw%vh
+                or type(cell_mixture_components) is not int or not 1<=cell_mixture_components<=128):
+            raise ValueError("MATERIAL_RECORD_FLOW_VELOCITY_CAPACITY")
+        self.velocity_width=vw
+        # Keep the shared observation/pose/edit memory ABI at H width.
+        # Widen only the velocity trunk, preserving every conditioning row.
+        self.velocity_memory=nn.Identity() if vw==width else nn.Linear(width,vw)
         self.record_cap, self.joint_cap, self.policy = record_cap, joint_cap, policy
         self.anatomical = policy.coordinate_space == "ANATOMICAL_REFERENCE_V1"
         if self.anatomical:
             from .material_anatomical_cell_distribution_v1 import AnatomicalCellDistributionV1
-            self.cell_distribution=AnatomicalCellDistributionV1(width)
+            self.cell_distribution=AnatomicalCellDistributionV1(width,components=cell_mixture_components)
             # No enumerated cube or proposal-defined support in canonical mode.
             lo,sizes=[0,0,0],[0,0,0]
             lattice=torch.empty(0,3,dtype=torch.long)
@@ -69,14 +80,14 @@ class MaterialRecordFlowV1(nn.Module):
             self.cell_query = nn.Linear(3,width)
             self.cell_read = nn.MultiheadAttention(width,heads,batch_first=True)
             self.cell_score = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.SiLU(),nn.Linear(width,1))
-        self.s_in = nn.Linear(surface_width+3,width)
-        self.a_in = nn.Linear(articulation_width,width)
-        self.time = nn.Sequential(nn.Linear(3,width),nn.SiLU(),nn.Linear(width,width))
-        self.s_image = nn.MultiheadAttention(width,heads,batch_first=True)
-        self.a_image = nn.MultiheadAttention(width,heads,batch_first=True)
-        self.blocks = nn.ModuleList(MaterialRecordExchangeV1(width,heads) for _ in range(layers))
-        self.s_out = nn.Linear(width,surface_width)
-        self.a_out = nn.Linear(width,articulation_width)
+        self.s_in = nn.Linear(surface_width+3,vw)
+        self.a_in = nn.Linear(articulation_width,vw)
+        self.time = nn.Sequential(nn.Linear(3,vw),nn.SiLU(),nn.Linear(vw,vw))
+        self.s_image = nn.MultiheadAttention(vw,vh,batch_first=True)
+        self.a_image = nn.MultiheadAttention(vw,vh,batch_first=True)
+        self.blocks = nn.ModuleList(MaterialRecordExchangeV1(vw,vh) for _ in range(layers))
+        self.s_out = nn.Linear(vw,surface_width)
+        self.a_out = nn.Linear(vw,articulation_width)
 
     def _memory(self, memory: Tensor):
         if (memory.ndim!=3 or memory.shape[0]!=1 or not memory.shape[1] or memory.shape[-1]!=self.width
@@ -172,9 +183,10 @@ class MaterialRecordFlowV1(nn.Module):
         time=self.time(torch.stack((t,torch.sin(math.pi*t),torch.cos(math.pi*t)))[None])
         sh=self.s_in(torch.cat((s,self._centers(z.surface.cells,s)),-1))+time
         ah=self.a_in(a[0])+time
-        sh=sh+self._read(self.s_image,sh[None],memory,chunk,
+        keys=self.velocity_memory(memory) if projected is None else memory
+        sh=sh+self._read(self.s_image,sh[None],keys,chunk,
             None if projected is None else projected[0])[0]
-        ah=ah+self._read(self.a_image,ah[None],memory,chunk,
+        ah=ah+self._read(self.a_image,ah[None],keys,chunk,
             None if projected is None else projected[1])[0]
         for block in self.blocks:
             sh,ah=block(sh,ah,chunk=chunk)
@@ -219,8 +231,10 @@ class MaterialRecordFlowV1(nn.Module):
         a=torch.randn((1,d.joint_count,self.articulation_width),device=memory.device,dtype=memory.dtype,generator=generator)
         # Observation memory and checkpoint weights are fixed throughout
         # this synchronous no-grad integration. Do not store K/V on self.
-        projected=(project_full_bank_kv_v1(self.s_image,memory),
-                   project_full_bank_kv_v1(self.a_image,memory))
+        keys=self.velocity_memory(memory)
+        projected=(project_full_bank_kv_v1(self.s_image,keys),
+                   project_full_bank_kv_v1(self.a_image,keys))
+        del keys
         for i in range(steps):
             v=self._velocity(CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(d.cells,s),a),
                 s.new_tensor(i/steps),memory,chunk=chunk,projected=projected)

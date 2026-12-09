@@ -15,6 +15,7 @@ class NativeStabilityPolicyV8:
     ramp_steps:int=24
     max_cycle_ratio:float=.5
     basis_backward_floor:float=.25
+    basis_vjp_mode:str="LEGACY_SURROGATE_V1"
 
     def identity(self):
         if (type(self.warmup_steps) is not int or self.warmup_steps<0
@@ -22,9 +23,13 @@ class NativeStabilityPolicyV8:
                 or type(self.max_cycle_ratio) not in (int,float)
                 or not isfinite(self.max_cycle_ratio) or not 0<self.max_cycle_ratio<=1
                 or type(self.basis_backward_floor) not in (int,float)
-                or not isfinite(self.basis_backward_floor) or not 0<self.basis_backward_floor<=1):
+                or not isfinite(self.basis_backward_floor) or not 0<self.basis_backward_floor<=1
+                or self.basis_vjp_mode not in ("LEGACY_SURROGATE_V1","TANGENT_DAMPED_V2")):
             raise ValueError("NATIVE_STABILITY_POLICY_DOMAIN")
-        return dict(schema="BUSTED.NativeStabilityPolicy.v8",**asdict(self),diagnostic_only=True)
+        fields=asdict(self)
+        # Preserve the V5.6.1 checkpoint identity; V2 is a new policy.
+        if self.basis_vjp_mode=="LEGACY_SURROGATE_V1":fields.pop("basis_vjp_mode")
+        return dict(schema="BUSTED.NativeStabilityPolicy.v8",**fields,diagnostic_only=True)
 
     def ratio(self,step):
         self.identity()
@@ -40,14 +45,25 @@ def _bounded_normalize(x,floor):
     surrogate=x/norm.clamp_min(floor)
     return exact.detach()+(surrogate-surrogate.detach())
 
-def cycle_basis6d_v8(x,*,floor):
+def _tangent_damped_normalize_v2(x,floor):
+    # Scale the true normalization Jacobian, not the input denominator.
+    # For ||x||>eps, J=(I-uu^T)/||x||. Detached scaling preserves its
+    # radial null space and caps the local operator norm by 1/floor.
+    exact=torch.nn.functional.normalize(x,dim=-1,eps=1e-8)
+    scale=(x.detach().norm(dim=-1,keepdim=True)/floor).clamp(max=1.)
+    return exact.detach()+(exact-exact.detach())*scale
+
+def cycle_basis6d_v8(x,*,floor,mode="LEGACY_SURROGATE_V1"):
     if (x.shape[-1]!=6 or not bool(torch.isfinite(x).all())
             or type(floor) not in (float,int) or not 0<floor<=1):
         raise ValueError("NATIVE_CYCLE_BASIS_DOMAIN")
+    if mode not in ("LEGACY_SURROGATE_V1","TANGENT_DAMPED_V2"):
+        raise ValueError("NATIVE_CYCLE_BASIS_MODE")
+    normalize=_bounded_normalize if mode=="LEGACY_SURROGATE_V1" else _tangent_damped_normalize_v2
     a,b=x.split(3,-1)
-    u=_bounded_normalize(a,floor)
+    u=normalize(a,floor)
     residual=b-(u*b).sum(-1,keepdim=True)*u
-    v=_bounded_normalize(residual,floor)
+    v=normalize(residual,floor)
     r=torch.stack((u,v,torch.cross(u,v,dim=-1)),-1)
     # A truly degenerate frame is not repaired or accepted as SO(3).
     if not bool(torch.isfinite(r).all()):raise ValueError("NATIVE_CYCLE_BASIS_NONFINITE")

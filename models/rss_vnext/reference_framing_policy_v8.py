@@ -35,3 +35,18 @@ def required_stage_b_levels_v8(registry,*,manifest,stage,authority,policy):
     if 0 not in levels or any(type(v) is not int or not 0<=v<3 for v in levels):
         raise ValueError("NATIVE_B_FULL_ACTOR_COVERAGE_REQUIRED")
     return tuple(sorted(levels))
+
+def reference_framing_fields_v8(policy):
+    return {"canonical_input_policy":policy} if require_reference_framing_v8(policy)!=LEGACY_INPUT_POLICY else {}
+
+def require_checkpoint_framing_v8(fields,expected):
+    policy=require_reference_framing_v8(expected)
+    if fields.get("canonical_input_policy",LEGACY_INPUT_POLICY)!=policy:
+        raise ValueError("FACTORY_REFERENCE_CHECKPOINT_FRAMING_DRIFT")
+    return policy
+
+def require_square_target_v8(tensor,policy):
+    require_reference_framing_v8(policy)
+    if policy==SQUARE_INPUT_POLICY and tuple(tensor.shape[-2:])!=reference_hw_v8(tensor.shape[-2],policy):
+        raise ValueError("FACTORY_REFERENCE_SQUARE_TARGET_REQUIRED")
+

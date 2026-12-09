@@ -150,6 +150,8 @@ class NativeStageAOptimizerV1:
         self.source_registry_sha256=digest_stageab_registry_v2(rows)
         from .reference_pose_policy_v8 import reference_registry_policy_v8
         self.reference_pose_policy=reference_registry_policy_v8(rows,stage=STAGE,manifest=source_manifest_sha256)
+        from .reference_framing_policy_v8 import stage_b_registry_framing_v8,reference_framing_fields_v8
+        self.canonical_input_policy=stage_b_registry_framing_v8(rows,manifest=source_manifest_sha256,stage=STAGE)
         if not any(v.get("stage")==STAGE and v.get("pose_policy")==self.reference_pose_policy
                    and v.get("split")=="TRAIN"
                    and v.get("dataset_manifest_sha256")==source_manifest_sha256
@@ -177,7 +179,8 @@ class NativeStageAOptimizerV1:
             "source_registry_sha256":self.source_registry_sha256,"ancestor_sha256":ancestor,
             "training_noise_schedule_sha256":schedule,"optimizer_binding":self.optimizer_binding,
             "curriculum_sha256":curriculum.digest,"amp_dtype":self.amp_dtype,
-            "device_type":self.device.type,"reference_pose_policy":self.reference_pose_policy}
+            "device_type":self.device.type,"reference_pose_policy":self.reference_pose_policy,
+            **reference_framing_fields_v8(self.canonical_input_policy)}
         if model.alpha_head is not None:
             sampling=getattr(model,"_verified_native_sampling_scheduler_sha256",None)
             if not _sha(sampling):
@@ -289,8 +292,9 @@ class NativeStageAOptimizerV1:
             raise ValueError("NATIVE_A_ALPHA_OBJECTIVE_POLICY_DRIFT")
         alpha_fields=({"alpha_policy":self._identity["alpha_policy"],
             "sampling_scheduler_sha256":self._identity["sampling_scheduler_sha256"]} if rgba else {})
+        from .reference_framing_policy_v8 import reference_framing_fields_v8
         return _atomic_torch_save({"schema":RGBA_TASK_SCHEMA if rgba else TASK_SCHEMA,"stage":STAGE,
-            **alpha_fields,
+            **alpha_fields,**reference_framing_fields_v8(self.canonical_input_policy),
             "ancestor_sha256":self.pretrained_source_sha256,
             "curriculum_sha256":self.curriculum.digest,
             "qualified_corpus_sha256":self.dataset_manifest_sha256,
@@ -301,7 +305,7 @@ class NativeStageAOptimizerV1:
             "product_release_qualified":False},path)
 
 def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum_sha256,
-                              expected_corpus_sha256,expected_reference_pose_policy=None):
+                              expected_corpus_sha256,expected_reference_pose_policy=None,expected_canonical_input_policy=None):
     if (type(model) is not NativeSingleReferenceCanonicalizerV1
         or not all(_sha(x) for x in (expected_sha256,expected_curriculum_sha256,expected_corpus_sha256))
         or _file_sha(path)!=expected_sha256):
@@ -309,6 +313,8 @@ def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum
     d=torch.load(path,map_location="cpu",weights_only=True)
     from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
     pose_policy=require_checkpoint_reference_policy_v8(d,LEGACY_REFERENCE_POLICY if expected_reference_pose_policy is None else expected_reference_pose_policy)
+    from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_checkpoint_framing_v8
+    framing=require_checkpoint_framing_v8(d,LEGACY_INPUT_POLICY if expected_canonical_input_policy is None else expected_canonical_input_policy)
     rgba=model.alpha_head is not None
     if (d.get("schema")!=(RGBA_TASK_SCHEMA if rgba else TASK_SCHEMA) or d.get("stage")!=STAGE
         or (rgba and (d.get("alpha_policy")!=model.alpha_training_policy
@@ -330,6 +336,7 @@ def load_native_stage_a_task_v1(*,model,path,expected_sha256,expected_curriculum
     model.eval()
     model._verified_native_stage_a_task_sha256=expected_sha256
     model._verified_reference_pose_policy=pose_policy
+    model._verified_stage_a_canonical_input_policy=framing
     model._verified_native_alpha_policy=model.alpha_training_policy if rgba else None
     return {"stage":STAGE,"task_sha256":expected_sha256,"trained_steps":d["trained_steps"],
             "product_release_qualified":False,**({"alpha_policy":model.alpha_training_policy} if rgba else {})}

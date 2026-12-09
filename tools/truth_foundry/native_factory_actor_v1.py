@@ -592,6 +592,8 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         _matches(row,expected,"FACTORY_ACTOR_RENDER_SOURCE_DRIFT")
         from models.rss_vnext.reference_pose_policy_v8 import reference_row_policy_v8,NATIVE_REFERENCE_POLICY
         policy=reference_row_policy_v8(row,registry)
+        from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_reference_framing_v8
+        framing=require_reference_framing_v8(row.get("canonical_input_policy",LEGACY_INPUT_POLICY))
         pin={k:row.get(k) for k in ("native_source_receipt_sha256","native_rig_binding_sha256",
                                    "canonical_state_sha256","canonical_pose_state_sha256")}
         if policy==NATIVE_REFERENCE_POLICY:
@@ -601,6 +603,7 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
             raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
         if policy==NATIVE_REFERENCE_POLICY:
             pin["reference_pose_policy"]=policy
+        if framing!=LEGACY_INPUT_POLICY:pin["canonical_input_policy"]=framing
         if shared is not None and pin!=shared:
             raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
         shared=pin
@@ -648,6 +651,9 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
                 "FACTORY_ACTOR_STAGE_A_RENDER_JOB_DRIFT")
             if not _sha(row.get("factory_render_receipt_sha256")):
                 raise ValueError("FACTORY_ACTOR_STAGE_A_RENDER_RECEIPT_HOLD")
+            from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+            if row.get("canonical_input_policy",LEGACY_INPUT_POLICY)!=base.get("framing_policy",LEGACY_INPUT_POLICY):
+                raise ValueError("FACTORY_ACTOR_RENDER_FRAMING_DRIFT")
             if tuple(stage_a.target_canonical_rgba.shape[-2:])!=(base["height"],base["width"]):
                 raise ValueError("FACTORY_ACTOR_RENDER_JOB_RESOLUTION_DRIFT")
             from models.rss_vnext.realsas_single_reference_stage_a_v1 import composite_white
@@ -766,7 +772,8 @@ def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,s
 
 @torch.no_grad()
 def prepare_factory_actor_from_structural_source_v8(*,raw_candidate,bootstrap,
-        axis_config,role_review,source_review_registry,evaluation_only=False):
+        axis_config,role_review,source_review_registry,evaluation_only=False,
+        joint_morphology_review=None,face_region_candidate=None,render_inputs=None):
     """Finish a native reconstruction candidate through the existing raw actor owner.
 
     Accept a completed F07/F11 bootstrap, not a caller-authored replacement
@@ -834,14 +841,15 @@ def prepare_factory_actor_from_structural_source_v8(*,raw_candidate,bootstrap,
     # Empty collections describe the projection, not a review of absence.
     mechanics=dict(role_nodes=i["axis_role_nodes"],reviewed_chains=[],
         auxiliary_review=[],vertex_labels=None,vertex_mask=None,
-        auxiliary_receipt_key=None,taxonomy_labels=LABELS_V8)
+        auxiliary_receipt_key=None,taxonomy_labels=LABELS_V8,
+        joint_morphology_review=joint_morphology_review,face_region_candidate=face_region_candidate)
     out=prepare_factory_actor_from_raw_source_v8(raw_candidate=raw_candidate,
         teacher_candidate=t,scene_binding=scene,sequence=seq,axis_config=axis_config,
         role_review=role_review,mechanical_review=mechanics,
         independent_reference_world=bootstrap["independent_reference_world"],
         independent_reference_xyz=bootstrap["independent_reference_xyz"],
         reference_world_node_ids=bootstrap["reference_world_node_ids"],canonical_axis=axis,
-        source_review_registry=source_review_registry,evaluation_only=evaluation_only,
+        source_review_registry=source_review_registry,evaluation_only=evaluation_only,render_inputs=render_inputs,
         independent_reference_full_world=full,independent_reference_evaluator_sha256=evaluator)
     ident=out["identity"]
     if (ident.get("native_reference_selection")!=b["native_reference_selection"]

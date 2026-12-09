@@ -103,9 +103,11 @@ def _require_reconstruction_reference_review(package,allowed):
 def _pin_policy(p):
     if type(p) is not dict or not POLICY_KEYS<=set(p) or set(p)-POLICY_KEYS-{
             "static_observation_policy","slr_partition_policy","reference_pose_policy",
-            "reconstruction_reference_review_sha256"}:
+            "reconstruction_reference_review_sha256","canonical_input_policy"}:
         raise ValueError("NATIVE_V8_RELEASE_POLICY_FIELDS")
     _reference_policy(p)
+    from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY,SQUARE_INPUT_POLICY,require_reference_framing_v8
+    framing=require_reference_framing_v8(p.get("canonical_input_policy",LEGACY_INPUT_POLICY))
     if any(not _sha(p[k]) for k in ("stage_a_curriculum_sha256","corpus_sha256",
             "trellis_manifest_sha256","camera_frame_evidence_sha256","vision_tree_sha256")):
         raise ValueError("NATIVE_V8_RELEASE_POLICY_PIN")
@@ -157,6 +159,8 @@ def _pin_policy(p):
             or any(type(a[k]) is not int or not 64<=a[k]<=2048 or a[k]%8 for k in ("height","width"))
             or type(a["steps"]) is not int or not 1<=a["steps"]<=256 or not 1<a["guidance"]<=30):
         raise ValueError("NATIVE_V8_RELEASE_STAGE_A_SAMPLING")
+    if framing==SQUARE_INPUT_POLICY and (a["height"],a["width"])!=(1024,1024):
+        raise ValueError("NATIVE_V8_RELEASE_SQUARE_REFERENCE_HOLD")
     from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
     if (type(p["executable_constraint_operators"]) is not list
             or any(type(x) is not str or x not in RIG_CONSTRAINT_OPERATOR_IDS_V1
@@ -355,6 +359,8 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
     from models.rss_vnext.native_stage_a_rgba_producer_v1 import NativeStageARGBAProducerV1
     from models.rss_vnext.trellis2_shape_runtime_v1 import load_trellis2_shape_runtime_v1
     from models.rss_vnext.trellis2_shape_producer_v1 import TrellisShapeRequestV1
+    from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+    framing=p.get("canonical_input_policy",LEGACY_INPUT_POLICY)
     with tempfile.TemporaryDirectory(prefix="rss-native-v8-") as tmp:
         files={}
         for k,blob in package["component_bytes"].items():
@@ -368,11 +374,11 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
             code_root=local["a_code"],device=device,native_alpha=True)
         load_native_stage_a_task_v1(model=a,path=files["stage_a"],expected_sha256=pins["stage_a"],
             expected_curriculum_sha256=p["stage_a_curriculum_sha256"],expected_corpus_sha256=p["corpus_sha256"],
-            expected_reference_pose_policy=reference_policy)
+            expected_reference_pose_policy=reference_policy,expected_canonical_input_policy=framing)
         b=load_native_stage_b_reference_v1(code_root=local["b_code"],snapshot_root=local["b_snapshot"],
             pin=NativeStageBPinV1(**p["stage_b_pin"]),trusted_rights=allowed["stage_b_trusted_rights"],device=device)
         load_native_stage_b_task_v1(b,files["stage_b"],expected_sha256=pins["stage_b"],manifest_sha256=p["corpus_sha256"],
-            expected_reference_pose_policy=reference_policy)
+            expected_reference_pose_policy=reference_policy,expected_canonical_input_policy=framing)
     a.requires_grad_(False).eval()
     producer=NativeStageARGBAProducerV1(a,scheduler,pins["stage_a"],**p["stage_a_sampling"]);producer.validate()
     trellis=load_trellis2_shape_runtime_v1(source_root=local["trellis_source"],snapshot_root=local["trellis_snapshot"],

@@ -122,6 +122,9 @@ def _plan_export(plan,receipt,path,stage):
     sha=_file_sha(path)
     from models.rss_vnext.reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
     require_checkpoint_reference_policy_v8(receipt,getattr(plan,"reference_pose_policy",LEGACY_REFERENCE_POLICY))
+    if stage!="H":
+        from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_checkpoint_framing_v8
+        require_checkpoint_framing_v8(receipt,getattr(plan,"canonical_input_policy",LEGACY_INPUT_POLICY))
     if (receipt.get("schema")!=(HANDOFF if stage=="H" else EXPORT)
         or receipt.get("plan_sha256")!=digest_json(h)
         or receipt.get("reference_gate_prefit_sha256")!=h.get("reference_gate_prefit_sha256")
@@ -148,7 +151,7 @@ def _result(stage,sha,key,row_sha,metrics,predictions,**extra):
 
 @torch.no_grad()
 def _evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,asset,family,pose,
-        source_registry,review_registry,seed):
+        source_registry,review_registry,seed,render_plan=None):
     if type(model) is not NativeSingleReferenceCanonicalizerV1 or type(batch) is not SingleReferenceSourceBatchV1:
         raise ValueError("FACTORY_REF_EVAL_A_DOMAIN")
     sha=_plan_export(fit_plan,export,path,"STAGE_A");manifest=fit_plan.manifest_sha256
@@ -157,7 +160,7 @@ def _evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,as
         fit_families={s.family for s in fit_plan.sources},fit_assets={s.asset_sha256 for s in fit_plan.sources},
         source_registry=source_registry,review_registry=review_registry)
     bind_factory_reference_batches_v1(manifest=manifest,registry=source_registry,source_asset_sha256=asset,
-        reference_program_sha256=pose,stage_a=batch,evaluation_only=True)
+        reference_program_sha256=pose,stage_a=batch,render_plan=render_plan,evaluation_only=True)
     from models.rss_vnext.reference_pose_policy_v8 import (
         NATIVE_REFERENCE_POLICY,reference_row_policy_v8,reference_pose_policy_fields_v8)
     policy=reference_row_policy_v8(source_registry[key],source_registry)
@@ -166,7 +169,8 @@ def _evaluate_stage_a_heldout_v8(*,model,scheduler,path,export,fit_plan,batch,as
     policy_arg={"expected_reference_pose_policy":policy} if policy==NATIVE_REFERENCE_POLICY else {}
     payload=torch.load(path,map_location="cpu",weights_only=True)
     load_native_stage_a_task_v1(model=model,path=path,expected_sha256=sha,
-        expected_curriculum_sha256=payload["curriculum_sha256"],expected_corpus_sha256=manifest,**policy_arg)
+        expected_curriculum_sha256=payload["curriculum_sha256"],expected_corpus_sha256=manifest,
+        expected_canonical_input_policy=fit_plan.canonical_input_policy,**policy_arg)
     if any(m.training for m in model.modules()):raise ValueError("FACTORY_REF_EVAL_A_MODE")
     before=_model_state_digest(_tensor_snapshot(model))
     pred=model.sample_rgba(batch.source_rgba,scheduler=scheduler,
@@ -201,7 +205,9 @@ def _evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_pla
         rows[b.key]=_heldout_source(key=b.key,asset=asset,family=family,pose=pose,manifest=manifest,
             fit_families={s.family for s in fit_plan.sources},fit_assets={s.asset_sha256 for s in fit_plan.sources},
             source_registry=source_registry,review_registry=review_registry)
-        if b.rgb.shape[-2:]!=(1024,576):raise ValueError("FACTORY_REF_EVAL_B_PRODUCT_RESOLUTION_REQUIRED")
+        from models.rss_vnext.reference_framing_policy_v8 import reference_hw_v8
+        if b.rgb.shape[-2:]!=reference_hw_v8(1024,fit_plan.canonical_input_policy):
+            raise ValueError("FACTORY_REF_EVAL_B_PRODUCT_RESOLUTION_REQUIRED")
     if 0 not in joined["stage_b_by_level"]:raise ValueError("FACTORY_REF_EVAL_B_FULL_ANCHOR")
     from models.rss_vnext.reference_pose_policy_v8 import (
         NATIVE_REFERENCE_POLICY,LEGACY_REFERENCE_POLICY,reference_row_policy_v8,reference_pose_policy_fields_v8)
@@ -209,7 +215,8 @@ def _evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_pla
     if policy!=fit_plan.reference_pose_policy:
         raise ValueError("FACTORY_REF_EVAL_REFERENCE_POLICY_DRIFT")
     policy_arg={"expected_reference_pose_policy":policy} if policy==NATIVE_REFERENCE_POLICY else {}
-    load_native_stage_b_task_v1(model,path,expected_sha256=sha,manifest_sha256=manifest,**policy_arg)
+    load_native_stage_b_task_v1(model,path,expected_sha256=sha,manifest_sha256=manifest,
+        expected_canonical_input_policy=fit_plan.canonical_input_policy,**policy_arg)
     pipe=model.pipeline
     if any(m.training for m in (pipe.unet,pipe.vae,pipe.image_encoder,pipe.text_encoder)):
         raise ValueError("FACTORY_REF_EVAL_B_MODE")
@@ -247,7 +254,10 @@ def _evaluate_stage_b_heldout_v8(*,model,path,export,fit_plan,batches,render_pla
     result=[]
     for level,b in sorted(joined["stage_b_by_level"].items()):
         # Product sampler pads to 1024-square. Exact centered crop.
-        rgb,norm=pred[level];rgb=rgb[...,224:800];norm=norm[...,224:800]
+        rgb,norm=pred[level]
+        from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+        if fit_plan.canonical_input_policy==LEGACY_INPUT_POLICY:
+            rgb=rgb[...,224:800];norm=norm[...,224:800]
         metrics=b_view_metrics_v8(rgb,norm,b.rgb,b.normal_encoded_rgb,b.alpha,b.valid)
         result.append(_result("STAGE_B",sha,b.key,rows[b.key],metrics,(rgb,norm),seed=seed,level=level,
             conditioning_profile=profile,
@@ -276,7 +286,8 @@ def evaluate_stage_ab_cascade_heldout_v8(*,a_model,a_scheduler,a_path,a_export,a
         or type(b_fit_plan) is not ReferenceTrainingPlanV8
         or a_fit_plan.stage!="STAGE_A" or b_fit_plan.stage!="STAGE_B"
         or a_fit_plan.manifest_sha256!=b_fit_plan.manifest_sha256
-        or a_fit_plan.reference_pose_policy!=b_fit_plan.reference_pose_policy):
+        or a_fit_plan.reference_pose_policy!=b_fit_plan.reference_pose_policy
+        or a_fit_plan.canonical_input_policy!=b_fit_plan.canonical_input_policy):
         raise ValueError("FACTORY_REF_EVAL_CASCADE_PLAN_DRIFT")
     from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY
     if a_fit_plan.reference_pose_policy==NATIVE_REFERENCE_POLICY:
@@ -288,7 +299,7 @@ def evaluate_stage_ab_cascade_heldout_v8(*,a_model,a_scheduler,a_path,a_export,a
             raise ValueError("FACTORY_REF_EVAL_CASCADE_SPLIT_LEAKAGE")
     a=_evaluate_stage_a_heldout_v8(model=a_model,scheduler=a_scheduler,path=a_path,
         export=a_export,fit_plan=a_fit_plan,batch=a_batch,asset=asset,family=family,pose=pose,
-        source_registry=source_registry,review_registry=review_registry,seed=a_seed)
+        source_registry=source_registry,review_registry=review_registry,seed=a_seed,render_plan=render_plan)
     b=_evaluate_stage_b_heldout_v8(model=b_model,path=b_path,export=b_export,fit_plan=b_fit_plan,
         batches=b_batches,render_plan=render_plan,asset=asset,family=family,pose=pose,
         source_registry=source_registry,review_registry=review_registry,seed=b_seed,generated_a=a)

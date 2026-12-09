@@ -92,6 +92,8 @@ def qualify_stageab_training_source_v2(
     if stage==SINGLE_A:
         batch.validate()
         policy=reference_row_policy_v8(receipt,trusted_source_registry)
+        from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_square_target_v8
+        require_square_target_v8(batch.target_canonical_rgba,receipt.get("canonical_input_policy",LEGACY_INPUT_POLICY))
         required.update(
             original_observed_view_count=1,canonical_reference_count=1,
             split="VAL" if evaluation_only else "TRAIN",

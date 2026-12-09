@@ -44,7 +44,7 @@ def raw_condition_camera_fields_v8(*,manifest,asset,pose,cameras,frame_evidence_
 def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_fit_plan,a_batch,
         b_model,b_path,b_export,b_fit_plan,source_key,asset,family,pose,source_binding_sha256,
         virtual_cameras,camera_frame_evidence_sha256,source_registry,review_registry,a_seed,b_seed,
-        evaluation_only=False):
+        evaluation_only=False,render_plan=None):
     if (type(a_model) is not NativeSingleReferenceCanonicalizerV1 or type(b_model) is not NativeStageBReferenceV1
             or type(a_batch) is not SingleReferenceSourceBatchV1
             or type(a_fit_plan) is not ReferenceTrainingPlanV8 or type(b_fit_plan) is not ReferenceTrainingPlanV8
@@ -58,6 +58,8 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
         NATIVE_REFERENCE_POLICY,require_reference_export_pair_v8,reference_row_policy_v8,
         reference_pose_policy_fields_v8)
     policy=require_reference_export_pair_v8(a_export,b_export)
+    if a_fit_plan.canonical_input_policy!=b_fit_plan.canonical_input_policy:
+        raise ValueError("FACTORY_RAW_CONDITION_FRAMING_POLICY_DRIFT")
     if a_fit_plan.reference_pose_policy!=policy or b_fit_plan.reference_pose_policy!=policy:
         raise ValueError("FACTORY_RAW_CONDITION_REFERENCE_POLICY_DRIFT")
     policy_fields=reference_pose_policy_fields_v8(policy)
@@ -70,7 +72,7 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
     gate=require_reference_gate_v8("AB",manifest,{"STAGE_A":a_export,"STAGE_B":b_export},review_registry)
     a_key=a_batch.source_render_qualification_key
     bind_factory_reference_batches_v1(manifest=manifest,registry=source_registry,source_asset_sha256=asset,
-        reference_program_sha256=pose,stage_a=a_batch,evaluation_only=evaluation_only)
+        reference_program_sha256=pose,stage_a=a_batch,render_plan=render_plan,evaluation_only=evaluation_only)
     if policy==NATIVE_REFERENCE_POLICY and reference_row_policy_v8(source_registry[a_key],source_registry)!=policy:
         raise ValueError("FACTORY_RAW_CONDITION_REFERENCE_POLICY_DRIFT")
     row_sha=digest_json(dict(source_registry[a_key]))
@@ -103,8 +105,10 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
         raise ValueError("FACTORY_RAW_CONDITION_CAMERA_REVIEW_HOLD")
     payload=torch.load(a_path,map_location="cpu",weights_only=True)
     load_native_stage_a_task_v1(model=a_model,path=a_path,expected_sha256=a_sha,
-        expected_curriculum_sha256=payload["curriculum_sha256"],expected_corpus_sha256=manifest,**policy_arg)
-    load_native_stage_b_task_v1(b_model,b_path,expected_sha256=b_sha,manifest_sha256=manifest,**policy_arg)
+        expected_curriculum_sha256=payload["curriculum_sha256"],expected_corpus_sha256=manifest,
+        expected_canonical_input_policy=a_fit_plan.canonical_input_policy,**policy_arg)
+    load_native_stage_b_task_v1(b_model,b_path,expected_sha256=b_sha,manifest_sha256=manifest,
+        expected_canonical_input_policy=b_fit_plan.canonical_input_policy,**policy_arg)
     pipe=b_model.pipeline
     if (any(m.training for m in a_model.modules())
             or any(m.training for m in (pipe.unet,pipe.vae,pipe.image_encoder,pipe.text_encoder,pipe.image_normalizer))):

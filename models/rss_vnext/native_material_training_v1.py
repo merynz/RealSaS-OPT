@@ -797,7 +797,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
             if type(stability_policy) is not NativeStabilityPolicyV8:
                 raise ValueError("NATIVE_STABILITY_POLICY_TYPE")
             stability_policy.identity()
-            ref_basis=cycle_basis6d_v8(raw_basis,floor=stability_policy.basis_backward_floor)
+            ref_basis=cycle_basis6d_v8(raw_basis,floor=stability_policy.basis_backward_floor,mode=stability_policy.basis_vjp_mode)
         else:ref_basis=basis6d_v1(raw_basis)
         m=reference_skin_from_bind_relation_v1(bind_relation,predicted_pivots,ref_basis)
         replay=bind_to_canonical_v1(bind_relation.xyz,skin[0],m)

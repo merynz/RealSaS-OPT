@@ -208,3 +208,34 @@ def test_v8_post_add_edit_has_own_delta_and_preserves_lineage():
         assert torch.equal(getattr(end.surface,name),getattr(s,name))
     end.surface.bank.xyz.square().mean().backward()
     assert policy.delta[-1].bias.grad.abs().sum()>0
+
+
+def test_v8_real_rollout_trains_action_context_and_region_distribution():
+    from models.rss_vnext.material_record_search_v1 import score_edit_addresses_v1
+    _,state,m,realize=fixture()
+    policy=MaterialEditPolicyV1(8,2,context_layers=2)
+    h=state.surface.bank.features
+    # Equal means, unequal material distribution; permutation invariant.
+    a=torch.stack((torch.ones(8),-torch.ones(8)))
+    b=torch.zeros_like(a)
+    assert torch.equal(a.mean(0),b.mean(0))
+    torch.testing.assert_close(policy.summarize_region(a),policy.summarize_region(a.flip(0)))
+    assert not torch.allclose(policy.summarize_region(a),policy.summarize_region(b))
+    result=bounded_edit_rollout_v1(policy,state,m,budget=MaterialEditSearchBudgetV1(2,0,1,20,2),
+        max_vertices=12,max_delta=.1,edit_penalty=.01,realize=realize,add_search=lambda _:(),
+        evaluate=lambda s:MaterialEditOutcomeV1({"q":(s.bank.xyz-.2).square().mean()+.1*len(s.retained_faces)}),
+        cost_weights={"q":1.})
+    result.loss.backward()
+    for block in policy.action_context:
+        params=list(block.parameters())
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in params)
+        assert any(bool((p.grad!=0).any()) for p in params)
+    assert policy.region_shape.weight.grad is not None and bool((policy.region_shape.weight.grad!=0).any())
+    assert torch.isfinite(policy.region_shape.weight.grad).all()
+    # Chunked search uses the same action-context path.
+    policy.eval()
+    with torch.no_grad():
+        stats=h.new_zeros(len(h),3);gh=policy.summarize_region(h)
+        whole=score_edit_addresses_v1(policy,"EDIT",h,gh,m,stats)
+        chunks=torch.cat([score_edit_addresses_v1(policy,"EDIT",x,gh,m,y) for x,y in zip(h.split(2),stats.split(2))])
+        torch.testing.assert_close(whole,chunks,atol=1e-6,rtol=1e-5)

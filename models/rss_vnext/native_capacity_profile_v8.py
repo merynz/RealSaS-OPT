@@ -19,6 +19,7 @@ def make_busted_native_capacity_config_v8():
         control_hidden_dim=512,control_layers=12,control_max_seq=8192,
         skin_hidden_dim=512,skin_max_influences=12,
         material_flow_hidden_dim=768,material_flow_layers=12,
-        material_flow_heads=12,material_cell_mixture_components=32))
+        material_flow_heads=12,material_cell_mixture_components=32,
+        material_pose_context_layers=4,material_edit_context_layers=4))
     cfg.validate()
     return cfg

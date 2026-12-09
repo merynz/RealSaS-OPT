@@ -34,7 +34,8 @@ EDIT_OWNERS=("tessa.material_domain.record_edit_policy.",
              "tessa.material_domain.record_pose_bridge.fuse.")
 OBSERVATION_POSE_STAGE="IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1"
 OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
-                         "tessa.material_domain.record_pose_bridge.pose.")
+                         "tessa.material_domain.record_pose_bridge.pose.",
+                         "tessa.material_domain.record_pose_bridge.pose_context.")
 
 
 def _record_trial_binding_v1(model):
@@ -1328,8 +1329,9 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
         # Only the matrix-producing attention/head are optimized. Fuse is
         # consumed by sparse shape transport, not this objective.
         bridge=domain.record_pose_bridge
-        for m in (bridge.read,bridge.pose):
-            m.train();m.requires_grad_(True)
+        for m in (bridge.read,bridge.pose,bridge.pose_context):
+            if m is not None:
+                m.train();m.requires_grad_(True)
     return tuple(n for n,p in model.named_parameters() if p.requires_grad)
 
 

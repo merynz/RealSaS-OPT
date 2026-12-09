@@ -356,7 +356,8 @@ class MaterialDomainV1(nn.Module):
                  axis_width,axis_surface_tokens,role_count,vertex_cap,joint_cap,plane_channels,
                  record_policy=None,record_code_width=None,record_image_width=None,
                  record_slr_role_names=None,native_only_graph=False,
-                 flow_hidden_dim=None,flow_layers=None,flow_heads=None,cell_mixture_components=8):
+                 flow_hidden_dim=None,flow_layers=None,flow_heads=None,cell_mixture_components=8,
+                 pose_context_layers=0,edit_context_layers=0):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -426,9 +427,9 @@ class MaterialDomainV1(nn.Module):
             from .material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
             self.record_coupler=MaterialRecordArticulationCouplerV1(width,record_code_width,heads,layers)
             from .material_record_pose_v1 import MaterialCanonicalPoseBridgeV1
-            self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads)
+            self.record_pose_bridge=MaterialCanonicalPoseBridgeV1(width,heads,context_layers=pose_context_layers)
             from .material_record_edit_policy_v1 import MaterialEditPolicyV1
-            self.record_edit_policy=MaterialEditPolicyV1(width,heads)
+            self.record_edit_policy=MaterialEditPolicyV1(width,heads,context_layers=edit_context_layers)
             from .material_record_flow_v1 import MaterialRecordFlowV1
             self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
                 articulation_width=self.latent,heads=heads,layers=flow_layers or layers,policy=record_policy,

@@ -1329,8 +1329,9 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
     # Do not manufacture a hybrid historical/new keyset.
     from models.rss_vnext.inference_checkpoint_v1 import (
         _RECORD_ADDED_CONFIG_DEFAULTS,_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,
+        _NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS,
     )
-    for k in (*_RECORD_ADDED_CONFIG_DEFAULTS,*_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS):
+    for k in (*_RECORD_ADDED_CONFIG_DEFAULTS,*_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,*_NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS):
         del old[k]
     assert _load_config(old)==base
     hybrid=dict(old,material_flow_hidden_dim=0)

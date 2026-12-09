@@ -134,15 +134,22 @@ class MaterialCanonicalPoseBridgeV1(nn.Module):
     Parameters belong to the future edit/mechanics stage, not native or
     stationary flow targets. No claim that random weights predict A-pose.
     """
-    def __init__(self,width:int,heads:int):
+    def __init__(self,width:int,heads:int,*,context_layers=0):
         super().__init__()
+        if type(context_layers) is not int or not 0<=context_layers<=16:
+            raise ValueError("MATERIAL_POSE_CONTEXT_CAPACITY")
         self.width=width
         self.read=nn.MultiheadAttention(width,heads,batch_first=True)
-        self.pose=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,9))
+        self.pose=(nn.Sequential(nn.LayerNorm(width),nn.Linear(width,2*width),nn.GELU(),nn.Linear(2*width,9))
+                   if context_layers else nn.Sequential(nn.LayerNorm(width),nn.Linear(width,9)))
         with torch.no_grad():
             self.pose[-1].weight.mul_(.01)
             self.pose[-1].bias.copy_(torch.tensor([1.,0,0,0,1.,0,0,0,0]))
-        self.fuse=nn.Sequential(nn.Linear(width+G_WIDTH+4,width),nn.GELU(),nn.Linear(width,width))
+        self.fuse=(nn.Sequential(nn.Linear(width+G_WIDTH+4,2*width),nn.GELU(),
+                                 nn.Linear(2*width,2*width),nn.GELU(),nn.Linear(2*width,width))
+                   if context_layers else nn.Sequential(nn.Linear(width+G_WIDTH+4,width),nn.GELU(),nn.Linear(width,width)))
+        from .material_observation_context_v8 import PoseForestContextV8
+        self.pose_context=PoseForestContextV8(width,heads,context_layers) if context_layers else None
 
     def matrices(self,ah:Tensor,memory:Tensor,pivots:Tensor,parents:tuple[int,...])->Tensor:
         if (ah.shape!=(1,len(pivots),self.width) or memory.ndim!=3 or memory.shape[0]!=1
@@ -150,7 +157,11 @@ class MaterialCanonicalPoseBridgeV1(nn.Module):
                 or not bool(torch.isfinite(ah).all() and torch.isfinite(memory).all())):
             raise ValueError('MATERIAL_POSE_CONTEXT_DOMAIN')
         from .material_component_bank_v1 import axis_full_bank_attention_v1
-        y=self.pose(ah+axis_full_bank_attention_v1(self.read,ah,memory))[0]
+        _parents(parents,len(pivots))
+        h=ah+axis_full_bank_attention_v1(self.read,ah,memory)
+        if self.pose_context is not None:
+            h=self.pose_context(h,memory,pivots,parents)
+        y=self.pose(h)[0]
         return predicted_canonical_skin_matrices_v1(pivots,parents,y[:,:6],y[:,6:])
 
     def read_a(self,proposal:MaterialShapeProposalV1,a:Tensor,h:Tensor,*,coverage_gated=False):

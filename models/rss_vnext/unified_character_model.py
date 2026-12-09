@@ -825,6 +825,8 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             flow_layers=cfg.material_flow_layers or None,
             flow_heads=cfg.material_flow_heads or None,
             cell_mixture_components=cfg.material_cell_mixture_components or 8,
+            pose_context_layers=cfg.material_pose_context_layers,
+            edit_context_layers=cfg.material_edit_context_layers,
             record_policy=record_policy,
             record_code_width=cfg.material_record_code_width if record_policy is not None else None,
             record_image_width=cfg.iris.image_token_dim if record_policy is not None else None,

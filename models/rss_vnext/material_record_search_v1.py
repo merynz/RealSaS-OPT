@@ -72,7 +72,7 @@ def score_edit_addresses_v1(policy, kind, h, global_h, memory, stats):
         raise ValueError('MATERIAL_EDIT_SEARCH_SCORE_DOMAIN')
     q=policy.query(torch.cat((h,global_h.expand_as(h),stats.to(h)),-1))+policy.kind.weight[KINDS.index(kind)]
     q=q[None]
-    logits=policy.score(q+axis_full_bank_attention_v1(policy.read,q,memory))[0,:,0]
+    logits=policy.score_queries(q,memory)[0]
     if not bool(torch.isfinite(logits).all()): raise ValueError('MATERIAL_EDIT_SEARCH_NONFINITE')
     return logits
 
@@ -186,7 +186,7 @@ def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,bu
             result.append(MaterialEditChoiceV1('DELETE',MaterialEditPlanV1(delete_faces=(int(s.face_lineage[ids[i],1]),))))
     if len(h)<max_vertices:
         flat=f.flatten(); mask=originals[flat] & (degree[flat]>1)
-        loc=torch.where(mask)[0]; hh=(h[flat[loc]]+h[f[loc//3]].mean(1))*.5
+        loc=torch.where(mask)[0]; hh=(h[flat[loc]]+policy.summarize_region(h[f[loc//3]]))*.5
         for i in rank_edit_addresses_v1(policy,'SPLIT',hh,gh,memory,_stats(hh,dv=1),limit=budget.per_kind,chunk=budget.score_chunk):
             row,corner=divmod(int(loc[i]),3); original_row=int(s.face_lineage[row,1]); v=int(f[row,corner])
             result.append(MaterialEditChoiceV1('SPLIT',MaterialEditPlanV1(splits=(MaterialSplitV1(v,((original_row,corner),)),))))
@@ -201,10 +201,10 @@ def search_existing_edits_v1(policy,state:MaterialEditContinuationV1,memory,*,bu
 def _search_live_edits_v8(policy,state,memory,*,budget,max_vertices):
     s=state.surface;h=s.bank.features;f=s.retained_faces
     addresses=face_addresses_v8(s);degree=torch.bincount(f.flatten(),minlength=len(h))
-    gh=h[degree>0].mean(0);result=[]
+    gh=policy.summarize_region(h[degree>0]);result=[]
     if len(f)>1:
         ids=(torch.arange(len(f),device=f.device) if state.transaction.allow_retirement
-             else torch.where((degree[f]>1).all(-1))[0]);hh=h[f[ids]].mean(1)
+             else torch.where((degree[f]>1).all(-1))[0]);hh=policy.summarize_region(h[f[ids]])
         # At most one whole connected-component alternative, sharing the
         # DELETE budget with individual faces. Connectivity is indexed,
         # not inferred from spatial proximity or semantic labels.
@@ -237,7 +237,7 @@ def _search_live_edits_v8(policy,state,memory,*,budget,max_vertices):
                 result.append(MaterialEditChoiceV1("DELETE",MaterialEditPlanV1(delete_faces=(int(addresses[ids[i]]),))))
     if len(h)<max_vertices:
         flat=f.flatten();loc=torch.where(degree[flat]>1)[0]
-        hh=(h[flat[loc]]+h[f[loc//3]].mean(1))*.5
+        hh=(h[flat[loc]]+policy.summarize_region(h[f[loc//3]]))*.5
         for i in rank_edit_addresses_v1(policy,"SPLIT",hh,gh,memory,_stats(hh,dv=1),
                 limit=budget.per_kind,chunk=budget.score_chunk):
             row,corner=divmod(int(loc[i]),3)
@@ -250,7 +250,20 @@ def _search_live_edits_v8(policy,state,memory,*,budget,max_vertices):
             limit=budget.per_kind,chunk=budget.score_chunk):
         v=int(ids[i])
         if v not in selected and len(selected)<budget.per_kind:selected.append(v)
-    result.extend(MaterialEditChoiceV1("EDIT",edit_vertices=(v,)) for v in selected)
+    patch=()
+    if policy.region_shape is not None and budget.per_kind>=2 and selected:
+        seed=selected[0]
+        # Indexed one-ring, no Euclidean weld or source topology correspondence.
+        incident=f[(f==seed).any(-1)]
+        neighbor=incident.flatten().unique(sorted=True)
+        neighbor=neighbor[neighbor!=seed]
+        if len(neighbor):
+            rank=rank_edit_addresses_v1(policy,'EDIT',h[neighbor],gh,memory,
+                _stats(h[neighbor],de=1),limit=15,chunk=budget.score_chunk)
+            patch=tuple(sorted([seed]+[int(neighbor[i]) for i in rank]))
+    singles=selected[:budget.per_kind-int(bool(patch))]
+    result.extend(MaterialEditChoiceV1('EDIT',edit_vertices=(v,)) for v in singles)
+    if patch:result.append(MaterialEditChoiceV1('EDIT',edit_vertices=patch))
     return tuple(result)
 
 
@@ -304,31 +317,31 @@ def _cost(outcome,weights):
     return torch.stack(terms).sum()
 
 
-def _live_global_v8(state):
+def _live_global_v8(state,policy):
     s=state.surface;h=s.bank.features
     if state.transaction is not None and state.transaction.allow_retirement:
-        return h[torch.bincount(s.retained_faces.flatten(),minlength=len(h))>0].mean(0)
-    return h.mean(0)
+        return policy.summarize_region(h[torch.bincount(s.retained_faces.flatten(),minlength=len(h))>0])
+    return policy.summarize_region(h)
 
 
 def _realized_action_logit_v1(policy,state,choice,child,memory):
     """Same realized-address score in counterfactual training and inference."""
-    s=state.surface; h=s.bank.features; gh=_live_global_v8(state)
+    s=state.surface; h=s.bank.features; gh=_live_global_v8(state,policy)
     cs=child.surface
     addresses=face_addresses_v8(s) if state.transaction is not None else s.face_lineage[:,1]
     if choice.kind=='DELETE':
         requested=addresses.new_tensor(choice.plan.delete_faces)
         row=torch.where(torch.isin(addresses,requested))[0]
-        local=h[s.retained_faces[row]].reshape(-1,policy.width).mean(0)
+        local=policy.summarize_region(h[s.retained_faces[row]].reshape(-1,policy.width))
     elif choice.kind=='SPLIT':
         split=choice.plan.splits[0]
         row=torch.where(addresses==split.corners[0][0])[0]
-        local=(h[split.vertex]+h[s.retained_faces[row]].reshape(-1,policy.width).mean(0))*.5
+        local=(h[split.vertex]+policy.summarize_region(h[s.retained_faces[row]].reshape(-1,policy.width)))*.5
     elif choice.kind=='EDIT':
-        local=h[list(choice.edit_vertices)].mean(0)
+        local=policy.summarize_region(h[list(choice.edit_vertices)])
     elif choice.kind=='ADD':
         faces=cs.retained_faces[len(s.retained_faces):] if state.transaction is not None else cs.retained_faces[cs.face_lineage[:,0]==1]
-        local=cs.bank.features[faces].reshape(-1,policy.width).mean(0)
+        local=policy.summarize_region(cs.bank.features[faces].reshape(-1,policy.width))
     else:
         raise ValueError("MATERIAL_EDIT_REALIZED_ACTION_KIND")
     stats=_stats(local[None],dv=abs(len(cs.bank.xyz)-len(h)),
@@ -365,7 +378,7 @@ def select_bounded_edit_path_v1(policy,initial,memory,*,budget,max_vertices,max_
         raise ValueError("MATERIAL_EDIT_INFERENCE_POLICY_DOMAIN")
     state=initial; nodes=1; trace=[]; stop="DEPTH_LIMIT"
     for depth in range(budget.depth):
-        h=state.surface.bank.features; gh=_live_global_v8(state)
+        h=state.surface.bank.features; gh=_live_global_v8(state,policy)
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
         if budget.add_records and (state.transaction is not None or not state.plan.add_records): choices+=add_search(state)
         if nodes+len(choices)>budget.max_nodes:
@@ -422,7 +435,7 @@ def bounded_edit_rollout_v1(policy,initial,memory,*,budget,max_vertices,max_delt
         if depth==0 or (state.actions and state.actions[-1].kind=='ADD'
                 and (not budget.continue_after_add or state.surface.coordinate_space!="ANATOMICAL_REFERENCE_V1")):
             return cost,state
-        h=state.surface.bank.features; gh=_live_global_v8(state); s=state.surface
+        h=state.surface.bank.features; gh=_live_global_v8(state,policy); s=state.surface
         choices=search_existing_edits_v1(policy,state,memory,budget=budget,max_vertices=max_vertices)
         if budget.add_records and (state.transaction is not None or not state.plan.add_records): choices+=add_search(state)
         logits=[score_edit_addresses_v1(policy,'KEEP',gh[None],gh,memory,_stats(gh[None]))[0]]

@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr774-native-capacity-20261209",
-  "pr_number": 774,
-  "purpose": "Exact-head regression of selected native-only V8 capacity, archived config compatibility, real native encoder and live IRIS/FLOW gradient paths; no admission.",
+  "request_id": "rss-vnext-pr775-worker-fsq-edit-20261210",
+  "pr_number": 775,
+  "purpose": "Exact-head regression of immutable worker packet, FSQ diagnostic and actual EDIT context routing; no training admission.",
   "admission_granted": false
 }

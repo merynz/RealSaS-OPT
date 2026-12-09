@@ -25,7 +25,8 @@ def image_only_scope_v8(row):
         return False
     if (scope!=IMAGE_SCOPE or row.get("canonical_input_policy")!=SQUARE_INPUT_POLICY
             or row.get("pose_policy")!="SOURCE_NATIVE_REFERENCE_V1"
-            or any(k in row for k in RAY_LEVEL_FIELDS)
+            or any(k in row for k in RAY_LEVEL_FIELDS+("factory_render_pass_archive_sha256",
+                "factory_render_measurement_sha256"))
             or any(row.get(k,False) is not False for k in (
                 "source_pixel_owner_independently_qualified","source_transmittance_qualified",
                 "source_depth_independently_qualified"))):
@@ -38,7 +39,8 @@ def require_image_supervision_review_v8(row,registry,*,stage):
     key=row.get("factory_image_supervision_review_sha256")
     review=registry.get("factory_ab_image_review:"+str(key))
     shared=("dataset_manifest_sha256","source_asset_sha256","canonical_pose_program_sha256",
-            "canonical_pose_state_sha256","factory_base_render_recipe_sha256","factory_render_receipt_sha256")
+            "canonical_pose_state_sha256","factory_base_render_recipe_sha256","factory_render_receipt_sha256",
+            "native_rig_binding_sha256","native_source_receipt_sha256","canonical_state_sha256")
     expected=dict(schema=REVIEW_SCHEMA,stage=stage,scope=IMAGE_SCOPE,
         **{k:row.get(k) for k in shared},
         original_or_reference_rgb_independently_reviewed=True,
@@ -55,6 +57,7 @@ def require_image_supervision_review_v8(row,registry,*,stage):
     else:
         for k in ("factory_image_measurement_sha256","target_cameras_sha256",
                   "source_layer_render_recipe_sha256","source_selected_faces_sha256",
+                  "canonical_front_rgb_sha256","canonical_rgb_sha256","native_image_preprocess_sha256",
                   "rgb_sha256","normal_encoded_rgb_sha256","alpha_sha256","valid_sha256"):
             expected[k]=row.get(k)
         expected.update(normal_policy_independently_reviewed=True,physical_camera_independently_reviewed=True,

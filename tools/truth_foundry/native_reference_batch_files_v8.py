@@ -69,7 +69,9 @@ def measure_source_observation_image_bank_v8(*,plan,arrays,level,render_root,ren
     """
     base=plan["base"];job=plan["jobs"][level]
     identity=base.get("observation_identity")
-    if (not isinstance(identity,dict)
+    from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    if (base.get("framing_policy")!=SQUARE_INPUT_POLICY or base["height"]!=base["width"]
+            or not isinstance(identity,dict)
             or render_receipt.get("observation_policy_sha256")!=base["appearance_policy_sha256"]
             or render_receipt.get("normal_policy")!=identity.get("normal_policy")
             or render_receipt.get("rgb_policy")!=identity.get("rgb_policy")
@@ -81,8 +83,10 @@ def measure_source_observation_image_bank_v8(*,plan,arrays,level,render_root,ren
     normals=render_receipt.get("normal_views",())
     if tuple(r["view"] for r in normals)!=VIEWS:
         raise ValueError("FACTORY_AB_IMAGE_NORMAL_VIEW_ORDER")
+    if any(r["file"]!=f"N{i}.png" for i,r in enumerate(normals)):
+        raise ValueError("FACTORY_AB_IMAGE_NORMAL_FILE_ADDRESS")
     normal=torch.stack([_rgba(Path(render_root)/r["file"],r["sha256"],hw)
-                        for i,r in enumerate(normals) if r["file"]==f"N{i}.png"],dim=1)
+                        for r in normals],dim=1)
     if normal.shape!=rgba.shape:
         raise ValueError("FACTORY_AB_IMAGE_NORMAL_FILE_ADDRESS")
     # All-valid is a *measured image-channel agreement*, not a statement

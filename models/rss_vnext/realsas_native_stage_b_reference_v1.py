@@ -333,8 +333,9 @@ def _verify_withheld_native_stage_b_member_v1(member, *, level, keys, requested_
         or member.get("factory_full_valid_rgb_normal_alpha") is not False
         or member.get("source_3d_renders_independently_audited") is True
         or member.get("source_render_qualification_key") is not None
-        or any(k in member for k in NATIVE_LEVEL_FIELDS+("factory_image_supervision_review_sha256",
-            "factory_image_measurement_sha256","factory_render_receipt_sha256"))
+        or any(k in member for k in NATIVE_LEVEL_FIELDS)
+        or (member.get("factory_image_supervision_scope") is not None and any(k in member for k in
+            ("factory_image_supervision_review_sha256","factory_image_measurement_sha256","factory_render_receipt_sha256")))
         or any(not _sha(member.get(k)) or member.get(k) != requested_row.get(k)
                for k in NATIVE_SHARED_FIELDS)):
         raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_AUTHORITY_DRIFT")

@@ -20,6 +20,8 @@ def test_image_scope_cannot_claim_native_pixel_owner_or_enter_generic_ray_layer(
 def test_image_review_binds_exact_external_review_and_tensor_identity():
     fields=("dataset_manifest_sha256","source_asset_sha256","canonical_pose_program_sha256",
         "canonical_pose_state_sha256","factory_base_render_recipe_sha256","factory_render_receipt_sha256",
+        "native_rig_binding_sha256","native_source_receipt_sha256","canonical_state_sha256",
+        "canonical_front_rgb_sha256","canonical_rgb_sha256","native_image_preprocess_sha256",
         "factory_image_measurement_sha256","target_cameras_sha256","source_layer_render_recipe_sha256",
         "source_selected_faces_sha256","rgb_sha256","normal_encoded_rgb_sha256","alpha_sha256","valid_sha256")
     r={k:"a"*64 for k in fields}

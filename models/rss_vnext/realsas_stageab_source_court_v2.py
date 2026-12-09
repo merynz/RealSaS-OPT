@@ -92,7 +92,8 @@ def qualify_stageab_training_source_v2(
     if stage==SINGLE_A:
         batch.validate()
         from .reference_image_supervision_v8 import image_only_scope_v8,require_image_supervision_review_v8
-        if image_only_scope_v8(receipt):
+        image_only=image_only_scope_v8(receipt)
+        if image_only:
             require_image_supervision_review_v8(receipt,trusted_source_registry,stage="A")
         policy=reference_row_policy_v8(receipt,trusted_source_registry)
         from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_square_target_v8
@@ -111,8 +112,13 @@ def qualify_stageab_training_source_v2(
         fields=("source_pose_state_sha256","canonical_pose_state_sha256",
                 "canonical_state_sha256","native_rig_binding_sha256",
                 "canonical_pose_program_sha256","source_render_recipe_sha256",
-                "canonical_render_recipe_sha256","stage_a_pretrained_graph_sha256",
+                "canonical_render_recipe_sha256",
                 "source_asset_sha256","native_source_receipt_sha256")
+        # Source image truth does not depend on the choice of pretrained
+        # graph. The actual optimizer seam still requires the independently
+        # verified exact stage_a_pretrained_graph_sha256 (no bypass).
+        if not image_only or "stage_a_pretrained_graph_sha256" in receipt:
+            fields+=("stage_a_pretrained_graph_sha256",)
         if (any(receipt.get(k)!=v for k,v in required.items())
             or any(not _hex(receipt.get(k)) for k in fields)):
             raise ValueError("STAGE_A_NATIVE_SOURCE_RECEIPT_DRIFT")

@@ -98,7 +98,7 @@ def test_selected_model_instantiates_real_tamb_semantic_grounder_and_mira_decode
 # Historical fixtures represent exact chronological keysets, not hybrid
 # archives containing record options that did not exist at that revision.
 _RECORD_FIELDS = (
-    "material_pose_context_layers","material_edit_context_layers",
+    "material_pose_context_layers","material_edit_context_layers","material_structure_modes",
     "material_native_only_graph","material_flow_hidden_dim","material_flow_layers",
     "material_flow_heads","material_cell_mixture_components",
     "material_record_cell_origin", "material_record_cell_spacing",

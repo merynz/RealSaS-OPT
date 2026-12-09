@@ -37,7 +37,7 @@ class MaterialRecordFlowV1(nn.Module):
                  heads: int, layers: int, policy: MaterialRecordPolicyV1,
                  record_cap: int, joint_cap: int, max_cells: int = 262144,
                  velocity_width: int | None = None, velocity_heads: int | None = None,
-                 cell_mixture_components: int = 8):
+                 cell_mixture_components: int = 8, structure_modes: int = 0):
         super().__init__()
         policy.validate()
         if (min(width, surface_width, articulation_width, heads, layers, record_cap, joint_cap, max_cells) < 1
@@ -55,9 +55,17 @@ class MaterialRecordFlowV1(nn.Module):
         self.velocity_memory=nn.Identity() if vw==width else nn.Linear(width,vw)
         self.record_cap, self.joint_cap, self.policy = record_cap, joint_cap, policy
         self.anatomical = policy.coordinate_space == "ANATOMICAL_REFERENCE_V1"
+        if type(structure_modes) is not int or not 0<=structure_modes<=16 or structure_modes==1 or (structure_modes and not self.anatomical):
+            raise ValueError("MATERIAL_RECORD_FLOW_STRUCTURE_MODES")
+        self.actor_structure=None
         if self.anatomical:
-            from .material_anatomical_cell_distribution_v1 import AnatomicalCellDistributionV1
-            self.cell_distribution=AnatomicalCellDistributionV1(width,components=cell_mixture_components)
+            from .material_anatomical_cell_distribution_v1 import AnatomicalCellDistributionV1,AnatomicalActorStructureDistributionV2
+            if structure_modes:
+                self.actor_structure=AnatomicalActorStructureDistributionV2(width,heads,structure_modes,
+                    cell_mixture_components,record_cap,joint_cap)
+                self.cell_distribution=None
+            else:
+                self.cell_distribution=AnatomicalCellDistributionV1(width,components=cell_mixture_components)
             # No enumerated cube or proposal-defined support in canonical mode.
             lo,sizes=[0,0,0],[0,0,0]
             lattice=torch.empty(0,3,dtype=torch.long)
@@ -72,10 +80,11 @@ class MaterialRecordFlowV1(nn.Module):
         self.register_buffer('cell_min',torch.tensor(lo,dtype=torch.long),persistent=False)
         self.register_buffer('cell_sizes',torch.tensor(sizes,dtype=torch.long),persistent=False)
         self.register_buffer('lattice',lattice,persistent=False)
-        self.count = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.SiLU(),nn.Linear(width,2))
+        self.count = None if self.actor_structure is not None else nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.SiLU(),nn.Linear(width,2))
         # Predict log-rate, not a linear count at potentially large actor sizes.
-        with torch.no_grad():
-            self.count[-1].bias.copy_(torch.tensor([.5*math.log(record_cap),.5*math.log(joint_cap)]))
+        if self.count is not None:
+            with torch.no_grad():
+                self.count[-1].bias.copy_(torch.tensor([.5*math.log(record_cap),.5*math.log(joint_cap)]))
         if not self.anatomical:
             self.cell_query = nn.Linear(3,width)
             self.cell_read = nn.MultiheadAttention(width,heads,batch_first=True)
@@ -118,6 +127,8 @@ class MaterialRecordFlowV1(nn.Module):
 
     def structure_logits(self,memory,*,chunk=256):
         self._memory(memory)
+        if self.actor_structure is not None:
+            return self.actor_structure.parameters_from_memory(memory,chunk=chunk)
         rate=self.count(memory.mean(1))[0].float().exp().clamp_min(1e-6)
         if self.anatomical:
             if not bool(torch.isfinite(rate).all()):
@@ -138,6 +149,8 @@ class MaterialRecordFlowV1(nn.Module):
     def structure_loss(self,d,memory,*,chunk=256):
         indices=self._structure(d)
         rate,logits=self.structure_logits(memory,chunk=chunk)
+        if self.actor_structure is not None:
+            return self.actor_structure.nll(indices,d.joint_count,rate,logits)
         count=rate.new_tensor([len(indices)-1,d.joint_count-1])
         count_nll=rate-count*rate.log()+torch.lgamma(count+1)
         # Exact multinomial multiset NLL, including multiplicity coefficient.
@@ -155,12 +168,20 @@ class MaterialRecordFlowV1(nn.Module):
     @torch.no_grad()
     def sample_structure(self,memory,*,chunk=256,generator=None):
         rate,logits=self.structure_logits(memory,chunk=chunk)
+        mode=None
+        if self.actor_structure is not None:
+            mode=int(torch.multinomial(logits[0].softmax(0),1,generator=generator))
+            rate=rate[mode]
         counts=torch.poisson(rate,generator=generator)+1
         if not bool(torch.isfinite(counts).all()) or not bool((counts>=1).all()) or bool((counts>counts.new_tensor([self.record_cap,self.joint_cap])).any()):
             raise ValueError('MATERIAL_RECORD_FLOW_STRUCTURE_BUDGET_HOLD')
         p,j=map(int,counts)
         if self.anatomical:
-            cells=self.cell_distribution.sample(logits,p,generator=generator)
+            if mode is not None:
+                from .material_anatomical_cell_distribution_v1 import AnatomicalCellDistributionV1
+                cells=AnatomicalCellDistributionV1.sample(logits[1][mode],p,generator=generator)
+            else:
+                cells=self.cell_distribution.sample(logits,p,generator=generator)
             return MaterialRecordStructureV1(cells,j)
         ix=torch.multinomial(logits.softmax(0),p,replacement=True,generator=generator).sort().values
         return MaterialRecordStructureV1(self.lattice[ix],j)

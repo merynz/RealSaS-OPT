@@ -48,10 +48,23 @@ def measure_flow_structure_v8(flow,memory,native_structure,*,seed,draws=8,chunk=
     unique,hist=torch.unique(cells,dim=0,return_counts=True)
     empirical=hist.double()/p
     rate,params=flow.structure_logits(memory,chunk=chunk)
-    if flow.anatomical:
-        prob=torch.cat([flow.cell_distribution.log_prob(x,params).exp() for x in unique.split(4096)])
+    if flow.actor_structure is not None:
+        from models.rss_vnext.material_anatomical_cell_distribution_v1 import AnatomicalCellDistributionV1
+        prior=params[0].softmax(0)
+        posterior=flow.actor_structure.count_posterior(rate,params,rate.new_tensor([p-1,j-1]))
+        mode_prob=torch.stack([torch.cat([AnatomicalCellDistributionV1.log_prob(x,v).exp()
+            for x in unique.split(4096)]) for v in params[1]])
+        prob=(posterior[:,None]*mode_prob).sum(0)
+        expected_recall=float((posterior[:,None]*(-torch.expm1(p*torch.log1p(-mode_prob.clamp(0.,1.))))).sum(0).mean())
+        count_rate=(prior[:,None]*rate).sum(0)
+        variance=(prior[:,None]*(rate+(rate-count_rate).square())).sum(0)
     else:
-        prob=params.double().log_softmax(0)[flow._indices(unique)].exp()
+        if flow.anatomical:
+            prob=torch.cat([flow.cell_distribution.log_prob(x,params).exp() for x in unique.split(4096)])
+        else:
+            prob=params.double().log_softmax(0)[flow._indices(unique)].exp()
+        expected_recall=_expected_unique_recall(prob,p)
+        count_rate=rate.double();variance=rate.double()
     # Numerical tolerance only; a genuine probability mass >1 is invalid.
     mass=float(prob.sum())
     if not math.isfinite(mass) or mass>1.+1e-8:
@@ -73,9 +86,10 @@ def measure_flow_structure_v8(flow,memory,native_structure,*,seed,draws=8,chunk=
         rows.append(row)
     return dict(schema="BUSTED.FlowStructureDiagnostic.v8.1",native_cells_sha256=tensor_pin_v1(cells),
         native_record_count=p,native_joint_count=j,native_unique_cells=len(unique),
-        predicted_count_mean=(rate.double()+1).tolist(),predicted_count_variance=rate.double().tolist(),
+        predicted_count_mean=(count_rate+1).tolist(),predicted_count_variance=variance.tolist(),
+        learned_cell_probability_conditioned_on_native_counts=flow.actor_structure is not None,
         empirical_iid_expected_unique_recall=_expected_unique_recall(empirical,p),
-        learned_iid_expected_unique_recall_at_native_p=_expected_unique_recall(prob,p),
+        learned_iid_expected_unique_recall_at_native_p=expected_recall,
         learned_native_support_mass=min(1.,mass),learned_off_native_support_mass=max(0.,1.-mass),
         native_structure_used_only_for_diagnostic=True,seed=seed,draws=rows,
         learned_hold_count=sum(r["learned_hold"] is not None for r in rows),

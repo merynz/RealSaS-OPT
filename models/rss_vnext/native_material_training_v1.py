@@ -1429,6 +1429,10 @@ class NativeMaterialTrainerV1:
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.codec."),
         }[self.stage]
         if self.live_iris:required+=("iris.",)
+        # Historical pose configs did not have a forest-context owner.
+        optional_pose_context="tessa.material_domain.record_pose_bridge.pose_context."
+        if self.stage==OBSERVATION_POSE_STAGE and not any(n.startswith(optional_pose_context) for n in self.owners):
+            required=tuple(p for p in required if p!=optional_pose_context)
         if (any(not any(n.startswith(prefix) for n in gradients) for prefix in required)
             or any(not bool(torch.isfinite(g).all()) for g in gradients.values())):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")

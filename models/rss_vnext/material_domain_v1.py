@@ -357,7 +357,7 @@ class MaterialDomainV1(nn.Module):
                  record_policy=None,record_code_width=None,record_image_width=None,
                  record_slr_role_names=None,native_only_graph=False,
                  flow_hidden_dim=None,flow_layers=None,flow_heads=None,cell_mixture_components=8,
-                 pose_context_layers=0,edit_context_layers=0):
+                 pose_context_layers=0,edit_context_layers=0,structure_modes=0):
         super().__init__()
         self.width=width
         self.latent=latent_width+3
@@ -434,7 +434,8 @@ class MaterialDomainV1(nn.Module):
             self.flow=MaterialRecordFlowV1(width=width,surface_width=record_code_width,
                 articulation_width=self.latent,heads=heads,layers=flow_layers or layers,policy=record_policy,
                 record_cap=vertex_cap,joint_cap=joint_cap,velocity_width=flow_hidden_dim,
-                velocity_heads=flow_heads,cell_mixture_components=cell_mixture_components)
+                velocity_heads=flow_heads,cell_mixture_components=cell_mixture_components,
+                structure_modes=structure_modes)
             from .material_record_condition_v1 import MaterialRecordConditionerV1
             self.flow.conditioner=MaterialRecordConditionerV1(width=width,
                 image_width=width if record_image_width is None else record_image_width,

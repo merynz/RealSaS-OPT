@@ -42,3 +42,31 @@ rigs must test event count, record occupancy, surface/skin support,
 FSQ rate-distortion, free topology and FLOW generation. Audit forward
 activation cost on full banks; chunking is not a claim of reduced FLOPs.
 No training admission or claim of measured new parameter count in this PR.
+
+
+## Downstream capacity correction
+
+Selected profile now uses four pose-context and four edit-context layers,
+with independent full observation reads. Pose consumes predicted joint
+pivots, parent/child offsets, graph messages and joint self-attention before
+the existing 6D rotation/root translation head; native pose target identity
+and exact FK/LBS are unchanged. The pose owner prefix includes pose_context;
+the edit-owned fuse remains separate. Edit reads every selected vertex
+against the observation bank instead of its global mean; action scoring is
+also deepened. Bounded displacements, alternatives and actual mechanics
+replay remain unchanged. Neutral initialization is retained.
+
+FLOW structure replaces independent Poisson counts and one global cell
+marginal with an eight-mode actor mixture. Each mode predicts both counts
+and a 32-component full-support integer-cell distribution. The exact
+mixture likelihood is decomposed into P, J|P and multiset|P,J terms,
+with the existing normalized cell loss; free generation samples one shared
+mode before both counts and cells. Conditional iid occupancy within a mode
+is still a limitation, explicitly not a claim of complete structure quality.
+The diagnostic reports mixture count variance and conditional support
+mass/expected recall at native counts without feeding those counts to the
+product sampler. No stale checkpoint migration of learned weights.
+
+These changes are pre-training capacity/design corrections, not proof of
+generalization. Full-size count, gradient and actor replay must be measured
+again; earlier V5.1 outputs cover only the prior exact commit.

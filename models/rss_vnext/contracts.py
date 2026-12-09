@@ -80,6 +80,7 @@ class RSSvNextConfig:
     material_cell_mixture_components: int = 0
     material_pose_context_layers: int = 0
     material_edit_context_layers: int = 0
+    material_structure_modes: int = 0
     material_slr_policy: str = "E2_DIRECT_SUPERVISION"
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
@@ -294,9 +295,10 @@ class RSSvNextConfig:
             w,l,heads,mix=flow_dims
             if w%heads or not 16<=w<=2048 or not 1<=l<=32 or not 1<=mix<=128:
                 raise ValueError("RSS_VNEXT_NATIVE_FLOW_CAPACITY")
-        downstream=(self.material_pose_context_layers,self.material_edit_context_layers)
+        downstream=(self.material_pose_context_layers,self.material_edit_context_layers,self.material_structure_modes)
         if (any(type(x) is not int or not 0<=x<=16 for x in downstream)
-                or (any(downstream) and self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+                or (any(downstream) and self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")
+                or self.material_structure_modes==1):
             raise ValueError("RSS_VNEXT_NATIVE_DOWNSTREAM_CAPACITY")
         if self.material_native_only_graph and self.control_max_seq<(
                 self.control_max_pointer_entities*(2+self.skin_tokens_per_joint)+8):

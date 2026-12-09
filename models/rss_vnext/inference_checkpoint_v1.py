@@ -119,6 +119,7 @@ _NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS = {
 _NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS = {
     "material_pose_context_layers": 0,
     "material_edit_context_layers": 0,
+    "material_structure_modes": 0,
 }
 
 

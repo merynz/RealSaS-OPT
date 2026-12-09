@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr760-reference-extraction-2-native-source-seal-reconcile",
-  "pr_number": 760,
-  "purpose": "Full exact-head extraction regression and existing main native source inventory seal V23 reconciliation. CPU/native checks only; no deployment, training admission or product authority.",
+  "request_id": "rss-vnext-pr771-factory-controlled-merge-20261209",
+  "pr_number": 771,
+  "purpose": "Full exact-head Factory reference, native structural supervision, framing and runtime regression before controlled merge. Public hosted CPU/native CI; no training or product admission.",
   "admission_granted": false
 }

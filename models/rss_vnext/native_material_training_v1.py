@@ -464,6 +464,8 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
         result["fsq_diagnostic"]=native_fsq_rate_distortion_v8(latent=latent,token_ids=code_ids,
             quantizer=mira.codec.quantizer,continuous_dense=continuous_dense,
             hard_dense=dense[0],hard_sparse=skin[0],target=gt,mass=mass[0])
+        result["diagnostic_skin_fields"]=dict(continuous_dense=continuous_dense.detach(),
+            hard_dense=dense[0].detach(),hard_sparse=skin[0].detach())
     return result
 
 
@@ -846,6 +848,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
                 fsq_diagnostic=fsq.get("fsq_diagnostic"),basis_condition=basis_condition,
+                diagnostic_skin_fields=fsq.get("diagnostic_skin_fields"),
                 predicted_pivots=predicted_pivots,bind_relation=bind_relation,slr_prediction=slr_prediction,
                 authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,

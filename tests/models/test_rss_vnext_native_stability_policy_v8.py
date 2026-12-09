@@ -39,3 +39,30 @@ def test_cycle_schedule_is_explicit():
     assert p.ratio(8)==pytest.approx(.5/24)
     assert p.ratio(31)==p.ratio(100)==.5
     with pytest.raises(ValueError):NativeStabilityPolicyV8(max_cycle_ratio=2).identity()
+
+
+def test_tangent_damped_v2_preserves_radial_null_space_and_local_bound():
+    from models.rss_vnext.native_stability_policy_v8 import _tangent_damped_normalize_v2
+    x=torch.tensor([.01,0.,0.],dtype=torch.float64,requires_grad=True)
+    actual=_tangent_damped_normalize_v2(x,.25)
+    exact=torch.nn.functional.normalize(x,dim=-1,eps=1e-8)
+    torch.testing.assert_close(actual,exact,atol=0,rtol=0)
+    jac=torch.stack([torch.autograd.grad(y,x,retain_graph=True)[0] for y in actual])
+    torch.testing.assert_close(jac,torch.diag(x.new_tensor([0.,4.,4.])),atol=1e-12,rtol=0.)
+    # Above the floor retain the original VJP, not merely the same value.
+    y=torch.tensor([.7,.6,.1],dtype=torch.float64,requires_grad=True)
+    u=_tangent_damped_normalize_v2(y,.25)
+    v=torch.nn.functional.normalize(y,dim=-1,eps=1e-8)
+    probe=y.new_tensor([.3,-.2,.4])
+    torch.testing.assert_close(torch.autograd.grad((u*probe).sum(),y)[0],
+        torch.autograd.grad((v*probe).sum(),y)[0])
+    a=torch.tensor([[.01,0.,0.,1.,.01,0.]],requires_grad=True)
+    torch.testing.assert_close(cycle_basis6d_v8(a,floor=.25,mode="TANGENT_DAMPED_V2"),
+        basis6d_v1(a),atol=0,rtol=0)
+
+def test_v2_policy_identity_does_not_relabel_historical_checkpoint():
+    old=NativeStabilityPolicyV8().identity()
+    assert "basis_vjp_mode" not in old
+    assert NativeStabilityPolicyV8(**{k:v for k,v in old.items() if k not in ("schema","diagnostic_only")}).identity()==old
+    new=NativeStabilityPolicyV8(basis_vjp_mode="TANGENT_DAMPED_V2").identity()
+    assert new==dict(old,basis_vjp_mode="TANGENT_DAMPED_V2")

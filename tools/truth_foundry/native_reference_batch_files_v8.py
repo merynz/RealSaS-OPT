@@ -143,7 +143,8 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
         # observation cameras from generated views or reinterpret the rows.
         passes[level]=a
     front=banks[0][:,0];full_front=composite_white(front)
-    crop=stage_b_input_from_canonical_v1(full_front,resolution=hw[0])
+    from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+    crop=stage_b_input_from_canonical_v1(full_front,resolution=hw[0],policy=base.get("framing_policy",LEGACY_INPUT_POLICY))
     b=[]
     for level,job in sorted(levels.items()):
         if level not in passes:

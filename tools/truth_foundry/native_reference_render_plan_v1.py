@@ -43,10 +43,14 @@ def _geometry(arrays):
     return x,f
 
 
-def _cameras(cameras, resolution, *, views=VIEWS):
+from models.rss_vnext.reference_framing_policy_v8 import (
+    LEGACY_INPUT_POLICY,SQUARE_INPUT_POLICY,reference_hw_v8,
+)
+
+def _cameras(cameras, resolution, *, views=VIEWS, framing_policy=LEGACY_INPUT_POLICY):
     if type(resolution) is not int or resolution not in (512,768,1024):
         raise ValueError("FACTORY_REFERENCE_RENDER_RESOLUTION")
-    h,w=resolution,resolution*9//16
+    h,w=reference_hw_v8(resolution,framing_policy)
     if not isinstance(cameras,(list,tuple)) or len(cameras)!=len(views):
         raise ValueError("FACTORY_REFERENCE_CAMERA_COUNT")
     keys={"view","origin","right","up","forward","ortho_width","ortho_height","clip_start","clip_end"}
@@ -69,9 +73,19 @@ def _cameras(cameras, resolution, *, views=VIEWS):
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256, native_reference_selection=None,
-        membership_review_candidate=None, observation_identity=None):
+        membership_review_candidate=None, observation_identity=None, framing_policy=LEGACY_INPUT_POLICY):
     x,f=_geometry(arrays)
-    h,w=_cameras(cameras,resolution)
+    h,w=_cameras(cameras,resolution,framing_policy=framing_policy)
+    if framing_policy==SQUARE_INPUT_POLICY:
+        points=x[np.unique(f)]
+        for camera in cameras:
+            delta=points-np.asarray(camera["origin"])
+            px=delta@np.asarray(camera["right"]);py=delta@np.asarray(camera["up"])
+            z=delta@np.asarray(camera["forward"])
+            if (np.any(abs(px)>=camera["ortho_width"]/2)
+                    or np.any(abs(py)>=camera["ortho_height"]/2)
+                    or np.any(z<=camera["clip_start"]) or np.any(z>=camera["clip_end"])):
+                raise ValueError("FACTORY_REFERENCE_FULL_ACTOR_FRUSTUM_HOLD")
     if any(not _sha(s) for s in (source_asset_sha256,reference_program_sha256,
                                  appearance_policy_sha256,renderer_sha256)):
         raise ValueError("FACTORY_REFERENCE_RENDER_IDENTITY")
@@ -102,6 +116,8 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
         appearance_policy_sha256=appearance_policy_sha256,renderer_sha256=renderer_sha256,
         cameras=list(cameras),height=h,width=w,selection=receipt,
         **membership_fields,level_reviewed=list(level_reviewed))
+    if framing_policy!=LEGACY_INPUT_POLICY:
+        base["framing_policy"]=framing_policy
     if native_reference_selection is not None:
         from models.rss_vnext.reference_pose_policy_v8 import validate_native_reference_render_selection_v8
         base["native_reference_selection"]=validate_native_reference_render_selection_v8(
@@ -143,7 +159,8 @@ def verify_reference_render_plan_v1(plan, arrays):
         reference_program_sha256=b["reference_program_sha256"],
         appearance_policy_sha256=b["appearance_policy_sha256"],renderer_sha256=b["renderer_sha256"],
         native_reference_selection=b.get("native_reference_selection"),
-        membership_review_candidate=membership_review_candidate,observation_identity=b.get("observation_identity"))
+        membership_review_candidate=membership_review_candidate,observation_identity=b.get("observation_identity"),
+        framing_policy=b.get("framing_policy",LEGACY_INPUT_POLICY))
     if plan!=expected:
         raise ValueError("FACTORY_REFERENCE_RENDER_PLAN_DRIFT")
     return expected
@@ -221,7 +238,8 @@ def build_supplemental_render_plan_v8(*,plan,arrays,head_landmarks=None,head_rev
             ortho_width=float(span*w/h),ortho_height=float(span),
             clip_start=float(distance*.5),clip_end=float(distance*1.5+hi[2]-lo[2])))
         directions.append(dict(view=name,azimuth_deg=float(az),elevation_deg=float(el)))
-    _cameras(cameras,h,views=tuple(c["view"] for c in cameras))
+    _cameras(cameras,h,views=tuple(c["view"] for c in cameras),
+        framing_policy=base.get("framing_policy",LEGACY_INPUT_POLICY))
     identity=dict(schema="BUSTED.NativeSupplementalRenderPlan.v8",parent_plan_sha256=plan["base_sha256"],
         source_asset_sha256=base["source_asset_sha256"],reference_program_sha256=base["reference_program_sha256"],
         height=h,width=w,head_landmarks=None if head is None else head.tolist(),

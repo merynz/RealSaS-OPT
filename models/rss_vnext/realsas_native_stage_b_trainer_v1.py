@@ -19,6 +19,12 @@ from .realsas_native_stage_b_reference_v1 import (
     STAGE, _sha, _file_sha, digest_json, stage_b_reference_hw_v1, CANONICAL_INPUT_POLICY,
 )
 
+from .reference_framing_policy_v8 import (
+    SQUARE_INPUT_POLICY,stage_b_registry_framing_v8,required_stage_b_levels_v8,
+    require_reference_framing_v8,
+)
+from .realsas_stageab_source_court_v2 import AUTHORITY
+
 SCHEMA="BUSTED.NativeStageBOptimizer.v1"
 TASK_SCHEMA="BUSTED.NativeStageBTask.v1"
 POLICY="ERA3D_ANCESTOR_TARGET_AWARE_MIN_SNR5_WHOLE_ACTOR_CFG_SHARED_TIMESTEP_REFERENCE_CROP_V3"
@@ -136,6 +142,9 @@ class NativeStageBOptimizerV1:
         self.source_registry_sha256=digest_json(self.registry)
         from .reference_pose_policy_v8 import reference_registry_policy_v8
         self.reference_pose_policy=reference_registry_policy_v8(self.registry,stage=STAGE,manifest=manifest_sha256)
+        self.canonical_input_policy=stage_b_registry_framing_v8(self.registry,manifest=manifest_sha256,stage=STAGE)
+        self.required_levels=required_stage_b_levels_v8(self.registry,manifest=manifest_sha256,
+            stage=STAGE,authority=AUTHORITY,policy=self.canonical_input_policy)
         self.pretrained_source_sha256=model.ancestor_sha256
         self.gradient_accumulation_steps=plan.actors_per_update
         if not 1<=self.gradient_accumulation_steps<=32:
@@ -168,7 +177,9 @@ class NativeStageBOptimizerV1:
               registry_sha256=digest_json(self.registry),manifest_sha256=self.manifest,
               ancestor_sha256=model.ancestor_sha256,scheduler=dict(s),
               optimizer="ADAMW_FP16_EMA",lr=5e-5,optimizer_binding=self.optimizer_binding,
-              canonical_input_policy=CANONICAL_INPUT_POLICY,reference_pose_policy=self.reference_pose_policy)
+              canonical_input_policy=self.canonical_input_policy,reference_pose_policy=self.reference_pose_policy)
+        if self.canonical_input_policy==SQUARE_INPUT_POLICY:
+            self.identity["required_levels"]=list(self.required_levels)
         self.objective_policy_sha256=digest_json(self.identity)
         self.level_steps=[0,0,0]
 
@@ -191,7 +202,7 @@ class NativeStageBOptimizerV1:
         res=self.plan.resolution(self.step)
         levels=[]
         for b in batches:
-            if type(b) is not NativeStageBBatchV1 or tuple(b.canonical_rgb.shape[-2:])!=stage_b_reference_hw_v1(res):
+            if type(b) is not NativeStageBBatchV1 or tuple(b.canonical_rgb.shape[-2:])!=stage_b_reference_hw_v1(res,policy=self.canonical_input_policy):
                 raise ValueError("NATIVE_B_CURRICULUM_RESOLUTION")
             qualify_native_stage_b_bank_v1(registry=self.registry,key=b.key,
                 **{k:getattr(b,k) for k in ("canonical_front_rgb","canonical_rgb","rgb","normal_encoded_rgb","alpha","valid","target_cameras")})
@@ -269,7 +280,7 @@ class NativeStageBOptimizerV1:
     def export(self,path):
         if self.step!=sum(self.plan.steps):
             raise ValueError("NATIVE_B_INCOMPLETE_CURRICULUM")
-        if not all(self.level_steps):
+        if any(self.level_steps[i]<1 for i in self.required_levels):
             raise ValueError("NATIVE_B_REFERENCE_LEVEL_COVERAGE_MISSING")
         self.ema.store(self.params.values())
         try:
@@ -281,21 +292,32 @@ class NativeStageBOptimizerV1:
             self.ema.restore(self.params.values())
 
 
-def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256,expected_reference_pose_policy=None):
+def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256,expected_reference_pose_policy=None,
+        expected_canonical_input_policy=CANONICAL_INPUT_POLICY):
     if not _sha(expected_sha256) or _file_sha(Path(path))!=expected_sha256:
         raise ValueError("NATIVE_B_TASK_FILE")
     d=torch.load(path,map_location="cpu",weights_only=True)
     identity=d.get("identity",{})
     from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
     pose_policy=require_checkpoint_reference_policy_v8(identity,LEGACY_REFERENCE_POLICY if expected_reference_pose_policy is None else expected_reference_pose_policy)
+    input_policy=require_reference_framing_v8(expected_canonical_input_policy)
+    required=identity.get("required_levels",[0,1,2])
+    if (type(required) is not list or not required or required[0]!=0
+            or any(type(i) is not int or not 0<=i<3 for i in required)
+            or required!=sorted(set(required))
+            or (input_policy==CANONICAL_INPUT_POLICY and required!=[0,1,2])
+            or (input_policy==SQUARE_INPUT_POLICY and "required_levels" not in identity)):
+        raise ValueError("NATIVE_B_TASK_LEVEL_POLICY")
     if (d.get("schema")!=TASK_SCHEMA or identity.get("schema")!=SCHEMA
         or identity.get("ancestor_sha256")!=model.ancestor_sha256
         or identity.get("manifest_sha256")!=manifest_sha256 or identity.get("policy")!=POLICY
-        or identity.get("canonical_input_policy")!=CANONICAL_INPUT_POLICY
+        or identity.get("canonical_input_policy")!=input_policy
         or type(d.get("trained_steps")) is not int or d["trained_steps"]<3
         or d["trained_steps"]!=sum(identity["plan"]["steps"])
         or type(d.get("level_steps")) is not list or len(d["level_steps"])!=3
-        or any(type(v) is not int or v<1 for v in d["level_steps"])
+        or any(type(v) is not int or v<0 for v in d["level_steps"])
+        or any(d["level_steps"][i]<1 for i in required)
+        or any(d["level_steps"][i]!=0 for i in range(3) if i not in required)
         or sum(d["level_steps"])!=d["trained_steps"]*identity["plan"]["actors_per_update"]
         or d.get("product_release_qualified") is not False):
         raise ValueError("NATIVE_B_TASK_IDENTITY")
@@ -303,4 +325,5 @@ def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256,exp
     model.pipeline.unet.to(dtype=torch.float16).eval()
     model._verified_native_stage_b_task_sha256=expected_sha256
     model._verified_reference_pose_policy=pose_policy
+    model._verified_stage_b_canonical_input_policy=input_policy
     return expected_sha256

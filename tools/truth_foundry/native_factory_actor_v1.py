@@ -646,6 +646,9 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
         if base is not None:
             if bool(base.get("membership_only",False)) != is_membership_only_policy_v2(row.get("factory_semantic_policy")):
                 raise ValueError("FACTORY_ACTOR_RENDER_MEMBERSHIP_POLICY_DRIFT")
+            from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+            if row.get("canonical_input_policy",LEGACY_INPUT_POLICY)!=base.get("framing_policy",LEGACY_INPUT_POLICY):
+                raise ValueError("FACTORY_ACTOR_RENDER_FRAMING_DRIFT")
             if tuple(row["canonical_crop_hw"])!=(base["height"],base["width"]):
                 raise ValueError("FACTORY_ACTOR_RENDER_JOB_RESOLUTION_DRIFT")
             _matches(row,dict(factory_base_render_recipe_sha256=render_plan["base_sha256"],

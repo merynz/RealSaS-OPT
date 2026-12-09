@@ -464,6 +464,8 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
         result["fsq_diagnostic"]=native_fsq_rate_distortion_v8(latent=latent,token_ids=code_ids,
             quantizer=mira.codec.quantizer,continuous_dense=continuous_dense,
             hard_dense=dense[0],hard_sparse=skin[0],target=gt,mass=mass[0])
+        result["diagnostic_skin_fields"]=dict(continuous_dense=continuous_dense.detach(),
+            hard_dense=dense[0].detach(),hard_sparse=skin[0].detach())
     return result
 
 
@@ -583,7 +585,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
         indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None,
-        joint_function_targets=None,joint_morphology_targets=None,fsq_diagnostic=False):
+        joint_function_targets=None,joint_morphology_targets=None,fsq_diagnostic=False,stability_policy=None):
     if type(fsq_diagnostic) is not bool or (fsq_diagnostic and torch.is_grad_enabled()):
         raise ValueError("NATIVE_FSQ_DIAGNOSTIC_NO_GRAD_REQUIRED")
     from .native_factory_source_use_v8 import require_native_objective_source_v8
@@ -775,7 +777,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     skin_loss=native_material_skin_loss_v1(dense[0],skin[0],gt,area)
     influence=_material_influence_loss(w,dense[0],gt)
-    bind_relation=None
+    bind_relation=None;basis_condition=None
     if canonical is not None:
         from .material_bind_relation_v1 import basis6d_v1,reference_skin_from_bind_relation_v1
         from .material_record_pose_v1 import bind_to_canonical_v1
@@ -788,7 +790,15 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         order=sequence.pointer_a[0,fp].argsort()
         if bool((fp==0).any()):
             raise ValueError("MATERIAL_CANONICAL_FRAME_CAUSAL_ADDRESS")
-        ref_basis=basis6d_v1(control["frame_6d"][0,fp[order]-1].float())
+        raw_basis=control["frame_6d"][0,fp[order]-1].float()
+        from .native_stability_policy_v8 import basis_condition_v8,cycle_basis6d_v8,NativeStabilityPolicyV8
+        basis_condition=basis_condition_v8(raw_basis)
+        if stability_policy is not None:
+            if type(stability_policy) is not NativeStabilityPolicyV8:
+                raise ValueError("NATIVE_STABILITY_POLICY_TYPE")
+            stability_policy.identity()
+            ref_basis=cycle_basis6d_v8(raw_basis,floor=stability_policy.basis_backward_floor,mode=stability_policy.basis_vjp_mode)
+        else:ref_basis=basis6d_v1(raw_basis)
         m=reference_skin_from_bind_relation_v1(bind_relation,predicted_pivots,ref_basis)
         replay=bind_to_canonical_v1(bind_relation.xyz,skin[0],m)
         terms["reference_cycle"]=(area*(replay-out.xyz[0]).square().sum(-1)).sum()
@@ -837,7 +847,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
-                fsq_diagnostic=fsq.get("fsq_diagnostic"),
+                fsq_diagnostic=fsq.get("fsq_diagnostic"),basis_condition=basis_condition,
+                diagnostic_skin_fields=fsq.get("diagnostic_skin_fields"),
                 predicted_pivots=predicted_pivots,bind_relation=bind_relation,slr_prediction=slr_prediction,
                 authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,
@@ -1361,8 +1372,13 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
 
 class NativeMaterialTrainerV1:
     """Executable stage trainer, fresh optimizer scope and finite gradient gate."""
-    def __init__(self,model,optimizer,stage,*,live_iris=False):
+    def __init__(self,model,optimizer,stage,*,live_iris=False,stability_policy=None):
         self.model,self.optimizer,self.stage=model,optimizer,stage
+        from .native_stability_policy_v8 import NativeStabilityPolicyV8
+        if stability_policy is not None and (stage!=NATIVE_STAGE or type(stability_policy) is not NativeStabilityPolicyV8):
+            raise ValueError('NATIVE_STABILITY_STAGE_DOMAIN')
+        self.stability_policy=stability_policy
+        if stability_policy is not None:stability_policy.identity()
         if type(live_iris) is not bool or (live_iris and (stage!=FLOW_STAGE
                 or model.cfg.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
             raise ValueError("MATERIAL_LIVE_IRIS_STAGE")
@@ -1413,6 +1429,9 @@ class NativeMaterialTrainerV1:
         }[self.stage]
         if self.stage==FLOW_STAGE and (kwargs.get("live_condition") is not None)!=self.live_iris:
             raise ValueError("MATERIAL_LIVE_IRIS_TRAINER_PROFILE_DRIFT")
+        if self.stability_policy is not None:
+            if 'stability_policy' in kwargs:raise ValueError('NATIVE_STABILITY_FOREIGN_POLICY')
+            kwargs=dict(kwargs,stability_policy=self.stability_policy)
         result=objective(**kwargs)
         loss=result.get("loss") if isinstance(result,Mapping) else None
         if not isinstance(loss,Tensor) or loss.ndim!=0 or not loss.requires_grad or not bool(torch.isfinite(loss)):
@@ -1493,7 +1512,14 @@ class NativeMaterialTrainerV1:
         self._validate_step(result_validator,max_grad_norm)
         self.optimizer.zero_grad(set_to_none=True)
         result=self._forward(kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes)
-        result["loss"].backward()
+        if self.stability_policy is None:result["loss"].backward()
+        else:
+            from .native_stability_policy_v8 import native_stability_gradients_v8
+            named=tuple((n,p) for n,p in self.model.named_parameters() if p.requires_grad)
+            raw,receipt=native_stability_gradients_v8(named,result,kwargs.get("weights",NativeMaterialWeightsV1()),self.stability_policy,self.global_step)
+            for (_,p),g in zip(named,raw):p.grad=g
+            result["stability_routing"]=receipt
+            del raw
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         result["optimizer_step_receipt"]=self._commit_step(
             gradients,max_grad_norm,gradient_audit_max_elements is not None)
@@ -1509,6 +1535,7 @@ class NativeMaterialTrainerV1:
         """
         if type(actor_count) is not int or actor_count<1:
             raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT")
+        if self.stability_policy is not None:raise ValueError("NATIVE_STABILITY_RAGGED_NOT_QUALIFIED")
         self._validate_step(None,max_grad_norm)
         named=tuple((n,p) for n,p in self.model.named_parameters() if p.requires_grad)
         params=tuple(p for _,p in named)

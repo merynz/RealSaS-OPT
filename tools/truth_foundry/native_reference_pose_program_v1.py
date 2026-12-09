@@ -118,6 +118,8 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
     default_error = float(np.max(np.abs(world-default)))
     if default_error > tolerance:
         raise ValueError("FACTORY_REFERENCE_DEFAULT_REPLAY_HOLD")
+    if not isinstance(edits,(list,tuple)):
+        raise ValueError("FACTORY_REFERENCE_EDIT_DOMAIN")
     realized = []
     derived=[e for e in edits if isinstance(e,dict) and e.get("kind")==DERIVED_LOCAL_STATE_KIND]
     if derived:
@@ -134,13 +136,14 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
             n=update.get("node");mode=update.get("mode")
             common={"node","mode","local","evidence_sha256"}
             if (type(n) is not int or n not in row or n in seen
-                    or mode not in ("BIND_RECOVERY","POSE_LOCAL_ROTATION","REFERENCE_ATTACHMENT_PLACEMENT")
+                    or mode not in ("REVIEWED_LOCAL_TRS","POSE_LOCAL_ROTATION","REFERENCE_ATTACHMENT_PLACEMENT")
                     or set(update)!=(common|({"holder","holder_local"} if mode=="REFERENCE_ATTACHMENT_PLACEMENT" else set()))
                     or not _pin(update.get("evidence_sha256"))):
                 raise ValueError("FACTORY_REFERENCE_DERIVED_UPDATE_DOMAIN")
             seen.add(n);i=row[n]
             m=_affine([update["local"]],1)[0]
             before=original[i,:3,:3];after=m[:3,:3];metric=before.T@before
+            # REVIEWED_LOCAL_TRS is a derived state, not a claim of bind recovery.
             # Native graph and bind are immutable. The local linear metric
             # is preserved; no polar repair, reflection, scale or shear edit.
             if (np.linalg.det(before)<=0 or np.linalg.det(after)<=0

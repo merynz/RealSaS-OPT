@@ -115,3 +115,34 @@ def test_actor_cannot_choose_individual_image_eligibility_policy():
     row["native_reference_eligibility_review_sha256"]=digest(registry[k])
     with pytest.raises(ValueError,match="IMAGE_ELIGIBILITY_HOLD"):
         reference_row_policy_v8(row,registry)
+
+
+def test_strict_square_manifest_requires_actual_visual_review_for_native_bind():
+    from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    row,registry=native_fixture();asset=row["source_asset_sha256"];manifest=row["dataset_manifest_sha256"]
+    row["canonical_input_policy"]=SQUARE_INPUT_POLICY
+    with pytest.raises(ValueError,match="MANIFEST_FRAMING_DRIFT"):
+        reference_row_policy_v8(row,registry)
+    registry["factory_reference_pose_policy:"+manifest]["canonical_input_policy"]=SQUARE_INPUT_POLICY
+    with pytest.raises(ValueError,match="VISUAL_INSPECTION_HOLD"):
+        reference_row_policy_v8(row,registry)
+    visual=dict(schema="BUSTED.NativeReferenceVisualReview.v8",dataset_manifest_sha256=manifest,
+        source_asset_sha256=asset,reference_program_sha256=row["canonical_pose_program_sha256"],
+        reference_state_sha256=row["canonical_pose_state_sha256"],
+        native_reference_selection_review_sha256=row["native_reference_selection_review_sha256"],
+        original_actor_visually_inspected=True,reference_actor_visually_inspected=True,
+        source_import_and_actor_scope_visually_verified=True,original_visual_evidence_sha256="3"*64,
+        reference_visual_evidence_sha256="4"*64,inspection_review_sha256="5"*64)
+    registry["factory_native_reference_visual:"+asset]=visual
+    row["native_reference_visual_review_sha256"]=digest(visual)
+    assert reference_row_policy_v8(row,registry)==NATIVE_REFERENCE_POLICY
+    visual["original_actor_visually_inspected"]=False
+    with pytest.raises(ValueError,match="VISUAL_INSPECTION_HOLD"):
+        reference_row_policy_v8(row,registry)
+
+def test_a_b_checkpoint_exports_cannot_mix_framing():
+    from models.rss_vnext.reference_pose_policy_v8 import require_reference_export_pair_v8
+    from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    a=dict(reference_pose_policy=NATIVE_REFERENCE_POLICY,canonical_input_policy=SQUARE_INPUT_POLICY)
+    with pytest.raises(ValueError,match="FRAMING_DRIFT"):
+        require_reference_export_pair_v8(a,dict(reference_pose_policy=NATIVE_REFERENCE_POLICY))

@@ -351,6 +351,8 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
     input_policy=require_reference_framing_v8(row.get("canonical_input_policy",CANONICAL_INPUT_POLICY))
     if (h,w)!=stage_b_reference_hw_v1(h,policy=input_policy):
         raise ValueError("NATIVE_STAGE_B_REFERENCE_CROP_SHAPE")
+    if input_policy==SQUARE_INPUT_POLICY and tuple(canonical_front_rgb.shape)!=(1,3,h,w):
+        raise ValueError("NATIVE_STAGE_B_FULL_SQUARE_FRONT_REQUIRED")
     derived=stage_b_input_from_canonical_v1(canonical_front_rgb,resolution=h,policy=input_policy)
     if canonical_rgb.dtype!=derived.dtype or canonical_rgb.device!=derived.device or not torch.equal(canonical_rgb,derived):
         raise ValueError("NATIVE_STAGE_B_CANONICAL_CROP_REPLAY_DRIFT")
@@ -404,6 +406,13 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             or any(not _sha(member.get(k)) for k in NATIVE_SHARED_FIELDS + NATIVE_LEVEL_FIELDS)
             or any(member.get(k) != row.get(k) for k in NATIVE_SHARED_FIELDS)):
             raise ValueError("NATIVE_STAGE_B_BANK_AUTHORITY_DRIFT")
+    if input_policy==SQUARE_INPUT_POLICY:
+        if members[0].get("admission_status")!=AUTHORITY:
+            raise ValueError("NATIVE_STAGE_B_FULL_ACTOR_COVERAGE_REQUIRED")
+        if target_cameras.shape!=(1,6,13):
+            raise ValueError("NATIVE_STAGE_B_SOURCE_CAMERA_SHAPE")
+        if row.get("semantic_level")==0 and not torch.equal(rgb[:,0],canonical_front_rgb):
+            raise ValueError("NATIVE_STAGE_B_FULL_ACTOR_FRONT_DRIFT")
     expected = native_bank_digest(members)
     if any(m.get("factory_layer_bank_sha256") != expected for m in members):
         raise ValueError("NATIVE_STAGE_B_BANK_DIGEST_DRIFT")

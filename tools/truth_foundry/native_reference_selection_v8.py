@@ -76,7 +76,7 @@ def native_reference_selection_fields_v8(selection, program, posed_global, inver
     return fields, dict(bind_action_max_abs=error, teacher_admission=False)
 
 
-def require_native_reference_selection_v8(fields, *, manifest, registry):
+def require_native_reference_selection_v8(fields, *, manifest, registry, derived_reference_evidence_sha256=None):
     """External single-reference review, shared across every source view."""
     if not _pin(manifest):
         raise ValueError("FACTORY_NATIVE_REFERENCE_MANIFEST_DOMAIN")
@@ -86,7 +86,11 @@ def require_native_reference_selection_v8(fields, *, manifest, registry):
                     stable_actor_reference_independently_verified=True,
                     source_state_kind_independently_verified=True)
     if fields["selection"]["state_kind"]==DERIVED_KIND:
-        expected.update(DERIVED_REVIEW_FIELDS)
+        if not _pin(derived_reference_evidence_sha256):
+            raise ValueError("FACTORY_NATIVE_REFERENCE_SELECTION_NOT_ADMITTED")
+        expected.update(DERIVED_REVIEW_FIELDS,derived_reference_evidence_sha256=derived_reference_evidence_sha256)
+    elif derived_reference_evidence_sha256 is not None:
+        raise ValueError("FACTORY_NATIVE_REFERENCE_FOREIGN_DERIVED_EVIDENCE")
     if registry.get(key) != expected:
         raise ValueError("FACTORY_NATIVE_REFERENCE_SELECTION_NOT_ADMITTED")
     return _digest(expected)

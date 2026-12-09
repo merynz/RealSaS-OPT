@@ -39,3 +39,13 @@ def test_attachment_relation_drift_and_metric_change_rejected():
     u["local"][0][0]=2
     with pytest.raises(ValueError,match="METRIC_HOLD"):
         evaluate_native_reference_pose_v1(**kw)
+
+
+def test_unproven_bind_recovery_label_is_not_a_derived_state_operation():
+    kw,_=fixture()
+    u=kw["edits"][0]["updates"][0]
+    u.pop("holder");u.pop("holder_local");u["mode"]="BIND_RECOVERY"
+    with pytest.raises(ValueError,match="DERIVED_UPDATE_DOMAIN"):
+        evaluate_native_reference_pose_v1(**kw)
+    u["mode"]="REVIEWED_LOCAL_TRS"
+    assert not evaluate_native_reference_pose_v1(**kw)["teacher_admission"]

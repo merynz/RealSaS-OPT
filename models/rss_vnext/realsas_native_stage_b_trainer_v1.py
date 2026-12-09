@@ -326,4 +326,5 @@ def load_native_stage_b_task_v1(model,path,*,expected_sha256,manifest_sha256,exp
     model._verified_native_stage_b_task_sha256=expected_sha256
     model._verified_reference_pose_policy=pose_policy
     model._verified_stage_b_canonical_input_policy=input_policy
+    model._verified_stage_b_trained_levels=tuple(i for i,n in enumerate(d["level_steps"]) if n>0)
     return expected_sha256

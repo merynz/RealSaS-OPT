@@ -41,7 +41,7 @@ def require_manifest_reference_policy_v8(registry, manifest, *, expected=None):
         policy = LEGACY_REFERENCE_POLICY
     else:
         if (not isinstance(row, Mapping)
-                or set(row) != {"schema", "dataset_manifest_sha256",
+                or set(row)-{"canonical_input_policy"} != {"schema", "dataset_manifest_sha256",
                                "reference_pose_policy", "neutral_eligibility_policy_sha256",
                                "independent_manifest_reference_policy_review"}
                 or row.get("schema") != "BUSTED.ManifestReferencePosePolicy.v8"
@@ -50,9 +50,40 @@ def require_manifest_reference_policy_v8(registry, manifest, *, expected=None):
                 or not _pin(row.get("neutral_eligibility_policy_sha256"))):
             raise ValueError("REFERENCE_POSE_MANIFEST_REVIEW_HOLD")
         policy = require_reference_policy_v8(row.get("reference_pose_policy"))
+        from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_reference_framing_v8
+        framing=require_reference_framing_v8(row.get("canonical_input_policy",LEGACY_INPUT_POLICY))
+        if framing!=LEGACY_INPUT_POLICY and policy!=NATIVE_REFERENCE_POLICY:
+            raise ValueError("REFERENCE_POSE_MANIFEST_FRAMING_DRIFT")
     if expected is not None and policy != require_reference_policy_v8(expected):
         raise ValueError("REFERENCE_POSE_MANIFEST_POLICY_DRIFT")
     return policy
+
+
+def native_manifest_framing_v8(registry,manifest):
+    from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_reference_framing_v8
+    require_manifest_reference_policy_v8(registry,manifest)
+    return require_reference_framing_v8(registry.get("factory_reference_pose_policy:"+manifest,{}).get(
+        "canonical_input_policy",LEGACY_INPUT_POLICY))
+
+
+def require_native_visual_review_v8(registry,*,manifest,asset,program,state,selection_review_sha256):
+    """Strict manifest authority: actual visual inspection, not render existence."""
+    from .reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    if native_manifest_framing_v8(registry,manifest)!=SQUARE_INPUT_POLICY:
+        return None
+    row=registry.get("factory_native_reference_visual:"+asset)
+    expected=dict(schema="BUSTED.NativeReferenceVisualReview.v8",
+        dataset_manifest_sha256=manifest,source_asset_sha256=asset,
+        reference_program_sha256=program,reference_state_sha256=state,
+        native_reference_selection_review_sha256=selection_review_sha256,
+        original_actor_visually_inspected=True,reference_actor_visually_inspected=True,
+        source_import_and_actor_scope_visually_verified=True)
+    keys=("original_visual_evidence_sha256","reference_visual_evidence_sha256","inspection_review_sha256")
+    if (not isinstance(row,Mapping) or set(row)!=set(expected)|set(keys)
+            or any(row.get(k)!=v for k,v in expected.items())
+            or any(not _pin(row.get(k)) for k in keys)):
+        raise ValueError("REFERENCE_POSE_VISUAL_INSPECTION_HOLD")
+    return _digest(dict(row))
 
 
 def reference_row_policy_v8(row, registry):
@@ -60,7 +91,11 @@ def reference_row_policy_v8(row, registry):
     if not isinstance(row, Mapping):
         raise ValueError("REFERENCE_POSE_ROW_DOMAIN")
     policy = require_reference_policy_v8(row.get("pose_policy", LEGACY_REFERENCE_POLICY))
+    from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_reference_framing_v8
+    framing=require_reference_framing_v8(row.get("canonical_input_policy",LEGACY_INPUT_POLICY))
     if policy == LEGACY_REFERENCE_POLICY:
+        if framing!=LEGACY_INPUT_POLICY:
+            raise ValueError("REFERENCE_POSE_LEGACY_FRAMING_DRIFT")
         manifest = row.get("dataset_manifest_sha256")
         if _pin(manifest):
             require_manifest_reference_policy_v8(registry, manifest, expected=policy)
@@ -94,11 +129,19 @@ def reference_row_policy_v8(row, registry):
                 source_state_kind_independently_verified=True).items())
             or row.get("native_reference_selection_review_sha256") != _digest(dict(review))):
         raise ValueError("REFERENCE_POSE_SELECTION_DRIFT")
-    if selection["state_kind"]==DERIVED_REFERENCE_KIND and any(review.get(k) is not True for k in (
-            "derived_reference_pose_independently_verified","source_graph_and_bind_preserved",
-            "reference_attachment_configuration_independently_reviewed","reference_visual_inspection_completed")):
+    if selection["state_kind"]==DERIVED_REFERENCE_KIND and (
+            not _pin(review.get("derived_reference_evidence_sha256"))
+            or any(review.get(k) is not True for k in (
+                "derived_reference_pose_independently_verified","source_graph_and_bind_preserved",
+                "reference_attachment_configuration_independently_reviewed","reference_visual_inspection_completed"))):
         raise ValueError("REFERENCE_POSE_DERIVED_INDEPENDENT_REVIEW_HOLD")
     require_manifest_reference_policy_v8(registry, manifest, expected=policy)
+    if framing!=native_manifest_framing_v8(registry,manifest):
+        raise ValueError("REFERENCE_POSE_MANIFEST_FRAMING_DRIFT")
+    visual=require_native_visual_review_v8(registry,manifest=manifest,asset=asset,program=program,state=state,
+        selection_review_sha256=_digest(dict(review)))
+    if visual is not None and row.get("native_reference_visual_review_sha256")!=visual:
+        raise ValueError("REFERENCE_POSE_VISUAL_REVIEW_JOIN_HOLD")
     manifest_policy = registry["factory_reference_pose_policy:" + manifest]
     eligibility = registry.get("factory_native_reference_image_eligibility:" + asset)
     if (not isinstance(eligibility, Mapping)
@@ -169,4 +212,6 @@ def require_reference_export_pair_v8(a_export, b_export):
     b = require_reference_policy_v8(b_export.get("reference_pose_policy", LEGACY_REFERENCE_POLICY))
     if a != b:
         raise ValueError("REFERENCE_POSE_EXPORT_PAIR_DRIFT")
+    from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_checkpoint_framing_v8
+    require_checkpoint_framing_v8(b_export,a_export.get("canonical_input_policy",LEGACY_INPUT_POLICY))
     return a

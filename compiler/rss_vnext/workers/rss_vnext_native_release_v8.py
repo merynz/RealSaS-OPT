@@ -379,6 +379,9 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
             pin=NativeStageBPinV1(**p["stage_b_pin"]),trusted_rights=allowed["stage_b_trusted_rights"],device=device)
         load_native_stage_b_task_v1(b,files["stage_b"],expected_sha256=pins["stage_b"],manifest_sha256=p["corpus_sha256"],
             expected_reference_pose_policy=reference_policy,expected_canonical_input_policy=framing)
+        from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+        if framing==SQUARE_INPUT_POLICY and getattr(b,"_verified_stage_b_trained_levels",())!=(0,1,2):
+            raise ValueError("NATIVE_V8_RELEASE_STAGE_B_PARTIAL_LEVEL_COVERAGE")
     a.requires_grad_(False).eval()
     producer=NativeStageARGBAProducerV1(a,scheduler,pins["stage_a"],**p["stage_a_sampling"]);producer.validate()
     trellis=load_trellis2_shape_runtime_v1(source_root=local["trellis_source"],snapshot_root=local["trellis_snapshot"],

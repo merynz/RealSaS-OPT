@@ -134,7 +134,10 @@ def execute_single_reference_shape_v1(request,*,read_object,put_bytes,runtime):
     producer.validate()
     options=runtime.bootstrap_options
     from models.rss_vnext.reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY
-    if (options.get("reference_pose_policy",LEGACY_REFERENCE_POLICY)!=producer.reference_pose_policy
+    from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+    if (getattr(producer.model,"_verified_stage_a_canonical_input_policy",LEGACY_INPUT_POLICY)
+                !=getattr(options.get("stage_b"),"_verified_stage_b_canonical_input_policy",LEGACY_INPUT_POLICY)
+            or options.get("reference_pose_policy",LEGACY_REFERENCE_POLICY)!=producer.reference_pose_policy
             or getattr(options.get("stage_b"),"_verified_reference_pose_policy",LEGACY_REFERENCE_POLICY)!=producer.reference_pose_policy
             or options.get("stage_a_checkpoint_sha256")!=producer.task_sha256
             or options.get("canonicalization_policy_sha256")!=producer.policy_sha256

@@ -208,3 +208,17 @@ def test_neutral_slr_visibility_uses_verified_native_membership_and_same_target(
     assert d["retained"]["regions"]["removed"]["conditional_visible_fraction"] is None
     assert out["comparisons"][1]["status"]=="WITHHELD_NATIVE_FACE_LEVEL"
     assert not out["teacher_admission"] and not out["independent_removal_render_measured"]
+
+
+def test_square_plan_covers_full_actor_including_removed_attachment():
+    from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    kw=fixture();kw["framing_policy"]=SQUARE_INPUT_POLICY
+    kw["arrays"]["reference_vertices_source_world"]=np.arange(27,dtype=np.float64).reshape(9,3)/100
+    for c in kw["cameras"]:c["ortho_width"]=c["ortho_height"]=2.
+    plan=build_reference_render_plan_v1(**kw)
+    assert (plan["base"]["height"],plan["base"]["width"])==(512,512)
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    # Face 1 is absent from peeled levels but cannot leave full-actor framing.
+    kw["arrays"]["reference_vertices_source_world"][3,0]=1.1
+    with pytest.raises(ValueError,match="FULL_ACTOR_FRUSTUM_HOLD"):
+        build_reference_render_plan_v1(**kw)

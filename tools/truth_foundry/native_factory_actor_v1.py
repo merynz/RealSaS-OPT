@@ -323,7 +323,9 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
     if selection_fields is not None:
         identity["native_reference_selection"]=selection_fields
     if "independent_derived_reference" in pose_report:
-        identity["independent_derived_reference"]=pose_report["independent_derived_reference"]
+        from .native_reference_render_plan_v1 import array_digest_v1
+        identity["independent_derived_reference"]=dict(pose_report["independent_derived_reference"],
+            xyz_sha256=array_digest_v1(canonical.observed_reference_xyz.detach().cpu().numpy()))
     if "scale_edge_review" in pose["review"]:
         identity["canonical_scale_review_sha256"]=digest_json(pose["review"]["scale_edge_review"])
     if subset["calibration_only_review"]:
@@ -350,6 +352,9 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         semantic_receipt_candidate_fields=mechanics["semantic_receipt_candidate_fields"],
         auxiliary_receipt_candidate_fields=mechanics["auxiliary_receipt_candidate_fields"],
         pose=pose,mechanics=mechanics,render=render,reference_geometry_report=pose_report,
+        independent_reference_full_world=None if independent_reference_full_world is None else
+            __import__("numpy").asarray(independent_reference_full_world,dtype="float64").copy(),
+        independent_reference_evaluator_sha256=independent_reference_evaluator_sha256,
         teacher_admission=False)
 
 
@@ -445,10 +450,40 @@ def bind_factory_native_reconstruction_v1(*, model,candidate,manifest,registry,e
             if not np.array_equal(arrays["reference_vertices_source_world"],
                                   canonical.observed_reference_xyz.detach().cpu().numpy()):
                 raise ValueError("FACTORY_ACTOR_NATIVE_REFERENCE_RENDER_XYZ_DRIFT")
-        reference_review_sha=require_native_reference_selection_v8(actual,manifest=manifest,registry=registry)
-        _matches(registry.get(key+":material_codec"),dict(
-            native_reference_selection_review_sha256=reference_review_sha),
-            "FACTORY_ACTOR_NATIVE_REFERENCE_JOIN_NOT_ADMITTED")
+        from .native_reference_selection_v8 import DERIVED_KIND
+        from models.rss_vnext.reference_pose_policy_v8 import (
+            require_native_visual_review_v8,native_manifest_framing_v8)
+        from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+        derived_pin=None
+        if selection["state_kind"]==DERIVED_KIND:
+            from .native_reference_render_plan_v1 import array_digest_v1
+            _,measured=build_native_reference_geometry_candidate_v1(
+                scene_program_inputs=pose["scene_program_inputs"],frame=canonical.frame,
+                witness=witness,native_skin=skin,inverse_bind=canonical.inverse_bind,
+                native_skin_node_ids=program["palette_node_ids"],
+                native_joint_order_sha256=canonical.native_joint_order_sha256,
+                independent_reference_world=canonical.posed_global,
+                independent_reference_xyz=canonical.observed_reference_xyz,
+                independent_reference_full_world=candidate.get("independent_reference_full_world"),
+                independent_reference_evaluator_sha256=candidate.get("independent_reference_evaluator_sha256"))
+            evidence=dict(measured["independent_derived_reference"],
+                xyz_sha256=array_digest_v1(canonical.observed_reference_xyz.detach().cpu().numpy()))
+            if evidence!=ident.get("independent_derived_reference") or measured["program_sha256"]!=canonical.reference_program_sha256:
+                raise ValueError("FACTORY_ACTOR_DERIVED_REFERENCE_EVIDENCE_DRIFT")
+            derived_pin=digest_json(evidence)
+        elif any(candidate.get(k) is not None for k in ("independent_reference_full_world","independent_reference_evaluator_sha256")):
+            raise ValueError("FACTORY_ACTOR_FOREIGN_DERIVED_REFERENCE_EVIDENCE")
+        reference_review_sha=require_native_reference_selection_v8(actual,manifest=manifest,registry=registry,
+            derived_reference_evidence_sha256=derived_pin)
+        expected=dict(native_reference_selection_review_sha256=reference_review_sha)
+        framing=native_manifest_framing_v8(registry,manifest)
+        if render is not None and plan["base"].get("framing_policy",LEGACY_INPUT_POLICY)!=framing:
+            raise ValueError("FACTORY_ACTOR_RENDER_FRAMING_DRIFT")
+        visual=require_native_visual_review_v8(registry,manifest=manifest,asset=witness.source_asset_sha256,
+            program=actual["reference_program_sha256"],state=actual["reference_state_sha256"],
+            selection_review_sha256=reference_review_sha)
+        if visual is not None:expected["native_reference_visual_review_sha256"]=visual
+        _matches(registry.get(key+":material_codec"),expected,"FACTORY_ACTOR_NATIVE_REFERENCE_JOIN_NOT_ADMITTED")
     if "partial_reference_role_review_sha256" in ident:
         review=candidate.get("pose",{}).get("review",{})
         program=candidate.get("pose",{}).get("replay",{}).get("program",{})
@@ -603,6 +638,8 @@ def bind_factory_reference_batches_v1(*, manifest,registry,source_asset_sha256,
             raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")
         if policy==NATIVE_REFERENCE_POLICY:
             pin["reference_pose_policy"]=policy
+            if row.get("native_reference_visual_review_sha256") is not None:
+                pin["native_reference_visual_review_sha256"]=row["native_reference_visual_review_sha256"]
         if framing!=LEGACY_INPUT_POLICY:pin["canonical_input_policy"]=framing
         if shared is not None and pin!=shared:
             raise ValueError("FACTORY_ACTOR_RENDER_CANONICAL_JOIN_DRIFT")

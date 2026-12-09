@@ -269,7 +269,13 @@ def actor_truth_digest(row):
             row.get("factory_native_face_selection"))
     return digest_json({"schema": SCHEMA, **fields})
 
-def verify_factory_layer_row_v1(row):
+def verify_factory_layer_row_v1(row,*,allow_image_only=False):
+    # This owner also serves ray/geometry consumers. Only Stage B may opt
+    # into its narrower image supervision; never treat it as H ray truth.
+    if isinstance(row,Mapping) and row.get("factory_image_supervision_scope") is not None:
+        from .reference_image_supervision_v8 import image_only_scope_v8
+        if not image_only_scope_v8(row) or not allow_image_only:
+            raise ValueError("FACTORY_LAYER_IMAGE_ONLY_NOT_RAY_AUTHORITY")
     if (not isinstance(row, Mapping) or row.get("factory_render_contract_schema") != SCHEMA
         or row.get("factory_actor_truth_sha256") != actor_truth_digest(row)
         or row.get("semantic_policy_sha256") != semantic_policy_digest(row.get("factory_semantic_policy"))

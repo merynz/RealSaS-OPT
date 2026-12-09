@@ -333,7 +333,8 @@ def _verify_withheld_native_stage_b_member_v1(member, *, level, keys, requested_
         or member.get("factory_full_valid_rgb_normal_alpha") is not False
         or member.get("source_3d_renders_independently_audited") is True
         or member.get("source_render_qualification_key") is not None
-        or any(k in member for k in NATIVE_LEVEL_FIELDS)
+        or any(k in member for k in NATIVE_LEVEL_FIELDS+("factory_image_supervision_review_sha256",
+            "factory_image_measurement_sha256","factory_render_receipt_sha256"))
         or any(not _sha(member.get(k)) or member.get(k) != requested_row.get(k)
                for k in NATIVE_SHARED_FIELDS)):
         raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_AUTHORITY_DRIFT")
@@ -371,8 +372,13 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
         raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_NOT_TRAINABLE")
     from .reference_pose_policy_v8 import reference_row_policy_v8
     members = [registry.get(k, {}) for k in keys]
+    from .reference_image_supervision_v8 import (
+        image_only_scope_v8,require_image_supervision_review_v8,IMAGE_LEVEL_FIELDS)
+    image_only=image_only_scope_v8(row)
     policy=reference_row_policy_v8(row,registry)
     for i, (member_key, member) in enumerate(zip(keys, members)):
+        if image_only_scope_v8(member)!=image_only:
+            raise ValueError("FACTORY_AB_IMAGE_BANK_SCOPE_DRIFT")
         if member.get("canonical_input_policy",CANONICAL_INPUT_POLICY)!=input_policy:
             raise ValueError("NATIVE_STAGE_B_BANK_FRAMING_DRIFT")
         # Even a withheld level must belong to the same reviewed reference.
@@ -382,7 +388,10 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             _verify_withheld_native_stage_b_member_v1(
                 member,level=i,keys=keys,requested_row=row)
             continue
-        verify_factory_layer_row_v1(member)
+        if image_only:
+            require_image_supervision_review_v8(member,registry,stage="B")
+        verify_factory_layer_row_v1(member,allow_image_only=image_only)
+        level_fields=IMAGE_LEVEL_FIELDS if image_only else NATIVE_LEVEL_FIELDS
         native_face_policy = is_native_face_policy_v1(member.get("factory_semantic_policy"))
         if (member.get("schema") != SCHEMA or member.get("stage") != STAGE
             or member.get("admission_status") != AUTHORITY or member.get("semantic_level") != i
@@ -403,7 +412,7 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
                 member.get("factory_source_face_roles_complete") is not True
                 or "UNKNOWN" in member["factory_role_presence"].values()))
             or member["factory_role_presence"] != row["factory_role_presence"]
-            or any(not _sha(member.get(k)) for k in NATIVE_SHARED_FIELDS + NATIVE_LEVEL_FIELDS)
+            or any(not _sha(member.get(k)) for k in NATIVE_SHARED_FIELDS + level_fields)
             or any(member.get(k) != row.get(k) for k in NATIVE_SHARED_FIELDS)):
             raise ValueError("NATIVE_STAGE_B_BANK_AUTHORITY_DRIFT")
     if input_policy==SQUARE_INPUT_POLICY:
@@ -411,6 +420,15 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             raise ValueError("NATIVE_STAGE_B_FULL_ACTOR_COVERAGE_REQUIRED")
         if target_cameras.shape!=(1,6,13):
             raise ValueError("NATIVE_STAGE_B_SOURCE_CAMERA_SHAPE")
+        if image_only:
+            # Physical render screen-right/up/inward is left-handed. Do not
+            # silently mirror into the separate virtual conditioning ABI.
+            axes=target_cameras[...,3:12].reshape(1,6,3,3)
+            if (target_cameras.dtype!=torch.float32 or not torch.isfinite(target_cameras).all()
+                    or not (target_cameras[...,12]>0).all()
+                    or not torch.allclose(axes@axes.transpose(-1,-2),torch.eye(3,device=axes.device),atol=1e-5,rtol=0)
+                    or not (torch.linalg.det(axes)<-.99999).all()):
+                raise ValueError("FACTORY_AB_IMAGE_PHYSICAL_CAMERA_DOMAIN")
         if row.get("semantic_level")==0 and not torch.equal(rgb[:,0],canonical_front_rgb):
             raise ValueError("NATIVE_STAGE_B_FULL_ACTOR_FRONT_DRIFT")
     expected = native_bank_digest(members)

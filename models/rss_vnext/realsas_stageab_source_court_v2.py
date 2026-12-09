@@ -91,6 +91,9 @@ def qualify_stageab_training_source_v2(
     }
     if stage==SINGLE_A:
         batch.validate()
+        from .reference_image_supervision_v8 import image_only_scope_v8,require_image_supervision_review_v8
+        if image_only_scope_v8(receipt):
+            require_image_supervision_review_v8(receipt,trusted_source_registry,stage="A")
         policy=reference_row_policy_v8(receipt,trusted_source_registry)
         from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,require_square_target_v8
         require_square_target_v8(batch.target_canonical_rgba,receipt.get("canonical_input_policy",LEGACY_INPUT_POLICY))

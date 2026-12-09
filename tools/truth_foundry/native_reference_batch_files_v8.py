@@ -18,6 +18,9 @@ from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json,is_memb
 from models.rss_vnext.realsas_single_reference_stage_a_v1 import SingleReferenceSourceBatchV1,composite_white
 from models.rss_vnext.realsas_native_stage_b_reference_v1 import stage_b_input_from_canonical_v1
 from models.rss_vnext.realsas_native_stage_b_trainer_v1 import NativeStageBBatchV1
+from models.rss_vnext.reference_image_supervision_v8 import (
+    IMAGE_SCOPE,CAMERA_POLICY,image_only_scope_v8,require_image_supervision_review_v8,
+)
 
 PASS_KEYS={"normal_encoded_rgb","valid","target_cameras","depth","semantic","pixel_owner"}
 
@@ -58,6 +61,53 @@ def read_reference_rgba_bank_v8(*,plan,arrays,level,render_root,render_receipt,e
     return torch.stack(rgb,dim=1)
 
 
+def measure_source_observation_image_bank_v8(*,plan,arrays,level,render_root,render_receipt,
+        expected_receipt_sha256):
+    """Replay exact observed PNGs, not depth/semantic/pixel owner.
+    This computes a candidate. Independent appearance, normal, alpha and
+    physical camera review remain required for a source registry row.
+    """
+    base=plan["base"];job=plan["jobs"][level]
+    identity=base.get("observation_identity")
+    if (not isinstance(identity,dict)
+            or render_receipt.get("observation_policy_sha256")!=base["appearance_policy_sha256"]
+            or render_receipt.get("normal_policy")!=identity.get("normal_policy")
+            or render_receipt.get("rgb_policy")!=identity.get("rgb_policy")
+            or render_receipt.get("source_scope_changed") is not False):
+        raise ValueError("FACTORY_AB_IMAGE_OBSERVATION_DRIFT")
+    rgba=read_reference_rgba_bank_v8(plan=plan,arrays=arrays,level=level,render_root=render_root,
+        render_receipt=render_receipt,expected_receipt_sha256=expected_receipt_sha256)
+    hw=(base["height"],base["width"])
+    normals=render_receipt.get("normal_views",())
+    if tuple(r["view"] for r in normals)!=VIEWS:
+        raise ValueError("FACTORY_AB_IMAGE_NORMAL_VIEW_ORDER")
+    normal=torch.stack([_rgba(Path(render_root)/r["file"],r["sha256"],hw)
+                        for i,r in enumerate(normals) if r["file"]==f"N{i}.png"],dim=1)
+    if normal.shape!=rgba.shape:
+        raise ValueError("FACTORY_AB_IMAGE_NORMAL_FILE_ADDRESS")
+    # All-valid is a *measured image-channel agreement*, not a statement
+    # that every antialiased foreground pixel has one native owner.
+    valid=(rgba[:,:,3:4]==normal[:,:,3:4]).float()
+    if not torch.all(valid==1):
+        raise ValueError("FACTORY_AB_IMAGE_ALPHA_PARITY_HOLD")
+    if not torch.all((rgba[:,:,3].flatten(2).sum(-1)>0)):
+        raise ValueError("FACTORY_AB_IMAGE_EMPTY_VIEW")
+    cameras=np.asarray([[list(c["origin"])+list(c["right"])+list(c["up"])+
+        list(c["forward"])+[c["ortho_width"]/2] for c in base["cameras"]]],dtype=np.float32)
+    a=normal[:,:,3:4];norm=normal[:,:,:3]*a+1-a
+    payload=dict(normal_encoded_rgb=norm.numpy(),valid=valid.numpy(),target_cameras=cameras)
+    receipt=dict(schema="BUSTED.NativeReferenceImageMeasurementCandidate.v8",
+        scope=IMAGE_SCOPE,render_plan_sha256=plan["base_sha256"],level=level,
+        render_receipt_sha256=expected_receipt_sha256,recipe_sha256=job["recipe_sha256"],
+        selected_faces_sha256=job["selected_faces_sha256"],
+        rgb_policy=identity["rgb_policy"],normal_policy=identity["normal_policy"],
+        physical_camera_policy=CAMERA_POLICY,rgb_normal_alpha_parity=True,
+        image_arrays_sha256={k:array_digest_v1(v) for k,v in payload.items()},
+        source_pixel_owner_independently_qualified=False,source_transmittance_qualified=False,
+        teacher_admission=False)
+    return rgba,payload,receipt
+
+
 def _passes(path,pin,hw):
     raw=_read(path,pin,512*1024**2)
     with ZipFile(BytesIO(raw)) as z:
@@ -88,11 +138,9 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
     """
     verify_reference_render_plan_v1(plan,arrays)
     base=plan["base"];hw=(base["height"],base["width"]);asset=base["source_asset_sha256"]
-    # R15E source-observation ray diagnostics intentionally do not emit a
-    # qualified Stage B pass archive. Never relabel them as legacy normals
-    # or use alpha coherence to bypass the independent normal/footprint court.
-    if "observation_identity" in base:
-        raise ValueError("FACTORY_F05_SOURCE_OBSERVATION_CONSUMER_QUALIFICATION_HOLD")
+    observation="observation_identity" in base
+    # The original R15E diagnostic is never promoted to a ray pass archive.
+    # An externally reviewed image-only route is separate and opt-in.
     banks={};passes={}
     if not isinstance(levels,dict) or 0 not in levels:raise ValueError("FACTORY_F05_FULL_FRONT_REQUIRED")
     for level,job in levels.items():
@@ -101,13 +149,30 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
         row=registry.get(key,{}) if key is not None else registry.get((stage_a or {}).get("key"),{})
         if key is None and (level!=0 or stage_a is None):
             raise ValueError("FACTORY_F05_UNBOUND_RENDER_LEVEL")
+        if observation:
+            if not image_only_scope_v8(row):
+                raise ValueError("FACTORY_F05_SOURCE_OBSERVATION_CONSUMER_QUALIFICATION_HOLD")
+            require_image_supervision_review_v8(row,registry,stage="A" if key is None else "B")
+        elif image_only_scope_v8(row):
+            raise ValueError("FACTORY_AB_IMAGE_OBSERVATION_PLAN_REQUIRED")
         if (row.get("factory_render_receipt_sha256")!=job["receipt_sha256"]
                 or row.get("source_asset_sha256")!=asset
                 or (key is not None and (
-                    row.get("factory_render_pass_archive_sha256")!=job.get("passes_sha256")
+                    (not observation and row.get("factory_render_pass_archive_sha256")!=job.get("passes_sha256"))
                     or row.get("semantic_level")!=level
                     or row.get("factory_base_render_recipe_sha256")!=plan["base_sha256"]))):
             raise ValueError("FACTORY_F05_EXTERNAL_PASS_BINDING_REQUIRED")
+        if observation and key is not None:
+            if any(k in job for k in ("passes_path","passes_sha256","measurement_receipt")):
+                raise ValueError("FACTORY_AB_IMAGE_FOREIGN_RAY_PASSES")
+            rgba,a,measured=measure_source_observation_image_bank_v8(plan=plan,arrays=arrays,level=level,
+                render_root=job["root"],render_receipt=job["receipt"],expected_receipt_sha256=job["receipt_sha256"])
+            if row.get("factory_image_measurement_sha256")!=digest_json(measured):
+                raise ValueError("FACTORY_AB_IMAGE_MEASUREMENT_DRIFT")
+            if bool(base.get("membership_only",False)) != is_membership_only_policy_v2(row.get("factory_semantic_policy")):
+                raise ValueError("FACTORY_F05_MEMBERSHIP_POLICY_DRIFT")
+            banks[level]=rgba;passes[level]=a
+            continue
         rgba=read_reference_rgba_bank_v8(plan=plan,arrays=arrays,level=level,render_root=job["root"],
             render_receipt=job["receipt"],expected_receipt_sha256=job["receipt_sha256"])
         banks[level]=rgba
@@ -156,6 +221,10 @@ def bind_native_reference_files_v8(*,manifest,registry,plan,arrays,levels,stage_
     native_a=None
     if stage_a is not None:
         row=registry.get(stage_a["key"],{})
+        if observation:
+            require_image_supervision_review_v8(row,registry,stage="A")
+        elif image_only_scope_v8(row):
+            raise ValueError("FACTORY_AB_IMAGE_OBSERVATION_PLAN_REQUIRED")
         for field in ("source_rgba_file_sha256","source_valid_file_sha256","canonical_valid_file_sha256"):
             if row.get(field)!=stage_a[field]:raise ValueError("FACTORY_F05_STAGE_A_FILE_BINDING")
         if row.get("factory_render_receipt_sha256")!=levels[0]["receipt_sha256"]:

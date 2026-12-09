@@ -10,7 +10,8 @@ import json
 
 LEGACY_REFERENCE_POLICY = "SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"
 NATIVE_REFERENCE_POLICY = "SOURCE_NATIVE_REFERENCE_V1"
-NATIVE_REFERENCE_KINDS = ("SOURCE_BIND_REST", "SOURCE_DECLARED_DEFAULT")
+DERIVED_REFERENCE_KIND = "SOURCE_DERIVED_REVIEWED_REFERENCE"
+NATIVE_REFERENCE_KINDS = ("SOURCE_BIND_REST", "SOURCE_DECLARED_DEFAULT", DERIVED_REFERENCE_KIND)
 
 
 def _pin(x):
@@ -93,6 +94,10 @@ def reference_row_policy_v8(row, registry):
                 source_state_kind_independently_verified=True).items())
             or row.get("native_reference_selection_review_sha256") != _digest(dict(review))):
         raise ValueError("REFERENCE_POSE_SELECTION_DRIFT")
+    if selection["state_kind"]==DERIVED_REFERENCE_KIND and any(review.get(k) is not True for k in (
+            "derived_reference_pose_independently_verified","source_graph_and_bind_preserved",
+            "reference_attachment_configuration_independently_reviewed","reference_visual_inspection_completed")):
+        raise ValueError("REFERENCE_POSE_DERIVED_INDEPENDENT_REVIEW_HOLD")
     require_manifest_reference_policy_v8(registry, manifest, expected=policy)
     manifest_policy = registry["factory_reference_pose_policy:" + manifest]
     eligibility = registry.get("factory_native_reference_image_eligibility:" + asset)

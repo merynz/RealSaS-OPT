@@ -146,7 +146,8 @@ def prepare_factory_structural_source_teacher_v8(*,raw_candidate,axis_nodes,axis
         tokens_per_joint,source_key,carrier_layer_ids,carrier_component_ids,
         carrier_layer_namespace_sha256,sample_face_ids,sample_barycentric,sample_mask,
         independent_default_world,independent_default_xyz,independent_evaluator_sha256,
-        role_review,adapter):
+        role_review,adapter,independent_reference_full_world=None,
+        independent_reference_xyz=None,independent_reference_evaluator_sha256=None):
     """Raw source -> F07 -> F11 -> existing raw teacher, candidate only.
 
     This zero-edit route selects the independently evaluated source default
@@ -174,15 +175,28 @@ def prepare_factory_structural_source_teacher_v8(*,raw_candidate,axis_nodes,axis
     subset=derive_reviewed_axis_role_subset_v8(scene,role_review["role_nodes"],
         role_review.get("calibration_only_review"))
     w=payload["witness"];skin=payload["skin"]
-    independent_world=torch.from_numpy(np.ascontiguousarray(
-        scene["independent_default_world"][nodes]))
-    independent_xyz=torch.from_numpy(np.ascontiguousarray(scene_binding["independent_default_xyz"]))
+    derived=pose["review"]["native_reference_selection"]["state_kind"]=="SOURCE_DERIVED_REVIEWED_REFERENCE"
+    if derived:
+        if independent_reference_full_world is None or independent_reference_xyz is None or not _sha(independent_reference_evaluator_sha256):
+            raise ValueError("FACTORY_REFERENCE_DERIVED_INDEPENDENT_EVALUATOR_REQUIRED")
+        full=np.asarray(independent_reference_full_world,dtype=np.float64)
+        if full.shape!=scene["independent_default_world"].shape:
+            raise ValueError("FACTORY_REFERENCE_DERIVED_FULL_WORLD_HOLD")
+        independent_world=torch.from_numpy(np.ascontiguousarray(full[nodes]))
+        independent_xyz=torch.from_numpy(np.ascontiguousarray(independent_reference_xyz,dtype=np.float64))
+    else:
+        if any(x is not None for x in (independent_reference_full_world,independent_reference_xyz,independent_reference_evaluator_sha256)):
+            raise ValueError("FACTORY_REFERENCE_FOREIGN_DERIVED_EVIDENCE")
+        independent_world=torch.from_numpy(np.ascontiguousarray(scene["independent_default_world"][nodes]))
+        independent_xyz=torch.from_numpy(np.ascontiguousarray(scene_binding["independent_default_xyz"]))
     ib=torch.from_numpy(payload["inverse_bind_axis"])
     canonical,report=build_native_reference_geometry_candidate_v1(
         scene_program_inputs=pose["scene_program_inputs"],frame=pose["frame"],
         witness=w,native_skin=skin,inverse_bind=ib,native_skin_node_ids=nodes,
         native_joint_order_sha256=digest_json(nodes),independent_reference_world=independent_world,
-        independent_reference_xyz=independent_xyz)
+        independent_reference_xyz=independent_xyz,
+        independent_reference_full_world=independent_reference_full_world,
+        independent_reference_evaluator_sha256=independent_reference_evaluator_sha256)
     selection,diagnostic=native_reference_selection_fields_v8(
         pose["review"]["native_reference_selection"],pose["replay"]["program"],
         independent_world.numpy(),ib.numpy())
@@ -203,11 +217,17 @@ def prepare_factory_structural_source_teacher_v8(*,raw_candidate,axis_nodes,axis
         native_reference_selection=selection,
         independent_evaluator_sha256=independent_evaluator_sha256,
         independent_source_replay=replay)
+    if derived:
+        from .native_reference_render_plan_v1 import array_digest_v1
+        identity["independent_derived_reference"]=dict(report["independent_derived_reference"],
+            xyz_sha256=array_digest_v1(independent_xyz.numpy()))
     return dict(identity=identity,candidate_sha256=digest_json(identity),
         teacher_candidate=teacher,structural_axis=structural,scene_binding=scene_binding,
         canonical=canonical,pose=pose,geometry_report=report,selection_diagnostic=diagnostic,
         independent_reference_world=independent_world,
         independent_reference_xyz=independent_xyz,reference_world_node_ids=nodes,
+        independent_reference_full_world=None if not derived else full.copy(),
+        independent_reference_evaluator_sha256=independent_reference_evaluator_sha256,
         teacher_admission=False)
 
 
@@ -215,7 +235,8 @@ def prepare_factory_structural_source_teacher_v8(*,raw_candidate,axis_nodes,axis
 def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         scene, role_review, mechanical_review, independent_reference_world,
         independent_reference_xyz, reference_world_node_ids, inverse_bind, inverse_bind_node_ids,
-        canonical_axis, render_inputs=None):
+        canonical_axis, render_inputs=None, independent_reference_full_world=None,
+        independent_reference_evaluator_sha256=None):
     """F01/F07 -> F08/F09 -> F11 -> optional F05 job, on the same actor.
 
     The independent evaluator supplies reference vertices and palette worlds.
@@ -260,7 +281,9 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         native_skin_node_ids=list(reference_world_node_ids),
         native_joint_order_sha256=teacher.native_skin_joint_order_sha256,
         independent_reference_world=independent_reference_world,
-        independent_reference_xyz=independent_reference_xyz)
+        independent_reference_xyz=independent_reference_xyz,
+        independent_reference_full_world=independent_reference_full_world,
+        independent_reference_evaluator_sha256=independent_reference_evaluator_sha256)
     derived=derive_factory_canonical_axis_v1(canonical=canonical,canonical_axis=canonical_axis,
         teacher=teacher,sequence=sequence,axis_config=axis_config)
     from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
@@ -299,6 +322,8 @@ def prepare_native_factory_actor_v1(*, teacher, sequence, axis_config, manifest,
         render_plan_sha256=None if render is None else render[0]["base_sha256"])
     if selection_fields is not None:
         identity["native_reference_selection"]=selection_fields
+    if "independent_derived_reference" in pose_report:
+        identity["independent_derived_reference"]=pose_report["independent_derived_reference"]
     if "scale_edge_review" in pose["review"]:
         identity["canonical_scale_review_sha256"]=digest_json(pose["review"]["scale_edge_review"])
     if subset["calibration_only_review"]:
@@ -689,7 +714,8 @@ def prepare_factory_actor_from_structural_v8(*,structural_candidate,**kwargs):
 def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,scene_binding,
         sequence,axis_config,role_review,mechanical_review,independent_reference_world,
         independent_reference_xyz,reference_world_node_ids,canonical_axis,source_review_registry,
-        render_inputs=None,evaluation_only=False):
+        render_inputs=None,evaluation_only=False,independent_reference_full_world=None,
+        independent_reference_evaluator_sha256=None):
     """Use the real raw source candidate, F07 scene and native teacher owner."""
     from .native_source_scene_v8 import replay_raw_actor_parents_v8,verify_native_source_review_v8
     replay=replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding)
@@ -720,7 +746,9 @@ def prepare_factory_actor_from_raw_source_v8(*,raw_candidate,teacher_candidate,s
         independent_reference_xyz=independent_reference_xyz,reference_world_node_ids=reference_world_node_ids,
         inverse_bind=torch.from_numpy(teacher_candidate["inverse_bind_axis"]),
         inverse_bind_node_ids=teacher_candidate["mechanics_inputs"]["axis_nodes"],
-        canonical_axis=canonical_axis,render_inputs=render_inputs)
+        canonical_axis=canonical_axis,render_inputs=render_inputs,
+        independent_reference_full_world=independent_reference_full_world,
+        independent_reference_evaluator_sha256=independent_reference_evaluator_sha256)
     candidate["identity"].update(raw_source_split=ident["split"],
         raw_source_use="PHASE_EVALUATION_ONLY" if evaluation_only else "TRAINING",
         raw_source_actor_key=ident["actor_key"],raw_source_family_key=ident["family_key"],
@@ -786,11 +814,22 @@ def prepare_factory_actor_from_structural_source_v8(*,raw_candidate,bootstrap,
     if (b.get("independent_source_replay")!={
             "default_world_sha256":scene["independent_default_world_sha256"],
             "default_xyz_sha256":scene["default_xyz_sha256"],
-            "inverse_bind_axis_sha256":array_digest_v1(t["inverse_bind_axis"])}
+            "inverse_bind_axis_sha256":array_digest_v1(t["inverse_bind_axis"])}):
+        raise ValueError("FACTORY_STRUCTURAL_SOURCE_EVALUATOR_DRIFT")
+    derived=b["native_reference_selection"]["selection"]["state_kind"]=="SOURCE_DERIVED_REVIEWED_REFERENCE"
+    full=bootstrap.get("independent_reference_full_world")
+    evaluator=bootstrap.get("independent_reference_evaluator_sha256")
+    if derived:
+        evidence=b.get("independent_derived_reference",{})
+        if (not _sha(evaluator) or full is None
+                or evidence!={"evaluator_sha256":evaluator,"full_world_sha256":array_digest_v1(full),
+                    "xyz_sha256":array_digest_v1(bootstrap["independent_reference_xyz"].cpu().numpy())}
+                or not np.array_equal(bootstrap["independent_reference_world"].cpu().numpy(),full[i["axis_nodes"]])):
+            raise ValueError("FACTORY_STRUCTURAL_DERIVED_EVALUATOR_DRIFT")
+    elif (full is not None or evaluator is not None
             or not np.array_equal(bootstrap["independent_reference_world"].cpu().numpy(),
                 scene["scene"]["independent_default_world"][i["axis_nodes"]])
-            or not np.array_equal(bootstrap["independent_reference_xyz"].cpu().numpy(),
-                scene["independent_default_xyz"])):
+            or not np.array_equal(bootstrap["independent_reference_xyz"].cpu().numpy(),scene["independent_default_xyz"])):
         raise ValueError("FACTORY_STRUCTURAL_SOURCE_EVALUATOR_DRIFT")
     # Empty collections describe the projection, not a review of absence.
     mechanics=dict(role_nodes=i["axis_role_nodes"],reviewed_chains=[],
@@ -802,7 +841,8 @@ def prepare_factory_actor_from_structural_source_v8(*,raw_candidate,bootstrap,
         independent_reference_world=bootstrap["independent_reference_world"],
         independent_reference_xyz=bootstrap["independent_reference_xyz"],
         reference_world_node_ids=bootstrap["reference_world_node_ids"],canonical_axis=axis,
-        source_review_registry=source_review_registry,evaluation_only=evaluation_only)
+        source_review_registry=source_review_registry,evaluation_only=evaluation_only,
+        independent_reference_full_world=full,independent_reference_evaluator_sha256=evaluator)
     ident=out["identity"]
     if (ident.get("native_reference_selection")!=b["native_reference_selection"]
             or ident["reference_program_sha256"]!=g.reference_program_sha256

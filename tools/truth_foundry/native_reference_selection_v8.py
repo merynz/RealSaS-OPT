@@ -4,7 +4,11 @@ import json
 import numpy as np
 
 POLICY = "SOURCE_NATIVE_REFERENCE_V1"
-KINDS = ("SOURCE_BIND_REST", "SOURCE_DECLARED_DEFAULT")
+DERIVED_KIND = "SOURCE_DERIVED_REVIEWED_REFERENCE"
+KINDS = ("SOURCE_BIND_REST", "SOURCE_DECLARED_DEFAULT", DERIVED_KIND)
+DERIVED_REVIEW_FIELDS = dict(derived_reference_pose_independently_verified=True,
+    source_graph_and_bind_preserved=True, reference_attachment_configuration_independently_reviewed=True,
+    reference_visual_inspection_completed=True)
 
 
 def _pin(x):
@@ -20,7 +24,14 @@ def validate_native_reference_selection_v8(selection, edits):
             or selection["policy"] != POLICY or selection["state_kind"] not in KINDS
             or not _pin(selection["source_state_evidence_sha256"])):
         raise ValueError("FACTORY_NATIVE_REFERENCE_SELECTION_DOMAIN")
-    if not isinstance(edits, (list, tuple)) or len(edits):
+    if not isinstance(edits,(list,tuple)):
+        raise ValueError("FACTORY_NATIVE_REFERENCE_REPOSING_HOLD")
+    if selection["state_kind"]==DERIVED_KIND:
+        if (len(edits)!=1 or not isinstance(edits[0],dict)
+                or edits[0].get("kind")!="reviewed_local_state"
+                or edits[0].get("evidence_sha256")!=selection["source_state_evidence_sha256"]):
+            raise ValueError("FACTORY_NATIVE_REFERENCE_DERIVED_PROGRAM_HOLD")
+    elif len(edits):
         raise ValueError("FACTORY_NATIVE_REFERENCE_REPOSING_HOLD")
     return dict(selection)
 
@@ -52,6 +63,12 @@ def native_reference_selection_fields_v8(selection, program, posed_global, inver
     state = dict(source_asset_sha256=program["source_asset_sha256"], node_ids=list(ids),
                  parent_ids=list(program["parent_ids"]), source_local_sha256=program["source_local_sha256"],
                  default_world_sha256=program["default_world_sha256"])
+    if selection["state_kind"]==DERIVED_KIND:
+        for k in ("reference_local_sha256","reference_world_sha256"):
+            if not _pin(program.get(k)):
+                raise ValueError("FACTORY_NATIVE_REFERENCE_DERIVED_STATE_PIN_HOLD")
+            state[k]=program[k]
+        state["derived_edit_sha256"]=_digest(program["edits"])
     fields = dict(schema="BUSTED.NativeReferenceSelection.v8", selection=selection,
                   source_asset_sha256=program["source_asset_sha256"],
                   reference_state_sha256=_digest(state), reference_program_sha256=_digest(program),
@@ -68,6 +85,8 @@ def require_native_reference_selection_v8(fields, *, manifest, registry):
                     native_reference_independently_qualified=True,
                     stable_actor_reference_independently_verified=True,
                     source_state_kind_independently_verified=True)
+    if fields["selection"]["state_kind"]==DERIVED_KIND:
+        expected.update(DERIVED_REVIEW_FIELDS)
     if registry.get(key) != expected:
         raise ValueError("FACTORY_NATIVE_REFERENCE_SELECTION_NOT_ADMITTED")
     return _digest(expected)

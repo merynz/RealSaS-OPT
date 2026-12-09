@@ -378,20 +378,21 @@ class MaterialDomainV1(nn.Module):
         self.surface_to_bone=nn.Linear(width+3,width,bias=False)
         if native_only_graph and (record_policy is None or record_policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"):
             raise ValueError("MATERIAL_NATIVE_ONLY_GRAPH_DOMAIN")
+        # Preserve historical module construction order, including seed and
+        # parameter-order ABI. Native-only configurations omit these modules.
+        self.encode_blocks=None if native_only_graph else nn.ModuleList(
+            _SetExchange(width,heads,pool_tokens) for _ in range(layers))
+        self.surface_code=None if native_only_graph else nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
         self.articulation_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
+        self.surface_decode=None if native_only_graph else nn.Linear(self.latent,width)
         self.articulation_decode=nn.Linear(self.latent,width)
-        if native_only_graph:
-            self.encode_blocks=self.decode_blocks=self.surface_code=self.surface_decode=None
-            self.xyz_delta=self.edge_head=self.face_head=None
-        else:
-            self.encode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
-            self.surface_code=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,latent_width))
-            self.surface_decode=nn.Linear(self.latent,width)
-            self.decode_blocks=nn.ModuleList(_SetExchange(width,heads,pool_tokens) for _ in range(layers))
-            self.xyz_delta=nn.Linear(width,3)
+        self.decode_blocks=None if native_only_graph else nn.ModuleList(
+            _SetExchange(width,heads,pool_tokens) for _ in range(layers))
+        self.xyz_delta=None if native_only_graph else nn.Linear(width,3)
+        if self.xyz_delta is not None:
             nn.init.zeros_(self.xyz_delta.weight);nn.init.zeros_(self.xyz_delta.bias)
-            self.edge_head=nn.Linear(width,32)
-            self.face_head=nn.Linear(width,48)
+        self.edge_head=None if native_only_graph else nn.Linear(width,32)
+        self.face_head=None if native_only_graph else nn.Linear(width,48)
         self.axis_pool_queries=nn.Parameter(torch.randn(1,axis_surface_tokens,width)/math.sqrt(width))
         self.axis_relay_queries=nn.Parameter(torch.randn(1,pool_tokens,width)/math.sqrt(width))
         self.axis_relay=nn.MultiheadAttention(width,heads,batch_first=True)

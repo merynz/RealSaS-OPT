@@ -23,3 +23,11 @@ RUN03 opaque input/matte and general camera support; RUN05 C++/GPU/browser insta
 
 ## Exit decision
 Stop broad pre-training architecture expansion. Next execution: (1) finish exact-head training/source CI and strict entry audit; (2) actual 3-actor source readiness, F00–F16 freeze with real required/optional coverage and TRAIN/VAL cohort; (3) first real GPU objective/update/checkpoint/resume smoke; (4) begin admitted baseline training on eligible cohort, expand incrementally. Do not gate on all 101 or on RUN07. Real model thresholds, actor admission, GPU fit and first optimizer execution remain unverified; no training admission issued by this document.
+
+## Capacity cutover (2026-12-09)
+The next native pilot and initial training config must be obtained from
+`models.rss_vnext.native_capacity_profile_v8.make_busted_native_capacity_config_v8`.
+This supersedes the V5 provisional 128-code/384x3 flow configuration, not the
+native/reference supervision contracts. See BUSTED_V8_NATIVE_CAPACITY_AUDIT_20261209.md.
+The new graph requires exact CPU inventory and actor/receipt replay before
+GPU qualification; no existing checkpoint or authority is promoted.

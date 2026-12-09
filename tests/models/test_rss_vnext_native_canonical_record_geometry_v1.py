@@ -67,12 +67,14 @@ def test_public_behavior_objective_does_not_suppress_grad(monkeypatch):
     assert x.grad.item()==4.
 
 
-def test_actual_record_encoder_and_objective_use_canonical_coordinates():
+@pytest.mark.parametrize("native_only_graph",[False,True])
+def test_actual_record_encoder_and_objective_use_canonical_coordinates(native_only_graph):
     w,s,g,a=fixture()
     policy=MaterialRecordPolicyV1((0.,0.,0.),.5,4,"ANATOMICAL_REFERENCE_V1")
     domain=MaterialDomainV1(width=16,latent_width=8,heads=2,pool_tokens=2,layers=1,
         axis_width=16,axis_surface_tokens=2,role_count=19,vertex_cap=32,joint_cap=8,
-        plane_channels=4,record_policy=policy,record_code_width=8)
+        plane_channels=4,record_policy=policy,record_code_width=8,
+        native_only_graph=native_only_graph)
     kwargs=dict(witness=w,skin=s,joint_xyz=torch.zeros(1,3),
         parents=torch.tensor([-1]),role_ids=torch.tensor([0]),
         frames=torch.tensor([[1.,0.,0.,0.,1.,0.]]),dof=torch.zeros(1,9))

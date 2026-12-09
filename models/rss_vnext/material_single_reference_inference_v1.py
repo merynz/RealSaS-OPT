@@ -76,7 +76,8 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         predicted_canonical_rgba, stage_a_checkpoint_sha256, stage_b_checkpoint_sha256,
         canonicalization_policy_sha256, source_binding_sha256,
         stage_b, virtual_cameras, camera_frame_evidence_sha256,
-        trellis_runtime, trellis_request, budget, executable_constraint_operators):
+        trellis_runtime, trellis_request, budget, executable_constraint_operators,
+        reference_pose_policy="SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"):
     """Execute the shared native candidate path from one generated A artifact.
 
     Runtime and release pins are resolved by the consumer, not by this
@@ -100,12 +101,19 @@ def propose_single_reference_record_v1(model, *, original_rgba,
             or trellis_request.checkpoint_manifest_sha256!=trellis_runtime.manifest_sha256
             or not _sha(camera_frame_evidence_sha256)):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_RUNTIME_BINDING")
+    from .reference_pose_policy_v8 import (
+        LEGACY_REFERENCE_POLICY,NATIVE_REFERENCE_POLICY,require_reference_policy_v8,reference_pose_policy_fields_v8)
+    policy=require_reference_policy_v8(reference_pose_policy)
+    if (getattr(stage_b,"_verified_reference_pose_policy",LEGACY_REFERENCE_POLICY)!=policy
+            or (policy==NATIVE_REFERENCE_POLICY and
+                getattr(stage_b,"_verified_native_stage_b_task_sha256",None)!=stage_b_checkpoint_sha256)):
+        raise ValueError("MATERIAL_SINGLE_REFERENCE_TASK_POSE_POLICY_DRIFT")
     limits=budget.limits()
     generation_pin=native_single_generation_binding_v1(
         stage_a_checkpoint_sha256=stage_a_checkpoint_sha256,
         stage_b_checkpoint_sha256=stage_b_checkpoint_sha256,
         source_binding_sha256=source_binding_sha256,
-        pose_program_sha256=canonicalization_policy_sha256)
+        pose_program_sha256=canonicalization_policy_sha256,reference_pose_policy=policy)
     a=predicted_canonical_rgba
     rgb=canonical_stage_b_front_v1(a)
     if (not isinstance(virtual_cameras,torch.Tensor) or virtual_cameras.shape!=(1,6,13)
@@ -162,6 +170,7 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         raise ValueError("MATERIAL_SINGLE_REFERENCE_OBSERVATION_REPLAY_DRIFT")
     from dataclasses import asdict
     receipt=dict(schema="RSSvNext.SingleReferenceRecordBootstrap.v2",
+        **reference_pose_policy_fields_v8(policy),
         source_binding_sha256=source_binding_sha256,
         original_rgba_sha256=tensor_pin_v1(original_rgba),
         predicted_canonical_rgba_sha256=tensor_pin_v1(a),

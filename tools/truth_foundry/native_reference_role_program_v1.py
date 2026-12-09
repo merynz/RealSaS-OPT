@@ -81,8 +81,59 @@ def _scale_edge_review_diagnostics(scene,role_nodes,frame,review_rows):
     return report
 
 
+def derive_reviewed_axis_role_subset_v8(scene,role_nodes,calibration_only_review=None):
+    """Separate position evidence from the existing causal AXIS role grammar.
+
+    A withheld anatomical landmark remains a source node with its original
+    graph and weights. It is not a known non-anatomical/AUX label. No role
+    reassignment, constraint inference or graph repair occurs here.
+    """
+    profile=CanonicalProfileV1.provisional_a()
+    ids=tuple(scene["node_ids"]);parents=tuple(scene["parent_ids"])
+    pal=set(scene["palette_node_ids"])
+    if (len(ids)!=len(parents) or len(set(ids))!=len(ids) or len(role_nodes)!=19
+            or any(n is not None and (type(n) is not int or n not in pal or n not in ids) for n in role_nodes)
+            or len(set(n for n in role_nodes if n is not None))!=sum(n is not None for n in role_nodes)):
+        raise ValueError("FACTORY_ROLE_MAPPING_DOMAIN")
+    par=dict(zip(ids,parents));anc={}
+    for n in ids:
+        p=n;seen=set()
+        while p!=-1:
+            if p not in par or p in seen:raise ValueError("FACTORY_ROLE_SCENE_CYCLE")
+            seen.add(p);p=par[p]
+        anc[n]=seen
+    conflicts=[]
+    for i,n in enumerate(role_nodes):
+        if n is not None:
+            for p in ancestors_role(profile.parents,i):
+                if role_nodes[p] is not None and role_nodes[p] not in anc[n]:
+                    conflicts.append([p,i])
+    withheld={}
+    if calibration_only_review is not None:
+        if not isinstance(calibration_only_review,(tuple,list)) or not calibration_only_review:
+            raise ValueError("FACTORY_ROLE_CALIBRATION_REVIEW_DOMAIN")
+        for r in calibration_only_review:
+            if (not isinstance(r,dict) or set(r)!={"role_id","node","reason","evidence_sha256"}
+                    or type(r["role_id"]) is not int or not 1<=r["role_id"]<19
+                    or r["role_id"] in withheld or type(r["node"]) is not int
+                    or r["node"]!=role_nodes[r["role_id"]] or r["reason"]!="NATIVE_ANCESTRY_CONFLICT"
+                    or type(r["evidence_sha256"]) is not str or len(r["evidence_sha256"])!=64
+                    or any(c not in "0123456789abcdef" for c in r["evidence_sha256"])):
+                raise ValueError("FACTORY_ROLE_CALIBRATION_REVIEW_DOMAIN")
+            withheld[r["role_id"]]=dict(r)
+        if any(not any(k in pair for pair in conflicts) for k in withheld):
+            raise ValueError("FACTORY_ROLE_CALIBRATION_UNSUPPORTED_EXCLUSION")
+    if any(p not in withheld and i not in withheld for p,i in conflicts):
+        raise ValueError("FACTORY_ROLE_MAPPING_ANCESTRY")
+    axis=[None if i in withheld else n for i,n in enumerate(role_nodes)]
+    if withheld and axis[0] is None:raise ValueError("FACTORY_ROLE_CALIBRATION_PELVIS_REQUIRED")
+    return dict(axis_role_nodes=axis,calibration_only_review=[withheld[k] for k in sorted(withheld)],
+        ancestry_conflicts=conflicts,anatomical_body_path=sorted(set().union(*(anc[n] for n in role_nodes if n is not None))))
+
+
 def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
-        scale_edge_valid, body_edges, auxiliary_decisions,scale_edge_review=None):
+        scale_edge_valid, body_edges, auxiliary_decisions,scale_edge_review=None,
+        calibration_only_review=None,native_reference_selection=None,reference_local_updates=None):
     """Compile explicitly reviewed manual decisions; do not infer missing roles.
 
     body_edges is 18 records in A19 child-role order: AIM, AIM_GROUP,
@@ -123,14 +174,35 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
             or any(n is not None and not evidence(e) for n,e in zip(role_nodes,role_evidence))
             or any(n is None and e is not None for n,e in zip(role_nodes,role_evidence))):
         raise ValueError("FACTORY_ROLE_MAPPING_DOMAIN")
-    body_path=set()
-    for i,n in enumerate(role_nodes):
-        if n is None: continue
-        path=ancestors(n);body_path.update(path)
-        for a in ancestors_role(profile.parents,i):
-            if role_nodes[a] is not None and role_nodes[a] not in path:
-                raise ValueError("FACTORY_ROLE_MAPPING_ANCESTRY")
+    subset=derive_reviewed_axis_role_subset_v8(scene,role_nodes,calibration_only_review)
+    body_path=set(subset["anatomical_body_path"])
+    withheld={r["role_id"] for r in subset["calibration_only_review"]}
     world=np.asarray(scene["independent_default_world"],dtype=np.float64)
+    from .native_reference_selection_v8 import DERIVED_KIND,validate_native_reference_selection_v8
+    derived=isinstance(native_reference_selection,dict) and native_reference_selection.get("state_kind")==DERIVED_KIND
+    derived_edits=[];calibration_scene=scene
+    if derived:
+        if not isinstance(reference_local_updates,(list,tuple)) or not reference_local_updates:
+            raise ValueError("FACTORY_REFERENCE_DERIVED_UPDATES_REQUIRED")
+        if auxiliary_decisions or any(d.get("mode") not in ("NATIVE","UNKNOWN") for d in body_edges):
+            raise ValueError("FACTORY_REFERENCE_DERIVED_NO_TEMPLATE_EDITS")
+        for u in reference_local_updates:
+            if not isinstance(u,dict):raise ValueError("FACTORY_REFERENCE_DERIVED_UPDATE_DOMAIN")
+            if u.get("mode")=="REFERENCE_ATTACHMENT_PLACEMENT":
+                if (u.get("node") in body_path or u.get("node") not in palette
+                        or u.get("holder") not in body_path):
+                    raise ValueError("FACTORY_REFERENCE_ATTACHMENT_ANATOMY_HOLD")
+        derived_edits=[dict(kind="reviewed_local_state",updates=list(reference_local_updates),
+            evidence_sha256=native_reference_selection["source_state_evidence_sha256"])]
+        validate_native_reference_selection_v8(native_reference_selection,derived_edits)
+        # Evaluate before anatomical calibration. The selected physical state,
+        # not default or attachment extent, defines one fixed anatomical frame.
+        preliminary=evaluate_native_reference_pose_v1(**scene,edits=derived_edits,
+            profile_sha256=profile.sha256(),frame_sha256="0"*64)
+        world=preliminary["world"]
+        calibration_scene=dict(scene,source_local=preliminary["local"])
+    elif reference_local_updates is not None:
+        raise ValueError("FACTORY_REFERENCE_DERIVED_SELECTION_REQUIRED")
     if world.shape!=(len(ids),4,4) or not np.isfinite(world).all():
         raise ValueError("FACTORY_ROLE_WORLD_DOMAIN")
     valid=torch.tensor([n is not None for n in role_nodes],dtype=torch.bool)
@@ -140,13 +212,18 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
     if any(type(x) is not bool for x in scale_edge_valid):
         raise ValueError("FACTORY_ROLE_SCALE_MASK_DOMAIN")
     frame=calibrate_anatomical_frame_v1(profile,landmarks,valid,torch.tensor(scale_edge_valid,dtype=torch.bool))
-    scale_paths=_scale_edge_review_diagnostics(scene,role_nodes,frame,scale_edge_review)
-    edits=[];aim_mask=torch.zeros(18,dtype=torch.bool)
+    scale_paths=_scale_edge_review_diagnostics(calibration_scene,role_nodes,frame,scale_edge_review)
+    for path in scale_paths:
+        if withheld.intersection(path["role_pair"]) and path.get("review",{}).get("mode")!="REVIEWED_REFERENCE_CHORD":
+            raise ValueError("FACTORY_ROLE_CALIBRATION_CHORD_REVIEW_REQUIRED")
+    edits=list(derived_edits);aim_mask=torch.zeros(18,dtype=torch.bool)
     groups={};single_nodes=set()
     for i,decision in enumerate(body_edges,1):
         if not isinstance(decision,dict) or decision.get("mode") not in ("AIM","AIM_GROUP","NATIVE","UNKNOWN"):
             raise ValueError("FACTORY_ROLE_EDGE_DECISION")
         mode=decision["mode"];p=profile.parents[i]
+        if (i in withheld or p in withheld) and mode!="UNKNOWN":
+            raise ValueError("FACTORY_ROLE_CALIBRATION_DIRECTION_HOLD")
         if mode not in ("AIM","AIM_GROUP"):
             if set(decision)!={"mode","evidence"} or (mode=="NATIVE" and not evidence(decision["evidence"])) or (mode=="UNKNOWN" and decision["evidence"] is not None):
                 raise ValueError("FACTORY_ROLE_EDGE_DECISION")
@@ -217,10 +294,23 @@ def compile_reviewed_reference_pose_v1(*, scene, role_nodes, role_evidence,
         scale_edge_valid=list(scale_edge_valid),body_edges=list(body_edges),
         auxiliary_decisions=list(auxiliary_decisions),profile_sha256=profile.sha256(),
         frame_sha256=frame.sha256())
+    if derived:
+        review["reference_local_updates"]=list(reference_local_updates)
+        review["frame_calibration_state"]="SELECTED_REFERENCE_STATE"
     if scale_edge_review is not None:
         # The exact reviewed evidence and structural result are pinned into
         # the existing reference program. No alternate coordinate owner.
         review["scale_edge_review"]=[dict(x) for x in scale_paths]
+    if withheld:
+        review["calibration_only_review"]=subset["calibration_only_review"]
+        review["axis_role_nodes"]=subset["axis_role_nodes"]
+        review["native_ancestry_conflicts"]=subset["ancestry_conflicts"]
+        review["reference_scope"]="PARTIAL_FK_REFERENCE_NOT_FULL_A_POSE"
+    if native_reference_selection is not None:
+        from .native_reference_selection_v8 import validate_native_reference_selection_v8
+        review["native_reference_selection"]=validate_native_reference_selection_v8(native_reference_selection,edits)
+        if withheld:
+            review["reference_scope"]="NATIVE_REFERENCE_PARTIAL_AXIS_ROLE_SUPPORT"
     inputs=dict(scene,edits=edits,profile_sha256=profile.sha256(),
                 frame_sha256=frame.sha256(),review_sha256=_digest(review))
     replay=evaluate_native_reference_pose_v1(**inputs)

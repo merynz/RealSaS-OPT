@@ -29,15 +29,14 @@ from .realsas_stageab_source_court_v2 import (
 STAGE = "B_NATIVE_UNCLIP_SIX_VIEW_V1"
 SCHEMA = "BUSTED.NativeStageBSource.v1"
 VIEWS = ("front", "front_right", "right", "back", "left", "front_left")
-CANONICAL_INPUT_POLICY = "STDGEN_HEIGHT_FIT_WHITE_SQUARE_BILINEAR_CENTER_CROP_V1"
+from .reference_framing_policy_v8 import (
+    LEGACY_INPUT_POLICY as CANONICAL_INPUT_POLICY,SQUARE_INPUT_POLICY,
+    reference_hw_v8,require_reference_framing_v8,
+)
 SQUARE_BANK_POLICY = "STDGEN_ROUND_UINT8_WHITE_SQUARE_LANCZOS_1024_V1"
 
-def stage_b_reference_hw_v1(resolution):
-    # Released inference is 1024x576. Lower curriculum aspect ratio is
-    # our explicit candidate, not a recovered private training recipe.
-    if type(resolution) is not int or resolution not in (512,768,1024):
-        raise ValueError("NATIVE_STAGE_B_REFERENCE_RESOLUTION")
-    return resolution, resolution*9//16
+def stage_b_reference_hw_v1(resolution,*,policy=CANONICAL_INPUT_POLICY):
+    return reference_hw_v8(resolution,policy)
 
 def _pil_rgb(x, *, rounded):
     from PIL import Image
@@ -49,14 +48,24 @@ def _rgb_tensor(image,like):
     import numpy as np
     return torch.from_numpy(np.array(image,copy=True)).permute(2,0,1).to(device=like.device,dtype=torch.float32)/255.
 
-def stage_b_input_from_canonical_v1(rgb,*,resolution=1024):
+def stage_b_input_from_canonical_v1(rgb,*,resolution=1024,policy=CANONICAL_INPUT_POLICY):
     """Released infer_multiview.py RGB8 height-fit, white square and crop."""
     from PIL import Image
-    h,w=stage_b_reference_hw_v1(resolution)
+    h,w=stage_b_reference_hw_v1(resolution,policy=policy)
     if (not isinstance(rgb,Tensor) or rgb.ndim!=4 or rgb.shape[:2]!=(1,3)
         or min(rgb.shape[-2:])<1 or not rgb.is_floating_point()
         or not bool(torch.isfinite(rgb).all()) or not bool(((rgb>=0)&(rgb<=1)).all())):
         raise ValueError("NATIVE_STAGE_B_CANONICAL_FRONT_DOMAIN")
+    if policy==SQUARE_INPUT_POLICY:
+        if tuple(rgb.shape[-2:])==(h,w):
+            return rgb.float().contiguous()
+        im=_pil_rgb(rgb[0],rounded=True)
+        iw,ih=im.size
+        factor=h/max(iw,ih)
+        nw,nh=max(1,round(iw*factor)),max(1,round(ih*factor))
+        canvas=Image.new("RGB",(w,h),"white")
+        canvas.paste(im.resize((nw,nh),Image.Resampling.BILINEAR),((w-nw)//2,(h-nh)//2))
+        return _rgb_tensor(canvas,rgb)[None]
     im=_pil_rgb(rgb[0],rounded=False)
     iw,ih=im.size
     nw=int(iw/ih*1024)
@@ -272,7 +281,8 @@ class NativeStageBReferenceV1:
         native sampler owner. Caller must separately bind trained task weights.
         No inferred alpha, source camera or source truth is returned.
         """
-        cropped=stage_b_input_from_canonical_v1(canonical_rgb,resolution=1024)
+        policy=getattr(self,"_verified_stage_b_canonical_input_policy",CANONICAL_INPUT_POLICY)
+        cropped=stage_b_input_from_canonical_v1(canonical_rgb,resolution=1024,policy=policy)
         images, prompts = pack_reference(cropped, *self.prompts)
         h, w = images.shape[-2:]
         device = self.pipeline._execution_device
@@ -337,9 +347,13 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
     if canonical_rgb.ndim != 4 or canonical_rgb.shape[:2] != (1, 3):
         raise ValueError("NATIVE_STAGE_B_SINGLE_ACTOR_RECEIPT")
     h, w = canonical_rgb.shape[-2:]
-    if (h,w)!=stage_b_reference_hw_v1(h):
+    row=registry.get(key,{})
+    input_policy=require_reference_framing_v8(row.get("canonical_input_policy",CANONICAL_INPUT_POLICY))
+    if (h,w)!=stage_b_reference_hw_v1(h,policy=input_policy):
         raise ValueError("NATIVE_STAGE_B_REFERENCE_CROP_SHAPE")
-    derived=stage_b_input_from_canonical_v1(canonical_front_rgb,resolution=h)
+    if input_policy==SQUARE_INPUT_POLICY and tuple(canonical_front_rgb.shape)!=(1,3,h,w):
+        raise ValueError("NATIVE_STAGE_B_FULL_SQUARE_FRONT_REQUIRED")
+    derived=stage_b_input_from_canonical_v1(canonical_front_rgb,resolution=h,policy=input_policy)
     if canonical_rgb.dtype!=derived.dtype or canonical_rgb.device!=derived.device or not torch.equal(canonical_rgb,derived):
         raise ValueError("NATIVE_STAGE_B_CANONICAL_CROP_REPLAY_DRIFT")
     if (rgb.shape != (1, 6, 3, h, w) or normal_encoded_rgb.shape != rgb.shape
@@ -355,8 +369,15 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
         raise ValueError("NATIVE_STAGE_B_BANK_MEMBERS")
     if row.get("admission_status") == WITHHELD_NATIVE_FACE_LEVEL:
         raise ValueError("NATIVE_STAGE_B_WITHHELD_SLOT_NOT_TRAINABLE")
+    from .reference_pose_policy_v8 import reference_row_policy_v8
     members = [registry.get(k, {}) for k in keys]
+    policy=reference_row_policy_v8(row,registry)
     for i, (member_key, member) in enumerate(zip(keys, members)):
+        if member.get("canonical_input_policy",CANONICAL_INPUT_POLICY)!=input_policy:
+            raise ValueError("NATIVE_STAGE_B_BANK_FRAMING_DRIFT")
+        # Even a withheld level must belong to the same reviewed reference.
+        if reference_row_policy_v8(member,registry)!=policy:
+            raise ValueError("NATIVE_STAGE_B_BANK_REFERENCE_POLICY_DRIFT")
         if member.get("admission_status") == WITHHELD_NATIVE_FACE_LEVEL:
             _verify_withheld_native_stage_b_member_v1(
                 member,level=i,keys=keys,requested_row=row)
@@ -371,9 +392,8 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             or member.get("split") != row.get("split")
             or member.get("canonical_reference_count") != 1
             or member.get("canonical_reference_is_full_front") is not True
-            or member.get("canonical_input_policy")!=CANONICAL_INPUT_POLICY
+            or member.get("canonical_input_policy")!=input_policy
             or tuple(member.get("canonical_crop_hw",()))!=(h,w)
-            or member.get("canonical_pose_kind")!="A_POSE"
             or member.get("canonical_pose_independently_replayed") is not True
             or member.get("reference_profile_not_product_slr") is not True
             or tuple(member.get("view_order", ())) != VIEWS
@@ -386,6 +406,13 @@ def qualify_native_stage_b_bank_v1(*, registry, key, canonical_front_rgb, canoni
             or any(not _sha(member.get(k)) for k in NATIVE_SHARED_FIELDS + NATIVE_LEVEL_FIELDS)
             or any(member.get(k) != row.get(k) for k in NATIVE_SHARED_FIELDS)):
             raise ValueError("NATIVE_STAGE_B_BANK_AUTHORITY_DRIFT")
+    if input_policy==SQUARE_INPUT_POLICY:
+        if members[0].get("admission_status")!=AUTHORITY:
+            raise ValueError("NATIVE_STAGE_B_FULL_ACTOR_COVERAGE_REQUIRED")
+        if target_cameras.shape!=(1,6,13):
+            raise ValueError("NATIVE_STAGE_B_SOURCE_CAMERA_SHAPE")
+        if row.get("semantic_level")==0 and not torch.equal(rgb[:,0],canonical_front_rgb):
+            raise ValueError("NATIVE_STAGE_B_FULL_ACTOR_FRONT_DRIFT")
     expected = native_bank_digest(members)
     if any(m.get("factory_layer_bank_sha256") != expected for m in members):
         raise ValueError("NATIVE_STAGE_B_BANK_DIGEST_DRIFT")

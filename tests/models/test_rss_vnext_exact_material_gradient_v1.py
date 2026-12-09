@@ -180,3 +180,58 @@ def test_token_measurement_real_axis_and_mira_on_fixed_native_carrier():
     assert 0<=report["measurements"]["free_hard_skin_tv"]<=1
     assert report["measurements"]["free_posed_surface_rmse_anatomical"]>=0
     assert report["hard_decoder_max_abs_error"]<=1e-5
+
+
+def test_actual_v8_structural_only_native_objective_and_step():
+    """Synthetic test authority ONLY; no source actor qualification."""
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V8,KINDS_V8,TAXONOMY_V8_SHA256
+    from models.rss_vnext.native_canonical_axis_v1 import STRUCTURAL_MECHANICS_SCOPE
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    old,teacher,sequence,registry=_case(auxiliary=True)
+    net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+        humanoid_auxiliary_class_labels=LABELS_V8,humanoid_auxiliary_class_kinds=KINDS_V8,
+        humanoid_auxiliary_taxonomy_sha256=TAXONOMY_V8_SHA256,
+        material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
+        material_record_cell_spacing=.5,material_record_max_vertices=4,material_record_code_width=24))
+    sequence=replace(sequence,dof_masks=torch.zeros_like(sequence.dof_masks))
+    seqhash=axis_teacher_sequence_sha256_v6(sequence)
+    teacher=replace(teacher,axis_teacher_sequence_sha256=seqhash)
+    registry["qualified"].update(axis_teacher_sequence_sha256=seqhash,teacher_receipt_sha256=teacher.receipt_sha256())
+    w=teacher.source_face_witness
+    profile=CanonicalProfileV1.provisional_a()
+    frame=calibrate_anatomical_frame_v1(profile,profile.xyz,torch.ones(19,dtype=torch.bool),
+        torch.ones(len(SCALE_EDGES),dtype=torch.bool))
+    p,_=axis_joint_rest_from_sequence_v1(sequence,net.axis.config)
+    bind=torch.eye(4).repeat(len(p),1,1);bind[:,:3,3]=p
+    g=NativeCanonicalRecordGeometryV1(frame,bind,torch.linalg.inv(bind),w.vertices.clone(),
+        teacher.native_skin_joint_order_sha256)
+    a=NativeCanonicalAXISPayloadV1(CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.double),4.,.8),
+        torch.empty(0,3),torch.empty(0,3),torch.empty(0,4),source_mechanics_scope=STRUCTURAL_MECHANICS_SCOPE)
+    scope=dict(manifest="e"*64,source_key="qualified")
+    registry["qualified:native_canonical_geometry"]=g.receipt_fields(w,teacher.native_skin,**scope)
+    registry["qualified:native_canonical_axis"]=a.receipt_fields(sequence,net.axis.config,g,w,teacher.native_skin,**scope)
+    registry["qualified:material_codec"]=dict(material_teacher_fields_v1(net,teacher,sequence,"e"*64),
+        source_mechanics_scope=STRUCTURAL_MECHANICS_SCOPE)
+    configure_material_stage_v1(net,NATIVE_STAGE)
+    kw=dict(teacher=teacher,sequence=sequence,manifest="e"*64,registry=registry,
+        canonical=g,canonical_axis=a,negative_budget=64)
+    row=registry["qualified:material_codec"]
+    row["frame_dof_qualified"]=True
+    with pytest.raises(ValueError,match="UNKNOWN_MECHANICS_CLAIM"):
+        net.native_material_objective_v1(**kw)
+    row["frame_dof_qualified"]=False
+    r=net.native_material_objective_v1(**kw)
+    assert {"position","axis","skin","bind_position","reference_cycle","quantization"}<=set(r["terms"])
+    assert "component_part_attention" not in r["terms"] and "part_surface_support" not in r["terms"]
+    assert torch.isfinite(r["loss"])
+    trainable=[(n,p) for n,p in net.named_parameters() if p.requires_grad]
+    opt=torch.optim.AdamW([p for _,p in trainable],lr=1e-4)
+    r["loss"].backward()
+    assert all(torch.isfinite(p.grad).all() for _,p in trainable if p.grad is not None)
+    selected={}
+    for prefix in ("tessa.material_domain.","axis.","mira.codec."):
+        selected[prefix]=next(p for n,p in trainable if n.startswith(prefix)
+                              and p.grad is not None and bool(p.grad.abs().sum()>0))
+    before={k:p.detach().clone() for k,p in selected.items()}
+    opt.step()
+    assert all(not torch.equal(before[k],p) for k,p in selected.items())

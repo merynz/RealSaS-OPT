@@ -55,6 +55,8 @@ class ReferenceTrainingPlanV8:
     actors_per_step:int
     sources:tuple[ReferenceTrainingSourceV8,...]
     reference_gate_prefit_sha256:str|None=None
+    reference_pose_policy:str="SOURCE_ARBITRARY_POSE_TO_CANONICAL_A_POSE_V1"
+    canonical_input_policy:str="STDGEN_HEIGHT_FIT_WHITE_SQUARE_BILINEAR_CENTER_CROP_V1"
 
     def identity(self):
         if (self.stage not in ("STAGE_A","STAGE_B")
@@ -67,7 +69,11 @@ class ReferenceTrainingPlanV8:
             or len(self.sources)%self.actors_per_step
             or any(type(s) is not ReferenceTrainingSourceV8 for s in self.sources)):
             raise ValueError("FACTORY_AB_SCHEDULE_DOMAIN")
+        from models.rss_vnext.reference_pose_policy_v8 import reference_pose_policy_fields_v8
+        from models.rss_vnext.reference_framing_policy_v8 import reference_framing_fields_v8
         result=dict(schema=SCHEMA,stage=self.stage,manifest_sha256=self.manifest_sha256,
+            **reference_framing_fields_v8(self.canonical_input_policy),
+            **reference_pose_policy_fields_v8(self.reference_pose_policy),
             initial_task_state_sha256=self.initial_task_state_sha256,
             trainer_policy_sha256=self.trainer_policy_sha256,source_registry_sha256=self.source_registry_sha256,
             scheduler_sha256=self.scheduler_sha256,parent_checkpoint_sha256=self.parent_checkpoint_sha256,
@@ -101,6 +107,12 @@ class ReferenceTrainingSessionV8:
             raise ValueError("FACTORY_AB_SESSION_DOMAIN")
         fields=plan.identity()
         stage=plan.stage;a=stage=="STAGE_A"
+        from models.rss_vnext.reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY
+        from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+        if getattr(trainer,"canonical_input_policy",LEGACY_INPUT_POLICY)!=plan.canonical_input_policy:
+            raise ValueError("FACTORY_AB_SESSION_FRAMING_POLICY_DRIFT")
+        if getattr(trainer,"reference_pose_policy",LEGACY_REFERENCE_POLICY)!=plan.reference_pose_policy:
+            raise ValueError("FACTORY_AB_SESSION_REFERENCE_POLICY_DRIFT")
         if (type(trainer) is not (NativeStageAOptimizerV1 if a else NativeStageBOptimizerV1)
             or trainer.step!=0 or trainer.optimizer.state
             or trainer.dataset_manifest_sha256!=plan.manifest_sha256
@@ -234,7 +246,11 @@ class ReferenceTrainingSessionV8:
         if self.cursor!=len(self.plan.sources):
             raise ValueError("FACTORY_AB_EXPORT_UNFINISHED")
         self.trainer.export_trained_task_weights(path)
+        from models.rss_vnext.reference_pose_policy_v8 import reference_pose_policy_fields_v8
+        from models.rss_vnext.reference_framing_policy_v8 import reference_framing_fields_v8
         result=dict(schema=EXPORT,plan_sha256=self.plan_sha256,stage=self.plan.stage,
+            **reference_framing_fields_v8(self.plan.canonical_input_policy),
+            **reference_pose_policy_fields_v8(self.plan.reference_pose_policy),
             task_checkpoint_sha256=_file_sha(path),dataset_manifest_sha256=self.plan.manifest_sha256,
             optimizer_steps=self.trainer.step,product_release_qualified=False,
             heldout_evaluation_qualified=False)

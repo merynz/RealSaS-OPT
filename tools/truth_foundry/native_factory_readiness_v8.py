@@ -17,7 +17,7 @@ from .native_factory_objective_v8 import (
 from .native_factory_capacity_v8 import measure_native_actor_capacity_v8
 
 SCHEMA="BUSTED.NativeFactoryReadiness.v8.1"
-_CODE=re.compile(r"^(?:FACTORY|MATERIAL|NATIVE|RSS_VNEXT|HUMANOID|AXIS|MIRA|TESSA|CANONICAL|SLR|SOURCE|RECORD|REALSAS|SKIN)_[A-Z0-9_]+$")
+_CODE=re.compile(r"^(?:FACTORY|MATERIAL|NATIVE|RSS_VNEXT|HUMANOID|AXIS|MIRA|TESSA|CANONICAL|SLR|SOURCE|RECORD|REALSAS|SKIN|REFERENCE_POSE)_[A-Z0-9_]+$")
 
 
 def _hold_code(exc):

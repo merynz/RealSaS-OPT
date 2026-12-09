@@ -22,6 +22,10 @@ class NativeStageARGBAProducerV1:
 
     def validate(self):
         m=self.model
+        from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,SQUARE_INPUT_POLICY,require_reference_framing_v8
+        framing=require_reference_framing_v8(getattr(m,"_verified_stage_a_canonical_input_policy",LEGACY_INPUT_POLICY))
+        if framing==SQUARE_INPUT_POLICY and (self.height,self.width)!=(1024,1024):
+            raise ValueError("NATIVE_STAGE_A_SQUARE_RUNTIME_FRAMING_HOLD")
         if (type(m) is not NativeSingleReferenceCanonicalizerV1 or m.training
                 or m.alpha_head is None or m.alpha_head.training
                 or not _sha(self.task_sha256) or not _sha(self.scheduler_sha256)
@@ -37,9 +41,18 @@ class NativeStageARGBAProducerV1:
             raise ValueError("NATIVE_STAGE_A_RGBA_RUNTIME_TRUST_REQUIRED")
 
     @property
+    def reference_pose_policy(self):
+        from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_reference_policy_v8
+        return require_reference_policy_v8(getattr(self.model,"_verified_reference_pose_policy",LEGACY_REFERENCE_POLICY))
+
+    @property
     def policy_sha256(self):
         self.validate()
+        from .reference_pose_policy_v8 import reference_pose_policy_fields_v8
+        from .reference_framing_policy_v8 import LEGACY_INPUT_POLICY,reference_framing_fields_v8
         return digest_json(dict(schema="BUSTED.NativeStageARGBAProducer.v1",
+            **reference_framing_fields_v8(getattr(self.model,"_verified_stage_a_canonical_input_policy",LEGACY_INPUT_POLICY)),
+            **reference_pose_policy_fields_v8(self.reference_pose_policy),
             task_sha256=self.task_sha256,scheduler_sha256=self.scheduler_sha256,
             alpha_policy=NATIVE_ALPHA_POLICY,seed=self.seed,height=self.height,width=self.width,
             steps=self.steps,guidance=self.guidance))

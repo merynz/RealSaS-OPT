@@ -5,6 +5,11 @@ import json
 import numpy as np
 
 SCHEMA = "BUSTED.NativeReferencePoseProgram.v1"
+DERIVED_LOCAL_STATE_KIND = "reviewed_local_state"
+
+
+def _pin(x):
+    return type(x) is str and len(x)==64 and all(c in "0123456789abcdef" for c in x)
 
 
 def _digest(value):
@@ -113,8 +118,59 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
     default_error = float(np.max(np.abs(world-default)))
     if default_error > tolerance:
         raise ValueError("FACTORY_REFERENCE_DEFAULT_REPLAY_HOLD")
+    if not isinstance(edits,(list,tuple)):
+        raise ValueError("FACTORY_REFERENCE_EDIT_DOMAIN")
     realized = []
-    for edit in edits:
+    derived=[e for e in edits if isinstance(e,dict) and e.get("kind")==DERIVED_LOCAL_STATE_KIND]
+    if derived:
+        if len(edits)!=1 or len(derived)!=1:
+            raise ValueError("FACTORY_REFERENCE_DERIVED_STATE_EXCLUSIVE")
+        edit=derived[0]
+        if (set(edit)!={"kind","updates","evidence_sha256"} or not _pin(edit["evidence_sha256"])
+                or not isinstance(edit["updates"],(tuple,list)) or not edit["updates"]):
+            raise ValueError("FACTORY_REFERENCE_DERIVED_STATE_DOMAIN")
+        seen=set(); attachments=[]
+        for update in edit["updates"]:
+            if not isinstance(update,dict):
+                raise ValueError("FACTORY_REFERENCE_DERIVED_UPDATE_DOMAIN")
+            n=update.get("node");mode=update.get("mode")
+            common={"node","mode","local","evidence_sha256"}
+            if (type(n) is not int or n not in row or n in seen
+                    or mode not in ("REVIEWED_LOCAL_TRS","POSE_LOCAL_ROTATION","REFERENCE_ATTACHMENT_PLACEMENT")
+                    or set(update)!=(common|({"holder","holder_local"} if mode=="REFERENCE_ATTACHMENT_PLACEMENT" else set()))
+                    or not _pin(update.get("evidence_sha256"))):
+                raise ValueError("FACTORY_REFERENCE_DERIVED_UPDATE_DOMAIN")
+            seen.add(n);i=row[n]
+            m=_affine([update["local"]],1)[0]
+            before=original[i,:3,:3];after=m[:3,:3];metric=before.T@before
+            # REVIEWED_LOCAL_TRS is a derived state, not a claim of bind recovery.
+            # Native graph and bind are immutable. The local linear metric
+            # is preserved; no polar repair, reflection, scale or shear edit.
+            if (np.linalg.det(before)<=0 or np.linalg.det(after)<=0
+                    or np.linalg.norm(after.T@after-metric)>3e-6*np.linalg.norm(metric)):
+                raise ValueError("FACTORY_REFERENCE_DERIVED_METRIC_HOLD")
+            if mode=="POSE_LOCAL_ROTATION" and not np.allclose(m[:3,3],original[i,:3,3],atol=1e-9,rtol=0):
+                raise ValueError("FACTORY_REFERENCE_DERIVED_TRANSLATION_HOLD")
+            if mode=="REFERENCE_ATTACHMENT_PLACEMENT":
+                holder=update["holder"]
+                if type(holder) is not int or holder not in row or holder==n:
+                    raise ValueError("FACTORY_REFERENCE_ATTACHMENT_HOLDER_DOMAIN")
+                h=holder
+                while h!=-1:
+                    if h==n:raise ValueError("FACTORY_REFERENCE_ATTACHMENT_HOLDER_CYCLE")
+                    h=parents[row[h]]
+                relative=_affine([update["holder_local"]],1)[0]
+                q=relative[:3,:3]
+                if np.linalg.det(q)<=0 or not np.allclose(q.T@q,np.eye(3),atol=1e-5,rtol=0):
+                    raise ValueError("FACTORY_REFERENCE_ATTACHMENT_RIGID_RELATION_HOLD")
+                attachments.append((n,holder,relative))
+            local[i]=m
+            realized.append(dict(node=n,mode=mode))
+        world=forward()
+        for n,holder,relative in attachments:
+            if not np.allclose(world[row[n]],world[row[holder]]@relative,atol=tolerance,rtol=0):
+                raise ValueError("FACTORY_REFERENCE_ATTACHMENT_RELATION_HOLD")
+    for edit in (() if derived else edits):
         if (not isinstance(edit, dict) or edit.get('kind') not in ('aim','aim_group','rotate')
                 or type(edit.get('node')) is not int or edit['node'] not in row
                 or not isinstance(edit.get('evidence'), str) or not edit['evidence'].strip()):
@@ -193,6 +249,9 @@ def evaluate_native_reference_pose_v1(*, node_ids, parent_ids, source_local,
         profile_sha256=profile_sha256, frame_sha256=frame_sha256, node_ids=ids,
         parent_ids=parents, palette_node_ids=palette, source_local_sha256=_digest(original.tolist()),
         default_world_sha256=_digest(default.tolist()), edits=edits, tolerance=float(tolerance))
+    if derived:
+        program.update(reference_local_sha256=_digest(local.tolist()),
+                       reference_world_sha256=_digest(world.tolist()))
     if review_sha256 is not None:
         program['review_sha256']=review_sha256
     return dict(program=program, program_sha256=_digest(program), local=local, world=world,

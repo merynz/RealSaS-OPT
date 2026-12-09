@@ -51,9 +51,63 @@ def _digest(path):
     return h.hexdigest()
 
 
+def _reference_policy(p):
+    from models.rss_vnext.reference_pose_policy_v8 import (
+        LEGACY_REFERENCE_POLICY,NATIVE_REFERENCE_POLICY,require_reference_policy_v8)
+    policy=require_reference_policy_v8(p.get("reference_pose_policy",LEGACY_REFERENCE_POLICY))
+    if policy==NATIVE_REFERENCE_POLICY:
+        if not _sha(p.get("reconstruction_reference_review_sha256")):
+            raise ValueError("NATIVE_V8_RELEASE_REFERENCE_REVIEW_REQUIRED")
+    elif "reconstruction_reference_review_sha256" in p:
+        raise ValueError("NATIVE_V8_RELEASE_FOREIGN_REFERENCE_REVIEW")
+    return policy
+
+
+def _require_reference_component_policy(p, a, b):
+    from models.rss_vnext.reference_pose_policy_v8 import require_checkpoint_reference_policy_v8
+    policy=_reference_policy(p)
+    require_checkpoint_reference_policy_v8(a,policy)
+    require_checkpoint_reference_policy_v8(b.get("identity",{}),policy)
+    return policy
+
+
+def _require_reconstruction_reference_review(package,allowed):
+    """External deployment review, not a claim derived from checkpoint config.
+
+    V2 reconstruction bytes do not encode the training ancestry. A native
+    reference release therefore requires a separately authorized review
+    binding the exact inference bytes to a reviewed training checkpoint.
+    This verifies the review identity, not the underlying training execution.
+    """
+    from models.rss_vnext.reference_pose_policy_v8 import NATIVE_REFERENCE_POLICY
+    p=package["policy"];policy=_reference_policy(p)
+    row=allowed.get("reconstruction_reference_review")
+    if policy!=NATIVE_REFERENCE_POLICY:
+        if "reconstruction_reference_review" in allowed:
+            raise ValueError("NATIVE_V8_RELEASE_FOREIGN_REFERENCE_REVIEW")
+        return policy
+    expected=dict(schema="BUSTED.NativeReconstructionReferenceReleaseReview.v8",
+        reconstruction_checkpoint_sha256=package["component_sha256"]["reconstruction"],
+        dataset_manifest_sha256=p["corpus_sha256"],reference_pose_policy=policy,
+        reconstruction_training_ancestry_independently_reviewed=True)
+    if (type(row) is not dict or set(row)!=set(expected)|{
+            "reviewed_training_checkpoint_sha256","training_lineage_evidence_sha256"}
+            or any(row.get(k)!=v for k,v in expected.items())
+            or not _sha(row.get("reviewed_training_checkpoint_sha256"))
+            or not _sha(row.get("training_lineage_evidence_sha256"))
+            or digest_json(row)!=p["reconstruction_reference_review_sha256"]):
+        raise ValueError("NATIVE_V8_RELEASE_REFERENCE_REVIEW_HOLD")
+    return policy
+
+
 def _pin_policy(p):
-    if type(p) is not dict or not POLICY_KEYS<=set(p) or set(p)-POLICY_KEYS-{"static_observation_policy","slr_partition_policy"}:
+    if type(p) is not dict or not POLICY_KEYS<=set(p) or set(p)-POLICY_KEYS-{
+            "static_observation_policy","slr_partition_policy","reference_pose_policy",
+            "reconstruction_reference_review_sha256","canonical_input_policy"}:
         raise ValueError("NATIVE_V8_RELEASE_POLICY_FIELDS")
+    _reference_policy(p)
+    from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY,SQUARE_INPUT_POLICY,require_reference_framing_v8
+    framing=require_reference_framing_v8(p.get("canonical_input_policy",LEGACY_INPUT_POLICY))
     if any(not _sha(p[k]) for k in ("stage_a_curriculum_sha256","corpus_sha256",
             "trellis_manifest_sha256","camera_frame_evidence_sha256","vision_tree_sha256")):
         raise ValueError("NATIVE_V8_RELEASE_POLICY_PIN")
@@ -105,6 +159,8 @@ def _pin_policy(p):
             or any(type(a[k]) is not int or not 64<=a[k]<=2048 or a[k]%8 for k in ("height","width"))
             or type(a["steps"]) is not int or not 1<=a["steps"]<=256 or not 1<a["guidance"]<=30):
         raise ValueError("NATIVE_V8_RELEASE_STAGE_A_SAMPLING")
+    if framing==SQUARE_INPUT_POLICY and (a["height"],a["width"])!=(1024,1024):
+        raise ValueError("NATIVE_V8_RELEASE_SQUARE_REFERENCE_HOLD")
     from compiler.realsas_compiler_core.rig_constraint_schema_v1 import RIG_CONSTRAINT_OPERATOR_IDS_V1
     if (type(p["executable_constraint_operators"]) is not list
             or any(type(x) is not str or x not in RIG_CONSTRAINT_OPERATOR_IDS_V1
@@ -179,6 +235,7 @@ def save_native_v8_release_v1(path,*,reconstruction_path,stage_a_path,stage_b_pa
             or r.get("schema")!="RealSaS.RSSvNext.UnifiedInferenceCheckpoint.v2"
             or r.get("config",{}).get("material_domain_policy")!=CANONICAL_POLICY):
         raise ValueError("NATIVE_V8_RELEASE_COMPONENT_POLICY")
+    _require_reference_component_policy(policy,a,b)
     del a,b,r
     target=Path(path);target.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as f: tmp=Path(f.name)
@@ -200,8 +257,10 @@ def _authorization(request,*,authorization):
     row=rows[0]; cp=row.get("checkpoint") or {}; pin=cp.get("content_sha256")
     if not _sha(pin): raise ValueError("NATIVE_V8_RELEASE_PIN")
     allowed=authorization["releases"].get(pin)
-    if (type(allowed) is not dict or set(allowed)!={"behavior_identity_sha256","max_bytes","policy_sha256",
+    required={"behavior_identity_sha256","max_bytes","policy_sha256",
                 "local_paths","stage_b_trusted_rights","device"}
+    if (type(allowed) is not dict or not required<=set(allowed)
+            or set(allowed)-required-{"reconstruction_reference_review"}
             or allowed["behavior_identity_sha256"]!=behavior_identity_sha256(row)
             or not _sha(allowed["policy_sha256"])
             or cp.get("artifact_type")!=CHECKPOINT_ARTIFACT_TYPE or cp.get("schema_version")!="v3"
@@ -235,6 +294,7 @@ def _resolve(request,read_object,authorization):
     del raw
     if digest_json(package["policy"])!=allowed["policy_sha256"]:
         raise ValueError("NATIVE_V8_RELEASE_POLICY_DRIFT")
+    _require_reconstruction_reference_review(package,allowed)
     return package,path,pin,allowed
 
 
@@ -280,6 +340,8 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
     package,path,pin,allowed=_resolve(request,read_object,authorization)
     consumer=_consumer(package,path,pin,allowed)
     p=package["policy"];pins=package["component_sha256"];local=_local_paths(allowed)
+    reference_policy=_reference_policy(p)
+    from models.rss_vnext.reference_pose_policy_v8 import reference_pose_policy_fields_v8
     device=allowed["device"]
     if type(device) is not str or not device.startswith("cuda") or not torch.cuda.is_available():
         raise RuntimeError("NATIVE_V8_RUNTIME_CUDA_REQUIRED")
@@ -297,6 +359,8 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
     from models.rss_vnext.native_stage_a_rgba_producer_v1 import NativeStageARGBAProducerV1
     from models.rss_vnext.trellis2_shape_runtime_v1 import load_trellis2_shape_runtime_v1
     from models.rss_vnext.trellis2_shape_producer_v1 import TrellisShapeRequestV1
+    from models.rss_vnext.reference_framing_policy_v8 import LEGACY_INPUT_POLICY
+    framing=p.get("canonical_input_policy",LEGACY_INPUT_POLICY)
     with tempfile.TemporaryDirectory(prefix="rss-native-v8-") as tmp:
         files={}
         for k,blob in package["component_bytes"].items():
@@ -309,10 +373,15 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
             base_root=local["a_base"],clip_root=local["a_clip"],scheduler_root=local["a_scheduler"],
             code_root=local["a_code"],device=device,native_alpha=True)
         load_native_stage_a_task_v1(model=a,path=files["stage_a"],expected_sha256=pins["stage_a"],
-            expected_curriculum_sha256=p["stage_a_curriculum_sha256"],expected_corpus_sha256=p["corpus_sha256"])
+            expected_curriculum_sha256=p["stage_a_curriculum_sha256"],expected_corpus_sha256=p["corpus_sha256"],
+            expected_reference_pose_policy=reference_policy,expected_canonical_input_policy=framing)
         b=load_native_stage_b_reference_v1(code_root=local["b_code"],snapshot_root=local["b_snapshot"],
             pin=NativeStageBPinV1(**p["stage_b_pin"]),trusted_rights=allowed["stage_b_trusted_rights"],device=device)
-        load_native_stage_b_task_v1(b,files["stage_b"],expected_sha256=pins["stage_b"],manifest_sha256=p["corpus_sha256"])
+        load_native_stage_b_task_v1(b,files["stage_b"],expected_sha256=pins["stage_b"],manifest_sha256=p["corpus_sha256"],
+            expected_reference_pose_policy=reference_policy,expected_canonical_input_policy=framing)
+        from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+        if framing==SQUARE_INPUT_POLICY and getattr(b,"_verified_stage_b_trained_levels",())!=(0,1,2):
+            raise ValueError("NATIVE_V8_RELEASE_STAGE_B_PARTIAL_LEVEL_COVERAGE")
     a.requires_grad_(False).eval()
     producer=NativeStageARGBAProducerV1(a,scheduler,pins["stage_a"],**p["stage_a_sampling"]);producer.validate()
     trellis=load_trellis2_shape_runtime_v1(source_root=local["trellis_source"],snapshot_root=local["trellis_snapshot"],
@@ -321,7 +390,8 @@ def resolve_native_v8_runtime_v1(request,*,read_object,authorization):
     req=TrellisShapeRequestV1(checkpoint_manifest_sha256=p["trellis_manifest_sha256"],
         canonical_generator_sha256=pins["stage_a"],**tr)
     operators=tuple(p["executable_constraint_operators"])
-    bootstrap=dict(stage_a_checkpoint_sha256=pins["stage_a"],stage_b_checkpoint_sha256=pins["stage_b"],
+    bootstrap=dict(**reference_pose_policy_fields_v8(reference_policy),
+        stage_a_checkpoint_sha256=pins["stage_a"],stage_b_checkpoint_sha256=pins["stage_b"],
         canonicalization_policy_sha256=producer.policy_sha256,stage_b=b,
         virtual_cameras=torch.tensor(p["virtual_cameras"],dtype=torch.float32),
         camera_frame_evidence_sha256=p["camera_frame_evidence_sha256"],trellis_runtime=trellis,trellis_request=req,

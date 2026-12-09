@@ -306,3 +306,54 @@ def verify_factory_layer_row_v1(row):
         raise ValueError("FACTORY_LAYER_ROLE_PRESENCE")
     return expected
 
+
+
+def compile_native_membership_ranges_v8(*,faces,source_asset_sha256,ordered_faces_sha256,
+        membership_ranges,level_review_sha256):
+    """Compact F04 reviewed ranges -> existing interval membership operator.
+
+    Each range [start,end,lo,hi,evidence_sha256] explicitly addresses native
+    face rows. Omitted rows remain [0,2]. Source roles, mesh names, component
+    and skin IDs never imply an interval. Level evidence is separately pinned
+    from face decisions. This is a review transport candidate, not admission.
+    """
+    if (not _sha(source_asset_sha256) or ordered_faces_sha256!=digest_json(faces)
+            or type(membership_ranges) not in (list,tuple)
+            or type(level_review_sha256) not in (list,tuple) or len(level_review_sha256)!=3
+            or any(x is not None and not _sha(x) for x in level_review_sha256)):
+        raise ValueError("FACTORY_MEMBERSHIP_RANGE_SOURCE_DRIFT")
+    n=len(faces);rows=[]
+    for row in membership_ranges:
+        if (type(row) not in (list,tuple) or len(row)!=5
+                or any(type(x) is not int for x in row[:4])
+                or not 0<=row[0]<row[1]<=n or not 0<=row[2]<=row[3]<=2
+                or not _sha(row[4])):
+            raise ValueError("FACTORY_MEMBERSHIP_RANGE_DOMAIN")
+        rows.append(list(row))
+    rows.sort(key=lambda r:r[0])
+    if any(a[1]>b[0] for a,b in zip(rows,rows[1:])):
+        raise ValueError("FACTORY_MEMBERSHIP_RANGE_OVERLAP")
+    bounds=[[0,2] for _ in range(n)]
+    for start,end,lo,hi,_ in rows:
+        bounds[start:end]=[[lo,hi] for _ in range(end-start)]
+    reviewed=[x is not None for x in level_review_sha256]
+    _,receipt=build_native_face_selection_bounds_v2(faces=faces,
+        membership_bounds=bounds,level_reviewed=reviewed)
+    identity=dict(schema="BUSTED.NativeMembershipRangeReviewCandidate.v8",
+        source_asset_sha256=source_asset_sha256,ordered_faces_sha256=ordered_faces_sha256,
+        membership_ranges=rows,level_review_sha256=list(level_review_sha256),
+        membership_sha256=receipt["membership_sha256"],selection_sha256=digest_json(receipt))
+    return dict(identity=identity,candidate_sha256=digest_json(identity),
+        membership_bounds=bounds,level_reviewed=reviewed,teacher_admission=False)
+
+
+def replay_native_membership_ranges_v8(candidate,*,faces,source_asset_sha256):
+    if not isinstance(candidate,Mapping) or not isinstance(candidate.get("identity"),Mapping):
+        raise ValueError("FACTORY_MEMBERSHIP_RANGE_CANDIDATE_DRIFT")
+    i=candidate["identity"]
+    expected=compile_native_membership_ranges_v8(faces=faces,source_asset_sha256=source_asset_sha256,
+        ordered_faces_sha256=i["ordered_faces_sha256"],membership_ranges=i["membership_ranges"],
+        level_review_sha256=i["level_review_sha256"])
+    if expected!=candidate:
+        raise ValueError("FACTORY_MEMBERSHIP_RANGE_CANDIDATE_DRIFT")
+    return expected

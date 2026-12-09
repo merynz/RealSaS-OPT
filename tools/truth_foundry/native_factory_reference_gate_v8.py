@@ -241,6 +241,11 @@ def _verified_measurement(m):
 def reference_gate_report_v8(kind,manifest,*,plan,exports,measurements):
     if kind not in ("AB","H"):raise ValueError("FACTORY_REFERENCE_GATE_KIND")
     rows,actor_strata=_validate_plan(plan,kind,manifest,exports)
+    from models.rss_vnext.reference_pose_policy_v8 import require_reference_export_pair_v8,require_checkpoint_reference_policy_v8,LEGACY_REFERENCE_POLICY
+    if kind=="AB":
+        reference_policy=require_reference_export_pair_v8(exports["STAGE_A"],exports["STAGE_B"])
+    else:
+        reference_policy=exports["H"].get("reference_pose_policy",LEGACY_REFERENCE_POLICY)
     checkpoints={k:_checkpoint(k,v) for k,v in exports.items()}
     if not all(_pin(v) for v in checkpoints.values()):raise ValueError("FACTORY_REFERENCE_GATE_CHECKPOINT")
     if any(v.get("dataset_manifest_sha256")!=manifest for v in exports.values()):
@@ -258,6 +263,7 @@ def reference_gate_report_v8(kind,manifest,*,plan,exports,measurements):
             or any(m.get(n)!=r[n] for n in ("source_receipt_sha256","source_asset_sha256",
                 "source_family_id","canonical_pose_program_sha256"))):
             raise ValueError("FACTORY_REFERENCE_GATE_MEASUREMENT_DRIFT")
+        require_checkpoint_reference_policy_v8(m,reference_policy)
         actual[k]=m
         if profile=="A":a_by_pose[_pose(r)]=m
         if profile=="H" and any(m.get(n)!=exports["H"].get(n.replace("checkpoint","task")) for n in

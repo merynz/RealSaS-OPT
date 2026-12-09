@@ -1,0 +1,15 @@
+# V8 Factory common-domain coverage correction
+
+Status: draft inventory only. No new architecture, no Factory freeze, no source/teacher qualification, no optimizer. Parent eaa9fb0c096559d4f8acf606f936ee6988085deb.
+
+The owner principle is to standardize the representation, not the character. Source records retain immutable addresses, arbitrary cardinalities and source-native transforms. Standardized representation and objective-specific projections are separate. An unrepresentable source channel is HOLD, not synthetic truth. This patch repairs the existing review inventory; it does not introduce a second admission predicate.
+
+Code audit:
+- native_factory_objective_v8.bind_factory_objective_v8 first calls bind_factory_native_reconstruction_v1 for all five native stages (including TOKEN, FLOW, OBS and EDIT). The draft previously omitted required native channels from downstream profiles.
+- native_factory_actor_v1.bind_factory_native_reconstruction_v1 requires reviewed scale and reference surface quality for expanded V8 factorized-joint-functions policy. Surface quality now appears in the expanded V8 required list. Older model ABI is unchanged.
+- realsas_stageab_source_court_v2 and realsas_native_stage_b_reference_v1 require canonical_pose_kind=A_POSE. Partial independently reviewed native FK cannot stand in for this. The inventory now records full_canonical_reference_pose independently. Image-conditioned profiles already include A/B banks; their inventory explicitly reflects that A-pose source prerequisite.
+- Generated raw condition and record proposal are model-derived, not source Factory supervision. The review reports these separately. Legacy reported_source_coverage_complete remains an all-required-input diagnostic for compatibility; use reported_source_prerequisites_complete for source-side review and reported_model_inputs_complete for generated input status. Checkpoint-dependent receipts remain separate and do not become admitted by this inventory.
+
+V4 real Pieta evidence: Drive https://drive.google.com/drive/folders/1-LDp7gYQeXGO-8ZL4Il1eA2_k2iQ8YRN ; executed pose code 6c6636b53b5d35c46f3953af50827130044eeed9. Both default and partial: 55,794/55,794 explicit row bijection, 72,781/72,781 oriented face multiset equality, max evaluated XYZ L2 7.5867507e-7, tag noninterference 0. Eight report/evidence SHA256 matched receipts in prior independent audit. 55,794 reordered_rows is global concatenation order, not within-primitive reorder. Ten primitives retain their individual row order. This diagnostic is not full node world or corner/UV provenance, full A-pose, or independent F16 qualification. The V4 implementation is not yet integrated in this patch.
+
+Next: integrate the exact V4 address producer/reader and regression fixtures; qualify independently measured corner and scene-node joins. Then actual reference render and native profiles. Four actor shards use one versioned standard, not four independent conventions. Proposed 40-actor exploratory cohort is not a guarantee or a new admission threshold. FLOW structure distribution remains OPEN.

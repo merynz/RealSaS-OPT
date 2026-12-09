@@ -77,7 +77,7 @@
         "slr_removal",
         "render_membership"
       ],
-      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role. V8 physical roles are anatomy, garment, hair, accessory; body fur is anatomy, garment pile is garment. Hair and accessory share default full-only render membership, so independent role evidence is indispensable. Keep three render membership levels independent of physical roles."
+      "rule": "Raw component != removable instance != mechanical part. No fifth unknown physical role. V8 physical roles are anatomy, garment, hair, accessory; body fur is anatomy, garment pile is garment. Hair and accessory share default full-only render membership, so independent role evidence is indispensable. Keep three render membership levels independent of physical roles. Use reviewed native face membership for same-state/same-camera SLR interventions; never infer missing underlying anatomy, physical roles or removability from material groups."
     },
     {
       "id": "F05",
@@ -99,19 +99,21 @@
       "channels": [
         "ray_evidence"
       ],
-      "rule": "Graphics/Proof and active raster losses only; no all-hit bank for every asset by default."
+      "rule": "Graphics/Proof and active raster losses only; no all-hit bank for every asset by default. Neutral alpha contribution diagnostic uses ordered native centre-ray standalone opacity, separate known mask, conservative uncertainty bounds and same-target retained-face counterfactuals. Real independently measured full/removal material parity remains required; keep F06 dense stacks on demand."
     },
     {
       "id": "F07",
       "decision": "EXTEND",
       "lifecycle": "DERIVED",
-      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices; source-area intrinsic P1 face singular values and explicit per-component reference surface-quality review for expanded V8 native admission",
+      "payload": "Reviewed body role IDs and masks, A19 calibration landmarks, 11 BODY chain taxonomy, variable actual chains; canonical reference matrices and independent source-evaluated reference vertices; source-area intrinsic P1 face singular values and explicit per-component reference surface-quality review for expanded V8 native admission; actor-stable source bind/rest, source default or independently reviewed derived reference; actual original/reference visual inspection and independent native replay; reference-only attachment placement; image eligibility separately reviewed",
       "channels": [
         "body_roles",
         "reference_pose",
-        "reference_surface_quality"
+        "reference_surface_quality",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
-      "rule": "Anatomical reference is not a fixed mesh or fixed deform skeleton. Explicit shared-parent AIM_GROUP solves a single proper rotation for compatible noncollinear targets; individual twist remains separate; final replay required."
+      "rule": "Retain the A19 anatomical frame and independent native FK/LBS replay. SOURCE_NATIVE_REFERENCE_V1 selects one independently reviewed source or source-derived reference state per actor/manifest without forced A/T-pose deformation. SOURCE_DERIVED_REVIEWED_REFERENCE binds exact local edits, unchanged native graph and inverse bind, independent full scene and indexed surface replay, visual inspection, reference-only attachment holder relation and one fixed anatomical frame. Native reference selection is required for native codec and image objectives; native reference image eligibility is a distinct requirement only for image profiles. Partial AXIS role support is not partial surface geometry. No writer qualification. Historical A-pose receipts are not native-reference authority. Reference eligibility is actor-specific, not a forced common posture or angle: separate bind/reference/observation, independently reviewed orientation, mechanical and surface quality, and actual region visibility. The strict square manifest requires externally pinned original and reference visual inspection for every selected state kind. Numerical posture screen is a partial candidate only; common manifest acceptance limits and evidence must be reviewed before freeze. Authored clip states and exact inverse-bind recovery preserve source provenance and the full forest; neither may be relabeled SOURCE_DECLARED_DEFAULT. REVIEWED_LOCAL_TRS is a derived state, not proof of recovered bind. Independent full-scene replay, source alignment review, indexed surface replay and selected-state evidence remain mandatory. Zero-edit SOURCE_BIND_REST and SOURCE_DECLARED_DEFAULT retain their original meaning; a reviewed derived reference uses its own state kind and evidence. Inverse-bind recovery must distinguish actual positive native skin support from unweighted palette nodes; preserve unsupported local states and never infer absent mechanics or all-palette bind-rest qualification. Neutral pose candidates require regional surface quality and actual visibility, not just global averages or joint-angle screen. Role- and view-specific visibility must separate pose occlusion from SLR layer occlusion using identical retained native target and camera; no requirement of universal per-view visibility. Withheld levels or unknown region masks never become invisible or absent labels."
     },
     {
       "id": "F08",
@@ -431,7 +433,9 @@
         "source_identity",
         "source_scene",
         "reference_pose",
-        "stage_a_pair"
+        "stage_a_pair",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": []
     },
@@ -442,7 +446,9 @@
       "required": [
         "source_identity",
         "reference_pose",
-        "stage_b_bank"
+        "stage_b_bank",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": []
     },
@@ -455,7 +461,9 @@
         "stage_a_pair",
         "stage_b_bank",
         "ray_evidence",
-        "generated_raw_condition"
+        "generated_raw_condition",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [
         "reviewed render membership/peeled cohort required across schedule, not per actor",
@@ -478,7 +486,9 @@
         "native_skin",
         "chain_partition",
         "native_record_addresses",
-        "canonical_axis"
+        "canonical_axis",
+        "reference_surface_quality",
+        "native_reference_selection"
       ],
       "conditional": [
         "QUALIFIED_INCIDENCE_ONLY",
@@ -494,7 +504,6 @@
         "QUALIFIED_PIN_AND_SOCKET_ONLY",
         "QUALIFIED_JOINT_MORPHOLOGY_ONLY",
         "QUALIFIED_AUTHORED_JOINT_FUNCTION_ONLY",
-        "EXPANDED_V8_REFERENCE_SURFACE_QUALITY_REVIEW_REQUIRED",
         "QUALIFIED_ALL_JOINT_MORPHOLOGY_ONLY"
       ]
     },
@@ -504,15 +513,24 @@
       "entry": "material_token_objective_v1",
       "required": [
         "source_identity",
+        "source_scene",
+        "anatomical_frame",
         "native_surface",
-        "native_skin",
-        "native_axis",
-        "native_record_addresses",
         "reference_pose",
-        "canonical_axis"
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
+        "native_record_addresses",
+        "canonical_axis",
+        "reference_surface_quality",
+        "native_reference_selection"
       ],
       "conditional": [],
-      "derived_receipt": "material_stationary_fsq"
+      "derived_receipt": "material_stationary_fsq",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     },
     {
       "id": "IMAGE_CONDITIONED_COUPLED_MATERIAL_FLOW_V1",
@@ -520,19 +538,29 @@
       "entry": "material_flow_objective_v1",
       "required": [
         "source_identity",
-        "stage_a_pair",
-        "stage_b_bank",
+        "source_scene",
+        "anatomical_frame",
         "native_surface",
-        "native_skin",
         "reference_pose",
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
         "native_record_addresses",
         "canonical_axis",
-        "anatomical_frame",
+        "reference_surface_quality",
+        "stage_a_pair",
+        "stage_b_bank",
         "generated_raw_condition",
-        "generated_record_proposal"
+        "generated_record_proposal",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [],
-      "derived_receipt": "material_flow"
+      "derived_receipt": "material_flow",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     },
     {
       "id": "IMAGE_CONDITIONED_NATIVE_OBSERVATION_POSE_V1",
@@ -540,18 +568,31 @@
       "entry": "material_observation_pose_objective_v1",
       "required": [
         "source_identity",
+        "source_scene",
+        "anatomical_frame",
+        "native_surface",
+        "reference_pose",
+        "body_roles",
+        "native_axis",
+        "native_skin",
+        "chain_partition",
+        "native_record_addresses",
+        "canonical_axis",
+        "reference_surface_quality",
         "stage_a_pair",
         "observation_pose",
-        "native_skin",
-        "reference_pose",
-        "canonical_axis",
         "generated_raw_condition",
-        "generated_record_proposal"
+        "generated_record_proposal",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [
         "full_observation_support required for generated refinement"
       ],
-      "derived_receipt": "native_observation_pose"
+      "derived_receipt": "native_observation_pose",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     },
     {
       "id": "IMAGE_CONDITIONED_COUNTERFACTUAL_MATERIAL_EDIT_V1",
@@ -559,20 +600,32 @@
       "entry": "material_edit_training_objective_v1",
       "required": [
         "source_identity",
-        "stage_a_pair",
-        "stage_b_bank",
+        "source_scene",
+        "anatomical_frame",
         "native_surface",
         "reference_pose",
-        "role_aux_probes",
+        "body_roles",
+        "native_axis",
         "native_skin",
+        "chain_partition",
+        "native_record_addresses",
         "canonical_axis",
+        "reference_surface_quality",
+        "stage_a_pair",
+        "stage_b_bank",
+        "role_aux_probes",
         "generated_raw_condition",
-        "generated_record_proposal"
+        "generated_record_proposal",
+        "native_reference_selection",
+        "native_reference_image_eligibility"
       ],
       "conditional": [
         "regional_gamma"
       ],
-      "derived_receipt": "material_edit_training"
+      "derived_receipt": "material_edit_training",
+      "inherits_required_profiles": [
+        "NATIVE_MATERIAL_RECONSTRUCTION_V1"
+      ]
     }
   ],
   "derived_model_evidence": [
@@ -593,12 +646,106 @@
     "Actual actor-by-actor coverage/readiness and independent source review for the fixed first-delivery cohort and future incremental actors",
     "Actual Blender renderer/independent evaluator parity, real A/B/TRELLIS sampling and full trainer/Compiler/Platform integration on one main SHA",
     "Resource qualification at target scale, measured learning and stage survival; no implicit architecture or source admission from fixture CI",
-    "Do not rebuild immutable native source data solely for model schema migration; rederive affected stage receipts."
+    "Do not rebuild immutable native source data solely for model schema migration; rederive affected stage receipts.",
+    "V4 explicit source row transport diagnostic passes real Pieta default and partial pose imports; corner/UV and full-node world join remain unqualified. No complete corpus standardization claim.",
+    "Neutral-reference common quantitative acceptance limits and independently measured F05/F06 visibility, anatomical posture, mechanics and surface-quality evidence; do not turn diagnostic angles into fixed pose targets.",
+    "Production instruction v1 authorizes source preparation only; common numerical screen and camera framing still require real pilot/independent review, actual typed F16, and any derived reference kind ABI extension before training.",
+    "Ten-actor visual-first source scope, final production image/mechanics review and same-state typed verification; no bulk dispatch until demonstrated."
   ],
   "legacy_slr_roles": [
     "anatomy",
     "garment",
     "equipment",
     "hair_fur"
-  ]
+  ],
+  "coverage_inventory_policy": {
+    "purpose": "Non-authoritative expanded V8 worker prerequisite inventory. Actual typed source and objective courts remain normative.",
+    "model_derived_channels": [
+      "generated_raw_condition",
+      "generated_record_proposal"
+    ],
+    "source_qualification_not_implied_by_channel_status": true,
+    "downstream_native_prerequisites": "Every native F16 objective first invokes bind_factory_native_reconstruction_v1; inherit expanded V8 native requirements.",
+    "native_reference_surface_quality": "Required for expanded V8 factorized joint-function policy; historical ABI remains unchanged.",
+    "source_coverage_excludes_model_derived_inputs": true,
+    "native_reference_selection": "Independent source state selection and replay for the same actor and manifest; no forced reposing; old A_POSE evidence does not satisfy this channel.",
+    "native_reference_image_eligibility": "Separate independent visibility, anatomy, mechanics and surface quality eligibility for image reference profiles; unknown is not qualified. No requirement for native-only reconstruction or stationary FSQ."
+  },
+  "reference_pose_policy": "SOURCE_NATIVE_REFERENCE_V1",
+  "candidate_reference_framing_policy": "BUSTED_FULL_ACTOR_SQUARE_FIT_V8",
+  "worker_standardization_policy": {
+    "status": "PREPARATION_PROTOCOL_IMPLEMENTED_NOT_FACTORY_FREEZE",
+    "assignment_unit": "ACTOR",
+    "shards": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "single_owner_per_actor": true,
+    "scope_pins": [
+      "dataset_manifest_sha256",
+      "repository_commit",
+      "contract_sha256"
+    ],
+    "worker_allowed_statuses": [
+      "CANDIDATE",
+      "UNKNOWN",
+      "UNAVAILABLE",
+      "REJECTED"
+    ],
+    "model_derived_channels_produced_after_source_standardization": true,
+    "source_review_by_independent_authority": true,
+    "reported_coverage_is_not_qualification": true,
+    "first_fit_minimum_per_expert": 200,
+    "first_fit_experts": [
+      "IRIS",
+      "TESSA",
+      "AXIS",
+      "MIRA"
+    ],
+    "minimum_count_unit": "DISTINCT_INDEPENDENTLY_QUALIFIED_TRAIN_ACTORS_PER_EXPERT_NOT_RENDER_COUNT",
+    "coverage_reducer": "tools/truth_foundry/review_v8_factory_coverage_v1.py",
+    "actor_delivery": {
+      "schema": "BUSTED.V8FactoryActorDelivery.v1",
+      "status": "BYTE_TRANSPORT_IMPLEMENTED_NOT_FACTORY_FREEZE",
+      "source_channels_explicit": true,
+      "reference_candidate_channels_require_joint_state_and_program_pins": true,
+      "diagnostics_separate_from_candidate_files": true,
+      "model_derived_channels_excluded": true,
+      "coordinator_rehashes_received_files": true,
+      "qualified_typed_binders_remain_normative": true,
+      "producer": "tools/truth_foundry/review_v8_factory_coverage_v1.py:build_v8_actor_delivery_v1",
+      "coordinator": "tools/truth_foundry/review_v8_factory_coverage_v1.py:build_v8_worker_report_from_deliveries_v1"
+    },
+    "production_instruction": {
+      "id": "BUSTED.V8FactoryProductionStandard.v1",
+      "path": "docs/rss_vnext/BUSTED_V8_FACTORY_PRODUCTION_STANDARD_20261207.md",
+      "status": "TEN_ACTOR_VISUAL_FIRST_PILOT_REQUIRED_BEFORE_BULK",
+      "actor_specific_methods": true,
+      "source_truth_and_model_abi_invariant": true,
+      "initial_engineering_limits_not_learned_optimum": true,
+      "derived_reference_kinds_not_currently_admitted": true,
+      "visual_acceptance": {
+        "first": "ACTUAL_SOURCE_SCENE_AND_FINAL_OUTPUT_VISUAL_REVIEW",
+        "second": "SAME_STATE_MATHEMATICAL_AND_TYPED_BINDER_VERIFICATION",
+        "visual_review_required_for_every_accepted_channel": true,
+        "scope_review_before_scale_pose": true,
+        "unreviewed_or_failed_visual_cannot_pass": true,
+        "pilot_actor_count": 10,
+        "bulk_dispatch": false
+      }
+    }
+  },
+  "supplemental_camera_policy": {
+    "production_views": 6,
+    "fixed_extra_full_body_views": 12,
+    "conditional_head_views": 1,
+    "max_random_candidates": 20,
+    "seed": "ACTOR_SOURCE_DIGEST_PCG64",
+    "random_selection": "MARGINAL_FACE_AREA_HIT_PER_ESTIMATED_BYTE",
+    "pilot_min_random_area_gain": 0.001,
+    "actual_storage_and_visibility_qualification_pending": true,
+    "stage_b_abi_changed": false
+  }
 }

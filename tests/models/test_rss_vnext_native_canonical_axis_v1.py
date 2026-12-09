@@ -47,3 +47,44 @@ def test_derive_preserves_structure_and_frame_owner_order():
     assert torch.equal(out.coord_indices[0,2],out.coord_indices[0,7])
     assert not torch.equal(out.coord_indices[0,10],out.coord_indices[0,7])
     assert bool((s.coord_indices==-1).all())
+
+
+def test_structural_mechanics_scope_is_not_an_absence_or_dof_review():
+    from dataclasses import replace
+    from models.rss_vnext.native_canonical_axis_v1 import (
+        STRUCTURAL_MECHANICS_SCOPE, STRUCTURAL_UNKNOWN_FLAGS,
+        require_canonical_axis_mechanics_scope_v8)
+    from tests.models.test_rss_vnext_native_canonical_record_geometry_v1 import fixture
+    w,s,g,authority=fixture()
+    cfg=AXISRigProgramConfigV6(scene_dim=8)
+    a=CanonicalGridAdapterV1(torch.tensor([2.5,.5,0.],dtype=torch.double),1.,.95)
+    E=RigProgramEventV6
+    seq=AXISSequenceV6.from_events([E(K.BOS),E(K.JOINT,pointer_a=-1,pointer_b=0),
+        E(K.FRAMES_START),E(K.FRAME,pointer_a=0),E(K.CONTROLS_START),E(K.CHAINS_START),
+        E(K.CONSTRAINTS_START),E(K.ANCHORS_START),E(K.SKIN_START),
+        E(K.SKIN_CODE,skin_code_id=0),E(K.EOS)],device=torch.device("cpu"))
+    legacy=NativeCanonicalAXISPayloadV1(a,torch.empty(0,3),torch.empty(0,3),torch.empty(0,4))
+    p=replace(legacy,source_mechanics_scope=STRUCTURAL_MECHANICS_SCOPE)
+    kwargs=dict(manifest=authority["manifest"],source_key=authority["source_key"])
+    full=legacy.receipt_fields(seq,cfg,g,w,s,**kwargs)
+    fields=p.receipt_fields(seq,cfg,g,w,s,**kwargs)
+    assert "source_mechanics_scope" not in full
+    assert fields["source_mechanics_scope"]==STRUCTURAL_MECHANICS_SCOPE
+    assert fields["reference_joint_frames_and_order_qualified"] is True
+    material=dict(source_mechanics_scope=STRUCTURAL_MECHANICS_SCOPE)
+    registry=dict(authority["registry"],**{"fixture:native_canonical_axis":fields,
+                                            "fixture:material_codec":material})
+    derived=p.admit(seq,cfg,g,w,s,registry=registry,**kwargs)
+    assert torch.equal(derived.pointer_a,seq.pointer_a)
+    for flag in STRUCTURAL_UNKNOWN_FLAGS:
+        with pytest.raises(ValueError,match="UNKNOWN_MECHANICS_CLAIM"):
+            require_canonical_axis_mechanics_scope_v8(dict(material,**{flag:True}),fields)
+    with pytest.raises(ValueError,match="MECHANICS_SCOPE_DRIFT"):
+        p.admit(seq,cfg,g,w,s,registry=dict(registry,**{"fixture:material_codec":{}}),**kwargs)
+    with pytest.raises(ValueError,match="RECEIPT_HOLD"):
+        legacy.admit(seq,cfg,g,w,s,registry=registry,**kwargs)
+    with pytest.raises(ValueError,match="MECHANICS_SCOPE_DRIFT"):
+        require_canonical_axis_mechanics_scope_v8(material,full)
+    seq.dof_masks[0,3,0]=1
+    with pytest.raises(ValueError,match="STRUCTURAL_FOREIGN_MECHANICS"):
+        p.receipt_fields(seq,cfg,g,w,s,**kwargs)

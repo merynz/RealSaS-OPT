@@ -95,3 +95,130 @@ def test_membership_only_plan_is_explicit_and_replayed():
         verify_reference_render_plan_v1(bad,kw["arrays"])
     with pytest.raises(ValueError,match="MEMBERSHIP_POLICY"):
         build_reference_render_plan_v1(**fixture(),membership_only=True)
+
+
+def test_native_reference_plan_pins_selection_to_existing_render_recipe():
+    kw=fixture()
+    fields=dict(schema="BUSTED.NativeReferenceSelection.v8",
+        selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",state_kind="SOURCE_BIND_REST",
+                       source_state_evidence_sha256="e"*64),
+        source_asset_sha256=kw["source_asset_sha256"],
+        reference_program_sha256=kw["reference_program_sha256"],
+        reference_state_sha256="f"*64,anatomical_frame_sha256="1"*64)
+    plan=build_reference_render_plan_v1(**kw,native_reference_selection=fields)
+    assert plan["base"]["native_reference_selection"]==fields
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    assert plan["base_sha256"]!=build_reference_render_plan_v1(**kw)["base_sha256"]
+    assert not plan["teacher_admission"]
+    bad=copy.deepcopy(plan);bad["base"]["native_reference_selection"]["reference_state_sha256"]="2"*64
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    with pytest.raises(ValueError,match="RENDER_SELECTION_DRIFT"):
+        build_reference_render_plan_v1(**kw,native_reference_selection=dict(fields,reference_program_sha256="3"*64))
+
+
+def test_supplemental_views_preserve_production_abi_and_budget():
+    from tools.truth_foundry.native_reference_render_plan_v1 import (
+        build_supplemental_render_plan_v8,verify_supplemental_render_plan_v8,
+        select_supplemental_views_v8)
+    kw=fixture()
+    for i in (2,5,8):kw["arrays"]["reference_vertices_source_world"][i,0]+=1
+    fields=dict(schema="BUSTED.NativeReferenceSelection.v8",
+        selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",state_kind="SOURCE_BIND_REST",
+                       source_state_evidence_sha256="e"*64),
+        source_asset_sha256=kw["source_asset_sha256"],reference_program_sha256=kw["reference_program_sha256"],
+        reference_state_sha256="f"*64,anatomical_frame_sha256="1"*64)
+    plan=build_reference_render_plan_v1(**kw,native_reference_selection=fields)
+    arrays=kw["arrays"];original=copy.deepcopy(plan)
+    args=dict(plan=plan,arrays=arrays)
+    s=build_supplemental_render_plan_v8(**args,head_landmarks=[[0.,0.,0.],[0.,1.,0.]],
+        head_review_sha256="2"*64)
+    assert len(s["identity"]["cameras"])==33
+    assert len(plan["base"]["cameras"])==6 and plan==original
+    assert verify_supplemental_render_plan_v8(s,plan,arrays)==s
+    no_head=build_supplemental_render_plan_v8(**args)
+    assert len(no_head["identity"]["cameras"])==32
+    assert no_head["identity"]["head_status"]=="WITHHELD_NO_REVIEWED_HEAD"
+    names=[c["view"] for c in s["identity"]["cameras"]]
+    hits={n:[0] for n in list(VIEWS)+names}
+    hits["random_00"]=[1];hits["random_01"]=[1];hits["random_02"]=[2]
+    cost={n:10 for n in names};cost["random_00"]=20
+    select=dict(**args,supplemental=s,level=0,visible_face_rows=hits,
+        estimated_bytes=cost,max_bytes=150,min_random_area_gain=.001)
+    r=select_supplemental_views_v8(**select)
+    assert set(r["selected_views"][-2:])=={"random_01","random_02"}
+    assert r["estimated_total_bytes"]==150
+    assert r["selected_face_area_fraction"]==pytest.approx(1.)
+    assert not r["teacher_admission"] and not r["visibility_qualified"]
+    with pytest.raises(ValueError,match="FIXED_BUDGET_HOLD"):
+        select_supplemental_views_v8(**dict(select,max_bytes=129))
+    with pytest.raises(ValueError,match="FACE_ADDRESS"):
+        select_supplemental_views_v8(**dict(select,visible_face_rows=dict(hits,random_00=[9])))
+    bad=copy.deepcopy(s);bad["identity"]["cameras"][0]["origin"][0]+=1
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_supplemental_render_plan_v8(bad,plan,arrays)
+
+
+def test_compact_membership_review_pins_unknown_and_level_evidence_to_f05():
+    from models.rss_vnext.factory_reference_layer_bank_v1 import (
+        compile_native_membership_ranges_v8,digest_json)
+    kw=fixture();kw.pop("max_level")
+    faces=kw["arrays"]["faces"].tolist()
+    args=dict(faces=faces,source_asset_sha256=kw["source_asset_sha256"],
+        ordered_faces_sha256=digest_json(faces),membership_ranges=[
+            [0,1,2,2,"e"*64],[1,2,0,1,"f"*64]],
+        level_review_sha256=["1"*64,"2"*64,"3"*64])
+    candidate=compile_native_membership_ranges_v8(**args)
+    assert candidate["membership_bounds"]==[[2,2],[0,1],[0,2]]
+    assert not candidate["teacher_admission"]
+    kw.update(membership_bounds=candidate["membership_bounds"],membership_only=True,
+        level_reviewed=candidate["level_reviewed"],membership_review_candidate=candidate)
+    plan=build_reference_render_plan_v1(**kw)
+    assert plan["base"]["selection"]["level_valid"]==[True,False,False]
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    bad=copy.deepcopy(plan)
+    bad["base"]["membership_review_candidate"]["membership_ranges"][0][-1]="4"*64
+    with pytest.raises(ValueError,match="PLAN_DRIFT"):
+        verify_reference_render_plan_v1(bad,kw["arrays"])
+    with pytest.raises(ValueError,match="RANGE_OVERLAP"):
+        compile_native_membership_ranges_v8(**dict(args,membership_ranges=[
+            [0,2,2,2,"e"*64],[1,3,0,0,"f"*64]]))
+    with pytest.raises(ValueError,match="SOURCE_DRIFT"):
+        compile_native_membership_ranges_v8(**dict(args,ordered_faces_sha256="0"*64))
+    with pytest.raises(ValueError,match="MEMBERSHIP_REVIEW_DRIFT"):
+        build_reference_render_plan_v1(**dict(kw,membership_bounds=[[2,2]]*3))
+
+def test_neutral_slr_visibility_uses_verified_native_membership_and_same_target():
+    from tools.truth_foundry.native_neutral_pose_v8 import measure_neutral_slr_visibility_v8
+    from tools.truth_foundry.native_reference_ray_bank_v8 import measure_rectangular_ray_bank_v8
+    kw=fixture();kw.pop("max_level");kw["membership_bounds"]=[[2,2],[0,0],[1,2]]
+    x=np.array([[-.2,-.2,0],[.2,-.2,0],[0,.2,0]])
+    kw["arrays"]["reference_vertices_source_world"]=np.concatenate([x,x+[0,0,2],x-[0,0,1]])
+    plan=build_reference_render_plan_v1(**kw);a=kw["arrays"]
+    bank=measure_rectangular_ray_bank_v8(a["reference_vertices_source_world"],a["faces"],
+        np.arange(3),plan["base"]["cameras"][0],height=512,width=288,
+        max_pairs=1000000,max_hits=1000000,tie_epsilon=1e-9)
+    ids=bank["face_ids"];alpha=np.ones(len(ids))
+    out=measure_neutral_slr_visibility_v8(plan=plan,arrays=a,view_index=0,bank=bank,
+        standalone_alpha=alpha,hit_alpha_known=np.ones(len(ids),bool),pixel_valid=np.ones((512,288),bool),
+        region_masks={"target":np.array([True,False,False]),"removed":np.array([False,True,False])})
+    d=out["comparisons"][0]
+    assert d["full_same_target"]["regions"]["target"]["conditional_visible_fraction"]==0
+    assert d["retained"]["regions"]["target"]["conditional_visible_fraction"]==1
+    assert d["retained"]["regions"]["removed"]["conditional_visible_fraction"] is None
+    assert out["comparisons"][1]["status"]=="WITHHELD_NATIVE_FACE_LEVEL"
+    assert not out["teacher_admission"] and not out["independent_removal_render_measured"]
+
+
+def test_square_plan_covers_full_actor_including_removed_attachment():
+    from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    kw=fixture();kw["framing_policy"]=SQUARE_INPUT_POLICY
+    kw["arrays"]["reference_vertices_source_world"]=np.arange(27,dtype=np.float64).reshape(9,3)/100
+    for c in kw["cameras"]:c["ortho_width"]=c["ortho_height"]=2.
+    plan=build_reference_render_plan_v1(**kw)
+    assert (plan["base"]["height"],plan["base"]["width"])==(512,512)
+    assert verify_reference_render_plan_v1(plan,kw["arrays"])==plan
+    # Face 1 is absent from peeled levels but cannot leave full-actor framing.
+    kw["arrays"]["reference_vertices_source_world"][3,0]=1.1
+    with pytest.raises(ValueError,match="FULL_ACTOR_FRUSTUM_HOLD"):
+        build_reference_render_plan_v1(**kw)

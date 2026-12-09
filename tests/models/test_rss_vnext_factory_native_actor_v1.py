@@ -83,3 +83,82 @@ def test_f11_candidate_derivation_does_not_change_causal_addresses():
     assert torch.equal(derived.pointer_b,seq.pointer_b)
     assert torch.equal(derived.kind_ids,seq.kind_ids)
     assert not torch.equal(derived.coord_indices,seq.coord_indices)
+
+
+def test_f11_structural_builder_uses_geometry_owner_and_unknown_sections():
+    from dataclasses import replace
+    import numpy as np
+    from tools.truth_foundry.native_factory_actor_v1 import prepare_factory_structural_axis_candidate_v8
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6,RigTokenKindV6 as K
+    from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1
+    w,s,g,_=fixture()
+    g=replace(g,native_joint_order_sha256=digest_json([1]),reference_program_sha256="f"*64)
+    adapter=CanonicalGridAdapterV1(torch.tensor([2.5,.5,0.],dtype=torch.double),1.,.95)
+    kw=dict(canonical=g,witness=w,native_skin=s,parent_ids=np.array([-1,0]),
+        palette_node_ids=np.array([1]),axis_nodes=[1],axis_role_nodes=[1]+[None]*18,
+        adapter=adapter,axis_config=AXISRigProgramConfigV6(scene_dim=8),tokens_per_joint=4)
+    result=prepare_factory_structural_axis_candidate_v8(**kw)
+    seq=result["sequence"]
+    assert result["identity"]["axis_parents"]==[-1]
+    assert seq.pointer_b[seq.kind_ids==int(K.JOINT)].tolist()==[0]
+    assert seq.pointer_a[seq.kind_ids==int(K.FRAME)].tolist()==[0]
+    assert len(seq.skin_code_ids[seq.kind_ids==int(K.SKIN_CODE)])==4
+    assert not bool(seq.dof_masks.any()) and not result["teacher_admission"]
+    assert all(not x for x in result["supervision"].values())
+    from models.rss_vnext.native_canonical_axis_v1 import STRUCTURAL_MECHANICS_SCOPE
+    assert result["canonical_axis"].source_mechanics_scope==STRUCTURAL_MECHANICS_SCOPE
+    assert result["identity"]["source_mechanics_scope"]==STRUCTURAL_MECHANICS_SCOPE
+    assert not any(bool((seq.kind_ids==int(k)).any()) for k in
+        (K.CONTROL,K.CHAIN,K.CONSTRAINT,K.ANCHOR))
+    _,joints,frames=g.evaluate(w,s)
+    torch.testing.assert_close(seq.frame_6d[seq.kind_ids==int(K.FRAME)],frames.float())
+    with pytest.raises(ValueError,match="ADDRESS_DRIFT"):
+        prepare_factory_structural_axis_candidate_v8(**dict(kw,canonical=replace(g,native_joint_order_sha256="0"*64)))
+    with pytest.raises(ValueError,match="PELVIS_HOLD"):
+        prepare_factory_structural_axis_candidate_v8(**dict(kw,axis_role_nodes=[None,1]+[None]*17))
+
+
+def test_native_stage_a_only_requires_full_reference_job():
+    from models.rss_vnext.realsas_single_reference_stage_a_v1 import SingleReferenceSourceBatchV1
+    from models.rss_vnext.realsas_stageab_source_court_v2 import (
+        SCHEMA as A_SCHEMA,SINGLE_A,AUTHORITY,source_stageab_tensor_digests_v2)
+    from tests.models.test_rss_vnext_reference_pose_policy_v8 import native_fixture
+    row,registry=native_fixture()
+    a=SingleReferenceSourceBatchV1(torch.ones(1,4,8,8),torch.ones(1,4,8,8),
+        torch.ones(1,1,8,8),torch.ones(1,1,8,8),"source")
+    asset=row["source_asset_sha256"];manifest=row["dataset_manifest_sha256"]
+    program=row["canonical_pose_program_sha256"];state=row["canonical_pose_state_sha256"]
+    review=registry["factory_native_reference_selection:"+asset]
+    base=dict(source_asset_sha256=asset,reference_program_sha256=program,height=8,width=8,
+        native_reference_selection={k:review[k] for k in ("schema","selection","source_asset_sha256",
+            "reference_state_sha256","reference_program_sha256","anatomical_frame_sha256")})
+    pin=digest_json(base)
+    job=dict(status="RENDER_CANDIDATE",level=0,base_sha256=pin,selected_faces=[0])
+    job["recipe_sha256"]=digest_json(job)
+    plan=dict(base=base,base_sha256=pin,jobs=[job])
+    row.update(schema=A_SCHEMA,admission_status=AUTHORITY,stage=SINGLE_A,
+        source_render_qualification_key="source",generated_model_prediction_as_teacher=False,
+        source_3d_renders_independently_audited=True,original_observed_view_count=1,
+        canonical_reference_count=1,source_pose_independently_replayed=True,
+        canonical_pose_independently_replayed=True,same_native_rig_and_actor_independently_verified=True,
+        source_appearance_independently_reviewed=True,source_back_used_as_student_input=False,
+        source_missing_geometry_synthesized_as_truth=False,source_pose_used_as_student_metadata=False,
+        source_pose_state_sha256=state,source_to_canonical_pose_relation="CANONICAL_IDENTITY",
+        source_to_canonical_pose_relation_independently_verified=True,
+        factory_base_render_recipe_sha256=pin,canonical_render_recipe_sha256=job["recipe_sha256"],
+        factory_render_receipt_sha256="7"*64,
+        **{k:"a"*64 for k in ("canonical_state_sha256","native_rig_binding_sha256",
+            "source_render_recipe_sha256","stage_a_pretrained_graph_sha256","native_source_receipt_sha256")},
+        **source_stageab_tensor_digests_v2(SINGLE_A,a))
+    kw=dict(manifest=manifest,registry=registry,source_asset_sha256=asset,
+        reference_program_sha256=program,stage_a=a)
+    with pytest.raises(ValueError,match="RENDER_PLAN_REQUIRED"):
+        bind_factory_reference_batches_v1(**kw)
+    assert bind_factory_reference_batches_v1(**kw,render_plan=plan)["stage_a"] is a
+    row["canonical_render_recipe_sha256"]="8"*64
+    with pytest.raises(ValueError,match="STAGE_A_RENDER_JOB_DRIFT"):
+        bind_factory_reference_batches_v1(**kw,render_plan=plan)
+    row["canonical_render_recipe_sha256"]=job["recipe_sha256"]
+    job["selected_faces"]=[1]
+    with pytest.raises(ValueError,match="RENDER_JOB_DIGEST_DRIFT"):
+        bind_factory_reference_batches_v1(**kw,render_plan=plan)

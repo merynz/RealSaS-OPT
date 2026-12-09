@@ -200,9 +200,67 @@ def _rigid_input_gauge_v8(d,node,parents,local,palette,ib):
     return h,_proper_gauge_v8(np.linalg.solve(ib[h],l)),path
 
 
+def _review_actor_mesh_scope_v8(d,mesh_nodes,parents,review):
+    """Only explicit reviewed scene geometry exclusions; never drop hosted parts."""
+    if review is None:return mesh_nodes,None
+    _need(type(review) is dict and set(review)=={"included_mesh_nodes","excluded_scene_mesh_nodes","evidence_sha256"}
+        and _sha(review["evidence_sha256"]),"ACTOR_SCOPE_REVIEW_DOMAIN")
+    included=review["included_mesh_nodes"];excluded=review["excluded_scene_mesh_nodes"]
+    _need(type(included) is list and type(excluded) is list and included and excluded
+        and all(type(k) is int for k in included+excluded)
+        and len(set(included+excluded))==len(included+excluded)
+        and set(included+excluded)==set(mesh_nodes),"ACTOR_SCOPE_PARTITION_HOLD")
+    nodes=d["nodes"];palette={j for skin in d.get("skins",()) for j in skin["joints"]}
+    records=[]
+    for k in sorted(excluded):
+        path=[];p=k
+        while p!=-1:
+            path.append(p);p=parents[p]
+        _need("skin" not in nodes[k] and not palette.intersection(path)
+            and not any(k in _ancestor_path_v8(v,parents) for v in included),
+            "ACTOR_SCOPE_EXCLUDED_HOSTED_OR_ANCESTOR_HOLD")
+        records.append(dict(node=k,mesh=nodes[k]["mesh"],ancestor_path=path,
+            primitives=[dict(primitive=i,attributes=dict(q["attributes"]),
+                indices=q.get("indices"),material=q.get("material",-1),
+                targets=q.get("targets",[])) for i,q in enumerate(d["meshes"][nodes[k]["mesh"]]["primitives"])]))
+    return sorted(included),dict(policy="REVIEWED_NON_ACTOR_SCENE_GEOMETRY_V8",
+        evidence_sha256=review["evidence_sha256"],included_mesh_nodes=sorted(included),
+        excluded_scene_mesh_nodes=sorted(excluded),excluded_source_records=records)
+
+
+def _ancestor_path_v8(k,parents):
+    path=[]
+    while k!=-1:
+        path.append(k);k=parents[k]
+    return path
+
+
+def _zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,enabled):
+    targets=prim.get("targets",())
+    if not targets:return None
+    _need(enabled,"PRIMITIVE_OR_MORPH_HOLD")
+    weights=node.get("weights",mesh.get("weights",[0.]*len(targets)))
+    _need(len(weights)==len(targets) and all(type(w) in (int,float) and w==0 for w in weights),
+          "ACTIVE_MORPH_HOLD")
+    records=[]
+    for target in targets:
+        _need(type(target) is dict and target and set(target)<={"POSITION","NORMAL","TANGENT"},
+              "MORPH_TARGET_DOMAIN")
+        channels={}
+        for kind,idx in sorted(target.items()):
+            a=_checked_accessor(g,idx,max_vertices)
+            _need(a.dtype==np.float32 and a.shape==x.shape,"MORPH_TARGET_DOMAIN")
+            channels[kind]=dict(accessor=idx,array_sha256=array_digest_v1(a))
+        records.append(channels)
+    return dict(default_weights=list(weights),targets=records,
+        policy="ZERO_DEFAULT_BASE_ONLY_V8",nonzero_morph_replay_qualified=False)
+
+
 def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha256,
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
-        max_vertices=262144,max_faces=524288,bind_world_review=None):
+        max_vertices=262144,max_faces=524288,bind_world_review=None,
+        actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False,
+        rigid_palette_review=None):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -234,6 +292,9 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             active.add(i);queue.extend(nodes[i].get("children",()))
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
+        _need(type(allow_zero_default_morphs) is bool and type(normalize_reference_gauge) is bool,"SOURCE_PROFILE_DOMAIN")
+        _need(rigid_palette_review is None or normalize_reference_gauge,"PALETTE_REVIEW_REQUIRES_GAUGE")
+        mesh_nodes,scope_record=_review_actor_mesh_scope_v8(d,mesh_nodes,parents,actor_scope_review)
         palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
             bind_world_review=bind_world_review)
         j=len(palette);lookup={node:i for i,node in enumerate(palette)}
@@ -252,9 +313,9 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             _need(not node.get("extensions"),"MESH_NODE_EXTENSION_HOLD")
             for pi,prim in enumerate(mesh["primitives"]):
                 attrs=prim["attributes"]
-                _need(prim.get("mode",4)==4 and not prim.get("extensions")
-                      and not prim.get("targets"),"PRIMITIVE_OR_MORPH_HOLD")
+                _need(prim.get("mode",4)==4 and not prim.get("extensions"),"PRIMITIVE_OR_MORPH_HOLD")
                 x=_checked_accessor(g,attrs["POSITION"],max_vertices)
+                morph_record=_zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,allow_zero_default_morphs)
                 _need(x.dtype==np.float32 and x.shape[1]==3 and nv+len(x)<=max_vertices,"POSITION_DOMAIN")
                 f=(_checked_accessor(g,prim["indices"],max_faces*3).reshape(-1) if "indices" in prim
                    else np.arange(len(x),dtype=np.int64))
@@ -287,6 +348,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 _need(type(material) is int and -1<=material<len(d.get("materials",())),"MATERIAL_ADDRESS")
                 records.append(dict(node=i,mesh=node["mesh"],primitive=pi,skin=skin_id,vertex_start=nv,
                     vertex_count=len(x),face_start=nf,face_count=len(f),material=material,attributes=dict(attrs)))
+                if morph_record is not None:records[-1]["morph_base_profile"]=morph_record
                 if expanded:
                     raw_vs.append(x.copy());primitive_gauges.append(c.copy())
                     transformed=x.astype(np.float64)@c[:3,:3].T+c[:3,3]
@@ -325,6 +387,12 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                               else "COMMON_RAW_MESH_LOCAL_LBS"),
             primitive_records=records,materials=d.get("materials",[]),textures=d.get("textures",[]),
             images=d.get("images",[]),arrays={k:array_digest_v1(v) for k,v in arrays.items()})
+        if scope_record is not None:ident["actor_scope_review"]=scope_record
+        if any("morph_base_profile" in r for r in records):
+            ident["morph_base_policy"]="ZERO_DEFAULT_BASE_ONLY_V8"
+            ident["morph_animation_channels"]=[dict(clip_index=i,channel_index=k,channel=ch,
+                sampler=clip["samplers"][ch["sampler"]]) for i,clip in enumerate(d.get("animations",()))
+                for k,ch in enumerate(clip.get("channels",())) if ch.get("target",{}).get("path")=="weights"]
         if expanded:
             ident["source_skin_palettes"]=[dict(skin=sid,joints=list(pal),inverse_bind=raw.tolist(),
                    source_to_common_gauge=gauges[sid].tolist()) for sid,(pal,raw) in sorted(source_skins.items())]
@@ -335,9 +403,13 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 node_ids=list(bind_world_review["node_ids"]),
                 bind_world_sha256=array_digest_v1(np.asarray(bind_world_review["bind_world"],dtype=np.float64)),
                 policy="B_J_I_SJ_EQUALS_C_S_ALL_JOINTS")
-        return dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
+        result=dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
             source_rights_qualified=False,family_split_approved=False,default_pose_independently_replayed=False,
             teacher_admission=False,unsupported_vertices=int((~support).sum()))
+        if normalize_reference_gauge:
+            from .native_source_gauge_v8 import normalize_native_reference_gauge_v8
+            result=normalize_native_reference_gauge_v8(result,rigid_palette_review=rigid_palette_review)
+        return result
 
 
 def bind_native_source_scene_v8(candidate,*,independent_default_world,independent_default_xyz,
@@ -372,32 +444,28 @@ def bind_native_source_scene_v8(candidate,*,independent_default_world,independen
         independent_receipt_required=True,teacher_admission=False)
 
 
-def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes,source_key,
+def _prepare_native_source_payload_v8(candidate,*,axis_nodes,
         carrier_layer_ids,carrier_component_ids,carrier_layer_namespace_sha256,
         sample_face_ids,sample_barycentric,sample_mask):
-    """Actual model teacher type, on explicitly reviewed native addresses.
+    """Sequence-independent native witness and skin, on explicit addresses.
 
-    FP32 conversion is a recorded derivation from the complete FP64 CSR.
-    The raw source bytes and coefficient identity remain in the candidate.
-    No normalization, support fill or independent admission.
+    Shared by the raw teacher and native reference structural bootstrap.
+    FP32 conversion retains the original FP64 CSR evidence. No admission.
     """
     import torch
     from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
-    from models.rss_vnext.native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
     from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
-    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
     from .native_mechanical_teacher_binding_v1 import verify_native_skin_palette_v1
     a=candidate["arrays"];ident=candidate["identity"]
     _need(ident["schema"]==SCHEMA and candidate["candidate_sha256"]==digest_json(ident)
         and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate["teacher_admission"] is False,"CANDIDATE_DRIFT")
-    sequence.validate(axis_config)
-    _need(sequence.kind_ids.device.type=="cpu" and sequence.kind_ids.shape[0]==1
-        and type(source_key) is str and source_key,"TEACHER_CPU_OR_KEY")
     n=len(a["bind_vertices"]);m=len(a["faces"]);pal=a["palette_node_ids"].tolist();j=len(pal)
     axis_nodes=list(axis_nodes)
     _need(len(axis_nodes)==j and set(axis_nodes)==set(pal)
         and all(type(k) is int for k in axis_nodes) and a["support"].all(),"TEACHER_PALETTE_SUPPORT_HOLD")
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    graph=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],axis_nodes)
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
     l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)
     sf=np.asarray(sample_face_ids);b=np.asarray(sample_barycentric);mask=np.asarray(sample_mask)
@@ -411,7 +479,7 @@ def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes
     _need(err<=1e-7 and np.all(w>0),"TEACHER_FP32_SKIN_CAST_HOLD")
     ip=torch.from_numpy(a["indptr"].copy());cols=torch.from_numpy(a["columns"].copy())
     weight=torch.from_numpy(w)
-    perm=torch.tensor([axis_nodes.index(k) for k in pal],dtype=torch.long)
+    perm=torch.tensor(graph["palette_to_axis"],dtype=torch.long)
     rows=torch.repeat_interleave(torch.arange(n),ip[1:]-ip[:-1],output_size=len(w))
     dense=weight.new_zeros(n,j);dense[rows,perm[cols]]=weight
     verify_native_skin_palette_v1(source_palette=pal,axis_nodes=axis_nodes,indptr=ip,
@@ -422,23 +490,52 @@ def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes
         torch.from_numpy(sf.astype(np.int64)),torch.from_numpy(b.astype(np.float32)),
         ident["source_asset_sha256"],carrier_layer_namespace_sha256)
     witness.replay()
-    teacher=SourceNativeR3SkinFieldTeacherV1(witness,dense,source_key,
-        axis_teacher_sequence_sha256_v6(sequence),digest_json(axis_nodes),torch.from_numpy(mask.copy()))
-    # Reconstruct nearest native palette ancestor from the full source graph.
-    parents=a["parent_ids"];lookup=set(pal);source_parents=[]
-    for k in pal:
-        p=int(parents[k])
-        while p!=-1 and p not in lookup:p=int(parents[p])
-        source_parents.append(p)
-    receipt=dict(schema="BUSTED.RawNativeTeacherCandidate.v8",source_candidate_sha256=candidate["candidate_sha256"],
-        teacher_sha256=teacher.receipt_sha256(),raw_csr_weights_sha256=array_digest_v1(a["weights"]),
+    return dict(witness=witness,skin=dense,graph=graph,sample_mask=torch.from_numpy(mask.copy()),
+        source_candidate_sha256=candidate["candidate_sha256"],
+        raw_csr_weights_sha256=array_digest_v1(a["weights"]),
         fp32_csr_weights_sha256=array_digest_v1(w),max_fp32_cast_abs_error=err,
-        source_palette=pal,axis_nodes=axis_nodes,source_parent_nodes=source_parents,
-        source_review_required=True)
+        mechanics_inputs=dict(source_palette=pal,axis_nodes=axis_nodes,
+            source_parent_nodes=graph["source_parent_nodes"],indptr=ip,columns=cols,weights=weight),
+        inverse_bind_axis=a["inverse_bind"][[pal.index(k) for k in axis_nodes]].copy())
+
+
+def _finish_native_source_teacher_v8(payload,*,sequence,axis_config,source_key):
+    """Internal shared finalizer; public paths derive payload from raw bytes."""
+    from models.axis.rig_program_model_v6 import RigTokenKindV6
+    from models.rss_vnext.native_source_skin_field_v1 import SourceNativeR3SkinFieldTeacherV1
+    from models.rss_vnext.training_engine import axis_teacher_sequence_sha256_v6
+    sequence.validate(axis_config)
+    _need(sequence.kind_ids.device.type=="cpu" and sequence.kind_ids.shape[0]==1
+        and type(source_key) is str and source_key,"TEACHER_CPU_OR_KEY")
+    graph=payload["graph"];axis_nodes=graph["axis_nodes"]
+    joint_rows=sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)
+    _need(sequence.pointer_a[0,joint_rows].tolist()==graph["axis_parents"],
+          "TEACHER_NATIVE_PARENT_REPLAY_HOLD")
+    teacher=SourceNativeR3SkinFieldTeacherV1(payload["witness"],payload["skin"],source_key,
+        axis_teacher_sequence_sha256_v6(sequence),digest_json(axis_nodes),payload["sample_mask"])
+    receipt=dict(schema="BUSTED.RawNativeTeacherCandidate.v8",
+        source_candidate_sha256=payload["source_candidate_sha256"],
+        teacher_sha256=teacher.receipt_sha256(),
+        raw_csr_weights_sha256=payload["raw_csr_weights_sha256"],
+        fp32_csr_weights_sha256=payload["fp32_csr_weights_sha256"],
+        max_fp32_cast_abs_error=payload["max_fp32_cast_abs_error"],
+        source_palette=graph["source_palette"],axis_nodes=axis_nodes,
+        source_parent_nodes=graph["source_parent_nodes"],source_review_required=True)
     return dict(teacher=teacher,receipt=receipt,candidate_sha256=digest_json(receipt),
-        mechanics_inputs=dict(source_palette=pal,axis_nodes=axis_nodes,source_parent_nodes=source_parents,
-            indptr=ip,columns=cols,weights=weight),inverse_bind_axis=a["inverse_bind"][
-                [pal.index(k) for k in axis_nodes]].copy(),teacher_admission=False)
+        mechanics_inputs=payload["mechanics_inputs"],inverse_bind_axis=payload["inverse_bind_axis"],
+        teacher_admission=False)
+
+
+def prepare_native_source_teacher_v8(candidate,*,sequence,axis_config,axis_nodes,source_key,
+        carrier_layer_ids,carrier_component_ids,carrier_layer_namespace_sha256,
+        sample_face_ids,sample_barycentric,sample_mask):
+    """Original raw teacher API, with the same receipt ABI and shared payload."""
+    payload=_prepare_native_source_payload_v8(candidate,axis_nodes=axis_nodes,
+        carrier_layer_ids=carrier_layer_ids,carrier_component_ids=carrier_component_ids,
+        carrier_layer_namespace_sha256=carrier_layer_namespace_sha256,
+        sample_face_ids=sample_face_ids,sample_barycentric=sample_barycentric,sample_mask=sample_mask)
+    return _finish_native_source_teacher_v8(payload,sequence=sequence,axis_config=axis_config,
+        source_key=source_key)
 
 
 def verify_native_source_review_v8(candidate,*,registry):
@@ -460,6 +557,22 @@ def verify_native_source_review_v8(candidate,*,registry):
         expected.update(common_bind_world_review=ident["common_bind_world_review"],
             common_bind_world_independently_verified=True,
             common_bind_world_source_candidate_sha256=candidate["candidate_sha256"])
+    if "reference_coordinate_gauge" in ident:
+        expected.update(reference_coordinate_gauge=ident["reference_coordinate_gauge"],
+            reference_coordinate_gauge_independently_verified=True,
+            reference_coordinate_gauge_source_candidate_sha256=candidate["candidate_sha256"])
+    if "blender_source_evidence" in ident:
+        expected.update(blender_source_evidence=ident["blender_source_evidence"],
+            blender_source_evidence_independently_verified=True,
+            blender_source_candidate_sha256=candidate["candidate_sha256"])
+    if "actor_scope_review" in ident:
+        expected.update(actor_scope_review=ident["actor_scope_review"],
+            actor_scope_independently_verified=True,
+            actor_scope_source_candidate_sha256=candidate["candidate_sha256"])
+    if "morph_base_policy" in ident:
+        expected.update(morph_base_policy=ident["morph_base_policy"],
+            morph_base_independently_verified=True,
+            morph_base_source_candidate_sha256=candidate["candidate_sha256"])
     _need(all(row.get(k)==v for k,v in expected.items()),"EXTERNAL_F00_REVIEW_REQUIRED")
     families={};assets={}
     for key,item in registry.items():
@@ -512,11 +625,9 @@ def replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding):
     pal=a["palette_node_ids"].tolist();axis=r["axis_nodes"];j=len(pal)
     _need(len(axis)==j and set(axis)==set(pal) and r["source_palette"]==pal
         and t.native_skin_joint_order_sha256==digest_json(axis),"RAW_ACTOR_PALETTE_DRIFT")
-    parents=a["parent_ids"];parent_nodes=[]
-    for k in pal:
-        p=int(parents[k])
-        while p!=-1 and p not in pal:p=int(parents[p])
-        parent_nodes.append(p)
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    graph=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],axis)
+    parent_nodes=graph["source_parent_nodes"]
     _need(r["source_parent_nodes"]==parent_nodes,"RAW_ACTOR_PARENT_NODE_DRIFT")
     expected_ib=a["inverse_bind"][[pal.index(k) for k in axis]]
     _need(np.array_equal(expected_ib,teacher_candidate["inverse_bind_axis"]),"RAW_ACTOR_INVERSE_BIND_DRIFT")
@@ -534,3 +645,106 @@ def replay_raw_actor_parents_v8(raw_candidate,teacher_candidate,scene_binding):
         columns=m["columns"],weights=m["weights"],native_skin=t.native_skin)
     return dict(default_world_sha256=replay["independent_default_world_sha256"],
         default_xyz_sha256=replay["default_xyz_sha256"],inverse_bind_axis_sha256=array_digest_v1(expected_ib))
+
+
+@contextmanager
+def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
+    """F02 default-only tagged/control import inputs on the existing byte-pinned snapshot.
+
+    This is a diagnostic producer, not the independent world join or F16.
+    No caller-supplied node edits; authored/partial pose snapshots have separate policy.
+    GLB, shared meshes and partial actor scopes remain HOLD in this initial route.
+    """
+    import json
+    from .native_source_address_v8 import tag_scene, sha, URI
+    i=candidate["identity"]; a=candidate["arrays"]
+    _need(i.get("schema")==SCHEMA and candidate.get("candidate_sha256")==digest_json(i)
+        and i["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
+        and candidate.get("teacher_admission") is False,"ADDRESS_CANDIDATE_DRIFT")
+    _need(Path(source).suffix.lower()==".gltf","ADDRESS_GLTF_ONLY_HOLD")
+    n=len(a["bind_vertices"])
+    _need(np.array_equal(a["native_vertex_rows"],np.arange(n)),"ADDRESS_ROW_DOMAIN")
+    with pinned_native_gltf_snapshot_v8(source,source_sha256=i["source_asset_sha256"],
+            dependencies=i["dependencies"],max_bytes=max_bytes) as (src,doc):
+        # The original scene and external dependency bytes remain untouched.
+        doc.pop("animations",None)
+        tagged,blob=tag_scene(doc,i["primitive_records"],n)
+        control_path=src.parent/"busted_address_control_v8.gltf"
+        tagged_path=src.parent/"busted_address_tagged_v8.gltf"
+        row_path=src.parent/URI
+        _need(not any(p.exists() for p in (control_path,tagged_path,row_path)),"ADDRESS_SNAPSHOT_COLLISION")
+        cb=json.dumps(doc,indent=2,allow_nan=False).encode();tb=json.dumps(tagged,indent=2,allow_nan=False).encode()
+        # Include original dependency bytes and all added snapshot bytes in the caller budget.
+        used=sum(p.stat().st_size for p in src.parent.rglob("*") if p.is_file())
+        _need(used+len(cb)+len(tb)+len(blob)<=max_bytes,"ADDRESS_SNAPSHOT_BUDGET_HOLD")
+        control_path.write_bytes(cb);tagged_path.write_bytes(tb);row_path.write_bytes(blob)
+        yield dict(control_path=control_path,tagged_path=tagged_path,
+            source_candidate_sha256=candidate["candidate_sha256"],
+            source_scene_sha256=i["source_asset_sha256"],
+            control_snapshot_sha256=sha(cb),tagged_snapshot_sha256=sha(tb),
+            row_buffer_sha256=sha(blob),reference_scope="DECLARED_DEFAULT_DIAGNOSTIC_ONLY",
+            teacher_admission=False)
+
+
+def bind_default_source_world_evidence_v8(source, *, candidate, evidence_paths,
+        evidence_pins, max_bytes, max_evidence_bytes):
+    """Reopen source bytes and measured V4/V5 default evidence; existing F01/F07 binder.
+
+    Caller supplies externally pinned worker/evidence lineage; this function
+    does not issue an independent review. Derived partial/animated snapshots
+    are deliberately excluded. FP64 forest and Blender cross-check remain
+    distinct. The returned evaluator digest pins their actual input identities.
+    """
+    import io,json,zipfile
+    from .native_source_world_probe_v8 import evaluate_source_document
+    from .native_source_world_join_v8 import audit_default_world_surface_v8
+    _need(candidate["identity"]["source_axes"]=="RH_Y_UP","WORLD_SOURCE_AXIS_HOLD")
+    names=("world_report","world_npz","address_report","address_npz")
+    keys={"source_candidate_sha256","source_scene_sha256","control_snapshot_sha256",
+        "tagged_snapshot_sha256","row_buffer_sha256","world_worker_sha256","address_worker_sha256",
+        *[k+"_sha256" for k in names]}
+    _need(set(evidence_paths)==set(names) and set(evidence_pins)==keys
+        and all(_sha(v) for v in evidence_pins.values())
+        and type(max_evidence_bytes) is int and 0<max_evidence_bytes<=2*1024**3,
+        "WORLD_EVIDENCE_PIN_DOMAIN")
+    here=Path(__file__).resolve().parent
+    for key,name in (("world_worker_sha256","blender_source_world_probe_v8.py"),
+                     ("address_worker_sha256","blender_source_address_probe_v8.py")):
+        _need(sha256((here/name).read_bytes()).hexdigest()==evidence_pins[key],"WORLD_WORKER_DRIFT")
+    with pinned_native_source_address_snapshot_v8(source,candidate=candidate,max_bytes=max_bytes) as snap:
+        for k in ("source_candidate_sha256","source_scene_sha256","control_snapshot_sha256",
+                  "tagged_snapshot_sha256","row_buffer_sha256"):
+            _need(evidence_pins[k]==snap[k],"WORLD_SNAPSHOT_PIN_DRIFT")
+        doc=json.loads(snap["control_path"].read_bytes())
+        measured=evaluate_source_document(doc)
+        remaining=max_evidence_bytes; blobs={}
+        for k in names:
+            data=_read(evidence_paths[k],evidence_pins[k+"_sha256"],remaining)
+            remaining-=len(data);blobs[k]=data
+        def arrays(key):
+            nonlocal remaining
+            data=blobs[key]
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                entries=z.infolist(); size=sum(e.file_size for e in entries)
+                _need(size<=remaining and len({e.filename for e in entries})==len(entries)
+                    and all(e.filename.endswith(".npy") and "/" not in e.filename for e in entries),
+                    "WORLD_NPZ_BUDGET_HOLD")
+                remaining-=size
+            with np.load(io.BytesIO(data),allow_pickle=False) as z:
+                return {k:z[k] for k in z.files}
+        wr=json.loads(blobs["world_report"]);ar=json.loads(blobs["address_report"])
+        _need(wr.get("evaluator")=="BLENDER_EMPTY_OBJECT_FOREST_RAW_GLTF_BASIS"
+            and wr.get("blender_version")=="4.0.2" and wr.get("teacher_admission") is False
+            and wr.get("importer_bone_frame_join") is False and wr.get("nodes")==len(measured["node_ids"])
+            and ar.get("blender_version")=="4.0.2","WORLD_REPORT_POLICY_HOLD")
+        audit,w,y=audit_default_world_surface_v8(candidate["arrays"],measured,
+            arrays("world_npz"),ar,arrays("address_npz"))
+    lineage=dict(schema="BUSTED.DefaultSourceWorldEvidence.v8",pins=dict(evidence_pins),
+        fp64_evaluator_sha256=sha256((here/"native_source_world_probe_v8.py").read_bytes()).hexdigest(),
+        join_sha256=sha256((here/"native_source_world_join_v8.py").read_bytes()).hexdigest(),
+        surface_address_sha256=sha256((here/"native_source_address_v8.py").read_bytes()).hexdigest(),
+        basis="BLENDER_Z_UP_TO_GLTF_Y_UP",state="DECLARED_DEFAULT")
+    binding=bind_native_source_scene_v8(candidate,independent_default_world=w,
+        independent_default_xyz=y,independent_evaluator_sha256=digest_json(lineage),tolerance=2e-5)
+    return dict(binding=binding,lineage=lineage,audit=audit,teacher_admission=False,
+        independent_review_required=True)

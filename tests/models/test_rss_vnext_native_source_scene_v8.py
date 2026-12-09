@@ -318,3 +318,183 @@ def test_disconnected_palettes_need_common_bind_review_and_preserve_pose_actions
     bad=b.copy();bad[3,0,3]+=1
     with pytest.raises(ValueError,match="GAUGE_INCONSISTENT_HOLD"):
         read_native_source_scene_v8(p,bind_world_review=dict(review,bind_world=bad),**kw)
+
+
+def test_reviewed_scope_and_zero_morph_base_preserve_source_identity(tmp_path):
+    from copy import deepcopy
+    p,d,x,kw=fixture(tmp_path)
+    blob=(tmp_path/"data.bin").read_bytes()
+    delta=np.ones_like(x);d["bufferViews"].append(dict(buffer=0,byteOffset=len(blob),byteLength=delta.nbytes))
+    d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,componentType=5126,count=len(x),type="VEC3"))
+    blob+=delta.tobytes();d["buffers"][0]["byteLength"]=len(blob)
+    d["meshes"][0]["primitives"][0]["targets"]=[{"POSITION":len(d["accessors"])-1}]
+    d["meshes"][0]["weights"]=[0.]
+    other=deepcopy(d["meshes"][0]);other["primitives"][0].pop("targets")
+    other.pop("weights");other["primitives"][0]["attributes"]={k:v for k,v in other["primitives"][0]["attributes"].items() if not k.startswith(("JOINTS_","WEIGHTS_"))}
+    d["meshes"].append(other);d["nodes"].append(dict(mesh=1));d["scenes"][0]["nodes"].append(3)
+    def read(**args):
+        p.write_text(json.dumps(d));(tmp_path/"data.bin").write_bytes(blob)
+        kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),dependencies={"data.bin":sha256(blob).hexdigest()})
+        return read_native_source_scene_v8(p,**kw,**args)
+    review=dict(included_mesh_nodes=[2],excluded_scene_mesh_nodes=[3],evidence_sha256="d"*64)
+    with pytest.raises(ValueError,match="PRIMITIVE_OR_MORPH_HOLD"):read(actor_scope_review=review)
+    c=read(actor_scope_review=review,allow_zero_default_morphs=True)
+    assert np.array_equal(c["arrays"]["bind_vertices"],x)
+    assert c["identity"]["actor_scope_review"]["excluded_source_records"][0]["node"]==3
+    assert c["identity"]["primitive_records"][0]["morph_base_profile"]["targets"][0]["POSITION"]["accessor"]==len(d["accessors"])-1
+    row={k:c["identity"][k] for k in ("source_asset_sha256","dependencies","manifest_sha256","actor_key","family_key","split","rights_review_sha256")}
+    row.update(source_rights_independently_verified=True,noai_exclusion_independently_verified=True,family_split_independently_reviewed=True)
+    with pytest.raises(ValueError,match="EXTERNAL_F00_REVIEW_REQUIRED"):verify_native_source_review_v8(c,registry={"temporary":row})
+    row.update(actor_scope_review=c["identity"]["actor_scope_review"],actor_scope_independently_verified=True,actor_scope_source_candidate_sha256=c["candidate_sha256"],morph_base_policy="ZERO_DEFAULT_BASE_ONLY_V8",morph_base_independently_verified=True,morph_base_source_candidate_sha256=c["candidate_sha256"])
+    assert not verify_native_source_review_v8(c,registry={"temporary":row})["teacher_admission"]
+    d["meshes"][0]["weights"]=[.1]
+    with pytest.raises(ValueError,match="ACTIVE_MORPH_HOLD"):read(actor_scope_review=review,allow_zero_default_morphs=True)
+    d["meshes"][0]["weights"]=[0.]
+    d["scenes"][0]["nodes"].remove(3);d["nodes"][1]["children"]=[3]
+    with pytest.raises(ValueError,match="ACTOR_SCOPE_EXCLUDED_HOSTED"):read(actor_scope_review=review,allow_zero_default_morphs=True)
+
+
+def test_constant_source_gauge_preserves_indexed_lbs_and_original_bytes(tmp_path):
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from tools.truth_foundry.native_source_gauge_v8 import transport_original_world_v8
+    p,d,x,kw=fixture(tmp_path)
+    # Entire source forest scales by 0.01, but inverse bind and mesh input
+    # still use original unscaled units. Add authored translation track.
+    d["nodes"][0]["scale"]=[.01]*3
+    d["nodes"][2]["scale"]=[.01]*3
+    blob=(tmp_path/"data.bin").read_bytes()
+    def add(v,kind):
+        nonlocal blob
+        a=np.asarray(v,np.float32)
+        d["bufferViews"].append(dict(buffer=0,byteOffset=len(blob),byteLength=a.nbytes))
+        d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,componentType=5126,count=len(a),type=kind))
+        blob+=a.tobytes();return len(d["accessors"])-1
+    keys=add([0,1],"SCALAR");values=add([[0,0,2],[0,0,4]],"VEC3")
+    d["animations"]=[dict(samplers=[dict(input=keys,output=values)],channels=[dict(sampler=0,target=dict(node=1,path="translation"))])]
+    d["buffers"][0]["byteLength"]=len(blob);(tmp_path/"data.bin").write_bytes(blob);p.write_text(json.dumps(d))
+    kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),dependencies={"data.bin":sha256(blob).hexdigest()})
+    raw=read_native_source_scene_v8(p,**kw);c=read_native_source_scene_v8(p,**kw,normalize_reference_gauge=True);a=c["arrays"]
+    assert c["identity"]["reference_coordinate_gauge"]["original_source_candidate_sha256"]==raw["candidate_sha256"]
+    assert np.array_equal(a["original_bind_vertices"],x)
+    assert np.allclose(a["bind_vertices"],.01*x)
+    assert np.allclose(a["default_world_raw"][a["palette_node_ids"],:3,:3],np.eye(3))
+    assert np.allclose(np.linalg.inv(a["inverse_bind"])[:,:3,:3],np.eye(3))
+    assert np.array_equal(a["faces"],raw["arrays"]["faces"])
+    assert a["original_inverse_bind"].shape==a["inverse_bind"].shape
+    assert c["identity"]["source_asset_sha256"]==raw["identity"]["source_asset_sha256"]
+    w=transport_original_world_v8(c,raw["arrays"]["default_world_raw"])
+    y=.01*x.astype(np.float64)+[0,0,.0075]
+    assert bind_native_source_scene_v8(c,independent_default_world=w,independent_default_xyz=y,
+        independent_evaluator_sha256="c"*64)["default_lbs_max_l2"]<1e-8
+    from tools.truth_foundry.native_source_animation_v8 import evaluate_native_gltf_animation_v8
+    old=evaluate_native_gltf_animation_v8(p,raw_candidate=raw,clip_index=0,times=[0.,1.])
+    new=evaluate_native_gltf_animation_v8(p,raw_candidate=c,clip_index=0,times=[0.,1.])
+    C=np.diag([.01,.01,.01,1.])
+    assert np.allclose(new["actions"]@C,old["actions"],atol=1e-12)
+    d["nodes"][0]["scale"]=[.01,.01,.02];p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="NON_SIMILARITY_HOLD"):
+        read_native_source_scene_v8(p,**kw,normalize_reference_gauge=True)
+
+
+def test_sequence_independent_source_payload_keeps_original_teacher_abi(tmp_path):
+    import torch
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6, AXISRigProgramConfigV6, RigProgramEventV6 as E, RigTokenKindV6 as K)
+    from tools.truth_foundry.native_source_scene_v8 import (
+        _prepare_native_source_payload_v8,_finish_native_source_teacher_v8,
+        prepare_native_source_teacher_v8,replay_raw_actor_parents_v8)
+    p,d,x,kw=fixture(tmp_path)
+    raw=read_native_source_scene_v8(p,**kw)
+    args=dict(axis_nodes=[0,1],carrier_layer_ids=np.array([0]),
+        carrier_component_ids=np.array([0]),carrier_layer_namespace_sha256="c"*64,
+        sample_face_ids=np.array([0]),sample_barycentric=np.array([[.25,.25,.5]],np.float32),
+        sample_mask=np.array([True]))
+    payload=_prepare_native_source_payload_v8(raw,**args)
+    seq=AXISSequenceV6.from_events([E(K.BOS),E(K.JOINT,pointer_a=-1),
+        E(K.JOINT,pointer_a=0),E(K.EOS)],device=torch.device("cpu"))
+    cfg=AXISRigProgramConfigV6(scene_dim=8)
+    teacher=_finish_native_source_teacher_v8(payload,sequence=seq,axis_config=cfg,source_key="fixture")
+    original=prepare_native_source_teacher_v8(raw,sequence=seq,axis_config=cfg,source_key="fixture",**args)
+    assert teacher["receipt"]==original["receipt"]
+    assert torch.equal(teacher["teacher"].native_skin,torch.tensor([[.625,.375]]*3))
+    assert teacher["teacher"].source_face_witness is payload["witness"]
+    assert not teacher["teacher_admission"]
+    world=np.eye(4)[None].repeat(3,axis=0);world[1,2,3]=2.
+    scene=bind_native_source_scene_v8(raw,independent_default_world=world,
+        independent_default_xyz=x.astype(np.float64)+[0,0,.75],independent_evaluator_sha256="d"*64)
+    assert replay_raw_actor_parents_v8(raw,teacher,scene)["default_xyz_sha256"]==scene["default_xyz_sha256"]
+    seq.pointer_a[0,2]=-1
+    with pytest.raises(ValueError,match="TEACHER_NATIVE_PARENT_REPLAY_HOLD"):
+        _finish_native_source_teacher_v8(payload,sequence=seq,axis_config=cfg,source_key="fixture")
+
+
+def test_native_reference_structural_source_bootstrap_uses_same_teacher_and_geometry():
+    import torch
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6,RigTokenKindV6 as K
+    from models.rss_vnext.material_canonical_frame_v1 import CanonicalProfileV1,CanonicalGridAdapterV1,SCALE_EDGES
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from tools.truth_foundry.native_reference_render_plan_v1 import array_digest_v1
+    from tools.truth_foundry.native_factory_actor_v1 import prepare_factory_structural_source_teacher_v8
+    profile=CanonicalProfileV1.provisional_a()
+    parents=np.array(profile.parents,dtype=np.int64);nodes=list(range(19));pal=np.array(nodes[::-1])
+    world=np.broadcast_to(np.eye(4),(19,4,4)).copy();world[:,:3,3]=profile.xyz.numpy()
+    local=np.stack([world[i] if p==-1 else np.linalg.inv(world[p])@world[i] for i,p in enumerate(parents)])
+    x=np.array([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.]],np.float32)
+    arrays=dict(bind_vertices=x,faces=np.array([[0,1,2]],np.int64),parent_ids=parents,
+        palette_node_ids=pal,default_world_raw=world,source_local=local,
+        inverse_bind=np.linalg.inv(world[pal]),support=np.ones(3,bool),
+        indptr=np.arange(4,dtype=np.int64),columns=np.full(3,18,np.int64),weights=np.ones(3,np.float64))
+    ident=dict(schema="BUSTED.NativeSourceSceneCandidate.v8",source_asset_sha256="a"*64,
+        dependencies={},manifest_sha256="d"*64,actor_key="fixture",family_key="fixture-family",
+        split="TRAIN",rights_review_sha256="e"*64,
+        arrays={k:array_digest_v1(v) for k,v in arrays.items()})
+    raw=dict(identity=ident,arrays=arrays,candidate_sha256=digest_json(ident),teacher_admission=False)
+    role=dict(role_nodes=nodes,role_evidence=["synthetic fixture"]*19,
+        scale_edge_valid=[True]*len(SCALE_EDGES),
+        body_edges=[dict(mode="NATIVE",evidence="synthetic fixture") for _ in range(18)],
+        auxiliary_decisions=[],native_reference_selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",
+            state_kind="SOURCE_BIND_REST",source_state_evidence_sha256="b"*64))
+    adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.float64),10.,.95)
+    kw=dict(raw_candidate=raw,axis_nodes=nodes,axis_config=AXISRigProgramConfigV6(scene_dim=8),
+        tokens_per_joint=4,source_key="fixture",carrier_layer_ids=np.array([0]),
+        carrier_component_ids=np.array([0]),carrier_layer_namespace_sha256="c"*64,
+        sample_face_ids=np.array([0]),sample_barycentric=np.array([[.25,.25,.5]],np.float32),
+        sample_mask=np.array([True]),independent_default_world=world,
+        independent_default_xyz=x.astype(np.float64),independent_evaluator_sha256="d"*64,
+        role_review=role,adapter=adapter)
+    out=prepare_factory_structural_source_teacher_v8(**kw)
+    t=out["teacher_candidate"]["teacher"];s=out["structural_axis"]["sequence"]
+    assert t.native_skin[:,0].tolist()==[1.,1.,1.]
+    assert t.axis_teacher_sequence_sha256==out["structural_axis"]["identity"]["axis_sequence_sha256"]
+    assert s.pointer_a[s.kind_ids==int(K.JOINT)].tolist()==parents.tolist()
+    assert out["reference_world_node_ids"]==nodes and not out["teacher_admission"]
+    assert out["identity"]["native_reference_selection"]["reference_program_sha256"]==out["canonical"].reference_program_sha256
+    from tools.truth_foundry.native_factory_actor_v1 import prepare_factory_actor_from_structural_source_v8
+    args=dict(raw_candidate=raw,bootstrap=out,axis_config=kw["axis_config"],role_review=role)
+    with pytest.raises(ValueError,match="EXTERNAL_F00_REVIEW_REQUIRED"):
+        prepare_factory_actor_from_structural_source_v8(**args,source_review_registry={})
+    # This synthetic fixture authority must never be used for real actors.
+    row={k:ident[k] for k in ("source_asset_sha256","dependencies","manifest_sha256","actor_key",
+        "family_key","split","rights_review_sha256")}
+    row.update(source_rights_independently_verified=True,noai_exclusion_independently_verified=True,
+        family_split_independently_reviewed=True)
+    candidate=prepare_factory_actor_from_structural_source_v8(**args,source_review_registry={"fixture":row})
+    assert candidate["identity"]["raw_source_candidate_sha256"]==raw["candidate_sha256"]
+    assert candidate["identity"]["raw_teacher_candidate_sha256"]==out["teacher_candidate"]["candidate_sha256"]
+    assert candidate["identity"]["canonical_axis_sequence_sha256"]==t.axis_teacher_sequence_sha256
+    assert candidate["identity"]["canonical_axis_fields"]["source_mechanics_scope"]=="STRUCTURAL_JOINT_FRAME_ONLY_V8"
+    assert candidate["semantic_receipt_candidate_fields"] is None
+    assert candidate["auxiliary_receipt_candidate_fields"] is None
+    assert not candidate["teacher_admission"]
+    with pytest.raises(ValueError,match="BOOTSTRAP_DRIFT"):
+        prepare_factory_actor_from_structural_source_v8(**dict(args,bootstrap=dict(out,candidate_sha256="0"*64)),
+            source_review_registry={"fixture":row})
+    with pytest.raises(ValueError,match="EVALUATOR_DRIFT"):
+        prepare_factory_actor_from_structural_source_v8(**dict(args,bootstrap=dict(out,
+            independent_reference_xyz=out["independent_reference_xyz"]+.01)),
+            source_review_registry={"fixture":row})
+    bad=dict(role);bad.pop("native_reference_selection")
+    with pytest.raises(ValueError,match="NATIVE_SELECTION_REQUIRED"):
+        prepare_factory_structural_source_teacher_v8(**dict(kw,role_review=bad))
+    with pytest.raises(ValueError,match="INDEPENDENT_DEFAULT_LBS_HOLD"):
+        prepare_factory_structural_source_teacher_v8(**dict(kw,independent_default_xyz=x+.1))

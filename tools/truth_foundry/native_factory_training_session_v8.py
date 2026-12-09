@@ -174,9 +174,16 @@ class NativeFactoryTrainingSessionV8:
             deterministic_warn_only=torch.is_deterministic_algorithms_warn_only_enabled(),
             matmul_precision=torch.get_float32_matmul_precision(),
             module_modes={n:m.training for n,m in trainer.model.named_modules()})
+        if trainer.stability_policy is not None:
+            if plan.phase_evaluation_plan_sha256 is not None or plan.actors_per_step!=1:
+                raise ValueError("FACTORY_STABILITY_DIAGNOSTIC_ONLY")
+            self._identity["native_stability_policy"]=trainer.stability_policy.identity()
 
     def _check(self):
         t=self.trainer
+        current_policy=None if t.stability_policy is None else t.stability_policy.identity()
+        if current_policy!=self._identity.get("native_stability_policy"):
+            raise ValueError("FACTORY_STABILITY_POLICY_DRIFT")
         if (self._failed or t.global_step!=self.plan.optimizer_steps_at(self._cursor)
                 or qualify_rss_vnext_optimizer_ownership_v1(t.model,t.optimizer)!=t.binding
                 or t.optimizer.state_dict()["param_groups"]!=self._groups

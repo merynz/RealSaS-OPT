@@ -718,7 +718,8 @@ class MaterialDomainV1(nn.Module):
 
     def _native_record_loss_from_opened_v1(self,opened,ah,targets,witness,xyz,*,negative_budget,seed):
         """Shared reconstruction owner; caller verifies coordinate authority."""
-        expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=xyz)
+        canonical_xyz=xyz if targets.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else None
+        expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=canonical_xyz)
         if any(not torch.equal(getattr(targets,k),getattr(expected,k))
                 for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
                           "face_addresses","face_corner_ids","owner_offsets","cross_record")):

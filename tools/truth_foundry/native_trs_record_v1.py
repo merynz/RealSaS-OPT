@@ -63,6 +63,20 @@ class NativeTRSRecordV1:
                     "reference_xyz":t("reference_xyz")},teacher_admission=False)
 
 
+    def authored_targets(self,state_ids,*,device=None):
+        """Transfer only requested sampled states; default is not an authored command."""
+        _need(type(state_ids) is tuple and 1<=len(state_ids)<=8
+              and len(set(state_ids))==len(state_ids)
+              and all(k in self.state_ids[1:] for k in state_ids),"AUTHORED_STATE_ADDRESS")
+        a=self.arrays
+        keys=("translation","rotation6d","logscale","posed_xyz")
+        _need(all(array_digest_v1(a[k])==self.array_hashes[k] for k in keys),"ARRAY_PIN")
+        ids=[self.state_ids.index(k) for k in state_ids]
+        t=lambda k:torch.from_numpy(a[k][ids].copy()).to(device=device)
+        return dict(state_ids=state_ids,local_trs={k:t(k) for k in keys[:-1]},
+                    posed_xyz=t("posed_xyz"),teacher_admission=False)
+
+
 def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
     """Verify the exact serialized binder record, including FP64 replay.
 

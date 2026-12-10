@@ -42,7 +42,7 @@ class MaterialBindRelationHeadV1(nn.Module):
     def __init__(self,width):
         super().__init__()
         self.surface_input=nn.Linear(3,width,bias=False)
-        self.joint_input=nn.Linear(15,width,bias=False)
+        self.joint_input=nn.Linear(30,width,bias=False)
         self.surface=nn.Linear(width,3)
         self.joint=nn.Linear(width,15)
         with torch.no_grad():
@@ -55,10 +55,10 @@ class MaterialBindRelationHeadV1(nn.Module):
         delta=bind_xyz-reference_xyz
         j=torch.cat((bind_joints-reference_joints,bind_basis[:,:,0],bind_basis[:,:,1]),-1)
         # Rigid is the zero log-scale / zero shear subdomain of the same codec.
-        j=F.pad(j,(0,6))
+        j=F.pad(j,(0,21))
         return self.surface_input(delta.to(self.surface_input.weight)),self.joint_input(j.to(self.joint_input.weight))
 
-    def encode_native_context(self, reference_xyz, reference_joints, bind_xyz, bind_parameters):
+    def encode_native_context(self, reference_xyz, reference_joints, bind_xyz, bind_parameters, *, reference_pose=None):
         """Encoder-side supervision only, in the exact same material/action order."""
         if (reference_xyz.ndim!=2 or reference_xyz.shape[-1]!=3 or
                 bind_xyz.shape!=reference_xyz.shape or reference_joints.ndim!=2 or
@@ -68,6 +68,24 @@ class MaterialBindRelationHeadV1(nn.Module):
                     (reference_xyz,reference_joints,bind_xyz,bind_parameters))):
             raise ValueError("MATERIAL_NATIVE_BIND_CONTEXT_DOMAIN")
         j=torch.cat((bind_parameters[:,:3]-reference_joints,bind_parameters[:,3:]),-1)
+        # Same articulation encoder, not a second latent or motion owner.
+        # The full native record path must provide the actual local chart.
+        if reference_pose is None:
+            j=F.pad(j,(0,15))  # isolated bind-head diagnostic only
+        else:
+            shapes=dict(translation=(len(j),3),rotation6d=(len(j),6),
+                        logscale=(len(j),3),output_origin_offset=(3,))
+            if (type(reference_pose) is not dict or
+                    set(reference_pose)!=set(shapes)|{"reference_xyz"} or
+                    not torch.equal(reference_pose["reference_xyz"],reference_xyz) or
+                    any(reference_pose[k].shape!=shape or
+                        reference_pose[k].device!=j.device or
+                        not reference_pose[k].is_floating_point() or
+                        not bool(torch.isfinite(reference_pose[k]).all())
+                        for k,shape in shapes.items())):
+                raise ValueError("MATERIAL_NATIVE_REFERENCE_CONTEXT_DOMAIN")
+            j=torch.cat((j,reference_pose["translation"],reference_pose["rotation6d"],
+                reference_pose["logscale"],reference_pose["output_origin_offset"][None].expand(len(j),3)),-1)
         return (self.surface_input((bind_xyz-reference_xyz).to(self.surface_input.weight)),
                 self.joint_input(j.to(self.joint_input.weight)))
 
@@ -140,7 +158,7 @@ def lift_rigid_bind_head_state_v1(state):
     if w.ndim!=2 or w.shape[0]!=9 or e.shape!=(w.shape[1],9) or b.shape!=(9,):
         raise ValueError("MATERIAL_BIND_MIGRATION_SHAPE")
     return {**state,"joint.weight":F.pad(w,(0,0,0,6)),
-            "joint.bias":F.pad(b,(0,6)),"joint_input.weight":F.pad(e,(0,6))}
+            "joint.bias":F.pad(b,(0,6)),"joint_input.weight":F.pad(e,(0,21))}
 
 
 def reference_skin_from_bind_relation_v1(bind, reference_joints, reference_basis):

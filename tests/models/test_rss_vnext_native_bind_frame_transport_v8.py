@@ -54,6 +54,18 @@ def test_source_gauge_diagnostic_pins_full_world_and_does_not_mutate_candidate()
     assert result["identity"]["source_candidate_sha256"]==c["candidate_sha256"]
     assert not result["teacher_admission"]
     assert c["identity"]==identity and np.array_equal(c["arrays"]["default_world_raw"],world)
+    balanced=audit_native_bind_frame_gauge_v8(c,state_worlds=world[None],state_ids=("default",),
+                                             basis_policy="SAMPLED_BALANCED")
+    assert balanced["identity"]["source_candidate_sha256"]==c["candidate_sha256"]
+    assert balanced["identity"]["report"]["policy"]=="SAMPLED_CONSTANT_BALANCED_BASIS_V1"
+    assert balanced["identity"]["report"]["all_sampled_frames_within_tolerance"]
+    assert not balanced["teacher_admission"]
+    assert not balanced["identity"]["report"]["continuous_time_qualified"]
+    assert c["identity"]==identity and np.array_equal(c["arrays"]["default_world_raw"],world)
+    np.testing.assert_allclose(balanced["measured"]["worlds"]@balanced["measured"]["inverse_bind"],
+                               world[None,1:]@ib,atol=1e-12)
+    with pytest.raises(ValueError,match="BASIS_POLICY_HOLD"):
+        audit_native_bind_frame_gauge_v8(c,state_worlds=world[None],state_ids=("default",),basis_policy="INVALID")
     with pytest.raises(ValueError,match="DEFAULT_STATE_DRIFT"):
         audit_native_bind_frame_gauge_v8(c,state_worlds=np.tile(np.eye(4),(1,2,1,1)),state_ids=("default",))
 

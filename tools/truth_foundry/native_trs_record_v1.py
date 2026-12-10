@@ -43,12 +43,15 @@ class NativeTRSRecordV1:
         _need(all(array_digest_v1(v)==self.array_hashes[k] for k,v in a.items()),"ARRAY_PIN")
         t=lambda k: torch.from_numpy(a[k].copy()).to(device=device)
         with torch.no_grad():
-            pose={k:t(k)[0] for k in ("translation","rotation6d","logscale")}
+            pose={k:torch.from_numpy(a[k][0].copy()).to(device=device)
+                  for k in ("translation","rotation6d","logscale")}
             offset=t("output_origin_offset")
             joints=native_local_trs_worlds_v1(self.parents,**pose)[:,:3,3]+offset
             # Preserve the actual source coefficients and source action order.
             # Dense conversion only at the current model's indexed skin ABI.
             n=len(a["bind_vertices"]);j=len(self.parents)
+            from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+            qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
             dense=torch.zeros((n,j),device=device,dtype=torch.float64)
             rows=torch.repeat_interleave(torch.arange(n,device=device),
                                         t("indptr").diff())
@@ -178,6 +181,19 @@ def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
         torch.from_numpy(c.astype(np.int64)),torch.from_numpy(sf.astype(np.int64)),
         torch.from_numpy(b.astype(np.float32)),record.source_asset_sha256,ns)
     witness.replay()
+    # Recheck the actual dense model ABI, not just the sparse binder.
+    from models.rss_vnext.material_record_pose_v1 import native_trs_replay_candidate_v1
+    from models.rss_vnext.native_bind_parameter_v1 import inverse_bind_from_parameters_v1
+    pose=t["reference_pose"]
+    with torch.no_grad():
+        y=native_trs_replay_candidate_v1(x,w,parents=record.parents,
+            translation=pose["translation"].float(),rotation6d=pose["rotation6d"].float(),
+            logscale=pose["logscale"].float(),
+            inverse_bind=inverse_bind_from_parameters_v1(t["bind_parameters"].float()),
+            output_origin_offset=pose["output_origin_offset"].float())
+        dense_error=float((y.double()-t["reference_xyz"]).norm(dim=-1).max())
+    _need(np.isfinite(dense_error) and dense_error<=2e-5,"MODEL_DENSE_REFERENCE_REPLAY")
     return dict(witness=witness,skin=w,reference=t,graph=g,
+        max_model_dense_reference_error=dense_error,
         sample_mask=torch.from_numpy(mask.copy()),binder_sha256=record.candidate_sha256,
         source_candidate_sha256=record.source_candidate_sha256,teacher_admission=False)

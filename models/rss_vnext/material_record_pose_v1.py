@@ -82,6 +82,60 @@ def native_trs_replay_candidate_v1(x:Tensor,w:Tensor,*,parents,translation,rotat
     return y+output_origin_offset.to(y.dtype)
 
 
+def native_reference_trs_terms_v1(bind, predicted, *, parents, skin, reference_xyz,
+        reference_joints, target, area):
+    """Differentiable native reference pose closure on the current indexed ABI.
+
+    The source target is used only by the loss. Predicted world matrices,
+    affine inverse bind, skin and chart offset are the sole replay inputs.
+    Caller is responsible for independently qualified target and action order.
+    This function does not grant teacher admission.
+    """
+    from .material_bind_relation_v1 import NativeMaterialBindRelationV1,basis6d_v1
+    from .native_local_trs_pose_v1 import native_local_trs_worlds_v1
+    fields={"translation","rotation6d","logscale","output_origin_offset"}
+    if (not isinstance(bind,NativeMaterialBindRelationV1) or
+            type(predicted) is not dict or set(predicted)!=fields or
+            type(target) is not dict or set(target)!=fields|{"reference_xyz"}):
+        raise ValueError("MATERIAL_NATIVE_REFERENCE_TARGET_FIELDS")
+    j=len(bind.parameters);_parents(parents,j)
+    shapes=dict(translation=(j,3),rotation6d=(j,6),logscale=(j,3),output_origin_offset=(3,))
+    x=bind.xyz
+    if (x.ndim!=2 or x.shape[-1]!=3 or reference_xyz.shape!=x.shape or
+            target["reference_xyz"].shape!=x.shape or reference_joints.shape!=(j,3) or
+            area.shape!=(len(x),) or not len(x) or skin.shape!=(len(x),j) or
+            any(predicted[k].shape!=v or target[k].shape!=v for k,v in shapes.items()) or
+            any(t.device!=x.device or not t.is_floating_point() or not bool(torch.isfinite(t).all())
+                for t in (*predicted.values(),*target.values(),reference_xyz,reference_joints,area)) or
+            bool((area<0).any()) or not bool(area.sum()>0)):
+        raise ValueError("MATERIAL_NATIVE_REFERENCE_TARGET_DOMAIN")
+    with torch.autocast(device_type=x.device.type,enabled=False):
+        p={k:v for k,v in predicted.items() if k!="output_origin_offset"}
+        q={k:target[k].detach().to(p[k]) for k in p}
+        # Validate the target TRS domain, never project an invalid source to rigid.
+        native_local_trs_worlds_v1(parents,**q)
+        world=native_local_trs_worlds_v1(parents,**p)
+        matrices=world@bind.inverse_bind().to(world)
+        offset=predicted["output_origin_offset"].to(world)
+        replay=bind_to_canonical_v1(x,skin,matrices)+offset.to(x)
+        joints=world[:,:3,3]+offset
+        a=area.to(replay);a=a/a.sum()
+        def surface_loss(y):
+            return (a*(replay-y.to(replay)).square().sum(-1)).sum()
+        terms=dict(
+            reference_local_translation=F.mse_loss(p["translation"],q["translation"]),
+            reference_local_rotation=F.mse_loss(basis6d_v1(p["rotation6d"]),basis6d_v1(q["rotation6d"])),
+            reference_local_logscale=F.mse_loss(p["logscale"],q["logscale"]),
+            reference_origin=F.mse_loss(offset,target["output_origin_offset"].detach().to(offset)),
+            reference_joint_cycle=F.mse_loss(joints,reference_joints.to(joints)),
+            reference_cycle=surface_loss(reference_xyz),
+            reference_source_replay=surface_loss(target["reference_xyz"].detach()))
+        if any(not bool(torch.isfinite(v)) for v in terms.values()):
+            raise ValueError("MATERIAL_NATIVE_REFERENCE_NUMERIC_HOLD")
+    return dict(terms=terms,xyz=replay,matrices=matrices,joint_xyz=joints,
+                output_origin_offset=offset)
+
+
 def canonical_to_bind_v1(a:Tensor,w:Tensor,m:Tensor,*,min_singular_value:float,chunk:int=2048)->Tensor:
     """Inverse of the *blended affine*, not a blend of joint inverses."""
     _skin_domain(a,w,m)

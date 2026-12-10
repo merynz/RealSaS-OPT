@@ -21,31 +21,77 @@ class MaterialBindRelationV1:
     joint_basis: Tensor
 
 
+@dataclass(frozen=True)
+class NativeMaterialBindRelationV1:
+    """One bind relation in native action order, including static affine chart.
+
+    The 15-vector represents B, not B^-1. Neither its shear nor its scale
+    is an animated control. The origin offset belongs to pose execution.
+    """
+    xyz: Tensor
+    parameters: Tensor
+
+    def inverse_bind(self) -> Tensor:
+        from .native_bind_parameter_v1 import inverse_bind_from_parameters_v1
+        with torch.autocast(device_type=self.parameters.device.type, enabled=False):
+            return inverse_bind_from_parameters_v1(self.parameters)
+
+
 class MaterialBindRelationHeadV1(nn.Module):
     """Learn same-address bind relation; no source tensor enters decode."""
     def __init__(self,width):
         super().__init__()
         self.surface_input=nn.Linear(3,width,bias=False)
-        self.joint_input=nn.Linear(9,width,bias=False)
+        self.joint_input=nn.Linear(15,width,bias=False)
         self.surface=nn.Linear(width,3)
-        self.joint=nn.Linear(width,9)
+        self.joint=nn.Linear(width,15)
         with torch.no_grad():
             self.surface.weight.mul_(.01)
             self.surface.bias.zero_()
             self.joint.weight.mul_(.01)
-            self.joint.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.]))
+            self.joint.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,0.,0.,0.,0.]))
 
     def encode_context(self, reference_xyz, reference_joints, bind_xyz, bind_joints, bind_basis):
         delta=bind_xyz-reference_xyz
         j=torch.cat((bind_joints-reference_joints,bind_basis[:,:,0],bind_basis[:,:,1]),-1)
+        # Rigid is the zero log-scale / zero shear subdomain of the same codec.
+        j=F.pad(j,(0,6))
         return self.surface_input(delta.to(self.surface_input.weight)),self.joint_input(j.to(self.joint_input.weight))
 
-    def forward(self, out, reference_joints):
-        if reference_joints.shape!=(out.articulation_h.shape[1],3):
+    def encode_native_context(self, reference_xyz, reference_joints, bind_xyz, bind_parameters):
+        """Encoder-side supervision only, in the exact same material/action order."""
+        if (reference_xyz.ndim!=2 or reference_xyz.shape[-1]!=3 or
+                bind_xyz.shape!=reference_xyz.shape or reference_joints.ndim!=2 or
+                reference_joints.shape[-1]!=3 or bind_parameters.shape!=(len(reference_joints),15) or
+                any(t.device!=reference_xyz.device or not t.is_floating_point() or
+                    not bool(torch.isfinite(t).all()) for t in
+                    (reference_xyz,reference_joints,bind_xyz,bind_parameters))):
+            raise ValueError("MATERIAL_NATIVE_BIND_CONTEXT_DOMAIN")
+        j=torch.cat((bind_parameters[:,:3]-reference_joints,bind_parameters[:,3:]),-1)
+        return (self.surface_input((bind_xyz-reference_xyz).to(self.surface_input.weight)),
+                self.joint_input(j.to(self.joint_input.weight)))
+
+    def _decode(self, out, reference_joints):
+        if (out.articulation_h.ndim!=3 or out.articulation_h.shape[0]!=1 or
+                reference_joints.shape!=(out.articulation_h.shape[1],3)):
             raise ValueError("MATERIAL_BIND_RELATION_JOINT_ADDRESS")
         j=self.joint(out.articulation_h[0]).float()
         b=out.xyz[0].float()+self.surface(out.surface_h[0]).float()
-        return MaterialBindRelationV1(b,reference_joints.float()+j[:,:3],basis6d_v1(j[:,3:]))
+        return b,torch.cat((reference_joints.float()+j[:,:3],j[:,3:]),-1)
+
+    def decode_native(self, out, reference_joints):
+        """Source-free affine prediction from the existing coupled latent.
+
+        Explicit until the native TRS teacher, reference pose and runtime
+        receipts are wired. No fallback from a failed affine realization.
+        """
+        b,p=self._decode(out,reference_joints)
+        return NativeMaterialBindRelationV1(b,p)
+
+    def forward(self, out, reference_joints):
+        """Legacy rigid contract, retained for existing qualified V65 consumers."""
+        b,p=self._decode(out,reference_joints)
+        return MaterialBindRelationV1(b,p[:,:3],basis6d_v1(p[:,3:9]))
 
 
 def reference_skin_from_bind_relation_v1(bind, reference_joints, reference_basis):

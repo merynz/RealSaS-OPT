@@ -260,7 +260,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
         max_vertices=262144,max_faces=524288,bind_world_review=None,
         actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False,
-        rigid_palette_review=None,dynamic_rigid_node_candidate=False):
+        rigid_palette_review=None,dynamic_rigid_node_candidate=False,material_workflow_candidate=False):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -277,7 +277,14 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
           and type(max_vertices) is int and 3<=max_vertices<=262144
           and type(max_faces) is int and 1<=max_faces<=524288,"IDENTITY_OR_BUDGET")
     with pinned_native_gltf_snapshot_v8(source,source_sha256=source_sha256,dependencies=dependencies,max_bytes=max_bytes) as (p,d):
-        _need(not d.get("extensionsRequired"),"REQUIRED_EXTENSION_HOLD")
+        _need(type(material_workflow_candidate) is bool,"MATERIAL_WORKFLOW_PROFILE_DOMAIN")
+        material_review=None
+        if d.get("extensionsRequired") and material_workflow_candidate:
+            _need(not normalize_reference_gauge,"MATERIAL_WORKFLOW_CANDIDATE_ONLY")
+            from .native_material_workflow_candidate_v1 import validate_required_material_candidate_v1
+            material_review=validate_required_material_candidate_v1(d)
+        else:
+            _need(not d.get("extensionsRequired"),"REQUIRED_EXTENSION_HOLD")
         _need(type(scene_index) is int and 0<=scene_index<len(d.get("scenes",())),"SCENE_INDEX")
         g=SourceGLTF(p);nodes=d["nodes"];n=len(nodes)
         _need(0<n<=16384 and all(type(c) is int and 0<=c<n for c in g.parents),"SCENE_NODE_DOMAIN")
@@ -425,6 +432,8 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 node_ids=list(bind_world_review["node_ids"]),
                 bind_world_sha256=array_digest_v1(np.asarray(bind_world_review["bind_world"],dtype=np.float64)),
                 policy="B_J_I_SJ_EQUALS_C_S_ALL_JOINTS")
+        if material_review is not None:
+            ident["material_workflow_candidate"]=material_review
         if dynamic_plan is not None:
             ident["skin_input_gauge"]="NATIVE_OBJECT_ACTION_CHART_DIAGNOSTIC_V1"
             ident["dynamic_rigid_node_chart_candidate"]=dict(
@@ -492,6 +501,7 @@ def _prepare_native_source_payload_v8(candidate,*,axis_nodes,
         and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate["teacher_admission"] is False,"CANDIDATE_DRIFT")
     _need("dynamic_rigid_node_chart_candidate" not in ident,"DYNAMIC_RIGID_NODE_TEACHER_HOLD")
+    _need("material_workflow_candidate" not in ident,"MATERIAL_WORKFLOW_TEACHER_HOLD")
     n=len(a["bind_vertices"]);m=len(a["faces"]);pal=a["palette_node_ids"].tolist();j=len(pal)
     axis_nodes=list(axis_nodes)
     _need(len(axis_nodes)==j and set(axis_nodes)==set(pal)

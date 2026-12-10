@@ -94,6 +94,55 @@ class MaterialBindRelationHeadV1(nn.Module):
         return MaterialBindRelationV1(b,p[:,:3],basis6d_v1(p[:,3:9]))
 
 
+def native_bind_relation_terms_v1(bind, *, bind_xyz, bind_parameters, area):
+    """Static same-address loss, independent of the animated pose controls.
+
+    Targets are supervision only. The caller must bind the actual native
+    teacher receipt and verify action/vertex order before invoking this loss.
+    Measure rotation in SO(3), not the arbitrary lengths of the 6D vectors.
+    """
+    if not isinstance(bind,NativeMaterialBindRelationV1):
+        raise ValueError("MATERIAL_NATIVE_BIND_LOSS_DOMAIN")
+    p=bind.parameters
+    if (
+            bind_xyz.shape!=bind.xyz.shape or bind_parameters.shape!=p.shape or
+            area.shape!=(len(bind.xyz),) or not len(area) or not len(p) or
+            any(t.device!=p.device or not t.is_floating_point() or not bool(torch.isfinite(t).all())
+                for t in (bind.xyz, p, bind_xyz, bind_parameters, area)) or
+            bool((area<0).any()) or not bool(area.sum()>0)):
+        raise ValueError("MATERIAL_NATIVE_BIND_LOSS_DOMAIN")
+    from .native_bind_parameter_v1 import realize_bind_matrix_v1
+    # Validate both chart domains, without projecting invalid targets to rigid.
+    with torch.autocast(device_type=p.device.type,enabled=False):
+        q=bind_parameters.to(p.dtype)
+        realize_bind_matrix_v1(p)
+        realize_bind_matrix_v1(q)
+        a=area.to(bind.xyz.dtype);a=a/a.sum()
+        return dict(
+            bind_position=(a*(bind.xyz-bind_xyz.to(bind.xyz.dtype)).square().sum(-1)).sum(),
+            bind_joint_position=F.mse_loss(p[:,:3],q[:,:3]),
+            bind_joint_basis=F.mse_loss(basis6d_v1(p[:,3:9]),basis6d_v1(q[:,3:9])),
+            bind_logscale=F.mse_loss(p[:,9:12],q[:,9:12]),
+            bind_shear=F.mse_loss(p[:,12:15],q[:,12:15]))
+
+
+def lift_rigid_bind_head_state_v1(state):
+    """Explicit local-state migration, NOT a stationary checkpoint receipt.
+
+    Preserve every old parameter, initialize affine residuals to zero. The
+    caller must requalify optimizer ownership and all parent-state receipts.
+    Never invoke implicitly while loading a sealed V65 checkpoint.
+    """
+    expected={"surface_input.weight","joint_input.weight","surface.weight","surface.bias","joint.weight","joint.bias"}
+    if set(state)!=expected:
+        raise ValueError("MATERIAL_BIND_MIGRATION_KEYS")
+    w=state["joint.weight"];e=state["joint_input.weight"];b=state["joint.bias"]
+    if w.ndim!=2 or w.shape[0]!=9 or e.shape!=(w.shape[1],9) or b.shape!=(9,):
+        raise ValueError("MATERIAL_BIND_MIGRATION_SHAPE")
+    return {**state,"joint.weight":F.pad(w,(0,0,0,6)),
+            "joint.bias":F.pad(b,(0,6)),"joint_input.weight":F.pad(e,(0,6))}
+
+
 def reference_skin_from_bind_relation_v1(bind, reference_joints, reference_basis):
     """G_ref G_bind^-1 for proper rigid frames; native loss may use predicted
     continuous rotations. No reference action is copied from source here."""

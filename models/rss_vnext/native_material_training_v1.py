@@ -88,7 +88,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
     if weights is None:
-        weights=NativeMaterialWeightsV1()
+        weights=NativeTRSDiagnosticWeightsV1()
+    if type(weights) is not NativeTRSDiagnosticWeightsV1:
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_WEIGHTS")
     weights.validate()
     w=payload["witness"];gt=payload["skin"]
     targets=record.reference_targets(device=w.vertices.device)
@@ -693,14 +695,6 @@ class NativeMaterialWeightsV1:
     bind_joint_position:float=5.
     bind_joint_basis:float=1.
     reference_cycle:float=10.
-    bind_logscale:float=1.
-    bind_shear:float=1.
-    reference_local_translation:float=5.
-    reference_local_rotation:float=1.
-    reference_local_logscale:float=1.
-    reference_origin:float=5.
-    reference_joint_cycle:float=5.
-    reference_source_replay:float=10.
     slr_role:float=1.
     slr_instance:float=1.
     slr_subset:float=1.
@@ -714,6 +708,19 @@ class NativeMaterialWeightsV1:
         if any(type(v) not in (float,int) or not math.isfinite(v) or v<=0
                for v in vars(self).values()):
             raise ValueError("MATERIAL_OBJECTIVE_WEIGHTS")
+
+
+@dataclass(frozen=True)
+class NativeTRSDiagnosticWeightsV1(NativeMaterialWeightsV1):
+    """Uncalibrated candidate terms; not the production V8 weight catalog."""
+    bind_logscale:float=1.
+    bind_shear:float=1.
+    reference_local_translation:float=5.
+    reference_local_rotation:float=1.
+    reference_local_logscale:float=1.
+    reference_origin:float=5.
+    reference_joint_cycle:float=5.
+    reference_source_replay:float=10.
 
 
 def _material_native_common_rest_v1(out,witness):

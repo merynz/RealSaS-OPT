@@ -123,3 +123,43 @@ Remaining connection points (not completed by this slice):
 The rigid local-offset gate must not be relaxed to accept an affine actor;
 the native replacement must check the actual TRS relation. No admission
 until these owners are integrated and independently tested.
+
+
+## Native AXIS reference readout / differentiable mechanics component
+
+The existing AXIS JOINT causal feature at position event_index-1 feeds
+the new native local reference readout (translation 3, rotation6d 6, log
+positive scale 3). The existing FRAME event is an anatomical world-frame
+descriptor, NOT the local native mechanical rotation. Do not overwrite its
+meaning with the local TRS chart or use a polar projection of world shear
+as mechanically exact local rotation. Native local scale is not static
+bind chart shear. The pooled causal joint features predict one actor-level
+output-origin offset, applied after the indexed LBS. Joint world positions
+plus this offset must close against the separately predicted reference pivots.
+The offset is a candidate gauge parameter, not an anatomical control or
+a new vertex identity. Its identifiability and encoder conditioning must
+be tested before stationary learning.
+
+Unified config exposes material_native_local_trs_readout, disabled by
+default, with an explicit serialized AXIS capability. The existing
+native_material_training owner now exposes the reference mechanics
+component using actual bind and AXIS heads and supplied predicted indexed
+skin. Losses: static affine bind, local TRS, chart offset, reference joint
+closure, predicted reference surface cycle and independent reference
+surface error. Targets are detached at the model component loss boundary;
+replay uses only predicted quantities. No source target matrix in decode.
+This is not the admitted native trainer or a second model architecture.
+Old rigid teacher admission and generated runtime explicitly HOLD if the
+new capability is requested; no silent fall back to rigid.
+A causal AXIS -> affine bind -> indexed LBS unit court checks backward,
+target perturbation/no-source-leakage and wrong parent order rejection.
+It uses synthetic data and predicted skin logits, not a full MIRA codec
+or the 15 actual teacher records. CI must establish execution.
+
+Open next: native reference target admission and shared encoder context
+(including local TRS and actor-chart gauge); native canonical geometry
+and AXIS structural/semantic frame separation; full native objective,
+actual MIRA FSQ and sampled authored-pose replay, stationary state and
+gradient ownership, generated/observation/edit runtime/Compiler
+schema. Preserve all source address identity and keep old rigid checks
+until their replacement is validated. Training admission remains FALSE.

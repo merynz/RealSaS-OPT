@@ -551,3 +551,32 @@ def test_dynamic_native_object_action_candidate_replays_and_cannot_enter_teacher
         _prepare_native_source_payload_v8(c,axis_nodes=[],carrier_layer_ids=None,
             carrier_component_ids=None,carrier_layer_namespace_sha256=None,
             sample_face_ids=None,sample_barycentric=None,sample_mask=None)
+
+
+def test_required_spec_gloss_raw_geometry_is_explicit_and_not_base_color_teacher(tmp_path):
+    from tools.truth_foundry.native_source_scene_v8 import _prepare_native_source_payload_v8
+    p,d,x,kw=fixture(tmp_path)
+    ext="KHR_materials_pbrSpecularGlossiness"
+    d["extensionsUsed"]=[ext];d["extensionsRequired"]=[ext]
+    d["materials"]=[{"pbrMetallicRoughness":{"baseColorFactor":[1.,0.,0.,1.]},
+                     "extensions":{ext:{"diffuseFactor":[.2,.4,.6,.8],
+                         "specularFactor":[.3,.2,.1],"glossinessFactor":.7}}}]
+    d["meshes"][0]["primitives"][0]["material"]=0
+    p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="REQUIRED_EXTENSION_HOLD"):
+        read_native_source_scene_v8(p,**kw)
+    c=read_native_source_scene_v8(p,**kw,material_workflow_candidate=True)
+    m=c["identity"]["material_workflow_candidate"]["material_parameters"][0]
+    assert m["parameter"]=="DIFFUSE_RGBA" and m["factor"]==[.2,.4,.6,.8]
+    assert m["specular_factor"]==[.3,.2,.1] and m["glossiness_factor"]==.7
+    np.testing.assert_array_equal(c["arrays"]["bind_vertices"],x)
+    np.testing.assert_array_equal(c["arrays"]["faces"],[[0,1,2]])
+    assert not c["teacher_admission"] and not m["full_shader_qualified"]
+    with pytest.raises(ValueError,match="MATERIAL_WORKFLOW_TEACHER_HOLD"):
+        _prepare_native_source_payload_v8(c,axis_nodes=[],carrier_layer_ids=None,
+            carrier_component_ids=None,carrier_layer_namespace_sha256=None,
+            sample_face_ids=None,sample_barycentric=None,sample_mask=None)
+    d["nodes"][2]["extensions"]={ext:{}}
+    p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="NON_MATERIAL_EXTENSION_HOLD"):
+        read_native_source_scene_v8(p,**kw,material_workflow_candidate=True)

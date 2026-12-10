@@ -95,6 +95,7 @@ def normalize_native_reference_gauge_v8(raw_candidate, *, rigid_palette_review=N
     a,i=_valid(raw_candidate)
     _need("reference_coordinate_gauge" not in i,"ALREADY_NORMALIZED")
     _need("dynamic_rigid_node_chart_candidate" not in i,"DYNAMIC_RIGID_NODE_CANDIDATE_HOLD")
+    _need("material_workflow_candidate" not in i,"MATERIAL_WORKFLOW_CANDIDATE_HOLD")
     original=a; domain=None; scope=None
     if rigid_palette_review is not None:
         a,domain,scope=_review_rigid_palette_v8(a,rigid_palette_review)

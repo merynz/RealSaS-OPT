@@ -63,6 +63,25 @@ def bind_to_canonical_v1(x:Tensor,w:Tensor,m:Tensor)->Tensor:
         return posed_lbs_from_joint_matrices(x.to(dtype)[None],w.to(dtype)[None],m.to(dtype)[None,None])[0,0]
 
 
+def native_trs_replay_candidate_v1(x:Tensor,w:Tensor,*,parents,translation,rotation6d,logscale,
+        inverse_bind,output_origin_offset):
+    """Explicit native-local execution candidate through the existing indexed LBS.
+
+    The provided parameters may be predicted or source-measured. This function
+    neither grants teacher authority nor claims the current head predicts them.
+    The fixed chart-origin translation is applied AFTER blending; source weight
+    sums are not silently renormalized. Existing rigid paths remain unchanged.
+    """
+    from .native_local_trs_pose_v1 import native_local_trs_skin_matrices_v1
+    if (not isinstance(output_origin_offset,Tensor) or output_origin_offset.shape!=(3,)
+            or output_origin_offset.device!=x.device or not output_origin_offset.is_floating_point()
+            or not bool(torch.isfinite(output_origin_offset).all())):
+        raise ValueError("MATERIAL_NATIVE_TRS_ORIGIN_HOLD")
+    m=native_local_trs_skin_matrices_v1(parents,translation,rotation6d,logscale,inverse_bind)
+    y=bind_to_canonical_v1(x,w,m)
+    return y+output_origin_offset.to(y.dtype)
+
+
 def canonical_to_bind_v1(a:Tensor,w:Tensor,m:Tensor,*,min_singular_value:float,chunk:int=2048)->Tensor:
     """Inverse of the *blended affine*, not a blend of joint inverses."""
     _skin_domain(a,w,m)

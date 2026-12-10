@@ -165,7 +165,7 @@ def normalize_native_reference_gauge_v8(raw_candidate, *, rigid_palette_review=N
         default_pose_independently_replayed=False,teacher_admission=False)
 
 
-def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids):
+def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids, basis_policy="BIND_POLAR"):
     """Source-addressed diagnostic only; never extends the accepted gauge ABI.
 
     States are full node worlds in the current candidate input gauge, ordered
@@ -186,7 +186,13 @@ def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids):
     _need(pal.ndim==1 and pal.dtype.kind in "iu" and len(pal)>0
           and np.all(pal>=0) and np.all(pal<w.shape[1])
           and len(np.unique(pal))==len(pal),"BIND_FRAME_PALETTE_DOMAIN")
-    measured=measure_constant_bind_frame_transport_v8(a["inverse_bind"],w[:,pal])
+    if basis_policy=="BIND_POLAR":
+        measured=measure_constant_bind_frame_transport_v8(a["inverse_bind"],w[:,pal])
+    elif basis_policy=="SAMPLED_BALANCED":
+        from .native_balanced_frame_basis_v1 import measure_balanced_frame_basis_v1
+        measured=measure_balanced_frame_basis_v1(a["inverse_bind"],w[:,pal])
+    else:
+        raise ValueError("FACTORY_BIND_FRAME_BASIS_POLICY_HOLD")
     ident=dict(schema="BUSTED.NativeBindFrameTransportDiagnostic.v8",
         source_candidate_sha256=raw_candidate["candidate_sha256"],
         source_asset_sha256=i["source_asset_sha256"],state_ids=list(state_ids),

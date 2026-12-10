@@ -1595,6 +1595,8 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     dependent semantic, surface and articulation conditioning on each call.
     This function only proposes mechanics; no seam/physical/product admission.
     """
+    if getattr(model.cfg,"material_native_local_trs_readout",False):
+        raise ValueError("MATERIAL_NATIVE_TRS_GENERATED_RUNTIME_PENDING")
     if model.training or model.axis.training or model.mira.training:
         raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
     if (not isinstance(executable_constraint_operators,(list,tuple))

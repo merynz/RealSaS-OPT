@@ -23,3 +23,16 @@ def test_graph_hold():
 
 def test_source_free_batched_forest():
     p=(-1,-1,1);r=torch.tensor([1.,0,0,0,1,0]).repeat(2,3,1);t=torch.randn(2,3,3);s=torch.zeros_like(t);w=fk(p,t,r,s);v=factor(w,p);torch.testing.assert_close(fk(p,**v),w.double());assert w.shape==(2,3,4,4)
+
+
+def test_material_owner_applies_origin_after_blending():
+    from models.rss_vnext.material_record_pose_v1 import native_trs_replay_candidate_v1
+    d=torch.float64;x=torch.tensor([[1.,2.,3.],[0.,1.,0.]],dtype=d)
+    # Small source quantization residual is intentionally not renormalized.
+    w=torch.tensor([[.99999],[1.00001]],dtype=d)
+    t=torch.tensor([[2.,0.,0.]],dtype=d)
+    r=torch.tensor([[1.,0,0,0,1,0]],dtype=d)
+    s=torch.zeros_like(t);ib=torch.eye(4,dtype=d)[None];o=torch.tensor([5.,-2.,1.],dtype=d)
+    y=native_trs_replay_candidate_v1(x,w,parents=(-1,),translation=t,rotation6d=r,
+        logscale=s,inverse_bind=ib,output_origin_offset=o)
+    torch.testing.assert_close(y,(x+t)*w+o,atol=1e-12,rtol=1e-12)

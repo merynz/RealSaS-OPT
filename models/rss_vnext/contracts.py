@@ -82,6 +82,7 @@ class RSSvNextConfig:
     material_edit_context_layers: int = 0
     material_structure_modes: int = 0
     material_slr_policy: str = "E2_DIRECT_SUPERVISION"
+    material_native_local_trs_readout: bool = False
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
     # tokens plus grammar sections require at least 2978 event slots. 2048
@@ -283,6 +284,10 @@ class RSSvNextConfig:
             or self.iris.local_feature_dim%self.control_heads):
             raise ValueError("RSS_VNEXT_MATERIAL_DOMAIN_CONFIG")
         self.material_record_policy_v1()
+        if (type(self.material_native_local_trs_readout) is not bool or
+                (self.material_native_local_trs_readout and
+                 self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+            raise ValueError("RSS_VNEXT_NATIVE_LOCAL_TRS_POLICY")
         flow_dims=(self.material_flow_hidden_dim,self.material_flow_layers,
                    self.material_flow_heads,self.material_cell_mixture_components)
         if (type(self.material_native_only_graph) is not bool
@@ -382,6 +387,7 @@ class RSSvNextConfig:
             articulation_input_dim=self.iris.local_feature_dim,
             skin_payload_only=True,
             material_joint_readout=True,
+            native_local_trs_readout=self.material_native_local_trs_readout,
             allow_deform_forest=self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,

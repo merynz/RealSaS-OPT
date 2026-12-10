@@ -209,3 +209,53 @@ Unit cases added to the existing F00/encoder tests; real full model execution
 and fresh CI are pending. Next: complete the carrier/semantic/frame review
 and wire the new record into the existing admitted geometry/AXIS/material
 objective, with MIRA FSQ and authored motion losses. No admission granted.
+
+
+## Core codec objective and authored reference-relative TRS slice
+
+The existing material record reconstruction (including the original pointer
+topology objective) is shared by the rigid and TRS diagnostic paths through
+one internal helper. native_material_trs_diagnostic_objective_v1 runs the
+actual coupled encoder/decoder, causal AXIS structural objective and the
+existing MIRA source-FSQ hard STE fit, indexed skin/influence losses, affine
+bind and local reference TRS losses. It consumes the pinned F00/chart payload
+and exact diagnostic review fields (witness/skin/sequence/adapter/state IDs).
+Those fields are consistency pins, NOT independent review authority.
+This diagnostic uses a structural-only AXIS sequence with externally supplied
+semantic frame values and no role/control/DOF claims. It intentionally cannot
+train SLR/appearance/controls or grant production permission yet.
+Native stage must be configured, FLOW frozen; old trainer admission remains
+closed when the native TRS capability is selected.
+
+Authored pose loss uses explicit local intervention commands:
+T_pred(t) = T_pred(0) + (T_src(t)-T_src(0));
+R_pred(t) = R_pred(0) [R_src(0)^T R_src(t)];
+log S_pred(t) = log S_pred(0) + (log S_src(t)-log S_src(0)).
+These are commands in the fixed native chart, NOT cross-actor retargeting or
+a learned motion generator. Execution uses predicted reference TRS, predicted
+affine inverse bind, predicted indexed skin, and predicted output-origin offset
+once after LBS. Source inverse bind and source posed world matrices never enter
+this replay. Source commands/observed target are detached. LBS at native triangle
+corners precedes barycentric interpolation. No rigid chain intervention fallback.
+The new loss is not a replacement proof of procedural edit/chain behavior.
+
+Independent local NumPy algebra check on the actual Knight TRS NPZ:
+all 17 authored states recovered from source reference with the relative
+commands, max rotation component residual 5.55e-16, translation 1.23e-32,
+log-scale 2.47e-32, max surface point replay error 1.16e-15. This is an oracle
+algebra check using source parameters, not learned replay or execution of the
+new repo objective. Exact fit/holdout state IDs must partition all non-default
+states; no overlap; at most eight states transferred each objective step.
+Holdout execution/report is pending (a split alone is not generalization).
+Initial new loss weights are explicit provisional values, not calibrated.
+
+Added full unified synthetic F00 -> actual material codec/AXIS/MIRA -> authored
+loss backward test, including wrong state split and gradients to real owners.
+Latest CI and local full repository execution not verified. No real actor
+model training, no stationary/FSQ receipt, no optimizer run, no admission.
+Next: resolve independent anatomical/semantic FRAME and full carrier review,
+execute actual diagnostic objective on real actor records, inspect per-owner
+gradients and held-out state replay, then bind reviewed native teacher authority
+into existing production trainer. Preserve optional channels; don't turn the
+structural-only test into the final factory contract. Compiler runtime remains
+HOLD for native TRS capability.

@@ -607,3 +607,31 @@ def test_native_trs_candidate_binds_real_raw_owner_without_registry_admission(tm
     bad=bind_native_trs_supervision_candidate_v1(c,**dict(args,independent_xyz=wrong))
     assert not bad["identity"]["sampled_replay_within_existing_reference_tolerance"]
     assert not bad["teacher_admission"]
+
+    # The serialized record is loss-side data only; its externally pinned
+    # digest and raw F00 addresses must agree before encoding.
+    import torch
+    from tools.truth_foundry.native_trs_record_v1 import (
+        read_native_trs_record_v1,prepare_native_trs_encoder_payload_v1)
+    rec=read_native_trs_record_v1(i,z,expected_candidate_sha256=r["candidate_sha256"])
+    target=rec.reference_targets()
+    assert target["parents"]==tuple(z["parents"].tolist())
+    np.testing.assert_array_equal(target["faces"].numpy(),a["faces"])
+    assert not target["teacher_admission"]
+    review=dict(carrier_layer_ids=np.zeros(len(z["faces"]),np.int64),
+        carrier_component_ids=np.zeros(len(z["faces"]),np.int64),
+        carrier_layer_namespace_sha256="a"*64,sample_face_ids=np.array([0],np.int64),
+        sample_barycentric=np.array([[.25,.25,.5]],np.float32),sample_mask=np.array([True]))
+    payload=prepare_native_trs_encoder_payload_v1(c,rec,**review)
+    assert not payload["teacher_admission"]
+    assert torch.equal(payload["witness"].vertices,target["bind_xyz"].float())
+    assert torch.equal(payload["skin"],target["skin"].float())
+    corrupt={**z,"weights":z["weights"].copy()}
+    corrupt["weights"][0]+=.1
+    with pytest.raises(ValueError,match="ARRAY_PIN"):
+        read_native_trs_record_v1(i,corrupt,expected_candidate_sha256=r["candidate_sha256"])
+    with pytest.raises(ValueError,match="IDENTITY"):
+        read_native_trs_record_v1(i,z,expected_candidate_sha256="0"*64)
+    with pytest.raises(ValueError,match="IDENTITY"):
+        read_native_trs_record_v1(bad["identity"],bad["arrays"],
+                                  expected_candidate_sha256=bad["candidate_sha256"])

@@ -66,3 +66,60 @@ reference/Stage A/B qualification; actual forward/backward, compiler and
 held-out replay; Asuka regression and actor-level admission; PR review/merge;
 then V66 multi-actor representation court. Notebook execution is requested
 from the user when required, with pinned code and immutable source inputs.
+
+
+## Actual native TRS binder court — 2026-12-10 UTC
+
+Pinned execution: 07001baf0d855333b9242aa45a70092c8f93267c.
+Original eleven actor court:
+https://drive.google.com/drive/folders/1gkk0DKFtG8hMhF_hH989yZz26MZQBdvS
+Restored four:
+https://drive.google.com/drive/folders/1q1JbQZ3wiRgskNFKm0PSuvo_lWQssmvK
+
+All 15 executed actual F00 and native TRS candidate binder, 215980 vertices,
+306606 triangles, 1162 palette action addresses, 52 authored clips, 899
+sampled states including defaults; zero unsupported vertices.
+Max FP32 replay error 5.22e-6 (Hawley) vs unchanged 2e-5 threshold.
+Restored actors max FP32: Astronaut 2.926e-7, Hand Painted Knight 2.397e-7,
+Hitsugaya 3.350e-7, Inosuke 3.282e-7. Their ZIP identities were confirmed by
+byte hash against the previous pins; three in V5 humanoid acquired_sources,
+Knight SK391 in hand-picked native inbox. The four initial HOLDs were path
+resolution failures, not mechanics failures. No recursive Drive scan required.
+All 15 remain diagnostic: provisional frame, no production reference/rights
+qualification, no teacher admission, no continuous-time proof. Asuka regression
+is separate and pending. Geometry diagnostic images are not final textured
+renders or semantic attachment reviews.
+
+## Bind owner implementation slice
+
+Existing MaterialBindRelationHeadV1 is expanded from 9 to 15 chart channels
+within its original surface/articulation codec ownership. Input context and
+output projection share the same weights for the rigid and affine subdomains.
+Native output is B's translation, 6D rotation, log positive scale and static
+upper-triangular shear. B^-1 is realized by the already existing differentiable
+bind operator. No animated shear channel, no new mesh, no new skin format,
+no second TESSA/AXIS/MIRA architecture.
+
+Native static losses measure area-weighted same-address vertex displacement,
+bind translation, realized SO(3) basis, log-scale and shear. The new loss
+function is a component, not yet the admitted native objective. Existing rigid
+forward remains explicitly rigid while its old consumers are being migrated.
+A failed affine realization must never silently dispatch to rigid replay.
+Old checkpoint parameter shapes change; the explicit local-state lift
+preserves the nine old rows/columns and initializes six affine residuals to
+zero, but does not migrate optimizer state, frozen graph receipts or grant
+stationary authority. No automatic checkpoint migration.
+
+Remaining connection points (not completed by this slice):
+- canonical teacher admission/encode_native_context, exact projected action
+  graph and same-address ordering; bind target and reference local TRS teacher;
+- reference local translation/rotation/scale decode in existing AXIS owner,
+  chart origin offset and frame contract, no source input at generated decode;
+- native_material_training_v1 objective, chain/authored pose losses and MIRA
+  indexed replay; loss/gradient ownership and stationary metrics;
+- generated/reference/observation/edit replay and compiler archive/runtime
+  schema, including native affine bind and local TRS rather than rigid offsets;
+- Asuka regression and actual source-free forward/backward on the 15 actors.
+The rigid local-offset gate must not be relaxed to accept an affine actor;
+the native replacement must check the actual TRS relation. No admission
+until these owners are integrated and independently tested.

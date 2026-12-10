@@ -163,3 +163,49 @@ actual MIRA FSQ and sampled authored-pose replay, stationary state and
 gradient ownership, generated/observation/edit runtime/Compiler
 schema. Preserve all source address identity and keep old rigid checks
 until their replacement is validated. Training admission remains FALSE.
+
+
+## Native TRS record / encoder transport slice
+
+Real Hand Painted Knight legacy source comparison (SK391, 48bf215c0588fbe9a34b):
+restored4 binder 8001219a96a08c13375b94481fc43a8ac34fa1e89726caa84a749a5ae0409c9c;
+4390 native vertices, 5654 oriented triangles, 53 palette actions, 18 states.
+The legacy NATIVE_GEOMETRY triangles/native_face_ids match exactly.
+The legacy NATIVE_SKIN primitive raw source_position times binder input_scale
+equals the binder bind_vertices bit-for-bit. Raw decoded weights remapped by
+explicit source node IDs into binder order equal binder dense weights exactly;
+legacy normalized weights differ by up to 7.41234e-8. The legacy vertices_gltf
+are posed world coordinates, NOT raw bind chart input: simply scaling them
+produces a max component error 0.1880944. Applying the binder's world-to-reference
+similarity to those world vertices instead yields max point difference 6.31e-8.
+The old selected_face_ids contain 5316 of 5654 faces; no selection is allowed
+to silently replace full native topology.
+
+New tools/truth_foundry/native_trs_record_v1.py checks the externally pinned
+candidate identity, exact dtype/array hashes, native vertex/face IDs, CSR
+support and duplicate addresses, projected forest, unique state IDs and
+sampled replay. An explicit F00 join checks raw source hash, raw chart scale,
+all original addresses, native coefficients and exact palette permutation.
+The witness uses the current NativeFaceLayerSamplesV1 ABI; FP32 source
+coefficient casting is bounded without normalization. The reference model
+dense LBS operator is independently invoked before transport, with the existing
+2e-5 threshold and existing dense skin capacity limit. No legacy selected-face
+subset, no inferred semantic labels and no guessed source identity.
+All carrier labels, sample addresses and semantic/anatomical axes still require
+independent review. No evidence is promoted by a numeric PASS.
+
+The existing MaterialBindRelationHeadV1 joint input is now 30 channels:
+15 static affine bind chart values, 12 local reference TRS values and 3
+actor-chart origin values repeated across action rows. Same latent and
+output head; explicit legacy rigid zero-padding and local-state lift updated.
+Full native record encode routes to the original _encode_record_payload_v1,
+not a new codec. A separate diagnostic entry point explicitly accepts the
+pinned record and native witness, verifies vertex/face/skin/address equality
+and requires externally supplied semantic frames (never a projected world
+shear). Role and DOF labels are not produced by the binder.
+The old admission remains fail-closed; the diagnostic API is not a qualified
+trainer, stationary receipt, or production inference route.
+Unit cases added to the existing F00/encoder tests; real full model execution
+and fresh CI are pending. Next: complete the carrier/semantic/frame review
+and wire the new record into the existing admitted geometry/AXIS/material
+objective, with MIRA FSQ and authored motion losses. No admission granted.

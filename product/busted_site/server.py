@@ -29,7 +29,7 @@ from product.living_compile.server import LivingCompileApplication, make_handler
 
 _WORKSPACE_ID = re.compile(r"[A-Za-z0-9_-]{16,80}\Z")
 _PAGES = frozenset((
-    "/", "/index.html", "/studio.html", "/motion.html",
+    "/", "/index.html", "/compile.html", "/studio.html", "/motion.html",
     "/export.html", "/runtime-config.js", "/favicon.svg",
     "/busted-mark.svg", "/robots.txt",
 ))

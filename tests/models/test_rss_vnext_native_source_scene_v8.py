@@ -498,3 +498,56 @@ def test_native_reference_structural_source_bootstrap_uses_same_teacher_and_geom
         prepare_factory_structural_source_teacher_v8(**dict(kw,role_review=bad))
     with pytest.raises(ValueError,match="INDEPENDENT_DEFAULT_LBS_HOLD"):
         prepare_factory_structural_source_teacher_v8(**dict(kw,independent_default_xyz=x+.1))
+
+
+def test_dynamic_native_object_action_candidate_replays_and_cannot_enter_teacher(tmp_path):
+    from copy import deepcopy
+    from tools.truth_foundry.native_source_scene_v8 import _prepare_native_source_payload_v8
+    from tools.truth_foundry.native_source_gauge_v8 import normalize_native_reference_gauge_v8
+    p,d,x,kw=fixture(tmp_path)
+    rigid=deepcopy(d["meshes"][0])
+    rigid["primitives"][0]["attributes"]={k:v for k,v in rigid["primitives"][0]["attributes"].items()
+                                           if not k.startswith(("JOINTS_","WEIGHTS_"))}
+    d["meshes"].append(rigid)
+    d["nodes"][1]["children"]=[3]
+    d["nodes"].append(dict(mesh=1,translation=[3.,0.,0.]))
+    blob=(tmp_path/"data.bin").read_bytes()
+    def append(v,kind):
+        nonlocal blob
+        raw=np.asarray(v,dtype=np.float32).tobytes();offset=len(blob);blob+=raw
+        d["bufferViews"].append(dict(buffer=0,byteOffset=offset,byteLength=len(raw)))
+        d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,
+            componentType=5126,count=len(v),type=kind))
+        return len(d["accessors"])-1
+    keys=append([0.,1.],"SCALAR");values=append([[3.,0.,0.],[4.,2.,1.]],"VEC3")
+    d["animations"]=[dict(samplers=[dict(input=keys,output=values,interpolation="LINEAR")],
+                          channels=[dict(sampler=0,target=dict(node=3,path="translation"))])]
+    d["buffers"][0]["byteLength"]=len(blob);(tmp_path/"data.bin").write_bytes(blob)
+    p.write_text(json.dumps(d));kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),
+        dependencies={"data.bin":sha256(blob).hexdigest()})
+    with pytest.raises(ValueError,match="RIGID_HOST_LOCAL_ANIMATION"):
+        read_native_source_scene_v8(p,**kw)
+    c=read_native_source_scene_v8(p,**kw,dynamic_rigid_node_candidate=True);a=c["arrays"]
+    assert a["bind_vertices"].dtype==np.float64
+    assert a["palette_node_ids"].tolist()==[1,0,3]
+    np.testing.assert_array_equal(a["faces"],[[0,1,2],[3,4,5]])
+    assert not c["teacher_admission"]
+    rec=c["identity"]["primitive_records"][1]
+    # mesh nodes are sorted [2,3]; new object row is not a fabricated source joint.
+    assert rec["rigid_action_node"]==3 and rec["rigid_host_node"]==1
+    world=np.eye(4)[None].repeat(4,axis=0);world[1,2,3]=2.;world[3,:3,3]=[3.,0.,2.]
+    expected=np.concatenate([x+[0.,0.,.75],x+[3.,0.,2.]])
+    b=bind_native_source_scene_v8(c,independent_default_world=world,
+        independent_default_xyz=expected,independent_evaluator_sha256="c"*64)
+    assert b["default_lbs_max_l2"]<1e-12
+    # Independent later object motion must not be silently attached to its bone.
+    world[3,:3,3]=[4.,2.,3.]
+    m=world[a["palette_node_ids"]]@a["inverse_bind"]
+    got=a["bind_vertices"][3:]@m[2,:3,:3].T+m[2,:3,3]
+    np.testing.assert_allclose(got,x+[4.,2.,3.],atol=1e-12)
+    with pytest.raises(ValueError,match="DYNAMIC_RIGID_NODE_CANDIDATE_HOLD"):
+        normalize_native_reference_gauge_v8(c)
+    with pytest.raises(ValueError,match="DYNAMIC_RIGID_NODE_TEACHER_HOLD"):
+        _prepare_native_source_payload_v8(c,axis_nodes=[],carrier_layer_ids=None,
+            carrier_component_ids=None,carrier_layer_namespace_sha256=None,
+            sample_face_ids=None,sample_barycentric=None,sample_mask=None)

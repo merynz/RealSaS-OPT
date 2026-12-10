@@ -259,3 +259,39 @@ gradients and held-out state replay, then bind reviewed native teacher authority
 into existing production trainer. Preserve optional channels; don't turn the
 structural-only test into the final factory contract. Compiler runtime remains
 HOLD for native TRS capability.
+
+
+## Real core execution diagnostic — 2026-12-10 UTC
+
+Run: https://drive.google.com/drive/folders/1r6kqCpV0MqKGVvj_VV1gzNpdz1uvXc1C
+Commit 0134d02f39a9c0c021636b205473f745a43c1d89, GPU. Targeted pytest 15 passed.
+11/15 exact F00 rejoin and model dense LBS; 167896 vertices, 239216 faces,
+839 actions, 12213 records. Max dense reference L2 3.39494e-7 (SK363),
+unchanged 2e-5 threshold. SK186, SK240, SK332, U1027 HOLD at
+F00_REPLAY_IDENTITY_DRIFT after archive and dependency checks; earlier binder
+PASS remains historical evidence. F00 Python blob identical at the original
+and new commits; actual differing identity field/array hash not captured.
+Do not repin, relax or discard the four actors. Investigate field-level
+identity determinism and preserve/rebind complete source evidence.
+
+Physical axis normalization diagnostic: 787/839 orthogonal rows in 11 actors.
+Hatssut 153/154, Baron 26/75, Astronaut 33/35. No semantic/anatomical
+qualification, no substitution of polar-projected world frames.
+Knight full selected V8 capacity profile: 610948802 total parameters,
+137129925 trainable; forward/backward 29.52 s including actor preparation,
+peak allocated GPU bytes 4676928512. Total 22 loss terms; authored-pose
+gradient norms bind joint 11.5296, AXIS local TRS 76.1328, origin 10.4258,
+MIRA latent 1.25634; all finite and nonzero. Full gradient inventory:
+971 nonzero tensors, 20 connected zero, 120 disconnected. Some missing
+routes are expected from absent optional supervision and stage policy, others
+require later exact owner audit; do not infer complete gradient coverage.
+No optimizer step, no holdout evaluation, no Asuka regression, no admission.
+
+User reaffirmed sequence: Asuka-style full actor standardization (visual
+AND mathematical), source/reference/anatomical/attachment/appearance/SLR
+qualification, Stage A/B and actual teacher binding FIRST, then formal
+forward/backward audit, independent actor fits, then shared learning.
+This prematurely run integration diagnostic is useful only for engineering
+debug; it cannot replace any binding or qualification gate. Return to
+real actor standardization, starting from the actual source and manifest,
+not another model fitting notebook.

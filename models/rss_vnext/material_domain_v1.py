@@ -713,6 +713,16 @@ class MaterialDomainV1(nn.Module):
                    for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
                              "face_addresses","face_corner_ids","owner_offsets","cross_record")):
                 raise ValueError("MATERIAL_RECORD_CANONICAL_TARGET_DRIFT")
+        return self._native_record_loss_from_opened_v1(opened,ah,targets,witness,xyz,
+            negative_budget=negative_budget,seed=seed)
+
+    def _native_record_loss_from_opened_v1(self,opened,ah,targets,witness,xyz,*,negative_budget,seed):
+        """Shared reconstruction owner; caller verifies coordinate authority."""
+        expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=xyz)
+        if any(not torch.equal(getattr(targets,k),getattr(expected,k))
+                for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
+                          "face_addresses","face_corner_ids","owner_offsets","cross_record")):
+            raise ValueError("MATERIAL_RECORD_TARGET_DRIFT")
         terms=self.record_codec.native_loss(opened,xyz,targets)
         terms["record_count"]=terms.pop("count")
         realized=opened.realize(targets.counts)

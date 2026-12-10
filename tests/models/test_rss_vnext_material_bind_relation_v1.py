@@ -47,8 +47,13 @@ def test_native_bind_head_uses_shared_context_and_all_affine_parameters():
     c0=head.encode_context(x,j,x,j,r)
     c1=head.encode_native_context(x,j,x,torch.cat((q[:,:9],torch.zeros(2,6)),-1))
     for a,b in zip(c0,c1): torch.testing.assert_close(a,b)
-    c2=head.encode_native_context(x,j,x,q)
+    pose=dict(translation=torch.tensor([[.2,.1,.3],[.3,.4,.5]]),
+        rotation6d=torch.cat((r[:,:,0],r[:,:,1]),-1),
+        logscale=torch.tensor([[.1,.2,.3],[.2,.3,.4]]),
+        output_origin_offset=torch.tensor([.1,.2,.3]),reference_xyz=x)
+    c2=head.encode_native_context(x,j,x,q,reference_pose=pose)
     assert not torch.equal(c1[1],c2[1])
+    assert not torch.equal(c2[1],head.encode_native_context(x,j,x,q)[1])
     out=SimpleNamespace(xyz=x[None].clone().requires_grad_(),
         surface_h=torch.randn(1,3,8,requires_grad=True),
         articulation_h=torch.randn(1,2,8,requires_grad=True))

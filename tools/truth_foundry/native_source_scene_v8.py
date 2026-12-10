@@ -260,7 +260,7 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
         max_vertices=262144,max_faces=524288,bind_world_review=None,
         actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False,
-        rigid_palette_review=None):
+        rigid_palette_review=None,dynamic_rigid_node_candidate=False):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -294,9 +294,19 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
         _need(type(allow_zero_default_morphs) is bool and type(normalize_reference_gauge) is bool,"SOURCE_PROFILE_DOMAIN")
         _need(rigid_palette_review is None or normalize_reference_gauge,"PALETTE_REVIEW_REQUIRES_GAUGE")
+        _need(type(dynamic_rigid_node_candidate) is bool and not (dynamic_rigid_node_candidate and normalize_reference_gauge),"DYNAMIC_RIGID_NODE_CANDIDATE_ONLY")
         mesh_nodes,scope_record=_review_actor_mesh_scope_v8(d,mesh_nodes,parents,actor_scope_review)
         palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
             bind_world_review=bind_world_review)
+        dynamic_plan=None
+        if dynamic_rigid_node_candidate:
+            from .native_rigid_node_chart_v1 import plan_native_rigid_node_charts_v1
+            rigid_nodes=[i for i in mesh_nodes if "skin" not in nodes[i]]
+            _need(bool(rigid_nodes),"DYNAMIC_RIGID_NODE_EMPTY")
+            dynamic_plan=plan_native_rigid_node_charts_v1(palette,ib,parents,local,rigid_nodes)
+            _need(not any(nodes[k].get("extensions") for rec in dynamic_plan["records"].values()
+                          for k in rec["path"]),"RIGID_NODE_EXTENSION_HOLD")
+            palette=dynamic_plan["palette"].tolist();ib=dynamic_plan["inverse_bind"]
         j=len(palette);lookup={node:i for i,node in enumerate(palette)}
         expanded=bind_world_review is not None or len(source_skins)>1 or any("skin" not in nodes[i] for i in mesh_nodes)
         vs=[];raw_vs=[];primitive_gauges=[];fs=[];uvs=[];uv_known=[];mat=[];owner=[];rows=[];cols=[];values=[];records=[]
@@ -305,7 +315,11 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             node=nodes[i];mesh=d["meshes"][node["mesh"]];skin_id=node.get("skin")
             rigid_host=None;rigid_path=None
             if skin_id is None:
-                rigid_host,c,rigid_path=_rigid_input_gauge_v8(d,i,parents,local,palette,ib)
+                if dynamic_plan is None:
+                    rigid_host,c,rigid_path=_rigid_input_gauge_v8(d,i,parents,local,palette,ib)
+                else:
+                    rec=dynamic_plan["records"][i]
+                    rigid_host,c,rigid_path=rec["palette_column"],rec["chart"],rec["path"]
             else:
                 sp,_=source_skins[skin_id];c=gauges[skin_id]
                 remap=np.asarray([lookup[k] for k in sp],np.int64)
@@ -352,12 +366,20 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 if expanded:
                     raw_vs.append(x.copy());primitive_gauges.append(c.copy())
                     transformed=x.astype(np.float64)@c[:3,:3].T+c[:3,3]
-                    y=transformed.astype(np.float32)
-                    _need(np.isfinite(y).all() and np.max(abs(y.astype(np.float64)-transformed),initial=0)<=1e-6,
-                          "COMMON_GAUGE_FP32_CAST_HOLD")
+                    if dynamic_plan is None:
+                        y=transformed.astype(np.float32)
+                        _need(np.isfinite(y).all() and np.max(abs(y.astype(np.float64)-transformed),initial=0)<=1e-6,
+                              "COMMON_GAUGE_FP32_CAST_HOLD")
+                    else:
+                        y=transformed
+                        _need(np.isfinite(y).all(),"DYNAMIC_RIGID_NODE_FP64_DOMAIN")
                     records[-1].update(source_to_common_gauge=c.tolist(),
                         rigid_host_node=None if rigid_host is None else palette[rigid_host],
                         rigid_local_path=rigid_path)
+                    if dynamic_plan is not None and rigid_host is not None:
+                        rec=dynamic_plan["records"][i]
+                        records[-1].update(rigid_host_node=rec["source_host"],rigid_action_node=i,
+                            derived_inverse_bind=rec["derived_inverse_bind"])
                 else:y=x
                 vs.append(y);fs.append(f+nv);uvs.append(uv);uv_known.append(valid)
                 owner.append(np.full(len(f),len(records)-1,np.int64));mat.append(np.full(len(f),material,np.int64))
@@ -403,6 +425,15 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 node_ids=list(bind_world_review["node_ids"]),
                 bind_world_sha256=array_digest_v1(np.asarray(bind_world_review["bind_world"],dtype=np.float64)),
                 policy="B_J_I_SJ_EQUALS_C_S_ALL_JOINTS")
+        if dynamic_plan is not None:
+            ident["skin_input_gauge"]="NATIVE_OBJECT_ACTION_CHART_DIAGNOSTIC_V1"
+            ident["dynamic_rigid_node_chart_candidate"]=dict(
+                policy="EXACT_SOURCE_NODE_ACTION_FP64_DIAGNOSTIC_ONLY",
+                records=[dict(node=int(k),source_host=v["source_host"],path=v["path"],
+                    palette_column=v["palette_column"],chart=v["chart"].tolist(),
+                    derived_inverse_bind=v["derived_inverse_bind"],anatomical_bind_qualified=False)
+                    for k,v in sorted(dynamic_plan["records"].items())],
+                source_graph_preserved=True,teacher_admission=False)
         result=dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
             source_rights_qualified=False,family_split_approved=False,default_pose_independently_replayed=False,
             teacher_admission=False,unsupported_vertices=int((~support).sum()))
@@ -460,6 +491,7 @@ def _prepare_native_source_payload_v8(candidate,*,axis_nodes,
     _need(ident["schema"]==SCHEMA and candidate["candidate_sha256"]==digest_json(ident)
         and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate["teacher_admission"] is False,"CANDIDATE_DRIFT")
+    _need("dynamic_rigid_node_chart_candidate" not in ident,"DYNAMIC_RIGID_NODE_TEACHER_HOLD")
     n=len(a["bind_vertices"]);m=len(a["faces"]);pal=a["palette_node_ids"].tolist();j=len(pal)
     axis_nodes=list(axis_nodes)
     _need(len(axis_nodes)==j and set(axis_nodes)==set(pal)

@@ -105,6 +105,7 @@ class AXISRigProgramConfigV6:
     skin_payload_only: bool = False
     material_joint_readout: bool = False
     allow_deform_forest: bool = False
+    native_local_trs_readout: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -126,6 +127,7 @@ class AXISRigProgramConfigV6:
             **({"skin_payload_only":True} if self.skin_payload_only else {}),
             **({"material_joint_readout":True} if self.material_joint_readout else {}),
             **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
+            **({"native_local_trs_readout":True} if self.native_local_trs_readout else {}),
         }
 
     @classmethod
@@ -366,6 +368,8 @@ class AXISRigProgramModelV6(nn.Module):
         self.cross_norm = nn.LayerNorm(h)
         if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
             or type(config.skin_payload_only) is not bool
+            or type(config.native_local_trs_readout) is not bool
+            or (config.native_local_trs_readout and not config.material_joint_readout)
             or type(config.material_joint_readout) is not bool
             or (config.material_joint_readout and not config.surface_bank_tokens)
             or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
@@ -409,6 +413,45 @@ class AXISRigProgramModelV6(nn.Module):
         self.material_joint_query=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
         self.material_joint_key=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
         self.material_joint_value=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
+        # Native reference local TRS is not the anatomical FRAME event.
+        # Explicit capability until the native teacher and compiler are migrated.
+        self.native_local_trs_head=nn.Linear(h,12) if config.native_local_trs_readout else None
+        self.native_origin_head=nn.Linear(h,3) if config.native_local_trs_readout else None
+        if self.native_local_trs_head is not None:
+            with torch.no_grad():
+                self.native_local_trs_head.weight.mul_(.01)
+                self.native_local_trs_head.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,0.]))
+                self.native_origin_head.weight.mul_(.01)
+                self.native_origin_head.bias.zero_()
+
+    def read_native_reference_trs_v1(self, hidden:Tensor, parents:tuple[int,...]):
+        """Read emitted JOINT features in parent-first action order.
+
+        No source matrix, native target pose, source node ID or skin enters.
+        The shared causal AXIS trunk remains the owner. Offset is a single
+        actor-chart quantity, applied after LBS, never a per-joint motion DOF.
+        """
+        if (self.native_local_trs_head is None or self.native_origin_head is None
+                or hidden.ndim!=2 or hidden.shape!=(len(parents),self.config.hidden_dim)
+                or not len(parents) or type(parents) is not tuple
+                or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents))
+                or not hidden.is_floating_point() or not bool(torch.isfinite(hidden).all())):
+            raise ValueError("AXIS_NATIVE_REFERENCE_TRS_DOMAIN")
+        y=self.native_local_trs_head(hidden).float()
+        offset=self.native_origin_head(hidden.mean(0)).float()
+        return dict(translation=y[:,:3],rotation6d=y[:,3:9],logscale=y[:,9:12],
+                    output_origin_offset=offset)
+
+    def read_native_reference_sequence_v1(self, sequence, control, parents):
+        """Teacher-forced causal readout; the JOINT payload is not consumed."""
+        pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        h=control["hidden"]
+        if (sequence.kind_ids.shape[0]!=1 or h.shape[:2]!=sequence.kind_ids.shape
+                or len(pos)!=len(parents) or bool((pos==0).any())
+                or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
+            raise ValueError("AXIS_NATIVE_REFERENCE_TRS_ADDRESS")
+        return self.read_native_reference_trs_v1(h[0,pos-1],parents)
 
     def read_material_joint_v1(self,query:Tensor,rows:Tensor,available:Tensor,*,selected:Tensor|None=None,
                                reject_ties:bool=False):

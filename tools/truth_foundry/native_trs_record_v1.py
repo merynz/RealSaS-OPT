@@ -30,6 +30,8 @@ def _need(ok, reason):
 class NativeTRSRecordV1:
     candidate_sha256: str
     source_asset_sha256: str
+    source_candidate_sha256: str
+    array_hashes: Mapping
     state_ids: tuple
     parents: tuple
     node_ids: tuple
@@ -38,6 +40,7 @@ class NativeTRSRecordV1:
     def reference_targets(self, *, device=None):
         """Default state only; reference identity is explicit, not arbitrary."""
         a=self.arrays
+        _need(all(array_digest_v1(v)==self.array_hashes[k] for k,v in a.items()),"ARRAY_PIN")
         t=lambda k: torch.from_numpy(a[k].copy()).to(device=device)
         with torch.no_grad():
             pose={k:t(k)[0] for k in ("translation","rotation6d","logscale")}
@@ -123,5 +126,58 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
     from types import MappingProxyType
     a={k:np.array(v,copy=True) for k,v in a.items()}
     for v in a.values():v.setflags(write=False)
-    return NativeTRSRecordV1(expected_candidate_sha256,identity["source_asset_sha256"],ids,p,nodes,
-                             MappingProxyType(a))
+    return NativeTRSRecordV1(expected_candidate_sha256,identity["source_asset_sha256"],
+        identity["source_candidate_sha256"],MappingProxyType(dict(identity["arrays"])),ids,p,nodes,
+        MappingProxyType(a))
+
+
+def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
+        carrier_layer_ids, carrier_component_ids, carrier_layer_namespace_sha256,
+        sample_face_ids, sample_barycentric, sample_mask):
+    """Join the raw F00 owner and verified chart record on original addresses.
+
+    Semantic labels/samples must come from an independent full-face review.
+    This is the same native witness ABI used by the existing encoder. It
+    deliberately does not remove the legacy F00 teacher HOLDs or issue a
+    source, frame, role, rights or material teacher receipt.
+    """
+    from .native_source_gauge_v8 import _valid
+    from .native_palette_graph_v8 import project_native_palette_graph_v8
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    _need(type(record) is NativeTRSRecordV1,"RECORD_REQUIRED")
+    a,i=_valid(raw_candidate);z=record.arrays
+    _need(raw_candidate["candidate_sha256"]==record.source_candidate_sha256
+          and i["source_asset_sha256"]==record.source_asset_sha256
+          and all(array_digest_v1(v)==record.array_hashes[k] for k,v in z.items())
+          and a["support"].all(),"F00_PIN")
+    g=project_native_palette_graph_v8(a["parent_ids"],a["palette_node_ids"],list(record.node_ids))
+    _need(tuple(g["axis_parents"])==record.parents
+          and np.array_equal(np.asarray(g["palette_to_axis"])[a["columns"]],z["columns"])
+          and all(np.array_equal(a[k],z[k]) for k in
+                  ("faces","native_vertex_rows","native_face_ids","primitive_owner","indptr","weights"))
+          and np.array_equal(a["bind_vertices"].astype(np.float64)*float(z["input_scale"]),z["bind_vertices"]),
+          "F00_ADDRESS_OR_CHART")
+    n=len(z["bind_vertices"]);m=len(z["faces"]);j=len(record.parents)
+    qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
+    l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)
+    sf=np.asarray(sample_face_ids);b=np.asarray(sample_barycentric);mask=np.asarray(sample_mask)
+    ns=carrier_layer_namespace_sha256
+    _need(type(ns) is str and len(ns)==64 and all(k in "0123456789abcdef" for k in ns)
+          and l.shape==c.shape==(m,) and l.dtype.kind in "iu" and c.dtype.kind in "iu"
+          and np.all(l>=0) and np.all(c>=0) and sf.ndim==1 and len(sf)>0
+          and sf.dtype.kind in "iu" and np.all((sf>=0)&(sf<m))
+          and b.shape==(len(sf),3) and b.dtype.kind=="f" and np.isfinite(b).all()
+          and mask.shape==sf.shape and mask.dtype==np.bool_ and mask.any(),"CARRIER_REVIEW_DOMAIN")
+    t=record.reference_targets()
+    x=t["bind_xyz"].float()
+    w=t["skin"].float()
+    _need(bool(torch.isfinite(x).all()) and bool(torch.equal(w>0,t["skin"]>0))
+          and float((w.double()-t["skin"]).abs().max())<=1e-7,"FP32_CAST")
+    witness=NativeFaceLayerSamplesV1(x,t["faces"],torch.from_numpy(l.astype(np.int64)),
+        torch.from_numpy(c.astype(np.int64)),torch.from_numpy(sf.astype(np.int64)),
+        torch.from_numpy(b.astype(np.float32)),record.source_asset_sha256,ns)
+    witness.replay()
+    return dict(witness=witness,skin=w,reference=t,graph=g,
+        sample_mask=torch.from_numpy(mask.copy()),binder_sha256=record.candidate_sha256,
+        source_candidate_sha256=record.source_candidate_sha256,teacher_admission=False)

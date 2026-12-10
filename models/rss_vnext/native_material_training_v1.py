@@ -38,7 +38,35 @@ OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
                          "tessa.material_domain.record_pose_bridge.pose_context.")
 
 
+def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,control,
+        predicted_pivots,parents,skin,area,bind_target,reference_target):
+    """Actual bind and AXIS owners, current indexed skin output, loss-only targets.
+
+    Component of the future admitted native objective, not a replacement
+    for source admission or the full topology/FSQ/appearance objective.
+    The source must be independently reviewed in the exact joint/vertex order.
+    """
+    from .material_bind_relation_v1 import native_bind_relation_terms_v1
+    from .material_record_pose_v1 import native_reference_trs_terms_v1
+    if not getattr(model.cfg,"material_native_local_trs_readout",False):
+        raise ValueError("MATERIAL_NATIVE_TRS_CAPABILITY_REQUIRED")
+    if type(bind_target) is not dict or set(bind_target)!={"bind_xyz","bind_parameters"}:
+        raise ValueError("MATERIAL_NATIVE_TRS_BIND_TARGET_FIELDS")
+    bind=model.tessa.material_domain.record_bind_relation.decode_native(out,predicted_pivots)
+    pose=model.axis.read_native_reference_sequence_v1(sequence,control,parents)
+    terms=native_bind_relation_terms_v1(bind,bind_xyz=bind_target["bind_xyz"].detach(),
+        bind_parameters=bind_target["bind_parameters"].detach(),area=area)
+    replay=native_reference_trs_terms_v1(bind,pose,parents=parents,skin=skin,
+        reference_xyz=out.xyz[0],reference_joints=predicted_pivots,target=reference_target,area=area)
+    return dict(bind_relation=bind,pose=pose,replay=replay,terms={**terms,**replay["terms"]},
+                authority="NATIVE_REFERENCE_TRS_MECHANICS_COMPONENT_NOT_ADMITTED")
+
+
 def _record_trial_binding_v1(model):
+    if getattr(model.cfg,"material_native_local_trs_readout",False):
+        # The current material teacher receipt authorizes a rigid bind only.
+        # Never admit native affine weights under that receipt.
+        raise ValueError("MATERIAL_NATIVE_TRS_TEACHER_CONTRACT_PENDING")
     domain=model.tessa.material_domain
     if domain.record_codec is None:
         return {}

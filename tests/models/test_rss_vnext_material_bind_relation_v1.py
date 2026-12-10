@@ -47,8 +47,12 @@ def test_native_bind_head_uses_shared_context_and_all_affine_parameters():
     c0=head.encode_context(x,j,x,j,r)
     c1=head.encode_native_context(x,j,x,torch.cat((q[:,:9],torch.zeros(2,6)),-1))
     for a,b in zip(c0,c1): torch.testing.assert_close(a,b)
+    # A dense proper rotation exercises all six input coordinates. Identity
+    # would necessarily give zero weight gradient in four zero columns.
+    from models.rss_vnext.material_bind_relation_v1 import basis6d_v1
+    local=basis6d_v1(torch.tensor([[1.,2.,3.,4.,5.,6.],[2.,-1.,3.,1.,4.,2.]]))
     pose=dict(translation=torch.tensor([[.2,.1,.3],[.3,.4,.5]]),
-        rotation6d=torch.cat((r[:,:,0],r[:,:,1]),-1),
+        rotation6d=torch.cat((local[:,:,0],local[:,:,1]),-1),
         logscale=torch.tensor([[.1,.2,.3],[.2,.3,.4]]),
         output_origin_offset=torch.tensor([.1,.2,.3]),reference_xyz=x)
     c2=head.encode_native_context(x,j,x,q,reference_pose=pose)

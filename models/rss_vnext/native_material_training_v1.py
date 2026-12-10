@@ -62,6 +62,140 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
                 authority="NATIVE_REFERENCE_TRS_MECHANICS_COMPONENT_NOT_ADMITTED")
 
 
+
+def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
+        adapter,review,fit_state_ids,holdout_state_ids,weights=None,seed=0,
+        negative_budget=262144):
+    """Exercise the actual native codec/AXIS/MIRA owners before admission.
+
+    Not a new model or a production training entry point. Explicit candidate
+    source pins and semantic FRAME evidence are required. Only structural
+    AXIS labels are exercised here; full controls, SLR and appearance still
+    use their independently admitted production owners after migration.
+    No old rigid chain or copied source inverse bind is used for motion loss.
+    """
+    from tools.truth_foundry.native_trs_record_v1 import NativeTRSRecordV1
+    from .material_canonical_frame_v1 import CanonicalGridAdapterV1,canonical_axis_bins_v1
+    from .attachment_face_correspondence_v1 import axis_sequence_digest_v1
+    from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
+    from types import SimpleNamespace
+    if (type(record) is not NativeTRSRecordV1 or type(payload) is not dict
+            or type(review) is not dict or not isinstance(adapter,CanonicalGridAdapterV1)
+            or not getattr(model.cfg,"material_native_local_trs_readout",False)
+            or type(seed) is not int or seed<0):
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_DOMAIN")
+    codec=model.tessa.material_domain
+    if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
+    if weights is None:
+        weights=NativeMaterialWeightsV1()
+    weights.validate()
+    w=payload["witness"];gt=payload["skin"]
+    targets=record.reference_targets(device=w.vertices.device)
+    sequence.validate(model.axis.config)
+    expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
+        binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
+        witness_sha256=w.receipt_sha256(),skin_sha256=tensor_sha256_v1(gt),
+        sequence_sha256=axis_sequence_digest_v1(sequence),adapter_sha256=adapter.sha256(),
+        fit_state_ids=list(fit_state_ids),holdout_state_ids=list(holdout_state_ids))
+    if review!=expected:
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
+    # A disjoint state split is explicit, not sampled from the fit states at
+    # evaluation time. This is within-actor pose holdout, not actor holdout.
+    available=set(record.state_ids[1:])
+    fit=set(fit_state_ids);holdout=set(holdout_state_ids)
+    if (type(fit_state_ids) is not tuple or type(holdout_state_ids) is not tuple
+            or len(fit)!=len(fit_state_ids) or len(holdout)!=len(holdout_state_ids)
+            or fit&holdout or fit|holdout!=available
+            or (available and (not fit or not holdout))):
+        raise ValueError("MATERIAL_NATIVE_TRS_STATE_SPLIT")
+    parents=record.parents;j=len(parents)
+    kind=sequence.kind_ids[0];jp=torch.where(kind==int(RigTokenKindV6.JOINT))[0]
+    fp=torch.where(kind==int(RigTokenKindV6.FRAME))[0]
+    owners=sequence.pointer_a[0,fp]
+    # Structural-only candidate. No absence label or invented control is
+    # qualified; positive anatomical role supervision is a separate review.
+    foreign=(RigTokenKindV6.CONTROL,RigTokenKindV6.CONTROL_TARGET,RigTokenKindV6.CHAIN,
+             RigTokenKindV6.CONSTRAINT,RigTokenKindV6.CONSTRAINT_INPUT,
+             RigTokenKindV6.CONSTRAINT_OUTPUT,RigTokenKindV6.ANCHOR)
+    if (sequence.kind_ids.shape[0]!=1 or not bool(sequence.attention_mask.all())
+            or len(jp)!=j or tuple(sequence.pointer_a[0,jp].tolist())!=parents
+            or len(fp)!=j or not torch.equal(owners.sort().values,torch.arange(j,device=kind.device))
+            or bool((sequence.pointer_b[0,jp]>=0).any())
+            or bool(sequence.dof_masks.any()) or bool(sequence.scalar_params.any())
+            or any(bool((kind==int(k)).any()) for k in foreign)
+            or bool((sequence.skin_code_ids[kind[None]==int(RigTokenKindV6.SKIN_CODE)]!=0).any())):
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STRUCTURAL_SEQUENCE")
+    cfg=model.axis.config
+    expected_bins=canonical_axis_bins_v1(targets["reference_joints"],adapter,
+        coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
+    adapter.require_support(targets["reference_xyz"])
+    if not torch.equal(sequence.coord_indices[0,jp],expected_bins):
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_PIVOT_ADDRESS")
+    order=fp[owners.argsort()]
+    frames=sequence.frame_6d[0,order];dof=sequence.dof_masks[0,order]
+    roles=sequence.pointer_b[0,jp]
+    z,topology=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
+        role_ids=roles,frames=frames,dof=dof)
+    opened,ah=codec.decode_native_records_v1(z)
+    out,terms=codec._native_record_loss_from_opened_v1(opened,ah,topology,w,
+        targets["reference_xyz"].to(w.vertices),negative_budget=negative_budget,seed=seed)
+    memory=_memory(model,out,w.faces)
+    material_order=tuple(range(j))
+    terms["axis"],_=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,
+        material_joint_order=material_order,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
+        control_intervention_qualified=False,structural_chains_qualified=False,
+        control_absence_qualified=False,chain_absence_qualified=False,frame_dof_qualified=False,
+        source_body_roles_qualified=False,skin_codes_qualified=False)
+    control=model.axis(memory,sequence,material_joint_order=material_order)
+    pivots,pred_parents=material_predicted_pivots_v1(sequence,cfg,control["coord_logits"],
+        canonical_adapter=adapter)
+    if pred_parents!=parents:
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_PARENT_DRIFT")
+    # Exactly the existing source FSQ encoder and MIRA hard STE decoder.
+    fsq=_native_material_fsq_fit_v1(model,out,sequence,control,
+        SimpleNamespace(source_face_witness=w,native_skin=gt),pivots,parents)
+    skin,dense=fsq["skin"],fsq["dense"]
+    area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
+    terms.update(quantization=fsq["quantization"],
+        skin=native_material_skin_loss_v1(dense[0],skin[0],gt,area),
+        influence=_material_influence_loss(w,dense[0],gt))
+    mech=native_material_reference_mechanics_candidate_v1(model,out=out,sequence=sequence,
+        control=control,predicted_pivots=pivots,parents=parents,skin=skin[0],area=area,
+        bind_target={k:targets[k] for k in ("bind_xyz","bind_parameters")},
+        reference_target=targets["reference_pose"])
+    terms.update(mech["terms"])
+    chosen=()
+    if fit_state_ids:
+        idx=torch.where(payload["sample_mask"].to(w.faces.device))[0]
+        cap=min(4096,max(1,4_000_000//j))
+        if not len(idx):
+            raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_SAMPLE_HOLD")
+        if len(idx)>cap:
+            idx=idx[(torch.arange(cap,device=idx.device)+seed*cap)%len(idx)]
+        sf=w.sample_face_ids[idx];tri=w.faces[sf];bary=w.sample_barycentric[idx]
+        tx=w.vertices.detach().float()[tri]
+        face_area=.5*torch.cross(tx[:,1]-tx[:,0],tx[:,2]-tx[:,0],dim=-1).norm(dim=-1)
+        count=torch.bincount(sf,minlength=len(w.faces))
+        mass=face_area/count[sf]
+        chosen=tuple(fit_state_ids[(seed*8+k)%len(fit_state_ids)]
+                     for k in range(min(8,len(fit_state_ids))))
+        motion=record.authored_targets(chosen,device=w.vertices.device)
+        terms["authored_pose"]=native_trs_authored_pose_loss_v1(bind=mech["bind_relation"],
+            predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
+            source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
+            source_motion=motion["local_trs"],posed_xyz=motion["posed_xyz"],tri=tri,bary=bary,mass=mass)
+    total=sum(getattr(weights,k)*v for k,v in terms.items())
+    if not bool(torch.isfinite(total)):
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_LOSS_NONFINITE")
+    return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
+        source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
+        authority="NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED",
+        teacher_admission=False)
+
+
+
 def _record_trial_binding_v1(model):
     if getattr(model.cfg,"material_native_local_trs_readout",False):
         # The current material teacher receipt authorizes a rigid bind only.
@@ -559,6 +693,14 @@ class NativeMaterialWeightsV1:
     bind_joint_position:float=5.
     bind_joint_basis:float=1.
     reference_cycle:float=10.
+    bind_logscale:float=1.
+    bind_shear:float=1.
+    reference_local_translation:float=5.
+    reference_local_rotation:float=1.
+    reference_local_logscale:float=1.
+    reference_origin:float=5.
+    reference_joint_cycle:float=5.
+    reference_source_replay:float=10.
     slr_role:float=1.
     slr_instance:float=1.
     slr_subset:float=1.

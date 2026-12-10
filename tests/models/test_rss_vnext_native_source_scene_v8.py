@@ -580,3 +580,30 @@ def test_required_spec_gloss_raw_geometry_is_explicit_and_not_base_color_teacher
     p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
     with pytest.raises(ValueError,match="NON_MATERIAL_EXTENSION_HOLD"):
         read_native_source_scene_v8(p,**kw,material_workflow_candidate=True)
+
+
+def test_native_trs_candidate_binds_real_raw_owner_without_registry_admission(tmp_path):
+    from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
+    from tools.truth_foundry.native_reference_render_plan_v1 import array_digest_v1
+    p,d,x,kw=fixture(tmp_path)
+    c=read_native_source_scene_v8(p,**kw);a=c["arrays"]
+    world=a["default_world_raw"].copy()
+    second=world.copy();second[1,2,3]=3.;second[1,0,0]=1.2
+    # The fixture's first source palette row has weight .375.
+    expected=np.stack([x+[0,0,.75],x*np.array([1.075,1.,1.])+[0,0,1.125]])
+    args=dict(source_worlds=np.stack([world,second]),independent_xyz=expected,
+        state_ids=("default","scale_translation"),frame_origin=[.2,-.1,.7],
+        frame_rotation=np.eye(3),frame_scale=2.,frame_review_sha256="c"*64,
+        independent_evaluator_sha256="d"*64)
+    r=bind_native_trs_supervision_candidate_v1(c,**args);z=r["arrays"];i=r["identity"]
+    assert i["sampled_replay_within_existing_reference_tolerance"]
+    assert i["source_candidate_sha256"]==c["candidate_sha256"]
+    assert not r["teacher_admission"] and not i["reference_frame_qualified"]
+    assert i["arrays"]=={k:array_digest_v1(v) for k,v in z.items()}
+    np.testing.assert_array_equal(z["faces"],a["faces"])
+    np.testing.assert_array_equal(z["weights"],a["weights"])
+    np.testing.assert_array_equal(z["node_ids"],[0,1])
+    wrong=expected.copy();wrong[1,0,0]+=1
+    bad=bind_native_trs_supervision_candidate_v1(c,**dict(args,independent_xyz=wrong))
+    assert not bad["identity"]["sampled_replay_within_existing_reference_tolerance"]
+    assert not bad["teacher_admission"]

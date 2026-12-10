@@ -38,3 +38,31 @@ translation-capable mechanisms with AXIS/MIRA owners, independently render
 and bind real Stage A/B, then check actual training objectives and gradients.
 No production thresholds changed; no merge or admission authorized by this
 diagnostic document.
+
+## Scope expansion — user decision, 2026-12-10 UTC / 2026-12-11 TRT
+
+The user explicitly reinstated four earlier candidates into the same V65.5
+qualification queue: Little Astronaut (legacy__astronaut), Knight | Hand
+Painted (48bf215c0588fbe9a34b; not Cartoon Knight or Pumpkin Knight),
+Hitsugaya Toshiro (legacy__hitsugaya), and Hashibira Inosuke
+(legacy__hashibira_inosuke). IDs must be resolved to exact immutable source
+bytes and rights receipts before execution. The historical eleven-actor court
+above remains unchanged; its results must not be extrapolated to these four.
+Expanded queue: 15 new humanoid candidates plus Asuka regression baseline
+(16 total). Calypso remains Extended Morphology, not a rejected asset.
+
+Earlier diagnostic findings to reproduce: Astronaut has two unweighted
+ancestor bind-scale concerns; Knight has an important non-root translation
+control; Hitsugaya and Inosuke need native translation behavior preserved.
+These are investigation leads, not qualification or grounds for exclusion.
+Apply the same F00, independent replay, native-local TRS and affine bind,
+reference/appearance/SLR, camera and learner contracts to all candidates.
+No forced pose, graph or topology; no silent masks, threshold relaxation or
+source leakage. Admission remains false until evidence is complete.
+
+Execution order approved: actual-source TRS binder court; learnable bind
+head and existing AXIS/MIRA codec/objectives; visual and mathematical
+reference/Stage A/B qualification; actual forward/backward, compiler and
+held-out replay; Asuka regression and actor-level admission; PR review/merge;
+then V66 multi-actor representation court. Notebook execution is requested
+from the user when required, with pinned code and immutable source inputs.

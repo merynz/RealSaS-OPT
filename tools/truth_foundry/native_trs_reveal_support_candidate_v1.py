@@ -75,7 +75,20 @@ def source_up_reveal_camera_bank_v1(vertices, *, frame_rotation,source_axes):
         ground_contact_qualified=False)
 
 
-def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,*,policy,binder_identity,
+def reveal_camera_bank_candidate_v1(vertices, *, frame_rotation,source_axes,camera_mode):
+    """Explicit diagnostic alternatives, neither is an orientation review."""
+    if camera_mode=="DECLARED_SOURCE_UP":
+        result=source_up_reveal_camera_bank_v1(vertices,frame_rotation=frame_rotation,source_axes=source_axes)
+    elif camera_mode=="ANATOMICAL_CHART_UP":
+        result=build_fixed_camera_bank_candidate_v1(vertices,np.eye(3))
+        result=dict(**result,policy="ANATOMICAL_CHART_UP_DIAGNOSTIC_V1",
+            source_axes=source_axes,chart_up=[0.,1.,0.],ground_contact_qualified=False)
+    else:
+        raise ValueError("NATIVE_TRS_REVEAL_CAMERA_MODE_HOLD")
+    return dict(**result,orientation_review_qualified=False)
+
+
+def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,*,policy,binder_identity,camera_mode,
         structural_identity,expected_structural_binding_sha256,membership_review,
         expected_membership_candidate_sha256,resolution=128):
     _need(type(resolution) is int and 32<=resolution<=256,"RESOLUTION")
@@ -96,9 +109,9 @@ def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,
     b=np.asarray(m["membership_bounds"],np.int64); selected=d["native_face_ids"]
     _need(type(binder_identity) is dict
         and digest_json(binder_identity)==record.candidate_sha256,"BINDER_FRAME_PIN")
-    cam=source_up_reveal_camera_bank_v1(x[d["native_vertex_rows"]],
+    cam=reveal_camera_bank_candidate_v1(x[d["native_vertex_rows"]],
         frame_rotation=binder_identity["frame_rotation"],
-        source_axes=raw_candidate["identity"]["source_axes"])
+        source_axes=raw_candidate["identity"]["source_axes"],camera_mode=camera_mode)
     _need(np.array_equal(d["native_vertex_rows"][d["faces"]],f[selected]),"ACTOR_ADDRESS")
     levels={}
     for level in (1,2):
@@ -126,7 +139,7 @@ def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,
         q["counts"]={k:sum(v["counts"][k] for v in q["views"]) for k in STATES}
     levels={str(k):v for k,v in levels.items()}
     identity=dict(schema="BUSTED.NativeTRSGeometricRevealSupportCandidate.v2",
-        camera_policy=cam["policy"],
+        camera_policy=cam["policy"],orientation_review_qualified=False,
         source_candidate_sha256=record.source_candidate_sha256,binder_sha256=record.candidate_sha256,
         structural_binding_sha256=expected_structural_binding_sha256,
         actor_domain_sha256=d["domain_sha256"],membership_candidate_sha256=expected_membership_candidate_sha256,

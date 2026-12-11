@@ -200,7 +200,8 @@ def measure_source_observation_rays_v8(*,plan,arrays,level,render_root,render_re
         raw=file.read(32*1024**2+1)
     if len(raw)>32*1024**2 or sha256(raw).hexdigest()!=base["source_asset_sha256"]:
         raise ValueError("FACTORY_OBSERVATION_RAY_SOURCE_DRIFT")
-    specs=material_specs_v8(json.loads(raw))
+    specs=material_specs_v8(json.loads(raw),rgb_policy=identity["rgb_policy"],
+        material_workflow_sha256=identity.get("material_workflow_sha256"))
     double_sided=np.array([m["double_sided"] for m in specs],dtype=bool)
     mat=np.asarray(arrays["face_material_privileged"])
     if np.any(mat<0) or np.any(mat>=len(specs)):

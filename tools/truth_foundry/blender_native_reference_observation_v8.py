@@ -126,7 +126,8 @@ class SourceObservationAdapterV8:
             vertex_color=self.color, normal_kind=identity["normal_kind"],
             reference_vertex_normals=self.normals,
             source_address_evidence_sha256=identity["source_address_evidence_sha256"],
-            normal_transport_evidence_sha256=identity["normal_transport_evidence_sha256"])
+            normal_transport_evidence_sha256=identity["normal_transport_evidence_sha256"],
+            rgb_policy=identity["rgb_policy"],material_workflow_sha256=identity.get("material_workflow_sha256"))
         _need(identity == expected, "INPUT_BINDING_DRIFT")
         _need(plan["base"]["renderer_sha256"] == source_observation_renderer_pin_v8(), "RENDERER_CODE_DRIFT")
         self.source = Path(observation["source"]).resolve(strict=True)
@@ -145,7 +146,8 @@ class SourceObservationAdapterV8:
         raw = _read(self.source, self.identity["source_asset_sha256"], remaining)
         remaining -= len(raw)
         doc = json.loads(raw)
-        specs = material_specs_v8(doc)
+        specs = material_specs_v8(doc,rgb_policy=self.identity["rgb_policy"],
+            material_workflow_sha256=self.identity.get("material_workflow_sha256"))
         refs = {r["uri"] for r in (*doc.get("buffers", []), *doc.get("images", []))
             if r.get("uri") is not None and not r["uri"].startswith("data:")}
         _need(refs == set(self.identity["dependencies"]), "DEPENDENCY_SET_DRIFT")

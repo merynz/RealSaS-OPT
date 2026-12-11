@@ -1118,3 +1118,64 @@ Next inspect intervention visuals, resolve mixed carrier/SLR membership
 and source scope, then actual cohort witness/F12 and RGB/normal banks.
 No qualification or training granted. At c81bb24 four workflows
 successful, mainline in progress.
+
+
+## Actual cohort F04 court and mixed-primitive weapon refinement
+
+Run https://drive.google.com/drive/folders/1w3yxVRuOxyjuS3opeIgzSpnXsrleZ7wc
+at 6d11bc6. SOURCE_JOIN, F04_OWNER and INTERVENTIONS all 15/15.
+Downloaded all 15 identity, selection, bounds and intervention reports
+and contact sheets. Independently verified 15 F04 candidate digests,
+all 306606 ordered face addresses and bounds, all 75 native subset
+array digests, and original local candidate equality. All level_valid
+false. Visually inspected all 15 five-bound, three-view contact sheets.
+Epona separate anatomical surface is visible; many other actors' lower
+anatomy bounds consist only of small eye/face parts or are empty, not
+adequate full anatomy observations. Hatssut, Link, Valkyra, Hawley,
+Hitsugaya and Inosuke mixed primitive membership remains largely
+unresolved. Pumpkin Knight scene ground still in full-source extent;
+scope HOLD remains. Do not turn the lower bound into a peeled teacher
+when the upper bound differs, nor infer missing concealed anatomy.
+
+Actual mixed-primitive refinement in two restored raw source archives:
+rehashed full F00 and selected binder arrays and immutable glTF/texture
+dependencies. Selected original faces only when all three vertices have
+positive support exclusively in the named authored action subtree
+(no near-weight cutoff); reviewed three textured isolation views per
+group at selected reference. Hitsugaya node 46 exactly 106 sword
+faces -> [0,0], node 22 exactly 66 scabbard faces -> [0,1], dressed
+inclusion still unknown. Inosuke nodes 34/35 exactly 1162 and 50/51
+1182 sword faces -> [0,0]. Visual isolation shows weapon surfaces
+without obvious body contamination. Not source skin proxy alone.
+2450 fewer unresolved dressed faces, 2516 fewer unresolved anatomy
+faces. Cohort unknown counts now 123895 and 224224, respectively.
+All source face rows preserved; full-level candidate 306606 unchanged.
+Refined bounds compiled/replayed in isolated existing F04 bodies,
+original candidate IDs retained as parents, no level authority minted.
+COHORT_F04_REFINED.json SHA b952f198481f21a94fe68ea9896be27841fe02f7aada5a789458953a583c7746;
+full evidence ZIP BUSTED_V655_COHORT_F04_REFINED_EVIDENCE.zip SHA
+5b857220ebe1716097244e8575dc025935ca51d75979d28bf7f58d1e3dda1a2b.
+No automatic carrier role assignment, no reparenting, no grip proof.
+
+Prepared BUSTED_V655_COHORT_OBSERVATION_CPU.ipynb at 6d11bc6 SHA
+5d666570ea5f85eb27afc40b4b91e769d2916e2d228abcb5412aed12cb004d8b.
+All 15 exact source/binder/F04 parents, embedded reviewed refined F04
+ranges. Independent exact selected world/XYZ reevaluation (selected
+authored IDs for V2), anatomical-space cameras transported by existing
+F05 bridge, actual existing Blender 4.5.17 RGB/geometric-normal
+renderer and F06 ray owner at 512px six views. Knight prior render/ray
+receipts and 12 PNGs pinned and retained, no rerender. Eleven remaining
+material/scope-capable actors attempted; two spec-gloss material HOLDs
+and one scene-scope HOLD explicitly retained. Per actor independent
+render/ray failures and output logs. Full source level visual candidate
+pin only, peeled levels withheld. Syntax, child worker and notebook
+format checked; camera frustum and proper basis tested on five actual
+locally available new reference charts, all inside. Full Colab run
+not yet performed. Output MyDrive/BUSTED_V655_COHORT_OBSERVATION_COURT.
+Actual F12 witness binding remains blocked by unqualified carrier
+namespace: native witness requires reviewed per-face material/part
+mapping and component consistency; do not substitute raw primitive IDs
+or SLR interval classes as semantic labels. 13 independent point
+measurement passes retained. Continue cohort-wide carrier refinement
+and typed spec-gloss appearance decision, AXIS/attachment and production
+binding; no model or optimizer.

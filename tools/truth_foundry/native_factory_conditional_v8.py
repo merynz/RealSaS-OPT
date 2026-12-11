@@ -65,7 +65,7 @@ def prepare_authored_pose_candidate_v8(*,teacher,matrices,posed_xyz,vertex_mask,
 
 def prepare_corner_appearance_candidate_v8(*,teacher,raw_candidate,face_ids,barycentric,
         sampled_uv,sampled_rgba,area_fractions,independent_sampler_sha256,appearance_measurement_sha256,
-        allow_untextured_uvless=False):
+        allow_untextured_uvless=False,native_trs_record=None):
     """F12 native UV-addressed measured base colour, with replayed bind area.
 
     The source sampler supplies measured straight sRGB base colour/effective
@@ -78,9 +78,25 @@ def prepare_corner_appearance_candidate_v8(*,teacher,raw_candidate,face_ids,bary
             or ident["arrays"]!={k:array_digest_v1(v) for k,v in a.items()}
             or ident["source_asset_sha256"]!=w.source_asset_sha256
             or not np.array_equal(a["faces"],_numpy(w.faces))
-            or not np.array_equal(a["bind_vertices"],_numpy(w.vertices))
             or not all(_sha(s) for s in (independent_sampler_sha256,appearance_measurement_sha256))):
         raise ValueError("FACTORY_APPEARANCE_NATIVE_SOURCE_DRIFT")
+    # The original rigid-source path retains exact raw coordinates. The
+    # native TRS path must prove its scaled bind chart with the shared F00
+    # join; neither a caller-chosen scale nor nearest geometry is accepted.
+    chart_fields={}
+    if native_trs_record is None:
+        if not np.array_equal(a["bind_vertices"],_numpy(w.vertices)):
+            raise ValueError("FACTORY_APPEARANCE_NATIVE_SOURCE_DRIFT")
+    else:
+        from .native_trs_record_v1 import verify_native_trs_source_join_v1
+        _,_,z,_=verify_native_trs_source_join_v1(raw_candidate,native_trs_record)
+        vx=_numpy(w.vertices)
+        if (vx.dtype!=np.float32 or not np.array_equal(vx,z["bind_vertices"].astype(np.float32))
+                or not np.isfinite(vx).all()):
+            raise ValueError("FACTORY_APPEARANCE_NATIVE_TRS_WITNESS_CHART_DRIFT")
+        chart_fields=dict(native_trs_binder_sha256=native_trs_record.candidate_sha256,
+            bind_chart_policy="EXACT_F00_TRS_BIND_CHART_FP32_WITNESS_V1",
+            input_scale=float(z["input_scale"]),reference_state_id=native_trs_record.reference_state_id)
     ids,b,uv,rgba,q=map(_numpy,(face_ids,barycentric,sampled_uv,sampled_rgba,area_fractions))
     n=len(ids)
     if (ids.shape!=(n,) or ids.dtype.kind not in "iu" or not 1<=n<=2_000_000
@@ -118,6 +134,7 @@ def prepare_corner_appearance_candidate_v8(*,teacher,raw_candidate,face_ids,bary
         mass_sha256=array_digest_v1(mass),max_uv_error=uv_error,
         color_scope="MEASURED_NATIVE_STRAIGHT_SRGB_BASE_COLOR_NOT_LIT_RENDER",
         mass_scope="NATIVE_BIND_AREA_TIMES_EXPLICIT_QUADRATURE_FRACTION")
+    provenance.update(chart_fields)
     if allow_untextured_uvless:
         provenance.update(uv_valid_sha256=array_digest_v1(known_uv),
             uv_policy="EXPLICIT_UVLESS_UNTEXTURED_SOURCE_ALLOWED")

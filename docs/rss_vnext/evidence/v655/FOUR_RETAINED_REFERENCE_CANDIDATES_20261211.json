@@ -1,0 +1,410 @@
+{
+  "schema": "BUSTED.FourRetainedNativeReferenceCandidateAudit.v1",
+  "role_order": [
+    "pelvis",
+    "lumbar",
+    "chest",
+    "neck",
+    "head",
+    "clavicle_l",
+    "shoulder_l",
+    "elbow_l",
+    "wrist_l",
+    "clavicle_r",
+    "shoulder_r",
+    "elbow_r",
+    "wrist_r",
+    "hip_l",
+    "knee_l",
+    "ankle_l",
+    "hip_r",
+    "knee_r",
+    "ankle_r"
+  ],
+  "actors": [
+    {
+      "actor": "SK186",
+      "source_candidate_sha256": "47230a587216bd78207156622a20d05407e8dd2be639ee377802bae579876f8f",
+      "prior_binder_sha256": "072317df761492b4e1c7dc41d7ebd94bf37548852bd7b4f814315793727428da",
+      "role_nodes": [
+        11,
+        12,
+        22,
+        23,
+        24,
+        28,
+        29,
+        30,
+        31,
+        53,
+        54,
+        55,
+        56,
+        13,
+        14,
+        15,
+        17,
+        18,
+        19
+      ],
+      "ancestry_conflicts": [],
+      "stable_edges": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "origin": [
+        0.032851387720151504,
+        10.439394297911347,
+        2.0431190034049984
+      ],
+      "rotation": [
+        [
+          -0.8961825311316185,
+          0.051118922995338725,
+          0.44073090044416235
+        ],
+        [
+          -0.0035136206601181497,
+          0.9924918319106534,
+          -0.12226045174336742
+        ],
+        [
+          -0.443671641379503,
+          -0.11111624229801921,
+          -0.8892742295451869
+        ]
+      ],
+      "scale": 13.396434929304078,
+      "states": 18,
+      "vertices": 15480,
+      "faces": 22772,
+      "actions": 90,
+      "max_fp64_reframe_l2": 1.4403034618425252e-15,
+      "coincident_anchor_twist_pairs": [
+        [
+          29,
+          49,
+          0,
+          476
+        ],
+        [
+          30,
+          47,
+          0,
+          721
+        ],
+        [
+          54,
+          74,
+          0,
+          260
+        ],
+        [
+          55,
+          72,
+          0,
+          721
+        ]
+      ],
+      "pair_columns": [
+        "anatomical_anchor_node",
+        "twist_node",
+        "anchor_positive_CSR_entries",
+        "twist_positive_CSR_entries"
+      ],
+      "max_sampled_pair_pivot_distance": 0
+    },
+    {
+      "actor": "SK240",
+      "source_candidate_sha256": "b7d7e7ed74739e2a76a2cea9b9698945030cc13e1647f2ca25b8fbdc9959c9c0",
+      "prior_binder_sha256": "025e3f0b3db4ba5022757070320f7b93142bb2fea2fa2cb6dbcbb7a705f32728",
+      "role_nodes": [
+        10,
+        11,
+        12,
+        13,
+        14,
+        16,
+        17,
+        18,
+        19,
+        34,
+        35,
+        36,
+        37,
+        57,
+        58,
+        87,
+        64,
+        65,
+        95
+      ],
+      "ancestry_conflicts": [
+        [
+          14,
+          15
+        ],
+        [
+          13,
+          15
+        ],
+        [
+          0,
+          15
+        ],
+        [
+          17,
+          18
+        ],
+        [
+          16,
+          18
+        ],
+        [
+          0,
+          18
+        ]
+      ],
+      "stable_edges": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        9
+      ],
+      "origin": [
+        0,
+        1.4458085234750981,
+        0.11234015983526273
+      ],
+      "rotation": [
+        [
+          -0.8736160323609653,
+          0.141055263266614,
+          -0.4657235668362416
+        ],
+        [
+          -0.007905756514452886,
+          0.9528256111217396,
+          0.3034153157050873
+        ],
+        [
+          0.4865516694204421,
+          0.2687503813862778,
+          -0.8312885813536183
+        ]
+      ],
+      "scale": 1.434025091376857,
+      "states": 239,
+      "vertices": 8780,
+      "faces": 7182,
+      "actions": 90,
+      "max_fp64_reframe_l2": 1.7315564493894066e-15,
+      "ankle_candidates": [
+        {
+          "role_id": 15,
+          "node": 87,
+          "positive_csr_entries": 142,
+          "leg_end": 60,
+          "leg_end_positive_entries": 0,
+          "max_leg_end_distance_source": 0.025886966008244482,
+          "control": 86,
+          "max_control_distance_source": 0.00012271852459260505
+        },
+        {
+          "role_id": 18,
+          "node": 95,
+          "positive_csr_entries": 140,
+          "leg_end": 67,
+          "leg_end_positive_entries": 0,
+          "max_leg_end_distance_source": 0.013116807359510362,
+          "control": 94,
+          "max_control_distance_source": 0.0001246731655694915
+        }
+      ],
+      "strict_role_ancestry_hold": true,
+      "calibration_only_review_candidate_role_ids": [
+        15,
+        18
+      ],
+      "calibration_only_review_approved": false
+    },
+    {
+      "actor": "SK332",
+      "source_candidate_sha256": "eb14eadca17c2a1b651ae70e39b4d78035e11adc9db5fee454318b2b0d2327a5",
+      "prior_binder_sha256": "2fafdbfba23b3b948b35f7c93ab19112b3523354b6c34bb182aa40c11ccc79ab",
+      "role_nodes": [
+        8,
+        18,
+        20,
+        66,
+        67,
+        21,
+        22,
+        23,
+        24,
+        43,
+        44,
+        45,
+        46,
+        9,
+        10,
+        11,
+        13,
+        14,
+        15
+      ],
+      "ancestry_conflicts": [],
+      "stable_edges": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "origin": [
+        0.004523557919482335,
+        0.03277089760964591,
+        -0.00007615357467188151
+      ],
+      "rotation": [
+        [
+          -0.9999999998512874,
+          -4.959471576301138e-7,
+          0.000017238886223406617
+        ],
+        [
+          -2.100568571761477e-7,
+          0.9998625410112808,
+          0.016580080893066895
+        ],
+        [
+          -0.0000172447394275319,
+          0.016580080886980084,
+          -0.9998625408626928
+        ]
+      ],
+      "scale": 0.049931419408330166,
+      "states": 18,
+      "vertices": 13538,
+      "faces": 22436,
+      "actions": 77,
+      "max_fp64_reframe_l2": 2.449773520084064e-15
+    },
+    {
+      "actor": "U1027",
+      "source_candidate_sha256": "65c740884b65f6abefedbbaab3469022b8be6e350f52c0a82c16b39235ebae5a",
+      "prior_binder_sha256": "ea4eb0a676c9f003eea5582c7ee6199572c740ea309696accb486e84ef61783e",
+      "role_nodes": [
+        14,
+        15,
+        16,
+        17,
+        59,
+        18,
+        19,
+        20,
+        21,
+        38,
+        39,
+        40,
+        41,
+        68,
+        69,
+        70,
+        72,
+        73,
+        74
+      ],
+      "ancestry_conflicts": [],
+      "stable_edges": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "origin": [
+        0,
+        1.2531117787548995,
+        2.4885819960296374e-8
+      ],
+      "rotation": [
+        [
+          -0.9396930681844041,
+          0.0001697983457278344,
+          0.3420188719569473
+        ],
+        [
+          0.059392644653615864,
+          0.9848877761902515,
+          0.1626916779434966
+        ],
+        [
+          -0.3368225814389977,
+          0.17319364734176276,
+          -0.9255023009983427
+        ]
+      ],
+      "scale": 1.9650379499651063,
+      "states": 18,
+      "vertices": 10286,
+      "faces": 15000,
+      "actions": 66,
+      "max_fp64_reframe_l2": 3.47753327475642e-14,
+      "detached_object": {
+        "native_node": 9,
+        "vertices": 89,
+        "faces": 98,
+        "visual_candidate": "arrow",
+        "semantic_qualified": false,
+        "default_centroid_distance": 0.40077620888196164,
+        "max_centroid_distance": 17.300159145144224,
+        "state": "clip:0:t:1.6250000596046448",
+        "old_chart_full_extent": [
+          0.39061912076583294,
+          1.182218162138073,
+          17.74870744466176
+        ],
+        "old_chart_body_extent": [
+          0.3788808511807805,
+          0.9350112220780689,
+          0.7266181417537017
+        ]
+      }
+    }
+  ],
+  "raw_archives_reexecuted": false,
+  "source_authoring_archive_hashes_match_manifest": true,
+  "full_parent_arrays_exact": true,
+  "all_native_addresses_and_weights_exact": true,
+  "reference_state": "default candidate",
+  "sample_chord_threshold": 0.00001,
+  "threshold_is_production_policy": false,
+  "reframe_formula": "Q=R_new^T R_old; k=s_old/s_new; x'=kx; root t'=kQt; child t'=kt; root R'=QR; inverse bind translation'=k translation; output offset=-R_new^T o_new/s_new",
+  "artifact_sha256": {
+    "audit": "4ffae4be293a2b51bf94b69adbef439c3b8e343a4d786d7faecc131241a85cc6",
+    "review_png": "95ffe969c7990f03a07e5445d252bbeb67416c313171faa3e5e7e730a7ecbdfc",
+    "hawley_audit": "7edfaba471ef7fec770d489b446a8e8a45de2aba4e9a2f33a5829e0212610a8c",
+    "hawley_review_png": "c56e607a2c616c565c0153b157a3566ef30f72ec97c033222e6c9d97c4466252",
+    "audit_script": "004706113a9e8f1136db9f882a3ff1e822e970fa43ef8d88fcf5f1d6836406b5"
+  },
+  "reference_frame_qualified": false,
+  "attachment_qualified": false,
+  "teacher_admission": false
+}

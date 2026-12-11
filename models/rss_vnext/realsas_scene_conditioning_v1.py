@@ -29,6 +29,8 @@ _SIX_AZIMUTH=(-90,-45,0,45,90,180)
 NATIVE_SINGLE_GENERATION_ABI="RealSaS.RSSvNext.NativeSingleReferenceConstruction.v1"
 NATIVE_B_TO_H_POLICY="NATIVE_B_LEVEL0_NAMED_VIEW_REORDER_RGB_TRANSPORT_V1"
 H_VIEW_NAMES=("left","front_left","front","front_right","right","back")
+from .realsas_camera_basis_policy_v1 import (
+    LEGACY_CAMERA_BASIS_V1,NATIVE_CAMERA_BASIS_V1,require_conditioning_camera_basis_v1)
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class NativeStageBConditioningBankV1:
     virtual_cameras: Tensor
     camera_frame_evidence_sha256: str
     level: int=0
+    camera_basis_policy: str=LEGACY_CAMERA_BASIS_V1
 
 
 def _transport_native_stage_b_level_v1(bank:NativeStageBConditioningBankV1):
@@ -60,6 +63,10 @@ def _transport_native_stage_b_level_v1(bank:NativeStageBConditioningBankV1):
         or any(not bool(((x>=0)&(x<=1)).all()) for x in (rgb,n))
         or not _hash(bank.camera_frame_evidence_sha256)):
         raise ValueError("RSS_VNEXT_NATIVE_B_H_BANK_DOMAIN")
+    if bank.camera_basis_policy==NATIVE_CAMERA_BASIS_V1:
+        require_conditioning_camera_basis_v1(cam,policy=bank.camera_basis_policy,view_order=VIEWS)
+    elif bank.camera_basis_policy!=LEGACY_CAMERA_BASIS_V1:
+        raise ValueError("RSS_VNEXT_NATIVE_B_H_CAMERA_POLICY")
     # Label permutation only. Do not manufacture camera geometry.
     index=[VIEWS.index(name) for name in H_VIEW_NAMES]
     rgb=rgb[:,index].contiguous();n=n[:,index].contiguous();cam=cam[:,index].contiguous()
@@ -85,6 +92,7 @@ class NativeStageBTransportedLevelV1:
     cameras: Tensor
     normals: Tensor
     camera_frame_evidence_sha256: str
+    camera_basis_policy: str=LEGACY_CAMERA_BASIS_V1
 
     def tensors(self):
         return self.rgba,self.cameras,self.normals
@@ -97,10 +105,11 @@ def transport_native_stage_b_levels_v1(banks):
                    or b.level!=i for i,b in enumerate(banks))):
         raise ValueError("RSS_VNEXT_NATIVE_B_ORDERED_LEVELS_REQUIRED")
     if any(b.camera_frame_evidence_sha256!=banks[0].camera_frame_evidence_sha256
+           or b.camera_basis_policy!=banks[0].camera_basis_policy
            or not torch.equal(b.virtual_cameras,banks[0].virtual_cameras) for b in banks[1:]):
         raise ValueError("RSS_VNEXT_NATIVE_B_LEVEL_CAMERA_DRIFT")
     return tuple(NativeStageBTransportedLevelV1(b.level,NATIVE_FACE_LEVELS[b.level],
-                    *_transport_native_stage_b_level_v1(b),b.camera_frame_evidence_sha256) for b in banks)
+                    *_transport_native_stage_b_level_v1(b),b.camera_frame_evidence_sha256,b.camera_basis_policy) for b in banks)
 
 
 def native_stage_b_level_receipts_v1(levels):
@@ -112,6 +121,7 @@ def native_stage_b_level_receipts_v1(levels):
         raise ValueError("RSS_VNEXT_NATIVE_B_ORDERED_LEVELS_REQUIRED")
     return [dict(level=b.level,level_name=b.level_name,authority="GENERATED_PRIOR_NOT_SOURCE",
                  conditions_shared_H=b.level==0,camera_frame_evidence_sha256=b.camera_frame_evidence_sha256,
+                 **({"camera_basis_policy":b.camera_basis_policy} if b.camera_basis_policy!=LEGACY_CAMERA_BASIS_V1 else {}),
                  rgba_sha256=tensor_pin_v1(b.rgba),camera_sha256=tensor_pin_v1(b.cameras),
                  normal_sha256=tensor_pin_v1(b.normals)) for b in levels]
 
@@ -161,6 +171,7 @@ def encode_realsas_conditioning_into_shared_H_v1(
     conditioning_normals: Tensor | None = None,
     original_source_tokens: Tensor | None = None,
     original_source_xy: Tensor | None = None,
+    conditioning_camera_policy: str = LEGACY_CAMERA_BASIS_V1,
 ) -> RealSaSSceneConditioningV1:
     """One canonical view or six aligned diffusion-generated views -> H(x).
 
@@ -191,19 +202,8 @@ def encode_realsas_conditioning_into_shared_H_v1(
         or bool((conditioning_cameras[:,:,12]<=0).any())
     ):
         raise ValueError("RSS_VNEXT_REALSAS_CONDITIONING_IMAGE_OR_CAMERA_DOMAIN")
-    camera_axes=torch.stack((
-        conditioning_cameras[:,:,3:6],
-        conditioning_cameras[:,:,6:9],
-        conditioning_cameras[:,:,9:12],
-    ),dim=-2)
-    identity=torch.eye(3,device=camera_axes.device,dtype=camera_axes.dtype)
-    if (
-        not bool(torch.allclose(
-            camera_axes@camera_axes.transpose(-1,-2),identity,atol=1.e-3,rtol=0.
-        ))
-        or bool((torch.linalg.det(camera_axes)<.99).any())
-    ):
-        raise ValueError("RSS_VNEXT_REALSAS_CANONICAL_CAMERA_BASIS_INVALID")
+    require_conditioning_camera_basis_v1(conditioning_cameras,
+        policy=conditioning_camera_policy,view_order=H_VIEW_NAMES)
     if v==6:
         if (
             conditioning_authority != SIX_VIEW_PRIOR
@@ -216,7 +216,6 @@ def encode_realsas_conditioning_into_shared_H_v1(
         eye=torch.eye(3,device=axes.device,dtype=axes.dtype)
         if (
             not bool(torch.allclose(gram,eye,atol=1.e-3,rtol=0))
-            or bool((torch.linalg.det(axes)<.99).any())
             or not bool(torch.allclose(cameras[:,:,6:9],cameras[:,0:1,6:9].expand(-1,v,-1),atol=1.e-3,rtol=0))
             or not bool(torch.allclose(cameras[:,:,12],cameras[:,0:1,12].expand(-1,v),atol=1.e-3,rtol=0))
         ):

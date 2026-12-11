@@ -957,3 +957,61 @@ ray owners. No repeat witness/F12/binder/model/optimizer. Syntax checked
 including child worker; runtime setup and render not yet executed.
 Fresh runtime may require substantial download. Outputs
 MyDrive/BUSTED_V655_KNIGHT_BLENDER_RESUME_COURT. Candidate only.
+
+
+## Cohort-wide execution correction and actual Blender resume
+
+Sir explicitly requests channel-wise execution across all 15 actors,
+not serial completion of each actor. Knight was a useful owner debug,
+but no further single-actor notebook as the default execution unit.
+Keep distinct per-actor channel PASS/HOLD/MISSING and continue other
+actors; no silent exclusion, no premature fit. Next whole-cohort
+surface inventory/appearance measurement -> visual carrier/F04 review
+-> witness/F12 binds and observation renderer across cohort -> AXIS
+role/frame/attachment -> Stage A/B and teacher binding. Preserve existing
+Knight results; repair only affected channels on failure.
+
+Actual Knight Blender resume at 9bb15c2:
+https://drive.google.com/drive/folders/1lsb9r4hTA32zVTr_7RrOR7aHZMufI8iu
+runtime PASS, Blender actual RGB/normal candidate PASS, six views.
+Downloaded all 12 PNGs; exact receipt SHA and image hashes verified,
+contact sheet visually inspected. Projection max 2.8927643e-7.
+650077 geometric hits; alpha mismatch zero in all 6 views. 137276
+foreground pixels, 6623 without centre hit, 122298 opaque centre
+candidates; no claim of footprint truth. The remaining 14978 foreground
+pixels without opaque centre candidate are not negative supervision.
+Normal transport, transmittance and Stage B qualification remain false.
+
+Actual independent local audit of all 15 retained F00 identity JSONs
+and complete array hashes; 306606 faces, 126 primitive ranges, all faces
+have UVs, zero raw zero-area faces. 6919 raw vertex-incidence face
+components and 113760 boundary edges. Raw components per actor:
+SK151 187, SK175 1734, SK186 263, SK204 410, SK240 1074, SK274 646,
+SK290 63, SK332 93, SK363 369, SK365 192, U1027 280, astronaut 264,
+Knight 280, Hitsugaya 620, Inosuke 444. Epona has two duplicate
+indexed triangles and two nonmanifold edges; preserve exact addresses,
+inspect instead of claiming physical open-hem authority or deleting.
+34 material normalTexture entries. SK274 and SK363 use
+KHR_materials_pbrSpecularGlossiness; current F12/observation owner
+correctly holds rather than equating diffuse and metallic basecolor.
+Other 13 material extension inventories are within F12 allowlist,
+not yet full source/material capability proof.
+Local cohort inventory JSON SHA d2ee57ef9b89ba11806c750a4f279984929630912c1f62168beaabecf1014660.
+
+Prepared BUSTED_V655_COHORT_SURFACE_CPU.ipynb pinned to 6d11bc6,
+SHA256 7a222bd0ad0905e473a65f4f95bdaec400dd5b737461d0d3619d19e3ca66d526.
+All 15 exact F00 and new reference binder pins, no dataset scans.
+Reopen source archives and exact source/dependency/face/UV addresses,
+existing source join/reader, per-primitive native incidence and skin
+owner inventory, 3-view isolated source-textured atlas of every
+primitive (including oblique for planar geometry), F12 independent
+raw-accessor point sampler vs actual F12 evaluator, original face
+quadrature and chart mass, observation capability report. Each channel
+records independent HOLD; no auto carrier/SLR or physical hem labels,
+no fake witness, no training. Existing reference render not repeated.
+Smoke-tested independent sampler on actual four restored archives
+(64977 samples, exact UV vs prior F00; Knight RGBA vs retained
+independent scalar output max 3.62488e-14); actual Knight primitive
+three-view atlas smoke passed. Syntax/nbformat validated. Full 15
+actor execution pending; F12 measurement is not teacher witness
+binding. Output MyDrive/BUSTED_V655_COHORT_SURFACE_COURT.

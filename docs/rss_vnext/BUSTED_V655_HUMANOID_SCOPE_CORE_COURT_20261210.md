@@ -1015,3 +1015,48 @@ independent scalar output max 3.62488e-14); actual Knight primitive
 three-view atlas smoke passed. Syntax/nbformat validated. Full 15
 actor execution pending; F12 measurement is not teacher witness
 binding. Output MyDrive/BUSTED_V655_COHORT_SURFACE_COURT.
+
+
+## Actual cohort surface court and targeted gauge-schema repair
+
+Run https://drive.google.com/drive/folders/1UfrfPtzu-Vgensuokf8LZH9Lglj17joE
+at 6d11bc6. All 15 source joins and surface inventories PASS. Six
+(SK186, SK204, SK240, SK332, SK365, U1027) raw source, primitive atlas,
+F12 point measurement and observation capability PASS. Their 119925
+faces / 359775 three-point samples: independently sampled RGBA and UV
+max abs difference zero in all six run reports. Downloaded all six
+atlases and examined all 30 isolated primitives. Hatssut twin weapon
+primitives, Link sword/shield and separate eyes, Valkyra wings and
+weapon, Hawley bow/arrow and head/eye surfaces visibly identifiable.
+Atlas inspection is not physical role, attachment or F12 witness
+authority. No full production carrier labels minted.
+
+All nine other RAW_SOURCE HOLD receipts have exactly the same notebook
+KeyError 'raw_primitive_vertices' (not source hash or numerical drift).
+Notebook incorrectly assumed the extended object-action gauge fields
+on every F00 snapshot. Actual six extended
+NATIVE_OBJECT_ACTION_CHART_DIAGNOSTIC_V1 records store
+raw_primitive_vertices and primitive_source_to_common; nine
+COMMON_RAW_MESH_LOCAL_LBS records store source mesh-local vertices
+directly as bind_vertices. Corrected notebook with explicit gauge
+dispatch, strict field presence/absence and unknown-gauge HOLD.
+No approximate fallback, no altered source pins.
+Executed corrected dispatch on all 15 actual retained snapshots.
+Reopened all four locally available restored raw archives, verified
+scene/dependency pins, exact raw position, oriented triangle and UV
+addresses: Astronaut, Knight, Hitsugaya, Inosuke PASS. Remaining five
+raw archive reruns require Colab.
+
+BUSTED_V655_COHORT_SURFACE_RESUME_CPU.ipynb SHA256
+bd657443b8e3edd10b734d1ef9b94822dc4c0f1b3fe02ddc4450538a4d0e6a74.
+Same repo commit and original source pins, only retries the nine
+schema holds. Retains prior six PASS reports by explicit pinned
+RESULTS.json and artifact path (not new execution), reports full
+15 cohort with artifact_root per actor. Outputs
+MyDrive/BUSTED_V655_COHORT_SURFACE_RESUME_COURT.
+Notebook syntax/format validated. Lizardman/Baron specular-glossiness
+remains deliberately unsupported in F12/observation; separate visual
+diffuse diagnostic atlas can proceed. No model, optimizer, teacher
+admission. Next complete cohort visual membership/physical carrier
+review, F12 typed workflow handling, existing witness binding and
+render bank. Do not revert to one-actor execution.

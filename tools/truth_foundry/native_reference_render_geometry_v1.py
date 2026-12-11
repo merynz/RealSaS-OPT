@@ -63,7 +63,8 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
     from .native_trs_record_v1 import verify_native_trs_source_join_v1
     from .native_reference_render_plan_v1 import array_digest_v1
     from .native_reference_observation_v8 import (
-        native_reference_observation_identity_v8,observation_policy_sha256_v8,GEOMETRIC)
+        native_reference_observation_identity_v8,observation_policy_sha256_v8,GEOMETRIC,
+        BASE_COLOR_RGB_POLICY,TYPED_RGB_POLICY)
     from .native_observation_camera_transport_v1 import transport_observation_cameras_v1
     from models.rss_vnext.factory_reference_layer_bank_v1 import (
         digest_json,replay_native_membership_ranges_v8)
@@ -121,6 +122,15 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
         independent_world_sha256=wp,independent_xyz_sha256=yp,
         independent_evaluator_sha256=independent_evaluator_sha256,chart_max_l2=err,
         membership_candidate_sha256=m["candidate_sha256"],teacher_admission=False)
+    workflow=i.get("material_workflow_candidate")
+    rgb_policy=BASE_COLOR_RGB_POLICY;workflow_pin=None
+    if workflow is not None:
+        if (workflow.get("policy")!="MATERIAL_ONLY_REQUIRED_SPEC_GLOSS_RAW_CANDIDATE_V1"
+                or workflow.get("full_shader_qualified") is not False
+                or workflow.get("teacher_admission") is not False):
+            raise ValueError("FACTORY_TRS_REFERENCE_RENDER_MATERIAL_WORKFLOW_HOLD")
+        rgb_policy=TYPED_RGB_POLICY;workflow_pin=digest_json(workflow)
+        evidence.update(rgb_policy=rgb_policy,material_workflow_sha256=workflow_pin)
     program=digest_json(evidence)
     selection=dict(schema="BUSTED.NativeReferenceSelection.v8",
         source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,
@@ -130,7 +140,8 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
     color=np.ones((len(y),4),dtype=np.float32)
     obs=native_reference_observation_identity_v8(arrays=arrays,
         source_asset_sha256=record.source_asset_sha256,dependencies=i["dependencies"],
-        vertex_color=color,normal_kind=normal_kind,source_address_evidence_sha256=program)
+        vertex_color=color,normal_kind=normal_kind,source_address_evidence_sha256=program,
+        rgb_policy=rgb_policy,material_workflow_sha256=workflow_pin)
     # Inverse of the source->anatomical similarity. This transports the
     # observation cameras, not the mechanics or the source pose.
     cams=transport_observation_cameras_v1(cameras,-o@R/s,R.T,1./s)

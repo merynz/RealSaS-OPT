@@ -164,7 +164,8 @@ def test_f12_texture_linear_factor_alpha_and_native_teacher(tmp_path):
     d["textures"]=[{"source":0,"sampler":0}]
     d["samplers"]=[{"magFilter":9729,"wrapS":33071,"wrapT":33071}]
     d["materials"]=[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},
-        "baseColorFactor":[.5,1.,1.,.8]},"alphaMode":"BLEND"}]
+        "baseColorFactor":[.5,1.,1.,.8]},"alphaMode":"BLEND",
+        "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":2.}}}]
     d["meshes"][0]["primitives"][0]["material"]=0
     p.write_text(json.dumps(d))
     kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
@@ -184,6 +185,33 @@ def test_f12_texture_linear_factor_alpha_and_native_teacher(tmp_path):
     assert candidate["teacher_admission"] is False
     assert candidate["target"].mass.item()==.5
     assert candidate["target"].source_appearance_sha256==candidate["candidate_sha256"]
+    # Actual native TRS chart, not an arbitrary witness scale. Base color
+    # stays attached to original corners while physical area scales by C^2.
+    from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
+    from tools.truth_foundry.native_trs_record_v1 import read_native_trs_record_v1
+    chart=bind_native_trs_supervision_candidate_v1(raw,
+        source_worlds=raw["arrays"]["default_world_raw"][None],
+        independent_xyz=(x.astype(np.float64)+[0,0,.75])[None],
+        state_ids=("default",),frame_origin=[0,0,0],frame_rotation=np.eye(3),
+        frame_scale=2.,frame_review_sha256="e"*64,independent_evaluator_sha256="f"*64)
+    record=read_native_trs_record_v1(chart["identity"],chart["arrays"],
+        expected_candidate_sha256=chart["candidate_sha256"])
+    scaled=record.arrays["bind_vertices"].astype(np.float32)
+    assert float(record.arrays["input_scale"])==.5
+    wc=SimpleNamespace(vertices=torch.from_numpy(scaled.copy()),faces=w.faces,
+        source_asset_sha256=w.source_asset_sha256,receipt_sha256=lambda:"9"*64)
+    chart_args={**args,"teacher":SimpleNamespace(source_face_witness=wc)}
+    with pytest.raises(ValueError,match="APPEARANCE_NATIVE_SOURCE_DRIFT"):
+        prepare_gltf_corner_appearance_candidate_v8(p,**chart_args)
+    cc=prepare_gltf_corner_appearance_candidate_v8(p,**chart_args,native_trs_record=record)
+    assert cc["target"].mass.item()==.125
+    assert torch.equal(cc["target"].rgba,candidate["target"].rgba)
+    assert cc["identity"]["native_trs_binder_sha256"]==record.candidate_sha256
+    assert cc["identity"]["source_witness_sha256"]=="9"*64
+    assert not cc["teacher_admission"]
+    wc.vertices=wc.vertices.clone();wc.vertices[0,0]+=.01
+    with pytest.raises(ValueError,match="NATIVE_TRS_WITNESS_CHART_DRIFT"):
+        prepare_gltf_corner_appearance_candidate_v8(p,**chart_args,native_trs_record=record)
     with pytest.raises(ValueError,match="INDEPENDENT_RGBA_HOLD"):
         prepare_gltf_corner_appearance_candidate_v8(p,**{**args,"independent_rgba":torch.zeros(1,4)})
     (tmp_path/"tex.png").write_bytes(b"changed")

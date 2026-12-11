@@ -1060,3 +1060,61 @@ diffuse diagnostic atlas can proceed. No model, optimizer, teacher
 admission. Next complete cohort visual membership/physical carrier
 review, F12 typed workflow handling, existing witness binding and
 render bank. Do not revert to one-actor execution.
+
+
+## Cohort surface resume and first all-actor F04 membership review
+
+Actual resume court https://drive.google.com/drive/folders/1inhtJDLvBbF9kAVy5v_fezQx4cco3lxY
+at 6d11bc6; retained six prior successful actor reports, retried nine.
+15/15 exact source join, raw source verification, surface inventory and
+primitive atlas. F12 measurement and observation capability 13/15.
+All thirteen measurement reports have zero UV/RGBA difference:
+235430 native faces, 706290 three-point samples. No F12 witness
+qualification implied. SK274 and SK363 actual HOLD receipts confirm
+required specular-glossiness extension. Their already retained F00
+typed material-workflow evidence identifies DIFFUSE_RGBA rather than
+metallic-roughness BASE_COLOR. Do not remove required extension or
+relabel diffuse as qualified basecolor. Keep these actors in other
+channels; a deliberate typed appearance decision is still needed.
+
+Reviewed remaining nine primitive atlases (96 primitive rows) in addition
+to prior six (30); Knight retains its previous 44 individually reviewed
+ranges. All 126 native primitive ranges now have provisional F04
+membership bounds, not physical role or instance authority. Each range
+pins the actual atlas, source/binder identity and explicit visual decision;
+mixed surfaces retain [0,2] where needed. Rechecked complete source
+identity and face order, all ranges cover exactly 306606 faces; compiled
+and replayed all 15 via isolated exact existing F04 function bodies
+(previously copied from ac2184a), independently counted NumPy intervals.
+No full repository F04 execution yet. All level_review_sha256 null
+and all level_valid false. Candidate counts:
+level 0 full SOURCE (not necessarily qualified actor scope) 306606;
+dressed guaranteed 152861 / possible 279206 / unknown 126345;
+anatomical guaranteed 18419 / possible 245159 / unknown 226740.
+These are bounds on retained native surfaces, not completeness of
+unobserved anatomy. Pumpkin Knight scene-scope HOLD retained (2 ground
+faces, full source level includes them, not authorized actor scope).
+Epona separate visible skin, eyes/teeth, garments/hair and unclear
+ornaments; mixed primitives on Link, Hatssut, Inosuke, Hitsugaya and
+Valkyra require finer native face review. No source edits or invented
+physical carrier labels. Candidate identity pins and complete decision
+evidence in local BUSTED_V655_COHORT_F04_REVIEW.zip
+SHA a729c9d9358b3814bdf34464f08973059b43b0c856c76f364f4da3a1d1b9a7a2;
+embedded COHORT_F04_CANDIDATES.json SHA
+153a3a72f1723a8e805df12c3b813ef7cf8f7478a13f726c2ab1be049155e94b.
+Existing Knight F04 identity unchanged.
+
+Prepared BUSTED_V655_COHORT_F04_CPU.ipynb at 6d11bc6, SHA
+9c89bc85cef468eb44b4a6dd04d58ec188e60d099690692f93ecf2a45f4b1a0a.
+Exact pinned combined results, atlas bytes, F00, TRS binder and
+embedded review candidates; actual F04 owner compile/replay; render
+five membership-bound interventions using same full vertex framing
+and existing source diagnostic renderer at 256px, deduplicate identical
+face selections; empty bound explicitly marked (not absence truth).
+Retains exact native selected face IDs. All 15, channel-specific holds,
+no repeat F12 measurement or model execution. Syntax/nbformat validated,
+not yet Colab executed. Output MyDrive/BUSTED_V655_COHORT_F04_COURT.
+Next inspect intervention visuals, resolve mixed carrier/SLR membership
+and source scope, then actual cohort witness/F12 and RGB/normal banks.
+No qualification or training granted. At c81bb24 four workflows
+successful, mainline in progress.

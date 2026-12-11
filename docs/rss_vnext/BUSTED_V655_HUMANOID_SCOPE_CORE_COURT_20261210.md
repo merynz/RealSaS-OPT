@@ -784,3 +784,79 @@ selected row 120, default/reference XYZ max L2 2.0633983418,
 oracle evidence, NOT execution of the newly patched full reader or
 production binding. Continue actor-scope, carrier/physical SLR,
 attachment, appearance and Stage A/B supervision before any fit.
+
+
+## Knight native surface, F12 and directed attachment candidates
+
+Existing F12 blocker found on actual Knight: material 2 carries
+KHR_materials_emissive_strength, which does not change the scoped
+baseColor/opacity parameter but was rejected by the material extension
+allowlist. Added only this non-basecolor extension; unknown material
+features still HOLD, no full shader qualification. Existing F12 binder
+also compared raw bind vertices to the scaled TRS witness bytewise.
+Extracted the existing exact F00/TRS source join into
+verify_native_trs_source_join_v1 and reused it in the same F12 owner.
+The optional native_trs_record parameter proves original source identity,
+full native address/skin/graph join and exact common scalar chart.
+Witness vertices must equal the verified FP32 chart cast. F12 mass
+uses witness bind area times explicit quadrature fraction; UV and
+effective opacity remain original face-addressed source quantities.
+Legacy exact raw path unchanged. Provenance pins binder, chart scale
+and selected state. Regression fixture with emissive-strength, a
+0.5 input scale, area .125 vs .5, same RGBA and tampered chart rejection.
+Full new repo CI pending; no manual workflow launch.
+
+Actual Knight archive/dependencies and all raw F00/TRS digests reverified.
+Independently read indices/UV/normal accessors from raw glTF buffer
+bytes (including stride); exact native oriented indices and F00 corner
+UV on 5654/5654 faces. Symmetric 3-point per triangle, 16962 rows,
+each triangle's quadrature fractions sum 1. Vectorized F12-policy
+formula vs independent scalar sampler of direct source corner UV and
+decoded texels: max UV interpolation error 1.11e-16, RGBA 3.62e-14.
+Linear RGB filtering then sRGB conversion, OPAQUE/MASK semantics;
+23 of 36 plume samples alpha zero, other 16926 samples opaque.
+Prior diagnostic sRGB interpolation differs max .01520, mean 5.59e-5
+RGB; do not use diagnostic renders as F12 source truth. Source area
+9.9830764561, FP32 witness chart area 6.2090065882 and quadrature
+mass 6.2090065882, C=.7886401210; per-face area scale residual max
+4.60e-8 due to FP32 vertex cast. All 16962 raw normal corners retained,
+unit norm residual <1.4e-7, no normalTexture on this actor. This is
+authoring normal inventory, not independent camera geometric-normal
+render, F06 or final F08. Full repository F12 bridge not executed yet.
+3-point quadrature is coverage candidate, not high-frequency texture
+sufficiency or convergence. All authority flags false.
+
+Actor-local carrier partition candidate explicitly addresses the same
+44 visually inspected source primitive ranges: inner host surface 2400
+faces, worn outer surfaces 2904, helmet plume 12, polearm 338.
+Neither a universal SLR ontology nor naked anatomy claim. 280 raw
+vertex-incidence components (8/65/1/206 by group), 2576 raw border
+edges, zero nonmanifold edges/duplicate indexed triangles, all 4390
+vertices referenced. Only 2981 exact unique raw positions even within
+individual primitives: split seams/flat-shaded fragments must not be
+treated as separate physical objects or physical hems. No incidence
+weld authorized. 16962 FP32 barycentric witness-shaped samples cover
+every face, no shared-index layer/component conflict; independently
+computed bind XYZ max component error 1.60e-7. Actual witness/teacher
+owner execution and incidence review still pending.
+
+Revalidated fixed material address pair held face 5549 (mesh node 136,
+component 278, source action 159 exact unit weight), holder face 3151
+(mesh node 68, component 21). Barycentric weighted skin diagnostic
+.9714277569 wrist 157, .0285722393 forearm 156. Native source parent
+of weapon is 156, not rewritten. LBS-then-barycentric pair distance
+in actual new anatomical chart .0056920859736--.0056920864724 over
+all 18 states. Positive proximity and source mechanical action
+evidence, not legal grip/contact or independent AXIS anchor event.
+Do not submit NO_FACE or a fabricated anchor; indexed socket owner
+requires actual reviewed source event ordering and face receipts.
+
+Evidence docs/rss_vnext/evidence/v655/KNIGHT_CARRIER_F12_ATTACHMENT_CANDIDATES_20261211.json
+and complete KNIGHT_CARRIER_F12_ATTACHMENT_EVIDENCE.zip, SHA
+c3e549b87c11d09e4516862e7eae3c28326805cdab4ee6fcaea6e73639890594.
+Contains source samples, carrier candidate arrays and namespace, raw
+normal corners, attachment distances, scripts and two visual maps.
+Next: actual repository carrier/witness/F12 execution and reference
+render parity/SLR qualification, explicit source AXIS event review,
+source rights/split, Stage A/B and production teacher binding.
+No optimizer/model fit. All admission flags remain false.

@@ -11,6 +11,9 @@ import torch
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.material_record_condition_v1 import tensor_pin_v1
 from models.rss_vnext.material_live_iris_v8 import LiveIRISConditionV8,EXECUTION_SCHEMA
+from models.rss_vnext.realsas_camera_basis_policy_v1 import (
+    LEGACY_CAMERA_BASIS_V1,NATIVE_CAMERA_BASIS_V1,NATIVE_VIEW_ORDER_V1,
+    camera_basis_for_reference_pose_v1,require_conditioning_camera_basis_v1)
 from models.rss_vnext.realsas_scene_conditioning_v1 import (
     NativeStageBConditioningBankV1,transport_native_stage_b_levels_v1,
     native_stage_b_level_receipts_v1,native_single_generation_binding_v1)
@@ -28,13 +31,19 @@ from .native_factory_stageab_session_v8 import ReferenceTrainingPlanV8
 from .native_factory_training_session_v8 import _pin,_file_sha
 
 
-def raw_condition_camera_fields_v8(*,manifest,asset,pose,cameras,frame_evidence_sha256):
+def raw_condition_camera_fields_v8(*,manifest,asset,pose,cameras,frame_evidence_sha256,
+        camera_basis_policy=LEGACY_CAMERA_BASIS_V1):
     if (not all(_pin(x) for x in (manifest,asset,pose,frame_evidence_sha256))
             or not isinstance(cameras,torch.Tensor) or cameras.shape!=(1,6,13)
             or cameras.dtype!=torch.float32 or cameras.requires_grad
             or not bool(torch.isfinite(cameras).all())):
         raise ValueError("FACTORY_RAW_CONDITION_CAMERA_DOMAIN")
+    if camera_basis_policy==NATIVE_CAMERA_BASIS_V1:
+        require_conditioning_camera_basis_v1(cameras,policy=camera_basis_policy,view_order=NATIVE_VIEW_ORDER_V1)
+    elif camera_basis_policy!=LEGACY_CAMERA_BASIS_V1:
+        raise ValueError("FACTORY_RAW_CONDITION_CAMERA_POLICY")
     return dict(schema="BUSTED.GeneratedVirtualCameraFrameReview.v8.1",
+        **({"camera_basis_policy":camera_basis_policy} if camera_basis_policy!=LEGACY_CAMERA_BASIS_V1 else {}),
         dataset_manifest_sha256=manifest,source_asset_sha256=asset,canonical_pose_program_sha256=pose,
         native_b_camera_sha256=tensor_pin_v1(cameras),frame_evidence_sha256=frame_evidence_sha256,
         independent_virtual_camera_frame_review=True,generated_camera_is_not_source_calibration=True)
@@ -98,8 +107,9 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
         independent_original_source_binding_review=True)
     if review_registry.get(source_key+":original_condition_binding")!=binding:
         raise ValueError("FACTORY_RAW_CONDITION_ORIGINAL_BINDING_HOLD")
+    camera_policy=camera_basis_for_reference_pose_v1(policy)
     camera=raw_condition_camera_fields_v8(manifest=manifest,asset=asset,pose=pose,
-        cameras=virtual_cameras,frame_evidence_sha256=camera_frame_evidence_sha256)
+        cameras=virtual_cameras,frame_evidence_sha256=camera_frame_evidence_sha256,camera_basis_policy=camera_policy)
     camera_sha=digest_json(camera)
     if review_registry.get("factory_virtual_camera:"+camera_sha)!=camera:
         raise ValueError("FACTORY_RAW_CONDITION_CAMERA_REVIEW_HOLD")
@@ -132,7 +142,7 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
             raise ValueError("FACTORY_RAW_CONDITION_B_LEVEL_DOMAIN")
         rgb,normal=(x.detach().to(original.device,dtype=torch.float32) for x in pair)
         banks.append(NativeStageBConditioningBankV1(rgb,normal,virtual_cameras.to(original.device),
-            camera_frame_evidence_sha256,level=i))
+            camera_frame_evidence_sha256,level=i,camera_basis_policy=camera_policy))
     transported=transport_native_stage_b_levels_v1(tuple(banks))
     if (_model_state_digest(_tensor_snapshot(a_model))!=before_a
             or _model_state_digest(dict(pipe.unet.state_dict()))!=before_b
@@ -140,7 +150,8 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
         raise ValueError("FACTORY_RAW_CONDITION_PARENT_MUTATION")
     generation=native_single_generation_binding_v1(stage_a_checkpoint_sha256=a_sha,stage_b_checkpoint_sha256=b_sha,
         source_binding_sha256=source_binding_sha256,pose_program_sha256=pose,reference_pose_policy=policy)
-    condition=LiveIRISConditionV8(original[:,None],*transported[0].tensors(),generation,source_binding_sha256)
+    condition=LiveIRISConditionV8(original[:,None],*transported[0].tensors(),generation,source_binding_sha256,
+        camera_basis_policy=camera_policy)
     identity=dict(schema=EXECUTION_SCHEMA,**policy_fields,
         condition_fields=condition.fields(manifest=manifest,source_key=source_key,asset=asset),
         stage_a_checkpoint_sha256=a_sha,stage_b_checkpoint_sha256=b_sha,canonical_pose_program_sha256=pose,

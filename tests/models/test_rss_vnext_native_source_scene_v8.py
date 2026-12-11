@@ -604,6 +604,17 @@ def test_required_spec_gloss_raw_geometry_is_explicit_and_not_base_color_teacher
         _prepare_native_source_payload_v8(c,axis_nodes=[],carrier_layer_ids=None,
             carrier_component_ids=None,carrier_layer_namespace_sha256=None,
             sample_face_ids=None,sample_barycentric=None,sample_mask=None)
+    from tools.truth_foundry.native_source_appearance_v8 import (
+        evaluate_native_gltf_appearance_v8,evaluate_native_gltf_typed_appearance_candidate_v8)
+    args=dict(raw_candidate=c,face_ids=np.array([0]),barycentric=np.array([[.5,.25,.25]]))
+    with pytest.raises(ValueError,match="APPEARANCE_SOURCE_MATERIAL_DRIFT"):
+        evaluate_native_gltf_appearance_v8(p,**args)
+    typed=evaluate_native_gltf_typed_appearance_candidate_v8(p,**args)
+    assert typed["parameter_ids"].tolist()==[1]
+    np.testing.assert_allclose(typed["rgba"][0,:3],
+        1.055*np.power([.2,.4,.6],1/2.4)-.055,atol=1e-12)
+    assert typed["rgba"][0,3]==1. and not typed["teacher_admission"]
+    assert typed["identity"]["parameter_namespace"]==["BASE_COLOR_RGBA","DIFFUSE_RGBA"]
     d["nodes"][2]["extensions"]={ext:{}}
     p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
     with pytest.raises(ValueError,match="NON_MATERIAL_EXTENSION_HOLD"):

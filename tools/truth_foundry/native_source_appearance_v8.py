@@ -18,6 +18,7 @@ from .native_reference_render_plan_v1 import array_digest_v1
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 
 POLICY="GLTF_BASE_COLOR_LINEAR_TEXTURE_LOD0_MAG_FILTER_STRAIGHT_SRGB_V1"
+TYPED_POLICY="GLTF_TYPED_COLOR_PARAMETER_LINEAR_TEXTURE_LOD0_MAG_FILTER_STRAIGHT_SRGB_V1"
 
 
 def _linear(x):
@@ -81,7 +82,25 @@ def _image_bytes(g,p,row):
 
 def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentric,
         max_bytes=512*1024**2,max_decoded_pixels=32_000_000):
-    """Measure explicit native face+barycentric rows from immutable glTF."""
+    """Legacy strict base-color measurement; does not accept required SG."""
+    return _evaluate_native_gltf_parameter_v8(source,raw_candidate=raw_candidate,
+        face_ids=face_ids,barycentric=barycentric,max_bytes=max_bytes,max_decoded_pixels=max_decoded_pixels,
+        typed=False)
+
+
+def evaluate_native_gltf_typed_appearance_candidate_v8(source,*,raw_candidate,face_ids,barycentric,
+        max_bytes=512*1024**2,max_decoded_pixels=32_000_000):
+    """Explicit source diffuse/base-color parameter, never a base-color teacher.
+
+    Requires the existing reviewed material-only SG workflow identity.
+    Parameter codes are per sample, 0=base color, 1=diffuse. No conversion.
+    """
+    return _evaluate_native_gltf_parameter_v8(source,raw_candidate=raw_candidate,
+        face_ids=face_ids,barycentric=barycentric,max_bytes=max_bytes,max_decoded_pixels=max_decoded_pixels,
+        typed=True)
+
+
+def _evaluate_native_gltf_parameter_v8(source,*,raw_candidate,face_ids,barycentric,max_bytes,max_decoded_pixels,typed):
     ident=raw_candidate["identity"]; a=raw_candidate["arrays"]
     _need(ident.get("schema")==SCHEMA and raw_candidate["candidate_sha256"]==digest_json(ident)
           and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
@@ -98,9 +117,16 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
     with pinned_native_gltf_snapshot_v8(source,source_sha256=ident["source_asset_sha256"],
             dependencies=ident["dependencies"],max_bytes=max_bytes) as (p,d):
         g=SourceGLTF(p)
-        _need(not d.get("extensionsRequired") and ident["materials"]==d.get("materials",[])
+        _need(ident["materials"]==d.get("materials",[])
               and ident["textures"]==d.get("textures",[]) and ident["images"]==d.get("images",[]),
               "APPEARANCE_SOURCE_MATERIAL_DRIFT")
+        workflow=None;parameter_ids=np.zeros(n,dtype=np.int8)
+        if typed:
+            from .native_material_workflow_candidate_v1 import validate_required_material_candidate_v1
+            workflow=validate_required_material_candidate_v1(d)
+            _need(workflow==ident.get("material_workflow_candidate"),"APPEARANCE_TYPED_WORKFLOW_DRIFT")
+        else:
+            _need(not d.get("extensionsRequired"),"APPEARANCE_SOURCE_MATERIAL_DRIFT")
         owners=a["primitive_owner"][ids]; records=ident["primitive_records"]
         _need(np.all((owners>=0)&(owners<len(records))),"APPEARANCE_OWNER_ADDRESS")
         for owner in np.unique(owners):
@@ -112,12 +138,17 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
                   and np.all((ids[q]>=rec["face_start"])&(ids[q]<rec["face_start"]+rec["face_count"])),
                   "APPEARANCE_PRIMITIVE_DRIFT")
             mat={} if mid==-1 else d["materials"][mid]
-            _need(set(mat.get("extensions",{}))<={"KHR_materials_unlit","KHR_materials_clearcoat","KHR_materials_specular","KHR_materials_emissive_strength"},"APPEARANCE_MATERIAL_EXTENSION_HOLD")
+            allowed={"KHR_materials_unlit","KHR_materials_clearcoat","KHR_materials_specular","KHR_materials_emissive_strength"}
+            if typed:allowed.add("KHR_materials_pbrSpecularGlossiness")
+            _need(set(mat.get("extensions",{}))<=allowed,"APPEARANCE_MATERIAL_EXTENSION_HOLD")
             # These extensions (including emissive strength) do not replace
             # the core base-color/opacity parameter.
             # This is NOT an approximation or approval of their full shader.
             pbr=mat.get("pbrMetallicRoughness",{})
-            factor=np.asarray(pbr.get("baseColorFactor",[1.,1.,1.,1.]),np.float64)
+            spec=None if not typed or mid==-1 else workflow["material_parameters"][mid]
+            if spec is not None:
+                parameter_ids[q]=int(spec["parameter"]=="DIFFUSE_RGBA")
+            factor=np.asarray(pbr.get("baseColorFactor",[1.,1.,1.,1.]) if spec is None else spec["factor"],np.float64)
             _need(factor.shape==(4,) and np.isfinite(factor).all() and np.all((factor>=0)&(factor<=1)),
                   "APPEARANCE_FACTOR_DOMAIN")
             value=np.broadcast_to(factor,(len(q),4)).copy()
@@ -129,7 +160,7 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
                 _need(np.all((f>=0)&(f<len(c))),"APPEARANCE_VERTEX_COLOR_ADDRESS")
                 color=np.einsum("na,nad->nd",b[q],c[f].astype(np.float64))
                 value[:,:color.shape[1]]*=color
-            info=pbr.get("baseColorTexture")
+            info=pbr.get("baseColorTexture") if spec is None else spec["texture"]
             if info is not None:
                 _need(not info.get("extensions") and info.get("texCoord",0)==0
                       and a["triangle_uv_valid"][ids[q]].all(),"APPEARANCE_TEXTURE_UV_HOLD")
@@ -169,6 +200,14 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
         raw_source_candidate_sha256=raw_candidate["candidate_sha256"],image_sha256=image_pins,
         face_ids_sha256=array_digest_v1(ids),barycentric_sha256=array_digest_v1(b),
         uv_sha256=array_digest_v1(uv),rgba_sha256=array_digest_v1(rgba))
+    if typed:
+        report.update(schema="BUSTED.NativeTypedSourceAppearanceMeasurementCandidate.v8",
+            policy=TYPED_POLICY,material_workflow_sha256=digest_json(workflow),
+            parameter_namespace=["BASE_COLOR_RGBA","DIFFUSE_RGBA"],
+            parameter_ids_sha256=array_digest_v1(parameter_ids),full_shader_qualified=False,
+            teacher_admission=False)
+        return dict(identity=report,measurement_sha256=digest_json(report),uv=uv,rgba=rgba,
+                    parameter_ids=parameter_ids,teacher_admission=False)
     return dict(identity=report,measurement_sha256=digest_json(report),uv=uv,rgba=rgba,
                 teacher_admission=False)
 

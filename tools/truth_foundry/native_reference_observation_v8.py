@@ -131,7 +131,7 @@ def material_specs_v8(doc):
         mode = m.get("alphaMode", "OPAQUE")
         cutoff = m.get("alphaCutoff", .5)
         ds = m.get("doubleSided", False)
-        _need(set(m.get("extensions", {})) <= {"KHR_materials_unlit", "KHR_materials_clearcoat", "KHR_materials_specular"}
+        _need(set(m.get("extensions", {})) <= {"KHR_materials_unlit", "KHR_materials_clearcoat", "KHR_materials_specular", "KHR_materials_emissive_strength"}
             and factor.shape == (4,) and np.isfinite(factor).all() and np.all((factor >= 0) & (factor <= 1))
             and mode in ("OPAQUE", "MASK", "BLEND") and type(ds) is bool
             and type(cutoff) in (int, float) and np.isfinite(cutoff) and 0 <= cutoff <= 1,

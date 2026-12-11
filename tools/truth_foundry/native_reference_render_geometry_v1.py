@@ -52,7 +52,7 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
         binder_identity,frame_evidence,independent_reference_world,independent_reference_xyz,
         independent_evaluator_sha256,cameras,resolution,membership_review_candidate,
         renderer_sha256,framing_policy,normal_kind="ORIENTED_TRIANGLE",
-        actor_scope_review=None,actor_scope_review_sha256=None):
+        actor_scope_review=None,actor_scope_review_sha256=None,source_upright_observation=False):
     """Transport an exact selected source state into the existing F05 plan.
 
     No re-evaluation through the legacy rigid canonical geometry type.
@@ -132,6 +132,7 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
             raise ValueError("FACTORY_TRS_REFERENCE_RENDER_MATERIAL_WORKFLOW_HOLD")
         rgb_policy=TYPED_RGB_POLICY;workflow_pin=digest_json(workflow)
         evidence.update(rgb_policy=rgb_policy,material_workflow_sha256=workflow_pin)
+    scope=None
     if actor_scope_review is not None or actor_scope_review_sha256 is not None:
         from .native_actor_scope_candidate_v1 import compile_native_actor_scope_candidate_v1
         scope=compile_native_actor_scope_candidate_v1(raw_candidate,review=actor_scope_review,
@@ -140,6 +141,23 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
             raise ValueError("FACTORY_TRS_REFERENCE_RENDER_ACTOR_SCOPE_HOLD")
         evidence.update(actor_scope_candidate_sha256=scope["candidate_sha256"],
             actor_scope_review_sha256=actor_scope_review_sha256)
+    if type(source_upright_observation) is not bool:
+        raise ValueError("FACTORY_TRS_OBSERVATION_FRAME_POLICY_HOLD")
+    if source_upright_observation:
+        from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+        from .native_upright_observation_camera_v1 import build_source_upright_camera_bank_candidate_v1
+        if cameras is not None or framing_policy!=SQUARE_INPUT_POLICY:
+            raise ValueError("FACTORY_TRS_OBSERVATION_FRAME_POLICY_HOLD")
+        points=y[np.unique(arrays["faces"]) if scope is None else scope["actor_vertex_ids"]]
+        upright=build_source_upright_camera_bank_candidate_v1(points,R,source_axes=i.get("source_axes"))
+        cams=upright["cameras"]
+        evidence.update(observation_frame_policy=upright["policy"],
+            observation_basis=upright["observation_basis"],source_axes=upright["source_axes"],
+            observation_points_sha256=array_digest_v1(points),
+            observation_camera_sha256=digest_json(cams),ground_contact_qualified=False)
+    else:
+        # Legacy explicitly anatomical-space camera transport.
+        cams=transport_observation_cameras_v1(cameras,-o@R/s,R.T,1./s)
     program=digest_json(evidence)
     selection=dict(schema="BUSTED.NativeReferenceSelection.v8",
         source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,
@@ -151,9 +169,7 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
         source_asset_sha256=record.source_asset_sha256,dependencies=i["dependencies"],
         vertex_color=color,normal_kind=normal_kind,source_address_evidence_sha256=program,
         rgb_policy=rgb_policy,material_workflow_sha256=workflow_pin)
-    # Inverse of the source->anatomical similarity. This transports the
-    # observation cameras, not the mechanics or the source pose.
-    cams=transport_observation_cameras_v1(cameras,-o@R/s,R.T,1./s)
+    # Both routes preserve source-world XYZ and the selected mechanical record.
     plan=build_reference_render_plan_v1(arrays=arrays,membership_bounds=m["membership_bounds"],
         membership_only=True,level_reviewed=m["level_reviewed"],cameras=cams,resolution=resolution,
         source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,

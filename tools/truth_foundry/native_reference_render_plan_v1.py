@@ -73,11 +73,24 @@ def _cameras(cameras, resolution, *, views=VIEWS, framing_policy=LEGACY_INPUT_PO
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256, native_reference_selection=None,
-        membership_review_candidate=None, observation_identity=None, framing_policy=LEGACY_INPUT_POLICY):
+        membership_review_candidate=None, observation_identity=None, framing_policy=LEGACY_INPUT_POLICY,
+        actor_scope_review=None,actor_scope_review_sha256=None):
     x,f=_geometry(arrays)
     h,w=_cameras(cameras,resolution,framing_policy=framing_policy)
+    scope=None
+    if actor_scope_review is not None or actor_scope_review_sha256 is not None:
+        from .native_actor_scope_candidate_v1 import replay_native_actor_scope_review_v1
+        if (type(actor_scope_review) is not dict or observation_identity is None
+                or framing_policy!=SQUARE_INPUT_POLICY or not membership_only
+                or native_reference_selection is None or membership_review_candidate is None):
+            raise ValueError("FACTORY_REFERENCE_ACTOR_SCOPE_DIAGNOSTIC_REQUIRED")
+        scope=replay_native_actor_scope_review_v1(f,len(x),
+            source_candidate_sha256=actor_scope_review.get("source_candidate_sha256"),
+            review=actor_scope_review,expected_review_sha256=actor_scope_review_sha256)
+        if not scope["complete_candidate"]:
+            raise ValueError("FACTORY_REFERENCE_ACTOR_SCOPE_UNKNOWN_HOLD")
     if framing_policy==SQUARE_INPUT_POLICY:
-        points=x[np.unique(f)]
+        points=x[np.unique(f) if scope is None else scope["actor_vertex_ids"]]
         for camera in cameras:
             delta=points-np.asarray(camera["origin"])
             px=delta@np.asarray(camera["right"]);py=delta@np.asarray(camera["up"])
@@ -129,14 +142,24 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
         from .native_reference_observation_v8 import verify_observation_plan_binding_v8
         base["observation_identity"]=verify_observation_plan_binding_v8(observation_identity,arrays,
             source_asset_sha256,appearance_policy_sha256)
+    if scope is not None:
+        base.update(actor_scope_review=actor_scope_review,actor_scope_review_sha256=actor_scope_review_sha256,
+            actor_scope_candidate_sha256=scope["candidate_sha256"],
+            actor_scope_policy="SOURCE_REVIEWED_ACTOR_ONLY_OBSERVATION_DIAGNOSTIC_V1")
     base_sha=digest_json(base)
     jobs=[]
     for i,ids in enumerate(selected):
-        if not receipt["level_valid"][i]:
+        if scope is not None and i!=0:
+            jobs.append(dict(level=i,status="WITHHELD_ACTOR_SCOPE_LAYER_REVIEW"))
+        elif not receipt["level_valid"][i]:
             jobs.append(dict(level=i,status="WITHHELD_NATIVE_FACE_LEVEL"))
         else:
+            selected_hash=receipt["selected_sha256"][i]
+            if scope is not None:
+                ids=scope["actor_face_ids"].tolist()
+                selected_hash=digest_json(dict(ordered_faces_sha256=receipt["ordered_faces_sha256"],indices=ids))
             job=dict(level=i,status="RENDER_CANDIDATE",base_sha256=base_sha,
-                selected_faces=list(ids),selected_faces_sha256=receipt["selected_sha256"][i])
+                selected_faces=list(ids),selected_faces_sha256=selected_hash)
             jobs.append(dict(job,recipe_sha256=digest_json(job)))
     return dict(base=base,base_sha256=base_sha,jobs=jobs,teacher_admission=False)
 
@@ -160,7 +183,8 @@ def verify_reference_render_plan_v1(plan, arrays):
         appearance_policy_sha256=b["appearance_policy_sha256"],renderer_sha256=b["renderer_sha256"],
         native_reference_selection=b.get("native_reference_selection"),
         membership_review_candidate=membership_review_candidate,observation_identity=b.get("observation_identity"),
-        framing_policy=b.get("framing_policy",LEGACY_INPUT_POLICY))
+        framing_policy=b.get("framing_policy",LEGACY_INPUT_POLICY),
+        actor_scope_review=b.get("actor_scope_review"),actor_scope_review_sha256=b.get("actor_scope_review_sha256"))
     if plan!=expected:
         raise ValueError("FACTORY_REFERENCE_RENDER_PLAN_DRIFT")
     return expected
@@ -195,6 +219,8 @@ def build_supplemental_render_plan_v8(*,plan,arrays,head_landmarks=None,head_rev
     """
     verify_reference_render_plan_v1(plan,arrays)
     base=plan["base"]
+    if "actor_scope_policy" in base:
+        raise ValueError("FACTORY_SUPPLEMENTAL_ACTOR_SCOPE_HOLD")
     if "native_reference_selection" not in base:
         raise ValueError("FACTORY_SUPPLEMENTAL_NATIVE_REFERENCE_REQUIRED")
     if (head_landmarks is None)!=(head_review_sha256 is None):

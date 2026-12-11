@@ -51,7 +51,8 @@ def build_reference_render_geometry_candidate_v1(*, geometry,witness,skin,
 def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,record,
         binder_identity,frame_evidence,independent_reference_world,independent_reference_xyz,
         independent_evaluator_sha256,cameras,resolution,membership_review_candidate,
-        renderer_sha256,framing_policy,normal_kind="ORIENTED_TRIANGLE"):
+        renderer_sha256,framing_policy,normal_kind="ORIENTED_TRIANGLE",
+        actor_scope_review=None,actor_scope_review_sha256=None):
     """Transport an exact selected source state into the existing F05 plan.
 
     No re-evaluation through the legacy rigid canonical geometry type.
@@ -131,6 +132,14 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
             raise ValueError("FACTORY_TRS_REFERENCE_RENDER_MATERIAL_WORKFLOW_HOLD")
         rgb_policy=TYPED_RGB_POLICY;workflow_pin=digest_json(workflow)
         evidence.update(rgb_policy=rgb_policy,material_workflow_sha256=workflow_pin)
+    if actor_scope_review is not None or actor_scope_review_sha256 is not None:
+        from .native_actor_scope_candidate_v1 import compile_native_actor_scope_candidate_v1
+        scope=compile_native_actor_scope_candidate_v1(raw_candidate,review=actor_scope_review,
+            expected_review_sha256=actor_scope_review_sha256)
+        if not scope["complete_candidate"]:
+            raise ValueError("FACTORY_TRS_REFERENCE_RENDER_ACTOR_SCOPE_HOLD")
+        evidence.update(actor_scope_candidate_sha256=scope["candidate_sha256"],
+            actor_scope_review_sha256=actor_scope_review_sha256)
     program=digest_json(evidence)
     selection=dict(schema="BUSTED.NativeReferenceSelection.v8",
         source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,
@@ -150,6 +159,7 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
         source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,
         appearance_policy_sha256=observation_policy_sha256_v8(obs),renderer_sha256=renderer_sha256,
         native_reference_selection=selection,membership_review_candidate=m,
-        observation_identity=obs,framing_policy=framing_policy)
+        observation_identity=obs,framing_policy=framing_policy,
+        actor_scope_review=actor_scope_review,actor_scope_review_sha256=actor_scope_review_sha256)
     return dict(plan=plan,arrays=arrays,vertex_color=color,evidence=evidence,
         reference_vertex_normals=None,teacher_admission=False)

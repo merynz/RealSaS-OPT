@@ -46,6 +46,8 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
     This stage may run in a disposable diagnostic directory before admission.
     """
     verify_reference_render_plan_v1(plan,arrays)
+    if "actor_scope_policy" in plan["base"]:
+        raise ValueError("FACTORY_MEASURE_ACTOR_SCOPE_DIAGNOSTIC_ONLY")
     if (type(level) is not int or not 0<=level<3 or plan["jobs"][level]["status"]!="RENDER_CANDIDATE"
             or digest_json(render_receipt)!=expected_render_receipt_sha256
             or render_receipt.get("teacher_admission") is not False

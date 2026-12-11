@@ -10,6 +10,7 @@ from models.rss_vnext.factory_reference_layer_bank_v1 import (
 from .native_reference_render_plan_v1 import array_digest_v1
 from .native_reference_ray_bank_v8 import measure_rectangular_ray_bank_v8,replay_ray_bank_v8
 from .native_fixed_camera_bank_candidate_v1 import build_fixed_camera_bank_candidate_v1
+from .native_upright_observation_camera_v1 import source_upright_basis_v1
 from .native_trs_structural_binding_candidate_v1 import verify_native_trs_structural_binding_candidate_v1
 
 STATES=("NO_FULL_SOURCE_HIT","RETAINED_FOREGROUND","FOREGROUND_MEMBERSHIP_UNREVIEWED",
@@ -64,7 +65,17 @@ def classify_reveal_centres_v1(bank,bounds,*,level):
         teacher_admission=False,pixel_footprint_qualified=False)
 
 
-def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,*,policy,
+def source_up_reveal_camera_bank_v1(vertices, *, frame_rotation,source_axes):
+    """Source-up observation in immutable anatomical chart coordinates."""
+    R=np.asarray(frame_rotation,dtype=np.float64)
+    B=source_upright_basis_v1(R,source_axes=source_axes)
+    result=build_fixed_camera_bank_candidate_v1(vertices,R.T@B)
+    return dict(**result,policy="SOURCE_UP_TRANSPORTED_TO_NATIVE_TRS_CHART_V1",
+        source_axes=source_axes,chart_up=(R.T@B[:,1]).tolist(),
+        ground_contact_qualified=False)
+
+
+def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,*,policy,binder_identity,
         structural_identity,expected_structural_binding_sha256,membership_review,
         expected_membership_candidate_sha256,resolution=128):
     _need(type(resolution) is int and 32<=resolution<=256,"RESOLUTION")
@@ -83,7 +94,11 @@ def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,
         level_review_sha256=membership_review["level_review_sha256"])
     _need(m["candidate_sha256"]==expected_membership_candidate_sha256,"MEMBERSHIP_REPLAY")
     b=np.asarray(m["membership_bounds"],np.int64); selected=d["native_face_ids"]
-    cam=build_fixed_camera_bank_candidate_v1(x[d["native_vertex_rows"]],np.eye(3))
+    _need(type(binder_identity) is dict
+        and digest_json(binder_identity)==record.candidate_sha256,"BINDER_FRAME_PIN")
+    cam=source_up_reveal_camera_bank_v1(x[d["native_vertex_rows"]],
+        frame_rotation=binder_identity["frame_rotation"],
+        source_axes=raw_candidate["identity"]["source_axes"])
     _need(np.array_equal(d["native_vertex_rows"][d["faces"]],f[selected]),"ACTOR_ADDRESS")
     levels={}
     for level in (1,2):
@@ -110,7 +125,8 @@ def measure_native_trs_reveal_support_candidate_v1(raw_candidate,record,payload,
         q["distinct_revealed_native_faces"]=len(q.pop("reveal_faces"))
         q["counts"]={k:sum(v["counts"][k] for v in q["views"]) for k in STATES}
     levels={str(k):v for k,v in levels.items()}
-    identity=dict(schema="BUSTED.NativeTRSGeometricRevealSupportCandidate.v1",
+    identity=dict(schema="BUSTED.NativeTRSGeometricRevealSupportCandidate.v2",
+        camera_policy=cam["policy"],
         source_candidate_sha256=record.source_candidate_sha256,binder_sha256=record.candidate_sha256,
         structural_binding_sha256=expected_structural_binding_sha256,
         actor_domain_sha256=d["domain_sha256"],membership_candidate_sha256=expected_membership_candidate_sha256,

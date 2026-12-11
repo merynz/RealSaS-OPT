@@ -33,6 +33,8 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
         from hashlib import sha256
         ext='KHR_materials_pbrSpecularGlossiness'
         doc['extensionsUsed']=[ext]
+        doc['extensionsRequired']=[ext]
+        kw['material_workflow_candidate']=True
         doc['materials']=[{'extensions':{ext:{'diffuseFactor':[1.,1.,1.,1.]}}}]
         doc['meshes'][0]['primitives'][0]['material']=0
         p.write_text(json.dumps(doc))

@@ -30,7 +30,8 @@ def _replay(x, rows, cols, weights, matrices, offset):
 
 def bind_native_trs_supervision_candidate_v1(raw_candidate, *, source_worlds, independent_xyz,
         state_ids, frame_origin, frame_rotation, frame_scale, frame_review_sha256,
-        independent_evaluator_sha256):
+        independent_evaluator_sha256, reference_state_id="default",
+        reference_state_evidence_sha256=None):
     """Construct targets from the existing F00 candidate, without granting authority.
 
     Source world/XYZ must come from the independent raw evaluator on the same
@@ -48,7 +49,13 @@ def bind_native_trs_supervision_candidate_v1(raw_candidate, *, source_worlds, in
           and np.max(abs(w[0]-a['default_world_raw']))<=1e-8
           and np.all(w[...,3,:]==[0.,0.,0.,1.]), 'SOURCE_STATE_HOLD')
     _need(type(state_ids) is tuple and len(state_ids)==len(w) and len(set(state_ids))==len(w)
-          and all(type(k) is str and k for k in state_ids), 'STATE_ADDRESS_HOLD')
+          and all(type(k) is str and k for k in state_ids) and state_ids[0]=="default",
+          'STATE_ADDRESS_HOLD')
+    _need(type(reference_state_id) is str and reference_state_id in state_ids
+          and ((reference_state_id=="default" and reference_state_evidence_sha256 is None)
+               or (reference_state_id!="default" and _sha(reference_state_evidence_sha256))),
+          'REFERENCE_STATE_ADDRESS_HOLD')
+    reference_index=state_ids.index(reference_state_id)
     o=np.asarray(frame_origin,dtype=np.float64);R=np.asarray(frame_rotation,dtype=np.float64);s=frame_scale
     _need(o.shape==(3,) and R.shape==(3,3) and np.isfinite(o).all() and np.isfinite(R).all()
           and np.allclose(R.T@R,np.eye(3),atol=1e-7,rtol=0) and np.linalg.det(R)>0
@@ -63,10 +70,10 @@ def bind_native_trs_supervision_candidate_v1(raw_candidate, *, source_worlds, in
             v=rec['vertex_start'];authored[v:v+rec['vertex_count']]=True
     active=np.unique(cols[authored[rows]])
     _need(len(active)>0, 'AUTHORED_SKIN_SUPPORT_HOLD')
-    ib=a['inverse_bind'];action=w[0,pal]@ib;det=np.linalg.det(action[active,:3,:3])
+    ib=a['inverse_bind'];action=w[reference_index,pal]@ib;det=np.linalg.det(action[active,:3,:3])
     _need(np.all(det>0), 'SOURCE_ACTION_DETERMINANT_HOLD')
     C=float(np.median(np.cbrt(det))/s);T=np.eye(4);T[:3,:3]=R.T/s
-    W=T@w[:,order];node_scale=np.cbrt(np.linalg.det(W[0,:,:3,:3]))
+    W=T@w[:,order];node_scale=np.cbrt(np.linalg.det(W[reference_index,:,:3,:3]))
     _need(np.all(np.isfinite(node_scale)) and np.all(node_scale>0) and np.isfinite(C) and C>0,'GAUGE_HOLD')
     D=np.tile(np.eye(4),(len(order),1,1));D[:,:3,:3]*=node_scale[:,None,None]
     W=W@np.linalg.inv(D);I=D@ib[perm]@np.diag([1/C,1/C,1/C,1.]);I[:,3]=[0,0,0,1]
@@ -88,7 +95,7 @@ def bind_native_trs_supervision_candidate_v1(raw_candidate, *, source_worlds, in
     arrays=dict(bind_vertices=x,faces=a['faces'].copy(),native_vertex_rows=a['native_vertex_rows'].copy(),
         native_face_ids=a['native_face_ids'].copy(),primitive_owner=a['primitive_owner'].copy(),
         indptr=ip.copy(),columns=cols,weights=weights.copy(),node_ids=order,parents=np.array(parents),
-        bind_parameters=bp.numpy(),inverse_bind=I,reference_xyz=yf[0].copy(),posed_xyz=yf,
+        bind_parameters=bp.numpy(),inverse_bind=I,reference_xyz=yf[reference_index].copy(),posed_xyz=yf,
         output_origin_offset=offset,node_scale=node_scale,input_scale=np.array(C),
         replay_error=errors,**{k:t.numpy() for k,t in v.items()})
     ident=dict(schema='BUSTED.NativeTRSSupervisionCandidate.v1',source_candidate_sha256=raw_candidate['candidate_sha256'],
@@ -99,6 +106,16 @@ def bind_native_trs_supervision_candidate_v1(raw_candidate, *, source_worlds, in
         max_fp64_error=float(errors[:,0].max()),max_fp32_error=float(errors[:,1].max()),
         sampled_replay_within_existing_reference_tolerance=bool(errors.max()<=2e-5),
         reference_frame_qualified=False,source_rights_qualified=False,teacher_admission=False)
+    if reference_index!=0:
+        # Keep the actual original default as state zero. A distinct ABI is
+        # mandatory: older readers assume default==reference and MUST reject
+        # a selected-reference candidate until their state split/receipts
+        # are migrated. No default relabel or hidden pose correction.
+        ident.update(schema="BUSTED.NativeTRSSupervisionCandidate.v2",
+            reference_state_id=reference_state_id,reference_state_index=reference_index,
+            reference_state_evidence_sha256=reference_state_evidence_sha256,
+            selected_source_world_sha256=array_digest_v1(w[reference_index]),
+            selected_independent_xyz_sha256=array_digest_v1(y[reference_index]))
     return dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,teacher_admission=False)
 
 

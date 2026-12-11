@@ -549,3 +549,61 @@ New CI not verified. Still require source/reference authority, remaining
 10 actor reference audits (five have candidate review), full material/
 SLR/attachment, selected-reference reader/receipts migration, Stage A/B
 and teacher binding. No learning or optimizer step.
+
+
+## Four retained actor anatomical transport audits — binding first
+
+SK186 Ardeth, SK240 Kettle Samurai, SK332 Link, U1027 Hawley. Verified
+all array digests of F00 and prior binder, exact original candidate receipts,
+authoring archive SHA against diagnostic manifest, full source node parents,
+native face/vertex/primitive/CSR coefficients and palette address remap.
+No raw ZIP reevaluation this turn; retained actual source-evaluated states.
+All 293 states independent NumPy FK and sparse LBS after anatomical chart
+transport, including nonzero root translation. Full default geometry
+projections and explicit skinned-extent diagnostic crops visually inspected.
+Evidence FOUR_RETAINED_REFERENCE_CANDIDATES_20261211.json, local complete
+V655_FOUR_REFERENCE_AUDIT.json and review images/scripts; not a new binder
+or anatomical/attachment authority. 19 role candidates each, 8/6/10/8
+sampled stable scale chords at provisional 1e-5 threshold. FP64 point
+max 1.44e-15/1.73e-15/2.45e-15/3.48e-14.
+
+Important correction to earlier chart-transport description: Q=R_new^T R_old,
+k=s_old/s_new. Root translation transforms as kQ t, not merely kt; only
+nonroot translations are kt. Original standalone diagnostic forgot Q on
+root translation, caught by Kettle residual .19991; corrected and independently
+replayed all 239 states, max 1.73e-15. Existing actual binder already uses
+T@world before local factorization and does not have this omission.
+Regression fixture now uses translated root and rotated anatomical frame;
+fresh CI pending. Do not use diagnostic transport to repin source arrays.
+
+Ardeth: upper-arm and forearm anatomy nodes 29/30/54/55 have zero direct CSR
+support but exactly coincide across all 18 states with weighted twist nodes
+49/47/74/72 (476/721/260/721 positive CSR entries). Native role graph and
+skin-owner graph are distinct; no deleting zero-weight anatomical nodes,
+no transferring skin or fabricating a new joint. Full source default shows
+both weapon primitives; precise attachment review still needed.
+
+Kettle: actual skin-bearing ankle nodes 87/95 (142/140 positive CSR entries)
+are independent root-side control branches, six A19 ancestry conflicts.
+Unweighted leg-chain endpoints 60/67 coincide approximately at default but
+deviate up to .02588697/.01311681 source units over 239 states; no substitution
+by those endpoints just to satisfy AXIS role grammar. Control nodes 86/94
+are separate addresses with tiny but nonzero ankle position differences.
+Existing calibration-only role review is the appropriate candidate mechanism
+for roles 15/18, but no qualified receipt yet; keep full 90 action graph
+and separately inspect constraint/control semantics. Kettle strict
+role ancestry remains HOLD; frame transport itself passes.
+
+Hawley: Object_9 (node 9, 89 native vertices, 98 faces) visually resembles
+an arrow at default and during flight; explicit body and object zooms
+reviewed alongside full scope. Centroid distance to skinned body primitive
+11 goes .400776 -> 17.300159 old chart units at clip:0:t:1.6250000596046448.
+Full extent Z 17.7487 versus body Z .726618 in that state; extent-driven
+framing across all authored states would make actor tiny. Preserve the
+geometry and motion; body calibration, reference camera and whole-scene
+motion bounds are distinct. Arrow semantics remains candidate; no cropping
+or deleting supervision to pass. No final textured render or F08 for these
+four. Nine of fifteen reference candidates reviewed (one strict ancestry
+HOLD), six remaining; four actual new binder executions from prior turns.
+Production teacher admission remains false. Continue actor standardization,
+not model fit.

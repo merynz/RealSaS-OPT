@@ -918,3 +918,42 @@ MyDrive/BUSTED_V655_KNIGHT_SOURCE_OWNER_COURT. No authority granted.
 Next after source-owner execution: resolve independent renderer parity,
 actual role/frame/attachment evidence and production binding. Do not
 turn geometric ray/normal diagnostics into full Stage B supervision.
+
+
+## Actual Knight Source Owner CPU court — 2026-12-11
+
+Run https://drive.google.com/drive/folders/1njrDUS6NHh8F6LMM5_ygCFY04ssQuv50
+at 9bb15c22df03c9755df3c9dd74dab3fb897614ff. Five candidate stages PASS:
+WITNESS, V2_READER, SOURCE_STATE, F12, F05_F06. Blender only HOLD
+(ModuleNotFoundError: bpy). No model execution, optimizer or admission.
+Actual native witness SHA 6bd91dd69d22132a65b66c8cdf2dac42eb9123b35de60a4612c4514a0949a7af,
+16962 samples, exact sample XYZ, dense reference LBS max L2 3.328324463e-7.
+Both V2 readers PASS, Hitsugaya row103 and Inosuke row120, 186 other
+authored motion states each. Selected Knight source world and XYZ exact
+historical pins, chart residual zero. Actual F12 candidate
+ecfa739b1ba037175fba022b972c95475ed62e6858a96aec40e9d43d2fd2d52a,
+16962 samples, quadrature mass 6.209006588160322, mass error zero.
+
+Downloaded actual F05/F12 and all six F06 NPZ artifacts. Independent
+NumPy/hash audit of selected world/XYZ, F05 base and geometry hashes,
+F12 target and UV/quadrature hashes, actual RGBA vs independent sampled
+RGBA, recomputed FP32 witness area mass, and all ray CSR addresses.
+All tested pins exact, RGB/UV/mass differences zero. F05 plan
+b695839ac8b8c5356584da054eac43cdb07084324e84e43d3e185806647886a4,
+only full level render candidate, two peeled levels withheld.
+650077 total hits (110891/111462/105552/110891/105552/105729),
+all independent local diagnostic counts equal. All stored hits
+replayed independently, max coordinate residual 1.318042897e-13,
+zero recorded depth ties or parallel uncertain pixels. This is not
+pixel-footprint or independent renderer parity. All flags false.
+At 41f17e6 four CI workflows pass, mainline in progress.
+
+Prepared render-only resume notebook BUSTED_V655_KNIGHT_BLENDER_RESUME_CPU.ipynb,
+SHA256 985b1c93d40ae9caf3ea1208ad082ab987984112e09d1cf5a4d1616d7a409629.
+It pins actual prior output files and exact repo commit, installs scoped
+Blender 4.5.17 in separate CPython3.11 runtime, reopens source bytes
+and existing F05 plan, invokes existing Blender RGB/normal and observation
+ray owners. No repeat witness/F12/binder/model/optimizer. Syntax checked
+including child worker; runtime setup and render not yet executed.
+Fresh runtime may require substantial download. Outputs
+MyDrive/BUSTED_V655_KNIGHT_BLENDER_RESUME_COURT. Candidate only.

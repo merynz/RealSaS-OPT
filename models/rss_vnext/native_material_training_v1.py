@@ -65,7 +65,8 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
 
 def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         adapter,review,fit_state_ids,holdout_state_ids,weights=None,seed=0,
-        negative_budget=262144):
+        negative_budget=262144,raw_candidate=None,structural_binding=None,
+        expected_structural_binding_sha256=None):
     """Exercise the actual native codec/AXIS/MIRA owners before admission.
 
     Not a new model or a production training entry point. Explicit candidate
@@ -94,7 +95,15 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     weights.validate()
     w=payload["witness"];gt=payload["skin"]
     from tools.truth_foundry.native_actor_trs_payload_candidate_v1 import resolve_native_trs_candidate_targets_v1
-    targets,actor_domain=resolve_native_trs_candidate_targets_v1(record,payload)
+    bound=None
+    if any(x is not None for x in (raw_candidate,structural_binding,expected_structural_binding_sha256)):
+        from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import verify_native_trs_structural_binding_candidate_v1
+        bound=verify_native_trs_structural_binding_candidate_v1(
+            raw_candidate,record,payload,policy=codec.record_codec.policy,
+            identity=structural_binding,expected_binding_sha256=expected_structural_binding_sha256)
+        targets,actor_domain=bound["reference_targets"],bound["actor_domain"]
+    else:
+        targets,actor_domain=resolve_native_trs_candidate_targets_v1(record,payload)
     sequence.validate(model.axis.config)
     expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
         binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
@@ -105,6 +114,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         expected.update(schema="BUSTED.NativeActorTRSCodecDiagnosticReview.v1",
             actor_domain_sha256=actor_domain["domain_sha256"],
             actor_sample_binding_sha256=payload["actor_scope"]["sample_binding_sha256"])
+    if bound is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSCodecDiagnosticReview.v1",
+            structural_binding_sha256=bound["binding_sha256"])
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
@@ -144,6 +156,10 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     roles=sequence.pointer_b[0,jp]
     z,topology=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
         role_ids=roles,frames=frames,dof=dof)
+    if bound is not None:
+        from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import native_record_target_fields_v1
+        if native_record_target_fields_v1(topology)!=bound["identity"]["channels"]["tessa_record"]["target"]:
+            raise ValueError("MATERIAL_NATIVE_TRS_BOUND_TOPOLOGY_DRIFT")
     opened,ah=codec.decode_native_records_v1(z)
     out,terms=codec._native_record_loss_from_opened_v1(opened,ah,topology,w,
         targets["reference_xyz"].to(w.vertices),negative_budget=negative_budget,seed=seed)
@@ -202,6 +218,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         authority="NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED",
+        **({} if bound is None else dict(structural_binding_sha256=bound["binding_sha256"])),
         **({} if actor_domain is None else dict(actor_domain_sha256=actor_domain["domain_sha256"],
              native_vertex_rows=actor_domain["native_vertex_rows"],native_face_ids=actor_domain["native_face_ids"])),
         teacher_admission=False)

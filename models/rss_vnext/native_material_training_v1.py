@@ -217,7 +217,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         targets["reference_xyz"].to(w.vertices),negative_budget=negative_budget,seed=seed)
     if verified_appearance is not None and verified_appearance["base_target"] is not None:
         from .native_material_appearance_v1 import native_material_appearance_loss_v1
-        terms["appearance"]=native_material_appearance_loss_v1(codec,out,w,verified_appearance["base_target"])
+        terms["native_material_appearance"]=native_material_appearance_loss_v1(codec,out,w,verified_appearance["base_target"])
     memory=_memory(model,out,w.faces)
     material_order=tuple(range(j))
     terms["axis"],_=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,

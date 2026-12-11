@@ -446,3 +446,56 @@ anatomical frames. Still need independent role/semantic FRAME evidence
 and unknown handling; never polar-project mechanical shear into
 anatomical truth. Other actors still require full standardization.
 No optimizer, training, or teacher admission.
+
+
+## Binding-first reference owner integration and Baron actual audit
+
+The existing native_trs_supervision_candidate_v1 owner now exposes
+bind_native_trs_default_reference_candidate_v1. It calls the existing
+A19 calibration/role-subset/reference-selection owners and the original
+TRS binder; not an alternate pose solver. Review binds exact source state
+world/XYZ/evaluator digests, role addresses and per-role evidence, selected
+chords and evidence, visual evidence and explicit calibration-only review.
+Default-only, no template edits, missing role stays unknown, all action
+nodes/coefficients preserved. New candidate frame and state review are
+pinned, no authority minted. Synthetic sheared world / missing-head /
+tamper / insufficient-scale-support test added, not yet run against full
+repository. New wrapper has not been executed on actual actors.
+
+Knight: fresh independent raw source evaluator (exact evaluator SHA
+7e943f90e6305973a7e26ae56de7867a27272fbc25940fb239e547355348b365)
+on actual archive and all 18 states. Local isolated extraction of actual
+original binder, native local TRS and affine bind Python files, each
+verified by matching Git blob SHA; graph/validation/hash dependencies
+copied into a minimal isolated harness (not full repo import).
+Using previous A19 diagnostic frame, new candidate 980a2f6998b597dde55ecc6af72e23a124922367bd3a2f720442b3025f1556a6:
+FP64 2.45209e-15, full FP32 factor/replay 5.49929e-7, all nine
+discrete/weight fields exact and original source graph equality.
+Separate new candidate identity and all arrays retained, old binder
+not replaced. Candidate review prepared for actual wrapper invocation,
+digest afeffd51415360a17b300dc72854a6ec49f55bb786ad9b8281dbc5e97ab25799.
+Local artifact KNIGHT_ANATOMICAL_BINDER_CANDIDATE.zip SHA256
+e68d54f76673cb39d6abf31db90696066276d60bce910f483644146303e92a76.
+Evidence JSON KNIGHT_ANATOMICAL_BINDER_ISOLATED_COURT_20261211.json.
+Local full clone still blocked by DNS. No qualified F07/teacher receipt.
+
+Baron SK363: recovered legacy authoring JSON with exact pinned archive
+SHA e1e810e744c001f4189a4779ed1a4ebd4eef1fd68dcf497feaab173b90477461
+and full 91-node parent array equal to F00. Actual F00 and prior binder
+used; original raw ZIP not available locally. 18/19 candidate anatomical
+anchors, no ancestry conflict, visual three-view full native geometry
+overlay. Head withheld: nodes 25/72 same source pivot, both positive
+skin support (1148/116 vertices), no distinct supported head role yet.
+All 75 actions retained. Four leg chords of eleven have sampled relative
+drift <1e-5; torso up to 1.8222%, selected four-leg scale median
+12.89643234621969 for diagnostic only; not legal-DOF proof. No reposing.
+Reframe all 18 retained states FP64 max point L2 2.96257e-15.
+World normalized-axis Gram residual remains .015043809 (26/75 orthogonal),
+change after similarity 4.30e-16. Rotation-only hierarchy product is
+proper SO(3) (2.89e-15 Gram residual), but neither the actual affine
+action nor independently established anatomical frame/DOF. Do not use
+it to auto-qualify semantic frames. Evidence BARON_REFERENCE_CANDIDATE_20261211.json.
+Baron textured material rendering and raw evaluator rebind still pending.
+Next continue full per-actor reference/appearance/SLR/attachment review,
+and exact source-side binding; no model fitting until Asuka-style
+standardization complete.

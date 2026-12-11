@@ -538,12 +538,16 @@ class MaterialDomainV1(nn.Module):
         return self._encode_record_payload_v1(witness=witness,xyz=xyz,bind_context=bind_context,**kwargs)
 
     def encode_native_trs_record_candidate_v1(self, *, record, payload, role_ids,
-            frames, dof, appearance=None,frame_known_mask=None):
+            frames, dof, appearance=None,frame_known_mask=None,
+            appearance_binding_evidence=None):
         """Diagnostic same-owner encoding of the verified native chart record.
 
         Anatomical/semantic frame evidence is supplied separately; never
         derive it by polar-projecting a mechanically sheared world matrix.
         No existing trainer/flow receipt is granted by this entry point.
+        With explicit appearance_binding_evidence, replay the external candidate
+        binding before encoding and return (latent, topology, verified_binding).
+        The legacy two-result geometry-only path is unchanged.
         """
         from tools.truth_foundry.native_trs_record_v1 import NativeTRSRecordV1
         from .material_bind_relation_v1 import basis6d_v1
@@ -559,11 +563,25 @@ class MaterialDomainV1(nn.Module):
         from tools.truth_foundry.native_actor_trs_payload_candidate_v1 import resolve_native_trs_candidate_targets_v1
         t,actor_domain=resolve_native_trs_candidate_targets_v1(record,payload)
         geometry_candidate=type(w) is NativeFaceGeometryCandidateV1
+        verified_appearance=None
+        if appearance_binding_evidence is not None:
+            if (not geometry_candidate or appearance is not None or type(appearance_binding_evidence) is not dict
+                    or set(appearance_binding_evidence)!={"raw_candidate","structural_identity",
+                        "expected_structural_binding_sha256","measurement_receipt","measurement_samples",
+                        "expected_evidence_sha256","identity","expected_binding_sha256"}):
+                raise ValueError("MATERIAL_NATIVE_TRS_APPEARANCE_BINDING_DOMAIN")
+            from tools.truth_foundry.native_trs_appearance_binding_candidate_v1 import verify_native_trs_appearance_binding_candidate_v1
+            evidence=dict(appearance_binding_evidence)
+            raw=evidence.pop("raw_candidate")
+            verified_appearance=verify_native_trs_appearance_binding_candidate_v1(
+                raw,record,payload,policy=self.record_codec.policy,**evidence)
+            appearance=verified_appearance["base_target"]
         if geometry_candidate:
             from tools.truth_foundry.native_carrier_review_v1 import raw_face_components_v1
             components=(raw_face_components_v1(record.arrays["faces"],len(record.arrays["bind_vertices"]))
                         if actor_domain is None else actor_domain["face_component_ids"])
-            if (w.source_candidate_sha256!=record.source_candidate_sha256 or appearance is not None
+            if (w.source_candidate_sha256!=record.source_candidate_sha256
+                    or (appearance is not None and verified_appearance is None)
                     or not torch.equal(w.face_component_ids,torch.as_tensor(components,device=w.vertices.device))):
                 raise ValueError("MATERIAL_NATIVE_TRS_GEOMETRY_CANDIDATE_DRIFT")
             w.replay_geometry_v1()
@@ -600,10 +618,11 @@ class MaterialDomainV1(nn.Module):
         pose={k:v.to(w.vertices) for k,v in t["reference_pose"].items()}
         ctx=self.record_bind_relation.encode_native_context(xyz,joints,w.vertices,
             t["bind_parameters"].to(w.vertices),reference_pose=pose)
-        return self._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
+        encoded=self._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
             skin=skin,joint_xyz=joints,parents=torch.tensor(record.parents,device=xyz.device),
             role_ids=role_ids,frames=frames,dof=dof,appearance=appearance,
             geometry_candidate=geometry_candidate)
+        return (*encoded,verified_appearance) if verified_appearance is not None else encoded
 
     def _encode_record_payload_v1(self,*,witness,xyz,bind_context,**kwargs):
         """Shared tensor execution, after authority check in public encoder.

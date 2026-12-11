@@ -499,3 +499,53 @@ Baron textured material rendering and raw evaluator rebind still pending.
 Next continue full per-actor reference/appearance/SLR/attachment review,
 and exact source-side binding; no model fitting until Asuka-style
 standardization complete.
+
+
+## Restored three actual actor reference audit — binding first
+
+Fresh independent raw glTF evaluation, archive/dependency pins and exact
+F00/old binder hashes for Astronaut, Hitsugaya and Inosuke. 462 total sampled
+states, all 57 anatomical role candidates address native palette nodes,
+zero ancestry conflicts. Geometry overlays visually inspected; explicitly
+checked state/role indexing against F00 default pivot array to avoid NumPy
+advanced-index axis transposition. Existing A19 frame formula, no reposing.
+All native face/vertex/CSR/skin/graph fields preserved in rebind. Astronaut
+all 11 chords initially drift 81.7%; actual source root node 7 has proper
+uniform similarity factor .183000145--1 (relative singular-value residual
+4.44e-16). Compensate ONLY for chord diagnostic, not motion execution.
+Seven chord residuals <1e-5 after compensation; residual torso/hip variation
+retained. Hitsugaya and Inosuke eight limb chords stable. No automatic
+edge qualification, no mandatory shared pose or rigid invariance rule.
+
+Both swords are detached in source default (visual and sampled distances).
+Actual native hand-subtree and weapon majority-skin triangles, explicit
+barycentric lattice denominator 3, 188 states each: Hitsugaya right-hand
+default sampled distance 1.25954, min .00107653; Inosuke max across two
+hand/weapon pairs default .176585, min .000729799. Minimum-distance state
+alone is unsuitable reference selection: death/attack poses. Inspected
+actual idle frames with source textures and chose first authored idle
+sample as a provisional reference candidate (distances .00107681 and
+.00111933). No inferred contact, no reparenting. Inosuke idle is bent with
+swords near face; still needs full visual/occlusion and attachment review.
+
+Existing TRS binder now permits explicit nondefault reference state ID
+with external evidence pin; actual F00 default MUST remain first and
+all states preserve order. The selected state drives static scalar chart
+and reference_xyz. V2 candidate identity binds selected index, source
+world and independent XYZ hashes; V1 default identity unchanged. Current
+default-only reader rejects V2; no production path can silently consume
+it. Fresh local isolated execution of same binder patch on actual idle
+states: Hitsugaya 188/188 FP32 7.61602e-7, Inosuke 188/188 7.55780e-7,
+Astronaut default 86/86 1.19962e-6. No full repo import or wrapper
+execution. Source basecolor + alpha 420px diagnostic on all faces, three
+views each; front candidate 180 in these chosen frames, no final F08.
+Evidence docs/rss_vnext/evidence/v655/RESTORED3_REFERENCE_CANDIDATES_20261211.json;
+local RESTORED3_REFERENCE_CANDIDATES.zip SHA in evidence, three complete
+selected tensor packages and historical alternative JSONs, audit scripts.
+Prior e818177 CI 2100 passed, 23 skipped, one synthetic fixture failure:
+NumPy separated advanced indices reversed state/vertex order; fixed
+85cfe65 with explicit palette-axis selection and shape assertion.
+New CI not verified. Still require source/reference authority, remaining
+10 actor reference audits (five have candidate review), full material/
+SLR/attachment, selected-reference reader/receipts migration, Stage A/B
+and teacher binding. No learning or optimizer step.

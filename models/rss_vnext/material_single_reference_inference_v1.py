@@ -120,6 +120,11 @@ def propose_single_reference_record_v1(model, *, original_rgba,
             or virtual_cameras.dtype!=torch.float32 or virtual_cameras.requires_grad
             or not bool(torch.isfinite(virtual_cameras).all())):
         raise ValueError("MATERIAL_SINGLE_REFERENCE_VIRTUAL_CAMERAS")
+    from .realsas_camera_basis_policy_v1 import (
+        LEGACY_CAMERA_BASIS_V1,NATIVE_VIEW_ORDER_V1,camera_basis_for_reference_pose_v1,
+        require_conditioning_camera_basis_v1)
+    camera_policy=camera_basis_for_reference_pose_v1(policy)
+    require_conditioning_camera_basis_v1(virtual_cameras,policy=camera_policy,view_order=NATIVE_VIEW_ORDER_V1)
     # Stage B receives the full canonical front, with the existing white
     # compositing convention. TRELLIS receives the actual predicted RGBA.
     # Do not use the B RGB transport alpha as a TRELLIS mask.
@@ -137,12 +142,14 @@ def propose_single_reference_record_v1(model, *, original_rgba,
         color,normal=(v.detach().to(device=device,dtype=torch.float32) for v in pair)
         # Validate all generated slots using the same image/camera contract,
         # while only full-actor level 0 conditions the existing shared H.
-        banks.append(NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256,level=level))
+        banks.append(NativeStageBConditioningBankV1(color,normal,cameras,camera_frame_evidence_sha256,
+            level=level,camera_basis_policy=camera_policy))
     banks=transport_native_stage_b_levels_v1(tuple(banks))
     rgba,cam,normals=banks[0].tensors()
     state=model.encode_generated_multiview(original_rgba[:,None],None,
         generated_rgba=rgba,generated_cameras=cam,generated_normals=normals,
-        generation_checkpoint_sha256=generation_pin,source_binding_sha256=source_binding_sha256)
+        generation_checkpoint_sha256=generation_pin,source_binding_sha256=source_binding_sha256,
+        **({"conditioning_camera_policy":camera_policy} if camera_policy!=LEGACY_CAMERA_BASIS_V1 else {}))
     if (state.observed_rgba.shape!=original_rgba[:,None].shape
             or not torch.equal(state.observed_rgba,original_rgba[:,None])
             or state.camera_features is not None):

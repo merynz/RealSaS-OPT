@@ -46,3 +46,99 @@ def build_reference_render_geometry_candidate_v1(*, geometry,witness,skin,
         membership_review_candidate=membership_review_candidate,observation_identity=observation_identity,
         framing_policy=framing_policy)
     return plan,arrays
+
+
+def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,record,
+        binder_identity,frame_evidence,independent_reference_world,independent_reference_xyz,
+        independent_evaluator_sha256,cameras,resolution,membership_review_candidate,
+        renderer_sha256,framing_policy,normal_kind="ORIENTED_TRIANGLE"):
+    """Transport an exact selected source state into the existing F05 plan.
+
+    No re-evaluation through the legacy rigid canonical geometry type.
+    Source bytes, selected evaluator output, original face/corner addresses,
+    and the existing TRS record remain separately pinned. Only geometric
+    normals and the non-vertex-color source domain are supported here;
+    no invented appearance, pose approval or registry entry.
+    """
+    from .native_trs_record_v1 import verify_native_trs_source_join_v1
+    from .native_reference_render_plan_v1 import array_digest_v1
+    from .native_reference_observation_v8 import (
+        native_reference_observation_identity_v8,observation_policy_sha256_v8,GEOMETRIC)
+    from .native_observation_camera_transport_v1 import transport_observation_cameras_v1
+    from models.rss_vnext.factory_reference_layer_bank_v1 import (
+        digest_json,replay_native_membership_ranges_v8)
+    a,i,z,_=verify_native_trs_source_join_v1(raw_candidate,record)
+    if (digest_json(binder_identity)!=record.candidate_sha256
+            or digest_json(frame_evidence)!=binder_identity["frame_review_sha256"]
+            or frame_evidence.get("teacher_admission") is not False
+            or frame_evidence.get("reference_frame_qualified") is not False
+            or independent_evaluator_sha256!=binder_identity["independent_evaluator_sha256"]
+            or normal_kind!=GEOMETRIC):
+        raise ValueError("FACTORY_TRS_REFERENCE_RENDER_IDENTITY_HOLD")
+    state=frame_evidence["source_state"]
+    if (state.get("source_candidate_sha256")!=record.source_candidate_sha256
+            or state.get("independent_evaluator_sha256")!=independent_evaluator_sha256):
+        raise ValueError("FACTORY_TRS_REFERENCE_RENDER_STATE_HOLD")
+    W=np.asarray(independent_reference_world);y=np.asarray(independent_reference_xyz)
+    if record.reference_state_index==0:
+        wp=state["default_world_sha256"];yp=state["default_xyz_sha256"]
+        kind="SOURCE_DECLARED_DEFAULT"
+        if frame_evidence.get("schema")!="BUSTED.NativeTRSDefaultFrameCandidate.v1":
+            raise ValueError("FACTORY_TRS_REFERENCE_RENDER_STATE_HOLD")
+    else:
+        wp=state["selected_world_sha256"];yp=state["selected_xyz_sha256"]
+        kind="SOURCE_DERIVED_REVIEWED_REFERENCE"
+        if (frame_evidence.get("schema")!="BUSTED.NativeTRSAuthoredFrameCandidateDiagnostic.v1"
+                or state.get("selected_source_state_id")!=record.reference_state_id
+                or state.get("selected_source_state_index")!=record.reference_state_index
+                or digest_json(state)!=binder_identity["reference_state_evidence_sha256"]
+                or wp!=binder_identity["selected_source_world_sha256"]
+                or yp!=binder_identity["selected_independent_xyz_sha256"]):
+            raise ValueError("FACTORY_TRS_REFERENCE_RENDER_STATE_HOLD")
+    if (W.dtype!=np.float64 or W.shape!=a["default_world_raw"].shape
+            or y.dtype!=np.float64 or y.shape!=z["reference_xyz"].shape
+            or not np.isfinite(W).all() or not np.isfinite(y).all()
+            or array_digest_v1(W)!=wp or array_digest_v1(y)!=yp):
+        raise ValueError("FACTORY_TRS_REFERENCE_RENDER_EXACT_SOURCE_STATE_HOLD")
+    o=np.asarray(binder_identity["frame_origin"]);R=np.asarray(binder_identity["frame_rotation"])
+    s=binder_identity["frame_scale"]
+    err=float(np.linalg.norm((y-o)@R/s-z["reference_xyz"],axis=1).max())
+    if not np.isfinite(err) or err>2e-5:
+        raise ValueError("FACTORY_TRS_REFERENCE_RENDER_CHART_HOLD")
+    if any("COLOR_0" in p["attributes"] for p in i["primitive_records"]):
+        raise ValueError("FACTORY_TRS_REFERENCE_RENDER_VERTEX_COLOR_HOLD")
+    arrays=dict(reference_vertices_source_world=y.copy(),faces=a["faces"].copy(),
+        face_owner_privileged=a["primitive_owner"].copy(),
+        face_material_privileged=a["material_ids"].copy(),
+        triangle_uv=a["triangle_uv_gltf"].copy(),triangle_uv_valid=a["triangle_uv_valid"].copy())
+    # The caller supplies reviewed candidate membership; this bridge cannot
+    # mark a withheld level valid. Full actor may be reviewed separately.
+    m=replay_native_membership_ranges_v8(membership_review_candidate,
+        faces=arrays["faces"].tolist(),source_asset_sha256=record.source_asset_sha256)
+    evidence=dict(schema="BUSTED.NativeTRSReferenceRenderJoinCandidate.v1",
+        binder_sha256=record.candidate_sha256,frame_evidence_sha256=digest_json(frame_evidence),
+        reference_state_id=record.reference_state_id,reference_state_index=record.reference_state_index,
+        independent_world_sha256=wp,independent_xyz_sha256=yp,
+        independent_evaluator_sha256=independent_evaluator_sha256,chart_max_l2=err,
+        membership_candidate_sha256=m["candidate_sha256"],teacher_admission=False)
+    program=digest_json(evidence)
+    selection=dict(schema="BUSTED.NativeReferenceSelection.v8",
+        source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,
+        reference_state_sha256=yp,anatomical_frame_sha256=frame_evidence["frame_sha256"],
+        selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",state_kind=kind,
+                       source_state_evidence_sha256=digest_json(state)))
+    color=np.ones((len(y),4),dtype=np.float32)
+    obs=native_reference_observation_identity_v8(arrays=arrays,
+        source_asset_sha256=record.source_asset_sha256,dependencies=i["dependencies"],
+        vertex_color=color,normal_kind=normal_kind,source_address_evidence_sha256=program)
+    # Inverse of the source->anatomical similarity. This transports the
+    # observation cameras, not the mechanics or the source pose.
+    cams=transport_observation_cameras_v1(cameras,-o@R/s,R.T,1./s)
+    plan=build_reference_render_plan_v1(arrays=arrays,membership_bounds=m["membership_bounds"],
+        membership_only=True,level_reviewed=m["level_reviewed"],cameras=cams,resolution=resolution,
+        source_asset_sha256=record.source_asset_sha256,reference_program_sha256=program,
+        appearance_policy_sha256=observation_policy_sha256_v8(obs),renderer_sha256=renderer_sha256,
+        native_reference_selection=selection,membership_review_candidate=m,
+        observation_identity=obs,framing_policy=framing_policy)
+    return dict(plan=plan,arrays=arrays,vertex_color=color,evidence=evidence,
+        reference_vertex_normals=None,teacher_admission=False)

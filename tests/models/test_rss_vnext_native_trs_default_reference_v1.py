@@ -59,6 +59,28 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     assert not out["teacher_admission"] and not b["identity"]["reference_frame_qualified"]
     np.testing.assert_array_equal(z["faces"],a["faces"])
     np.testing.assert_array_equal(z["weights"],a["weights"])
+    # An authored reference is selected by its exact state ID. Keep the
+    # original F00 default and all motion rows in their original order.
+    from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
+    from tools.truth_foundry.native_trs_record_v1 import read_native_trs_record_v1
+    kw=dict(source_worlds=w,independent_xyz=y,state_ids=("default","clip:0"),
+        frame_origin=b["identity"]["frame_origin"],frame_rotation=b["identity"]["frame_rotation"],
+        frame_scale=b["identity"]["frame_scale"],frame_review_sha256="a"*64,
+        independent_evaluator_sha256=evaluator,reference_state_id="clip:0")
+    with pytest.raises(ValueError,match="REFERENCE_STATE_ADDRESS_HOLD"):
+        bind_native_trs_supervision_candidate_v1(raw,**kw)
+    selected=bind_native_trs_supervision_candidate_v1(raw,**kw,
+        reference_state_evidence_sha256="f"*64)
+    si=selected["identity"];sa=selected["arrays"]
+    assert si["schema"]=="BUSTED.NativeTRSSupervisionCandidate.v2"
+    assert si["state_ids"]==["default","clip:0"] and si["reference_state_index"]==1
+    np.testing.assert_array_equal(sa["reference_xyz"],sa["posed_xyz"][1])
+    assert not np.array_equal(sa["reference_xyz"],sa["posed_xyz"][0])
+    assert si["sampled_replay_within_existing_reference_tolerance"]
+    np.testing.assert_array_equal(sa["faces"],z["faces"])
+    np.testing.assert_array_equal(sa["weights"],z["weights"])
+    with pytest.raises(ValueError,match="IDENTITY"):
+        read_native_trs_record_v1(si,sa,expected_candidate_sha256=selected["candidate_sha256"])
     bad=copy.deepcopy(review);bad["role_nodes"][4]=3
     with pytest.raises(ValueError,match="REFERENCE_REVIEW_PIN_HOLD"):
         run(bad,digest_json(review))

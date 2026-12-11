@@ -69,13 +69,13 @@ def test_actual_causal_axis_readout_masked_gradient_and_runtime_consumer():
     torch.manual_seed(17)
     config=AXISRigProgramConfigV6(scene_dim=16,hidden_dim=16,layers=1,heads=4,
         max_sequence_length=32,max_pointer_entities=8,material_joint_readout=True,
-        native_local_trs_readout=True)
+        native_local_trs_readout=True,surface_bank_tokens=1,articulation_input_dim=16)
     net=AXISRigProgramModelV6(config)
     parents=(-1,0,1)
     seq=AXISSequenceV6.from_events([RigProgramEventV6(K.BOS),
         *[RigProgramEventV6(K.JOINT,pointer_a=p) for p in parents]],
         device=torch.device("cpu"))
-    memory=torch.randn(1,3,16,requires_grad=True)
+    memory=torch.randn(1,4,16,requires_grad=True)
     control=net(memory,seq,material_joint_order=(0,1,2))
     prediction=net.read_native_parent_control_sequence_v1(seq,control,parents)
     verified=verify_native_parent_control_target_v1(**_target())

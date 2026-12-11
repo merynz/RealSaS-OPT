@@ -1179,3 +1179,56 @@ or SLR interval classes as semantic labels. 13 independent point
 measurement passes retained. Continue cohort-wide carrier refinement
 and typed spec-gloss appearance decision, AXIS/attachment and production
 binding; no model or optimizer.
+
+
+## Actual cohort Observation Court — 2026-12-11
+
+Run https://drive.google.com/drive/folders/16gAGWlxeKAV_Or0jefmPImU1zL9XxlF7
+at 6d11bc6. 15/15 exact source join and refined F04; all 14 attempted
+selected-state reevaluations pass, Knight retained prior evidence.
+11 new actual F05/Blender/F06 passes, plus Knight retained: 12/15.
+No unexpected execution failures. 66 new RGB and 66 new normal PNGs,
+all alpha mismatch counts zero. 10,448,553 new geometric hits,
+11,098,630 including Knight. 11 new renderer receipt digests verified
+against F06 receipts. Max reported geometric/renderer-stack replay
+2.18381e-13 (Hawley), camera projection error 4.35671e-7 (Inosuke).
+Downloaded and independently verified SHA256 for 44 actual front/right
+RGB-normal PNGs (four per new actor); all 11 visually inspected, visible
+actors, weapons, wing and other appendage surfaces, no empty scenes.
+Other 88 new images not individually opened in this turn. No PBR or
+normal map truth asserted; geometric oriented normals only. No pixel
+footprint, transmittance or Stage B qualification. For the 11 new actors
+2,823,025 foreground pixels, 102,255 without render centre hit,
+640,602 without OPAQUE-only centre candidate. Hitsugaya both source
+materials BLEND, all 255,659 foreground pixels without opaque centre
+candidate; Hawley 185,906 of 200,549 likewise. Do not use these masks
+as negative labels. Native ray addresses retained; transparency and
+finite pixel footprint require independently measured evidence.
+Remaining HOLDs: SK274/SK363 required specular-glossiness material
+capability; SK290 explicit scene/actor scope review (two skinned ground
+faces). All still retained in source/mechanics/F04.
+
+Extended existing F05 source observation policy (8d4d247, 9c95d71,
+bf01f18, 1257571, 81b21ca) with a distinct
+GLTF_TYPED_DIFFUSE_OR_BASE_COLOR_LINEAR_RGBA_PARAMETER_V8. On typed
+required material candidates, existing raw workflow validator is invoked
+on immutable glTF and exact workflow SHA must match the F00 pin.
+Source diffuse factor/texture is selected directly, not metallic
+basecolor conversion. Old observation identity unchanged for the base
+policy; no repinning of successful renderer receipts, new renderer
+code pin used for new jobs. Propagated policy through TRS F05 bridge,
+Blender adapter and F06 measurement; added regression of explicit
+diffuse-vs-basecolor, wrong workflow digest and nonmaterial required
+extension rejection. Source authoring JSON for SK274/SK363 checked
+against their exact F00 materials/textures/images; all equal, required
+extension is SG only, five diffuse material entries use supported
+repeat/linear sampler settings. Workflow pins respectively
+42789a45e6e4d751f3dafb41aec69fac7274f1894cec7eb8ac99e407d8bbe040
+and 29686b13fec33406ad6c903743d0aaf8151ff298c3c3a9c80db70bfa4ac0c665.
+Actual new typed render and regression CI not yet run/verified.
+F12 BASE_COLOR_RGBA teacher remains unchanged and SG HOLD remains;
+no pretending diffuse is the same physical shader parameter.
+Prior 1ec4326 CI all five workflows PASS. No new notebook this turn;
+next consolidate remaining scope/material and carrier/attachment work
+in a cohort-wide execution, without repeating 12 successful renders.
+No optimizer, model fit or authority issued.

@@ -108,6 +108,37 @@ class NativeMaterialSLRTargetsV1:
         return self
 
 
+def _native_slr_role_risk_v1(head,logits,roles,mass):
+    if not bool((mass>0).all()):
+        raise ValueError("MATERIAL_SLR_BIND_AREA_HOLD")
+    ce=F.cross_entropy(logits.float(),roles,reduction="none")
+    if head.role_names==ROLES_V8:
+        from .native_semantic_measure_v8 import class_balanced_area_mean_v8
+        return class_balanced_area_mean_v8(ce,roles,mass)
+    return (ce*mass/mass.sum()).sum()
+
+
+def native_material_slr_role_candidate_loss_v1(head,out,witness,role_ids):
+    """Role-only loss after caller replays a pinned candidate binding.
+
+    Only known faces are read. Unknowns do not enter the role risk or
+    create instance relations. No production receipt is issued here.
+    Degenerate predicted reviewed faces remain an explicit geometry HOLD.
+    """
+    f=witness.faces
+    if (head.role_names!=ROLES_V8 or role_ids.shape!=(len(f),)
+            or role_ids.dtype!=torch.long or role_ids.device!=f.device
+            or bool(((role_ids<-1)|(role_ids>=len(ROLES_V8))).any())):
+        raise ValueError("MATERIAL_SLR_ROLE_CANDIDATE_DOMAIN")
+    known=role_ids>=0
+    if not bool(known.any()):
+        return {}
+    tri=witness.vertices.detach().double()[f[known]]
+    mass=.5*torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1).norm(dim=-1)
+    pred=head(out,f[known])
+    return {"slr_role":_native_slr_role_risk_v1(head,pred.role_logits,role_ids[known],mass)}
+
+
 def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,registry,
                                 role_supervision=True):
     if not isinstance(targets,NativeMaterialSLRTargetsV1):
@@ -121,15 +152,7 @@ def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,
     terms={}
     known=r>=0
     if role_supervision and bool(known.any()):
-        a=mass[known]
-        if not bool((a>0).all()):
-            raise ValueError("MATERIAL_SLR_BIND_AREA_HOLD")
-        ce=F.cross_entropy(pred.role_logits[known].float(),r[known],reduction="none")
-        if head.role_names==ROLES_V8:
-            from .native_semantic_measure_v8 import class_balanced_area_mean_v8
-            terms["slr_role"]=class_balanced_area_mean_v8(ce,r[known],a)
-        else:
-            terms["slr_role"]=(ce*a/a.sum()).sum()
+        terms["slr_role"]=_native_slr_role_risk_v1(head,pred.role_logits[known],r[known],mass[known])
     if len(p):
         y=i[p[:,0]]==i[p[:,1]]
         logits=head.relation_logits(pred,p)

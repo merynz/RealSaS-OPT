@@ -860,3 +860,61 @@ Next: actual repository carrier/witness/F12 execution and reference
 render parity/SLR qualification, explicit source AXIS event review,
 source rights/split, Stage A/B and production teacher binding.
 No optimizer/model fit. All admission flags remain false.
+
+
+## Knight selected-source F05/F06 bridge and independent ray audit
+
+The existing native_reference_render_geometry_v1 owner now has
+build_native_trs_reference_render_geometry_candidate_v1 (0724f0b).
+It joins the exact F00/TRS record, external binder and frame-evidence
+pins, selected source evaluator world/XYZ row hashes, original native
+faces/primitive/material/UV, and existing F04 reviewed membership
+candidate to the existing F05 source observation plan. No rigid
+canonical geometry fallback. Cameras transport from anatomical to source
+world through the same fixed similarity; selected reference state and
+program evidence are explicit, no geometry/pose edit. Only geometric
+normals and non-vertex-color source are supported by this bridge;
+unsupported inputs HOLD. No qualification/registry output.
+Scoped observation material_specs permits emissive-strength consistent
+with F12 (db3d647). Regression (9bb15c2) covers actual existing default
+and authored selected state reader, F05 plan replay, withheld levels,
+projection invariance and foreign selected source state rejection.
+
+Actual Knight raw archive/dependencies and F00/TRS/frame hashes
+reverified. Fresh independent evaluator on all 18 states: default
+world and default XYZ exact historical hash match; whole sampled
+world/XYZ bank hashes differ in this local environment, maximum
+anatomical XYZ component difference 7.77156e-16. Do not repin
+historical whole-motion identities. F05 uses exact selected state
+bytes, not numerical-equivalence substitution.
+
+Local independent 512x512 six-view pixel-centre raster of actual
+5654 native faces with explicit camera bases, linear color texture
+filter, source MASK/OPAQUE, material doubleSided, and oriented
+triangle normals (not authored smooth normal equivalence). 650077
+geometric ray hits; every hit reprojects with max abs 1.51601e-13.
+Independent 3D Moller-Trumbore ray test on 2400 sampled pixels
+(300 foreground + 100 background per view), 8793 compared hits,
+zero hit-set mismatches, max barycentric 4.05231e-13 and depth
+4.44089e-14. Unit normal error <=4.44e-16. All six RGB/normal
+pairs visually inspected. Alpha equality is BY CONSTRUCTION in this
+diagnostic, not independent renderer/footprint parity. No final F08
+or Stage B authority. Diagnostic report SHA a39364d9aa1b19ec0106a3866863745db8be98eb108658110634cac645552eb8,
+visual SHA 00e69ccfca954cc856594ce304cdccef8b797e1e2e2b2f547915befa4d9c1db2.
+Full local clone remains blocked by DNS and bpy absent.
+
+Prepared BUSTED_V655_KNIGHT_SOURCE_OWNER_CPU.ipynb pinned to 9bb15c2,
+notebook SHA 7f1bfb3a8bd238377f275504ff170ced006cde3e7de392aebc1736adfb50b85e.
+Contains existing exact Drive F00/binder paths, embedded separately
+hashed actual reviewed carrier and F12 sample arrays. Executes actual
+current witness, dense LBS, two V2 readers, exact selected source state,
+F12 appearance bridge, F05 plan and F06 ray owner; only level0 candidate
+is enabled with actual visual evidence. Peeled levels remain WITHHELD.
+Actual existing Blender RGB/normal owner and F06 observation measurement
+execute only if bpy is installed; otherwise explicit BLENDER_RENDER HOLD.
+No substitute pixels, no manual workflow or optimizer/model execution.
+Syntax/nbformat validated; Colab execution pending. Output
+MyDrive/BUSTED_V655_KNIGHT_SOURCE_OWNER_COURT. No authority granted.
+Next after source-owner execution: resolve independent renderer parity,
+actual role/frame/attachment evidence and production binding. Do not
+turn geometric ray/normal diagnostics into full Stage B supervision.

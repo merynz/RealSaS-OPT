@@ -23,7 +23,11 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     ib=np.linalg.inv(w[0]);ib[:,3]=[0,0,0,1]
     v=np.array([[.1,.2,.3],[.5,.2,.3],[.1,.7,.3]])
     col=np.array([0,12,4],np.int64)
-    y=np.einsum("snij,nj->sni",(w@ib)[...,col,:3,:3],v)+(w@ib)[...,col,:3,3]
+    # Select the palette axis first; separated NumPy advanced indices
+    # otherwise move the vertex axis ahead of the state axis.
+    actions=(w@ib)[:,col]
+    y=np.einsum("snij,nj->sni",actions[:,:,:3,:3],v)+actions[:,:,:3,3]
+    assert y.shape==(2,3,3)
     a=dict(default_world_raw=w[0].copy(),parent_ids=np.array(p.parents,np.int64),
         palette_node_ids=np.arange(j,dtype=np.int64),inverse_bind=ib,
         bind_vertices=v,faces=np.array([[0,1,2]],np.int64),

@@ -36,14 +36,29 @@ class NativeTRSRecordV1:
     parents: tuple
     node_ids: tuple
     arrays: Mapping
+    reference_state_index: int = 0
+
+    @property
+    def reference_state_id(self):
+        return self.state_ids[self.reference_state_index]
+
+    @property
+    def motion_state_ids(self):
+        """Only independently sampled authored states outside the reference.
+
+        The source default is always retained for audit, not a clip command.
+        The selected authored reference is already supervised by the reference
+        objective and must not leak into a pose holdout.
+        """
+        return tuple(k for k in self.state_ids[1:] if k!=self.reference_state_id)
 
     def reference_targets(self, *, device=None):
-        """Default state only; reference identity is explicit, not arbitrary."""
+        """Use the exact pinned reference row, never assume default==reference."""
         a=self.arrays
         _need(all(array_digest_v1(v)==self.array_hashes[k] for k,v in a.items()),"ARRAY_PIN")
         t=lambda k: torch.from_numpy(a[k].copy()).to(device=device)
         with torch.no_grad():
-            pose={k:torch.from_numpy(a[k][0].copy()).to(device=device)
+            pose={k:torch.from_numpy(a[k][self.reference_state_index].copy()).to(device=device)
                   for k in ("translation","rotation6d","logscale")}
             offset=t("output_origin_offset")
             joints=native_local_trs_worlds_v1(self.parents,**pose)[:,:3,3]+offset
@@ -64,10 +79,10 @@ class NativeTRSRecordV1:
 
 
     def authored_targets(self,state_ids,*,device=None):
-        """Transfer only requested sampled states; default is not an authored command."""
+        """Transfer only sampled non-reference authored commands, at most eight."""
         _need(type(state_ids) is tuple and 1<=len(state_ids)<=8
               and len(set(state_ids))==len(state_ids)
-              and all(k in self.state_ids[1:] for k in state_ids),"AUTHORED_STATE_ADDRESS")
+              and all(k in self.motion_state_ids for k in state_ids),"AUTHORED_STATE_ADDRESS")
         a=self.arrays
         keys=("translation","rotation6d","logscale","posed_xyz")
         _need(all(array_digest_v1(a[k])==self.array_hashes[k] for k in keys),"ARRAY_PIN")
@@ -84,7 +99,8 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
     An internally consistent fabricated record is not training authority.
     """
     _need(isinstance(identity,Mapping) and isinstance(arrays,Mapping),"TYPE")
-    _need(identity.get("schema")=="BUSTED.NativeTRSSupervisionCandidate.v1"
+    schema=identity.get("schema")
+    _need(schema in ("BUSTED.NativeTRSSupervisionCandidate.v1","BUSTED.NativeTRSSupervisionCandidate.v2")
           and digest_json(identity)==expected_candidate_sha256
           and all(identity.get(k) is False for k in
                   ("reference_frame_qualified","source_rights_qualified","teacher_admission"))
@@ -121,11 +137,26 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
           and all(nodes[k]==node for node,k in zip(g["source_palette"],g["palette_to_axis"])),"GRAPH")
     ids=tuple(identity["state_ids"])
     _need(ids[0]=="default" and len(set(ids))==s and all(type(k) is str and k for k in ids),"STATE_ADDRESS")
+    selected_fields={"reference_state_id","reference_state_index",
+        "reference_state_evidence_sha256","selected_source_world_sha256",
+        "selected_independent_xyz_sha256"}
+    if schema=="BUSTED.NativeTRSSupervisionCandidate.v1":
+        _need(not selected_fields.intersection(identity),"REFERENCE_STATE_ADDRESS")
+        ri=0
+    else:
+        ri=identity.get("reference_state_index")
+        _need(selected_fields.issubset(identity) and type(ri) is int and 0<ri<s
+              and identity["reference_state_id"]==ids[ri]
+              and all(type(identity[k]) is str and len(identity[k])==64
+                      and all(c in "0123456789abcdef" for c in identity[k])
+                      for k in ("reference_state_evidence_sha256",
+                                "selected_source_world_sha256","selected_independent_xyz_sha256")),
+              "REFERENCE_STATE_ADDRESS")
     shapes=dict(bind_parameters=(j,15),inverse_bind=(j,4,4),reference_xyz=(n,3),
         posed_xyz=(s,n,3),output_origin_offset=(3,),node_scale=(j,),input_scale=(),
         replay_error=(s,2),translation=(s,j,3),rotation6d=(s,j,6),logscale=(s,j,3))
     _need(all(a[k].shape==v for k,v in shapes.items()) and np.all(a["node_scale"]>0)
-          and float(a["input_scale"])>0 and np.array_equal(a["posed_xyz"][0],a["reference_xyz"])
+          and float(a["input_scale"])>0 and np.array_equal(a["posed_xyz"][ri],a["reference_xyz"])
           and np.all(a["replay_error"]>=0) and float(a["replay_error"].max())<=2e-5
           and float(a["replay_error"][:,0].max())==identity["max_fp64_error"]
           and float(a["replay_error"][:,1].max())==identity["max_fp32_error"],"TARGET_DOMAIN")
@@ -145,7 +176,7 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
     for v in a.values():v.setflags(write=False)
     return NativeTRSRecordV1(expected_candidate_sha256,identity["source_asset_sha256"],
         identity["source_candidate_sha256"],MappingProxyType(dict(identity["arrays"])),ids,p,nodes,
-        MappingProxyType(a))
+        MappingProxyType(a),ri)
 
 
 def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,

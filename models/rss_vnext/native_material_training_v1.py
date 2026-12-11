@@ -66,7 +66,8 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
 def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         adapter,review,fit_state_ids,holdout_state_ids,weights=None,seed=0,
         negative_budget=262144,raw_candidate=None,structural_binding=None,
-        expected_structural_binding_sha256=None):
+        expected_structural_binding_sha256=None,axis_role_evidence=None,
+        axis_role_binding=None,expected_axis_role_binding_sha256=None):
     """Exercise the actual native codec/AXIS/MIRA owners before admission.
 
     Not a new model or a production training entry point. Explicit candidate
@@ -104,6 +105,19 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         targets,actor_domain=bound["reference_targets"],bound["actor_domain"]
     else:
         targets,actor_domain=resolve_native_trs_candidate_targets_v1(record,payload)
+    role_binding=None
+    if any(x is not None for x in (axis_role_evidence,axis_role_binding,expected_axis_role_binding_sha256)):
+        if bound is None:
+            raise ValueError("MATERIAL_NATIVE_TRS_ROLE_STRUCTURAL_BINDING_REQUIRED")
+        from tools.truth_foundry.native_axis_positive_role_candidate_v1 import verify_native_axis_positive_role_candidate_v1
+        role_binding=verify_native_axis_positive_role_candidate_v1(
+            raw_candidate,record,structural_binding=structural_binding,
+            expected_structural_binding_sha256=expected_structural_binding_sha256,
+            evidence=axis_role_evidence,identity=axis_role_binding,
+            expected_binding_sha256=expected_axis_role_binding_sha256)
+        from .busted_humanoid_taxonomy_v2 import ROLE_NAMES_V2
+        if tuple(model.cfg.humanoid_body_template_joint_names)!=ROLE_NAMES_V2:
+            raise ValueError("MATERIAL_NATIVE_TRS_ROLE_TAXONOMY_DRIFT")
     sequence.validate(model.axis.config)
     expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
         binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
@@ -117,6 +131,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if bound is not None:
         expected.update(schema="BUSTED.NativeBoundActorTRSCodecDiagnosticReview.v1",
             structural_binding_sha256=bound["binding_sha256"])
+    if role_binding is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSPositiveRoleDiagnosticReview.v1",
+            axis_role_binding_sha256=role_binding["binding_sha256"])
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
@@ -140,7 +157,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if (sequence.kind_ids.shape[0]!=1 or not bool(sequence.attention_mask.all())
             or len(jp)!=j or tuple(sequence.pointer_a[0,jp].tolist())!=parents
             or len(fp)!=j or not torch.equal(owners.sort().values,torch.arange(j,device=kind.device))
-            or bool((sequence.pointer_b[0,jp]>=0).any())
+            or (role_binding is None and bool((sequence.pointer_b[0,jp]>=0).any()))
             or bool(sequence.dof_masks.any()) or bool(sequence.scalar_params.any())
             or any(bool((kind==int(k)).any()) for k in foreign)
             or bool((sequence.skin_code_ids[kind[None]==int(RigTokenKindV6.SKIN_CODE)]!=0).any())):
@@ -154,8 +171,20 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     order=fp[owners.argsort()]
     frames=sequence.frame_6d[0,order];dof=sequence.dof_masks[0,order]
     roles=sequence.pointer_b[0,jp]
+    frame_known=None;frame_supervision=None
+    if bound is not None:
+        # Bound structural route has no independently reviewed per-joint
+        # semantic FRAME target. Zero is an unknown payload, never SO(3).
+        frame_known=torch.zeros(j,dtype=torch.bool,device=kind.device)
+        frame_supervision=torch.zeros_like(sequence.kind_ids,dtype=torch.bool)
+        if bool(sequence.frame_6d.any()):
+            raise ValueError("MATERIAL_NATIVE_TRS_UNKNOWN_FRAME_DOMAIN")
+        if role_binding is not None:
+            expected_roles=torch.as_tensor(role_binding["role_ids"],device=roles.device)
+            if not torch.equal(roles,expected_roles):
+                raise ValueError("MATERIAL_NATIVE_TRS_BOUND_ROLE_DRIFT")
     z,topology=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
-        role_ids=roles,frames=frames,dof=dof)
+        role_ids=roles,frames=frames,dof=dof,frame_known_mask=frame_known)
     if bound is not None:
         from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import native_record_target_fields_v1
         if native_record_target_fields_v1(topology)!=bound["identity"]["channels"]["tessa_record"]["target"]:
@@ -170,7 +199,10 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
         control_intervention_qualified=False,structural_chains_qualified=False,
         control_absence_qualified=False,chain_absence_qualified=False,frame_dof_qualified=False,
-        source_body_roles_qualified=False,skin_codes_qualified=False)
+        source_body_roles_qualified=role_binding is not None and bool((roles>=0).any()),
+        source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if role_binding is not None else 0,
+        source_body_role_positive_only=role_binding is not None and bool((roles>=0).any()),
+        skin_codes_qualified=False,frame_supervision_mask=frame_supervision)
     control=model.axis(memory,sequence,material_joint_order=material_order)
     pivots,pred_parents=material_predicted_pivots_v1(sequence,cfg,control["coord_logits"],
         canonical_adapter=adapter)
@@ -218,6 +250,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         authority="NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED",
+        **({} if role_binding is None else dict(axis_role_binding_sha256=role_binding["binding_sha256"])),
         **({} if bound is None else dict(structural_binding_sha256=bound["binding_sha256"])),
         **({} if actor_domain is None else dict(actor_domain_sha256=actor_domain["domain_sha256"],
              native_vertex_rows=actor_domain["native_vertex_rows"],native_face_ids=actor_domain["native_face_ids"])),

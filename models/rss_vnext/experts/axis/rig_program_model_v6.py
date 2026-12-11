@@ -1161,6 +1161,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     student_coordinate_prefix_mix: float = 0.,
     skin_codes_qualified: bool = True,
     material_joint_order: tuple[int,...]|None=None,
+    frame_supervision_mask: Tensor | None = None,
 ) -> tuple[Tensor, dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
@@ -1231,6 +1232,18 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             )
     if type(frame_dof_qualified) is not bool:
         raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_PROVENANCE_INVALID")
+    # FRAME event coverage is structural; its numeric axes and legal DOF
+    # are independent authorities. An explicit unknown frame must not enter
+    # conditioning as an invented proper rotation.
+    if frame_supervision_mask is not None:
+        is_frame=teacher.kind_ids==int(RigTokenKindV6.FRAME)
+        if (not isinstance(frame_supervision_mask,Tensor)
+                or frame_supervision_mask.dtype!=torch.bool
+                or frame_supervision_mask.shape!=teacher.kind_ids.shape
+                or frame_supervision_mask.device!=teacher.kind_ids.device
+                or bool((frame_supervision_mask & ~is_frame).any())
+                or bool((teacher.frame_6d[~frame_supervision_mask]!=0).any())):
+            raise ValueError("AXIS_V6_UNKNOWN_FRAME_SUPERVISION_DOMAIN")
     known_kind_mask=qualified_axis_v6_kind_mask_v1(
         teacher,
         control_consequences_qualified=control_intervention_qualified,
@@ -1497,20 +1510,22 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
         if skin_codes_qualified:
             supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
-        frame_mask = positions(RigTokenKindV6.FRAME)
+        frame_events = positions(RigTokenKindV6.FRAME)
+        frame_mask = (frame_events if frame_supervision_mask is None else
+                      frame_events & frame_supervision_mask[:,1:])
         if bool(frame_mask.any()):
             truth_frame = teacher.frame_6d[:, 1:][frame_mask]
-            truth_dof = teacher.dof_masks[:, 1:][frame_mask]
-            if (
-                not bool(torch.isfinite(truth_frame).all())
-                or not bool(torch.isfinite(truth_dof).all())
-                or bool(((truth_dof != 0) & (truth_dof != 1)).any())
-            ):
+            if not bool(torch.isfinite(truth_frame).all()):
                 raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
             losses["frame"] = F.smooth_l1_loss(logits_by_target["frame_6d"][frame_mask], truth_frame)
+        if bool(frame_events.any()):
+            truth_dof = teacher.dof_masks[:, 1:][frame_events]
+            if (not bool(torch.isfinite(truth_dof).all())
+                    or bool(((truth_dof != 0) & (truth_dof != 1)).any())):
+                raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
             if frame_dof_qualified:
                 losses["dof"] = F.binary_cross_entropy_with_logits(
-                    logits_by_target["dof_logits"][frame_mask], truth_dof,
+                    logits_by_target["dof_logits"][frame_events], truth_dof,
                 )
         param_mask = positions(RigTokenKindV6.CONSTRAINT)
         if bool(param_mask.any()):

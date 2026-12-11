@@ -112,8 +112,9 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
                   and np.all((ids[q]>=rec["face_start"])&(ids[q]<rec["face_start"]+rec["face_count"])),
                   "APPEARANCE_PRIMITIVE_DRIFT")
             mat={} if mid==-1 else d["materials"][mid]
-            _need(set(mat.get("extensions",{}))<={"KHR_materials_unlit","KHR_materials_clearcoat","KHR_materials_specular"},"APPEARANCE_MATERIAL_EXTENSION_HOLD")
-            # These extensions do not replace the core base-color/opacity parameter.
+            _need(set(mat.get("extensions",{}))<={"KHR_materials_unlit","KHR_materials_clearcoat","KHR_materials_specular","KHR_materials_emissive_strength"},"APPEARANCE_MATERIAL_EXTENSION_HOLD")
+            # These extensions (including emissive strength) do not replace
+            # the core base-color/opacity parameter.
             # This is NOT an approximation or approval of their full shader.
             pbr=mat.get("pbrMetallicRoughness",{})
             factor=np.asarray(pbr.get("baseColorFactor",[1.,1.,1.,1.]),np.float64)
@@ -174,7 +175,7 @@ def evaluate_native_gltf_appearance_v8(source,*,raw_candidate,face_ids,barycentr
 
 def prepare_gltf_corner_appearance_candidate_v8(source,*,raw_candidate,teacher,face_ids,
         barycentric,area_fractions,independent_rgba,independent_sampler_sha256,
-        tolerance=2e-5):
+        tolerance=2e-5,native_trs_record=None):
     """Compare independent same-policy measurements and use the existing F12 binder."""
     import torch
     from .native_factory_conditional_v8 import prepare_corner_appearance_candidate_v8
@@ -197,4 +198,5 @@ def prepare_gltf_corner_appearance_candidate_v8(source,*,raw_candidate,teacher,f
         face_ids=face_ids,barycentric=barycentric,
         sampled_uv=torch.from_numpy(measured["uv"]).to(dev),sampled_rgba=independent_rgba,
         area_fractions=area_fractions,independent_sampler_sha256=independent_sampler_sha256,
-        appearance_measurement_sha256=measurement,allow_untextured_uvless=True)
+        appearance_measurement_sha256=measurement,allow_untextured_uvless=True,
+        native_trs_record=native_trs_record)

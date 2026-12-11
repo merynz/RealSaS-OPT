@@ -295,3 +295,65 @@ This prematurely run integration diagnostic is useful only for engineering
 debug; it cannot replace any binding or qualification gate. Return to
 real actor standardization, starting from the actual source and manifest,
 not another model fitting notebook.
+
+
+## Binding-first return: F00 exact snapshot evidence and Knight scope audit
+
+Reopened all four held actors' original TRS_TARGETS.npz and BINDER_IDENTITY
+from the actual pinned court. Independently rehashed all 84 arrays (21 per
+actor) and each full binder identity; no corruption. Independent NumPy
+rotation6d -> local TRS -> parent-first FK -> stored inverse-bind -> CSR
+LBS, all 293 states: SK186 18 states max L2 9.0022e-16, SK240 239 states
+8.4427e-16, SK332 18 states 1.0981e-15, U1027 18 states 2.3106e-14.
+This is an oracle check of the retained numerical record, NOT a new raw
+source import, model execution or resolution of F00 identity drift.
+The exact F00 call kwargs, source pins and code blob agree between the
+two previous notebooks. Original F00 identity and raw arrays were not
+persisted. Thus the exact historic differing field is not yet identifiable.
+F00 hashes computed float matrices/gauges and raw arrays bytewise; BLAS/
+environment precision variation is a hypothesis, not a proven cause.
+
+Added native_f00_snapshot_v1.py with strict seal/read of full existing
+F00 identity and all arrays, explicit expected SHA and field-level audit
+(including byte equality vs numerical equality, dtype, shape and float
+max abs difference). Tampering or foreign candidate ID fails. Comparison
+never grants authority or replacement. Synthetic exact roundtrip / single
+ULP difference / tamper test added; fresh CI pending. Do not rerun derived
+F00 identity across unrelated environments as a substitute for retained
+snapshot bytes. Do not auto-repin the historical binder.
+
+Prepared CPU-only F00 standardization evidence notebook pinned to
+f3fa9a14b2284e72c5ee4642d44389fdc2b53b1e. Exact 15 original archive
+resolution paths, no scanning. Four HOLD actors first. Retains complete
+F00 snapshots; on HOLD actors or mismatch, compare one/two BLAS thread
+settings and independently replay actual authored glTF states using the
+prior frozen frame and exact state IDs. Verify exact native face/vertex/
+CSR/graph/weight addresses and old/new observed surface error, retain
+both historical and recomputed identities; no automatic rebind/admission.
+All 15 get full F00 snapshots and primitive inventory. No model, GPU,
+optimizer or training. Output MyDrive/BUSTED_V655_F00_STANDARDIZATION_EVIDENCE.
+Notebook syntax/format checked, Colab execution pending; local clone
+network inaccessible and four archive IDs not exposed through mounted
+folder listing, despite exact Colab paths having worked previously.
+
+Knight actual old native truth reinspection:
+old MANUAL_DECISION.json is a candidate review (frame_accepted=False,
+pose_accepted=False, notebook_ready=False, teacher_admission=False);
+old native geometry has all 5654 exact oriented triangles; 5316 host +
+338 separate polearm faces. The polearm uses 699 distinct native vertex
+rows, zero shared host vertex rows, every row has exactly one CSR influence,
+weight exactly 1.0, original source node 159. This proves authored
+exclusive source action, NOT contact/grip/attachment semantic truth.
+Old selected_face_ids equals host subset exactly; old viewed 1024
+textured REMOVE_HAIR, REMOVE_HAIR_GARMENT, ISOLATE_EQUIPMENT,
+ISOLATE_GARMENT images do not show polearm. New full native geometry
+projection with same face IDs shows the polearm at 0/45/90 degrees.
+Old SLR labels: 2726 unknown, 92 garment candidate, 2836 equipment
+candidate (including polearm); trainer_mask false for all 5654.
+Do not turn unknown concealed body into invented anatomy or label
+every armor surface as separately held accessory. Need independent
+carrier/SLR/attachment review on full native scope, plus proper textured
+renders with material alpha, independent frame and observation receipts.
+Rights declaration CC-BY-4.0 LYRIST is present, independent review false.
+No qualified teacher, no change to production training. Continue full
+actor standardization before formal binding/fit.

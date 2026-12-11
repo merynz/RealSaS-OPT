@@ -417,12 +417,16 @@ class AXISRigProgramModelV6(nn.Module):
         # Explicit capability until the native teacher and compiler are migrated.
         self.native_local_trs_head=nn.Linear(h,12) if config.native_local_trs_readout else None
         self.native_origin_head=nn.Linear(h,3) if config.native_local_trs_readout else None
+        # Separate parent-local control gauge; never reinterpret FRAME tokens.
+        self.native_parent_control_head=nn.Linear(h,6) if config.native_local_trs_readout else None
         if self.native_local_trs_head is not None:
             with torch.no_grad():
                 self.native_local_trs_head.weight.mul_(.01)
                 self.native_local_trs_head.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,0.]))
                 self.native_origin_head.weight.mul_(.01)
                 self.native_origin_head.bias.zero_()
+                self.native_parent_control_head.weight.mul_(.01)
+                self.native_parent_control_head.bias.copy_(torch.tensor([1.,0.,0.,0.,1.,0.]))
 
     def read_native_reference_trs_v1(self, hidden:Tensor, parents:tuple[int,...]):
         """Read emitted JOINT features in parent-first action order.
@@ -452,6 +456,26 @@ class AXISRigProgramModelV6(nn.Module):
                 or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
             raise ValueError("AXIS_NATIVE_REFERENCE_TRS_ADDRESS")
         return self.read_native_reference_trs_v1(h[0,pos-1],parents)
+
+    def read_native_parent_control_v1(self, hidden:Tensor, parents:tuple[int,...]):
+        """Typed parent-local frame prediction, not a DOF/availability decision."""
+        if (self.native_parent_control_head is None or type(parents) is not tuple
+                or not parents or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents))
+                or hidden.shape!=(len(parents),self.config.hidden_dim)
+                or not hidden.is_floating_point() or not bool(torch.isfinite(hidden).all())):
+            raise ValueError("AXIS_NATIVE_PARENT_CONTROL_DOMAIN")
+        return self.native_parent_control_head(hidden).float()
+
+    def read_native_parent_control_sequence_v1(self, sequence, control, parents):
+        """Same causal pre-JOINT address used by native local TRS."""
+        pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        h=control["hidden"]
+        if (sequence.kind_ids.shape[0]!=1 or h.shape[:2]!=sequence.kind_ids.shape
+                or len(pos)!=len(parents) or bool((pos==0).any())
+                or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
+            raise ValueError("AXIS_NATIVE_PARENT_CONTROL_ADDRESS")
+        return self.read_native_parent_control_v1(h[0,pos-1],parents)
 
     def read_material_joint_v1(self,query:Tensor,rows:Tensor,available:Tensor,*,selected:Tensor|None=None,
                                reject_ties:bool=False):

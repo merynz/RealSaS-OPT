@@ -14,10 +14,12 @@ from tests.models.test_rss_vnext_unified_character_model import model
 from tests.models.test_rss_vnext_native_source_scene_v8 import fixture
 from tools.truth_foundry.native_source_scene_v8 import read_native_source_scene_v8
 from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
-from tools.truth_foundry.native_trs_record_v1 import read_native_trs_record_v1,prepare_native_trs_encoder_payload_v1
+from tools.truth_foundry.native_trs_record_v1 import (read_native_trs_record_v1,prepare_native_trs_encoder_payload_v1,
+    prepare_native_trs_geometry_payload_v1)
 
 
-def test_actual_native_trs_core_objective_and_backward(tmp_path):
+@pytest.mark.parametrize('geometry_only',[False,True])
+def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only):
     torch.manual_seed(47)
     old,_,seq,_=_case()
     net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
@@ -38,10 +40,15 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path):
         frame_review_sha256="c"*64,independent_evaluator_sha256="d"*64)
     rec=read_native_trs_record_v1(c["identity"],c["arrays"],
         expected_candidate_sha256=c["candidate_sha256"])
-    payload=prepare_native_trs_encoder_payload_v1(raw,rec,
-        carrier_layer_ids=np.array([0],np.int64),carrier_component_ids=np.array([0],np.int64),
-        carrier_layer_namespace_sha256="a"*64,sample_face_ids=np.array([0],np.int64),
+    samples=dict(sample_face_ids=np.array([0],np.int64),
         sample_barycentric=np.array([[.25,.25,.5]],np.float32),sample_mask=np.array([True]))
+    if geometry_only:
+        payload=prepare_native_trs_geometry_payload_v1(raw,rec,**samples)
+        assert not hasattr(payload["witness"],"face_layer_ids")
+    else:
+        payload=prepare_native_trs_encoder_payload_v1(raw,rec,
+            carrier_layer_ids=np.array([0],np.int64),carrier_component_ids=np.array([0],np.int64),
+            carrier_layer_namespace_sha256="a"*64,**samples)
     w=payload["witness"];t=rec.reference_targets()
     adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.double),4.,.8)
     jp=seq.kind_ids[0]==int(K.JOINT)

@@ -54,7 +54,7 @@ def measure_attention_bias_v1(mass: Tensor | None, query: Tensor, key: Tensor, h
 
 def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
                                 vertex_weights:Tensor, face_chunk:int=2048,
-                                centroid_xyz:Tensor|None=None):
+                                centroid_xyz:Tensor|None=None,geometry_candidate:bool=False):
     """Rig-aware source evidence using exact P1 x P1 surface quadrature.
 
     Source vertex features and normalized skin weights must have the same
@@ -70,10 +70,13 @@ def native_bone_surface_pool_v1(*, witness, vertex_features:Tensor,
     zero-influence columns are preserved as unsupported, never erased.
     Does not infer bone endpoints, role, or attachment from the pool.
     """
-    from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
-    if not isinstance(witness,NativeFaceLayerSamplesV1):
+    from .native_face_layer_truth_v1 import NativeFaceLayerSamplesV1,NativeFaceGeometryCandidateV1
+    if geometry_candidate is True and type(witness) is NativeFaceGeometryCandidateV1:
+        witness.replay_geometry_v1()
+    elif geometry_candidate is False and isinstance(witness,NativeFaceLayerSamplesV1):
+        witness.replay()
+    else:
         raise ValueError("NATIVE_BONE_POOL_SOURCE_REQUIRED")
-    witness.replay()
     v,f=witness.vertices,witness.faces
     n=len(v)
     if centroid_xyz is not None and (centroid_xyz.shape!=v.shape

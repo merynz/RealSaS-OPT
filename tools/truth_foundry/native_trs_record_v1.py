@@ -207,36 +207,67 @@ def verify_native_trs_source_join_v1(raw_candidate, record):
 def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
         carrier_layer_ids, carrier_component_ids, carrier_layer_namespace_sha256,
         sample_face_ids, sample_barycentric, sample_mask):
+    """Existing full reviewed carrier path; no change to its authority."""
+    return _prepare_native_trs_payload_v1(raw_candidate,record,
+        carrier_layer_ids=carrier_layer_ids,carrier_component_ids=carrier_component_ids,
+        carrier_layer_namespace_sha256=carrier_layer_namespace_sha256,
+        sample_face_ids=sample_face_ids,sample_barycentric=sample_barycentric,
+        sample_mask=sample_mask,geometry_candidate=False)
+
+
+def prepare_native_trs_geometry_payload_v1(raw_candidate, record, *,
+        sample_face_ids,sample_barycentric,sample_mask):
+    """Candidate-only structural route. Derive raw connectivity; no layer labels."""
+    return _prepare_native_trs_payload_v1(raw_candidate,record,
+        carrier_layer_ids=None,carrier_component_ids=None,carrier_layer_namespace_sha256=None,
+        sample_face_ids=sample_face_ids,sample_barycentric=sample_barycentric,
+        sample_mask=sample_mask,geometry_candidate=True)
+
+
+def _prepare_native_trs_payload_v1(raw_candidate, record, *,
+        carrier_layer_ids,carrier_component_ids,carrier_layer_namespace_sha256,
+        sample_face_ids,sample_barycentric,sample_mask,geometry_candidate):
     """Join the raw F00 owner and verified chart record on original addresses.
 
-    Semantic labels/samples must come from an independent full-face review.
-    This is the same native witness ABI used by the existing encoder. It
-    deliberately does not remove the legacy F00 teacher HOLDs or issue a
-    source, frame, role, rights or material teacher receipt.
+    The two witness types are deliberately disjoint. The structural candidate
+    supplies no semantic target. Both paths share the existing exact chart,
+    skin cast and dense model replay checks. Neither issues teacher admission.
     """
-    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1,NativeFaceGeometryCandidateV1
     from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
     a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record)
     n=len(z["bind_vertices"]);m=len(z["faces"]);j=len(record.parents)
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
-    l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)
     sf=np.asarray(sample_face_ids);b=np.asarray(sample_barycentric);mask=np.asarray(sample_mask)
-    ns=carrier_layer_namespace_sha256
-    _need(type(ns) is str and len(ns)==64 and all(k in "0123456789abcdef" for k in ns)
-          and l.shape==c.shape==(m,) and l.dtype.kind in "iu" and c.dtype.kind in "iu"
-          and np.all(l>=0) and np.all(c>=0) and sf.ndim==1 and len(sf)>0
-          and sf.dtype.kind in "iu" and np.all((sf>=0)&(sf<m))
+    _need(sf.ndim==1 and len(sf)>0 and sf.dtype.kind in "iu" and np.all((sf>=0)&(sf<m))
           and b.shape==(len(sf),3) and b.dtype.kind=="f" and np.isfinite(b).all()
           and mask.shape==sf.shape and mask.dtype==np.bool_ and mask.any(),"CARRIER_REVIEW_DOMAIN")
+    if geometry_candidate:
+        from .native_carrier_review_v1 import raw_face_components_v1
+        _need(np.array_equal(a["native_face_ids"],np.arange(m))
+              and np.array_equal(a["native_vertex_rows"],np.arange(n)),"GEOMETRY_ADDRESS_DOMAIN")
+        c=raw_face_components_v1(a["faces"],n)
+    else:
+        l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)
+        ns=carrier_layer_namespace_sha256
+        _need(type(ns) is str and len(ns)==64 and all(k in "0123456789abcdef" for k in ns)
+              and l.shape==c.shape==(m,) and l.dtype.kind in "iu" and c.dtype.kind in "iu"
+              and np.all(l>=0) and np.all(c>=0),"CARRIER_REVIEW_DOMAIN")
     t=record.reference_targets()
     x=t["bind_xyz"].float()
     w=t["skin"].float()
     _need(bool(torch.isfinite(x).all()) and bool(torch.equal(w>0,t["skin"]>0))
           and float((w.double()-t["skin"]).abs().max())<=1e-7,"FP32_CAST")
-    witness=NativeFaceLayerSamplesV1(x,t["faces"],torch.from_numpy(l.astype(np.int64)),
-        torch.from_numpy(c.astype(np.int64)),torch.from_numpy(sf.astype(np.int64)),
-        torch.from_numpy(b.astype(np.float32)),record.source_asset_sha256,ns)
-    witness.replay()
+    component=torch.from_numpy(c.astype(np.int64))
+    sample_ids=torch.from_numpy(sf.astype(np.int64));bary=torch.from_numpy(b.astype(np.float32))
+    if geometry_candidate:
+        witness=NativeFaceGeometryCandidateV1(x,t["faces"],component,sample_ids,bary,
+            record.source_asset_sha256,record.source_candidate_sha256)
+        witness.replay_geometry_v1()
+    else:
+        witness=NativeFaceLayerSamplesV1(x,t["faces"],torch.from_numpy(l.astype(np.int64)),
+            component,sample_ids,bary,record.source_asset_sha256,ns)
+        witness.replay()
     # Recheck the actual dense model ABI, not just the sparse binder.
     from models.rss_vnext.material_record_pose_v1 import native_trs_replay_candidate_v1
     from models.rss_vnext.native_bind_parameter_v1 import inverse_bind_from_parameters_v1

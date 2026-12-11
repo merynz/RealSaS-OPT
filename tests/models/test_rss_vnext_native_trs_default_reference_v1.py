@@ -39,10 +39,13 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
         bind_vertices=v,faces=np.array([[0,1,2]],np.int64),
         native_vertex_rows=np.arange(3,dtype=np.int64),native_face_ids=np.array([0],np.int64),
         primitive_owner=np.array([0],np.int64),indptr=np.arange(4,dtype=np.int64),
-        columns=col,weights=np.ones(3,np.float64),support=np.ones(3,bool))
+        columns=col,weights=np.ones(3,np.float64),support=np.ones(3,bool),
+        material_ids=np.array([0],np.int64),
+        triangle_uv_gltf=np.array([[[0.,0.],[1.,0.],[0.,1.]]],np.float32),
+        triangle_uv_valid=np.ones(1,bool))
     i=dict(schema="BUSTED.NativeSourceSceneCandidate.v8",source_asset_sha256="a"*64,
-        arrays={k:array_digest_v1(v) for k,v in a.items()},
-        primitive_records=[dict(skin=0,vertex_start=0,vertex_count=3)])
+        arrays={k:array_digest_v1(v) for k,v in a.items()},dependencies={},
+        primitive_records=[dict(skin=0,vertex_start=0,vertex_count=3,attributes={})])
     raw=dict(identity=i,arrays=a,candidate_sha256=digest_json(i),teacher_admission=False)
     evaluator="b"*64
     state=dict(source_candidate_sha256=raw["candidate_sha256"],
@@ -119,6 +122,55 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     legacy=read_native_trs_record_v1(b["identity"],z,expected_candidate_sha256=b["candidate_sha256"])
     assert legacy.reference_state_id=="default" and legacy.motion_state_ids==("clip:0","clip:1")
     np.testing.assert_array_equal(legacy.authored_targets(("clip:0",))["posed_xyz"].numpy(),z["posed_xyz"][1:2])
+    # Exact selected-state -> existing F05 plan, including source-world
+    # camera transport, withheld membership levels and original UVs.
+    from tools.truth_foundry.native_reference_render_geometry_v1 import build_native_trs_reference_render_geometry_candidate_v1
+    from tools.truth_foundry.native_reference_render_plan_v1 import VIEWS,verify_reference_render_plan_v1
+    from models.rss_vnext.reference_framing_policy_v8 import SQUARE_INPUT_POLICY
+    from models.rss_vnext.factory_reference_layer_bank_v1 import compile_native_membership_ranges_v8
+    m=compile_native_membership_ranges_v8(faces=a["faces"].tolist(),source_asset_sha256=i["source_asset_sha256"],
+        ordered_faces_sha256=digest_json(a["faces"].tolist()),membership_ranges=[],
+        level_review_sha256=["b"*64,None,None])
+    cams=[]
+    for name,angle in zip(VIEWS,(0.,.7,1.57,3.14,4.71,5.6)):
+        r=np.array([np.cos(angle),0.,np.sin(angle)]);u=np.array([0.,1.,0.]);back=np.cross(r,u)
+        cams.append(dict(view=name,origin=(10*back).tolist(),right=r.tolist(),up=u.tolist(),
+            forward=(-back).tolist(),ortho_width=8.,ortho_height=8.,clip_start=.1,clip_end=20.))
+    render_args=dict(raw_candidate=raw,record=legacy,binder_identity=b["identity"],
+        frame_evidence=out["frame_evidence"],independent_reference_world=w[0],
+        independent_reference_xyz=y[0],independent_evaluator_sha256=evaluator,
+        cameras=cams,resolution=512,membership_review_candidate=m,
+        renderer_sha256="a"*64,framing_policy=SQUARE_INPUT_POLICY)
+    rendered=build_native_trs_reference_render_geometry_candidate_v1(**render_args)
+    verify_reference_render_plan_v1(rendered["plan"],rendered["arrays"])
+    np.testing.assert_array_equal(rendered["arrays"]["reference_vertices_source_world"],y[0])
+    np.testing.assert_array_equal(rendered["arrays"]["triangle_uv"],a["triangle_uv_gltf"])
+    assert [x["status"] for x in rendered["plan"]["jobs"]]==[
+        "RENDER_CANDIDATE","WITHHELD_NATIVE_FACE_LEVEL","WITHHELD_NATIVE_FACE_LEVEL"]
+    assert not rendered["teacher_admission"]
+    for ca,cs in zip(cams,rendered["plan"]["base"]["cameras"]):
+        qa=(z["reference_xyz"]-np.asarray(ca["origin"]))@np.asarray(ca["right"])/ca["ortho_width"]
+        qs=(y[0]-np.asarray(cs["origin"]))@np.asarray(cs["right"])/cs["ortho_width"]
+        np.testing.assert_allclose(qa,qs,atol=1e-12)
+    with pytest.raises(ValueError,match="EXACT_SOURCE_STATE_HOLD"):
+        build_native_trs_reference_render_geometry_candidate_v1(**{**render_args,
+            "independent_reference_xyz":y[0]+1e-12})
+    state=dict(out["frame_evidence"]["source_state"],selected_source_state_id="clip:0",
+        selected_source_state_index=1,selected_world_sha256=array_digest_v1(w[1]),
+        selected_xyz_sha256=array_digest_v1(y[1]),teacher_admission=False)
+    fe=dict(out["frame_evidence"],schema="BUSTED.NativeTRSAuthoredFrameCandidateDiagnostic.v1",
+        source_state=state)
+    sel=bind_native_trs_supervision_candidate_v1(raw,**{**kw,"frame_review_sha256":digest_json(fe)},
+        reference_state_evidence_sha256=digest_json(state))
+    rec2=read_native_trs_record_v1(sel["identity"],sel["arrays"],expected_candidate_sha256=sel["candidate_sha256"])
+    arg2={**render_args,"record":rec2,"binder_identity":sel["identity"],"frame_evidence":fe,
+        "independent_reference_world":w[1],"independent_reference_xyz":y[1]}
+    r2=build_native_trs_reference_render_geometry_candidate_v1(**arg2)
+    np.testing.assert_array_equal(r2["arrays"]["reference_vertices_source_world"],y[1])
+    assert r2["plan"]["base"]["native_reference_selection"]["selection"]["state_kind"]=="SOURCE_DERIVED_REVIEWED_REFERENCE"
+    with pytest.raises(ValueError,match="EXACT_SOURCE_STATE_HOLD"):
+        build_native_trs_reference_render_geometry_candidate_v1(**{**arg2,
+            "independent_reference_world":w[0],"independent_reference_xyz":y[0]})
     bad=copy.deepcopy(review);bad["role_nodes"][4]=3
     with pytest.raises(ValueError,match="REFERENCE_REVIEW_PIN_HOLD"):
         run(bad,digest_json(review))

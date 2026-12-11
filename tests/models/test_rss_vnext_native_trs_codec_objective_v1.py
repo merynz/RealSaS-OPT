@@ -18,15 +18,25 @@ from tools.truth_foundry.native_trs_record_v1 import (read_native_trs_record_v1,
     prepare_native_trs_geometry_payload_v1)
 
 
-@pytest.mark.parametrize('geometry_only',[False,True])
-def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only):
+@pytest.mark.parametrize('geometry_only,appearance_mode',[(False,None),(True,None),
+    (True,'BASE'),(True,'DIFFUSE')])
+def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,appearance_mode):
     torch.manual_seed(47)
     old,_,seq,_=_case()
     net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
         material_record_cell_spacing=.5,material_record_max_vertices=4,
         material_record_code_width=24,material_native_local_trs_readout=True))
-    p,_,x,kw=fixture(tmp_path)
+    p,doc,x,kw=fixture(tmp_path)
+    if appearance_mode=='DIFFUSE':
+        import json
+        from hashlib import sha256
+        ext='KHR_materials_pbrSpecularGlossiness'
+        doc['extensionsUsed']=[ext]
+        doc['materials']=[{'extensions':{ext:{'diffuseFactor':[1.,1.,1.,1.]}}}]
+        doc['meshes'][0]['primitives'][0]['material']=0
+        p.write_text(json.dumps(doc))
+        kw['source_sha256']=sha256(p.read_bytes()).hexdigest()
     raw=read_native_source_scene_v8(p,**kw)
     world=raw["arrays"]["default_world_raw"].copy()
     motion=np.stack([world,world.copy(),world.copy()])
@@ -49,6 +59,53 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only):
         payload=prepare_native_trs_encoder_payload_v1(raw,rec,
             carrier_layer_ids=np.array([0],np.int64),carrier_component_ids=np.array([0],np.int64),
             carrier_layer_namespace_sha256="a"*64,**samples)
+    bound_args={}
+    if appearance_mode is not None:
+        from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+        from tools.truth_foundry.native_actor_trs_payload_candidate_v1 import prepare_native_actor_trs_payload_candidate_v1
+        from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import prepare_native_trs_structural_binding_candidate_v1
+        from tools.truth_foundry.native_trs_appearance_binding_candidate_v1 import (
+            prepare_native_trs_appearance_binding_candidate_v1,measurement_evidence_sha256_v1)
+        from tools.truth_foundry.native_reference_render_plan_v1 import array_digest_v1
+        from tools.truth_foundry.native_source_appearance_v8 import POLICY,TYPED_POLICY
+        scope=dict(schema='BUSTED.NativeActorScopeReviewCandidate.v1',
+            source_candidate_sha256=raw['candidate_sha256'],ordered_faces_sha256=digest_json([[0,1,2]]),
+            atlas_sha256='e'*64,ranges=[dict(start=0,end=1,scope='ACTOR',reason='synthetic triangle',
+            evidence_sha256='f'*64)],teacher_admission=False)
+        payload=prepare_native_actor_trs_payload_candidate_v1(raw,rec,payload,review=scope,
+            expected_review_sha256=digest_json(scope))
+        policy=net.tessa.material_domain.record_codec.policy
+        structural=prepare_native_trs_structural_binding_candidate_v1(raw,rec,payload,policy=policy,
+            expected_scope_review_sha256=digest_json(scope))
+        ids=np.zeros(3,np.int64);b=np.array([[.5,.25,.25],[.25,.5,.25],[.25,.25,.5]],np.float64)
+        uv=np.einsum('na,nad->nd',b,raw['arrays']['triangle_uv_gltf'][ids])
+        rgba=np.ones((3,4),np.float64)
+        sample=dict(face_ids=ids,barycentric=b,uv=uv)
+        typed=appearance_mode=='DIFFUSE'
+        m=dict(schema='BUSTED.NativeTypedSourceAppearanceMeasurementCandidate.v8' if typed else
+            'BUSTED.NativeSourceAppearanceMeasurement.v8',policy=TYPED_POLICY if typed else POLICY,
+            raw_source_candidate_sha256=raw['candidate_sha256'],rgba_sha256=array_digest_v1(rgba),
+            **{k+'_sha256':array_digest_v1(v) for k,v in sample.items()})
+        if typed:
+            sample.update(rgba=rgba,parameter_ids=np.ones(3,np.int8))
+            m.update(parameter_namespace=['BASE_COLOR_RGBA','DIFFUSE_RGBA'],
+                parameter_ids_sha256=array_digest_v1(sample['parameter_ids']),
+                material_workflow_sha256=digest_json(raw['identity']['material_workflow_candidate']),
+                full_shader_qualified=False,teacher_admission=False)
+            receipt=dict(identity=m,faces=1,base_color_claim=False,
+                independent_rgba_max_abs=0.,independent_uv_max_abs=0.)
+        else:
+            sample.update(independent_rgba=rgba,area_fractions=np.full(3,1/3),mass=np.full(3,1/6))
+            receipt=dict(measurement=m,covered_faces=1,max_rgba_abs=0.,max_uv_abs=0.,witness_bound=False)
+        receipt.update(samples=3,measurement_sha256=digest_json(m),teacher_admission=False)
+        ep=measurement_evidence_sha256_v1(receipt,sample)
+        binding=prepare_native_trs_appearance_binding_candidate_v1(raw,rec,payload,policy=policy,
+            structural_identity=structural['identity'],expected_structural_binding_sha256=structural['binding_sha256'],
+            measurement_receipt=receipt,measurement_samples=sample,expected_evidence_sha256=ep)
+        bound_args=dict(raw_candidate=raw,structural_binding=structural['identity'],
+            expected_structural_binding_sha256=structural['binding_sha256'],appearance_measurement_receipt=receipt,
+            appearance_measurement_samples=sample,expected_appearance_evidence_sha256=ep,
+            appearance_binding=binding['identity'],expected_appearance_binding_sha256=binding['binding_sha256'])
     w=payload["witness"];t=rec.reference_targets()
     adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.double),4.,.8)
     jp=seq.kind_ids[0]==int(K.JOINT)
@@ -62,9 +119,16 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only):
         witness_sha256=w.receipt_sha256(),skin_sha256=tensor_sha256_v1(payload["skin"]),
         sequence_sha256=axis_sequence_digest_v1(seq),adapter_sha256=adapter.sha256(),
         fit_state_ids=["fit"],holdout_state_ids=["hold"])
+    if appearance_mode is not None:
+        seq=replace(seq,frame_6d=torch.zeros_like(seq.frame_6d))
+        review.update(schema='BUSTED.NativeBoundActorTRSAppearanceDiagnosticReview.v1',
+            sequence_sha256=axis_sequence_digest_v1(seq),
+            actor_domain_sha256=w.actor_domain_sha256,
+            actor_sample_binding_sha256=payload['actor_scope']['sample_binding_sha256'],
+            structural_binding_sha256=structural['binding_sha256'],appearance_binding_sha256=binding['binding_sha256'])
     configure_material_stage_v1(net,NATIVE_STAGE)
     kwargs=dict(record=rec,payload=payload,sequence=seq,adapter=adapter,review=review,
-        fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32)
+        fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32,**bound_args)
     r=native_material_trs_diagnostic_objective_v1(net,**kwargs)
     assert r["authored_state_ids"]==("fit",) and not r["teacher_admission"]
     assert {"position","axis","skin","quantization","bind_shear","reference_cycle",
@@ -76,8 +140,27 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only):
         net.mira.codec.latent_head.weight)
     grad=torch.autograd.grad(loss,own,retain_graph=True)
     assert all(torch.isfinite(g).all() and bool(g.abs().sum()>0) for g in grad)
+    domain=net.tessa.material_domain
+    term='native_material_appearance'
+    if appearance_mode=='BASE':
+        assert r['appearance_base_color_state']=='BOUND_CANDIDATE' and term in r['terms']
+        g=torch.autograd.grad(r['terms'][term],(domain.appearance_in.weight,
+            domain.appearance_query[-1].weight),retain_graph=True)
+        assert all(torch.isfinite(v).all() and bool(v.abs().sum()>0) for v in g)
+    else:
+        assert term not in r['terms']
+        if appearance_mode=='DIFFUSE':
+            assert r['appearance_base_color_state']=='WITHHELD_NO_BASE_COLOR'
+            assert r['appearance_diffuse_state']=='TYPED_EVIDENCE_ONLY'
     r["loss"].backward()
     assert all(torch.isfinite(p.grad).all() for p in net.parameters() if p.grad is not None)
+    if appearance_mode=='DIFFUSE':
+        assert domain.appearance_in.weight.grad is None
+        assert domain.appearance_query[-1].weight.grad is None
+    if appearance_mode is not None:
+        tampered={**kwargs,'appearance_binding':{**binding['identity'],'base_samples':99}}
+        with pytest.raises(ValueError,match='BINDING_PIN'):
+            native_material_trs_diagnostic_objective_v1(net,**tampered)
     with pytest.raises(ValueError,match="REVIEW_DRIFT"):
         native_material_trs_diagnostic_objective_v1(net,**{**kwargs,"fit_state_ids":("hold",)})
     with pytest.raises(ValueError,match="STATE_SPLIT"):

@@ -161,7 +161,16 @@ def _render_reference_views(*,plan,arrays,level,owners,output,render_geometry_no
         rows=[];normal_rows=[]
         for i,c in enumerate(cameras):
             r,u,d,o=(c[k] for k in ("right","up","forward","origin"))
-            cam.matrix_world=Matrix(tuple((r[j],u[j],-d[j],o[j]) for j in range(3))+((0.,0.,0.,1.),))
+            # Explicit quaternion avoids the Euler chart singularity when a
+            # source-up side view lies almost exactly on a cardinal axis.
+            # This does not change the requested camera basis or tolerance.
+            if source_mode:
+                cam.rotation_mode="QUATERNION"
+                cam.location=o
+                cam.rotation_quaternion=Matrix(tuple((r[j],u[j],-d[j]) for j in range(3))).to_quaternion()
+                cam.scale=(1.,1.,1.)
+            else:
+                cam.matrix_world=Matrix(tuple((r[j],u[j],-d[j],o[j]) for j in range(3))+((0.,0.,0.,1.),))
             data.ortho_scale=c["ortho_width"]
             data.clip_start=c["clip_start"];data.clip_end=c["clip_end"]
             bpy.context.view_layer.update()

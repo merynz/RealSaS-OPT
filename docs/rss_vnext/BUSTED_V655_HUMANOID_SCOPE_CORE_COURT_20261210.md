@@ -607,3 +607,58 @@ four. Nine of fifteen reference candidates reviewed (one strict ancestry
 HOLD), six remaining; four actual new binder executions from prior turns.
 Production teacher admission remains false. Continue actor standardization,
 not model fit.
+
+
+## Last six retained reference reviews — full cohort candidate inventory
+
+SK151 Pumpkin Lantern, SK175 Epona, SK204 Hatssut, SK274 Lizardman,
+SK290 Pumpkin Knight, SK365 Valkyra. Actual F00 and prior TRS array
+digests, source archive SHA in old authoring JSON, full parent arrays,
+native oriented face/vertex/CSR/skin addresses and bind input chart
+verified. All 108 retained authored/default states replayed after
+independent anatomical similarity transport; FP64 max L2 respectively
+1.22e-15, 4.69e-15, 2.96e-15, 1.81e-15, 3.01e-15, 3.23e-15.
+Sampled stable scale chords 10/8/9/9/11/8 of 11 at provisional 1e-5.
+Full multi-view geometry overlays actually inspected. No fresh raw
+archive evaluation or new sealed binder for these six. All 15 actors
+now have a first anatomical reference candidate review, not qualification.
+Baron missing head role; Kettle ankles and Lizardman head have explicit
+ancestry conflicts. Keep those native action nodes. Existing calibration-
+only mechanism is a candidate for the conflicted role addresses, not
+approval. Evidence SIX_RETAINED_REFERENCE_CANDIDATES_20261211.json.
+
+Lizardman: head node 77 (duplicate 85) is a separate branch under source
+node 5, not a descendant of neck 29/30; 4 A19 ancestry conflicts. Head
+branch positive skin support 3707 vertices; 4838 majority-support faces.
+Tail chain 67..70 (root parent 26), 1601 positive vertices, 1279 exclusive,
+2615 faces all corners >=.5 aggregate tail influence. Visual support
+matches head/tail; do not convert skin ownership directly to SLR truth.
+No reparenting, no forced neutral, no deleting anatomical appendages.
+
+Pumpkin Knight: Object_18 is exactly faces 17148/17149, vertices
+10023..10026. Source material Ground, BLEND alpha factor .5103809789,
+Ground_baseColor texture. All four vertices have weight 1 to node 68.
+Motion delta max 1.3541e-5 old chart units. Full-scope geometric view and
+explicit visual-only plane-hidden view inspected. Existing source scope
+review excludes only unskinned, unhosted scene meshes; it correctly
+refuses to remove this skinned primitive automatically. Need explicit
+scene-vs-actor surface review and downstream supervision scope decision;
+no F00 edit, no label of Ground as anatomy/accessory, no false empty
+SLR target. Full original 17150 faces remain preserved.
+
+Valkyra: two chest-hosted native wing candidate subtrees roots 92/113,
+parent 27, 21 actions each; each has 1092 positive vertices, 1088
+exclusive and 1642 all-corner majority-support faces; zero shared
+positive vertices. Visual overlays match two wings. This validates
+separate native appendage support but does not qualify biological
+anatomy vs equipment, joint function, legal DOF or semantic SLR.
+No A19 mapping of the 42 wing actions, no reduction of native rig.
+
+Next: exact source-archive reevaluation and actual existing A19/TRS
+owner execution on all 15 with frozen candidate role addresses/edge
+selections and selected authored idle IDs for the two weapon actors.
+Full reference textured diagnostic for all 15 (retain all faces;
+report unsupported material paths and scene-scope cases), then review
+appearance/SLR/attachment, exact selected-reference ABI migration and
+teacher binding. No training or model execution. As of checked
+ff38dde CI four workflows pass, current-mainline in progress.

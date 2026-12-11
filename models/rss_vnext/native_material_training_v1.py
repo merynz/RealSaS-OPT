@@ -70,13 +70,14 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         axis_role_binding=None,expected_axis_role_binding_sha256=None,
         appearance_measurement_receipt=None,appearance_measurement_samples=None,
         expected_appearance_evidence_sha256=None,appearance_binding=None,
-        expected_appearance_binding_sha256=None):
+        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None):
     """Exercise the actual native codec/AXIS/MIRA owners before admission.
 
     Not a new model or a production training entry point. Explicit candidate
     source pins are required; unknown semantic FRAME targets are masked.
     Positive role and base-color appearance candidates are independently
-    replayed when supplied. Full controls and SLR remain independently gated.
+    replayed when supplied. Explicit reviewed SLR roles can also be replayed;
+    instance, visibility and full controls remain independently gated.
     No old rigid chain or copied source inverse bind is used for motion loss.
     """
     from tools.truth_foundry.native_trs_record_v1 import NativeTRSRecordV1
@@ -132,6 +133,19 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             measurement_receipt=appearance_measurement_receipt,measurement_samples=appearance_measurement_samples,
             expected_evidence_sha256=expected_appearance_evidence_sha256,identity=appearance_binding,
             expected_binding_sha256=expected_appearance_binding_sha256)
+    slr_binding=None
+    if slr_role_binding_evidence is not None:
+        if (bound is None or codec.record_slr is None
+                or getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION")!="E2_DIRECT_SUPERVISION"
+                or type(slr_role_binding_evidence) is not dict
+                or set(slr_role_binding_evidence)!={"carrier_review","expected_carrier_review_sha256",
+                    "role_review","expected_role_review_sha256","identity","expected_binding_sha256"}):
+            raise ValueError("MATERIAL_NATIVE_TRS_SLR_BINDING_DOMAIN")
+        from tools.truth_foundry.native_trs_slr_role_binding_candidate_v1 import verify_native_trs_slr_role_binding_candidate_v1
+        slr_binding=verify_native_trs_slr_role_binding_candidate_v1(raw_candidate,record,payload,
+            policy=codec.record_codec.policy,structural_identity=structural_binding,
+            expected_structural_binding_sha256=expected_structural_binding_sha256,
+            **slr_role_binding_evidence)
     sequence.validate(model.axis.config)
     expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
         binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
@@ -151,6 +165,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if appearance_evidence is not None:
         expected.update(schema="BUSTED.NativeBoundActorTRSAppearanceDiagnosticReview.v1",
             appearance_binding_sha256=expected_appearance_binding_sha256)
+    if slr_binding is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSSLRRoleDiagnosticReview.v1",
+            slr_role_binding_sha256=slr_binding["binding_sha256"])
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
@@ -218,6 +235,10 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if verified_appearance is not None and verified_appearance["base_target"] is not None:
         from .native_material_appearance_v1 import native_material_appearance_loss_v1
         terms["native_material_appearance"]=native_material_appearance_loss_v1(codec,out,w,verified_appearance["base_target"])
+    if slr_binding is not None:
+        from .material_slr_v1 import native_material_slr_role_candidate_loss_v1
+        role_ids=torch.as_tensor(slr_binding["role_ids"],device=w.faces.device)
+        terms.update(native_material_slr_role_candidate_loss_v1(codec.record_slr,out,w,role_ids))
     memory=_memory(model,out,w.faces)
     material_order=tuple(range(j))
     terms["axis"],_=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,
@@ -276,6 +297,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         authority="NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED",
+        **({} if slr_binding is None else dict(slr_role_binding_sha256=slr_binding["binding_sha256"],
+            slr_role_state=slr_binding["identity"]["role_state"],
+            slr_instance_state=slr_binding["identity"]["instance_state"])),
         **({} if verified_appearance is None else dict(
             appearance_binding_sha256=verified_appearance["binding_sha256"],
             appearance_base_color_state=verified_appearance["identity"]["base_color_state"],

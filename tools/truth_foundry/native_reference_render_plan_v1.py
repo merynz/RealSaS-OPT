@@ -70,11 +70,53 @@ def _cameras(cameras, resolution, *, views=VIEWS, framing_policy=LEGACY_INPUT_PO
     return h,w
 
 
+def reviewed_actor_l1_selection_v1(faces,scope,bounds,review,*,expected_review_sha256,
+        source_asset_sha256,reference_program_sha256,membership_candidate_sha256,scope_review_sha256):
+    """Explicit source selection review, not an independent physics/socket teacher.
+
+    Complete actor-local membership is necessary. Do not conflate raw
+    index separation with a physical instance or a complete internal body.
+    This deliberately supports only L1 external-equipment removal.
+    """
+    fields={"schema","source_asset_sha256","reference_program_sha256",
+        "membership_candidate_sha256","actor_scope_review_sha256","level",
+        "retained_face_ids_sha256","excluded_face_ids_sha256","visual_evidence_sha256",
+        "geometric_reveal_binding_sha256","reason","teacher_admission"}
+    if (type(review) is not dict or set(review)!=fields
+            or review["schema"]!="BUSTED.NativeActorL1SelectionReviewCandidate.v1"
+            or digest_json(review)!=expected_review_sha256 or not _sha(expected_review_sha256)
+            or review["source_asset_sha256"]!=source_asset_sha256
+            or review["reference_program_sha256"]!=reference_program_sha256
+            or review["membership_candidate_sha256"]!=membership_candidate_sha256
+            or review["actor_scope_review_sha256"]!=scope_review_sha256
+            or type(review["level"]) is not int or review["level"]!=1
+            or review["teacher_admission"] is not False
+            or not _sha(review["visual_evidence_sha256"])
+            or not _sha(review["geometric_reveal_binding_sha256"])
+            or type(review["reason"]) is not str or not review["reason"].strip()):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L1_REVIEW_PIN")
+    f=np.asarray(faces)
+    selected=np.asarray(scope["actor_face_ids"],dtype=np.int64)
+    b=np.asarray(bounds)[selected]
+    keep=b[:,0]>=1;remove=b[:,1]<1
+    if (not scope["complete_candidate"] or not np.all(keep|remove)
+            or not keep.any() or not remove.any()):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L1_UNRESOLVED_OR_EMPTY")
+    retained=selected[keep];excluded=selected[remove]
+    if np.intersect1d(f[retained],f[excluded]).size:
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L1_SHARED_INDEX_HOLD")
+    if (array_digest_v1(retained)!=review["retained_face_ids_sha256"]
+            or array_digest_v1(excluded)!=review["excluded_face_ids_sha256"]):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L1_ADDRESS_DRIFT")
+    return retained.tolist()
+
+
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256, native_reference_selection=None,
         membership_review_candidate=None, observation_identity=None, framing_policy=LEGACY_INPUT_POLICY,
-        actor_scope_review=None,actor_scope_review_sha256=None):
+        actor_scope_review=None,actor_scope_review_sha256=None,
+        actor_scope_layer_review=None,actor_scope_layer_review_sha256=None):
     x,f=_geometry(arrays)
     h,w=_cameras(cameras,resolution,framing_policy=framing_policy)
     scope=None
@@ -146,10 +188,26 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
         base.update(actor_scope_review=actor_scope_review,actor_scope_review_sha256=actor_scope_review_sha256,
             actor_scope_candidate_sha256=scope["candidate_sha256"],
             actor_scope_policy="SOURCE_REVIEWED_ACTOR_ONLY_OBSERVATION_DIAGNOSTIC_V1")
+    l1=None
+    if actor_scope_layer_review is not None or actor_scope_layer_review_sha256 is not None:
+        if scope is None or membership_review_candidate is None or not level_reviewed[0]:
+            raise ValueError("FACTORY_REFERENCE_ACTOR_L1_SCOPE_REQUIRED")
+        l1=reviewed_actor_l1_selection_v1(f,scope,membership_bounds,actor_scope_layer_review,
+            expected_review_sha256=actor_scope_layer_review_sha256,
+            source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
+            membership_candidate_sha256=membership_review_candidate["candidate_sha256"],
+            scope_review_sha256=actor_scope_review_sha256)
+        base.update(actor_scope_layer_review=actor_scope_layer_review,
+            actor_scope_layer_review_sha256=actor_scope_layer_review_sha256)
     base_sha=digest_json(base)
     jobs=[]
     for i,ids in enumerate(selected):
-        if scope is not None and i!=0:
+        if scope is not None and i==1 and l1 is not None:
+            job=dict(level=i,status="RENDER_CANDIDATE",base_sha256=base_sha,
+                selected_faces=l1,selected_faces_sha256=digest_json(dict(
+                    ordered_faces_sha256=receipt["ordered_faces_sha256"],indices=l1)))
+            jobs.append(dict(job,recipe_sha256=digest_json(job)))
+        elif scope is not None and i!=0:
             jobs.append(dict(level=i,status="WITHHELD_ACTOR_SCOPE_LAYER_REVIEW"))
         elif not receipt["level_valid"][i]:
             jobs.append(dict(level=i,status="WITHHELD_NATIVE_FACE_LEVEL"))
@@ -184,7 +242,9 @@ def verify_reference_render_plan_v1(plan, arrays):
         native_reference_selection=b.get("native_reference_selection"),
         membership_review_candidate=membership_review_candidate,observation_identity=b.get("observation_identity"),
         framing_policy=b.get("framing_policy",LEGACY_INPUT_POLICY),
-        actor_scope_review=b.get("actor_scope_review"),actor_scope_review_sha256=b.get("actor_scope_review_sha256"))
+        actor_scope_review=b.get("actor_scope_review"),actor_scope_review_sha256=b.get("actor_scope_review_sha256"),
+        actor_scope_layer_review=b.get("actor_scope_layer_review"),
+        actor_scope_layer_review_sha256=b.get("actor_scope_layer_review_sha256"))
     if plan!=expected:
         raise ValueError("FACTORY_REFERENCE_RENDER_PLAN_DRIFT")
     return expected

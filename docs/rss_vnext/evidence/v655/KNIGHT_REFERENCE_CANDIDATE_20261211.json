@@ -297,7 +297,49 @@
     "anatomical_wrist_candidate": 157,
     "exclusive_faces": 338,
     "exclusive_vertices": 699,
-    "grasp_qualified": false
+    "grasp_qualified": false,
+    "sampled_relative_world_transform": {
+      "states": 18,
+      "relative_to_source_forearm_156": {
+        "max_linear_frobenius_change": 2.099924078683222e-8,
+        "max_translation_l2_change": 3.521787733787174e-16
+      },
+      "relative_to_wrist_157": {
+        "max_linear_frobenius_change": 2.163331718841169e-8,
+        "max_translation_l2_change": 7.144561529311848e-10
+      },
+      "not_a_reparenting_decision": true
+    },
+    "surface_proximity_candidate": {
+      "hand_selection": "all three corners have source node 157 skin weight >= 0.5",
+      "hand_faces": 176,
+      "vertex_to_hand_triangle_min_source_units": 0.505102178290609,
+      "weapon_barycentric_sampling_subdivisions": 32,
+      "local_hand_aabb_margin_source_units": 0.1,
+      "local_samples": 1110,
+      "weapon_face": 5549,
+      "weapon_barycentric": [
+        0,
+        0.34375,
+        0.65625
+      ],
+      "hand_face": 3151,
+      "hand_barycentric": [
+        0.49008021,
+        0.45249618,
+        0.05742361
+      ],
+      "fixed_address_pair_distance_source_units_range": [
+        0.007217594583290841,
+        0.007217595215830669
+      ],
+      "fixed_address_pair_distance_anatomical_units_range": [
+        0.005692085973576242,
+        0.0056920864724226425
+      ],
+      "contact_proved": false,
+      "surface_minimum_proved": false
+    }
   },
   "artifact_sha256": {
     "audit_json": "2308f4a2c31976affee1c21b9263069a6069a2b87bfa3d0d326bf722e56f2a58",

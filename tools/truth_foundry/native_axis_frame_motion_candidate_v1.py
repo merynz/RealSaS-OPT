@@ -10,6 +10,7 @@ from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.busted_humanoid_taxonomy_v2 import ROLE_NAMES_V2
 from models.rss_vnext.native_local_trs_pose_v1 import native_local_trs_worlds_v1
 from .native_reference_render_plan_v1 import array_digest_v1
+from .native_trs_record_v1 import _FIELDS, _FLOATS, _INTS
 
 SCHEMA="BUSTED.NativeAxisFrameMotionCandidate.v1"
 HINGE_ROLES=((6,7,8),(10,11,12),(13,14,15),(16,17,18))
@@ -89,6 +90,8 @@ def prepare_native_axis_frame_motion_candidate_v1(binder_identity,arrays,*,expec
     b=binder_identity;s=structural_identity;r=role_identity
     _need(digest_json(b)==expected_binder_sha256 and digest_json(s)==expected_structural_sha256
         and digest_json(r)==expected_role_sha256
+        and b.get("schema") in ("BUSTED.NativeTRSSupervisionCandidate.v1","BUSTED.NativeTRSSupervisionCandidate.v2")
+        and b.get("sampled_replay_within_existing_reference_tolerance") is True
         and b["teacher_admission"] is False and s["teacher_admission"] is False
         and s["training_admission"] is False and r["teacher_admission"] is False
         and r["schema"]=="BUSTED.NativeAxisPositiveRoleBindingCandidate.v1"
@@ -101,7 +104,10 @@ def prepare_native_axis_frame_motion_candidate_v1(binder_identity,arrays,*,expec
         and r["semantic_frame_qualified"] is False and r["legal_dof_qualified"] is False,
         "LINEAGE")
     z={k:np.asarray(v) for k,v in arrays.items()}
-    _need(set(z)==set(b["arrays"]) and all(array_digest_v1(v)==b["arrays"][k] for k,v in z.items()),
+    _need(set(z)==set(b["arrays"])==_FIELDS
+        and all(z[k].dtype==np.float64 and np.isfinite(z[k]).all() for k in _FLOATS)
+        and all(z[k].dtype==np.int64 for k in _INTS)
+        and all(array_digest_v1(v)==b["arrays"][k] for k,v in z.items()),
         "ARRAY_PIN")
     parents=tuple(z["parents"].tolist());nodes=tuple(z["node_ids"].tolist())
     j=len(nodes);n=len(b["state_ids"]);ri=b.get("reference_state_index",0)

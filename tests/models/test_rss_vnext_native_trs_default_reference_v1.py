@@ -10,7 +10,12 @@ from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_
 def test_default_reference_owner_preserves_native_graph_with_missing_head():
     p=CanonicalProfileV1.provisional_a()
     # Role positions are independent of the source affine action axes.
-    x=p.xyz.numpy()*2+np.array([.2,.3,.4])
+    # Nonzero root translation and a non-identity anatomical frame.
+    # Reframing must rotate the ROOT translation as well as its rotation.
+    theta=.47
+    frame_r=np.array([[np.cos(theta),0,np.sin(theta)],[0,1.,0],
+                      [-np.sin(theta),0,np.cos(theta)]])
+    x=(p.xyz.numpy()*2)@frame_r.T+np.array([.2,.3,.4])
     j=len(x);w=np.tile(np.eye(4),(2,j,1,1));w[:,:,:3,3]=x
     # Parent-local anisotropic scale, followed by a non-axis-aligned
     # child rotation, produces world shear. Retain the original graph.
@@ -58,6 +63,14 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     assert out["frame_evidence"]["axis_role_nodes"][4] is None
     assert len(z["node_ids"])==j and 4 in z["node_ids"]
     assert b["identity"]["frame_scale"]==pytest.approx(2.)
+    np.testing.assert_allclose(b["identity"]["frame_rotation"],frame_r,atol=1e-12)
+    np.testing.assert_allclose(z["reference_xyz"],(y[0]-x[0])@frame_r/2.,atol=1e-12)
+    # The selected anatomical chart has a nonzero, rotated root translation;
+    # never apply the world rotation only to root orientation.
+    root=np.flatnonzero(z["parents"]==-1)
+    assert len(root)==1
+    np.testing.assert_allclose(z["translation"][0,root[0]],frame_r.T@x[0]/2.,atol=1e-12)
+
     assert b["identity"]["sampled_replay_within_existing_reference_tolerance"]
     assert b["identity"]["frame_review_sha256"]==digest_json(out["frame_evidence"])
     assert not out["teacher_admission"] and not b["identity"]["reference_frame_qualified"]

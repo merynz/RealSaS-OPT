@@ -179,20 +179,15 @@ def read_native_trs_record_v1(identity,arrays,*,expected_candidate_sha256):
         MappingProxyType(a),ri)
 
 
-def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
-        carrier_layer_ids, carrier_component_ids, carrier_layer_namespace_sha256,
-        sample_face_ids, sample_barycentric, sample_mask):
-    """Join the raw F00 owner and verified chart record on original addresses.
+def verify_native_trs_source_join_v1(raw_candidate, record):
+    """Exact F00 parent/address/chart join shared by native source channels.
 
-    Semantic labels/samples must come from an independent full-face review.
-    This is the same native witness ABI used by the existing encoder. It
-    deliberately does not remove the legacy F00 teacher HOLDs or issue a
-    source, frame, role, rights or material teacher receipt.
+    Does not qualify the record, source rights, carrier or any optional target.
+    In particular a numerical scale match alone cannot substitute for the
+    exact raw identity and all native address/skin fields.
     """
     from .native_source_gauge_v8 import _valid
     from .native_palette_graph_v8 import project_native_palette_graph_v8
-    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
-    from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
     _need(type(record) is NativeTRSRecordV1,"RECORD_REQUIRED")
     a,i=_valid(raw_candidate);z=record.arrays
     _need(raw_candidate["candidate_sha256"]==record.source_candidate_sha256
@@ -206,6 +201,22 @@ def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
                   ("faces","native_vertex_rows","native_face_ids","primitive_owner","indptr","weights"))
           and np.array_equal(a["bind_vertices"].astype(np.float64)*float(z["input_scale"]),z["bind_vertices"]),
           "F00_ADDRESS_OR_CHART")
+    return a,i,z,g
+
+
+def prepare_native_trs_encoder_payload_v1(raw_candidate, record, *,
+        carrier_layer_ids, carrier_component_ids, carrier_layer_namespace_sha256,
+        sample_face_ids, sample_barycentric, sample_mask):
+    """Join the raw F00 owner and verified chart record on original addresses.
+
+    Semantic labels/samples must come from an independent full-face review.
+    This is the same native witness ABI used by the existing encoder. It
+    deliberately does not remove the legacy F00 teacher HOLDs or issue a
+    source, frame, role, rights or material teacher receipt.
+    """
+    from models.rss_vnext.native_face_layer_truth_v1 import NativeFaceLayerSamplesV1
+    from models.rss_vnext.humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
+    a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record)
     n=len(z["bind_vertices"]);m=len(z["faces"]);j=len(record.parents)
     qualify_humanoid_skin_capacity_v1(vertex_count=n,joint_count=j)
     l=np.asarray(carrier_layer_ids);c=np.asarray(carrier_component_ids)

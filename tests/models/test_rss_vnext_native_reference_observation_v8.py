@@ -81,3 +81,42 @@ def test_raw_material_domain_holds_unsupported_inputs():
     with pytest.raises(ValueError,match="SAMPLER_CAPABILITY_HOLD"):material_specs_v8(bad)
     bad=copy.deepcopy(doc);bad["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]=1
     with pytest.raises(ValueError,match="TEXTURE_CAPABILITY_HOLD"):material_specs_v8(bad)
+
+
+def test_typed_required_specular_glossiness_observation_keeps_diffuse_separate():
+    from tools.truth_foundry.native_reference_observation_v8 import (
+        BASE_COLOR_RGB_POLICY,TYPED_RGB_POLICY,
+    )
+    from tools.truth_foundry.native_material_workflow_candidate_v1 import (
+        SPEC_GLOSS,validate_required_material_candidate_v1,
+    )
+    doc={"asset":{"version":"2.0"},"extensionsRequired":[SPEC_GLOSS],
+        "extensionsUsed":[SPEC_GLOSS],"materials":[{"alphaMode":"BLEND",
+        "pbrMetallicRoughness":{"baseColorFactor":[1.,0.,0.,1.]},
+        "extensions":{SPEC_GLOSS:{"diffuseFactor":[.2,.4,.6,.7],
+            "diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1}}}}],
+        "textures":[{"source":0},{"source":1}],"images":[{"uri":"diffuse.png"},{"uri":"spec.png"}]}
+    pin=observation_policy_sha256_v8(validate_required_material_candidate_v1(doc))
+    with pytest.raises(ValueError,match="GLTF_CAPABILITY_HOLD"):
+        material_specs_v8(doc)
+    kw=dict(rgb_policy=TYPED_RGB_POLICY,material_workflow_sha256=pin)
+    s=material_specs_v8(doc,**kw)[0]
+    assert s["factor"]==[.2,.4,.6,.7] and s["uri"]=="diffuse.png"
+    assert s["parameter"]=="DIFFUSE_RGBA" and s["workflow"]=="SPECULAR_GLOSSINESS"
+    assert s["alpha_mode"]=="BLEND"
+    with pytest.raises(ValueError,match="MATERIAL_WORKFLOW_DRIFT"):
+        material_specs_v8(doc,**{**kw,"material_workflow_sha256":"a"*64})
+    a,cameras,ident_kw=fixture()
+    legacy=native_reference_observation_identity_v8(**ident_kw)
+    assert legacy["rgb_policy"]==BASE_COLOR_RGB_POLICY and "material_workflow_sha256" not in legacy
+    typed=native_reference_observation_identity_v8(**ident_kw,**kw)
+    assert typed["material_workflow_sha256"]==pin
+    assert observation_policy_sha256_v8(typed)!=observation_policy_sha256_v8(legacy)
+    assert verify_observation_plan_binding_v8(typed,a,ident_kw["source_asset_sha256"],
+        observation_policy_sha256_v8(typed))==typed
+    assert not typed["teacher_admission"]
+    with pytest.raises(ValueError,match="RGB_POLICY_HOLD"):
+        native_reference_observation_identity_v8(**ident_kw,rgb_policy=TYPED_RGB_POLICY)
+    bad=copy.deepcopy(doc);bad["nodes"]=[{"extensions":{SPEC_GLOSS:{}}}]
+    with pytest.raises(ValueError,match="NON_MATERIAL_EXTENSION_HOLD"):
+        material_specs_v8(bad,**kw)

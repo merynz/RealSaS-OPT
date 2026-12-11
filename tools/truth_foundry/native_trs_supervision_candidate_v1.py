@@ -100,3 +100,82 @@ def bind_native_trs_supervision_candidate_v1(raw_candidate, *, source_worlds, in
         sampled_replay_within_existing_reference_tolerance=bool(errors.max()<=2e-5),
         reference_frame_qualified=False,source_rights_qualified=False,teacher_admission=False)
     return dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,teacher_admission=False)
+
+
+def bind_native_trs_default_reference_candidate_v1(raw_candidate, *, source_worlds,
+        independent_xyz, state_ids, independent_evaluator_sha256, review,
+        expected_review_sha256):
+    """Bind a selected default pose in the existing A19 anatomical coordinates.
+
+    This is the original TRS binder with the existing anatomical frame owner,
+    not a new pose solver. A reviewed anatomical landmark need not be a rigid
+    physical world frame. The role subset, scale edges and evidence are
+    explicitly supplied; no name inference, pose change or automatic authority.
+    Only SOURCE_DECLARED_DEFAULT is supported by this entry point. Other
+    reference states need their own independent scene evidence, not a relabel.
+    """
+    from models.rss_vnext.material_canonical_frame_v1 import (
+        CanonicalProfileV1, SCALE_EDGES, calibrate_anatomical_frame_v1,
+        anatomical_frame_diagnostics_v1)
+    from .native_reference_role_program_v1 import derive_reviewed_axis_role_subset_v8
+    from .native_reference_selection_v8 import validate_native_reference_selection_v8
+    a,i=_valid(raw_candidate)
+    w=np.asarray(source_worlds,dtype=np.float64)
+    y=np.asarray(independent_xyz,dtype=np.float64)
+    _need(w.ndim==4 and w.shape[1:]==a["default_world_raw"].shape and len(w)>0
+          and y.shape==(len(w),len(a["bind_vertices"]),3)
+          and np.isfinite(w).all() and np.isfinite(y).all()
+          and np.max(abs(w[0]-a["default_world_raw"]))<=1e-8
+          and type(state_ids) is tuple and len(state_ids)==len(w)
+          and state_ids[0]=="default", "REFERENCE_DEFAULT_STATE_HOLD")
+    state_evidence=dict(source_candidate_sha256=raw_candidate["candidate_sha256"],
+        default_world_sha256=array_digest_v1(w[0]),default_xyz_sha256=array_digest_v1(y[0]),
+        independent_evaluator_sha256=independent_evaluator_sha256)
+    selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",state_kind="SOURCE_DECLARED_DEFAULT",
+        source_state_evidence_sha256=digest_json(state_evidence))
+    fields={"schema","source_candidate_sha256","reference_selection","role_nodes",
+        "role_evidence_sha256","scale_edge_valid","scale_edge_evidence_sha256",
+        "visual_evidence_sha256","calibration_only_review"}
+    _need(type(review) is dict and set(review)==fields
+          and review["schema"]=="BUSTED.NativeTRSDefaultReferenceReviewCandidate.v1"
+          and _sha(expected_review_sha256) and digest_json(review)==expected_review_sha256
+          and review["source_candidate_sha256"]==raw_candidate["candidate_sha256"]
+          and review["reference_selection"]==selection
+          and _sha(independent_evaluator_sha256)
+          and _sha(review["visual_evidence_sha256"]), "REFERENCE_REVIEW_PIN_HOLD")
+    validate_native_reference_selection_v8(review["reference_selection"],[])
+    roles=review["role_nodes"];rp=review["role_evidence_sha256"]
+    mask=review["scale_edge_valid"];ep=review["scale_edge_evidence_sha256"]
+    _need(type(roles) is list and len(roles)==19 and type(rp) is list and len(rp)==19
+          and all((e is None if n is None else _sha(e)) for n,e in zip(roles,rp))
+          and type(mask) is list and len(mask)==len(SCALE_EDGES)
+          and type(ep) is list and len(ep)==len(SCALE_EDGES)
+          and all(type(v) is bool and (_sha(e) if v else e is None)
+                  for v,e in zip(mask,ep)), "REFERENCE_ROLE_EVIDENCE_HOLD")
+    scene=dict(node_ids=list(range(len(a["parent_ids"]))),
+        parent_ids=a["parent_ids"].tolist(),palette_node_ids=a["palette_node_ids"].tolist())
+    subset=derive_reviewed_axis_role_subset_v8(scene,roles,review["calibration_only_review"])
+    valid=torch.tensor([n is not None for n in roles],dtype=torch.bool)
+    landmarks=torch.zeros((19,3),dtype=torch.float64)
+    for k,n in enumerate(roles):
+        if n is not None:landmarks[k]=torch.from_numpy(w[0,n,:3,3].copy())
+    profile=CanonicalProfileV1.provisional_a()
+    edges=torch.tensor(mask,dtype=torch.bool)
+    _need(all(not v or (bool(valid[p]) and bool(valid[q])) for v,(p,q) in zip(mask,SCALE_EDGES)),
+          "REFERENCE_SCALE_EDGE_ADDRESS_HOLD")
+    frame=calibrate_anatomical_frame_v1(profile,landmarks,valid,edges)
+    diagnostics=anatomical_frame_diagnostics_v1(profile,landmarks,valid,edges)
+    # This pin binds the exact review, actual selected source state and actual
+    # anatomical frame output. No provisional bbox or camera in the fit.
+    frame_evidence=dict(schema="BUSTED.NativeTRSDefaultFrameCandidate.v1",
+        review_sha256=expected_review_sha256,source_state=state_evidence,
+        profile_sha256=profile.sha256(),frame_sha256=frame.sha256(),
+        axis_role_nodes=subset["axis_role_nodes"],diagnostics=diagnostics,
+        reference_frame_qualified=False,teacher_admission=False)
+    result=bind_native_trs_supervision_candidate_v1(raw_candidate,
+        source_worlds=w,independent_xyz=y,state_ids=state_ids,
+        frame_origin=frame.origin.numpy(),frame_rotation=frame.rotation.numpy(),
+        frame_scale=frame.scale,frame_review_sha256=digest_json(frame_evidence),
+        independent_evaluator_sha256=independent_evaluator_sha256)
+    return dict(binder=result,frame_evidence=frame_evidence,review=review,
+        reference_selection=selection,teacher_admission=False)

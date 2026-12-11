@@ -70,7 +70,8 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         axis_role_binding=None,expected_axis_role_binding_sha256=None,
         appearance_measurement_receipt=None,appearance_measurement_samples=None,
         expected_appearance_evidence_sha256=None,appearance_binding=None,
-        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None):
+        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
+        parent_control_binding_evidence=None):
     """Exercise the actual native codec/AXIS/MIRA owners before admission.
 
     Not a new model or a production training entry point. Explicit candidate
@@ -122,6 +123,17 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         from .busted_humanoid_taxonomy_v2 import ROLE_NAMES_V2
         if tuple(model.cfg.humanoid_body_template_joint_names)!=ROLE_NAMES_V2:
             raise ValueError("MATERIAL_NATIVE_TRS_ROLE_TAXONOMY_DRIFT")
+    parent_control_binding=None
+    if parent_control_binding_evidence is not None:
+        if (bound is None or role_binding is None
+                or type(parent_control_binding_evidence) is not dict
+                or set(parent_control_binding_evidence)!={"frame_identity","expected_frame_motion_sha256",
+                    "identity","arrays","expected_binding_sha256"}):
+            raise ValueError("MATERIAL_NATIVE_TRS_PARENT_CONTROL_BINDING_DOMAIN")
+        from tools.truth_foundry.native_axis_parent_control_binding_v1 import verify_native_parent_control_target_v1
+        parent_control_binding=verify_native_parent_control_target_v1(record,
+            structural_sha256=bound["binding_sha256"],role_binding=role_binding,
+            **parent_control_binding_evidence)
     appearance_evidence=None
     appearance_fields=(appearance_measurement_receipt,appearance_measurement_samples,
         expected_appearance_evidence_sha256,appearance_binding,expected_appearance_binding_sha256)
@@ -168,6 +180,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if slr_binding is not None:
         expected.update(schema="BUSTED.NativeBoundActorTRSSLRRoleDiagnosticReview.v1",
             slr_role_binding_sha256=slr_binding["binding_sha256"])
+    if parent_control_binding is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSParentControlDiagnosticReview.v1",
+            parent_control_binding_sha256=parent_control_binding["binding_sha256"])
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
@@ -251,6 +266,12 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         source_body_role_positive_only=role_binding is not None and bool((roles>=0).any()),
         skin_codes_qualified=False,frame_supervision_mask=frame_supervision)
     control=model.axis(memory,sequence,material_joint_order=material_order)
+    predicted_parent_control=None
+    if parent_control_binding is not None and parent_control_binding["candidate_count"]:
+        from tools.truth_foundry.native_axis_parent_control_binding_v1 import native_parent_control_candidate_loss_v1
+        predicted_parent_control=model.axis.read_native_parent_control_sequence_v1(sequence,control,parents)
+        terms["native_parent_control_frame"]=native_parent_control_candidate_loss_v1(
+            predicted_parent_control,parent_control_binding)
     pivots,pred_parents=material_predicted_pivots_v1(sequence,cfg,control["coord_logits"],
         canonical_adapter=adapter)
     if pred_parents!=parents:
@@ -304,6 +325,10 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             appearance_binding_sha256=verified_appearance["binding_sha256"],
             appearance_base_color_state=verified_appearance["identity"]["base_color_state"],
             appearance_diffuse_state=verified_appearance["identity"]["diffuse_state"])),
+        **({} if parent_control_binding is None else dict(
+            parent_control_binding_sha256=parent_control_binding["binding_sha256"],
+            parent_control_candidate_count=parent_control_binding["candidate_count"],
+            predicted_parent_control_frame_6d=predicted_parent_control)),
         **({} if role_binding is None else dict(axis_role_binding_sha256=role_binding["binding_sha256"])),
         **({} if bound is None else dict(structural_binding_sha256=bound["binding_sha256"])),
         **({} if actor_domain is None else dict(actor_domain_sha256=actor_domain["domain_sha256"],
@@ -835,6 +860,7 @@ class NativeTRSDiagnosticWeightsV1(NativeMaterialWeightsV1):
     reference_origin:float=5.
     reference_joint_cycle:float=5.
     reference_source_replay:float=10.
+    native_parent_control_frame:float=1.
 
 
 def _material_native_common_rest_v1(out,witness):

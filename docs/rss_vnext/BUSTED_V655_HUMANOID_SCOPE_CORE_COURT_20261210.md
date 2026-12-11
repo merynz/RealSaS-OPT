@@ -662,3 +662,56 @@ report unsupported material paths and scene-scope cases), then review
 appearance/SLR/attachment, exact selected-reference ABI migration and
 teacher binding. No training or model execution. As of checked
 ff38dde CI four workflows pass, current-mainline in progress.
+
+
+## Full reference candidate CPU court — actual run 2026-12-11
+
+Run https://drive.google.com/drive/folders/1w9GQWRUgP7VoUpTWvD8NkKhoLfJQ4U76
+at 7de37d2071f61f18f3739ad925e40478078610e5. All five CI workflows
+for this commit completed successfully (including current-mainline and
+unified integration). CPU run 15/15 binder and 15/15 diagnostic render
+PASS, no holds. 899 states, 215980 vertices, 306606 oriented native faces,
+1162 actions. Re-evaluated previous observed XYZ max L2 exactly zero
+for every actor. All report exact native graph and weights. Worst FP64
+3.4865952660806204e-14 (Hawley), worst FP32 7.99119427988682e-6
+(Hawley), below unchanged 2e-5 threshold. All 13 default candidates
+use the existing A19/TRS wrapper, two authored idle candidates use the
+A19 owner and selected-state binder directly (V2). New binder SHA
+identities are separately retained; no historical parent repinning.
+
+Independently downloaded four critical new tensor packs (SK240, U1027,
+legacy__hitsugaya, legacy__hashibira_inosuke). Verified all 84 array
+hashes, four full binder IDs, exact frame_evidence hashes, original
+nine native discrete/weight fields, and reference_xyz equals the
+selected state row. Original default remains first. Independent NumPy
+FK/LBS over all 633 states max FP64 L2 respectively 1.80864e-15,
+3.18880e-14, 2.56949e-15, 2.31022e-15. Kettle role subset excludes
+ankles 15/18 from causal role targets, preserves native nodes 87/95;
+Lizardman calibration-only head role 4 per run summary. Baron missing
+head remains unknown. These are candidate reviews, not admission.
+
+Visual review: downloaded all 15 four-view contact sheets and all
+15 render/frame reports, inspected all 60 views. All contain visible
+actors, no empty scenes. 180-degree side is visual front candidate
+throughout; retain separate camera qualification. All 60 use all F00
+faces, 384px basecolor/diffuse, alpha MASK/BLEND depth composite,
+no lighting/PBR/normals or final F08. Pumpkin Knight shadow plane
+visibly shrinks body framing and contributes partial alpha: 11371/17315
+(65.67%) at 0, 11611/17315 (67.06%) at 180. Keep source plane until
+explicit actor-scope decision, do not mistake shadow for actor opacity.
+Epona large weapon near ground: attachment configuration needs review;
+no automatic inference of detached or incorrect. Inosuke idle swords
+obscure head, require deliberate reference/observability review. Hatssut
+appendages, Valkyra wings, Hawley bow/quiver and arrow, Knight polearm
+visible; physical class and attachment semantics remain unqualified.
+Scale leave-one-out relative delta max Hatssut 11.98%, Epona 7.88%,
+Astronaut 6.76%, Inosuke 6.70%, Valkyra 6.61%, Baron 6.30%.
+These are sensitivity diagnostics, not exclusion rules. No frame or
+appearance authority granted by the run.
+
+Next binding-first: actual full-face carrier/component and membership
+bounds evidence, reference scope (skinned ground), attachment addresses,
+camera/appearance/SLR qualification. First resolve V2 reader and
+reference-relative authored state policy before teacher binding; no
+optimizer, no fit, no model execution. No new notebook needed for
+initial review. All admission flags remain false.

@@ -1,0 +1,71 @@
+import copy
+import numpy as np
+import pytest
+from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+from models.rss_vnext.material_canonical_frame_v1 import CanonicalProfileV1,SCALE_EDGES
+from tools.truth_foundry.native_reference_render_plan_v1 import array_digest_v1
+from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_default_reference_candidate_v1
+
+
+def test_default_reference_owner_preserves_native_graph_with_missing_head():
+    p=CanonicalProfileV1.provisional_a()
+    # Role positions are independent of the source affine action axes.
+    x=p.xyz.numpy()*2+np.array([.2,.3,.4])
+    j=len(x);w=np.tile(np.eye(4),(2,j,1,1));w[:,:,:3,3]=x
+    # Parent-local anisotropic scale, followed by a non-axis-aligned
+    # child rotation, produces world shear. Retain the original graph.
+    ang=.31;R=np.array([[np.cos(ang),-np.sin(ang),0],
+                         [np.sin(ang),np.cos(ang),0],[0,0,1.]])
+    A=np.diag([1.2,.9,1.1])
+    w[:,0,:3,:3]=A
+    w[:,1:,:3,:3]=A@R
+    w[1,12,:3,3]+=[.04,.02,.01]
+    ib=np.linalg.inv(w[0]);ib[:,3]=[0,0,0,1]
+    v=np.array([[.1,.2,.3],[.5,.2,.3],[.1,.7,.3]])
+    col=np.array([0,12,4],np.int64)
+    y=np.einsum("snij,nj->sni",(w@ib)[...,col,:3,:3],v)+(w@ib)[...,col,:3,3]
+    a=dict(default_world_raw=w[0].copy(),parent_ids=np.array(p.parents,np.int64),
+        palette_node_ids=np.arange(j,dtype=np.int64),inverse_bind=ib,
+        bind_vertices=v,faces=np.array([[0,1,2]],np.int64),
+        native_vertex_rows=np.arange(3,dtype=np.int64),native_face_ids=np.array([0],np.int64),
+        primitive_owner=np.array([0],np.int64),indptr=np.arange(4,dtype=np.int64),
+        columns=col,weights=np.ones(3,np.float64),support=np.ones(3,bool))
+    i=dict(schema="BUSTED.NativeSourceSceneCandidate.v8",source_asset_sha256="a"*64,
+        arrays={k:array_digest_v1(v) for k,v in a.items()},
+        primitive_records=[dict(skin=0,vertex_start=0,vertex_count=3)])
+    raw=dict(identity=i,arrays=a,candidate_sha256=digest_json(i),teacher_admission=False)
+    evaluator="b"*64
+    state=dict(source_candidate_sha256=raw["candidate_sha256"],
+        default_world_sha256=array_digest_v1(w[0]),default_xyz_sha256=array_digest_v1(y[0]),
+        independent_evaluator_sha256=evaluator)
+    roles=list(range(j));roles[4]=None
+    review=dict(schema="BUSTED.NativeTRSDefaultReferenceReviewCandidate.v1",
+        source_candidate_sha256=raw["candidate_sha256"],
+        reference_selection=dict(policy="SOURCE_NATIVE_REFERENCE_V1",
+            state_kind="SOURCE_DECLARED_DEFAULT",source_state_evidence_sha256=digest_json(state)),
+        role_nodes=roles,role_evidence_sha256=["c"*64 if n is not None else None for n in roles],
+        scale_edge_valid=[True]*len(SCALE_EDGES),scale_edge_evidence_sha256=["d"*64]*len(SCALE_EDGES),
+        visual_evidence_sha256="e"*64,calibration_only_review=None)
+    def run(review,pin=None):
+        return bind_native_trs_default_reference_candidate_v1(raw,source_worlds=w,
+            independent_xyz=y,state_ids=("default","clip:0"),independent_evaluator_sha256=evaluator,
+            review=review,expected_review_sha256=pin or digest_json(review))
+    out=run(review);b=out["binder"];z=b["arrays"]
+    assert out["frame_evidence"]["axis_role_nodes"][4] is None
+    assert len(z["node_ids"])==j and 4 in z["node_ids"]
+    assert b["identity"]["frame_scale"]==pytest.approx(2.)
+    assert b["identity"]["sampled_replay_within_existing_reference_tolerance"]
+    assert b["identity"]["frame_review_sha256"]==digest_json(out["frame_evidence"])
+    assert not out["teacher_admission"] and not b["identity"]["reference_frame_qualified"]
+    np.testing.assert_array_equal(z["faces"],a["faces"])
+    np.testing.assert_array_equal(z["weights"],a["weights"])
+    bad=copy.deepcopy(review);bad["role_nodes"][4]=3
+    with pytest.raises(ValueError,match="REFERENCE_REVIEW_PIN_HOLD"):
+        run(bad,digest_json(review))
+    bad["role_evidence_sha256"][4]="f"*64
+    with pytest.raises(ValueError,match="ROLE_MAPPING_DOMAIN"):
+        run(bad)
+    bad=copy.deepcopy(review);bad["scale_edge_valid"]=[False]*len(SCALE_EDGES)
+    bad["scale_edge_evidence_sha256"]=[None]*len(SCALE_EDGES)
+    with pytest.raises(ValueError,match="SCALE_SUPPORT_HOLD"):
+        run(bad)

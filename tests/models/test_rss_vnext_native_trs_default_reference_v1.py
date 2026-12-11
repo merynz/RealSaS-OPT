@@ -16,7 +16,7 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     frame_r=np.array([[np.cos(theta),0,np.sin(theta)],[0,1.,0],
                       [-np.sin(theta),0,np.cos(theta)]])
     x=(p.xyz.numpy()*2)@frame_r.T+np.array([.2,.3,.4])
-    j=len(x);w=np.tile(np.eye(4),(2,j,1,1));w[:,:,:3,3]=x
+    j=len(x);w=np.tile(np.eye(4),(3,j,1,1));w[:,:,:3,3]=x
     # Parent-local anisotropic scale, followed by a non-axis-aligned
     # child rotation, produces world shear. Retain the original graph.
     ang=.31;R=np.array([[np.cos(ang),-np.sin(ang),0],
@@ -25,6 +25,7 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     w[:,0,:3,:3]=A
     w[:,1:,:3,:3]=A@R
     w[1,12,:3,3]+=[.04,.02,.01]
+    w[2,12,:3,3]+=[-.03,.01,.02]
     ib=np.linalg.inv(w[0]);ib[:,3]=[0,0,0,1]
     v=np.array([[.1,.2,.3],[.5,.2,.3],[.1,.7,.3]])
     col=np.array([0,12,4],np.int64)
@@ -32,7 +33,7 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     # otherwise move the vertex axis ahead of the state axis.
     actions=(w@ib)[:,col]
     y=np.einsum("snij,nj->sni",actions[:,:,:3,:3],v)+actions[:,:,:3,3]
-    assert y.shape==(2,3,3)
+    assert y.shape==(3,3,3)
     a=dict(default_world_raw=w[0].copy(),parent_ids=np.array(p.parents,np.int64),
         palette_node_ids=np.arange(j,dtype=np.int64),inverse_bind=ib,
         bind_vertices=v,faces=np.array([[0,1,2]],np.int64),
@@ -57,7 +58,7 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
         visual_evidence_sha256="e"*64,calibration_only_review=None)
     def run(review,pin=None):
         return bind_native_trs_default_reference_candidate_v1(raw,source_worlds=w,
-            independent_xyz=y,state_ids=("default","clip:0"),independent_evaluator_sha256=evaluator,
+            independent_xyz=y,state_ids=("default","clip:0","clip:1"),independent_evaluator_sha256=evaluator,
             review=review,expected_review_sha256=pin or digest_json(review))
     out=run(review);b=out["binder"];z=b["arrays"]
     assert out["frame_evidence"]["axis_role_nodes"][4] is None
@@ -80,7 +81,7 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     # original F00 default and all motion rows in their original order.
     from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
     from tools.truth_foundry.native_trs_record_v1 import read_native_trs_record_v1
-    kw=dict(source_worlds=w,independent_xyz=y,state_ids=("default","clip:0"),
+    kw=dict(source_worlds=w,independent_xyz=y,state_ids=("default","clip:0","clip:1"),
         frame_origin=b["identity"]["frame_origin"],frame_rotation=b["identity"]["frame_rotation"],
         frame_scale=b["identity"]["frame_scale"],frame_review_sha256="a"*64,
         independent_evaluator_sha256=evaluator,reference_state_id="clip:0")
@@ -90,7 +91,7 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
         reference_state_evidence_sha256="f"*64)
     si=selected["identity"];sa=selected["arrays"]
     assert si["schema"]=="BUSTED.NativeTRSSupervisionCandidate.v2"
-    assert si["state_ids"]==["default","clip:0"] and si["reference_state_index"]==1
+    assert si["state_ids"]==["default","clip:0","clip:1"] and si["reference_state_index"]==1
     np.testing.assert_array_equal(sa["reference_xyz"],sa["posed_xyz"][1])
     assert not np.array_equal(sa["reference_xyz"],sa["posed_xyz"][0])
     assert si["sampled_replay_within_existing_reference_tolerance"]
@@ -98,7 +99,8 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     np.testing.assert_array_equal(sa["weights"],z["weights"])
     rec=read_native_trs_record_v1(si,sa,expected_candidate_sha256=selected["candidate_sha256"])
     assert rec.reference_state_id=="clip:0" and rec.reference_state_index==1
-    assert rec.motion_state_ids==()
+    assert rec.motion_state_ids==("clip:1",)
+    np.testing.assert_array_equal(rec.authored_targets(("clip:1",))["posed_xyz"].numpy(),sa["posed_xyz"][2:3])
     target=rec.reference_targets()
     for k in ("translation","rotation6d","logscale"):
         np.testing.assert_array_equal(target["reference_pose"][k].numpy(),sa[k][1])
@@ -115,8 +117,8 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     with pytest.raises(ValueError,match="REFERENCE_STATE_ADDRESS"):
         read_native_trs_record_v1(wrong,sa,expected_candidate_sha256=digest_json(wrong))
     legacy=read_native_trs_record_v1(b["identity"],z,expected_candidate_sha256=b["candidate_sha256"])
-    assert legacy.reference_state_id=="default" and legacy.motion_state_ids==("clip:0",)
-    np.testing.assert_array_equal(legacy.authored_targets(("clip:0",))["posed_xyz"].numpy(),z["posed_xyz"][1])
+    assert legacy.reference_state_id=="default" and legacy.motion_state_ids==("clip:0","clip:1")
+    np.testing.assert_array_equal(legacy.authored_targets(("clip:0",))["posed_xyz"].numpy(),z["posed_xyz"][1:2])
     bad=copy.deepcopy(review);bad["role_nodes"][4]=3
     with pytest.raises(ValueError,match="REFERENCE_REVIEW_PIN_HOLD"):
         run(bad,digest_json(review))

@@ -93,13 +93,18 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_WEIGHTS")
     weights.validate()
     w=payload["witness"];gt=payload["skin"]
-    targets=record.reference_targets(device=w.vertices.device)
+    from tools.truth_foundry.native_actor_trs_payload_candidate_v1 import resolve_native_trs_candidate_targets_v1
+    targets,actor_domain=resolve_native_trs_candidate_targets_v1(record,payload)
     sequence.validate(model.axis.config)
     expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
         binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
         witness_sha256=w.receipt_sha256(),skin_sha256=tensor_sha256_v1(gt),
         sequence_sha256=axis_sequence_digest_v1(sequence),adapter_sha256=adapter.sha256(),
         fit_state_ids=list(fit_state_ids),holdout_state_ids=list(holdout_state_ids))
+    if actor_domain is not None:
+        expected.update(schema="BUSTED.NativeActorTRSCodecDiagnosticReview.v1",
+            actor_domain_sha256=actor_domain["domain_sha256"],
+            actor_sample_binding_sha256=payload["actor_scope"]["sample_binding_sha256"])
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
@@ -184,6 +189,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         chosen=tuple(fit_state_ids[(seed*8+k)%len(fit_state_ids)]
                      for k in range(min(8,len(fit_state_ids))))
         motion=record.authored_targets(chosen,device=w.vertices.device)
+        if actor_domain is not None:
+            vi=torch.as_tensor(actor_domain["native_vertex_rows"],device=w.vertices.device)
+            motion["posed_xyz"]=motion["posed_xyz"][:,vi]
         terms["authored_pose"]=native_trs_authored_pose_loss_v1(bind=mech["bind_relation"],
             predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
             source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
@@ -194,6 +202,8 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         authority="NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED",
+        **({} if actor_domain is None else dict(actor_domain_sha256=actor_domain["domain_sha256"],
+             native_vertex_rows=actor_domain["native_vertex_rows"],native_face_ids=actor_domain["native_face_ids"])),
         teacher_admission=False)
 
 

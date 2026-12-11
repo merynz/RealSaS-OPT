@@ -194,7 +194,8 @@ class NativeFaceGeometryCandidateV1:
     """Unqualified source geometry for the native TRS diagnostic route only.
 
     No layer ID, semantic namespace, physical instance, or admission receipt.
-    All source rows survive; carrier HOLD does not delete geometry.
+    All source rows survive unless an explicit, separately replayed actor
+    domain is provided. Carrier HOLD never deletes geometry.
     """
     vertices: Tensor
     faces: Tensor
@@ -203,6 +204,7 @@ class NativeFaceGeometryCandidateV1:
     sample_barycentric: Tensor
     source_asset_sha256: str
     source_candidate_sha256: str
+    actor_domain_sha256: str | None = None
 
     @property
     def incidence_vertex_representatives(self):
@@ -215,6 +217,9 @@ class NativeFaceGeometryCandidateV1:
                        source_asset_sha256=self.source_asset_sha256,
                        source_candidate_sha256=self.source_candidate_sha256,
                        teacher_admission=False)
+        # Legacy full-source candidate identities remain byte-identical.
+        if self.actor_domain_sha256 is not None:
+            payload["actor_domain_sha256"]=self.actor_domain_sha256
         return sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
     def replay_geometry_v1(self) -> tuple[Tensor,Tensor]:
@@ -231,7 +236,10 @@ class NativeFaceGeometryCandidateV1:
                 or bool(((b< -1.e-7)|(b>1+1.e-7)).any())
                 or not torch.allclose(b.sum(-1),torch.ones_like(b[:,0]),atol=1e-6,rtol=0.)
                 or not all(type(s) is str and len(s)==64 and all(ch in "0123456789abcdef" for ch in s)
-                           for s in (self.source_asset_sha256,self.source_candidate_sha256))):
+                           for s in (self.source_asset_sha256,self.source_candidate_sha256))
+                or (self.actor_domain_sha256 is not None and
+                    (type(self.actor_domain_sha256) is not str or len(self.actor_domain_sha256)!=64
+                     or any(ch not in "0123456789abcdef" for ch in self.actor_domain_sha256)))):
             raise ValueError("NATIVE_GEOMETRY_CANDIDATE_DOMAIN")
         if bool(((f[:,0]==f[:,1])|(f[:,1]==f[:,2])|(f[:,2]==f[:,0])).any()):
             raise ValueError("NATIVE_GEOMETRY_CANDIDATE_DEGENERATE_INDEX")

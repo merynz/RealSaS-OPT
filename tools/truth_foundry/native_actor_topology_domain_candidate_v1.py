@@ -40,6 +40,14 @@ def prepare_native_actor_topology_domain_candidate_v1(raw_candidate,record,*,rev
     from .native_actor_scope_candidate_v1 import compile_native_actor_scope_candidate_v1
     a,i,z,g=verify_native_trs_source_join_v1(raw_candidate,record)
     scope=compile_native_actor_scope_candidate_v1(raw_candidate,review=review,expected_review_sha256=expected_review_sha256)
+    return replay_native_actor_topology_domain_candidate_v1(record,scope)
+
+
+def replay_native_actor_topology_domain_candidate_v1(record,scope):
+    """Internal address replay after verified record/scope join; no source admission."""
+    from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
+    from .native_reference_render_plan_v1 import array_digest_v1
+    z=record.arrays
     if not scope['complete_candidate']: raise ValueError('NATIVE_ACTOR_TOPOLOGY_UNKNOWN_SCOPE_HOLD')
     d=actor_topology_domain_v1(z['faces'],len(z['bind_vertices']),scope['actor_face_ids'])
     v=d['native_vertex_rows'];counts=np.diff(z['indptr'])[v]

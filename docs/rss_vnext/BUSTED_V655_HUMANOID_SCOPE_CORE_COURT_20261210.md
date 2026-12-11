@@ -387,3 +387,62 @@ retained separately. New maximum FP32 errors: SK186 3.40376e-7, SK240
 No model, optimizer, teacher admission. F00 source foundation restored;
 next full reference/anatomical, full-scope textured appearance, carrier,
 SLR and attachment review on actual actors before Stage A/B and binding.
+
+
+## Binding-first actual Knight anatomical/reference audit — 2026-12-11 UTC
+
+Actor evidence: docs/rss_vnext/evidence/v655/KNIGHT_REFERENCE_CANDIDATE_20261211.json.
+Actual exact F00 snapshot, original pinned TRS arrays, prior manual body
+group decisions, source node names/ancestry, original ZIP/dependency bytes.
+Independently executed the existing notebook raw glTF evaluator on source
+default and all 17 sampled clip states; old chart XYZ max L2 3.51084e-16.
+All 19 A19 candidate anchors have native palette addresses and compatible
+role ancestry. Chest is the source common shoulder parent (142); no
+mechanical joint count reduction. Default reference is preserved, zero
+reposing, not A-pose. Visual anchor overlay in full native 5654 triangles.
+No independent anatomical authority minted. Using existing A19 calibration
+formula in independent NumPy, 10/11 source chord ratios remain stable
+under 1e-5 relative drift over those states; pelvis-chest changes .465655%.
+For this diagnostic only exclude that chord from scale median, not
+from anatomical landmarks. Scale 1.2680051947205828, proper rotation
+det 0.9999999999999998. Threshold and edge choice provisional; do not
+interpret a sampled clip as proof of legal DOF or future invariance.
+
+Under old-to-new anatomical similarity, Q=R_new^T R_old and k=s_old/s_new,
+fixed scalar gauge yields x'=kx, local t'=kt, root R'=Q R, nonroot local
+R and logscale unchanged, inverse bind translation scales by k and
+linear part unchanged, output offset=-R_new^T o_new/s_new. Exact
+native addresses and weights untouched. Independent oracle experiment
+on all 18 states max L2 1.61746e-15; FP32 matrix cast and accumulation
+3.03811e-7 (not full FP32 model or new sealed binder). Existing production
+frame/binder owner still needs to be invoked with reviewed inputs and
+fresh independent source worlds/XYZ. No new binder identity authorized.
+
+Actual unlit source textured diagnostic, all 5654 face UVs valid,
+repeat/bilinear basecolor sampling and alpha MASK/OPAQUE, full native
+scope, fixed common orthographic extent, four views 0/45/90/180.
+Polearm visible in every view (4652/2786/8643/3540 pixels). Camera at
+positive rotated Z gives back at 0 and front at 180 by visual inspection.
+Keep camera front separate from A19 frame; no anatomy flip for image.
+This is not final F08, normal/appearance or SLR evidence.
+
+Weapon exclusive source node 159 is child of right forearm 156, sibling
+of anatomical wrist candidate 157, not reparented. 18 sampled states
+relative forearm/weapon max translation change 3.52e-16, max linear
+Frobenius change 2.10e-8; relative wrist/weapon 7.14e-10, 2.16e-8.
+Vertex-only proximity to right hand majority-skin triangles (176) is
+misleading (.505102 source units). Subdivision 32 barycentric samples
+on weapon native triangles within hand AABB + .1 source units give
+fixed address witness weapon face 5549 bary [0,.34375,.65625] and
+hand face 3151 bary [.49008021,.45249618,.05742361]; sampled distance
+.0072175946--.0072175952 source units across all 18 states. This
+is proximity/relative action evidence, not exact closest surface pair,
+collision, contact proof or a production attachment. Do not assume
+rigid wrist parenting or invent an anatomical axis from it.
+
+Baron actual TRS default physical-axis normalization: 26/75 orthogonal,
+max Gram residual .015043809; cannot use all world columns as SO(3)
+anatomical frames. Still need independent role/semantic FRAME evidence
+and unknown handling; never polar-project mechanical shear into
+anatomical truth. Other actors still require full standardization.
+No optimizer, training, or teacher admission.

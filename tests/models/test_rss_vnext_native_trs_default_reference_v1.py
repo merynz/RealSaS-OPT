@@ -96,8 +96,27 @@ def test_default_reference_owner_preserves_native_graph_with_missing_head():
     assert si["sampled_replay_within_existing_reference_tolerance"]
     np.testing.assert_array_equal(sa["faces"],z["faces"])
     np.testing.assert_array_equal(sa["weights"],z["weights"])
-    with pytest.raises(ValueError,match="IDENTITY"):
-        read_native_trs_record_v1(si,sa,expected_candidate_sha256=selected["candidate_sha256"])
+    rec=read_native_trs_record_v1(si,sa,expected_candidate_sha256=selected["candidate_sha256"])
+    assert rec.reference_state_id=="clip:0" and rec.reference_state_index==1
+    assert rec.motion_state_ids==()
+    target=rec.reference_targets()
+    for k in ("translation","rotation6d","logscale"):
+        np.testing.assert_array_equal(target["reference_pose"][k].numpy(),sa[k][1])
+    np.testing.assert_array_equal(target["reference_xyz"].numpy(),sa["posed_xyz"][1])
+    for invalid in ("default","clip:0"):
+        with pytest.raises(ValueError,match="AUTHORED_STATE_ADDRESS"):
+            rec.authored_targets((invalid,))
+    for field,value in (("reference_state_index",0),("reference_state_id","default"),
+                        ("reference_state_evidence_sha256","bad")):
+        changed={**si,field:value}
+        with pytest.raises(ValueError,match="REFERENCE_STATE_ADDRESS"):
+            read_native_trs_record_v1(changed,sa,expected_candidate_sha256=digest_json(changed))
+    wrong=copy.deepcopy(si);wrong["schema"]="BUSTED.NativeTRSSupervisionCandidate.v1"
+    with pytest.raises(ValueError,match="REFERENCE_STATE_ADDRESS"):
+        read_native_trs_record_v1(wrong,sa,expected_candidate_sha256=digest_json(wrong))
+    legacy=read_native_trs_record_v1(b["identity"],z,expected_candidate_sha256=b["candidate_sha256"])
+    assert legacy.reference_state_id=="default" and legacy.motion_state_ids==("clip:0",)
+    np.testing.assert_array_equal(legacy.authored_targets(("clip:0",))["posed_xyz"].numpy(),z["posed_xyz"][1])
     bad=copy.deepcopy(review);bad["role_nodes"][4]=3
     with pytest.raises(ValueError,match="REFERENCE_REVIEW_PIN_HOLD"):
         run(bad,digest_json(review))

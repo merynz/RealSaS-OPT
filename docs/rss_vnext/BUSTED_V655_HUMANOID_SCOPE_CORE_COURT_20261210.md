@@ -357,3 +357,33 @@ renders with material alpha, independent frame and observation receipts.
 Rights declaration CC-BY-4.0 LYRIST is present, independent review false.
 No qualified teacher, no change to production training. Continue full
 actor standardization before formal binding/fit.
+
+
+## F00 snapshot recovery — 2026-12-11 UTC
+
+Actual CPU run: https://drive.google.com/drive/folders/1ofuLAQn4KNb8hUtIam93d88gijS15Ffi
+Pinned commit f3fa9a14b2284e72c5ee4642d44389fdc2b53b1e.
+15/15 original F00 candidate digests recovered exactly; 0 HOLD, 0 repin.
+All 15 recorded independent raw-address PASS. 215980 vertices, 306606
+oriented triangles, 1162 palette actions, 126 primitives (15 unskinned),
+70 materials, 94 images, zero unsupported vertices. Full identity, arrays
+and receipt stored under each actor/F00_BLAS1. Four previous HOLD actors
+also have F00_BLAS2 and field comparison: both thread settings equal the
+original identity exactly. Historic GPU identity drift root cause remains
+unproven; do not claim BLAS thread count caused it.
+
+Independently downloaded complete F00 snapshots for SK186, SK240, SK332,
+U1027 and Knight. Rehashed all 98 arrays, five identity JSONs and matched
+their receipts to original pinned digest, all exact. For four previously
+held actors directly compared retained original TRS NPZ against recovered
+F00: exact faces, native vertex and face IDs, primitive owner, CSR indptr,
+raw coefficients, source action node addresses after permutation, and exact
+bind_vertices after original input scale. Thus original binder remains usable
+with the recovered exact F00 parent; no automatic replacement required.
+New four-actor binder recomputation observed reference/motion XYZ max L2
+difference vs original = 0 for all four; recomputed binder digests differ,
+retained separately. New maximum FP32 errors: SK186 3.40376e-7, SK240
+3.89610e-7, SK332 4.85468e-7, U1027 5.22156e-6, all below 2e-5.
+No model, optimizer, teacher admission. F00 source foundation restored;
+next full reference/anatomical, full-scope textured appearance, carrier,
+SLR and attachment review on actual actors before Stage A/B and binding.

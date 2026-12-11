@@ -23,10 +23,16 @@ from tools.truth_foundry.native_trs_record_v1 import (read_native_trs_record_v1,
 def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,appearance_mode):
     torch.manual_seed(47)
     old,_,seq,_=_case()
+    slr_cfg={}
+    if appearance_mode=='BASE':
+        from models.rss_vnext.busted_humanoid_taxonomy_v2 import SLR_ROLES_V8
+        slr_cfg=dict(semantic_role_names=SLR_ROLES_V8,
+            semantic_role_schema_id="BUSTED.BroadHumanoidSLR.FourHairAccessoryRoles.v8",
+            material_slr_policy="E2_DIRECT_SUPERVISION")
     net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
         material_record_cell_spacing=.5,material_record_max_vertices=4,
-        material_record_code_width=24,material_native_local_trs_readout=True))
+        material_record_code_width=24,material_native_local_trs_readout=True,**slr_cfg))
     p,doc,x,kw=fixture(tmp_path)
     if appearance_mode=='DIFFUSE':
         import json
@@ -108,6 +114,26 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
             expected_structural_binding_sha256=structural['binding_sha256'],appearance_measurement_receipt=receipt,
             appearance_measurement_samples=sample,expected_appearance_evidence_sha256=ep,
             appearance_binding=binding['identity'],expected_appearance_binding_sha256=binding['binding_sha256'])
+        if appearance_mode=='BASE':
+            from tools.truth_foundry.native_trs_slr_role_binding_candidate_v1 import (
+                REVIEW_SCHEMA,prepare_native_trs_slr_role_binding_candidate_v1)
+            carrier=dict(schema="BUSTED.NativeCarrierVisualReviewCandidate.v1",
+                source_candidate_sha256=raw["candidate_sha256"],binder_sha256=rec.candidate_sha256,
+                ordered_faces_sha256=digest_json([[0,1,2]]),atlas_sha256="e"*64,
+                ranges=[dict(start=0,end=1,group="fixture_surface",evidence_sha256="f"*64,
+                    reason="synthetic test face")],teacher_admission=False)
+            role_review=dict(schema=REVIEW_SCHEMA,carrier_review_sha256=digest_json(carrier),
+                source_candidate_sha256=raw["candidate_sha256"],binder_sha256=rec.candidate_sha256,
+                role_names=list(SLR_ROLES_V8),
+                decisions={"fixture_surface":dict(role="anatomy",reason="synthetic test label")},
+                teacher_admission=False)
+            slr_kwargs=dict(carrier_review=carrier,expected_carrier_review_sha256=digest_json(carrier),
+                role_review=role_review,expected_role_review_sha256=digest_json(role_review))
+            slr=prepare_native_trs_slr_role_binding_candidate_v1(raw,rec,payload,policy=policy,
+                structural_identity=structural["identity"],expected_structural_binding_sha256=structural["binding_sha256"],
+                **slr_kwargs)
+            bound_args["slr_role_binding_evidence"]=dict(**slr_kwargs,identity=slr["identity"],
+                expected_binding_sha256=slr["binding_sha256"])
     w=payload["witness"];t=rec.reference_targets()
     adapter=CanonicalGridAdapterV1(torch.zeros(3,dtype=torch.double),4.,.8)
     jp=seq.kind_ids[0]==int(K.JOINT)
@@ -128,6 +154,9 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
             actor_domain_sha256=w.actor_domain_sha256,
             actor_sample_binding_sha256=payload['actor_scope']['sample_binding_sha256'],
             structural_binding_sha256=structural['binding_sha256'],appearance_binding_sha256=binding['binding_sha256'])
+        if appearance_mode=='BASE':
+            review.update(schema="BUSTED.NativeBoundActorTRSSLRRoleDiagnosticReview.v1",
+                slr_role_binding_sha256=slr["binding_sha256"])
     configure_material_stage_v1(net,NATIVE_STAGE)
     kwargs=dict(record=rec,payload=payload,sequence=seq,adapter=adapter,review=review,
         fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32,**bound_args)
@@ -146,6 +175,10 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
     term='native_material_appearance'
     if appearance_mode=='BASE':
         assert r['appearance_base_color_state']=='BOUND_CANDIDATE' and term in r['terms']
+        assert r["slr_role_state"]=="BOUND_CANDIDATE" and "slr_role" in r["terms"]
+        assert "slr_instance" not in r["terms"]
+        sg=torch.autograd.grad(r["terms"]["slr_role"],domain.record_slr.role.weight,retain_graph=True)[0]
+        assert torch.isfinite(sg).all() and bool(sg.abs().sum()>0)
         g=torch.autograd.grad(r['terms'][term],(domain.appearance_in.weight,
             domain.appearance_query[-1].weight),retain_graph=True)
         assert all(torch.isfinite(v).all() and bool(v.abs().sum()>0) for v in g)

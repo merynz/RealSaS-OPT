@@ -104,7 +104,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
     # evaluation time. This is within-actor pose holdout, not actor holdout.
-    available=set(record.state_ids[1:])
+    available=set(record.motion_state_ids)
     fit=set(fit_state_ids);holdout=set(holdout_state_ids)
     if (type(fit_state_ids) is not tuple or type(holdout_state_ids) is not tuple
             or len(fit)!=len(fit_state_ids) or len(holdout)!=len(holdout_state_ids)

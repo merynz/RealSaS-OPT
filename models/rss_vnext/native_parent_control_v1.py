@@ -65,3 +65,31 @@ def parent_delta_in_chart_v1(parent_linear:Tensor,delta:Tensor):
         raise ValueError("NATIVE_PARENT_CONTROL_DELTA_DOMAIN")
     return torch.linalg.solve(parent_linear.transpose(-1,-2),
         (parent_linear@delta).transpose(-1,-2)).transpose(-1,-2)
+
+
+def native_parent_frame_trial_v1(parents,translation:Tensor,rotation6d:Tensor,logscale:Tensor,
+        *,parent_control_frame_6d:Tensor,reviewed_candidate_mask:Tensor,action:int,radians:Tensor):
+    """Explicit diagnostic consumer of the typed parent-frame readout.
+
+    The mask is external reviewed candidate evidence, NOT inferred by
+    thresholding a learned vector. No generated control or legal DOF
+    authorization. Use only the directed first axis of a proper frame.
+    """
+    j=len(parents);shape=translation.shape[:-2]
+    if (type(action) is not int or not 0<=action<j or parents[action]<0
+            or reviewed_candidate_mask.shape!=(j,) or reviewed_candidate_mask.dtype!=torch.bool
+            or reviewed_candidate_mask.device!=translation.device
+            or not bool(reviewed_candidate_mask[action])
+            or parent_control_frame_6d.shape!=shape+(j,6)
+            or parent_control_frame_6d.dtype!=translation.dtype
+            or parent_control_frame_6d.device!=translation.device):
+        raise ValueError("NATIVE_PARENT_FRAME_TRIAL_REVIEW_HOLD")
+    a,b=parent_control_frame_6d[...,action,:].split(3,-1)
+    if not bool(torch.isfinite(a).all() and torch.isfinite(b).all() and (a.norm(dim=-1)>1e-6).all()):
+        raise ValueError("NATIVE_PARENT_FRAME_TRIAL_BASIS_HOLD")
+    u=F.normalize(a,dim=-1)
+    v=b-(b*u).sum(-1,keepdim=True)*u
+    if not bool((v.norm(dim=-1)>1e-6).all()):
+        raise ValueError("NATIVE_PARENT_FRAME_TRIAL_BASIS_HOLD")
+    return native_parent_rotation_control_v1(parents,translation,rotation6d,logscale,
+        action=action,axis_parent=u,radians=radians)

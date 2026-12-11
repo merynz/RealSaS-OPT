@@ -715,3 +715,72 @@ camera/appearance/SLR qualification. First resolve V2 reader and
 reference-relative authored state policy before teacher binding; no
 optimizer, no fit, no model execution. No new notebook needed for
 initial review. All admission flags remain false.
+
+
+## Knight F04 membership and selected-reference reader migration
+
+Knight actual F00 parent 079d095dfeb69152c63f25f6a7126e3d44d9e48ce789518ad6340d3b5c500447,
+actual full CPU court binder a28676a2b98339ff2919685ed30319c32a31478768bc4d117f4e2f86bbb043d8.
+Rehashed complete F00/TRS arrays and verified source ZIP/scene/dependencies,
+native face/vertex/primitive/CSR addresses. Rendered 44 individual primitive
+isolates with source texture and alpha at four angles, inspected front and
+side in the actual 44-row inventory sheet. Underlying node 52 is a complete
+dark body/undersuit-shaped 2400-face surface; naked anatomy is NOT established.
+Other worn armor/gloves/boots/straps/cape 2904 faces kept for dressed candidate,
+not automatically full-only because of historical equipment label. Helmet
+plume 12 faces has unresolved dressed membership. Weapon nodes 128..136
+exact 338 faces, visually isolated polearm and previously verified exclusive
+action node 159; full-only candidate. No fabricated under-clothing surface.
+
+Existing F04 interval candidate input
+docs/rss_vnext/evidence/v655/KNIGHT_F04_MEMBERSHIP_CANDIDATE_INPUT_20261211.json
+has 44 exhaustive nonoverlapping source face ranges with per-range visual
+evidence digests. Bounds [1,2] inner suit, [0,1] plume, [1,1] worn surfaces,
+[0,0] weapon. All level review SHA values null. Independent NumPy and
+isolated exact existing F04 function bodies (compile/replay/build) agree:
+guaranteed counts 5654/5304/0, possible counts 5654/5316/2400, unresolved
+per level 0/12/2400. Candidate SHA 89b622551a6c4c48940b7bf05a99b2886e66af946e89b7415e38cbadf83d64c3.
+Tamper and overlapping-range tests rejected. All three level_valid false.
+Four actual same-state/same-camera/extent 4-view interventions rendered and
+visually inspected: full, guaranteed dressed, possible dressed, possible
+anatomical inner surface. Last is deliberately NOT anatomy truth.
+Subset local hit indices remapped to original native face IDs; no source
+face deletion. This is not final appearance/F06 or Stage B. No physical
+role/instance authority minted.
+
+Raw indexed vertex-connectivity audit: 280 connected components, all
+4390 vertices referenced, face labels deterministic in first native face
+order. Hash a7495bf25e43a71404c58d6576c62858adc3a74afb885ec4cdbff9b656bc96e9.
+This is NOT physical instance count or independently reviewed carrier;
+do not automatically assign to the model's semantic component channel
+or weld UV seams. Carrier layer/instance, qualified attachment and normal
+appearance still open. Complete local evidence archive
+KNIGHT_F04_MEMBERSHIP_EVIDENCE.zip sha256
+0734a6c02421ebc19c51998abba5c9d5dbb2d903179b3b7385b976939bcc1a1d
+contains individual front/side visual evidence, face decisions, arrays,
+F04 receipts, same-camera interventions, scripts, selected-reference audit.
+
+NativeTRSRecordV1 now explicitly reads both V1 default and V2 selected
+reference records, verifies the externally pinned candidate SHA and selected
+state fields, exact reference_xyz row, and all existing graph/array/replay
+conditions. reference_targets reads the pinned selected index. Original
+default retained at row zero; motion_state_ids excludes both source default
+and selected reference (when authored). Diagnostic objective now checks
+disjoint fit/holdout against motion_state_ids, not all nondefault states.
+V1 backward compatibility maintained, V2 fields in V1 rejected; malformed
+selected state and requested default/reference motion targets rejected.
+Synthetic regression updated to include another valid authored state.
+New repository CI not yet verified, production teacher admission still HOLD.
+
+Actual new CPU court V2 records rehashed and independent NumPy relative
+local command composition with exact extracted FK and affine-bind owners:
+Hitsugaya binder ca7184f2c61bdd4a99d0895e0785f729676b4adb4598f12df832230b90c58aaf,
+selected row 103, default/reference XYZ max L2 1.9923082256,
+186 other authored states, relative replay FP64 max 2.66815e-15;
+Inosuke binder 85901f5c0af5aeb49e4ceeea03e669a5102a29127820f0ac79e9f6a47b361730,
+selected row 120, default/reference XYZ max L2 2.0633983418,
+186 other authored states, relative replay FP64 max 3.07373e-15.
+372/372 actual motion rows, no optimizer/model fit. This is numerical
+oracle evidence, NOT execution of the newly patched full reader or
+production binding. Continue actor-scope, carrier/physical SLR,
+attachment, appearance and Stage A/B supervision before any fit.

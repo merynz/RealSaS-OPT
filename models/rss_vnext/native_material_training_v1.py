@@ -2038,8 +2038,12 @@ class NativeMaterialTrainerV1:
         optional_pose_context="tessa.material_domain.record_pose_bridge.pose_context."
         if self.stage==OBSERVATION_POSE_STAGE and not any(n.startswith(optional_pose_context) for n in self.owners):
             required=tuple(p for p in required if p!=optional_pose_context)
-        if (any(not any(n.startswith(prefix) for n in gradients) for prefix in required)
-            or any(not bool(torch.isfinite(g).all()) for g in gradients.values())):
+        if any(not any(n.startswith(prefix) for n in gradients) for prefix in required):
+            raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")
+        from .native_execution_v1 import native_execution_mode_v1, native_gradients_finite_v1
+        valid = (native_gradients_finite_v1(gradients) if native_execution_mode_v1() != "baseline"
+                 else all(bool(torch.isfinite(g).all()) for g in gradients.values()))
+        if not valid:
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_GATE")
         return required
 
@@ -2047,8 +2051,12 @@ class NativeMaterialTrainerV1:
         required=self._gradient_gate(gradients)
         # Distinguish connected zero from disconnected; do not require a
         # nonzero gradient at convergence. Avoid full FP64 gradient copies.
-        norms={n:float(torch.linalg.vector_norm(g.detach(),dtype=torch.float64 if g.dtype==torch.float64 else torch.float32))
-               for n,g in gradients.items()}
+        from .native_execution_v1 import native_execution_mode_v1, native_gradient_norms_v1
+        if native_execution_mode_v1() != "baseline":
+            norms = native_gradient_norms_v1(gradients)
+        else:
+            norms={n:float(torch.linalg.vector_norm(g.detach(),dtype=torch.float64 if g.dtype==torch.float64 else torch.float32))
+                   for n,g in gradients.items()}
         total_norm=math.hypot(*norms.values())
         if not math.isfinite(total_norm):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_NORM_NONFINITE")

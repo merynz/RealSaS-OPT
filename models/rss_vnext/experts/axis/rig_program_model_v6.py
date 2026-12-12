@@ -612,10 +612,22 @@ class AXISRigProgramModelV6(nn.Module):
         padding=~seq.attention_mask.to(torch.bool)
         # SA -> surface CA -> articulation CA -> FFN. Earlier cross
         # outputs affect later causal K/V; final-only CA is not equivalent.
-        for li,layer in enumerate(self.causal.layers):
-            x=x+layer._sa_block(layer.norm1(x),mask,padding,False)
-            x,causal_hidden=self.condition_layer_v1(x,li,surface,articulation)
-            x=x+layer._ff_block(layer.norm2(x))
+        from models.rss_vnext.native_execution_v1 import native_execution_mode_v1
+        compact = (self.training and torch.is_grad_enabled() and self.config.dropout == 0.
+                   and native_execution_mode_v1() == "compact")
+        def causal_step(state, surf, art, index):
+            layer = self.causal.layers[index]
+            state = state + layer._sa_block(layer.norm1(state), mask, padding, False)
+            state, before_read = self.condition_layer_v1(state, index, surf, art)
+            return state + layer._ff_block(layer.norm2(state)), before_read
+
+        for li in range(len(self.causal.layers)):
+            if compact:
+                from torch.utils.checkpoint import checkpoint
+                x, causal_hidden = checkpoint(causal_step, x, surface, articulation,
+                                              li, use_reentrant=False)
+            else:
+                x, causal_hidden = causal_step(x, surface, articulation, li)
         if self.causal.norm is not None:
             x=self.causal.norm(x)
         address_logits=None

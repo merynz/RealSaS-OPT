@@ -582,8 +582,19 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
             bone_geodesic.index_select(1,group).amin(dim=1)
             for group in indices
         ],dim=1)
+        # Outer layer checkpoints release full vertex activations in addition
+        # to the existing chunk-local probability checkpoints.
+        from .native_execution_v1 import native_execution_mode_v1
+        compact = (self.training and torch.is_grad_enabled()
+                   and native_execution_mode_v1() == "compact")
+        def run_layer(layer, *args, **kwargs):
+            if compact:
+                from torch.utils.checkpoint import checkpoint
+                return checkpoint(layer, *args, use_reentrant=False, **kwargs)
+            return layer(*args, **kwargs)
+
         for layer in self.coarse:
-            vh,ch=layer(vh,ch,gd,self.coarse_scale,vertex_mass=vertex_mass)
+            vh,ch=run_layer(layer,vh,ch,gd,self.coarse_scale,vertex_mass=vertex_mass)
         # Keep global chain normalization, but avoid retaining another
         # actor-wide score matrix for backward. The probability bank itself
         # is still needed for every fine reciprocal round.
@@ -607,8 +618,8 @@ class HumanoidReciprocalChainBoneSkinV1(nn.Module):
         # Expand the chain prior to joint columns only inside each chunk.
         prior=torch.log(chain_prob.clamp_min(1.e-9))
         for layer in self.fine:
-            vh,jh=layer(
-                vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
+            vh,jh=run_layer(
+                layer,vh,jh,bone_geodesic,self.fine_scale,group_prior=prior,
                 vertex_mass=vertex_mass,group_prior_joint_ids=inverse,
             )
         out=chunked_bone_distribution_v1(

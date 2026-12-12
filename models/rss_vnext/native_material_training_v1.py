@@ -387,7 +387,22 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
         expected_projection_review_byte_sha256=expected_projection_review_byte_sha256)
     if p["binding_sha256"]!=expected_projected_binding_sha256:
         raise ValueError("MATERIAL_PROJECTED_BINDING_DRIFT")
+    return _execute_projected_native_trs_bound_v1(model,source_invocation,p)
+
+
+def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None):
+    """Shared execution after the caller's exact F16/projection gate.
+
+    Diagnostic uses the pinned source seed. The separately reviewed native
+    pilot may choose only the sampling window, never change the fit split,
+    source profile, targets, capacity, loss weights or numeric projection.
+    """
+    import numpy as np
+    from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+    from .native_face_layer_truth_v1 import NativeFaceGeometryCandidateV1
     inputs=source_invocation["objective_inputs"];rec=inputs["record"];v=dict(p["source_verified"])
+    if sampling_seed is not None and (type(sampling_seed) is not int or sampling_seed<0):
+        raise ValueError("MATERIAL_PROJECTED_SAMPLING_SEED")
     w=v["w"];a=p["projection"]["arrays"];ch=p["channels"]
     if type(w) is not NativeFaceGeometryCandidateV1:
         raise ValueError("MATERIAL_PROJECTED_GEOMETRY_REQUIRED")
@@ -436,8 +451,8 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
     payload={"witness":w,"sample_mask":move(inputs["payload"]["sample_mask"])}
     return _execute_verified_native_trs_diagnostic_v1(model,record=rec,payload=payload,
         sequence=seq,adapter=adapter,verified=v,fit_state_ids=inputs["fit_state_ids"],
-        seed=inputs.get("seed",0),negative_budget=inputs.get("negative_budget",262144),
-        projected=projected)
+        seed=inputs.get("seed",0) if sampling_seed is None else sampling_seed,
+        negative_budget=inputs.get("negative_budget",262144),projected=projected)
 
 
 def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,adapter,

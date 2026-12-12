@@ -19,7 +19,7 @@ _GRID_METRICS={"source_surface_abs_max","source_joint_abs_max",
 _FILES={"PROJECTED_F16.json","PROJECTION_IDENTITY.json","MECHANICAL_GRID.json",
         "PROJECTED_ARRAYS.npz","AXIS_SEQUENCE.npz","ACTION_CHANNELS.npz"}
 
-def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes):
+def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes,expected_source_split="VAL"):
     """Delivery must originate from the separately externally pinned RESULTS.
     
     Return a detailed comparison, including on mismatch. The caller must
@@ -30,7 +30,8 @@ def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes):
     def need(ok,name):
         if not ok:errors.append(name)
     need(delivery["status"]=="PASS_PROJECTED_BINDING_CANDIDATE_ONLY"
-         and delivery["source_split"]=="VAL" and delivery["training_admission"] is False,
+         and expected_source_split in ("VAL","TRAIN")
+         and delivery["source_split"]==expected_source_split and delivery["training_admission"] is False,
          "DELIVERY_AUTHORITY")
     need(set(file_bytes)==set(delivery["files"])==_FILES,"FILE_SET")
     for name,b in file_bytes.items():

@@ -252,3 +252,31 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
     with pytest.raises(ValueError,match="STATE_SPLIT"):
         native_material_trs_diagnostic_objective_v1(net,**{**kwargs,
             "holdout_state_ids":("fit",),"review":{**review,"holdout_state_ids":["fit"]}})
+
+
+def test_native_mechanical_grid_is_not_camera_grid_or_clipping():
+    from models.axis.rig_program_model_v6 import AXISRigProgramConfigV6
+    from tools.truth_foundry.native_factory_objective_v8 import native_factory_mechanical_grid_candidate_v8
+    from models.rss_vnext.material_canonical_frame_v1 import canonical_axis_unbins_v1
+    adapter=CanonicalGridAdapterV1(torch.tensor([.25,-.5,1.],dtype=torch.float64),.7,1.)
+    cfg=AXISRigProgramConfigV6(scene_dim=32)
+    xyz=adapter.to_anatomical(torch.tensor([[-.94,0.,.1],[.94,.2,0.]],dtype=torch.float64))
+    joints=adapter.to_anatomical(torch.tensor([[0.,0.,0.],[1.7938,.5,-.4]],dtype=torch.float64))
+    pin=adapter.sha256()
+    r=native_factory_mechanical_grid_candidate_v8(adapter,reference_xyz=xyz,
+        reference_joints=joints,axis_config=cfg)
+    assert r["identity"]["expansion"]==2
+    assert r["identity"]["outside_source_joint_rows"]==[1]
+    assert not r["identity"]["image_conditioned_qualified"]
+    assert adapter.sha256()==pin and r["adapter"].sha256()!=pin
+    y=canonical_axis_unbins_v1(r["bins"],r["adapter"],coord_min=-1.,coord_max=1.,coord_bins=cfg.coord_bins)
+    assert float((y-joints).abs().max())<=r["identity"]["quantization_half_bin_bound"]+1e-12
+    assert float(adapter.to_grid(y)[1,0])>1.
+    inside=native_factory_mechanical_grid_candidate_v8(adapter,reference_xyz=xyz,
+        reference_joints=joints[:1],axis_config=cfg)
+    assert inside["adapter"] is adapter and inside["identity"]["expansion"]==1
+    assert torch.equal(inside["bins"],canonical_axis_bins_v1(joints[:1],adapter,
+        coord_min=-1.,coord_max=1.,coord_bins=cfg.coord_bins))
+    with pytest.raises(ValueError,match="CANONICAL_GRID_OUT_OF_SUPPORT_HOLD"):
+        native_factory_mechanical_grid_candidate_v8(adapter,reference_xyz=joints,
+            reference_joints=joints,axis_config=cfg)

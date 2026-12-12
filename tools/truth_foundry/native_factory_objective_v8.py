@@ -375,6 +375,63 @@ def bind_factory_native_trs_candidate_v8(*,config,expected_review_sha256,**input
 
 
 @torch.no_grad()
+def native_factory_mechanical_grid_candidate_v8(source_adapter,*,reference_xyz,reference_joints,axis_config):
+    """Native-only mechanical coordinate gauge, independent of optical projection.
+
+    Preserve the source center, camera grid, and all native pivots. Choose the
+    smallest power-of-two radius extension that contains every native joint.
+    The actor's exact native joints are legitimate AE evidence, NOT available
+    to image-conditioned inference. No generated grid or image teacher is
+    qualified by this receipt. In-range graphs retain their original bins.
+    """
+    import math
+    from models.rss_vnext.material_canonical_frame_v1 import (
+        CanonicalGridAdapterV1,canonical_axis_bins_v1,canonical_axis_unbins_v1)
+    if (type(source_adapter) is not CanonicalGridAdapterV1
+            or axis_config.coord_min!=-1. or axis_config.coord_max!=1.
+            or any(not isinstance(x,torch.Tensor) or x.ndim!=2 or x.shape[-1]!=3
+                or not len(x) or x.dtype!=torch.float64 or x.device.type!="cpu"
+                or not bool(torch.isfinite(x).all()) for x in (reference_xyz,reference_joints))):
+        raise ValueError("FACTORY_NATIVE_MECHANICAL_GRID_DOMAIN")
+    # The retained optical evidence must remain exactly valid. A failed
+    # surface grid is not repaired by expanding its mechanical counterpart.
+    sg=source_adapter.require_support(reference_xyz)
+    jg=source_adapter.to_grid(reference_joints)
+    maximum=float(jg.abs().max())
+    if not math.isfinite(maximum):
+        raise ValueError("FACTORY_NATIVE_MECHANICAL_GRID_NONFINITE")
+    exponent=max(0,math.ceil(math.log2(max(1.,maximum))))
+    expansion=2**exponent
+    radius=source_adapter.radius_inf*expansion
+    if not math.isfinite(radius):
+        raise ValueError("FACTORY_NATIVE_MECHANICAL_GRID_RADIUS_HOLD")
+    adapter=source_adapter if expansion==1 else CanonicalGridAdapterV1(
+        source_adapter.center.clone(),radius,source_adapter.fill)
+    kwargs=dict(coord_min=axis_config.coord_min,coord_max=axis_config.coord_max,
+        coord_bins=axis_config.coord_bins)
+    bins=canonical_axis_bins_v1(reference_joints,adapter,**kwargs)
+    decoded=canonical_axis_unbins_v1(bins,adapter,**kwargs)
+    error=(decoded-reference_joints).abs()
+    half_bin=radius/source_adapter.fill/(axis_config.coord_bins-1)
+    if float(error.max())>half_bin+max(1e-12,half_bin*1e-9):
+        raise ValueError("FACTORY_NATIVE_MECHANICAL_GRID_QUANTIZATION_HOLD")
+    identity=dict(schema="BUSTED.NativeFactoryMechanicalGridCandidate.v8",
+        policy="NATIVE_ONLY_SOURCE_CENTER_DYADIC_MECHANICAL_SUPPORT_V1",
+        source_adapter_sha256=source_adapter.sha256(),
+        mechanical_adapter_sha256=adapter.sha256(),center=adapter.center.tolist(),
+        radius_inf=adapter.radius_inf,fill=adapter.fill,expansion=expansion,
+        source_surface_abs_max=float(sg.abs().max()),source_joint_abs_max=maximum,
+        outside_source_joint_rows=torch.where((jg.abs()>1.).any(-1))[0].tolist(),
+        mechanical_joint_abs_max=float(adapter.to_grid(reference_joints).abs().max()),
+        joint_count=len(reference_joints),coord_bins=axis_config.coord_bins,
+        quantization_half_bin_bound=half_bin,quantization_max_abs=float(error.max()),
+        quantization_max_l2=float(error.norm(dim=-1).max()),
+        source_camera_changed=False,native_extent_used=True,
+        image_conditioned_qualified=False,teacher_admission=False,training_admission=False)
+    return dict(adapter=adapter,bins=bins,identity=identity,binding_sha256=digest_json(identity))
+
+
+@torch.no_grad()
 def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candidate,
         structural_binding,expected_structural_binding_sha256,source_grid_identity,
         expected_source_grid_sha256,fit_state_ids,holdout_state_ids,
@@ -428,9 +485,10 @@ def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candida
             or any(p>=i or p<-1 for i,p in enumerate(record.parents))):
         raise ValueError("FACTORY_NATIVE_TRS_AXIS_CAPACITY_OR_ORDER_HOLD")
     t=bound["reference_targets"]
-    adapter.require_support(t["reference_xyz"])
-    bins=canonical_axis_bins_v1(t["reference_joints"],adapter,
-        coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
+    mechanical=native_factory_mechanical_grid_candidate_v8(adapter,
+        reference_xyz=t["reference_xyz"],reference_joints=t["reference_joints"],axis_config=cfg)
+    adapter=mechanical["adapter"]
+    bins=mechanical["bins"]
     events=[E(K.BOS)]
     events.extend(E(K.JOINT,pointer_a=p,pointer_b=r,coord_indices=tuple(x))
         for p,r,x in zip(record.parents,roles,bins.tolist()))
@@ -475,6 +533,11 @@ def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candida
     # Source grid receipt is an additional assembly provenance pin, not a
     # generated-grid qualification or new independent review.
     result["profile"]["source_grid_binding_sha256"]=expected_source_grid_sha256
+    # Keep successful legacy in-range profiles byte-identical. A distinct
+    # mechanical gauge is explicit and must travel with the new invocation.
+    if mechanical["identity"]["expansion"]!=1:
+        result["profile"]["mechanical_grid_binding"]=mechanical["identity"]
+        result["profile"]["mechanical_grid_binding_sha256"]=mechanical["binding_sha256"]
     result["profile"]["sequence_policy"]="NATIVE_GRAPH_POSITIVE_ROLES_UNKNOWN_FRAME_AND_FSQ_V1"
     result["profile_sha256"]=digest_json(result["profile"])
     return result

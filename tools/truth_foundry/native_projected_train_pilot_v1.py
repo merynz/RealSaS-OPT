@@ -16,7 +16,7 @@ from models.rss_vnext.native_execution_v1 import native_execution_v1
 from .native_factory_objective_v8 import prepare_factory_projected_native_trs_candidate_v8
 from .native_projected_f16_runtime_replay_v1 import verify_projected_f16_runtime_replay_v1,_FILES
 
-PLAN_SHA256="26de971e536f46f43acbf7d9d73ff19719a2d2b93ca8791af098ea1c73923ad4"
+PLAN_SHA256="adc819c84d2807e02db5774b69ca5d951cf81c30b9db8a25e6f4a83fd380cb26"
 
 def _need(ok,why):
     if not ok:raise ValueError("NATIVE_PROJECTED_PILOT_"+why)
@@ -40,7 +40,9 @@ def validate_native_projected_pilot_manifest_v1(manifest,*,expected_plan_sha256)
         and set(p["selected"])==set(rows) and p["rounds"]==256
         and p["schedule_policy"]=="FIRST_ROUND_PINNED_THEN_SHA256_ACTOR_ORDER_V1"
         and p["sampling_policy"]=="PER_ACTOR_CYCLIC_WINDOW_SEED_V1"
-        and p["execution_mode"]=="compact" and p["precision"]=="FP32","SCHEDULE")
+        and p["execution_mode"]=="compact" and p["precision"]=="FP32"
+        and p["pointer_policy"]=="V65_HYBRID_256_UNIQUE_PAIR_MULTIPLICITY_V1"
+        and p["pointer_multiplicity_weight"]==1.0 and p["initial_run_target_round"]==32,"SCHEDULE")
     return p
 
 def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha256,actor,
@@ -108,6 +110,11 @@ class NativeProjectedPilotSessionV1:
             and trainer.global_step==0 and not trainer.optimizer.state
             and type(trainer.optimizer) is torch.optim.AdamW
             and digest_json(asdict(trainer.model.cfg))==self.plan["config_sha256"],"TRAINER")
+        from models.rss_vnext.material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
+        pointer=trainer.model.tessa.material_domain.record_pointer
+        _need(type(pointer) is MaterialHybridPairPointerV1 and pointer.policy==self.plan["pointer_policy"]
+            and pointer.neighbors==256 and pointer.budget==128
+            and pointer.multiplicity_weight==self.plan["pointer_multiplicity_weight"],"POINTER_POLICY")
         self._groups=trainer.optimizer.state_dict()["param_groups"]
         for g in self._groups:
             spec=self.plan["optimizer"]

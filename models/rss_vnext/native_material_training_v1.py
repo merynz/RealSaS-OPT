@@ -608,7 +608,13 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
             source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
             source_motion=motion["local_trs"],posed_xyz=motion["posed_xyz"],tri=tri,bary=bary,mass=mass)
-    weighted_terms={k:getattr(weights,k)*v for k,v in terms.items()}
+    term_weights={k:getattr(weights,k) for k in terms if k!="record_multiplicity"}
+    if "record_multiplicity" in terms:
+        from .material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
+        if projected is None or type(codec.record_pointer) is not MaterialHybridPairPointerV1:
+            raise ValueError("MATERIAL_PROJECTED_HYBRID_POINTER_REQUIRED")
+        term_weights["record_multiplicity"]=codec.record_pointer.multiplicity_weight
+    weighted_terms={k:term_weights[k]*v for k,v in terms.items()}
     total=sum(weighted_terms.values())
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_LOSS_NONFINITE")
@@ -617,7 +623,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     weighted_axis_parts={k:weights.axis*v for k,v in axis_loss_parts.items()}
     return dict(loss=total,terms=terms,weighted_terms=weighted_terms,
         weighted_axis_parts=weighted_axis_parts,
-        loss_weights={k:getattr(weights,k) for k in terms},
+        loss_weights=term_weights,
         latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         native_record_targets=topology,axis_conditioning_logits=control["coord_logits"],

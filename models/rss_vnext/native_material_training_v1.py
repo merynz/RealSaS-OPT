@@ -63,6 +63,50 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
 
 
 
+def native_trs_diagnostic_review_fields_v1(*,record,payload,sequence,adapter,
+        fit_state_ids,holdout_state_ids,actor_domain_sha256=None,
+        structural_binding_sha256=None,
+        axis_role_binding_sha256=None,
+        appearance_binding_sha256=None,
+        slr_role_binding_sha256=None,
+        parent_control_binding_sha256=None,
+        attachment_response_binding_sha256=None,
+        slr_instance_binding_sha256=None):
+    """Identity assembly only; the native supervision verifier replays every owner."""
+    from .attachment_face_correspondence_v1 import axis_sequence_digest_v1
+    expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
+        binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
+        witness_sha256=payload["witness"].receipt_sha256(),skin_sha256=tensor_sha256_v1(payload["skin"]),
+        sequence_sha256=axis_sequence_digest_v1(sequence),adapter_sha256=adapter.sha256(),
+        fit_state_ids=list(fit_state_ids),holdout_state_ids=list(holdout_state_ids))
+    if actor_domain_sha256 is not None:
+        expected.update(schema="BUSTED.NativeActorTRSCodecDiagnosticReview.v1",
+            actor_domain_sha256=actor_domain_sha256,
+            actor_sample_binding_sha256=payload["actor_scope"]["sample_binding_sha256"])
+    if structural_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSCodecDiagnosticReview.v1",
+            structural_binding_sha256=structural_binding_sha256)
+    if axis_role_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSPositiveRoleDiagnosticReview.v1",
+            axis_role_binding_sha256=axis_role_binding_sha256)
+    if appearance_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSAppearanceDiagnosticReview.v1",
+            appearance_binding_sha256=appearance_binding_sha256)
+    if slr_role_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSSLRRoleDiagnosticReview.v1",
+            slr_role_binding_sha256=slr_role_binding_sha256)
+    if parent_control_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSParentControlDiagnosticReview.v1",
+            parent_control_binding_sha256=parent_control_binding_sha256)
+    if attachment_response_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSAttachmentResponseDiagnosticReview.v1",
+            attachment_response_binding_sha256=attachment_response_binding_sha256)
+    if slr_instance_binding_sha256 is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSSLRInstanceDiagnosticReview.v1",
+            slr_instance_binding_sha256=slr_instance_binding_sha256)
+    return expected
+
+
 def bind_native_trs_diagnostic_supervision_v1(config,*,record,payload,sequence,
         adapter,review,fit_state_ids,holdout_state_ids,weights=None,seed=0,
         negative_budget=262144,raw_candidate=None,structural_binding=None,
@@ -174,36 +218,16 @@ def bind_native_trs_diagnostic_supervision_v1(config,*,record,payload,sequence,
         from tools.truth_foundry.native_trs_slr_role_binding_candidate_v1 import verify_native_slr_instance_binding_candidate_v1
         instance_binding=verify_native_slr_instance_binding_candidate_v1(record,bound,**slr_instance_binding_evidence)
     sequence.validate(config.axis_config())
-    expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
-        binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
-        witness_sha256=w.receipt_sha256(),skin_sha256=tensor_sha256_v1(gt),
-        sequence_sha256=axis_sequence_digest_v1(sequence),adapter_sha256=adapter.sha256(),
-        fit_state_ids=list(fit_state_ids),holdout_state_ids=list(holdout_state_ids))
-    if actor_domain is not None:
-        expected.update(schema="BUSTED.NativeActorTRSCodecDiagnosticReview.v1",
-            actor_domain_sha256=actor_domain["domain_sha256"],
-            actor_sample_binding_sha256=payload["actor_scope"]["sample_binding_sha256"])
-    if bound is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSCodecDiagnosticReview.v1",
-            structural_binding_sha256=bound["binding_sha256"])
-    if role_binding is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSPositiveRoleDiagnosticReview.v1",
-            axis_role_binding_sha256=role_binding["binding_sha256"])
-    if appearance_evidence is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSAppearanceDiagnosticReview.v1",
-            appearance_binding_sha256=expected_appearance_binding_sha256)
-    if slr_binding is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSSLRRoleDiagnosticReview.v1",
-            slr_role_binding_sha256=slr_binding["binding_sha256"])
-    if parent_control_binding is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSParentControlDiagnosticReview.v1",
-            parent_control_binding_sha256=parent_control_binding["binding_sha256"])
-    if attachment_response_binding is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSAttachmentResponseDiagnosticReview.v1",
-            attachment_response_binding_sha256=attachment_response_binding["binding_sha256"])
-    if instance_binding is not None:
-        expected.update(schema="BUSTED.NativeBoundActorTRSSLRInstanceDiagnosticReview.v1",
-            slr_instance_binding_sha256=instance_binding["binding_sha256"])
+    expected=native_trs_diagnostic_review_fields_v1(record=record,payload=payload,
+        sequence=sequence,adapter=adapter,fit_state_ids=fit_state_ids,holdout_state_ids=holdout_state_ids,
+        actor_domain_sha256=actor_domain["domain_sha256"] if actor_domain is not None else None,
+        structural_binding_sha256=bound["binding_sha256"] if bound is not None else None,
+        axis_role_binding_sha256=role_binding["binding_sha256"] if role_binding is not None else None,
+        appearance_binding_sha256=expected_appearance_binding_sha256 if appearance_evidence is not None else None,
+        slr_role_binding_sha256=slr_binding["binding_sha256"] if slr_binding is not None else None,
+        parent_control_binding_sha256=parent_control_binding["binding_sha256"] if parent_control_binding is not None else None,
+        attachment_response_binding_sha256=attachment_response_binding["binding_sha256"] if attachment_response_binding is not None else None,
+        slr_instance_binding_sha256=instance_binding["binding_sha256"] if instance_binding is not None else None)
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at

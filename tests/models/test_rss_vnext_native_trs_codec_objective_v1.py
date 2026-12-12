@@ -162,6 +162,24 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
         fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32,**bound_args)
     if appearance_mode is not None:
         from tools.truth_foundry.native_factory_objective_v8 import bind_factory_native_trs_candidate_v8
+        from tools.truth_foundry.native_factory_objective_v8 import prepare_factory_native_trs_invocation_v8
+        grid=dict(schema="BUSTED.NativeTRSSourceReferenceGridCandidate.v1",
+            binder_sha256=rec.candidate_sha256,source_candidate_sha256=rec.source_candidate_sha256,
+            grid_authority="PINNED_RENDERER_PROJECTION_ONLY",grid_center=adapter.center.tolist(),
+            grid_radius_inf=adapter.radius_inf,grid_fill=adapter.fill,
+            source_reference_adapter_sha256=adapter.sha256(),actor_native_extent_used=False,
+            iris_grid_qualified=False,trellis_grid_qualified=False,teacher_admission=False,training_admission=False)
+        assembled=prepare_factory_native_trs_invocation_v8(config=net.cfg,record=rec,payload=payload,
+            source_grid_identity=grid,expected_source_grid_sha256=digest_json(grid),
+            fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32,**bound_args)
+        assert assembled["profile"]["source_grid_binding_sha256"]==digest_json(grid)
+        assert assembled["objective_inputs"]["review"]==review
+        assert axis_sequence_digest_v1(assembled["objective_inputs"]["sequence"])==axis_sequence_digest_v1(seq)
+        with pytest.raises(ValueError,match="SOURCE_GRID_PIN"):
+            prepare_factory_native_trs_invocation_v8(config=net.cfg,record=rec,payload=payload,
+                source_grid_identity={**grid,"binder_sha256":"0"*64},
+                expected_source_grid_sha256=digest_json({**grid,"binder_sha256":"0"*64}),
+                fit_state_ids=("fit",),holdout_state_ids=("hold",),**bound_args)
         review_pin=digest_json(review)
         pre=bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256=review_pin,**kwargs)
         profile=pre["profile"]

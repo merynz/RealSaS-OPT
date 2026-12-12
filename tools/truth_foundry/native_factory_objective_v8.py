@@ -371,3 +371,109 @@ def bind_factory_native_trs_candidate_v8(*,config,expected_review_sha256,**input
         registry_entries_issued=False)
     return dict(profile=profile,profile_sha256=digest_json(profile),
         objective_inputs=dict(inputs),teacher_admission=False,training_admission=False)
+
+
+@torch.no_grad()
+def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candidate,
+        structural_binding,expected_structural_binding_sha256,source_grid_identity,
+        expected_source_grid_sha256,fit_state_ids,holdout_state_ids,
+        axis_role_evidence=None,axis_role_binding=None,expected_axis_role_binding_sha256=None,
+        appearance_measurement_receipt=None,appearance_measurement_samples=None,
+        expected_appearance_evidence_sha256=None,appearance_binding=None,
+        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
+        parent_control_binding_evidence=None,attachment_response_binding_evidence=None,
+        slr_instance_binding_evidence=None,weights=None,seed=0,negative_budget=262144):
+    """Assemble the actual native objective invocation from retained candidate owners.
+
+    CPU only. Explicit source grid and structural evidence pins, no inferred
+    anatomy, controls or FSQ labels. State split is caller-selected and
+    revalidated by the same objective verifier; no actor split promotion.
+    """
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,RigProgramEventV6 as E,RigTokenKindV6 as K,
+        AXISRigProgramGrammarV6Product,RigGrammarStateV6,RigSectionV6)
+    from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1,canonical_axis_bins_v1
+    from models.rss_vnext.native_material_training_v1 import native_trs_diagnostic_review_fields_v1
+    from .native_trs_structural_binding_candidate_v1 import verify_native_trs_structural_binding_candidate_v1
+    from .native_axis_positive_role_candidate_v1 import verify_native_axis_positive_role_candidate_v1
+    config.validate()
+    if payload["witness"].vertices.device.type!="cpu":
+        raise ValueError("FACTORY_NATIVE_TRS_ASSEMBLY_CPU_REQUIRED")
+    bound=verify_native_trs_structural_binding_candidate_v1(raw_candidate,record,payload,
+        policy=config.material_record_policy_v1(),identity=structural_binding,
+        expected_binding_sha256=expected_structural_binding_sha256)
+    grid=source_grid_identity
+    if (type(grid) is not dict or digest_json(grid)!=expected_source_grid_sha256
+            or grid.get("schema")!="BUSTED.NativeTRSSourceReferenceGridCandidate.v1"
+            or grid.get("binder_sha256")!=record.candidate_sha256
+            or grid.get("source_candidate_sha256")!=record.source_candidate_sha256
+            or grid.get("grid_authority")!="PINNED_RENDERER_PROJECTION_ONLY"
+            or any(grid.get(k) is not False for k in ("actor_native_extent_used",
+                "iris_grid_qualified","trellis_grid_qualified","teacher_admission","training_admission"))):
+        raise ValueError("FACTORY_NATIVE_TRS_SOURCE_GRID_PIN")
+    adapter=CanonicalGridAdapterV1(torch.tensor(grid["grid_center"],dtype=torch.float64),
+        grid["grid_radius_inf"],grid["grid_fill"])
+    if adapter.sha256()!=grid.get("source_reference_adapter_sha256"):
+        raise ValueError("FACTORY_NATIVE_TRS_SOURCE_GRID_ADAPTER_DRIFT")
+    roles=[-1]*len(record.parents)
+    if any(x is not None for x in (axis_role_evidence,axis_role_binding,expected_axis_role_binding_sha256)):
+        role=verify_native_axis_positive_role_candidate_v1(raw_candidate,record,
+            structural_binding=structural_binding,expected_structural_binding_sha256=expected_structural_binding_sha256,
+            evidence=axis_role_evidence,identity=axis_role_binding,
+            expected_binding_sha256=expected_axis_role_binding_sha256)
+        roles=role["role_ids"].tolist()
+    cfg=config.axis_config();n=len(roles);tokens=config.skin_tokens_per_joint
+    if (n>cfg.max_pointer_entities or n*(2+tokens)+8>cfg.max_sequence_length
+            or any(p>=i or p<-1 for i,p in enumerate(record.parents))):
+        raise ValueError("FACTORY_NATIVE_TRS_AXIS_CAPACITY_OR_ORDER_HOLD")
+    t=bound["reference_targets"]
+    adapter.require_support(t["reference_xyz"])
+    bins=canonical_axis_bins_v1(t["reference_joints"],adapter,
+        coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
+    events=[E(K.BOS)]
+    events.extend(E(K.JOINT,pointer_a=p,pointer_b=r,coord_indices=tuple(x))
+        for p,r,x in zip(record.parents,roles,bins.tolist()))
+    events.append(E(K.FRAMES_START))
+    events.extend(E(K.FRAME,pointer_a=i) for i in range(n))
+    events.extend(E(k) for k in (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
+    events.extend(E(K.SKIN_CODE,skin_code_id=0) for _ in range(n*tokens))
+    events.append(E(K.EOS))
+    state=RigGrammarStateV6()
+    for e in events:
+        state=AXISRigProgramGrammarV6Product.advance(state,e.kind,tokens_per_joint=tokens)
+    if state.section!=RigSectionV6.DONE:
+        raise ValueError("FACTORY_NATIVE_TRS_AXIS_GRAMMAR_HOLD")
+    sequence=AXISSequenceV6.from_events(events,device=torch.device("cpu"))
+    sequence.validate(cfg)
+    ev=dict(axis_role_evidence=axis_role_evidence,axis_role_binding=axis_role_binding,
+        expected_axis_role_binding_sha256=expected_axis_role_binding_sha256,
+        appearance_measurement_receipt=appearance_measurement_receipt,
+        appearance_measurement_samples=appearance_measurement_samples,
+        expected_appearance_evidence_sha256=expected_appearance_evidence_sha256,
+        appearance_binding=appearance_binding,expected_appearance_binding_sha256=expected_appearance_binding_sha256,
+        slr_role_binding_evidence=slr_role_binding_evidence,
+        parent_control_binding_evidence=parent_control_binding_evidence,
+        attachment_response_binding_evidence=attachment_response_binding_evidence,
+        slr_instance_binding_evidence=slr_instance_binding_evidence)
+    pin=lambda row: None if row is None else row["expected_binding_sha256"]
+    review=native_trs_diagnostic_review_fields_v1(record=record,payload=payload,sequence=sequence,
+        adapter=adapter,fit_state_ids=fit_state_ids,holdout_state_ids=holdout_state_ids,
+        actor_domain_sha256=bound["actor_domain"]["domain_sha256"],
+        structural_binding_sha256=expected_structural_binding_sha256,
+        axis_role_binding_sha256=expected_axis_role_binding_sha256,
+        appearance_binding_sha256=expected_appearance_binding_sha256,
+        slr_role_binding_sha256=pin(slr_role_binding_evidence),
+        parent_control_binding_sha256=pin(parent_control_binding_evidence),
+        attachment_response_binding_sha256=pin(attachment_response_binding_evidence),
+        slr_instance_binding_sha256=pin(slr_instance_binding_evidence))
+    result=bind_factory_native_trs_candidate_v8(config=config,expected_review_sha256=digest_json(review),
+        record=record,payload=payload,raw_candidate=raw_candidate,structural_binding=structural_binding,
+        expected_structural_binding_sha256=expected_structural_binding_sha256,sequence=sequence,adapter=adapter,
+        review=review,fit_state_ids=fit_state_ids,holdout_state_ids=holdout_state_ids,
+        weights=weights,seed=seed,negative_budget=negative_budget,**ev)
+    # Source grid receipt is an additional assembly provenance pin, not a
+    # generated-grid qualification or new independent review.
+    result["profile"]["source_grid_binding_sha256"]=expected_source_grid_sha256
+    result["profile"]["sequence_policy"]="NATIVE_GRAPH_POSITIVE_ROLES_UNKNOWN_FRAME_AND_FSQ_V1"
+    result["profile_sha256"]=digest_json(result["profile"])
+    return result

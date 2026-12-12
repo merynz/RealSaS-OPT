@@ -162,6 +162,53 @@ def reviewed_actor_l2_selection_v1(faces,scope,bounds,review,*,expected_review_s
     return retained.tolist()
 
 
+def reviewed_actor_dressed_core_selection_v2(faces, scope, bounds, review, *,
+        expected_review_sha256, source_asset_sha256, reference_program_sha256,
+        membership_candidate_sha256, scope_review_sha256, dressed_review_sha256):
+    """Render membership only: hair/accessory exclusion is not mechanics.
+
+    External reviewed dressed-core evidence is required. This does not
+    certify a removable instance, physical control, or pixel visibility.
+    Equal L0/L1 selections are legal when explicitly reviewed.
+    """
+    fields={"schema","source_asset_sha256","reference_program_sha256",
+        "membership_candidate_sha256","actor_scope_review_sha256","level",
+        "retained_face_ids_sha256","excluded_face_ids_sha256","visual_evidence_sha256",
+        "dressed_review_sha256","selection_kind","reason","teacher_admission"}
+    pins=dict(source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
+        membership_candidate_sha256=membership_candidate_sha256,actor_scope_review_sha256=scope_review_sha256,
+        dressed_review_sha256=dressed_review_sha256)
+    if (type(review) is not dict or set(review)!=fields
+            or review["schema"]!="BUSTED.NativeActorDressedCoreSelectionReviewCandidate.v2"
+            or not _sha(expected_review_sha256) or digest_json(review)!=expected_review_sha256
+            or any(not _sha(v) or review[k]!=v for k,v in pins.items())
+            or type(review["level"]) is not int or review["level"]!=1
+            or review["teacher_admission"] is not False or not _sha(review["visual_evidence_sha256"])
+            or review["selection_kind"] not in ("REVIEWED_SUBSET","REVIEWED_NO_OP")
+            or type(review["reason"]) is not str or not review["reason"].strip()):
+        raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_REVIEW_PIN")
+    f=np.asarray(faces); selected=np.asarray(scope["actor_face_ids"]); b=np.asarray(bounds)
+    if (scope["complete_candidate"] is not True or f.ndim!=2 or f.shape[1]!=3
+            or f.dtype.kind not in "iu" or np.any(f<0) or selected.dtype!=np.int64
+            or selected.ndim!=1 or not 0<len(selected)<=len(f)
+            or np.any((selected<0)|(selected>=len(f))) or np.any(np.diff(selected)<=0)
+            or b.shape!=(len(f),2) or b.dtype.kind not in "iu"
+            or np.any(b<0) or np.any(b>2) or np.any(b[:,0]>b[:,1])):
+        raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_DOMAIN")
+    b=b[selected]; keep=b[:,0]>=1; remove=b[:,1]<1
+    if not np.all(keep|remove) or not keep.any():
+        raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_UNRESOLVED_OR_EMPTY")
+    if (review["selection_kind"]=="REVIEWED_NO_OP")!=bool(not remove.any()):
+        raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_SELECTION_KIND")
+    retained=selected[keep]; excluded=selected[remove]
+    if np.intersect1d(f[retained],f[excluded]).size:
+        raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_SHARED_INDEX_HOLD")
+    if (array_digest_v1(retained)!=review["retained_face_ids_sha256"]
+            or array_digest_v1(excluded)!=review["excluded_face_ids_sha256"]):
+        raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_ADDRESS_DRIFT")
+    return retained.tolist()
+
+
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256, native_reference_selection=None,
@@ -244,11 +291,22 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
     if actor_scope_layer_review is not None or actor_scope_layer_review_sha256 is not None:
         if scope is None or membership_review_candidate is None or not level_reviewed[0]:
             raise ValueError("FACTORY_REFERENCE_ACTOR_L1_SCOPE_REQUIRED")
-        l1=reviewed_actor_l1_selection_v1(f,scope,membership_bounds,actor_scope_layer_review,
-            expected_review_sha256=actor_scope_layer_review_sha256,
-            source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
-            membership_candidate_sha256=membership_review_candidate["candidate_sha256"],
-            scope_review_sha256=actor_scope_review_sha256)
+        if (type(actor_scope_layer_review) is dict and
+                actor_scope_layer_review.get("schema")=="BUSTED.NativeActorDressedCoreSelectionReviewCandidate.v2"):
+            if not level_reviewed[1]:
+                raise ValueError("FACTORY_REFERENCE_DRESSED_CORE_LEVEL_REVIEW_REQUIRED")
+            l1=reviewed_actor_dressed_core_selection_v2(f,scope,membership_bounds,actor_scope_layer_review,
+                expected_review_sha256=actor_scope_layer_review_sha256,
+                source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
+                membership_candidate_sha256=membership_review_candidate["candidate_sha256"],
+                scope_review_sha256=actor_scope_review_sha256,
+                dressed_review_sha256=membership_review_candidate["identity"]["level_review_sha256"][1])
+        else:
+            l1=reviewed_actor_l1_selection_v1(f,scope,membership_bounds,actor_scope_layer_review,
+                expected_review_sha256=actor_scope_layer_review_sha256,
+                source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
+                membership_candidate_sha256=membership_review_candidate["candidate_sha256"],
+                scope_review_sha256=actor_scope_review_sha256)
         base.update(actor_scope_layer_review=actor_scope_layer_review,
             actor_scope_layer_review_sha256=actor_scope_layer_review_sha256)
     l2=None

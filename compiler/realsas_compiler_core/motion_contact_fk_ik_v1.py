@@ -12,7 +12,8 @@ from dataclasses import replace
 import math
 import numpy as np
 from scipy.optimize import least_squares
-from scipy.spatial.transform import Rotation
+from scipy.spatial.transform import Rotation, Slerp
+from .motion_rotation_readout_v1 import readout_direction_rotation_v1, solve_bounded_sequence_v1
 
 from .canonical_motion_ir_v2 import mint_canonical_motion_v2
 from .control_motion_ir_v1 import (ControlMotionKeyProposalIRV1,ControlMotionTrackProposalIRV1,
@@ -33,8 +34,16 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         raise QualificationError("MOTION_CONTACT_FK_IK_"+code)
     required={"policy","fk_control_ids","contacts","position_tolerance","maximum_rotation_correction_rad"}
     if (not isinstance(request,Mapping) or not required<=set(request)
-        or set(request)-required-{"root_translation","trajectory_targets"} or request["policy"]!=POLICY):
+        or set(request)-required-{"root_translation","trajectory_targets","sequence_refinement"} or request["policy"]!=POLICY):
         fail("REQUEST_DOMAIN")
+    sequence=request.get("sequence_refinement")
+    if "sequence_refinement" in request:
+        if (not isinstance(sequence,Mapping)
+            or not {"baseline_weight","temporal_weight"}<=set(sequence)
+            or set(sequence)-{"baseline_weight","temporal_weight","direction_targets"}
+            or any(type(sequence[k]) not in (int,float) or not math.isfinite(sequence[k])
+                or not 0.<sequence[k]<=1.e4 for k in ("baseline_weight","temporal_weight"))):
+            fail("SEQUENCE_REFINEMENT_DOMAIN")
     tol=request["position_tolerance"];cap=request["maximum_rotation_correction_rad"]
     if (type(tol) not in (float,int) or type(cap) not in (float,int)
         or not math.isfinite(tol) or not math.isfinite(cap) or not 0.<tol<=.1 or not 0.<cap<=math.pi):
@@ -142,7 +151,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         affected.add(j);stack.extend(graph.children[j])
     protected=sorted(set(joints)-affected)
     rows=request["contacts"]
-    if not isinstance(rows,(list,tuple)) or len(rows)>16 or (not rows and "trajectory_targets" not in request):fail("CONTACT_DOMAIN")
+    if not isinstance(rows,(list,tuple)) or len(rows)>16 or (not rows and "trajectory_targets" not in request and not (sequence and sequence.get("direction_targets"))):fail("CONTACT_DOMAIN")
     contacts=[]
     for row in rows:
         if not isinstance(row,Mapping) or set(row)!={"joint_id","start_seconds","end_seconds","world_position"}:
@@ -221,11 +230,64 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             hi[root_span]=root_cap/math.sqrt(3.)
         return lo,hi
 
+    # Explicit target-rest/world evidence, never cross-actor vertex matching.
+    orientation_goals=[]
+    direction_report=[]
+    sequence_report=None
+    if sequence and "direction_targets" in sequence:
+        direction_rows=sequence["direction_targets"]
+        if not isinstance(direction_rows,(tuple,list)) or not 1<=len(direction_rows)<=8:
+            fail("DIRECTION_TARGET_DOMAIN")
+        seen=set()
+        for row in direction_rows:
+            if (not isinstance(row,Mapping) or set(row)!={"joint_id","rest_directions",
+                "world_directions","weights","prior_weight","angular_tolerance_rad"}):
+                fail("DIRECTION_TARGET_DOMAIN")
+            jid=row["joint_id"]; angular_tol=row["angular_tolerance_rad"]
+            if (type(jid) is not str or jid not in affected or jid in seen
+                or type(angular_tol) not in (int,float) or not math.isfinite(angular_tol)
+                or not 0.<angular_tol<=.25 or type(row["prior_weight"]) not in (int,float)
+                or not isinstance(row["world_directions"],(list,tuple))
+                or len(row["world_directions"])!=len(times)):
+                fail("DIRECTION_TARGET_DOMAIN")
+            seen.add(jid); matrices=[]; reports=[]
+            for t,world in zip(times,row["world_directions"]):
+                prior=solve(sample(original,t))[jid].rotation_basis
+                rotation,report=readout_direction_rotation_v1(row["rest_directions"],world,
+                    row["weights"],prior,row["prior_weight"])
+                matrices.append(rotation); reports.append(report)
+            orientation_goals.append((jid,Slerp(times,Rotation.from_matrix(matrices)),float(angular_tol)))
+            direction_report.append({"joint_id":jid,"key_readout_reports":reports,
+                "angular_tolerance_rad":float(angular_tol)})
+    def orientation_residual(pose,t):
+        return [(goal(t).inv()*Rotation.from_matrix(pose[jid].rotation_basis)).as_rotvec()
+            for jid,goal,_ in orientation_goals]
+
     generated={c:[] for c in selected}
     if root_id is not None:generated[root_id]=[]
     max_before=0.;eval_count=0
     previous_correction=np.zeros(dofs)
-    for t in times:
+    sequence_x=None
+    if sequence is not None:
+        states_by_key=[sample(original,t) for t in times]
+        bounds_by_key=[bounds(s) for s in states_by_key]
+        scales=np.full(dofs,cap)
+        if root_id is not None:scales[root_span]=root_cap
+        def frame_residual(i,x):
+            nonlocal eval_count
+            eval_count+=1
+            if eval_count*len(joints)>MAX_WORK:fail("OPTIMIZER_RESOURCE_BOUND")
+            t=times[i]
+            pose=solve(modified(states_by_key[i],x))
+            position=[(np.asarray(pose[j].solved_P)-p)/tol for j,p in active(t)]
+            angular=[v/atol for v,(_,_,atol) in zip(orientation_residual(pose,t),orientation_goals)]
+            return np.concatenate(position+angular) if position or angular else np.empty(0)
+        sequence_x,sequence_report=solve_bounded_sequence_v1(times=times,
+            lower=[x[0] for x in bounds_by_key],upper=[x[1] for x in bounds_by_key],
+            scales=scales,frame_residual=frame_residual,
+            baseline_weight=sequence["baseline_weight"],temporal_weight=sequence["temporal_weight"],
+            max_nfev=MAX_NFEV)
+    for i,t in enumerate(times):
         states=sample(original,t);before=solve(states);goals=active(t)
         x=np.zeros(dofs)
         lower,upper=bounds(states)
@@ -233,7 +295,18 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         # solution instead of independently choosing a nullspace branch at
         # each key. Project into current absolute hinge/correction bounds.
         reference=np.clip(previous_correction,lower,upper) if trajectories else x
-        if goals:
+        if sequence_x is not None:
+            x=sequence_x[i]
+            if goals:
+                max_before=max(max_before,max(float(np.linalg.norm(np.asarray(before[j].solved_P)-p))
+                    for j,p in goals))
+            after=solve(modified(states,x))
+            if any(np.linalg.norm(np.asarray(after[j].solved_P)-p)>tol for j,p in goals):
+                fail("CONTACT_TARGET_UNREACHABLE")
+            if any(np.linalg.norm(v)>atol for v,(_,_,atol) in
+                zip(orientation_residual(after,t),orientation_goals)):
+                fail("DIRECTION_TARGET_UNREACHABLE")
+        elif goals:
             max_before=max(max_before,max(float(np.linalg.norm(np.asarray(before[j].solved_P)-p))
                 for j,p in goals))
             def residual(v):
@@ -269,6 +342,7 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
         rig=rig,mechanics=mechanics)),loop=False)
     probes=sorted(set(times)|{(a+b)*.5 for a,b in zip(times,times[1:])})
     max_after=0.;max_length=0.;max_protected=0.;max_protected_rotation=0.;max_angle=0.;count=0;max_root=0.;max_root_rotation=0.
+    max_orientation_error=0.
     for t in probes:
         a_states=sample(original,t);b_states=sample(corrected,t)
         a=solve(a_states);b=solve(b_states)
@@ -308,6 +382,11 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
                 np.asarray(a[jid].rotation_basis)-b[jid].rotation_basis))))
         for j,p in active(t):
             count+=1;max_after=max(max_after,float(np.linalg.norm(np.asarray(b[j].solved_P)-p)))
+        for v,(_,_,atol) in zip(orientation_residual(b,t),orientation_goals):
+            error=float(np.linalg.norm(v))
+            max_orientation_error=max(max_orientation_error,error)
+            if not math.isfinite(error) or error>atol:
+                fail("SAMPLED_DIRECTION_TARGET_DRIFT")
         if (not np.isfinite([max_after,max_length,max_protected,max_protected_rotation,max_angle]).all()
             or max_after>tol or max(max_length,max_protected)>min(tol,1e-6)
             or max_protected_rotation>1e-6 or max_angle>cap+1e-8):
@@ -326,13 +405,20 @@ def correct_planted_anchor_fk_ik_v1(proposal, *, rig, mechanics, request):
             "maximum_sampled_root_rotation_drift":max_root_rotation,
             "protected_position_reference":"BASELINE_PLUS_ROOT_TRANSLATION"} if root_id is not None else {}),
         "optimization_dof_count":dofs,
+        **({"sequence_refinement_report":sequence_report,
+            "direction_readout_report":direction_report,
+            "maximum_sampled_orientation_error_rad":max_orientation_error,
+            "direction_evidence_independently_verified":False,
+            "direction_target_interpolation":"SLERP_OF_REGULARIZED_TARGET_ROTATIONS"}
+            if sequence_report is not None else {}),
         "limited_hinge_controls":[{"canonical_control_id":cid,"axis_rest_object":axis.tolist(),
             "limits_rad":list(limits)} for cid,(_,axis,limits) in charts.items() if axis is not None],
         "hinge_limit_check_scope":"AUTHORED_KEYS_AND_INTERVAL_MIDPOINTS",
         "source_contact_inferred":False,"source_visual_parity_proven":False,
         **({"trajectory_target_count":len(trajectories),"trajectory_interpolation":"PIECEWISE_LINEAR_WORLD_TARGETS",
             "maximum_sampled_goal_error_after":max_after,"trajectory_is_source_contact_truth":False,
-            "trajectory_temporal_policy":"PREVIOUS_BOUNDED_CORRECTION_CONTINUATION_V1"}
+            "trajectory_temporal_policy":("JOINT_BOUNDED_CORRECTION_SEQUENCE_V1" if sequence_report is not None
+                else "PREVIOUS_BOUNDED_CORRECTION_CONTINUATION_V1")}
             if trajectories else {})}
     report["report_sha256"]=content_sha256(report)
     return seal_control_motion_proposal_v1(replace(candidate,metadata={

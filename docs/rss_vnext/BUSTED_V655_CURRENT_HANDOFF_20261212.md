@@ -1,3 +1,5 @@
+> **Owner execution update (2026-12-12, 18:26 TRT):** Repo is PUBLIC, standard hosted CPU Actions first, no historical private minutes quota blocker. Run ordinary CPU CI without asking Sir or making a CI-only Colab notebook. Read root AGENTS.md and canonical/CI_EXECUTION_AUTHORITY_V1.json owner_public_cpu_routing. Older quota-based instructions below are superseded; paid runners, deployment, merge and GPU authorization remain separate. D2 DINOv3 access request pending (owner confirmed); proceed with independent native pilot while pending.
+
 # BUSTED / RSS.vNext V65.5 — CURRENT CONTINUATION HANDOFF (2026-12-12 15:05 conversation time)
 
 ## Read first — instructions to the next Alfred

@@ -181,3 +181,45 @@ def material_specs_v8(doc, *, rgb_policy=BASE_COLOR_RGB_POLICY, material_workflo
         if typed: spec.update(workflow=parameter["workflow"],parameter=parameter["parameter"])
         specs.append(spec)
     return specs
+
+
+def embedded_glb_observation_images_v1(raw):
+    """Resolve embedded source images for the existing color-parameter adapter.
+
+    Derived URIs are local image keys only. The original GLB byte digest
+    remains the source identity. No re-encoding, texture conversion or
+    inference of VRM shader semantics is performed.
+    """
+    import struct
+    import json
+    from copy import deepcopy
+    def need(ok, reason):
+        if not ok:
+            raise ValueError('FACTORY_REFERENCE_OBSERVATION_GLB_'+reason)
+    need(type(raw) is bytes and 28<=len(raw)<=512*1024**2, 'SIZE')
+    magic,version,size=struct.unpack_from('<III',raw)
+    need(magic==0x46546c67 and version==2 and size==len(raw), 'HEADER')
+    n,kind=struct.unpack_from('<II',raw,12); end=20+n
+    need(kind==0x4e4f534a and n>0 and n%4==0 and end+8<=len(raw), 'JSON_CHUNK')
+    doc=json.loads(raw[20:end]); n,kind=struct.unpack_from('<II',raw,end)
+    need(kind==0x004e4942 and n%4==0 and end+8+n==len(raw), 'BIN_CHUNK')
+    blob=memoryview(raw)[end+8:]; buffers=doc.get('buffers')
+    need(type(buffers) is list and len(buffers)==1 and buffers[0].get('uri') is None, 'BUFFER')
+    size=buffers[0].get('byteLength')
+    need(type(size) is int and size>0 and 0<=len(blob)-size<=3 and not any(blob[size:]), 'BIN_LENGTH')
+    views=doc.get('bufferViews',[]); images=doc.get('images',[])
+    need(type(views) is list and type(images) is list and len(images)<=4096, 'IMAGE_DOMAIN')
+    out=deepcopy(doc); payload={}; total=0
+    for j,im in enumerate(images):
+        v=im.get('bufferView'); mime=im.get('mimeType')
+        need(im.get('uri') is None and not im.get('extensions') and type(v) is int and 0<=v<len(views)
+             and mime in ('image/png','image/jpeg'), 'IMAGE_ADDRESS')
+        row=views[v]; start=row.get('byteOffset',0); length=row.get('byteLength')
+        need(row.get('buffer')==0 and type(start) is int and type(length) is int and start>=0
+             and length>0 and start+length<=size and 'byteStride' not in row, 'IMAGE_RANGE')
+        total+=length; need(total<=512*1024**2, 'IMAGE_BUDGET')
+        data=bytes(blob[start:start+length]); ext='png' if mime=='image/png' else 'jpg'
+        need(data.startswith(b'\x89PNG\r\n\x1a\n') if ext=='png' else data.startswith(b'\xff\xd8\xff'), 'IMAGE_SIGNATURE')
+        uri=f'busted_embedded_image_{j:04d}.{ext}'
+        payload[uri]=data; out['images'][j].pop('bufferView'); out['images'][j]['uri']=uri
+    return out,payload

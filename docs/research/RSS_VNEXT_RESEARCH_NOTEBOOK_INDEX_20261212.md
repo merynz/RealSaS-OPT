@@ -16,6 +16,9 @@ Owner purpose: a technical reference to consult when actual training or product 
 | Training/data | [Training/data efficiency](RSS_VNEXT_TRAINING_DATA_EFFICIENCY_RESEARCH_20261212.md) | E01–E07 |
 | Compute/memory | [Compute/memory](RSS_VNEXT_COMPUTE_MEMORY_RESEARCH_20261212.md) | C01–C07 |
 
+## Priority experiment — EXP-01 (owner-approved research, planned)
+[Oracle Structure / Coupled Latent Generation](RSS_VNEXT_EXP01_ORACLE_STRUCTURE_COUPLED_LATENT_20261212.md). Existing three-arm evaluator: native D/native Z, native D/sampled Z (central experiment), sampled D/sampled Z. Run with actual stationary NATIVE/TOKEN and trained FLOW parent; not a prerequisite to start native training. If A passes and B fails, follow B0–B7 latent/decoder/conditioning/coupling diagnostic sequence. If A and B pass but C fails, isolate sampled structure and downstream sensitivity. A small held-in pilot is mechanism evidence, not generalization. Oracle structure supplies real spatial support and counts; not a product input. Status: PLANNED_NOT_EXECUTED.
+
 ## Decision tree: find the first failing owner
 1. Visual source review and independent math receipts. Invalid import/frame/rights/source data or mask? Correct/qualify first; don't diagnose learning from broken evidence or automatically exclude complex actors. Missing optional target is UNKNOWN, not negative.
 2. Native D/native Z: if wrong, isolate count, oriented pointers, skin hard replay and behavior on SAME native address domain (T01–T07, L01, chain note, M01/M06). If clean native failure on train, inspect E03 optimizer/grad and C07 resource. Do not debug FLOW before native.

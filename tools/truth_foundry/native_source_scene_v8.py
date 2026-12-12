@@ -719,7 +719,8 @@ def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
 
     This is a diagnostic producer, not the independent world join or F16.
     No caller-supplied node edits; authored/partial pose snapshots have separate policy.
-    GLB, shared meshes and partial actor scopes remain HOLD in this initial route.
+    The explicit shared-accessor profile supports a single embedded GLB BIN.
+    Shared mesh instances and partial actor scopes remain HOLD.
     """
     import json
     from .native_source_address_v8 import tag_scene, sha, URI
@@ -727,15 +728,26 @@ def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
     _need(i.get("schema")==SCHEMA and candidate.get("candidate_sha256")==digest_json(i)
         and i["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate.get("teacher_admission") is False,"ADDRESS_CANDIDATE_DRIFT")
-    _need("shared_accessor_row_policy" not in i,"SHARED_ACCESSOR_ADDRESS_WORKER_HOLD")
-    _need(Path(source).suffix.lower()==".gltf","ADDRESS_GLTF_ONLY_HOLD")
+    shared=i.get("shared_accessor_row_policy")=="EXACT_SAME_NODE_ATTRIBUTE_AND_MORPH_ACCESSORS_V1"
+    suffix=Path(source).suffix.lower()
+    _need(suffix==".gltf" or (shared and suffix==".glb"),"ADDRESS_GLTF_ONLY_HOLD")
     n=len(a["bind_vertices"])
     _need(np.array_equal(a["native_vertex_rows"],np.arange(n)),"ADDRESS_ROW_DOMAIN")
     with pinned_native_gltf_snapshot_v8(source,source_sha256=i["source_asset_sha256"],
             dependencies=i["dependencies"],max_bytes=max_bytes) as (src,doc):
         # The original scene and external dependency bytes remain untouched.
+        if suffix==".glb":
+            from .native_source_shared_rows_v1 import externalize_embedded_glb_buffer_v1,EMBEDDED_BUFFER_URI
+            original,chunks=_json_and_chunks(src)
+            _need(original==doc,"ADDRESS_GLB_JSON_DRIFT")
+            doc,embedded=externalize_embedded_glb_buffer_v1(doc,chunks)
+            embedded_path=src.parent/EMBEDDED_BUFFER_URI
+            _need(not embedded_path.exists(),"ADDRESS_SNAPSHOT_COLLISION")
+            used=sum(p.stat().st_size for p in src.parent.rglob("*") if p.is_file())
+            _need(used+len(embedded)<=max_bytes,"ADDRESS_SNAPSHOT_BUDGET_HOLD")
+            embedded_path.write_bytes(embedded)
         doc.pop("animations",None)
-        tagged,blob=tag_scene(doc,i["primitive_records"],n)
+        tagged,blob=tag_scene(doc,i["primitive_records"],n,shared_accessor_rows=shared)
         control_path=src.parent/"busted_address_control_v8.gltf"
         tagged_path=src.parent/"busted_address_tagged_v8.gltf"
         row_path=src.parent/URI

@@ -11,12 +11,12 @@ import math
 import torch
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.native_material_training_v1 import (
-    NativeMaterialTrainerV1,NATIVE_STAGE,_execute_projected_native_trs_bound_v1)
+    NativeMaterialTrainerV1,NativeTRSDiagnosticWeightsV1,NATIVE_STAGE,_execute_projected_native_trs_bound_v1)
 from models.rss_vnext.native_execution_v1 import native_execution_v1
 from .native_factory_objective_v8 import prepare_factory_projected_native_trs_candidate_v8
 from .native_projected_f16_runtime_replay_v1 import verify_projected_f16_runtime_replay_v1,_FILES
 
-PLAN_SHA256="975a934831a8f2e7b792370395cb09e5c97f4166befa92d5c40ee6e0b68193ec"
+PLAN_SHA256="26de971e536f46f43acbf7d9d73ff19719a2d2b93ca8791af098ea1c73923ad4"
 
 def _need(ok,why):
     if not ok:raise ValueError("NATIVE_PROJECTED_PILOT_"+why)
@@ -36,8 +36,9 @@ def validate_native_projected_pilot_manifest_v1(manifest,*,expected_plan_sha256)
         and digest_json(r)==p["cohort"][a] and r["source_purpose"]["split"] in ("VAL","TRAIN")
         and r["fit_count"]>0 and r["holdout_count"]>0 for a,r in rows.items())
         and len({r["source_purpose"]["source_asset_sha256"] for r in rows.values()})==16,"ACTOR_PIN")
-    _need(len(p["selected"])==len(set(p["selected"]))==4
-        and set(p["selected"])<=set(rows) and p["rounds"]==8
+    _need(len(p["selected"])==len(set(p["selected"]))==16
+        and set(p["selected"])==set(rows) and p["rounds"]==256
+        and p["schedule_policy"]=="FIRST_ROUND_PINNED_THEN_SHA256_ACTOR_ORDER_V1"
         and p["sampling_policy"]=="PER_ACTOR_CYCLIC_WINDOW_SEED_V1"
         and p["execution_mode"]=="compact" and p["precision"]=="FP32","SCHEDULE")
     return p
@@ -65,7 +66,7 @@ def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha25
         and all(profile[k] is False for k in ("model_executed","teacher_admission","training_admission"))
         and profile["policy"]["seed"]==kw.get("seed",0)
         and profile["policy"]["negative_budget"]==kw.get("negative_budget",262144)
-        and profile["policy"]["weights"]==vars(kw["weights"]),"SOURCE_PROFILE")
+        and profile["policy"]["weights"]==vars(kw.get("weights") if kw.get("weights") is not None else NativeTRSDiagnosticWeightsV1()),"SOURCE_PROFILE")
     _need(digest_json(delivery)==row["projected_delivery_sha256"]
         and digest_json(gradient_row)==row["gradient_row_sha256"]
         and delivery["actor"]==gradient_row["actor"]==actor
@@ -116,7 +117,9 @@ class NativeProjectedPilotSessionV1:
                 "OPTIMIZER_POLICY")
         self._frozen={n:p._version for n,p in trainer.model.named_parameters() if not p.requires_grad}
         self._modes={n:m.training for n,m in trainer.model.named_modules()}
-        self.schedule=tuple(self.plan["selected"])*self.plan["rounds"]
+        self.schedule=tuple(a for epoch in range(self.plan["rounds"])
+            for a in (self.plan["selected"] if epoch==0 else sorted(self.plan["selected"],
+                key=lambda x:sha256(f"{self.pin}:{epoch}:{x}".encode()).hexdigest())))
         self.cursor=0
 
     def _check(self):

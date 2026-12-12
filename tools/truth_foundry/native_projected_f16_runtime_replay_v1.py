@@ -106,7 +106,7 @@ def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes,expecte
         training_admission=False,teacher_admission=False)
 
 
-def verify_source_f16_runtime_profile_v1(current, *, retained_profile, expected_profile_sha256):
+def verify_source_f16_runtime_profile_v1(current, *, retained_profile, expected_profile_sha256, expected_source_split="VAL"):
     """Replay the source F16 receipt before projected binding.
 
     Only the measurement fields of the optional expanded mechanical grid
@@ -121,7 +121,8 @@ def verify_source_f16_runtime_profile_v1(current, *, retained_profile, expected_
         if not ok:errors.append(name)
     need(digest_json(old)==expected_profile_sha256,"RETAINED_SOURCE_PROFILE_PIN")
     need(digest_json(new)==current["profile_sha256"],"RUNTIME_SOURCE_PROFILE_PIN")
-    need(old.get("source_purpose",{}).get("split")=="VAL"
+    need(expected_source_split in ("VAL","TRAIN")
+         and old.get("source_purpose",{}).get("split")==expected_source_split
          and all(old.get(k) is False and new.get(k) is False for k in
                  ("teacher_admission","training_admission","model_executed")),"SOURCE_AUTHORITY")
     need(set(old)==set(new),"SOURCE_PROFILE_FIELDS")

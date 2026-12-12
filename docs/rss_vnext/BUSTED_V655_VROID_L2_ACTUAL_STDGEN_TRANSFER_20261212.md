@@ -122,3 +122,44 @@ B_L0_L2_ATLAS.png
 8e8d2b49da3d587862e5f5d03dab3443ed9e18e9860a9febc15af9c96459ec4e.
 Local audit artifacts not uploaded to Drive; original renders are
 already in the exact Drive court.
+
+
+## Product-owner clarification — 2026-12-12
+Supersedes the overly strict clean/undressed L2 interpretation above.
+BUSTED targets coherent all-view 2D animation backed by editable native
+geometry and practical mechanics, not exhaustive human anatomy or
+high-fidelity physics of every garment. L2 anatomical core may retain
+minimal clothing and fitted/baked appearance (underwear, socks, fitted
+garments, body-painted detail); no obligation to reconstruct a hidden
+surface or create an independent deformable/removable instance for them.
+Native geometry and texture preserved. A body-core appearance is not
+invalid just because it depicts clothing. No fabricated clean texture.
+
+Distinguish existing contracts:
+1. Stage B F04/F05 NativeRenderMembershipOnly.v2: nested native face
+   selections and coherent RGB/normal/visibility, independently reviewed.
+   No physical role, instance or attachment requirement for L2.
+2. Native material SLR: role and instance relation readouts, independently
+   evidenced. AXIS/MIRA graph and skin, optional attachment/control/physics
+   supply mechanics only to the extent required and supported. Same role
+   does not imply same instance, and separate geometry does not imply a
+   separate mechanical DOF. Anatomical appendages may articulate.
+
+Factory must retain explicit actor-by-actor human-directed visual AND
+mathematical review of standardization outputs before automating/admitting
+the heterogeneous dataset. Numerical failure should be investigated
+for importer/transport/render defects, not treated as immediate source
+rejection. Unknown unavailable optional channels withheld, valid channels
+retained. Do not impose common source production methods or reference pose.
+
+For the two existing VRoid courts, painted/fitted clothing is no longer
+a reason in itself to withhold L2 RGB. Re-review existing 48 PNGs and
+source evidence under the clarified minimal-core contract; do not rerender
+successful jobs solely to remove baked clothing. Review L1 membership
+separately, and retain independent image/normal/camera/rights qualification.
+This clarification is a product decision, not a minted registry row or
+an assertion that every current image meets all remaining evidence gates.
+The existing Stage B objective's unused valid mask remains a distinct
+open issue, not a requirement to introduce partial-modality training
+solely because clothing is painted on the core. No training/teacher
+admission, CI or model changes in this clarification.

@@ -1,0 +1,23 @@
+# Native-first continuation — 2026-12-13 Istanbul
+
+Latest owner instruction (2026-12-12 21:17 UTC): finish native tests first. This overrides older D2-first handoff sequencing. Do not interrupt the native critical path for TRELLIS/T2. Current 15/15 actual full V8 native F/B PASS (mixed baseline/compact), Asuka 16th pending; no optimizer. Read AGENTS.md/README settled corpus license directive; no repeated routine license audits.
+
+## Resume immediately
+Both notebooks pin 9645bf736948c173bdb979a2565a3673a181c6df. Results not yet inspected at handoff.
+- BUSTED_V655_LOSS_GRADIENT_COURT_T4.ipynb (SHA256 b61b0ee1b1a80b7491428e38daa62ff14dffcda9dd592751c95c665e19f0cc46), MyDrive/BUSTED_V655_LOSS_GRADIENT_COURT/<UTC run>. Read newest STATUS/RESULTS, verify byte/file pins, actual commit, per-actor LOSS_SCALARS/TOTAL_GRADIENT/TERM_GRADIENTS/ADDITIVITY. Priority Knight, Link, U1027, SK175 then remaining. Weighted leaf VJPs, AXIS subparts, all active owners, no double count, cosine to total not full pairwise conflict. Diagnose actual loss contributors, nonfinite/additivity/memory; no automatic reweighting. Preserve partial outputs if OOM.
+- BUSTED_V655_ASUKA_ORIENTED_SOURCE_TRS_CPU.ipynb (SHA256 9c4b0bf5105ac977ff66337fc575e8e5e5e585896b23a7999e97e5497a7350fe), MyDrive/BUSTED_V655_ASUKA_SOURCE_TRS_COURT/<UTC run>. Newest exact commit only. Final PASS_SOURCE_STRUCTURAL_ROLE_CANDIDATE_ONLY, not model PASS. Inspect actual original/projected palette, oriented TRS, graph visual, structural and role evidence. Existing 15 orientation atlases rechecked; no additional rebind required. Asuka source default preserved, source Y-up/front +Z to canonical Y-up/front observer -Z. Current square A/B registry requires independent orientation review; actual new A/B receipt generation pending.
+
+## Native critical path
+1. Interpret actual notebook results, repair only real failures.
+2. Finish Asuka current native appearance/SLR/observation/parent/attachment evidence as available, regular learned mechanics projection and F16, compact F/B + per-term gradient audit. No invented authored clips, labels, control authority or physical contact.
+3. Final mathematical AND visual review of actual native supervision binding (owner explicitly requested). Random-init output is execution debug, not learning quality. Reuse successful evidence; no redundant courts.
+4. New explicit TRAIN_PILOT manifest for technically valid 16 actors; owner approved repurposing. Preserve historical VAL receipts; unseen evaluation families separate. Native optimizer seam/schedule and memory test, controlled small fit then 16-actor native learning tests. Evaluate actual topology/rig/skin/replay, learned versus teacher-forced structure, distinguish overfit from generalization. No source rights review repetition, no optimizer on historical VAL or forged admission. No paid GPU, merge or unnecessary CI without owner approval.
+5. Existing native compiler/runtime and root/attachment control seam; open physical DOF/constraint/release authority stays explicit, do not mislabel it as qualified. Then image-to-native FLOW.
+
+## Durable records
+Read BUSTED_V655_NATIVE_COMPACT_ACTUAL_20261212.md (0bdbe66), BUSTED_V655_ASUKA_SOURCE_REENTRY_20261212.md (70fbd1b), BUSTED_V655_ORIENTATION_AND_LOSS_GRADIENT_AUDIT_20261212.md (e6839a1), BUSTED_V655_PROJECTED_F16_ACTUAL_20261212.md, BUSTED_V655_PROJECTED_T4_COHORT_ACTUAL_20261212.md. Older BUSTED_V655_CURRENT_HANDOFF_20261212.md and BUSTED_V655_CONTINUATION_HANDOFF_20261212.md retain earlier D1/D2/A/B/C details, not present execution order.
+
+## Parked research
+User supplied BUSTED_TRELLIS_Arastirma(1).pdf and BUSTED_T2_Gradient_Study(1).zip. Early attention + graph skin ranking 63.32% vs graph54.73%, motion gain only .44 pp. Native distinct material/skin addresses essential. T2 toy gradient study: isolated G head does not directly reach FLOW outputs; frozen differentiable native decoder and direct W objective do. No full native decoder optimization/generalization tested. After native tests: baseline FLOW, differentiable trained frozen codec decode (autograd wrt latent, not no_grad), direct W relation control, TRELLIS relation, combined, shuffled teacher/graph/T1 controls; fixed D then free D, generated G/P and untouched actor families. Keep DINO, no M* or hard cell masks. Full backbone/LoRA deferred. Rig/chain-aware and garment research remain open. No TRELLIS implementation in this handoff.
+
+Full portable handoff delivered separately: BUSTED_V655_NATIVE_FIRST_HANDOFF_20261213.md, SHA256 20e81d4609872f765f249ee59326405a07d571ab3e1f92fd2200903aed25d123. Includes complete run pins and actor data. Read current branch head before edits.

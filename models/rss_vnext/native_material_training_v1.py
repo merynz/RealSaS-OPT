@@ -356,6 +356,94 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         parent_control_binding_evidence=parent_control_binding_evidence,
         attachment_response_binding_evidence=attachment_response_binding_evidence,
         slr_instance_binding_evidence=slr_instance_binding_evidence)
+    return _execute_verified_native_trs_diagnostic_v1(model,record=record,payload=payload,
+        sequence=sequence,adapter=adapter,verified=verified,fit_state_ids=fit_state_ids,
+        seed=seed,negative_budget=negative_budget)
+
+
+def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocation,
+        projection_review_bytes,expected_projection_review_byte_sha256,
+        expected_projected_binding_sha256):
+    """Actual native objective on the independently pinned projected graph.
+
+    Reconstruct all CPU owner receipts; do not accept caller-supplied projected
+    tensors or pretend the projection is a new NativeTRSRecordV1. Device
+    transfer happens only after exact source and projection verification.
+    Diagnostic forward/backward only, never an admission or optimizer API.
+    """
+    from dataclasses import asdict
+    import numpy as np
+    from tools.truth_foundry.native_factory_objective_v8 import prepare_factory_projected_native_trs_candidate_v8
+    from .factory_reference_layer_bank_v1 import digest_json
+    from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+    from .native_face_layer_truth_v1 import NativeFaceGeometryCandidateV1
+    if source_invocation["profile"].get("config_sha256")!=digest_json(asdict(model.cfg)):
+        raise ValueError("MATERIAL_PROJECTED_CONFIG_PIN")
+    if (type(expected_projected_binding_sha256) is not str
+            or len(expected_projected_binding_sha256)!=64):
+        raise ValueError("MATERIAL_PROJECTED_EXTERNAL_PIN")
+    p=prepare_factory_projected_native_trs_candidate_v8(config=model.cfg,
+        source_invocation=source_invocation,projection_review_bytes=projection_review_bytes,
+        expected_projection_review_byte_sha256=expected_projection_review_byte_sha256)
+    if p["binding_sha256"]!=expected_projected_binding_sha256:
+        raise ValueError("MATERIAL_PROJECTED_BINDING_DRIFT")
+    inputs=source_invocation["objective_inputs"];rec=inputs["record"];v=dict(p["source_verified"])
+    w=v["w"];a=p["projection"]["arrays"];ch=p["channels"]
+    if type(w) is not NativeFaceGeometryCandidateV1:
+        raise ValueError("MATERIAL_PROJECTED_GEOMETRY_REQUIRED")
+    # Verify appearance under its original, immutable source witness before
+    # moving the already verified target to the execution device.
+    appearance=None
+    if v["appearance_evidence"] is not None:
+        from tools.truth_foundry.native_trs_appearance_binding_candidate_v1 import verify_native_trs_appearance_binding_candidate_v1
+        ev=dict(v["appearance_evidence"]);raw=ev.pop("raw_candidate")
+        appearance=verify_native_trs_appearance_binding_candidate_v1(raw,rec,inputs["payload"],
+            policy=model.cfg.material_record_policy_v1(),**ev)
+    device=next(model.axis.parameters()).device
+    def move(x):
+        if isinstance(x,Tensor):return x.detach().to(device=device)
+        if type(x) is dict:return {k:move(z) for k,z in x.items()}
+        return x
+    def move_dataclass(x):
+        return replace(x,**{k:move(z) for k,z in vars(x).items() if isinstance(z,Tensor)})
+    w=move_dataclass(w);seq=move_dataclass(p["sequence"])
+    ad=p["adapter"];adapter=CanonicalGridAdapterV1(ad.center.to(device),ad.radius_inf,ad.fill)
+    targets=move(p["targets"]);gt=move(p["skin"]);parents=targets["parents"];j=len(parents)
+    kind=seq.kind_ids[0];jp=kind==int(RigTokenKindV6.JOINT)
+    fp=torch.where(kind==int(RigTokenKindV6.FRAME))[0]
+    order=fp[seq.pointer_a[0,fp].argsort()]
+    roles=seq.pointer_b[0,jp];known=torch.zeros(j,dtype=torch.bool,device=device)
+    if not torch.equal(roles,torch.as_tensor(ch["role_ids"],device=device)):
+        raise ValueError("MATERIAL_PROJECTED_ROLE_DRIFT")
+    ctrl=ch["parent_control_arrays"]
+    parent_binding={**v["parent_control_binding"],
+        "frame_6d":ctrl["parent_control_frame_6d"],"known":ctrl["control_candidate_mask"],
+        "candidate_count":int(ctrl["control_candidate_mask"].sum())}
+    v.update(w=w,gt=gt,targets=targets,parents=parents,j=j,roles=roles,
+        frames=seq.frame_6d[0,order],dof=seq.dof_masks[0,order],frame_known=known,
+        frame_supervision=torch.zeros_like(seq.kind_ids,dtype=torch.bool),
+        parent_control_binding=parent_binding)
+    if appearance is not None and appearance["base_target"] is not None:
+        appearance={**appearance,"base_target":move_dataclass(appearance["base_target"])}
+    projected=dict(binding_sha256=p["binding_sha256"],projection_sha256=p["projection"]["binding_sha256"],
+        appearance=appearance,arrays=a)
+    # The root/reference and attachment sidecars are not inference inputs.
+    # Only exact projected fit commands and unplaced XYZ enter pose loss.
+    payload={"witness":w,"sample_mask":move(inputs["payload"]["sample_mask"])}
+    return _execute_verified_native_trs_diagnostic_v1(model,record=rec,payload=payload,
+        sequence=seq,adapter=adapter,verified=v,fit_state_ids=inputs["fit_state_ids"],
+        seed=inputs.get("seed",0),negative_budget=inputs.get("negative_budget",262144),
+        projected=projected)
+
+
+def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,adapter,
+        verified,fit_state_ids,seed,negative_budget,projected=None):
+    """Shared tensor execution; only the two re-verifying public entries call it."""
+    from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
+    from types import SimpleNamespace
+    codec=model.tessa.material_domain
+    if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
     if (codec.record_codec.policy!=model.cfg.material_record_policy_v1()
             or model.axis.config!=model.cfg.axis_config()
             or ((verified["slr_binding"] is not None or verified["instance_binding"] is not None)
@@ -382,14 +470,29 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         verified["frame_supervision"])
     del verified
     cfg=model.axis.config
-    encoded=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
-        role_ids=roles,frames=frames,dof=dof,frame_known_mask=frame_known,
-        **({} if appearance_evidence is None else dict(appearance_binding_evidence=appearance_evidence)))
-    verified_appearance=None
-    if appearance_evidence is None:
-        z,topology=encoded
+    if projected is None:
+        encoded=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
+            role_ids=roles,frames=frames,dof=dof,frame_known_mask=frame_known,
+            **({} if appearance_evidence is None else dict(appearance_binding_evidence=appearance_evidence)))
+        verified_appearance=None
+        if appearance_evidence is None:
+            z,topology=encoded
+        else:
+            z,topology,verified_appearance=encoded
     else:
-        z,topology,verified_appearance=encoded
+        # Same TESSA encoder, bind context and record coupler, with the
+        # reverified projected action addresses. No alternate learned owner.
+        verified_appearance=projected["appearance"]
+        appearance=None if verified_appearance is None else verified_appearance["base_target"]
+        xyz=targets["reference_xyz"].to(w.vertices)
+        joints=targets["reference_joints"].to(w.vertices)
+        pose={k:v.to(w.vertices) for k,v in targets["reference_pose"].items()}
+        w.replay_geometry_v1()
+        ctx=codec.record_bind_relation.encode_native_context(xyz,joints,w.vertices,
+            targets["bind_parameters"].to(w.vertices),reference_pose=pose)
+        z,topology=codec._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
+            skin=gt,joint_xyz=joints,parents=torch.tensor(parents,device=xyz.device),
+            role_ids=roles,frames=frames,dof=dof,appearance=appearance,geometry_candidate=True)
     if bound is not None:
         from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import native_record_target_fields_v1
         if native_record_target_fields_v1(topology)!=bound["identity"]["channels"]["tessa_record"]["target"]:
@@ -467,7 +570,16 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         mass=face_area/count[sf]
         chosen=tuple(fit_state_ids[(seed*8+k)%len(fit_state_ids)]
                      for k in range(min(8,len(fit_state_ids))))
-        motion=record.authored_targets(chosen,device=w.vertices.device)
+        if projected is None:
+            motion=record.authored_targets(chosen,device=w.vertices.device)
+        else:
+            import numpy as np
+            if any(k not in record.motion_state_ids for k in chosen):
+                raise ValueError("MATERIAL_PROJECTED_STATE_ADDRESS")
+            a=projected["arrays"];ids=[record.state_ids.index(k) for k in chosen]
+            tt=lambda k:torch.from_numpy(np.array(a[k][ids],copy=True)).to(w.vertices.device)
+            motion=dict(local_trs={k:tt(k) for k in ("translation","rotation6d","logscale")},
+                        posed_xyz=tt("posed_xyz"))
         if actor_domain is not None:
             vi=torch.as_tensor(actor_domain["native_vertex_rows"],device=w.vertices.device)
             motion["posed_xyz"]=motion["posed_xyz"][:,vi]
@@ -480,7 +592,11 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
-        authority="NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED",
+        authority=("NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED" if projected is None else
+            "PROJECTED_NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED"),
+        **({} if projected is None else dict(projected_binding_sha256=projected["binding_sha256"],
+            mechanics_projection_sha256=projected["projection_sha256"],
+            attachment_world_trials_transported=False,training_admission=False)),
         **({} if slr_binding is None else dict(slr_role_binding_sha256=slr_binding["binding_sha256"],
             slr_role_state=slr_binding["identity"]["role_state"])),
         **({} if slr_binding is None and instance_binding is None else dict(

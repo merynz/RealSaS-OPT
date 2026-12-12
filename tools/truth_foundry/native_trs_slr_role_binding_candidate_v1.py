@@ -181,3 +181,36 @@ def refine_native_slr_component_review_v1(faces, vertex_count, carrier_review, r
     role={**copy.deepcopy(role_review),'carrier_review_sha256':digest_json(carrier),'decisions':decisions}
     return dict(carrier_review=carrier,role_review=role,carrier_review_sha256=digest_json(carrier),role_review_sha256=digest_json(role),
         refined_face_count=int(selected.sum()),teacher_admission=False,training_admission=False)
+
+
+def native_slr_section_evidence_v1(vertices, faces, selected_face_mask, origins, normals, *, tolerance=1e-9):
+    """Probe exact source triangle plane incidence, before any alpha test.
+
+    Empty means only that this plane has no selected source triangle hit.
+    A nonempty plane need not belong to the intended limb or form a closed
+    cross-section. Do not infer anatomy, absence labels, or L2 admission.
+    """
+    x=np.asarray(vertices); f=np.asarray(faces); m=np.asarray(selected_face_mask)
+    o=np.asarray(origins); n=np.asarray(normals)
+    if (x.ndim!=2 or x.shape[1]!=3 or not 3<=len(x)<=262144 or x.dtype.kind!='f'
+            or f.ndim!=2 or f.shape[1]!=3 or f.dtype!=np.int64 or not 1<=len(f)<=524288
+            or np.any((f<0)|(f>=len(x))) or np.any(f[:,0]==f[:,1]) or np.any(f[:,1]==f[:,2]) or np.any(f[:,0]==f[:,2])
+            or m.dtype!=np.bool_ or m.shape!=(len(f),) or o.ndim!=2 or o.shape[1]!=3
+            or n.shape!=o.shape or not 1<=len(o)<=1024 or o.dtype.kind!='f' or n.dtype.kind!='f'
+            or any(not np.isfinite(v).all() for v in (x,o,n))
+            or np.any(abs(np.linalg.norm(n,axis=1)-1)>1e-7)
+            or not isinstance(tolerance,(int,float)) or not np.isfinite(tolerance) or not 0<=tolerance<=1e-4):
+        raise ValueError('NATIVE_SLR_SECTION_DOMAIN')
+    # One scalar per original vertex, one triangle range. No topology weld,
+    # distance-to-bone association, alpha sampling or synthesized faces.
+    rows=[]; x=x.astype(np.float64,copy=False)
+    for p,u in zip(o,n):
+        d=(x-p)@u; v=d[f]; lo=v.min(1); hi=v.max(1)
+        hit=(lo<=tolerance)&(hi>=-tolerance)
+        crossing=(lo<-tolerance)&(hi>tolerance)
+        touch=hit&~crossing
+        rows.append(dict(full_crossing=int(crossing.sum()),full_touch=int(touch.sum()),
+            selected_crossing=int((crossing&m).sum()),selected_touch=int((touch&m).sum()),
+            selected_empty=not bool((hit&m).any()),full_empty=not bool(hit.any())))
+    return dict(rows=rows,tolerance=float(tolerance),complete_anatomy_qualified=False,
+        render_membership_qualified=False,pixel_footprint_qualified=False,teacher_admission=False,training_admission=False)

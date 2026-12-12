@@ -529,6 +529,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         skin_codes_qualified=False,frame_supervision_mask=frame_supervision,
         return_conditioning_logits=share_axis_forward)
     terms["axis"]=axis_result[0]
+    axis_loss_parts=axis_result[1]
     control=(axis_result[2] if share_axis_forward else
         model.axis(memory,sequence,material_joint_order=material_order))
     del axis_result
@@ -588,10 +589,17 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
             source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
             source_motion=motion["local_trs"],posed_xyz=motion["posed_xyz"],tri=tri,bary=bary,mass=mass)
-    total=sum(getattr(weights,k)*v for k,v in terms.items())
+    weighted_terms={k:getattr(weights,k)*v for k,v in terms.items()}
+    total=sum(weighted_terms.values())
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_LOSS_NONFINITE")
-    return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,mechanics=mech,
+    # The exact live, already weighted subterms are exposed for diagnostic
+    # gradient attribution, not a second objective or an optimizer policy.
+    weighted_axis_parts={k:weights.axis*v for k,v in axis_loss_parts.items()}
+    return dict(loss=total,terms=terms,weighted_terms=weighted_terms,
+        weighted_axis_parts=weighted_axis_parts,
+        loss_weights={k:getattr(weights,k) for k in terms},
+        latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         authority=("NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED" if projected is None else
             "PROJECTED_NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED"),

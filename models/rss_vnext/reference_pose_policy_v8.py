@@ -86,6 +86,52 @@ def require_native_visual_review_v8(registry,*,manifest,asset,program,state,sele
     return _digest(dict(row))
 
 
+
+GLOBAL_ORIENTATION_POLICY_V8 = "BUSTED_REVIEWED_WORLD_Y_UP_FRONT_NEG_Z_V1"
+
+def require_native_global_orientation_review_v8(registry, row, visual_sha256):
+    """Strict current native square input admission, not physical grounding.
+
+    Keep the source pose and local mechanics. A proper reviewed global
+    basis maps source up to +Y and source front (towards observer) to -Z.
+    The independent registry must bind the same selected reference and
+    visual evidence; a camera fit or anatomical frame alone is insufficient.
+    """
+    import math
+    asset=row["source_asset_sha256"]
+    review=registry.get("factory_native_reference_orientation:"+asset)
+    expected=dict(schema="BUSTED.NativeReferenceOrientationReview.v8",
+        policy=GLOBAL_ORIENTATION_POLICY_V8,
+        dataset_manifest_sha256=row["dataset_manifest_sha256"],
+        source_asset_sha256=asset,
+        reference_program_sha256=row["canonical_pose_program_sha256"],
+        reference_state_sha256=row["canonical_pose_state_sha256"],
+        native_reference_selection_review_sha256=row["native_reference_selection_review_sha256"],
+        native_reference_visual_review_sha256=visual_sha256,
+        global_orientation_independently_verified=True,
+        source_pose_preserved=True,nonroot_local_mechanics_preserved=True,
+        reference_camera_basis_independently_verified=True)
+    pins=("orientation_transport_evidence_sha256","reference_geometry_evidence_sha256",
+          "reference_camera_basis_evidence_sha256")
+    fields=set(expected)|set(pins)|{"source_up","source_front","support_relation"}
+    if (not isinstance(review,Mapping) or set(review)!=fields
+            or any(review.get(k)!=v for k,v in expected.items())
+            or any(not _pin(review.get(k)) for k in pins)
+            or review.get("support_relation") not in (
+                "DISPLAY_SUPPORT_ONLY","AIRBORNE_OR_UNSUPPORTED","UNKNOWN")
+            or row.get("native_reference_orientation_review_sha256")!=_digest(dict(review))):
+        raise ValueError("REFERENCE_POSE_GLOBAL_ORIENTATION_HOLD")
+    u,f=review["source_up"],review["source_front"]
+    if (any(type(v) not in (list,tuple) or len(v)!=3
+            or any(type(x) not in (int,float) or not math.isfinite(x) for x in v)
+            for v in (u,f))
+            or abs(sum(x*x for x in u)-1)>1e-9
+            or abs(sum(x*x for x in f)-1)>1e-9
+            or abs(sum(x*y for x,y in zip(u,f)))>1e-9):
+        raise ValueError("REFERENCE_POSE_GLOBAL_ORIENTATION_BASIS_HOLD")
+    return _digest(dict(review))
+
+
 def reference_row_policy_v8(row, registry):
     """Verify native reference identity and image eligibility against registry."""
     if not isinstance(row, Mapping):
@@ -142,6 +188,10 @@ def reference_row_policy_v8(row, registry):
         selection_review_sha256=_digest(dict(review)))
     if visual is not None and row.get("native_reference_visual_review_sha256")!=visual:
         raise ValueError("REFERENCE_POSE_VISUAL_REVIEW_JOIN_HOLD")
+    # The current full-actor square ABI needs a separate orientation review.
+    # Legacy input ABI remains readable for historical regressions.
+    if visual is not None:
+        require_native_global_orientation_review_v8(registry,row,visual)
     manifest_policy = registry["factory_reference_pose_policy:" + manifest]
     eligibility = registry.get("factory_native_reference_image_eligibility:" + asset)
     if (not isinstance(eligibility, Mapping)

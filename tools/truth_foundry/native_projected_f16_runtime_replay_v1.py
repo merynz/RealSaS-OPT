@@ -51,7 +51,7 @@ def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes):
     need(digest_json(cg)==ci["mechanical_grid_sha256"],"RUNTIME_GRID_PIN")
     def fields(a,b,except_keys,name):
         need(set(a)==set(b),name+":FIELDS")
-        for k in set(a)&set(b)-except_keys:
+        for k in (set(a)&set(b))-except_keys:
             need(a[k]==b[k],name+":"+k)
     fields(old,ci,{"projection_sha256","mechanical_grid_sha256","reference_joints_sha256"},"BINDING")
     fields(oi,pi,{"array_sha256"}|_PROJECTION_METRICS,"PROJECTION")
@@ -97,7 +97,7 @@ def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes):
         a=arrays(name);need(set(a)==set(b),name+":FIELDS")
         for k in sorted(set(a)&set(b)):compare(a[k],b[k],name+":"+k)
     return dict(passed=not errors,errors=errors,measurements=measure,
-        policy="EXACT_DISCRETE_AND_SOURCE_BYTES_DERIVED_FP64_ATOL_1E10_RTOL_1E12_V1",
+        policy="EXACT_DISCRETE_AND_SOURCE_BYTES_DERIVED_FP64_ATOL_1E_NEG10_RTOL_1E_NEG12_V1",
         retained_binding_sha256=delivery["projected_binding_sha256"],
         runtime_binding_sha256=current["binding_sha256"],
         retained_projection_sha256=delivery["projection_sha256"],

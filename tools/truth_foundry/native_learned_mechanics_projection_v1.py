@@ -67,6 +67,8 @@ def prepare_native_learned_mechanics_projection_v1(raw_candidate,record,*,
     drop=np.flatnonzero((p>=0)&(child==0)&(support==0))
     protect=np.asarray(protected_action_rows,dtype=np.int64)
     _need(protect.ndim==1 and np.all((protect>=0)&(protect<j)),"PROTECTED_DOMAIN")
+    reported={r["action"] for r in review["review_rows"] if r["retained_positive_references"]}
+    _need(reported.issubset(set(protect.tolist())),"PROTECTED_REVIEW_DRIFT")
     _need(not np.intersect1d(drop,protect).size,"PROTECTED_LEAF_HOLD")
     keep=np.setdiff1d(np.arange(j,dtype=np.int64),drop)
     _need(review["original_actions"]==j and review["unsupported_leaf_rows"]==drop.tolist()
@@ -112,8 +114,11 @@ def prepare_native_learned_mechanics_projection_v1(raw_candidate,record,*,
     # is unchanged; only authored state geometry is unplaced.
     offset=z["output_origin_offset"]
     invQ=np.linalg.inv(Q)
+    # Native CSR is preserved, including tiny source weight-sum deviations.
+    # A global affine translation acts once per weighted action, not once per vertex.
+    weight_sum=np.add.reduceat(z["weights"],z["indptr"][:-1])
     unplaced=np.einsum("sab,snb->sna",invQ[:,:3,:3],z["posed_xyz"]-offset)
-    unplaced+=invQ[:,None,:3,3]+offset
+    unplaced+=invQ[:,None,:3,3]*weight_sum[None,:,None]+offset
     unplaced[ri]=z["reference_xyz"]
     # Independently check all original vertices after joint-column remapping.
     # Reuse source CSR replay; bounded per-state memory.
@@ -121,7 +126,7 @@ def prepare_native_learned_mechanics_projection_v1(raw_candidate,record,*,
     replay_error=0.
     for s in range(len(record.state_ids)):
         y=_replay(z["bind_vertices"],vr,cc,z["weights"],Mp[s],offset)
-        y=(y-offset)@Q[s,:3,:3].T+Q[s,:3,3]+offset
+        y=(y-offset)@Q[s,:3,:3].T+weight_sum[:,None]*Q[s,:3,3]+offset
         replay_error=max(replay_error,float(np.linalg.norm(y-z["posed_xyz"][s],axis=1).max()))
     _need(replay_error<=2e-5,"VERTEX_REPLAY_HOLD")
     arrays=dict(source_to_learned=mapping,learned_to_source=keep,parents=pp,
@@ -131,7 +136,9 @@ def prepare_native_learned_mechanics_projection_v1(raw_candidate,record,*,
         reference_joints=Wp[ri,:,:3,3]+offset,posed_xyz=unplaced,
         nondeform_source_rows=drop,nondeform_source_parents=p[drop],
         nondeform_source_nodes=z["node_ids"][drop].copy(),**newpose)
-    for k,v in pose.items():arrays["nondeform_"+k]=v[:,drop].copy()
+    for k,v in pose.items():
+        arrays["nondeform_"+k]=v[:,drop].copy()
+        arrays["source_root_"+k]=v[:,root].copy()
     identity=dict(schema="BUSTED.NativeLearnedMechanicsProjection.v1",
         source_binder_sha256=record.candidate_sha256,
         source_candidate_sha256=record.source_candidate_sha256,

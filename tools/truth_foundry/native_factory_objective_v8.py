@@ -541,3 +541,106 @@ def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candida
     result["profile"]["sequence_policy"]="NATIVE_GRAPH_POSITIVE_ROLES_UNKNOWN_FRAME_AND_FSQ_V1"
     result["profile_sha256"]=digest_json(result["profile"])
     return result
+
+
+@torch.no_grad()
+def prepare_factory_projected_native_trs_candidate_v8(*,config,source_invocation,
+        projection_review_bytes,expected_projection_review_byte_sha256):
+    """Reverify original F16, then jointly prepare projected action targets.
+
+    This is a second candidate ABI, not a substitute original binder. The
+    neural objective does not consume this ABI until its own gate is added.
+    Source material/appearance/SLR witnesses and face addresses remain pinned.
+    """
+    import numpy as np
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,RigProgramEventV6 as E,RigTokenKindV6 as K,
+        AXISRigProgramGrammarV6Product,RigGrammarStateV6,RigSectionV6)
+    from models.rss_vnext.native_material_training_v1 import bind_native_trs_diagnostic_supervision_v1
+    from models.rss_vnext.attachment_face_correspondence_v1 import axis_sequence_digest_v1
+    from .native_learned_mechanics_projection_v1 import (
+        prepare_native_learned_mechanics_projection_v1,project_verified_action_channels_v1)
+    from .native_reference_render_plan_v1 import array_digest_v1
+    inputs=source_invocation["objective_inputs"]
+    source_profile=source_invocation["profile"]
+    if digest_json(source_profile)!=source_invocation["profile_sha256"]:
+        raise ValueError("FACTORY_PROJECTED_SOURCE_PROFILE_PIN")
+    if source_profile.get("review_sha256")!=digest_json(inputs["review"]):
+        raise ValueError("FACTORY_PROJECTED_SOURCE_REVIEW_PIN")
+    v=bind_native_trs_diagnostic_supervision_v1(config,**inputs)
+    if v["bound"] is None or v["w"].vertices.device.type!="cpu":
+        raise ValueError("FACTORY_PROJECTED_SOURCE_REQUIRED")
+    rec=inputs["record"];j=len(rec.parents)
+    if v["role_binding"] is None or v["parent_control_binding"] is None or v["attachment_response_binding"] is None:
+        raise ValueError("FACTORY_PROJECTED_REFERENCE_EVIDENCE_REQUIRED")
+    roles=v["role_binding"];ctrl=inputs["parent_control_binding_evidence"]["arrays"]
+    at=inputs["attachment_response_binding_evidence"]
+    refs=set(np.flatnonzero(roles["role_known"]).tolist())|set(np.flatnonzero(ctrl["control_candidate_mask"]).tolist())
+    for row in at["identity"]["pair_rows"]:
+        if row["held_carrier_action"] is not None:refs.add(row["held_carrier_action"])
+        for endpoint in row["endpoint_skin_mass"]:
+            refs.update(k for k,w in endpoint if w>0)
+    refs.update(row["action"] for row in at["identity"]["control_trials"])
+    proj=prepare_native_learned_mechanics_projection_v1(inputs["raw_candidate"],rec,
+        review_bytes=projection_review_bytes,expected_review_byte_sha256=expected_projection_review_byte_sha256,
+        protected_action_rows=sorted(refs))
+    p=proj["arrays"];keep=p["learned_to_source"];n=len(keep)
+    channels=project_verified_action_channels_v1(proj,role_ids=roles["role_ids"],
+        role_known=roles["role_known"],parent_control_arrays=ctrl,attachment_arrays=at["arrays"])
+    # Use the optical source grid if the former mechanical expansion was
+    # only needed for the now-rebased pivots. Never shrink the optical grid.
+    from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1
+    source_adapter=inputs["adapter"]
+    old_grid=source_profile.get("mechanical_grid_binding")
+    if old_grid is not None:
+        if digest_json(old_grid)!=source_profile.get("mechanical_grid_binding_sha256"):
+            raise ValueError("FACTORY_PROJECTED_OLD_GRID_PIN")
+        source_adapter=CanonicalGridAdapterV1(source_adapter.center.clone(),
+            source_adapter.radius_inf/old_grid["expansion"],source_adapter.fill)
+        if source_adapter.sha256()!=old_grid["source_adapter_sha256"]:
+            raise ValueError("FACTORY_PROJECTED_OPTICAL_GRID_DRIFT")
+    t=dict(v["targets"]);device=v["w"].vertices.device
+    tt=lambda a:torch.from_numpy(np.array(a,copy=True)).to(device)
+    t["parents"]=tuple(p["parents"].tolist());t["node_ids"]=tuple(p["node_ids"].tolist())
+    t["reference_joints"]=tt(p["reference_joints"]);t["bind_parameters"]=tt(p["bind_parameters"])
+    t["skin"]=t["skin"][:,keep].contiguous()
+    ri=rec.reference_state_index
+    t["reference_pose"]={**t["reference_pose"],**{k:tt(p[k][ri]) for k in ("translation","rotation6d","logscale")}}
+    gt=v["gt"][:,keep].contiguous()
+    if not torch.equal(gt,t["skin"].to(gt)) or not torch.equal(gt.sum(-1),v["gt"].sum(-1)):
+        # Column deletion can change floating summation order, but never
+        # change an actual weight. Accept only roundoff in the sum.
+        if not torch.equal(gt,t["skin"].to(gt)) or not torch.allclose(gt.sum(-1),v["gt"].sum(-1),atol=1e-6,rtol=0):
+            raise ValueError("FACTORY_PROJECTED_SKIN_DRIFT")
+    cfg=config.axis_config();tokens=config.skin_tokens_per_joint
+    mechanical=native_factory_mechanical_grid_candidate_v8(source_adapter,
+        reference_xyz=t["reference_xyz"],reference_joints=t["reference_joints"],axis_config=cfg)
+    if n>cfg.max_pointer_entities or n*(2+tokens)+8>cfg.max_sequence_length:
+        raise ValueError("FACTORY_PROJECTED_AXIS_CAPACITY_HOLD")
+    events=[E(K.BOS)]
+    events.extend(E(K.JOINT,pointer_a=int(h),pointer_b=int(r),coord_indices=tuple(x))
+        for h,r,x in zip(p["parents"],channels["role_ids"],mechanical["bins"].tolist()))
+    events.append(E(K.FRAMES_START))
+    events.extend(E(K.FRAME,pointer_a=i) for i in range(n))
+    events.extend(E(k) for k in (K.CONTROLS_START,K.CHAINS_START,K.CONSTRAINTS_START,K.ANCHORS_START,K.SKIN_START))
+    events.extend(E(K.SKIN_CODE,skin_code_id=0) for _ in range(n*tokens));events.append(E(K.EOS))
+    state=RigGrammarStateV6()
+    for e in events:state=AXISRigProgramGrammarV6Product.advance(state,e.kind,tokens_per_joint=tokens)
+    if state.section!=RigSectionV6.DONE:raise ValueError("FACTORY_PROJECTED_GRAMMAR_HOLD")
+    sequence=AXISSequenceV6.from_events(events,device=device);sequence.validate(cfg)
+    identity=dict(schema="BUSTED.FactoryProjectedNativeTRSCandidate.v8",
+        source_profile_sha256=source_invocation["profile_sha256"],
+        projection_sha256=proj["binding_sha256"],
+        source_structural_sha256=v["bound"]["binding_sha256"],
+        sequence_sha256=axis_sequence_digest_v1(sequence),
+        mechanical_grid_sha256=mechanical["binding_sha256"],
+        skin_sha256=array_digest_v1(gt.numpy()),
+        reference_joints_sha256=array_digest_v1(t["reference_joints"].numpy()),
+        source_face_address_unchanged=True,source_appearance_and_slr_unchanged=True,
+        root_reference_gauge_retained=True,root_control_learning_qualified=False,
+        attachment_world_trials_transported=False,
+        objective_consumes_projection=False,teacher_admission=False,training_admission=False)
+    return dict(identity=identity,binding_sha256=digest_json(identity),projection=proj,
+        targets=t,skin=gt,sequence=sequence,adapter=mechanical["adapter"],
+        mechanical_grid=mechanical["identity"],channels=channels,
+        source_verified=v,teacher_admission=False,training_admission=False)

@@ -15,15 +15,14 @@ Owner purpose: a technical reference to consult when actual training or product 
 | Mechanics and motion | [Mechanics/motion](RSS_VNEXT_MECHANICS_MOTION_RESEARCH_20261212.md) | M01–M06 |
 | Training/data | [Training/data efficiency](RSS_VNEXT_TRAINING_DATA_EFFICIENCY_RESEARCH_20261212.md) | E01–E07 |
 | Compute/memory | [Compute/memory](RSS_VNEXT_COMPUTE_MEMORY_RESEARCH_20261212.md) | C01–C07 |
-| TRELLIS foundation and transfer | [TRELLIS transfer](RSS_VNEXT_TRELLIS_TRANSFER_RESEARCH_20261212.md) | TR01–TR07, T0–T7, EXP-01-T |
-
+| TRELLIS foundation and transfer | [TRELLIS transfer](RSS_VNEXT_TRELLIS_TRANSFER_RESEARCH_20261212.md) | TR01–TR08, T0–T7, EXP-01-T |
 | Rig/chain-aware FLOW | [Rig & chain-aware FLOW](RSS_VNEXT_RIG_CHAIN_AWARE_FLOW_RESEARCH_20261212.md) | RC01–RC06, EXP-01-R |
 
 ## Priority experiment — EXP-01 (owner-approved research, planned)
 [Oracle Structure / Coupled Latent Generation](RSS_VNEXT_EXP01_ORACLE_STRUCTURE_COUPLED_LATENT_20261212.md). Existing three-arm evaluator: native D/native Z, native D/sampled Z (central experiment), sampled D/sampled Z. Run with actual stationary NATIVE/TOKEN and trained FLOW parent; not a prerequisite to start native training. If A passes and B fails, follow B0–B7 latent/decoder/conditioning/coupling diagnostic sequence. If A and B pass but C fails, isolate sampled structure and downstream sensitivity. A small held-in pilot is mechanism evidence, not generalization. Oracle structure supplies real spatial support and counts; not a product input. Status: PLANNED_NOT_EXECUTED.
 
 ## Foundation transfer research — R11
-[TR01–TR07](RSS_VNEXT_TRELLIS_TRANSFER_RESEARCH_20261212.md) audits actual frozen TRELLIS.2 G/P consumption, source compatibility, pretrained training scale, discrete part/layer task differences, KaiNinja, and candidate uses. If EXP-01 B fails, isolate G/P conditioning benefit and native decoder before testing residual conditional transport (T1), hidden features (T2), compatible backbone adapters (T5). If C alone fails, T3 correlated structure prior. EXP-01-T is planned, not executed. No change to baseline or new training prerequisite.
+[TR01–TR08](RSS_VNEXT_TRELLIS_TRANSFER_RESEARCH_20261212.md) audits actual frozen TRELLIS.2 G/P consumption, source compatibility, pretrained training scale, discrete part/layer task differences, KaiNinja, and candidate uses. If EXP-01 B fails, isolate G/P conditioning benefit and native decoder before testing residual conditional transport (T1), hidden features (T2), compatible backbone adapters (T5). If C alone fails, T3 correlated structure prior. TR08 adds TERZI (24 Nov 2026), body-conditioned separated garment proposals and decoded collision-aware loss; no persistent topology or cloth dynamics. EXP-01-T is planned, not executed. No change to baseline or new training prerequisite.
 
 ## Mechanical organization research — R12
 [EXP-01-R](RSS_VNEXT_RIG_CHAIN_AWARE_FLOW_RESEARCH_20261212.md): Rigel3D separate/coupled representations + TailorRig hierarchical joint/chain prior, not a direct transfer of known template or labels. If B fails on graph/coupling with native decoder and observation adequate, investigate oracle vs predicted context, soft relational bias, chain hierarchy, then structured context and optional compute routing. Status planned, no mandatory new gate.

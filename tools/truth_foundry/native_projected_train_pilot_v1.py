@@ -48,7 +48,7 @@ def validate_native_projected_pilot_manifest_v1(manifest,*,expected_plan_sha256)
 def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha256,actor,
         source_invocation,delivery,gradient_row,projection_review_bytes,
         expected_projection_review_byte_sha256,file_bytes):
-    """Replay real F16 before every update; only six core projection files enter
+    """Replay real F16 at actor registration; only six core projection files enter
     the cross-runtime comparer. Full delivery identity remains pinned by plan."""
     p=validate_native_projected_pilot_manifest_v1(manifest,expected_plan_sha256=expected_plan_sha256)
     _need(actor in p["selected"] and digest_json(asdict(config))==p["config_sha256"],"ACTOR_CONFIG")
@@ -114,6 +114,7 @@ class NativeProjectedPilotSessionV1:
         pointer=trainer.model.tessa.material_domain.record_pointer
         _need(type(pointer) is MaterialHybridPairPointerV1 and pointer.policy==self.plan["pointer_policy"]
             and pointer.neighbors==256 and pointer.budget==128
+            and pointer.max_score_elements==4194304 and pointer.max_local_elements==8388608
             and pointer.multiplicity_weight==self.plan["pointer_multiplicity_weight"],"POINTER_POLICY")
         self._groups=trainer.optimizer.state_dict()["param_groups"]
         for g in self._groups:

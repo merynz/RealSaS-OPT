@@ -18,7 +18,8 @@ POLICY="V65_HYBRID_256_UNIQUE_PAIR_MULTIPLICITY_V1"
 class MaterialHybridPairPointerV1(MaterialOrientedPointerV1):
     neighbors=256
     budget=128
-    max_score_elements=524288
+    max_score_elements=4194304
+    max_local_elements=8388608
     multiplicity_weight=1.0
     policy=POLICY
 
@@ -96,7 +97,7 @@ class MaterialHybridPairPointerV1(MaterialOrientedPointerV1):
         if n<1 or n>self.max_score_elements:
             raise ValueError("HYBRID_SINGLE_ROW_BUDGET_HOLD")
         return max(1,min(chunk,self.max_score_elements//n,
-            self.max_score_elements//max(1,self.neighbors*self.width)))
+            self.max_local_elements//max(1,self.neighbors*self.width)))
 
     def score(self,q,u,lo,hi,h,x,key,bank,first=None,target=None):
         n=len(h);ids=torch.arange(n,device=h.device)[None]

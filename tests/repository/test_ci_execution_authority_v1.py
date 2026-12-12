@@ -104,3 +104,19 @@ def test_explicit_full_court_request_reaches_all_governed_pr_path_filters():
         assert "paths-ignore:" not in block, name
         if re.search(r"(?m)^    paths:", block):
             assert re.search(r"(?m)^      - ['\"]?" + re.escape(request_path) + r"['\"]?$", block), name
+
+
+def test_owner_public_cpu_routing_is_explicit_at_agent_entry():
+    routing = POLICY["owner_public_cpu_routing"]
+    assert routing["repository_visibility"] == "public"
+    assert routing["default_cpu_validation_runner"] == "ubuntu-latest"
+    assert routing["agent_may_run_standard_cpu_ci_without_repeated_owner_approval"] is True
+    assert routing["do_not_request_user_notebook_for_ci_only_tests"] is True
+    assert routing["do_not_use_historical_private_minutes_quota_as_blocker"] is True
+    assert routing["preserve_existing_pr_fanout_and_exact_head_admission"] is True
+    assert routing["paid_runners_gpu_and_deployment_not_authorized_by_this_rule"] is True
+    assert set(routing["route_to_actions"]) == {
+        "unit_tests", "regression_tests", "contract_tests", "host_independent_cpu_integration_tests"
+    }
+    entry = (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()[0]
+    assert "owner_public_cpu_routing" in entry and "PUBLIC" in entry

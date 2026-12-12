@@ -80,5 +80,30 @@
     "incident_window_utc": "2026-11-11T20:25:08Z..2026-11-11T20:54:11Z",
     "incident_pr": 448
   },
-  "governance_test": "tests/repository/test_ci_execution_authority_v1.py"
+  "governance_test": "tests/repository/test_ci_execution_authority_v1.py",
+  "owner_public_cpu_routing": {
+    "owner_confirmation_date": "2026-12-12",
+    "repository_visibility": "public",
+    "visibility_verified_via_repository_metadata": true,
+    "standard_github_hosted_cpu_minutes_budget": "NOT_METERED_AS_PRIVATE_REPOSITORY_MINUTES",
+    "default_cpu_validation_runner": "ubuntu-latest",
+    "agent_may_run_standard_cpu_ci_without_repeated_owner_approval": true,
+    "route_to_actions": [
+      "unit_tests",
+      "regression_tests",
+      "contract_tests",
+      "host_independent_cpu_integration_tests"
+    ],
+    "route_to_colab_when_required": [
+      "gpu_inference",
+      "training",
+      "private_drive_data",
+      "research_exceeding_standard_hosted_capacity"
+    ],
+    "do_not_request_user_notebook_for_ci_only_tests": true,
+    "do_not_use_historical_private_minutes_quota_as_blocker": true,
+    "recheck_visibility_if_changed": true,
+    "preserve_existing_pr_fanout_and_exact_head_admission": true,
+    "paid_runners_gpu_and_deployment_not_authorized_by_this_rule": true
+  }
 }

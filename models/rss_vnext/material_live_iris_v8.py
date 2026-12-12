@@ -9,6 +9,9 @@ from collections.abc import Mapping
 import torch
 from .material_record_condition_v1 import tensor_pin_v1
 from .native_material_training_v1 import frozen_material_stage_state_sha256_v1
+from .realsas_camera_basis_policy_v1 import (
+    LEGACY_CAMERA_BASIS_V1,NATIVE_CAMERA_BASIS_V1,camera_basis_for_reference_pose_v1,
+    require_conditioning_camera_basis_v1)
 
 SCHEMA="RSSvNext.LiveIRISConditionSource.v8.1"
 IRIS_OWNERS=("iris.",)
@@ -28,6 +31,7 @@ class LiveIRISConditionV8:
     generation_checkpoint_sha256:str
     source_binding_sha256:str
     execution_sha256:str|None=None
+    camera_basis_policy:str=LEGACY_CAMERA_BASIS_V1
 
     def fields(self,*,manifest,source_key,asset):
         x=self.original_rgba;y=self.generated_rgba;c=self.generated_cameras;n=self.generated_normals
@@ -49,6 +53,11 @@ class LiveIRISConditionV8:
             generated_cameras_sha256=tensor_pin_v1(c),generated_normals_sha256=tensor_pin_v1(n),
             independent_original_and_generated_condition_review=True,
             generated_conditions_are_prior_not_source_truth=True)
+        if self.camera_basis_policy==NATIVE_CAMERA_BASIS_V1:
+            require_conditioning_camera_basis_v1(c,policy=self.camera_basis_policy)
+            result["generated_camera_basis_policy"]=self.camera_basis_policy
+        elif self.camera_basis_policy!=LEGACY_CAMERA_BASIS_V1:
+            raise ValueError("MATERIAL_LIVE_IRIS_CAMERA_POLICY")
         if self.execution_sha256 is not None:
             if not _pin(self.execution_sha256):raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_PIN")
             result["execution_sha256"]=self.execution_sha256
@@ -81,6 +90,9 @@ def require_raw_condition_execution_v8(condition,*,manifest,source_key,asset,reg
                 "predicted_canonical_rgba_sha256","stage_b_conditioning_rgb_sha256"))):
         raise ValueError("MATERIAL_LIVE_IRIS_EXECUTION_DRIFT")
     from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY
+    if condition.camera_basis_policy!=camera_basis_for_reference_pose_v1(
+            body.get("reference_pose_policy",LEGACY_REFERENCE_POLICY)):
+        raise ValueError("MATERIAL_RAW_CONDITION_CAMERA_POLICY_DRIFT")
     if condition.generation_checkpoint_sha256!=native_single_generation_binding_v1(
             stage_a_checkpoint_sha256=body["stage_a_checkpoint_sha256"],
             stage_b_checkpoint_sha256=body["stage_b_checkpoint_sha256"],
@@ -142,7 +154,9 @@ def _encode_condition_v8(model,condition,*,live):
     state=model.encode_generated_multiview(condition.original_rgba,None,
         generated_rgba=condition.generated_rgba,generated_cameras=condition.generated_cameras,
         generated_normals=condition.generated_normals,generation_checkpoint_sha256=condition.generation_checkpoint_sha256,
-        source_binding_sha256=condition.source_binding_sha256)
+        source_binding_sha256=condition.source_binding_sha256,
+        **({"conditioning_camera_policy":condition.camera_basis_policy}
+           if condition.camera_basis_policy!=LEGACY_CAMERA_BASIS_V1 else {}))
     if (state.observed_rgba is not condition.original_rgba or state.camera_features is not None
         or state.generated_view_count!=6 or state.observed_image_tokens.requires_grad
         or state.query_xyz.requires_grad or state.local_features.requires_grad!=live
@@ -258,11 +272,12 @@ def require_h_raw_condition_v8(batch,source_row,*,manifest,asset,family,pose,reg
     pin=source_row.get("raw_condition_execution_sha256")
     if type(key) is not str or not key.strip() or not _pin(pin):
         raise ValueError("MATERIAL_H_RAW_CONDITION_REQUIRED")
+    from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
+    camera_policy=camera_basis_for_reference_pose_v1(source_row.get("reference_pose_policy",LEGACY_REFERENCE_POLICY))
     condition=LiveIRISConditionV8(batch.original_source_rgba,batch.conditioning_rgba,
         batch.conditioning_cameras,batch.conditioning_normals,batch.generating_checkpoint_sha256,
-        batch.source_binding_sha256,pin)
+        batch.source_binding_sha256,pin,camera_basis_policy=camera_policy)
     body=require_raw_condition_execution_v8(condition,manifest=manifest,source_key=key,asset=asset,registry=registry)
-    from .reference_pose_policy_v8 import LEGACY_REFERENCE_POLICY,require_checkpoint_reference_policy_v8
     require_checkpoint_reference_policy_v8(body,source_row.get("reference_pose_policy",LEGACY_REFERENCE_POLICY))
     if (body.get("canonical_pose_program_sha256")!=pose
             or body.get("source_family_id")!=family
@@ -272,6 +287,8 @@ def require_h_raw_condition_v8(batch,source_row,*,manifest,asset,family,pose,reg
     # Also replay B's native level-0 view permutation, normal conversion
     # and constant transport alpha, not merely its transported image hash.
     from .realsas_scene_conditioning_v1 import native_stage_b_to_shared_conditioning_v1
+    if batch.native_stage_b_bank.camera_basis_policy!=camera_policy:
+        raise ValueError("MATERIAL_H_RAW_CONDITION_CAMERA_POLICY_DRIFT")
     expected=native_stage_b_to_shared_conditioning_v1(batch.native_stage_b_bank)
     if any(not torch.equal(a,b) for a,b in zip(expected,
             (condition.generated_rgba,condition.generated_cameras,condition.generated_normals))):

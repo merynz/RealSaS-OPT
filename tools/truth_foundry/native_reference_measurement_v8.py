@@ -46,6 +46,8 @@ def measure_reference_render_bank_v8(*,plan,arrays,level,render_root,render_rece
     This stage may run in a disposable diagnostic directory before admission.
     """
     verify_reference_render_plan_v1(plan,arrays)
+    if "actor_scope_policy" in plan["base"]:
+        raise ValueError("FACTORY_MEASURE_ACTOR_SCOPE_DIAGNOSTIC_ONLY")
     if (type(level) is not int or not 0<=level<3 or plan["jobs"][level]["status"]!="RENDER_CANDIDATE"
             or digest_json(render_receipt)!=expected_render_receipt_sha256
             or render_receipt.get("teacher_admission") is not False
@@ -200,7 +202,8 @@ def measure_source_observation_rays_v8(*,plan,arrays,level,render_root,render_re
         raw=file.read(32*1024**2+1)
     if len(raw)>32*1024**2 or sha256(raw).hexdigest()!=base["source_asset_sha256"]:
         raise ValueError("FACTORY_OBSERVATION_RAY_SOURCE_DRIFT")
-    specs=material_specs_v8(json.loads(raw))
+    specs=material_specs_v8(json.loads(raw),rgb_policy=identity["rgb_policy"],
+        material_workflow_sha256=identity.get("material_workflow_sha256"))
     double_sided=np.array([m["double_sided"] for m in specs],dtype=bool)
     mat=np.asarray(arrays["face_material_privileged"])
     if np.any(mat<0) or np.any(mat>=len(specs)):

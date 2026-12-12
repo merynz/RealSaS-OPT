@@ -222,3 +222,28 @@ def test_square_plan_covers_full_actor_including_removed_attachment():
     kw["arrays"]["reference_vertices_source_world"][3,0]=1.1
     with pytest.raises(ValueError,match="FULL_ACTOR_FRUSTUM_HOLD"):
         build_reference_render_plan_v1(**kw)
+
+
+def test_f05_explicit_anatomical_camera_round_trip_keeps_source_plan():
+    import torch
+    from types import SimpleNamespace
+    from tools.truth_foundry.native_reference_render_geometry_v1 import build_reference_render_geometry_candidate_v1
+    from tools.truth_foundry.native_observation_camera_transport_v1 import transport_observation_cameras_v1
+    from models.rss_vnext.material_canonical_frame_v1 import AnatomicalFrameV1
+    kw=fixture();a=kw["arrays"];R=np.array([[0.,0.,1.],[0.,1.,0.],[-1.,0.,0.]])
+    o=np.array([3.,-8.,2.]);scale=2.
+    frame=AnatomicalFrameV1(torch.from_numpy(o),torch.from_numpy(R),scale,(0,1,2),"a"*64)
+    calls=[]
+    geometry=SimpleNamespace(frame=frame,reference_program_sha256=kw["reference_program_sha256"],
+        observed_reference_xyz=torch.from_numpy(a["reference_vertices_source_world"]),
+        evaluate=lambda w,s:calls.append((w,s)))
+    witness=SimpleNamespace(faces=torch.from_numpy(a["faces"]),source_asset_sha256=kw["source_asset_sha256"])
+    source_kw={k:v for k,v in kw.items() if k not in ("arrays","source_asset_sha256","reference_program_sha256")}
+    args=dict(geometry=geometry,witness=witness,skin=None,source_arrays=a,**source_kw)
+    p0,a0=build_reference_render_geometry_candidate_v1(**args)
+    ac=transport_observation_cameras_v1(kw["cameras"],o,R,scale)
+    p1,a1=build_reference_render_geometry_candidate_v1(**dict(args,cameras=ac,camera_coordinate_space="ANATOMICAL_REFERENCE_V1"))
+    assert p0==p1 and verify_reference_render_plan_v1(p1,a1)==p1
+    assert len(calls)==2 and np.array_equal(a0["reference_vertices_source_world"],a1["reference_vertices_source_world"])
+    with pytest.raises(ValueError,match="OBSERVATION_CAMERA_SPACE_HOLD"):
+        build_reference_render_geometry_candidate_v1(**dict(args,camera_coordinate_space="GUESSED"))

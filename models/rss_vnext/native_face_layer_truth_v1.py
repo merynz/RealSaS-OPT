@@ -189,6 +189,81 @@ class NativeFaceLayerSamplesV1:
         return xyz,l[ids],c[ids]
 
 
+@dataclass(frozen=True)
+class NativeFaceGeometryCandidateV1:
+    """Unqualified source geometry for the native TRS diagnostic route only.
+
+    No layer ID, semantic namespace, physical instance, or admission receipt.
+    All source rows survive unless an explicit, separately replayed actor
+    domain is provided. Carrier HOLD never deletes geometry.
+    """
+    vertices: Tensor
+    faces: Tensor
+    face_component_ids: Tensor
+    sample_face_ids: Tensor
+    sample_barycentric: Tensor
+    source_asset_sha256: str
+    source_candidate_sha256: str
+    actor_domain_sha256: str | None = None
+
+    @property
+    def incidence_vertex_representatives(self):
+        # No independently qualified seam quotient is supplied here.
+        return None
+
+    def receipt_sha256(self) -> str:
+        payload={k:tensor_sha256_v1(v) for k,v in vars(self).items() if isinstance(v,Tensor)}
+        payload.update(schema="BUSTED.NativeFaceGeometryCandidate.v1",
+                       source_asset_sha256=self.source_asset_sha256,
+                       source_candidate_sha256=self.source_candidate_sha256,
+                       teacher_admission=False)
+        # Legacy full-source candidate identities remain byte-identical.
+        if self.actor_domain_sha256 is not None:
+            payload["actor_domain_sha256"]=self.actor_domain_sha256
+        return sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+    def replay_geometry_v1(self) -> tuple[Tensor,Tensor]:
+        v,f,c,ids,b=self.vertices,self.faces,self.face_component_ids,self.sample_face_ids,self.sample_barycentric
+        if (v.ndim!=2 or v.shape[-1]!=3 or len(v)<3 or not v.is_floating_point()
+                or f.ndim!=2 or f.shape[-1]!=3 or not len(f) or f.dtype!=torch.long
+                or c.shape!=(len(f),) or c.dtype!=torch.long
+                or ids.ndim!=1 or not len(ids) or ids.dtype!=torch.long
+                or b.shape!=(len(ids),3) or b.dtype!=v.dtype
+                or any(t.device!=v.device for t in (f,c,ids,b))
+                or not bool(torch.isfinite(v).all() and torch.isfinite(b).all())
+                or bool((f<0).any()) or int(f.max())>=len(v) or bool((c<0).any())
+                or bool((ids<0).any()) or int(ids.max())>=len(f)
+                or bool(((b< -1.e-7)|(b>1+1.e-7)).any())
+                or not torch.allclose(b.sum(-1),torch.ones_like(b[:,0]),atol=1e-6,rtol=0.)
+                or not all(type(s) is str and len(s)==64 and all(ch in "0123456789abcdef" for ch in s)
+                           for s in (self.source_asset_sha256,self.source_candidate_sha256))
+                or (self.actor_domain_sha256 is not None and
+                    (type(self.actor_domain_sha256) is not str or len(self.actor_domain_sha256)!=64
+                     or any(ch not in "0123456789abcdef" for ch in self.actor_domain_sha256)))):
+            raise ValueError("NATIVE_GEOMETRY_CANDIDATE_DOMAIN")
+        if bool(((f[:,0]==f[:,1])|(f[:,1]==f[:,2])|(f[:,2]==f[:,0])).any()):
+            raise ValueError("NATIVE_GEOMETRY_CANDIDATE_DEGENERATE_INDEX")
+        flat=f.reshape(-1); values=c.repeat_interleave(3)
+        lo=torch.full((len(v),),2**62,device=v.device,dtype=torch.long)
+        hi=torch.full_like(lo,-1)
+        lo.scatter_reduce_(0,flat,values,reduce="amin",include_self=True)
+        hi.scatter_reduce_(0,flat,values,reduce="amax",include_self=True)
+        if not bool((hi>=0).all()) or not torch.equal(lo,hi):
+            raise ValueError("NATIVE_GEOMETRY_CANDIDATE_COMPONENT_DRIFT")
+        tri=v[f[ids]]
+        area=torch.linalg.vector_norm(torch.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0],dim=-1),dim=-1)
+        if not bool((area>1.e-11).all()):
+            raise ValueError("NATIVE_GEOMETRY_CANDIDATE_DEGENERATE_SAMPLE")
+        return (tri*b.unsqueeze(-1)).sum(1),c[ids]
+
+    def explicit_topology_targets_v1(self) -> dict:
+        self.replay_geometry_v1()
+        f=self.faces
+        edges=torch.unique(torch.cat((f[:,[0,1]],f[:,[1,2]],f[:,[2,0]])).sort(dim=-1).values,dim=0,sorted=True)
+        return dict(vertex_count=len(self.vertices),oriented_faces=f,raw_edges=edges,
+                    incidence_edges=edges,incidence_faces=f,source_witness_sha256=self.receipt_sha256())
+
+
 def validate_native_face_samples_v1(
     witness: NativeFaceLayerSamplesV1 | None,
     *, source_xyz: Tensor, source_layer_ids: Tensor,

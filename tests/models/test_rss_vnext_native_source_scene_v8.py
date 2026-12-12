@@ -164,7 +164,8 @@ def test_f12_texture_linear_factor_alpha_and_native_teacher(tmp_path):
     d["textures"]=[{"source":0,"sampler":0}]
     d["samplers"]=[{"magFilter":9729,"wrapS":33071,"wrapT":33071}]
     d["materials"]=[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},
-        "baseColorFactor":[.5,1.,1.,.8]},"alphaMode":"BLEND"}]
+        "baseColorFactor":[.5,1.,1.,.8]},"alphaMode":"BLEND",
+        "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":2.}}}]
     d["meshes"][0]["primitives"][0]["material"]=0
     p.write_text(json.dumps(d))
     kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
@@ -184,6 +185,33 @@ def test_f12_texture_linear_factor_alpha_and_native_teacher(tmp_path):
     assert candidate["teacher_admission"] is False
     assert candidate["target"].mass.item()==.5
     assert candidate["target"].source_appearance_sha256==candidate["candidate_sha256"]
+    # Actual native TRS chart, not an arbitrary witness scale. Base color
+    # stays attached to original corners while physical area scales by C^2.
+    from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
+    from tools.truth_foundry.native_trs_record_v1 import read_native_trs_record_v1
+    chart=bind_native_trs_supervision_candidate_v1(raw,
+        source_worlds=raw["arrays"]["default_world_raw"][None],
+        independent_xyz=(x.astype(np.float64)+[0,0,.75])[None],
+        state_ids=("default",),frame_origin=[0,0,0],frame_rotation=np.eye(3),
+        frame_scale=2.,frame_review_sha256="e"*64,independent_evaluator_sha256="f"*64)
+    record=read_native_trs_record_v1(chart["identity"],chart["arrays"],
+        expected_candidate_sha256=chart["candidate_sha256"])
+    scaled=record.arrays["bind_vertices"].astype(np.float32)
+    assert float(record.arrays["input_scale"])==.5
+    wc=SimpleNamespace(vertices=torch.from_numpy(scaled.copy()),faces=w.faces,
+        source_asset_sha256=w.source_asset_sha256,receipt_sha256=lambda:"9"*64)
+    chart_args={**args,"teacher":SimpleNamespace(source_face_witness=wc)}
+    with pytest.raises(ValueError,match="APPEARANCE_NATIVE_SOURCE_DRIFT"):
+        prepare_gltf_corner_appearance_candidate_v8(p,**chart_args)
+    cc=prepare_gltf_corner_appearance_candidate_v8(p,**chart_args,native_trs_record=record)
+    assert cc["target"].mass.item()==.125
+    assert torch.equal(cc["target"].rgba,candidate["target"].rgba)
+    assert cc["identity"]["native_trs_binder_sha256"]==record.candidate_sha256
+    assert cc["identity"]["source_witness_sha256"]=="9"*64
+    assert not cc["teacher_admission"]
+    wc.vertices=wc.vertices.clone();wc.vertices[0,0]+=.01
+    with pytest.raises(ValueError,match="NATIVE_TRS_WITNESS_CHART_DRIFT"):
+        prepare_gltf_corner_appearance_candidate_v8(p,**chart_args,native_trs_record=record)
     with pytest.raises(ValueError,match="INDEPENDENT_RGBA_HOLD"):
         prepare_gltf_corner_appearance_candidate_v8(p,**{**args,"independent_rgba":torch.zeros(1,4)})
     (tmp_path/"tex.png").write_bytes(b"changed")
@@ -498,3 +526,151 @@ def test_native_reference_structural_source_bootstrap_uses_same_teacher_and_geom
         prepare_factory_structural_source_teacher_v8(**dict(kw,role_review=bad))
     with pytest.raises(ValueError,match="INDEPENDENT_DEFAULT_LBS_HOLD"):
         prepare_factory_structural_source_teacher_v8(**dict(kw,independent_default_xyz=x+.1))
+
+
+def test_dynamic_native_object_action_candidate_replays_and_cannot_enter_teacher(tmp_path):
+    from copy import deepcopy
+    from tools.truth_foundry.native_source_scene_v8 import _prepare_native_source_payload_v8
+    from tools.truth_foundry.native_source_gauge_v8 import normalize_native_reference_gauge_v8
+    p,d,x,kw=fixture(tmp_path)
+    rigid=deepcopy(d["meshes"][0])
+    rigid["primitives"][0]["attributes"]={k:v for k,v in rigid["primitives"][0]["attributes"].items()
+                                           if not k.startswith(("JOINTS_","WEIGHTS_"))}
+    d["meshes"].append(rigid)
+    d["nodes"][1]["children"]=[3]
+    d["nodes"].append(dict(mesh=1,translation=[3.,0.,0.]))
+    blob=(tmp_path/"data.bin").read_bytes()
+    def append(v,kind):
+        nonlocal blob
+        raw=np.asarray(v,dtype=np.float32).tobytes();offset=len(blob);blob+=raw
+        d["bufferViews"].append(dict(buffer=0,byteOffset=offset,byteLength=len(raw)))
+        d["accessors"].append(dict(bufferView=len(d["bufferViews"])-1,
+            componentType=5126,count=len(v),type=kind))
+        return len(d["accessors"])-1
+    keys=append([0.,1.],"SCALAR");values=append([[3.,0.,0.],[4.,2.,1.]],"VEC3")
+    d["animations"]=[dict(samplers=[dict(input=keys,output=values,interpolation="LINEAR")],
+                          channels=[dict(sampler=0,target=dict(node=3,path="translation"))])]
+    d["buffers"][0]["byteLength"]=len(blob);(tmp_path/"data.bin").write_bytes(blob)
+    p.write_text(json.dumps(d));kw.update(source_sha256=sha256(p.read_bytes()).hexdigest(),
+        dependencies={"data.bin":sha256(blob).hexdigest()})
+    with pytest.raises(ValueError,match="RIGID_HOST_LOCAL_ANIMATION"):
+        read_native_source_scene_v8(p,**kw)
+    c=read_native_source_scene_v8(p,**kw,dynamic_rigid_node_candidate=True);a=c["arrays"]
+    assert a["bind_vertices"].dtype==np.float64
+    assert a["palette_node_ids"].tolist()==[1,0,3]
+    np.testing.assert_array_equal(a["faces"],[[0,1,2],[3,4,5]])
+    assert not c["teacher_admission"]
+    rec=c["identity"]["primitive_records"][1]
+    # mesh nodes are sorted [2,3]; new object row is not a fabricated source joint.
+    assert rec["rigid_action_node"]==3 and rec["rigid_host_node"]==1
+    world=np.eye(4)[None].repeat(4,axis=0);world[1,2,3]=2.;world[3,:3,3]=[3.,0.,2.]
+    expected=np.concatenate([x+[0.,0.,.75],x+[3.,0.,2.]])
+    b=bind_native_source_scene_v8(c,independent_default_world=world,
+        independent_default_xyz=expected,independent_evaluator_sha256="c"*64)
+    assert b["default_lbs_max_l2"]<1e-12
+    # Independent later object motion must not be silently attached to its bone.
+    world[3,:3,3]=[4.,2.,3.]
+    m=world[a["palette_node_ids"]]@a["inverse_bind"]
+    got=a["bind_vertices"][3:]@m[2,:3,:3].T+m[2,:3,3]
+    np.testing.assert_allclose(got,x+[4.,2.,3.],atol=1e-12)
+    with pytest.raises(ValueError,match="DYNAMIC_RIGID_NODE_CANDIDATE_HOLD"):
+        normalize_native_reference_gauge_v8(c)
+    with pytest.raises(ValueError,match="DYNAMIC_RIGID_NODE_TEACHER_HOLD"):
+        _prepare_native_source_payload_v8(c,axis_nodes=[],carrier_layer_ids=None,
+            carrier_component_ids=None,carrier_layer_namespace_sha256=None,
+            sample_face_ids=None,sample_barycentric=None,sample_mask=None)
+
+
+def test_required_spec_gloss_raw_geometry_is_explicit_and_not_base_color_teacher(tmp_path):
+    from tools.truth_foundry.native_source_scene_v8 import _prepare_native_source_payload_v8
+    p,d,x,kw=fixture(tmp_path)
+    ext="KHR_materials_pbrSpecularGlossiness"
+    d["extensionsUsed"]=[ext];d["extensionsRequired"]=[ext]
+    d["materials"]=[{"pbrMetallicRoughness":{"baseColorFactor":[1.,0.,0.,1.]},
+                     "extensions":{ext:{"diffuseFactor":[.2,.4,.6,.8],
+                         "specularFactor":[.3,.2,.1],"glossinessFactor":.7}}}]
+    d["meshes"][0]["primitives"][0]["material"]=0
+    p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="REQUIRED_EXTENSION_HOLD"):
+        read_native_source_scene_v8(p,**kw)
+    c=read_native_source_scene_v8(p,**kw,material_workflow_candidate=True)
+    m=c["identity"]["material_workflow_candidate"]["material_parameters"][0]
+    assert m["parameter"]=="DIFFUSE_RGBA" and m["factor"]==[.2,.4,.6,.8]
+    assert m["specular_factor"]==[.3,.2,.1] and m["glossiness_factor"]==.7
+    np.testing.assert_array_equal(c["arrays"]["bind_vertices"],x)
+    np.testing.assert_array_equal(c["arrays"]["faces"],[[0,1,2]])
+    assert not c["teacher_admission"] and not m["full_shader_qualified"]
+    with pytest.raises(ValueError,match="MATERIAL_WORKFLOW_TEACHER_HOLD"):
+        _prepare_native_source_payload_v8(c,axis_nodes=[],carrier_layer_ids=None,
+            carrier_component_ids=None,carrier_layer_namespace_sha256=None,
+            sample_face_ids=None,sample_barycentric=None,sample_mask=None)
+    from tools.truth_foundry.native_source_appearance_v8 import (
+        evaluate_native_gltf_appearance_v8,evaluate_native_gltf_typed_appearance_candidate_v8)
+    args=dict(raw_candidate=c,face_ids=np.array([0]),barycentric=np.array([[.5,.25,.25]]))
+    with pytest.raises(ValueError,match="APPEARANCE_SOURCE_MATERIAL_DRIFT"):
+        evaluate_native_gltf_appearance_v8(p,**args)
+    typed=evaluate_native_gltf_typed_appearance_candidate_v8(p,**args)
+    assert typed["parameter_ids"].tolist()==[1]
+    np.testing.assert_allclose(typed["rgba"][0,:3],
+        1.055*np.power([.2,.4,.6],1/2.4)-.055,atol=1e-12)
+    assert typed["rgba"][0,3]==1. and not typed["teacher_admission"]
+    assert typed["identity"]["parameter_namespace"]==["BASE_COLOR_RGBA","DIFFUSE_RGBA"]
+    d["nodes"][2]["extensions"]={ext:{}}
+    p.write_text(json.dumps(d));kw["source_sha256"]=sha256(p.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="NON_MATERIAL_EXTENSION_HOLD"):
+        read_native_source_scene_v8(p,**kw,material_workflow_candidate=True)
+
+
+def test_native_trs_candidate_binds_real_raw_owner_without_registry_admission(tmp_path):
+    from tools.truth_foundry.native_trs_supervision_candidate_v1 import bind_native_trs_supervision_candidate_v1
+    from tools.truth_foundry.native_reference_render_plan_v1 import array_digest_v1
+    p,d,x,kw=fixture(tmp_path)
+    c=read_native_source_scene_v8(p,**kw);a=c["arrays"]
+    world=a["default_world_raw"].copy()
+    second=world.copy();second[1,2,3]=3.;second[1,0,0]=1.2
+    # The fixture's first source palette row has weight .375.
+    expected=np.stack([x+[0,0,.75],x*np.array([1.075,1.,1.])+[0,0,1.125]])
+    args=dict(source_worlds=np.stack([world,second]),independent_xyz=expected,
+        state_ids=("default","scale_translation"),frame_origin=[.2,-.1,.7],
+        frame_rotation=np.eye(3),frame_scale=2.,frame_review_sha256="c"*64,
+        independent_evaluator_sha256="d"*64)
+    r=bind_native_trs_supervision_candidate_v1(c,**args);z=r["arrays"];i=r["identity"]
+    assert i["sampled_replay_within_existing_reference_tolerance"]
+    assert i["source_candidate_sha256"]==c["candidate_sha256"]
+    assert not r["teacher_admission"] and not i["reference_frame_qualified"]
+    assert i["arrays"]=={k:array_digest_v1(v) for k,v in z.items()}
+    np.testing.assert_array_equal(z["faces"],a["faces"])
+    np.testing.assert_array_equal(z["weights"],a["weights"])
+    np.testing.assert_array_equal(z["node_ids"],[0,1])
+    wrong=expected.copy();wrong[1,0,0]+=1
+    bad=bind_native_trs_supervision_candidate_v1(c,**dict(args,independent_xyz=wrong))
+    assert not bad["identity"]["sampled_replay_within_existing_reference_tolerance"]
+    assert not bad["teacher_admission"]
+
+    # The serialized record is loss-side data only; its externally pinned
+    # digest and raw F00 addresses must agree before encoding.
+    import torch
+    from tools.truth_foundry.native_trs_record_v1 import (
+        read_native_trs_record_v1,prepare_native_trs_encoder_payload_v1)
+    rec=read_native_trs_record_v1(i,z,expected_candidate_sha256=r["candidate_sha256"])
+    target=rec.reference_targets()
+    assert target["parents"]==tuple(z["parents"].tolist())
+    np.testing.assert_array_equal(target["faces"].numpy(),a["faces"])
+    assert not target["teacher_admission"]
+    review=dict(carrier_layer_ids=np.zeros(len(z["faces"]),np.int64),
+        carrier_component_ids=np.zeros(len(z["faces"]),np.int64),
+        carrier_layer_namespace_sha256="a"*64,sample_face_ids=np.array([0],np.int64),
+        sample_barycentric=np.array([[.25,.25,.5]],np.float32),sample_mask=np.array([True]))
+    payload=prepare_native_trs_encoder_payload_v1(c,rec,**review)
+    assert not payload["teacher_admission"]
+    assert torch.equal(payload["witness"].vertices,target["bind_xyz"].float())
+    assert torch.equal(payload["skin"],target["skin"].float())
+    corrupt={**z,"weights":z["weights"].copy()}
+    corrupt["weights"][0]+=.1
+    with pytest.raises(ValueError,match="ARRAY_PIN"):
+        read_native_trs_record_v1(i,corrupt,expected_candidate_sha256=r["candidate_sha256"])
+    with pytest.raises(ValueError,match="IDENTITY"):
+        read_native_trs_record_v1(i,z,expected_candidate_sha256="0"*64)
+    with pytest.raises(ValueError,match="IDENTITY"):
+        read_native_trs_record_v1(bad["identity"],bad["arrays"],
+                                  expected_candidate_sha256=bad["candidate_sha256"])

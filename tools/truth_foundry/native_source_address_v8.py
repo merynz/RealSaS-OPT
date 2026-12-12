@@ -24,13 +24,15 @@ def _integer_rows(x, n):
     return a.astype(np.int64) - 1
 
 
-def tag_scene(doc, records, n):
+def tag_scene(doc, records, n, *, shared_accessor_rows=False):
     """Append one FLOAT SCALAR attribute per native primitive; source doc unchanged.
 
     Current scope: one source mesh instance per mesh; no compressed primitives.
     Row zero in the transported domain is reserved for missing values.
+    Explicit shared-accessor profile reuses the identical native row interval.
     """
-    require(0 < n <= 2**24, 'FLOAT32_EXACT_CAP')
+    from .native_source_shared_rows_v1 import claim_shared_source_rows_v1
+    require(0 < n <= 2**24 and type(shared_accessor_rows) is bool, 'FLOAT32_EXACT_CAP')
     out = deepcopy(doc)
     for k in ('buffers', 'bufferViews', 'accessors'):
         require(isinstance(out.get(k), list), 'GLTF_DOMAIN')
@@ -43,24 +45,33 @@ def tag_scene(doc, records, n):
     actual = [(p['node'], p['mesh'], p['primitive']) for p in records]
     require(len(set(actual)) == len(actual) and set(actual) == expected, 'PRIMITIVE_DOMAIN_HOLD')
     seen = np.zeros(n, dtype=bool); blob = bytearray(); bi = len(out['buffers'])
+    domains={}; row_accessors={}; cursor=0
     for p in records:
         start, count = p['vertex_start'], p['vertex_count']
         require(type(start) is int and type(count) is int and 0 <= start < start+count <= n, 'PRIMITIVE_ROW_RANGE')
-        require(not seen[start:start+count].any(), 'PRIMITIVE_ROW_OVERLAP')
-        seen[start:start+count] = True
         prim = meshes[p['mesh']]['primitives'][p['primitive']]; attrs = prim['attributes']
         require(ATTR not in attrs and attrs == p['attributes'], 'PRIMITIVE_ATTRIBUTE_DRIFT')
         require(prim.get('mode', 4) == 4 and not prim.get('extensions'), 'PRIMITIVE_UNSUPPORTED')
         require(out['accessors'][attrs['POSITION']]['count'] == count, 'POSITION_COUNT_DRIFT')
+        if shared_accessor_rows:
+            node=nodes[p['node']]
+            require(p.get('skin')==node.get('skin'), 'PRIMITIVE_SKIN_DRIFT')
+            resolved, fresh=claim_shared_source_rows_v1(domains,node=p['node'],mesh=p['mesh'],skin=node.get('skin'),primitive=prim,count=count,next_row=cursor)
+            require(start==resolved, 'SHARED_ROW_ADDRESS_DRIFT')
+            if not fresh:
+                attrs[ATTR]=row_accessors[start]
+                continue
+            cursor+=count
+        require(not seen[start:start+count].any(), 'PRIMITIVE_ROW_OVERLAP')
+        seen[start:start+count] = True
         payload = np.arange(start+1, start+count+1, dtype=np.float32).astype('<f4').tobytes()
         vi = len(out['bufferViews']); ai = len(out['accessors'])
         out['bufferViews'].append(dict(buffer=bi, byteOffset=len(blob), byteLength=len(payload), target=34962))
         out['accessors'].append(dict(bufferView=vi, componentType=5126, count=count, type='SCALAR', min=[start+1], max=[start+count]))
-        attrs[ATTR] = ai; blob.extend(payload)
+        attrs[ATTR] = ai; blob.extend(payload); row_accessors[start]=ai
     require(seen.all(), 'ROW_COVERAGE')
     out['buffers'].append(dict(uri=URI, byteLength=len(blob)))
     return out, bytes(blob)
-
 
 def audit_rows(row_values, triangles, xyz, source_faces, expected_xyz, *, tolerance=2e-5):
     """Validate actual transported IDs. Reorder only by explicit ID, never XYZ.

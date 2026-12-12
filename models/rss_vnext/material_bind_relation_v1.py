@@ -21,31 +21,144 @@ class MaterialBindRelationV1:
     joint_basis: Tensor
 
 
+@dataclass(frozen=True)
+class NativeMaterialBindRelationV1:
+    """One bind relation in native action order, including static affine chart.
+
+    The 15-vector represents B, not B^-1. Neither its shear nor its scale
+    is an animated control. The origin offset belongs to pose execution.
+    """
+    xyz: Tensor
+    parameters: Tensor
+
+    def inverse_bind(self) -> Tensor:
+        from .native_bind_parameter_v1 import inverse_bind_from_parameters_v1
+        with torch.autocast(device_type=self.parameters.device.type, enabled=False):
+            return inverse_bind_from_parameters_v1(self.parameters)
+
+
 class MaterialBindRelationHeadV1(nn.Module):
     """Learn same-address bind relation; no source tensor enters decode."""
     def __init__(self,width):
         super().__init__()
         self.surface_input=nn.Linear(3,width,bias=False)
-        self.joint_input=nn.Linear(9,width,bias=False)
+        self.joint_input=nn.Linear(30,width,bias=False)
         self.surface=nn.Linear(width,3)
-        self.joint=nn.Linear(width,9)
+        self.joint=nn.Linear(width,15)
         with torch.no_grad():
             self.surface.weight.mul_(.01)
             self.surface.bias.zero_()
             self.joint.weight.mul_(.01)
-            self.joint.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.]))
+            self.joint.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,0.,0.,0.,0.]))
 
     def encode_context(self, reference_xyz, reference_joints, bind_xyz, bind_joints, bind_basis):
         delta=bind_xyz-reference_xyz
         j=torch.cat((bind_joints-reference_joints,bind_basis[:,:,0],bind_basis[:,:,1]),-1)
+        # Rigid is the zero log-scale / zero shear subdomain of the same codec.
+        j=F.pad(j,(0,21))
         return self.surface_input(delta.to(self.surface_input.weight)),self.joint_input(j.to(self.joint_input.weight))
 
-    def forward(self, out, reference_joints):
-        if reference_joints.shape!=(out.articulation_h.shape[1],3):
+    def encode_native_context(self, reference_xyz, reference_joints, bind_xyz, bind_parameters, *, reference_pose=None):
+        """Encoder-side supervision only, in the exact same material/action order."""
+        if (reference_xyz.ndim!=2 or reference_xyz.shape[-1]!=3 or
+                bind_xyz.shape!=reference_xyz.shape or reference_joints.ndim!=2 or
+                reference_joints.shape[-1]!=3 or bind_parameters.shape!=(len(reference_joints),15) or
+                any(t.device!=reference_xyz.device or not t.is_floating_point() or
+                    not bool(torch.isfinite(t).all()) for t in
+                    (reference_xyz,reference_joints,bind_xyz,bind_parameters))):
+            raise ValueError("MATERIAL_NATIVE_BIND_CONTEXT_DOMAIN")
+        j=torch.cat((bind_parameters[:,:3]-reference_joints,bind_parameters[:,3:]),-1)
+        # Same articulation encoder, not a second latent or motion owner.
+        # The full native record path must provide the actual local chart.
+        if reference_pose is None:
+            j=F.pad(j,(0,15))  # isolated bind-head diagnostic only
+        else:
+            shapes=dict(translation=(len(j),3),rotation6d=(len(j),6),
+                        logscale=(len(j),3),output_origin_offset=(3,))
+            if (type(reference_pose) is not dict or
+                    set(reference_pose)!=set(shapes)|{"reference_xyz"} or
+                    not torch.equal(reference_pose["reference_xyz"],reference_xyz) or
+                    any(reference_pose[k].shape!=shape or
+                        reference_pose[k].device!=j.device or
+                        not reference_pose[k].is_floating_point() or
+                        not bool(torch.isfinite(reference_pose[k]).all())
+                        for k,shape in shapes.items())):
+                raise ValueError("MATERIAL_NATIVE_REFERENCE_CONTEXT_DOMAIN")
+            j=torch.cat((j,reference_pose["translation"],reference_pose["rotation6d"],
+                reference_pose["logscale"],reference_pose["output_origin_offset"][None].expand(len(j),3)),-1)
+        return (self.surface_input((bind_xyz-reference_xyz).to(self.surface_input.weight)),
+                self.joint_input(j.to(self.joint_input.weight)))
+
+    def _decode(self, out, reference_joints):
+        if (out.articulation_h.ndim!=3 or out.articulation_h.shape[0]!=1 or
+                reference_joints.shape!=(out.articulation_h.shape[1],3)):
             raise ValueError("MATERIAL_BIND_RELATION_JOINT_ADDRESS")
         j=self.joint(out.articulation_h[0]).float()
         b=out.xyz[0].float()+self.surface(out.surface_h[0]).float()
-        return MaterialBindRelationV1(b,reference_joints.float()+j[:,:3],basis6d_v1(j[:,3:]))
+        return b,torch.cat((reference_joints.float()+j[:,:3],j[:,3:]),-1)
+
+    def decode_native(self, out, reference_joints):
+        """Source-free affine prediction from the existing coupled latent.
+
+        Explicit until the native TRS teacher, reference pose and runtime
+        receipts are wired. No fallback from a failed affine realization.
+        """
+        b,p=self._decode(out,reference_joints)
+        return NativeMaterialBindRelationV1(b,p)
+
+    def forward(self, out, reference_joints):
+        """Legacy rigid contract, retained for existing qualified V65 consumers."""
+        b,p=self._decode(out,reference_joints)
+        return MaterialBindRelationV1(b,p[:,:3],basis6d_v1(p[:,3:9]))
+
+
+def native_bind_relation_terms_v1(bind, *, bind_xyz, bind_parameters, area):
+    """Static same-address loss, independent of the animated pose controls.
+
+    Targets are supervision only. The caller must bind the actual native
+    teacher receipt and verify action/vertex order before invoking this loss.
+    Measure rotation in SO(3), not the arbitrary lengths of the 6D vectors.
+    """
+    if not isinstance(bind,NativeMaterialBindRelationV1):
+        raise ValueError("MATERIAL_NATIVE_BIND_LOSS_DOMAIN")
+    p=bind.parameters
+    if (
+            bind_xyz.shape!=bind.xyz.shape or bind_parameters.shape!=p.shape or
+            area.shape!=(len(bind.xyz),) or not len(area) or not len(p) or
+            any(t.device!=p.device or not t.is_floating_point() or not bool(torch.isfinite(t).all())
+                for t in (bind.xyz, p, bind_xyz, bind_parameters, area)) or
+            bool((area<0).any()) or not bool(area.sum()>0)):
+        raise ValueError("MATERIAL_NATIVE_BIND_LOSS_DOMAIN")
+    from .native_bind_parameter_v1 import realize_bind_matrix_v1
+    # Validate both chart domains, without projecting invalid targets to rigid.
+    with torch.autocast(device_type=p.device.type,enabled=False):
+        q=bind_parameters.to(p.dtype)
+        realize_bind_matrix_v1(p)
+        realize_bind_matrix_v1(q)
+        a=area.to(bind.xyz.dtype);a=a/a.sum()
+        return dict(
+            bind_position=(a*(bind.xyz-bind_xyz.to(bind.xyz.dtype)).square().sum(-1)).sum(),
+            bind_joint_position=F.mse_loss(p[:,:3],q[:,:3]),
+            bind_joint_basis=F.mse_loss(basis6d_v1(p[:,3:9]),basis6d_v1(q[:,3:9])),
+            bind_logscale=F.mse_loss(p[:,9:12],q[:,9:12]),
+            bind_shear=F.mse_loss(p[:,12:15],q[:,12:15]))
+
+
+def lift_rigid_bind_head_state_v1(state):
+    """Explicit local-state migration, NOT a stationary checkpoint receipt.
+
+    Preserve every old parameter, initialize affine residuals to zero. The
+    caller must requalify optimizer ownership and all parent-state receipts.
+    Never invoke implicitly while loading a sealed V65 checkpoint.
+    """
+    expected={"surface_input.weight","joint_input.weight","surface.weight","surface.bias","joint.weight","joint.bias"}
+    if set(state)!=expected:
+        raise ValueError("MATERIAL_BIND_MIGRATION_KEYS")
+    w=state["joint.weight"];e=state["joint_input.weight"];b=state["joint.bias"]
+    if w.ndim!=2 or w.shape[0]!=9 or e.shape!=(w.shape[1],9) or b.shape!=(9,):
+        raise ValueError("MATERIAL_BIND_MIGRATION_SHAPE")
+    return {**state,"joint.weight":F.pad(w,(0,0,0,6)),
+            "joint.bias":F.pad(b,(0,6)),"joint_input.weight":F.pad(e,(0,21))}
 
 
 def reference_skin_from_bind_relation_v1(bind, reference_joints, reference_basis):

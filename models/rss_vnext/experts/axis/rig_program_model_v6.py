@@ -105,6 +105,7 @@ class AXISRigProgramConfigV6:
     skin_payload_only: bool = False
     material_joint_readout: bool = False
     allow_deform_forest: bool = False
+    native_local_trs_readout: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -126,6 +127,7 @@ class AXISRigProgramConfigV6:
             **({"skin_payload_only":True} if self.skin_payload_only else {}),
             **({"material_joint_readout":True} if self.material_joint_readout else {}),
             **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
+            **({"native_local_trs_readout":True} if self.native_local_trs_readout else {}),
         }
 
     @classmethod
@@ -366,6 +368,8 @@ class AXISRigProgramModelV6(nn.Module):
         self.cross_norm = nn.LayerNorm(h)
         if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
             or type(config.skin_payload_only) is not bool
+            or type(config.native_local_trs_readout) is not bool
+            or (config.native_local_trs_readout and not config.material_joint_readout)
             or type(config.material_joint_readout) is not bool
             or (config.material_joint_readout and not config.surface_bank_tokens)
             or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
@@ -409,6 +413,69 @@ class AXISRigProgramModelV6(nn.Module):
         self.material_joint_query=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
         self.material_joint_key=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
         self.material_joint_value=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
+        # Native reference local TRS is not the anatomical FRAME event.
+        # Explicit capability until the native teacher and compiler are migrated.
+        self.native_local_trs_head=nn.Linear(h,12) if config.native_local_trs_readout else None
+        self.native_origin_head=nn.Linear(h,3) if config.native_local_trs_readout else None
+        # Separate parent-local control gauge; never reinterpret FRAME tokens.
+        self.native_parent_control_head=nn.Linear(h,6) if config.native_local_trs_readout else None
+        if self.native_local_trs_head is not None:
+            with torch.no_grad():
+                self.native_local_trs_head.weight.mul_(.01)
+                self.native_local_trs_head.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,0.]))
+                self.native_origin_head.weight.mul_(.01)
+                self.native_origin_head.bias.zero_()
+                self.native_parent_control_head.weight.mul_(.01)
+                self.native_parent_control_head.bias.copy_(torch.tensor([1.,0.,0.,0.,1.,0.]))
+
+    def read_native_reference_trs_v1(self, hidden:Tensor, parents:tuple[int,...]):
+        """Read emitted JOINT features in parent-first action order.
+
+        No source matrix, native target pose, source node ID or skin enters.
+        The shared causal AXIS trunk remains the owner. Offset is a single
+        actor-chart quantity, applied after LBS, never a per-joint motion DOF.
+        """
+        if (self.native_local_trs_head is None or self.native_origin_head is None
+                or hidden.ndim!=2 or hidden.shape!=(len(parents),self.config.hidden_dim)
+                or not len(parents) or type(parents) is not tuple
+                or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents))
+                or not hidden.is_floating_point() or not bool(torch.isfinite(hidden).all())):
+            raise ValueError("AXIS_NATIVE_REFERENCE_TRS_DOMAIN")
+        y=self.native_local_trs_head(hidden).float()
+        offset=self.native_origin_head(hidden.mean(0)).float()
+        return dict(translation=y[:,:3],rotation6d=y[:,3:9],logscale=y[:,9:12],
+                    output_origin_offset=offset)
+
+    def read_native_reference_sequence_v1(self, sequence, control, parents):
+        """Teacher-forced causal readout; the JOINT payload is not consumed."""
+        pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        h=control["hidden"]
+        if (sequence.kind_ids.shape[0]!=1 or h.shape[:2]!=sequence.kind_ids.shape
+                or len(pos)!=len(parents) or bool((pos==0).any())
+                or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
+            raise ValueError("AXIS_NATIVE_REFERENCE_TRS_ADDRESS")
+        return self.read_native_reference_trs_v1(h[0,pos-1],parents)
+
+    def read_native_parent_control_v1(self, hidden:Tensor, parents:tuple[int,...]):
+        """Typed parent-local frame prediction, not a DOF/availability decision."""
+        if (self.native_parent_control_head is None or type(parents) is not tuple
+                or not parents or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents))
+                or hidden.shape!=(len(parents),self.config.hidden_dim)
+                or not hidden.is_floating_point() or not bool(torch.isfinite(hidden).all())):
+            raise ValueError("AXIS_NATIVE_PARENT_CONTROL_DOMAIN")
+        return self.native_parent_control_head(hidden).float()
+
+    def read_native_parent_control_sequence_v1(self, sequence, control, parents):
+        """Same causal pre-JOINT address used by native local TRS."""
+        pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        h=control["hidden"]
+        if (sequence.kind_ids.shape[0]!=1 or h.shape[:2]!=sequence.kind_ids.shape
+                or len(pos)!=len(parents) or bool((pos==0).any())
+                or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
+            raise ValueError("AXIS_NATIVE_PARENT_CONTROL_ADDRESS")
+        return self.read_native_parent_control_v1(h[0,pos-1],parents)
 
     def read_material_joint_v1(self,query:Tensor,rows:Tensor,available:Tensor,*,selected:Tensor|None=None,
                                reject_ties:bool=False):
@@ -1118,7 +1185,9 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     student_coordinate_prefix_mix: float = 0.,
     skin_codes_qualified: bool = True,
     material_joint_order: tuple[int,...]|None=None,
-) -> tuple[Tensor, dict[str, Tensor]]:
+    frame_supervision_mask: Tensor | None = None,
+    return_conditioning_logits: bool = False,
+) -> tuple[Tensor, dict[str, Tensor]] | tuple[Tensor, dict[str, Tensor], dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
     The training launcher, NOT this function, must independently qualify source
@@ -1127,6 +1196,12 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    # The caller can consume the exact forward used by this objective.
+    # The mixed-prefix objective has two distinct forwards, so there is
+    # no single conditioning output with that authority.
+    if (type(return_conditioning_logits) is not bool or
+            (return_conditioning_logits and student_coordinate_prefix_mix != 0.)):
+        raise ValueError("AXIS_V6_RETURN_CONDITIONING_LOGITS_POLICY")
     if type(skin_codes_qualified) is not bool:
         raise ValueError("AXIS_V6_SKIN_CODE_TEACHER_POLICY")
     if not skin_codes_qualified and bool((teacher.skin_code_ids[
@@ -1188,6 +1263,18 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             )
     if type(frame_dof_qualified) is not bool:
         raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_PROVENANCE_INVALID")
+    # FRAME event coverage is structural; its numeric axes and legal DOF
+    # are independent authorities. An explicit unknown frame must not enter
+    # conditioning as an invented proper rotation.
+    if frame_supervision_mask is not None:
+        is_frame=teacher.kind_ids==int(RigTokenKindV6.FRAME)
+        if (not isinstance(frame_supervision_mask,Tensor)
+                or frame_supervision_mask.dtype!=torch.bool
+                or frame_supervision_mask.shape!=teacher.kind_ids.shape
+                or frame_supervision_mask.device!=teacher.kind_ids.device
+                or bool((frame_supervision_mask & ~is_frame).any())
+                or bool((teacher.frame_6d[~frame_supervision_mask]!=0).any())):
+            raise ValueError("AXIS_V6_UNKNOWN_FRAME_SUPERVISION_DOMAIN")
     known_kind_mask=qualified_axis_v6_kind_mask_v1(
         teacher,
         control_consequences_qualified=control_intervention_qualified,
@@ -1454,20 +1541,22 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
         if skin_codes_qualified:
             supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
-        frame_mask = positions(RigTokenKindV6.FRAME)
+        frame_events = positions(RigTokenKindV6.FRAME)
+        frame_mask = (frame_events if frame_supervision_mask is None else
+                      frame_events & frame_supervision_mask[:,1:])
         if bool(frame_mask.any()):
             truth_frame = teacher.frame_6d[:, 1:][frame_mask]
-            truth_dof = teacher.dof_masks[:, 1:][frame_mask]
-            if (
-                not bool(torch.isfinite(truth_frame).all())
-                or not bool(torch.isfinite(truth_dof).all())
-                or bool(((truth_dof != 0) & (truth_dof != 1)).any())
-            ):
+            if not bool(torch.isfinite(truth_frame).all()):
                 raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
             losses["frame"] = F.smooth_l1_loss(logits_by_target["frame_6d"][frame_mask], truth_frame)
+        if bool(frame_events.any()):
+            truth_dof = teacher.dof_masks[:, 1:][frame_events]
+            if (not bool(torch.isfinite(truth_dof).all())
+                    or bool(((truth_dof != 0) & (truth_dof != 1)).any())):
+                raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
             if frame_dof_qualified:
                 losses["dof"] = F.binary_cross_entropy_with_logits(
-                    logits_by_target["dof_logits"][frame_mask], truth_dof,
+                    logits_by_target["dof_logits"][frame_events], truth_dof,
                 )
         param_mask = positions(RigTokenKindV6.CONSTRAINT)
         if bool(param_mask.any()):
@@ -1484,6 +1573,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
 
     clean_total, clean_parts = loss_from_logits(logits)
     if student_coordinate_prefix_mix == 0.:
+        if return_conditioning_logits:
+            return clean_total, clean_parts, logits
         return clean_total, clean_parts
 
     # Replace only coordinate payloads on already addressed JOINT events.

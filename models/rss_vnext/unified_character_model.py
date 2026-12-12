@@ -1124,6 +1124,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
         *, generated_rgba: Tensor, generated_cameras: Tensor,
         generation_checkpoint_sha256: str, source_binding_sha256: str,
         generated_normals: Tensor,
+        conditioning_camera_policy: str = "LEGACY_VIRTUAL_POSITIVE_DET_13D_V1",
     ) -> RSSvNextSceneState:
         """Canonicalized six-view construction, not six original observations.
 
@@ -1158,6 +1159,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
             # or original 3D source-ray authority is inferred here.
             original_source_tokens=early.conditioned_image_tokens,
             original_source_xy=source_xy,
+            conditioning_camera_policy=conditioning_camera_policy,
         )
         return self._assemble_scene_from_planes(
             rgba=observed_rgba, camera_features=original_camera_features,

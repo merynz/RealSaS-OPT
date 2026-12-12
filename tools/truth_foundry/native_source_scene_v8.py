@@ -260,7 +260,8 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
         actor_key,family_key,split,rights_review_sha256,scene_index,max_bytes=512*1024**2,
         max_vertices=262144,max_faces=524288,bind_world_review=None,
         actor_scope_review=None,allow_zero_default_morphs=False,normalize_reference_gauge=False,
-        rigid_palette_review=None):
+        rigid_palette_review=None,dynamic_rigid_node_candidate=False,material_workflow_candidate=False,
+        preserve_shared_accessor_rows=False):
     """Produce exact raw bind/scene/CSR/corner candidates from source bytes.
 
     glTF RH Y-up metres; raw mesh-local coordinates are the common skin input
@@ -277,7 +278,21 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
           and type(max_vertices) is int and 3<=max_vertices<=262144
           and type(max_faces) is int and 1<=max_faces<=524288,"IDENTITY_OR_BUDGET")
     with pinned_native_gltf_snapshot_v8(source,source_sha256=source_sha256,dependencies=dependencies,max_bytes=max_bytes) as (p,d):
-        _need(not d.get("extensionsRequired"),"REQUIRED_EXTENSION_HOLD")
+        _need(type(material_workflow_candidate) is bool,"MATERIAL_WORKFLOW_PROFILE_DOMAIN")
+        _need(type(preserve_shared_accessor_rows) is bool,"SHARED_ACCESSOR_PROFILE_DOMAIN")
+        if preserve_shared_accessor_rows:
+            _need(bind_world_review is None and actor_scope_review is None
+                  and not normalize_reference_gauge and rigid_palette_review is None
+                  and not dynamic_rigid_node_candidate and not material_workflow_candidate,
+                  "SHARED_ACCESSOR_PROFILE_COMBINATION_HOLD")
+            from .native_source_shared_rows_v1 import claim_shared_source_rows_v1
+        material_review=None
+        if d.get("extensionsRequired") and material_workflow_candidate:
+            _need(not normalize_reference_gauge,"MATERIAL_WORKFLOW_CANDIDATE_ONLY")
+            from .native_material_workflow_candidate_v1 import validate_required_material_candidate_v1
+            material_review=validate_required_material_candidate_v1(d)
+        else:
+            _need(not d.get("extensionsRequired"),"REQUIRED_EXTENSION_HOLD")
         _need(type(scene_index) is int and 0<=scene_index<len(d.get("scenes",())),"SCENE_INDEX")
         g=SourceGLTF(p);nodes=d["nodes"];n=len(nodes)
         _need(0<n<=16384 and all(type(c) is int and 0<=c<n for c in g.parents),"SCENE_NODE_DOMAIN")
@@ -292,20 +307,36 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
             active.add(i);queue.extend(nodes[i].get("children",()))
         mesh_nodes=[i for i in sorted(active) if "mesh" in nodes[i]]
         _need(mesh_nodes,"UNSKINNED_OR_EMPTY_GEOMETRY_HOLD")
+        if preserve_shared_accessor_rows:
+            _need(all("skin" in nodes[i] for i in mesh_nodes),"SHARED_ACCESSOR_RIGID_NODE_HOLD")
         _need(type(allow_zero_default_morphs) is bool and type(normalize_reference_gauge) is bool,"SOURCE_PROFILE_DOMAIN")
         _need(rigid_palette_review is None or normalize_reference_gauge,"PALETTE_REVIEW_REQUIRES_GAUGE")
+        _need(type(dynamic_rigid_node_candidate) is bool and not (dynamic_rigid_node_candidate and normalize_reference_gauge),"DYNAMIC_RIGID_NODE_CANDIDATE_ONLY")
         mesh_nodes,scope_record=_review_actor_mesh_scope_v8(d,mesh_nodes,parents,actor_scope_review)
         palette,ib,source_skins,gauges=_join_native_palettes_v8(g,d,nodes,mesh_nodes,active,
             bind_world_review=bind_world_review)
+        dynamic_plan=None
+        if dynamic_rigid_node_candidate:
+            from .native_rigid_node_chart_v1 import plan_native_rigid_node_charts_v1
+            rigid_nodes=[i for i in mesh_nodes if "skin" not in nodes[i]]
+            _need(bool(rigid_nodes),"DYNAMIC_RIGID_NODE_EMPTY")
+            dynamic_plan=plan_native_rigid_node_charts_v1(palette,ib,parents,local,rigid_nodes)
+            _need(not any(nodes[k].get("extensions") for rec in dynamic_plan["records"].values()
+                          for k in rec["path"]),"RIGID_NODE_EXTENSION_HOLD")
+            palette=dynamic_plan["palette"].tolist();ib=dynamic_plan["inverse_bind"]
         j=len(palette);lookup={node:i for i,node in enumerate(palette)}
         expanded=bind_world_review is not None or len(source_skins)>1 or any("skin" not in nodes[i] for i in mesh_nodes)
         vs=[];raw_vs=[];primitive_gauges=[];fs=[];uvs=[];uv_known=[];mat=[];owner=[];rows=[];cols=[];values=[];records=[]
-        nv=nf=0
+        nv=nf=0; shared_domains={}
         for i in mesh_nodes:
             node=nodes[i];mesh=d["meshes"][node["mesh"]];skin_id=node.get("skin")
             rigid_host=None;rigid_path=None
             if skin_id is None:
-                rigid_host,c,rigid_path=_rigid_input_gauge_v8(d,i,parents,local,palette,ib)
+                if dynamic_plan is None:
+                    rigid_host,c,rigid_path=_rigid_input_gauge_v8(d,i,parents,local,palette,ib)
+                else:
+                    rec=dynamic_plan["records"][i]
+                    rigid_host,c,rigid_path=rec["palette_column"],rec["chart"],rec["path"]
             else:
                 sp,_=source_skins[skin_id];c=gauges[skin_id]
                 remap=np.asarray([lookup[k] for k in sp],np.int64)
@@ -316,27 +347,33 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 _need(prim.get("mode",4)==4 and not prim.get("extensions"),"PRIMITIVE_OR_MORPH_HOLD")
                 x=_checked_accessor(g,attrs["POSITION"],max_vertices)
                 morph_record=_zero_default_morph_record_v8(g,node,mesh,prim,x,max_vertices,allow_zero_default_morphs)
-                _need(x.dtype==np.float32 and x.shape[1]==3 and nv+len(x)<=max_vertices,"POSITION_DOMAIN")
+                vertex_start,allocate=nv,True
+                if preserve_shared_accessor_rows:
+                    vertex_start,allocate=claim_shared_source_rows_v1(shared_domains,
+                        node=i,mesh=node["mesh"],skin=skin_id,primitive=prim,count=len(x),next_row=nv)
+                _need(x.dtype==np.float32 and x.shape[1]==3 and
+                      nv+(len(x) if allocate else 0)<=max_vertices,"POSITION_DOMAIN")
                 f=(_checked_accessor(g,prim["indices"],max_faces*3).reshape(-1) if "indices" in prim
                    else np.arange(len(x),dtype=np.int64))
                 _need(f.dtype.kind in "iu" and len(f)%3==0 and len(f)>0 and np.all(f<len(x))
                     and np.all(f>=0) and nf+len(f)//3<=max_faces,"FACE_DOMAIN")
                 f=f.astype(np.int64).reshape(-1,3)
                 _need(np.all(f[:,0]!=f[:,1]) and np.all(f[:,0]!=f[:,2]) and np.all(f[:,1]!=f[:,2]),"FACE_DEGENERATE")
-                sets=sorted(int(k.split("_")[1]) for k in attrs if k.startswith("JOINTS_"))
-                if rigid_host is not None:
-                    _need(not sets and not any(k.startswith("WEIGHTS_") for k in attrs),"RIGID_SKIN_ATTRIBUTE_AMBIGUITY")
-                    rows.append(np.arange(nv,nv+len(x)));cols.append(np.full(len(x),rigid_host,np.int64))
-                    values.append(np.ones(len(x),np.float64))
-                else:
-                    _need(sets and sets==list(range(len(sets))) and len(sets)<=8
-                        and {"WEIGHTS_"+str(k) for k in sets}=={k for k in attrs if k.startswith("WEIGHTS_")},"SKIN_SETS")
-                    for k in sets:
-                        ix=_checked_accessor(g,attrs["JOINTS_"+str(k)],max_vertices)
-                        w=_checked_accessor(g,attrs["WEIGHTS_"+str(k)],max_vertices)
-                        _need(ix.shape==w.shape==(len(x),4) and ix.dtype.kind in "iu" and np.all(ix<len(remap))
-                            and np.all(ix>=0) and w.dtype.kind=="f" and np.all(w>=0),"WEIGHT_DOMAIN")
-                        a,b=np.where(w>0);rows.append(a+nv);cols.append(remap[ix[a,b]]);values.append(w[a,b].astype(np.float64))
+                if allocate:
+                    sets=sorted(int(k.split("_")[1]) for k in attrs if k.startswith("JOINTS_"))
+                    if rigid_host is not None:
+                        _need(not sets and not any(k.startswith("WEIGHTS_") for k in attrs),"RIGID_SKIN_ATTRIBUTE_AMBIGUITY")
+                        rows.append(np.arange(nv,nv+len(x)));cols.append(np.full(len(x),rigid_host,np.int64))
+                        values.append(np.ones(len(x),np.float64))
+                    else:
+                        _need(sets and sets==list(range(len(sets))) and len(sets)<=8
+                            and {"WEIGHTS_"+str(k) for k in sets}=={k for k in attrs if k.startswith("WEIGHTS_")},"SKIN_SETS")
+                        for k in sets:
+                            ix=_checked_accessor(g,attrs["JOINTS_"+str(k)],max_vertices)
+                            w=_checked_accessor(g,attrs["WEIGHTS_"+str(k)],max_vertices)
+                            _need(ix.shape==w.shape==(len(x),4) and ix.dtype.kind in "iu" and np.all(ix<len(remap))
+                                and np.all(ix>=0) and w.dtype.kind=="f" and np.all(w>=0),"WEIGHT_DOMAIN")
+                            a,b=np.where(w>0);rows.append(a+nv);cols.append(remap[ix[a,b]]);values.append(w[a,b].astype(np.float64))
                 # UV is kept in glTF convention. Blender V-flip and owner-local
                 # material slots need a separately checked render adapter.
                 uv=np.zeros((len(f),3,2),np.float32);valid=np.zeros(len(f),bool)
@@ -346,23 +383,36 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                     uv=q[f].copy();valid[:]=True
                 material=prim.get("material",-1)
                 _need(type(material) is int and -1<=material<len(d.get("materials",())),"MATERIAL_ADDRESS")
-                records.append(dict(node=i,mesh=node["mesh"],primitive=pi,skin=skin_id,vertex_start=nv,
+                records.append(dict(node=i,mesh=node["mesh"],primitive=pi,skin=skin_id,vertex_start=vertex_start,
                     vertex_count=len(x),face_start=nf,face_count=len(f),material=material,attributes=dict(attrs)))
                 if morph_record is not None:records[-1]["morph_base_profile"]=morph_record
                 if expanded:
-                    raw_vs.append(x.copy());primitive_gauges.append(c.copy())
+                    if allocate:raw_vs.append(x.copy())
+                    primitive_gauges.append(c.copy())
                     transformed=x.astype(np.float64)@c[:3,:3].T+c[:3,3]
-                    y=transformed.astype(np.float32)
-                    _need(np.isfinite(y).all() and np.max(abs(y.astype(np.float64)-transformed),initial=0)<=1e-6,
-                          "COMMON_GAUGE_FP32_CAST_HOLD")
+                    if dynamic_plan is None:
+                        y=transformed.astype(np.float32)
+                        _need(np.isfinite(y).all() and np.max(abs(y.astype(np.float64)-transformed),initial=0)<=1e-6,
+                              "COMMON_GAUGE_FP32_CAST_HOLD")
+                    else:
+                        y=transformed
+                        _need(np.isfinite(y).all(),"DYNAMIC_RIGID_NODE_FP64_DOMAIN")
                     records[-1].update(source_to_common_gauge=c.tolist(),
                         rigid_host_node=None if rigid_host is None else palette[rigid_host],
                         rigid_local_path=rigid_path)
+                    if dynamic_plan is not None and rigid_host is not None:
+                        rec=dynamic_plan["records"][i]
+                        records[-1].update(rigid_host_node=rec["source_host"],rigid_action_node=i,
+                            derived_inverse_bind=rec["derived_inverse_bind"])
                 else:y=x
-                vs.append(y);fs.append(f+nv);uvs.append(uv);uv_known.append(valid)
+                if allocate:vs.append(y)
+                fs.append(f+vertex_start);uvs.append(uv);uv_known.append(valid)
                 owner.append(np.full(len(f),len(records)-1,np.int64));mat.append(np.full(len(f),material,np.int64))
-                nv+=len(x);nf+=len(f)
+                if allocate:nv+=len(x)
+                nf+=len(f)
         x=np.concatenate(vs);f=np.concatenate(fs)
+        if preserve_shared_accessor_rows:
+            _need(np.array_equal(np.unique(f),np.arange(nv)),"SHARED_ACCESSOR_UNUSED_VERTEX_HOLD")
         csr=coo_matrix((np.concatenate(values),(np.concatenate(rows),np.concatenate(cols))),shape=(nv,j)).tocsr()
         csr.sum_duplicates();csr.eliminate_zeros();csr.sort_indices()
         support=np.diff(csr.indptr)>0
@@ -387,6 +437,8 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                               else "COMMON_RAW_MESH_LOCAL_LBS"),
             primitive_records=records,materials=d.get("materials",[]),textures=d.get("textures",[]),
             images=d.get("images",[]),arrays={k:array_digest_v1(v) for k,v in arrays.items()})
+        if preserve_shared_accessor_rows:
+            ident["shared_accessor_row_policy"]="EXACT_SAME_NODE_ATTRIBUTE_AND_MORPH_ACCESSORS_V1"
         if scope_record is not None:ident["actor_scope_review"]=scope_record
         if any("morph_base_profile" in r for r in records):
             ident["morph_base_policy"]="ZERO_DEFAULT_BASE_ONLY_V8"
@@ -403,6 +455,17 @@ def read_native_source_scene_v8(source,*,source_sha256,dependencies,manifest_sha
                 node_ids=list(bind_world_review["node_ids"]),
                 bind_world_sha256=array_digest_v1(np.asarray(bind_world_review["bind_world"],dtype=np.float64)),
                 policy="B_J_I_SJ_EQUALS_C_S_ALL_JOINTS")
+        if material_review is not None:
+            ident["material_workflow_candidate"]=material_review
+        if dynamic_plan is not None:
+            ident["skin_input_gauge"]="NATIVE_OBJECT_ACTION_CHART_DIAGNOSTIC_V1"
+            ident["dynamic_rigid_node_chart_candidate"]=dict(
+                policy="EXACT_SOURCE_NODE_ACTION_FP64_DIAGNOSTIC_ONLY",
+                records=[dict(node=int(k),source_host=v["source_host"],path=v["path"],
+                    palette_column=v["palette_column"],chart=v["chart"].tolist(),
+                    derived_inverse_bind=v["derived_inverse_bind"],anatomical_bind_qualified=False)
+                    for k,v in sorted(dynamic_plan["records"].items())],
+                source_graph_preserved=True,teacher_admission=False)
         result=dict(identity=ident,candidate_sha256=digest_json(ident),arrays=arrays,
             source_rights_qualified=False,family_split_approved=False,default_pose_independently_replayed=False,
             teacher_admission=False,unsupported_vertices=int((~support).sum()))
@@ -460,6 +523,9 @@ def _prepare_native_source_payload_v8(candidate,*,axis_nodes,
     _need(ident["schema"]==SCHEMA and candidate["candidate_sha256"]==digest_json(ident)
         and ident["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate["teacher_admission"] is False,"CANDIDATE_DRIFT")
+    _need("dynamic_rigid_node_chart_candidate" not in ident,"DYNAMIC_RIGID_NODE_TEACHER_HOLD")
+    _need("shared_accessor_row_policy" not in ident,"SHARED_ACCESSOR_TEACHER_ADDRESS_REVIEW_HOLD")
+    _need("material_workflow_candidate" not in ident,"MATERIAL_WORKFLOW_TEACHER_HOLD")
     n=len(a["bind_vertices"]);m=len(a["faces"]);pal=a["palette_node_ids"].tolist();j=len(pal)
     axis_nodes=list(axis_nodes)
     _need(len(axis_nodes)==j and set(axis_nodes)==set(pal)
@@ -653,7 +719,8 @@ def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
 
     This is a diagnostic producer, not the independent world join or F16.
     No caller-supplied node edits; authored/partial pose snapshots have separate policy.
-    GLB, shared meshes and partial actor scopes remain HOLD in this initial route.
+    The explicit shared-accessor profile supports a single embedded GLB BIN.
+    Shared mesh instances and partial actor scopes remain HOLD.
     """
     import json
     from .native_source_address_v8 import tag_scene, sha, URI
@@ -661,14 +728,26 @@ def pinned_native_source_address_snapshot_v8(source, *, candidate, max_bytes):
     _need(i.get("schema")==SCHEMA and candidate.get("candidate_sha256")==digest_json(i)
         and i["arrays"]=={k:array_digest_v1(v) for k,v in a.items()}
         and candidate.get("teacher_admission") is False,"ADDRESS_CANDIDATE_DRIFT")
-    _need(Path(source).suffix.lower()==".gltf","ADDRESS_GLTF_ONLY_HOLD")
+    shared=i.get("shared_accessor_row_policy")=="EXACT_SAME_NODE_ATTRIBUTE_AND_MORPH_ACCESSORS_V1"
+    suffix=Path(source).suffix.lower()
+    _need(suffix==".gltf" or (shared and suffix==".glb"),"ADDRESS_GLTF_ONLY_HOLD")
     n=len(a["bind_vertices"])
     _need(np.array_equal(a["native_vertex_rows"],np.arange(n)),"ADDRESS_ROW_DOMAIN")
     with pinned_native_gltf_snapshot_v8(source,source_sha256=i["source_asset_sha256"],
             dependencies=i["dependencies"],max_bytes=max_bytes) as (src,doc):
         # The original scene and external dependency bytes remain untouched.
+        if suffix==".glb":
+            from .native_source_shared_rows_v1 import externalize_embedded_glb_buffer_v1,EMBEDDED_BUFFER_URI
+            original,chunks=_json_and_chunks(src)
+            _need(original==doc,"ADDRESS_GLB_JSON_DRIFT")
+            doc,embedded=externalize_embedded_glb_buffer_v1(doc,chunks)
+            embedded_path=src.parent/EMBEDDED_BUFFER_URI
+            _need(not embedded_path.exists(),"ADDRESS_SNAPSHOT_COLLISION")
+            used=sum(p.stat().st_size for p in src.parent.rglob("*") if p.is_file())
+            _need(used+len(embedded)<=max_bytes,"ADDRESS_SNAPSHOT_BUDGET_HOLD")
+            embedded_path.write_bytes(embedded)
         doc.pop("animations",None)
-        tagged,blob=tag_scene(doc,i["primitive_records"],n)
+        tagged,blob=tag_scene(doc,i["primitive_records"],n,shared_accessor_rows=shared)
         control_path=src.parent/"busted_address_control_v8.gltf"
         tagged_path=src.parent/"busted_address_tagged_v8.gltf"
         row_path=src.parent/URI

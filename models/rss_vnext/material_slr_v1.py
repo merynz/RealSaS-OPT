@@ -139,6 +139,33 @@ def native_material_slr_role_candidate_loss_v1(head,out,witness,role_ids):
     return {"slr_role":_native_slr_role_risk_v1(head,pred.role_logits,role_ids[known],mass)}
 
 
+def _native_slr_pair_risk_v1(head,pred,instance_ids,pairs):
+    y=instance_ids[pairs[:,0]]==instance_ids[pairs[:,1]]
+    logits=head.relation_logits(pred,pairs)
+    losses=F.binary_cross_entropy_with_logits(logits,y.float(),reduction="none")
+    return torch.stack([losses[y==k].mean() for k in (True,False) if bool((y==k).any())]).mean()
+
+
+def native_material_slr_instance_candidate_loss_v1(head,out,witness,instance_ids,reviewed_pairs):
+    """Candidate pair supervision after independent structural/instance replay.
+
+    Only explicitly reviewed endpoints enter the existing SLR head/risk.
+    No inferred negatives, role labels, physical authority or admission.
+    """
+    f=witness.faces;i=instance_ids;p=reviewed_pairs
+    if (head.role_names!=ROLES_V8 or i.shape!=(len(f),) or p.ndim!=2 or p.shape[-1]!=2
+            or any(t.dtype!=torch.long or t.device!=f.device for t in (i,p))
+            or bool((i<-1).any()) or bool(((p<0)|(p>=len(f))).any())
+            or bool((p[:,0]>=p[:,1]).any()) or len(torch.unique(p,dim=0))!=len(p)
+            or bool((i[p]<0).any())):
+        raise ValueError("MATERIAL_SLR_INSTANCE_CANDIDATE_DOMAIN")
+    if not len(p):
+        return {}
+    used,inverse=torch.unique(p.flatten(),sorted=True,return_inverse=True)
+    pred=head(out,f[used])
+    return {"slr_instance":_native_slr_pair_risk_v1(head,pred,i[used],inverse.reshape(-1,2))}
+
+
 def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,registry,
                                 role_supervision=True):
     if not isinstance(targets,NativeMaterialSLRTargetsV1):
@@ -154,12 +181,8 @@ def native_material_slr_loss_v1(head,pred,witness,targets,*,manifest,source_key,
     if role_supervision and bool(known.any()):
         terms["slr_role"]=_native_slr_role_risk_v1(head,pred.role_logits[known],r[known],mass[known])
     if len(p):
-        y=i[p[:,0]]==i[p[:,1]]
-        logits=head.relation_logits(pred,p)
-        # Balanced positive/negative reviewed channels. A missing channel
-        # supplies no inferred negative; no global actor instance labels.
-        losses=F.binary_cross_entropy_with_logits(logits,y.float(),reduction="none")
-        terms["slr_instance"]=torch.stack([losses[y==k].mean() for k in (True,False) if bool((y==k).any())]).mean()
+        # Same balanced reviewed relation risk as the candidate route.
+        terms["slr_instance"]=_native_slr_pair_risk_v1(head,pred,i,p)
     return terms
 
 

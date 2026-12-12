@@ -459,6 +459,18 @@ class MaterialDomainV1(nn.Module):
             or state.observed_rgba.shape[0]!=1 or not state.observed_rgba.shape[1]
             or proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0])):
             raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        # V8 consumes one uncalibrated original and six generated priors.
+        # The legacy record branch retains its historical multi-view ABI.
+        if self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+            if (state.observed_rgba.shape[:3]!=(1,1,4)
+                    or state.observed_image_tokens.ndim!=4
+                    or state.observed_image_tokens.shape[:2]!=(1,1)
+                    or state.camera_features is not None
+                    or state.generated_view_count!=6
+                    or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
+                    or state.source_view_authority!=("SOURCE_OBSERVED_UNCALIBRATED_0",)
+                    or state.source_camera_authority!="UNKNOWN_NO_ORIGINAL_CAMERA_PROJECTION"):
+                raise ValueError("MATERIAL_RECORD_V8_SINGLE_OBSERVATION_REQUIRED")
         if (type(live_h) is not bool or (live_h and (
                 self.record_codec.policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"
                 or not self.flow.training or not torch.is_grad_enabled()

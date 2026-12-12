@@ -53,7 +53,8 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
         independent_evaluator_sha256,cameras,resolution,membership_review_candidate,
         renderer_sha256,framing_policy,normal_kind="ORIENTED_TRIANGLE",
         actor_scope_review=None,actor_scope_review_sha256=None,source_upright_observation=False,
-        actor_scope_l2_review=None,actor_scope_l2_review_sha256=None):
+        actor_scope_l2_review=None,actor_scope_l2_review_sha256=None,
+        actor_scope_layer_review=None,actor_scope_layer_review_sha256=None):
     """Transport an exact selected source state into the existing F05 plan.
 
     No re-evaluation through the legacy rigid canonical geometry type.
@@ -178,6 +179,7 @@ def build_native_trs_reference_render_geometry_candidate_v1(*,raw_candidate,reco
         native_reference_selection=selection,membership_review_candidate=m,
         observation_identity=obs,framing_policy=framing_policy,
         actor_scope_review=actor_scope_review,actor_scope_review_sha256=actor_scope_review_sha256,
-        actor_scope_l2_review=actor_scope_l2_review,actor_scope_l2_review_sha256=actor_scope_l2_review_sha256)
+        actor_scope_l2_review=actor_scope_l2_review,actor_scope_l2_review_sha256=actor_scope_l2_review_sha256,
+        actor_scope_layer_review=actor_scope_layer_review,actor_scope_layer_review_sha256=actor_scope_layer_review_sha256)
     return dict(plan=plan,arrays=arrays,vertex_color=color,evidence=evidence,
         reference_vertex_normals=None,teacher_admission=False)

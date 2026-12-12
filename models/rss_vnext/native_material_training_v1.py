@@ -71,7 +71,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         appearance_measurement_receipt=None,appearance_measurement_samples=None,
         expected_appearance_evidence_sha256=None,appearance_binding=None,
         expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
-        parent_control_binding_evidence=None):
+        parent_control_binding_evidence=None,attachment_response_binding_evidence=None):
     """Exercise the actual native codec/AXIS/MIRA owners before admission.
 
     Not a new model or a production training entry point. Explicit candidate
@@ -134,6 +134,14 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         parent_control_binding=verify_native_parent_control_target_v1(record,
             structural_sha256=bound["binding_sha256"],role_binding=role_binding,
             **parent_control_binding_evidence)
+    attachment_response_binding=None
+    if attachment_response_binding_evidence is not None:
+        if (bound is None or type(attachment_response_binding_evidence) is not dict
+                or set(attachment_response_binding_evidence)!={"identity","arrays","expected_binding_sha256"}):
+            raise ValueError("MATERIAL_NATIVE_TRS_ATTACHMENT_RESPONSE_BINDING_DOMAIN")
+        from tools.truth_foundry.native_attachment_response_candidate_v1 import verify_native_attachment_response_target_v1
+        attachment_response_binding=verify_native_attachment_response_target_v1(
+            record,structural=bound,**attachment_response_binding_evidence)
     appearance_evidence=None
     appearance_fields=(appearance_measurement_receipt,appearance_measurement_samples,
         expected_appearance_evidence_sha256,appearance_binding,expected_appearance_binding_sha256)
@@ -183,6 +191,9 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if parent_control_binding is not None:
         expected.update(schema="BUSTED.NativeBoundActorTRSParentControlDiagnosticReview.v1",
             parent_control_binding_sha256=parent_control_binding["binding_sha256"])
+    if attachment_response_binding is not None:
+        expected.update(schema="BUSTED.NativeBoundActorTRSAttachmentResponseDiagnosticReview.v1",
+            attachment_response_binding_sha256=attachment_response_binding["binding_sha256"])
     if review!=expected:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_REVIEW_DRIFT")
     # A disjoint state split is explicit, not sampled from the fit states at
@@ -329,6 +340,8 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             parent_control_binding_sha256=parent_control_binding["binding_sha256"],
             parent_control_candidate_count=parent_control_binding["candidate_count"],
             predicted_parent_control_frame_6d=predicted_parent_control)),
+        **({} if attachment_response_binding is None else dict(
+            attachment_response_evidence=attachment_response_binding)),
         **({} if role_binding is None else dict(axis_role_binding_sha256=role_binding["binding_sha256"])),
         **({} if bound is None else dict(structural_binding_sha256=bound["binding_sha256"])),
         **({} if actor_domain is None else dict(actor_domain_sha256=actor_domain["domain_sha256"],

@@ -121,6 +121,7 @@ class NativeProjectedPilotSessionV1:
             for a in (self.plan["selected"] if epoch==0 else sorted(self.plan["selected"],
                 key=lambda x:sha256(f"{self.pin}:{epoch}:{x}".encode()).hexdigest())))
         self.cursor=0
+        self._bound_actors={}
 
     def _check(self):
         t=self.trainer
@@ -132,14 +133,25 @@ class NativeProjectedPilotSessionV1:
             "SESSION_DRIFT")
         t._validate_step(None,None)
 
-    def step(self,*,actor,source_invocation,**evidence):
+    def register_actor(self,*,actor,source_invocation,**evidence):
+        """Reverify once in this process, before any optimizer step.
+        The session owns the private CPU evidence cache; never move that cache
+        in-place or serialize it as a substitute for source receipts."""
         self._check()
+        _need(self.cursor==0 and actor not in self._bound_actors,"REGISTER")
+        bound,audit=verify_native_projected_pilot_actor_v1(self.trainer.model.cfg,manifest=self.manifest,
+            expected_plan_sha256=self.pin,actor=actor,source_invocation=source_invocation,**evidence)
+        self._bound_actors[actor]=(source_invocation,bound)
+        return audit
+
+    def step(self,*,actor):
+        self._check()
+        _need(set(self._bound_actors)==set(self.plan["selected"]),"COHORT_NOT_BOUND")
+        source_invocation,bound=self._bound_actors[actor]
         _need(self.cursor<len(self.schedule) and actor==self.schedule[self.cursor],"SCHEDULE_CURSOR")
         t=self.trainer;seed=self.cursor//len(self.plan["selected"])
         t.optimizer.zero_grad(set_to_none=True)
         try:
-            bound,audit=verify_native_projected_pilot_actor_v1(t.model.cfg,manifest=self.manifest,
-                expected_plan_sha256=self.pin,actor=actor,source_invocation=source_invocation,**evidence)
             with native_execution_v1("compact"):
                 result=_execute_projected_native_trs_bound_v1(t.model,source_invocation,bound,sampling_seed=seed)
                 loss=result["loss"]
@@ -155,7 +167,7 @@ class NativeProjectedPilotSessionV1:
                     axis_parts={k:float(v.detach()) for k,v in result["weighted_axis_parts"].items()},
                     runtime_binding_sha256=bound["binding_sha256"])
                 loss.backward()
-                del loss,result,bound,audit
+                del loss,result
                 grad={n:p.grad for n,p in t.model.named_parameters() if p.requires_grad and p.grad is not None}
                 # At most one scalar witness per core owner, selected from
                 # an actually nonzero gradient, not a version-counter claim.
@@ -186,3 +198,62 @@ class NativeProjectedPilotSessionV1:
             self.failed=True
             t.optimizer.zero_grad(set_to_none=True)
             raise
+
+
+    def checkpoint(self,path):
+        """Full-state atomic checkpoint at completed actor-round boundaries."""
+        import os
+        from pathlib import Path
+        from .native_factory_training_session_v8 import _file_sha,_validate_optimizer
+        self._check()
+        _need(self.cursor>0 and self.cursor%len(self.plan["selected"])==0,"CHECKPOINT_BOUNDARY")
+        t=self.trainer;opt=t.optimizer.state_dict()
+        _validate_optimizer(opt,opt,t.optimizer,self.cursor)
+        state=t.model.state_dict()
+        _need(all(_finite(v) for v in state.values()),"CHECKPOINT_NONFINITE")
+        path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+        tmp=path.with_suffix(path.suffix+".tmp")
+        try:
+            with tmp.open("wb") as f:
+                torch.save(dict(schema="BUSTED.NativeProjectedPilotCheckpoint.v1",plan_sha256=self.pin,
+                    cursor=self.cursor,model=state,optimizer=opt,
+                    optimizer_binding_sha256=t.binding.binding_sha256,torch_version=str(torch.__version__),
+                    cpu_rng=torch.get_rng_state(),cuda_rng=torch.cuda.get_rng_state_all()),f)
+                f.flush();os.fsync(f.fileno())
+            pin=_file_sha(tmp);os.replace(tmp,path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return pin
+
+    def restore(self,path,*,expected_sha256):
+        """Same plan/config ABI only. Rebind real source evidence first."""
+        from .native_factory_training_session_v8 import _file_sha,_validate_optimizer
+        self._check();t=self.trainer
+        _need(self.cursor==0 and not t.optimizer.state and _file_sha(path)==expected_sha256
+            and set(self._bound_actors)==set(self.plan["selected"]),"RESTORE_PIN")
+        q=torch.load(path,map_location="cpu",weights_only=True)
+        c=q["cursor"];state=t.model.state_dict()
+        _need(q["schema"]=="BUSTED.NativeProjectedPilotCheckpoint.v1" and q["plan_sha256"]==self.pin
+            and q["torch_version"]==str(torch.__version__) and q["optimizer_binding_sha256"]==t.binding.binding_sha256
+            and type(c) is int and 0<c<=len(self.schedule) and c%len(self.plan["selected"])==0
+            and set(q["model"])==set(state)
+            and all(v.shape==state[k].shape and v.dtype==state[k].dtype and _finite(v)
+                    for k,v in q["model"].items()),"RESTORE_ABI")
+        _validate_optimizer(q["optimizer"],t.optimizer.state_dict(),t.optimizer,c)
+        for n,p in t.model.named_parameters():
+            if not p.requires_grad:
+                _need(torch.equal(q["model"][n],p.detach().cpu()),"RESTORE_FROZEN_DRIFT")
+        _need(len(q["cuda_rng"])==torch.cuda.device_count(),"RESTORE_CUDA_RNG")
+        torch.Generator(device="cpu").set_state(q["cpu_rng"])
+        for i,v in enumerate(q["cuda_rng"]):
+            torch.Generator(device=f"cuda:{i}").set_state(v)
+        try:
+            t.model.load_state_dict(q["model"],strict=True)
+            t.optimizer.load_state_dict(q["optimizer"])
+            torch.set_rng_state(q["cpu_rng"]);torch.cuda.set_rng_state_all(q["cuda_rng"])
+            t.global_step=c;self.cursor=c
+            self._frozen={n:p._version for n,p in t.model.named_parameters() if not p.requires_grad}
+            self._check()
+        except BaseException:
+            self.failed=True;raise
+        return c

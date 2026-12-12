@@ -620,6 +620,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         loss_weights={k:getattr(weights,k) for k in terms},
         latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
+        native_record_targets=topology,axis_conditioning_logits=control["coord_logits"],
         authority=("NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED" if projected is None else
             "PROJECTED_NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED"),
         **({} if projected is None else dict(projected_binding_sha256=projected["binding_sha256"],

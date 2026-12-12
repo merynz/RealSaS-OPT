@@ -130,3 +130,54 @@ def native_slr_anatomy_boundary_evidence_v1(faces, native_face_ids, role_ids, *,
         anatomy_face_count=int((r==anatomy_role_id).sum()),unknown_face_count=int((r==-1).sum()),
         outside_scope_face_count=len(f)-len(ids),complete_anatomy_qualified=False,
         render_membership_qualified=False,removable_instance_qualified=False,teacher_admission=False,training_admission=False)
+
+
+def refine_native_slr_component_review_v1(faces, vertex_count, carrier_review, role_review, refinement, *, expected_carrier_sha256, expected_role_sha256, expected_refinement_sha256, expected_source_asset_sha256):
+    """Explicit positive-only refinement on whole raw components; no admission.
+
+    Output review candidates must still pass the existing carrier/SLR owners.
+    Historical review receipts are immutable; no automatic attachment rebind.
+    """
+    import copy
+    from .native_carrier_review_v1 import raw_face_components_v1
+    f=np.asarray(faces)
+    _need(digest_json(carrier_review)==expected_carrier_sha256 and digest_json(role_review)==expected_role_sha256
+        and digest_json(refinement)==expected_refinement_sha256 and carrier_review['teacher_admission'] is False
+        and role_review['teacher_admission'] is False and refinement.get('teacher_admission') is False
+        and refinement.get('schema')=='BUSTED.NativeSLRComponentRefinementCandidate.v1'
+        and refinement.get('carrier_review_sha256')==expected_carrier_sha256
+        and refinement.get('role_review_sha256')==expected_role_sha256
+        and role_review['carrier_review_sha256']==expected_carrier_sha256
+        and carrier_review['binder_sha256']==role_review['binder_sha256']==refinement['binder_sha256']
+        and carrier_review['source_candidate_sha256']==role_review['source_candidate_sha256']==refinement['source_candidate_sha256']
+        and carrier_review['ordered_faces_sha256']==digest_json(f.tolist())
+        and tuple(role_review['role_names'])==SLR_ROLES_V8,'REFINEMENT_PIN')
+    comp=raw_face_components_v1(f,vertex_count)
+    _need(array_digest_v1(comp)==refinement['component_sha256'],'REFINEMENT_COMPONENT_PIN')
+    def sha(v):return type(v) is str and len(v)==64 and all(c in '0123456789abcdef' for c in v)
+    _need(sha(refinement['atlas_sha256']) and sha(expected_source_asset_sha256) and refinement['source_asset_sha256']==expected_source_asset_sha256,'REFINEMENT_EVIDENCE_PIN')
+    old=role_review['decisions']; labels=np.empty(len(f),object); source_rows=np.empty(len(f),np.int64);cursor=0
+    for i,row in enumerate(carrier_review['ranges']):
+        _need(row['start']==cursor and cursor<row['end']<=len(f),'REFINEMENT_RANGE')
+        labels[cursor:row['end']]=row['group'];source_rows[cursor:row['end']]=i;cursor=row['end']
+    _need(cursor==len(f),'REFINEMENT_RANGE')
+    known=np.array([g in old for g in labels],bool);selected=np.zeros(len(f),bool);decisions=copy.deepcopy(old);new_rows={}
+    for row in refinement['decisions']:
+        group=row['group'];ids=row['component_ids'];role=row['role'];reason=row['reason'];evidence=row['evidence_sha256']
+        _need(type(group) is str and bool(group.strip()) and group not in labels and group not in decisions
+            and role in SLR_ROLES_V8 and type(reason) is str and bool(reason.strip()) and sha(evidence)
+            and type(ids) is list and bool(ids) and all(type(k) is int and 0<=k<=int(comp.max()) for k in ids)
+            and ids==sorted(set(ids)),'REFINEMENT_DECISION')
+        m=np.isin(comp,ids)
+        _need(m.any() and not (m&(known|selected)).any(),'REFINEMENT_OVERLAP_OR_KNOWN')
+        selected|=m;labels[m]=group;decisions[group]=dict(role=role,reason=reason);new_rows[group]=dict(group=group,evidence_sha256=evidence,reason=reason)
+    _need(selected.any(),'REFINEMENT_EMPTY')
+    ranges=[];start=0
+    for end in range(1,len(f)+1):
+        if end<len(f) and labels[end]==labels[start] and (selected[start] or source_rows[end]==source_rows[start]):continue
+        row=new_rows[labels[start]] if selected[start] else carrier_review['ranges'][source_rows[start]]
+        ranges.append(dict(start=start,end=end,group=row['group'],reason=row['reason'],evidence_sha256=row['evidence_sha256']));start=end
+    carrier={**copy.deepcopy(carrier_review),'atlas_sha256':refinement['atlas_sha256'],'ranges':ranges}
+    role={**copy.deepcopy(role_review),'carrier_review_sha256':digest_json(carrier),'decisions':decisions}
+    return dict(carrier_review=carrier,role_review=role,carrier_review_sha256=digest_json(carrier),role_review_sha256=digest_json(role),
+        refined_face_count=int(selected.sum()),teacher_admission=False,training_admission=False)

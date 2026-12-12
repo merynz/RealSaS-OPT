@@ -394,7 +394,7 @@ def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapte
     return decoded,parents
 
 
-def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents):
+def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents,*,fsq_diagnostic=False):
     """Fit THIS MIRA's hard-valued FSQ on native material addresses.
 
     Source skin enters only the privileged source codec encoder. The
@@ -443,8 +443,28 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
         vertex_xyz=xyz[0],faces=w.faces,joint_xyz=predicted_pivots,joint_parents=parents)[None]
     skin=sparse_skin_support_v1(dense,max_influences=model.cfg.skin_max_influences,
                                straight_through=model.mira.training and torch.is_grad_enabled())
-    return dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
+    result=dict(skin=skin,dense=dense,quantization=quant,token_ids=code_ids,
                 joints=joints,context=context,normals=normal,groups=groups)
+    if fsq_diagnostic:
+        if torch.is_grad_enabled():
+            raise ValueError("NATIVE_FSQ_DIAGNOSTIC_NO_GRAD_REQUIRED")
+        from .mira_sparse_source_fsq_v1 import sparse_source_fsq_latents_v1
+        from .native_fsq_diagnostic_v8 import native_fsq_rate_distortion_v8
+        latent=sparse_source_fsq_latents_v1(mira.codec,indices[None],values[None],
+            features,joints,surface_vertex_mass=mass)
+        continuous=latent.tanh()
+        if model.cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION":
+            cont_logits=mira.spatial_decoder(context,xyz,joints,continuous,valid,
+                vertex_normals=normal,return_weights=False).unnormalized_logits[0]
+        else:
+            cont_logits=mira.codec.decode_code_logits_v1(continuous,features,joints)[0]
+        continuous_dense=mira._skin_group_weights_v1(joint_logits=cont_logits,
+            vertex_features=features[0],joint_features=joints[0],joint_group_ids=groups,
+            vertex_xyz=xyz[0],faces=w.faces,joint_xyz=predicted_pivots,joint_parents=parents)
+        result["fsq_diagnostic"]=native_fsq_rate_distortion_v8(latent=latent,token_ids=code_ids,
+            quantizer=mira.codec.quantizer,continuous_dense=continuous_dense,
+            hard_dense=dense[0],hard_sparse=skin[0],target=gt,mass=mass[0])
+    return result
 
 
 def native_material_skin_loss_v1(dense,skin,target,area,*,max_pairs=1<<20):
@@ -563,7 +583,9 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         max_wedges:int=2_000_000,auxiliary_joint_owner_fields=None,
         canonical=None,canonical_axis=None,slr_targets=None,slr_subset=None,slr_subset_budgets=None,
         indexed_socket_targets=None,control_relation_targets=None,indexed_open_pin_targets=None,
-        joint_function_targets=None,joint_morphology_targets=None):
+        joint_function_targets=None,joint_morphology_targets=None,fsq_diagnostic=False):
+    if type(fsq_diagnostic) is not bool or (fsq_diagnostic and torch.is_grad_enabled()):
+        raise ValueError("NATIVE_FSQ_DIAGNOSTIC_NO_GRAD_REQUIRED")
     from .native_factory_source_use_v8 import require_native_objective_source_v8
     require_native_objective_source_v8(teacher,registry)
     weights.validate()
@@ -733,7 +755,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         sequence,model.axis.config,control["coord_logits"],canonical_adapter=adapter)
     if predicted_parents!=parents:
         raise ValueError("MATERIAL_NATIVE_PIVOT_PARENT_DRIFT")
-    fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents)
+    fsq=_native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents,
+        fsq_diagnostic=fsq_diagnostic)
     skin,dense=fsq["skin"],fsq["dense"]
     terms["quantization"]=fsq["quantization"]
     gt=teacher.native_skin.detach().float()
@@ -814,6 +837,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     if not bool(torch.isfinite(total)):
         raise ValueError("MATERIAL_NATIVE_LOSS_NONFINITE")
     return dict(loss=total,terms=terms,latent=z,decoded=out,skin=skin,source_fsq_ids=fsq["token_ids"],
+                fsq_diagnostic=fsq.get("fsq_diagnostic"),
                 predicted_pivots=predicted_pivots,bind_relation=bind_relation,slr_prediction=slr_prediction,
                 authored_pose_count=authored_pose_count,
                 authored_pose_samples=authored_pose_samples,

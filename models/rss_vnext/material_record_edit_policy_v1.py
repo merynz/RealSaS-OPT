@@ -92,6 +92,31 @@ class MaterialEditPolicyV1(nn.Module):
         from .material_observation_context_v8 import ObservationReadBlockV8
         self.action_context=nn.ModuleList(ObservationReadBlockV8(width,heads) for _ in range(context_layers))
         self.delta_context=nn.ModuleList(ObservationReadBlockV8(width,heads) for _ in range(context_layers))
+        # Preserve distribution information on live indexed regions. Legacy
+        # zero-context checkpoints retain their original parameter ABI.
+        self.region_shape=nn.Linear(2*width,width,bias=False) if context_layers else None
+
+    def summarize_region(self, rows):
+        """Permutation-invariant local mean plus centered spread and range.
+
+        Rows are existing live material addresses, not matched source points.
+        Accept [K,W] or [B,K,W]. Never silently reduce an empty region.
+        """
+        if rows.ndim not in (2,3) or rows.shape[-1]!=self.width or rows.shape[-2]<1:
+            raise ValueError('MATERIAL_EDIT_REGION_DOMAIN')
+        mean=rows.mean(-2)
+        if self.region_shape is None:return mean
+        centered=rows-mean.unsqueeze(-2)
+        spread=(centered.float().square().mean(-2)+1e-12).sqrt().to(rows)
+        extent=rows.amax(-2)-rows.amin(-2)
+        return mean+self.region_shape(torch.cat((spread,extent),-1))
+
+    def score_queries(self, q, memory):
+        """One actual observation-context owner for ranking, rollout and alternatives."""
+        from .material_component_bank_v1 import axis_full_bank_attention_v1
+        q=q+axis_full_bank_attention_v1(self.read,q,memory)
+        for block in self.action_context:q=block(q,memory)
+        return self.score(q)[...,0]
 
     def _check(self, choices, features, memory, max_choices, max_delta):
         if (type(max_choices) is not int or max_choices < 2 or type(choices) is not tuple
@@ -128,7 +153,7 @@ class MaterialEditPolicyV1(nn.Module):
                 or faces.device!=features.device or bool(((faces<0)|(faces>=len(features))).any())):
             raise ValueError('MATERIAL_EDIT_POLICY_FACE_DOMAIN')
         surfaces=[]; queries=[]
-        global_h=features.mean(0)
+        global_h=self.summarize_region(features)
         for c in choices:
             # Same base actor, latent and observation for every alternative.
             # The realizer must execute the existing material edit owner.
@@ -140,23 +165,19 @@ class MaterialEditPolicyV1(nn.Module):
                     raise ValueError('MATERIAL_EDIT_POLICY_KEEP_DRIFT')
                 h=global_h
             elif c.kind=='DELETE':
-                h=features[faces[list(c.plan.delete_faces)]].reshape(-1,self.width).mean(0)
+                h=self.summarize_region(features[faces[list(c.plan.delete_faces)]].reshape(-1,self.width))
             elif c.kind=='SPLIT':
-                h=s.bank.features[s.vertex_lineage[:,0]==1].mean(0)
+                h=self.summarize_region(s.bank.features[s.vertex_lineage[:,0]==1])
             elif c.kind=='ADD':
-                h=s.bank.features[s.retained_faces[s.face_lineage[:,0]==1]].reshape(-1,self.width).mean(0)
+                h=self.summarize_region(s.bank.features[s.retained_faces[s.face_lineage[:,0]==1]].reshape(-1,self.width))
             else:
-                h=s.bank.features[list(c.edit_vertices)].mean(0)
+                h=self.summarize_region(s.bank.features[list(c.edit_vertices)])
             stats=features.new_tensor([math.log1p(abs(len(s.bank.xyz)-len(features))),
                 math.log1p(abs(len(s.retained_faces)-len(faces))),math.log1p(len(c.edit_vertices))])
             q=self.query(torch.cat((h,global_h,stats)))+self.kind.weight[KINDS.index(c.kind)]
             surfaces.append(s);queries.append(q)
         q=torch.stack(queries)[None]
-        from .material_component_bank_v1 import axis_full_bank_attention_v1
-        q=q+axis_full_bank_attention_v1(self.read,q,memory)
-        for block in self.action_context:
-            q=block(q,memory)
-        logits=self.score(q)[0,:,0]
+        logits=self.score_queries(q,memory)[0]
         if not bool(torch.isfinite(logits).all()): raise ValueError('MATERIAL_EDIT_POLICY_NONFINITE')
         return logits,tuple(surfaces)
 

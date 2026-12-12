@@ -1186,7 +1186,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     skin_codes_qualified: bool = True,
     material_joint_order: tuple[int,...]|None=None,
     frame_supervision_mask: Tensor | None = None,
-) -> tuple[Tensor, dict[str, Tensor]]:
+    return_conditioning_logits: bool = False,
+) -> tuple[Tensor, dict[str, Tensor]] | tuple[Tensor, dict[str, Tensor], dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
     The training launcher, NOT this function, must independently qualify source
@@ -1195,6 +1196,12 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    # The caller can consume the exact forward used by this objective.
+    # The mixed-prefix objective has two distinct forwards, so there is
+    # no single conditioning output with that authority.
+    if (type(return_conditioning_logits) is not bool or
+            (return_conditioning_logits and student_coordinate_prefix_mix != 0.)):
+        raise ValueError("AXIS_V6_RETURN_CONDITIONING_LOGITS_POLICY")
     if type(skin_codes_qualified) is not bool:
         raise ValueError("AXIS_V6_SKIN_CODE_TEACHER_POLICY")
     if not skin_codes_qualified and bool((teacher.skin_code_ids[
@@ -1566,6 +1573,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
 
     clean_total, clean_parts = loss_from_logits(logits)
     if student_coordinate_prefix_mix == 0.:
+        if return_conditioning_logits:
+            return clean_total, clean_parts, logits
         return clean_total, clean_parts
 
     # Replace only coordinate payloads on already addressed JOINT events.

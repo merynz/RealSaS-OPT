@@ -287,7 +287,11 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             torch.as_tensor(instance_binding["reviewed_pairs"],device=w.faces.device)))
     memory=_memory(model,out,w.faces)
     material_order=tuple(range(j))
-    terms["axis"],_=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,
+    # With zero dropout, share the exact causal forward between the
+    # AXIS objective and downstream native mechanics/FSQ. Preserve the
+    # historical separate stochastic passes for nonzero-dropout configs.
+    share_axis_forward = model.axis.config.dropout == 0.
+    axis_result=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,
         material_joint_order=material_order,tokens_per_joint=model.cfg.skin_tokens_per_joint,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
         control_intervention_qualified=False,structural_chains_qualified=False,
@@ -295,8 +299,12 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         source_body_roles_qualified=role_binding is not None and bool((roles>=0).any()),
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if role_binding is not None else 0,
         source_body_role_positive_only=role_binding is not None and bool((roles>=0).any()),
-        skin_codes_qualified=False,frame_supervision_mask=frame_supervision)
-    control=model.axis(memory,sequence,material_joint_order=material_order)
+        skin_codes_qualified=False,frame_supervision_mask=frame_supervision,
+        return_conditioning_logits=share_axis_forward)
+    terms["axis"]=axis_result[0]
+    control=(axis_result[2] if share_axis_forward else
+        model.axis(memory,sequence,material_joint_order=material_order))
+    del axis_result
     predicted_parent_control=None
     if parent_control_binding is not None and parent_control_binding["candidate_count"]:
         from tools.truth_foundry.native_axis_parent_control_binding_v1 import native_parent_control_candidate_loss_v1

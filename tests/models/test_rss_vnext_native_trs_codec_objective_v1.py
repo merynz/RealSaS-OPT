@@ -160,7 +160,13 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
     configure_material_stage_v1(net,NATIVE_STAGE)
     kwargs=dict(record=rec,payload=payload,sequence=seq,adapter=adapter,review=review,
         fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32,**bound_args)
-    r=native_material_trs_diagnostic_objective_v1(net,**kwargs)
+    calls=[]
+    hook=net.axis.register_forward_hook(lambda *args: calls.append(1))
+    try:
+        r=native_material_trs_diagnostic_objective_v1(net,**kwargs)
+    finally:
+        hook.remove()
+    assert net.axis.config.dropout==0. and len(calls)==1
     assert r["authored_state_ids"]==("fit",) and not r["teacher_admission"]
     assert {"position","axis","skin","quantization","bind_shear","reference_cycle",
         "reference_local_logscale","authored_pose"}<=set(r["terms"])

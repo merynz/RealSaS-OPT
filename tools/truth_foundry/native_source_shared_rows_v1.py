@@ -29,3 +29,33 @@ def claim_shared_source_rows_v1(registry, *, node, mesh, skin, primitive, count,
         return start, False
     registry[key] = (signature, next_row, count)
     return next_row, True
+
+
+EMBEDDED_BUFFER_URI = 'busted_embedded_buffer_v1.bin'
+
+
+def externalize_embedded_glb_buffer_v1(doc, chunks):
+    """Diagnostic GLB -> glTF dependency, without changing any accessor address.
+
+    Only the single standard embedded BIN is accepted. All source JSON fields
+    except the buffer URI are identical; legal zero padding is not data.
+    """
+    from copy import deepcopy
+    buffers = doc.get('buffers')
+    if (type(buffers) is not list or len(buffers) != 1 or type(buffers[0]) is not dict
+            or buffers[0].get('uri') is not None or type(chunks) is not list
+            or len(chunks) != 1 or chunks[0][0] != 0x004e4942 or type(chunks[0][1]) is not bytes):
+        raise ValueError('NATIVE_SHARED_GLB_BUFFER_DOMAIN')
+    n = buffers[0].get('byteLength'); blob = chunks[0][1]
+    if (type(n) is not int or n <= 0 or len(blob) % 4 or not 0 <= len(blob)-n <= 3
+            or any(blob[n:])):
+        raise ValueError('NATIVE_SHARED_GLB_BUFFER_LENGTH')
+    for v in doc.get('bufferViews', []):
+        start = v.get('byteOffset', 0); size = v.get('byteLength')
+        if (type(v.get('buffer')) is not int or v['buffer'] != 0 or type(start) is not int
+                or type(size) is not int or start < 0 or size < 1 or start+size > n):
+            raise ValueError('NATIVE_SHARED_GLB_VIEW_BOUNDS')
+    if any(i.get('uri') == EMBEDDED_BUFFER_URI for i in doc.get('images', [])):
+        raise ValueError('NATIVE_SHARED_GLB_URI_COLLISION')
+    out = deepcopy(doc); out['buffers'][0]['uri'] = EMBEDDED_BUFFER_URI
+    return out, blob[:n]

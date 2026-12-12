@@ -181,6 +181,144 @@ def native_affine_material_goal_jacobian_v1(
     return out
 
 
+def _bounded_multigoal_trf_v1(residual, seed, bounds, jac, max_nfev):
+    """Shared numerical kernel; authority and residual acceptance stay with callers."""
+    return least_squares(residual, seed, bounds=bounds, jac=jac, method="trf",
+        max_nfev=int(max_nfev), xtol=1e-10, ftol=1e-10, gtol=1e-10)
+
+
+def _native_rotvec_left_jacobian_v1(v):
+    """d Exp(v) Exp(v)^-1 = [J_l(v) dv]_cross."""
+    x,y,z=v; K=np.array([[0.,-z,y],[z,0.,-x],[-y,x,0.]])
+    t=float(np.linalg.norm(v)); t2=t*t
+    if t<1e-4:
+        a=.5-t2/24+t2*t2/720
+        b=1/6-t2/120+t2*t2/5040
+    else:
+        a=(1-np.cos(t))/t2; b=(t-np.sin(t))/(t2*t)
+    return np.eye(3)+a*K+b*(K@K)
+
+
+def solve_native_affine_material_goals_v1(
+    parents, translation, rotation6d, logscale, *, bind_xyz, skin,
+    inverse_bind, faces, face_pairs, barycentric, output_origin_offset,
+    anchor_actions, target_local_gap, action_axes, fixed_rotvecs,
+    lower_radians, upper_radians, tolerance=1e-5, max_nfev=200,
+    initial_parameters=None, verify_analytic_jacobian=False,
+):
+    """Nonshipping native adapter to the existing bounded multi-goal kernel.
+
+    Explicit numerical candidate axes/targets only; no physical authority.
+    One exponential per action, from original local pose; T/S unchanged.
+    Input geometry may be compacted to the exact addressed triangle corners.
+    Native FK and material-point residual owners are reused; no rigid lowering.
+    A HOLD returns diagnostics only, never an executable pose.
+    """
+    import torch
+    from scipy.spatial.transform import Rotation
+    from models.rss_vnext.native_local_trs_pose_v1 import native_local_trs_worlds_v1
+    from models.rss_vnext.native_material_pair_constraint_v1 import (
+        native_material_pair_points_v1, native_material_pair_goal_residual_v1)
+
+    j=len(parents); n=len(action_axes)
+    if (type(parents) is not tuple or not 1<=j<=4096
+            or any(type(p) is not int or not -1<=p<k for k,p in enumerate(parents))
+            or not 1<=n<=72 or not isinstance(fixed_rotvecs, Mapping)
+            or len(fixed_rotvecs)>64 or not math.isfinite(tolerance) or tolerance<=0
+            or type(max_nfev) is not int or not 1<=max_nfev<=200):
+        raise ValueError('MULTIGOAL_NATIVE_POLICY')
+    def real(v,shape):
+        v=np.asarray(v)
+        if v.dtype.kind!='f' or v.shape!=shape or not np.isfinite(v).all():
+            raise ValueError('MULTIGOAL_NATIVE_REAL_DOMAIN')
+        return v.astype(np.float64,copy=True)
+    T=real(translation,(j,3)); R=real(rotation6d,(j,6)); S=real(logscale,(j,3))
+    lo=real(lower_radians,(n,)); hi=real(upper_radians,(n,))
+    if np.any(lo>0) or np.any(hi<0) or np.any(lo>=hi):
+        raise ValueError('MULTIGOAL_NATIVE_BOX')
+    groups={}; fixed={}
+    for i,(k,u) in enumerate(action_axes):
+        if type(k) is not int or not 0<=k<j or parents[k]<0:
+            raise ValueError('MULTIGOAL_NATIVE_ACTION')
+        u=real(u,(3,))
+        if abs(np.linalg.norm(u)-1)>1e-6: raise ValueError('MULTIGOAL_NATIVE_AXIS')
+        groups.setdefault(k,[]).append((i,u))
+    for k,rows in groups.items():
+        idx=[i for i,_ in rows]; U=np.stack([u for _,u in rows],axis=1)
+        if len(idx)>3 or np.max(abs(U.T@U-np.eye(len(idx))))>1e-6:
+            raise ValueError('MULTIGOAL_NATIVE_BASIS')
+        # Conservative norm bound across coefficient box, below exponential cut.
+        if np.linalg.norm(np.maximum(abs(lo[idx]),abs(hi[idx])))>=np.pi-1e-6:
+            raise ValueError('MULTIGOAL_NATIVE_CHART_BOX')
+    for k,v in fixed_rotvecs.items():
+        if type(k) is not int or not 0<=k<j or parents[k]<0 or k in groups:
+            raise ValueError('MULTIGOAL_NATIVE_FIXED_ACTION')
+        v=real(v,(3,))
+        if np.linalg.norm(v)>=np.pi-1e-6: raise ValueError('MULTIGOAL_NATIVE_FIXED_CHART')
+        fixed[k]=v
+    seed=np.zeros(n) if initial_parameters is None else real(initial_parameters,(n,))
+    if np.any(seed<lo) or np.any(seed>hi): raise ValueError('MULTIGOAL_NATIVE_SEED')
+    def tensor(v):
+        v=np.asarray(v)
+        if v.dtype.kind!='f' or not np.isfinite(v).all():
+            raise ValueError('MULTIGOAL_NATIVE_REAL_DOMAIN')
+        return torch.from_numpy(v.astype(np.float64,copy=True))
+    def integer(v):
+        v=np.asarray(v)
+        if v.dtype.kind not in 'iu': raise ValueError('MULTIGOAL_NATIVE_INDEX')
+        return torch.from_numpy(v.astype(np.int64,copy=True))
+    # Bound dense input allocation before copying; callers can compact
+    # to addressed corners without changing any material address semantics.
+    if np.asarray(skin).ndim!=2 or np.asarray(skin).size>8_000_000:
+        raise ValueError('MULTIGOAL_NATIVE_SKIN_BUDGET')
+    tx,ts=tensor(T),tensor(S)
+    bx,sw,ib,be,off,tg=map(tensor,(bind_xyz,skin,inverse_bind,barycentric,output_origin_offset,target_local_gap))
+    ff,fp,aa=map(integer,(faces,face_pairs,anchor_actions))
+    if not 1<=len(fp)<=64: raise ValueError('MULTIGOAL_NATIVE_GOAL_BUDGET')
+    mask=torch.ones(len(fp),dtype=torch.bool)
+    def evaluate(q):
+        vec={k:sum((q[i]*u for i,u in rows),np.zeros(3)) for k,rows in groups.items()}
+        pose=R.copy()
+        for k,v in {**vec,**fixed}.items():
+            D=Rotation.from_rotvec(v).as_matrix()
+            pose[k]=np.r_[D@R[k,:3],D@R[k,3:]]
+        with torch.no_grad():
+            W=native_local_trs_worlds_v1(parents,tx,tensor(pose),ts)
+            P=native_material_pair_points_v1(bx,sw,W[None],ib,ff,fp,be,off)
+            r=native_material_pair_goal_residual_v1(P,W[None],aa,
+                target_local_gap=tg,reviewed_goal_mask=mask)['residual'][0]
+        return r.numpy().ravel(),pose,W.numpy(),P.numpy()[0],vec
+    def residual(q):return evaluate(q)[0]
+    def jac(q):
+        _,_,W,_,vec=evaluate(q); cols=[None]*n; norms=np.empty(n)
+        for k,rows in groups.items():
+            L=_native_rotvec_left_jacobian_v1(vec[k])
+            for i,u in rows:
+                v=L@u; norms[i]=np.linalg.norm(v); cols[i]=(k,v/norms[i])
+        J=native_affine_material_goal_jacobian_v1(W,parents,ib.numpy(),bx.numpy(),sw.numpy(),
+            ff.numpy(),fp.numpy(),be.numpy(),aa.numpy(),tg.numpy(),cols)
+        return J.reshape(-1,n)*norms
+    r0=residual(seed); J0=jac(seed)
+    opt=_bounded_multigoal_trf_v1(residual,seed,(lo,hi),jac,max_nfev)
+    r,pose,W,P,_=evaluate(opt.x); final=np.linalg.norm(r.reshape(-1,3),axis=1)
+    err=None
+    if verify_analytic_jacobian:
+        h=1e-5; diffs=[]
+        for q in (seed,opt.x):
+            num=np.column_stack([(residual(q+d)-residual(q-d))/(2*h) for d in h*np.eye(n)])
+            diffs.append(float(np.max(abs(num-jac(q)))))
+        err=max(diffs)
+        if not math.isfinite(err) or err>1e-7: raise ValueError('MULTIGOAL_NATIVE_JACOBIAN_DRIFT')
+    ok=bool(opt.success and np.all(final<=tolerance))
+    return dict(status='PASS_DIAGNOSTIC_GOAL' if ok else 'HOLD_RESIDUAL',
+        optimizer_success=bool(opt.success),parameters_rad=opt.x.copy(),nfev=int(opt.nfev),
+        initial_pair_residual_l2=np.linalg.norm(r0.reshape(-1,3),axis=1),final_pair_residual_l2=final,
+        initial_singular_values=np.linalg.svd(J0,compute_uv=False),jacobian_max_abs=err,
+        rotation6d=pose if ok else None,worlds=W if ok else None,points=P if ok else None,
+        physical_constraint_qualified=False,legal_dof_qualified=False,
+        teacher_admission=False,training_admission=False)
+
+
 def solve_declared_multi_goal_v1(
     rig: CanonicalRigIRV2,
     control_transforms: Sequence[ControlTransformIRV1] = (),
@@ -728,12 +866,11 @@ def solve_declared_multi_goal_v1(
         def jacobian_active(active_q: np.ndarray) -> np.ndarray:
             return analytic_jacobian(expand_active(active_q))[:, indices]
 
-        optimized = least_squares(
+        optimized = _bounded_multigoal_trf_v1(
             residual_active, seed[indices],
-            bounds=(lower_np[indices], upper_np[indices]),
-            jac=jacobian_active if jacobian_mode == "ANALYTIC_RESEARCH_V1" else "2-point",
-            method="trf", max_nfev=int(max_nfev),
-            xtol=1e-10, ftol=1e-10, gtol=1e-10,
+            (lower_np[indices], upper_np[indices]),
+            jacobian_active if jacobian_mode == "ANALYTIC_RESEARCH_V1" else "2-point",
+            max_nfev,
         )
         return optimized, expand_active(optimized.x)
 

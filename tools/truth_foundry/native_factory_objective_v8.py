@@ -358,7 +358,8 @@ def bind_factory_native_trs_candidate_v8(*,config,expected_review_sha256,**input
                 ("native_material_appearance","base_color_state","base_samples"),
                 ("typed_diffuse","diffuse_state","diffuse_samples")):
             report[name]=dict(state=actual["identity"][state_key],count=actual["identity"][count_key],
-                binding_sha256=actual["binding_sha256"])
+                binding_sha256=actual["binding_sha256"],
+                verification_route=actual.get("transport_policy","ORIGINAL_MEASUREMENT_REPLAY"))
     profile=dict(schema=NATIVE_TRS_BINDING_SCHEMA_V8,
         objective="native_material_trs_diagnostic_objective_v1",
         source_purpose=identity["source_purpose"],structural_binding_sha256=structural["binding_sha256"],
@@ -380,7 +381,7 @@ def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candida
         axis_role_evidence=None,axis_role_binding=None,expected_axis_role_binding_sha256=None,
         appearance_measurement_receipt=None,appearance_measurement_samples=None,
         expected_appearance_evidence_sha256=None,appearance_binding=None,
-        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
+        expected_appearance_binding_sha256=None,retained_appearance_samples=None,slr_role_binding_evidence=None,
         parent_control_binding_evidence=None,attachment_response_binding_evidence=None,
         slr_instance_binding_evidence=None,weights=None,seed=0,negative_budget=262144):
     """Assemble the actual native objective invocation from retained candidate owners.
@@ -451,7 +452,7 @@ def prepare_factory_native_trs_invocation_v8(*,config,record,payload,raw_candida
         appearance_measurement_samples=appearance_measurement_samples,
         expected_appearance_evidence_sha256=expected_appearance_evidence_sha256,
         appearance_binding=appearance_binding,expected_appearance_binding_sha256=expected_appearance_binding_sha256,
-        slr_role_binding_evidence=slr_role_binding_evidence,
+        retained_appearance_samples=retained_appearance_samples,slr_role_binding_evidence=slr_role_binding_evidence,
         parent_control_binding_evidence=parent_control_binding_evidence,
         attachment_response_binding_evidence=attachment_response_binding_evidence,
         slr_instance_binding_evidence=slr_instance_binding_evidence)

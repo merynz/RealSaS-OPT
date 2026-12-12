@@ -191,6 +191,15 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
             "BOUND_CANDIDATE" if appearance_mode=="BASE" else "WITHHELD_NO_BASE_COLOR")
         assert profile["channels"]["slr_instance"]["state"]=="WITHHELD_UNKNOWN"
         assert pre["profile_sha256"]==digest_json(profile)
+        retained={k:v for k,v in kwargs.items() if k not in ("appearance_measurement_receipt","appearance_measurement_samples")}
+        retained["retained_appearance_samples"]={k:v for k,v in binding["scoped_samples"].items() if isinstance(v,np.ndarray)}
+        rr=bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256=review_pin,**retained)
+        assert rr["profile"]["channels"]["native_material_appearance"]["verification_route"]=="RETAINED_SCOPED_APPEARANCE_BYTES_V1"
+        bad={**retained["retained_appearance_samples"],"rgba":retained["retained_appearance_samples"]["rgba"].copy()}
+        bad["rgba"][0,0]=.123
+        with pytest.raises(ValueError,match="RETAINED_ARRAY_PIN"):
+            bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256=review_pin,
+                **{**retained,"retained_appearance_samples":bad})
         with pytest.raises(ValueError,match="CANDIDATE_INPUT_PIN"):
             bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256="0"*64,**kwargs)
         with pytest.raises(ValueError,match="BINDING_PIN"):

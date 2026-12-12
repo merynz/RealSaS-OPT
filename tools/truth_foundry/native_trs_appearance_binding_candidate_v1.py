@@ -180,7 +180,12 @@ def prepare_native_trs_appearance_binding_candidate_v1(raw_candidate, record, pa
 
 
 def verify_native_trs_appearance_binding_candidate_v1(*args, identity,
-        expected_binding_sha256, **kwargs):
+        expected_binding_sha256, retained_scoped_samples=None, **kwargs):
+    if retained_scoped_samples is not None:
+        if "measurement_receipt" in kwargs or "measurement_samples" in kwargs:
+            raise ValueError("NATIVE_TRS_APPEARANCE_MIXED_EVIDENCE")
+        return replay_retained_native_trs_appearance_binding_v1(*args,identity=identity,
+            expected_binding_sha256=expected_binding_sha256,retained_scoped_samples=retained_scoped_samples,**kwargs)
     _need(type(identity) is dict and identity.get("teacher_admission") is False
         and identity.get("training_admission") is False
         and digest_json(identity)==expected_binding_sha256,"BINDING_PIN")
@@ -188,3 +193,75 @@ def verify_native_trs_appearance_binding_candidate_v1(*args, identity,
     _need(result["identity"]==identity and result["binding_sha256"]==expected_binding_sha256,
         "BINDING_REPLAY")
     return result
+
+
+@torch.no_grad()
+def replay_retained_native_trs_appearance_binding_v1(raw_candidate,record,payload,*,policy,
+        structural_identity,expected_structural_binding_sha256,identity,expected_binding_sha256,
+        expected_evidence_sha256,retained_scoped_samples):
+    """Transport exact previously verified scoped bytes, not fresh measurement.
+
+    The externally pinned existing binding commits the independent measurement
+    evidence and every compact sample. Recheck source join, domain, UV, typed
+    parameter and bind measure. Do not manufacture the missing original bank.
+    """
+    bound=verify_native_trs_structural_binding_candidate_v1(raw_candidate,record,payload,
+        policy=policy,identity=structural_identity,expected_binding_sha256=expected_structural_binding_sha256)
+    w=payload["witness"];d=bound["actor_domain"];a=raw_candidate["arrays"]
+    _need(type(identity) is dict and digest_json(identity)==expected_binding_sha256
+        and identity.get("schema")==SCHEMA
+        and identity.get("structural_binding_sha256")==expected_structural_binding_sha256
+        and identity.get("binder_sha256")==record.candidate_sha256
+        and identity.get("source_candidate_sha256")==record.source_candidate_sha256
+        and identity.get("actor_domain_sha256")==d["domain_sha256"]
+        and identity.get("witness_sha256")==w.receipt_sha256()
+        and identity.get("source_purpose")==structural_identity["source_purpose"]
+        and identity.get("measurement_evidence_sha256")==expected_evidence_sha256
+        and type(expected_evidence_sha256) is str and len(expected_evidence_sha256)==64
+        and identity.get("mass_policy")=="ACTOR_NATIVE_BIND_AREA_EXPLICIT_QUADRATURE_V1"
+        and all(identity.get(k) is False for k in ("teacher_admission","training_admission","full_shader_qualified")),
+        "RETAINED_BINDING_PIN")
+    fields={"source_sample_rows","source_face_ids","face_ids","barycentric","uv","rgba","parameter_ids","mass"}
+    _need(type(retained_scoped_samples) is dict and set(retained_scoped_samples)==fields
+        and set(identity["arrays"])==fields
+        and all(array_digest_v1(v)==identity["arrays"][k] for k,v in retained_scoped_samples.items()),
+        "RETAINED_ARRAY_PIN")
+    q=retained_scoped_samples
+    ids,src,rows,params=(q[k] for k in ("face_ids","source_face_ids","source_sample_rows","parameter_ids"))
+    n=len(ids);b,uv,rgba,mass=(q[k] for k in ("barycentric","uv","rgba","mass"))
+    _need(0<n<=2_000_000 and all(x.shape==(n,) and x.dtype==np.int64 for x in (ids,src,rows))
+        and params.shape==(n,) and params.dtype==np.int8 and np.isin(params,[0,1]).all()
+        and np.all((ids>=0)&(ids<len(d["faces"]))) and np.array_equal(d["native_face_ids"][ids],src)
+        and np.all(rows>=0) and np.all(np.diff(rows)>0)
+        and b.shape==(n,3) and uv.shape==(n,2) and rgba.shape==(n,4) and mass.shape==(n,)
+        and all(x.dtype.kind=="f" and np.isfinite(x).all() for x in (b,uv,rgba,mass))
+        and np.all((b>=0)&(b<=1)) and np.allclose(b.sum(1),1,atol=1e-6,rtol=0)
+        and np.all((rgba>=0)&(rgba<=1)) and np.all(mass>0),"RETAINED_SAMPLE_DOMAIN")
+    replay_uv=np.einsum("na,nad->nd",b.astype(np.float64),a["triangle_uv_gltf"][src].astype(np.float64))
+    _need(np.max(abs(replay_uv-uv))<=2e-6,"RETAINED_UV_REPLAY")
+    mids=a["material_ids"][src]; actual=np.zeros(n,np.int8)
+    for mid in np.unique(mids):
+        mat={} if mid==-1 else raw_candidate["identity"]["materials"][int(mid)]
+        sg=mat.get("extensions",{}).get(SPEC_GLOSS)
+        actual[mids==mid]=int(sg is not None)
+        texture=sg.get("diffuseTexture") if sg is not None else mat.get("pbrMetallicRoughness",{}).get("baseColorTexture")
+        if texture is not None:
+            _need(bool(a["triangle_uv_valid"][src[mids==mid]].all()),"RETAINED_TEXTURED_UV")
+    tri=w.vertices.detach().cpu().numpy().astype(np.float64)[d["faces"]]
+    area=.5*np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]),axis=-1)
+    sums=np.bincount(ids,weights=mass,minlength=len(area))
+    _need(np.array_equal(params,actual) and np.all(area[ids]>0)
+        and np.all(sums<=area*(1+1e-6)),"RETAINED_TYPED_MASS")
+    base=params==0
+    _need(identity["base_samples"]==int(base.sum()) and identity["diffuse_samples"]==int((~base).sum())
+        and identity["base_color_state"]==("BOUND_CANDIDATE" if base.any() else "WITHHELD_NO_BASE_COLOR")
+        and identity["diffuse_state"]==("TYPED_EVIDENCE_ONLY" if (~base).any() else "NO_TYPED_DIFFUSE_ROWS"),
+        "RETAINED_STATE")
+    target=None
+    if base.any():
+        tensor=lambda k:torch.from_numpy(q[k][base].copy()).to(w.vertices.device)
+        target=NativeMaterialAppearanceV1(tensor("face_ids"),tensor("barycentric"),tensor("rgba"),
+                                          tensor("mass"),expected_binding_sha256)
+    return dict(identity=identity,binding_sha256=expected_binding_sha256,base_target=target,
+        scoped_samples=q,teacher_admission=False,measurement_reexecuted=False,
+        transport_policy="RETAINED_SCOPED_APPEARANCE_BYTES_V1")

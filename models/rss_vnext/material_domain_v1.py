@@ -578,9 +578,11 @@ class MaterialDomainV1(nn.Module):
         verified_appearance=None
         if appearance_binding_evidence is not None:
             if (not geometry_candidate or appearance is not None or type(appearance_binding_evidence) is not dict
-                    or set(appearance_binding_evidence)!={"raw_candidate","structural_identity",
-                        "expected_structural_binding_sha256","measurement_receipt","measurement_samples",
-                        "expected_evidence_sha256","identity","expected_binding_sha256"}):
+                    or set(appearance_binding_evidence) not in (
+                        {"raw_candidate","structural_identity","expected_structural_binding_sha256",
+                         "measurement_receipt","measurement_samples","expected_evidence_sha256","identity","expected_binding_sha256"},
+                        {"raw_candidate","structural_identity","expected_structural_binding_sha256",
+                         "retained_scoped_samples","expected_evidence_sha256","identity","expected_binding_sha256"})):
                 raise ValueError("MATERIAL_NATIVE_TRS_APPEARANCE_BINDING_DOMAIN")
             from tools.truth_foundry.native_trs_appearance_binding_candidate_v1 import verify_native_trs_appearance_binding_candidate_v1
             evidence=dict(appearance_binding_evidence)

@@ -114,7 +114,7 @@ def bind_native_trs_diagnostic_supervision_v1(config,*,record,payload,sequence,
         axis_role_binding=None,expected_axis_role_binding_sha256=None,
         appearance_measurement_receipt=None,appearance_measurement_samples=None,
         expected_appearance_evidence_sha256=None,appearance_binding=None,
-        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
+        expected_appearance_binding_sha256=None,retained_appearance_samples=None,slr_role_binding_evidence=None,
         parent_control_binding_evidence=None,attachment_response_binding_evidence=None,
         slr_instance_binding_evidence=None):
     """Verify existing native target owners using config and data, without a neural model.
@@ -184,16 +184,22 @@ def bind_native_trs_diagnostic_supervision_v1(config,*,record,payload,sequence,
         attachment_response_binding=verify_native_attachment_response_target_v1(
             record,structural=bound,**attachment_response_binding_evidence)
     appearance_evidence=None
-    appearance_fields=(appearance_measurement_receipt,appearance_measurement_samples,
-        expected_appearance_evidence_sha256,appearance_binding,expected_appearance_binding_sha256)
-    if any(x is not None for x in appearance_fields):
-        if bound is None or any(x is None for x in appearance_fields):
+    common_appearance=(expected_appearance_evidence_sha256,appearance_binding,expected_appearance_binding_sha256)
+    measurement=(appearance_measurement_receipt,appearance_measurement_samples)
+    if any(x is not None for x in (*common_appearance,*measurement,retained_appearance_samples)):
+        if (bound is None or any(x is None for x in common_appearance)
+                or (retained_appearance_samples is None and any(x is None for x in measurement))
+                or (retained_appearance_samples is not None and any(x is not None for x in measurement))):
             raise ValueError("MATERIAL_NATIVE_TRS_APPEARANCE_STRUCTURAL_BINDING_REQUIRED")
         appearance_evidence=dict(raw_candidate=raw_candidate,structural_identity=structural_binding,
             expected_structural_binding_sha256=expected_structural_binding_sha256,
-            measurement_receipt=appearance_measurement_receipt,measurement_samples=appearance_measurement_samples,
             expected_evidence_sha256=expected_appearance_evidence_sha256,identity=appearance_binding,
             expected_binding_sha256=expected_appearance_binding_sha256)
+        if retained_appearance_samples is None:
+            appearance_evidence.update(measurement_receipt=appearance_measurement_receipt,
+                measurement_samples=appearance_measurement_samples)
+        else:
+            appearance_evidence["retained_scoped_samples"]=retained_appearance_samples
     slr_binding=None
     if slr_role_binding_evidence is not None:
         if (bound is None or policy.coordinate_space!='ANATOMICAL_REFERENCE_V1'
@@ -305,7 +311,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         axis_role_binding=None,expected_axis_role_binding_sha256=None,
         appearance_measurement_receipt=None,appearance_measurement_samples=None,
         expected_appearance_evidence_sha256=None,appearance_binding=None,
-        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
+        expected_appearance_binding_sha256=None,retained_appearance_samples=None,slr_role_binding_evidence=None,
         parent_control_binding_evidence=None,attachment_response_binding_evidence=None,
         slr_instance_binding_evidence=None):
     """Exercise the actual native codec/AXIS/MIRA owners before admission.
@@ -345,6 +351,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         expected_appearance_evidence_sha256=expected_appearance_evidence_sha256,
         appearance_binding=appearance_binding,
         expected_appearance_binding_sha256=expected_appearance_binding_sha256,
+        retained_appearance_samples=retained_appearance_samples,
         slr_role_binding_evidence=slr_role_binding_evidence,
         parent_control_binding_evidence=parent_control_binding_evidence,
         attachment_response_binding_evidence=attachment_response_binding_evidence,

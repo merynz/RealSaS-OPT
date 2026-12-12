@@ -111,12 +111,64 @@ def reviewed_actor_l1_selection_v1(faces,scope,bounds,review,*,expected_review_s
     return retained.tolist()
 
 
+def reviewed_actor_l2_selection_v1(faces,scope,bounds,review,*,expected_review_sha256,
+        source_asset_sha256,reference_program_sha256,membership_candidate_sha256,scope_review_sha256,
+        anatomy_coverage_review_sha256):
+    """Explicit complete-source-anatomy review, not a geometric classifier.
+
+    This validates pins and native selection only. The independent human/source
+    coverage review is external; a digest is not proof that anatomy exists.
+    The candidate never certifies removal instances, pixels or training.
+    """
+    fields={"schema","source_asset_sha256","reference_program_sha256",
+        "membership_candidate_sha256","actor_scope_review_sha256","level",
+        "retained_face_ids_sha256","excluded_face_ids_sha256","visual_evidence_sha256",
+        "anatomy_coverage_review_sha256","selection_kind","reason","teacher_admission"}
+    if (type(review) is not dict or set(review)!=fields
+            or review["schema"]!="BUSTED.NativeActorL2SelectionReviewCandidate.v1"
+            or not _sha(expected_review_sha256) or digest_json(review)!=expected_review_sha256
+            or not all(_sha(v) for v in (source_asset_sha256,reference_program_sha256,
+                membership_candidate_sha256,scope_review_sha256,anatomy_coverage_review_sha256))
+            or review["source_asset_sha256"]!=source_asset_sha256
+            or review["reference_program_sha256"]!=reference_program_sha256
+            or review["membership_candidate_sha256"]!=membership_candidate_sha256
+            or review["actor_scope_review_sha256"]!=scope_review_sha256
+            or review["anatomy_coverage_review_sha256"]!=anatomy_coverage_review_sha256
+            or type(review["level"]) is not int or review["level"]!=2
+            or review["teacher_admission"] is not False
+            or not _sha(review["visual_evidence_sha256"])
+            or review["selection_kind"] not in ("ANATOMY_ONLY_SOURCE","REMOVAL_FROM_LAYERED_SOURCE")
+            or type(review["reason"]) is not str or not review["reason"].strip()):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L2_REVIEW_PIN")
+    f=np.asarray(faces); selected=np.asarray(scope["actor_face_ids"]); b=np.asarray(bounds)
+    if (scope["complete_candidate"] is not True or f.ndim!=2 or f.shape[1]!=3
+            or f.dtype.kind not in "iu" or np.any(f<0) or selected.dtype!=np.int64
+            or selected.ndim!=1 or not 0<len(selected)<=len(f)
+            or np.any((selected<0)|(selected>=len(f))) or np.any(np.diff(selected)<=0)
+            or b.shape!=(len(f),2) or b.dtype.kind not in "iu"
+            or np.any(b<0) or np.any(b>2) or np.any(b[:,0]>b[:,1])):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L2_DOMAIN")
+    b=b[selected]; keep=b[:,0]>=2; remove=b[:,1]<2
+    if not np.all(keep|remove) or not keep.any():
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L2_UNRESOLVED_OR_EMPTY")
+    if (review["selection_kind"]=="ANATOMY_ONLY_SOURCE")!=bool(not remove.any()):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L2_SELECTION_KIND")
+    retained=selected[keep];excluded=selected[remove]
+    if np.intersect1d(f[retained],f[excluded]).size:
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L2_SHARED_INDEX_HOLD")
+    if (array_digest_v1(retained)!=review["retained_face_ids_sha256"]
+            or array_digest_v1(excluded)!=review["excluded_face_ids_sha256"]):
+        raise ValueError("FACTORY_REFERENCE_ACTOR_L2_ADDRESS_DRIFT")
+    return retained.tolist()
+
+
 def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=None, membership_only=False, level_reviewed, cameras,
         resolution, source_asset_sha256, reference_program_sha256,
         appearance_policy_sha256, renderer_sha256, native_reference_selection=None,
         membership_review_candidate=None, observation_identity=None, framing_policy=LEGACY_INPUT_POLICY,
         actor_scope_review=None,actor_scope_review_sha256=None,
-        actor_scope_layer_review=None,actor_scope_layer_review_sha256=None):
+        actor_scope_layer_review=None,actor_scope_layer_review_sha256=None,
+        actor_scope_l2_review=None,actor_scope_l2_review_sha256=None):
     x,f=_geometry(arrays)
     h,w=_cameras(cameras,resolution,framing_policy=framing_policy)
     scope=None
@@ -199,6 +251,18 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
             scope_review_sha256=actor_scope_review_sha256)
         base.update(actor_scope_layer_review=actor_scope_layer_review,
             actor_scope_layer_review_sha256=actor_scope_layer_review_sha256)
+    l2=None
+    if actor_scope_l2_review is not None or actor_scope_l2_review_sha256 is not None:
+        if scope is None or membership_review_candidate is None or not level_reviewed[0] or not level_reviewed[2]:
+            raise ValueError("FACTORY_REFERENCE_ACTOR_L2_SCOPE_REQUIRED")
+        l2=reviewed_actor_l2_selection_v1(f,scope,membership_bounds,actor_scope_l2_review,
+            expected_review_sha256=actor_scope_l2_review_sha256,
+            source_asset_sha256=source_asset_sha256,reference_program_sha256=reference_program_sha256,
+            membership_candidate_sha256=membership_review_candidate["candidate_sha256"],
+            scope_review_sha256=actor_scope_review_sha256,
+            anatomy_coverage_review_sha256=membership_review_candidate["identity"]["level_review_sha256"][2])
+        base.update(actor_scope_l2_review=actor_scope_l2_review,
+            actor_scope_l2_review_sha256=actor_scope_l2_review_sha256)
     base_sha=digest_json(base)
     jobs=[]
     for i,ids in enumerate(selected):
@@ -206,6 +270,11 @@ def build_reference_render_plan_v1(*, arrays, max_level=None, membership_bounds=
             job=dict(level=i,status="RENDER_CANDIDATE",base_sha256=base_sha,
                 selected_faces=l1,selected_faces_sha256=digest_json(dict(
                     ordered_faces_sha256=receipt["ordered_faces_sha256"],indices=l1)))
+            jobs.append(dict(job,recipe_sha256=digest_json(job)))
+        elif scope is not None and i==2 and l2 is not None:
+            job=dict(level=i,status="RENDER_CANDIDATE",base_sha256=base_sha,
+                selected_faces=l2,selected_faces_sha256=digest_json(dict(
+                    ordered_faces_sha256=receipt["ordered_faces_sha256"],indices=l2)))
             jobs.append(dict(job,recipe_sha256=digest_json(job)))
         elif scope is not None and i!=0:
             jobs.append(dict(level=i,status="WITHHELD_ACTOR_SCOPE_LAYER_REVIEW"))
@@ -244,7 +313,9 @@ def verify_reference_render_plan_v1(plan, arrays):
         framing_policy=b.get("framing_policy",LEGACY_INPUT_POLICY),
         actor_scope_review=b.get("actor_scope_review"),actor_scope_review_sha256=b.get("actor_scope_review_sha256"),
         actor_scope_layer_review=b.get("actor_scope_layer_review"),
-        actor_scope_layer_review_sha256=b.get("actor_scope_layer_review_sha256"))
+        actor_scope_layer_review_sha256=b.get("actor_scope_layer_review_sha256"),
+        actor_scope_l2_review=b.get("actor_scope_l2_review"),
+        actor_scope_l2_review_sha256=b.get("actor_scope_l2_review_sha256"))
     if plan!=expected:
         raise ValueError("FACTORY_REFERENCE_RENDER_PLAN_DRIFT")
     return expected

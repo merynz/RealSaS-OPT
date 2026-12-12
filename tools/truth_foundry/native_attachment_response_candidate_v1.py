@@ -170,3 +170,74 @@ def prepare_native_attachment_response_candidate_v1(binder,arrays,*,expected_bin
         sampled_pair_state_count=len(ids)*s,control_trials=trial_meta,
         array_sha256={k:array_digest_v1(v) for k,v in payload.items()})
     return dict(identity=identity,binding_sha256=digest_json(identity),arrays=payload)
+
+
+def verify_native_attachment_response_target_v1(record, *, structural, identity, arrays,
+        expected_binding_sha256):
+    """Bind measured relations to a verified structural candidate, not socket loss.
+
+    Absent optional evidence is handled by the caller. Supplied invalid/stale
+    evidence fails closed; NO_REVIEWED_PAIRS is unknown, not absence.
+    Return only audit metadata, never source gap/pose tensors for inference.
+    """
+    _need(type(identity) is dict and identity.get('schema')==SCHEMA
+        and digest_json(identity)==expected_binding_sha256
+        and identity.get('binder_sha256')==record.candidate_sha256
+        and identity.get('source_candidate_sha256')==record.source_candidate_sha256
+        and identity.get('reference_state_id')==record.reference_state_id
+        and identity.get('state_ids')==list(record.state_ids)
+        and identity.get('native_graph_and_skin_preserved') is True
+        and all(identity.get(k) is False for k in ('physical_contact_qualified',
+            'attachment_constraint_qualified','legal_dof_qualified','teacher_admission','training_admission')),
+        'TARGET_LINEAGE')
+    st=structural['identity']; domain=structural['actor_domain']
+    _need(st['binder_sha256']==record.candidate_sha256
+        and st['source_candidate_sha256']==record.source_candidate_sha256
+        and st['scope_review_sha256']==identity['scope_review_sha256']
+        and st['actor_domain_sha256']==domain['domain_sha256']
+        and st['teacher_admission'] is False and st['training_admission'] is False
+        and digest_json(st)==structural['binding_sha256'], 'TARGET_SCOPE')
+    n=identity['pair_count']; rows=identity['pair_rows']; s=len(record.state_ids); j=len(record.parents)
+    _need(type(n) is int and 0<=n<=4096 and len(rows)==n, 'TARGET_COUNT')
+    def receipt(known):
+        return dict(binding_sha256=expected_binding_sha256,
+            structural_binding_sha256=structural['binding_sha256'],
+            reviewed_pair_count=n, carrier_chart_known_count=known,
+            relation_state='OBSERVED_CANDIDATE_ONLY' if n else 'WITHHELD_UNKNOWN',
+            socket_state='WITHHELD_NO_PHYSICAL_AUTHORITY',
+            legal_dof_qualified=False,physical_contact_qualified=False,
+            attachment_constraint_qualified=False,teacher_admission=False,training_admission=False)
+    if not n:
+        _need(identity['status']=='NO_REVIEWED_PAIRS' and not arrays
+            and not identity['array_sha256'] and not identity['control_trials'], 'TARGET_EMPTY')
+        return receipt(0)
+    shapes=dict(source_face_pairs=(n,2),barycentric=(n,2,3),points=(s,n,2,3),
+        held_carrier_action=(n,),held_carrier_local_gap=(s,n,3),
+        trial_points=(len(identity['control_trials']),n,2,3))
+    _need(identity['status']=='PASS_CANDIDATE_ONLY' and set(arrays)==set(shapes)==set(identity['array_sha256']), 'TARGET_FIELDS')
+    a={k:np.asarray(v) for k,v in arrays.items()}
+    _need(all(v.shape==shapes[k] and v.dtype==(np.int64 if k in ('source_face_pairs','held_carrier_action') else np.float64)
+        and np.isfinite(v).all() and array_digest_v1(v)==identity['array_sha256'][k] for k,v in a.items()), 'TARGET_ARRAY_PIN')
+    z=record.arrays; ids=a['source_face_pairs']; beta=a['barycentric']; anchors=a['held_carrier_action']
+    _need(all(array_digest_v1(z[k])==record.array_hashes[k] for k in ('faces','native_face_ids','posed_xyz','indptr','columns','weights'))
+        and np.array_equal(z['native_face_ids'],np.arange(len(z['faces'])))
+        and np.all((ids>=0)&(ids<len(z['faces']))) and np.all(ids[:,0]!=ids[:,1])
+        and np.isin(ids,domain['native_face_ids']).all() and np.all(beta>=0)
+        and np.allclose(beta.sum(-1),1.,atol=1e-12,rtol=0)
+        and np.all((anchors>=-1)&(anchors<j)) and not np.any(a['held_carrier_local_gap'][:,anchors<0]), 'TARGET_ADDRESS')
+    names=set(); tri=z['faces'][ids]
+    for i,row in enumerate(rows):
+        _need(type(row['name']) is str and bool(row['name'].strip()) and row['name'] not in names
+            and row['face_ids']==ids[i].tolist() and row['barycentric']==beta[i].tolist()
+            and row.get('held_carrier_action')==(int(anchors[i]) if anchors[i]>=0 else None), 'TARGET_ROW')
+        names.add(row['name']); support=[]
+        for k in tri[i,0,beta[i,0]>0]:
+            lo,hi=z['indptr'][k:k+2]; support.append(int(z['columns'][lo]) if hi-lo==1 and z['weights'][lo]==1. else -1)
+        inferred=support[0] if support and support[0]>=0 and len(set(support))==1 else -1
+        _need(inferred==anchors[i], 'TARGET_CARRIER')
+    # Retained source XYZ is independent of the attachment record. Chunk to
+    # avoid an S*A*2*3*3 allocation on a long clip. No new runtime FK.
+    for start in range(0,s,16):
+        p=np.einsum('apc,sapcd->sapd',beta,z['posed_xyz'][start:start+16,tri,:])
+        _need(float(np.linalg.norm(p-a['points'][start:start+16],axis=-1).max())<=2e-5,'TARGET_POINT_REPLAY')
+    return receipt(int(np.sum(anchors>=0)))

@@ -113,6 +113,74 @@ def _axis_rotation(axis: str, angle: float) -> np.ndarray:
     raise QualificationError("MULTIGOAL_DOF_UNSUPPORTED:" + axis)
 
 
+
+def native_affine_material_goal_jacobian_v1(
+    worlds, parents, inverse_bind, bind_xyz, skin, faces, face_pairs,
+    barycentric, anchor_actions, target_local_gap, action_axes,
+):
+    """Instantaneous parent-local rotation differential, diagnostic only.
+
+    Columns are caller-specified unit axes at the supplied native pose, not
+    Euler/rotation-vector derivatives at arbitrary nonzero parameter values.
+    No legal control authority, pose, contact or solver admission is issued.
+    Exact indexed LBS contributions precede barycentric interpolation.
+    """
+    W, I, X, S, F, P, B, A, G = map(np.asarray, (
+        worlds, inverse_bind, bind_xyz, skin, faces, face_pairs,
+        barycentric, anchor_actions, target_local_gap))
+    j=len(parents); a=len(P); n=len(X)
+    if (not 1<=j<=4096 or any(type(p) is not int or not -1<=p<k for k,p in enumerate(parents))
+            or W.shape!=(j,4,4) or I.shape!=W.shape or X.shape!=(n,3)
+            or S.shape!=(n,j) or F.ndim!=2 or F.shape[1]!=3
+            or not 1<=a<=64 or P.shape!=(a,2) or B.shape!=(a,2,3)
+            or A.shape!=(a,) or G.shape!=(a,3) or not 1<=len(action_axes)<=72
+            or any(v.dtype.kind!='f' or not np.isfinite(v).all() for v in (W,I,X,S,B,G))
+            or any(v.dtype.kind not in 'iu' for v in (F,P,A))
+            or np.any(P<0) or np.any(P>=len(F)) or np.any(P[:,0]==P[:,1])
+            or np.any(A<0) or np.any(A>=j) or np.any(B<0)
+            or np.any(abs(B.sum(-1)-1)>1e-6)
+            or not np.all(W[:,3]==[0,0,0,1]) or not np.all(I[:,3]==[0,0,0,1])
+            or np.any(np.linalg.det(W[:,:3,:3])<=0) or np.any(np.linalg.det(I[:,:3,:3])<=0)):
+        raise ValueError('MULTIGOAL_NATIVE_AFFINE_DOMAIN')
+    tri=F[P]
+    if np.any(tri<0) or np.any(tri>=n):
+        raise ValueError('MULTIGOAL_NATIVE_AFFINE_ADDRESS')
+    ids,ix=np.unique(tri,return_inverse=True);ix=ix.reshape(a,2,3)
+    if len(ids)*j>2_000_000:
+        raise ValueError('MULTIGOAL_NATIVE_AFFINE_BUDGET')
+    W,I,X,S,B,G=[v.astype(np.float64,copy=False) for v in (W,I,X,S[ids],B,G)]
+    if np.any(S<0) or np.any(abs(S.sum(-1)-1)>1e-4):
+        raise ValueError('MULTIGOAL_NATIVE_AFFINE_SKIN')
+    # One native contribution per addressed corner and influence; no
+    # renormalization. Output origin cancels from both directed gaps.
+    h=np.c_[X[ids],np.ones(len(ids))]
+    contributions=np.einsum('jcd,vd->vjc',(W@I)[:,:3],h)*S[...,None]
+    desc=np.eye(j,dtype=bool)
+    for k,p in enumerate(parents):
+        if p>=0: desc[:,k]|=desc[:,p]
+    columns=[]
+    for k,u in action_axes:
+        u=np.asarray(u,dtype=np.float64)
+        if (type(k) is not int or not 0<=k<j or u.shape!=(3,)
+                or not np.isfinite(u).all() or abs(np.linalg.norm(u)-1)>1e-6):
+            raise ValueError('MULTIGOAL_NATIVE_AFFINE_AXIS')
+        parent=W[parents[k],:3,:3] if parents[k]>=0 else np.eye(3)
+        if np.linalg.cond(parent)>1e8:
+            raise ValueError('MULTIGOAL_NATIVE_AFFINE_CONDITION')
+        x,y,z=u; cross=np.array([[0.,-z,y],[z,0.,-x],[-y,x,0.]])
+        C=np.linalg.solve(parent.T,(parent@cross).T).T
+        affected=desc[k]; pivot=W[k,:3,3]
+        dp=(contributions[:,affected].sum(1)-S[:,affected].sum(1)[:,None]*pivot)@C.T
+        dp=(dp[ix]*B[...,None]).sum(-2)
+        # residual = held - holder - A_anchor * target_local_gap
+        dtarget=np.einsum('ij,ajk,ak->ai',C,W[A,:3,:3],G)*affected[A,None]
+        columns.append(dp[:,0]-dp[:,1]-dtarget)
+    out=np.stack(columns,axis=-1)
+    if not np.isfinite(out).all():
+        raise ValueError('MULTIGOAL_NATIVE_AFFINE_NUMERIC')
+    return out
+
+
 def solve_declared_multi_goal_v1(
     rig: CanonicalRigIRV2,
     control_transforms: Sequence[ControlTransformIRV1] = (),

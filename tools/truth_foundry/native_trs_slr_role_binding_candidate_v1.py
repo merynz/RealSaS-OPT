@@ -94,3 +94,39 @@ def verify_native_trs_slr_role_binding_candidate_v1(*args,identity,expected_bind
     actual=prepare_native_trs_slr_role_binding_candidate_v1(*args,**kwargs)
     _need(actual["identity"]==identity and actual["binding_sha256"]==expected_binding_sha256,"BINDING_REPLAY")
     return actual
+
+
+def native_slr_anatomy_boundary_evidence_v1(faces, native_face_ids, role_ids, *, anatomy_role_id):
+    """Native indexed incidence of positively reviewed anatomy; no completion.
+
+    Roles and render membership are distinct. Unscoped faces are not
+    negative evidence. Source seams stay unwelded; an open edge is not
+    proof of missing anatomical tissue or a removable instance.
+    """
+    f=np.asarray(faces); ids=np.asarray(native_face_ids); r=np.asarray(role_ids)
+    if (f.dtype!=np.int64 or f.ndim!=2 or f.shape[1]!=3 or not 1<=len(f)<=524288
+            or np.any(f<0) or np.any(f[:,0]==f[:,1]) or np.any(f[:,1]==f[:,2]) or np.any(f[:,0]==f[:,2])
+            or ids.dtype!=np.int64 or ids.ndim!=1 or not 1<=len(ids)<=len(f)
+            or np.any(ids<0) or np.any(ids>=len(f)) or np.any(np.diff(ids)<=0)
+            or r.dtype!=np.int64 or r.shape!=ids.shape or np.any((r< -1)|(r>3))
+            or type(anatomy_role_id) is not int or not 0<=anatomy_role_id<4):
+        raise ValueError('NATIVE_SLR_ANATOMY_BOUNDARY_DOMAIN')
+    label=np.full(len(f),-2,np.int64); label[ids]=r
+    edges=np.sort(np.concatenate((f[:,[0,1]],f[:,[1,2]],f[:,[2,0]])),axis=1)
+    owner=np.tile(np.arange(len(f)),3)
+    keys, inv, counts=np.unique(edges,axis=0,return_inverse=True,return_counts=True)
+    anatomy=np.bincount(inv,weights=(label[owner]==anatomy_role_id),minlength=len(keys)).astype(np.int64)
+    unknown=np.bincount(inv,weights=(label[owner]==-1),minlength=len(keys)).astype(np.int64)
+    outside=np.bincount(inv,weights=(label[owner]==-2),minlength=len(keys)).astype(np.int64)
+    known_other=counts-anatomy-unknown-outside
+    sel=anatomy>0; cut=sel&(anatomy<counts)
+    # Disjoint manifold classes; nonmanifold incidence has its own class.
+    masks=dict(source_open=sel&(counts==1),anatomy_interior=sel&(counts==2)&(anatomy==2),
+        cut_known_other=cut&(counts==2)&(known_other>0),cut_unknown=cut&(counts==2)&(unknown>0),
+        cut_outside_scope=cut&(counts==2)&(outside>0),nonmanifold=sel&(counts>2))
+    if not np.array_equal(sum(m.astype(np.int8) for m in masks.values()),sel.astype(np.int8)):
+        raise ValueError('NATIVE_SLR_ANATOMY_BOUNDARY_PARTITION')
+    return dict(edges={k:keys[m] for k,m in masks.items()},counts={k:int(m.sum()) for k,m in masks.items()},
+        anatomy_face_count=int((r==anatomy_role_id).sum()),unknown_face_count=int((r==-1).sum()),
+        outside_scope_face_count=len(f)-len(ids),complete_anatomy_qualified=False,
+        render_membership_qualified=False,removable_instance_qualified=False,teacher_admission=False,training_admission=False)

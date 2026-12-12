@@ -214,3 +214,76 @@ def native_slr_section_evidence_v1(vertices, faces, selected_face_mask, origins,
             selected_empty=not bool((hit&m).any()),full_empty=not bool(hit.any())))
     return dict(rows=rows,tolerance=float(tolerance),complete_anatomy_qualified=False,
         render_membership_qualified=False,pixel_footprint_qualified=False,teacher_admission=False,training_admission=False)
+
+
+def prepare_native_slr_instance_binding_candidate_v1(record, structural, review, *, expected_review_sha256):
+    """Transport explicit visual instance decisions and sparse reviewed pairs.
+
+    Caller must replay the existing structural binding first. No role,
+    connected component, skin action or render membership implies identity.
+    No physical release, contact, control or teacher authority is issued.
+    """
+    def sha(v):
+        return type(v) is str and len(v)==64 and all(c in '0123456789abcdef' for c in v)
+    s=structural['identity']; d=structural['actor_domain']; ids=np.asarray(d['native_face_ids'])
+    pin=structural['binding_sha256']
+    fields={'schema','source_candidate_sha256','binder_sha256','structural_binding_sha256',
+        'actor_domain_sha256','native_face_ids_sha256','source_faces_sha256','visual_evidence_sha256',
+        'instances','reviewed_native_pairs','teacher_admission','training_admission'}
+    _need(sha(pin) and digest_json(s)==pin and s['teacher_admission'] is False
+        and s['training_admission'] is False and s['binder_sha256']==record.candidate_sha256
+        and s['source_candidate_sha256']==record.source_candidate_sha256
+        and s['actor_domain_sha256']==d['domain_sha256'],'INSTANCE_STRUCTURAL_PIN')
+    _need(ids.dtype==np.int64 and ids.ndim==1 and 0<len(ids)<=524288
+        and np.all(ids>=0) and np.all(np.diff(ids)>0),'INSTANCE_FACE_DOMAIN')
+    pins=dict(source_candidate_sha256=record.source_candidate_sha256,binder_sha256=record.candidate_sha256,
+        structural_binding_sha256=pin,actor_domain_sha256=d['domain_sha256'],
+        native_face_ids_sha256=array_digest_v1(ids),source_faces_sha256=record.array_hashes['faces'])
+    _need(type(review) is dict and set(review)==fields
+        and review['schema']=='BUSTED.NativeSLRInstanceReviewCandidate.v1'
+        and sha(expected_review_sha256) and digest_json(review)==expected_review_sha256
+        and all(sha(v) and review[k]==v for k,v in pins.items())
+        and sha(review['visual_evidence_sha256']) and review['teacher_admission'] is False
+        and review['training_admission'] is False,'INSTANCE_REVIEW_PIN')
+    groups=review['instances']; rows=review['reviewed_native_pairs']
+    _need(type(groups) is list and 0<len(groups)<=1024 and type(rows) is list
+        and 0<len(rows)<=65536,'INSTANCE_REVIEW_DOMAIN')
+    labels=np.full(len(ids),-1,np.int64)
+    for k,g in enumerate(groups):
+        _need(type(g) is dict and set(g)=={'instance_id','ranges','reason'}
+            and type(g['instance_id']) is int and g['instance_id']==k
+            and type(g['reason']) is str and bool(g['reason'].strip())
+            and type(g['ranges']) is list and 0<len(g['ranges'])<=len(ids),'INSTANCE_GROUP')
+        last=-1
+        for r in g['ranges']:
+            _need(type(r) is list and len(r)==2 and all(type(v) is int for v in r)
+                and 0<=r[0]<r[1]<=int(ids[-1])+1 and r[0]>=last,'INSTANCE_RANGE')
+            a,b=np.searchsorted(ids,r)
+            _need(b-a==r[1]-r[0] and not (labels[a:b]>=0).any(),'INSTANCE_RANGE_SCOPE_OR_OVERLAP')
+            labels[a:b]=k;last=r[1]
+    _need(all(type(r) is list and len(r)==2 and all(type(v) is int for v in r)
+        and 0<=r[0]<r[1]<=int(ids[-1]) for r in rows)
+        and rows==sorted(rows) and len(set(map(tuple,rows)))==len(rows),'INSTANCE_PAIR_DOMAIN')
+    native=np.asarray(rows,np.int64); pairs=np.searchsorted(ids,native).astype(np.int64)
+    _need(np.all(pairs<len(ids)) and np.array_equal(ids[pairs],native)
+        and np.all(labels[pairs]>=0),'INSTANCE_PAIR_UNKNOWN_OR_SCOPE')
+    _need(np.array_equal(np.unique(labels[pairs]),np.arange(len(groups))),'INSTANCE_GROUP_UNSAMPLED')
+    same=labels[pairs[:,0]]==labels[pairs[:,1]]
+    identity=dict(schema='BUSTED.NativeTRSSLRInstanceBindingCandidate.v1',**pins,
+        witness_sha256=s['witness_sha256'],review_sha256=expected_review_sha256,
+        instance_ids_sha256=array_digest_v1(labels),reviewed_pairs_sha256=array_digest_v1(pairs),
+        instance_known_count=int((labels>=0).sum()),positive_pair_count=int(same.sum()),
+        negative_pair_count=int((~same).sum()),source_purpose=s['source_purpose'],
+        instance_state='BOUND_CANDIDATE',physical_release_qualified=False,
+        attachment_constraint_qualified=False,teacher_admission=False,training_admission=False)
+    return dict(identity=identity,binding_sha256=digest_json(identity),instance_ids=labels,
+        reviewed_pairs=pairs,teacher_admission=False,training_admission=False)
+
+
+def verify_native_slr_instance_binding_candidate_v1(record,structural,review,*,expected_review_sha256,
+        identity,expected_binding_sha256):
+    _need(type(identity) is dict and digest_json(identity)==expected_binding_sha256,'INSTANCE_BINDING_PIN')
+    actual=prepare_native_slr_instance_binding_candidate_v1(record,structural,review,
+        expected_review_sha256=expected_review_sha256)
+    _need(actual['identity']==identity and actual['binding_sha256']==expected_binding_sha256,'INSTANCE_BINDING_REPLAY')
+    return actual

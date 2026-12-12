@@ -13,6 +13,9 @@ def make_busted_native_capacity_config_v8():
         tessa_surface_requirement="OPTIONAL_RESEARCH",
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
         material_native_only_graph=True,
+        # The selected native pilot uses actual source-local affine TRS,
+        # not the historical rigid bind/reference readout.
+        material_native_local_trs_readout=True,
         material_record_cell_spacing=.25,material_record_max_vertices=32,
         material_record_code_width=256,material_latent_width=64,
         material_layers=6,material_pool_tokens=128,

@@ -416,9 +416,13 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
     if not torch.equal(roles,torch.as_tensor(ch["role_ids"],device=device)):
         raise ValueError("MATERIAL_PROJECTED_ROLE_DRIFT")
     ctrl=ch["parent_control_arrays"]
-    parent_binding={**v["parent_control_binding"],
-        "frame_6d":ctrl["parent_control_frame_6d"],"known":ctrl["control_candidate_mask"],
-        "candidate_count":int(ctrl["control_candidate_mask"].sum())}
+    parent_binding=None
+    if v["parent_control_binding"] is not None:
+        parent_binding={**v["parent_control_binding"],
+            "frame_6d":ctrl["parent_control_frame_6d"],"known":ctrl["control_candidate_mask"],
+            "candidate_count":int(ctrl["control_candidate_mask"].sum())}
+    elif ctrl:
+        raise ValueError("MATERIAL_PROJECTED_UNBOUND_CONTROL_CHANNEL")
     v.update(w=w,gt=gt,targets=targets,parents=parents,j=j,roles=roles,
         frames=seq.frame_6d[0,order],dof=seq.dof_masks[0,order],frame_known=known,
         frame_supervision=torch.zeros_like(seq.kind_ids,dtype=torch.bool),

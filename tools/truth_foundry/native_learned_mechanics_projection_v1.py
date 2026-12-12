@@ -175,12 +175,15 @@ def project_verified_action_channels_v1(projection,*,role_ids,role_known,
     _need(roles.shape==known.shape==(j,) and roles.dtype==np.int64
           and known.dtype==np.bool_ and np.array_equal(roles>=0,known),"ROLE_DOMAIN")
     remap_mechanical_actions_v1(m,np.flatnonzero(known))
-    ctrl={k:np.asarray(v) for k,v in parent_control_arrays.items()}
-    mask=ctrl["control_candidate_mask"]
-    _need(mask.shape==(j,) and mask.dtype==np.bool_
-          and all(v.shape[0]==j for v in ctrl.values()),"CONTROL_DOMAIN")
-    remap_mechanical_actions_v1(m,np.flatnonzero(mask))
-    _need(not np.any(mask[keep] & (a["action_kind"]!=0)),"CONTROL_CHART_HOLD")
+    ctrl={}
+    if parent_control_arrays is not None:
+        ctrl={k:np.asarray(v) for k,v in parent_control_arrays.items()}
+        _need("control_candidate_mask" in ctrl,"CONTROL_DOMAIN")
+        mask=ctrl["control_candidate_mask"]
+        _need(mask.shape==(j,) and mask.dtype==np.bool_
+              and all(v.ndim>0 and v.shape[0]==j for v in ctrl.values()),"CONTROL_DOMAIN")
+        remap_mechanical_actions_v1(m,np.flatnonzero(mask))
+        _need(not np.any(mask[keep] & (a["action_kind"]!=0)),"CONTROL_CHART_HOLD")
     att={}
     if attachment_arrays:
         att["held_carrier_action"]=remap_mechanical_actions_v1(m,attachment_arrays["held_carrier_action"])

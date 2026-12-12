@@ -571,22 +571,30 @@ def prepare_factory_projected_native_trs_candidate_v8(*,config,source_invocation
     if v["bound"] is None or v["w"].vertices.device.type!="cpu":
         raise ValueError("FACTORY_PROJECTED_SOURCE_REQUIRED")
     rec=inputs["record"];j=len(rec.parents)
-    if v["role_binding"] is None or v["parent_control_binding"] is None or v["attachment_response_binding"] is None:
+    if v["role_binding"] is None:
         raise ValueError("FACTORY_PROJECTED_REFERENCE_EVIDENCE_REQUIRED")
-    roles=v["role_binding"];ctrl=inputs["parent_control_binding_evidence"]["arrays"]
-    at=inputs["attachment_response_binding_evidence"]
-    refs=set(np.flatnonzero(roles["role_known"]).tolist())|set(np.flatnonzero(ctrl["control_candidate_mask"]).tolist())
-    for row in at["identity"]["pair_rows"]:
-        if row["held_carrier_action"] is not None:refs.add(row["held_carrier_action"])
-        for endpoint in row["endpoint_skin_mass"]:
-            refs.update(k for k,w in endpoint if w>0)
-    refs.update(row["action"] for row in at["identity"]["control_trials"])
+    # Optional evidence is absent, not a negative control/attachment label.
+    # The source profile binds its presence; supplied evidence still passes
+    # the exact source verifier above before any positive addresses are used.
+    roles=v["role_binding"]
+    ctrl=None if v["parent_control_binding"] is None else inputs["parent_control_binding_evidence"]["arrays"]
+    at=None if v["attachment_response_binding"] is None else inputs["attachment_response_binding_evidence"]
+    refs=set(np.flatnonzero(roles["role_known"]).tolist())
+    if ctrl is not None:
+        refs.update(np.flatnonzero(ctrl["control_candidate_mask"]).tolist())
+    if at is not None:
+        for row in at["identity"]["pair_rows"]:
+            if row["held_carrier_action"] is not None:refs.add(row["held_carrier_action"])
+            for endpoint in row["endpoint_skin_mass"]:
+                refs.update(k for k,w in endpoint if w>0)
+        refs.update(row["action"] for row in at["identity"]["control_trials"])
     proj=prepare_native_learned_mechanics_projection_v1(inputs["raw_candidate"],rec,
         review_bytes=projection_review_bytes,expected_review_byte_sha256=expected_projection_review_byte_sha256,
         protected_action_rows=sorted(refs))
     p=proj["arrays"];keep=p["learned_to_source"];n=len(keep)
     channels=project_verified_action_channels_v1(proj,role_ids=roles["role_ids"],
-        role_known=roles["role_known"],parent_control_arrays=ctrl,attachment_arrays=at["arrays"])
+        role_known=roles["role_known"],parent_control_arrays=ctrl,
+        attachment_arrays={} if at is None else at["arrays"])
     # Use the optical source grid if the former mechanical expansion was
     # only needed for the now-rebased pivots. Never shrink the optical grid.
     from models.rss_vnext.material_canonical_frame_v1 import CanonicalGridAdapterV1

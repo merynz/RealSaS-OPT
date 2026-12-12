@@ -76,3 +76,19 @@ def test_projection_combines_root_rigid_and_moving_unused_leaf(monkeypatch):
     assert channels["role_ids"].tolist()==[-1,0,-1]
     assert channels["attachment_address_candidate"]["held_carrier_action"].tolist()==[2,-1]
     assert not channels["source_world_trial_targets_transported"]
+
+    # A reference-only actor may have no qualified control or attachment.
+    # No synthetic mask/basis/negative label is returned in that case.
+    unknown=owner.project_verified_action_channels_v1(out,
+        role_ids=np.array([-1,0,-1,-1],np.int64),
+        role_known=np.array([False,True,False,False]),
+        parent_control_arrays=None,attachment_arrays={})
+    assert unknown["role_ids"].tolist()==[-1,0,-1]
+    assert unknown["parent_control_arrays"]=={}
+    assert unknown["attachment_address_candidate"]=={}
+    assert not unknown["training_admission"]
+    with pytest.raises(ValueError,match="CONTROL_DOMAIN"):
+        owner.project_verified_action_channels_v1(out,
+            role_ids=np.array([-1,0,-1,-1],np.int64),
+            role_known=np.array([False,True,False,False]),
+            parent_control_arrays={},attachment_arrays={})

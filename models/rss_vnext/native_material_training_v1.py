@@ -63,7 +63,7 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
 
 
 
-def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
+def bind_native_trs_diagnostic_supervision_v1(config,*,record,payload,sequence,
         adapter,review,fit_state_ids,holdout_state_ids,weights=None,seed=0,
         negative_budget=262144,raw_candidate=None,structural_binding=None,
         expected_structural_binding_sha256=None,axis_role_evidence=None,
@@ -73,29 +73,24 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
         expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
         parent_control_binding_evidence=None,attachment_response_binding_evidence=None,
         slr_instance_binding_evidence=None):
-    """Exercise the actual native codec/AXIS/MIRA owners before admission.
+    """Verify existing native target owners using config and data, without a neural model.
 
-    Not a new model or a production training entry point. Explicit candidate
-    source pins are required; unknown semantic FRAME targets are masked.
-    Positive role and base-color appearance candidates are independently
-    replayed when supplied. Explicit reviewed SLR roles can also be replayed;
-    Reviewed instance pairs are independently replayed when supplied;
-    visibility and full controls remain independently gated.
-    No old rigid chain or copied source inverse bind is used for motion loss.
+    Return replayed transient tensors and evidence for the existing diagnostic
+    objective. This is not a registry receipt or a training admission.
     """
     from tools.truth_foundry.native_trs_record_v1 import NativeTRSRecordV1
     from .material_canonical_frame_v1 import CanonicalGridAdapterV1,canonical_axis_bins_v1
     from .attachment_face_correspondence_v1 import axis_sequence_digest_v1
-    from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
-    from types import SimpleNamespace
     if (type(record) is not NativeTRSRecordV1 or type(payload) is not dict
             or type(review) is not dict or not isinstance(adapter,CanonicalGridAdapterV1)
-            or not getattr(model.cfg,"material_native_local_trs_readout",False)
-            or type(seed) is not int or seed<0):
+            or not getattr(config,"material_native_local_trs_readout",False)
+            or type(seed) is not int or seed<0
+            or type(negative_budget) is not int or negative_budget<1):
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_DOMAIN")
-    codec=model.tessa.material_domain
-    if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
-        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
+    config.validate()
+    policy=config.material_record_policy_v1()
+    if policy is None or policy.coordinate_space!="ANATOMICAL_REFERENCE_V1":
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_POLICY")
     if weights is None:
         weights=NativeTRSDiagnosticWeightsV1()
     if type(weights) is not NativeTRSDiagnosticWeightsV1:
@@ -107,7 +102,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
     if any(x is not None for x in (raw_candidate,structural_binding,expected_structural_binding_sha256)):
         from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import verify_native_trs_structural_binding_candidate_v1
         bound=verify_native_trs_structural_binding_candidate_v1(
-            raw_candidate,record,payload,policy=codec.record_codec.policy,
+            raw_candidate,record,payload,policy=policy,
             identity=structural_binding,expected_binding_sha256=expected_structural_binding_sha256)
         targets,actor_domain=bound["reference_targets"],bound["actor_domain"]
     else:
@@ -123,7 +118,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             evidence=axis_role_evidence,identity=axis_role_binding,
             expected_binding_sha256=expected_axis_role_binding_sha256)
         from .busted_humanoid_taxonomy_v2 import ROLE_NAMES_V2
-        if tuple(model.cfg.humanoid_body_template_joint_names)!=ROLE_NAMES_V2:
+        if tuple(config.humanoid_body_template_joint_names)!=ROLE_NAMES_V2:
             raise ValueError("MATERIAL_NATIVE_TRS_ROLE_TAXONOMY_DRIFT")
     parent_control_binding=None
     if parent_control_binding_evidence is not None:
@@ -157,28 +152,28 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             expected_binding_sha256=expected_appearance_binding_sha256)
     slr_binding=None
     if slr_role_binding_evidence is not None:
-        if (bound is None or codec.record_slr is None
-                or getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION")!="E2_DIRECT_SUPERVISION"
+        if (bound is None or policy.coordinate_space!='ANATOMICAL_REFERENCE_V1'
+                or getattr(config,"material_slr_policy","E2_DIRECT_SUPERVISION")!="E2_DIRECT_SUPERVISION"
                 or type(slr_role_binding_evidence) is not dict
                 or set(slr_role_binding_evidence)!={"carrier_review","expected_carrier_review_sha256",
                     "role_review","expected_role_review_sha256","identity","expected_binding_sha256"}):
             raise ValueError("MATERIAL_NATIVE_TRS_SLR_BINDING_DOMAIN")
         from tools.truth_foundry.native_trs_slr_role_binding_candidate_v1 import verify_native_trs_slr_role_binding_candidate_v1
         slr_binding=verify_native_trs_slr_role_binding_candidate_v1(raw_candidate,record,payload,
-            policy=codec.record_codec.policy,structural_identity=structural_binding,
+            policy=policy,structural_identity=structural_binding,
             expected_structural_binding_sha256=expected_structural_binding_sha256,
             **slr_role_binding_evidence)
     instance_binding=None
     if slr_instance_binding_evidence is not None:
-        if (bound is None or codec.record_slr is None
-                or getattr(model.cfg,"material_slr_policy","E2_DIRECT_SUPERVISION")!="E2_DIRECT_SUPERVISION"
+        if (bound is None or policy.coordinate_space!='ANATOMICAL_REFERENCE_V1'
+                or getattr(config,"material_slr_policy","E2_DIRECT_SUPERVISION")!="E2_DIRECT_SUPERVISION"
                 or type(slr_instance_binding_evidence) is not dict
                 or set(slr_instance_binding_evidence)!={"review","expected_review_sha256",
                     "identity","expected_binding_sha256"}):
             raise ValueError("MATERIAL_NATIVE_TRS_SLR_INSTANCE_BINDING_DOMAIN")
         from tools.truth_foundry.native_trs_slr_role_binding_candidate_v1 import verify_native_slr_instance_binding_candidate_v1
         instance_binding=verify_native_slr_instance_binding_candidate_v1(record,bound,**slr_instance_binding_evidence)
-    sequence.validate(model.axis.config)
+    sequence.validate(config.axis_config())
     expected=dict(schema="BUSTED.NativeTRSCodecDiagnosticReview.v1",
         binder_sha256=record.candidate_sha256,source_asset_sha256=record.source_asset_sha256,
         witness_sha256=w.receipt_sha256(),skin_sha256=tensor_sha256_v1(gt),
@@ -237,7 +232,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             or any(bool((kind==int(k)).any()) for k in foreign)
             or bool((sequence.skin_code_ids[kind[None]==int(RigTokenKindV6.SKIN_CODE)]!=0).any())):
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STRUCTURAL_SEQUENCE")
-    cfg=model.axis.config
+    cfg=config.axis_config()
     expected_bins=canonical_axis_bins_v1(targets["reference_joints"],adapter,
         coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
     adapter.require_support(targets["reference_xyz"])
@@ -258,6 +253,104 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
             expected_roles=torch.as_tensor(role_binding["role_ids"],device=roles.device)
             if not torch.equal(roles,expected_roles):
                 raise ValueError("MATERIAL_NATIVE_TRS_BOUND_ROLE_DRIFT")
+    return dict(weights=weights,
+        w=w,
+        gt=gt,
+        bound=bound,
+        targets=targets,
+        actor_domain=actor_domain,
+        role_binding=role_binding,
+        parent_control_binding=parent_control_binding,
+        attachment_response_binding=attachment_response_binding,
+        appearance_evidence=appearance_evidence,
+        slr_binding=slr_binding,
+        instance_binding=instance_binding,
+        parents=parents,
+        j=j,
+        frames=frames,
+        dof=dof,
+        roles=roles,
+        frame_known=frame_known,
+        frame_supervision=frame_supervision)
+
+
+def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
+        adapter,review,fit_state_ids,holdout_state_ids,weights=None,seed=0,
+        negative_budget=262144,raw_candidate=None,structural_binding=None,
+        expected_structural_binding_sha256=None,axis_role_evidence=None,
+        axis_role_binding=None,expected_axis_role_binding_sha256=None,
+        appearance_measurement_receipt=None,appearance_measurement_samples=None,
+        expected_appearance_evidence_sha256=None,appearance_binding=None,
+        expected_appearance_binding_sha256=None,slr_role_binding_evidence=None,
+        parent_control_binding_evidence=None,attachment_response_binding_evidence=None,
+        slr_instance_binding_evidence=None):
+    """Exercise the actual native codec/AXIS/MIRA owners before admission.
+
+    Not a new model or a production training entry point. Explicit candidate
+    source pins are required; unknown semantic FRAME targets are masked.
+    Positive role and base-color appearance candidates are independently
+    replayed when supplied. Explicit reviewed SLR roles can also be replayed;
+    Reviewed instance pairs are independently replayed when supplied;
+    visibility and full controls remain independently gated.
+    No old rigid chain or copied source inverse bind is used for motion loss.
+    """
+    from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
+    from types import SimpleNamespace
+    codec=model.tessa.material_domain
+    if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
+    verified=bind_native_trs_diagnostic_supervision_v1(model.cfg,
+        record=record,
+        payload=payload,
+        sequence=sequence,
+        adapter=adapter,
+        review=review,
+        fit_state_ids=fit_state_ids,
+        holdout_state_ids=holdout_state_ids,
+        weights=weights,
+        seed=seed,
+        negative_budget=negative_budget,
+        raw_candidate=raw_candidate,
+        structural_binding=structural_binding,
+        expected_structural_binding_sha256=expected_structural_binding_sha256,
+        axis_role_evidence=axis_role_evidence,
+        axis_role_binding=axis_role_binding,
+        expected_axis_role_binding_sha256=expected_axis_role_binding_sha256,
+        appearance_measurement_receipt=appearance_measurement_receipt,
+        appearance_measurement_samples=appearance_measurement_samples,
+        expected_appearance_evidence_sha256=expected_appearance_evidence_sha256,
+        appearance_binding=appearance_binding,
+        expected_appearance_binding_sha256=expected_appearance_binding_sha256,
+        slr_role_binding_evidence=slr_role_binding_evidence,
+        parent_control_binding_evidence=parent_control_binding_evidence,
+        attachment_response_binding_evidence=attachment_response_binding_evidence,
+        slr_instance_binding_evidence=slr_instance_binding_evidence)
+    if (codec.record_codec.policy!=model.cfg.material_record_policy_v1()
+            or model.axis.config!=model.cfg.axis_config()
+            or ((verified["slr_binding"] is not None or verified["instance_binding"] is not None)
+                and codec.record_slr is None)):
+        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_MODEL_CONFIG_DRIFT")
+    weights,w,gt,bound,targets,actor_domain,role_binding,parent_control_binding,attachment_response_binding,appearance_evidence,slr_binding,instance_binding,parents,j,frames,dof,roles,frame_known,frame_supervision=(verified["weights"],
+        verified["w"],
+        verified["gt"],
+        verified["bound"],
+        verified["targets"],
+        verified["actor_domain"],
+        verified["role_binding"],
+        verified["parent_control_binding"],
+        verified["attachment_response_binding"],
+        verified["appearance_evidence"],
+        verified["slr_binding"],
+        verified["instance_binding"],
+        verified["parents"],
+        verified["j"],
+        verified["frames"],
+        verified["dof"],
+        verified["roles"],
+        verified["frame_known"],
+        verified["frame_supervision"])
+    del verified
+    cfg=model.axis.config
     encoded=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
         role_ids=roles,frames=frames,dof=dof,frame_known_mask=frame_known,
         **({} if appearance_evidence is None else dict(appearance_binding_evidence=appearance_evidence)))

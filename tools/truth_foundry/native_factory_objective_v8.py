@@ -303,3 +303,71 @@ def execute_factory_actor_objective_v8(*,stage,**kwargs):
         from .native_factory_stageab_objective_v8 import execute_factory_stageab_objective_v8
         return execute_factory_stageab_objective_v8(stage=stage,**kwargs)
     return execute_factory_objective_v8(stage=stage,**kwargs)
+
+
+# This is the candidate-native F16 entry, not a new admitted training stage.
+# It deliberately does not route through the legacy rigid objective.
+NATIVE_TRS_BINDING_SCHEMA_V8="BUSTED.NativeFactoryTRSSupervisionCandidate.v8"
+
+
+@torch.no_grad()
+def bind_factory_native_trs_candidate_v8(*,config,expected_review_sha256,**inputs):
+    """Replay native supervision before model allocation; no DINO or GPU needed.
+
+    Use the exact verification path consumed by the actual native TRS objective.
+    Optional supplied evidence must verify; absent evidence remains unknown.
+    The review pin is a caller-supplied provenance pin, not an independent
+    qualification claim. VAL remains VAL and no registry entry is minted.
+    """
+    from dataclasses import asdict
+    from models.rss_vnext.contracts import RSSvNextConfig
+    from models.rss_vnext.native_material_training_v1 import bind_native_trs_diagnostic_supervision_v1
+    if (type(config) is not RSSvNextConfig or type(inputs.get("review")) is not dict
+            or type(expected_review_sha256) is not str or len(expected_review_sha256)!=64
+            or digest_json(inputs["review"])!=expected_review_sha256
+            or any(inputs.get(k) is None for k in (
+                "raw_candidate","structural_binding","expected_structural_binding_sha256"))):
+        raise ValueError("FACTORY_NATIVE_TRS_CANDIDATE_INPUT_PIN")
+    verified=bind_native_trs_diagnostic_supervision_v1(config,**inputs)
+    structural=verified["bound"]
+    if structural is None:
+        raise ValueError("FACTORY_NATIVE_TRS_STRUCTURAL_REQUIRED")
+    identity=structural["identity"]
+    report={k:dict(state=v["state"],owner=v["owner"],
+                   target_sha256=digest_json(v["target"]))
+            for k,v in identity["channels"].items()}
+    for name,field in (("axis_body_roles","role_binding"),
+                       ("parent_control_frame","parent_control_binding"),
+                       ("attachment_response","attachment_response_binding"),
+                       ("slr_role","slr_binding"),("slr_instance","instance_binding")):
+        row=verified[field]
+        report[name]=dict(state="WITHHELD_UNKNOWN" if row is None else "VERIFIED_CANDIDATE_EVIDENCE",
+                          binding_sha256=None if row is None else row["binding_sha256"])
+    for name in ("semantic_frame","legal_dof","control_absence","socket_faces","open_pin",
+                 "physical_release","pixel_footprint_visibility"):
+        report[name]=dict(state="WITHHELD_UNKNOWN")
+    appearance=verified["appearance_evidence"]
+    report["native_material_appearance"]=dict(state="WITHHELD_UNKNOWN")
+    report["typed_diffuse"]=dict(state="WITHHELD_UNKNOWN")
+    if appearance is not None:
+        from .native_trs_appearance_binding_candidate_v1 import verify_native_trs_appearance_binding_candidate_v1
+        ev=dict(appearance);raw=ev.pop("raw_candidate")
+        actual=verify_native_trs_appearance_binding_candidate_v1(raw,inputs["record"],inputs["payload"],
+            policy=config.material_record_policy_v1(),**ev)
+        for name,state_key,count_key in (
+                ("native_material_appearance","base_color_state","base_samples"),
+                ("typed_diffuse","diffuse_state","diffuse_samples")):
+            report[name]=dict(state=actual["identity"][state_key],count=actual["identity"][count_key],
+                binding_sha256=actual["binding_sha256"])
+    profile=dict(schema=NATIVE_TRS_BINDING_SCHEMA_V8,
+        objective="native_material_trs_diagnostic_objective_v1",
+        source_purpose=identity["source_purpose"],structural_binding_sha256=structural["binding_sha256"],
+        review_sha256=expected_review_sha256,config_sha256=digest_json(asdict(config)),
+        channels=report,fit_state_ids=list(inputs["fit_state_ids"]),
+        holdout_state_ids=list(inputs["holdout_state_ids"]),
+        policy=dict(weights=vars(verified["weights"]),seed=inputs.get("seed",0),
+                    negative_budget=inputs.get("negative_budget",262144)),
+        model_executed=False,teacher_admission=False,training_admission=False,
+        registry_entries_issued=False)
+    return dict(profile=profile,profile_sha256=digest_json(profile),
+        objective_inputs=dict(inputs),teacher_admission=False,training_admission=False)

@@ -160,6 +160,24 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
     configure_material_stage_v1(net,NATIVE_STAGE)
     kwargs=dict(record=rec,payload=payload,sequence=seq,adapter=adapter,review=review,
         fit_state_ids=("fit",),holdout_state_ids=("hold",),negative_budget=32,**bound_args)
+    if appearance_mode is not None:
+        from tools.truth_foundry.native_factory_objective_v8 import bind_factory_native_trs_candidate_v8
+        review_pin=digest_json(review)
+        pre=bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256=review_pin,**kwargs)
+        profile=pre["profile"]
+        assert profile["source_purpose"]["split"]==raw["identity"]["split"]
+        assert not profile["model_executed"] and not profile["training_admission"]
+        assert profile["channels"]["tessa_record"]["state"]=="BOUND_CANDIDATE"
+        assert profile["channels"]["legal_dof"]["state"]=="WITHHELD_UNKNOWN"
+        assert profile["channels"]["native_material_appearance"]["state"]==(
+            "BOUND_CANDIDATE" if appearance_mode=="BASE" else "WITHHELD_NO_BASE_COLOR")
+        assert profile["channels"]["slr_instance"]["state"]=="WITHHELD_UNKNOWN"
+        assert pre["profile_sha256"]==digest_json(profile)
+        with pytest.raises(ValueError,match="CANDIDATE_INPUT_PIN"):
+            bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256="0"*64,**kwargs)
+        with pytest.raises(ValueError,match="BINDING_PIN"):
+            bind_factory_native_trs_candidate_v8(config=net.cfg,expected_review_sha256=review_pin,
+                **{**kwargs,"appearance_binding":{**binding["identity"],"base_samples":99}})
     calls=[]
     hook=net.axis.register_forward_hook(lambda *args: calls.append(1))
     try:

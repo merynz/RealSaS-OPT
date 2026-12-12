@@ -1,0 +1,90 @@
+{
+  "schema": "BUSTED.NativeSLRInstanceReviewCandidate.v1",
+  "source_candidate_sha256": "b3d7ae2e514fdf012fa40fc84fdabb4a712fc9d3050cab49751cd25280d22461",
+  "binder_sha256": "f7fd3a9e8460488d5f3b5bb671c0625ffb8216a271aa7e39ef5222f88f7cc710",
+  "structural_binding_sha256": "a4fcc01efe3e0494458044208cbf40fb7581029df5c97dbe763ffcce699085e5",
+  "actor_domain_sha256": "b1c2e3c69fa75b2beb450bb97a8aad3181f9afa5a2eaa0bb7b3fe676a9d68f06",
+  "native_face_ids_sha256": "07b6d56107175e18e6e4cd9c7db8971bc25d881089f5ddca434d45186d674264",
+  "source_faces_sha256": "eda7689e251635a35878c849ad1867732b3d3f4a3c358d81544d50767b85ea0a",
+  "visual_evidence_sha256": "14e356358c6398d214ab58249e5c3e5c5475ab634b34a700496a8322f6085671",
+  "instances": [
+    {
+      "instance_id": 0,
+      "ranges": [
+        [
+          29730,
+          35342
+        ]
+      ],
+      "reason": "Visually reviewed separate complete pole_weapon_surface source surface; no release or contact claim."
+    }
+  ],
+  "reviewed_native_pairs": [
+    [
+      29755,
+      32670
+    ],
+    [
+      29815,
+      32784
+    ],
+    [
+      29884,
+      33413
+    ],
+    [
+      29956,
+      33818
+    ],
+    [
+      30011,
+      33832
+    ],
+    [
+      30082,
+      33847
+    ],
+    [
+      30148,
+      33937
+    ],
+    [
+      30220,
+      34075
+    ],
+    [
+      30275,
+      34286
+    ],
+    [
+      30346,
+      34425
+    ],
+    [
+      30628,
+      34464
+    ],
+    [
+      30896,
+      34549
+    ],
+    [
+      31004,
+      34649
+    ],
+    [
+      31406,
+      34686
+    ],
+    [
+      32031,
+      34967
+    ],
+    [
+      32581,
+      35202
+    ]
+  ],
+  "teacher_admission": false,
+  "training_admission": false
+}

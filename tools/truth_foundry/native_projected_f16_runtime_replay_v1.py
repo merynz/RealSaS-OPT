@@ -103,3 +103,51 @@ def verify_projected_f16_runtime_replay_v1(current,*,delivery,file_bytes):
         retained_projection_sha256=delivery["projection_sha256"],
         runtime_projection_sha256=current["projection"]["binding_sha256"],
         training_admission=False,teacher_admission=False)
+
+
+def verify_source_f16_runtime_profile_v1(current, *, retained_profile, expected_profile_sha256):
+    """Replay the source F16 receipt before projected binding.
+
+    Only the measurement fields of the optional expanded mechanical grid
+    may differ numerically. Both receipts must independently hash, and the
+    objective review (including source AXIS token and skin hashes), every
+    owner channel, grid chart, config and state split must be identical.
+    Return evidence, never a replacement source authority.
+    """
+    old=retained_profile;new=current["profile"]
+    errors=[];measure={}
+    def need(ok,name):
+        if not ok:errors.append(name)
+    need(digest_json(old)==expected_profile_sha256,"RETAINED_SOURCE_PROFILE_PIN")
+    need(digest_json(new)==current["profile_sha256"],"RUNTIME_SOURCE_PROFILE_PIN")
+    need(old.get("source_purpose",{}).get("split")=="VAL"
+         and all(old.get(k) is False and new.get(k) is False for k in
+                 ("teacher_admission","training_admission","model_executed")),"SOURCE_AUTHORITY")
+    need(set(old)==set(new),"SOURCE_PROFILE_FIELDS")
+    gridkey="mechanical_grid_binding";pinkey="mechanical_grid_binding_sha256"
+    for k in (set(old)&set(new))-{gridkey,pinkey}:
+        need(old[k]==new[k],"SOURCE_PROFILE:"+k)
+    if gridkey in old and gridkey in new:
+        a,b=old[gridkey],new[gridkey]
+        need(digest_json(a)==old.get(pinkey),"RETAINED_SOURCE_GRID_PIN")
+        need(digest_json(b)==new.get(pinkey),"RUNTIME_SOURCE_GRID_PIN")
+        need(set(a)==set(b),"SOURCE_GRID_FIELDS")
+        for k in (set(a)&set(b))-_GRID_METRICS:
+            need(a[k]==b[k],"SOURCE_GRID:"+k)
+        for k in _GRID_METRICS:
+            if k not in a or k not in b:
+                errors.append("SOURCE_GRID_MISSING:"+k);continue
+            x,y=a[k],b[k]
+            finite=(type(x) in (int,float) and type(y) in (int,float)
+                    and np.isfinite(x) and np.isfinite(y))
+            delta=float(abs(x-y)) if finite else None
+            measure[k]=dict(exact=x==y,max_abs=delta)
+            need(finite and delta<=1e-10+1e-12*abs(x),"SOURCE_GRID_NUMERIC:"+k)
+    else:
+        need(gridkey not in old and gridkey not in new
+             and pinkey not in old and pinkey not in new,"SOURCE_GRID_PRESENCE")
+    return dict(passed=not errors,errors=errors,measurements=measure,
+        retained_source_profile_sha256=expected_profile_sha256,
+        runtime_source_profile_sha256=current["profile_sha256"],
+        policy="SOURCE_F16_EXACT_EXCEPT_EXPANDED_GRID_MEASUREMENTS_V1",
+        teacher_admission=False,training_admission=False)

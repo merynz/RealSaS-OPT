@@ -58,3 +58,29 @@ def test_runtime_replay_permits_only_small_derived_numeric_drift():
     assert not replay(_case(role=1))["passed"]
     f["PROJECTED_F16.json"]+=b" "
     assert not replay(_case())["passed"]
+
+
+def test_source_profile_replay_only_allows_grid_measurement_roundoff():
+    from copy import deepcopy
+    from tools.truth_foundry.native_projected_f16_runtime_replay_v1 import verify_source_f16_runtime_profile_v1
+    g=dict(source_surface_abs_max=.94,source_joint_abs_max=1.8,
+        mechanical_joint_abs_max=.9,quantization_max_abs=.005,
+        quantization_max_l2=.008,expansion=2,outside_source_joint_rows=[44,45])
+    old=dict(source_purpose=dict(split="VAL"),model_executed=False,
+        teacher_admission=False,training_admission=False,review_sha256="a"*64,
+        channels=dict(axis="b"*64),mechanical_grid_binding=g,
+        mechanical_grid_binding_sha256=digest_json(g))
+    pin=digest_json(old)
+    def verify(new):
+        new["mechanical_grid_binding_sha256"]=digest_json(new["mechanical_grid_binding"])
+        return verify_source_f16_runtime_profile_v1(
+            dict(profile=new,profile_sha256=digest_json(new)),
+            retained_profile=old,expected_profile_sha256=pin)
+    new=deepcopy(old);new["mechanical_grid_binding"]["quantization_max_l2"]+=1e-15
+    assert verify(new)["passed"]
+    new["mechanical_grid_binding"]["quantization_max_l2"]+=1e-5
+    assert not verify(new)["passed"]
+    new=deepcopy(old);new["review_sha256"]="c"*64
+    assert not verify(new)["passed"]
+    new=deepcopy(old);new["mechanical_grid_binding"]["outside_source_joint_rows"]=[45]
+    assert not verify(new)["passed"]

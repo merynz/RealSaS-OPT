@@ -137,3 +137,35 @@ def test_conditioned_MIRA_features_have_explicit_shape_and_address_check():
                 net.cfg.iris.local_feature_dim,
             ),
         ).validate()
+
+
+def test_native_incidence_context_preserves_nonmanifold_faces_without_product_qualification():
+    from models.rss_vnext.surface_mechanics_context_v1 import RSSvNextSurfaceMechanicsContextV1
+    ctx=RSSvNextSurfaceMechanicsContextV1(carrier_dim=4,role_count=2,region_count=2,affordance_count=2)
+    # Same incidence pattern as actual SK175: one edge has four
+    # oriented face occurrences, including a reversed triangle.
+    f=torch.tensor([[0,1,2],[2,3,0],[0,3,2],[2,4,0]])
+    x=torch.tensor([[[0.,0.,0.],[0.,1.,0.],[1.,0.,0.],[0.,-1.,0.],[0.,0.,1.]]])
+    h=torch.randn(1,5,4,requires_grad=True)
+    kw=dict(h=h,xyz=x,faces=f,normals=torch.ones_like(x),
+        roles=torch.zeros(1,5,2),regions=torch.zeros(1,5,2),afford=torch.zeros(1,5,2),
+        vertex_component_ids=torch.zeros(5,dtype=torch.long),
+        face_component_ids=torch.zeros(4,dtype=torch.long))
+    with pytest.raises(ValueError,match="RSS_VNEXT_MECHANICS_CONTEXT_NONMANIFOLD_EDGE"):
+        ctx.forward_indexed(**kw)
+    capture=[]
+    handle=ctx.conditioner.register_forward_pre_hook(lambda _,args:capture.append(args[0].detach()))
+    y=ctx.forward_indexed(**kw,native_incidence_only=True)
+    handle.remove()
+    assert torch.equal(y,h) and torch.equal(kw["faces"],f)
+    # Exact raw face multiplicity, not deduplicated or fictitious manifold.
+    torch.testing.assert_close(capture[0][:,-2],torch.tensor([.8,.5,.8,2/3,.5]))
+    torch.testing.assert_close(capture[0][:,-1],torch.tensor([1.,1.,1.,0.,1.]))
+    y.square().mean().backward()
+    assert torch.isfinite(h.grad).all()
+    assert ctx.conditioner[-1].weight.grad.abs().sum()>0
+    with pytest.raises(ValueError,match="RSS_VNEXT_MECHANICS_CONTEXT_NONMANIFOLD_EDGE"):
+        ctx.forward_indexed(**kw)
+    # Old and native routes agree exactly for ordinary incidence.
+    kw["faces"]=f[:1];kw["face_component_ids"]=torch.zeros(1,dtype=torch.long)
+    assert torch.equal(ctx.forward_indexed(**kw),ctx.forward_indexed(**kw,native_incidence_only=True))

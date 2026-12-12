@@ -544,7 +544,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_PARENT_DRIFT")
     # Exactly the existing source FSQ encoder and MIRA hard STE decoder.
     fsq=_native_material_fsq_fit_v1(model,out,sequence,control,
-        SimpleNamespace(source_face_witness=w,native_skin=gt),pivots,parents)
+        SimpleNamespace(source_face_witness=w,native_skin=gt),pivots,parents,
+        native_incidence_only=projected is not None)
     skin,dense=fsq["skin"],fsq["dense"]
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     terms.update(quantization=fsq["quantization"],
@@ -920,14 +921,15 @@ def material_component_part_mass_v1(witness,native_skin,part_graph):
     return torch.where(supported)[0],mass[supported]
 
 
-def _surface_context(model,out,faces):
+def _surface_context(model,out,faces,*,native_incidence_only=False):
     xyz,h=out.xyz,out.surface_h
     normal=_normals_indexed(xyz.float(),faces).to(h.dtype)
     ids=_component_ids(faces,xyz.shape[1])
     context=model.surface_mechanics_context.forward_indexed(
         h=h,xyz=xyz,faces=faces,normals=normal,
         roles=model.presentation_role_head(h),regions=model.semantic(h),
-        afford=model.affordance(h),vertex_component_ids=ids,face_component_ids=ids[faces[:,0]])
+        afford=model.affordance(h),vertex_component_ids=ids,face_component_ids=ids[faces[:,0]],
+        native_incidence_only=native_incidence_only)
     if getattr(model.cfg,"material_slr_policy",None)=="E3_PREDICTED_CONDITIONING":
         head=model.tessa.material_domain.record_slr
         _,delta=head.mechanical_context(head(out,faces),xyz,faces)
@@ -982,7 +984,8 @@ def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapte
     return decoded,parents
 
 
-def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents):
+def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents,
+        *,native_incidence_only=False):
     """Fit THIS MIRA's hard-valued FSQ on native material addresses.
 
     Source skin enters only the privileged source codec encoder. The
@@ -995,7 +998,7 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
     from .sparse_skin_support_v1 import sparse_skin_support_v1
     w=teacher.source_face_witness
     mira=model.mira
-    context,normal,ids=_surface_context(model,out,w.faces)
+    context,normal,ids=_surface_context(model,out,w.faces,native_incidence_only=native_incidence_only)
     xyz=out.xyz
     joint_pos=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
     if bool((joint_pos==0).any()):

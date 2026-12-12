@@ -172,7 +172,8 @@ def prepare_raw_condition_candidate_v8(*,a_model,a_scheduler,a_path,a_export,a_f
 
 @torch.no_grad()
 def prepare_raw_condition_proposal_candidate_v8(*,candidate,trellis_runtime,trellis_request,output_device=None):
-    from models.rss_vnext.trellis2_shape_producer_v1 import TrellisShapeRuntimeV1,TrellisShapeRequestV1
+    from models.rss_vnext.trellis2_shape_producer_v1 import TrellisShapeRequestV1
+    from models.rss_vnext.trellis2_shape_runtime_v1 import TrellisShapeRuntimeV1
     if (type(trellis_runtime) is not TrellisShapeRuntimeV1 or type(trellis_request) is not TrellisShapeRequestV1
             or not isinstance(candidate,Mapping) or candidate.get("teacher_admission") is not False):
         raise ValueError("FACTORY_RAW_PROPOSAL_DOMAIN")

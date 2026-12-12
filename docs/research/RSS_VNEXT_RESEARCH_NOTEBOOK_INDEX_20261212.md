@@ -2,7 +2,7 @@
 2026-12-12 | architecture reference fe83618883a8d527b71e3576624763fa8a621f72
 Owner purpose: a technical reference to consult when actual training or product behavior fails; not a competing architecture, a new admission gate or a reason to delay training. Broad humanoid with variable auxiliary anatomy, garment, hair, accessory and attachment; no fixed deform graph or global mandatory A-pose, no cross-actor material correspondence (M*). "COMAR" was a joke, not a rename. All source pins and access limitations are stated in individual notes. Later main changes require re-checking the actual owner and ABI.
 
-## 11 research documents
+## 12 research documents
 | Domain | Document | Section IDs |
 |---|---|---|
 | Architecture baseline | [Architecture-first review](RSS_VNEXT_ARCHITECTURE_FIRST_REVIEW_20261212.md) | architecture, F00–F16, learning and execution |
@@ -17,11 +17,16 @@ Owner purpose: a technical reference to consult when actual training or product 
 | Compute/memory | [Compute/memory](RSS_VNEXT_COMPUTE_MEMORY_RESEARCH_20261212.md) | C01–C07 |
 | TRELLIS foundation and transfer | [TRELLIS transfer](RSS_VNEXT_TRELLIS_TRANSFER_RESEARCH_20261212.md) | TR01–TR07, T0–T7, EXP-01-T |
 
+| Rig/chain-aware FLOW | [Rig & chain-aware FLOW](RSS_VNEXT_RIG_CHAIN_AWARE_FLOW_RESEARCH_20261212.md) | RC01–RC06, EXP-01-R |
+
 ## Priority experiment — EXP-01 (owner-approved research, planned)
 [Oracle Structure / Coupled Latent Generation](RSS_VNEXT_EXP01_ORACLE_STRUCTURE_COUPLED_LATENT_20261212.md). Existing three-arm evaluator: native D/native Z, native D/sampled Z (central experiment), sampled D/sampled Z. Run with actual stationary NATIVE/TOKEN and trained FLOW parent; not a prerequisite to start native training. If A passes and B fails, follow B0–B7 latent/decoder/conditioning/coupling diagnostic sequence. If A and B pass but C fails, isolate sampled structure and downstream sensitivity. A small held-in pilot is mechanism evidence, not generalization. Oracle structure supplies real spatial support and counts; not a product input. Status: PLANNED_NOT_EXECUTED.
 
 ## Foundation transfer research — R11
 [TR01–TR07](RSS_VNEXT_TRELLIS_TRANSFER_RESEARCH_20261212.md) audits actual frozen TRELLIS.2 G/P consumption, source compatibility, pretrained training scale, discrete part/layer task differences, KaiNinja, and candidate uses. If EXP-01 B fails, isolate G/P conditioning benefit and native decoder before testing residual conditional transport (T1), hidden features (T2), compatible backbone adapters (T5). If C alone fails, T3 correlated structure prior. EXP-01-T is planned, not executed. No change to baseline or new training prerequisite.
+
+## Mechanical organization research — R12
+[EXP-01-R](RSS_VNEXT_RIG_CHAIN_AWARE_FLOW_RESEARCH_20261212.md): Rigel3D separate/coupled representations + TailorRig hierarchical joint/chain prior, not a direct transfer of known template or labels. If B fails on graph/coupling with native decoder and observation adequate, investigate oracle vs predicted context, soft relational bias, chain hierarchy, then structured context and optional compute routing. Status planned, no mandatory new gate.
 
 ## Decision tree: find the first failing owner
 1. Visual source review and independent math receipts. Invalid import/frame/rights/source data or mask? Correct/qualify first; don't diagnose learning from broken evidence or automatically exclude complex actors. Missing optional target is UNKNOWN, not negative.
@@ -38,6 +43,7 @@ Owner purpose: a technical reference to consult when actual training or product 
 | Count or local slots wrong | Free vs oracle count by occupancy | T02c/L01; Meshy T2 |
 | Correct vertices, wrong faces | N03 prefix/free, cross-record route | T02/T04/T05; Meshy T2, LATO.2, MeshCarve |
 | Exact reindex changes result | N01 coherent permutation, same-cell ties | L06/T01; Meshy T2 OT |
+| Good geometry but wrong rig/chain or cross-bank incompatibility | EXP-01 B, graph/skin/action isolation | R12 RC01–RC05, Rigel3D + TailorRig |
 | Good native, unstable sampled Z | Frozen covariance, perturbation, actual hard decode | L02–L05; AniGen, TRELLIS.2, RAE, CovAlign |
 | Good native D sample, bad free D | IID empirical oracle, count calibration | S01–S06; TRELLIS, AniGen, Count-FM, Point Set Diffusion |
 | Missing tiny AUX/garment | First stage of region loss, known masks | O06/S05/chain note; TailorRig, StdGEN++ |

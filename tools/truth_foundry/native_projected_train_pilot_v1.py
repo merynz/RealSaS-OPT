@@ -47,7 +47,7 @@ def validate_native_projected_pilot_manifest_v1(manifest,*,expected_plan_sha256)
 
 def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha256,actor,
         source_invocation,delivery,gradient_row,projection_review_bytes,
-        expected_projection_review_byte_sha256,file_bytes):
+        expected_projection_review_byte_sha256,file_bytes,axis3_review=None):
     """Replay real F16 at actor registration; only six core projection files enter
     the cross-runtime comparer. Full delivery identity remains pinned by plan."""
     p=validate_native_projected_pilot_manifest_v1(manifest,expected_plan_sha256=expected_plan_sha256)
@@ -90,6 +90,15 @@ def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha25
     audit=verify_projected_f16_runtime_replay_v1(bound,delivery=core,file_bytes=file_bytes,
         expected_source_split=row["source_purpose"]["split"])
     _need(audit["passed"],"RUNTIME_REPLAY:"+str(audit["errors"]))
+    if axis3_review is not None:
+        # Explicit diagnostic opt-in. Original bound identity and sequence
+        # remain immutable; no candidate is automatically a source teacher.
+        from .native_factory_objective_v8 import prepare_factory_axis3_review_candidate_v8
+        _need(type(axis3_review) is dict and set(axis3_review).issubset({
+            "ledger_bytes","expected_ledger_sha256","split_native_nodes","reviewed_body_updates"})
+            and {"ledger_bytes","expected_ledger_sha256"}.issubset(axis3_review),"AXIS3_REVIEW_INPUT")
+        bound=dict(bound,axis3_review_candidate=prepare_factory_axis3_review_candidate_v8(
+            config=config,bound=bound,actor=actor,**axis3_review))
     return bound,audit
 
 def _finite(v):

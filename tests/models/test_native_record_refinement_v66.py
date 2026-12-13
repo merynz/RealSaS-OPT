@@ -33,3 +33,26 @@ def test_v66_actual_loss_has_balanced_count_and_local_term():
     assert all(torch.isfinite(v) for v in terms.values())
     sum(terms.values()).backward()
     assert m.delta.weight.grad is not None
+
+def test_v66_coupler_consumes_same_refined_owner_and_staged_optimizer():
+    from torch import nn
+    from models.rss_vnext.material_record_exchange_v1 import MaterialRecordArticulationCouplerV1
+    from models.rss_vnext.native_tessa_learning_v66 import NativeTessaLearningPolicyV66,geometry_objective_v66,make_optimizer_v66,optimizer_step_v66
+    policy=MaterialRecordPolicyV1(cell_origin=(-1.,-1.,-1.),cell_spacing=.25,max_vertices=8)
+    x=torch.tensor([[0.,0.,0.],[.1,0.,0.],[0.,.1,0.],[.3,.1,0.]])
+    f=torch.tensor([[0,1,2],[1,3,2]])
+    t=native_material_record_targets_v1(x,f,policy=policy)
+    m=NativeRefinedMaterialRecordCodecV66(MaterialRecordCodecV1(width=16,code_width=8,heads=4,policy=policy))
+    h=torch.randn(len(x),16)
+    z=m.encode(x,h,t)
+    coupler=MaterialRecordArticulationCouplerV1(16,8,4,1)
+    a=coupler.encode(m,z,torch.randn(2,3),torch.randn(2,16),nn.Linear(16,5))
+    o,ah=coupler.decode(m,a,nn.Linear(8,16))
+    assert o.count_logits.shape==(len(t.counts),8)
+    (o.xyz.square().mean()+o.features.square().mean()+ah.square().mean()).backward()
+    assert coupler.code_delta.weight.grad is not None and m.delta.weight.grad is not None
+    p=NativeTessaLearningPolicyV66()
+    opt=make_optimizer_v66(m,lr=p.geometry_fresh_lr,policy=p)
+    _,loss,_=geometry_objective_v66(m,x,h,t)
+    report=optimizer_step_v66(m,opt,loss,policy=p,measure=True)
+    assert report["relative_parameter_update"]>0

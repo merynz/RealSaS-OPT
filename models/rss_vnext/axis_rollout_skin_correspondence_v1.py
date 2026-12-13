@@ -96,8 +96,7 @@ def generate_training_rollout_v1(model, memory, body_alignment, operators):
             memory.detach(),tokens_per_joint=model.cfg.skin_tokens_per_joint,
             max_steps=model.cfg.control_max_seq,
             allowed_constraint_operators=operators,
-            emit_mechanical_parts=(model.cfg.axis_mechanical_part_policy
-                                   =="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"),
+            emit_mechanical_parts=(model.cfg.emits_mechanical_parts),
             aligned_body_joint_xyz=(body_alignment.aligned_joint_xyz
                                     if locked and body_alignment is not None else None),
             body_template_parents=(body_alignment.parents

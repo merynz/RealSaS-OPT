@@ -346,6 +346,8 @@ class AXISRigProgramModelV6(nn.Module):
 
     def __init__(self, config: AXISRigProgramConfigV6):
         super().__init__()
+        if type(config.neutral_chain_part_readout) is not bool:
+            raise ValueError("AXIS_V6_NEUTRAL_PART_POLICY_DOMAIN")
         self.config = config
         h = config.hidden_dim
         if h % config.heads:
@@ -709,6 +711,45 @@ class AXISRigProgramModelV6(nn.Module):
                                                     start_joint=a,end_joint=e)
             s.pointer_c[0,i]=p; previous.append((a,e,p))
         return s
+
+    @torch.no_grad()
+    def neutral_part_head_basis_v1(self, reviewed_hidden: Tensor) -> tuple[Tensor,Tensor]:
+        """V87 fixed-bank head-fit geometry; no labels or source targets."""
+        if (not self.config.neutral_chain_part_readout or reviewed_hidden.ndim!=2
+            or reviewed_hidden.shape[1]!=self.pointer_c_head.in_features
+            or reviewed_hidden.shape[0]<1 or not bool(torch.isfinite(reviewed_hidden).all())):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_FEATURE_DOMAIN")
+        x=reviewed_hidden.detach().double()
+        x=torch.cat((x,torch.ones_like(x[:,:1])),dim=1)
+        _,s,vh=torch.linalg.svd(x,full_matrices=False)
+        if not bool(torch.isfinite(s).all()) or not bool(s[0]>0):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_SPECTRUM")
+        return s,vh
+
+    @torch.no_grad()
+    def step_neutral_part_head_v1(self, basis: tuple[Tensor,Tensor], *, eta: float=.25, damping: float=1e-6) -> None:
+        """Apply actual CE gradient to the existing affine head, fixed-bank stage.
+
+        Do not also pass this head to AdamW for the same update. Recompute the
+        basis if conditioning features change. General joint shared training
+        still uses its separately selected optimizer policy.
+        """
+        if not self.config.neutral_chain_part_readout or not (math.isfinite(eta) and eta>0 and math.isfinite(damping) and damping>0):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_POLICY")
+        head=self.pointer_c_head; s,vh=basis
+        if (head.weight.grad is None or head.bias.grad is None
+            or vh.ndim!=2 or vh.shape!=(s.numel(),head.in_features+1)
+            or s.numel()==0 or s.ndim!=1 or not bool(s[0]>0)
+            or not bool(torch.isfinite(s).all() and torch.isfinite(vh).all())):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_GRADIENT_DOMAIN")
+        g=torch.cat((head.weight.grad.T.double(),head.bias.grad[None].double()),dim=0)
+        delta=vh.T@((vh@g)/(s.square()+damping*s[0].square())[:,None])
+        if not bool(torch.isfinite(delta).all()):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_NONFINITE")
+        head.weight.sub_(eta*delta[:-1].T.to(head.weight))
+        head.bias.sub_(eta*delta[-1].to(head.bias))
+        if not all(bool(torch.isfinite(p).all()) for p in head.parameters()):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_PARAMETER_NONFINITE")
 
     def qualified_neutral_chain_part_loss_v1(
         self, logits: dict[str, Tensor], teacher: AXISSequenceV6,

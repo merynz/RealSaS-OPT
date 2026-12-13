@@ -106,6 +106,8 @@ class AXISRigProgramConfigV6:
     material_joint_readout: bool = False
     allow_deform_forest: bool = False
     native_local_trs_readout: bool = False
+    # Opt-in V87 owner ABI. Historical checkpoints retain preceding-token readout.
+    neutral_chain_part_readout: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -128,6 +130,7 @@ class AXISRigProgramConfigV6:
             **({"material_joint_readout":True} if self.material_joint_readout else {}),
             **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
             **({"native_local_trs_readout":True} if self.native_local_trs_readout else {}),
+            **({"neutral_chain_part_readout":True} if self.neutral_chain_part_readout else {}),
         }
 
     @classmethod
@@ -541,7 +544,14 @@ class AXISRigProgramModelV6(nn.Module):
         )[None].expand(b, -1)
         x = self.kind_embedding(seq.kind_ids) + self.position_embedding(pos)
         x = x + self.coord_embedding(self._shift(seq.coord_indices, cfg.coord_bins)).sum(dim=2)
-        for ptr in (seq.pointer_a, seq.pointer_b, seq.pointer_c):
+        # PART membership is a prediction on the current CHAIN, not an input
+        # to the neutral causal representation. Full forward and streaming KV
+        # use this same embedding contract; the emitted program keeps pointer_c.
+        part_payload=seq.pointer_c
+        if cfg.neutral_chain_part_readout:
+            part_payload=torch.where(seq.kind_ids==int(RigTokenKindV6.CHAIN),
+                                     -torch.ones_like(part_payload),part_payload)
+        for ptr in (seq.pointer_a, seq.pointer_b, part_payload):
             # Never clamp distinct source parent/chain pointers onto one slot.
             # Pieta's native joint 494 must remain distinguishable from 256.
             if bool(((ptr < -1) | (ptr >= cfg.max_pointer_entities)).any()):
@@ -658,6 +668,54 @@ class AXISRigProgramModelV6(nn.Module):
         if return_causal_hidden:
             out["causal_hidden"]=causal_hidden
         return out
+
+    def qualified_neutral_chain_part_loss_v1(
+        self, logits: dict[str, Tensor], teacher: AXISSequenceV6,
+        *, body_exclusion_mask: Tensor | None = None,
+    ) -> Tensor:
+        """Current CHAIN CE with causal legal addresses, positive or reviewed BODY.
+        
+        Caller owns source qualification. -1 on an unreviewed path is UNKNOWN,
+        not a negative. Prior source membership affects ONLY the legal choice mask,
+        never neural features. Both terms are equally weighted when present (V87).
+        """
+        if not self.config.neutral_chain_part_readout:
+            raise ValueError("AXIS_V6_NEUTRAL_PART_POLICY_REQUIRED")
+        from models.rss_vnext.axis_mechanical_part_graph_v1 import candidate_axis_part_pointer_choices_v1
+        z=logits["pointer_c_logits"]
+        valid=teacher.attention_mask.bool()
+        chain=valid & (teacher.kind_ids==int(RigTokenKindV6.CHAIN))
+        if body_exclusion_mask is not None and (
+            body_exclusion_mask.dtype!=torch.bool or body_exclusion_mask.shape!=chain.shape
+            or body_exclusion_mask.device!=chain.device
+            or bool((body_exclusion_mask & (~chain | (teacher.pointer_c>=0))).any())
+        ):
+            raise ValueError("AXIS_V6_PART_BODY_EXCLUSION_AUTHORITY_INVALID")
+        positive_rows=[]; positive_targets=[]; body_rows=[]
+        for b in range(chain.shape[0]):
+            parents=tuple(teacher.pointer_a[b,valid[b] & (teacher.kind_ids[b]==int(RigTokenKindV6.JOINT))].tolist())
+            previous=[]
+            for i in torch.where(chain[b])[0].tolist():
+                a=int(teacher.pointer_a[b,i]); e=int(teacher.pointer_b[b,i]); p=int(teacher.pointer_c[b,i])
+                choices=candidate_axis_part_pointer_choices_v1(parents=parents,existing_chains=previous,start_joint=a,end_joint=e)
+                if p not in choices or p+1>=z.shape[-1]:
+                    raise ValueError("AXIS_V6_PART_ILLEGAL_SOURCE_POINTER")
+                permitted=torch.zeros_like(z[b,i],dtype=torch.bool)
+                for q in choices:
+                    if q+1<permitted.numel():
+                        permitted[q+1]=True
+                row=z[b,i].masked_fill(~permitted,-1e4)
+                if p>=0:
+                    positive_rows.append(row);positive_targets.append(p+1)
+                elif body_exclusion_mask is not None and bool(body_exclusion_mask[b,i]):
+                    body_rows.append(row)
+                previous.append((a,e,p))
+        terms=[]
+        if positive_rows:
+            terms.append(F.cross_entropy(torch.stack(positive_rows),torch.tensor(positive_targets,device=z.device)))
+        if body_rows:
+            terms.append(F.cross_entropy(torch.stack(body_rows),torch.zeros(len(body_rows),device=z.device,dtype=torch.long)))
+        return torch.stack(terms).mean() if terms else z.sum()*0.
 
     def _prediction_heads(self, x: Tensor) -> dict[str, Tensor]:
         """One projection ABI shared by full-prefix training and KV inference."""
@@ -837,8 +895,13 @@ class AXISRigProgramModelV6(nn.Module):
             tuple(allowed_constraint_operators) if allowed_constraint_operators is not None
             else RIG_CONSTRAINT_OPERATOR_IDS_V1
         )
+        pending_chain_output=None
         for _ in range(limit - 1):
-            out=cache.consume(events[-1])
+            # Current neutral CHAIN was already consumed for PART selection.
+            # Reuse its output rather than advancing the KV position twice.
+            out=(cache.consume(events[-1]) if pending_chain_output is None
+                 else pending_chain_output)
+            pending_chain_output=None
             kind_logits = AXISRigProgramGrammarV6Product.mask(
                 out["kind_logits"][0, -1], state, tokens_per_joint=tokens_per_joint
             )
@@ -1005,15 +1068,16 @@ class AXISRigProgramModelV6(nn.Module):
                         parents=parents,existing_chains=previous,
                         start_joint=pa,end_joint=pb,
                     )
-                    part_logits=torch.full_like(
-                        last["pointer_c_logits"],float("-inf"),
-                    )
+                    scores=last["pointer_c_logits"]
+                    if self.config.neutral_chain_part_readout:
+                        pending_chain_output=cache.consume(RigProgramEventV6(
+                            kind=RigTokenKindV6.CHAIN,pointer_a=pa,pointer_b=pb))
+                        scores=pending_chain_output["pointer_c_logits"][0,-1]
+                    choices=tuple(c for c in choices if c+1<scores.numel())
+                    part_logits=torch.full_like(scores,float("-inf"))
                     for choice in choices:
                         part_logits[choice+1]=0.
-                    pc=self._pointer(
-                        last["pointer_c_logits"]+part_logits,
-                        max(choices)+1,allow_null=True,
-                    )
+                    pc=self._pointer(scores+part_logits,max(choices)+1,allow_null=True)
             elif kind == RigTokenKindV6.CONSTRAINT:
                 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import (
                     rig_constraint_operator_schema_v1,
@@ -1187,6 +1251,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     chain_absence_qualified: bool = False,
     frame_dof_qualified: bool = True,
     mechanical_part_graph_qualified: bool = False,
+    mechanical_part_body_exclusion_mask: Tensor | None = None,
     locked_body_template_parents: tuple[int,...] | None = None,
     body_conditioning_sequence: AXISSequenceV6 | None = None,
     dense_joint_structure_boost: float = 0.,
@@ -1273,6 +1338,13 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             decode_axis_mechanical_part_graph_v1(
                 teacher,batch_index=batch_index,
             )
+    if mechanical_part_body_exclusion_mask is not None:
+        m=mechanical_part_body_exclusion_mask
+        if (not model.config.neutral_chain_part_readout or not mechanical_part_graph_qualified
+            or not isinstance(m,Tensor) or m.dtype!=torch.bool
+            or m.shape!=teacher.kind_ids.shape or m.device!=teacher.kind_ids.device
+            or bool((m & (~chain_members | ~teacher.attention_mask.bool() | (teacher.pointer_c>=0))).any())):
+            raise ValueError("AXIS_V6_PART_BODY_EXCLUSION_AUTHORITY_INVALID")
     if type(frame_dof_qualified) is not bool:
         raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_PROVENANCE_INVALID")
     # FRAME event coverage is structural; its numeric axes and legal DOF
@@ -1538,10 +1610,14 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             # The pointer-c distribution is the EXISTING trainable AXIS head.
             # Part ordinals are learned only from independently admitted source
             # group programs, never inferred from names or missing chain labels.
-            supervised_ce(
-                "pointer_c_logits",teacher.pointer_c,
-                positions(RigTokenKindV6.CHAIN),offset=1,
-            )
+            if model.config.neutral_chain_part_readout:
+                losses["pointer_c_logits"]=model.qualified_neutral_chain_part_loss_v1(
+                    logits,teacher,body_exclusion_mask=mechanical_part_body_exclusion_mask)
+            else:
+                supervised_ce(
+                    "pointer_c_logits",teacher.pointer_c,
+                    positions(RigTokenKindV6.CHAIN),offset=1,
+                )
         supervised_ce(
             "control_kind_logits", teacher.aux_type_ids,
             positions(RigTokenKindV6.CONTROL),

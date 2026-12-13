@@ -2346,8 +2346,7 @@ class RSSvNextUnifiedCharacterModel(nn.Module):
                 max_steps=self.cfg.control_max_seq,
                 allowed_constraint_operators=executable_constraint_operators,
                 emit_mechanical_parts=(
-                    self.cfg.axis_mechanical_part_policy
-                    == "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+                    self.cfg.emits_mechanical_parts
                 ),
                 # Legacy models lock the template's JOINT prefix. The V2
                 # product conditions on predicted anatomical role tokens,

@@ -80,3 +80,24 @@ def optimizer_step_v66(module,optimizer,loss,*,policy,measure=False):
             b=sum(float(q.double().square().sum()) for q in old)
         report["relative_parameter_update"]=math.sqrt(d/max(b,1e-30))
     return report
+
+
+def exact_record_count_v66(predicted, target):
+    """Discrete identity gate: never compare a floating-point mean to 1."""
+    if (predicted.dtype != torch.long or target.dtype != torch.long
+            or predicted.shape != target.shape or predicted.device != target.device
+            or not predicted.numel()):
+        raise ValueError("V66_COUNT_GATE_DOMAIN")
+    return torch.equal(predicted, target)
+
+
+def select_geometry_v66(predicted, target, *, candidate, initial, best):
+    """Retain exact counts and non-worse global error; prefer local fidelity."""
+    if not exact_record_count_v66(predicted, target):
+        return False
+    for row in (candidate, initial, best):
+        if any(not math.isfinite(row[k]) or row[k] < 0 for k in ("rmse", "local_rmse")):
+            raise ValueError("V66_GEOMETRY_GATE_METRICS")
+    return (candidate["rmse"] <= initial["rmse"]
+            and (candidate["local_rmse"], candidate["rmse"]) <
+                (best["local_rmse"], best["rmse"]))

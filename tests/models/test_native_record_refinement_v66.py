@@ -56,3 +56,16 @@ def test_v66_coupler_consumes_same_refined_owner_and_staged_optimizer():
     _,loss,_=geometry_objective_v66(m,x,h,t)
     report=optimizer_step_v66(m,opt,loss,policy=p,measure=True)
     assert report["relative_parameter_update"]>0
+
+
+def test_v66_exact_count_selection_ignores_float_mean_rounding():
+    from models.rss_vnext.native_tessa_learning_v66 import exact_record_count_v66,select_geometry_v66
+    for n in (397,741):
+        count=torch.ones(n,dtype=torch.long)
+        old={"rmse":.03,"local_rmse":.02,"count_accuracy":.9999999403953552}
+        better={"rmse":.001,"local_rmse":.0003,"count_accuracy":.9999999403953552}
+        assert exact_record_count_v66(count,count.clone())
+        assert select_geometry_v66(count,count,candidate=better,initial=old,best=old)
+        wrong=count.clone();wrong[0]+=1
+        assert not select_geometry_v66(wrong,count,candidate=better,initial=old,best=old)
+        assert not select_geometry_v66(count,count,candidate=old,initial=old,best=better)

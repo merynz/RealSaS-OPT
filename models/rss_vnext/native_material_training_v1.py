@@ -1294,6 +1294,30 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
     role_positive_only=roles and (native_reference
         or row.get("partial_reference_role_review_sha256") is not None)
     material_order=tuple(range(out.articulation_h.shape[1]))
+    # V87 negative evidence means fully reviewed BODY paths, never UNKNOWN.
+    # Require the same admitted morphology receipt that owns joint labels.
+    part_body_exclusion=None
+    if (model.axis.config.neutral_chain_part_readout
+            and row.get("mechanical_part_graph_qualified") is True
+            and joint_morphology_targets is not None):
+        from .native_semantic_standardization_v8 import NativeJointMorphologyTargetsV8
+        from .busted_humanoid_taxonomy_v2 import BODY_V2
+        from .axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1
+        if canonical is None or type(joint_morphology_targets) is not NativeJointMorphologyTargetsV8:
+            raise ValueError("MATERIAL_PART_BODY_EXCLUSION_AUTHORITY_HOLD")
+        joint_morphology_targets.admit(teacher,source_sequence,manifest=manifest,registry=registry)
+        labels=joint_morphology_targets.labels[0]
+        known=joint_morphology_targets.known[0]
+        g=decode_axis_mechanical_part_graph_v1(sequence)
+        chain_pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.CHAIN)))[0]
+        part_body_exclusion=torch.zeros_like(sequence.attention_mask,dtype=torch.bool)
+        if len(chain_pos)!=len(g.chain_paths) or len(labels)!=g.joint_group_ids.numel():
+            raise ValueError("MATERIAL_PART_BODY_EXCLUSION_ADDRESS_DRIFT")
+        for pos,path,part in zip(chain_pos.tolist(),g.chain_paths,g.part_by_chain):
+            ix=torch.tensor(path,device=labels.device,dtype=torch.long)
+            if part<0 and bool((known[ix] & (labels[ix]>=0) & (labels[ix]<len(BODY_V2))).all()):
+                part_body_exclusion[0,pos]=True
     axis,_=qualified_axis_rig_skin_sequence_loss_v6(
         model.axis,memory,sequence,
         material_joint_order=material_order,tokens_per_joint=model.cfg.skin_tokens_per_joint,
@@ -1304,6 +1328,7 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         chain_absence_qualified=row.get("chain_absence_qualified") is True,
         frame_dof_qualified=row.get("frame_dof_qualified") is True,
         mechanical_part_graph_qualified=row.get("mechanical_part_graph_qualified") is True,
+        mechanical_part_body_exclusion_mask=part_body_exclusion,
         source_body_roles_qualified=roles,
         source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if roles else 0,
         source_body_role_positive_only=role_positive_only,
@@ -2243,7 +2268,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
         events,material_order=model.axis.generate_events(memory,tokens_per_joint=model.cfg.skin_tokens_per_joint,
             material_joint_addressing=True,
             allowed_constraint_operators=tuple(executable_constraint_operators),
-            emit_mechanical_parts=model.cfg.axis_mechanical_part_policy=="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
+            emit_mechanical_parts=model.cfg.emits_mechanical_parts,
             body_role_count=roles if dynamic else 0,
             dynamic_body_role_parents=model.cfg.humanoid_body_template_parents if dynamic else None,
             required_joint_count=out.articulation_h.shape[1])

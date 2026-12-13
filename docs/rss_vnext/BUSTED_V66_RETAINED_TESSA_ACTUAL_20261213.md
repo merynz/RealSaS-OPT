@@ -1,0 +1,18 @@
+# V66 retained continuation actual
+
+Run 20261213T121745846727Z, Drive folder 1S2g5uJhUoVUu1u5s4KS1fN2K5vDEUaCK. PASS_V66_CONTINUATION_RUN_ONLY. Results SHA256 independently verified ded5af680efc0c40339eb0cb923e99f8922d99ed53147b721634a357315046f4. Executed 6c741e646eba620989bb5dff78618307a6922985. All 1536 updates completed. R2 migration receipt for each actor: geometry max abs 0, identical oriented free face multiset. Both final NPZ and atlas inspected; counts and oriented multiset independently recomputed. All four selected checkpoints downloaded, byte pins matched, weights-only loaded locally and metadata inspected. No new GPU updates in review.
+
+|actor|prior correct faces|current correct faces|current emitted/source|missing/extra|F1|
+|---|---:|---:|---:|---:|---:|
+|Knight|932|5214|5652/5654|440/438|.922342|
+|Asuka|651|3705|3744/3744|39/39|.989583|
+
+Both exact free record count arrays, no degenerate index triples or duplicate oriented triples in final faces; this does not certify valid mesh topology. Atlases substantially more coherent than R2, remaining wrong connections and geometric distortion. Frozen source-native feature banks, direct actual codec and pointer only; no full joint model or image inference qualification. Prior V65 historical checkpoint parity still outstanding.
+
+## Geometry selection defect
+Actual notebook used row['count_accuracy']==1.0. GPU reduction of all-correct float32 count matches yielded .9999999403953552 (741 and 397 records); missing and extra slots both zero. All improved geometry candidates therefore rejected. Knight history .0330373 -> .00102493 at 384 (local .0200022 -> .000327685). Asuka .0194411 -> .00108312 at 192 (local .00888276 -> .000315771); at 384 .00209371 / .000650278. These are logged training measurements, not retained checkpoints. Both GEOMETRY_BEST.pt metadata step=0, optimizer=None; actual FINAL.npz free_xyz bitwise equal previous_xyz. Both POINTER_BEST.pt step=384, optimizer state present, pinned matching geometry. No saved improved geometry candidate in Drive run. Preserve both coherent pairs; do not claim geometry convergence in final output. Recovery should rerun only lost geometry from existing geometry weights; retain new pointer weights and optimizer, re-evaluate on new geometry before any continuation; retain old pair if new pair regresses. New discrete selection gate and regression added in 83bfa67537aae0ec43753d4029477665ce6bea22; actual new repo test execution pending. Avoid exact comparisons of averaged FP32 metrics for discrete authority, use torch.equal or integer counts.
+
+## Pins
+Knight GEOMETRY_BEST 78d3003bb6b0910d697984ffd2d634cf253205b20a02ecb94d773445d0a1866d, POINTER_BEST 612fede22db178629eda1d214b84fc4baa22595f3176152dc1477c4775e674a1, FINAL 5f8c01d5fb47d068c6e01059b08c2afd0d2c107d1f90ebb9ea07cc909181f4c9, ATLAS 473134ec8654557289ff05d0035ebef583cf2250f5b188b998421495ac2e5b23.
+Asuka GEOMETRY_BEST 2be95ba548dc3cd21faab36e282f00a6c08116c45d4384e221fe19b6220644c7, POINTER_BEST 9fb729620d59fec4377fe26ce2d8cfb200af1d02a91de0411bee8617f37fdf44, FINAL 5aa93be41f0833ed814d2541ca51039885d782f1ac6180726f5a04f2827f03d3, ATLAS 0539f3278d4eef8183e54198be3c0d6f5a29c4e81bfb281f66fd1b1e442f64fd.
+Next: recover geometry with fixed gate; preserve new pointer, use a low LR fine-tune/coupling only as needed. AXIS/MIRA remain unqualified; do not repeat completed capacity sweeps. No production admission.

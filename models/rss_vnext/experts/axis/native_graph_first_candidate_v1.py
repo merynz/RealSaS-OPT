@@ -77,4 +77,69 @@ def native_graph_order_v1(parents: tuple[int,...], *, allow_forest: bool=False):
     return tuple(order) if len(order)==n else None
 
 
-__all__=["NativeGraphFirstCandidateV1","native_graph_order_v1"]
+class NativeFactorizedGraphReadoutV1(nn.Module):
+    """Compact V92 readout: independent coordinate and contextual parent paths.
+
+    No duplicated inactive attention or prediction heads from the two court
+    models. Row identities belong to the native articulation bank, not to
+    source ordinals. This is an explicit candidate, not the default ABI.
+    """
+    def __init__(self,width:int,coord_bins:int,heads:int=8):
+        super().__init__()
+        if width%heads or width<heads or coord_bins<2:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_CONFIG")
+        self.width=width; self.coord_bins=coord_bins
+        self.coord_norm=nn.LayerNorm(width)
+        self.parent_norm=nn.LayerNorm(width)
+        self.context=nn.TransformerEncoderLayer(width,heads,dim_feedforward=2*width,
+            dropout=0.,activation="gelu",batch_first=True,norm_first=True)
+        self.coord=nn.Linear(width,3*coord_bins)
+        self.query=nn.Linear(width,width,bias=False)
+        self.key=nn.Linear(width,width,bias=False)
+        self.root=nn.Linear(width,1)
+
+    def forward(self,rows:Tensor,*,contextual:bool=True)->dict[str,Tensor]:
+        if not contextual or rows.ndim!=2 or rows.shape[1]!=self.width or not len(rows) or not bool(torch.isfinite(rows).all()):
+            raise ValueError("AXIS_FACTORIZED_GRAPH_BANK_DOMAIN")
+        c=self.coord_norm(rows)
+        h=self.context(self.parent_norm(rows)[None])[0]
+        n=len(rows)
+        z=self.coord(c).reshape(n,3,self.coord_bins).float()
+        pair=(self.query(h).float()@self.key(h).float().T)/math.sqrt(self.width)
+        pair=pair.masked_fill(torch.eye(n,device=h.device,dtype=torch.bool),float("-inf"))
+        return dict(coord_logits=z,parent_logits=torch.cat((pair,self.root(h).float()),-1),
+                    hidden=h,coord_hidden=c)
+
+    def objective(self,out,coords,parents):
+        # Identical supervised objective; no source graph enters forward.
+        return NativeGraphFirstCandidateV1.objective(self,out,coords,parents)
+
+    def import_v92_branches(self,coord_state,parent_state):
+        """Exact trained parameter transport. No label/target assignment."""
+        selected={}
+        for dest,src,state in (("coord_norm","norm",coord_state),("coord","coord",coord_state),
+             ("parent_norm","norm",parent_state),("context","context",parent_state),
+             ("query","query",parent_state),("key","key",parent_state),("root","root",parent_state)):
+            for name in getattr(self,dest).state_dict():
+                selected[dest+"."+name]=state[src+"."+name]
+        self.load_state_dict(selected,strict=True)
+
+    @torch.no_grad()
+    def serialize_graph(self,out,*,allow_forest:bool=False):
+        """Raw argmax graph; hold illegal graphs. Never change a predicted edge."""
+        n=out["coord_logits"].shape[0]
+        if out["coord_logits"].shape!=(n,3,self.coord_bins) or out["parent_logits"].shape!=(n,n+1):
+            raise ValueError("AXIS_FACTORIZED_GRAPH_OUTPUT_DOMAIN")
+        pi=out["parent_logits"].argmax(-1)
+        parents=tuple(torch.where(pi==n,-1,pi).tolist())
+        order=native_graph_order_v1(parents,allow_forest=allow_forest)
+        if order is None:
+            raise ValueError("AXIS_FACTORIZED_RAW_GRAPH_HOLD")
+        inv={v:i for i,v in enumerate(order)}
+        causal_parents=tuple(-1 if parents[k]<0 else inv[parents[k]] for k in order)
+        coords=out["coord_logits"].argmax(-1)
+        return dict(native_parents=parents,order=order,causal_parents=causal_parents,
+                    native_coords=coords,causal_coords=coords[list(order)])
+
+
+__all__=["NativeGraphFirstCandidateV1","NativeFactorizedGraphReadoutV1","native_graph_order_v1"]

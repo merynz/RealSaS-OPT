@@ -669,6 +669,47 @@ class AXISRigProgramModelV6(nn.Module):
             out["causal_hidden"]=causal_hidden
         return out
 
+    def select_mechanical_part_pointer_v1(
+        self, scores: Tensor, *, parents: Sequence[int],
+        previous: Sequence[tuple[int,int,int]], start_joint: int, end_joint: int,
+    ) -> int:
+        """Single inference authority shared by streaming and addressed CHAIN replay."""
+        from models.rss_vnext.axis_mechanical_part_graph_v1 import candidate_axis_part_pointer_choices_v1
+        if scores.ndim!=1 or scores.numel()!=self.config.max_pointer_entities+1 or not bool(torch.isfinite(scores).all()):
+            raise ValueError("AXIS_V6_PART_SCORE_DOMAIN")
+        choices=candidate_axis_part_pointer_choices_v1(
+            parents=parents,existing_chains=previous,start_joint=start_joint,end_joint=end_joint)
+        choices=tuple(c for c in choices if c+1<scores.numel())
+        indices=torch.tensor([c+1 for c in choices],device=scores.device)
+        return choices[int(scores[indices].argmax())]
+
+    @torch.no_grad()
+    def replay_addressed_neutral_parts_v1(
+        self, scene_memory: Tensor, sequence: AXISSequenceV6,
+        *, material_joint_order: tuple[int,...] | None = None,
+    ) -> AXISSequenceV6:
+        """Choose PART on supplied CHAIN endpoints, not a full rig generator.
+
+        The endpoints and pre-CHAIN fields may come from generated events or
+        a diagnostic teacher. No source PART IDs can enter the neural features
+        or the legal choice state. Return a real typed sequence for MIRA/compiler.
+        """
+        if not self.config.neutral_chain_part_readout or self.training or sequence.kind_ids.shape[0]!=1:
+            raise ValueError("AXIS_V6_NEUTRAL_PART_REPLAY_POLICY")
+        valid=sequence.attention_mask[0].bool()
+        chain_pos=torch.where(valid & (sequence.kind_ids[0]==int(RigTokenKindV6.CHAIN)))[0]
+        parents=tuple(sequence.pointer_a[0,valid & (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))].tolist())
+        s=replace(sequence,pointer_c=sequence.pointer_c.clone())
+        s.pointer_c[0,chain_pos]=-1
+        z=self(scene_memory,s,material_joint_order=material_joint_order)["pointer_c_logits"][0]
+        previous=[]
+        for i in chain_pos.tolist():
+            a=int(s.pointer_a[0,i]); e=int(s.pointer_b[0,i])
+            p=self.select_mechanical_part_pointer_v1(z[i],parents=parents,previous=previous,
+                                                    start_joint=a,end_joint=e)
+            s.pointer_c[0,i]=p; previous.append((a,e,p))
+        return s
+
     def qualified_neutral_chain_part_loss_v1(
         self, logits: dict[str, Tensor], teacher: AXISSequenceV6,
         *, body_exclusion_mask: Tensor | None = None,
@@ -1058,26 +1099,17 @@ class AXISRigProgramModelV6(nn.Module):
                     state.joint_count,allow_null=False,
                 )
                 if emit_mechanical_parts:
-                    from models.rss_vnext.axis_mechanical_part_graph_v1 import (
-                        candidate_axis_part_pointer_choices_v1,
-                    )
                     previous=tuple((
                         e.pointer_a,e.pointer_b,e.pointer_c
                     ) for e in events if e.kind==RigTokenKindV6.CHAIN)
-                    choices=candidate_axis_part_pointer_choices_v1(
-                        parents=parents,existing_chains=previous,
-                        start_joint=pa,end_joint=pb,
-                    )
                     scores=last["pointer_c_logits"]
                     if self.config.neutral_chain_part_readout:
                         pending_chain_output=cache.consume(RigProgramEventV6(
                             kind=RigTokenKindV6.CHAIN,pointer_a=pa,pointer_b=pb))
                         scores=pending_chain_output["pointer_c_logits"][0,-1]
-                    choices=tuple(c for c in choices if c+1<scores.numel())
-                    part_logits=torch.full_like(scores,float("-inf"))
-                    for choice in choices:
-                        part_logits[choice+1]=0.
-                    pc=self._pointer(scores+part_logits,max(choices)+1,allow_null=True)
+                    pc=self.select_mechanical_part_pointer_v1(
+                        scores,parents=parents,previous=previous,
+                        start_joint=pa,end_joint=pb)
             elif kind == RigTokenKindV6.CONSTRAINT:
                 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import (
                     rig_constraint_operator_schema_v1,

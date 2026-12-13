@@ -131,7 +131,6 @@ class RSSvNextConfig:
     # qualified mechanical-part membership receipt. Until then each chain
     # remains distinct; no claim that a shared root implies a whole wing.
     axis_mechanical_part_policy: str = "DEFER_UNTIL_SOURCE_QUALIFIED_V1"
-    axis_neutral_chain_part_readout: bool = False
     # V1 humanoid core plus *arbitrary auxiliary attachments/anatomy*.
     # Labels are only populated after real independent source review.
     # Absent taxonomy leaves older checkpoints/functional behavior untouched.
@@ -316,9 +315,6 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_MATERIAL_SLR_POLICY")
         if type(self.articulation_probe_side) is not int or not 2<=self.articulation_probe_side<=32:
             raise ValueError("RSS_VNEXT_ARTICULATION_PROBE_BUDGET")
-        if (type(self.axis_neutral_chain_part_readout) is not bool or
-                (self.axis_neutral_chain_part_readout and self.axis_mechanical_part_policy!="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1")):
-            raise ValueError("RSS_VNEXT_NEUTRAL_CHAIN_PART_READOUT_POLICY")
         if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2":
             raise ValueError("RSS_VNEXT_AXIS_CONDITIONING_POLICY")
         if self.axis_body_role_policy not in (
@@ -330,8 +326,7 @@ class RSSvNextConfig:
             or not self.humanoid_auxiliary_class_labels
             or self.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
             or not self.uses_reciprocal_skin
-            or self.axis_mechanical_part_policy
-                !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+            or not self.emits_mechanical_parts
         ):
             raise ValueError("RSS_VNEXT_HUMANOID_V2_ARCHITECTURE_INCOMPLETE")
         if self.attachment_face_conditioning_policy not in (
@@ -357,6 +352,7 @@ class RSSvNextConfig:
             or self.axis_mechanical_part_policy not in (
                 "DEFER_UNTIL_SOURCE_QUALIFIED_V1",
                 "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
+                "EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2",
             )
         ):
             raise ValueError("RSS_VNEXT_SKIN_SUPPORT_POLICY_INVALID")
@@ -377,6 +373,11 @@ class RSSvNextConfig:
             roles=self.semantic_role_names, schema_id=self.semantic_role_schema_id,
         )
 
+    @property
+    def emits_mechanical_parts(self) -> bool:
+        return self.axis_mechanical_part_policy in (
+            "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1","EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2")
+
     def axis_config(self) -> AXISRigProgramConfigV6:
         self.validate()
         vocab = 1
@@ -392,7 +393,7 @@ class RSSvNextConfig:
             skin_payload_only=True,
             material_joint_readout=True,
             native_local_trs_readout=self.material_native_local_trs_readout,
-            neutral_chain_part_readout=self.axis_neutral_chain_part_readout,
+            neutral_chain_part_readout=self.axis_mechanical_part_policy=="EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2",
             allow_deform_forest=self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,

@@ -433,6 +433,56 @@ class AXISRigProgramModelV6(nn.Module):
                 self.native_parent_control_head.weight.mul_(.01)
                 self.native_parent_control_head.bias.copy_(torch.tensor([1.,0.,0.,0.,1.,0.]))
 
+    def enable_factorized_native_graph_v1(self):
+        """Explicit research owner activation, before optimizer/checkpoint load.
+
+        Legacy checkpoint/config ABI remains unchanged when not activated.
+        The registered module is part of this AXIS instance's parameters and
+        state_dict, not a second unified model. Production dispatch is still
+        held until native mechanics and downstream owners pass parity.
+        """
+        if not self.config.native_local_trs_readout:
+            raise ValueError("AXIS_FACTORIZED_NATIVE_TRS_REQUIRED")
+        if getattr(self,"factorized_native_graph",None) is not None:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_ALREADY_ENABLED")
+        from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import NativeFactorizedGraphReadoutV1
+        self.factorized_native_graph=NativeFactorizedGraphReadoutV1(
+            self.config.hidden_dim,self.config.coord_bins,self.config.heads).to(
+                device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
+        self.factorized_native_graph.train(self.training)
+        return self.factorized_native_graph
+
+    def read_factorized_native_graph_v1(self,scene_memory:Tensor,*,joint_count:int):
+        """Read the existing projected articulation rows; count is bank extent.
+
+        No teacher JOINT prefix or source ordinal is consumed. Additional
+        semantic/component rows in memory are not joint addresses.
+        """
+        m=getattr(self,"factorized_native_graph",None)
+        if (m is None or scene_memory.ndim!=3 or scene_memory.shape[0]!=1
+            or type(joint_count) is not int or not 1<=joint_count<=self.config.max_pointer_entities):
+            raise ValueError("AXIS_FACTORIZED_GRAPH_OWNER_DOMAIN")
+        _,art=self.project_conditioning_banks_v1(scene_memory,self.kind_embedding.weight.dtype)
+        if art.shape[1]<joint_count:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_BANK_EXTENT")
+        return m(art[0,:joint_count].float())
+
+    def read_factorized_native_mechanics_v1(self,graph_output):
+        """Existing native TRS owner on graph-first contextual rows.
+
+        Parent-first execution order is derived from raw predicted graph;
+        explicit native addresses are retained for skin and material remap.
+        No repair or source graph fallback. Frame/control/part supervision
+        is deliberately not claimed by this method.
+        """
+        m=getattr(self,"factorized_native_graph",None)
+        if m is None:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_OWNER_DOMAIN")
+        g=m.serialize_graph(graph_output,allow_forest=self.config.allow_deform_forest)
+        h=graph_output["hidden"][list(g["order"])]
+        p=self.read_native_reference_trs_v1(h,g["causal_parents"])
+        return g,p
+
     def read_native_reference_trs_v1(self, hidden:Tensor, parents:tuple[int,...]):
         """Read emitted JOINT features in parent-first action order.
 

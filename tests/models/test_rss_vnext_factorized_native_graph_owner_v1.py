@@ -23,7 +23,7 @@ def test_factorized_checkpoint_transport_no_duplicate_heads():
 def test_actual_owner_registration_and_native_address_transport():
     c=AXISRigProgramConfigV6(scene_dim=16,hidden_dim=16,layers=1,heads=4,
         max_pointer_entities=32,max_sequence_length=64,coord_bins=16,skin_vocab_size=16,
-        material_joint_readout=True,native_local_trs_readout=True,surface_bank_tokens=2)
+        material_joint_readout=True,native_local_trs_readout=True,surface_bank_tokens=2,articulation_input_dim=16)
     axis=AXISRigProgramModelV6(c).eval()
     assert not any(k.startswith("factorized_native_graph.") for k in axis.state_dict())
     m=axis.enable_factorized_native_graph_v1()

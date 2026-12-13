@@ -131,6 +131,7 @@ class RSSvNextConfig:
     # qualified mechanical-part membership receipt. Until then each chain
     # remains distinct; no claim that a shared root implies a whole wing.
     axis_mechanical_part_policy: str = "DEFER_UNTIL_SOURCE_QUALIFIED_V1"
+    axis_neutral_chain_part_readout: bool = False
     # V1 humanoid core plus *arbitrary auxiliary attachments/anatomy*.
     # Labels are only populated after real independent source review.
     # Absent taxonomy leaves older checkpoints/functional behavior untouched.
@@ -315,6 +316,9 @@ class RSSvNextConfig:
             raise ValueError("RSS_VNEXT_MATERIAL_SLR_POLICY")
         if type(self.articulation_probe_side) is not int or not 2<=self.articulation_probe_side<=32:
             raise ValueError("RSS_VNEXT_ARTICULATION_PROBE_BUDGET")
+        if (type(self.axis_neutral_chain_part_readout) is not bool or
+                (self.axis_neutral_chain_part_readout and self.axis_mechanical_part_policy!="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1")):
+            raise ValueError("RSS_VNEXT_NEUTRAL_CHAIN_PART_READOUT_POLICY")
         if self.axis_conditioning_policy!="LAYERWISE_SURFACE_ARTICULATION_CAUSAL_MASS_PRESERVING_V2":
             raise ValueError("RSS_VNEXT_AXIS_CONDITIONING_POLICY")
         if self.axis_body_role_policy not in (
@@ -388,6 +392,7 @@ class RSSvNextConfig:
             skin_payload_only=True,
             material_joint_readout=True,
             native_local_trs_readout=self.material_native_local_trs_readout,
+            neutral_chain_part_readout=self.axis_neutral_chain_part_readout,
             allow_deform_forest=self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,

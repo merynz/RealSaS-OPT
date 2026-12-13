@@ -652,3 +652,126 @@ def prepare_factory_projected_native_trs_candidate_v8(*,config,source_invocation
         targets=t,skin=gt,sequence=sequence,adapter=mechanical["adapter"],
         mechanical_grid=mechanical["identity"],channels=channels,
         source_verified=v,teacher_admission=False,training_admission=False)
+
+
+def prepare_factory_axis3_review_candidate_v8(*,config,bound,actor,ledger_bytes,
+        expected_ledger_sha256,split_native_nodes=(),reviewed_body_updates=()):
+    """Transport explicit review into the actual projected source AXIS owner.
+
+    The externally pinned ledger is a candidate review, NOT a registry or
+    teacher receipt. Never replace the immutable projected binding. The
+    caller must have passed the existing projected runtime replay court.
+    A structural path is deterministic; only reviewed PART and morphology
+    decisions become proposals. Review updates are loss-side candidates.
+    """
+    import csv,io
+    from collections import Counter
+    from dataclasses import fields,replace
+    from hashlib import sha256
+    from models.axis.rig_program_model_v6 import (
+        AXISSequenceV6,RigProgramEventV6 as E,RigTokenKindV6 as K,
+        AXISRigProgramGrammarV6Product,RigGrammarStateV6,RigSectionV6)
+    from models.rss_vnext.attachment_face_correspondence_v1 import axis_sequence_digest_v1
+    from models.rss_vnext.skeleton_topological_chains_v1 import skeleton_topological_chains_v1
+    from models.rss_vnext.axis_mechanical_chain_partition_v1 import decode_axis_joint_chain_partition_v1
+    from models.rss_vnext.axis_mechanical_part_graph_v1 import (
+        candidate_axis_part_pointer_choices_v1,decode_axis_mechanical_part_graph_v1,
+        declared_joint_part_ids_v1)
+    from models.rss_vnext.axis_dynamic_body_role_grammar_v2 import source_body_path_mask_v2
+    from models.rss_vnext.busted_humanoid_taxonomy_v2 import LABELS_V8,BODY_V2,ROLE_NAMES_V2
+    from models.rss_vnext.native_semantic_standardization_v8 import (
+        ROLE_REGION,NativeJointMorphologyTargetsV8)
+    def need(ok,why):
+        if not ok:raise ValueError("FACTORY_AXIS3_REVIEW_"+why)
+    def is_sha(s):
+        return type(s) is str and len(s)==64 and all(c in "0123456789abcdef" for c in s)
+    need(type(ledger_bytes) is bytes and is_sha(expected_ledger_sha256)
+         and sha256(ledger_bytes).hexdigest()==expected_ledger_sha256,"LEDGER_PIN")
+    seq=bound["sequence"];t=bound["targets"];cfg=config.axis_config()
+    need(type(seq) is AXISSequenceV6 and seq.kind_ids.shape[0]==1
+         and bool(seq.attention_mask.all()) and
+         axis_sequence_digest_v1(seq)==bound["identity"]["sequence_sha256"],"SOURCE_SEQUENCE")
+    seq.validate(cfg)
+    parents=tuple(t["parents"]);nodes=tuple(t["node_ids"]);j=len(nodes)
+    need(len(parents)==j and len(set(nodes))==j and all(type(n) is int for n in nodes),"NATIVE_ORDER")
+    rows=[x for x in csv.DictReader(io.StringIO(ledger_bytes.decode("utf-8"))) if x["actor"]==actor]
+    rows.sort(key=lambda x:int(x["projected_joint"]))
+    need(len(rows)==j and [int(x["projected_joint"]) for x in rows]==list(range(j))
+         and tuple(int(x["native_node_id"]) for x in rows)==nodes
+         and tuple(int(x["parent"]) for x in rows)==parents,"REVIEW_NATIVE_ADDRESS")
+    device=seq.kind_ids.device
+    kinds=seq.kind_ids[0];jp=kinds==int(K.JOINT)
+    role_ids=seq.pointer_b[0,jp]
+    need(tuple(seq.pointer_a[0,jp].tolist())==parents and
+         role_ids.tolist()==[ROLE_NAMES_V2.index(x["a19"]) if x["a19"] else -1 for x in rows],
+         "SOURCE_PARENT_ROLE_DRIFT")
+    need(not bool((kinds==int(K.CHAIN)).any()),"SOURCE_ALREADY_HAS_CHAINS")
+    original=skeleton_topological_chains_v1(parents,allow_forest=cfg.allow_deform_forest)
+    paths=list(original.paths)
+    need(len(set(split_native_nodes))==len(split_native_nodes),"DUPLICATE_SPLIT")
+    for node in split_native_nodes:
+        need(node in nodes,"SPLIT_NODE")
+        idx=nodes.index(node);match=[i for i,p in enumerate(paths) if idx in p[1:-1]]
+        need(len(match)==1,"SPLIT_NOT_UNIQUE_INTERIOR")
+        i=match[0];p=paths[i];k=p.index(idx);paths[i:i+1]=[p[:k+1],p[k:]]
+    edge=lambda ps:Counter((a,b) for p in ps for a,b in zip(p,p[1:]))
+    need(edge(paths)==Counter((p,i) for i,p in enumerate(parents) if p>=0),"EDGE_COVER")
+    reviewed_parts=[int(x["declared_part_candidate"]) for x in rows]
+    need(all(x>=-1 for x in reviewed_parts),"PART_DOMAIN")
+    chains=[]
+    for p in paths:
+        explicit={reviewed_parts[i] for i in p if reviewed_parts[i]>=0}
+        need(len(explicit)<=1,"PART_PATH_CONFLICT")
+        part=next(iter(explicit)) if explicit else -1
+        allowed=candidate_axis_part_pointer_choices_v1(parents=parents,
+            existing_chains=chains,start_joint=p[0],end_joint=p[-1])
+        need(part in allowed,"PART_CAUSAL_ADDRESS")
+        chains.append((p[0],p[-1],part))
+    positions=torch.where(kinds==int(K.CONSTRAINTS_START))[0]
+    need(positions.numel()==1,"CHAIN_SECTION")
+    pos=int(positions.item())
+    inserted=AXISSequenceV6.from_events([E(K.CHAIN,pointer_a=a,pointer_b=b,pointer_c=c)
+        for a,b,c in chains],device=device)
+    values={}
+    for f in fields(seq):
+        old=getattr(seq,f.name);new=getattr(inserted,f.name).to(old)
+        values[f.name]=torch.cat((old[:,:pos],new,old[:,pos:]),dim=1)
+    candidate=replace(seq,**values);candidate.validate(cfg)
+    state=RigGrammarStateV6()
+    for k in candidate.kind_ids[0].tolist():
+        state=AXISRigProgramGrammarV6Product.advance(state,K(k),
+            tokens_per_joint=config.skin_tokens_per_joint)
+    need(state.section==RigSectionV6.DONE,"GRAMMAR")
+    partition=decode_axis_joint_chain_partition_v1(candidate)
+    graph=decode_axis_mechanical_part_graph_v1(candidate)
+    declared=declared_joint_part_ids_v1(graph)
+    need(partition.parent_joint_indices==parents and partition.causal_chain_paths==tuple(paths)
+         and declared.tolist()==reviewed_parts,"OWNER_PART_DRIFT")
+    labels=torch.tensor([[LABELS_V8.index(x["morphology_candidate"])
+        if x["morphology_candidate"] else -1 for x in rows]],device=device,dtype=torch.long)
+    delta=[];seen=set()
+    for node,category,evidence_sha in reviewed_body_updates:
+        need(node in nodes and node not in seen and category in BODY_V2 and is_sha(evidence_sha),"DELTA_DOMAIN")
+        i=nodes.index(node);need(int(labels[0,i])==-1 and int(declared[i])==-1,"DELTA_NOT_UNKNOWN")
+        labels[0,i]=LABELS_V8.index(category);seen.add(node);delta.append((node,category,evidence_sha))
+    known=labels>=0;aux=labels>=len(BODY_V2)
+    anchors=role_ids>=0
+    need(torch.equal(labels[0,anchors],labels.new_tensor(ROLE_REGION)[role_ids[anchors]])
+         and torch.equal(aux[0],declared>=0),"MORPHOLOGY_PART_ROLE")
+    if config.humanoid_body_template_parents:
+        body=source_body_path_mask_v2(joint_parents=seq.pointer_a[0,jp],
+            joint_roles=role_ids,role_parents=config.humanoid_body_template_parents,
+            allow_forest=cfg.allow_deform_forest)
+        need(not bool((aux[0]&body).any()),"BODY_AUX_CONFLICT")
+    for part in range(graph.declared_part_count):
+        mask=declared==part
+        need(bool(mask.any()) and labels[0,mask].unique().numel()==1,"PART_CATEGORY_CONFLICT")
+    review_sha=digest_json(dict(ledger_sha256=expected_ledger_sha256,actor=actor,
+        split_native_nodes=list(split_native_nodes),reviewed_body_updates=delta))
+    morphology=NativeJointMorphologyTargetsV8(labels,known,review_sha)
+    return dict(sequence=candidate,morphology_targets=morphology,part_graph=graph,
+        declared_joint_part_ids=declared,auxiliary_labels=torch.where(aux,labels,-1),
+        auxiliary_mask=aux,source_binding_sha256=bound["binding_sha256"],
+        candidate_sequence_sha256=axis_sequence_digest_v1(candidate),
+        review_sha256=review_sha,source_teacher_is_loss_only=True,
+        candidate_only=True,teacher_admission=False,training_admission=False)

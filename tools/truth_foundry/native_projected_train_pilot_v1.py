@@ -111,6 +111,9 @@ class NativeProjectedPilotSessionV1:
             and type(trainer.optimizer) is torch.optim.AdamW
             and digest_json(asdict(trainer.model.cfg))==self.plan["config_sha256"],"TRAINER")
         from models.rss_vnext.material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
+        from models.rss_vnext.material_record_codec_v1 import MaterialRecordCodecV1
+        _need(type(trainer.model.tessa.material_domain.record_codec) is MaterialRecordCodecV1,
+            "HISTORICAL_PILOT_CODEC_ABI")
         pointer=trainer.model.tessa.material_domain.record_pointer
         _need(type(pointer) is MaterialHybridPairPointerV1 and pointer.policy==self.plan["pointer_policy"]
             and pointer.neighbors==256 and pointer.budget==128

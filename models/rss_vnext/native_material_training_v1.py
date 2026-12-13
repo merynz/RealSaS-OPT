@@ -608,7 +608,12 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
             source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
             source_motion=motion["local_trs"],posed_xyz=motion["posed_xyz"],tri=tri,bary=bary,mass=mass)
-    term_weights={k:getattr(weights,k) for k in terms if k!="record_multiplicity"}
+    term_weights={k:getattr(weights,k) for k in terms if k not in ("record_multiplicity","record_local_geometry")}
+    if "record_local_geometry" in terms:
+        from .material_record_refinement_v66 import NativeRefinedMaterialRecordCodecV66,LOCAL_WEIGHT
+        if projected is None or type(codec.record_codec) is not NativeRefinedMaterialRecordCodecV66:
+            raise ValueError("V66_PROJECTED_LOCAL_GEOMETRY_OWNER_REQUIRED")
+        term_weights["record_local_geometry"]=LOCAL_WEIGHT
     if "record_multiplicity" in terms:
         from .material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
         if projected is None or type(codec.record_pointer) is not MaterialHybridPairPointerV1:

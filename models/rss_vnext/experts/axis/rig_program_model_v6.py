@@ -452,6 +452,16 @@ class AXISRigProgramModelV6(nn.Module):
         self.factorized_native_graph.train(self.training)
         return self.factorized_native_graph
 
+    def enable_native_graph_part_relations_v1(self,category_count:int):
+        """Explicit candidate registered before optimizer or checkpoint load."""
+        if getattr(self,"native_graph_part_relations",None) is not None:
+            raise ValueError("AXIS_GRAPH_PART_ALREADY_ENABLED")
+        from models.rss_vnext.experts.axis.native_graph_part_relations_v1 import NativeGraphPartRelationsV1
+        self.native_graph_part_relations=NativeGraphPartRelationsV1(
+            self.config.hidden_dim,category_count).to(
+            device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
+        return self.native_graph_part_relations
+
     def enable_native_chain_boundary_v1(self,category_count:int):
         """Explicit graph-first CHAIN research owner, before optimizer/load."""
         if getattr(self,"native_chain_boundary",None) is not None:

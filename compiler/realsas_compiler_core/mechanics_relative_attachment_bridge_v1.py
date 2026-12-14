@@ -229,3 +229,45 @@ __all__=[
     "prepare_declared_relative_attachment_bridges_v1",
     "evaluate_declared_relative_attachment_bridges_v1",
 ]
+
+
+def execute_declared_native_indexed_attachment_goals_v1(*,state_index,goals,solver_inputs,
+        native_faces,native_bind_xyz,skin_indptr,skin_columns,skin_weights):
+    """Exact native indexed Compiler bridge to the existing affine goal solver.
+
+    The caller supplies the current primary TRS state and explicit editor
+    goals. Compact only addressed triangle corners, preserving original face
+    identities in the receipt. No nearest transfer, M*, or new deform edge.
+    Not yet the canonical ControllablePuppetSession dispatch.
+    """
+    import torch
+    from models.rss_vnext.native_material_constraint_solver_v1 import execute_native_material_goal_program_v1
+    if (type(goals) is not tuple or not 1<=len(goals)<=64 or type(solver_inputs) is not dict
+        or {"faces","bind_xyz","skin"}&set(solver_inputs)):
+        raise QualificationError("NATIVE_INDEXED_ATTACHMENT_INPUT_DOMAIN")
+    v=native_bind_xyz;n=len(v);j=len(solver_inputs["parents"])
+    f=native_faces;ip=skin_indptr;col=skin_columns;w=skin_weights
+    if (v.shape!=(n,3) or f.ndim!=2 or f.shape[1]!=3 or f.dtype!=torch.long
+        or ip.shape!=(n+1,) or ip.dtype!=torch.long or col.ndim!=1 or col.dtype!=torch.long or w.shape!=col.shape
+        or int(ip[0])!=0 or int(ip[-1])!=len(col) or bool((ip[1:]<ip[:-1]).any())
+        or any(x.device!=v.device for x in (f,ip,col,w)) or w.dtype!=v.dtype
+        or bool(((f<0)|(f>=n)).any()) or bool(((col<0)|(col>=j)).any())
+        or not bool(torch.isfinite(v).all() and torch.isfinite(w).all()) or bool((w<0).any())):
+        raise QualificationError("NATIVE_INDEXED_ATTACHMENT_CSR_DOMAIN")
+    face_ids=sorted({i for g in goals for i in g["face_pair"]})
+    if not face_ids or any(type(i) is not int or not 0<=i<len(f) for i in face_ids):
+        raise QualificationError("NATIVE_INDEXED_ATTACHMENT_FACE_DOMAIN")
+    faces=f[face_ids];vertices,inv=torch.unique(faces.reshape(-1),sorted=True,return_inverse=True)
+    skin=v.new_zeros((len(vertices),j))
+    for i,k in enumerate(vertices.tolist()):
+        lo,hi=int(ip[k]),int(ip[k+1]);c=col[lo:hi];weights=w[lo:hi]
+        if not len(c) or c.unique().numel()!=len(c) or abs(float(weights.sum())-1.)>1e-5:
+            raise QualificationError("NATIVE_INDEXED_ATTACHMENT_SKIN_ROW_DOMAIN")
+        skin[i,c]=weights
+    fm={v:i for i,v in enumerate(face_ids)}
+    local=tuple({**g,"face_pair":tuple(fm[i] for i in g["face_pair"])} for g in goals)
+    out=execute_native_material_goal_program_v1(state_index=state_index,goals=local,
+        solver_inputs={**solver_inputs,"faces":inv.reshape(-1,3),"bind_xyz":v[vertices],"skin":skin})
+    return {**out,"native_face_ids":tuple(face_ids),"native_vertex_ids":tuple(vertices.tolist()),
+            "native_goal_face_pairs":tuple(g["face_pair"] for g in goals),
+            "deform_graph_modified":False,"automatic_activation":False,"product_release_admission":False}

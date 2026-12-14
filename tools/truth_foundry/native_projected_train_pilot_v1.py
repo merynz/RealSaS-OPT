@@ -45,13 +45,23 @@ def validate_native_projected_pilot_manifest_v1(manifest,*,expected_plan_sha256)
         and p["pointer_multiplicity_weight"]==1.0 and p["initial_run_target_round"]==32,"SCHEDULE")
     return p
 
+def _historical_pilot_config_matches_v1(config,expected):
+    # Frozen V65 plan never activates graph-first or changes its source pin.
+    if getattr(config,"material_native_graph_readout_policy","CAUSAL_JOINT_V1")!="CAUSAL_JOINT_V1":
+        return False
+    current=asdict(config)
+    if digest_json(current)==expected:return True
+    current.pop("material_native_graph_readout_policy",None)
+    return digest_json(current)==expected
+
+
 def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha256,actor,
         source_invocation,delivery,gradient_row,projection_review_bytes,
         expected_projection_review_byte_sha256,file_bytes,axis3_review=None):
     """Replay real F16 at actor registration; only six core projection files enter
     the cross-runtime comparer. Full delivery identity remains pinned by plan."""
     p=validate_native_projected_pilot_manifest_v1(manifest,expected_plan_sha256=expected_plan_sha256)
-    _need(actor in p["selected"] and digest_json(asdict(config))==p["config_sha256"],"ACTOR_CONFIG")
+    _need(actor in p["selected"] and _historical_pilot_config_matches_v1(config,p["config_sha256"]),"ACTOR_CONFIG")
     row=manifest["actors"][actor];s=source_invocation;profile=s["profile"];kw=s["objective_inputs"]
     rec=kw["record"];fit=tuple(kw["fit_state_ids"]);hold=tuple(kw["holdout_state_ids"])
     _need(digest_json(profile)==s["profile_sha256"]==row["source_profile_sha256"]
@@ -118,7 +128,7 @@ class NativeProjectedPilotSessionV1:
         _need(type(trainer) is NativeMaterialTrainerV1 and trainer.stage==NATIVE_STAGE
             and trainer.global_step==0 and not trainer.optimizer.state
             and type(trainer.optimizer) is torch.optim.AdamW
-            and digest_json(asdict(trainer.model.cfg))==self.plan["config_sha256"],"TRAINER")
+            and _historical_pilot_config_matches_v1(trainer.model.cfg,self.plan["config_sha256"]),"TRAINER")
         from models.rss_vnext.material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
         from models.rss_vnext.material_record_codec_v1 import MaterialRecordCodecV1
         _need(type(trainer.model.tessa.material_domain.record_codec) is MaterialRecordCodecV1,

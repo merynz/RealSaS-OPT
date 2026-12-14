@@ -42,3 +42,31 @@ def test_actual_owner_registration_and_native_address_transport():
     z[2,0]=2.
     with pytest.raises(ValueError,match="RAW_GRAPH_HOLD"):
         axis.read_factorized_native_mechanics_v1(out)
+
+
+def test_configured_native_graph_checkpoint_and_direct_gradient():
+    from dataclasses import replace
+    c=AXISRigProgramConfigV6(scene_dim=16,hidden_dim=16,layers=1,heads=4,
+        max_pointer_entities=32,max_sequence_length=64,coord_bins=16,skin_vocab_size=16,
+        material_joint_readout=True,native_local_trs_readout=True,surface_bank_tokens=2,
+        articulation_input_dim=16,factorized_native_graph=True)
+    axis=AXISRigProgramModelV6(c)
+    assert AXISRigProgramConfigV6.from_dict(c.to_dict())==c
+    clone=AXISRigProgramModelV6(c)
+    clone.load_state_dict(axis.state_dict(),strict=True)
+    legacy=AXISRigProgramModelV6(replace(c,factorized_native_graph=False))
+    assert "factorized_native_graph" not in legacy.config.to_dict()
+    assert not any(k.startswith("factorized_native_graph.") for k in legacy.state_dict())
+    with pytest.raises(RuntimeError):legacy.load_state_dict(axis.state_dict(),strict=True)
+    memory=torch.randn(1,6,16,requires_grad=True)
+    out=axis.read_factorized_native_graph_v1(memory,joint_count=4)
+    parents=(-1,0,1,0)
+    objective,_=axis.factorized_native_graph.objective(out,torch.zeros((4,3),dtype=torch.long),
+        torch.tensor(parents))
+    p=axis.read_native_reference_trs_v1(out["hidden"],parents)
+    (objective+p["translation"].square().mean()).backward()
+    for head in (axis.factorized_native_graph.coord,axis.factorized_native_graph.query,
+                 axis.factorized_native_graph.key,axis.native_local_trs_head):
+        assert head.weight.grad is not None and float(head.weight.grad.abs().sum())>0
+    assert memory.grad is not None and float(memory.grad.abs().sum())>0
+    assert axis.coord_head.weight.grad is None and axis.pointer_a_head.weight.grad is None

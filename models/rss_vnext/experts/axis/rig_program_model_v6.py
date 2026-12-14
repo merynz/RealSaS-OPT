@@ -106,6 +106,7 @@ class AXISRigProgramConfigV6:
     material_joint_readout: bool = False
     allow_deform_forest: bool = False
     native_local_trs_readout: bool = False
+    factorized_native_graph: bool = False
     # Opt-in V87 owner ABI. Historical checkpoints retain preceding-token readout.
     neutral_chain_part_readout: bool = False
 
@@ -130,6 +131,7 @@ class AXISRigProgramConfigV6:
             **({"material_joint_readout":True} if self.material_joint_readout else {}),
             **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
             **({"native_local_trs_readout":True} if self.native_local_trs_readout else {}),
+            **({"factorized_native_graph":True} if self.factorized_native_graph else {}),
             **({"neutral_chain_part_readout":True} if self.neutral_chain_part_readout else {}),
         }
 
@@ -374,6 +376,8 @@ class AXISRigProgramModelV6(nn.Module):
         if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
             or type(config.skin_payload_only) is not bool
             or type(config.native_local_trs_readout) is not bool
+            or type(config.factorized_native_graph) is not bool
+            or (config.factorized_native_graph and not config.native_local_trs_readout)
             or (config.native_local_trs_readout and not config.material_joint_readout)
             or type(config.material_joint_readout) is not bool
             or (config.material_joint_readout and not config.surface_bank_tokens)
@@ -432,6 +436,8 @@ class AXISRigProgramModelV6(nn.Module):
                 self.native_origin_head.bias.zero_()
                 self.native_parent_control_head.weight.mul_(.01)
                 self.native_parent_control_head.bias.copy_(torch.tensor([1.,0.,0.,0.,1.,0.]))
+        if config.factorized_native_graph:
+            self.enable_factorized_native_graph_v1()
 
     def enable_factorized_native_graph_v1(self):
         """Explicit research owner activation, before optimizer/checkpoint load.
@@ -545,7 +551,7 @@ class AXISRigProgramModelV6(nn.Module):
         _,art=self.project_conditioning_banks_v1(scene_memory,self.kind_embedding.weight.dtype)
         if art.shape[1]<joint_count:
             raise ValueError("AXIS_FACTORIZED_GRAPH_BANK_EXTENT")
-        return m(art[0,:joint_count].float())
+        return m(art[0,:joint_count].to(m.coord_norm.weight.dtype))
 
     def read_factorized_native_mechanics_v1(self,graph_output):
         """Existing native TRS owner on graph-first contextual rows.

@@ -39,7 +39,7 @@ OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
 
 
 def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,control,
-        predicted_pivots,parents,skin,area,bind_target,reference_target):
+        predicted_pivots,parents,skin,area,bind_target,reference_target,graph_joint_hidden=None):
     """Actual bind and AXIS owners, current indexed skin output, loss-only targets.
 
     Component of the future admitted native objective, not a replacement
@@ -53,7 +53,8 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
     if type(bind_target) is not dict or set(bind_target)!={"bind_xyz","bind_parameters"}:
         raise ValueError("MATERIAL_NATIVE_TRS_BIND_TARGET_FIELDS")
     bind=model.tessa.material_domain.record_bind_relation.decode_native(out,predicted_pivots)
-    pose=model.axis.read_native_reference_sequence_v1(sequence,control,parents)
+    pose=(model.axis.read_native_reference_sequence_v1(sequence,control,parents)
+          if graph_joint_hidden is None else model.axis.read_native_reference_trs_v1(graph_joint_hidden,parents))
     terms=native_bind_relation_terms_v1(bind,bind_xyz=bind_target["bind_xyz"].detach(),
         bind_parameters=bind_target["bind_parameters"].detach(),area=area)
     replay=native_reference_trs_terms_v1(bind,pose,parents=parents,skin=skin,
@@ -532,40 +533,68 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             torch.as_tensor(instance_binding["instance_ids"],device=w.faces.device),
             torch.as_tensor(instance_binding["reviewed_pairs"],device=w.faces.device)))
     memory=_memory(model,out,w.faces)
-    material_order=tuple(range(j))
-    # With zero dropout, share the exact causal forward between the
-    # AXIS objective and downstream native mechanics/FSQ. Preserve the
-    # historical separate stochastic passes for nonzero-dropout configs.
-    share_axis_forward = model.axis.config.dropout == 0.
-    axis_result=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,
-        material_joint_order=material_order,tokens_per_joint=model.cfg.skin_tokens_per_joint,
-        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
-        control_intervention_qualified=False,structural_chains_qualified=False,
-        control_absence_qualified=False,chain_absence_qualified=False,frame_dof_qualified=False,
-        source_body_roles_qualified=role_binding is not None and bool((roles>=0).any()),
-        source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if role_binding is not None else 0,
-        source_body_role_positive_only=role_binding is not None and bool((roles>=0).any()),
-        skin_codes_qualified=False,frame_supervision_mask=frame_supervision,
-        return_conditioning_logits=share_axis_forward)
-    terms["axis"]=axis_result[0]
-    axis_loss_parts=axis_result[1]
-    control=(axis_result[2] if share_axis_forward else
-        model.axis(memory,sequence,material_joint_order=material_order))
-    del axis_result
+    graph_first=cfg.factorized_native_graph
+    graph_joint_hidden=None
+    graph_output=None
+    if graph_first:
+        if bound is None or frame_known is None or bool(frame_known.any()):
+            raise ValueError("MATERIAL_FACTORIZED_GRAPH_BOUND_STRUCTURAL_REQUIRED")
+        core=read_native_factorized_core_v1(model,out,memory,adapter,fit_parents=parents)
+        graph_output=core["graph_output"]
+        graph_joint_hidden=core["joint_hidden"]
+        jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
+        target_parents=torch.as_tensor(parents,device=jp.device,dtype=torch.long)
+        _,axis_loss_parts=model.axis.factorized_native_graph.objective(
+            graph_output,sequence.coord_indices[0,jp],target_parents)
+        if role_binding is not None and bool((roles>=0).any()):
+            known=roles>=0
+            nr=len(model.cfg.humanoid_body_template_joint_names)
+            if not nr or bool((roles[known]>=nr).any()):
+                raise ValueError("MATERIAL_FACTORIZED_GRAPH_ROLE_DOMAIN")
+            # Existing positive-only role classifier, now on the graph row.
+            # Unknown rows are not taught to be null/negative.
+            logits=model.axis.pointer_b_head(graph_joint_hidden).float()[:, :nr+1]
+            axis_loss_parts["body_role_positive_ce"]=F.cross_entropy(logits[known],roles[known]+1)
+        terms["axis"]=sum(axis_loss_parts.values())
+        pivots=core["joint_xyz"]
+        control=None
+    else:
+        material_order=tuple(range(j))
+        # With zero dropout, share the exact causal forward between the
+        # AXIS objective and downstream native mechanics/FSQ. Preserve the
+        # historical separate stochastic passes for nonzero-dropout configs.
+        share_axis_forward = model.axis.config.dropout == 0.
+        axis_result=qualified_axis_rig_skin_sequence_loss_v6(model.axis,memory,sequence,
+            material_joint_order=material_order,tokens_per_joint=model.cfg.skin_tokens_per_joint,
+            executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,
+            control_intervention_qualified=False,structural_chains_qualified=False,
+            control_absence_qualified=False,chain_absence_qualified=False,frame_dof_qualified=False,
+            source_body_roles_qualified=role_binding is not None and bool((roles>=0).any()),
+            source_body_role_count=len(model.cfg.humanoid_body_template_joint_names) if role_binding is not None else 0,
+            source_body_role_positive_only=role_binding is not None and bool((roles>=0).any()),
+            skin_codes_qualified=False,frame_supervision_mask=frame_supervision,
+            return_conditioning_logits=share_axis_forward)
+        terms["axis"]=axis_result[0]
+        axis_loss_parts=axis_result[1]
+        control=(axis_result[2] if share_axis_forward else
+            model.axis(memory,sequence,material_joint_order=material_order))
+        del axis_result
     predicted_parent_control=None
     if parent_control_binding is not None and parent_control_binding["candidate_count"]:
         from tools.truth_foundry.native_axis_parent_control_binding_v1 import native_parent_control_candidate_loss_v1
-        predicted_parent_control=model.axis.read_native_parent_control_sequence_v1(sequence,control,parents)
+        predicted_parent_control=(model.axis.read_native_parent_control_v1(graph_joint_hidden,parents)
+            if graph_first else model.axis.read_native_parent_control_sequence_v1(sequence,control,parents))
         terms["native_parent_control_frame"]=native_parent_control_candidate_loss_v1(
             predicted_parent_control,parent_control_binding)
-    pivots,pred_parents=material_predicted_pivots_v1(sequence,cfg,control["coord_logits"],
-        canonical_adapter=adapter)
-    if pred_parents!=parents:
-        raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_PARENT_DRIFT")
+    if not graph_first:
+        pivots,pred_parents=material_predicted_pivots_v1(sequence,cfg,control["coord_logits"],
+            canonical_adapter=adapter)
+        if pred_parents!=parents:
+            raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_PARENT_DRIFT")
     # Exactly the existing source FSQ encoder and MIRA hard STE decoder.
     fsq=_native_material_fsq_fit_v1(model,out,sequence,control,
         SimpleNamespace(source_face_witness=w,native_skin=gt),pivots,parents,
-        native_incidence_only=projected is not None)
+        native_incidence_only=projected is not None,graph_joint_hidden=graph_joint_hidden)
     skin,dense=fsq["skin"],fsq["dense"]
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     terms.update(quantization=fsq["quantization"],
@@ -574,7 +603,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     mech=native_material_reference_mechanics_candidate_v1(model,out=out,sequence=sequence,
         control=control,predicted_pivots=pivots,parents=parents,skin=skin[0],area=area,
         bind_target={k:targets[k] for k in ("bind_xyz","bind_parameters")},
-        reference_target=targets["reference_pose"])
+        reference_target=targets["reference_pose"],graph_joint_hidden=graph_joint_hidden)
     terms.update(mech["terms"])
     chosen=()
     if fit_state_ids:
@@ -631,7 +660,12 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         loss_weights=term_weights,
         latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
-        native_record_targets=topology,axis_conditioning_logits=control["coord_logits"],
+        native_record_targets=topology,
+        **(dict(native_graph_coord_logits=graph_output["coord_logits"],
+                native_graph_parent_logits=graph_output["parent_logits"],
+                native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_V1",
+                native_graph_fit_parent_addresses=True)
+           if graph_first else dict(axis_conditioning_logits=control["coord_logits"])),
         authority=("NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED" if projected is None else
             "PROJECTED_NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED"),
         **({} if projected is None else dict(projected_binding_sha256=projected["binding_sha256"],
@@ -1024,7 +1058,7 @@ def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapte
 
 
 def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents,
-        *,native_incidence_only=False):
+        *,native_incidence_only=False,graph_joint_hidden=None):
     """Fit THIS MIRA's hard-valued FSQ on native material addresses.
 
     Source skin enters only the privileged source codec encoder. The
@@ -1042,7 +1076,13 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
     joint_pos=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
     if bool((joint_pos==0).any()):
         raise ValueError("MATERIAL_NATIVE_CAUSAL_JOINT_ADDRESS")
-    joints=control["hidden"][:,joint_pos-1]
+    if graph_joint_hidden is None:
+        joints=control["hidden"][:,joint_pos-1]
+    else:
+        if (graph_joint_hidden.shape!=(len(parents),model.axis.config.hidden_dim)
+                or len(joint_pos)!=len(parents) or tuple(sequence.pointer_a[0,joint_pos].tolist())!=parents):
+            raise ValueError("MATERIAL_NATIVE_FSQ_GRAPH_ADDRESS")
+        joints=graph_joint_hidden[None]
     gt=teacher.native_skin.detach()
     # Admission must precede pair allocation in the native FSQ path too.
     from .humanoid_skin_capacity_v1 import qualify_humanoid_skin_capacity_v1
@@ -2236,16 +2276,66 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
                           "big")%(2**63)
 
 
+def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_parents=None):
+    """The same source-free graph/bind/TRS readout for native fit and free replay.
+
+    Fit parents only choose the already verified AE action address order for
+    the downstream differentiable replay, never enter graph prediction.
+    Free replay derives one order from raw predicted edges without repair.
+    Skin/semantic control authority is not minted here.
+    """
+    from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+    from .native_local_trs_pose_v1 import native_local_trs_worlds_v1
+    axis=model.axis;cfg=axis.config
+    if (not cfg.factorized_native_graph or not isinstance(canonical_adapter,CanonicalGridAdapterV1)
+            or out.articulation_h.ndim!=3 or out.articulation_h.shape[0]!=1):
+        raise ValueError("MATERIAL_FACTORIZED_NATIVE_CORE_POLICY")
+    n=out.articulation_h.shape[1]
+    graph=axis.read_factorized_native_graph_v1(memory,joint_count=n)
+    if fit_parents is None:
+        identity,pose=axis.read_factorized_native_mechanics_v1(graph)
+        order=identity["order"];parents=identity["causal_parents"]
+    else:
+        if (type(fit_parents) is not tuple or len(fit_parents)!=n
+                or any(type(p) is not int or p< -1 or p>=i for i,p in enumerate(fit_parents))):
+            raise ValueError("MATERIAL_FACTORIZED_NATIVE_FIT_ADDRESS")
+        order=tuple(range(n));parents=fit_parents;identity=None
+        pose=None
+    logits=graph["coord_logits"][list(order)]
+    if not bool(torch.isfinite(logits).all()):
+        raise ValueError("MATERIAL_FACTORIZED_NATIVE_COORD_NONFINITE")
+    grid=cfg.coord_min+torch.arange(cfg.coord_bins,device=logits.device,dtype=logits.dtype)/(cfg.coord_bins-1)*(cfg.coord_max-cfg.coord_min)
+    hard=grid[logits.argmax(-1)]
+    if bool((hard.abs()>1+1e-9).any()):
+        raise ValueError("MATERIAL_FACTORIZED_NATIVE_GRID_SUPPORT")
+    soft=(logits.softmax(-1)*grid).sum(-1)
+    xyz=canonical_adapter.to_anatomical(hard+(soft-soft.detach())).float()
+    hidden=graph["hidden"][list(order)]
+    if pose is None:pose=axis.read_native_reference_trs_v1(hidden,parents)
+    # The model's material bind decoder consumes the SAME action ordering.
+    ordered=replace(out,articulation_h=out.articulation_h[:,list(order)])
+    bind=model.tessa.material_domain.record_bind_relation.decode_native(ordered,xyz)
+    worlds=native_local_trs_worlds_v1(parents,pose["translation"],pose["rotation6d"],pose["logscale"])
+    ib=bind.inverse_bind()
+    return dict(graph_output=graph,graph_identity=identity,material_order=order,
+        parents=parents,joint_xyz=xyz,joint_hidden=hidden,ordered=ordered,pose=pose,
+        bind_relation=bind,worlds=worlds,inverse_bind=ib,
+        parent_control_frame_6d=axis.read_native_parent_control_v1(hidden,parents),
+        source_graph_input=False,fit_parent_addresses=fit_parents is not None,
+        skin_generated=False,executable_authority=False)
+
+
 def run_generated_material_mechanics_v1(model,out,faces,*,
-        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None):
+        executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None,
+        native_graph_core_only=False):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
     dependent semantic, surface and articulation conditioning on each call.
     This function only proposes mechanics; no seam/physical/product admission.
     """
-    if getattr(model.cfg,"material_native_local_trs_readout",False):
-        raise ValueError("MATERIAL_NATIVE_TRS_GENERATED_RUNTIME_PENDING")
+    if type(native_graph_core_only) is not bool:
+        raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
     if model.training or model.axis.training or model.mira.training:
         raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
     if (not isinstance(executable_constraint_operators,(list,tuple))
@@ -2258,6 +2348,17 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     semantic_context=_material_semantic_context(model,out,faces)
     alignment=_material_body_alignment(model,out,faces)
     memory=_memory(model,out,faces,semantic_context=semantic_context,body_alignment=alignment)
+    if native_graph_core_only:
+        if not getattr(model.cfg,"material_native_local_trs_readout",False) or not model.axis.config.factorized_native_graph:
+            raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
+        core=read_native_factorized_core_v1(model,out,memory,canonical_adapter)
+        return {**core,"semantic_context":semantic_context,"alignment":alignment,"memory":memory,
+            "authority":"UNQUALIFIED_GENERATED_NATIVE_GRAPH_BIND_TRS_CORE",
+            "compiler_admission":False,"skin_generated":False}
+    if getattr(model.cfg,"material_native_local_trs_readout",False):
+        # No AR graph or source FSQ fallback. The stationary generated
+        # native MIRA/structural program must still be integrated.
+        raise ValueError("MATERIAL_NATIVE_TRS_GENERATED_RUNTIME_PENDING")
     roles=len(model.cfg.humanoid_body_template_joint_names)
     dynamic=model.cfg.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2"
     if roles and not dynamic:

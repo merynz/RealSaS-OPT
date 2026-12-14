@@ -2342,7 +2342,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
 def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_steps_per_owner,
         max_candidate_slots,chunk=512,generator=None,executable_constraint_operators=(),
         canonical_limits=None,slr_partition_policy=None,slr_mechanical_budget=None,
-        allow_proposal_recovery=False):
+        allow_proposal_recovery=False,slr_relation_policy=None):
     """Observation-only bootstrap through existing D,Z/record/AXIS/MIRA owners.
 
     A complete free native record surface seeds the pose bridge. It is NOT
@@ -2366,7 +2366,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         validate_generated_bind_limits_v1(canonical_limits)
         memory,observation_frame=domain.record_flow_memory_v1(state,proposal,return_frame=True)
     else:
-        if canonical_limits is not None or slr_partition_policy is not None or slr_mechanical_budget is not None:
+        if canonical_limits is not None or slr_partition_policy is not None or slr_mechanical_budget is not None or slr_relation_policy is not None:
             raise ValueError("MATERIAL_LEGACY_FOREIGN_CANONICAL_LIMITS")
         memory=domain.record_flow_memory_v1(state,proposal)
     z=domain.flow.generate(memory,steps=steps,chunk=chunk,generator=generator)
@@ -2375,7 +2375,7 @@ def propose_record_bind_mechanics_v1(model,state,proposal,*,steps,max_faces,max_
         max_steps_per_owner=max_steps_per_owner,max_candidate_slots=max_candidate_slots,chunk=chunk,
         executable_constraint_operators=executable_constraint_operators,canonical_limits=canonical_limits,
         slr_partition_policy=slr_partition_policy,slr_mechanical_budget=slr_mechanical_budget,
-        allow_proposal_recovery=allow_proposal_recovery)
+        allow_proposal_recovery=allow_proposal_recovery,slr_relation_policy=slr_relation_policy)
 
 
 @torch.no_grad()
@@ -2404,7 +2404,7 @@ def _recover_bootstrap_carrier_v8(model,state,proposal,observation_frame,*,max_f
 def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation_frame,
         max_faces,max_steps_per_owner,max_candidate_slots,chunk=512,
         executable_constraint_operators=(),canonical_limits=None,
-        slr_partition_policy=None,slr_mechanical_budget=None,allow_proposal_recovery=False):
+        slr_partition_policy=None,slr_mechanical_budget=None,allow_proposal_recovery=False,slr_relation_policy=None):
     """Shared decoder. Product entry above never accepts externally supplied Z.
     Factory diagnostic may call this private owner with native oracle Z/D.
     """
@@ -2498,6 +2498,9 @@ def _decode_record_bind_mechanics_v1(model,state,proposal,z,memory,*,observation
             from .material_instance_mechanics_v1 import measure_instance_mechanics_v1
             result["instance_mechanics"]=measure_instance_mechanics_v1(result,
                 max_instance_joint_entries=slr_mechanical_budget)
+        if slr_relation_policy is not None:
+            from .material_instance_mechanics_v1 import propose_instance_material_relations_v1
+            result["instance_relation_proposals"]=propose_instance_material_relations_v1(result,policy=slr_relation_policy)
         return result
     m=run_generated_material_mechanics_v1(model,out,faces,
         executable_constraint_operators=executable_constraint_operators)

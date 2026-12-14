@@ -1,0 +1,46 @@
+{
+  "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+  "binder_sha256": "f7fd3a9e8460488d5f3b5bb671c0625ffb8216a271aa7e39ef5222f88f7cc710",
+  "source_candidate_sha256": "b3d7ae2e514fdf012fa40fc84fdabb4a712fc9d3050cab49751cd25280d22461",
+  "pairs": [
+    {
+      "name": "pole_weapon_left_wrist_subtree_sample",
+      "face_ids": [
+        31292,
+        1223
+      ],
+      "barycentric": [
+        [
+          0.5,
+          0,
+          0.5
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "name": "pole_weapon_right_wrist_subtree_sample",
+      "face_ids": [
+        30531,
+        829
+      ],
+      "barycentric": [
+        [
+          0.25,
+          0.25,
+          0.5
+        ],
+        [
+          0,
+          1,
+          0
+        ]
+      ]
+    }
+  ],
+  "teacher_admission": false
+}

@@ -1,0 +1,249 @@
+{
+  "48bf215c0588fbe9a34b": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "079d095dfeb69152c63f25f6a7126e3d44d9e48ce789518ad6340d3b5c500447",
+    "ordered_faces_sha256": "4b79308888bba3866b71c21b72b6979140d3dc991a116464e5203b419614be0e",
+    "atlas_sha256": "34ba672b94edc576a869136d44ca9347c99f696c7a0af2eb47986f598960a984",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 5654,
+        "scope": "ACTOR",
+        "reason": "Body, plume, armor plates, straps, footwear and polearm pieces.",
+        "evidence_sha256": "d7c7cf4c6b80119ff1780afe6b3c8fd4fddcf140bc56a9401bd6e00f49c64adf"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK151": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "e32a08d67200803733d90eb8d44e2402812c0af8c28fe20b94bb231483f140b4",
+    "ordered_faces_sha256": "f269c76c3312884530f6441b1ff065cb50482205fdbc87555cef8bfee0c8ce85",
+    "atlas_sha256": "36f23c245698b3939aa3afde5ff721e0e12feca042fccedc9c249f712ee0f841",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 18216,
+        "scope": "ACTOR",
+        "reason": "Pumpkin body, clothing fragments, pumpkin head, pitchfork.",
+        "evidence_sha256": "f69528875fe39176bc69185a7f7604a96c3b2cd6208da4effe8b903e010a8db4"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK175": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "0efd4d58084816c0acc9a3f74f380165f075aceb22b54c6ef0beb89108646fdc",
+    "ordered_faces_sha256": "33558124315dd5c6eb0fa654cd8f140a38f687f129a2976174ee2769613eb97e",
+    "atlas_sha256": "0d7c8fc7b653a9151c06bc5ff3f17c26e286186ec50c20b3e3c0d6c746ad0175",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 58480,
+        "scope": "ACTOR",
+        "reason": "Hands, small costume ornaments, shoes, sleeves, torso, face/eyes/teeth/lashes/hair, pauldrons and weapon fragments. Fine costume material fragments retained as actor candidates, not labeled by layer.",
+        "evidence_sha256": "07ff0f753e61cda779b3bebe281dd5e56a48462a0f7196a3960f2ad368eece06"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK186": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "47230a587216bd78207156622a20d05407e8dd2be639ee377802bae579876f8f",
+    "ordered_faces_sha256": "8c1e198b049b4b8c800f8493443330dbaa046bbc1aff9b9351fe955033b8eab3",
+    "atlas_sha256": "57f56ff9ad329407d9218c1623fa32d1f28f216bb297352fdc196543651f55f6",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 22772,
+        "scope": "ACTOR",
+        "reason": "Armored body, eyes, shield and sword.",
+        "evidence_sha256": "2c6a22cb5040a435879a5cf5a4be45983a89aaedab76fe6a1bbf20088e222aae"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK204": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "28138c335e3918f1892256d57a0c858efbaea2874b3581e60fd683ad0af1a010",
+    "ordered_faces_sha256": "c7fe97867c3e72f88a00bfabcf314f9790cac88ec70537962c68f088788cadde",
+    "atlas_sha256": "24a52587fe0d428c9eb9fb3b6a8a8e1fbf4b0f5e8ce9c008b70ca63a88c78ed8",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 27524,
+        "scope": "ACTOR",
+        "reason": "Body with appendages, face, eyes and two weapons.",
+        "evidence_sha256": "fec906837887ffaa94950d48aecedca126a6960efabf7a2a9b97b5935de17994"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK240": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "b7d7e7ed74739e2a76a2cea9b9698945030cc13e1647f2ca25b8fbdc9959c9c0",
+    "ordered_faces_sha256": "0ae4fad9a83aabd3dc5210c832767a363e73e01184b3ae111ab04aa6bed61684",
+    "atlas_sha256": "afb529e0679d70cee4985a931642b3a4434b600cb518f29bc7b6fa333c3b61f6",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 7182,
+        "scope": "ACTOR",
+        "reason": "Body with scabbard, blade and handle pieces.",
+        "evidence_sha256": "b508b3b2f8c0aa9e945dcc89255583801cb57b98dc484864a1af4d577b76f1c9"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK274": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "ed6b647e390f42fc08bb76ac1d244d705f4112cf51d2239415b7d11a5673694a",
+    "ordered_faces_sha256": "c4d34630644f42e3f91ce5f26a80009a35f172677a973638bee6086f876c3783",
+    "atlas_sha256": "107664e3d0f05cbc0a78ca2e7adb79e0bd89922775a54e19663d5ce1d1989487",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 35834,
+        "scope": "ACTOR",
+        "reason": "Weapon, lizard body, facial/interior pieces, draped garment and forked tongue.",
+        "evidence_sha256": "9b1bb12816588db352621816f95981776fb394337c578964f6ad545e662c6abd"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK332": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "eb14eadca17c2a1b651ae70e39b4d78035e11adc9db5fee454318b2b0d2327a5",
+    "ordered_faces_sha256": "fec6f99906f682edfcd28303276323b3327f1586273d29c0b1a1e71ee01de7d2",
+    "atlas_sha256": "211fcd3bf4e822c5b224d9987a2d361c58916ee212da71f38bbe98825f428c6d",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 22436,
+        "scope": "ACTOR",
+        "reason": "Body, sword, shield, two eyes and scabbard.",
+        "evidence_sha256": "a9d4f090bd47b13f4bf807d28b3631b74f0cd807438a09b516235d0b9554d0f5"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK363": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "b3d7ae2e514fdf012fa40fc84fdabb4a712fc9d3050cab49751cd25280d22461",
+    "ordered_faces_sha256": "01c564a8f56ed351c7d04fd955687cd24899c65296c9653bfeed194725ba2041",
+    "atlas_sha256": "797a7b21148d4adc3a74a1aff88cf32a9bd4c8d173df1df0f5be39104f7162a9",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 35342,
+        "scope": "ACTOR",
+        "reason": "Armored body, helmet-like piece and pole weapon.",
+        "evidence_sha256": "87e86cec850e6cb4d9e1ae730c31412b2b98c976c69dd3996f756d603b2eb2f4"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK365": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "acc99d4a79a01ea2f06bd53246325abc438a247fa1ef6dcaed47e058a5d864a7",
+    "ordered_faces_sha256": "eca4fa9f11c66a2d987510695c1d274a9dfae34b461ccee00faa154471f75dcc",
+    "atlas_sha256": "3a93785bfbb72a44f8e1361fa14f9211b3abff2e6bac07db407e5929d7250f3e",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 25011,
+        "scope": "ACTOR",
+        "reason": "Body, head, eyes, wings and spear.",
+        "evidence_sha256": "62bc7fc71971e85a78b18f93c7c8ba665993a43fb6f74f8efe2fb5d4c863f164"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "U1027": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "65c740884b65f6abefedbbaab3469022b8be6e350f52c0a82c16b39235ebae5a",
+    "ordered_faces_sha256": "cb7d2b4c1bf911506b1ecc68c7f76c470c6584575b5517fe0a091986c0d9355e",
+    "atlas_sha256": "5277711e259b3bb082c93888fc973ef5fea18476372041e499f28ac01bd54c5b",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 15000,
+        "scope": "ACTOR",
+        "reason": "Bow, projectile, body, head and eyes. Independent projectile is part of puppet, not scene.",
+        "evidence_sha256": "f3ac7506a3a27434b564deef3dba9dfb28bab0a3a8286be14da9926bbc5239df"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "legacy__astronaut": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "8f54c7b89910d095c40e7ded8840f5e8138b61e7c0d6f8e5e9d7c723b491eea8",
+    "ordered_faces_sha256": "39d0b40e2c91fe51790b5d57429c5530960dd5ca5ba3bd02c84b711348ac0f52",
+    "atlas_sha256": "3ae48f28af138a7a60eb9163fafed4252e73208b74212609431c839e26f11b28",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 3888,
+        "scope": "ACTOR",
+        "reason": "Suit, helmet and body in single primitive.",
+        "evidence_sha256": "fb8e10627751630ed686e3b22b3ff04de357cd4222ff939e71c093ee37b8bc16"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "legacy__hashibira_inosuke": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "447cd76657747f222048a14c01cf8c49e212cc0c70cf8d81bb015cc5d0e532cc",
+    "ordered_faces_sha256": "276b4afe861c762173308fb6e0861b1f25f00dd4cec8b8c74d470bdac12222e1",
+    "atlas_sha256": "ccb82f02f8fea2d4ac34affd05e61f596ae221f635950f6aa4c91adab0e85cd3",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 6683,
+        "scope": "ACTOR",
+        "reason": "Body and weapons, second costume/body primitive and boar head.",
+        "evidence_sha256": "fa35a3c039e455709772a8d95400fdf8d3fdcfa489f7a4fadad11a8d414a59e4"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "legacy__hitsugaya": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "ad110afb26d2ca2d7c8d628d41548ebb6ada742b6a2c611b09afe1b6aa84be3f",
+    "ordered_faces_sha256": "447d3384b3ffcf30d8604f8ee1c8cbe06f988f94facb91035ae5e0d2f1c26bed",
+    "atlas_sha256": "3900d046169ec87d9ebd51a93a029ea4bd71a3abab6cfc737db0ab75ff03e389",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 5434,
+        "scope": "ACTOR",
+        "reason": "Body/hair/clothing/weapon and face.",
+        "evidence_sha256": "fe2274c0efdc890bf8665dc4b4eaecda439feccd9cb61416a7bb16dbc4e61c41"
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK290": {
+    "schema": "BUSTED.NativeActorScopeReviewCandidate.v1",
+    "source_candidate_sha256": "408edc36a8ffebca2511d58c56e572e69c03ced1445bb092faad41a9df9e2c19",
+    "ordered_faces_sha256": "ab12f9a0f91307eed84fab57a9c42ba8fe0a85abbff67a03258fc29271f588c0",
+    "atlas_sha256": "b4c03d85b508d60cce308a26c32f69ffe0d4b00473ec3f6d3b5f6db8d1a6bb02",
+    "ranges": [
+      {
+        "start": 0,
+        "end": 17148,
+        "scope": "ACTOR",
+        "reason": "Retained textured primitive atlas: character body, shield and scythe.",
+        "evidence_sha256": "73c35dfedf2676c760d5358ffff01a4a6c8f88a4ed72dfedf3e01841e4335814"
+      },
+      {
+        "start": 17148,
+        "end": 17150,
+        "scope": "SCENE",
+        "reason": "Separate Ground material, transparent shadow plane; visually distinct from puppet; source skin preserved.",
+        "evidence_sha256": "614b7d72fcf96dc88a2dfdbce1eca94f4981f57dfd2d6e40ca26a80332131865"
+      }
+    ],
+    "teacher_admission": false
+  }
+}

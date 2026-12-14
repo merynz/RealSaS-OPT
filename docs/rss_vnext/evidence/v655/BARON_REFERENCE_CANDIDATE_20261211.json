@@ -1,0 +1,256 @@
+{
+  "schema": "BUSTED.BaronNativeReferenceCandidateAudit.v1",
+  "actor": "SK363",
+  "source_archive_sha256": "e1e810e744c001f4189a4779ed1a4ebd4eef1fd68dcf497feaab173b90477461",
+  "source_asset_sha256": "f8191f4d53ab5a89760729756921d586996e0dfe3570cbf1bc19f94eb6c63b0a",
+  "source_candidate_sha256": "b3d7ae2e514fdf012fa40fc84fdabb4a712fc9d3050cab49751cd25280d22461",
+  "prior_binder_sha256": "291ee28d2b209124152592f1a91b450984ae6fcc587438f8415606c456a32c4f",
+  "role_candidates": [
+    {
+      "role": "pelvis",
+      "node": 13,
+      "source_name": "Bip001_Pelvis_03",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "lumbar",
+      "node": 14,
+      "source_name": "Bip001_Spine_04",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "chest",
+      "node": 24,
+      "source_name": "Bip001_Spine2_014",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "neck",
+      "node": 25,
+      "source_name": "Bip001_Neck_015",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "head",
+      "node": null,
+      "source_name": null,
+      "status": "UNKNOWN"
+    },
+    {
+      "role": "clavicle_l",
+      "node": 26,
+      "source_name": "Bip001_L_Clavicle_016",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "shoulder_l",
+      "node": 27,
+      "source_name": "Bip001_L_UpperArm_017",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "elbow_l",
+      "node": 28,
+      "source_name": "Bip001_L_Forearm_018",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "wrist_l",
+      "node": 29,
+      "source_name": "Bip001_L_Hand_019",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "clavicle_r",
+      "node": 48,
+      "source_name": "Bip001_R_Clavicle_038",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "shoulder_r",
+      "node": 49,
+      "source_name": "Bip001_R_UpperArm_039",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "elbow_r",
+      "node": 50,
+      "source_name": "Bip001_R_Forearm_040",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "wrist_r",
+      "node": 51,
+      "source_name": "Bip001_R_Hand_041",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "hip_l",
+      "node": 15,
+      "source_name": "Bip001_L_Thigh_05",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "knee_l",
+      "node": 16,
+      "source_name": "Bip001_L_Calf_06",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "ankle_l",
+      "node": 17,
+      "source_name": "Bip001_L_Foot_07",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "hip_r",
+      "node": 19,
+      "source_name": "Bip001_R_Thigh_09",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "knee_r",
+      "node": 20,
+      "source_name": "Bip001_R_Calf_010",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "ankle_r",
+      "node": 21,
+      "source_name": "Bip001_R_Foot_011",
+      "status": "CANDIDATE"
+    }
+  ],
+  "ancestry_conflicts": [],
+  "head_candidates": [
+    {
+      "node": 25,
+      "name": "Bip001_Neck_015",
+      "positive_vertices": 1148,
+      "max_weight": 0.8999923467636108,
+      "position_source": [
+        -0.7402707054609392,
+        16.605747803499124,
+        0.7844306130522128
+      ]
+    },
+    {
+      "node": 72,
+      "name": "Bip001_Neck_015_0",
+      "positive_vertices": 116,
+      "max_weight": 0.8999923467636108,
+      "position_source": [
+        -0.7402707054609392,
+        16.605747803499124,
+        0.7844306130522128
+      ]
+    }
+  ],
+  "scale_chords": [
+    {
+      "edge_id": 0,
+      "ratio": 9.092420727058938,
+      "sample_max_relative_change": 0.01822196239567797,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 1,
+      "ratio": 8.899746834274433,
+      "sample_max_relative_change": 0.001184987331406706,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 2,
+      "ratio": 9.165891013925762,
+      "sample_max_relative_change": 0.00015893675255918005,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 3,
+      "ratio": 10.398736823428038,
+      "sample_max_relative_change": 0.000020305415628141255,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 4,
+      "ratio": 11.923745824055919,
+      "sample_max_relative_change": 0.00030478685898238655,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 5,
+      "ratio": 10.38816229260298,
+      "sample_max_relative_change": 0.00003768442958806961,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 6,
+      "ratio": 11.92737804265337,
+      "sample_max_relative_change": 0.0002581648085515642,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 7,
+      "ratio": 13.708603823448613,
+      "sample_max_relative_change": 3.428211370337664e-7,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 8,
+      "ratio": 12.08426100371134,
+      "sample_max_relative_change": 2.963370875352922e-7,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 9,
+      "ratio": 13.708603688728038,
+      "sample_max_relative_change": 1.735777601652444e-7,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 10,
+      "ratio": 12.084258707338606,
+      "sample_max_relative_change": 4.687638848199782e-7,
+      "selected_for_diagnostic": true
+    }
+  ],
+  "scale_status": "SAMPLED_STABLE_CHORD_CANDIDATE",
+  "origin": [
+    -0.06875074232926792,
+    9.76108559725242,
+    0.8163813599262846
+  ],
+  "rotation": [
+    [
+      -0.791560467834019,
+      -0.14788467894590937,
+      -0.5929267640235633
+    ],
+    [
+      -0.1609887048038315,
+      0.9864655549033643,
+      -0.031118256936763032
+    ],
+    [
+      0.5895037427260099,
+      0.07082252976463713,
+      -0.8046548990652845
+    ]
+  ],
+  "scale": 12.89643234621969,
+  "frame_determinant": 1,
+  "states": 18,
+  "vertices": 20935,
+  "faces": 35342,
+  "actions": 75,
+  "max_reframed_replay_fp64": 2.962574546329849e-15,
+  "orthogonal_world_count": 26,
+  "world_max_gram": 0.015043809004008701,
+  "similarity_gram_delta": 4.3021142204224816e-16,
+  "rotation_only_chain_max_gram": 2.886579864025407e-15,
+  "rotation_only_chain_is_anatomical_authority": false,
+  "reference_frame_qualified": false,
+  "pose_qualified": false,
+  "teacher_admission": false,
+  "visual_evidence": "Three actual retained default native geometry projections, viewed. Not textured render or final F08. Raw archive not materialized locally; legacy authoring archive hash matches pinned manifest and complete parent array matches F00."
+}

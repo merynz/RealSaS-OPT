@@ -14,7 +14,7 @@ import numpy as np
 from .native_reference_observation_v8 import (
     SOURCE_VERTEX, _need, _array_pin, material_specs_v8,
     native_reference_observation_identity_v8, observation_view_faces_v8,
-    observation_policy_sha256_v8,
+    observation_policy_sha256_v8, embedded_glb_observation_images_v1,
 )
 
 
@@ -126,11 +126,12 @@ class SourceObservationAdapterV8:
             vertex_color=self.color, normal_kind=identity["normal_kind"],
             reference_vertex_normals=self.normals,
             source_address_evidence_sha256=identity["source_address_evidence_sha256"],
-            normal_transport_evidence_sha256=identity["normal_transport_evidence_sha256"])
+            normal_transport_evidence_sha256=identity["normal_transport_evidence_sha256"],
+            rgb_policy=identity["rgb_policy"],material_workflow_sha256=identity.get("material_workflow_sha256"))
         _need(identity == expected, "INPUT_BINDING_DRIFT")
         _need(plan["base"]["renderer_sha256"] == source_observation_renderer_pin_v8(), "RENDERER_CODE_DRIFT")
         self.source = Path(observation["source"]).resolve(strict=True)
-        _need(self.source.suffix.lower() == ".gltf", "EXTERNAL_GLTF_ONLY_HOLD")
+        _need(self.source.suffix.lower() in (".gltf", ".glb"), "GLTF_FORMAT_HOLD")
         self.temp = None
         self.images = {}
         self.base_materials = []
@@ -139,25 +140,36 @@ class SourceObservationAdapterV8:
 
     def prepare(self, scene):
         import bpy
-        # Reopen actual immutable source bytes. Only supported external glTF
-        # textures are copied into a disposable verified image snapshot.
+        # Reopen actual immutable source bytes; external glTF or single-BIN
+        # GLB embedded images are transported without re-encoding.
         remaining = 512 * 1024**2
         raw = _read(self.source, self.identity["source_asset_sha256"], remaining)
         remaining -= len(raw)
-        doc = json.loads(raw)
-        specs = material_specs_v8(doc)
+        embedded = None
+        if self.source.suffix.lower() == ".glb":
+            _need(not self.identity["dependencies"], "EMBEDDED_GLB_DEPENDENCY_HOLD")
+            doc, embedded = embedded_glb_observation_images_v1(raw)
+        else:
+            doc = json.loads(raw)
+        specs = material_specs_v8(doc,rgb_policy=self.identity["rgb_policy"],
+            material_workflow_sha256=self.identity.get("material_workflow_sha256"))
         refs = {r["uri"] for r in (*doc.get("buffers", []), *doc.get("images", []))
             if r.get("uri") is not None and not r["uri"].startswith("data:")}
-        _need(refs == set(self.identity["dependencies"]), "DEPENDENCY_SET_DRIFT")
+        _need(refs == (set(self.identity["dependencies"]) if embedded is None else set(embedded)), "DEPENDENCY_SET_DRIFT")
         needed = {m["uri"] for m in specs if m["uri"] is not None}
         has_color = any("COLOR_0" in p.get("attributes", {})
             for mesh in doc.get("meshes", []) for p in mesh.get("primitives", []))
         _need(has_color or np.all(self.color == 1), "FOREIGN_VERTEX_COLOR")
         self.temp = TemporaryDirectory(prefix="busted-f05-observation-")
         for uri in sorted(refs):
-            rel = _resource(uri); path = (self.source.parent / rel).resolve(strict=True)
-            _need(path.is_relative_to(self.source.parent), "RESOURCE_ESCAPE")
-            data = _read(path, self.identity["dependencies"][uri], remaining)
+            rel = _resource(uri)
+            if embedded is None:
+                path = (self.source.parent / rel).resolve(strict=True)
+                _need(path.is_relative_to(self.source.parent), "RESOURCE_ESCAPE")
+                data = _read(path, self.identity["dependencies"][uri], remaining)
+            else:
+                data = embedded[uri]
+                _need(len(data) <= remaining, "SOURCE_BYTE_BUDGET")
             remaining -= len(data)
             if uri in needed:
                 out = Path(self.temp.name) / rel

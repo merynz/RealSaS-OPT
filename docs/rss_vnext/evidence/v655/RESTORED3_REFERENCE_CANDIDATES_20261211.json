@@ -1,0 +1,221 @@
+{
+  "schema": "BUSTED.RestoredThreeReferenceCandidateCourt.v1",
+  "reference_roles": "existing A19 order; all 19 source nodes per actor; no ancestry conflict",
+  "actors": [
+    {
+      "actor": "legacy__astronaut",
+      "source_candidate_sha256": "8f54c7b89910d095c40e7ded8840f5e8138b61e7c0d6f8e5e9d7c723b491eea8",
+      "role_nodes": [
+        10,
+        11,
+        12,
+        13,
+        14,
+        26,
+        27,
+        28,
+        29,
+        16,
+        17,
+        18,
+        19,
+        40,
+        41,
+        42,
+        36,
+        37,
+        38
+      ],
+      "vertices": 3810,
+      "faces": 3888,
+      "actions": 35,
+      "states": 86,
+      "reference_state": "default",
+      "selected_chords": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "scale": 0.38764352495471127,
+      "root_scale_evidence": {
+        "node": 7,
+        "min_factor": 0.18300014495849612,
+        "max_factor": 1.0000000000000002,
+        "uniform_similarity_max_relative_residual": 4.440892098500626e-16,
+        "uncompensated_max_chord_drift": 0.8169998550415041,
+        "compensated_chord_drift": [
+          0.02613657788561985,
+          0.005776416639812321,
+          0.08076678826226358,
+          1.5527721908270564e-7,
+          1.5251511553682207e-7,
+          2.900503301983548e-7,
+          5.405668139779607e-7,
+          3.5762786831927684e-7,
+          0.000001812786598609506,
+          0.0000011920926121788966,
+          0.000019844495478649193
+        ],
+        "motion_scale_preserved": true
+      },
+      "new_binder_sha256": "9d34a46695b912c4c82e767fd9b41411dd576ba9e8031951fa22001b3e51929d",
+      "max_fp64": 3.6637359812630166e-15,
+      "max_fp32": 0.000001199617297574178
+    },
+    {
+      "actor": "legacy__hitsugaya",
+      "source_candidate_sha256": "ad110afb26d2ca2d7c8d628d41548ebb6ada742b6a2c611b09afe1b6aa84be3f",
+      "role_nodes": [
+        11,
+        12,
+        21,
+        23,
+        24,
+        28,
+        29,
+        30,
+        31,
+        42,
+        43,
+        44,
+        45,
+        13,
+        14,
+        15,
+        17,
+        18,
+        19
+      ],
+      "vertices": 5773,
+      "faces": 5434,
+      "actions": 56,
+      "states": 188,
+      "selected_chords": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "reference_state": "clip:6:t:0.033333335071802139",
+      "reference_index": 103,
+      "clip": "dsl_anim_idle",
+      "scale": 1.0255440248926206,
+      "weapon_support": {
+        "hand_node": 45,
+        "weapon_nodes": [
+          46
+        ],
+        "hand_majority_triangles": 332,
+        "weapon_majority_triangles": 106,
+        "default_max_sample_distance": 1.2595426312206268,
+        "metric_min": 0.0010765269672977308,
+        "idle_sample_distance": 0.0010768101271521999,
+        "scabbard_node": 22,
+        "scabbard_semantic_status": "CANDIDATE"
+      },
+      "new_binder_sha256": "cd031f431e5debbd61008a5792d6df9d888a97ec8b5f44d257550ae8ae5411e3",
+      "max_fp64": 3.3440573603169618e-15,
+      "max_fp32": 7.6160153344088e-7,
+      "reference_state_evidence_sha256": "ad2b19cbf0cac3549a6bc3c1549bf944036724e5fdc5c50e3dec3747e1dc7a91",
+      "frame_review_sha256": "81103cade9ab240b77e9bc530fc87da038aaf08263e3ba80e35dbd5b8ccc5a9d"
+    },
+    {
+      "actor": "legacy__hashibira_inosuke",
+      "source_candidate_sha256": "447cd76657747f222048a14c01cf8c49e212cc0c70cf8d81bb015cc5d0e532cc",
+      "role_nodes": [
+        13,
+        14,
+        23,
+        24,
+        25,
+        30,
+        31,
+        32,
+        33,
+        46,
+        47,
+        48,
+        49,
+        15,
+        16,
+        17,
+        19,
+        20,
+        21
+      ],
+      "vertices": 6644,
+      "faces": 6683,
+      "actions": 54,
+      "states": 188,
+      "selected_chords": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "reference_state": "clip:7:t:0.033333335071802139",
+      "reference_index": 120,
+      "clip": "yzz_anim_idle",
+      "scale": 1.5552588894754913,
+      "weapon_support": {
+        "hand_nodes": [
+          33,
+          49
+        ],
+        "weapon_chains": [
+          [
+            34,
+            35
+          ],
+          [
+            50,
+            51
+          ]
+        ],
+        "hand_majority_triangles": [
+          380,
+          383
+        ],
+        "weapon_majority_triangles": [
+          1162,
+          1182
+        ],
+        "default_max_sample_distance": 0.17658495042954775,
+        "metric_min": 0.0007297986511937632,
+        "idle_sample_distance": 0.0011193288703812555
+      },
+      "new_binder_sha256": "a96eecf91d816b4ba4c315423777a8fcfe049c01e0d6b80913e5b61e31f3ad36",
+      "max_fp64": 2.648295014812466e-15,
+      "max_fp32": 7.557798853020116e-7,
+      "reference_state_evidence_sha256": "a943f9ffd2a9f15ae4501643f736e4bc20eee1111a2d101896d7112c9f1285bf",
+      "frame_review_sha256": "be424b36aa2968866be34b2719afd0965089c0f1c494c50ecc6f8b2c1209d37f"
+    }
+  ],
+  "sampled_chord_threshold": 0.00001,
+  "threshold_is_production_policy": false,
+  "weapon_distance_policy": "triangle all corners >= .5 aggregate skin support, exact native face addresses, denominator-3 barycentric sampling, nearest sampled distance, not exact contact",
+  "reference_selection_policy": "prefer actual visually inspected idle state over metric-only attack/death; provisional .005 proximity screening, not production threshold",
+  "render_policy": "420x420 source basecolor bilinear repeat UV, per-pixel depth-sorted alpha composite diagnostic; not full PBR/normal or F08",
+  "visual_sha256": "b8403c4392e666e109dbd5ac7b0f12ad7fc61cfeea9d63c9eb133d683baccedd",
+  "artifact_sha256": "2db3659aa82fa8a913ef578bc3a056652feff2a3ff160f435afe4d40f67534a8",
+  "all_native_fields_exact": true,
+  "source_default_preserved": true,
+  "full_repository_import": false,
+  "selected_binder_patch_executed_in_isolation": true,
+  "anatomical_frame_qualified": false,
+  "reference_selection_qualified": false,
+  "attachment_qualified": false,
+  "teacher_admission": false
+}

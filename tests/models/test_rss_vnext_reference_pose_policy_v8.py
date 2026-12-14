@@ -135,7 +135,35 @@ def test_strict_square_manifest_requires_actual_visual_review_for_native_bind():
         reference_visual_evidence_sha256="4"*64,inspection_review_sha256="5"*64)
     registry["factory_native_reference_visual:"+asset]=visual
     row["native_reference_visual_review_sha256"]=digest(visual)
+    with pytest.raises(ValueError,match="GLOBAL_ORIENTATION_HOLD"):
+        reference_row_policy_v8(row,registry)
+    from models.rss_vnext.reference_pose_policy_v8 import GLOBAL_ORIENTATION_POLICY_V8
+    orientation=dict(schema="BUSTED.NativeReferenceOrientationReview.v8",
+        policy=GLOBAL_ORIENTATION_POLICY_V8,dataset_manifest_sha256=manifest,
+        source_asset_sha256=asset,reference_program_sha256=row["canonical_pose_program_sha256"],
+        reference_state_sha256=row["canonical_pose_state_sha256"],
+        native_reference_selection_review_sha256=row["native_reference_selection_review_sha256"],
+        native_reference_visual_review_sha256=digest(visual),
+        global_orientation_independently_verified=True,source_pose_preserved=True,
+        nonroot_local_mechanics_preserved=True,reference_camera_basis_independently_verified=True,
+        orientation_transport_evidence_sha256="6"*64,
+        reference_geometry_evidence_sha256="7"*64,
+        reference_camera_basis_evidence_sha256="8"*64,
+        source_up=[0,1,0],source_front=[0,0,1],support_relation="AIRBORNE_OR_UNSUPPORTED")
+    registry["factory_native_reference_orientation:"+asset]=orientation
+    row["native_reference_orientation_review_sha256"]=digest(orientation)
     assert reference_row_policy_v8(row,registry)==NATIVE_REFERENCE_POLICY
+    orientation["source_pose_preserved"]=False
+    row["native_reference_orientation_review_sha256"]=digest(orientation)
+    with pytest.raises(ValueError,match="GLOBAL_ORIENTATION_HOLD"):
+        reference_row_policy_v8(row,registry)
+    orientation["source_pose_preserved"]=True
+    orientation["source_front"]=[0,1,0]
+    row["native_reference_orientation_review_sha256"]=digest(orientation)
+    with pytest.raises(ValueError,match="GLOBAL_ORIENTATION_BASIS_HOLD"):
+        reference_row_policy_v8(row,registry)
+    orientation["source_front"]=[0,0,1]
+    row["native_reference_orientation_review_sha256"]=digest(orientation)
     visual["original_actor_visually_inspected"]=False
     with pytest.raises(ValueError,match="VISUAL_INSPECTION_HOLD"):
         reference_row_policy_v8(row,registry)

@@ -160,6 +160,14 @@ def encode_rss_vnext_live_mechanics_native_pose_v1(
         xyz = np.asarray(deform.positions, dtype=np.float64)
         if xyz.shape != (len(canonical_ids), 3) or not np.isfinite(xyz).all():
             raise ValueError("RSS_LIVE_GRAPHICS_FRAME_SURFACE_INVALID")
+        from compiler.realsas_compiler_core.mechanics_control_solver_v1 import NativeAffineMechanicsPoseIRV1
+        from compiler.realsas_compiler_core.canonical_rig_ir_v2 import NATIVE_AFFINE_BIND_KEY_V2
+        native=NATIVE_AFFINE_BIND_KEY_V2 in rig.metadata
+        if native or isinstance(pose,NativeAffineMechanicsPoseIRV1):
+            if (not native or type(pose) is not NativeAffineMechanicsPoseIRV1
+                    or rig.constraints or rig.attachment_anchors
+                    or frame.xpbd_surface_state is not None or frame.xpbd_secondary_state is not None):
+                raise ValueError("RSS_LIVE_GRAPHICS_NATIVE_AFFINE_FRAME_HOLD")
         if frame.xpbd_surface_state is None:
             # Non-surface frames are fully replayable from pose + primary skin.
             replay = deform_mesh_lbs_v1(mesh, rig, skin, pose)
@@ -188,6 +196,11 @@ def encode_rss_vnext_live_mechanics_native_pose_v1(
             ),
             "secondary_state_present": frame.xpbd_secondary_state is not None,
             "pose_control_program_hash": pose.control_program_hash,
+            **({"native_affine_bind_sha256":replay.metadata["native_affine_bind_sha256"],
+                "native_affine_pose_sha256":replay.metadata["native_affine_pose_sha256"],
+                "native_affine_goal_receipt":dict(frame.native_affine_goal_receipt)
+                    if frame.native_affine_goal_receipt is not None else None}
+               if native else {}),
         })
     if len(out) != expected:
         raise RuntimeError("RSS_LIVE_GRAPHICS_NATIVE_POSE_LAYOUT_DRIFT")

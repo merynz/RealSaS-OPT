@@ -1,0 +1,325 @@
+{
+  "review": {
+    "schema": "BUSTED.NativeSLRInstanceReviewCandidate.v1",
+    "source_candidate_sha256": "47230a587216bd78207156622a20d05407e8dd2be639ee377802bae579876f8f",
+    "binder_sha256": "1554890326996efdee0aacb3deeb63190f2e9c761e0bf2a5bcd64cf604a55999",
+    "structural_binding_sha256": "2b1fd595df52bae390d9a85566e88caa1e6b51154211ebeaaffc5ac998675875",
+    "actor_domain_sha256": "2263a709df2ca64eb54e73908f3ea03398b778370a812e968c301349292a320d",
+    "native_face_ids_sha256": "df03258117451f8f439556e8b31800432eaf807d31b3c0b9c88c91d0366932d0",
+    "source_faces_sha256": "49fade8a6d40f2f9e23e24cb8e8942b761ee82233fb3e9897a783cee12b99ec1",
+    "visual_evidence_sha256": "50d040f96696241945b2a7b00aa3e935b7374549ac6cc01b7829fcad2032187c",
+    "instances": [
+      {
+        "instance_id": 0,
+        "ranges": [
+          [
+            19154,
+            20662
+          ]
+        ],
+        "reason": "Visually reviewed complete shield geometry, source primitive 2, independent native-index removal from retained source; no physical release or contact claim."
+      },
+      {
+        "instance_id": 1,
+        "ranges": [
+          [
+            20662,
+            22772
+          ]
+        ],
+        "reason": "Visually reviewed complete sword geometry, source primitive 3, independent native-index removal from retained source; no physical release or contact claim."
+      }
+    ],
+    "reviewed_native_pairs": [
+      [
+        19163,
+        19508
+      ],
+      [
+        19163,
+        22699
+      ],
+      [
+        19169,
+        19518
+      ],
+      [
+        19169,
+        22637
+      ],
+      [
+        19180,
+        19521
+      ],
+      [
+        19180,
+        22522
+      ],
+      [
+        19187,
+        19595
+      ],
+      [
+        19187,
+        22369
+      ],
+      [
+        19196,
+        19617
+      ],
+      [
+        19196,
+        22323
+      ],
+      [
+        19199,
+        19672
+      ],
+      [
+        19199,
+        22303
+      ],
+      [
+        19272,
+        19695
+      ],
+      [
+        19272,
+        22294
+      ],
+      [
+        19295,
+        19720
+      ],
+      [
+        19295,
+        22287
+      ],
+      [
+        19350,
+        19731
+      ],
+      [
+        19350,
+        22274
+      ],
+      [
+        19378,
+        19751
+      ],
+      [
+        19378,
+        22262
+      ],
+      [
+        19400,
+        19819
+      ],
+      [
+        19400,
+        22227
+      ],
+      [
+        19409,
+        19863
+      ],
+      [
+        19409,
+        22167
+      ],
+      [
+        19418,
+        19928
+      ],
+      [
+        19418,
+        22111
+      ],
+      [
+        19484,
+        20070
+      ],
+      [
+        19484,
+        22052
+      ],
+      [
+        19491,
+        20261
+      ],
+      [
+        19491,
+        22007
+      ],
+      [
+        19504,
+        20525
+      ],
+      [
+        19504,
+        21969
+      ],
+      [
+        19508,
+        21962
+      ],
+      [
+        19518,
+        21952
+      ],
+      [
+        19521,
+        21944
+      ],
+      [
+        19595,
+        21928
+      ],
+      [
+        19617,
+        21901
+      ],
+      [
+        19672,
+        21878
+      ],
+      [
+        19695,
+        21807
+      ],
+      [
+        19720,
+        21750
+      ],
+      [
+        19731,
+        21694
+      ],
+      [
+        19751,
+        21566
+      ],
+      [
+        19819,
+        21395
+      ],
+      [
+        19863,
+        21261
+      ],
+      [
+        19928,
+        21190
+      ],
+      [
+        20070,
+        21074
+      ],
+      [
+        20261,
+        20908
+      ],
+      [
+        20525,
+        20767
+      ],
+      [
+        20767,
+        21969
+      ],
+      [
+        20908,
+        22007
+      ],
+      [
+        21074,
+        22052
+      ],
+      [
+        21190,
+        22111
+      ],
+      [
+        21261,
+        22167
+      ],
+      [
+        21395,
+        22227
+      ],
+      [
+        21566,
+        22262
+      ],
+      [
+        21694,
+        22274
+      ],
+      [
+        21750,
+        22287
+      ],
+      [
+        21807,
+        22294
+      ],
+      [
+        21878,
+        22303
+      ],
+      [
+        21901,
+        22323
+      ],
+      [
+        21928,
+        22369
+      ],
+      [
+        21944,
+        22522
+      ],
+      [
+        21952,
+        22637
+      ],
+      [
+        21962,
+        22699
+      ]
+    ],
+    "teacher_admission": false,
+    "training_admission": false
+  },
+  "expected_review_sha256": "b72cc06c845e8a266c3db560106ba5b778440c53fe9f936aa5c30b44d6641302",
+  "identity": {
+    "schema": "BUSTED.NativeTRSSLRInstanceBindingCandidate.v1",
+    "source_candidate_sha256": "47230a587216bd78207156622a20d05407e8dd2be639ee377802bae579876f8f",
+    "binder_sha256": "1554890326996efdee0aacb3deeb63190f2e9c761e0bf2a5bcd64cf604a55999",
+    "structural_binding_sha256": "2b1fd595df52bae390d9a85566e88caa1e6b51154211ebeaaffc5ac998675875",
+    "actor_domain_sha256": "2263a709df2ca64eb54e73908f3ea03398b778370a812e968c301349292a320d",
+    "native_face_ids_sha256": "df03258117451f8f439556e8b31800432eaf807d31b3c0b9c88c91d0366932d0",
+    "source_faces_sha256": "49fade8a6d40f2f9e23e24cb8e8942b761ee82233fb3e9897a783cee12b99ec1",
+    "witness_sha256": "951e9fd271e7ca0bb552dc71d64a262566b2d35d07920e863ed2f03850c6325e",
+    "review_sha256": "b72cc06c845e8a266c3db560106ba5b778440c53fe9f936aa5c30b44d6641302",
+    "instance_ids_sha256": "5f5f7f9a0e732a821c990e17dcdc1c2db62b1690bbfe27f8c4282e3d5f2545b5",
+    "reviewed_pairs_sha256": "aa0df581e7df26bad915dd3da22b240fa77f4d036f6f9885d9642fc4330c1d5a",
+    "instance_known_count": 3618,
+    "positive_pair_count": 32,
+    "negative_pair_count": 32,
+    "source_purpose": {
+      "actor_key": "SK186",
+      "family_key": "diagnostic:SK186",
+      "manifest_sha256": "6d5ef85d80190a5ebb72e16819b509dabe63e227f0d980798ff269006c1c47d9",
+      "rights_review_sha256": "2207502f3628f5b5528aebe9a19b0627f904b5a9f393daa3369974131e2f8d83",
+      "source_asset_sha256": "c3a56a129de1e693c41f8dc810ace3dc02ac653f931497c31ff0aeb975a5e553",
+      "split": "VAL"
+    },
+    "instance_state": "BOUND_CANDIDATE",
+    "physical_release_qualified": false,
+    "attachment_constraint_qualified": false,
+    "teacher_admission": false,
+    "training_admission": false
+  },
+  "expected_binding_sha256": "43bfda49bb4113a8b7c16e91511a465b3b002fbb25b4bae83b6d0b044649cb91"
+}

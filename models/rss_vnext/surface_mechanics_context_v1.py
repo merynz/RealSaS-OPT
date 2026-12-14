@@ -65,13 +65,20 @@ class RSSvNextSurfaceMechanicsContextV1(nn.Module):
         self,*,h:Tensor,xyz:Tensor,faces:Tensor,roles:Tensor,regions:Tensor,
         afford:Tensor,normals:Tensor,vertex_component_ids:Tensor,
         face_component_ids:Tensor,
+        native_incidence_only:bool=False,
     )->Tensor:
         """Same learned adapter on a supplied indexed query domain.
 
         Does not construct or qualify a product mesh. A training-only native
         query may supply its observed geometry/incidence, never GT role or
         skin labels as feature channels. Product inference calls forward().
+        Native diagnostics may retain arbitrary measured indexed face
+        incidence: valence is face multiplicity, and the boundary flag is
+        exactly incidence-one, not a manifold/physical hem certificate.
+        This flag does not qualify or repair a product mesh.
         """
+        if type(native_incidence_only) is not bool:
+            raise ValueError("RSS_VNEXT_MECHANICS_CONTEXT_INCIDENCE_POLICY")
         if (
             h.ndim!=3 or xyz.shape!=(*h.shape[:2],3)
             or normals.shape!=xyz.shape
@@ -139,7 +146,7 @@ class RSSvNextSurfaceMechanicsContextV1(nn.Module):
         unique_edges, edge_occurrences = torch.unique(
             edges, dim=0, return_counts=True,
         )
-        if bool((edge_occurrences > 2).any()):
+        if not native_incidence_only and bool((edge_occurrences > 2).any()):
             raise ValueError("RSS_VNEXT_MECHANICS_CONTEXT_NONMANIFOLD_EDGE")
         boundaries = unique_edges[edge_occurrences == 1].reshape(-1)
         on_boundary = h.new_zeros(v, 1)

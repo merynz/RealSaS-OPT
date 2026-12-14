@@ -186,13 +186,43 @@ class RSSvNextJointSkinQueryField(nn.Module):
             return (torch.autocast(device_type="cuda",dtype=torch.bfloat16)
                     if use_bf16 else nullcontext())
 
+        # Reuse only live, differentiable K/V projections within this forward.
+        from .native_execution_v1 import native_execution_mode_v1
+        from .material_component_bank_v1 import (
+            PAIR_BUDGET, project_full_bank_kv_v1, read_projected_full_bank_v1,
+        )
+        a = self.cross_attention
+        reuse = (
+            native_execution_mode_v1() in ("reuse", "compact")
+            and self.training and torch.is_grad_enabled() and v > chunk
+            and not use_bf16 and vertex_queries.dtype in (torch.float32, torch.float64)
+            and not torch.is_autocast_enabled(vertex_queries.device.type)
+            and type(a) is nn.MultiheadAttention and a.training and a.batch_first
+            and a._qkv_same_embed_dim and a.bias_k is None and a.bias_v is None
+            and not a.add_zero_attn and a.dropout == 0.0
+            and b * kv.shape[1] <= PAIR_BUDGET and bool(joint_mask.all())
+        )
+        if reuse:
+            projected = project_full_bank_kv_v1(a, kv)
+            attended = read_projected_full_bank_v1(
+                a, vertex_queries, projected, max_query_chunk=256,
+            )
+            queries = self.query_norm(vertex_queries + attended)
+        else:
+            queries = vertex_queries
+
         def score_chunk(q,kv,per_joint,key_mask,joint_mask):
+            if reuse:
+                return score_pairs(q, per_joint, joint_mask)
             with precision():
                 attended, _ = self.cross_attention(
                     q, kv, kv, key_padding_mask=key_mask,
                     need_weights=False,
                 )
             q = self.query_norm(q + attended.to(q.dtype) if use_bf16 else q + attended)
+            return score_pairs(q, per_joint, joint_mask)
+
+        def score_pairs(q, per_joint, joint_mask):
             # Pairwise learned compatibility makes each joint independently
             # queryable; masked joints cannot steal skin weight mass.
             n = q.shape[1]
@@ -211,7 +241,8 @@ class RSSvNextJointSkinQueryField(nn.Module):
             return logits
 
         for start in range(0,v,chunk):
-            args=(vertex_queries[:,start:start+chunk],kv,per_joint,key_mask,joint_mask)
+            args=(queries[:,start:start+chunk],None if reuse else kv,per_joint,
+                  None if reuse else key_mask,joint_mask)
             if torch.is_grad_enabled() and v>chunk:
                 # Recompute pair and attention activations on backward;
                 # retain no V×J×H feature bank across all vertex chunks.

@@ -1,0 +1,596 @@
+{
+  "48bf215c0588fbe9a34b": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "a28676a2b98339ff2919685ed30319c32a31478768bc4d117f4e2f86bbb043d8",
+    "source_candidate_sha256": "079d095dfeb69152c63f25f6a7126e3d44d9e48ce789518ad6340d3b5c500447",
+    "pairs": [
+      {
+        "name": "held_polearm",
+        "face_ids": [
+          5549,
+          3194
+        ],
+        "barycentric": [
+          [
+            0.0,
+            0.5,
+            0.5
+          ],
+          [
+            0.0,
+            0.75,
+            0.25
+          ]
+        ]
+      },
+      {
+        "name": "held_polearm_prior_reviewed_address",
+        "face_ids": [
+          5549,
+          3151
+        ],
+        "barycentric": [
+          [
+            0.0,
+            0.34375,
+            0.65625
+          ],
+          [
+            0.49008021,
+            0.45249618,
+            0.05742361
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK151": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "939de7d0d0f43ceff87c94414c4725f916aac84403e77b6519cb0ed43350345d",
+    "source_candidate_sha256": "e32a08d67200803733d90eb8d44e2402812c0af8c28fe20b94bb231483f140b4",
+    "pairs": [
+      {
+        "name": "pitchfork_surface",
+        "face_ids": [
+          17530,
+          2634
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.0,
+            0.25
+          ],
+          [
+            0.5,
+            0.25,
+            0.25
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK175": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "fda67d6e0bafdb483fe3880166afb75e345de4c9a4bb6c8e7e5315b1d491c65c",
+    "source_candidate_sha256": "0efd4d58084816c0acc9a3f74f380165f075aceb22b54c6ef0beb89108646fdc",
+    "pairs": [
+      {
+        "name": "blade_like_surface",
+        "face_ids": [
+          58293,
+          15038
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.25,
+            0.0
+          ],
+          [
+            0.75,
+            0.25,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK186": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "471b15ff28a987b1f678e2a38513faf4e5c70927c8d05187328f5d566f2716e2",
+    "source_candidate_sha256": "47230a587216bd78207156622a20d05407e8dd2be639ee377802bae579876f8f",
+    "pairs": [
+      {
+        "name": "shield_surface",
+        "face_ids": [
+          19888,
+          6666
+        ],
+        "barycentric": [
+          [
+            0.25,
+            0.0,
+            0.75
+          ],
+          [
+            0.25,
+            0.0,
+            0.75
+          ]
+        ]
+      },
+      {
+        "name": "sword_surface",
+        "face_ids": [
+          21566,
+          14206
+        ],
+        "barycentric": [
+          [
+            0.0,
+            0.25,
+            0.75
+          ],
+          [
+            0.5,
+            0.25,
+            0.25
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK204": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "b663877feb06873e56ac6f063d60defbe9141e20911470ba3e1238d9a3a4f8fe",
+    "source_candidate_sha256": "28138c335e3918f1892256d57a0c858efbaea2874b3581e60fd683ad0af1a010",
+    "pairs": [
+      {
+        "name": "weapon_surface_a",
+        "face_ids": [
+          22545,
+          9470
+        ],
+        "barycentric": [
+          [
+            0.25,
+            0.0,
+            0.75
+          ],
+          [
+            0.75,
+            0.25,
+            0.0
+          ]
+        ]
+      },
+      {
+        "name": "weapon_surface_b",
+        "face_ids": [
+          25010,
+          764
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.0,
+            0.25
+          ],
+          [
+            0.25,
+            0.0,
+            0.75
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK240": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "d73c8920a9b8c47b5803c8a1dcc76f4365d8a81562577770dcbcd5ca240037ac",
+    "source_candidate_sha256": "b7d7e7ed74739e2a76a2cea9b9698945030cc13e1647f2ca25b8fbdc9959c9c0",
+    "pairs": [
+      {
+        "name": "scabbard_like_surface",
+        "face_ids": [
+          6945,
+          5523
+        ],
+        "barycentric": [
+          [
+            0.25,
+            0.5,
+            0.25
+          ],
+          [
+            0.75,
+            0.25,
+            0.0
+          ]
+        ]
+      },
+      {
+        "name": "blade_surface",
+        "face_ids": [
+          6985,
+          2298
+        ],
+        "barycentric": [
+          [
+            0.0,
+            0.75,
+            0.25
+          ],
+          [
+            1.0,
+            0.0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "name": "weapon_handle_surface",
+        "face_ids": [
+          7175,
+          1868
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.25,
+            0.25
+          ],
+          [
+            0.25,
+            0.0,
+            0.75
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK274": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "2dba80e4bdb6d565cda0524a116cf4b029f4d72b0436d8143a66a68302e6a406",
+    "source_candidate_sha256": "ed6b647e390f42fc08bb76ac1d244d705f4112cf51d2239415b7d11a5673694a",
+    "pairs": [
+      {
+        "name": "weapon_surface",
+        "face_ids": [
+          1966,
+          3913
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.0,
+            0.25
+          ],
+          [
+            0.5,
+            0.0,
+            0.5
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK290": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "d8cecf1258bc33384dba02495296310db29d506096cdff756fb62e06239702fa",
+    "source_candidate_sha256": "408edc36a8ffebca2511d58c56e572e69c03ced1445bb092faad41a9df9e2c19",
+    "pairs": [
+      {
+        "name": "shield_surface",
+        "face_ids": [
+          16567,
+          1074
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.25,
+            0.25
+          ],
+          [
+            0.75,
+            0.0,
+            0.25
+          ]
+        ]
+      },
+      {
+        "name": "scythe_surface",
+        "face_ids": [
+          16732,
+          3819
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.25,
+            0.25
+          ],
+          [
+            0.25,
+            0.5,
+            0.25
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK332": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "79891decb54c6b150ce7092250c60129f03ea08ae5d0c5cc313e07dfaf7a3a9a",
+    "source_candidate_sha256": "eb14eadca17c2a1b651ae70e39b4d78035e11adc9db5fee454318b2b0d2327a5",
+    "pairs": [
+      {
+        "name": "sword_surface",
+        "face_ids": [
+          17056,
+          9476
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.25,
+            0.25
+          ],
+          [
+            0.0,
+            0.5,
+            0.5
+          ]
+        ]
+      },
+      {
+        "name": "shield_surface",
+        "face_ids": [
+          19268,
+          2452
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.0,
+            0.25
+          ],
+          [
+            0.0,
+            0.5,
+            0.5
+          ]
+        ]
+      },
+      {
+        "name": "scabbard_like_surface",
+        "face_ids": [
+          21371,
+          2348
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.0,
+            0.5
+          ],
+          [
+            0.75,
+            0.0,
+            0.25
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK363": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "606b1ff8da0306b28c158ad8b57a1f58c8fbb98993292beab7eed1717e7e0c6d",
+    "source_candidate_sha256": "b3d7ae2e514fdf012fa40fc84fdabb4a712fc9d3050cab49751cd25280d22461",
+    "pairs": [
+      {
+        "name": "pole_weapon_surface",
+        "face_ids": [
+          31977,
+          15716
+        ],
+        "barycentric": [
+          [
+            0.25,
+            0.5,
+            0.25
+          ],
+          [
+            0.25,
+            0.75,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "SK365": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "bcb7e2768efabc9c9ddcd5105320a87667e92ee56c7b0d46ca0b7917e5c7bdcf",
+    "source_candidate_sha256": "acc99d4a79a01ea2f06bd53246325abc438a247fa1ef6dcaed47e058a5d864a7",
+    "pairs": [
+      {
+        "name": "spear_surface",
+        "face_ids": [
+          23815,
+          10882
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.5,
+            0.0
+          ],
+          [
+            0.25,
+            0.5,
+            0.25
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "U1027": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "cf20ab303ebd6588b3eef71a2eacf9b7ceaaf65b5a09fec0a1b682bb5cc2eeeb",
+    "source_candidate_sha256": "65c740884b65f6abefedbbaab3469022b8be6e350f52c0a82c16b39235ebae5a",
+    "pairs": [
+      {
+        "name": "bow_surface",
+        "face_ids": [
+          539,
+          5298
+        ],
+        "barycentric": [
+          [
+            0.25,
+            0.25,
+            0.5
+          ],
+          [
+            0.25,
+            0.25,
+            0.5
+          ]
+        ]
+      },
+      {
+        "name": "projectile_surface",
+        "face_ids": [
+          1042,
+          2073
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.0,
+            0.25
+          ],
+          [
+            0.75,
+            0.0,
+            0.25
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "legacy__astronaut": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "ffd9ad65a685beaa0a3f89b08b16d491e7e6e6549abd96abd1eea48beec9b5c3",
+    "source_candidate_sha256": "8f54c7b89910d095c40e7ded8840f5e8138b61e7c0d6f8e5e9d7c723b491eea8",
+    "pairs": [],
+    "teacher_admission": false
+  },
+  "legacy__hashibira_inosuke": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "85901f5c0af5aeb49e4ceeea03e669a5102a29127820f0ac79e9f6a47b361730",
+    "source_candidate_sha256": "447cd76657747f222048a14c01cf8c49e212cc0c70cf8d81bb015cc5d0e532cc",
+    "pairs": [
+      {
+        "name": "weapon_surface_right",
+        "face_ids": [
+          5292,
+          3687
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.25,
+            0.25
+          ],
+          [
+            0.25,
+            0.25,
+            0.5
+          ]
+        ]
+      },
+      {
+        "name": "weapon_surface_left",
+        "face_ids": [
+          4600,
+          6122
+        ],
+        "barycentric": [
+          [
+            0.75,
+            0.25,
+            0.0
+          ],
+          [
+            0.75,
+            0.25,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  },
+  "legacy__hitsugaya": {
+    "schema": "BUSTED.NativeAttachmentAddressReviewCandidate.v1",
+    "binder_sha256": "ca7184f2c61bdd4a99d0895e0785f729676b4adb4598f12df832230b90c58aaf",
+    "source_candidate_sha256": "ad110afb26d2ca2d7c8d628d41548ebb6ada742b6a2c611b09afe1b6aa84be3f",
+    "pairs": [
+      {
+        "name": "sword_surface",
+        "face_ids": [
+          374,
+          3097
+        ],
+        "barycentric": [
+          [
+            0.25,
+            0.25,
+            0.5
+          ],
+          [
+            0.0,
+            0.5,
+            0.5
+          ]
+        ]
+      },
+      {
+        "name": "scabbard_surface",
+        "face_ids": [
+          1744,
+          831
+        ],
+        "barycentric": [
+          [
+            0.5,
+            0.25,
+            0.25
+          ],
+          [
+            0.25,
+            0.75,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "teacher_admission": false
+  }
+}

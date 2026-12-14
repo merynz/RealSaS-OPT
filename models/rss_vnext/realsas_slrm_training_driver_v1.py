@@ -474,6 +474,9 @@ class RealSaSSLRMTrainerV1:
                 "native_stage_b_alpha_is_transport_only":True,
                 "native_stage_b_normal_rgb_is_geometric_teacher":False,
             })
+            from .realsas_camera_basis_policy_v1 import LEGACY_CAMERA_BASIS_V1
+            if bank.camera_basis_policy!=LEGACY_CAMERA_BASIS_V1:
+                inputs["native_stage_b_camera_basis_policy"]=bank.camera_basis_policy
         native_nerf=(batch.native_stage_b_bank is not None and t.stage in (STAGE_1,STAGE_2))
         if native_nerf:
             if not isinstance(batch.native_nerf_render_cameras,Tensor) or batch.lpips_image_hw is None:
@@ -706,6 +709,8 @@ class RealSaSSLRMTrainerV1:
             conditioning_normals=batch.conditioning_normals,
             original_source_tokens=original_tokens,
             original_source_xy=original_xy,
+            **({"conditioning_camera_policy":batch.native_stage_b_bank.camera_basis_policy}
+               if batch.native_stage_b_bank is not None else {}),
         )
         teacher=batch.source_3d_render_target
         # Stage3 has its OWN mesh raster objective: never consume NeRF RGB,

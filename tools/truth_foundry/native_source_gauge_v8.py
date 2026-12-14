@@ -94,6 +94,8 @@ def normalize_native_reference_gauge_v8(raw_candidate, *, rigid_palette_review=N
     """One immutable derived candidate; HOLD if a common rigid gauge cannot exist."""
     a,i=_valid(raw_candidate)
     _need("reference_coordinate_gauge" not in i,"ALREADY_NORMALIZED")
+    _need("dynamic_rigid_node_chart_candidate" not in i,"DYNAMIC_RIGID_NODE_CANDIDATE_HOLD")
+    _need("material_workflow_candidate" not in i,"MATERIAL_WORKFLOW_CANDIDATE_HOLD")
     original=a; domain=None; scope=None
     if rigid_palette_review is not None:
         a,domain,scope=_review_rigid_palette_v8(a,rigid_palette_review)
@@ -165,7 +167,7 @@ def normalize_native_reference_gauge_v8(raw_candidate, *, rigid_palette_review=N
         default_pose_independently_replayed=False,teacher_admission=False)
 
 
-def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids):
+def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids, basis_policy="BIND_POLAR"):
     """Source-addressed diagnostic only; never extends the accepted gauge ABI.
 
     States are full node worlds in the current candidate input gauge, ordered
@@ -186,7 +188,13 @@ def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids):
     _need(pal.ndim==1 and pal.dtype.kind in "iu" and len(pal)>0
           and np.all(pal>=0) and np.all(pal<w.shape[1])
           and len(np.unique(pal))==len(pal),"BIND_FRAME_PALETTE_DOMAIN")
-    measured=measure_constant_bind_frame_transport_v8(a["inverse_bind"],w[:,pal])
+    if basis_policy=="BIND_POLAR":
+        measured=measure_constant_bind_frame_transport_v8(a["inverse_bind"],w[:,pal])
+    elif basis_policy=="SAMPLED_BALANCED":
+        from .native_balanced_frame_basis_v1 import measure_balanced_frame_basis_v1
+        measured=measure_balanced_frame_basis_v1(a["inverse_bind"],w[:,pal])
+    else:
+        raise ValueError("FACTORY_BIND_FRAME_BASIS_POLICY_HOLD")
     ident=dict(schema="BUSTED.NativeBindFrameTransportDiagnostic.v8",
         source_candidate_sha256=raw_candidate["candidate_sha256"],
         source_asset_sha256=i["source_asset_sha256"],state_ids=list(state_ids),
@@ -194,3 +202,50 @@ def audit_native_bind_frame_gauge_v8(raw_candidate, *, state_worlds, state_ids):
         gauge_sha256=array_digest_v1(measured["gauge"]),report=measured["report"])
     return dict(identity=ident,diagnostic_sha256=digest_json(ident),
         measured=measured,teacher_admission=False)
+
+
+def prepare_native_trs_palette_projection_v1(raw_candidate, *, review, expected_review_sha256):
+    """Pre-TRS positive-domain projection using the existing reviewed palette owner.
+
+    Some source terminal reference nodes contain reflected bases, which the
+    proper-rotation TRS ABI cannot represent. A reviewed unsupported terminal
+    may live in a nondeform sidecar instead. Never project a supported node,
+    an ancestor, or an unreviewed reference. Original F00 remains immutable.
+    This is an address projection, not a similarity normalization or new
+    source import; the full forest and every original skin coefficient survive.
+    """
+    a,i=_valid(raw_candidate)
+    _need("reference_coordinate_gauge" not in i and
+          "native_trs_palette_projection" not in i,"TRS_PALETTE_RAW_REQUIRED")
+    _need(type(review) is dict and digest_json(review)==expected_review_sha256,
+          "TRS_PALETTE_REVIEW_PIN")
+    out,domain,scope=_review_rigid_palette_v8(a,review)
+    removed=np.asarray(scope["excluded_palette_node_ids"],dtype=np.int64)
+    _need(not np.isin(a["parent_ids"],removed).any(),"TRS_PALETTE_TERMINAL_REQUIRED")
+    oldpal=a["palette_node_ids"];newpal=out["palette_node_ids"]
+    _need(np.array_equal(oldpal[a["columns"]],newpal[out["columns"]]),
+          "TRS_PALETTE_SKIN_ADDRESS_DRIFT")
+    for k in a:
+        if k not in ("palette_node_ids","inverse_bind","columns"):
+            _need(np.array_equal(a[k],out[k]),"TRS_PALETTE_SOURCE_DRIFT")
+    # Keep immutable source evidence; sidecar pins the actual original
+    # reference transforms and inverse binds, including reflected bases.
+    oldrows=np.flatnonzero(np.isin(oldpal,removed))
+    sidecar=dict(source_palette_rows=oldrows,source_node_ids=oldpal[oldrows].copy(),
+        source_parent_nodes=a["parent_ids"][oldpal[oldrows]].copy(),
+        source_local=a["source_local"][oldpal[oldrows]].copy(),
+        default_world_raw=a["default_world_raw"][oldpal[oldrows]].copy(),
+        inverse_bind=a["inverse_bind"][oldrows].copy())
+    receipt=dict(schema="BUSTED.NativeTRSPaletteProjectionCandidate.v1",
+        original_source_candidate_sha256=raw_candidate["candidate_sha256"],
+        review_sha256=expected_review_sha256,scope=scope,
+        sidecar_array_sha256={k:array_digest_v1(v) for k,v in sidecar.items()},
+        source_mutated=False,source_control_absence_qualified=False,
+        teacher_admission=False,training_admission=False)
+    identity=dict(i,native_trs_palette_projection=receipt,
+                  arrays={k:array_digest_v1(v) for k,v in out.items()})
+    candidate=dict(raw_candidate,identity=identity,arrays=out,
+                   candidate_sha256=digest_json(identity),teacher_admission=False)
+    _valid(candidate)
+    return dict(candidate=candidate,receipt=receipt,receipt_sha256=digest_json(receipt),
+                sidecar=sidecar,teacher_admission=False,training_admission=False)

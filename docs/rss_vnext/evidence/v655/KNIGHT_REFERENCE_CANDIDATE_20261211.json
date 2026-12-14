@@ -1,0 +1,358 @@
+{
+  "schema": "BUSTED.NativeReferenceActorCandidateEvidence.v1",
+  "actor": "48bf215c0588fbe9a34b",
+  "source_asset_sha256": "fafd454cb38cb854382898e5fc653ca0cab5c360728ed9305c58867d1a26be55",
+  "source_candidate_sha256": "079d095dfeb69152c63f25f6a7126e3d44d9e48ce789518ad6340d3b5c500447",
+  "prior_binder_sha256": "8001219a96a08c13375b94481fc43a8ac34fa1e89726caa84a749a5ae0409c9c",
+  "reference_selection": {
+    "policy": "SOURCE_NATIVE_REFERENCE_V1",
+    "state_kind": "SOURCE_DECLARED_DEFAULT",
+    "source_state": "default",
+    "edits": [],
+    "candidate_only": true
+  },
+  "role_candidates": [
+    {
+      "role": "pelvis",
+      "node": 139,
+      "source_name": "spine_01",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "lumbar",
+      "node": 140,
+      "source_name": "spine.001_02",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "chest",
+      "node": 142,
+      "source_name": "spine.003_04",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "neck",
+      "node": 145,
+      "source_name": "spine.006_07",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "head",
+      "node": 146,
+      "source_name": "spine.008_08",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "clavicle_l",
+      "node": 149,
+      "source_name": "shoulder.L_010",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "shoulder_l",
+      "node": 150,
+      "source_name": "upper_arm.L_011",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "elbow_l",
+      "node": 151,
+      "source_name": "forearm.L_012",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "wrist_l",
+      "node": 152,
+      "source_name": "hand.L_013",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "clavicle_r",
+      "node": 154,
+      "source_name": "shoulder.R_014",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "shoulder_r",
+      "node": 155,
+      "source_name": "upper_arm.R_015",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "elbow_r",
+      "node": 156,
+      "source_name": "forearm.R_016",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "wrist_r",
+      "node": 157,
+      "source_name": "hand.R_017",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "hip_l",
+      "node": 177,
+      "source_name": "thigh.L_027",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "knee_l",
+      "node": 178,
+      "source_name": "shin.L_028",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "ankle_l",
+      "node": 179,
+      "source_name": "foot.L_00",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "hip_r",
+      "node": 184,
+      "source_name": "thigh.R_031",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "knee_r",
+      "node": 185,
+      "source_name": "shin.R_032",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    },
+    {
+      "role": "ankle_r",
+      "node": 186,
+      "source_name": "foot.R_033",
+      "basis": "source ancestry + prior manual body-group review + actual posed geometry overlay",
+      "status": "CANDIDATE"
+    }
+  ],
+  "role_ancestry_compatible": true,
+  "scale_chord_candidates": [
+    {
+      "edge_id": 0,
+      "default_ratio": 1.0619359739275107,
+      "max_sample_relative_change": 0.004656553381605644,
+      "selected_for_diagnostic": false
+    },
+    {
+      "edge_id": 1,
+      "default_ratio": 0.9211153522733248,
+      "max_sample_relative_change": 3.3306690738754696e-15,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 2,
+      "default_ratio": 0.9988540416982835,
+      "max_sample_relative_change": 0,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 3,
+      "default_ratio": 1.4232012689714508,
+      "max_sample_relative_change": 4.159688593574629e-9,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 4,
+      "default_ratio": 1.5373600869553166,
+      "max_sample_relative_change": 7.707122606781525e-9,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 5,
+      "default_ratio": 1.4232010667445905,
+      "max_sample_relative_change": 4.165601197314572e-9,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 6,
+      "default_ratio": 1.5373610470459047,
+      "max_sample_relative_change": 6.167119259714582e-9,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 7,
+      "default_ratio": 1.1995078827385004,
+      "max_sample_relative_change": 0,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 8,
+      "default_ratio": 1.268005036726793,
+      "max_sample_relative_change": 0,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 9,
+      "default_ratio": 1.199508389756424,
+      "max_sample_relative_change": 0,
+      "selected_for_diagnostic": true
+    },
+    {
+      "edge_id": 10,
+      "default_ratio": 1.2680053527143729,
+      "max_sample_relative_change": 0,
+      "selected_for_diagnostic": true
+    }
+  ],
+  "scale_diagnostic_threshold": 0.00001,
+  "scale_threshold_is_production_policy": false,
+  "frame": {
+    "origin": [
+      0,
+      0.9357003274234612,
+      -0.05114448829776737
+    ],
+    "rotation": [
+      [
+        -1,
+        0,
+        0
+      ],
+      [
+        0,
+        0.9942013829609265,
+        0.10753422766068924
+      ],
+      [
+        0,
+        0.10753422766068924,
+        -0.9942013829609265
+      ]
+    ],
+    "scale": 1.2680051947205828,
+    "selected_scale_edge_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "determinant": 0.9999999999999998,
+    "policy": "EXISTING_A19_PELVIS_HIP_CHEST_MEDIAN_SCALE_FORMULA_INDEPENDENT_NUMPY_AUDIT",
+    "old_to_new_scale": 2.239153409134496
+  },
+  "measurements": {
+    "states": 18,
+    "vertices": 4390,
+    "faces": 5654,
+    "action_nodes": 53,
+    "independent_raw_xyz_previous_chart_max_l2": 3.510833468576701e-16,
+    "default_pivot_max_abs_source_error": 4.440892098500626e-16,
+    "reframed_oracle_replay_max_l2_fp64": 1.617461973727859e-15,
+    "reframed_oracle_replay_max_l2_fp32_matrix_cast_and_accum": 3.0381087313469487e-7
+  },
+  "visual": {
+    "policy": "UNLIT_BASECOLOR_BILINEAR_REPEAT_ALPHA_MASK_ORTHOGRAPHIC_FULL_SCOPE_NOT_F08",
+    "camera_azimuths": [
+      0,
+      45,
+      90,
+      180
+    ],
+    "weapon_visible_pixels": [
+      4652,
+      2786,
+      8643,
+      3540
+    ],
+    "visible_face_counts": [
+      1074,
+      1064,
+      823,
+      1221
+    ],
+    "camera_front_candidate_azimuth": 180,
+    "camera_convention": "diagnostic camera at positive rotated Z; anatomical frame is not camera frame",
+    "camera_qualified": false
+  },
+  "attachment": {
+    "action_node": 159,
+    "source_parent": 156,
+    "anatomical_wrist_candidate": 157,
+    "exclusive_faces": 338,
+    "exclusive_vertices": 699,
+    "grasp_qualified": false,
+    "sampled_relative_world_transform": {
+      "states": 18,
+      "relative_to_source_forearm_156": {
+        "max_linear_frobenius_change": 2.099924078683222e-8,
+        "max_translation_l2_change": 3.521787733787174e-16
+      },
+      "relative_to_wrist_157": {
+        "max_linear_frobenius_change": 2.163331718841169e-8,
+        "max_translation_l2_change": 7.144561529311848e-10
+      },
+      "not_a_reparenting_decision": true
+    },
+    "surface_proximity_candidate": {
+      "hand_selection": "all three corners have source node 157 skin weight >= 0.5",
+      "hand_faces": 176,
+      "vertex_to_hand_triangle_min_source_units": 0.505102178290609,
+      "weapon_barycentric_sampling_subdivisions": 32,
+      "local_hand_aabb_margin_source_units": 0.1,
+      "local_samples": 1110,
+      "weapon_face": 5549,
+      "weapon_barycentric": [
+        0,
+        0.34375,
+        0.65625
+      ],
+      "hand_face": 3151,
+      "hand_barycentric": [
+        0.49008021,
+        0.45249618,
+        0.05742361
+      ],
+      "fixed_address_pair_distance_source_units_range": [
+        0.007217594583290841,
+        0.007217595215830669
+      ],
+      "fixed_address_pair_distance_anatomical_units_range": [
+        0.005692085973576242,
+        0.0056920864724226425
+      ],
+      "contact_proved": false,
+      "surface_minimum_proved": false
+    }
+  },
+  "artifact_sha256": {
+    "audit_json": "2308f4a2c31976affee1c21b9263069a6069a2b87bfa3d0d326bf722e56f2a58",
+    "texture_diagnostic_png": "9ef7e943b66b579637a5486ccdd63db813ef3d03484bd2b98cb0bb9af8198f2e",
+    "anchor_overlay_png": "4e9e2519332729b6cb18c464e426fd7f38e87a5c05e21e4ae1593d2720b1461b"
+  },
+  "reference_frame_qualified": false,
+  "pose_qualified": false,
+  "teacher_admission": false,
+  "blockers": [
+    "independent role/scale chord authority and exact production frame-owner invocation",
+    "new exact binder in selected anatomical chart; diagnostic transport is not new binder identity",
+    "qualified camera and material/SLR/attachment evidence",
+    "source rights and actual split authority"
+  ]
+}

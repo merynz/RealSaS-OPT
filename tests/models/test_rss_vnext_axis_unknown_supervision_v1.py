@@ -128,3 +128,28 @@ def test_partial_role_review_supervises_only_positive_native_addresses():
     with pytest.raises(ValueError,match="BODY_ROLE_TEACHER_POLICY_INVALID"):
         qualified_axis_rig_skin_sequence_loss_v6(model,memory,seq,
             source_body_role_positive_only=True,**dict(kw,source_body_roles_qualified=False))
+
+
+def test_explicit_unknown_frame_does_not_train_or_condition_on_fake_axes():
+    from dataclasses import replace
+    model,seq=_setup()
+    frames=seq.kind_ids==int(K.FRAME)
+    known=torch.zeros_like(frames)
+    masked=replace(seq,frame_6d=torch.zeros_like(seq.frame_6d))
+    kw=dict(tokens_per_joint=4,executable_constraint_operators=("IK",),
+        control_intervention_qualified=False,structural_chains_qualified=True,
+        frame_dof_qualified=False)
+    loss,parts=qualified_axis_rig_skin_sequence_loss_v6(model,torch.zeros(1,4,32),masked,
+        frame_supervision_mask=known,**kw)
+    assert "frame" not in parts and "dof" not in parts
+    loss.backward()
+    assert model.frame_6d_head.weight.grad is None
+    assert model.kind_head.weight.grad is not None
+    with pytest.raises(ValueError,match="UNKNOWN_FRAME_SUPERVISION_DOMAIN"):
+        qualified_axis_rig_skin_sequence_loss_v6(model,torch.zeros(1,4,32),seq,
+            frame_supervision_mask=known,**kw)
+    partial=known.clone();partial[0,torch.where(frames[0])[0][0]]=True
+    mixed=replace(seq,frame_6d=torch.where(partial[...,None],seq.frame_6d,torch.zeros_like(seq.frame_6d)))
+    _,terms=qualified_axis_rig_skin_sequence_loss_v6(model,torch.zeros(1,4,32),mixed,
+        frame_supervision_mask=partial,**kw)
+    assert "frame" in terms and "dof" not in terms

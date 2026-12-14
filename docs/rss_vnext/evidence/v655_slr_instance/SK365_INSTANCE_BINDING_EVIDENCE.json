@@ -1,0 +1,123 @@
+{
+  "review": {
+    "schema": "BUSTED.NativeSLRInstanceReviewCandidate.v1",
+    "source_candidate_sha256": "acc99d4a79a01ea2f06bd53246325abc438a247fa1ef6dcaed47e058a5d864a7",
+    "binder_sha256": "49121fc15f43347cdf787fc31a6d05770db9cbeb8ee70146df89a07610d4242e",
+    "structural_binding_sha256": "21e5ee0e5a2d9baa6190487060628d3f05919e724ee788608b27146698f57e9c",
+    "actor_domain_sha256": "265c6a5ca741836ca3952097305277fb23df9b3ee1897d0816c44bb27e63d18d",
+    "native_face_ids_sha256": "1a9e2eaf3ebcc8e44c5ff97a8bb9be6052b53a08cee4010b7a00c5a87e8681e6",
+    "source_faces_sha256": "5c2b1cd257bbb365129c0c0c947c4c3e46f203c2695b327a886e50949466b6e7",
+    "visual_evidence_sha256": "24effdf3aba4bb05618d03ac86bcb47cefa87978d4bca6c2580d60eea64f4729",
+    "instances": [
+      {
+        "instance_id": 0,
+        "ranges": [
+          [
+            23719,
+            25011
+          ]
+        ],
+        "reason": "Visually reviewed complete spear geometry, source primitive 4, independent native-index removal from retained source; no physical release or contact claim."
+      }
+    ],
+    "reviewed_native_pairs": [
+      [
+        23803,
+        24448
+      ],
+      [
+        23836,
+        24482
+      ],
+      [
+        23912,
+        24558
+      ],
+      [
+        23962,
+        24608
+      ],
+      [
+        24025,
+        24671
+      ],
+      [
+        24028,
+        24674
+      ],
+      [
+        24029,
+        24675
+      ],
+      [
+        24030,
+        24676
+      ],
+      [
+        24126,
+        24771
+      ],
+      [
+        24159,
+        24805
+      ],
+      [
+        24235,
+        24881
+      ],
+      [
+        24285,
+        24931
+      ],
+      [
+        24348,
+        24994
+      ],
+      [
+        24350,
+        24995
+      ],
+      [
+        24352,
+        24998
+      ],
+      [
+        24353,
+        24999
+      ]
+    ],
+    "teacher_admission": false,
+    "training_admission": false
+  },
+  "expected_review_sha256": "f765b4bc1a7dcedf19c38a54ac48a24242a5086e40e5e0fa45cb8b8bf5c0529e",
+  "identity": {
+    "schema": "BUSTED.NativeTRSSLRInstanceBindingCandidate.v1",
+    "source_candidate_sha256": "acc99d4a79a01ea2f06bd53246325abc438a247fa1ef6dcaed47e058a5d864a7",
+    "binder_sha256": "49121fc15f43347cdf787fc31a6d05770db9cbeb8ee70146df89a07610d4242e",
+    "structural_binding_sha256": "21e5ee0e5a2d9baa6190487060628d3f05919e724ee788608b27146698f57e9c",
+    "actor_domain_sha256": "265c6a5ca741836ca3952097305277fb23df9b3ee1897d0816c44bb27e63d18d",
+    "native_face_ids_sha256": "1a9e2eaf3ebcc8e44c5ff97a8bb9be6052b53a08cee4010b7a00c5a87e8681e6",
+    "source_faces_sha256": "5c2b1cd257bbb365129c0c0c947c4c3e46f203c2695b327a886e50949466b6e7",
+    "witness_sha256": "183c4ae470b9e1e3664e827d35a459da857f0fa2b1ac5819b26e5ce5ef6afd5b",
+    "review_sha256": "f765b4bc1a7dcedf19c38a54ac48a24242a5086e40e5e0fa45cb8b8bf5c0529e",
+    "instance_ids_sha256": "9a95c3c2b613f5e298448f39781701f2d02024c70d0cff0ee195ebfe030130e5",
+    "reviewed_pairs_sha256": "ecca264099e60ad3eb7319d9c6b371373652ad2b06666ea13891d7c90430c1a9",
+    "instance_known_count": 1292,
+    "positive_pair_count": 16,
+    "negative_pair_count": 0,
+    "source_purpose": {
+      "actor_key": "SK365",
+      "family_key": "diagnostic:SK365",
+      "manifest_sha256": "6d5ef85d80190a5ebb72e16819b509dabe63e227f0d980798ff269006c1c47d9",
+      "rights_review_sha256": "5723caec67f0a50d879a8efafcd8a17c06ae8f856ee52e16ea1f95e289898146",
+      "source_asset_sha256": "fe268d622ec8f244bdc2a89310b43c27929604c2a1204c3badd971060521b98d",
+      "split": "VAL"
+    },
+    "instance_state": "BOUND_CANDIDATE",
+    "physical_release_qualified": false,
+    "attachment_constraint_qualified": false,
+    "teacher_admission": false,
+    "training_admission": false
+  },
+  "expected_binding_sha256": "fe180995b583f4ca7c4af035c8d339fd0b75e5157fd40694515b5b83ee2a3eca"
+}

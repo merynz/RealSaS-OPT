@@ -1,0 +1,20 @@
+{
+  "schema": "BUSTED.KnightAnatomicalBinderIsolatedCourt.v1",
+  "source_candidate_sha256": "079d095dfeb69152c63f25f6a7126e3d44d9e48ce789518ad6340d3b5c500447",
+  "prior_binder_sha256": "8001219a96a08c13375b94481fc43a8ac34fa1e89726caa84a749a5ae0409c9c",
+  "new_candidate_sha256": "980a2f6998b597dde55ecc6af72e23a124922367bd3a2f720442b3025f1556a6",
+  "new_wrapper_review_sha256": "afeffd51415360a17b300dc72854a6ec49f55bb786ad9b8281dbc5e97ab25799",
+  "frame_evidence_sha256": "2308f4a2c31976affee1c21b9263069a6069a2b87bfa3d0d326bf722e56f2a58",
+  "states": 18,
+  "max_fp64_error": 2.4520916145970058e-15,
+  "max_fp32_error": 5.499286882889989e-7,
+  "all_native_fields_exact": true,
+  "source_graph_equal": true,
+  "original_binder_blob": "ec9e9d64d3cb3386a0492fe9f3beb54b82b07f99",
+  "local_trs_blob": "cc0e515a2500049c3e2eb84d186c6781d4828903",
+  "bind_parameter_blob": "827b1aa76d69b199e97869b7afc2de69c5107e15",
+  "full_repo_import": false,
+  "new_wrapper_executed": false,
+  "reference_frame_qualified": false,
+  "teacher_admission": false
+}

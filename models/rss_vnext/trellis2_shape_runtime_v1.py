@@ -18,6 +18,13 @@ CLASSES = dict(sparse_structure_decoder='SparseStructureDecoder',
     shape_slat_flow_model_512='SLatFlowModel', shape_slat_flow_model_1024='SLatFlowModel')
 
 
+def _profile_components(profile):
+    """Explicit shape-only loading scope; default preserves the old ABI."""
+    if type(profile) is not str or profile not in ('ALL', '512'):
+        raise ValueError('TRELLIS2_SNAPSHOT_PROFILE_DOMAIN')
+    return set(CLASSES) if profile == 'ALL' else set(CLASSES)-{'shape_slat_flow_model_1024'}
+
+
 def _digest(path):
     h=sha256()
     with path.open('rb') as f:
@@ -36,8 +43,9 @@ def _local(root,name):
     return p
 
 
-def verify_shape_snapshot_v1(root,manifest_path,*,expected_sha256):
-    """Verify complete dereferenced local tree before any neural constructor."""
+def verify_shape_snapshot_v1(root,manifest_path,*,expected_sha256,profile='ALL'):
+    """Verify complete staged tree; explicit 512 scope may omit the 1024 component."""
+    required=_profile_components(profile)
     root=Path(root).resolve(strict=True)
     raw=Path(manifest_path).read_bytes()
     if not _pin(expected_sha256) or sha256(raw).hexdigest()!=expected_sha256:
@@ -46,7 +54,7 @@ def verify_shape_snapshot_v1(root,manifest_path,*,expected_sha256):
     if (type(m) is not dict or set(m)!={'schema','upstream_revision','pipeline','files','components','vision'}
             or m['schema']!=SCHEMA or m['upstream_revision']!=PINNED_REVISION
             or type(m['files']) is not dict or type(m['components']) is not dict
-            or set(m['components'])!=set(CLASSES)):
+            or set(m['components']) not in (required,set(CLASSES))):
         raise ValueError('TRELLIS2_SNAPSHOT_SCHEMA')
     files=m['files']
     actual=set()
@@ -92,10 +100,14 @@ class TrellisShapeRuntimeV1:
     pipeline: object
     source_root: Path
     manifest_sha256: str
+    profile: str = 'ALL'
 
     def produce(self,*,original_rgba,predicted_canonical_rgba,request,output_device='cpu'):
         if type(request) is not TrellisShapeRequestV1 or request.checkpoint_manifest_sha256!=self.manifest_sha256:
             raise ValueError('TRELLIS2_RUNTIME_REQUEST_PIN_DRIFT')
+        _profile_components(self.profile)
+        if self.profile=='512' and request.pipeline_type!='512':
+            raise ValueError('TRELLIS2_RUNTIME_PROFILE_MISMATCH')
         # Existing canonical alpha head must supply actual foreground support.
         # No unpinned remote segmentation model or invented opaque alpha.
         alpha=predicted_canonical_rgba[:,3]
@@ -106,13 +118,14 @@ class TrellisShapeRuntimeV1:
             request=request,output_device=output_device)
 
 
-def load_trellis2_shape_runtime_v1(*,source_root,snapshot_root,manifest_path,expected_sha256,device):
+def load_trellis2_shape_runtime_v1(*,source_root,snapshot_root,manifest_path,expected_sha256,device,profile='ALL'):
     """Explicit local load; no upstream fallback or texture/rembg model load.
 
     Requires a read-only staged snapshot and trusted manifest. Does not attest
     that caller-provided bytes are official, licensed or safely sandboxed.
     """
-    root,m,args=verify_shape_snapshot_v1(snapshot_root,manifest_path,expected_sha256=expected_sha256)
+    required=_profile_components(profile)
+    root,m,args=verify_shape_snapshot_v1(snapshot_root,manifest_path,expected_sha256=expected_sha256,profile=profile)
     src=Path(source_root).resolve(strict=True)
     def git(*a): return subprocess.check_output(['git','-C',str(src),*a],text=True).strip()
     if git('rev-parse','HEAD')!=PINNED_REVISION or git('status','--porcelain','--untracked-files=no'):
@@ -126,7 +139,7 @@ def load_trellis2_shape_runtime_v1(*,source_root,snapshot_root,manifest_path,exp
     from torchvision import transforms
     p=Trellis2ImageTo3DPipeline()
     _verify_checkout(p,src)
-    p.models={k:_load_component(root,m['components'][k],name,lambda n,**kw:getattr(models,n)(**kw)) for k,name in CLASSES.items()}
+    p.models={k:_load_component(root,m['components'][k],name,lambda n,**kw:getattr(models,n)(**kw)) for k,name in CLASSES.items() if k in required}
     for name in ('sparse_structure_sampler','shape_slat_sampler'):
         spec=args[name]
         if spec['name']!='FlowEulerGuidanceIntervalSampler': raise ValueError('TRELLIS2_SAMPLER_ABI')
@@ -144,6 +157,6 @@ def load_trellis2_shape_runtime_v1(*,source_root,snapshot_root,manifest_path,exp
     wrapper.image_size=512
     wrapper.transform=transforms.Compose([transforms.Normalize(mean=[.485,.456,.406],std=[.229,.224,.225])])
     p.image_cond_model=wrapper;p.rembg_model=None;p.low_vram=True
-    p.default_pipeline_type=args.get('default_pipeline_type','1024_cascade')
+    p.default_pipeline_type='512' if profile=='512' else args.get('default_pipeline_type','1024_cascade')
     p.to(torch.device(device))
-    return TrellisShapeRuntimeV1(p,src,expected_sha256)
+    return TrellisShapeRuntimeV1(p,src,expected_sha256,profile)

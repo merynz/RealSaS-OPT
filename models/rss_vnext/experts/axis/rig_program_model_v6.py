@@ -105,6 +105,10 @@ class AXISRigProgramConfigV6:
     skin_payload_only: bool = False
     material_joint_readout: bool = False
     allow_deform_forest: bool = False
+    native_local_trs_readout: bool = False
+    factorized_native_graph: bool = False
+    # Opt-in V87 owner ABI. Historical checkpoints retain preceding-token readout.
+    neutral_chain_part_readout: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -126,6 +130,9 @@ class AXISRigProgramConfigV6:
             **({"skin_payload_only":True} if self.skin_payload_only else {}),
             **({"material_joint_readout":True} if self.material_joint_readout else {}),
             **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
+            **({"native_local_trs_readout":True} if self.native_local_trs_readout else {}),
+            **({"factorized_native_graph":True} if self.factorized_native_graph else {}),
+            **({"neutral_chain_part_readout":True} if self.neutral_chain_part_readout else {}),
         }
 
     @classmethod
@@ -341,6 +348,8 @@ class AXISRigProgramModelV6(nn.Module):
 
     def __init__(self, config: AXISRigProgramConfigV6):
         super().__init__()
+        if type(config.neutral_chain_part_readout) is not bool:
+            raise ValueError("AXIS_V6_NEUTRAL_PART_POLICY_DOMAIN")
         self.config = config
         h = config.hidden_dim
         if h % config.heads:
@@ -366,6 +375,10 @@ class AXISRigProgramModelV6(nn.Module):
         self.cross_norm = nn.LayerNorm(h)
         if (config.conditioning_policy!=AXIS_CONDITIONING_POLICY_V1
             or type(config.skin_payload_only) is not bool
+            or type(config.native_local_trs_readout) is not bool
+            or type(config.factorized_native_graph) is not bool
+            or (config.factorized_native_graph and not config.native_local_trs_readout)
+            or (config.native_local_trs_readout and not config.material_joint_readout)
             or type(config.material_joint_readout) is not bool
             or (config.material_joint_readout and not config.surface_bank_tokens)
             or type(config.surface_bank_tokens) is not int or config.surface_bank_tokens<0
@@ -409,6 +422,201 @@ class AXISRigProgramModelV6(nn.Module):
         self.material_joint_query=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
         self.material_joint_key=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
         self.material_joint_value=nn.Linear(h,h,bias=False) if config.material_joint_readout else None
+        # Native reference local TRS is not the anatomical FRAME event.
+        # Explicit capability until the native teacher and compiler are migrated.
+        self.native_local_trs_head=nn.Linear(h,12) if config.native_local_trs_readout else None
+        self.native_origin_head=nn.Linear(h,3) if config.native_local_trs_readout else None
+        # Separate parent-local control gauge; never reinterpret FRAME tokens.
+        self.native_parent_control_head=nn.Linear(h,6) if config.native_local_trs_readout else None
+        if self.native_local_trs_head is not None:
+            with torch.no_grad():
+                self.native_local_trs_head.weight.mul_(.01)
+                self.native_local_trs_head.bias.copy_(torch.tensor([0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,0.]))
+                self.native_origin_head.weight.mul_(.01)
+                self.native_origin_head.bias.zero_()
+                self.native_parent_control_head.weight.mul_(.01)
+                self.native_parent_control_head.bias.copy_(torch.tensor([1.,0.,0.,0.,1.,0.]))
+        if config.factorized_native_graph:
+            self.enable_factorized_native_graph_v1()
+
+    def enable_factorized_native_graph_v1(self):
+        """Explicit research owner activation, before optimizer/checkpoint load.
+
+        Legacy checkpoint/config ABI remains unchanged when not activated.
+        The registered module is part of this AXIS instance's parameters and
+        state_dict, not a second unified model. Production dispatch is still
+        held until native mechanics and downstream owners pass parity.
+        """
+        if not self.config.native_local_trs_readout:
+            raise ValueError("AXIS_FACTORIZED_NATIVE_TRS_REQUIRED")
+        if getattr(self,"factorized_native_graph",None) is not None:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_ALREADY_ENABLED")
+        from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import NativeFactorizedGraphReadoutV1
+        self.factorized_native_graph=NativeFactorizedGraphReadoutV1(
+            self.config.hidden_dim,self.config.coord_bins,self.config.heads).to(
+                device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
+        self.factorized_native_graph.train(self.training)
+        return self.factorized_native_graph
+
+    def enable_native_graph_part_relations_v1(self,category_count:int):
+        """Explicit candidate registered before optimizer or checkpoint load."""
+        if getattr(self,"native_graph_part_relations",None) is not None:
+            raise ValueError("AXIS_GRAPH_PART_ALREADY_ENABLED")
+        from models.rss_vnext.experts.axis.native_graph_part_relations_v1 import NativeGraphPartRelationsV1
+        self.native_graph_part_relations=NativeGraphPartRelationsV1(
+            self.config.hidden_dim,category_count).to(
+            device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
+        return self.native_graph_part_relations
+
+    def enable_native_chain_boundary_v1(self,category_count:int):
+        """Explicit graph-first CHAIN research owner, before optimizer/load."""
+        if getattr(self,"native_chain_boundary",None) is not None:
+            raise ValueError("AXIS_CHAIN_BOUNDARY_ALREADY_ENABLED")
+        from models.rss_vnext.experts.axis.native_graph_chain_boundary_v1 import NativeGraphChainBoundaryV1
+        self.native_chain_boundary=NativeGraphChainBoundaryV1(self.config.hidden_dim,category_count).to(
+            device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
+        return self.native_chain_boundary
+
+    @torch.no_grad()
+    def read_graph_first_chain_parts_v1(self, graph_output, morphology_logits:Tensor,
+                                       *, skin_tokens_per_joint:int):
+        """Structural AXIS proposal from predicted graph + predicted morphology.
+
+        Existing CHAIN/PART ABI; no source graph or reviewed labels accepted.
+        FRAME/control/anchor/skin fields are neutral diagnostic placeholders,
+        not learned or executable authority. Consumers must hold full rig
+        admission until those owners have supplied qualified values.
+        """
+        from models.axis.rig_program_model_v6 import AXISSequenceV6 as Seq, RigProgramEventV6 as Ev, RigTokenKindV6 as K
+        from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import native_graph_order_v1
+        from models.rss_vnext.skeleton_topological_chains_v1 import skeleton_topological_chains_v1
+        from models.rss_vnext.experts.axis.native_graph_chain_boundary_v1 import chain_boundary_sites_v1, split_chain_boundaries_v1
+        from models.rss_vnext.experts.axis.native_graph_part_relations_v1 import propose_graph_parts_v1
+        from models.rss_vnext.axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1, declared_joint_part_ids_v1
+        from collections import Counter
+        boundary=getattr(self,"native_chain_boundary",None)
+        relation=getattr(self,"native_graph_part_relations",None)
+        if boundary is None or relation is None or self.training or type(skin_tokens_per_joint) is not int or skin_tokens_per_joint<1:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_OWNER_DOMAIN")
+        c,p,h=(graph_output[k] for k in ("coord_logits","parent_logits","hidden"))
+        n=len(h)
+        if c.shape!=(n,3,self.config.coord_bins) or p.shape!=(n,n+1) or n>self.config.max_pointer_entities:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_GRAPH_DOMAIN")
+        q=p.argmax(-1);native_parents=tuple(torch.where(q==n,-1,q).tolist())
+        order=native_graph_order_v1(native_parents,allow_forest=self.config.allow_deform_forest)
+        if order is None:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_RAW_GRAPH_HOLD")
+        inverse={v:i for i,v in enumerate(order)}
+        parents=tuple(-1 if native_parents[v]<0 else inverse[native_parents[v]] for v in order)
+        maximal=tuple(tuple(order[k] for k in path) for path in skeleton_topological_chains_v1(parents,allow_forest=self.config.allow_deform_forest).paths)
+        sites=chain_boundary_sites_v1(maximal)
+        cuts=tuple((boundary(h,morphology_logits,sites)>=0).tolist())
+        paths=split_chain_boundaries_v1(maximal,cuts)
+        if paths:
+            indices,parts=propose_graph_parts_v1(paths,relation(h,morphology_logits,paths))
+        else:
+            indices,parts=(),()
+        native_paths=tuple(paths[i] for i in indices)
+        local=tuple(tuple(inverse[v] for v in path) for path in native_paths)
+        coords=c.argmax(-1).tolist()
+        ev=[Ev(K.BOS)]+[Ev(K.JOINT,pointer_a=parents[i],coord_indices=tuple(coords[v])) for i,v in enumerate(order)]
+        ev += [Ev(K.FRAMES_START)]+[Ev(K.FRAME,pointer_a=i) for i in range(n)]+[Ev(K.CONTROLS_START),Ev(K.CHAINS_START)]
+        ev += [Ev(K.CHAIN,pointer_a=path[0],pointer_b=path[-1],pointer_c=part) for path,part in zip(local,parts)]
+        ev += [Ev(K.CONSTRAINTS_START),Ev(K.ANCHORS_START),Ev(K.SKIN_START)]+[Ev(K.SKIN_CODE,skin_code_id=0) for _ in range(n*skin_tokens_per_joint)]+[Ev(K.EOS)]
+        seq=Seq.from_events(ev,device=h.device)
+        seq.validate(self.config)
+        decoded=decode_axis_mechanical_part_graph_v1(seq)
+        expected=Counter((v,i) for i,v in enumerate(native_parents) if v>=0)
+        actual=Counter((order[x],order[y]) for path in decoded.chain_paths for x,y in zip(path,path[1:]))
+        if decoded.chain_paths!=local or decoded.part_by_chain!=parts or expected!=actual:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_SERIALIZATION_DRIFT")
+        ids=declared_joint_part_ids_v1(decoded)[torch.tensor(order,device=h.device).argsort()]
+        return dict(sequence=seq,native_order=order,native_parents=native_parents,
+                    maximal_paths=maximal,boundary_sites=sites,boundary_cuts=cuts,
+                    paths=paths,native_paths=native_paths,part_by_chain=parts,
+                    native_declared_part_ids=ids,typed_part_count=decoded.declared_part_count,
+                    exclusive_joint_part_count=int(ids[ids>=0].unique().numel()),
+                    full_program_free=False,executable_authority=False)
+
+    def read_factorized_native_graph_v1(self,scene_memory:Tensor,*,joint_count:int):
+        """Read the existing projected articulation rows; count is bank extent.
+
+        No teacher JOINT prefix or source ordinal is consumed. Additional
+        semantic/component rows in memory are not joint addresses.
+        """
+        m=getattr(self,"factorized_native_graph",None)
+        if (m is None or scene_memory.ndim!=3 or scene_memory.shape[0]!=1
+            or type(joint_count) is not int or not 1<=joint_count<=self.config.max_pointer_entities):
+            raise ValueError("AXIS_FACTORIZED_GRAPH_OWNER_DOMAIN")
+        _,art=self.project_conditioning_banks_v1(scene_memory,self.kind_embedding.weight.dtype)
+        if art.shape[1]<joint_count:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_BANK_EXTENT")
+        return m(art[0,:joint_count].to(m.coord_norm.weight.dtype))
+
+    def read_factorized_native_mechanics_v1(self,graph_output):
+        """Existing native TRS owner on graph-first contextual rows.
+
+        Parent-first execution order is derived from raw predicted graph;
+        explicit native addresses are retained for skin and material remap.
+        No repair or source graph fallback. Frame/control/part supervision
+        is deliberately not claimed by this method.
+        """
+        m=getattr(self,"factorized_native_graph",None)
+        if m is None:
+            raise ValueError("AXIS_FACTORIZED_GRAPH_OWNER_DOMAIN")
+        g=m.serialize_graph(graph_output,allow_forest=self.config.allow_deform_forest)
+        h=graph_output["hidden"][list(g["order"])]
+        p=self.read_native_reference_trs_v1(h,g["causal_parents"])
+        return g,p
+
+    def read_native_reference_trs_v1(self, hidden:Tensor, parents:tuple[int,...]):
+        """Read emitted JOINT features in parent-first action order.
+
+        No source matrix, native target pose, source node ID or skin enters.
+        The shared causal AXIS trunk remains the owner. Offset is a single
+        actor-chart quantity, applied after LBS, never a per-joint motion DOF.
+        """
+        if (self.native_local_trs_head is None or self.native_origin_head is None
+                or hidden.ndim!=2 or hidden.shape!=(len(parents),self.config.hidden_dim)
+                or not len(parents) or type(parents) is not tuple
+                or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents))
+                or not hidden.is_floating_point() or not bool(torch.isfinite(hidden).all())):
+            raise ValueError("AXIS_NATIVE_REFERENCE_TRS_DOMAIN")
+        y=self.native_local_trs_head(hidden).float()
+        offset=self.native_origin_head(hidden.mean(0)).float()
+        return dict(translation=y[:,:3],rotation6d=y[:,3:9],logscale=y[:,9:12],
+                    output_origin_offset=offset)
+
+    def read_native_reference_sequence_v1(self, sequence, control, parents):
+        """Teacher-forced causal readout; the JOINT payload is not consumed."""
+        pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        h=control["hidden"]
+        if (sequence.kind_ids.shape[0]!=1 or h.shape[:2]!=sequence.kind_ids.shape
+                or len(pos)!=len(parents) or bool((pos==0).any())
+                or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
+            raise ValueError("AXIS_NATIVE_REFERENCE_TRS_ADDRESS")
+        return self.read_native_reference_trs_v1(h[0,pos-1],parents)
+
+    def read_native_parent_control_v1(self, hidden:Tensor, parents:tuple[int,...]):
+        """Typed parent-local frame prediction, not a DOF/availability decision."""
+        if (self.native_parent_control_head is None or type(parents) is not tuple
+                or not parents or any(type(p) is not int or p < -1 or p>=i for i,p in enumerate(parents))
+                or hidden.shape!=(len(parents),self.config.hidden_dim)
+                or not hidden.is_floating_point() or not bool(torch.isfinite(hidden).all())):
+            raise ValueError("AXIS_NATIVE_PARENT_CONTROL_DOMAIN")
+        return self.native_parent_control_head(hidden).float()
+
+    def read_native_parent_control_sequence_v1(self, sequence, control, parents):
+        """Same causal pre-JOINT address used by native local TRS."""
+        pos=torch.where(sequence.attention_mask[0].bool() &
+            (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT)))[0]
+        h=control["hidden"]
+        if (sequence.kind_ids.shape[0]!=1 or h.shape[:2]!=sequence.kind_ids.shape
+                or len(pos)!=len(parents) or bool((pos==0).any())
+                or tuple(sequence.pointer_a[0,pos].tolist())!=parents):
+            raise ValueError("AXIS_NATIVE_PARENT_CONTROL_ADDRESS")
+        return self.read_native_parent_control_v1(h[0,pos-1],parents)
 
     def read_material_joint_v1(self,query:Tensor,rows:Tensor,available:Tensor,*,selected:Tensor|None=None,
                                reject_ties:bool=False):
@@ -474,7 +682,14 @@ class AXISRigProgramModelV6(nn.Module):
         )[None].expand(b, -1)
         x = self.kind_embedding(seq.kind_ids) + self.position_embedding(pos)
         x = x + self.coord_embedding(self._shift(seq.coord_indices, cfg.coord_bins)).sum(dim=2)
-        for ptr in (seq.pointer_a, seq.pointer_b, seq.pointer_c):
+        # PART membership is a prediction on the current CHAIN, not an input
+        # to the neutral causal representation. Full forward and streaming KV
+        # use this same embedding contract; the emitted program keeps pointer_c.
+        part_payload=seq.pointer_c
+        if cfg.neutral_chain_part_readout:
+            part_payload=torch.where(seq.kind_ids==int(RigTokenKindV6.CHAIN),
+                                     -torch.ones_like(part_payload),part_payload)
+        for ptr in (seq.pointer_a, seq.pointer_b, part_payload):
             # Never clamp distinct source parent/chain pointers onto one slot.
             # Pieta's native joint 494 must remain distinguishable from 256.
             if bool(((ptr < -1) | (ptr >= cfg.max_pointer_entities)).any()):
@@ -545,10 +760,22 @@ class AXISRigProgramModelV6(nn.Module):
         padding=~seq.attention_mask.to(torch.bool)
         # SA -> surface CA -> articulation CA -> FFN. Earlier cross
         # outputs affect later causal K/V; final-only CA is not equivalent.
-        for li,layer in enumerate(self.causal.layers):
-            x=x+layer._sa_block(layer.norm1(x),mask,padding,False)
-            x,causal_hidden=self.condition_layer_v1(x,li,surface,articulation)
-            x=x+layer._ff_block(layer.norm2(x))
+        from models.rss_vnext.native_execution_v1 import native_execution_mode_v1
+        compact = (self.training and torch.is_grad_enabled() and self.config.dropout == 0.
+                   and native_execution_mode_v1() == "compact")
+        def causal_step(state, surf, art, index):
+            layer = self.causal.layers[index]
+            state = state + layer._sa_block(layer.norm1(state), mask, padding, False)
+            state, before_read = self.condition_layer_v1(state, index, surf, art)
+            return state + layer._ff_block(layer.norm2(state)), before_read
+
+        for li in range(len(self.causal.layers)):
+            if compact:
+                from torch.utils.checkpoint import checkpoint
+                x, causal_hidden = checkpoint(causal_step, x, surface, articulation,
+                                              li, use_reentrant=False)
+            else:
+                x, causal_hidden = causal_step(x, surface, articulation, li)
         if self.causal.norm is not None:
             x=self.causal.norm(x)
         address_logits=None
@@ -579,6 +806,134 @@ class AXISRigProgramModelV6(nn.Module):
         if return_causal_hidden:
             out["causal_hidden"]=causal_hidden
         return out
+
+    def select_mechanical_part_pointer_v1(
+        self, scores: Tensor, *, parents: Sequence[int],
+        previous: Sequence[tuple[int,int,int]], start_joint: int, end_joint: int,
+    ) -> int:
+        """Single inference authority shared by streaming and addressed CHAIN replay."""
+        from models.rss_vnext.axis_mechanical_part_graph_v1 import candidate_axis_part_pointer_choices_v1
+        if scores.ndim!=1 or scores.numel()!=self.config.max_pointer_entities+1 or not bool(torch.isfinite(scores).all()):
+            raise ValueError("AXIS_V6_PART_SCORE_DOMAIN")
+        choices=candidate_axis_part_pointer_choices_v1(
+            parents=parents,existing_chains=previous,start_joint=start_joint,end_joint=end_joint)
+        choices=tuple(c for c in choices if c+1<scores.numel())
+        indices=torch.tensor([c+1 for c in choices],device=scores.device)
+        return choices[int(scores[indices].argmax())]
+
+    @torch.no_grad()
+    def replay_addressed_neutral_parts_v1(
+        self, scene_memory: Tensor, sequence: AXISSequenceV6,
+        *, material_joint_order: tuple[int,...] | None = None,
+    ) -> AXISSequenceV6:
+        """Choose PART on supplied CHAIN endpoints, not a full rig generator.
+
+        The endpoints and pre-CHAIN fields may come from generated events or
+        a diagnostic teacher. No source PART IDs can enter the neural features
+        or the legal choice state. Return a real typed sequence for MIRA/compiler.
+        """
+        if not self.config.neutral_chain_part_readout or self.training or sequence.kind_ids.shape[0]!=1:
+            raise ValueError("AXIS_V6_NEUTRAL_PART_REPLAY_POLICY")
+        valid=sequence.attention_mask[0].bool()
+        chain_pos=torch.where(valid & (sequence.kind_ids[0]==int(RigTokenKindV6.CHAIN)))[0]
+        parents=tuple(sequence.pointer_a[0,valid & (sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))].tolist())
+        s=replace(sequence,pointer_c=sequence.pointer_c.clone())
+        s.pointer_c[0,chain_pos]=-1
+        z=self(scene_memory,s,material_joint_order=material_joint_order)["pointer_c_logits"][0]
+        previous=[]
+        for i in chain_pos.tolist():
+            a=int(s.pointer_a[0,i]); e=int(s.pointer_b[0,i])
+            p=self.select_mechanical_part_pointer_v1(z[i],parents=parents,previous=previous,
+                                                    start_joint=a,end_joint=e)
+            s.pointer_c[0,i]=p; previous.append((a,e,p))
+        return s
+
+    @torch.no_grad()
+    def neutral_part_head_basis_v1(self, reviewed_hidden: Tensor) -> tuple[Tensor,Tensor]:
+        """V87 fixed-bank head-fit geometry; no labels or source targets."""
+        if (not self.config.neutral_chain_part_readout or reviewed_hidden.ndim!=2
+            or reviewed_hidden.shape[1]!=self.pointer_c_head.in_features
+            or reviewed_hidden.shape[0]<1 or not bool(torch.isfinite(reviewed_hidden).all())):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_FEATURE_DOMAIN")
+        x=reviewed_hidden.detach().double()
+        x=torch.cat((x,torch.ones_like(x[:,:1])),dim=1)
+        _,s,vh=torch.linalg.svd(x,full_matrices=False)
+        if not bool(torch.isfinite(s).all()) or not bool(s[0]>0):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_SPECTRUM")
+        return s,vh
+
+    @torch.no_grad()
+    def step_neutral_part_head_v1(self, basis: tuple[Tensor,Tensor], *, eta: float=.25, damping: float=1e-6) -> None:
+        """Apply actual CE gradient to the existing affine head, fixed-bank stage.
+
+        Do not also pass this head to AdamW for the same update. Recompute the
+        basis if conditioning features change. General joint shared training
+        still uses its separately selected optimizer policy.
+        """
+        if not self.config.neutral_chain_part_readout or not (math.isfinite(eta) and eta>0 and math.isfinite(damping) and damping>0):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_POLICY")
+        head=self.pointer_c_head; s,vh=basis
+        if (head.weight.grad is None or head.bias.grad is None
+            or vh.ndim!=2 or vh.shape!=(s.numel(),head.in_features+1)
+            or s.numel()==0 or s.ndim!=1 or not bool(s[0]>0)
+            or not bool(torch.isfinite(s).all() and torch.isfinite(vh).all())):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_GRADIENT_DOMAIN")
+        g=torch.cat((head.weight.grad.T.double(),head.bias.grad[None].double()),dim=0)
+        delta=vh.T@((vh@g)/(s.square()+damping*s[0].square())[:,None])
+        if not bool(torch.isfinite(delta).all()):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_NONFINITE")
+        head.weight.sub_(eta*delta[:-1].T.to(head.weight))
+        head.bias.sub_(eta*delta[-1].to(head.bias))
+        if not all(bool(torch.isfinite(p).all()) for p in head.parameters()):
+            raise ValueError("AXIS_V6_PART_PRECONDITIONER_PARAMETER_NONFINITE")
+
+    def qualified_neutral_chain_part_loss_v1(
+        self, logits: dict[str, Tensor], teacher: AXISSequenceV6,
+        *, body_exclusion_mask: Tensor | None = None,
+    ) -> Tensor:
+        """Current CHAIN CE with causal legal addresses, positive or reviewed BODY.
+        
+        Caller owns source qualification. -1 on an unreviewed path is UNKNOWN,
+        not a negative. Prior source membership affects ONLY the legal choice mask,
+        never neural features. Both terms are equally weighted when present (V87).
+        """
+        if not self.config.neutral_chain_part_readout:
+            raise ValueError("AXIS_V6_NEUTRAL_PART_POLICY_REQUIRED")
+        from models.rss_vnext.axis_mechanical_part_graph_v1 import candidate_axis_part_pointer_choices_v1
+        z=logits["pointer_c_logits"]
+        valid=teacher.attention_mask.bool()
+        chain=valid & (teacher.kind_ids==int(RigTokenKindV6.CHAIN))
+        if body_exclusion_mask is not None and (
+            body_exclusion_mask.dtype!=torch.bool or body_exclusion_mask.shape!=chain.shape
+            or body_exclusion_mask.device!=chain.device
+            or bool((body_exclusion_mask & (~chain | (teacher.pointer_c>=0))).any())
+        ):
+            raise ValueError("AXIS_V6_PART_BODY_EXCLUSION_AUTHORITY_INVALID")
+        positive_rows=[]; positive_targets=[]; body_rows=[]
+        for b in range(chain.shape[0]):
+            parents=tuple(teacher.pointer_a[b,valid[b] & (teacher.kind_ids[b]==int(RigTokenKindV6.JOINT))].tolist())
+            previous=[]
+            for i in torch.where(chain[b])[0].tolist():
+                a=int(teacher.pointer_a[b,i]); e=int(teacher.pointer_b[b,i]); p=int(teacher.pointer_c[b,i])
+                choices=candidate_axis_part_pointer_choices_v1(parents=parents,existing_chains=previous,start_joint=a,end_joint=e)
+                if p not in choices or p+1>=z.shape[-1]:
+                    raise ValueError("AXIS_V6_PART_ILLEGAL_SOURCE_POINTER")
+                permitted=torch.zeros_like(z[b,i],dtype=torch.bool)
+                for q in choices:
+                    if q+1<permitted.numel():
+                        permitted[q+1]=True
+                row=z[b,i].masked_fill(~permitted,-1e4)
+                if p>=0:
+                    positive_rows.append(row);positive_targets.append(p+1)
+                elif body_exclusion_mask is not None and bool(body_exclusion_mask[b,i]):
+                    body_rows.append(row)
+                previous.append((a,e,p))
+        terms=[]
+        if positive_rows:
+            terms.append(F.cross_entropy(torch.stack(positive_rows),torch.tensor(positive_targets,device=z.device)))
+        if body_rows:
+            terms.append(F.cross_entropy(torch.stack(body_rows),torch.zeros(len(body_rows),device=z.device,dtype=torch.long)))
+        return torch.stack(terms).mean() if terms else z.sum()*0.
 
     def _prediction_heads(self, x: Tensor) -> dict[str, Tensor]:
         """One projection ABI shared by full-prefix training and KV inference."""
@@ -758,8 +1113,13 @@ class AXISRigProgramModelV6(nn.Module):
             tuple(allowed_constraint_operators) if allowed_constraint_operators is not None
             else RIG_CONSTRAINT_OPERATOR_IDS_V1
         )
+        pending_chain_output=None
         for _ in range(limit - 1):
-            out=cache.consume(events[-1])
+            # Current neutral CHAIN was already consumed for PART selection.
+            # Reuse its output rather than advancing the KV position twice.
+            out=(cache.consume(events[-1]) if pending_chain_output is None
+                 else pending_chain_output)
+            pending_chain_output=None
             kind_logits = AXISRigProgramGrammarV6Product.mask(
                 out["kind_logits"][0, -1], state, tokens_per_joint=tokens_per_joint
             )
@@ -916,25 +1276,17 @@ class AXISRigProgramModelV6(nn.Module):
                     state.joint_count,allow_null=False,
                 )
                 if emit_mechanical_parts:
-                    from models.rss_vnext.axis_mechanical_part_graph_v1 import (
-                        candidate_axis_part_pointer_choices_v1,
-                    )
                     previous=tuple((
                         e.pointer_a,e.pointer_b,e.pointer_c
                     ) for e in events if e.kind==RigTokenKindV6.CHAIN)
-                    choices=candidate_axis_part_pointer_choices_v1(
-                        parents=parents,existing_chains=previous,
-                        start_joint=pa,end_joint=pb,
-                    )
-                    part_logits=torch.full_like(
-                        last["pointer_c_logits"],float("-inf"),
-                    )
-                    for choice in choices:
-                        part_logits[choice+1]=0.
-                    pc=self._pointer(
-                        last["pointer_c_logits"]+part_logits,
-                        max(choices)+1,allow_null=True,
-                    )
+                    scores=last["pointer_c_logits"]
+                    if self.config.neutral_chain_part_readout:
+                        pending_chain_output=cache.consume(RigProgramEventV6(
+                            kind=RigTokenKindV6.CHAIN,pointer_a=pa,pointer_b=pb))
+                        scores=pending_chain_output["pointer_c_logits"][0,-1]
+                    pc=self.select_mechanical_part_pointer_v1(
+                        scores,parents=parents,previous=previous,
+                        start_joint=pa,end_joint=pb)
             elif kind == RigTokenKindV6.CONSTRAINT:
                 from compiler.realsas_compiler_core.rig_constraint_schema_v1 import (
                     rig_constraint_operator_schema_v1,
@@ -1108,6 +1460,7 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     chain_absence_qualified: bool = False,
     frame_dof_qualified: bool = True,
     mechanical_part_graph_qualified: bool = False,
+    mechanical_part_body_exclusion_mask: Tensor | None = None,
     locked_body_template_parents: tuple[int,...] | None = None,
     body_conditioning_sequence: AXISSequenceV6 | None = None,
     dense_joint_structure_boost: float = 0.,
@@ -1118,7 +1471,9 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     student_coordinate_prefix_mix: float = 0.,
     skin_codes_qualified: bool = True,
     material_joint_order: tuple[int,...]|None=None,
-) -> tuple[Tensor, dict[str, Tensor]]:
+    frame_supervision_mask: Tensor | None = None,
+    return_conditioning_logits: bool = False,
+) -> tuple[Tensor, dict[str, Tensor]] | tuple[Tensor, dict[str, Tensor], dict[str, Tensor]]:
     """Source-admitted teacher-forced AXIS V6 autoregressive objective.
 
     The training launcher, NOT this function, must independently qualify source
@@ -1127,6 +1482,12 @@ def qualified_axis_rig_skin_sequence_loss_v6(
     from an unqualified student proposal or compiler heuristics.
     """
     teacher.validate(model.config)
+    # The caller can consume the exact forward used by this objective.
+    # The mixed-prefix objective has two distinct forwards, so there is
+    # no single conditioning output with that authority.
+    if (type(return_conditioning_logits) is not bool or
+            (return_conditioning_logits and student_coordinate_prefix_mix != 0.)):
+        raise ValueError("AXIS_V6_RETURN_CONDITIONING_LOGITS_POLICY")
     if type(skin_codes_qualified) is not bool:
         raise ValueError("AXIS_V6_SKIN_CODE_TEACHER_POLICY")
     if not skin_codes_qualified and bool((teacher.skin_code_ids[
@@ -1186,8 +1547,27 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             decode_axis_mechanical_part_graph_v1(
                 teacher,batch_index=batch_index,
             )
+    if mechanical_part_body_exclusion_mask is not None:
+        m=mechanical_part_body_exclusion_mask
+        if (not model.config.neutral_chain_part_readout or not mechanical_part_graph_qualified
+            or not isinstance(m,Tensor) or m.dtype!=torch.bool
+            or m.shape!=teacher.kind_ids.shape or m.device!=teacher.kind_ids.device
+            or bool((m & (~chain_members | ~teacher.attention_mask.bool() | (teacher.pointer_c>=0))).any())):
+            raise ValueError("AXIS_V6_PART_BODY_EXCLUSION_AUTHORITY_INVALID")
     if type(frame_dof_qualified) is not bool:
         raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_PROVENANCE_INVALID")
+    # FRAME event coverage is structural; its numeric axes and legal DOF
+    # are independent authorities. An explicit unknown frame must not enter
+    # conditioning as an invented proper rotation.
+    if frame_supervision_mask is not None:
+        is_frame=teacher.kind_ids==int(RigTokenKindV6.FRAME)
+        if (not isinstance(frame_supervision_mask,Tensor)
+                or frame_supervision_mask.dtype!=torch.bool
+                or frame_supervision_mask.shape!=teacher.kind_ids.shape
+                or frame_supervision_mask.device!=teacher.kind_ids.device
+                or bool((frame_supervision_mask & ~is_frame).any())
+                or bool((teacher.frame_6d[~frame_supervision_mask]!=0).any())):
+            raise ValueError("AXIS_V6_UNKNOWN_FRAME_SUPERVISION_DOMAIN")
     known_kind_mask=qualified_axis_v6_kind_mask_v1(
         teacher,
         control_consequences_qualified=control_intervention_qualified,
@@ -1439,10 +1819,14 @@ def qualified_axis_rig_skin_sequence_loss_v6(
             # The pointer-c distribution is the EXISTING trainable AXIS head.
             # Part ordinals are learned only from independently admitted source
             # group programs, never inferred from names or missing chain labels.
-            supervised_ce(
-                "pointer_c_logits",teacher.pointer_c,
-                positions(RigTokenKindV6.CHAIN),offset=1,
-            )
+            if model.config.neutral_chain_part_readout:
+                losses["pointer_c_logits"]=model.qualified_neutral_chain_part_loss_v1(
+                    logits,teacher,body_exclusion_mask=mechanical_part_body_exclusion_mask)
+            else:
+                supervised_ce(
+                    "pointer_c_logits",teacher.pointer_c,
+                    positions(RigTokenKindV6.CHAIN),offset=1,
+                )
         supervised_ce(
             "control_kind_logits", teacher.aux_type_ids,
             positions(RigTokenKindV6.CONTROL),
@@ -1454,20 +1838,22 @@ def qualified_axis_rig_skin_sequence_loss_v6(
         supervised_ce("anchor_parent_logits", teacher.anchor_parent_kind, positions(RigTokenKindV6.ANCHOR))
         if skin_codes_qualified:
             supervised_ce("skin_code_logits", teacher.skin_code_ids, positions(RigTokenKindV6.SKIN_CODE))
-        frame_mask = positions(RigTokenKindV6.FRAME)
+        frame_events = positions(RigTokenKindV6.FRAME)
+        frame_mask = (frame_events if frame_supervision_mask is None else
+                      frame_events & frame_supervision_mask[:,1:])
         if bool(frame_mask.any()):
             truth_frame = teacher.frame_6d[:, 1:][frame_mask]
-            truth_dof = teacher.dof_masks[:, 1:][frame_mask]
-            if (
-                not bool(torch.isfinite(truth_frame).all())
-                or not bool(torch.isfinite(truth_dof).all())
-                or bool(((truth_dof != 0) & (truth_dof != 1)).any())
-            ):
+            if not bool(torch.isfinite(truth_frame).all()):
                 raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
             losses["frame"] = F.smooth_l1_loss(logits_by_target["frame_6d"][frame_mask], truth_frame)
+        if bool(frame_events.any()):
+            truth_dof = teacher.dof_masks[:, 1:][frame_events]
+            if (not bool(torch.isfinite(truth_dof).all())
+                    or bool(((truth_dof != 0) & (truth_dof != 1)).any())):
+                raise ValueError("AXIS_V6_TRAIN_FRAME_DOF_LABEL_INVALID")
             if frame_dof_qualified:
                 losses["dof"] = F.binary_cross_entropy_with_logits(
-                    logits_by_target["dof_logits"][frame_mask], truth_dof,
+                    logits_by_target["dof_logits"][frame_events], truth_dof,
                 )
         param_mask = positions(RigTokenKindV6.CONSTRAINT)
         if bool(param_mask.any()):
@@ -1484,6 +1870,8 @@ def qualified_axis_rig_skin_sequence_loss_v6(
 
     clean_total, clean_parts = loss_from_logits(logits)
     if student_coordinate_prefix_mix == 0.:
+        if return_conditioning_logits:
+            return clean_total, clean_parts, logits
         return clean_total, clean_parts
 
     # Replace only coordinate payloads on already addressed JOINT events.

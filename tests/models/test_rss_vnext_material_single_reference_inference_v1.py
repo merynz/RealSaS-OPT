@@ -20,7 +20,11 @@ def test_single_reference_dispatch_calls_existing_owners(monkeypatch):
     b=NativeStageBReferenceV1(SimpleNamespace(_execution_device="cpu"),(),"a"*64)
     t=TrellisShapeRuntimeV1(None,Path("."),"c"*64)
     req=TrellisShapeRequestV1("c"*64,"a"*64,torch.eye(4),"512",1,100,100,100)
-    cam=torch.zeros(1,6,13)
+    from models.rss_vnext.realsas_virtual_camera_policy_v1 import target_canonical_and_six_cameras_v1
+    from models.rss_vnext.realsas_native_stage_b_reference_v1 import VIEWS
+    from models.rss_vnext.realsas_scene_conditioning_v1 import H_VIEW_NAMES
+    _,h_cameras=target_canonical_and_six_cameras_v1(1)
+    cam=h_cameras[:,[H_VIEW_NAMES.index(v) for v in VIEWS]].contiguous()
     def sample(self,rgb,*,generator):
         seen.append("B")
         assert torch.equal(rgb,canonical[:,:3]*canonical[:,3:4]+(1-canonical[:,3:4]))

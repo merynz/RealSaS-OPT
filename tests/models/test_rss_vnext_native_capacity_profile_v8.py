@@ -15,6 +15,9 @@ def test_selected_capacity_profile_has_no_legacy_graph_and_exact_config_roundtri
     assert c.material_native_only_graph and c.material_flow_hidden_dim==768
     assert c.control_max_seq>=c.control_max_pointer_entities*(2+c.skin_tokens_per_joint)+8
     assert c.skin_max_influences==12 and c.material_record_code_width==256
+    assert c.material_native_local_trs_readout and c.axis_config().native_local_trs_readout
+    assert c.material_slr_policy=='E2_DIRECT_SUPERVISION'
+    assert not RSSvNextConfig().material_native_local_trs_readout
     assert _load_config(asdict(c))==c
     with pytest.raises(ValueError,match="NATIVE_CAPACITY_POLICY"):
         replace(RSSvNextConfig(),material_native_only_graph=True).validate()

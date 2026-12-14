@@ -72,6 +72,74 @@ def _check_request(r):
         raise ValueError('TRELLIS2_SHAPE_FRAME_DOMAIN')
 
 
+def trellis2_latent_grid_map_v1(mesh_to_reference, grid_resolution):
+    """Declared stride-16 cell-center address map; not empirical registration."""
+    m=mesh_to_reference
+    if (not isinstance(m,Tensor) or m.shape!=(4,4) or not m.is_floating_point()
+            or m.requires_grad or not bool(torch.isfinite(m).all())
+            or not torch.equal(m[3],m.new_tensor([0,0,0,1]))
+            or not bool(torch.linalg.det(m[:3,:3].double())>0)
+            or type(grid_resolution) is not int or not 1<=grid_resolution<=4096):
+        raise ValueError("TRELLIS2_GRID_MAP_DOMAIN")
+    g=torch.eye(4,dtype=torch.float64,device=m.device)
+    g[:3,:3]/=grid_resolution
+    g[:3,3]=-.5+.5/grid_resolution
+    return m.double()@g
+
+
+@torch.no_grad()
+def verify_trellis2_shape_evidence_v1(evidence, *, original_rgba, predicted_canonical_rgba, request):
+    """Replay the producer's byte/address contract, never independent model truth.
+
+    The sampler's latent and mesh are frozen outputs. This check does not
+    establish semantic alignment, receptive-field parity or weight licensing.
+    """
+    _check_request(request)
+    if type(evidence) is not TrellisShapeEvidenceV1:
+        raise ValueError("TRELLIS2_EVIDENCE_DOMAIN")
+    p=evidence.proposal;e=evidence.execution_fields
+    if type(p) is not MaterialShapeProposalV1 or type(e) is not dict:
+        raise ValueError("TRELLIS2_EVIDENCE_DOMAIN")
+    p.validate()
+    _image(original_rgba);image=_image(predicted_canonical_rgba)
+    expected=dict(policy=POLICY,canonical_input_authority='PREDICTED_ONLY',
+        canonical_generator_sha256=request.canonical_generator_sha256,
+        canonical_rgba_sha256=tensor_pin_v1(predicted_canonical_rgba),
+        quantized_rgba_sha256=sha256(image.tobytes()).hexdigest(),
+        input_rgba_size=list(image.size),pipeline_type=request.pipeline_type,seed=request.seed,
+        max_sparse_rows=request.max_sparse_rows,max_vertices=request.max_vertices,max_faces=request.max_faces,
+        grid_address_policy='STRIDE16_CELL_CENTER_IN_UPSTREAM_AABB_TRIAL')
+    fields=set(expected)|{'processed_rgb_sha256','processed_rgb_size','actual_mesh_resolution','actual_latent_resolution',
+        'proposal_binding','authority','upstream_execution_qualified'}
+    if (set(e)!=fields or any(e[k]!=v for k,v in expected.items())
+            or e['authority']!='PREDICTED_SHAPE_EVIDENCE_REQUIRES_INDEPENDENT_ADMISSION'
+            or e['upstream_execution_qualified'] is not False
+            or not _pin(e['processed_rgb_sha256'])
+            or type(e['processed_rgb_size']) is not list or len(e['processed_rgb_size'])!=2
+            or any(type(v) is not int or v<1 for v in e['processed_rgb_size'])):
+        raise ValueError("TRELLIS2_EVIDENCE_EXECUTION_DRIFT")
+    res=e['actual_mesh_resolution']
+    if (type(res) is not int or not 512<=res<=1536 or res%16
+            or (request.pipeline_type in ('512','1024') and res!=int(request.pipeline_type))
+            or type(e['actual_latent_resolution']) is not int
+            or e['actual_latent_resolution']!=res//16 or p.grid_resolution!=res//16
+            or len(p.coords)>request.max_sparse_rows or len(p.vertices)>request.max_vertices
+            or len(p.faces)>request.max_faces):
+        raise ValueError("TRELLIS2_EVIDENCE_RESOLUTION_OR_BUDGET_DRIFT")
+    frame=request.mesh_to_a.detach().to(device=p.mesh_to_a.device,dtype=torch.float64)
+    if (not torch.equal(p.mesh_to_a,frame)
+            or not torch.equal(p.grid_to_a,trellis2_latent_grid_map_v1(frame,p.grid_resolution))):
+        raise ValueError("TRELLIS2_EVIDENCE_GRID_MAP_DRIFT")
+    prep={k:v for k,v in e.items() if k not in ('proposal_binding','authority','upstream_execution_qualified')}
+    if (p.source_rgba_sha256!=tensor_pin_v1(original_rgba)
+            or p.upstream_revision!=PINNED_REVISION
+            or p.checkpoint_manifest_sha256!=request.checkpoint_manifest_sha256
+            or p.preprocessing_sha256!=_json_pin(prep)
+            or e['proposal_binding']!=p.binding_fields()):
+        raise ValueError("TRELLIS2_EVIDENCE_PARENT_DRIFT")
+    return evidence
+
+
 def _verify_checkout(pipeline, source_root):
     # Do not claim an arbitrary object or a locally modified checkout is the
     # pinned upstream implementation. This is a source check, not a sandbox
@@ -99,7 +167,9 @@ def produce_trellis2_shape_v1(pipeline, *, source_root, original_rgba: Tensor,
     Callers cannot use this function to mint upstream_execution_qualified.
     """
     _verify_checkout(pipeline,source_root)
-    return _execute_shape(pipeline,original_rgba,predicted_canonical_rgba,request,output_device)
+    evidence=_execute_shape(pipeline,original_rgba,predicted_canonical_rgba,request,output_device)
+    return verify_trellis2_shape_evidence_v1(evidence,original_rgba=original_rgba,
+        predicted_canonical_rgba=predicted_canonical_rgba,request=request)
 
 
 @torch.no_grad()
@@ -159,15 +229,12 @@ def _execute_shape(pipeline, original_rgba, canonical_rgba, r, output_device='cp
     # Sparse latent stride 16 from upstream cascade. Cell center convention
     # is a declared sampling assumption, not measured receptive-field parity.
     grid_res=res//16
-    grid_to_mesh=torch.eye(4,dtype=torch.float64,device=output_device)
-    grid_to_mesh[:3,:3]/=grid_res
-    grid_to_mesh[:3,3]=-.5+.5/grid_res
     frame=snapshot(r.mesh_to_a).double()
     prep.update(actual_mesh_resolution=res,actual_latent_resolution=grid_res,
         grid_address_policy='STRIDE16_CELL_CENTER_IN_UPSTREAM_AABB_TRIAL')
     p=MaterialShapeProposalV1(tensor_pin_v1(original_rgba),PINNED_REVISION,r.checkpoint_manifest_sha256,
         _json_pin(prep),grid_res,snapshot(slat.coords[:,1:]).long(),snapshot(slat.feats),
-        snapshot(mesh.vertices),snapshot(mesh.faces).long(),frame@grid_to_mesh,frame)
+        snapshot(mesh.vertices),snapshot(mesh.faces).long(),trellis2_latent_grid_map_v1(frame,grid_res),frame)
     p.validate()
     return TrellisShapeEvidenceV1(p,dict(**prep,proposal_binding=p.binding_fields(),
         authority='PREDICTED_SHAPE_EVIDENCE_REQUIRES_INDEPENDENT_ADMISSION',

@@ -4,6 +4,8 @@
 
 > **Execution status (15 November 2026):** This source tree selects a single nine-role RSS.vNext product DAG (Input, Shape, Mesh, Rig, Skin, Mechanics, Graphics, Motion, Proof). Its one RSSVNEXT release bundles two diffusion image-construction stages plus one reconstruction model with a single H(x) directly conditioned on the two original source images as well as the six generated views. Independent ProductProof remains fail-closed while source appearance, contact, renderer parity and persistent edit/reopen witnesses are missing. A successful source test is not a ProductRevision.
 
+> **Settled dataset policy:** Owner-curated corpus is accepted under the established CC-BY/CC0/MIT and compatible explicit-permission policy; no routine repeated license review without concrete contradictory evidence. Read the [owner directive at the top of AGENTS.md](AGENTS.md). Attribution, technical admission, independent evaluation splits and Motion Library distribution rights remain separate.
+
 ## Product architecture — start here
 
 | Area | Product-facing source |

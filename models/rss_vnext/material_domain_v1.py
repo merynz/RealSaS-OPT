@@ -459,6 +459,18 @@ class MaterialDomainV1(nn.Module):
             or state.observed_rgba.shape[0]!=1 or not state.observed_rgba.shape[1]
             or proposal.source_rgba_sha256!=tensor_pin_v1(state.observed_rgba[:,0])):
             raise ValueError("MATERIAL_RECORD_PROPOSAL_SOURCE_DRIFT")
+        # V8 consumes one uncalibrated original and six generated priors.
+        # The legacy record branch retains its historical multi-view ABI.
+        if self.record_codec.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1":
+            if (state.observed_rgba.shape[:3]!=(1,1,4)
+                    or state.observed_image_tokens.ndim!=4
+                    or state.observed_image_tokens.shape[:2]!=(1,1)
+                    or state.camera_features is not None
+                    or state.generated_view_count!=6
+                    or state.scene_conditioning_authority!="GENERATED_SIX_VIEW_SHARED_SCENE"
+                    or state.source_view_authority!=("SOURCE_OBSERVED_UNCALIBRATED_0",)
+                    or state.source_camera_authority!="UNKNOWN_NO_ORIGINAL_CAMERA_PROJECTION"):
+                raise ValueError("MATERIAL_RECORD_V8_SINGLE_OBSERVATION_REQUIRED")
         if (type(live_h) is not bool or (live_h and (
                 self.record_codec.policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"
                 or not self.flow.training or not torch.is_grad_enabled()
@@ -536,6 +548,95 @@ class MaterialDomainV1(nn.Module):
         elif canonical_authority is not None:
             raise ValueError("MATERIAL_RECORD_FOREIGN_CANONICAL_AUTHORITY")
         return self._encode_record_payload_v1(witness=witness,xyz=xyz,bind_context=bind_context,**kwargs)
+
+    def encode_native_trs_record_candidate_v1(self, *, record, payload, role_ids,
+            frames, dof, appearance=None,frame_known_mask=None,
+            appearance_binding_evidence=None):
+        """Diagnostic same-owner encoding of the verified native chart record.
+
+        Anatomical/semantic frame evidence is supplied separately; never
+        derive it by polar-projecting a mechanically sheared world matrix.
+        No existing trainer/flow receipt is granted by this entry point.
+        With explicit appearance_binding_evidence, replay the external candidate
+        binding before encoding and return (latent, topology, verified_binding).
+        The legacy two-result geometry-only path is unchanged.
+        """
+        from tools.truth_foundry.native_trs_record_v1 import NativeTRSRecordV1
+        from .material_bind_relation_v1 import basis6d_v1
+        if (type(record) is not NativeTRSRecordV1 or type(payload) is not dict
+                or payload.get("teacher_admission") is not False
+                or payload.get("binder_sha256")!=record.candidate_sha256
+                or payload.get("source_candidate_sha256")!=record.source_candidate_sha256
+                or self.record_codec is None or self.record_bind_relation is None
+                or self.record_codec.policy.coordinate_space!="ANATOMICAL_REFERENCE_V1"):
+            raise ValueError("MATERIAL_NATIVE_TRS_ENCODER_CANDIDATE_DOMAIN")
+        from .native_face_layer_truth_v1 import NativeFaceGeometryCandidateV1,NativeFaceLayerSamplesV1
+        w=payload["witness"];skin=payload["skin"]
+        from tools.truth_foundry.native_actor_trs_payload_candidate_v1 import resolve_native_trs_candidate_targets_v1
+        t,actor_domain=resolve_native_trs_candidate_targets_v1(record,payload)
+        geometry_candidate=type(w) is NativeFaceGeometryCandidateV1
+        verified_appearance=None
+        if appearance_binding_evidence is not None:
+            if (not geometry_candidate or appearance is not None or type(appearance_binding_evidence) is not dict
+                    or set(appearance_binding_evidence) not in (
+                        {"raw_candidate","structural_identity","expected_structural_binding_sha256",
+                         "measurement_receipt","measurement_samples","expected_evidence_sha256","identity","expected_binding_sha256"},
+                        {"raw_candidate","structural_identity","expected_structural_binding_sha256",
+                         "retained_scoped_samples","expected_evidence_sha256","identity","expected_binding_sha256"})):
+                raise ValueError("MATERIAL_NATIVE_TRS_APPEARANCE_BINDING_DOMAIN")
+            from tools.truth_foundry.native_trs_appearance_binding_candidate_v1 import verify_native_trs_appearance_binding_candidate_v1
+            evidence=dict(appearance_binding_evidence)
+            raw=evidence.pop("raw_candidate")
+            verified_appearance=verify_native_trs_appearance_binding_candidate_v1(
+                raw,record,payload,policy=self.record_codec.policy,**evidence)
+            appearance=verified_appearance["base_target"]
+        if geometry_candidate:
+            from tools.truth_foundry.native_carrier_review_v1 import raw_face_components_v1
+            components=(raw_face_components_v1(record.arrays["faces"],len(record.arrays["bind_vertices"]))
+                        if actor_domain is None else actor_domain["face_component_ids"])
+            if (w.source_candidate_sha256!=record.source_candidate_sha256
+                    or (appearance is not None and verified_appearance is None)
+                    or not torch.equal(w.face_component_ids,torch.as_tensor(components,device=w.vertices.device))):
+                raise ValueError("MATERIAL_NATIVE_TRS_GEOMETRY_CANDIDATE_DRIFT")
+            w.replay_geometry_v1()
+        elif isinstance(w,NativeFaceLayerSamplesV1):
+            w.replay()
+        else:
+            raise ValueError("MATERIAL_NATIVE_TRS_ENCODER_WITNESS_TYPE")
+        if (w.source_asset_sha256!=record.source_asset_sha256
+                or not torch.equal(w.faces,t["faces"])
+                or not torch.equal(w.vertices,t["bind_xyz"].to(w.vertices))
+                or not torch.equal(skin,t["skin"].to(skin))
+                or tuple(payload["graph"]["axis_nodes"])!=record.node_ids
+                or tuple(payload["graph"]["axis_parents"])!=record.parents):
+            raise ValueError("MATERIAL_NATIVE_TRS_ENCODER_ADDRESS_DRIFT")
+        j=len(record.parents)
+        if (frames.shape!=(j,6) or frames.device!=w.vertices.device
+                or not frames.is_floating_point() or not bool(torch.isfinite(frames).all())):
+            raise ValueError("MATERIAL_NATIVE_TRS_SEMANTIC_FRAME_REQUIRED")
+        if frame_known_mask is not None:
+            if (not isinstance(frame_known_mask,Tensor) or frame_known_mask.dtype!=torch.bool
+                    or frame_known_mask.shape!=(j,) or frame_known_mask.device!=frames.device
+                    or bool((frames[~frame_known_mask]!=0).any())):
+                raise ValueError("MATERIAL_NATIVE_TRS_UNKNOWN_FRAME_DOMAIN")
+            checked_frames=frames[frame_known_mask]
+        else:
+            checked_frames=frames
+        if len(checked_frames):
+            basis=basis6d_v1(checked_frames.double())
+            eye=torch.eye(3,dtype=basis.dtype,device=basis.device).expand_as(basis)
+            if not torch.allclose(basis.transpose(-1,-2)@basis,eye,atol=1e-5,rtol=0):
+                raise ValueError("MATERIAL_NATIVE_TRS_SEMANTIC_FRAME_HOLD")
+        xyz=t["reference_xyz"].to(w.vertices)
+        joints=t["reference_joints"].to(w.vertices)
+        pose={k:v.to(w.vertices) for k,v in t["reference_pose"].items()}
+        ctx=self.record_bind_relation.encode_native_context(xyz,joints,w.vertices,
+            t["bind_parameters"].to(w.vertices),reference_pose=pose)
+        encoded=self._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
+            skin=skin,joint_xyz=joints,parents=torch.tensor(record.parents,device=xyz.device),
+            role_ids=role_ids,frames=frames,dof=dof,appearance=appearance,
+            geometry_candidate=geometry_candidate)
+        return (*encoded,verified_appearance) if verified_appearance is not None else encoded
 
     def _encode_record_payload_v1(self,*,witness,xyz,bind_context,**kwargs):
         """Shared tensor execution, after authority check in public encoder.
@@ -670,6 +771,17 @@ class MaterialDomainV1(nn.Module):
                    for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
                              "face_addresses","face_corner_ids","owner_offsets","cross_record")):
                 raise ValueError("MATERIAL_RECORD_CANONICAL_TARGET_DRIFT")
+        return self._native_record_loss_from_opened_v1(opened,ah,targets,witness,xyz,
+            negative_budget=negative_budget,seed=seed)
+
+    def _native_record_loss_from_opened_v1(self,opened,ah,targets,witness,xyz,*,negative_budget,seed):
+        """Shared reconstruction owner; caller verifies coordinate authority."""
+        canonical_xyz=xyz if targets.policy.coordinate_space=="ANATOMICAL_REFERENCE_V1" else None
+        expected=self.native_record_targets_v1(witness,policy=targets.policy,canonical_xyz=canonical_xyz)
+        if any(not torch.equal(getattr(targets,k),getattr(expected,k))
+                for k in ("record_cells","record_offsets","raw_vertex_ids","raw_to_flat",
+                          "face_addresses","face_corner_ids","owner_offsets","cross_record")):
+            raise ValueError("MATERIAL_RECORD_TARGET_DRIFT")
         terms=self.record_codec.native_loss(opened,xyz,targets)
         terms["record_count"]=terms.pop("count")
         realized=opened.realize(targets.counts)
@@ -739,7 +851,7 @@ class MaterialDomainV1(nn.Module):
 
     def _encode_native_features(self,*,witness,skin:Tensor,joint_xyz:Tensor,
                       parents:Tensor,role_ids:Tensor,frames:Tensor,dof:Tensor,
-                      appearance=None,exchange_vertices=True,canonical_xyz=None,bind_context=None):
+                      appearance=None,exchange_vertices=True,canonical_xyz=None,bind_context=None,geometry_candidate=False):
         v=(witness.vertices if canonical_xyz is None else canonical_xyz).detach()
         native_skin=skin.detach()
         f=witness.faces
@@ -797,7 +909,7 @@ class MaterialDomainV1(nn.Module):
         s=s+self.skin_to_surface((skin@a[0])[None])
         # Exact native P1 x P1 integral, no vertex ordinal or nearest transfer.
         pooled=native_bone_surface_pool_v1(witness=witness,vertex_features=s[0],
-            vertex_weights=native_skin,centroid_xyz=canonical_xyz)
+            vertex_weights=native_skin,centroid_xyz=canonical_xyz,geometry_candidate=geometry_candidate)
         a=a+self.surface_to_bone(torch.cat((pooled["feature"],pooled["centroid"]),dim=-1).to(dtype))[None]
         if exchange_vertices:
             if self.encode_blocks is None:

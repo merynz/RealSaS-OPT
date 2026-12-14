@@ -104,6 +104,9 @@ _RECORD_FIELDS = (
     "material_record_cell_origin", "material_record_cell_spacing",
     "material_record_max_vertices", "material_record_code_width",
 )
+# V103 added graph policy after the above fields. Old archive fixtures must
+# omit it too; an isolated missing new field is a legal pre-V103 migration.
+_PRE_RECORD_FIELDS = ("material_native_graph_readout_policy", *_RECORD_FIELDS)
 
 
 def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
@@ -118,7 +121,7 @@ def test_archived_pre_v2_model_config_preserves_exact_three_default_migration():
     cfg=RSSvNextConfig.tiny_for_test()
     legacy=asdict(cfg)
     for key in (
-        *_RECORD_FIELDS,
+        *_PRE_RECORD_FIELDS,
         "axis_dense_joint_structure_boost",
         "axis_dense_joint_threshold",
         "axis_body_role_policy",
@@ -212,7 +215,7 @@ def test_pre_component_head_v2_config_loads_old_layout_but_not_as_new_product():
     current=make_broad_humanoid_config_v2(RSSvNextConfig.tiny_for_test())
     raw=asdict(current)
     raw["skin_group_mixture_policy"]="HUMANOID_TAILORRIG_RECIPROCAL_GEODESIC_V1"
-    for key in (*_RECORD_FIELDS,"attachment_face_conditioning_policy","surface_conditioning_policy",
+    for key in (*_PRE_RECORD_FIELDS,"attachment_face_conditioning_policy","surface_conditioning_policy",
                 "skeleton_context_policy","surface_geodesic_policy","material_address_policy",
                 "surface_material_opacity_enabled"):
         del raw[key]
@@ -285,7 +288,7 @@ def test_surface_material_opacity_config_is_explicit_and_legacy_checkpoint_has_n
     import hashlib,json
     cfg=RSSvNextConfig.tiny_for_test()
     raw=asdict(cfg)
-    for key in (*_RECORD_FIELDS,"surface_material_opacity_enabled"):
+    for key in (*_PRE_RECORD_FIELDS,"surface_material_opacity_enabled"):
         raw.pop(key)
     old=_load_config(raw)
     assert old==cfg and not old.surface_material_opacity_enabled
@@ -313,11 +316,15 @@ def test_record_config_migration_is_chronological_and_never_erases_active_trial(
     base=RSSvNextConfig.tiny_for_test()
     raw=asdict(base)
     # A real pre-record checkpoint has all four fields absent.
-    legacy={k:v for k,v in raw.items() if k not in _RECORD_FIELDS}
+    legacy={k:v for k,v in raw.items() if k not in _PRE_RECORD_FIELDS}
     assert _load_config(legacy)==base
     for key in _RECORD_FIELDS:
         with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
             _load_config({k:v for k,v in raw.items() if k!=key})
+    # A graph policy key in an otherwise pre-record archive is an
+    # impossible hybrid, even when set to the legacy default.
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config({**legacy,"material_native_graph_readout_policy":"CAUSAL_JOINT_V1"})
     # A hybrid containing later record keys but missing earlier opacity
     # cannot be treated as a historical release.
     with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
@@ -329,7 +336,7 @@ def test_record_config_migration_is_chronological_and_never_erases_active_trial(
     trial.validate()
     assert _load_config(asdict(trial))==trial
     with pytest.raises(RuntimeError,match="CONFIG_INVALID"):
-        _load_config({k:v for k,v in asdict(trial).items() if k not in _RECORD_FIELDS})
+        _load_config({k:v for k,v in asdict(trial).items() if k not in _PRE_RECORD_FIELDS})
 
 
 def test_v8_broad_morphology_and_independent_functions_are_checkpoint_pinned():
@@ -352,3 +359,23 @@ def test_v8_broad_morphology_and_independent_functions_are_checkpoint_pinned():
     net=RSSvNextUnifiedCharacterModel(cfg,vision_encoder=RSSvNextPatchEncoderForTests(cfg.iris.image_token_dim))
     assert net.humanoid_auxiliary_joint_owner.function_head is not None
     assert net.humanoid_semantic_auxiliary.category_count==25
+
+
+def test_v103_graph_policy_exact_default_migration_and_nondefault_identity():
+    from dataclasses import asdict
+    from hashlib import sha256
+    import json
+    from models.rss_vnext.inference_checkpoint_v1 import _load_config
+    from models.rss_vnext.model_config_archive_v1 import matches_model_config_digest_v1
+    from models.rss_vnext.native_capacity_profile_v8 import make_busted_native_capacity_config_v8
+    base=make_busted_native_capacity_config_v8()
+    old=asdict(base);del old["material_native_graph_readout_policy"]
+    pin=sha256(json.dumps(old,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+    assert _load_config(old)==base
+    assert matches_model_config_digest_v1(base,pin)
+    new=replace(base,material_native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_V1")
+    assert _load_config(asdict(new))==new
+    assert new.axis_config().factorized_native_graph
+    assert not matches_model_config_digest_v1(new,pin)
+    with pytest.raises(RuntimeError,match="CONFIG_KEYS"):
+        _load_config({k:v for k,v in asdict(new).items() if k!="material_pose_context_layers"})

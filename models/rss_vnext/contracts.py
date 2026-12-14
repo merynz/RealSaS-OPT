@@ -82,6 +82,8 @@ class RSSvNextConfig:
     material_edit_context_layers: int = 0
     material_structure_modes: int = 0
     material_slr_policy: str = "E2_DIRECT_SUPERVISION"
+    material_native_local_trs_readout: bool = False
+    material_native_graph_readout_policy: str = "CAUSAL_JOINT_V1"
     control_heads: int = 8
     # Pieta has 495 native joint slots: 495 JOINT + 495 FRAME + 4*495 FSQ
     # tokens plus grammar sections require at least 2978 event slots. 2048
@@ -283,6 +285,14 @@ class RSSvNextConfig:
             or self.iris.local_feature_dim%self.control_heads):
             raise ValueError("RSS_VNEXT_MATERIAL_DOMAIN_CONFIG")
         self.material_record_policy_v1()
+        if (type(self.material_native_local_trs_readout) is not bool or
+                (self.material_native_local_trs_readout and
+                 self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
+            raise ValueError("RSS_VNEXT_NATIVE_LOCAL_TRS_POLICY")
+        if (self.material_native_graph_readout_policy not in ("CAUSAL_JOINT_V1","FACTORIZED_NATIVE_GRAPH_V1")
+                or (self.material_native_graph_readout_policy=="FACTORIZED_NATIVE_GRAPH_V1"
+                    and not self.material_native_local_trs_readout)):
+            raise ValueError("RSS_VNEXT_NATIVE_GRAPH_READOUT_POLICY")
         flow_dims=(self.material_flow_hidden_dim,self.material_flow_layers,
                    self.material_flow_heads,self.material_cell_mixture_components)
         if (type(self.material_native_only_graph) is not bool
@@ -321,8 +331,7 @@ class RSSvNextConfig:
             or not self.humanoid_auxiliary_class_labels
             or self.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
             or not self.uses_reciprocal_skin
-            or self.axis_mechanical_part_policy
-                !="EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1"
+            or not self.emits_mechanical_parts
         ):
             raise ValueError("RSS_VNEXT_HUMANOID_V2_ARCHITECTURE_INCOMPLETE")
         if self.attachment_face_conditioning_policy not in (
@@ -348,6 +357,7 @@ class RSSvNextConfig:
             or self.axis_mechanical_part_policy not in (
                 "DEFER_UNTIL_SOURCE_QUALIFIED_V1",
                 "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1",
+                "EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2",
             )
         ):
             raise ValueError("RSS_VNEXT_SKIN_SUPPORT_POLICY_INVALID")
@@ -368,6 +378,11 @@ class RSSvNextConfig:
             roles=self.semantic_role_names, schema_id=self.semantic_role_schema_id,
         )
 
+    @property
+    def emits_mechanical_parts(self) -> bool:
+        return self.axis_mechanical_part_policy in (
+            "EMIT_SOURCE_QUALIFIED_PART_GRAPH_V1","EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2")
+
     def axis_config(self) -> AXISRigProgramConfigV6:
         self.validate()
         vocab = 1
@@ -382,6 +397,9 @@ class RSSvNextConfig:
             articulation_input_dim=self.iris.local_feature_dim,
             skin_payload_only=True,
             material_joint_readout=True,
+            native_local_trs_readout=self.material_native_local_trs_readout,
+            factorized_native_graph=self.material_native_graph_readout_policy=="FACTORIZED_NATIVE_GRAPH_V1",
+            neutral_chain_part_readout=self.axis_mechanical_part_policy=="EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2",
             allow_deform_forest=self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
             heads=self.control_heads,
             max_sequence_length=self.control_max_seq,

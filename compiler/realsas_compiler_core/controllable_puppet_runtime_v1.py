@@ -20,7 +20,7 @@ import numpy as np
 from .mechanics_control_solver_v1 import (
     ControlTransformIRV1,
     DeformedMeshIRV1,
-    MechanicsPoseIRV1,
+    MechanicsPoseIRV1, NativeAffineMechanicsPoseIRV1,
     deform_mesh_lbs_v1,
     solve_control_pose_v1, prepare_articulation_graph_v1,
     control_world_transforms_v1,
@@ -39,7 +39,7 @@ from .playback_runtime_v3 import (
     validate_frame_composition_v3,
     validate_playback_runtime_v3_contract,
 )
-from .canonical_rig_ir_v2 import CanonicalRigIRV2, validate_canonical_rig_domain_v2
+from .canonical_rig_ir_v2 import CanonicalRigIRV2, validate_canonical_rig_domain_v2, NATIVE_AFFINE_BIND_KEY_V2
 from .canonical_skin_ir_v2 import CanonicalSkinIRV2, validate_canonical_skin_domain_v2
 from .canonical_mechanics_ir_v1 import CanonicalMechanicsIRV1
 from .mechanics_xpbd_domain_v1 import (
@@ -210,7 +210,7 @@ class PuppetRuntimeFrameV1:
     view_id: str
     meshes: tuple[RuntimeV3Mesh, ...]
     composition: RuntimeV3FrameComposition
-    pose: MechanicsPoseIRV1
+    pose: MechanicsPoseIRV1 | NativeAffineMechanicsPoseIRV1
     deformed: DeformedMeshIRV1
     product_revision_id: str
     authority: str = "QUALIFIED_SOURCE_GEOMETRY_INTERACTION_CONSUMER"
@@ -225,6 +225,7 @@ class PuppetRuntimeFrameV1:
     rigid_socket_residuals: Mapping[str,float] = field(default_factory=dict)
     articulated_root_residuals: Mapping[str,float] = field(default_factory=dict)
     candidate_pin_residuals: Mapping[str,float] = field(default_factory=dict)
+    native_affine_goal_receipt: Mapping | None = None
 
 
 @dataclass(frozen=True)
@@ -280,7 +281,8 @@ class ControllablePuppetSessionV1:
         }
         self.selected: PuppetPickV1 | None = None
         self._controls = {c.canonical_control_id: c for c in bundle.rig.controls}
-        self._prepared_articulation = prepare_articulation_graph_v1(bundle.rig)
+        self._prepared_articulation = (None if NATIVE_AFFINE_BIND_KEY_V2 in bundle.rig.metadata
+            else prepare_articulation_graph_v1(bundle.rig))
         self._binding = {x.attachment_id: x for x in bundle.selection_bindings}
         self._mechanics_solver_mode = "FABRIK_V1"
         self._pinned_contact_control_ids: tuple[str, ...] = ()
@@ -297,6 +299,10 @@ class ControllablePuppetSessionV1:
         self._rigid_socket_activations={}
         self._articulated_root_activations={}
         self._attachment_program=None
+        self._native_primary_pose=None
+        self._native_goal_program=None
+        self._native_goal_program_pin=None
+        self._native_goal_state_index=None
 
     def _attachment_protected_vertices(self,prepared=None):
         rigid=list(self._rigid_socket_activations.values())
@@ -743,6 +749,8 @@ class ControllablePuppetSessionV1:
         self.view_index = index
 
     def set_control(self, transform: ControlTransformIRV1) -> None:
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_CONTROL_HOLD")
         if transform.canonical_control_id not in self._controls:
             raise QualificationError("PUPPET_RUNTIME_CONTROL_UNKNOWN")
         vals = tuple(transform.translation) + tuple(transform.rotation_quat_wxyz) + tuple(transform.scale)
@@ -751,6 +759,8 @@ class ControllablePuppetSessionV1:
         self.control_states[transform.canonical_control_id] = transform
 
     def drag_world(self, control_id: str, world_xyz: tuple[float, float, float]) -> None:
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_CONTROL_HOLD")
         if control_id not in self._controls:
             raise QualificationError("PUPPET_RUNTIME_CONTROL_UNKNOWN")
         if len(world_xyz) != 3 or not all(math.isfinite(float(v)) for v in world_xyz):
@@ -790,6 +800,8 @@ class ControllablePuppetSessionV1:
         """
         if control_id not in self._controls:
             raise QualificationError("PUPPET_RUNTIME_CONTROL_UNKNOWN")
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_CONTROL_HOLD")
         if not math.isfinite(x) or not math.isfinite(y):
             raise QualificationError("PUPPET_RUNTIME_SCREEN_CURSOR_NONFINITE")
         cam = self.cameras[self.view_id]
@@ -821,6 +833,8 @@ class ControllablePuppetSessionV1:
 
     def _solve_primary_v1(self):
         """One selected primary solver for frames, admission and restore."""
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_EXPLICIT_POSE_REQUIRED")
         if self._mechanics_solver_mode == "DECLARED_MULTI_GOAL_V1":
             if self.bundle.mechanics is None:
                 raise QualificationError("PUPPET_RUNTIME_MULTI_GOAL_MECHANICS_PARENT_REQUIRED")
@@ -850,14 +864,65 @@ class ControllablePuppetSessionV1:
             )
         return pose,deform
 
+    def enable_declared_native_affine_goals(self, program, *, expected_program_sha256):
+        from copy import deepcopy
+        from .mechanics_relative_attachment_bridge_v1 import validate_native_affine_editor_program_v1
+        if self._native_goal_program is not None:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_PROGRAM_ALREADY_ENABLED")
+        candidate=deepcopy(program)
+        validate_native_affine_editor_program_v1(self.bundle.mesh,self.bundle.rig,self.bundle.skin,
+            candidate,expected_program_sha256=expected_program_sha256)
+        self._native_goal_program=candidate
+        self._native_goal_program_pin=expected_program_sha256
+        self._native_goal_state_index=None
+
+    def disable_declared_native_affine_goals(self):
+        self._native_goal_program=None
+        self._native_goal_program_pin=None
+        self._native_goal_state_index=None
+
     def frame(self, *, dt_seconds: float | None = None,
-              execution_diagnostics: dict | None = None) -> PuppetRuntimeFrameV1:
+              execution_diagnostics: dict | None = None,
+              native_affine_pose: NativeAffineMechanicsPoseIRV1 | None = None,
+              native_goal_state_index: int | None = None) -> PuppetRuntimeFrameV1:
         if execution_diagnostics is not None and type(execution_diagnostics) is not dict:
             raise QualificationError("PUPPET_EXECUTION_DIAGNOSTICS_INVALID")
         from time import perf_counter_ns
         profiling=execution_diagnostics is not None
         start=perf_counter_ns() if profiling else 0
-        pose,deform=self._solve_primary_v1()
+        native=NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata
+        native_goal_receipt=None;primary_native=None;goal_state=None
+        if native or native_affine_pose is not None or native_goal_state_index is not None:
+            primary_native=self._native_primary_pose if native_affine_pose is None else native_affine_pose
+            if not native or type(primary_native) is not NativeAffineMechanicsPoseIRV1:
+                raise QualificationError("PUPPET_NATIVE_AFFINE_EXPLICIT_POSE_REQUIRED")
+            # No silent legacy rigid operator or physics dispatch on affine
+            # commands. These owners still require their native lowering.
+            if (dt_seconds is not None or self.control_states or self.bundle.rig.constraints
+                    or self.bundle.rig.attachment_anchors
+                    or self._mechanics_solver_mode!="FABRIK_V1"
+                    or self._xpbd_policy is not None or self._xpbd_surface_policy is not None
+                    or self._source_pin_activation is not None or self._candidate_pin_activation is not None
+                    or self._rigid_socket_activations or self._articulated_root_activations
+                    or self._attachment_program is not None):
+                raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_OPERATOR_HOLD")
+            pose=primary_native
+            if self._native_goal_program is not None:
+                # Snapshot/view/pick replays the last committed PRIMARY and
+                # exact timeline state, not accumulated corrected angles.
+                goal_state=(self._native_goal_state_index if native_affine_pose is None
+                            and native_goal_state_index is None else native_goal_state_index)
+                if type(goal_state) is not int or goal_state<0:
+                    raise QualificationError("PUPPET_NATIVE_AFFINE_GOAL_STATE_REQUIRED")
+                from .mechanics_relative_attachment_bridge_v1 import execute_native_affine_editor_program_v1
+                pose,native_goal_receipt=execute_native_affine_editor_program_v1(
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary_native,self._native_goal_program,
+                    state_index=goal_state,expected_program_sha256=self._native_goal_program_pin)
+            elif native_goal_state_index is not None:
+                raise QualificationError("PUPPET_NATIVE_AFFINE_GOAL_PROGRAM_REQUIRED")
+            deform=deform_mesh_lbs_v1(self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose)
+        else:
+            pose,deform=self._solve_primary_v1()
         primary_done=perf_counter_ns() if profiling else 0
         xpbd_metrics=None;surface_metrics=None
         xpbd_next_state = self._xpbd_state
@@ -964,7 +1029,7 @@ class ControllablePuppetSessionV1:
         )
         validate_frame_composition_v3(self.bundle.playback, frame)
         camera = self.cameras[self.view_id]
-        socket_world = solve_attachment_socket_world_v1(
+        socket_world = {} if native else solve_attachment_socket_world_v1(
             self.bundle.rig, pose, tuple(self.control_states.values()),
         )
         socket_view: dict[str, tuple[float, float, float]] = {}
@@ -1060,6 +1125,8 @@ class ControllablePuppetSessionV1:
             pose=pose,
             deformed=deform,
             product_revision_id=self.bundle.product_revision_id,
+            authority=("EXPLICIT_NATIVE_AFFINE_SURFACE_CANDIDATE" if native else
+                "QUALIFIED_SOURCE_GEOMETRY_INTERACTION_CONSUMER"),
             graphics_projection=graphics_projection,
             socket_world_positions=socket_world,
             socket_view_positions=socket_view,
@@ -1068,11 +1135,16 @@ class ControllablePuppetSessionV1:
             rigid_socket_residuals=rigid_socket_residuals,
             articulated_root_residuals=articulated_root_residuals,
             candidate_pin_residuals=candidate_pin_residuals,
+            native_affine_goal_receipt=native_goal_receipt,
         )
         # Only commit temporal state after all canonical Graphics/Playback
         # projection and composition checks have succeeded.
         self._xpbd_state=xpbd_next_state
         self._xpbd_surface_state=surface_next_state
+        if native:
+            # Publish native primary/state only after successful projection.
+            self._native_primary_pose=primary_native
+            self._native_goal_state_index=goal_state
         if profiling:
             done=perf_counter_ns()
             execution_diagnostics.clear()

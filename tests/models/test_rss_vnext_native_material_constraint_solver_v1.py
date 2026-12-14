@@ -97,3 +97,47 @@ def test_native_indexed_compiler_goal_activation_and_release():
     assert torch.equal(c["rotation6d"],kw["rotation6d"])
     assert c["native_goal_face_pairs"]==((0,1),(2,3))
     assert not c["deform_graph_modified"] and not c["product_release_admission"]
+
+
+def test_zero_free_native_goal_evaluation_and_fixed_only():
+    kw,expected=fixture()
+    d=kw["translation"].dtype
+    empty=torch.empty(0,dtype=d)
+    k=dict(kw,free_actions=(),lower_radians=empty,upper_radians=empty)
+    held=solve_native_material_goals_v1(**k)
+    assert held["status"]=="HOLD_RESIDUAL" and held["initial_jacobian_rank"]==0
+    assert held["iterations"]==0 and held["worlds"] is None and held["points"] is None
+    fixed=solve_native_material_goals_v1(**dict(k,fixed_actions=(1,2),
+        fixed_radians=torch.tensor([-.12,.16],dtype=d)))
+    assert fixed["status"]=="PASS_DIAGNOSTIC_GOAL" and fixed["iterations"]==0
+    torch.testing.assert_close(fixed["rotation6d"],expected,atol=1e-8,rtol=0)
+    primary=solve_native_material_goals_v1(**dict(k,rotation6d=expected))
+    assert primary["status"]=="PASS_DIAGNOSTIC_GOAL" and primary["initial_jacobian_rank"]==0
+    assert torch.equal(primary["rotation6d"],expected)
+
+
+def test_native_goal_release_revalidates_bind_and_persistent_program():
+    from compiler.realsas_compiler_core.mechanics_relative_attachment_bridge_v1 import execute_declared_native_indexed_attachment_goals_v1 as execute
+    from compiler.realsas_compiler_core.types import QualificationError
+    kw,expected=fixture()
+    fields=("face_pairs","barycentric","anchor_actions","target_local_gap",
+        "reviewed_goal_mask","fixed_actions","fixed_radians","faces","bind_xyz","skin")
+    goals=tuple(dict(id=f"grip-{i}",face_pair=tuple(kw["face_pairs"][i].tolist()),
+        barycentric=kw["barycentric"][i],anchor_action=int(kw["anchor_actions"][i]),
+        target_local_gap=kw["target_local_gap"][i],active_start=0,active_end=1) for i in range(2))
+    args=dict(goals=goals,solver_inputs={k:v for k,v in kw.items() if k not in fields},
+        native_faces=kw["faces"],native_bind_xyz=kw["bind_xyz"],skin_indptr=torch.arange(13),
+        skin_columns=kw["skin"].argmax(-1),skin_weights=torch.ones(12,dtype=torch.float64))
+    first=execute(state_index=0,**args);pin=first["program_sha256"]
+    assert first["status"]=="PASS_DIAGNOSTIC_GOAL" and len(pin)==64
+    released=execute(state_index=1,expected_program_sha256=pin,**dict(args,
+        solver_inputs=dict(args["solver_inputs"],rotation6d=expected)))
+    assert released["program_sha256"]==pin and torch.equal(released["rotation6d"],expected)
+    changed=kw["bind_xyz"].clone();changed[0,0]+=.01
+    with pytest.raises(QualificationError,match="PROGRAM_LINEAGE_DRIFT"):
+        execute(state_index=1,expected_program_sha256=pin,**dict(args,native_bind_xyz=changed))
+    wrong=kw["inverse_bind"].clone();wrong[0,3,3]=0
+    with pytest.raises(ValueError,match="AFFINE_DOMAIN"):
+        execute(state_index=1,**dict(args,solver_inputs=dict(args["solver_inputs"],inverse_bind=wrong)))
+    with pytest.raises(ValueError,match="POLICY_HOLD"):
+        execute(state_index=1,**dict(args,solver_inputs=dict(args["solver_inputs"],tolerance=-1.)))

@@ -232,13 +232,17 @@ __all__=[
 
 
 def execute_declared_native_indexed_attachment_goals_v1(*,state_index,goals,solver_inputs,
-        native_faces,native_bind_xyz,skin_indptr,skin_columns,skin_weights):
+        native_faces,native_bind_xyz,skin_indptr,skin_columns,skin_weights,
+        expected_program_sha256=None):
     """Exact native indexed Compiler bridge to the existing affine goal solver.
 
     The caller supplies the current primary TRS state and explicit editor
     goals. Compact only addressed triangle corners, preserving original face
     identities in the receipt. No nearest transfer, M*, or new deform edge.
-    Not yet the canonical ControllablePuppetSession dispatch.
+    The stable program hash binds the complete native row domain, explicit
+    goal IDs/intervals and candidate control policy, excluding the current
+    primary TRS. An optional expected pin rejects drift between calls.
+    This is not yet the canonical ControllablePuppetSession dispatch.
     """
     import torch
     from models.rss_vnext.native_material_constraint_solver_v1 import execute_native_material_goal_program_v1
@@ -254,6 +258,12 @@ def execute_declared_native_indexed_attachment_goals_v1(*,state_index,goals,solv
         or bool(((f<0)|(f>=n)).any()) or bool(((col<0)|(col>=j)).any())
         or not bool(torch.isfinite(v).all() and torch.isfinite(w).all()) or bool((w<0).any())):
         raise QualificationError("NATIVE_INDEXED_ATTACHMENT_CSR_DOMAIN")
+    if any(type(g) is not dict or set(g)!={"id","face_pair","barycentric","anchor_action",
+            "target_local_gap","active_start","active_end"} or type(g["face_pair"]) is not tuple
+            or len(g["face_pair"])!=2 or any(type(i) is not int for i in g["face_pair"])
+            or not isinstance(g["barycentric"],torch.Tensor)
+            or not isinstance(g["target_local_gap"],torch.Tensor) for g in goals):
+        raise QualificationError("NATIVE_INDEXED_ATTACHMENT_GOAL_ROW_DOMAIN")
     face_ids=sorted({i for g in goals for i in g["face_pair"]})
     if not face_ids or any(type(i) is not int or not 0<=i<len(f) for i in face_ids):
         raise QualificationError("NATIVE_INDEXED_ATTACHMENT_FACE_DOMAIN")
@@ -264,10 +274,29 @@ def execute_declared_native_indexed_attachment_goals_v1(*,state_index,goals,solv
         if not len(c) or c.unique().numel()!=len(c) or abs(float(weights.sum())-1.)>1e-5:
             raise QualificationError("NATIVE_INDEXED_ATTACHMENT_SKIN_ROW_DOMAIN")
         skin[i,c]=weights
+    # Bind the exact native row domain, not the compact temporary solver
+    # indices. Deliberately exclude the changing primary local TRS.
+    from .hashing import content_sha256
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    static_tensors=("inverse_bind","output_origin_offset","parent_control_frame_6d",
+                    "reviewed_candidate_mask","lower_radians","upper_radians")
+    program_fields=dict(schema="RealSaS.NativeIndexedAttachmentGoalProgram.v1",
+        native_faces_sha256=tensor_sha256_v1(f),native_bind_xyz_sha256=tensor_sha256_v1(v),
+        skin_indptr_sha256=tensor_sha256_v1(ip),skin_columns_sha256=tensor_sha256_v1(col),
+        skin_weights_sha256=tensor_sha256_v1(w),parents=solver_inputs["parents"],
+        free_actions=solver_inputs["free_actions"],
+        tolerance=solver_inputs["tolerance"],max_iterations=solver_inputs.get("max_iterations",40),
+        damping=solver_inputs.get("damping",1e-5),
+        static_tensors={k:tensor_sha256_v1(solver_inputs[k]) for k in static_tensors},
+        goals=[{**g,"barycentric":tensor_sha256_v1(g["barycentric"]),
+                "target_local_gap":tensor_sha256_v1(g["target_local_gap"])} for g in goals])
+    program_pin=content_sha256(program_fields)
+    if expected_program_sha256 is not None and expected_program_sha256!=program_pin:
+        raise QualificationError("NATIVE_INDEXED_ATTACHMENT_PROGRAM_LINEAGE_DRIFT")
     fm={v:i for i,v in enumerate(face_ids)}
     local=tuple({**g,"face_pair":tuple(fm[i] for i in g["face_pair"])} for g in goals)
     out=execute_native_material_goal_program_v1(state_index=state_index,goals=local,
         solver_inputs={**solver_inputs,"faces":inv.reshape(-1,3),"bind_xyz":v[vertices],"skin":skin})
-    return {**out,"native_face_ids":tuple(face_ids),"native_vertex_ids":tuple(vertices.tolist()),
+    return {**out,"program_sha256":program_pin,"native_face_ids":tuple(face_ids),"native_vertex_ids":tuple(vertices.tolist()),
             "native_goal_face_pairs":tuple(g["face_pair"] for g in goals),
             "deform_graph_modified":False,"automatic_activation":False,"product_release_admission":False}

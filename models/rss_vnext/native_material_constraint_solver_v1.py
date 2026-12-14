@@ -14,23 +14,15 @@ from .native_material_pair_constraint_v1 import (
     native_material_pair_points_v1,native_material_pair_goal_residual_v1)
 
 
-def solve_native_material_goals_v1(parents,translation,rotation6d,logscale,*,
-        parent_control_frame_6d,reviewed_candidate_mask,free_actions,
-        fixed_actions,fixed_radians,lower_radians,upper_radians,
-        bind_xyz,skin,inverse_bind,faces,face_pairs,barycentric,output_origin_offset,
-        anchor_actions,target_local_gap,reviewed_goal_mask,
-        tolerance:float,max_iterations:int=40,damping:float=1e-5):
-    """Single-state projected damped Gauss-Newton over native hinge deltas.
-
-    Fixed and free actions disjoint. All selected rotations are composed
-    from the original local R, simultaneously, then existing FK and LBS.
-    No accumulated incremental pose drift or source graph changes.
-    A failed local trial is not proof of global infeasibility.
-    """
+def _validate_native_material_goal_solver_policy_v1(parents,translation,rotation6d,logscale,*,
+        parent_control_frame_6d,reviewed_candidate_mask,free_actions,fixed_actions,
+        fixed_radians,lower_radians,upper_radians,tolerance,max_iterations,damping,
+        reviewed_goal_mask):
+    """One policy for active, fixed-only and released native goal evaluation."""
     j=len(parents);dev=translation.device;dtype=translation.dtype
     actions=(*free_actions,*fixed_actions);nf=len(free_actions)
     if (type(free_actions) is not tuple or type(fixed_actions) is not tuple
-            or not 1<=nf<=32 or len(actions)>64 or len(set(actions))!=len(actions)
+            or not 0<=nf<=32 or len(actions)>64 or len(set(actions))!=len(actions)
             or any(type(k) is not int or not 0<=k<j or parents[k]<0 for k in actions)
             or dtype not in (torch.float32,torch.float64)
             or translation.shape!=(j,3) or rotation6d.shape!=(j,6) or logscale.shape!=(j,3)
@@ -50,6 +42,30 @@ def solve_native_material_goals_v1(parents,translation,rotation6d,logscale,*,
             or type(max_iterations) is not int or not 1<=max_iterations<=100
             or reviewed_goal_mask.numel()>64):
         raise ValueError("NATIVE_MULTI_GOAL_POLICY_HOLD")
+    return actions,nf
+
+
+def solve_native_material_goals_v1(parents,translation,rotation6d,logscale,*,
+        parent_control_frame_6d,reviewed_candidate_mask,free_actions,
+        fixed_actions,fixed_radians,lower_radians,upper_radians,
+        bind_xyz,skin,inverse_bind,faces,face_pairs,barycentric,output_origin_offset,
+        anchor_actions,target_local_gap,reviewed_goal_mask,
+        tolerance:float,max_iterations:int=40,damping:float=1e-5):
+    """Single-state projected damped Gauss-Newton over native hinge deltas.
+
+    Fixed and free actions disjoint. All selected rotations are composed
+    from the original local R, simultaneously, then existing FK and LBS.
+    No accumulated incremental pose drift or source graph changes.
+    A failed local trial is not proof of global infeasibility.
+    """
+    actions,nf=_validate_native_material_goal_solver_policy_v1(
+        parents,translation,rotation6d,logscale,
+        parent_control_frame_6d=parent_control_frame_6d,
+        reviewed_candidate_mask=reviewed_candidate_mask,free_actions=free_actions,
+        fixed_actions=fixed_actions,fixed_radians=fixed_radians,
+        lower_radians=lower_radians,upper_radians=upper_radians,tolerance=tolerance,
+        max_iterations=max_iterations,damping=damping,reviewed_goal_mask=reviewed_goal_mask)
+    dev=translation.device;dtype=translation.dtype
     # This solver is an inference diagnostic, not a differentiable training
     # objective. Snapshot all input tensors; only angle parameters vary.
     translation,rotation6d,logscale=(v.detach() for v in (translation,rotation6d,logscale))
@@ -86,6 +102,20 @@ def solve_native_material_goals_v1(parents,translation,rotation6d,logscale,*,
         def score(r):
             return float(r.square().sum())
         r=evaluate(q).detach();initial=norms(r)
+        if nf==0:
+            # No uncommanded action is movable. Evaluate the supplied primary
+            # (and any explicit fixed commands) exactly; never manufacture an
+            # axis just to run an optimizer or report false infeasibility.
+            residual,pose,W,P=evaluate(q,details=True)
+            final=norms(residual).detach();ok=bool((final<=tolerance).all())
+            return dict(status="PASS_DIAGNOSTIC_GOAL" if ok else "HOLD_RESIDUAL",
+                initial_pair_residual_l2=initial.detach(),final_pair_residual_l2=final,
+                free_radians=q.detach(),fixed_radians=fixed.clone(),
+                initial_jacobian_singular_values=torch.empty(0,dtype=torch.float64,device=dev),
+                initial_jacobian_rank=0,iterations=0,rotation6d=pose.detach() if ok else None,
+                worlds=W.detach() if ok else None,points=P.detach() if ok else None,
+                physical_constraint_qualified=False,legal_dof_qualified=False,
+                teacher_admission=False,training_admission=False)
         J=jac(q);sv=torch.linalg.svdvals(J.double())
         cutoff=max(1e-10,float(sv.max())*(1e-6 if dtype==torch.float32 else 1e-8))
         rank=int((sv>cutoff).sum());lam=float(damping);iterations=0
@@ -164,9 +194,29 @@ def execute_native_material_goal_program_v1(*,state_index:int,goals:tuple,solver
         state_index=state_index,source_constraint_qualified=False,physical_contact_qualified=False,
         legal_dof_qualified=False,teacher_admission=False,training_admission=False)
     if not active:
+        # Release is not a validation bypass. Reuse the solver policy and
+        # actual indexed point/chart evaluators, including inactive rows.
+        # No optimization and no constraint satisfaction claim on release.
+        s=solver_inputs
+        _validate_native_material_goal_solver_policy_v1(
+            s["parents"],t,r,s["logscale"],
+            parent_control_frame_6d=s["parent_control_frame_6d"],
+            reviewed_candidate_mask=s["reviewed_candidate_mask"],
+            free_actions=s["free_actions"],fixed_actions=(),fixed_radians=t.new_empty(0),
+            lower_radians=s["lower_radians"],upper_radians=s["upper_radians"],
+            tolerance=s["tolerance"],max_iterations=s.get("max_iterations",40),
+            damping=s.get("damping",1e-5),
+            reviewed_goal_mask=torch.zeros(len(goals),device=t.device,dtype=torch.bool))
+        W=native_local_trs_worlds_v1(s["parents"],t,r,s["logscale"])
+        with torch.no_grad():
+            from .native_material_pair_constraint_v1 import native_material_pair_gap_v1
+            P=native_material_pair_points_v1(s["bind_xyz"],s["skin"],W[None],s["inverse_bind"],s["faces"],
+                torch.tensor([x["face_pair"] for x in goals],device=t.device,dtype=torch.long),
+                torch.stack([x["barycentric"] for x in goals]),s["output_origin_offset"])
+            native_material_pair_gap_v1(P,W[None],
+                torch.tensor([x["anchor_action"] for x in goals],device=t.device,dtype=torch.long))
         return dict(status="PASS_PRIMARY_POSE_NO_ACTIVE_GOAL",rotation6d=r.detach().clone(),
-                    worlds=native_local_trs_worlds_v1(solver_inputs["parents"],t,r,solver_inputs["logscale"]).detach(),
-                    points=None,**receipt)
+                    worlds=W.detach(),points=None,**receipt)
     out=solve_native_material_goals_v1(**solver_inputs,
         fixed_actions=(),fixed_radians=t.new_empty(0),
         face_pairs=torch.tensor([x["face_pair"] for x in active],device=t.device,dtype=torch.long),

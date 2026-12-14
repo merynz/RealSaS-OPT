@@ -55,3 +55,29 @@ def test_relation_pair_budget_counts_only_spatially_relevant_pairs():
     with pytest.raises(ValueError,match="RELATION_BUDGET_HOLD"):
         discover_indexed_instance_relations_v1(xyz,faces,skin,ids,
             policy=InstanceRelationDiscoveryPolicyV1(max_instance_pairs=1))
+
+
+def test_relation_patch_budget_keeps_spatially_separate_regions_of_same_pair():
+    triangle=torch.tensor([[0.,0.,0.],[.02,0.,0.],[0.,.02,0.]],dtype=torch.float64)
+    # Separate raw native triangles at coincident positions; never weld.
+    offsets=torch.tensor([[0.,0.,0.]]*3+[[1.,0.,0.]]*3+
+        [[0.,0.,.001]]*3+[[1.,0.,.002]]*3,dtype=torch.float64)
+    xyz=(triangle[None]+offsets[:,None]).reshape(-1,3)
+    faces=torch.arange(len(xyz)).reshape(-1,3)
+    ids=torch.tensor([0]*6+[1]*6)
+    skin=torch.ones((len(xyz),1),dtype=xyz.dtype)
+    old=discover_indexed_instance_relations_v1(xyz,faces,skin,ids,
+        policy=InstanceRelationDiscoveryPolicyV1(max_candidates_per_pair=2,patch_radius_fraction=0.))
+    new=discover_indexed_instance_relations_v1(xyz,faces,skin,ids,
+        policy=InstanceRelationDiscoveryPolicyV1(max_candidates_per_pair=2,patch_radius_fraction=.5))
+    assert len(old["candidates"])==len(new["candidates"])==2
+    assert all(q["face_pair"][0]<3 for q in old["candidates"])
+    assert {q["face_pair"][0]//3 for q in new["candidates"]}=={0,1}
+    assert new["proposal_policy"]=="TWO_ENDPOINT_SPATIAL_PATCH_V1"
+    assert new["represented_sample_face_pairs"]+new["unrepresented_sample_face_pairs"]==new["distinct_sample_face_pairs"]
+    assert all(q["patch_member_count"]>=1 and q["patch_local_refinement_required"]
+        and not q["activation"] and not q["contact_qualified"] for q in new["candidates"])
+    assert sum(q["patch_member_count"] for q in new["candidates"])==new["represented_sample_face_pairs"]
+    with pytest.raises(ValueError,match="RELATION_POLICY"):
+        discover_indexed_instance_relations_v1(xyz,faces,skin,ids,
+            policy=InstanceRelationDiscoveryPolicyV1(patch_radius_fraction=1.1))

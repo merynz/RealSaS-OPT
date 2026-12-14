@@ -84,6 +84,7 @@ class InstanceRelationDiscoveryPolicyV1:
     max_candidates_per_pair:int=8
     relative_radius:float=.02
     max_broadphase_checks:int=1000000
+    patch_radius_fraction:float=.5  # zero retains the V99 distinct-face-pair baseline
 
 
 @torch.no_grad()
@@ -94,7 +95,10 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
     Cross-instance means SLR instance when supplied by the generated owner;
     a topological component is only an explicitly labeled diagnostic proxy.
     The four samples per face are vertices and centroid, not exact surface
-    distance. Distinct face pairs are ranked by sampled distance. Same
+    distance. Distinct face pairs are ranked by sampled distance, with
+    optional two-endpoint spatial patch suppression before the per-pair cap.
+    A patch is a proposal region, not one mechanical relation: local refinement
+    may revisit all native addresses; neither endpoints nor topology are welded. Same
     exact single-carrier support is flagged, not a new rigid constraint.
     Unknown instance -1 is withheld. No negative labels from missing pairs.
     Pair budget counts radius-overlapping sample AABBs; sweep checks have
@@ -107,7 +111,9 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
         or any(type(v) is not int or v<1 for v in (policy.max_instance_pairs,policy.max_samples,
             policy.max_sample_queries,policy.max_candidates_per_pair,policy.max_broadphase_checks))
         or policy.max_candidates_per_pair>64 or not math.isfinite(policy.relative_radius)
-        or not 0<policy.relative_radius<=.2):
+        or not 0<policy.relative_radius<=.2
+        or not math.isfinite(policy.patch_radius_fraction)
+        or not 0<=policy.patch_radius_fraction<=1):
         raise ValueError("MATERIAL_INSTANCE_RELATION_POLICY")
     if (xyz.ndim!=2 or xyz.shape[1]!=3 or faces.ndim!=2 or faces.shape[1]!=3
         or faces.dtype!=torch.long or not len(faces) or skin.ndim!=2 or skin.shape[0]!=len(xyz)
@@ -154,6 +160,8 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
             if len(overlap_pairs)>policy.max_instance_pairs:
                 raise ValueError("MATERIAL_INSTANCE_RELATION_BUDGET_HOLD")
     rows=[];queries=0;tested=0
+    patch_radius=radius*policy.patch_radius_fraction
+    distinct_count=represented_count=0
     for g,h in sorted(overlap_pairs):
         af,a,at,alo,ahi=banks[g]
         bf,b,bt,blo,bhi=banks[h]
@@ -165,21 +173,47 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
         # Both directions avoid a density-dependent one-way query bias.
         pairs=[(float(da[k]),int(k),int(ia[k])) for k in np.flatnonzero(np.isfinite(da))]
         pairs += [(float(db[k]),int(ib[k]),int(k)) for k in np.flatnonzero(np.isfinite(db))]
-        seen=set(); count=0
+        seen=set();unique=[]
         for distance,u,v in sorted(pairs):
             fa,fb=int(af[u//4]),int(bf[v//4]);key=(fa,fb)
             if key in seen:continue
-            seen.add(key);ba,bb=beta[u%4],beta[v%4];ca,cb=carrier(fa,ba),carrier(fb,bb)
-            rows.append(dict(instance_ids=(g,h),face_pair=key,barycentric=(tuple(ba),tuple(bb)),
+            seen.add(key);unique.append((distance,u,v,fa,fb))
+        distinct_count+=len(unique)
+        if not unique:continue
+        if patch_radius==0:
+            selected=[(i,1) for i in range(min(len(unique),policy.max_candidates_per_pair))]
+        else:
+            # A representative covers sampled pairs only when BOTH endpoints
+            # lie in its local region. This avoids spending the whole cap
+            # on seam/density duplicates around one endpoint pair.
+            aa=a[np.asarray([q[1] for q in unique],dtype=np.int64)]
+            bb=b[np.asarray([q[2] for q in unique],dtype=np.int64)]
+            available=np.ones(len(unique),dtype=bool);selected=[]
+            for _ in range(policy.max_candidates_per_pair):
+                left=np.flatnonzero(available)
+                if not len(left):break
+                k=int(left[0])
+                covered=available & (np.sum((aa-aa[k])**2,axis=1)<=patch_radius**2) & (
+                    np.sum((bb-bb[k])**2,axis=1)<=patch_radius**2)
+                selected.append((k,int(covered.sum())))
+                available[covered]=False
+        for k,member_count in selected:
+            distance,u,v,fa,fb=unique[k];ba,bb=beta[u%4],beta[v%4]
+            ca,cb=carrier(fa,ba),carrier(fb,bb)
+            represented_count+=member_count
+            rows.append(dict(instance_ids=(g,h),face_pair=(fa,fb),barycentric=(tuple(ba),tuple(bb)),
                 sampled_distance=distance,relative_distance=distance/span,
                 exact_endpoint_carriers=(ca,cb),
                 primary_transport="SAME_EXACT_CARRIER" if ca>=0 and ca==cb else "NOT_ESTABLISHED",
+                patch_member_count=member_count,patch_local_refinement_required=patch_radius>0,
                 contact_qualified=False,activation=False))
-            count+=1
-            if count>=policy.max_candidates_per_pair:break
     return dict(candidates=rows,instance_count=len(groups),unknown_faces=int((instance_ids<0).sum()),
         sampled_points=4*len(keep),instance_pairs_tested=tested,sample_queries=queries,
         broadphase_checks=broadphase_checks,
+        proposal_policy="TWO_ENDPOINT_SPATIAL_PATCH_V1" if patch_radius>0 else "DISTINCT_FACE_PAIR_V99",
+        patch_radius=patch_radius,distinct_sample_face_pairs=distinct_count,
+        represented_sample_face_pairs=represented_count,
+        unrepresented_sample_face_pairs=distinct_count-represented_count,
         span=span,radius=radius,face_sha256=tensor_sha256_v1(faces),
         xyz_sha256=tensor_sha256_v1(xyz),skin_sha256=tensor_sha256_v1(skin),
         instance_sha256=tensor_sha256_v1(instance_ids),

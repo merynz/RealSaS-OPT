@@ -83,6 +83,7 @@ class InstanceRelationDiscoveryPolicyV1:
     max_sample_queries:int=4000000
     max_candidates_per_pair:int=8
     relative_radius:float=.02
+    max_broadphase_checks:int=1000000
 
 
 @torch.no_grad()
@@ -96,13 +97,15 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
     distance. Distinct face pairs are ranked by sampled distance. Same
     exact single-carrier support is flagged, not a new rigid constraint.
     Unknown instance -1 is withheld. No negative labels from missing pairs.
+    Pair budget counts radius-overlapping sample AABBs; sweep checks have
+    an independent fail-closed budget. Historical V99 is pinned separately.
     """
     import math
     import numpy as np
     from scipy.spatial import cKDTree
     if (type(policy) is not InstanceRelationDiscoveryPolicyV1
         or any(type(v) is not int or v<1 for v in (policy.max_instance_pairs,policy.max_samples,
-            policy.max_sample_queries,policy.max_candidates_per_pair))
+            policy.max_sample_queries,policy.max_candidates_per_pair,policy.max_broadphase_checks))
         or policy.max_candidates_per_pair>64 or not math.isfinite(policy.relative_radius)
         or not 0<policy.relative_radius<=.2):
         raise ValueError("MATERIAL_INSTANCE_RELATION_POLICY")
@@ -116,7 +119,7 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
         raise ValueError("MATERIAL_INSTANCE_RELATION_DOMAIN")
     keep=torch.where(instance_ids>=0)[0]
     groups=torch.unique(instance_ids[keep]).tolist()
-    if len(keep)*4>policy.max_samples or len(groups)*(len(groups)-1)//2>policy.max_instance_pairs:
+    if len(keep)*4>policy.max_samples:
         raise ValueError("MATERIAL_INSTANCE_RELATION_BUDGET_HOLD")
     span=float((xyz.amax(0)-xyz.amin(0)).double().norm())
     if not math.isfinite(span) or span<=0:
@@ -133,34 +136,50 @@ def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy)
     def carrier(face,b):
         q=owner[f[face]][b>0]
         return int(q[0]) if len(q) and q[0]>=0 and np.all(q==q[0]) else -1
-    rows=[];queries=0;tested=0
-    for i,g in enumerate(groups):
-        af,a,at,alo,ahi=banks[g]
-        for h in groups[i+1:]:
-            bf,b,bt,blo,bhi=banks[h]
+    # Sweep the sample AABBs before charging the expensive pair budget.
+    # Bound the sweep itself independently; never silently truncate proposals.
+    # Sort retained pairs by original group ID to preserve V99 row ordering.
+    sweep=sorted(groups,key=lambda g:(float(banks[g][3][0]),g))
+    overlap_pairs=[];broadphase_checks=0
+    for i,g in enumerate(sweep):
+        alo,ahi=banks[g][3:5]
+        for j in range(i+1,len(sweep)):
+            h=sweep[j];blo,bhi=banks[h][3:5]
+            broadphase_checks+=1
+            if broadphase_checks>policy.max_broadphase_checks:
+                raise ValueError("MATERIAL_INSTANCE_RELATION_BROADPHASE_BUDGET_HOLD")
+            if blo[0]-ahi[0]>radius:break
             if np.linalg.norm(np.maximum(0,np.maximum(alo-bhi,blo-ahi)))>radius:continue
-            tested+=1
-            queries+=len(a)+len(b)
-            if queries>policy.max_sample_queries:raise ValueError("MATERIAL_INSTANCE_RELATION_QUERY_BUDGET_HOLD")
-            da,ia=bt.query(a,k=1,distance_upper_bound=radius)
-            db,ib=at.query(b,k=1,distance_upper_bound=radius)
-            # Both directions avoid a density-dependent one-way query bias.
-            pairs=[(float(da[k]),int(k),int(ia[k])) for k in np.flatnonzero(np.isfinite(da))]
-            pairs += [(float(db[k]),int(ib[k]),int(k)) for k in np.flatnonzero(np.isfinite(db))]
-            seen=set(); count=0
-            for distance,u,v in sorted(pairs):
-                fa,fb=int(af[u//4]),int(bf[v//4]);key=(fa,fb)
-                if key in seen:continue
-                seen.add(key);ba,bb=beta[u%4],beta[v%4];ca,cb=carrier(fa,ba),carrier(fb,bb)
-                rows.append(dict(instance_ids=(g,h),face_pair=key,barycentric=(tuple(ba),tuple(bb)),
-                    sampled_distance=distance,relative_distance=distance/span,
-                    exact_endpoint_carriers=(ca,cb),
-                    primary_transport="SAME_EXACT_CARRIER" if ca>=0 and ca==cb else "NOT_ESTABLISHED",
-                    contact_qualified=False,activation=False))
-                count+=1
-                if count>=policy.max_candidates_per_pair:break
+            overlap_pairs.append((min(g,h),max(g,h)))
+            if len(overlap_pairs)>policy.max_instance_pairs:
+                raise ValueError("MATERIAL_INSTANCE_RELATION_BUDGET_HOLD")
+    rows=[];queries=0;tested=0
+    for g,h in sorted(overlap_pairs):
+        af,a,at,alo,ahi=banks[g]
+        bf,b,bt,blo,bhi=banks[h]
+        tested+=1
+        queries+=len(a)+len(b)
+        if queries>policy.max_sample_queries:raise ValueError("MATERIAL_INSTANCE_RELATION_QUERY_BUDGET_HOLD")
+        da,ia=bt.query(a,k=1,distance_upper_bound=radius)
+        db,ib=at.query(b,k=1,distance_upper_bound=radius)
+        # Both directions avoid a density-dependent one-way query bias.
+        pairs=[(float(da[k]),int(k),int(ia[k])) for k in np.flatnonzero(np.isfinite(da))]
+        pairs += [(float(db[k]),int(ib[k]),int(k)) for k in np.flatnonzero(np.isfinite(db))]
+        seen=set(); count=0
+        for distance,u,v in sorted(pairs):
+            fa,fb=int(af[u//4]),int(bf[v//4]);key=(fa,fb)
+            if key in seen:continue
+            seen.add(key);ba,bb=beta[u%4],beta[v%4];ca,cb=carrier(fa,ba),carrier(fb,bb)
+            rows.append(dict(instance_ids=(g,h),face_pair=key,barycentric=(tuple(ba),tuple(bb)),
+                sampled_distance=distance,relative_distance=distance/span,
+                exact_endpoint_carriers=(ca,cb),
+                primary_transport="SAME_EXACT_CARRIER" if ca>=0 and ca==cb else "NOT_ESTABLISHED",
+                contact_qualified=False,activation=False))
+            count+=1
+            if count>=policy.max_candidates_per_pair:break
     return dict(candidates=rows,instance_count=len(groups),unknown_faces=int((instance_ids<0).sum()),
         sampled_points=4*len(keep),instance_pairs_tested=tested,sample_queries=queries,
+        broadphase_checks=broadphase_checks,
         span=span,radius=radius,face_sha256=tensor_sha256_v1(faces),
         xyz_sha256=tensor_sha256_v1(xyz),skin_sha256=tensor_sha256_v1(skin),
         instance_sha256=tensor_sha256_v1(instance_ids),

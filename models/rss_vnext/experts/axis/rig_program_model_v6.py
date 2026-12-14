@@ -532,7 +532,10 @@ class AXISRigProgramModelV6(nn.Module):
             native_parents=fit_parents;order=tuple(range(n))
         inverse={v:i for i,v in enumerate(order)}
         parents=tuple(-1 if native_parents[v]<0 else inverse[native_parents[v]] for v in order)
-        maximal=tuple(tuple(order[k] for k in path) for path in skeleton_topological_chains_v1(parents,allow_forest=self.config.allow_deform_forest).paths)
+        # Isolated forest roots have no edge, hence no relation path.
+        # Retain their native joint address with UNKNOWN MIRA membership.
+        topology=skeleton_topological_chains_v1(parents,allow_forest=self.config.allow_deform_forest)
+        maximal=tuple(tuple(order[k] for k in path) for path in topology.paths if len(path)>1)
         sites=chain_boundary_sites_v1(maximal)
         cuts=tuple((boundary(h,morphology_logits,sites)>=0).tolist())
         paths=split_chain_boundaries_v1(maximal,cuts)

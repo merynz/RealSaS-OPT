@@ -703,7 +703,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
                 native_graph_parent_logits=graph_output["parent_logits"],
                 native_graph_readout_policy=model.cfg.material_native_graph_readout_policy,
                 native_graph_fit_parent_addresses=True,
-                **({} if structure_receipt is None else dict(native_graph_structure_receipt=structure_receipt)))
+                **({} if structure_receipt is None else dict(native_graph_structure_receipt=structure_receipt,
+                    native_graph_fit_group_ids=graph_structure["native_joint_group_ids"])))
            if graph_first else dict(axis_conditioning_logits=control["coord_logits"])),
         authority=("NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED" if projected is None else
             "PROJECTED_NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED"),

@@ -123,3 +123,55 @@ def solve_native_material_goals_v1(parents,translation,rotation6d,logscale,*,
             worlds=W.detach() if ok else None,points=P.detach() if ok else None,
             physical_constraint_qualified=False,legal_dof_qualified=False,
             teacher_admission=False,training_admission=False)
+
+
+def execute_native_material_goal_program_v1(*,state_index:int,goals:tuple,solver_inputs:dict):
+    """Explicit editor point-goal program on exact native material addresses.
+
+    Goals are separate from deform parents; multiple rows may share a held
+    face or carrier. Identity persists across active intervals. A release
+    returns the caller's primary pose unchanged, not a hidden solver state.
+    This is a native diagnostic execution bridge, not source constraint
+    inference, contact force, or automatic physics activation.
+    """
+    if type(state_index) is not int or state_index<0 or type(goals) is not tuple or not 1<=len(goals)<=64:
+        raise ValueError("NATIVE_GOAL_PROGRAM_DOMAIN")
+    reserved={"face_pairs","barycentric","anchor_actions","target_local_gap",
+              "reviewed_goal_mask","fixed_actions","fixed_radians"}
+    if type(solver_inputs) is not dict or reserved&set(solver_inputs):
+        raise ValueError("NATIVE_GOAL_PROGRAM_INPUT_DOMAIN")
+    t=solver_inputs["translation"];r=solver_inputs["rotation6d"]
+    ids=set();active=[]
+    for goal in goals:
+        if type(goal) is not dict or set(goal)!={"id","face_pair","barycentric","anchor_action","target_local_gap","active_start","active_end"}:
+            raise ValueError("NATIVE_GOAL_PROGRAM_ROW")
+        gid=goal["id"];a,b=goal["active_start"],goal["active_end"]
+        if (type(gid) is not str or not gid.strip() or gid in ids or type(a) is not int
+            or a<0 or (b is not None and (type(b) is not int or b<=a))):
+            raise ValueError("NATIVE_GOAL_PROGRAM_ID_OR_INTERVAL")
+        ids.add(gid)
+        f=goal["face_pair"];beta=goal["barycentric"];k=goal["anchor_action"];g=goal["target_local_gap"]
+        if (type(f) is not tuple or len(f)!=2 or f[0]==f[1]
+            or any(type(i) is not int or not 0<=i<len(solver_inputs["faces"]) for i in f)
+            or type(k) is not int or not 0<=k<len(solver_inputs["parents"])
+            or not isinstance(beta,Tensor) or beta.shape!=(2,3)
+            or not isinstance(g,Tensor) or g.shape!=(3,)
+            or any(x.device!=t.device or x.dtype!=t.dtype or not bool(torch.isfinite(x).all()) for x in (beta,g))
+            or bool((beta<0).any()) or bool(((beta.sum(-1)-1).abs()>1e-6).any())):
+            raise ValueError("NATIVE_GOAL_PROGRAM_ADDRESS")
+        if a<=state_index and (b is None or state_index<b):active.append(goal)
+    receipt=dict(goal_ids=tuple(x["id"] for x in goals),active_goal_ids=tuple(x["id"] for x in active),
+        state_index=state_index,source_constraint_qualified=False,physical_contact_qualified=False,
+        legal_dof_qualified=False,teacher_admission=False,training_admission=False)
+    if not active:
+        return dict(status="PASS_PRIMARY_POSE_NO_ACTIVE_GOAL",rotation6d=r.detach().clone(),
+                    worlds=native_local_trs_worlds_v1(solver_inputs["parents"],t,r,solver_inputs["logscale"]).detach(),
+                    points=None,**receipt)
+    out=solve_native_material_goals_v1(**solver_inputs,
+        fixed_actions=(),fixed_radians=t.new_empty(0),
+        face_pairs=torch.tensor([x["face_pair"] for x in active],device=t.device,dtype=torch.long),
+        barycentric=torch.stack([x["barycentric"] for x in active]),
+        anchor_actions=torch.tensor([x["anchor_action"] for x in active],device=t.device,dtype=torch.long),
+        target_local_gap=torch.stack([x["target_local_gap"] for x in active]),
+        reviewed_goal_mask=torch.ones(len(active),device=t.device,dtype=torch.bool))
+    return {**out,**receipt}

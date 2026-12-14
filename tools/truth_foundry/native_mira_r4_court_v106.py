@@ -111,8 +111,35 @@ def read_pins(root):
     pins=dict(SMALL_PINS)
     for name,(sp,actor) in DENSE_STRUCT.items():
         row=manifest["actors"][name]
-        if row["actor"]!=actor or not row["source_verified"] or row["checkpoint_max_abs"]>5e-4:
+        if row["actor"]!=actor or row["source_verified"] is not True or not 0<=row["source_replay_rmse"]<=1e-6:
             raise ValueError("V106_DENSE_FACTOR_PROVENANCE")
+        checks=row["checkpoint_checks"]
+        keys={"reference_prediction","bind_prediction","skin_prediction","reference_replay","reference_joints_prediction"}
+        if set(checks)!=keys or any(not math.isfinite(v) or v<0 for v in checks.values()) or row["checkpoint_max_abs"]!=max(checks.values()):
+            raise ValueError("V106_HISTORICAL_CHECKS_INVALID")
+        if row["checkpoint_max_abs"]>5e-4:
+            # The failed historical skin output is NOT a V106 input. Admit
+            # only a repeated, source-verified frozen carrier for this
+            # isolated fresh MIRA fit. Never label historical replay PASS.
+            # Restrict to the exact failed SK204 witness, not a generic
+            # relaxation of the checkpoint or product admission gates.
+            audit=row.get("carrier_repeat_checks",{})
+            if (name!="Hatssut" or actor!="SK204"
+                or row.get("historical_eval_sha256")!="a25cebd6380899a771b1a718d9f032ab08289a78863c03c9422d890662170675"
+                or manifest.get("recovery_policy")!="V106_1_FROZEN_CARRIER_ONLY"
+                or manifest.get("historical_skin_replay_admission") is not False
+                or row.get("historical_skin_replay_parity") is not False
+                or row.get("factor_scope")!="FROZEN_CARRIER_ONLY_HISTORICAL_SKIN_HOLD"
+                or row.get("same_mode_repeated") is not True
+                or row.get("old_skin_used_as_input") is not False
+                or row.get("source_identity_exact") is not True
+                or row.get("checkpoint_state_unchanged") is not True
+                or any(checks[k]>5e-4 for k in ("reference_prediction","bind_prediction","reference_joints_prediction"))
+                or set(audit)!={"vertex_context","joint_hidden"}
+                or any(not math.isfinite(v) or not 0<=v<=5e-5 for v in audit.values())):
+                raise ValueError("V106_DENSE_FACTOR_PROVENANCE")
+        elif row.get("historical_skin_replay_parity",True) is not True:
+            raise ValueError("V106_PARITY_RECEIPT_CONTRADICTION")
         pins[name]=(row["factor_sha256"],sp,actor)
     return pins,manifest
 

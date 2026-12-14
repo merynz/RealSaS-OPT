@@ -101,3 +101,6 @@ Extend existing indexed Compiler bridge with explicitly typed canonical-addresse
 
 
 V102 regression extended to cover prior skin lineage rejection, canonical rig readback, 8-view RSPOSE, exact two-face editor goal activation, failed update preserving last committed snapshot, release, reachable hinge correction, and forbidden legacy control mutation. Native primary commands are immutable tuple rows. Fixture rehash is synthetic only, not product skin qualification. Full repository execution still required before declaring this integration verified.
+
+
+V102 integration regression moved (not duplicated) into tests/compiler/test_rss_vnext_motion_xpbd_native_playback_v1.py, already selected by the existing unified public hosted CPU court. No workflow/fan-out/CI policy modification. Repository verified public; owner execution directive 2026-12-12 routes CPU regression to Actions, not Colab. On exact head f1777878bba96af7755b7b33bc9fe4329eeef95c the PR was still draft and Actions/check runs were empty. Connected GitHub surface does not expose workflow dispatch; do not mark PR ready or trigger full intermediate court just to obtain a run. Full actual repository regression remains outstanding; no CPU notebook requested.

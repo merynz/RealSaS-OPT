@@ -34,6 +34,7 @@ def test_actual_owner_registration_and_native_address_transport():
     # A synthetic graph is only a transport fixture, not a learned prediction.
     z=torch.full((4,5),-10.)
     z[0,2]=1.;z[1,2]=1.;z[2,4]=1.;z[3,0]=1.
+    z[:,:4].fill_diagonal_(float("-inf"))
     out["parent_logits"]=z
     graph,trs=axis.read_factorized_native_mechanics_v1(out)
     assert graph["order"]==(2,0,1,3)
@@ -70,3 +71,11 @@ def test_configured_native_graph_checkpoint_and_direct_gradient():
         assert head.weight.grad is not None and float(head.weight.grad.abs().sum())>0
     assert memory.grad is not None and float(memory.grad.abs().sum())>0
     assert axis.coord_head.weight.grad is None and axis.pointer_a_head.weight.grad is None
+
+
+def test_factorized_raw_graph_nonfinite_holds_without_repair():
+    m=NativeFactorizedGraphReadoutV1(16,8,4).eval()
+    out=m(torch.randn(3,16))
+    out["parent_logits"][0,1]=float("nan")
+    with pytest.raises(ValueError,match="LOGIT_DOMAIN"):
+        m.serialize_graph(out)

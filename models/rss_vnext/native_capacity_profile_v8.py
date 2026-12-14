@@ -8,7 +8,7 @@ from dataclasses import replace
 from .contracts import RSSvNextConfig
 from .busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
 
-def make_busted_native_capacity_config_v8():
+def make_busted_native_capacity_config_v8(*,native_graph_readout_policy="CAUSAL_JOINT_V1"):
     cfg=make_broad_humanoid_config_v2(replace(RSSvNextConfig(),
         tessa_surface_requirement="OPTIONAL_RESEARCH",
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
@@ -16,6 +16,7 @@ def make_busted_native_capacity_config_v8():
         # The selected native pilot uses actual source-local affine TRS,
         # not the historical rigid bind/reference readout.
         material_native_local_trs_readout=True,
+        material_native_graph_readout_policy=native_graph_readout_policy,
         material_record_cell_spacing=.25,material_record_max_vertices=32,
         material_record_code_width=256,material_latent_width=64,
         material_layers=6,material_pool_tokens=128,

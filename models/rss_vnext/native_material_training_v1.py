@@ -39,7 +39,7 @@ OBSERVATION_POSE_OWNERS=("tessa.material_domain.record_pose_bridge.read.",
 
 
 def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,control,
-        predicted_pivots,parents,skin,area,bind_target,reference_target,graph_joint_hidden=None):
+        predicted_pivots,parents,skin,area,bind_target,reference_target,native_core=None):
     """Actual bind and AXIS owners, current indexed skin output, loss-only targets.
 
     Component of the future admitted native objective, not a replacement
@@ -52,9 +52,14 @@ def native_material_reference_mechanics_candidate_v1(model,*,out,sequence,contro
         raise ValueError("MATERIAL_NATIVE_TRS_CAPABILITY_REQUIRED")
     if type(bind_target) is not dict or set(bind_target)!={"bind_xyz","bind_parameters"}:
         raise ValueError("MATERIAL_NATIVE_TRS_BIND_TARGET_FIELDS")
-    bind=model.tessa.material_domain.record_bind_relation.decode_native(out,predicted_pivots)
-    pose=(model.axis.read_native_reference_sequence_v1(sequence,control,parents)
-          if graph_joint_hidden is None else model.axis.read_native_reference_trs_v1(graph_joint_hidden,parents))
+    if native_core is None:
+        bind=model.tessa.material_domain.record_bind_relation.decode_native(out,predicted_pivots)
+        pose=model.axis.read_native_reference_sequence_v1(sequence,control,parents)
+    else:
+        if (native_core["parents"]!=parents or native_core["joint_xyz"] is not predicted_pivots
+                or not native_core["fit_parent_addresses"]):
+            raise ValueError("MATERIAL_FACTORIZED_NATIVE_FIT_CORE_DRIFT")
+        bind=native_core["bind_relation"];pose=native_core["pose"]
     terms=native_bind_relation_terms_v1(bind,bind_xyz=bind_target["bind_xyz"].detach(),
         bind_parameters=bind_target["bind_parameters"].detach(),area=area)
     replay=native_reference_trs_terms_v1(bind,pose,parents=parents,skin=skin,
@@ -536,6 +541,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     graph_first=cfg.factorized_native_graph
     graph_joint_hidden=None
     graph_output=None
+    core=None
     if graph_first:
         if bound is None or frame_known is None or bool(frame_known.any()):
             raise ValueError("MATERIAL_FACTORIZED_GRAPH_BOUND_STRUCTURAL_REQUIRED")
@@ -603,7 +609,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     mech=native_material_reference_mechanics_candidate_v1(model,out=out,sequence=sequence,
         control=control,predicted_pivots=pivots,parents=parents,skin=skin[0],area=area,
         bind_target={k:targets[k] for k in ("bind_xyz","bind_parameters")},
-        reference_target=targets["reference_pose"],graph_joint_hidden=graph_joint_hidden)
+        reference_target=targets["reference_pose"],native_core=core)
     terms.update(mech["terms"])
     chosen=()
     if fit_state_ids:
@@ -2315,11 +2321,14 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
     # The model's material bind decoder consumes the SAME action ordering.
     ordered=replace(out,articulation_h=out.articulation_h[:,list(order)])
     bind=model.tessa.material_domain.record_bind_relation.decode_native(ordered,xyz)
-    worlds=native_local_trs_worlds_v1(parents,pose["translation"],pose["rotation6d"],pose["logscale"])
-    ib=bind.inverse_bind()
+    # Training uses the existing reference loss's FK/inverse bind owner;
+    # avoid a second differentiable replay in the same objective.
+    runtime={} if fit_parents is not None else dict(
+        worlds=native_local_trs_worlds_v1(parents,pose["translation"],pose["rotation6d"],pose["logscale"]),
+        inverse_bind=bind.inverse_bind())
     return dict(graph_output=graph,graph_identity=identity,material_order=order,
         parents=parents,joint_xyz=xyz,joint_hidden=hidden,ordered=ordered,pose=pose,
-        bind_relation=bind,worlds=worlds,inverse_bind=ib,
+        bind_relation=bind,**runtime,
         parent_control_frame_6d=axis.read_native_parent_control_v1(hidden,parents),
         source_graph_input=False,fit_parent_addresses=fit_parents is not None,
         skin_generated=False,executable_authority=False)

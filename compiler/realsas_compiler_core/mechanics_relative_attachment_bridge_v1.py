@@ -350,7 +350,9 @@ def validate_native_affine_editor_program_v1(mesh,rig,skin,program,*,expected_pr
         raise QualificationError("NATIVE_AFFINE_EDITOR_PROGRAM_LINEAGE_DRIFT")
     b=native_affine_bind_v2(rig)
     if b is None:raise QualificationError("NATIVE_AFFINE_EDITOR_BIND_REQUIRED")
-    ids,parents,_,_=b;by={k:i for i,k in enumerate(ids)}
+    ids,parents,_,_,bind_ids,_=b;by={k:i for i,k in enumerate(ids)}
+    if bind_ids!=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices):
+        raise QualificationError("NATIVE_AFFINE_EDITOR_BIND_VERTEX_ORDER")
     if (type(program.goals) is not tuple or not 1<=len(program.goals)<=64
             or type(program.free_rows) is not tuple or len(program.free_rows)>32
             or not math.isfinite(program.tolerance) or program.tolerance<=0
@@ -394,7 +396,7 @@ def execute_native_affine_editor_program_v1(mesh,rig,skin,pose,program,*,state_i
     import torch
     from .mechanics_control_solver_v1 import _native_affine_execution_domain_v1
     validate_native_affine_editor_program_v1(mesh,rig,skin,program,expected_program_sha256=expected_program_sha256)
-    ids,parents,ib,offset,vertices,indexed=_native_affine_execution_domain_v1(mesh,rig,skin,pose)
+    ids,parents,ib,offset,vertices,indexed,bind_xyz=_native_affine_execution_domain_v1(mesh,rig,skin,pose)
     by={k:i for i,k in enumerate(ids)};vi={k:i for i,k in enumerate(vertices)};d=torch.float64
     def real(v):return torch.tensor(np.asarray(v,dtype=np.float64),dtype=d)
     frame=torch.zeros((len(ids),6),dtype=d);mask=torch.zeros(len(ids),dtype=torch.bool)
@@ -415,7 +417,7 @@ def execute_native_affine_editor_program_v1(mesh,rig,skin,pose,program,*,state_i
             lower_radians=real(lo),upper_radians=real(hi),tolerance=program.tolerance,
             max_iterations=program.max_iterations,damping=program.damping),
         native_faces=torch.tensor([[vi[k] for k in f] for f in mesh.faces],dtype=torch.long),
-        native_bind_xyz=real([v.P for v in mesh.vertices]),skin_indptr=torch.tensor(ip,dtype=torch.long),
+        native_bind_xyz=real(bind_xyz),skin_indptr=torch.tensor(ip,dtype=torch.long),
         skin_columns=torch.tensor(col,dtype=torch.long),skin_weights=real(w))
     if out["status"] not in ("PASS_DIAGNOSTIC_GOAL","PASS_PRIMARY_POSE_NO_ACTIVE_GOAL"):
         raise QualificationError("NATIVE_AFFINE_EDITOR_GOAL_HOLD:"+out["status"])

@@ -218,9 +218,20 @@ def test_explicit_native_affine_session_reuses_live_projection_and_rejects_legac
     T=torch.zeros((j,3),dtype=d);T[:,1]=.1
     R=torch.tensor([[1.,0.,0.,0.,1.,0.]]*j,dtype=d)
     S=torch.zeros((j,3),dtype=d);S[0]=torch.tensor([2.,.7,1.4],dtype=d).log()
-    ib=torch.linalg.inv(native_local_trs_worlds_v1(parents,T,R,S))
-    rig=bind_native_affine_rig_v2(base,joint_ids=ids,inverse_bind=ib.numpy(),
-        output_origin_offset=[0.,0.,0.],evidence_sha256="a"*64,expected_rig_lineage_hash=base.rig_lineage_hash)
+    # Distinct native bind chart and reference surface: an exact translation
+    # of X_bind compensated by inverse bind, not a second vertex identity.
+    delta=torch.tensor([.23,-.19,.11],dtype=d)
+    x=torch.tensor([v.P for v in mesh.vertices],dtype=d)+delta
+    chart=torch.eye(4,dtype=d);chart[:3,3]=-delta
+    ib=torch.linalg.inv(native_local_trs_worlds_v1(parents,T,R,S))@chart
+    vi=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)
+    with pytest.raises(QualificationError,match="VERTEX_ADDRESS"):
+        bind_native_affine_rig_v2(base,mesh=mesh,joint_ids=ids,inverse_bind=ib.numpy(),
+            vertex_ids=tuple(reversed(vi)),bind_xyz=x.numpy(),output_origin_offset=[0.,0.,0.],
+            evidence_sha256="a"*64,expected_rig_lineage_hash=base.rig_lineage_hash)
+    rig=bind_native_affine_rig_v2(base,mesh=mesh,joint_ids=ids,inverse_bind=ib.numpy(),
+        vertex_ids=vi,bind_xyz=x.numpy(),output_origin_offset=[0.,0.,0.],
+        evidence_sha256="a"*64,expected_rig_lineage_hash=base.rig_lineage_hash)
     assert rig.deform_structure_hash!=base.deform_structure_hash
     assert canonical_rig_from_dict_v2(rig.to_dict())==rig
     with pytest.raises(QualificationError,match="SKIN_RIG_LINEAGE_DRIFT"):

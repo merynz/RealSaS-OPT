@@ -904,7 +904,7 @@ def _native_affine_execution_domain_v1(mesh,rig,skin,pose):
             or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)):
         raise QualificationError("MECHANICS_NATIVE_AFFINE_PARENT_DRIFT")
     validate_canonical_mesh_domain_v1(mesh);validate_canonical_skin_domain_v2(skin)
-    ids,parents,ib,offset=binding
+    ids,parents,ib,offset,bind_vertex_ids,bind_xyz=binding
     if type(pose.joint_ids) is not tuple or pose.joint_ids!=ids:
         raise QualificationError("MECHANICS_NATIVE_AFFINE_ACTION_ORDER")
     for field,width in ((pose.translation,3),(pose.rotation6d,6),(pose.logscale,3)):
@@ -914,19 +914,21 @@ def _native_affine_execution_domain_v1(mesh,rig,skin,pose):
             raise QualificationError("MECHANICS_NATIVE_AFFINE_IMMUTABLE_POSE_DOMAIN")
     by={k:i for i,k in enumerate(ids)}
     vertices=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)
+    if vertices!=bind_vertex_ids:
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_BIND_VERTEX_ORDER")
     rows={r.canonical_mesh_vertex_id:r.influences for r in skin.rows}
     if set(rows)!=set(vertices) or any(j not in by for row in rows.values() for j,_ in row):
         raise QualificationError("MECHANICS_NATIVE_AFFINE_SKIN_ADDRESS")
     indexed=tuple(tuple((by[j],float(w)) for j,w in rows[v]) for v in vertices)
-    return ids,parents,ib,offset,vertices,indexed
+    return ids,parents,ib,offset,vertices,indexed,bind_xyz
 
 
 def _deform_native_affine_mesh_v1(mesh,rig,skin,pose):
     from .hashing import content_sha256
-    ids,parents,ib,offset,vertices,indexed=_native_affine_execution_domain_v1(mesh,rig,skin,pose)
+    ids,parents,ib,offset,vertices,indexed,bind_xyz=_native_affine_execution_domain_v1(mesh,rig,skin,pose)
     xyz=replay_native_affine_surface_v1(parents=parents,translation=pose.translation,
         rotation6d=pose.rotation6d,logscale=pose.logscale,inverse_bind=ib,output_origin_offset=offset,
-        bind_xyz=[v.P for v in mesh.vertices],skin_rows=indexed)
+        bind_xyz=bind_xyz,skin_rows=indexed)
     return DeformedMeshIRV1(vertices,tuple(tuple(map(float,row)) for row in xyz),
         mesh.mesh_lineage_hash,skin.skin_lineage_hash,rig.rig_lineage_hash,
         metadata={"deformation_method":"NATIVE_AFFINE_TRS_INDEXED_LBS",

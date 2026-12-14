@@ -148,12 +148,16 @@ def native_affine_bind_v2(value: CanonicalRigIRV2):
     if NATIVE_AFFINE_BIND_KEY_V2 not in value.metadata:
         return None
     b=value.metadata[NATIVE_AFFINE_BIND_KEY_V2]
-    if type(b) is not dict or set(b)!={"schema","joint_ids","inverse_bind","output_origin_offset","evidence_sha256"}:
+    if type(b) is not dict or set(b)!={"schema","joint_ids","inverse_bind","output_origin_offset",
+            "vertex_ids","bind_xyz","evidence_sha256"}:
         raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_FIELDS")
     ids=b["joint_ids"];j=len(value.joints)
     by={x.canonical_joint_id:x for x in value.joints}
     pin=b["evidence_sha256"]
-    if (b["schema"]!="RealSaS.CanonicalNativeAffineBind.v1" or type(ids) is not list
+    vertices=b["vertex_ids"]
+    if (b["schema"]!="RealSaS.CanonicalNativeAffineBind.v2" or type(ids) is not list
+            or type(vertices) is not list or not 1<=len(vertices)<=524288
+            or any(type(k) is not str or not k for k in vertices) or len(set(vertices))!=len(vertices)
             or not 1<=j<=4096 or len(ids)!=j or any(type(k) is not str for k in ids)
             or len(set(ids))!=j or set(ids)!=set(by)
             or type(pin) is not str or len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin)):
@@ -166,9 +170,11 @@ def native_affine_bind_v2(value: CanonicalRigIRV2):
     try:
         ib=np.asarray(b["inverse_bind"],dtype=np.float64)
         offset=np.asarray(b["output_origin_offset"],dtype=np.float64)
+        xyz=np.asarray(b["bind_xyz"],dtype=np.float64)
     except (TypeError,ValueError) as exc:
         raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_NUMERIC") from exc
-    if (ib.shape!=(j,4,4) or offset.shape!=(3,) or not np.isfinite(ib).all()
+    if (ib.shape!=(j,4,4) or offset.shape!=(3,) or xyz.shape!=(len(vertices),3)
+            or not np.isfinite(xyz).all() or not np.isfinite(ib).all()
             or not np.isfinite(offset).all() or not np.all(ib[:,3]==[0,0,0,1])
             or np.any(np.linalg.det(ib[:,:3,:3])<=0)
             or np.any(np.linalg.cond(ib[:,:3,:3])>1e8)):
@@ -177,24 +183,33 @@ def native_affine_bind_v2(value: CanonicalRigIRV2):
             or value.control_program_hash!=_hash_control_program(value)
             or value.rig_lineage_hash!=canonical_rig_lineage_hash_v2(value)):
         raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_LINEAGE_DRIFT")
-    return tuple(ids),parents,ib,offset
+    return tuple(ids),parents,ib,offset,tuple(vertices),xyz
 
 
-def bind_native_affine_rig_v2(value: CanonicalRigIRV2, *, joint_ids, inverse_bind,
-        output_origin_offset, evidence_sha256, expected_rig_lineage_hash):
+def bind_native_affine_rig_v2(value: CanonicalRigIRV2, *, mesh, joint_ids, inverse_bind,
+        vertex_ids, bind_xyz, output_origin_offset, evidence_sha256, expected_rig_lineage_hash):
     """Explicit numeric extension of the existing graph; downstream Skin must rebind.
 
     Caller owns independently verified generated/native evidence and exact
     graph/mesh address transport. Does not mint new joint/control semantics.
     """
+    from .canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1,validate_canonical_mesh_domain_v1
+    validate_canonical_mesh_domain_v1(mesh)
     validate_canonical_rig_domain_v2(value)
+    if (mesh.mesh_lineage_hash!=value.mesh_lineage_hash
+            or mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
+            or tuple(vertex_ids)!=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)):
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_VERTEX_ADDRESS")
     if (NATIVE_AFFINE_BIND_KEY_V2 in value.metadata
             or value.rig_lineage_hash!=expected_rig_lineage_hash
             or value.rig_lineage_hash!=canonical_rig_lineage_hash_v2(value)
             or value.deform_structure_hash!=_hash_deform_structure(value)
             or value.control_program_hash!=_hash_control_program(value)):
         raise QualificationError("CANONICAL_NATIVE_AFFINE_BASE_LINEAGE")
-    b=dict(schema="RealSaS.CanonicalNativeAffineBind.v1",joint_ids=list(joint_ids),
+    # CanonicalMesh.P is the visible reference surface (Y), NOT X_bind.
+    # Retain the separate native bind surface in the same exact vertex order.
+    b=dict(schema="RealSaS.CanonicalNativeAffineBind.v2",joint_ids=list(joint_ids),
+        vertex_ids=list(vertex_ids),bind_xyz=np.asarray(bind_xyz,dtype=np.float64).tolist(),
         inverse_bind=np.asarray(inverse_bind,dtype=np.float64).tolist(),
         output_origin_offset=np.asarray(output_origin_offset,dtype=np.float64).tolist(),
         evidence_sha256=evidence_sha256)

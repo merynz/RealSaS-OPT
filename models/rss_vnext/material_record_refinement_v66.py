@@ -100,10 +100,11 @@ def activate_native_tessa_v66(model):
     d.record_codec=NativeRefinedMaterialRecordCodecV66(d.record_codec)
     return d
 
-def make_busted_native_capacity_model_v66(*,vision_encoder):
+def make_busted_native_capacity_model_v66(*,vision_encoder,native_graph_readout_policy="CAUSAL_JOINT_V1"):
     """Selected next native model entry; old V8 builder remains historical."""
     from .native_capacity_profile_v8 import make_busted_native_capacity_config_v8
     from .unified_character_model import RSSvNextUnifiedCharacterModel
-    model=RSSvNextUnifiedCharacterModel(make_busted_native_capacity_config_v8(),vision_encoder=vision_encoder)
+    model=RSSvNextUnifiedCharacterModel(make_busted_native_capacity_config_v8(
+        native_graph_readout_policy=native_graph_readout_policy),vision_encoder=vision_encoder)
     activate_native_tessa_v66(model)
     return model

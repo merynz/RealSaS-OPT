@@ -128,9 +128,14 @@ class NativeFactorizedGraphReadoutV1(nn.Module):
     def serialize_graph(self,out,*,allow_forest:bool=False):
         """Raw argmax graph; hold illegal graphs. Never change a predicted edge."""
         n=out["coord_logits"].shape[0]
-        if out["coord_logits"].shape!=(n,3,self.coord_bins) or out["parent_logits"].shape!=(n,n+1):
+        c=out["coord_logits"];p=out["parent_logits"]
+        if (c.shape!=(n,3,self.coord_bins) or p.shape!=(n,n+1) or not n
+                or c.device!=p.device or not bool(torch.isfinite(c).all())):
             raise ValueError("AXIS_FACTORIZED_GRAPH_OUTPUT_DOMAIN")
-        pi=out["parent_logits"].argmax(-1)
+        mask=torch.eye(n,n+1,device=p.device,dtype=torch.bool)
+        if not bool(torch.isfinite(p[~mask]).all()) or bool(torch.isnan(p[mask]).any()) or bool(torch.isposinf(p[mask]).any()):
+            raise ValueError("AXIS_FACTORIZED_GRAPH_LOGIT_DOMAIN")
+        pi=p.argmax(-1)
         parents=tuple(torch.where(pi==n,-1,pi).tolist())
         order=native_graph_order_v1(parents,allow_forest=allow_forest)
         if order is None:

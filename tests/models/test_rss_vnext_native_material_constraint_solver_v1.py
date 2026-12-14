@@ -141,3 +141,21 @@ def test_native_goal_release_revalidates_bind_and_persistent_program():
         execute(state_index=1,**dict(args,solver_inputs=dict(args["solver_inputs"],inverse_bind=wrong)))
     with pytest.raises(ValueError,match="POLICY_HOLD"):
         execute(state_index=1,**dict(args,solver_inputs=dict(args["solver_inputs"],tolerance=-1.)))
+
+
+def test_native_empty_goal_policy_tensor_digest_stride_independent():
+    from hashlib import sha256
+    import numpy as np
+    import json
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    a=torch.from_numpy(np.empty((0,),dtype=np.float64))
+    b=torch.empty(0,dtype=torch.float64)
+    header=json.dumps({"shape":[0],"dtype":"torch.float64"},
+        sort_keys=True,separators=(",",":")).encode()
+    assert tensor_sha256_v1(a)==tensor_sha256_v1(b)==sha256(header+b"\x00").hexdigest()
+    assert tensor_sha256_v1(a)!=tensor_sha256_v1(a.reshape(0,1))
+    assert tensor_sha256_v1(a)!=tensor_sha256_v1(a.float())
+    c=torch.tensor([1.,2.],dtype=torch.float64)
+    h=json.dumps({"shape":[2],"dtype":"torch.float64"},
+        sort_keys=True,separators=(",",":")).encode()
+    assert tensor_sha256_v1(c)==sha256(h+b"\x00"+c.numpy().tobytes()).hexdigest()

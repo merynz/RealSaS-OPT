@@ -31,6 +31,7 @@ def test_pages_and_studio_use_exact_main_owned_static_assets():
     for path, expected in (
         ("/", b"BUSTED"),
         ("/index.html", b"BUSTED"),
+        ("/compile.html", b"BUSTED"),
         ("/studio.html", b"BUSTED"),
         ("/motion.html", b"html"),
         ("/export.html", b"html"),
@@ -55,9 +56,24 @@ def test_frontend_calls_public_configurable_api_not_pages_fake_compiler():
     assert not p["compile_available"]
     assert not p["public_compile_gateway"]
     assert p["input_policy"] == "TWO_OBSERVED_VIEWS_FRONT_BACK"
-    for html_name in ("index.html", "studio.html"):
+    # V55 moved the intake to compile.html. The landing is presentation
+    # only and must route to that page, not pretend to own the gateway.
+    landing=(SITE / "index.html").read_text("utf8")
+    assert 'href="compile.html"' in landing or "href='compile.html'" in landing
+    for html_name in ("compile.html", "studio.html"):
         text = (SITE / html_name).read_text("utf8")
         assert '<script src="./runtime-config.js"></script>' in text
+    # Compiler V2.4 is an explicit presentation port, unavailable until
+    # an actual gateway binds it. No simulated stage or idle output may
+    # authorize compile from page load or file selection.
+    compiler=(SITE / "compile.html").read_text("utf8")
+    assert "BustedCompilerPresentation" in compiler
+    assert "adapter=null" in compiler
+    assert "adapter.available===true" in compiler
+    assert "event.kind==='proof_passed'" in compiler
+    assert "if(!active||!proof||!frame" in compiler
+    assert "await adapter.start(selected)" in compiler
+    assert "await adapter.observe(id" in compiler
     for script in ("awaken.js", "app.js", "product_shell.js"):
         source = (SITE / "static/js" / script).read_text("utf8")
         assert "api_gateway_v1.js" in source

@@ -23,7 +23,12 @@ def tensor_sha256_v1(t: Tensor) -> str:
         {"shape":list(c.shape),"dtype":str(c.dtype)},
         separators=(",",":"),sort_keys=True,
     ).encode()
-    return sha256(header+b"\x00"+c.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()
+    # A zero-element tensor has an empty byte payload regardless of its
+    # storage stride. NumPy-backed empty tensors may have stride zero,
+    # which PyTorch refuses to reinterpret as uint8 even though no bytes
+    # need to be read. Preserve the original dtype/shape hash ABI.
+    payload=b"" if c.numel()==0 else c.reshape(-1).view(torch.uint8).numpy().tobytes()
+    return sha256(header+b"\x00"+payload).hexdigest()
 
 
 def qualified_incidence_faces_v1(vertices:Tensor, faces:Tensor, face_component_ids:Tensor,

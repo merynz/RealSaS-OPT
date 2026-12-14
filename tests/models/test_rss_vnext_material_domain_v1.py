@@ -1331,7 +1331,8 @@ def test_record_trial_config_selects_real_owner_and_roundtrips_checkpoint(tmp_pa
         _RECORD_ADDED_CONFIG_DEFAULTS,_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,
         _NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS,
     )
-    for k in (*_RECORD_ADDED_CONFIG_DEFAULTS,*_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,*_NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS):
+    for k in ("material_native_graph_readout_policy",*_RECORD_ADDED_CONFIG_DEFAULTS,
+            *_NATIVE_CAPACITY_ADDED_CONFIG_DEFAULTS,*_NATIVE_DOWNSTREAM_ADDED_CONFIG_DEFAULTS):
         del old[k]
     assert _load_config(old)==base
     hybrid=dict(old,material_flow_hidden_dim=0)

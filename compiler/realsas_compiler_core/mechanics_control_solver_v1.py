@@ -890,13 +890,16 @@ def replay_native_affine_surface_v1(*,parents,translation,rotation6d,logscale,
     return xyz
 
 
-def _deform_native_affine_mesh_v1(mesh,rig,skin,pose):
+def _native_affine_execution_domain_v1(mesh,rig,skin,pose):
     from .canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1,validate_canonical_mesh_domain_v1
     from .canonical_skin_ir_v2 import canonical_skin_lineage_hash_v2,validate_canonical_skin_domain_v2
-    from .hashing import content_sha256
     binding=native_affine_bind_v2(rig)
     if (binding is None or type(pose) is not NativeAffineMechanicsPoseIRV1
+            or pose.rig_lineage_hash!=rig.rig_lineage_hash
             or pose.control_program_hash!=rig.control_program_hash
+            or rig.mesh_lineage_hash!=mesh.mesh_lineage_hash
+            or skin.mesh_lineage_hash!=mesh.mesh_lineage_hash
+            or skin.deform_structure_hash!=rig.deform_structure_hash
             or mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
             or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)):
         raise QualificationError("MECHANICS_NATIVE_AFFINE_PARENT_DRIFT")
@@ -910,6 +913,12 @@ def _deform_native_affine_mesh_v1(mesh,rig,skin,pose):
     if set(rows)!=set(vertices) or any(j not in by for row in rows.values() for j,_ in row):
         raise QualificationError("MECHANICS_NATIVE_AFFINE_SKIN_ADDRESS")
     indexed=tuple(tuple((by[j],float(w)) for j,w in rows[v]) for v in vertices)
+    return ids,parents,ib,offset,vertices,indexed
+
+
+def _deform_native_affine_mesh_v1(mesh,rig,skin,pose):
+    from .hashing import content_sha256
+    ids,parents,ib,offset,vertices,indexed=_native_affine_execution_domain_v1(mesh,rig,skin,pose)
     xyz=replay_native_affine_surface_v1(parents=parents,translation=pose.translation,
         rotation6d=pose.rotation6d,logscale=pose.logscale,inverse_bind=ib,output_origin_offset=offset,
         bind_xyz=[v.P for v in mesh.vertices],skin_rows=indexed)

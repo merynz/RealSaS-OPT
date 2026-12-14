@@ -11,7 +11,7 @@ represent a shared rigid prop, but DOES NOT prove real source coupling,
 material stiffness, collisions or friction. No source truth is minted.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 from typing import Sequence
 
@@ -300,3 +300,128 @@ def execute_declared_native_indexed_attachment_goals_v1(*,state_index,goals,solv
     return {**out,"program_sha256":program_pin,"native_face_ids":tuple(face_ids),"native_vertex_ids":tuple(vertices.tolist()),
             "native_goal_face_pairs":tuple(g["face_pair"] for g in goals),
             "deform_graph_modified":False,"automatic_activation":False,"product_release_admission":False}
+
+
+@dataclass(frozen=True)
+class NativeAffineGoalIRV1:
+    goal_id: str
+    face_pair: tuple[int,int]  # exact canonical ordered face rows
+    barycentric: tuple[Vec3,Vec3]
+    anchor_joint_id: str
+    target_local_gap: Vec3
+    active_start: int
+    active_end: int | None
+
+
+@dataclass(frozen=True)
+class NativeAffineGoalProgramIRV1:
+    """Explicit editor policy; never a predicted or source-qualified contact."""
+    mesh_lineage_hash: str
+    rig_lineage_hash: str
+    skin_lineage_hash: str
+    goals: tuple[NativeAffineGoalIRV1,...]
+    # Explicit parent-local candidate axes and numeric trial bounds.
+    # Each row is (canonical joint ID, frame6d, lower rad, upper rad).
+    free_rows: tuple[tuple[str,tuple[float,...],float,float],...]
+    tolerance: float
+    max_iterations: int = 40
+    damping: float = 1e-5
+
+    def to_dict(self):
+        return asdict(self)
+
+
+def native_affine_goal_program_sha256_v1(program):
+    from .hashing import content_sha256
+    if type(program) is not NativeAffineGoalProgramIRV1:
+        raise QualificationError("NATIVE_AFFINE_EDITOR_PROGRAM_TYPE")
+    return content_sha256(program.to_dict())
+
+
+def validate_native_affine_editor_program_v1(mesh,rig,skin,program,*,expected_program_sha256):
+    from .canonical_rig_ir_v2 import native_affine_bind_v2
+    if (native_affine_goal_program_sha256_v1(program)!=expected_program_sha256
+            or program.mesh_lineage_hash!=mesh.mesh_lineage_hash
+            or program.rig_lineage_hash!=rig.rig_lineage_hash
+            or program.skin_lineage_hash!=skin.skin_lineage_hash
+            or rig.mesh_lineage_hash!=mesh.mesh_lineage_hash
+            or skin.mesh_lineage_hash!=mesh.mesh_lineage_hash
+            or skin.deform_structure_hash!=rig.deform_structure_hash):
+        raise QualificationError("NATIVE_AFFINE_EDITOR_PROGRAM_LINEAGE_DRIFT")
+    b=native_affine_bind_v2(rig)
+    if b is None:raise QualificationError("NATIVE_AFFINE_EDITOR_BIND_REQUIRED")
+    ids,parents,_,_=b;by={k:i for i,k in enumerate(ids)}
+    if (type(program.goals) is not tuple or not 1<=len(program.goals)<=64
+            or type(program.free_rows) is not tuple or len(program.free_rows)>32
+            or not math.isfinite(program.tolerance) or program.tolerance<=0
+            or not math.isfinite(program.damping) or program.damping<=0
+            or type(program.max_iterations) is not int or not 1<=program.max_iterations<=100):
+        raise QualificationError("NATIVE_AFFINE_EDITOR_PROGRAM_POLICY")
+    names=set()
+    for g in program.goals:
+        if (type(g) is not NativeAffineGoalIRV1 or type(g.goal_id) is not str or not g.goal_id.strip()
+                or g.goal_id in names or type(g.face_pair) is not tuple or len(g.face_pair)!=2
+                or g.face_pair[0]==g.face_pair[1] or any(type(k) is not int or not 0<=k<len(mesh.faces) for k in g.face_pair)
+                or g.anchor_joint_id not in by or type(g.active_start) is not int or g.active_start<0
+                or (g.active_end is not None and (type(g.active_end) is not int or g.active_end<=g.active_start))):
+            raise QualificationError("NATIVE_AFFINE_EDITOR_GOAL_ADDRESS")
+        beta=np.asarray(g.barycentric,dtype=np.float64);gap=np.asarray(g.target_local_gap,dtype=np.float64)
+        if (beta.shape!=(2,3) or gap.shape!=(3,) or not np.isfinite(beta).all() or not np.isfinite(gap).all()
+                or np.any(beta<0) or np.any(abs(beta.sum(-1)-1)>1e-6)):
+            raise QualificationError("NATIVE_AFFINE_EDITOR_GOAL_BARYCENTRIC")
+        names.add(g.goal_id)
+    seen=set()
+    for row in program.free_rows:
+        if type(row) is not tuple or len(row)!=4:
+            raise QualificationError("NATIVE_AFFINE_EDITOR_FREE_ROW")
+        jid,frame,lo,hi=row
+        if jid not in by or jid in seen or parents[by[jid]]<0:
+            raise QualificationError("NATIVE_AFFINE_EDITOR_FREE_ACTION")
+        a=np.asarray(frame,dtype=np.float64)
+        if (a.shape!=(6,) or not np.isfinite(a).all() or np.linalg.norm(a[:3])<=1e-6
+                or np.linalg.norm(np.cross(a[:3]/np.linalg.norm(a[:3]),a[3:]))<=1e-6
+                or not math.isfinite(lo) or not math.isfinite(hi) or not -math.pi<=lo<=0<=hi<=math.pi or lo>=hi):
+            raise QualificationError("NATIVE_AFFINE_EDITOR_FREE_AXIS")
+        seen.add(jid)
+
+
+def execute_native_affine_editor_program_v1(mesh,rig,skin,pose,program,*,state_index,expected_program_sha256):
+    """Lower exact canonical address rows into the existing indexed bridge.
+
+    No new solver, no constraint inference, no rigid-pose conversion. A HOLD
+    raises before the caller can publish a corrected frame.
+    """
+    import torch
+    from .mechanics_control_solver_v1 import _native_affine_execution_domain_v1
+    validate_native_affine_editor_program_v1(mesh,rig,skin,program,expected_program_sha256=expected_program_sha256)
+    ids,parents,ib,offset,vertices,indexed=_native_affine_execution_domain_v1(mesh,rig,skin,pose)
+    by={k:i for i,k in enumerate(ids)};vi={k:i for i,k in enumerate(vertices)};d=torch.float64
+    def real(v):return torch.tensor(np.asarray(v,dtype=np.float64),dtype=d)
+    frame=torch.zeros((len(ids),6),dtype=d);mask=torch.zeros(len(ids),dtype=torch.bool)
+    free=[];lo=[];hi=[]
+    for jid,basis,a,b in program.free_rows:
+        k=by[jid];free.append(k);lo.append(a);hi.append(b);frame[k]=real(basis);mask[k]=True
+    ip=[0];col=[];w=[]
+    for row in indexed:
+        for k,v in row:col.append(k);w.append(v)
+        ip.append(len(col))
+    goals=tuple(dict(id=g.goal_id,face_pair=g.face_pair,barycentric=real(g.barycentric),
+        anchor_action=by[g.anchor_joint_id],target_local_gap=real(g.target_local_gap),
+        active_start=g.active_start,active_end=g.active_end) for g in program.goals)
+    out=execute_declared_native_indexed_attachment_goals_v1(state_index=state_index,goals=goals,
+        solver_inputs=dict(parents=parents,translation=real(pose.translation),rotation6d=real(pose.rotation6d),
+            logscale=real(pose.logscale),inverse_bind=real(ib),output_origin_offset=real(offset),
+            parent_control_frame_6d=frame,reviewed_candidate_mask=mask,free_actions=tuple(free),
+            lower_radians=real(lo),upper_radians=real(hi),tolerance=program.tolerance,
+            max_iterations=program.max_iterations,damping=program.damping),
+        native_faces=torch.tensor([[vi[k] for k in f] for f in mesh.faces],dtype=torch.long),
+        native_bind_xyz=real([v.P for v in mesh.vertices]),skin_indptr=torch.tensor(ip,dtype=torch.long),
+        skin_columns=torch.tensor(col,dtype=torch.long),skin_weights=real(w))
+    if out["status"] not in ("PASS_DIAGNOSTIC_GOAL","PASS_PRIMARY_POSE_NO_ACTIVE_GOAL"):
+        raise QualificationError("NATIVE_AFFINE_EDITOR_GOAL_HOLD:"+out["status"])
+    corrected=replace(pose,rotation6d=tuple(tuple(row) for row in out["rotation6d"].tolist()))
+    receipt=dict(program_sha256=expected_program_sha256,indexed_program_sha256=out["program_sha256"],
+        state_index=state_index,status=out["status"],goal_ids=out["goal_ids"],active_goal_ids=out["active_goal_ids"],
+        final_pair_residual_l2=tuple(out["final_pair_residual_l2"].tolist()) if "final_pair_residual_l2" in out else (),
+        source_constraint_qualified=False,product_release_admission=False)
+    return corrected,receipt

@@ -225,6 +225,7 @@ class PuppetRuntimeFrameV1:
     rigid_socket_residuals: Mapping[str,float] = field(default_factory=dict)
     articulated_root_residuals: Mapping[str,float] = field(default_factory=dict)
     candidate_pin_residuals: Mapping[str,float] = field(default_factory=dict)
+    native_affine_goal_receipt: Mapping | None = None
 
 
 @dataclass(frozen=True)
@@ -298,6 +299,10 @@ class ControllablePuppetSessionV1:
         self._rigid_socket_activations={}
         self._articulated_root_activations={}
         self._attachment_program=None
+        self._native_primary_pose=None
+        self._native_goal_program=None
+        self._native_goal_program_pin=None
+        self._native_goal_state_index=None
 
     def _attachment_protected_vertices(self,prepared=None):
         rigid=list(self._rigid_socket_activations.values())
@@ -853,17 +858,37 @@ class ControllablePuppetSessionV1:
             )
         return pose,deform
 
+    def enable_declared_native_affine_goals(self, program, *, expected_program_sha256):
+        from copy import deepcopy
+        from .mechanics_relative_attachment_bridge_v1 import validate_native_affine_editor_program_v1
+        if self._native_goal_program is not None:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_PROGRAM_ALREADY_ENABLED")
+        candidate=deepcopy(program)
+        validate_native_affine_editor_program_v1(self.bundle.mesh,self.bundle.rig,self.bundle.skin,
+            candidate,expected_program_sha256=expected_program_sha256)
+        self._native_goal_program=candidate
+        self._native_goal_program_pin=expected_program_sha256
+        self._native_goal_state_index=None
+
+    def disable_declared_native_affine_goals(self):
+        self._native_goal_program=None
+        self._native_goal_program_pin=None
+        self._native_goal_state_index=None
+
     def frame(self, *, dt_seconds: float | None = None,
               execution_diagnostics: dict | None = None,
-              native_affine_pose: NativeAffineMechanicsPoseIRV1 | None = None) -> PuppetRuntimeFrameV1:
+              native_affine_pose: NativeAffineMechanicsPoseIRV1 | None = None,
+              native_goal_state_index: int | None = None) -> PuppetRuntimeFrameV1:
         if execution_diagnostics is not None and type(execution_diagnostics) is not dict:
             raise QualificationError("PUPPET_EXECUTION_DIAGNOSTICS_INVALID")
         from time import perf_counter_ns
         profiling=execution_diagnostics is not None
         start=perf_counter_ns() if profiling else 0
         native=NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata
-        if native or native_affine_pose is not None:
-            if not native or type(native_affine_pose) is not NativeAffineMechanicsPoseIRV1:
+        native_goal_receipt=None;primary_native=None;goal_state=None
+        if native or native_affine_pose is not None or native_goal_state_index is not None:
+            primary_native=self._native_primary_pose if native_affine_pose is None else native_affine_pose
+            if not native or type(primary_native) is not NativeAffineMechanicsPoseIRV1:
                 raise QualificationError("PUPPET_NATIVE_AFFINE_EXPLICIT_POSE_REQUIRED")
             # No silent legacy rigid operator or physics dispatch on affine
             # commands. These owners still require their native lowering.
@@ -875,7 +900,20 @@ class ControllablePuppetSessionV1:
                     or self._rigid_socket_activations or self._articulated_root_activations
                     or self._attachment_program is not None):
                 raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_OPERATOR_HOLD")
-            pose=native_affine_pose
+            pose=primary_native
+            if self._native_goal_program is not None:
+                # Snapshot/view/pick replays the last committed PRIMARY and
+                # exact timeline state, not accumulated corrected angles.
+                goal_state=(self._native_goal_state_index if native_affine_pose is None
+                            and native_goal_state_index is None else native_goal_state_index)
+                if type(goal_state) is not int or goal_state<0:
+                    raise QualificationError("PUPPET_NATIVE_AFFINE_GOAL_STATE_REQUIRED")
+                from .mechanics_relative_attachment_bridge_v1 import execute_native_affine_editor_program_v1
+                pose,native_goal_receipt=execute_native_affine_editor_program_v1(
+                    self.bundle.mesh,self.bundle.rig,self.bundle.skin,primary_native,self._native_goal_program,
+                    state_index=goal_state,expected_program_sha256=self._native_goal_program_pin)
+            elif native_goal_state_index is not None:
+                raise QualificationError("PUPPET_NATIVE_AFFINE_GOAL_PROGRAM_REQUIRED")
             deform=deform_mesh_lbs_v1(self.bundle.mesh,self.bundle.rig,self.bundle.skin,pose)
         else:
             pose,deform=self._solve_primary_v1()
@@ -1091,11 +1129,16 @@ class ControllablePuppetSessionV1:
             rigid_socket_residuals=rigid_socket_residuals,
             articulated_root_residuals=articulated_root_residuals,
             candidate_pin_residuals=candidate_pin_residuals,
+            native_affine_goal_receipt=native_goal_receipt,
         )
         # Only commit temporal state after all canonical Graphics/Playback
         # projection and composition checks have succeeded.
         self._xpbd_state=xpbd_next_state
         self._xpbd_surface_state=surface_next_state
+        if native:
+            # Publish native primary/state only after successful projection.
+            self._native_primary_pose=primary_native
+            self._native_goal_state_index=goal_state
         if profiling:
             done=perf_counter_ns()
             execution_diagnostics.clear()

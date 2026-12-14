@@ -71,3 +71,29 @@ def test_fixed_command_hold_does_not_publish_pose_and_unknown_action_rejected():
     k["reviewed_candidate_mask"]=torch.tensor([False,False,True])
     with pytest.raises(ValueError,match="POLICY_HOLD"):
         solve_native_material_goals_v1(**k)
+
+
+def test_native_indexed_compiler_goal_activation_and_release():
+    from compiler.realsas_compiler_core.mechanics_relative_attachment_bridge_v1 import execute_declared_native_indexed_attachment_goals_v1
+    kw,expected=fixture()
+    fields=("face_pairs","barycentric","anchor_actions","target_local_gap",
+        "reviewed_goal_mask","fixed_actions","fixed_radians","faces","bind_xyz","skin")
+    goals=tuple(dict(id=f"grip-{i}",face_pair=tuple(kw["face_pairs"][i].tolist()),
+        barycentric=kw["barycentric"][i],anchor_action=int(kw["anchor_actions"][i]),
+        target_local_gap=kw["target_local_gap"][i],active_start=0,active_end=i+1) for i in range(2))
+    args=dict(goals=goals,solver_inputs={k:v for k,v in kw.items() if k not in fields},
+        native_faces=kw["faces"],native_bind_xyz=kw["bind_xyz"],
+        skin_indptr=torch.arange(13),skin_columns=kw["skin"].argmax(-1),
+        skin_weights=torch.ones(12,dtype=torch.float64))
+    a=execute_declared_native_indexed_attachment_goals_v1(state_index=0,**args)
+    assert a["status"]=="PASS_DIAGNOSTIC_GOAL"
+    assert a["active_goal_ids"]==("grip-0","grip-1")
+    torch.testing.assert_close(a["rotation6d"],expected,atol=1e-8,rtol=0)
+    b=execute_declared_native_indexed_attachment_goals_v1(state_index=1,**args)
+    assert b["status"]=="PASS_DIAGNOSTIC_GOAL" and b["active_goal_ids"]==("grip-1",)
+    c=execute_declared_native_indexed_attachment_goals_v1(state_index=2,**args)
+    assert c["status"]=="PASS_PRIMARY_POSE_NO_ACTIVE_GOAL"
+    assert c["goal_ids"]==a["goal_ids"] and not c["active_goal_ids"]
+    assert torch.equal(c["rotation6d"],kw["rotation6d"])
+    assert c["native_goal_face_pairs"]==((0,1),(2,3))
+    assert not c["deform_graph_modified"] and not c["product_release_admission"]

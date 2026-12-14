@@ -1,483 +1,143 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>BUSTED — Bring Your Character to Life</title>
-  <meta name="description" content="Bring your character to life. BUSTED turns artwork into an editable puppet you can pose, animate, and control.">
-  <meta name="theme-color" content="#07111b">
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-
-  <link rel="stylesheet" href="./static/css/awaken.css">
-  <link rel="stylesheet" href="./static/css/awaken_input_slots.css">
-  <link rel="stylesheet" href="./static/css/awaken_stage.css">
-  <link rel="stylesheet" href="./static/css/busted_awaken_v3.css">
-  <link rel="stylesheet" href="./static/css/matrix_stage_v5.css">
-  <link rel="stylesheet" href="./static/css/matrix_stage_v6.css?v=6.3.0"><link rel="stylesheet" href="./static/css/busted_components_v6.css">
-  <link rel="stylesheet" href="./static/css/chamber_v1.css?v=1.0.0">
-  <link rel="stylesheet" href="./static/css/awaken_clean_v8.css?v=8.4.0">
-  <link rel="stylesheet" href="./static/css/busted_engine_v1.css?v=1.0.0">
-  <link rel="stylesheet" href="./static/css/busted_spatial_rain_v1.css?v=1.0.0">
-  <link rel="stylesheet" href="./static/css/busted_intake_stage_v2.css?v=2.0.0">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101111"><title>BUSTED — Compiler</title><link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<style>
+:root{color-scheme:dark;--ink:#dedbd2;--mute:#a3a39a;--mono:"IBM Plex Mono",Consolas,monospace;--serif:Georgia,"Times New Roman",serif;--margin:clamp(20px,4.4vw,76px)}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#101111;color:var(--ink);font:12px/1.5 var(--mono)}button,a{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default}a{text-decoration:none}button:focus-visible,a:focus-visible{outline:1px solid #dedbd2;outline-offset:6px}[hidden]{display:none!important}
+.world{position:relative;isolation:isolate;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto;overflow:hidden;background:radial-gradient(ellipse 68% 22% at 50% 54%,#444441 0%,#262826 30%,transparent 75%),linear-gradient(180deg,#101111 0%,#252623 54%,#141615 56%,#080909 100%)}
+.water,.atmosphere,.survey{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.water{z-index:-3}.atmosphere{z-index:-2;background:radial-gradient(ellipse 76% 80% at 50% 47%,transparent 40%,rgba(6,7,7,.36) 100%)}.survey{z-index:-1;opacity:.48;transition:opacity 1.8s}.upright{stroke:#a6a69e;stroke-width:.7;stroke-dasharray:2 9;vector-effect:non-scaling-stroke}
+.top{display:flex;justify-content:space-between;align-items:center;padding:clamp(24px,4.1vh,48px) var(--margin) 0;z-index:2;transition:opacity 1s}.mark{font:700 26px/1 Arial,Helvetica,sans-serif;letter-spacing:-.075em;color:#e7e0d4}.mark i{color:#e64c3c;font-style:normal}.back{display:grid;place-items:center;width:34px;height:34px;color:#bcbcb3}.back:hover{color:#eee9dd}.back svg{width:20px;height:14px}
+.stage{display:grid;place-items:center;min-height:440px;position:relative;padding:32px 20px 70px}.intake{display:flex;flex-direction:column;align-items:center;gap:20px;transform:translateY(-3vh);width:min(380px,100%);text-align:center;transition:opacity .8s,transform .8s}.source-field{position:relative;width:clamp(145px,14vw,220px);aspect-ratio:1;display:grid;place-items:center;border:0;background:none;padding:0;isolation:isolate;transition:width .5s,background .3s}.source-field:before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(var(--ink),var(--ink)) left top/15px 1px no-repeat,linear-gradient(var(--ink),var(--ink)) left top/1px 15px no-repeat,linear-gradient(var(--ink),var(--ink)) right top/15px 1px no-repeat,linear-gradient(var(--ink),var(--ink)) right top/1px 15px no-repeat,linear-gradient(var(--ink),var(--ink)) left bottom/15px 1px no-repeat,linear-gradient(var(--ink),var(--ink)) left bottom/1px 15px no-repeat,linear-gradient(var(--ink),var(--ink)) right bottom/15px 1px no-repeat,linear-gradient(var(--ink),var(--ink)) right bottom/1px 15px no-repeat;opacity:.42;transition:opacity .3s}.source-field:hover:before,.dragging .source-field:before{opacity:.95}.source-field:hover,.dragging .source-field{background:rgba(216,216,200,.025)}.add{width:28px;height:28px;stroke:#d4d2c8;stroke-width:1;opacity:.82;transition:transform .3s}.source-field:hover .add{transform:translateX(3px)}.preview{position:absolute;inset:9px;width:calc(100% - 18px);height:calc(100% - 18px);object-fit:contain;display:none}.has-source .source-field{width:clamp(180px,21vw,290px)}.has-source .preview{display:block}.has-source .add{display:none}
+.choose{padding:4px 0;border:0;background:none;font:normal clamp(21px,2.4vw,29px)/1.2 var(--serif);letter-spacing:-.02em}.choose:hover{color:white}.remove{position:absolute;right:-28px;top:0;border:0;background:none;color:var(--mute);font:22px/1 var(--serif);padding:3px 6px}.remove:hover{color:white}.filewrap{position:relative}.error{margin:0;max-width:320px;font-size:10px;color:#d8a29a}.error:empty{display:none}
+.foot{padding:0 var(--margin) clamp(22px,4.3vh,48px);display:flex;justify-content:flex-end;align-items:end;min-height:60px}.compile-button{padding:9px 0 9px 12px;border:0;background:none;border-top:1px solid #85857d;letter-spacing:.06em;font-size:11px;display:flex;gap:13px;align-items:center}.compile-button:disabled{opacity:.36}.compile-button svg{width:18px;height:10px}.offline{font-size:10px;color:#a3a39a}.visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.process{position:absolute;left:var(--margin);bottom:8%;max-width:min(90%,430px);text-align:left;pointer-events:none;opacity:0;transition:opacity .9s}.compiling .process{opacity:1}.event-current{font:normal clamp(17px,2vw,25px)/1.35 var(--serif);color:#d5d4cb;animation:appear 1.3s ease both}.event-previous{font-size:10px;color:#85877e;margin-bottom:9px;min-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.compiling .intake{opacity:0;pointer-events:none;transform:translateY(-3vh) scale(.97)}.compiling .foot{visibility:hidden}.puppet{position:absolute;inset:5% 12% 5%;width:76%;height:90%;object-fit:contain;opacity:0;pointer-events:none;transition:opacity 2.3s ease}.alive .puppet{opacity:1}.alive .top,.alive .intake,.alive .process,.alive .foot{visibility:hidden;opacity:0;pointer-events:none}.alive .survey{opacity:0}.alive .stage{min-height:calc(100svh - 110px)}@keyframes appear{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(max-width:650px){.mark{font-size:24px}.stage{min-height:400px;padding:30px 20px 45px}.intake{transform:translateY(-2vh)}.survey{opacity:.3}.puppet{inset:8% 4%;width:92%;height:84%}}@media(max-height:650px){.stage{min-height:340px}.source-field{width:138px}.has-source .source-field{width:175px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
 
 
-  <link rel="stylesheet" href="./static/css/busted_visual_priority_v1.css?v=1.0.0">
-  <link rel="stylesheet" href="./static/css/busted_cinematic_v2.css?v=2.0.0">
-  <link rel="stylesheet" href="./static/css/busted_cinematic_hotfix_v3.css?v=3.2.0">
-  <link rel="stylesheet" href="./static/css/busted_compile_terminal_v1.css?v=1.0.0">
-  <link rel="stylesheet" href="./static/css/busted_awaken_reactor_v3.css?v=3.1.0">
-  <link rel="stylesheet" href="./static/css/busted_product_story_v1.css?v=1.0.0">
-  <link rel="stylesheet" href="./static/css/busted_story_refinement_v2.css?v=2.1.0">
-  <style id="busted-generic-discovery-v1">
-/* Generic structure research — educational, deliberately non-demo visuals.
- * Makes RealSaS's open morphology problem visually distinct from rig fitting.
- * Existing product sections retain their layout and animation settings.
- */
-#technology .busted-generic-difference{
-  margin:18px 0 0;
-  border:1px solid rgba(167,178,248,.34);
-  background:linear-gradient(135deg,rgba(16,25,63,.75),rgba(26,28,68,.80));
-  box-shadow:inset 0 1px 0 rgba(204,211,255,.08);
-}
-#technology .busted-generic-caption{
-  display:flex;justify-content:space-between;align-items:center;gap:18px;
-  padding:16px 21px;
-  border-bottom:1px solid rgba(157,168,242,.22);
-  color:#c4c9f4;
-  font:600 9px/1.5 "IBM Plex Mono",monospace;
-  letter-spacing:.095em;
-}
-#technology .busted-generic-caption span:last-child{color:#8ea4d2}
-#technology .busted-generic-comparison{
-  display:grid;
-  grid-template-columns:minmax(0,1fr) 43px minmax(0,1.12fr);
-  align-items:stretch;gap:0;
-}
-#technology .busted-generic-template,
-#technology .busted-generic-discovery{
-  display:flex;flex-direction:column;min-width:0;
-  padding:29px clamp(14px,2vw,29px) 25px;
-}
-#technology .busted-generic-template{
-  background:radial-gradient(ellipse 93% 75% at 50% 0%,rgba(106,114,174,.10),transparent);
-  opacity:.75;
-}
-#technology .busted-generic-discovery{
-  background:
-    radial-gradient(ellipse 98% 85% at 70% 28%,rgba(115,102,245,.20),transparent),
-    linear-gradient(125deg,rgba(68,57,147,.14),rgba(35,45,102,.30));
-  border-left:1px solid rgba(171,168,250,.16);
-}
-#technology .busted-generic-kicker{
-  color:#9bb0e5;font:600 9px/1.4 "IBM Plex Mono",monospace;
-  letter-spacing:.10em;
-}
-#technology .busted-generic-discovery .busted-generic-kicker{color:#d0c6ff}
-#technology .busted-generic-comparison h3{
-  margin:14px 0 12px;color:#f1efff;
-  font:650 clamp(22px,2.04vw,30px)/1.13 "Space Grotesk",sans-serif;
-  letter-spacing:-.045em;
-}
-#technology .busted-generic-comparison p{
-  max-width:360px;margin:0 0 26px;flex:1;
-  color:#a9b7d8;font:400 13px/1.75 "Space Grotesk",sans-serif;
-}
-#technology .busted-generic-discovery p{color:#c1cbed}
-#technology .busted-generic-code{
-  width:100%;
-  padding:13px 0 0;
-  color:#9aaddb;
-  border-top:1px solid rgba(141,154,227,.23);
-  font:600 8px/1.65 "IBM Plex Mono",monospace;
-  letter-spacing:.05em;
-  overflow-wrap:anywhere;
-}
-#technology .busted-generic-discovery .busted-generic-code{color:#c5c2ff}
-#technology .busted-generic-divider{
-  display:flex;align-items:center;justify-content:center;
-  font:400 20px/1 "Space Grotesk",sans-serif;
-  color:#b4b9e7;
-  background:linear-gradient(180deg,rgba(15,24,58,.04),rgba(25,26,70,.38),rgba(15,24,58,.04));
-}
-#technology .busted-generic-caption-note{
-  border-top:1px solid rgba(155,165,241,.17);
-  padding:17px 22px;margin:0;
-  color:#a7b9df;font:400 12px/1.65 "Space Grotesk",sans-serif;
-}
-#technology .busted-control-outcomes{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
-  border:1px solid rgba(156,164,245,.25);
-  background:linear-gradient(113deg,rgba(22,28,76,.38),rgba(20,29,69,.38));
-  margin-top:18px;
-}
-#technology .busted-control-outcomes>div{
-  padding:24px clamp(13px,1.7vw,23px) 25px;min-width:0;
-}
-#technology .busted-control-outcomes>div+div{border-left:1px solid rgba(155,160,237,.16)}
-#technology .busted-control-outcomes span{
-  color:#a8b4ea;font:600 8px/1.4 "IBM Plex Mono",monospace;
-  letter-spacing:.08em;
-}
-#technology .busted-control-outcomes strong{
-  display:block;margin:12px 0 9px;
-  color:#f0f0ff;font:650 clamp(17px,1.8vw,22px)/1.14 "Space Grotesk",sans-serif;
-  letter-spacing:-.03em;
-}
-#technology .busted-control-outcomes p{
-  margin:0;color:#a9bbdf;font:400 12px/1.7 "Space Grotesk",sans-serif;
-}
-#technology .busted-output-contract{margin-top:18px}
-@media(max-width:720px){
-  #technology .busted-generic-caption{padding:15px;flex-direction:column;align-items:start;gap:5px}
-  #technology .busted-generic-comparison{grid-template-columns:1fr}
-  #technology .busted-generic-template,
-  #technology .busted-generic-discovery{padding:22px 18px}
-  #technology .busted-generic-template{opacity:.8}
-  #technology .busted-generic-divider{height:36px}
-  #technology .busted-generic-discovery{border:0;border-top:1px solid rgba(171,168,250,.18)}
-  #technology .busted-generic-comparison h3{font-size:24px}
-  #technology .busted-generic-comparison p{margin-bottom:16px}
-  #technology .busted-generic-caption-note{padding:14px 17px}
-  #technology .busted-control-outcomes{grid-template-columns:1fr}
-  #technology .busted-control-outcomes>div{padding:20px 17px}
-  #technology .busted-control-outcomes>div+div{
-    border-left:0;border-top:1px solid rgba(155,160,237,.16)
+.water-glimmer{position:absolute;z-index:-2;pointer-events:none;left:0;right:0;top:54%;bottom:0;overflow:hidden;opacity:.34;mask-image:linear-gradient(transparent 0%,#000 24%,#000 77%,transparent 100%);background:radial-gradient(ellipse 37% 2.6% at 47% 35%,rgba(169,168,151,.18),transparent 75%),radial-gradient(ellipse 28% 2% at 57% 66%,rgba(178,177,161,.17),transparent 75%);background-size:100% 110%;animation:water-drift 10.909090909s ease-in-out infinite alternate;}@keyframes water-drift{0%{transform:translate(-1.89%, -1.05%);background-position:0 0}100%{transform:translate(2.52%, 3.15%);background-position:0 14.7%}}
+.top{position:relative}.workspace-title{position:absolute;left:50%;transform:translateX(-50%);font:400 10px/1.2 var(--mono);letter-spacing:.19em;color:#b1b0a5;white-space:nowrap}.source-note{font:400 10px/1.4 var(--mono);letter-spacing:.1em;color:#9d9d94;margin-top:-13px}.choose{font-family:"EB Garamond",Georgia,"Times New Roman",serif}.source-note[hidden]{display:none!important}
+@media(max-width:400px){.workspace-title{font-size:9px;letter-spacing:.13em}.source-note{font-size:9px}}
+</style></head><body><main class="world" id="world">
+<canvas class="water" id="water" aria-hidden="true"></canvas><div class="water-glimmer" aria-hidden="true"></div><div class="atmosphere" aria-hidden="true"></div>
+<svg class="survey" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fadeV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="white" stop-opacity="0"/><stop offset=".25" stop-color="white" stop-opacity=".45"/><stop offset=".42" stop-color="white" stop-opacity=".58"/><stop offset=".52" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient><mask id="vMask"><rect width="1440" height="900" fill="url(#fadeV)"/></mask></defs><g mask="url(#vMask)"><path class="upright" opacity=".28" d="M157 88V470 M1283 88V470"/><path class="upright" opacity=".38" d="M388 146V470 M1052 146V470"/><path class="upright" opacity=".25" d="M550 224V470 M890 224V470"/></g></svg>
+<header class="top"><a class="mark" href="./index.html" aria-label="BUSTED — return to notebook">BUSTED<i>.</i></a><span class="workspace-title">COMPILER</span><a class="back" href="./index.html" aria-label="Return to notebook" title="Return to notebook"><svg viewBox="0 0 20 14" fill="none" aria-hidden="true"><path d="M19 7H1m0 0 6-6M1 7l6 6" stroke="currentColor"/></svg></a></header>
+<section class="stage" aria-label="Compiler workspace"><div class="intake" id="intake"><div class="filewrap"><button class="source-field" id="sourceField" type="button" aria-label="Choose an image or drop it here"><svg class="add" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M7 16h18m-6-6 6 6-6 6"/></svg><img class="preview" id="preview" alt="Selected source image"></button><button class="remove" id="remove" type="button" aria-label="Remove image" hidden>×</button></div><button class="choose" id="choose" type="button">Introduce an image.</button><span class="source-note" id="sourceNote">PNG · JPG · WEBP</span><p class="error" id="error" role="alert"></p><input class="visually-hidden" type="file" id="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Image file"></div>
+<div class="process" id="process" aria-live="polite" aria-atomic="true"><div class="event-previous" id="previous"></div><div class="event-current" id="current"></div></div><canvas class="puppet" id="puppet" aria-label="Compiled puppet — native idle presentation" hidden></canvas></section>
+<footer class="foot"><div id="offline" class="offline" role="status" hidden>Compiler offline.</div><button id="compile" class="compile-button" type="button" hidden disabled>Begin compilation <svg viewBox="0 0 20 12" fill="none" aria-hidden="true"><path d="M1 6h17m-5-5 5 5-5 5" stroke="currentColor"/></svg></button></footer></main>
+<script src="./runtime-config.js"></script>
+<script>
+(() => {
+  'use strict';
+  const canvas=document.querySelector('#water'), root=document.querySelector('#world');
+  const gl=canvas.getContext('webgl',{alpha:false,antialias:false,powerPreference:'low-power'});
+  function fallback(){
+    // The same scene, drawn on a perspective plane without a GPU.
+    // Stable world-space wave samples prevent shimmer when frames advance.
+    const surface=document.createElement('canvas');surface.className='water';surface.setAttribute('aria-hidden','true');canvas.replaceWith(surface);
+    const ctx=surface.getContext('2d',{alpha:true});if(!ctx){root.dataset.surface='css';return;}
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)');let w=0,h=0,frame=0,last=0,phase=0;
+    const rand=n=>{const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v);};
+    function paint(){
+      ctx.clearRect(0,0,w,h);const horizon=h*.535,depth=h-horizon;
+      const reflection=ctx.createLinearGradient(0,horizon,0,h);reflection.addColorStop(0,'rgba(126,126,113,.055)');reflection.addColorStop(.19,'rgba(117,117,107,.055)');reflection.addColorStop(1,'rgba(0,0,0,.16)');ctx.fillStyle=reflection;ctx.fillRect(0,horizon,w,depth);
+      ctx.save();ctx.beginPath();ctx.rect(0,horizon,w,depth);ctx.clip();
+      for(let i=0;i<260;i++){
+        const z=.008+rand(i+1)*.992, y=horizon+depth*z*z+Math.sin(phase*.83+i*.71)*depth*.0462*z;const width=(.015+.23*z)*w*(.22+.78*rand(i+92));
+        const cx=w*(.5+(rand(i+252)-.5)*(1.8+.3*z));const center=Math.exp(-Math.pow((cx-w*.5)/(w*.27),2));
+        const alpha=(.021+.18*center)*(.35+.65*rand(i+571))*(.67+.33*Math.sin(phase*.67+i*2.13));
+        const shift=Math.sin(phase*.58+i*5.1)*w*.0441*z, bend=(.3675+z*9.45)*Math.sin(i*3.7+phase*.67),x=cx-width/2+shift;
+        const grad=ctx.createLinearGradient(x,y,x+width,y);grad.addColorStop(0,'rgba(153,152,138,0)');grad.addColorStop(.24,`rgba(153,152,138,${alpha*.75})`);grad.addColorStop(.58,`rgba(176,175,162,${alpha})`);grad.addColorStop(1,'rgba(153,152,138,0)');
+        ctx.strokeStyle=grad;ctx.lineWidth=.35+z*1.55;ctx.beginPath();ctx.moveTo(x,y);ctx.bezierCurveTo(x+width*.3,y+bend,x+width*.63,y-bend*.65,x+width,y+bend*.25);ctx.stroke();
+        if(z>.27){ctx.strokeStyle=`rgba(0,0,0,${alpha*.75})`;ctx.lineWidth=1+z*1.5;ctx.beginPath();ctx.moveTo(x+width*.15,y+1.4*z);ctx.lineTo(x+width*.82,y+1.4*z);ctx.stroke();}
+      }
+      ctx.restore();
+    }
+    function resize(){const b=root.getBoundingClientRect();w=Math.max(1,Math.round(b.width));h=Math.max(1,Math.round(b.height));surface.width=w;surface.height=h;paint();}
+    function loop(now){frame=0;if(document.hidden||reduced.matches)return;if(now-last>33){phase+=Math.min(.1,(now-last)/1000)*1.012;last=now;paint();}frame=requestAnimationFrame(loop);}
+    function sync(){if(frame)cancelAnimationFrame(frame);frame=0;last=performance.now();if(!document.hidden&&!reduced.matches)frame=requestAnimationFrame(loop);else paint();}
+    new ResizeObserver(resize).observe(root);document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync);resize();sync();root.dataset.surface='canvas2d';
   }
-  #technology .busted-control-outcomes strong{font-size:22px;margin-top:9px}
-}
+  if(!gl){fallback();return;}
+  const vertex=`attribute vec2 position;void main(){gl_Position=vec4(position,0.,1.);}`;
+  const fragment=`precision highp float;
+  uniform vec2 resolution;uniform float time;
+  float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
+  vec3 sky(vec3 d){
+    float horizon=exp(-abs(d.y)*14.0);float breadth=exp(-pow(d.x*1.38,2.));
+    vec3 c=mix(vec3(.032,.035,.034),vec3(.122,.126,.119),horizon*.9);
+    c+=vec3(.094,.092,.079)*horizon*breadth;
+    float light=exp(-pow(d.x*3.3,2.)-pow((d.y-.10)*5.5,2.));
+    c+=vec3(.085,.083,.074)*light;
+    return c;
+  }
+  vec2 slope(vec2 p,float t){
+    vec2 g=vec2(0.);float a=0.,z=0.;
+    for(int i=0;i<6;i++){
+      float fi=float(i);float f=1.05*pow(1.77,fi);float ang=fi*2.31+0.23;
+      vec2 d=vec2(cos(ang),sin(ang));float amp=.0567*pow(.76,fi);
+      float phase=dot(p,d)*f+t*(.48+.20*fi)+noise(p*.13+fi)*2.2;
+      g+=d*cos(phase)*amp;
+    }return g;
+  }
+  void main(){
+    vec2 uv=gl_FragCoord.xy/resolution;vec2 q=(uv-vec2(.5,.466))*vec2(resolution.x/resolution.y,1.);
+    vec3 ray=normalize(vec3(q.x*1.22,q.y*.99,1.));vec3 col=sky(ray);
+    if(ray.y<0.){
+      float distance=1.08/max(-ray.y,.004);vec2 p=ray.xz*distance;
+      float lod=1.-smoothstep(12.,74.,distance);vec2 g=slope(p,time)*(.45+.55*lod);
+      vec3 normal=normalize(vec3(-g.x,1.,-g.y));vec3 reflection=reflect(ray,normal);
+      vec3 reflected=sky(reflection);float fresnel=.05+.95*pow(1.-max(dot(-ray,normal),0.),4.4);
+      col=mix(vec3(.015,.017,.016),reflected,fresnel*.83);
+      float haze=exp(-distance*.046);float striation=noise(vec2(p.x*.6,p.y*5.0)+vec2(time*.065,time*.21));
+      float glint=pow(max(0.,1.-abs(reflection.x)*4.7),5.)*exp(-abs(reflection.y-.11)*12.);
+      col+=vec3(.108,.106,.093)*glint*fresnel*(.2+.8*striation);
+      col+=vec3(.020,.021,.019)*(striation-.5)*haze*lod;
+      col=mix(col,sky(vec3(ray.x,0.,ray.z))*.82,smoothstep(24.,180.,distance));
+    }
+    float vignette=1.-.39*smoothstep(.25,.83,length((uv-.5)*vec2(1.1,.86)));
+    col*=vignette;col+=(hash(gl_FragCoord.xy)-.5)*.009;
+    gl_FragColor=vec4(max(col,0.),1.);
+  }`;
+  function shader(type,source){const sh=gl.createShader(type);gl.shaderSource(sh,source);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}
+  try{
+    const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
+    const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);const a=gl.getAttribLocation(prog,'position');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+    const r=gl.getUniformLocation(prog,'resolution'),t=gl.getUniformLocation(prog,'time');const motion=matchMedia('(prefers-reduced-motion: reduce)');let animation=0,last=0,clock=0;
+    function draw(){gl.uniform2f(r,canvas.width,canvas.height);gl.uniform1f(t,clock);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
+    function resize(){const b=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.25,.95*1440/Math.max(1,b.width));canvas.width=Math.max(1,Math.round(b.width*d));canvas.height=Math.max(1,Math.round(b.height*d));gl.viewport(0,0,canvas.width,canvas.height);draw();}
+    function loop(now){animation=0;if(document.hidden||motion.matches)return;if(now-last>41){clock+=Math.min(.09,(now-last)/1000)*1.034;last=now;draw();}animation=requestAnimationFrame(loop);}
+    function sync(){if(animation)cancelAnimationFrame(animation);animation=0;last=performance.now();if(!document.hidden&&!motion.matches)animation=requestAnimationFrame(loop);else draw();}
+    new ResizeObserver(resize).observe(root);motion.addEventListener('change',sync);document.addEventListener('visibilitychange',sync);canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();if(animation)cancelAnimationFrame(animation);fallback();});resize();sync();
+    root.dataset.surface='webgl';
+  }catch(e){console.warn('Water shader unavailable:',e);fallback();}
+})();
 
-</style>
-</head>
-<body>
-  <main class="awaken-shell">
-    <header class="masthead" aria-label="BUSTED navigation">
-      <nav class="mast-links" aria-label="Primary navigation">
-        <a class="brand-home" href="./index.html" aria-current="page"><img class="busted-logomark" src="./static/brand/busted-mark.svg" width="40" height="40" alt=""><span class="brand-name">BUSTED</span></a>
-        <a class="studio-link" href="./studio.html">STUDIO <span aria-hidden="true">↗</span></a>
-      </nav>
-      <div id="mastStatus" class="mast-status"><i></i><span>INTAKE READY</span></div>
-    </header>
-
-    <section id="introduction" class="landing-screen" aria-label="BUSTED introduction">
-      <div class="scene-fog" aria-hidden="true"></div>
-      <div class="scene-vignette" aria-hidden="true"></div>
-      <section class="stage-wrap" aria-label="BUSTED introduction">
-        <div class="hero">
-        <div class="hero-intro">
-          <p class="hero-eyebrow"><span class="eyebrow-marker" aria-hidden="true"></span> SOURCE ART / REAL CONTROL</p>
-          <h1>BRING YOUR<br>CHARACTER<br><span class="hero-title-accent">TO LIFE<span class="hero-title-period">.</span></span></h1>
-          <p class="hero-copy">Your art should do more than sit still.</p>
-          <p class="hero-description">We're building a compiler that discovers how your character is put together — geometry, mechanics and appearance — and turns it into a puppet you can direct.</p>
-          <div class="hero-meta"><span>ARTWORK → PUPPET</span><span>POSE · ANIMATE · EDIT</span></div>
-        </div>
-        <div id="structuralField" class="structural-field" aria-hidden="true">
-          <div class="field-reference field-reference-top"><span>REF / 01</span><span>MORPHOLOGICAL FIELD</span></div>
-          <canvas id="structuralCanvas" width="720" height="780"></canvas>
-          <div class="field-pulse" aria-hidden="true"></div>
-          <div class="field-reference field-reference-bottom"><span>PROCEDURAL TOPOLOGY STUDY</span><span>NOT COMPILED OUTPUT</span></div>
-          <div class="field-ordinate"><span>TOPOLOGY</span><span>ARTICULATION</span><span>DEFORMATION</span></div>
-        </div>
-        </div>
-      </section>
-      <a class="descend-link" href="#artworkGuide" aria-label="Explore how to prepare your character artwork">
-        <span class="descend-icon" aria-hidden="true">↓</span>
-        <span>EXPLORE THE PROCESS <small>START WITH YOUR ARTWORK</small></span>
-      </a>
-      <div class="landing-foot" aria-hidden="true"><span>GEOMETRY</span><span>MECHANICS</span><span>PRESENTATION</span></div>
-    </section>
-
-    <section id="artworkGuide" class="busted-guide" aria-labelledby="guideHeading">
-      <div class="busted-guide-inner">
-        <div class="busted-guide-heading">
-          <div>
-            <p class="busted-section-index"><span>02</span> / PREPARE YOUR ART</p>
-            <h2 id="guideHeading">GIVE IT<br><em>SOMETHING REAL.</em></h2>
-          </div>
-          <div class="busted-guide-intro">
-            <p>Start with the character you already designed. Good reference art helps our models understand its parts, proportions and structure — without asking you to redraw it.</p>
-            <span class="busted-subtle-cap">NO PROMPTS TO LEARN. YOUR ARTWORK IS THE INPUT.</span>
-          </div>
-        </div>
-
-        <div class="busted-guide-cards" aria-label="Preparing character images for compilation">
-          <article class="busted-guide-card">
-            <div class="busted-guide-card-top"><span>INPUT / 01</span><strong>REQUIRED</strong></div>
-            <div class="busted-guide-illustration" aria-hidden="true">
-              <div class="busted-guide-image-outline">
-                <svg viewBox="0 0 120 116" fill="none">
-                  <path d="M41 96V80L30 65V42L46 35L48 27C41 11 50 8 59 8S78 11 70 27L73 35L89 42V65L77 80V96M30 44L20 67L23 85M89 44L99 67L96 85M48 77L46 107M72 77L74 107" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M51 35L59 44L69 35M47 75L74 75M59 44V75" stroke="currentColor" stroke-width="1.1" opacity=".48"/>
-                </svg>
-              </div>
-              <span class="busted-guide-visual-tag">FRONT / FULL CHARACTER</span>
-            </div>
-            <h3>Start with the front.</h3>
-            <p>Show the entire character in one image. Keep its important parts, joints and distinctive shapes visible wherever possible.</p>
-            <div class="busted-guide-format">PNG <i></i> JPG <i></i> WEBP</div>
-          </article>
-          <article class="busted-guide-card">
-            <div class="busted-guide-card-top"><span>INPUT / 02</span><strong class="busted-guide-optional">OPTIONAL</strong></div>
-            <div class="busted-guide-illustration" aria-hidden="true">
-              <div class="busted-guide-image-outline busted-guide-image-rear">
-                <svg viewBox="0 0 120 116" fill="none">
-                  <path d="M41 96V80L30 65V42L46 35L48 27C41 11 50 8 59 8S78 11 70 27L73 35L89 42V65L77 80V96M30 44L20 67L23 85M89 44L99 67L96 85M48 77L46 107M72 77L74 107" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M47 35Q59 41 72 35M46 49H74M47 75L73 75" stroke="currentColor" stroke-width="1.1" opacity=".54"/>
-                </svg>
-              </div>
-              <span class="busted-guide-visual-tag">BACK / SAME CHARACTER</span>
-            </div>
-            <h3>Add the back.</h3>
-            <p>A matching back view can help clarify hidden shapes and attachments. Keep scale, proportions and pose consistent.</p>
-            <div class="busted-guide-format">SAME DESIGN <i></i> SAME PROPORTIONS</div>
-          </article>
-          <article class="busted-guide-card">
-            <div class="busted-guide-card-top"><span>INPUT / 03</span><strong>GOOD PRACTICE</strong></div>
-            <div class="busted-guide-illustration busted-guide-clean" aria-hidden="true">
-              <svg viewBox="0 0 180 126" fill="none">
-                <path d="M34 39H23V21H45M147 39H158V21H136M34 85H23V103H45M147 85H158V103H136" stroke="currentColor" opacity=".85" stroke-width="1.8"/>
-                <path d="M68 84V72L61 66V51L73 46L77 39C74 29 80 23 90 23S106 29 103 39L108 46L120 51V66L113 72V84M61 53L54 70M120 53L127 70M81 84L77 100M100 84L104 100" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                <circle cx="142" cy="97" r="13" stroke="currentColor" opacity=".75"/>
-                <path d="M135 97L140 102L149 91" stroke="currentColor" stroke-width="1.8"/>
-              </svg>
-              <span class="busted-guide-visual-tag">CLEAN / READABLE / UNCROPPED</span>
-            </div>
-            <h3>Make the shapes readable.</h3>
-            <p>Prefer a clear silhouette and simple background. Heavy overlaps, hidden connections and cropped parts leave more uncertainty.</p>
-            <div class="busted-guide-format">TRANSPARENT BACKGROUND HELPS</div>
-          </article>
-        </div>
-
-        <div class="busted-input-preflight" aria-label="Input preparation checklist">
-          <div class="busted-input-preflight-head">
-            <div>
-              <span>BEFORE YOU UPLOAD</span>
-              <h3>Give the models a clear starting point.</h3>
-            </div>
-            <span class="busted-preflight-aside">ARTWORK CHECK / NOT AN AUTOMATED VALIDATION</span>
-          </div>
-          <div class="busted-input-preflight-pairs">
-            <div class="busted-preflight-good">
-              <span class="busted-preflight-kicker">HELPS THE COMPILER</span>
-              <p><span aria-hidden="true">+</span> Whole character in frame</p>
-              <p><span aria-hidden="true">+</span> Visible, distinguishable body parts</p>
-              <p><span aria-hidden="true">+</span> Matching front and back proportions</p>
-            </div>
-            <div class="busted-preflight-hard">
-              <span class="busted-preflight-kicker">CAN INTRODUCE UNCERTAINTY</span>
-              <p><span aria-hidden="true">−</span> Cropped appendages or accessories</p>
-              <p><span aria-hidden="true">−</span> Important parts hiding behind others</p>
-              <p><span aria-hidden="true">−</span> Conflicting views or extreme perspective</p>
-            </div>
-          </div>
-          <p class="busted-preflight-note">These are recommendations, not strict style rules. Humanoid proportions are not required. Novel morphologies are the research target; uncertain regions may still need review.</p>
-        </div>
-
-        <div class="busted-guide-howto" aria-label="Prepare and compile a puppet">
-          <p class="busted-guide-howto-title">THE SHORT VERSION</p>
-          <div class="busted-guide-howto-steps">
-            <div><span>01</span><strong>Prepare</strong><small>A clear front image</small></div>
-            <div><span>02</span><strong>Upload</strong><small>Add a back view if you have one</small></div>
-            <div><span>03</span><strong>Awaken</strong><small>Follow real compile progress</small></div>
-            <div><span>04</span><strong>Make it move</strong><small>Open the verified puppet in Studio</small></div>
-          </div>
-        </div>
-        <div class="busted-guide-bottom">
-          <p><strong>A useful rule:</strong> If you can clearly see which part is which, the compiler has a better starting point. Difficult artwork may still need review and adjustment.</p>
-          <a href="#technology" class="busted-editorial-link">WHAT DO OUR MODELS BUILD? <span aria-hidden="true">↗</span></a>
-        </div>
-      </div>
-    </section>
-
-    <section id="technology" class="busted-technology" aria-labelledby="technologyHeading">
-      <div class="busted-technology-inner">
-        <div class="busted-technology-title">
-          <p class="busted-section-index"><span>03</span> / OUR MODELS</p>
-          <h2 id="technologyHeading">NOT A TEMPLATE.<br>YOUR CHARACTER.<br><em>REAL CONTROL.</em></h2>
-          <p>We don't begin by assuming your character has two arms and two legs. Our models are being trained to discover the structure of the character in front of them — and compile how that structure moves.</p>
-        </div>
-        <div class="busted-technology-flow" aria-label="How our models approach the puppet compilation pipeline">
-          <div class="busted-technology-flowtop"><span>UNSEEN ARTWORK</span><span>DISCOVER → COMPILE → CONTROL</span></div>
-          <div class="busted-technology-stages">
-            <article>
-              <div class="busted-technology-stagehead"><span>01</span><i></i><span>SEE</span></div>
-              <h3>Discover its parts.</h3>
-              <p>Discover shapes, connections, depth and hidden surfaces without fixing a humanoid anatomy in advance.</p>
-              <div class="busted-tech-micro">MORPHOLOGY · TOPOLOGY</div>
-            </article>
-            <article>
-              <div class="busted-technology-stagehead"><span>02</span><i></i><span>BUILD</span></div>
-              <h3>Solve how it moves.</h3>
-              <p>Build geometry, joints, influence and graphics relationships for the structure actually found.</p>
-              <div class="busted-tech-micro">GEOMETRY · MECHANICS · GRAPHICS</div>
-            </article>
-            <article>
-              <div class="busted-technology-stagehead"><span>03</span><i></i><span>AWAKEN</span></div>
-              <h3>Give it a living state.</h3>
-              <p>Compile a persistent, controllable puppet with its first Idle. Add compatible motions when you need them.</p>
-              <div class="busted-tech-micro">PUPPET · IDLE · MOTION</div>
-            </article>
-          </div>
-          <div class="busted-generic-difference" aria-label="From fixed templates to generic character understanding">
-            <div class="busted-generic-caption">
-              <span>THE RESEARCH DIFFERENCE</span>
-              <span>UNDERSTAND FIRST · COMPILE SECOND</span>
-            </div>
-            <div class="busted-generic-comparison">
-              <div class="busted-generic-template">
-                <span class="busted-generic-kicker">KNOWN STRUCTURE</span>
-                <h3>Fit the template.</h3>
-                <p>Start with expected bones and find where they belong in an image.</p>
-                <div class="busted-generic-code" aria-hidden="true">HEAD / ARM / ARM / LEG / LEG</div>
-              </div>
-              <div class="busted-generic-divider" aria-hidden="true">≠</div>
-              <div class="busted-generic-discovery">
-                <span class="busted-generic-kicker">OPEN MORPHOLOGY</span>
-                <h3>Discover the character.</h3>
-                <p>Infer the parts, topology, movement relationships and appearance that this character actually has.</p>
-                <div class="busted-generic-code" aria-hidden="true">PARTS → JOINTS → INFLUENCE → CONTROL</div>
-              </div>
-            </div>
-            <p class="busted-generic-caption-note">A knight, a bird, a spider, a serpent: the representation should adapt to the subject, not the other way around.</p>
-          </div>
-          <div class="busted-control-outcomes" aria-label="What structural character understanding enables">
-            <div><span>01 / INTERACT</span><strong>Drag a target.</strong><p>Move a sword tip; let the connected body respond.</p></div>
-            <div><span>02 / TURN</span><strong>Keep the pose.</strong><p>Change direction while mechanics and visual identity stay related.</p></div>
-            <div><span>03 / ACT</span><strong>Choose a motion.</strong><p>Apply an appropriate library preset to the same puppet.</p></div>
-          </div>
-          <div class="busted-model-capabilities" aria-label="Research and compiler capabilities">
-            <div class="busted-model-capabilities-head">
-              <span>UNDER THE HOOD / OUR MODELS</span>
-              <span>ONE CHARACTER · ONE COHERENT SYSTEM</span>
-            </div>
-            <div class="busted-model-capabilities-grid">
-              <div><span>01 / MORPHOLOGY</span><strong>Find the structure</strong><small>Discover parts and relationships, not predefined limb labels.</small></div>
-              <div><span>02 / GRAPHICS</span><strong>Preserve the art</strong><small>Keep depth, visibility and appearance consistent as it moves.</small></div>
-              <div><span>03 / MECHANICS</span><strong>Move as one</strong><small>Know which joints, surfaces and contacts should respond together.</small></div>
-              <div><span>04 / MOTION</span><strong>Adapt the movement</strong><small>Apply compatible presets to the puppet’s own morphology.</small></div>
-            </div>
-          </div>
-          <div class="busted-compile-vs-studio" aria-label="What Compile builds and what Studio lets you do">
-            <div class="busted-compile-role">
-              <span>01 / COMPILE</span>
-              <h3>The character is the result.</h3>
-              <p>Our models and compiler take responsibility for morphology, geometry, rig, influence, layers and the first Idle — before Studio opens.</p>
-              <small>THE HEAVY LIFT HAPPENS HERE</small>
-            </div>
-            <div class="busted-studio-role">
-              <span>02 / STUDIO</span>
-              <h3>Then make it your own.</h3>
-              <p>Grab controls, fine-tune the result, attach motion presets or author a special action. The core puppet should already be there.</p>
-              <small>CREATIVE CONTROL, NOT MANDATORY SETUP</small>
-            </div>
-          </div>
-          <div class="busted-technology-principle">
-            <span class="busted-principle-mark" aria-hidden="true">⌁</span>
-            <p><strong>A generic system shouldn't need a new rig template for every creature.</strong> We are building 3D-aware mechanics beneath the original 2D appearance so unfamiliar characters can become controllable puppets.</p>
-          </div>
-          <div class="busted-technology-foot">
-            <span>STRUCTURE · SOURCE FIDELITY · CONTROL</span>
-            <a href="#awakenChamber" class="busted-editorial-link">PREPARE A CHARACTER <span aria-hidden="true">↗</span></a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="awakenChamber" class="awaken-chamber" aria-label="Character intake and compilation">
-      <div id="matrixTypewriter" class="matrix-typewriter" aria-hidden="true"></div>
-      <div class="chamber-inner">
-        <div class="chamber-header">
-          <p class="chamber-eyebrow"><span class="chamber-index">04</span> / CHARACTER COMPILER</p>
-          <h2>START <span class="chamber-dot">HERE.</span></h2>
-          <p id="compileStatusMessage">Upload your artwork. Build a character you can actually control.</p>
-        </div>
-        <div class="chamber-workspace">
-          <div class="chamber-intake">
-            <div class="chamber-docking-label"><span>SOURCE / 01</span><span>FRONT · BACK OPTIONAL</span></div>
-        <div class="input-orbit">
-          <div class="orbit-ring orbit-ring-a" aria-hidden="true"></div>
-          <div class="orbit-ring orbit-ring-b" aria-hidden="true"></div>
-          <div class="pedestal-glow" aria-hidden="true"></div>
-
-          <label id="dropzone" class="dropzone" for="sourceInput">
-            <input id="sourceInput" type="file" accept="image/png,image/webp,image/jpeg" multiple>
-            <div class="drop-empty">
-              <span class="drop-symbol" aria-hidden="true">＋</span>
-              <strong>DROP CHARACTER</strong>
-              <span class="drop-subtitle">PNG, JPG or WEBP · FRONT / BACK</span>
-            </div>
-            <div class="drop-preview"><img id="sourcePreview" alt="Selected source character"></div>
-            <span id="viewCount" class="view-count">0 VIEWS</span>
-          </label>
-
-          <div id="inputSlotLedger" class="input-slot-ledger" aria-live="polite" aria-label="Source view assignments">
-            <div class="input-slot required" data-input-slot="front">
-              <span>FRONT</span>
-              <strong id="frontSlotFile">REQUIRED</strong>
-            </div>
-            <button id="swapInputViews" class="swap-input-views" type="button" hidden>SWAP FRONT / BACK</button>
-            <div class="input-slot" data-input-slot="back">
-              <span>BACK</span>
-              <strong id="backSlotFile">OPTIONAL</strong>
-            </div>
-          </div>
-        </div>
-
-
-          </div>
-          <div class="chamber-console">
-            <div class="compile-action">
-              <button id="awaken" class="awaken-button" type="button" disabled aria-label="Awaken your character"><span class="awaken-label">AWAKEN</span></button>
-              <p id="compileAvailability" class="compile-availability" role="status">UI PREVIEW · COMPILER OFFLINE</p>
-            </div>
-            <div class="compile-monitor-heading"><span>LIVE COMPILER ACTIVITY</span><span id="compileLiveStage" aria-live="polite">AWAITING SOURCE</span></div>
-        <aside class="telemetry" id="compileMonitor" aria-label="Compiler telemetry">
-          <div id="compileProgressConsole" class="compile-progress-console" data-verified="false" data-running="false" aria-label="Verified compiler stage progress">
-            <div class="progress-head"><span>COMPILER / STAGES SEALED</span><strong id="compileProgressPercent">—%</strong></div>
-            <div id="compileProgressBlocks" class="progress-blocks" aria-hidden="true"></div>
-            <div class="progress-foot"><span id="compileProgressContext">AWAITING VERIFIED EVENTS</span><span id="compileProgressSource">STAGES 0/9</span></div>
-          </div>
-          <div class="pipeline" aria-hidden="true">
-            <div class="pipe-step"><span class="n">01</span><span>Input</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">02</span><span>Shape</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">03</span><span>Mesh</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">04</span><span>Rig</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">05</span><span>Skin</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">06</span><span>Mechanics</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">07</span><span>Graphics</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">08</span><span>Motion</span><i class="state"></i></div>
-            <div class="pipe-step"><span class="n">09</span><span>Proof</span><i class="state"></i></div>
-          </div>
-          <div id="compilerLog" class="compiler-log" aria-live="polite"></div>
-        </aside>
-          </div>
-        </div>
-        <div id="matrixMobileCodeReserve" class="matrix-mobile-code-reserve" aria-hidden="true"></div>
-        <div class="chamber-foot"><span>SOURCE OWNERSHIP RETAINED</span><span>EDITABLE STRUCTURE IS THE PRODUCT</span></div>
-      </div>
-    </section>
-
-    <section id="result" class="result" aria-live="polite">
-      <div class="result-stage">
-        <div class="result-art"><img id="resultPreview" alt="Compiled character preview"></div>
-        <div class="result-stream">
-          <small>PRODUCT PROOF · PASS</small>
-          <h2>QUALIFIED</h2>
-          <a class="open-workspace" href="./studio.html">OPEN STUDIO</a>
-        </div>
-      </div>
-    </section>
-
-    <div class="dev-mode">MODE · <strong id="modeLabel">CHECKING GATEWAY</strong></div>
-  </main>
-  <script src="./static/js/busted_spatial_typing_v4.js?v=4.1.0" defer></script>
-  <script src="./static/js/busted_geometry_core_v3.js?v=3.1.0" defer></script>
-  <script src="./static/js/busted_spatial_rain_v1.js?v=1.3.0" defer></script>
-  <script src="./static/js/busted_stage_rain_v2.js?v=2.3.0" defer></script>
-  <script type="module" src="./static/js/awaken_input_slots.js"></script>
-  <script src="./runtime-config.js"></script>
-  <script type="module" src="./static/js/awaken.js?v=7.4.0"></script>
-</body>
-</html>
+(() => {
+  'use strict';
+  const $=s=>document.querySelector(s),root=$('#world'),file=$('#file'),preview=$('#preview'),error=$('#error'),button=$('#compile'),offline=$('#offline'),puppet=$('#puppet');
+  let selected=null,url=null,version=0,depth=0,adapter=null,session=null,lastSequence=-1,proof=false,active=false,epoch=0;
+  const stages={IRIS:'IRIS is beginning to see.',SHAPE:'Resolving the observed form.',TESSA:'Connecting triangles.',MESH:'Connecting triangles.',AXIS:'Building articulation.',RIG:'Building articulation.',MIRA:'Binding the surface.',SKIN:'Binding the surface.',MECHANICS:'Validating movement.',GRAPHICS:'Resolving appearance.',MOTION:'Preparing movement.',PROOF:'Checking the puppet.'};
+  const select=()=>{if(!active)file.click()};$('#choose').addEventListener('click',select);$('#sourceField').addEventListener('click',select);
+  function sync(){const ready=!!adapter&&adapter.available===true;button.hidden=!selected||!ready;button.disabled=!selected||!ready||active;offline.hidden=!selected||ready;$('#remove').hidden=!selected;$('#choose').hidden=!!selected;$('#sourceNote').hidden=!!selected;}
+  function reset(){if(active)return;++version;if(url)URL.revokeObjectURL(url);url=null;selected=null;preview.removeAttribute('src');file.value='';root.classList.remove('has-source');error.textContent='';sync();}
+  async function load(f){if(active||!f)return;error.textContent='';if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>30*1024*1024){error.textContent='Choose a PNG, JPEG or WEBP under 30 MB.';file.value='';return;}const v=++version,next=URL.createObjectURL(f),probe=new Image();probe.src=next;try{await probe.decode();if(v!==version){URL.revokeObjectURL(next);return;}if(url)URL.revokeObjectURL(url);url=next;selected=f;preview.src=url;root.classList.add('has-source');sync();}catch{URL.revokeObjectURL(next);if(v===version)error.textContent='This image could not be decoded.';}finally{file.value='';}}
+  file.addEventListener('change',()=>load(file.files[0]));$('#remove').addEventListener('click',reset);
+  root.addEventListener('dragenter',e=>{if(!active&&Array.from(e.dataTransfer.types).includes('Files')){e.preventDefault();depth++;root.classList.add('dragging');}});root.addEventListener('dragover',e=>{if(!active&&Array.from(e.dataTransfer.types).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';}});root.addEventListener('dragleave',e=>{e.preventDefault();depth=Math.max(0,depth-1);if(!depth)root.classList.remove('dragging');});root.addEventListener('drop',e=>{e.preventDefault();depth=0;root.classList.remove('dragging');load(e.dataTransfer.files[0]);});
+  function line(text){const current=$('#current');if(current.textContent===text)return;$('#previous').textContent=current.textContent;const next=current.cloneNode(false);next.textContent=text;current.replaceWith(next);}
+  function fail(message){++epoch;active=false;session=null;proof=false;root.classList.remove('compiling','alive');$('#intake').inert=false;puppet.hidden=true;$('#current').textContent='';$('#previous').textContent='';error.textContent=message||'Compilation could not complete.';sync();}
+  // Presentation port only: the production adapter must translate authenticated,
+  // real compiler events and native RGBA idle frames. No timers simulate stages.
+  // Event sequences are session-scoped and monotonic; proof is necessary before reveal.
+  function onEvent(event){if(!active||!event||event.session!==session||!Number.isSafeInteger(event.sequence)||event.sequence<=lastSequence)return false;lastSequence=event.sequence;
+    if(event.kind==='failed'){fail('Compilation could not complete.');return true;}
+    if(event.kind==='proof_passed'){proof=true;return true;}
+    if(event.kind==='stage_started'){const label=stages[String(event.stage||'').toUpperCase()];if(label)line(label);return true;}
+    return false;
+  }
+  function onIdleFrame(frame){if(!active||!proof||!frame||frame.session!==session||frame.intent!=='idle'||!(frame.bitmap instanceof ImageBitmap)||!frame.bitmap.width||!frame.bitmap.height)return false;const b=frame.bitmap;if(puppet.width!==b.width||puppet.height!==b.height){puppet.width=b.width;puppet.height=b.height;}const ctx=puppet.getContext('2d');ctx.clearRect(0,0,puppet.width,puppet.height);ctx.drawImage(b,0,0);puppet.hidden=false;root.classList.add('alive');root.classList.remove('compiling');if(url){URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');}return true;}
+  button.addEventListener('click',async()=>{if(active||!selected||!adapter||!adapter.available)return;active=true;const run=++epoch;session=null;lastSequence=-1;proof=false;$('#current').textContent='';$('#previous').textContent='';error.textContent='';root.classList.add('compiling');$('#intake').inert=true;sync();try{const id=await adapter.start(selected);if(run!==epoch)return;if(typeof id!=='string'||!id.trim())throw Error('Missing session ID');session=id;await adapter.observe(id,{event:e=>run===epoch&&onEvent(e),idleFrame:f=>run===epoch&&onIdleFrame(f)});if(run===epoch&&!root.classList.contains('alive'))throw Error('Idle presentation not received');}catch(e){if(run===epoch)fail('Compilation or idle presentation unavailable.');}});
+  // Bind only from the future main-owned product gateway module. A page load,
+  // file selection or an animation never grants compiler availability.
+  Object.defineProperty(window,'BustedCompilerPresentation',{value:Object.freeze({bind(gateway){if(active)throw Error('Compile already active');if(!gateway||typeof gateway.start!=='function'||typeof gateway.observe!=='function')throw TypeError('Invalid compiler adapter');adapter=gateway;sync();}}),writable:false});
+  window.addEventListener('pagehide',()=>{++epoch;if(url)URL.revokeObjectURL(url);});sync();
+})();
+</script></body></html>

@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr774-native-capacity-20261209",
-  "pr_number": 774,
-  "purpose": "Exact-head regression of selected native-only V8 capacity, archived config compatibility, real native encoder and live IRIS/FLOW gradient paths; no admission.",
+  "request_id": "rss-vnext-pr777-v103-exact-head-20261214",
+  "pr_number": 777,
+  "purpose": "Single reviewed V65-V103 integration batch after incorporating current main; exact-head hosted CPU full court. Native graph, supervision candidates and affine runtime remain scientifically unadmitted; no deployment or production release.",
   "admission_granted": false
 }

@@ -18,9 +18,9 @@ from tools.truth_foundry.native_trs_record_v1 import (read_native_trs_record_v1,
     prepare_native_trs_geometry_payload_v1)
 
 
-@pytest.mark.parametrize('geometry_only,appearance_mode',[(False,None),(True,None),
-    (True,'BASE'),(True,'DIFFUSE')])
-def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,appearance_mode):
+@pytest.mark.parametrize('geometry_only,appearance_mode,graph_structure',[(False,None,False),(True,None,False),
+    (True,'BASE',False),(True,'DIFFUSE',False),(True,'BASE',True)])
+def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,appearance_mode,graph_structure):
     torch.manual_seed(47)
     old,_,seq,_=_case()
     slr_cfg={}
@@ -29,10 +29,15 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
         slr_cfg=dict(semantic_role_names=SLR_ROLES_V8,
             semantic_role_schema_id="BUSTED.BroadHumanoidSLR.FourHairAccessoryRoles.v8",
             material_slr_policy="E2_DIRECT_SUPERVISION")
-    net=model(replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
+    config=replace(old.cfg,tessa_surface_requirement="OPTIONAL_RESEARCH",
         material_domain_policy="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
         material_record_cell_spacing=.5,material_record_max_vertices=4,
-        material_record_code_width=24,material_native_local_trs_readout=True,**slr_cfg))
+        material_record_code_width=24,material_native_local_trs_readout=True,**slr_cfg)
+    if graph_structure:
+        from models.rss_vnext.busted_humanoid_taxonomy_v2 import make_broad_humanoid_config_v2
+        config=replace(make_broad_humanoid_config_v2(config),
+            material_native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1")
+    net=model(config)
     p,doc,x,kw=fixture(tmp_path)
     if appearance_mode=='DIFFUSE':
         import json
@@ -211,7 +216,13 @@ def test_actual_native_trs_core_objective_and_backward(tmp_path,geometry_only,ap
         r=native_material_trs_diagnostic_objective_v1(net,**kwargs)
     finally:
         hook.remove()
-    assert net.axis.config.dropout==0. and len(calls)==1
+    assert net.axis.config.dropout==0. and len(calls)==(0 if graph_structure else 1)
+    if graph_structure:
+        assert r["native_graph_readout_policy"]=="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1"
+        assert r["native_graph_structure_receipt"]["review_present"] is False
+        assert r["native_graph_fit_group_ids"].shape==(len(rec.parents),)
+        assert "native_graph_morphology" not in r["weighted_axis_parts"]
+        assert not r["native_graph_structure_receipt"]["training_admission"]
     assert r["authored_state_ids"]==("fit",) and not r["teacher_admission"]
     assert {"position","axis","skin","quantization","bind_shear","reference_cycle",
         "reference_local_logscale","authored_pose"}<=set(r["terms"])

@@ -76,7 +76,8 @@ def test_reciprocal_compact_all_input_and_parameter_gradients():
         assert (u is None)==(v is None)
         if u is not None:torch.testing.assert_close(u,v,atol=1e-10,rtol=1e-9)
 
-@pytest.mark.parametrize('appearance',[None,'BASE','DIFFUSE'])
-def test_trs_candidate_compact(tmp_path,appearance):
+@pytest.mark.parametrize('appearance,graph_structure',[(None,False),('BASE',False),
+    ('DIFFUSE',False),('BASE',True)])
+def test_trs_candidate_compact(tmp_path,appearance,graph_structure):
     with native_execution_v1('compact'):
-        trs.test_actual_native_trs_core_objective_and_backward(tmp_path,True,appearance)
+        trs.test_actual_native_trs_core_objective_and_backward(tmp_path,True,appearance,graph_structure)

@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr777-v103-exact-head-20261214",
-  "pr_number": 777,
-  "purpose": "Single reviewed V65-V103 integration batch after incorporating current main; exact-head hosted CPU full court. Native graph, supervision candidates and affine runtime remain scientifically unadmitted; no deployment or production release.",
+  "request_id": "rss-vnext-pr778-v104-compact-regression-20261214",
+  "pr_number": 778,
+  "purpose": "V104 exact-head corrective court; preserve old compact regression and explicitly exercise structural compact native objective",
   "admission_granted": false
 }

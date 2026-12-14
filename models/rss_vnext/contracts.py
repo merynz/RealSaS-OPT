@@ -289,10 +289,15 @@ class RSSvNextConfig:
                 (self.material_native_local_trs_readout and
                  self.material_domain_policy!="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8")):
             raise ValueError("RSS_VNEXT_NATIVE_LOCAL_TRS_POLICY")
-        if (self.material_native_graph_readout_policy not in ("CAUSAL_JOINT_V1","FACTORIZED_NATIVE_GRAPH_V1")
-                or (self.material_native_graph_readout_policy=="FACTORIZED_NATIVE_GRAPH_V1"
+        if (self.material_native_graph_readout_policy not in ("CAUSAL_JOINT_V1","FACTORIZED_NATIVE_GRAPH_V1",
+                                                               "FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1")
+                or (self.material_native_graph_readout_policy!="CAUSAL_JOINT_V1"
                     and not self.material_native_local_trs_readout)):
             raise ValueError("RSS_VNEXT_NATIVE_GRAPH_READOUT_POLICY")
+        if self.material_native_graph_readout_policy=="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1":
+            from .busted_humanoid_taxonomy_v2 import uses_factorized_joint_functions_v8
+            if not uses_factorized_joint_functions_v8(self):
+                raise ValueError("RSS_VNEXT_NATIVE_GRAPH_STRUCTURE_TAXONOMY")
         flow_dims=(self.material_flow_hidden_dim,self.material_flow_layers,
                    self.material_flow_heads,self.material_cell_mixture_components)
         if (type(self.material_native_only_graph) is not bool
@@ -398,7 +403,9 @@ class RSSvNextConfig:
             skin_payload_only=True,
             material_joint_readout=True,
             native_local_trs_readout=self.material_native_local_trs_readout,
-            factorized_native_graph=self.material_native_graph_readout_policy=="FACTORIZED_NATIVE_GRAPH_V1",
+            factorized_native_graph=self.material_native_graph_readout_policy!="CAUSAL_JOINT_V1",
+            native_graph_structure_categories=(len(self.humanoid_auxiliary_class_labels)+1
+                if self.material_native_graph_readout_policy=="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1" else 0),
             neutral_chain_part_readout=self.axis_mechanical_part_policy=="EMIT_NEUTRAL_CURRENT_PART_GRAPH_V2",
             allow_deform_forest=self.material_domain_policy=="ADAPTIVE_RECORD_CANONICAL_NATIVE_V8",
             heads=self.control_heads,

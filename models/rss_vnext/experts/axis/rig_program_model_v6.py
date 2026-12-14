@@ -107,6 +107,7 @@ class AXISRigProgramConfigV6:
     allow_deform_forest: bool = False
     native_local_trs_readout: bool = False
     factorized_native_graph: bool = False
+    native_graph_structure_categories: int = 0
     # Opt-in V87 owner ABI. Historical checkpoints retain preceding-token readout.
     neutral_chain_part_readout: bool = False
 
@@ -132,6 +133,8 @@ class AXISRigProgramConfigV6:
             **({"allow_deform_forest":True} if self.allow_deform_forest else {}),
             **({"native_local_trs_readout":True} if self.native_local_trs_readout else {}),
             **({"factorized_native_graph":True} if self.factorized_native_graph else {}),
+            **({"native_graph_structure_categories":self.native_graph_structure_categories}
+               if self.native_graph_structure_categories else {}),
             **({"neutral_chain_part_readout":True} if self.neutral_chain_part_readout else {}),
         }
 
@@ -378,6 +381,9 @@ class AXISRigProgramModelV6(nn.Module):
             or type(config.native_local_trs_readout) is not bool
             or type(config.factorized_native_graph) is not bool
             or (config.factorized_native_graph and not config.native_local_trs_readout)
+            or type(config.native_graph_structure_categories) is not int
+            or not 0<=config.native_graph_structure_categories<=65
+            or (config.native_graph_structure_categories and not config.factorized_native_graph)
             or (config.native_local_trs_readout and not config.material_joint_readout)
             or type(config.material_joint_readout) is not bool
             or (config.material_joint_readout and not config.surface_bank_tokens)
@@ -438,6 +444,9 @@ class AXISRigProgramModelV6(nn.Module):
                 self.native_parent_control_head.bias.copy_(torch.tensor([1.,0.,0.,0.,1.,0.]))
         if config.factorized_native_graph:
             self.enable_factorized_native_graph_v1()
+        if config.native_graph_structure_categories:
+            self.enable_native_chain_boundary_v1(config.native_graph_structure_categories)
+            self.enable_native_graph_part_relations_v1(config.native_graph_structure_categories)
 
     def enable_factorized_native_graph_v1(self):
         """Explicit research owner activation, before optimizer/checkpoint load.
@@ -487,6 +496,15 @@ class AXISRigProgramModelV6(nn.Module):
         not learned or executable authority. Consumers must hold full rig
         admission until those owners have supplied qualified values.
         """
+        if self.training:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_OWNER_DOMAIN")
+        return self._serialize_graph_first_structure_v1(graph_output,morphology_logits,
+            skin_tokens_per_joint=skin_tokens_per_joint)
+
+    @torch.no_grad()
+    def _serialize_graph_first_structure_v1(self, graph_output, morphology_logits:Tensor,
+            *,skin_tokens_per_joint:int,fit_parents=None):
+        """Discrete shared transport; fit graph is explicit and never a free proposal."""
         from models.axis.rig_program_model_v6 import AXISSequenceV6 as Seq, RigProgramEventV6 as Ev, RigTokenKindV6 as K
         from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import native_graph_order_v1
         from models.rss_vnext.skeleton_topological_chains_v1 import skeleton_topological_chains_v1
@@ -496,19 +514,28 @@ class AXISRigProgramModelV6(nn.Module):
         from collections import Counter
         boundary=getattr(self,"native_chain_boundary",None)
         relation=getattr(self,"native_graph_part_relations",None)
-        if boundary is None or relation is None or self.training or type(skin_tokens_per_joint) is not int or skin_tokens_per_joint<1:
+        if boundary is None or relation is None or type(skin_tokens_per_joint) is not int or skin_tokens_per_joint<1:
             raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_OWNER_DOMAIN")
         c,p,h=(graph_output[k] for k in ("coord_logits","parent_logits","hidden"))
         n=len(h)
         if c.shape!=(n,3,self.config.coord_bins) or p.shape!=(n,n+1) or n>self.config.max_pointer_entities:
             raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_GRAPH_DOMAIN")
-        q=p.argmax(-1);native_parents=tuple(torch.where(q==n,-1,q).tolist())
-        order=native_graph_order_v1(native_parents,allow_forest=self.config.allow_deform_forest)
-        if order is None:
-            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_RAW_GRAPH_HOLD")
+        if fit_parents is None:
+            q=p.argmax(-1);native_parents=tuple(torch.where(q==n,-1,q).tolist())
+            order=native_graph_order_v1(native_parents,allow_forest=self.config.allow_deform_forest)
+            if order is None:
+                raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_RAW_GRAPH_HOLD")
+        else:
+            if (type(fit_parents) is not tuple or len(fit_parents)!=n
+                    or any(type(v) is not int or v< -1 or v>=i for i,v in enumerate(fit_parents))):
+                raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_FIT_ADDRESS")
+            native_parents=fit_parents;order=tuple(range(n))
         inverse={v:i for i,v in enumerate(order)}
         parents=tuple(-1 if native_parents[v]<0 else inverse[native_parents[v]] for v in order)
-        maximal=tuple(tuple(order[k] for k in path) for path in skeleton_topological_chains_v1(parents,allow_forest=self.config.allow_deform_forest).paths)
+        # Isolated forest roots have no edge, hence no relation path.
+        # Retain their native joint address with UNKNOWN MIRA membership.
+        topology=skeleton_topological_chains_v1(parents,allow_forest=self.config.allow_deform_forest)
+        maximal=tuple(tuple(order[k] for k in path) for path in topology.paths if len(path)>1)
         sites=chain_boundary_sites_v1(maximal)
         cuts=tuple((boundary(h,morphology_logits,sites)>=0).tolist())
         paths=split_chain_boundaries_v1(maximal,cuts)
@@ -534,7 +561,10 @@ class AXISRigProgramModelV6(nn.Module):
         return dict(sequence=seq,native_order=order,native_parents=native_parents,
                     maximal_paths=maximal,boundary_sites=sites,boundary_cuts=cuts,
                     paths=paths,native_paths=native_paths,part_by_chain=parts,
-                    native_declared_part_ids=ids,typed_part_count=decoded.declared_part_count,
+                    native_declared_part_ids=ids,
+                    native_joint_group_ids=decoded.joint_group_ids[torch.tensor(order,device=h.device).argsort()],
+                    fit_parent_addresses=fit_parents is not None,
+                    typed_part_count=decoded.declared_part_count,
                     exclusive_joint_part_count=int(ids[ids>=0].unique().numel()),
                     full_program_free=False,executable_authority=False)
 

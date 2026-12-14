@@ -369,7 +369,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
 
 def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocation,
         projection_review_bytes,expected_projection_review_byte_sha256,
-        expected_projected_binding_sha256):
+        expected_projected_binding_sha256,axis3_review=None):
     """Actual native objective on the independently pinned projected graph.
 
     Reconstruct all CPU owner receipts; do not accept caller-supplied projected
@@ -393,6 +393,20 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
         expected_projection_review_byte_sha256=expected_projection_review_byte_sha256)
     if p["binding_sha256"]!=expected_projected_binding_sha256:
         raise ValueError("MATERIAL_PROJECTED_BINDING_DRIFT")
+    if axis3_review is not None:
+        if not model.axis.config.native_graph_structure_categories:
+            raise ValueError("MATERIAL_PROJECTED_AXIS3_POLICY")
+        from tools.truth_foundry.native_factory_objective_v8 import prepare_factory_axis3_review_candidate_v8
+        if (type(axis3_review) is not dict or set(axis3_review)-{
+                "actor","ledger_bytes","expected_ledger_sha256","split_native_nodes",
+                "reviewed_body_updates","expected_review_sha256"} or not {
+                "actor","ledger_bytes","expected_ledger_sha256","expected_review_sha256"}.issubset(axis3_review)):
+            raise ValueError("MATERIAL_PROJECTED_AXIS3_REVIEW_INPUT")
+        ev=dict(axis3_review);pin=ev.pop("expected_review_sha256")
+        review=prepare_factory_axis3_review_candidate_v8(config=model.cfg,bound=p,**ev)
+        if review["review_sha256"]!=pin:
+            raise ValueError("MATERIAL_PROJECTED_AXIS3_REVIEW_PIN")
+        p=dict(p,axis3_review_candidate=review)
     return _execute_projected_native_trs_bound_v1(model,source_invocation,p)
 
 
@@ -452,6 +466,13 @@ def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_
         appearance={**appearance,"base_target":move_dataclass(appearance["base_target"])}
     projected=dict(binding_sha256=p["binding_sha256"],projection_sha256=p["projection"]["binding_sha256"],
         appearance=appearance,arrays=a)
+    if model.axis.config.native_graph_structure_categories:
+        review=p.get("axis3_review_candidate")
+        if review is not None:
+            if review["source_binding_sha256"]!=p["binding_sha256"]:
+                raise ValueError("MATERIAL_PROJECTED_AXIS3_SOURCE_DRIFT")
+            projected["axis3_review_candidate"]={**review,
+                "morphology_targets":move_dataclass(review["morphology_targets"])}
     # The root/reference and attachment sidecars are not inference inputs.
     # Only exact projected fit commands and unplaced XYZ enter pose loss.
     payload={"witness":w,"sample_mask":move(inputs["payload"]["sample_mask"])}
@@ -537,7 +558,11 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         terms.update(native_material_slr_instance_candidate_loss_v1(codec.record_slr,out,w,
             torch.as_tensor(instance_binding["instance_ids"],device=w.faces.device),
             torch.as_tensor(instance_binding["reviewed_pairs"],device=w.faces.device)))
-    memory=_memory(model,out,w.faces)
+    structure_enabled=bool(cfg.native_graph_structure_categories)
+    semantic_context=_material_semantic_context(model,out,w.faces) if structure_enabled else None
+    memory=_memory(model,out,w.faces,semantic_context=semantic_context)
+    graph_structure=None
+    structure_receipt=None
     graph_first=cfg.factorized_native_graph
     graph_joint_hidden=None
     graph_output=None
@@ -561,6 +586,12 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             # Unknown rows are not taught to be null/negative.
             logits=model.axis.pointer_b_head(graph_joint_hidden).float()[:, :nr+1]
             axis_loss_parts["body_role_positive_ce"]=F.cross_entropy(logits[known],roles[known]+1)
+        if structure_enabled:
+            from .native_graph_structure_v1 import native_graph_structure_objective_v1
+            review=None if projected is None else projected.get("axis3_review_candidate")
+            graph_structure,structure_losses,structure_receipt=native_graph_structure_objective_v1(
+                model,graph_output,semantic_context,parents,review)
+            axis_loss_parts.update(structure_losses)
         terms["axis"]=sum(axis_loss_parts.values())
         pivots=core["joint_xyz"]
         control=None
@@ -600,7 +631,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     # Exactly the existing source FSQ encoder and MIRA hard STE decoder.
     fsq=_native_material_fsq_fit_v1(model,out,sequence,control,
         SimpleNamespace(source_face_witness=w,native_skin=gt),pivots,parents,
-        native_incidence_only=projected is not None,graph_joint_hidden=graph_joint_hidden)
+        native_incidence_only=projected is not None,graph_joint_hidden=graph_joint_hidden,
+        graph_joint_group_ids=None if graph_structure is None else graph_structure["native_joint_group_ids"])
     skin,dense=fsq["skin"],fsq["dense"]
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     terms.update(quantization=fsq["quantization"],
@@ -669,8 +701,10 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         native_record_targets=topology,
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
                 native_graph_parent_logits=graph_output["parent_logits"],
-                native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_V1",
-                native_graph_fit_parent_addresses=True)
+                native_graph_readout_policy=model.cfg.material_native_graph_readout_policy,
+                native_graph_fit_parent_addresses=True,
+                **({} if structure_receipt is None else dict(native_graph_structure_receipt=structure_receipt,
+                    native_graph_fit_group_ids=graph_structure["native_joint_group_ids"])))
            if graph_first else dict(axis_conditioning_logits=control["coord_logits"])),
         authority=("NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED" if projected is None else
             "PROJECTED_NATIVE_TRS_CORE_CODEC_DIAGNOSTIC_NOT_ADMITTED"),
@@ -1064,7 +1098,7 @@ def material_predicted_pivots_v1(sequence,config,coord_logits,*,canonical_adapte
 
 
 def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_pivots,parents,
-        *,native_incidence_only=False,graph_joint_hidden=None):
+        *,native_incidence_only=False,graph_joint_hidden=None,graph_joint_group_ids=None):
     """Fit THIS MIRA's hard-valued FSQ on native material addresses.
 
     Source skin enters only the privileged source codec encoder. The
@@ -1108,6 +1142,12 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
         mira.codec,indices[None],values[None],features,joints,
         surface_vertex_mass=mass)
     groups=axis_joint_group_ids_v1(sequence)
+    if graph_joint_group_ids is not None:
+        if (graph_joint_hidden is None or graph_joint_group_ids.shape!=(len(parents),)
+                or graph_joint_group_ids.device!=groups.device or graph_joint_group_ids.dtype!=torch.long
+                or bool((graph_joint_group_ids< -1).any())):
+            raise ValueError("MATERIAL_NATIVE_FSQ_GROUP_ADDRESS")
+        groups=graph_joint_group_ids
     if model.cfg.skin_decoder_mode=="POINT_QUERY_CROSS_ATTENTION":
         valid=torch.ones(joints.shape[:2],device=xyz.device,dtype=torch.bool)
         logits=mira.spatial_decoder(context,xyz,joints,codes,valid,
@@ -2361,7 +2401,17 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
         if not getattr(model.cfg,"material_native_local_trs_readout",False) or not model.axis.config.factorized_native_graph:
             raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
         core=read_native_factorized_core_v1(model,out,memory,canonical_adapter)
-        return {**core,"semantic_context":semantic_context,"alignment":alignment,"memory":memory,
+        structure={}
+        if model.axis.config.native_graph_structure_categories:
+            from .native_graph_structure_v1 import native_graph_morphology_v1
+            morphology=native_graph_morphology_v1(model,core["graph_output"],semantic_context)
+            proposed=model.axis.read_graph_first_chain_parts_v1(core["graph_output"],morphology[0],
+                skin_tokens_per_joint=model.cfg.skin_tokens_per_joint)
+            if proposed["native_order"]!=core["material_order"]:
+                raise ValueError("MATERIAL_NATIVE_GRAPH_STRUCTURE_ORDER_DRIFT")
+            structure=dict(graph_structure=proposed,morphology_logits=morphology[:,list(core["material_order"])],
+                joint_group_ids=proposed["native_joint_group_ids"][list(core["material_order"])])
+        return {**core,**structure,"semantic_context":semantic_context,"alignment":alignment,"memory":memory,
             "authority":"UNQUALIFIED_GENERATED_NATIVE_GRAPH_BIND_TRS_CORE",
             "compiler_admission":False,"skin_generated":False}
     if getattr(model.cfg,"material_native_local_trs_readout",False):

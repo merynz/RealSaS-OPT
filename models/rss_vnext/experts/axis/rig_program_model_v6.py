@@ -471,6 +471,67 @@ class AXISRigProgramModelV6(nn.Module):
             device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
         return self.native_chain_boundary
 
+    @torch.no_grad()
+    def read_graph_first_chain_parts_v1(self, graph_output, morphology_logits:Tensor,
+                                       *, skin_tokens_per_joint:int):
+        """Structural AXIS proposal from predicted graph + predicted morphology.
+
+        Existing CHAIN/PART ABI; no source graph or reviewed labels accepted.
+        FRAME/control/anchor/skin fields are neutral diagnostic placeholders,
+        not learned or executable authority. Consumers must hold full rig
+        admission until those owners have supplied qualified values.
+        """
+        from models.axis.rig_program_model_v6 import AXISSequenceV6 as Seq, RigProgramEventV6 as Ev, RigTokenKindV6 as K
+        from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import native_graph_order_v1
+        from models.rss_vnext.skeleton_topological_chains_v1 import skeleton_topological_chains_v1
+        from models.rss_vnext.experts.axis.native_graph_chain_boundary_v1 import chain_boundary_sites_v1, split_chain_boundaries_v1
+        from models.rss_vnext.experts.axis.native_graph_part_relations_v1 import propose_graph_parts_v1
+        from models.rss_vnext.axis_mechanical_part_graph_v1 import decode_axis_mechanical_part_graph_v1, declared_joint_part_ids_v1
+        from collections import Counter
+        boundary=getattr(self,"native_chain_boundary",None)
+        relation=getattr(self,"native_graph_part_relations",None)
+        if boundary is None or relation is None or self.training or type(skin_tokens_per_joint) is not int or skin_tokens_per_joint<1:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_OWNER_DOMAIN")
+        c,p,h=(graph_output[k] for k in ("coord_logits","parent_logits","hidden"))
+        n=len(h)
+        if c.shape!=(n,3,self.config.coord_bins) or p.shape!=(n,n+1) or n>self.config.max_pointer_entities:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_GRAPH_DOMAIN")
+        q=p.argmax(-1);native_parents=tuple(torch.where(q==n,-1,q).tolist())
+        order=native_graph_order_v1(native_parents,allow_forest=self.config.allow_deform_forest)
+        if order is None:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_RAW_GRAPH_HOLD")
+        inverse={v:i for i,v in enumerate(order)}
+        parents=tuple(-1 if native_parents[v]<0 else inverse[native_parents[v]] for v in order)
+        maximal=tuple(tuple(order[k] for k in path) for path in skeleton_topological_chains_v1(parents,allow_forest=self.config.allow_deform_forest).paths)
+        sites=chain_boundary_sites_v1(maximal)
+        cuts=tuple((boundary(h,morphology_logits,sites)>=0).tolist())
+        paths=split_chain_boundaries_v1(maximal,cuts)
+        if paths:
+            indices,parts=propose_graph_parts_v1(paths,relation(h,morphology_logits,paths))
+        else:
+            indices,parts=(),()
+        native_paths=tuple(paths[i] for i in indices)
+        local=tuple(tuple(inverse[v] for v in path) for path in native_paths)
+        coords=c.argmax(-1).tolist()
+        ev=[Ev(K.BOS)]+[Ev(K.JOINT,pointer_a=parents[i],coord_indices=tuple(coords[v])) for i,v in enumerate(order)]
+        ev += [Ev(K.FRAMES_START)]+[Ev(K.FRAME,pointer_a=i) for i in range(n)]+[Ev(K.CONTROLS_START),Ev(K.CHAINS_START)]
+        ev += [Ev(K.CHAIN,pointer_a=path[0],pointer_b=path[-1],pointer_c=part) for path,part in zip(local,parts)]
+        ev += [Ev(K.CONSTRAINTS_START),Ev(K.ANCHORS_START),Ev(K.SKIN_START)]+[Ev(K.SKIN_CODE,skin_code_id=0) for _ in range(n*skin_tokens_per_joint)]+[Ev(K.EOS)]
+        seq=Seq.from_events(ev,device=h.device)
+        seq.validate(self.config)
+        decoded=decode_axis_mechanical_part_graph_v1(seq)
+        expected=Counter((v,i) for i,v in enumerate(native_parents) if v>=0)
+        actual=Counter((order[x],order[y]) for path in decoded.chain_paths for x,y in zip(path,path[1:]))
+        if decoded.chain_paths!=local or decoded.part_by_chain!=parts or expected!=actual:
+            raise ValueError("AXIS_GRAPH_FIRST_STRUCTURAL_SERIALIZATION_DRIFT")
+        ids=declared_joint_part_ids_v1(decoded)[torch.tensor(order,device=h.device).argsort()]
+        return dict(sequence=seq,native_order=order,native_parents=native_parents,
+                    maximal_paths=maximal,boundary_sites=sites,boundary_cuts=cuts,
+                    paths=paths,native_paths=native_paths,part_by_chain=parts,
+                    native_declared_part_ids=ids,typed_part_count=decoded.declared_part_count,
+                    exclusive_joint_part_count=int(ids[ids>=0].unique().numel()),
+                    full_program_free=False,executable_authority=False)
+
     def read_factorized_native_graph_v1(self,scene_memory:Tensor,*,joint_count:int):
         """Read the existing projected articulation rows; count is bank extent.
 

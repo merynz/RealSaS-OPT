@@ -107,6 +107,9 @@ class CanonicalRigIRV2:
         return asdict(self)
 
 
+NATIVE_AFFINE_BIND_KEY_V2 = "native_affine_bind_v1"
+
+
 def _hash_deform_structure(value: CanonicalRigIRV2) -> str:
     return content_sha256({
         "schema": "RealSaS.CanonicalDeformStructure.v2",
@@ -114,6 +117,8 @@ def _hash_deform_structure(value: CanonicalRigIRV2) -> str:
         "local_frames": [asdict(x) for x in value.local_frames],
         "deform_root_joint_ids": value.deform_root_joint_ids,
         "mesh_lineage_hash": value.mesh_lineage_hash,
+        **({NATIVE_AFFINE_BIND_KEY_V2:value.metadata[NATIVE_AFFINE_BIND_KEY_V2]}
+           if NATIVE_AFFINE_BIND_KEY_V2 in value.metadata else {}),
     })
 
 
@@ -132,6 +137,73 @@ def canonical_rig_lineage_hash_v2(value: CanonicalRigIRV2) -> str:
     payload = value.to_dict()
     payload.pop("rig_lineage_hash", None)
     return content_sha256(payload)
+
+
+def native_affine_bind_v2(value: CanonicalRigIRV2):
+    """Validate optional exact native affine deform extension, in explicit action order.
+
+    This is numeric execution data, not a qualified anatomical frame, control,
+    attachment or source constraint. An absent extension selects legacy ABI.
+    """
+    if NATIVE_AFFINE_BIND_KEY_V2 not in value.metadata:
+        return None
+    b=value.metadata[NATIVE_AFFINE_BIND_KEY_V2]
+    if type(b) is not dict or set(b)!={"schema","joint_ids","inverse_bind","output_origin_offset","evidence_sha256"}:
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_FIELDS")
+    ids=b["joint_ids"];j=len(value.joints)
+    by={x.canonical_joint_id:x for x in value.joints}
+    pin=b["evidence_sha256"]
+    if (b["schema"]!="RealSaS.CanonicalNativeAffineBind.v1" or type(ids) is not list
+            or not 1<=j<=4096 or len(ids)!=j or any(type(k) is not str for k in ids)
+            or len(set(ids))!=j or set(ids)!=set(by)
+            or type(pin) is not str or len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin)):
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_IDENTITY")
+    order={k:i for i,k in enumerate(ids)}
+    parents=tuple(-1 if by[k].parent_canonical_joint_id is None else
+                  order.get(by[k].parent_canonical_joint_id,j) for k in ids)
+    if any(p>=i for i,p in enumerate(parents)):
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_PARENT_ORDER")
+    try:
+        ib=np.asarray(b["inverse_bind"],dtype=np.float64)
+        offset=np.asarray(b["output_origin_offset"],dtype=np.float64)
+    except (TypeError,ValueError) as exc:
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_NUMERIC") from exc
+    if (ib.shape!=(j,4,4) or offset.shape!=(3,) or not np.isfinite(ib).all()
+            or not np.isfinite(offset).all() or not np.all(ib[:,3]==[0,0,0,1])
+            or np.any(np.linalg.det(ib[:,:3,:3])<=0)
+            or np.any(np.linalg.cond(ib[:,:3,:3])>1e8)):
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_NUMERIC")
+    if (value.deform_structure_hash!=_hash_deform_structure(value)
+            or value.control_program_hash!=_hash_control_program(value)
+            or value.rig_lineage_hash!=canonical_rig_lineage_hash_v2(value)):
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_BIND_LINEAGE_DRIFT")
+    return tuple(ids),parents,ib,offset
+
+
+def bind_native_affine_rig_v2(value: CanonicalRigIRV2, *, joint_ids, inverse_bind,
+        output_origin_offset, evidence_sha256, expected_rig_lineage_hash):
+    """Explicit numeric extension of the existing graph; downstream Skin must rebind.
+
+    Caller owns independently verified generated/native evidence and exact
+    graph/mesh address transport. Does not mint new joint/control semantics.
+    """
+    validate_canonical_rig_domain_v2(value)
+    if (NATIVE_AFFINE_BIND_KEY_V2 in value.metadata
+            or value.rig_lineage_hash!=expected_rig_lineage_hash
+            or value.rig_lineage_hash!=canonical_rig_lineage_hash_v2(value)
+            or value.deform_structure_hash!=_hash_deform_structure(value)
+            or value.control_program_hash!=_hash_control_program(value)):
+        raise QualificationError("CANONICAL_NATIVE_AFFINE_BASE_LINEAGE")
+    b=dict(schema="RealSaS.CanonicalNativeAffineBind.v1",joint_ids=list(joint_ids),
+        inverse_bind=np.asarray(inverse_bind,dtype=np.float64).tolist(),
+        output_origin_offset=np.asarray(output_origin_offset,dtype=np.float64).tolist(),
+        evidence_sha256=evidence_sha256)
+    v=replace(value,metadata={**value.metadata,NATIVE_AFFINE_BIND_KEY_V2:b})
+    v=replace(v,deform_structure_hash=_hash_deform_structure(v))
+    v=replace(v,control_program_hash=_hash_control_program(v))
+    v=replace(v,rig_lineage_hash=canonical_rig_lineage_hash_v2(v))
+    native_affine_bind_v2(v)
+    return v
 
 
 def _cid(prefix: str, identity_namespace: str, source_id: str) -> str:
@@ -320,6 +392,8 @@ def validate_canonical_rig_domain_v2(value: CanonicalRigIRV2) -> None:
     the separate trust boundary when a consumer loads a rehashed artifact.
     It does not infer, synthesize or change any rig program or source semantics.
     """
+    native_affine_bind_v2(value)
+
     def ids(rows, field: str, code: str) -> set[str]:
         values = [str(getattr(item, field)) for item in rows]
         if any(not value for value in values) or len(set(values)) != len(values):
@@ -492,5 +566,5 @@ __all__ = [
     "CanonicalAttachmentAnchorIRV2", "CanonicalDeformJointIRV2", "CanonicalJointFrameIRV2",
     "CanonicalRigChainIRV2", "CanonicalRigConstraintIRV2", "CanonicalRigControlIRV2", "CanonicalRigIRV2",
     "canonical_rig_from_dict_v2", "canonical_rig_lineage_hash_v2", "mint_canonical_rig_v2",
-    "validate_canonical_rig_domain_v2",
+    "validate_canonical_rig_domain_v2", "native_affine_bind_v2", "bind_native_affine_rig_v2",
 ]

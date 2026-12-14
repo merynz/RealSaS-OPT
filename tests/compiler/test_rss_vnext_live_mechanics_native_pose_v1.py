@@ -332,3 +332,68 @@ def test_live_binding_validates_exact_face_table_and_paged_template(paged,tmp_pa
     with pytest.raises(ValueError,match="FACE_ADDRESS_DRIFT"):
         bind_rss_vnext_live_pose_to_native_preview_v1(**{**args,"live_pose_bytes":bytes(wrong),
             "live_pose_receipt":{**receipt,"native_pose_bytes_sha256":sha256(wrong).hexdigest()}})
+
+
+def test_explicit_native_affine_session_reuses_live_projection_and_rejects_legacy_pose():
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import (
+        bind_native_affine_rig_v2,canonical_rig_from_dict_v2)
+    from compiler.realsas_compiler_core.canonical_skin_ir_v2 import canonical_skin_lineage_hash_v2
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import (
+        NativeAffineMechanicsPoseIRV1,solve_control_pose_v1)
+    from compiler.realsas_compiler_core.types import QualificationError
+    from models.rss_vnext.native_local_trs_pose_v1 import native_local_trs_worlds_v1
+    import torch
+    bundle,_,_=_editor()
+    # This regression is numeric only: no claim the arbitrary affine bind
+    # is source truth. Preserve graph IDs, strip unsupported legacy operators
+    # only in fixture and re-seal the fixture's control/rig identities.
+    from compiler.realsas_compiler_core.canonical_rig_ir_v2 import (
+        _hash_control_program,canonical_rig_lineage_hash_v2)
+    base=replace(bundle.rig,constraints=(),attachment_anchors=())
+    base=replace(base,control_program_hash=_hash_control_program(base))
+    base=replace(base,rig_lineage_hash=canonical_rig_lineage_hash_v2(base))
+    ids=tuple(j.canonical_joint_id for j in base.joints)
+    by={k:i for i,k in enumerate(ids)}
+    parents=tuple(-1 if j.parent_canonical_joint_id is None else by[j.parent_canonical_joint_id] for j in base.joints)
+    d=torch.float64;j=len(ids)
+    T=torch.zeros((j,3),dtype=d);T[:,1]=.1
+    R=torch.tensor([[1.,0.,0.,0.,1.,0.]]*j,dtype=d)
+    S=torch.zeros((j,3),dtype=d);S[0]=torch.tensor([2.,.7,1.4],dtype=d).log()
+    ib=torch.linalg.inv(native_local_trs_worlds_v1(parents,T,R,S))
+    rig=bind_native_affine_rig_v2(base,joint_ids=ids,inverse_bind=ib.numpy(),
+        output_origin_offset=[0.,0.,0.],evidence_sha256="a"*64,expected_rig_lineage_hash=base.rig_lineage_hash)
+    assert rig.deform_structure_hash!=base.deform_structure_hash
+    assert canonical_rig_from_dict_v2(rig.to_dict())==rig
+    # Fixture rehash only; real compiler must independently rebind Skin.
+    skin=replace(bundle.skin,deform_structure_hash=rig.deform_structure_hash)
+    skin=replace(skin,skin_lineage_hash=canonical_skin_lineage_hash_v2(skin))
+    b=replace(bundle,rig=rig,skin=skin,mechanics=None)
+    session=ControllablePuppetSessionV1(b)
+    with pytest.raises(QualificationError,match="EXPLICIT_POSE_REQUIRED"):
+        session.frame()
+    with pytest.raises(QualificationError,match="EXPLICIT_POSE_REQUIRED"):
+        solve_control_pose_v1(rig)
+    def pose(r):
+        return NativeAffineMechanicsPoseIRV1(ids,tuple(map(tuple,T.tolist())),
+            tuple(map(tuple,r.tolist())),tuple(map(tuple,S.tolist())),rig.rig_lineage_hash,rig.control_program_hash)
+    p=pose(R);f0=session.frame(native_affine_pose=p)
+    np.testing.assert_allclose(f0.deformed.positions,[v.P for v in b.mesh.vertices],rtol=0,atol=1e-9)
+    R2=R.clone();R2[-1]=torch.tensor([0.,1.,0.,-1.,0.,0.],dtype=d)
+    p2=pose(R2);f1=session.frame(native_affine_pose=p2)
+    blob,receipt=encode_rss_vnext_live_mechanics_native_pose_v1(mesh=b.mesh,rig=rig,skin=skin,
+        frames=(f0,f1),frame_times_seconds=(0.,1.),cameras=tuple(b.cameras_by_view[f"V{i}"] for i in range(8)))
+    got=_decode_positions(blob,faces=len(b.mesh.faces),vertices=len(b.mesh.vertices),views=8)
+    for i in range(8):
+        expected=project_points_xyz_v3(np.asarray(f1.deformed.positions),
+            qualify_camera_v3(b.cameras_by_view[f"V{i}"],view_id=f"V{i}",view_index=i))
+        np.testing.assert_allclose(got[1,i],expected,rtol=0,atol=0)
+    assert receipt["frames"][0]["native_affine_bind_sha256"]==receipt["frames"][1]["native_affine_bind_sha256"]
+    assert receipt["frames"][0]["native_affine_pose_sha256"]!=receipt["frames"][1]["native_affine_pose_sha256"]
+    with pytest.raises(QualificationError,match="ACTION_ORDER"):
+        session.frame(native_affine_pose=replace(p,joint_ids=tuple(reversed(ids))))
+    with pytest.raises(QualificationError,match="LEGACY_OPERATOR_HOLD"):
+        session.frame(native_affine_pose=p,dt_seconds=1./60.)
+    tampered=replace(f1,deformed=replace(f1.deformed,positions=tuple((x+.1,y,z) for x,y,z in f1.deformed.positions)))
+    with pytest.raises(ValueError,match="LBS_REPLAY_DRIFT"):
+        encode_rss_vnext_live_mechanics_native_pose_v1(mesh=b.mesh,rig=rig,skin=skin,
+            frames=(tampered,),frame_times_seconds=(0.,),cameras=b.cameras_by_view["V0"])

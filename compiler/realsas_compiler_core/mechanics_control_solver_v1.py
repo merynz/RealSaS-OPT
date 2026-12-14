@@ -16,7 +16,7 @@ import math
 import numpy as np
 
 from .canonical_mesh_ir_v1 import CanonicalMeshIR
-from .canonical_rig_ir_v2 import CanonicalRigIRV2
+from .canonical_rig_ir_v2 import CanonicalRigIRV2, NATIVE_AFFINE_BIND_KEY_V2, native_affine_bind_v2
 from .canonical_skin_ir_v2 import CanonicalSkinIRV2
 from .rig_constraint_schema_v1 import validate_rig_constraint_operator_v1
 from .types import QualificationError
@@ -54,6 +54,25 @@ class MechanicsPoseIRV1:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class NativeAffineMechanicsPoseIRV1:
+    """Exact parent-local TRS command, not a lossy SolvedJointTransform projection."""
+    joint_ids: tuple[str,...]
+    translation: tuple[Vec3,...]
+    rotation6d: tuple[tuple[float,...],...]
+    logscale: tuple[Vec3,...]
+    rig_lineage_hash: str
+    control_program_hash: str
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @property
+    def constraint_residuals(self):
+        # No implicit legacy constraint execution.
+        return ()
 
 
 @dataclass(frozen=True)
@@ -542,6 +561,8 @@ def solve_control_pose_v1(
     control_transforms: Sequence[ControlTransformIRV1] = (),
     *, prepared_articulation: PreparedArticulationGraphV1 | None = None,
 ) -> MechanicsPoseIRV1:
+    if NATIVE_AFFINE_BIND_KEY_V2 in rig.metadata:
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_EXPLICIT_POSE_REQUIRED")
     if prepared_articulation is not None and (type(prepared_articulation) is not PreparedArticulationGraphV1
             or prepared_articulation.rig is not rig):
         raise QualificationError("MECHANICS_PREPARED_ARTICULATION_RIG_DRIFT")
@@ -828,11 +849,83 @@ def solve_control_pose_v1(
     )
 
 
+def replay_native_affine_surface_v1(*,parents,translation,rotation6d,logscale,
+        inverse_bind,output_origin_offset,bind_xyz,skin_rows):
+    """Exact full native surface with bounded dense tiles of existing LBS owner.
+
+    skin_rows are explicit ordered (action index, weight) rows. No M*, nearest,
+    top-k, normalization, rotation projection or source motion inference.
+    """
+    import torch
+    from models.rss_vnext.native_local_trs_pose_v1 import native_local_trs_skin_matrices_v1
+    from models.rss_vnext.animation_ready_mesh import posed_lbs_from_joint_matrices
+    j=len(parents);x=np.asarray(bind_xyz,dtype=np.float64);n=len(x)
+    if (not 1<=n<=524288 or x.shape!=(n,3) or not np.isfinite(x).all()
+            or not 1<=j<=4096 or len(skin_rows)!=n):
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_SURFACE_DOMAIN")
+    T,R,S,I,O=(torch.as_tensor(np.asarray(a,dtype=np.float64),dtype=torch.float64)
+               for a in (translation,rotation6d,logscale,inverse_bind,output_origin_offset))
+    if T.shape!=(j,3) or R.shape!=(j,6) or S.shape!=(j,3) or O.shape!=(3,) or not bool(torch.isfinite(O).all()):
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_POSE_DOMAIN")
+    with torch.no_grad():
+        matrices=native_local_trs_skin_matrices_v1(parents,T,R,S,I)
+        out=[];tile=min(8192,max(1,1048576//j))
+        for start in range(0,n,tile):
+            rows=skin_rows[start:start+tile];weight=torch.zeros((len(rows),j),dtype=torch.float64)
+            rr=[];cc=[];ww=[]
+            for k,row in enumerate(rows):
+                seen=set();total=0.
+                for a,w in row:
+                    if type(a) is not int or not 0<=a<j or a in seen or not math.isfinite(w) or w<0:
+                        raise QualificationError("MECHANICS_NATIVE_AFFINE_SKIN_ROW")
+                    seen.add(a);total+=w;rr.append(k);cc.append(a);ww.append(w)
+                if abs(total-1.)>1e-6:
+                    raise QualificationError("MECHANICS_NATIVE_AFFINE_SKIN_SIMPLEX")
+            weight[rr,cc]=torch.tensor(ww,dtype=torch.float64)
+            vertices=torch.as_tensor(x[start:start+len(rows)],dtype=torch.float64)
+            out.append((posed_lbs_from_joint_matrices(vertices[None],weight[None],matrices[None,None])[0,0]+O).numpy())
+        xyz=np.concatenate(out,axis=0)
+    if not np.isfinite(xyz).all():
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_SURFACE_NUMERIC")
+    return xyz
+
+
+def _deform_native_affine_mesh_v1(mesh,rig,skin,pose):
+    from .canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1,validate_canonical_mesh_domain_v1
+    from .canonical_skin_ir_v2 import canonical_skin_lineage_hash_v2,validate_canonical_skin_domain_v2
+    from .hashing import content_sha256
+    binding=native_affine_bind_v2(rig)
+    if (binding is None or type(pose) is not NativeAffineMechanicsPoseIRV1
+            or pose.control_program_hash!=rig.control_program_hash
+            or mesh.mesh_lineage_hash!=canonical_mesh_lineage_hash_v1(mesh)
+            or skin.skin_lineage_hash!=canonical_skin_lineage_hash_v2(skin)):
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_PARENT_DRIFT")
+    validate_canonical_mesh_domain_v1(mesh);validate_canonical_skin_domain_v2(skin)
+    ids,parents,ib,offset=binding
+    if pose.joint_ids!=ids:
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_ACTION_ORDER")
+    by={k:i for i,k in enumerate(ids)}
+    vertices=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)
+    rows={r.canonical_mesh_vertex_id:r.influences for r in skin.rows}
+    if set(rows)!=set(vertices) or any(j not in by for row in rows.values() for j,_ in row):
+        raise QualificationError("MECHANICS_NATIVE_AFFINE_SKIN_ADDRESS")
+    indexed=tuple(tuple((by[j],float(w)) for j,w in rows[v]) for v in vertices)
+    xyz=replay_native_affine_surface_v1(parents=parents,translation=pose.translation,
+        rotation6d=pose.rotation6d,logscale=pose.logscale,inverse_bind=ib,output_origin_offset=offset,
+        bind_xyz=[v.P for v in mesh.vertices],skin_rows=indexed)
+    return DeformedMeshIRV1(vertices,tuple(tuple(map(float,row)) for row in xyz),
+        mesh.mesh_lineage_hash,skin.skin_lineage_hash,rig.rig_lineage_hash,
+        metadata={"deformation_method":"NATIVE_AFFINE_TRS_INDEXED_LBS",
+            "native_affine_bind_sha256":content_sha256(rig.metadata[NATIVE_AFFINE_BIND_KEY_V2]),
+            "native_affine_pose_sha256":content_sha256(pose.to_dict()),
+            "visual_rebind_performed":False,"product_release_admission":False})
+
+
 def deform_mesh_lbs_v1(
     mesh: CanonicalMeshIR,
     rig: CanonicalRigIRV2,
     skin: CanonicalSkinIRV2,
-    pose: MechanicsPoseIRV1,
+    pose: MechanicsPoseIRV1 | NativeAffineMechanicsPoseIRV1,
 ) -> DeformedMeshIRV1:
     if rig.mesh_lineage_hash != mesh.mesh_lineage_hash or skin.mesh_lineage_hash != mesh.mesh_lineage_hash:
         raise QualificationError("MECHANICS_LBS_MESH_LINEAGE_DRIFT")
@@ -840,6 +933,8 @@ def deform_mesh_lbs_v1(
         raise QualificationError("MECHANICS_LBS_DEFORM_STRUCTURE_DRIFT")
     if pose.rig_lineage_hash != rig.rig_lineage_hash:
         raise QualificationError("MECHANICS_LBS_RIG_LINEAGE_DRIFT")
+    if NATIVE_AFFINE_BIND_KEY_V2 in rig.metadata or isinstance(pose,NativeAffineMechanicsPoseIRV1):
+        return _deform_native_affine_mesh_v1(mesh,rig,skin,pose)
     joint_pose = {j.canonical_joint_id: j for j in pose.joints}
     rest_joint = {j.canonical_joint_id: _v3(j.P, "MECHANICS_LBS_JOINT_REST_INVALID") for j in rig.joints}
     skin_rows = {r.canonical_mesh_vertex_id: r for r in skin.rows}
@@ -894,7 +989,8 @@ def deform_mesh_lbs_v1(
 
 __all__ = [
     "ControlTransformIRV1", "DeformedMeshIRV1", "MechanicsPoseIRV1",
-    "SolvedJointTransformIRV1", "deform_mesh_lbs_v1", "solve_control_pose_v1",
+    "SolvedJointTransformIRV1", "NativeAffineMechanicsPoseIRV1", "replay_native_affine_surface_v1",
+    "deform_mesh_lbs_v1", "solve_control_pose_v1",
     "control_world_transforms_v1", "PreparedArticulationGraphV1", "prepare_articulation_graph_v1",
     "reconstruct_rigid_reference_control_state_v1", "evaluate_rigid_reference_program_v1",
 ]

@@ -749,6 +749,8 @@ class ControllablePuppetSessionV1:
         self.view_index = index
 
     def set_control(self, transform: ControlTransformIRV1) -> None:
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_CONTROL_HOLD")
         if transform.canonical_control_id not in self._controls:
             raise QualificationError("PUPPET_RUNTIME_CONTROL_UNKNOWN")
         vals = tuple(transform.translation) + tuple(transform.rotation_quat_wxyz) + tuple(transform.scale)
@@ -757,6 +759,8 @@ class ControllablePuppetSessionV1:
         self.control_states[transform.canonical_control_id] = transform
 
     def drag_world(self, control_id: str, world_xyz: tuple[float, float, float]) -> None:
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_CONTROL_HOLD")
         if control_id not in self._controls:
             raise QualificationError("PUPPET_RUNTIME_CONTROL_UNKNOWN")
         if len(world_xyz) != 3 or not all(math.isfinite(float(v)) for v in world_xyz):
@@ -796,6 +800,8 @@ class ControllablePuppetSessionV1:
         """
         if control_id not in self._controls:
             raise QualificationError("PUPPET_RUNTIME_CONTROL_UNKNOWN")
+        if NATIVE_AFFINE_BIND_KEY_V2 in self.bundle.rig.metadata:
+            raise QualificationError("PUPPET_NATIVE_AFFINE_LEGACY_CONTROL_HOLD")
         if not math.isfinite(x) or not math.isfinite(y):
             raise QualificationError("PUPPET_RUNTIME_SCREEN_CURSOR_NONFINITE")
         cam = self.cameras[self.view_id]

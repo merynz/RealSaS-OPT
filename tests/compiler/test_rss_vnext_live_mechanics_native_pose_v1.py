@@ -344,6 +344,18 @@ def test_explicit_native_affine_session_reuses_live_projection_and_rejects_legac
     from models.rss_vnext.native_local_trs_pose_v1 import native_local_trs_worlds_v1
     import torch
     bundle,_,_=_editor()
+    from compiler.realsas_compiler_core.canonical_mesh_ir_v1 import canonical_mesh_lineage_hash_v1
+    # A second exact face for goal evaluation. The original playback view
+    # remains a valid subset; native RSPOSE transports both canonical faces.
+    v=replace(bundle.mesh.vertices[0],canonical_mesh_vertex_id="MV:3",
+        source_candidate_vertex_id="CV:3",P=(.4,0.,0.))
+    mesh=replace(bundle.mesh,vertices=(*bundle.mesh.vertices,v),
+        faces=(*bundle.mesh.faces,("MV:0","MV:1","MV:3")),
+        edges=(*bundle.mesh.edges,("MV:0","MV:3"),("MV:1","MV:3")))
+    mesh=replace(mesh,mesh_lineage_hash=canonical_mesh_lineage_hash_v1(mesh))
+    row=replace(bundle.skin.rows[0],canonical_mesh_vertex_id="MV:3",source_carrier_vertex_id="CV:3")
+    bundle=replace(bundle,mesh=mesh,rig=replace(bundle.rig,mesh_lineage_hash=mesh.mesh_lineage_hash),
+        skin=replace(bundle.skin,mesh_lineage_hash=mesh.mesh_lineage_hash,rows=(*bundle.skin.rows,row)))
     # This regression is numeric only: no claim the arbitrary affine bind
     # is source truth. Preserve graph IDs, strip unsupported legacy operators
     # only in fixture and re-seal the fixture's control/rig identities.
@@ -382,7 +394,8 @@ def test_explicit_native_affine_session_reuses_live_projection_and_rejects_legac
     p=pose(R);f0=session.frame(native_affine_pose=p)
     assert session.frame()==f0
     np.testing.assert_allclose(f0.deformed.positions,[v.P for v in b.mesh.vertices],rtol=0,atol=1e-9)
-    R2=R.clone();R2[-1]=torch.tensor([0.,1.,0.,-1.,0.,0.],dtype=d)
+    R2=R.clone();a=.18
+    R2[-1]=torch.tensor([np.cos(a),np.sin(a),0.,-np.sin(a),np.cos(a),0.],dtype=d)
     p2=pose(R2);f1=session.frame(native_affine_pose=p2)
     blob,receipt=encode_rss_vnext_live_mechanics_native_pose_v1(mesh=b.mesh,rig=rig,skin=skin,
         frames=(f0,f1),frame_times_seconds=(0.,1.),cameras=tuple(b.cameras_by_view[f"V{i}"] for i in range(8)))
@@ -402,3 +415,48 @@ def test_explicit_native_affine_session_reuses_live_projection_and_rejects_legac
     with pytest.raises(ValueError,match="LBS_REPLAY_DRIFT"):
         encode_rss_vnext_live_mechanics_native_pose_v1(mesh=b.mesh,rig=rig,skin=skin,
             frames=(tampered,),frame_times_seconds=(0.,),cameras=b.cameras_by_view["V0"])
+
+    from compiler.realsas_compiler_core.mechanics_relative_attachment_bridge_v1 import (
+        NativeAffineGoalIRV1,NativeAffineGoalProgramIRV1,native_affine_goal_program_sha256_v1)
+    anchor=native_local_trs_worlds_v1(parents,T,R,S)[0,:3,:3].numpy()
+    def local_gap(frame):
+        xyz=np.asarray(frame.deformed.positions)
+        return tuple(float(v) for v in np.linalg.solve(anchor,xyz[2]-xyz[3]))
+    goal=NativeAffineGoalIRV1("fixture-grip",(0,1),((0.,0.,1.),(0.,0.,1.)),
+        ids[0],local_gap(f0),0,1)
+    program=NativeAffineGoalProgramIRV1(b.mesh.mesh_lineage_hash,rig.rig_lineage_hash,
+        skin.skin_lineage_hash,(goal,),(),1e-8)
+    pin=native_affine_goal_program_sha256_v1(program)
+    with pytest.raises(QualificationError,match="PROGRAM_LINEAGE_DRIFT"):
+        session.enable_declared_native_affine_goals(program,expected_program_sha256="0"*64)
+    session.enable_declared_native_affine_goals(program,expected_program_sha256=pin)
+    active=session.frame(native_affine_pose=p,native_goal_state_index=0)
+    assert active.native_affine_goal_receipt["active_goal_ids"]==("fixture-grip",)
+    with pytest.raises(QualificationError,match="NATIVE_AFFINE_EDITOR_GOAL_HOLD"):
+        session.frame(native_affine_pose=p2,native_goal_state_index=0)
+    assert session.frame()==active
+    release=session.frame(native_affine_pose=p2,native_goal_state_index=1)
+    assert release.pose==p2 and release.deformed==f1.deformed
+    assert release.native_affine_goal_receipt["active_goal_ids"]==()
+    assert release.native_affine_goal_receipt["indexed_program_sha256"]==active.native_affine_goal_receipt["indexed_program_sha256"]
+    session.disable_declared_native_affine_goals()
+    # Reachable correction of a real material-point goal, using the existing
+    # native solver and a single explicit candidate hinge; no source label.
+    corrected_goal=replace(goal,target_local_gap=local_gap(f1))
+    correction=replace(program,goals=(corrected_goal,),
+        free_rows=((ids[-1],(0.,0.,1.,1.,0.,0.),-.3,.3),))
+    session.enable_declared_native_affine_goals(correction,
+        expected_program_sha256=native_affine_goal_program_sha256_v1(correction))
+    corrected=session.frame(native_affine_pose=p,native_goal_state_index=0)
+    np.testing.assert_allclose(corrected.deformed.positions,f1.deformed.positions,rtol=0,atol=1e-7)
+    assert session.frame()==corrected
+    cblob,creceipt=encode_rss_vnext_live_mechanics_native_pose_v1(mesh=b.mesh,rig=rig,skin=skin,
+        frames=(corrected,),frame_times_seconds=(0.,),cameras=b.cameras_by_view["V0"])
+    assert cblob.startswith(b"RSPOSE01")
+    assert creceipt["frames"][0]["native_affine_goal_receipt"]["active_goal_ids"]==("fixture-grip",)
+    free=session.frame(native_affine_pose=p,native_goal_state_index=1)
+    assert free.pose==p and free.deformed==f0.deformed
+    from compiler.realsas_compiler_core.mechanics_control_solver_v1 import ControlTransformIRV1
+    with pytest.raises(QualificationError,match="LEGACY_CONTROL_HOLD"):
+        session.set_control(ControlTransformIRV1("C_ROOT"))
+    assert session.frame()==free

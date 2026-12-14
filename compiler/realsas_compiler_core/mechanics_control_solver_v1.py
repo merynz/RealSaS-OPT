@@ -905,8 +905,13 @@ def _native_affine_execution_domain_v1(mesh,rig,skin,pose):
         raise QualificationError("MECHANICS_NATIVE_AFFINE_PARENT_DRIFT")
     validate_canonical_mesh_domain_v1(mesh);validate_canonical_skin_domain_v2(skin)
     ids,parents,ib,offset=binding
-    if pose.joint_ids!=ids:
+    if type(pose.joint_ids) is not tuple or pose.joint_ids!=ids:
         raise QualificationError("MECHANICS_NATIVE_AFFINE_ACTION_ORDER")
+    for field,width in ((pose.translation,3),(pose.rotation6d,6),(pose.logscale,3)):
+        if (type(field) is not tuple or len(field)!=len(ids) or
+                any(type(row) is not tuple or len(row)!=width or
+                    any(type(v) not in (float,int) or not math.isfinite(v) for v in row) for row in field)):
+            raise QualificationError("MECHANICS_NATIVE_AFFINE_IMMUTABLE_POSE_DOMAIN")
     by={k:i for i,k in enumerate(ids)}
     vertices=tuple(v.canonical_mesh_vertex_id for v in mesh.vertices)
     rows={r.canonical_mesh_vertex_id:r.influences for r in skin.rows}

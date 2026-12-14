@@ -452,6 +452,15 @@ class AXISRigProgramModelV6(nn.Module):
         self.factorized_native_graph.train(self.training)
         return self.factorized_native_graph
 
+    def enable_native_chain_boundary_v1(self,category_count:int):
+        """Explicit graph-first CHAIN research owner, before optimizer/load."""
+        if getattr(self,"native_chain_boundary",None) is not None:
+            raise ValueError("AXIS_CHAIN_BOUNDARY_ALREADY_ENABLED")
+        from models.rss_vnext.experts.axis.native_graph_chain_boundary_v1 import NativeGraphChainBoundaryV1
+        self.native_chain_boundary=NativeGraphChainBoundaryV1(self.config.hidden_dim,category_count).to(
+            device=self.kind_embedding.weight.device,dtype=self.kind_embedding.weight.dtype)
+        return self.native_chain_boundary
+
     def read_factorized_native_graph_v1(self,scene_memory:Tensor,*,joint_count:int):
         """Read the existing projected articulation rows; count is bank extent.
 

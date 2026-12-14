@@ -74,3 +74,107 @@ def measure_instance_mechanics_v1(outcome,*,max_instance_joint_entries:int,face_
         shared=(vmax>=0)&(vmin!=vmax)
     return InstanceMechanicalSupportV1(area,mass,rigid,ids,shared,
         tensor_sha256_v1(faces),tensor_sha256_v1(x),tensor_sha256_v1(w),tensor_sha256_v1(ids))
+
+
+@dataclass(frozen=True)
+class InstanceRelationDiscoveryPolicyV1:
+    max_instance_pairs:int=4096
+    max_samples:int=400000
+    max_sample_queries:int=4000000
+    max_candidates_per_pair:int=8
+    relative_radius:float=.02
+
+
+@torch.no_grad()
+def discover_indexed_instance_relations_v1(xyz,faces,skin,instance_ids,*,policy):
+    """Bounded, anchor-free geometric hypotheses on exact material addresses.
+
+    No source anchor, part ID, physical label, or true relationship count.
+    Cross-instance means SLR instance when supplied by the generated owner;
+    a topological component is only an explicitly labeled diagnostic proxy.
+    The four samples per face are vertices and centroid, not exact surface
+    distance. Distinct face pairs are ranked by sampled distance. Same
+    exact single-carrier support is flagged, not a new rigid constraint.
+    Unknown instance -1 is withheld. No negative labels from missing pairs.
+    """
+    import math
+    import numpy as np
+    from scipy.spatial import cKDTree
+    if (type(policy) is not InstanceRelationDiscoveryPolicyV1
+        or any(type(v) is not int or v<1 for v in (policy.max_instance_pairs,policy.max_samples,
+            policy.max_sample_queries,policy.max_candidates_per_pair))
+        or policy.max_candidates_per_pair>64 or not math.isfinite(policy.relative_radius)
+        or not 0<policy.relative_radius<=.2):
+        raise ValueError("MATERIAL_INSTANCE_RELATION_POLICY")
+    if (xyz.ndim!=2 or xyz.shape[1]!=3 or faces.ndim!=2 or faces.shape[1]!=3
+        or faces.dtype!=torch.long or not len(faces) or skin.ndim!=2 or skin.shape[0]!=len(xyz)
+        or not skin.shape[1] or instance_ids.shape!=(len(faces),) or instance_ids.dtype!=torch.long
+        or any(q.device!=xyz.device for q in (faces,skin,instance_ids))
+        or not bool(torch.isfinite(xyz).all() and torch.isfinite(skin).all())
+        or bool((skin<0).any()) or bool(((skin.sum(-1)-1).abs()>1e-5).any())
+        or bool(((faces<0)|(faces>=len(xyz))).any()) or bool((instance_ids<-1).any())):
+        raise ValueError("MATERIAL_INSTANCE_RELATION_DOMAIN")
+    keep=torch.where(instance_ids>=0)[0]
+    groups=torch.unique(instance_ids[keep]).tolist()
+    if len(keep)*4>policy.max_samples or len(groups)*(len(groups)-1)//2>policy.max_instance_pairs:
+        raise ValueError("MATERIAL_INSTANCE_RELATION_BUDGET_HOLD")
+    span=float((xyz.amax(0)-xyz.amin(0)).double().norm())
+    if not math.isfinite(span) or span<=0:
+        raise ValueError("MATERIAL_INSTANCE_RELATION_SPAN")
+    radius=span*policy.relative_radius
+    beta=np.array([[1.,0.,0.],[0.,1.,0.],[0.,0.,1.],[1/3,1/3,1/3]],dtype=np.float64)
+    x=xyz.detach().double().cpu().numpy(); f=faces.cpu().numpy(); ids=instance_ids.cpu().numpy()
+    mx,joint=skin.max(-1);owner=torch.where((mx==1)&((skin>0).sum(-1)==1),joint,-1).cpu().numpy()
+    banks={}
+    for g in groups:
+        ix=np.flatnonzero(ids==g);tri=x[f[ix]]
+        samples=np.einsum("bc,fcd->fbd",beta,tri).reshape(-1,3)
+        banks[g]=(ix,samples,cKDTree(samples),samples.min(0),samples.max(0))
+    def carrier(face,b):
+        q=owner[f[face]][b>0]
+        return int(q[0]) if len(q) and q[0]>=0 and np.all(q==q[0]) else -1
+    rows=[];queries=0;tested=0
+    for i,g in enumerate(groups):
+        af,a,at,alo,ahi=banks[g]
+        for h in groups[i+1:]:
+            bf,b,bt,blo,bhi=banks[h]
+            if np.linalg.norm(np.maximum(0,np.maximum(alo-bhi,blo-ahi)))>radius:continue
+            tested+=1
+            queries+=len(a)+len(b)
+            if queries>policy.max_sample_queries:raise ValueError("MATERIAL_INSTANCE_RELATION_QUERY_BUDGET_HOLD")
+            da,ia=bt.query(a,k=1,distance_upper_bound=radius)
+            db,ib=at.query(b,k=1,distance_upper_bound=radius)
+            # Both directions avoid a density-dependent one-way query bias.
+            pairs=[(float(da[k]),int(k),int(ia[k])) for k in np.flatnonzero(np.isfinite(da))]
+            pairs += [(float(db[k]),int(ib[k]),int(k)) for k in np.flatnonzero(np.isfinite(db))]
+            seen=set(); count=0
+            for distance,u,v in sorted(pairs):
+                fa,fb=int(af[u//4]),int(bf[v//4]);key=(fa,fb)
+                if key in seen:continue
+                seen.add(key);ba,bb=beta[u%4],beta[v%4];ca,cb=carrier(fa,ba),carrier(fb,bb)
+                rows.append(dict(instance_ids=(g,h),face_pair=key,barycentric=(tuple(ba),tuple(bb)),
+                    sampled_distance=distance,relative_distance=distance/span,
+                    exact_endpoint_carriers=(ca,cb),
+                    primary_transport="SAME_EXACT_CARRIER" if ca>=0 and ca==cb else "NOT_ESTABLISHED",
+                    contact_qualified=False,activation=False))
+                count+=1
+                if count>=policy.max_candidates_per_pair:break
+    return dict(candidates=rows,instance_count=len(groups),unknown_faces=int((instance_ids<0).sum()),
+        sampled_points=4*len(keep),instance_pairs_tested=tested,sample_queries=queries,
+        span=span,radius=radius,face_sha256=tensor_sha256_v1(faces),
+        xyz_sha256=tensor_sha256_v1(xyz),skin_sha256=tensor_sha256_v1(skin),
+        instance_sha256=tensor_sha256_v1(instance_ids),
+        authority="INDEXED_GEOMETRIC_HYPOTHESES_ONLY",physical_authority=False,training_admission=False)
+
+
+def propose_instance_material_relations_v1(outcome,*,policy):
+    """Actual generated SLR/skin consumer, no source segmentation fallback."""
+    faces=outcome.get("faces",outcome.get("bind_faces"))
+    partition=outcome.get("slr_partition")
+    pred=outcome.get("slr_prediction")
+    if (type(partition) is not MaterialSLRPartitionV1 or pred is None or faces is None
+        or partition.face_sha256!=tensor_sha256_v1(faces)
+        or partition.readout_sha256!=slr_readout_sha256_v1(pred)):
+        raise ValueError("MATERIAL_INSTANCE_RELATION_BINDING_HOLD")
+    return discover_indexed_instance_relations_v1(outcome["canonical_xyz"],faces,
+        outcome["mechanics"]["hard"][0],partition.face_instance_ids,policy=policy)

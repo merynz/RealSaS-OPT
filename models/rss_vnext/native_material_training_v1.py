@@ -645,7 +645,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         reference_target=targets["reference_pose"],native_core=core)
     terms.update(mech["terms"])
     axis_v77_inputs=None
-    if getattr(model.mira,"native_dual_relation",None) is not None:
+    if projected is not None and getattr(model.mira,"native_dual_relation",None) is not None:
         from .experts.axis.native_readout_learning_v77 import native_readout_inputs_v77
         # Current forward only: no persisted actor-local SVD or target input.
         axis_v77_inputs=native_readout_inputs_v77(model,fsq["joints"][0],out.articulation_h[0],
@@ -3235,3 +3235,4 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         auxiliary_joint_category_proposal=_material_auxiliary_ownership(model,control,seq,semantic_context),
         rig_sequence=seq,skin=skin,latent=z,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)
+

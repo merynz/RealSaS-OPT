@@ -35,10 +35,22 @@ def native_readout_inputs_v77(model,joint_h,bind_h,pivots,pose_target,bind_targe
                    (("translation",3),("rotation6d",6),("logscale",3)))
             or pose_target["output_origin_offset"].shape!=(3,)):
         raise ValueError("V77_DIRECT_TARGET_ADDRESS")
-    pose=torch.cat([pose_target[k] for k in ("translation","rotation6d","logscale")],-1)
-    bind=torch.cat((bind_target[:,:3]-pivots.detach(),bind_target[:,3:]),-1)
+    def source_fp32(x):
+        # Exact same FP32 chart used by actual mechanics losses. The CPU
+        # projection may preserve FP64 source arrays; do not reject those or
+        # accidentally perform pivot subtraction in a different precision.
+        if (not x.is_floating_point() or x.dtype not in (torch.float32,torch.float64)
+                or x.device!=joint_h.device or not bool(torch.isfinite(x).all())):
+            raise ValueError("V77_DIRECT_SOURCE_DOMAIN")
+        y=x.detach().float()
+        if not bool(torch.isfinite(y).all()):
+            raise ValueError("V77_DIRECT_SOURCE_DOMAIN")
+        return y
+    pose=torch.cat([source_fp32(pose_target[k]) for k in ("translation","rotation6d","logscale")],-1)
+    bind=source_fp32(bind_target)
+    bind=torch.cat((bind[:,:3]-source_fp32(pivots),bind[:,3:]),-1)
     return tuple((x.detach(),y.detach()) for x,y in (
-        (joint_h,pose),(joint_h.mean(0,keepdim=True),pose_target["output_origin_offset"][None]),
+        (joint_h,pose),(joint_h.mean(0,keepdim=True),source_fp32(pose_target["output_origin_offset"])[None]),
         (bind_h,bind)))
 
 
@@ -155,3 +167,4 @@ class NativeAxisV77AdamW(torch.optim.AdamW):
         for p,value in zip(b["params"],new):
             p.copy_(value)
         self.last_report=report
+

@@ -676,7 +676,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
             source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
             source_motion=motion["local_trs"],posed_xyz=motion["posed_xyz"],tri=tri,bary=bary,mass=mass)
-    term_weights={k:getattr(weights,k) for k in terms if k not in ("record_multiplicity","record_local_geometry")}
+    term_weights={k:getattr(weights,k) for k in terms if k not in ("record_multiplicity","record_local_geometry","record_component_balance")}
     if "record_local_geometry" in terms:
         from .material_record_refinement_v66 import NativeRefinedMaterialRecordCodecV66,LOCAL_WEIGHT
         if projected is None or type(codec.record_codec) is not NativeRefinedMaterialRecordCodecV66:
@@ -687,6 +687,12 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         if projected is None or type(codec.record_pointer) is not MaterialHybridPairPointerV1:
             raise ValueError("MATERIAL_PROJECTED_HYBRID_POINTER_REQUIRED")
         term_weights["record_multiplicity"]=codec.record_pointer.multiplicity_weight
+    if "record_component_balance" in terms:
+        from .material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
+        if (projected is None or type(codec.record_pointer) is not MaterialHybridPairPointerV1
+                or not codec.record_pointer.component_balanced):
+            raise ValueError("MATERIAL_PROJECTED_COMPONENT_BALANCE_OWNER_REQUIRED")
+        term_weights["record_component_balance"]=1. # 0.5 already inside V70 term
     weighted_terms={k:term_weights[k]*v for k,v in terms.items()}
     total=sum(weighted_terms.values())
     if not bool(torch.isfinite(total)):
@@ -699,6 +705,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         loss_weights=term_weights,
         latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
+        **({"native_dual_latents":(fsq["vertex_latent"],fsq["joint_latent"])}
+           if "vertex_latent" in fsq else {}),
         native_record_targets=topology,
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
                 native_graph_parent_logits=graph_output["parent_logits"],
@@ -1630,6 +1638,8 @@ NATIVE_ONLY_STATIONARY_SCHEMA_V8="RSSvNext.NativeCanonicalRecordStationaryFSQ.v6
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=None,
                                   canonical_axis=None,registry=None,native_target_only=None):
+    if getattr(model.mira,"native_dual_relation",None) is not None:
+        raise ValueError("MIRA_NATIVE_DUAL_STATIONARY_RECEIPT_AND_GENERATED_ABI_PENDING")
     if native_target_only is None:
         row=registry.get(teacher.source_qualification_key+":material_stationary_fsq",{}) if isinstance(registry,Mapping) else {}
         native_target_only=isinstance(row,Mapping) and row.get("schema")==NATIVE_ONLY_STATIONARY_SCHEMA_V8
@@ -2046,6 +2056,21 @@ def material_flow_objective_v1(model,*,state=None,teacher,sequence,manifest,regi
                             scene_triplanes=state.scene_triplanes.detach(),generator=generator)
 
 
+NATIVE_DUAL_MIRA_ACTIVE_PREFIXES=(
+    "mira.codec.vertex_encode.", "mira.codec.joint_encode.", "mira.codec.latent_head.",
+    "mira.native_dual_relation.base.", "mira.native_dual_relation.extension.",
+    "mira.native_dual_relation.dual.",
+)
+
+
+def _native_dual_stage_policy_v1(model,stage):
+    if getattr(model.mira,"native_dual_relation",None) is None:
+        return False
+    if stage!=NATIVE_STAGE:
+        raise ValueError("MIRA_NATIVE_DUAL_NON_NATIVE_STAGE_HOLD")
+    return True
+
+
 def configure_material_stage_v1(model,stage,*,live_iris=False):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
     if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE):
@@ -2056,6 +2081,7 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
+    native_dual=_native_dual_stage_policy_v1(model,stage)
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None
@@ -2068,6 +2094,15 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
             if m is not None:
                 m.train();m.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
+        if native_dual:
+            # Actual source FSQ encoder + selected relation field only. Keep
+            # historical module keys, but never put dead decoder weights in AdamW.
+            for name,m in model.mira.named_children():
+                if name not in ("codec","native_dual_relation"):
+                    m.eval();m.requires_grad_(False)
+            for name,m in model.mira.codec.named_children():
+                if name not in ("vertex_encode","joint_encode","latent_head","quantizer"):
+                    m.eval();m.requires_grad_(False)
         if getattr(domain,"record_bind_relation",None) is not None:
             model.anchor_face_correspondence.train();model.anchor_face_correspondence.requires_grad_(True)
             model.open_pin_vertex.train();model.open_pin_vertex.requires_grad_(True)
@@ -2116,6 +2151,12 @@ class NativeMaterialTrainerV1:
         if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE) or optimizer.state:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
+        self.native_dual=_native_dual_stage_policy_v1(model,stage)
+        if self.native_dual:
+            actual={n for n in self.owners if n.startswith("mira.")}
+            expected={n for n,p in model.named_parameters() if n.startswith(NATIVE_DUAL_MIRA_ACTIVE_PREFIXES)}
+            if not expected or actual!=expected:
+                raise ValueError("MIRA_NATIVE_DUAL_OPTIMIZER_OWNER_SCOPE")
         expected_prefixes={
             EDIT_STAGE:EDIT_OWNERS,
             OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
@@ -2199,6 +2240,8 @@ class NativeMaterialTrainerV1:
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.codec."),
         }[self.stage]
         if self.live_iris:required+=("iris.",)
+        if self.native_dual:
+            required+=NATIVE_DUAL_MIRA_ACTIVE_PREFIXES
         # Historical pose configs did not have a forest-context owner.
         optional_pose_context="tessa.material_domain.record_pose_bridge.pose_context."
         if self.stage==OBSERVATION_POSE_STAGE and not any(n.startswith(optional_pose_context) for n in self.owners):

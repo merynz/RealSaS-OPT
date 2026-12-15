@@ -23,8 +23,13 @@ class MaterialHybridPairPointerV1(MaterialOrientedPointerV1):
     multiplicity_weight=1.0
     policy=POLICY
 
-    def __init__(self,width):
+    def __init__(self,width,*,component_balanced=False):
         super().__init__(width)
+        if type(component_balanced) is not bool:
+            raise ValueError("HYBRID_COMPONENT_BALANCE_POLICY")
+        self.component_balanced=component_balanced
+        if component_balanced:
+            self.policy=POLICY+"__V70_SINGLE_FACE_COMPONENT_BALANCE"
         # Same active score owners as V65. Remove obsolete STOP and radix keys.
         del self.stop,self.record_key
         self.length=nn.Sequential(nn.LayerNorm(width),nn.Linear(width,width),nn.GELU(),nn.Linear(width,self.budget+1))
@@ -33,10 +38,10 @@ class MaterialHybridPairPointerV1(MaterialOrientedPointerV1):
         self.repeat=nn.Sequential(nn.Linear(3*width,width),nn.GELU(),nn.Linear(width,self.budget))
 
     @classmethod
-    def from_base(cls,base):
+    def from_base(cls,base,*,component_balanced=False):
         if type(base) is not MaterialOrientedPointerV1:
             raise ValueError("HYBRID_BASE_POINTER_DOMAIN")
-        p=cls(base.width)
+        p=cls(base.width,component_balanced=component_balanced)
         # Reuse the already initialized actual score modules, no historical checkpoint.
         for name in ("context","first","second","vertex_key","step_direction"):
             setattr(p,name,getattr(base,name))
@@ -143,28 +148,38 @@ class MaterialHybridPairPointerV1(MaterialOrientedPointerV1):
             raise ValueError("SOURCE_EXCEEDS_EXPLICIT_POINTER_BUDGET_HOLD")
         return u,v,w,prev,steps,count,mult,cross
 
+    @staticmethod
+    def single_face_component_events_v70(t,u,v,w):
+        """Loss-only mask: isolated raw indexed triangles, not spatial welds."""
+        counts=torch.bincount(t.face_addresses.flatten(),minlength=len(t.raw_vertex_ids))
+        return (counts[torch.stack((u,v,w),-1)]==1).all(-1)
+
     def native_loss(self,opened,t,chunk=128,bank=None):
         if not torch.equal(opened.offsets,t.record_offsets):
             raise ValueError("HYBRID_NATIVE_ADDRESS_DRIFT")
         h=opened.features;x=opened.xyz.to(h.dtype);key=self.vertex_key(h);n=len(h)
         if bank is None:bank=self.neighbor_bank(x)
         u,v,w,prev,steps,count,mult,cross=self.events(t);sums=[]
+        single=(self.single_face_component_events_v70(t,u,v,w) if self.component_balanced
+                else torch.zeros_like(cross))
         logits=self.length(h);hist=torch.bincount(count,minlength=self.budget+1).float();cw=hist.clamp_min(1).rsqrt().to(logits)
         count_loss=.5*(F.cross_entropy(logits,count)+F.cross_entropy(logits,count,weight=cw))
         for sl in torch.arange(len(u),device=h.device).split(self._chunk(n,chunk)):
             us=u[sl];vs=v[sl];ws=w[sl];ps=prev[sl];ss=steps[sl];cs=cross[sl];ms=mult[sl]
             lo,hi=self.limits(us,ps,count[us]-ss,n)
-            def block(h,x,key,us=us,vs=vs,ws=ws,ps=ps,ss=ss,cs=cs,ms=ms,lo=lo,hi=hi):
+            isolated=single[sl]
+            def block(h,x,key,us=us,vs=vs,ws=ws,ps=ps,ss=ss,cs=cs,ms=ms,lo=lo,hi=hi,isolated=isolated):
                 c=self._context(h,us,ps,ss)
                 a=self.score(self.first(c),us,lo,hi,h,x,key,bank,target=vs)
                 b=self.score(self.second(torch.cat((c,h[vs]),-1)),us,lo,hi,h,x,key,bank,first=vs,target=ws)
                 loss=a+b
                 rep=F.cross_entropy(self.repeat(torch.cat((c,h[vs],h[ws]),-1)),ms-1,reduction="sum")
-                return torch.stack((loss[~cs].sum(),loss[cs].sum(),rep))
+                return torch.stack((loss[~cs].sum(),loss[cs].sum(),rep,loss[isolated].sum()))
             sums.append(checkpoint(block,h,x,key,use_reentrant=False) if torch.is_grad_enabled() else block(h,x,key))
         total=torch.stack(sums).sum(0);out={"stop":count_loss,"multiplicity":total[2]/len(u)}
         if bool((~cross).any()):out["within"]=total[0]/(~cross).sum()
         if bool(cross.any()):out["cross"]=total[1]/cross.sum()
+        if bool(single.any()):out["component_balance"]=.5*total[3]/single.sum()
         return out
 
     @torch.no_grad()

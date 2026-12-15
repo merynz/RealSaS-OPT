@@ -330,6 +330,15 @@ class RSSvNextSkinCoupler(nn.Module):
         if self.native_dual_relation is None:
             raise ValueError("MIRA_NATIVE_DUAL_POLICY_REQUIRED")
         from .mira_sparse_source_fsq_v1 import sparse_source_influence_fsq_latents_v1
+        if (source_skin.shape!=(context.shape[1],joints.shape[1]) or indices.shape!=values.shape
+                or indices.shape[0]!=context.shape[1] or indices.dtype!=torch.long
+                or bool(((indices<0)|(indices>=joints.shape[1])).any())):
+            raise ValueError("MIRA_NATIVE_DUAL_SOURCE_ADDRESS")
+        # Exact same native W drives FSQ and dual encoding; never accept
+        # independently reordered or inconsistent sparse supervision.
+        reconstructed=torch.zeros_like(source_skin).scatter_add_(1,indices,values.to(source_skin))
+        if not torch.equal(reconstructed,source_skin):
+            raise ValueError("MIRA_NATIVE_DUAL_SOURCE_WEIGHT_DRIFT")
         latent=sparse_source_influence_fsq_latents_v1(self.codec,indices[None],values[None],
             torch.cat((context,xyz),-1),joints,surface_vertex_mass=mass)
         codes,ids,hard=self.codec.quantizer(latent)

@@ -94,3 +94,7 @@ semantic review remain outstanding. Verdict: HOLD, no new accepted actor.
 6. Measure coverage by source family, morphology and each objective rather
    than one aggregate pass rate. Scale reviewed batches only after the
    end-to-end path is demonstrated; no training authorization here.
+
+
+## 2026-12-15 capability audit continuation
+Before further actor work, follow [the consolidated capability recovery and execution map](BUSTED_FACTORY_SCALE_CAPABILITY_AUDIT_20261215.md). It separates native and image/Stage A/B/Shared H source preparation. Existing admission owners remain unchanged.

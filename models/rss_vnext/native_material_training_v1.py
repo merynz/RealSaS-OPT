@@ -723,6 +723,26 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     # The exact live, already weighted subterms are exposed for diagnostic
     # gradient attribution, not a second objective or an optimizer policy.
     weighted_axis_parts={k:weights.axis*v for k,v in axis_loss_parts.items()}
+    # Preserve the same indexed predicted conditioning. This is a fit-time
+    # snapshot invitation, not a generated latent head or a checkpoint mint.
+    dual_snapshot={}
+    if projected is not None and graph_first and "vertex_latent" in fsq:
+        from .attachment_face_correspondence_v1 import axis_sequence_digest_v1
+        device=out.xyz.device
+        vertices=(torch.arange(out.xyz.shape[1],device=device) if actor_domain is None else
+                  torch.as_tensor(actor_domain["native_vertex_rows"],device=device,dtype=torch.long))
+        face_rows=(torch.arange(len(w.faces),device=device) if actor_domain is None else
+                   torch.as_tensor(actor_domain["native_face_ids"],device=device,dtype=torch.long))
+        dual_snapshot=dict(identity=dict(source_asset_sha256=record.source_asset_sha256,
+            record_sha256=record.candidate_sha256,projected_binding_sha256=projected["binding_sha256"],
+            projection_sha256=projected["projection_sha256"],sequence_sha256=axis_sequence_digest_v1(sequence),
+            adapter_sha256=adapter.sha256(),actor_domain_sha256=None if actor_domain is None
+            else actor_domain["domain_sha256"]),
+            tensors=dict(context=fsq["context"][0],xyz=out.xyz[0],joint_hidden=fsq["joints"][0],
+                pivots=pivots,vertex_latent=fsq["vertex_latent"],joint_latent=fsq["joint_latent"],
+                faces=w.faces,vertex_rows=vertices,face_rows=face_rows,
+                joint_rows=torch.arange(j,device=device),parents=torch.tensor(parents,device=device),
+                token_ids=fsq["token_ids"][0]))
     return dict(loss=total,terms=terms,weighted_terms=weighted_terms,
         weighted_axis_parts=weighted_axis_parts,
         loss_weights=term_weights,
@@ -730,6 +750,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
         **({"native_dual_latents":(fsq["vertex_latent"],fsq["joint_latent"])}
            if "vertex_latent" in fsq else {}),
+        **({"native_dual_snapshot_inputs":dual_snapshot} if dual_snapshot else {}),
         native_record_targets=topology,
         **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),
         **({"axis_role_inputs_v81":axis_role_inputs_v81} if post_graph_role_v81 else {}),

@@ -264,3 +264,47 @@ __all__ = [
     "SCHEMA", "RSSvNextDiscreteSkinReplayReceiptV1",
     "replay_rss_vnext_discrete_skin_candidate_v1","replay_rss_vnext_discrete_skin_tensors_v1",
 ]
+
+
+
+@torch.no_grad()
+def replay_rss_vnext_native_dual_skin_snapshot_v1(*, decoder, snapshot_bytes,
+        trusted_snapshot_sha256, trusted_checkpoint_sha256, expected_identity, max_weights):
+    """Opt-in Compiler candidate audit of the native dual wire.
+
+    Use the exact loaded, frozen MIRA owner from the consumer's trusted
+    checkpoint. This separate schema cannot be dispatched as a legacy FSQ
+    receipt; no source W or source encoder enters the replay.
+    """
+    from zipfile import BadZipFile
+    from models.rss_vnext.mira_native_dual_snapshot_v1 import (
+        read_native_dual_snapshot_v1, native_dual_decoder_state_sha256_v1,
+        decode_native_dual_snapshot_tensors_v1,
+    )
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    if (type(decoder) is not RSSvNextSkinCoupler or any(m.training for m in decoder.modules())
+            or any(p.requires_grad for p in decoder.parameters())
+            or any(p.device.type != "cpu" or p.dtype != torch.float32 for p in decoder.parameters())):
+        raise QualificationError("MIRA_NATIVE_SNAPSHOT_FROZEN_CPU_DECODER_REQUIRED")
+    try:
+        manifest,t = read_native_dual_snapshot_v1(snapshot_bytes,
+            trusted_snapshot_sha256=trusted_snapshot_sha256,
+            trusted_checkpoint_sha256=trusted_checkpoint_sha256,
+            expected_identity=expected_identity,max_weights=min(max_weights,_MAX_REPLAY_WEIGHTS)
+            if type(max_weights) is int else max_weights)
+        if native_dual_decoder_state_sha256_v1(decoder) != manifest["decoder_state_sha256"]:
+            raise ValueError("MIRA_NATIVE_SNAPSHOT_DECODER_STATE_DRIFT")
+        actual = decode_native_dual_snapshot_tensors_v1(decoder,t,max_weights=min(max_weights,_MAX_REPLAY_WEIGHTS))
+        if tensor_sha256_v1(actual > 0) != manifest["fit_support_sha256"]:
+            raise ValueError("MIRA_NATIVE_SNAPSHOT_REPLAY_SUPPORT_DRIFT")
+    except (ValueError, TypeError, KeyError, RuntimeError, OSError, BadZipFile) as exc:
+        raise QualificationError(str(exc)) from exc
+    receipt=dict(schema="RealSaS.RSSvNext.NativeDualSkinReplayCandidate.v1",
+        snapshot_sha256=trusted_snapshot_sha256,checkpoint_sha256=trusted_checkpoint_sha256,
+        decoder_state_sha256=manifest["decoder_state_sha256"],identity=manifest["identity"],
+        tensor_sha256=manifest["tensor_sha256"],replayed_skin_sha256=tensor_sha256_v1(actual),
+        exact_fit_support=True,source_weight_input=False,latent_provenance=manifest["provenance"],
+        vertex_count=actual.shape[0],joint_count=actual.shape[1],generated_latents=False,
+        full_model_replayed=False,compiler_admission=False,skin_admission=False)
+    receipt["replay_sha256"]=content_sha256(receipt)
+    return receipt,actual

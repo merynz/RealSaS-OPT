@@ -636,7 +636,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     skin,dense=fsq["skin"],fsq["dense"]
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     terms.update(quantization=fsq["quantization"],
-        skin=native_material_skin_loss_v1(dense[0],skin[0],gt,area),
+        skin=(fsq["native_dual_loss"] if "native_dual_loss" in fsq else
+              native_material_skin_loss_v1(dense[0],skin[0],gt,area)),
         influence=_material_influence_loss(w,dense[0],gt))
     mech=native_material_reference_mechanics_candidate_v1(model,out=out,sequence=sequence,
         control=control,predicted_pivots=pivots,parents=parents,skin=skin[0],area=area,
@@ -1138,6 +1139,17 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
     values=torch.cat([row.values for row in rows]);indices=torch.cat([row.indices for row in rows])
     mass=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)
     features=torch.cat((context,xyz),dim=-1)
+    if getattr(mira,"native_dual_relation",None) is not None:
+        fit=mira.native_dual_fit_v1(context,xyz,joints,predicted_pivots,parents,
+            gt,indices,values,mass)
+        groups=axis_joint_group_ids_v1(sequence)
+        if graph_joint_group_ids is not None:
+            if (graph_joint_hidden is None or graph_joint_group_ids.shape!=(len(parents),)
+                    or graph_joint_group_ids.device!=groups.device or graph_joint_group_ids.dtype!=torch.long
+                    or bool((graph_joint_group_ids< -1).any())):
+                raise ValueError("MATERIAL_NATIVE_FSQ_GROUP_ADDRESS")
+            groups=graph_joint_group_ids
+        return dict(**fit,joints=joints,context=context,normals=normal,groups=groups)
     code_ids,codes,quant=sparse_source_ste_fsq_tokens_v1(
         mira.codec,indices[None],values[None],features,joints,
         surface_vertex_mass=mass)
@@ -1505,7 +1517,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         if part_loss is not None:
             terms["part_surface_support"]=part_loss
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
-    skin_loss=native_material_skin_loss_v1(dense[0],skin[0],gt,area)
+    skin_loss=(fsq["native_dual_loss"] if "native_dual_loss" in fsq else
+               native_material_skin_loss_v1(dense[0],skin[0],gt,area))
     influence=_material_influence_loss(w,dense[0],gt)
     bind_relation=None
     if canonical is not None:
@@ -1698,6 +1711,8 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
     Native articulation addresses are legal only within this teacher actor.
     Source FSQ codes are stationary codec targets, not free AXIS emissions.
     """
+    if getattr(model.mira,"native_dual_relation",None) is not None:
+        raise ValueError("MIRA_NATIVE_DUAL_STATIONARY_RECEIPT_AND_GENERATED_ABI_PENDING")
     expected=material_stationary_fields_v1(model,teacher,sequence,manifest,
         canonical=canonical,canonical_axis=canonical_axis,registry=registry)
     row=registry.get(teacher.source_qualification_key+":material_stationary_fsq")

@@ -122,15 +122,19 @@ def audit_removal(native, review, name):
                 status='WEAPON_REMOVAL_DIAGNOSTIC_NOT_L1',teacher_admission=False)
 
 
-def prepare_reference_candidates(*,plan, arrays, levels):
+def prepare_reference_candidates(*,plan, arrays, levels, require_full_reference=True):
     """Current owner adapter. Caller supplies independently pinned plan/receipts.
     Only requested measured slots are emitted; omitted slots remain withheld.
+    An explicitly partial file job may measure L1/L2 on its original plan,
+    without misbinding an earlier L0 receipt or completing a Stage B profile.
     Full owner execution requires the actual repository dependencies.
     """
     from tools.truth_foundry.native_reference_render_plan_v1 import verify_reference_render_plan_v1
     from tools.truth_foundry.native_reference_batch_files_v8 import measure_source_observation_image_bank_v8
     verify_reference_render_plan_v1(plan,arrays)
-    need(0 in levels and all(type(i) is int and 0<=i<=2 for i in levels),'REFERENCE_LEVEL_DOMAIN')
+    need(type(require_full_reference) is bool and bool(levels)
+         and all(type(i) is int and 0<=i<=2 for i in levels)
+         and (not require_full_reference or 0 in levels),'REFERENCE_LEVEL_DOMAIN')
     result={}
     for i in range(3):
         if i not in levels:

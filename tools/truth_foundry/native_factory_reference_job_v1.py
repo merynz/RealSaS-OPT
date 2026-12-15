@@ -43,7 +43,10 @@ def run_reference_job(spec, *, output):
             raise ValueError("FACTORY_REFERENCE_FILE_RECEIPT_DRIFT")
         levels[int(key)] = dict(root=Path(row["root"]), receipt=receipt,
                                 receipt_sha256=row["receipt_sha256"])
-    result = prepare_reference_candidates(plan=plan, arrays=arrays, levels=levels)
+    # A file job measures each explicitly requested level against its own immutable
+    # plan. The profile/registry owner, not this producer, requires an admitted L0.
+    result = prepare_reference_candidates(plan=plan, arrays=arrays, levels=levels,
+                                          require_full_reference=False)
     output = Path(output).resolve()
     if output.exists():
         raise FileExistsError(output)
@@ -53,6 +56,10 @@ def run_reference_job(spec, *, output):
         report = dict(schema="BUSTED.FactoryReferenceFileJobResult.v1",
                       job_sha256=digest_json(spec),
                       plan_sha256=plan["base_sha256"], levels={},
+                      measured_levels=sorted(levels),
+                      visual_review_status="REQUIRED_NOT_ISSUED_BY_PRODUCER",
+                      mathematical_review_status="OWNER_MEASUREMENT_CANDIDATE_ONLY",
+                      stage_b_qualified=False,
                       teacher_admission=False, training_admission=False)
         for level, row in sorted(result.items()):
             info = dict(status=row["status"], plan_status=plan["jobs"][level]["status"],
@@ -64,7 +71,8 @@ def run_reference_job(spec, *, output):
                 receipt_path = work / f"L{level}_IMAGE_MEASUREMENT.json"
                 receipt_path.write_text(json.dumps(row["receipt"], sort_keys=True,
                                                   indent=2, allow_nan=False))
-                info.update(files={p.name: sha256(p.read_bytes()).hexdigest()
+                info.update(measurement_sha256=digest_json(row["receipt"]),
+                            files={p.name: sha256(p.read_bytes()).hexdigest()
                                    for p in (path, receipt_path)})
             report["levels"][str(level)] = info
         (work / "DELIVERY.json").write_text(json.dumps(report, sort_keys=True,

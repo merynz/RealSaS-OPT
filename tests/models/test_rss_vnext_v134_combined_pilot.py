@@ -127,3 +127,21 @@ def test_combined_registration_uses_historical_config_and_pinned_structure(seale
     audit=session.register_actor(actor="1",source_invocation=inv,axis3_review={"ledger_bytes":b"a"*64})
     assert audit["passed"] and session._bound_actors["1"][1]["axis3_review_candidate"]["review_sha256"]=="a"*64
     assert session.checkpoint_schema=="BUSTED.NativeProjectedCombinedPilotCheckpoint.v1"
+
+
+def test_v81_plan_is_explicit_and_only_graph_first(sealed_source):
+    from models.rss_vnext.experts.axis.native_post_graph_role_v81 import POLICY_V81
+    cfg=make_busted_native_capacity_config_v8(native_dual_skin=True,
+        native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_V1")
+    kw=dict(source_manifest=sealed_source,selected=["1"],rounds=1,axis3_review_pins={"1":None})
+    old,old_pin=pilot.propose_native_combined_pilot_plan_v134(cfg,**kw)
+    plan,pin=pilot.propose_native_combined_pilot_plan_v134(cfg,**kw,post_graph_role_v81=True)
+    assert pin!=old_pin and plan["optimizer"]["post_graph_role_policy"]==POLICY_V81
+    assert "post_graph_role_policy" not in old["optimizer"]
+    invalid=deepcopy(plan);invalid["optimizer"]["role_logit_target"]=3.
+    with pytest.raises(ValueError,match="V134_OPTIMIZER_PIN"):
+        pilot.validate_native_combined_pilot_plan_v134(cfg,source_manifest=sealed_source,
+            plan=invalid,expected_plan_sha256=digest_json(invalid))
+    with pytest.raises(ValueError,match="V134_OPTIMIZER_PIN"):
+        pilot.propose_native_combined_pilot_plan_v134(make_busted_native_capacity_config_v8(
+            native_dual_skin=True),**kw,post_graph_role_v81=True)

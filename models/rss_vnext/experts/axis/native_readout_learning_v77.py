@@ -4,6 +4,7 @@ Full native loss differentiates through these heads into upstream owners.
 Only their parameter updates use the detached, current direct design.
 """
 import math
+from .native_post_graph_role_v81 import ROLE_HEAD,POLICY_V81
 import torch
 from torch import nn
 
@@ -88,26 +89,46 @@ class NativeAxisV77AdamW(torch.optim.AdamW):
     """Disjoint parameter groups in one opt-in optimizer; fresh native stage.
 
     AdamW for ordinary parameters; V77 direct preconditioned plain SGD for
-    six tensors. No stale basis, head Adam moments or weight decay.
+    six tensors (optionally eight with the V81 graph-first role head).
+    No stale basis, head Adam moments or weight decay.
     """
-    def __init__(self,model,*,lr=1.e-4,betas=(.9,.999),eps=1.e-8,weight_decay=.01):
+    def __init__(self,model,*,lr=1.e-4,betas=(.9,.999),eps=1.e-8,weight_decay=.01,
+                 post_graph_role_v81=False):
+        if type(post_graph_role_v81) is not bool:
+            raise ValueError("V81_POST_GRAPH_ROLE_POLICY")
+        self.post_graph_role_v81=post_graph_role_v81
         self.heads=native_readout_heads_v77(model)
+        self.head_names=HEADS
+        if self.post_graph_role_v81:
+            role=model.get_submodule(ROLE_HEAD)
+            if (not getattr(model.axis.config,"factorized_native_graph",False)
+                    or type(role) is not nn.Linear or role.bias is None
+                    or role.in_features!=self.heads[0].in_features):
+                raise ValueError("V81_POST_GRAPH_ROLE_OWNER_REQUIRED")
+            self.heads+= (role,)
+            self.head_names+= (ROLE_HEAD,)
         hp=tuple(p for h in self.heads for p in (h.weight,h.bias))
         ids={id(p) for p in hp}
-        if len(ids)!=6 or any(not p.requires_grad for p in hp):
+        if len(ids)!=2*len(self.heads) or any(not p.requires_grad for p in hp):
             raise ValueError("V77_HEAD_SCOPE")
         other=[p for p in model.parameters() if p.requires_grad and id(p) not in ids]
         if not other:
             raise ValueError("V77_ORDINARY_SCOPE_EMPTY")
         super().__init__([{"params":other,"v77_readout":False},
-            {"params":list(hp),"v77_readout":True,"lr":ETA,"weight_decay":0.}],
+            {"params":list(hp),"v77_readout":True,"lr":ETA,"weight_decay":0.,
+             **({"role_readout_policy":POLICY_V81} if self.post_graph_role_v81 else {})}],
             lr=lr,betas=betas,eps=eps,weight_decay=weight_decay,foreach=False,fused=False)
         self._head_ids=tuple(id(p) for p in hp)
         self._prepared=None
         self.last_report=None
 
     def owns_readouts(self,model):
-        return all(a is b for a,b in zip(self.heads,native_readout_heads_v77(model)))
+        expected=native_readout_heads_v77(model)
+        if self.post_graph_role_v81:
+            expected+=(model.get_submodule(ROLE_HEAD),)
+            if not getattr(model.axis.config,"factorized_native_graph",False):
+                return False
+        return len(expected)==len(self.heads) and all(a is b for a,b in zip(self.heads,expected))
 
     def _groups_v77(self):
         if len(self.param_groups)!=2:
@@ -115,6 +136,7 @@ class NativeAxisV77AdamW(torch.optim.AdamW):
         a,b=self.param_groups
         if (a.get("v77_readout") is not False or b.get("v77_readout") is not True
                 or b["lr"]!=ETA or b["weight_decay"]!=0.
+                or b.get("role_readout_policy")!=(POLICY_V81 if self.post_graph_role_v81 else None)
                 or tuple(id(p) for p in b["params"])!=self._head_ids
                 or any(id(p) in self._head_ids for p in a["params"])
                 or any(p in self.state for p in b["params"])):
@@ -128,35 +150,54 @@ class NativeAxisV77AdamW(torch.optim.AdamW):
         self._prepared=None
         return super().zero_grad(set_to_none=set_to_none)
 
-    def prepare_direct(self,inputs):
+    def prepare_direct(self,inputs,*,role_inputs=None):
         _,b=self._groups_v77()
         self._prepared=None
         if not isinstance(inputs,tuple) or len(inputs)!=3:
             raise ValueError("V77_DIRECT_INPUTS_REQUIRED")
+        if self.post_graph_role_v81:
+            inputs=inputs+(role_inputs,)
+        elif role_inputs is not None:
+            raise ValueError("V81_POST_GRAPH_ROLE_POLICY")
         directions=[];report={}
-        for name,head,(features,target) in zip(HEADS,self.heads,inputs):
+        for name,head,design in zip(self.head_names,self.heads,inputs):
             raw=(head.weight.grad,head.bias.grad)
-            if any(g is None or not bool(torch.isfinite(g).all()) for g in raw):
+            if name==ROLE_HEAD and design is None:
+                # No reviewed positive on this actor: no fake null target,
+                # connected-zero gradient, momentum or decay update.
+                if any(g is not None for g in raw):
+                    raise ValueError("V81_UNREVIEWED_ROLE_GRADIENT")
+                directions.extend((None,None))
+                report[name]={"feature_rows":0,"status":"SKIP_NO_REVIEWED_POSITIVE"}
+                continue
+            if (not isinstance(design,tuple) or len(design)!=2
+                    or any(g is None or not bool(torch.isfinite(g).all()) for g in raw)):
                 raise ValueError("V77_FULL_NATIVE_GRADIENT_DISCONNECTED")
-            dw,db,row=direct_damped_gradient_v77(head,features,target)
+            dw,db,row=direct_damped_gradient_v77(head,*design)
             row["original_full_native_gradient_norm"]=math.hypot(*(float(g.detach().norm()) for g in raw))
             directions.extend((dw,db));report[name]=row
         for p,g in zip(b["params"],directions):
             p.grad=g
-        self._prepared=(tuple((p._version,id(p.grad),p.grad._version) for p in b["params"]),report)
+        self._prepared=(self._prepared_identity(b),report)
+
+    @staticmethod
+    def _prepared_identity(group):
+        return tuple((p._version,None if p.grad is None else id(p.grad),
+                      None if p.grad is None else p.grad._version) for p in group["params"])
 
     @torch.no_grad()
     def step(self,closure=None):
         a,b=self._groups_v77()
-        if (closure is not None or self._prepared is None or any(p.grad is None for p in b["params"])
-                or self._prepared[0]!=tuple((p._version,id(p.grad),p.grad._version) for p in b["params"])):
+        if (closure is not None or self._prepared is None
+                or self._prepared[0]!=self._prepared_identity(b)
+                or any(p.grad is None for p in b["params"][:6])):
             raise ValueError("V77_FRESH_DIRECT_GRADIENT_REQUIRED")
         _,report=self._prepared
         self._prepared=None
-        if any(not bool(torch.isfinite(p.grad).all()) for p in b["params"]):
+        if any(p.grad is not None and not bool(torch.isfinite(p.grad).all()) for p in b["params"]):
             raise ValueError("V77_DIRECT_GRADIENT_INVALID")
-        new=[p-ETA*p.grad for p in b["params"]]
-        if any(not bool(torch.isfinite(p).all()) for p in new):
+        new=[None if p.grad is None else p-ETA*p.grad for p in b["params"]]
+        if any(p is not None and not bool(torch.isfinite(p).all()) for p in new):
             raise ValueError("V77_NONFINITE_UPDATE")
         groups=self.param_groups
         try:
@@ -165,6 +206,8 @@ class NativeAxisV77AdamW(torch.optim.AdamW):
         finally:
             self.param_groups=groups
         for p,value in zip(b["params"],new):
-            p.copy_(value)
+            if value is not None:
+                p.copy_(value)
         self.last_report=report
+
 

@@ -77,6 +77,7 @@ def validate_native_combined_pilot_plan_v134(config,*,source_manifest,plan,expec
     from models.rss_vnext.native_capacity_profile_v8 import make_busted_native_capacity_config_v8
     from models.rss_vnext.material_record_refinement_v66 import REVISION
     from models.rss_vnext.experts.axis.native_readout_learning_v77 import POLICY,ETA,DAMP
+    from models.rss_vnext.experts.axis.native_post_graph_role_v81 import POLICY_V81,ROLE_LOGIT_TARGET
     old=validate_native_projected_pilot_manifest_v1(source_manifest,expected_plan_sha256=PLAN_SHA256)
     _need(type(plan) is dict and _sha_pin(expected_plan_sha256)
         and digest_json(plan)==expected_plan_sha256!=PLAN_SHA256
@@ -111,23 +112,29 @@ def validate_native_combined_pilot_plan_v134(config,*,source_manifest,plan,expec
               for v in reviews.values()), "V134_AXIS3_REVIEW_PIN")
     spec=plan["optimizer"]
     baseline=old["optimizer"]
-    _need(type(spec) is dict and spec=={**baseline,"name":POLICY,
-        "head_lr":ETA,"head_damping":DAMP,"head_weight_decay":0.0},
-        "V134_OPTIMIZER_PIN")
+    exact={**baseline,"name":POLICY,"head_lr":ETA,"head_damping":DAMP,"head_weight_decay":0.0}
+    role_exact={**exact,"post_graph_role_policy":POLICY_V81,"role_logit_target":ROLE_LOGIT_TARGET}
+    _need(type(spec) is dict and (spec==exact or
+        (spec==role_exact and graph!="CAUSAL_JOINT_V1")),"V134_OPTIMIZER_PIN")
     return source
 
 
-def propose_native_combined_pilot_plan_v134(config,*,source_manifest,selected,rounds,axis3_review_pins):
+def propose_native_combined_pilot_plan_v134(config,*,source_manifest,selected,rounds,axis3_review_pins,
+        post_graph_role_v81=False):
     """Return an unadmitted experiment plan for independent review and pinning."""
     from models.rss_vnext.material_record_refinement_v66 import REVISION
     from models.rss_vnext.experts.axis.native_readout_learning_v77 import POLICY,ETA,DAMP
+    from models.rss_vnext.experts.axis.native_post_graph_role_v81 import POLICY_V81,ROLE_LOGIT_TARGET
     old=validate_native_projected_pilot_manifest_v1(source_manifest,expected_plan_sha256=PLAN_SHA256)
     _need(type(selected) is list and all(a in old["cohort"] for a in selected),"V134_COHORT_PIN")
+    _need(type(post_graph_role_v81) is bool,"V134_OPTIMIZER_PIN")
     plan=dict(schema=V134_PLAN_SCHEMA,purpose="NATIVE_AE_EXPERIMENT_ONLY",
         source_plan_sha256=PLAN_SHA256,source_config_sha256=old["config_sha256"],
         config_sha256=digest_json(asdict(config)),graph_policy=config.material_native_graph_readout_policy,
         codec_revision=REVISION,pointer_policy=V134_POINTER,mira_policy="NATIVE_DUAL_RELATION_V1",
-        optimizer={**old["optimizer"],"name":POLICY,"head_lr":ETA,"head_damping":DAMP,"head_weight_decay":0.},
+        optimizer={**old["optimizer"],"name":POLICY,"head_lr":ETA,"head_damping":DAMP,"head_weight_decay":0.,
+            **({"post_graph_role_policy":POLICY_V81,"role_logit_target":ROLE_LOGIT_TARGET}
+                if post_graph_role_v81 else {})},
         selected=list(selected),cohort={a:old["cohort"][a] for a in selected},
         axis3_review_pins=deepcopy(axis3_review_pins),rounds=rounds,
         schedule_policy=old["schedule_policy"],sampling_policy=old["sampling_policy"],
@@ -233,6 +240,8 @@ class NativeProjectedPilotSessionV1:
                 and type(codec.base) is MaterialRecordCodecV1 and codec.revision==self.plan["codec_revision"]
                 and type(trainer.model.mira.native_dual_relation) is NativeDualRelationV1,
                 "V134_ACTUAL_OWNER_ABI")
+            _need(trainer.optimizer.post_graph_role_v81==("post_graph_role_policy" in self.plan["optimizer"]),
+                "V134_ROLE_OPTIMIZER_POLICY")
             trainer.optimizer._groups_v77()
             _need(all(p.dtype==torch.float32 for p in trainer.model.parameters() if p.requires_grad),
                 "V134_FP32_PARAMETERS")
@@ -271,6 +280,8 @@ class NativeProjectedPilotSessionV1:
             source=validate_native_combined_pilot_plan_v134(t.model.cfg,source_manifest=self.manifest,
                 plan=self.plan,expected_plan_sha256=self.pin)
             _need(self.source_config==source,"V134_SOURCE_CONFIG_DRIFT")
+            _need(t.optimizer.post_graph_role_v81==("post_graph_role_policy" in self.plan["optimizer"]),
+                "V134_ROLE_OPTIMIZER_POLICY")
             t.optimizer._groups_v77()
         else:
             validate_native_projected_pilot_manifest_v1(self.manifest,expected_plan_sha256=self.pin)
@@ -316,7 +327,10 @@ class NativeProjectedPilotSessionV1:
         t.optimizer.zero_grad(set_to_none=True)
         try:
             with native_execution_v1("compact"):
-                result=_execute_projected_native_trs_bound_v1(t.model,source_invocation,bound,sampling_seed=seed)
+                role_kwargs=({"post_graph_role_v81":True} if self.combined and
+                    "post_graph_role_policy" in self.plan["optimizer"] else {})
+                result=_execute_projected_native_trs_bound_v1(t.model,source_invocation,bound,
+                    sampling_seed=seed,**role_kwargs)
                 loss=result["loss"]
                 _need(loss.ndim==0 and loss.requires_grad and bool(torch.isfinite(loss))
                     and result["training_admission"] is False and result["teacher_admission"] is False,

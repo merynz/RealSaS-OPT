@@ -410,12 +410,14 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
     return _execute_projected_native_trs_bound_v1(model,source_invocation,p)
 
 
-def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None):
+def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None,
+        post_graph_role_v81=False):
     """Shared execution after the caller's exact F16/projection gate.
 
     Diagnostic uses the pinned source seed. The separately reviewed native
     pilot may choose only the sampling window, never change the fit split,
-    source profile, targets, capacity, loss weights or numeric projection.
+    source profile, targets, capacity or numeric projection. A separate
+    reviewed combined plan can opt into the isolated post-graph role head.
     """
     import numpy as np
     from .material_canonical_frame_v1 import CanonicalGridAdapterV1
@@ -479,15 +481,20 @@ def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_
     return _execute_verified_native_trs_diagnostic_v1(model,record=rec,payload=payload,
         sequence=seq,adapter=adapter,verified=v,fit_state_ids=inputs["fit_state_ids"],
         seed=inputs.get("seed",0) if sampling_seed is None else sampling_seed,
-        negative_budget=inputs.get("negative_budget",262144),projected=projected)
+        negative_budget=inputs.get("negative_budget",262144),projected=projected,
+        post_graph_role_v81=post_graph_role_v81)
 
 
 def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,adapter,
-        verified,fit_state_ids,seed,negative_budget,projected=None):
+        verified,fit_state_ids,seed,negative_budget,projected=None,post_graph_role_v81=False):
     """Shared tensor execution; only the two re-verifying public entries call it."""
     from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
     from types import SimpleNamespace
     codec=model.tessa.material_domain
+    if (type(post_graph_role_v81) is not bool or (post_graph_role_v81 and
+            (projected is None or not model.axis.config.factorized_native_graph
+             or getattr(model.mira,"native_dual_relation",None) is None))):
+        raise ValueError("MATERIAL_V81_PROJECTED_GRAPH_PROFILE_REQUIRED")
     if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
     if (codec.record_codec.policy!=model.cfg.material_record_policy_v1()
@@ -566,6 +573,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     graph_first=cfg.factorized_native_graph
     graph_joint_hidden=None
     graph_output=None
+    axis_role_inputs_v81=None
     core=None
     if graph_first:
         if bound is None or frame_known is None or bool(frame_known.any()):
@@ -577,7 +585,16 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         target_parents=torch.as_tensor(parents,device=jp.device,dtype=torch.long)
         _,axis_loss_parts=model.axis.factorized_native_graph.objective(
             graph_output,sequence.coord_indices[0,jp],target_parents)
-        if role_binding is not None and bool((roles>=0).any()):
+        if post_graph_role_v81:
+            from .experts.axis.native_post_graph_role_v81 import native_post_graph_role_fit_v81
+            nr=len(model.cfg.humanoid_body_template_joint_names)
+            if role_binding is None and bool((roles>=0).any()):
+                raise ValueError("MATERIAL_V81_UNREVIEWED_ROLE_TARGET")
+            loss,axis_role_inputs_v81=native_post_graph_role_fit_v81(
+                model.axis.pointer_b_head,graph_joint_hidden,roles,nr)
+            if loss is not None:
+                axis_loss_parts["body_role_positive_v81_ce"]=loss
+        elif role_binding is not None and bool((roles>=0).any()):
             known=roles>=0
             nr=len(model.cfg.humanoid_body_template_joint_names)
             if not nr or bool((roles[known]>=nr).any()):
@@ -715,6 +732,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
            if "vertex_latent" in fsq else {}),
         native_record_targets=topology,
         **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),
+        **({"axis_role_inputs_v81":axis_role_inputs_v81} if post_graph_role_v81 else {}),
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
                 native_graph_parent_logits=graph_output["parent_logits"],
                 native_graph_readout_policy=model.cfg.material_native_graph_readout_policy,
@@ -2301,14 +2319,22 @@ class NativeMaterialTrainerV1:
         if self.axis_readout_v77:
             receipt.update(axis_readout_policy="V77_DIRECT_DAMPED_STATELESS_SGD_V1",
                 axis_readout_update=self.optimizer.last_report,clip_scope="ADAMW_ONLY")
+            if self.optimizer.post_graph_role_v81:
+                from .experts.axis.native_post_graph_role_v81 import POLICY_V81
+                receipt["post_graph_role_policy"]=POLICY_V81
         return receipt
 
     def _backward_result_v1(self,result):
         if self.axis_readout_v77 and "axis_readout_inputs_v77" not in result:
             raise ValueError("MATERIAL_V77_EXACT_LIVE_READOUT_INPUTS_REQUIRED")
+        if self.axis_readout_v77 and (self.optimizer.post_graph_role_v81!=("axis_role_inputs_v81" in result)):
+            raise ValueError("MATERIAL_V81_EXACT_LIVE_ROLE_INPUTS_REQUIRED")
+        if not self.axis_readout_v77 and "axis_role_inputs_v81" in result:
+            raise ValueError("MATERIAL_V81_OPTIMIZER_REQUIRED")
         result["loss"].backward()
         if self.axis_readout_v77:
-            self.optimizer.prepare_direct(result["axis_readout_inputs_v77"])
+            self.optimizer.prepare_direct(result["axis_readout_inputs_v77"],
+                role_inputs=result.get("axis_role_inputs_v81"))
 
     def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
             result_validator=None,max_grad_norm=None,**kwargs):
@@ -2462,14 +2488,15 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
 
 def run_generated_material_mechanics_v1(model,out,faces,*,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None,
-        native_graph_core_only=False):
+        native_graph_core_only=False,native_post_graph_roles=False):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
     dependent semantic, surface and articulation conditioning on each call.
     This function only proposes mechanics; no seam/physical/product admission.
     """
-    if type(native_graph_core_only) is not bool:
+    if (type(native_graph_core_only) is not bool or type(native_post_graph_roles) is not bool
+            or (native_post_graph_roles and not native_graph_core_only)):
         raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
     if model.training or model.axis.training or model.mira.training:
         raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
@@ -2497,6 +2524,11 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
                 raise ValueError("MATERIAL_NATIVE_GRAPH_STRUCTURE_ORDER_DRIFT")
             structure=dict(graph_structure=proposed,morphology_logits=morphology[:,list(core["material_order"])],
                 joint_group_ids=proposed["native_joint_group_ids"][list(core["material_order"])])
+        if native_post_graph_roles:
+            from .experts.axis.native_post_graph_role_v81 import native_post_graph_role_proposals_v81
+            structure["post_graph_role_proposals"]=native_post_graph_role_proposals_v81(
+                model.axis.pointer_b_head,core["graph_output"]["hidden"],core["material_order"],
+                len(model.cfg.humanoid_body_template_joint_names))
         return {**core,**structure,"semantic_context":semantic_context,"alignment":alignment,"memory":memory,
             "authority":"UNQUALIFIED_GENERATED_NATIVE_GRAPH_BIND_TRS_CORE",
             "compiler_admission":False,"skin_generated":False}

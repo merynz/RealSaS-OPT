@@ -790,3 +790,81 @@ def test_adaptive_root_drop_reach_and_temporal_bounds():
         crossing=np.array([[[-.8,.1,0.],[.8,.1,0.],[.8,.1,0.]]]*2)
         plan_adaptive_root_drop_v1(crossing,np.zeros_like(crossing),[[.8,.2]]*2,[0.,1.,0.],
             **{**config,"maximum_drop":.05,"reach_margin":0.})
+
+
+def test_surface_relation_retarget_refines_actual_lbs_across_different_geometry():
+    from scipy.spatial.transform import Rotation
+    from compiler.realsas_compiler_core.canonical_skin_ir_v2 import CanonicalSkinRowIRV2
+    from compiler.realsas_compiler_core.motion_surface_relation_retarget_v1 import (
+        POLICY,measure_source_surface_relations_v1,refine_surface_relation_motion_v1)
+    from tests.compiler.test_mechanics_xpbd_product_bridge_v1 import _editor_bundle
+    fixture,_,_=_editor_bundle()
+    times=[0.,.25,.5,.75,1.]
+    def make_subject(prefix,length,angles):
+        rig=_rig();frame=rig.local_frames[0]
+        joints=list(rig.joints);frames=list(rig.local_frames);controls=list(rig.controls)
+        for jid,parent,p in (("shoulder","J0",(0.,.2,0.)),
+                ("elbow","shoulder",(length*.5,.2,0.)),
+                ("foot","J0",(0.,-.5,0.))):
+            cid="C:"+jid;pc="C0" if parent=="J0" else "C:"+parent
+            joints.append(CanonicalDeformJointIRV2(jid,p,parent,"PJ:"+jid))
+            frames.append(CanonicalJointFrameIRV2(jid,frame.basis,("RX","RY","RZ")))
+            controls.append(CanonicalRigControlIRV2(cid,"FK",(jid,),pc,p,"PC:"+jid))
+        rig=replace(rig,joints=tuple(joints),local_frames=tuple(frames),controls=tuple(controls))
+        mech=_mechanics(rig)
+        ids=(prefix+"A",prefix+"B",prefix+"C")
+        pts=((0.,.2,0.),(length,.2,0.),(0.,-.5,0.))
+        mesh=replace(fixture.mesh,mesh_lineage_hash=rig.mesh_lineage_hash,
+            vertices=tuple(replace(fixture.mesh.vertices[0],canonical_mesh_vertex_id=v,
+                source_candidate_vertex_id=v,P=p) for v,p in zip(ids,pts)),faces=(ids,),edges=())
+        skin=replace(fixture.skin,mesh_lineage_hash=rig.mesh_lineage_hash,
+            deform_structure_hash=rig.deform_structure_hash,skin_lineage_hash=mech.skin_lineage_hash,
+            rows=(CanonicalSkinRowIRV2(ids[0],(("J0",1.),),ids[0]),
+                CanonicalSkinRowIRV2(ids[1],(("shoulder",.4),("elbow",.6)),ids[1]),
+                CanonicalSkinRowIRV2(ids[2],(("foot",1.),),ids[2])))
+        base=_proposal(rig,mech)
+        root=replace(base.tracks[0],keys=tuple(ControlMotionKeyProposalIRV1(t) for t in times))
+        tracks=(root,)
+        if angles is not None:
+            keys=[]
+            for t,angle in zip(times,angles):
+                q=Rotation.from_rotvec([0.,0.,angle]).as_quat()
+                keys.append(ControlMotionKeyProposalIRV1(t,rotation_quat_wxyz=(q[3],*q[:3])))
+            tracks+=(ControlMotionTrackProposalIRV1("shoulder","C:shoulder",tuple(keys)),)
+        proposal=seal_control_motion_proposal_v1(replace(base,loop=False,tracks=tracks))
+        relation={"relation_id":"hand_to_head_proxy","vertex_a":ids[0],"vertex_b":ids[1],
+            "reference_joint_id":"J0"}
+        return rig,mech,mesh,skin,proposal,relation
+    sr,sm,smesh,sskin,source,srel=make_subject("source",1.,[0.,.2,.4,.2,0.])
+    clip=mint_canonical_motion_v2(qualify_control_motion_v1(source,rig=sr,mechanics=sm))
+    trace=measure_source_surface_relations_v1(clip,mesh=smesh,rig=sr,skin=sskin,mechanics=sm,
+        times=times,relations=[srel],reference_scale=1.)
+    np.testing.assert_allclose(trace["normalized_reference_frame_vectors"][2][0],
+        [np.cos(.4),np.sin(.4),0.],atol=1e-8)
+    rig,mech,mesh,skin,baseline,rel=make_subject("target",.6,None)
+    request={"policy":POLICY,"relations":[rel],"reference_scale":.6,"fk_control_ids":["C:shoulder"],
+        "protected_joint_ids":["foot"],"maximum_rotation_correction_rad":1.,
+        "maximum_correction_step_rad":.3,"maximum_relation_error":.02,"pose_weight":.0001,
+        "temporal_weight":.0001,"relation_weights":[1.]}
+    result=refine_surface_relation_motion_v1(baseline,mesh=mesh,rig=rig,skin=skin,
+        mechanics=mech,source_trace=trace,request=request)
+    report=result.metadata["surface_relation_retarget_report"]
+    assert report["after_key_relation_rms"]<.01*report["before_key_relation_rms"]
+    assert report["maximum_sampled_relation_error"]<=.02
+    assert report["maximum_protected_pose_drift"]<=1e-6
+    assert report["maximum_segment_length_drift"]<=1e-6
+    assert len(result.tracks)==2 and len(baseline.tracks)==1
+    motion=mint_canonical_motion_v2(qualify_control_motion_v1(result,rig=rig,mechanics=mech))
+    for t in times:
+        pose={j.canonical_joint_id:j for j in solve_motion_pose_v2(motion,
+            rig=rig,mechanics=mech,time_seconds=t).joints}
+        np.testing.assert_allclose(pose["foot"].solved_P,[0.,-.5,0.],atol=1e-9)
+    with pytest.raises(QualificationError,match="TRACE_HASH_DRIFT"):
+        refine_surface_relation_motion_v1(baseline,mesh=mesh,rig=rig,skin=skin,mechanics=mech,
+            source_trace={**trace,"reference_scale":2.},request=request)
+    with pytest.raises(QualificationError,match="PROTECTED_SUBTREE_OVERLAP"):
+        refine_surface_relation_motion_v1(baseline,mesh=mesh,rig=rig,skin=skin,mechanics=mech,
+            source_trace=trace,request={**request,"protected_joint_ids":["elbow"]})
+    with pytest.raises(QualificationError,match="SAMPLED_REPLAY_BOUND"):
+        refine_surface_relation_motion_v1(baseline,mesh=mesh,rig=rig,skin=skin,mechanics=mech,
+            source_trace=trace,request={**request,"maximum_rotation_correction_rad":.01})

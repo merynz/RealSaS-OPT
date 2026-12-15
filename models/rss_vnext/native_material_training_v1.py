@@ -644,6 +644,12 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         bind_target={k:targets[k] for k in ("bind_xyz","bind_parameters")},
         reference_target=targets["reference_pose"],native_core=core)
     terms.update(mech["terms"])
+    axis_v77_inputs=None
+    if getattr(model.mira,"native_dual_relation",None) is not None:
+        from .experts.axis.native_readout_learning_v77 import native_readout_inputs_v77
+        # Current forward only: no persisted actor-local SVD or target input.
+        axis_v77_inputs=native_readout_inputs_v77(model,fsq["joints"][0],out.articulation_h[0],
+            pivots,targets["reference_pose"],targets["bind_parameters"])
     chosen=()
     if fit_state_ids:
         idx=torch.where(payload["sample_mask"].to(w.faces.device))[0]
@@ -708,6 +714,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         **({"native_dual_latents":(fsq["vertex_latent"],fsq["joint_latent"])}
            if "vertex_latent" in fsq else {}),
         native_record_targets=topology,
+        **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
                 native_graph_parent_logits=graph_output["parent_logits"],
                 native_graph_readout_policy=model.cfg.material_native_graph_readout_policy,
@@ -2152,6 +2159,11 @@ class NativeMaterialTrainerV1:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
         self.native_dual=_native_dual_stage_policy_v1(model,stage)
+        from .experts.axis.native_readout_learning_v77 import NativeAxisV77AdamW
+        self.axis_readout_v77=isinstance(optimizer,NativeAxisV77AdamW)
+        if self.axis_readout_v77 and (not self.native_dual or stage!=NATIVE_STAGE
+                or not optimizer.owns_readouts(model)):
+            raise ValueError("MATERIAL_V77_OPTIMIZER_PROFILE_REQUIRED")
         if self.native_dual:
             actual={n for n in self.owners if n.startswith("mira.")}
             expected={n for n,p in model.named_parameters() if n.startswith(NATIVE_DUAL_MIRA_ACTIVE_PREFIXES)}
@@ -2269,8 +2281,11 @@ class NativeMaterialTrainerV1:
         if not math.isfinite(total_norm):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_NORM_NONFINITE")
         if max_grad_norm is not None:
+            # V77 step size must not be silently rescaled by AdamW clipping.
+            ps=(self.optimizer.ordinary_parameters() if self.axis_readout_v77
+                else self.model.parameters())
             torch.nn.utils.clip_grad_norm_(
-                [p for p in self.model.parameters() if p.requires_grad and p.grad is not None],
+                [p for p in ps if p.requires_grad and p.grad is not None],
                 max_grad_norm,error_if_nonfinite=True)
         self.optimizer.step()
         self.global_step+=1
@@ -2283,14 +2298,24 @@ class NativeMaterialTrainerV1:
             required_owner_gradient_norms={prefix:math.hypot(*(v for n,v in norms.items()
                 if n.startswith(prefix))) for prefix in required},
             exact_gradient_audit_executed=audit_executed)
+        if self.axis_readout_v77:
+            receipt.update(axis_readout_policy="V77_DIRECT_DAMPED_STATELESS_SGD_V1",
+                axis_readout_update=self.optimizer.last_report,clip_scope="ADAMW_ONLY")
         return receipt
+
+    def _backward_result_v1(self,result):
+        if self.axis_readout_v77 and "axis_readout_inputs_v77" not in result:
+            raise ValueError("MATERIAL_V77_EXACT_LIVE_READOUT_INPUTS_REQUIRED")
+        result["loss"].backward()
+        if self.axis_readout_v77:
+            self.optimizer.prepare_direct(result["axis_readout_inputs_v77"])
 
     def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
             result_validator=None,max_grad_norm=None,**kwargs):
         self._validate_step(result_validator,max_grad_norm)
         self.optimizer.zero_grad(set_to_none=True)
         result=self._forward(kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes)
-        result["loss"].backward()
+        self._backward_result_v1(result)
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         result["optimizer_step_receipt"]=self._commit_step(
             gradients,max_grad_norm,gradient_audit_max_elements is not None)
@@ -2304,6 +2329,9 @@ class NativeMaterialTrainerV1:
         Separate per-actor gradients prevent prior actors hiding disconnected
         owners. A short final group divides by its actual count.
         """
+        if self.axis_readout_v77:
+            # Mean per-actor inverse-Gram directions are not a pooled metric.
+            raise ValueError("MATERIAL_V77_RAGGED_CONDITIONING_PENDING")
         if type(actor_count) is not int or actor_count<1:
             raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT")
         self._validate_step(None,max_grad_norm)

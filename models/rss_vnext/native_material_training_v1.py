@@ -369,7 +369,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
 
 def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocation,
         projection_review_bytes,expected_projection_review_byte_sha256,
-        expected_projected_binding_sha256,axis3_review=None):
+        expected_projected_binding_sha256,axis3_review=None,stationary_capture=False):
     """Actual native objective on the independently pinned projected graph.
 
     Reconstruct all CPU owner receipts; do not accept caller-supplied projected
@@ -377,6 +377,8 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
     transfer happens only after exact source and projection verification.
     Diagnostic forward/backward only, never an admission or optimizer API.
     """
+    if type(stationary_capture) is not bool:
+        raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_POLICY")
     from dataclasses import asdict
     import numpy as np
     from tools.truth_foundry.native_factory_objective_v8 import prepare_factory_projected_native_trs_candidate_v8
@@ -407,11 +409,22 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
         if review["review_sha256"]!=pin:
             raise ValueError("MATERIAL_PROJECTED_AXIS3_REVIEW_PIN")
         p=dict(p,axis3_review_candidate=review)
+    if stationary_capture:
+        # Explicit frozen CPU endpoint extraction, never a trainer step.
+        from .native_dual_coupled_stationary_v1 import _frozen_pin
+        pin=_frozen_pin(model)
+        with torch.no_grad():
+            result=_execute_projected_native_trs_bound_v1(model,source_invocation,p,
+                stationary_capture=True)
+        if _frozen_pin(model)!=pin or "native_dual_snapshot_inputs" not in result:
+            raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_DRIFT")
+        result["native_dual_coupled_state_pin"]=pin
+        return result
     return _execute_projected_native_trs_bound_v1(model,source_invocation,p)
 
 
 def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None,
-        post_graph_role_v81=False):
+        post_graph_role_v81=False,stationary_capture=False):
     """Shared execution after the caller's exact F16/projection gate.
 
     Diagnostic uses the pinned source seed. The separately reviewed native
@@ -482,11 +495,12 @@ def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_
         sequence=seq,adapter=adapter,verified=v,fit_state_ids=inputs["fit_state_ids"],
         seed=inputs.get("seed",0) if sampling_seed is None else sampling_seed,
         negative_budget=inputs.get("negative_budget",262144),projected=projected,
-        post_graph_role_v81=post_graph_role_v81)
+        post_graph_role_v81=post_graph_role_v81,stationary_capture=stationary_capture)
 
 
 def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,adapter,
-        verified,fit_state_ids,seed,negative_budget,projected=None,post_graph_role_v81=False):
+        verified,fit_state_ids,seed,negative_budget,projected=None,post_graph_role_v81=False,
+        stationary_capture=False):
     """Shared tensor execution; only the two re-verifying public entries call it."""
     from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
     from types import SimpleNamespace
@@ -495,7 +509,15 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             (projected is None or not model.axis.config.factorized_native_graph
              or getattr(model.mira,"native_dual_relation",None) is None))):
         raise ValueError("MATERIAL_V81_PROJECTED_GRAPH_PROFILE_REQUIRED")
-    if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
+    if type(stationary_capture) is not bool:
+        raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_POLICY")
+    if stationary_capture:
+        if (projected is None or not model.axis.config.factorized_native_graph
+                or model.mira.native_dual_relation is None or torch.is_grad_enabled()
+                or any(m.training for m in model.modules())
+                or any(p.requires_grad or p.device.type!="cpu" for p in model.parameters())):
+            raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_FROZEN_REQUIRED")
+    elif not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
     if (codec.record_codec.policy!=model.cfg.material_record_policy_v1()
             or model.axis.config!=model.cfg.axis_config()

@@ -82,7 +82,7 @@ class NativeRefinedMaterialRecordCodecV66(nn.Module):
         terms["record_local_geometry"]=F.smooth_l1_loss(local,torch.zeros_like(local))
         return terms
 
-def activate_native_tessa_v66(model):
+def activate_native_tessa_v66(model,*,component_balanced=False):
     """Install on the actual model before stage configuration/optimizer.
     Explicit migration boundary; never load an old full checkpoint strictly
     into the new ABI, or reinterpret historical factory receipts.
@@ -94,17 +94,21 @@ def activate_native_tessa_v66(model):
         raise ValueError("V66_CODEC_ALREADY_MIGRATED_OR_UNKNOWN")
     from .material_record_codec_v1 import MaterialOrientedPointerV1
     if type(d.record_pointer) is MaterialOrientedPointerV1:
-        d.record_pointer=MaterialHybridPairPointerV1.from_base(d.record_pointer).to(d.record_codec.slots)
-    elif type(d.record_pointer) is not MaterialHybridPairPointerV1:
+        d.record_pointer=MaterialHybridPairPointerV1.from_base(d.record_pointer,
+            component_balanced=component_balanced).to(d.record_codec.slots)
+    elif (type(d.record_pointer) is not MaterialHybridPairPointerV1
+            or d.record_pointer.component_balanced!=component_balanced):
         raise ValueError("V66_POINTER_ABI")
     d.record_codec=NativeRefinedMaterialRecordCodecV66(d.record_codec)
     return d
 
-def make_busted_native_capacity_model_v66(*,vision_encoder,native_graph_readout_policy="CAUSAL_JOINT_V1"):
+def make_busted_native_capacity_model_v66(*,vision_encoder,native_graph_readout_policy="CAUSAL_JOINT_V1",
+        native_dual_skin=False):
     """Selected next native model entry; old V8 builder remains historical."""
     from .native_capacity_profile_v8 import make_busted_native_capacity_config_v8
     from .unified_character_model import RSSvNextUnifiedCharacterModel
     model=RSSvNextUnifiedCharacterModel(make_busted_native_capacity_config_v8(
-        native_graph_readout_policy=native_graph_readout_policy),vision_encoder=vision_encoder)
-    activate_native_tessa_v66(model)
+        native_graph_readout_policy=native_graph_readout_policy,
+        native_dual_skin=native_dual_skin),vision_encoder=vision_encoder)
+    activate_native_tessa_v66(model,component_balanced=native_dual_skin)
     return model

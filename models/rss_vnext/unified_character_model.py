@@ -278,6 +278,10 @@ class RSSvNextSkinCoupler(nn.Module):
             tokens_per_joint=cfg.skin_tokens_per_joint,
             levels=cfg.skin_fsq_levels,
         ))
+        from .experts.mira.native_dual_relation_v1 import NativeDualRelationV1
+        self.native_dual_relation = (NativeDualRelationV1(cfg.iris.local_feature_dim,
+            cfg.control_hidden_dim, chunk=min(cfg.skin_query_chunk,256))
+            if cfg.skin_decoder_mode == "NATIVE_DUAL_RELATION_V1" else None)
         vocab = self.codec.quantizer.vocab_size
         with torch.no_grad():
             book = self.codec.quantizer.token_ids_to_codes(torch.arange(vocab))
@@ -320,6 +324,40 @@ class RSSvNextSkinCoupler(nn.Module):
         else:
             self.add_module("reciprocal_skin", reciprocal_skin)
 
+    def native_dual_fit_v1(self, context, xyz, joints, pivots, parents, source_skin,
+                          indices, values, mass):
+        """Actual native owner. Source W enters the encoder and loss only."""
+        if self.native_dual_relation is None:
+            raise ValueError("MIRA_NATIVE_DUAL_POLICY_REQUIRED")
+        from .mira_sparse_source_fsq_v1 import sparse_source_influence_fsq_latents_v1
+        if (source_skin.shape!=(context.shape[1],joints.shape[1]) or indices.shape!=values.shape
+                or indices.shape[0]!=context.shape[1] or indices.dtype!=torch.long
+                or bool(((indices<0)|(indices>=joints.shape[1])).any())):
+            raise ValueError("MIRA_NATIVE_DUAL_SOURCE_ADDRESS")
+        # Exact same native W drives FSQ and dual encoding; never accept
+        # independently reordered or inconsistent sparse supervision.
+        reconstructed=torch.zeros_like(source_skin).scatter_add_(1,indices,values.to(source_skin))
+        if not torch.equal(reconstructed,source_skin):
+            raise ValueError("MIRA_NATIVE_DUAL_SOURCE_WEIGHT_DRIFT")
+        latent=sparse_source_influence_fsq_latents_v1(self.codec,indices[None],values[None],
+            torch.cat((context,xyz),-1),joints,surface_vertex_mass=mass)
+        codes,ids,hard=self.codec.quantizer(latent)
+        quant=F.mse_loss(torch.tanh(latent),hard.detach())
+        return self.native_dual_relation.fit(context[0],xyz[0],joints[0],pivots,
+            parents,codes[0],source_skin,ids,quant)
+
+    def decode_native_dual_skin_v1(self, context, xyz, joints, pivots, parents,
+                                  token_ids, vertex_latent, joint_latent):
+        """Source-free replay on the exact indexed native address domain."""
+        if self.native_dual_relation is None:
+            raise ValueError("MIRA_NATIVE_DUAL_POLICY_REQUIRED")
+        if (token_ids.dtype!=torch.long or token_ids.shape!=(len(joints),4)
+                or bool(((token_ids<0)|(token_ids>=len(self.codebook))).any())):
+            raise ValueError("MIRA_NATIVE_DUAL_TOKEN_ADDRESS")
+        codes=self.codec.quantizer.token_ids_to_codes(token_ids).to(joints)
+        return self.native_dual_relation.replay(context,xyz,joints,pivots,parents,
+            codes,vertex_latent,joint_latent)
+
     @property
     def hierarchical_skin(self):
         return self._modules.get("reciprocal_skin", self._modules.get("tailorrig_hierarchical"))
@@ -333,6 +371,8 @@ class RSSvNextSkinCoupler(nn.Module):
         joint_parents: tuple[int,...] | None,
         geodesic_workspace: ExactGeodesicReplayWorkspaceV1 | None = None,
     ) -> Tensor:
+        if self.native_dual_relation is not None:
+            raise ValueError("MIRA_NATIVE_DUAL_LEGACY_GROUP_ROUTE_FORBIDDEN")
         if self.cfg.skin_group_mixture_policy=="AXIS_CAUSAL_CHAIN_LEARNED_MIXTURE_V1":
             if self.chain_mixture is None:
                 raise RuntimeError("RSS_VNEXT_MIRA_CHAIN_MIXTURE_MISSING")
@@ -391,6 +431,8 @@ class RSSvNextSkinCoupler(nn.Module):
         use_emitted_skin_codes: bool = False,
         canonical_adapter=None,
     ) -> tuple[Tensor, Tensor, Tensor] | tuple[Tensor, Tensor, Tensor, Tensor]:
+        if self.native_dual_relation is not None:
+            raise ValueError("MIRA_NATIVE_DUAL_GENERATED_LATENT_ABI_PENDING")
         # Teacher forcing must predict code IDs; an independent rollout
         # must decode the IDs actually emitted by the deployed generator.
         if type(use_emitted_skin_codes) is not bool:
@@ -569,6 +611,8 @@ class RSSvNextSkinCoupler(nn.Module):
         or canonical Skin authority. The decoded array has exact mesh-vertex
         and causal joint order; the unified checkpoint owns the decoder.
         """
+        if self.native_dual_relation is not None:
+            raise ValueError("MIRA_NATIVE_DUAL_LEGACY_FSQ_ONLY_REPLAY_FORBIDDEN")
         if local_features.ndim != 3:
             raise ValueError("RSS_VNEXT_DISCRETE_SKIN_VERTEX_RANK")
         b, v, h = local_features.shape

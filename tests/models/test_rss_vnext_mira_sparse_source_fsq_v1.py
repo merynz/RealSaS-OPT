@@ -91,3 +91,31 @@ def test_sparse_codec_rejects_duplicate_positive_joint_and_invalid_mass():
     area.zero_()
     with pytest.raises(ValueError,match="DOMAIN_INVALID"):
         sparse_source_fsq_latents_v1(codec,idx,weights,vf,jf,surface_vertex_mass=area)
+
+def test_v105_influence_pool_matches_dense_reference_and_keeps_empty_joints():
+    import torch
+    from models.mira.skin_fsq_codec_v6 import MIRASkinFSQCodecV6,MIRASkinFSQCodecConfig
+    from models.rss_vnext.mira_sparse_source_fsq_v1 import sparse_source_influence_fsq_latents_v1
+    torch.manual_seed(105)
+    codec=MIRASkinFSQCodecV6(MIRASkinFSQCodecConfig(7,5,hidden_dim=16))
+    v=torch.randn(1,5,7,requires_grad=True)
+    j=torch.randn(1,4,5,requires_grad=True)
+    target=torch.tensor([[[1.,0.,0.,0.],[.25,.75,0.,0.],[0.,1.,0.,0.],
+                         [0.,0.,1.,0.],[1.,0.,0.,0.]]])
+    area=torch.tensor([[.1,.2,.3,0.,.4]])
+    w,ix=target.topk(2,dim=-1)
+    actual=sparse_source_influence_fsq_latents_v1(codec,ix,w,v,j,surface_vertex_mass=area)
+    dense=codec.vertex_encode(torch.cat((v[:,None].expand(1,4,5,7),
+        target.transpose(1,2)[...,None]),dim=-1))
+    mass=target.transpose(1,2)*area[:,None]
+    total=mass.sum(-1)
+    denom=torch.where(total>0,total,torch.ones_like(total))
+    mean=(dense*mass[...,None]).sum(2)/denom[...,None]
+    maximum=dense.masked_fill(~(mass>0)[...,None],-torch.inf).amax(2)
+    maximum=torch.where((total>0)[...,None],maximum,torch.zeros_like(maximum))
+    expected=codec.latent_head(torch.cat((mean,maximum,codec.joint_encode(j)),dim=-1)).reshape_as(actual)
+    torch.testing.assert_close(actual,expected,atol=2e-6,rtol=2e-6)
+    actual.square().sum().backward()
+    assert torch.isfinite(v.grad).all() and v.grad.abs().sum()>0 and not v.grad[0,3].any()
+    assert torch.isfinite(j.grad).all() and j.grad[0,3].abs().sum()>0
+    assert torch.isfinite(codec.latent_head.weight.grad).all()

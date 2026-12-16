@@ -369,7 +369,7 @@ def native_material_trs_diagnostic_objective_v1(model,*,record,payload,sequence,
 
 def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocation,
         projection_review_bytes,expected_projection_review_byte_sha256,
-        expected_projected_binding_sha256,axis3_review=None):
+        expected_projected_binding_sha256,axis3_review=None,stationary_capture=False):
     """Actual native objective on the independently pinned projected graph.
 
     Reconstruct all CPU owner receipts; do not accept caller-supplied projected
@@ -377,6 +377,8 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
     transfer happens only after exact source and projection verification.
     Diagnostic forward/backward only, never an admission or optimizer API.
     """
+    if type(stationary_capture) is not bool:
+        raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_POLICY")
     from dataclasses import asdict
     import numpy as np
     from tools.truth_foundry.native_factory_objective_v8 import prepare_factory_projected_native_trs_candidate_v8
@@ -407,15 +409,28 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
         if review["review_sha256"]!=pin:
             raise ValueError("MATERIAL_PROJECTED_AXIS3_REVIEW_PIN")
         p=dict(p,axis3_review_candidate=review)
+    if stationary_capture:
+        # Explicit frozen CPU endpoint extraction, never a trainer step.
+        from .native_dual_coupled_stationary_v1 import _frozen_pin
+        pin=_frozen_pin(model)
+        with torch.no_grad():
+            result=_execute_projected_native_trs_bound_v1(model,source_invocation,p,
+                stationary_capture=True)
+        if _frozen_pin(model)!=pin or "native_dual_snapshot_inputs" not in result:
+            raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_DRIFT")
+        result["native_dual_coupled_state_pin"]=pin
+        return result
     return _execute_projected_native_trs_bound_v1(model,source_invocation,p)
 
 
-def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None):
+def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None,
+        post_graph_role_v81=False,stationary_capture=False,parent_margin_v94=False):
     """Shared execution after the caller's exact F16/projection gate.
 
     Diagnostic uses the pinned source seed. The separately reviewed native
     pilot may choose only the sampling window, never change the fit split,
-    source profile, targets, capacity, loss weights or numeric projection.
+    source profile, targets, capacity or numeric projection. A separate
+    reviewed combined plan can opt into the isolated post-graph role head.
     """
     import numpy as np
     from .material_canonical_frame_v1 import CanonicalGridAdapterV1
@@ -479,16 +494,35 @@ def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_
     return _execute_verified_native_trs_diagnostic_v1(model,record=rec,payload=payload,
         sequence=seq,adapter=adapter,verified=v,fit_state_ids=inputs["fit_state_ids"],
         seed=inputs.get("seed",0) if sampling_seed is None else sampling_seed,
-        negative_budget=inputs.get("negative_budget",262144),projected=projected)
+        negative_budget=inputs.get("negative_budget",262144),projected=projected,
+        post_graph_role_v81=post_graph_role_v81,stationary_capture=stationary_capture,
+        parent_margin_v94=parent_margin_v94)
 
 
 def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,adapter,
-        verified,fit_state_ids,seed,negative_budget,projected=None):
+        verified,fit_state_ids,seed,negative_budget,projected=None,post_graph_role_v81=False,
+        stationary_capture=False,parent_margin_v94=False):
     """Shared tensor execution; only the two re-verifying public entries call it."""
     from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
     from types import SimpleNamespace
     codec=model.tessa.material_domain
-    if not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
+    if (type(parent_margin_v94) is not bool or (parent_margin_v94 and (
+            projected is None or not model.axis.config.factorized_native_graph
+            or getattr(model.mira,"native_dual_relation",None) is None))):
+        raise ValueError("MATERIAL_V94_PROJECTED_GRAPH_PROFILE_REQUIRED")
+    if (type(post_graph_role_v81) is not bool or (post_graph_role_v81 and
+            (projected is None or not model.axis.config.factorized_native_graph
+             or getattr(model.mira,"native_dual_relation",None) is None))):
+        raise ValueError("MATERIAL_V81_PROJECTED_GRAPH_PROFILE_REQUIRED")
+    if type(stationary_capture) is not bool:
+        raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_POLICY")
+    if stationary_capture:
+        if (projected is None or not model.axis.config.factorized_native_graph
+                or model.mira.native_dual_relation is None or torch.is_grad_enabled()
+                or any(m.training for m in model.modules())
+                or any(p.requires_grad or p.device.type!="cpu" for p in model.parameters())):
+            raise ValueError("MATERIAL_PROJECTED_STATIONARY_CAPTURE_FROZEN_REQUIRED")
+    elif not codec.training or codec.flow.training or not model.mira.codec.training or not model.axis.training:
         raise ValueError("MATERIAL_NATIVE_TRS_DIAGNOSTIC_STAGE")
     if (codec.record_codec.policy!=model.cfg.material_record_policy_v1()
             or model.axis.config!=model.cfg.axis_config()
@@ -566,6 +600,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     graph_first=cfg.factorized_native_graph
     graph_joint_hidden=None
     graph_output=None
+    axis_role_inputs_v81=None
     core=None
     if graph_first:
         if bound is None or frame_known is None or bool(frame_known.any()):
@@ -576,8 +611,18 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
         target_parents=torch.as_tensor(parents,device=jp.device,dtype=torch.long)
         _,axis_loss_parts=model.axis.factorized_native_graph.objective(
-            graph_output,sequence.coord_indices[0,jp],target_parents)
-        if role_binding is not None and bool((roles>=0).any()):
+            graph_output,sequence.coord_indices[0,jp],target_parents,
+            **({"parent_margin_v94":True} if parent_margin_v94 else {}))
+        if post_graph_role_v81:
+            from .experts.axis.native_post_graph_role_v81 import native_post_graph_role_fit_v81
+            nr=len(model.cfg.humanoid_body_template_joint_names)
+            if role_binding is None and bool((roles>=0).any()):
+                raise ValueError("MATERIAL_V81_UNREVIEWED_ROLE_TARGET")
+            loss,axis_role_inputs_v81=native_post_graph_role_fit_v81(
+                model.axis.pointer_b_head,graph_joint_hidden,roles,nr)
+            if loss is not None:
+                axis_loss_parts["body_role_positive_v81_ce"]=loss
+        elif role_binding is not None and bool((roles>=0).any()):
             known=roles>=0
             nr=len(model.cfg.humanoid_body_template_joint_names)
             if not nr or bool((roles[known]>=nr).any()):
@@ -636,13 +681,20 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     skin,dense=fsq["skin"],fsq["dense"]
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
     terms.update(quantization=fsq["quantization"],
-        skin=native_material_skin_loss_v1(dense[0],skin[0],gt,area),
+        skin=(fsq["native_dual_loss"] if "native_dual_loss" in fsq else
+              native_material_skin_loss_v1(dense[0],skin[0],gt,area)),
         influence=_material_influence_loss(w,dense[0],gt))
     mech=native_material_reference_mechanics_candidate_v1(model,out=out,sequence=sequence,
         control=control,predicted_pivots=pivots,parents=parents,skin=skin[0],area=area,
         bind_target={k:targets[k] for k in ("bind_xyz","bind_parameters")},
         reference_target=targets["reference_pose"],native_core=core)
     terms.update(mech["terms"])
+    axis_v77_inputs=None
+    if projected is not None and getattr(model.mira,"native_dual_relation",None) is not None:
+        from .experts.axis.native_readout_learning_v77 import native_readout_inputs_v77
+        # Current forward only: no persisted actor-local SVD or target input.
+        axis_v77_inputs=native_readout_inputs_v77(model,fsq["joints"][0],out.articulation_h[0],
+            pivots,targets["reference_pose"],targets["bind_parameters"])
     chosen=()
     if fit_state_ids:
         idx=torch.where(payload["sample_mask"].to(w.faces.device))[0]
@@ -675,7 +727,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
             predicted_pose=mech["pose"],parents=parents,student_skin=skin[0],
             source_reference={k:targets["reference_pose"][k] for k in ("translation","rotation6d","logscale")},
             source_motion=motion["local_trs"],posed_xyz=motion["posed_xyz"],tri=tri,bary=bary,mass=mass)
-    term_weights={k:getattr(weights,k) for k in terms if k not in ("record_multiplicity","record_local_geometry")}
+    term_weights={k:getattr(weights,k) for k in terms if k not in ("record_multiplicity","record_local_geometry","record_component_balance")}
     if "record_local_geometry" in terms:
         from .material_record_refinement_v66 import NativeRefinedMaterialRecordCodecV66,LOCAL_WEIGHT
         if projected is None or type(codec.record_codec) is not NativeRefinedMaterialRecordCodecV66:
@@ -686,6 +738,12 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         if projected is None or type(codec.record_pointer) is not MaterialHybridPairPointerV1:
             raise ValueError("MATERIAL_PROJECTED_HYBRID_POINTER_REQUIRED")
         term_weights["record_multiplicity"]=codec.record_pointer.multiplicity_weight
+    if "record_component_balance" in terms:
+        from .material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
+        if (projected is None or type(codec.record_pointer) is not MaterialHybridPairPointerV1
+                or not codec.record_pointer.component_balanced):
+            raise ValueError("MATERIAL_PROJECTED_COMPONENT_BALANCE_OWNER_REQUIRED")
+        term_weights["record_component_balance"]=1. # 0.5 already inside V70 term
     weighted_terms={k:term_weights[k]*v for k,v in terms.items()}
     total=sum(weighted_terms.values())
     if not bool(torch.isfinite(total)):
@@ -693,12 +751,37 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     # The exact live, already weighted subterms are exposed for diagnostic
     # gradient attribution, not a second objective or an optimizer policy.
     weighted_axis_parts={k:weights.axis*v for k,v in axis_loss_parts.items()}
+    # Preserve the same indexed predicted conditioning. This is a fit-time
+    # snapshot invitation, not a generated latent head or a checkpoint mint.
+    dual_snapshot={}
+    if projected is not None and graph_first and "vertex_latent" in fsq:
+        from .attachment_face_correspondence_v1 import axis_sequence_digest_v1
+        device=out.xyz.device
+        vertices=(torch.arange(out.xyz.shape[1],device=device) if actor_domain is None else
+                  torch.as_tensor(actor_domain["native_vertex_rows"],device=device,dtype=torch.long))
+        face_rows=(torch.arange(len(w.faces),device=device) if actor_domain is None else
+                   torch.as_tensor(actor_domain["native_face_ids"],device=device,dtype=torch.long))
+        dual_snapshot=dict(identity=dict(source_asset_sha256=record.source_asset_sha256,
+            record_sha256=record.candidate_sha256,projected_binding_sha256=projected["binding_sha256"],
+            projection_sha256=projected["projection_sha256"],sequence_sha256=axis_sequence_digest_v1(sequence),
+            adapter_sha256=adapter.sha256(),actor_domain_sha256=None if actor_domain is None
+            else actor_domain["domain_sha256"]),
+            tensors=dict(context=fsq["context"][0],xyz=out.xyz[0],joint_hidden=fsq["joints"][0],
+                pivots=pivots,vertex_latent=fsq["vertex_latent"],joint_latent=fsq["joint_latent"],
+                faces=w.faces,vertex_rows=vertices,face_rows=face_rows,
+                joint_rows=torch.arange(j,device=device),parents=torch.tensor(parents,device=device),
+                token_ids=fsq["token_ids"][0]))
     return dict(loss=total,terms=terms,weighted_terms=weighted_terms,
         weighted_axis_parts=weighted_axis_parts,
         loss_weights=term_weights,
         latent=z,decoded=out,skin=skin,mechanics=mech,
         source_fsq_ids=fsq["token_ids"],authored_state_ids=chosen,
+        **({"native_dual_latents":(fsq["vertex_latent"],fsq["joint_latent"])}
+           if "vertex_latent" in fsq else {}),
+        **({"native_dual_snapshot_inputs":dual_snapshot} if dual_snapshot else {}),
         native_record_targets=topology,
+        **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),
+        **({"axis_role_inputs_v81":axis_role_inputs_v81} if post_graph_role_v81 else {}),
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
                 native_graph_parent_logits=graph_output["parent_logits"],
                 native_graph_readout_policy=model.cfg.material_native_graph_readout_policy,
@@ -1138,6 +1221,17 @@ def _native_material_fsq_fit_v1(model,out,sequence,control,teacher,predicted_piv
     values=torch.cat([row.values for row in rows]);indices=torch.cat([row.indices for row in rows])
     mass=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)
     features=torch.cat((context,xyz),dim=-1)
+    if getattr(mira,"native_dual_relation",None) is not None:
+        fit=mira.native_dual_fit_v1(context,xyz,joints,predicted_pivots,parents,
+            gt,indices,values,mass)
+        groups=axis_joint_group_ids_v1(sequence)
+        if graph_joint_group_ids is not None:
+            if (graph_joint_hidden is None or graph_joint_group_ids.shape!=(len(parents),)
+                    or graph_joint_group_ids.device!=groups.device or graph_joint_group_ids.dtype!=torch.long
+                    or bool((graph_joint_group_ids< -1).any())):
+                raise ValueError("MATERIAL_NATIVE_FSQ_GROUP_ADDRESS")
+            groups=graph_joint_group_ids
+        return dict(**fit,joints=joints,context=context,normals=normal,groups=groups)
     code_ids,codes,quant=sparse_source_ste_fsq_tokens_v1(
         mira.codec,indices[None],values[None],features,joints,
         surface_vertex_mass=mass)
@@ -1505,7 +1599,8 @@ def native_material_objective_v1(model,*,teacher,sequence,manifest,registry,
         if part_loss is not None:
             terms["part_surface_support"]=part_loss
     area=tessa_vertex_surface_mass_v1(w.vertices[None],w.faces)[0]
-    skin_loss=native_material_skin_loss_v1(dense[0],skin[0],gt,area)
+    skin_loss=(fsq["native_dual_loss"] if "native_dual_loss" in fsq else
+               native_material_skin_loss_v1(dense[0],skin[0],gt,area))
     influence=_material_influence_loss(w,dense[0],gt)
     bind_relation=None
     if canonical is not None:
@@ -1617,6 +1712,8 @@ NATIVE_ONLY_STATIONARY_SCHEMA_V8="RSSvNext.NativeCanonicalRecordStationaryFSQ.v6
 
 def material_stationary_fields_v1(model,teacher,sequence,manifest,*,canonical=None,
                                   canonical_axis=None,registry=None,native_target_only=None):
+    if getattr(model.mira,"native_dual_relation",None) is not None:
+        raise ValueError("MIRA_NATIVE_DUAL_STATIONARY_RECEIPT_AND_GENERATED_ABI_PENDING")
     if native_target_only is None:
         row=registry.get(teacher.source_qualification_key+":material_stationary_fsq",{}) if isinstance(registry,Mapping) else {}
         native_target_only=isinstance(row,Mapping) and row.get("schema")==NATIVE_ONLY_STATIONARY_SCHEMA_V8
@@ -1698,6 +1795,8 @@ def _stationary_material_replay_v1(model,*,teacher,sequence,manifest,registry,
     Native articulation addresses are legal only within this teacher actor.
     Source FSQ codes are stationary codec targets, not free AXIS emissions.
     """
+    if getattr(model.mira,"native_dual_relation",None) is not None:
+        raise ValueError("MIRA_NATIVE_DUAL_STATIONARY_RECEIPT_AND_GENERATED_ABI_PENDING")
     expected=material_stationary_fields_v1(model,teacher,sequence,manifest,
         canonical=canonical,canonical_axis=canonical_axis,registry=registry)
     row=registry.get(teacher.source_qualification_key+":material_stationary_fsq")
@@ -2031,6 +2130,21 @@ def material_flow_objective_v1(model,*,state=None,teacher,sequence,manifest,regi
                             scene_triplanes=state.scene_triplanes.detach(),generator=generator)
 
 
+NATIVE_DUAL_MIRA_ACTIVE_PREFIXES=(
+    "mira.codec.vertex_encode.", "mira.codec.joint_encode.", "mira.codec.latent_head.",
+    "mira.native_dual_relation.base.", "mira.native_dual_relation.extension.",
+    "mira.native_dual_relation.dual.",
+)
+
+
+def _native_dual_stage_policy_v1(model,stage):
+    if getattr(model.mira,"native_dual_relation",None) is None:
+        return False
+    if stage!=NATIVE_STAGE:
+        raise ValueError("MIRA_NATIVE_DUAL_NON_NATIVE_STAGE_HOLD")
+    return True
+
+
 def configure_material_stage_v1(model,stage,*,live_iris=False):
     """Freeze explicitly BEFORE optimizer creation; no old optimizer moments."""
     if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE):
@@ -2041,6 +2155,7 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
     if (model.axis.config.skin_payload_only is not True
         or model.axis.config.material_joint_readout is not True):
         raise ValueError("MATERIAL_STATIONARY_SKIN_PAYLOAD_ISOLATION_REQUIRED")
+    native_dual=_native_dual_stage_policy_v1(model,stage)
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False);p.grad=None
@@ -2053,6 +2168,15 @@ def configure_material_stage_v1(model,stage,*,live_iris=False):
             if m is not None:
                 m.train();m.requires_grad_(True)
         domain.flow.eval();domain.flow.requires_grad_(False)
+        if native_dual:
+            # Actual source FSQ encoder + selected relation field only. Keep
+            # historical module keys, but never put dead decoder weights in AdamW.
+            for name,m in model.mira.named_children():
+                if name not in ("codec","native_dual_relation"):
+                    m.eval();m.requires_grad_(False)
+            for name,m in model.mira.codec.named_children():
+                if name not in ("vertex_encode","joint_encode","latent_head","quantizer"):
+                    m.eval();m.requires_grad_(False)
         if getattr(domain,"record_bind_relation",None) is not None:
             model.anchor_face_correspondence.train();model.anchor_face_correspondence.requires_grad_(True)
             model.open_pin_vertex.train();model.open_pin_vertex.requires_grad_(True)
@@ -2101,6 +2225,17 @@ class NativeMaterialTrainerV1:
         if stage not in (NATIVE_STAGE,TOKEN_STAGE,FLOW_STAGE,OBSERVATION_POSE_STAGE,EDIT_STAGE) or optimizer.state:
             raise ValueError("MATERIAL_TRAINER_FRESH_STAGE_OPTIMIZER_REQUIRED")
         self.owners=tuple(n for n,p in model.named_parameters() if p.requires_grad)
+        self.native_dual=_native_dual_stage_policy_v1(model,stage)
+        from .experts.axis.native_readout_learning_v77 import NativeAxisV77AdamW
+        self.axis_readout_v77=isinstance(optimizer,NativeAxisV77AdamW)
+        if self.axis_readout_v77 and (not self.native_dual or stage!=NATIVE_STAGE
+                or not optimizer.owns_readouts(model)):
+            raise ValueError("MATERIAL_V77_OPTIMIZER_PROFILE_REQUIRED")
+        if self.native_dual:
+            actual={n for n in self.owners if n.startswith("mira.")}
+            expected={n for n,p in model.named_parameters() if n.startswith(NATIVE_DUAL_MIRA_ACTIVE_PREFIXES)}
+            if not expected or actual!=expected:
+                raise ValueError("MIRA_NATIVE_DUAL_OPTIMIZER_OWNER_SCOPE")
         expected_prefixes={
             EDIT_STAGE:EDIT_OWNERS,
             OBSERVATION_POSE_STAGE:OBSERVATION_POSE_OWNERS,
@@ -2184,6 +2319,8 @@ class NativeMaterialTrainerV1:
             NATIVE_STAGE:("tessa.material_domain.","axis.","mira.codec."),
         }[self.stage]
         if self.live_iris:required+=("iris.",)
+        if self.native_dual:
+            required+=NATIVE_DUAL_MIRA_ACTIVE_PREFIXES
         # Historical pose configs did not have a forest-context owner.
         optional_pose_context="tessa.material_domain.record_pose_bridge.pose_context."
         if self.stage==OBSERVATION_POSE_STAGE and not any(n.startswith(optional_pose_context) for n in self.owners):
@@ -2211,8 +2348,11 @@ class NativeMaterialTrainerV1:
         if not math.isfinite(total_norm):
             raise RuntimeError("MATERIAL_TRAINER_GRADIENT_NORM_NONFINITE")
         if max_grad_norm is not None:
+            # V77 step size must not be silently rescaled by AdamW clipping.
+            ps=(self.optimizer.ordinary_parameters() if self.axis_readout_v77
+                else self.model.parameters())
             torch.nn.utils.clip_grad_norm_(
-                [p for p in self.model.parameters() if p.requires_grad and p.grad is not None],
+                [p for p in ps if p.requires_grad and p.grad is not None],
                 max_grad_norm,error_if_nonfinite=True)
         self.optimizer.step()
         self.global_step+=1
@@ -2225,14 +2365,32 @@ class NativeMaterialTrainerV1:
             required_owner_gradient_norms={prefix:math.hypot(*(v for n,v in norms.items()
                 if n.startswith(prefix))) for prefix in required},
             exact_gradient_audit_executed=audit_executed)
+        if self.axis_readout_v77:
+            receipt.update(axis_readout_policy="V77_DIRECT_DAMPED_STATELESS_SGD_V1",
+                axis_readout_update=self.optimizer.last_report,clip_scope="ADAMW_ONLY")
+            if self.optimizer.post_graph_role_v81:
+                from .experts.axis.native_post_graph_role_v81 import POLICY_V81
+                receipt["post_graph_role_policy"]=POLICY_V81
         return receipt
+
+    def _backward_result_v1(self,result):
+        if self.axis_readout_v77 and "axis_readout_inputs_v77" not in result:
+            raise ValueError("MATERIAL_V77_EXACT_LIVE_READOUT_INPUTS_REQUIRED")
+        if self.axis_readout_v77 and (self.optimizer.post_graph_role_v81!=("axis_role_inputs_v81" in result)):
+            raise ValueError("MATERIAL_V81_EXACT_LIVE_ROLE_INPUTS_REQUIRED")
+        if not self.axis_readout_v77 and "axis_role_inputs_v81" in result:
+            raise ValueError("MATERIAL_V81_OPTIMIZER_REQUIRED")
+        result["loss"].backward()
+        if self.axis_readout_v77:
+            self.optimizer.prepare_direct(result["axis_readout_inputs_v77"],
+                role_inputs=result.get("axis_role_inputs_v81"))
 
     def train_step(self,*,gradient_audit_max_elements=None,gradient_required_routes=None,
             result_validator=None,max_grad_norm=None,**kwargs):
         self._validate_step(result_validator,max_grad_norm)
         self.optimizer.zero_grad(set_to_none=True)
         result=self._forward(kwargs,result_validator,gradient_audit_max_elements,gradient_required_routes)
-        result["loss"].backward()
+        self._backward_result_v1(result)
         gradients={n:p.grad for n,p in self.model.named_parameters() if p.requires_grad and p.grad is not None}
         result["optimizer_step_receipt"]=self._commit_step(
             gradients,max_grad_norm,gradient_audit_max_elements is not None)
@@ -2246,6 +2404,9 @@ class NativeMaterialTrainerV1:
         Separate per-actor gradients prevent prior actors hiding disconnected
         owners. A short final group divides by its actual count.
         """
+        if self.axis_readout_v77:
+            # Mean per-actor inverse-Gram directions are not a pooled metric.
+            raise ValueError("MATERIAL_V77_RAGGED_CONDITIONING_PENDING")
         if type(actor_count) is not int or actor_count<1:
             raise ValueError("MATERIAL_RAGGED_ACTOR_COUNT")
         self._validate_step(None,max_grad_norm)
@@ -2376,15 +2537,24 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
 
 def run_generated_material_mechanics_v1(model,out,faces,*,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None,
-        native_graph_core_only=False):
+        native_graph_core_only=False,native_post_graph_roles=False,native_dual_chart=False,
+        native_dual_proposal=None,native_dual_checkpoint_sha256=None,native_dual_max_weights=None):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
     dependent semantic, surface and articulation conditioning on each call.
     This function only proposes mechanics; no seam/physical/product admission.
     """
-    if type(native_graph_core_only) is not bool:
+    if (type(native_graph_core_only) is not bool or type(native_post_graph_roles) is not bool
+            or (native_post_graph_roles and not native_graph_core_only)):
         raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
+    if (type(native_dual_chart) is not bool or (native_dual_chart and not native_graph_core_only)
+            or (native_dual_proposal is not None and (not native_dual_chart
+                or native_dual_checkpoint_sha256 is None))
+            or (native_dual_proposal is None and native_dual_checkpoint_sha256 is not None)
+            or (native_dual_chart and (type(native_dual_max_weights) is not int or native_dual_max_weights<1))
+            or (not native_dual_chart and native_dual_max_weights is not None)):
+        raise ValueError("MATERIAL_NATIVE_DUAL_FREE_CHART_POLICY")
     if model.training or model.axis.training or model.mira.training:
         raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
     if (not isinstance(executable_constraint_operators,(list,tuple))
@@ -2411,6 +2581,28 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
                 raise ValueError("MATERIAL_NATIVE_GRAPH_STRUCTURE_ORDER_DRIFT")
             structure=dict(graph_structure=proposed,morphology_logits=morphology[:,list(core["material_order"])],
                 joint_group_ids=proposed["native_joint_group_ids"][list(core["material_order"])])
+        if native_post_graph_roles:
+            from .experts.axis.native_post_graph_role_v81 import native_post_graph_role_proposals_v81
+            structure["post_graph_role_proposals"]=native_post_graph_role_proposals_v81(
+                model.axis.pointer_b_head,core["graph_output"]["hidden"],core["material_order"],
+                len(model.cfg.humanoid_body_template_joint_names))
+        if native_dual_chart:
+            from .mira_native_dual_proposal_v1 import free_chart_sha256_v1,decode_native_dual_free_chart_proposal_v1
+            if (model.mira.native_dual_relation is None
+                    or out.xyz.shape[1]*len(core["parents"])>native_dual_max_weights):
+                raise ValueError("MATERIAL_NATIVE_DUAL_FREE_CHART_DOMAIN")
+            context,_,_=_surface_context(model,out,faces,native_incidence_only=True)
+            chart=dict(context=context[0],xyz=out.xyz[0],faces=faces,joint_hidden=core["joint_hidden"],
+                pivots=core["joint_xyz"],parents=torch.tensor(core["parents"],device=faces.device),
+                joint_order=torch.tensor(core["material_order"],device=faces.device),
+                adapter_sha256=canonical_adapter.sha256())
+            structure.update(native_dual_chart=chart,native_dual_chart_sha256=free_chart_sha256_v1(
+                chart,max_weights=native_dual_max_weights))
+            if native_dual_proposal is not None:
+                hard=decode_native_dual_free_chart_proposal_v1(model.mira,chart,native_dual_proposal,
+                    trusted_checkpoint_sha256=native_dual_checkpoint_sha256,max_weights=native_dual_max_weights)
+                structure.update(native_dual_proposal_sha256=native_dual_proposal.sha256(),
+                    native_dual_proposed_skin=hard,latent_provenance="EXPLICIT_PROPOSAL_UNQUALIFIED")
         return {**core,**structure,"semantic_context":semantic_context,"alignment":alignment,"memory":memory,
             "authority":"UNQUALIFIED_GENERATED_NATIVE_GRAPH_BIND_TRS_CORE",
             "compiler_admission":False,"skin_generated":False}
@@ -3149,3 +3341,4 @@ def propose_material_candidate_v1(model,state,*,steps:int,vertex_count=None,join
         auxiliary_joint_category_proposal=_material_auxiliary_ownership(model,control,seq,semantic_context),
         rig_sequence=seq,skin=skin,latent=z,
         authority="UNQUALIFIED_MATERIAL_DOMAIN_CANDIDATE",compiler_admission=False)
+

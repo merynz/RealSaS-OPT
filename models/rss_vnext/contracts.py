@@ -334,7 +334,7 @@ class RSSvNextConfig:
         if self.axis_body_role_policy=="ROLE_ADDRESSED_DYNAMIC_GRAPH_V2" and (
             not self.humanoid_body_template_joint_names
             or not self.humanoid_auxiliary_class_labels
-            or self.skin_decoder_mode!="POINT_QUERY_CROSS_ATTENTION"
+            or self.skin_decoder_mode not in ("POINT_QUERY_CROSS_ATTENTION", "NATIVE_DUAL_RELATION_V1")
             or not self.uses_reciprocal_skin
             or not self.emits_mechanical_parts
         ):
@@ -347,9 +347,17 @@ class RSSvNextConfig:
         ):
             raise ValueError("RSS_VNEXT_ATTACHMENT_FACE_CONDITIONING_POLICY_INVALID")
         if self.skin_decoder_mode not in (
-            "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION",
+            "DOT_PRODUCT_BASELINE", "POINT_QUERY_CROSS_ATTENTION", "NATIVE_DUAL_RELATION_V1",
         ):
             raise ValueError("RSS_VNEXT_SKIN_DECODER_MODE_INVALID")
+        if self.skin_decoder_mode == "NATIVE_DUAL_RELATION_V1" and (
+            self.material_domain_policy != "ADAPTIVE_RECORD_CANONICAL_NATIVE_V8"
+            or not self.material_native_only_graph
+            or self.skin_tokens_per_joint != 4 or self.skin_fsq_levels != (5,5,5,5)
+            or self.skin_hidden_dim != 512 or self.control_hidden_dim != 512
+            or self.iris.local_feature_dim != 384 or self.skin_max_influences != 12
+        ):
+            raise ValueError("RSS_VNEXT_NATIVE_DUAL_SKIN_PROFILE_REQUIRED")
         if (
             type(self.skin_max_influences) is not int
             or not 1 <= self.skin_max_influences <= 41

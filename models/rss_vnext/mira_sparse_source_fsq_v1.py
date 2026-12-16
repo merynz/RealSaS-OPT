@@ -187,7 +187,44 @@ def sparse_source_ste_fsq_tokens_v1(
     return token_ids,codes,commitment
 
 
+def sparse_source_influence_fsq_latents_v1(
+    codec: MIRASkinFSQCodecV6, source_joint_indices: Tensor,
+    source_weights: Tensor, vertex_features: Tensor, joint_features: Tensor,
+    *, surface_vertex_mass: Tensor,
+) -> Tensor:
+    """R4 candidate: influence-mass mean and positive-area support max.
+
+    Same existing encoder, latent head and FSQ width. Only source-teacher
+    pooling changes. No source support is supplied to the decoder. Zero
+    influence joints keep their native address and joint feature; their two
+    source pooling vectors are zero. This is a diagnostic alternative, not
+    an automatic replacement of the historical checkpoint pooling ABI.
+    """
+    b,n,j,bi,vi,si,ji,_ = _check(codec,source_joint_indices,source_weights,
+        vertex_features,joint_features,surface_vertex_mass)
+    area=surface_vertex_mass.detach().float()
+    w=source_weights[bi,vi,si].detach()
+    mass=area[bi,vi]*w.float()
+    positive=codec.vertex_encode(torch.cat((vertex_features[bi,vi],
+        w[:,None].to(vertex_features)),dim=-1))
+    h=positive.shape[-1]
+    index=bi*j+ji
+    totals=mass.new_zeros(b*j).index_add(0,index,mass)
+    known=totals>0
+    safe=torch.where(known,totals,torch.ones_like(totals))
+    mean=mass.new_zeros((b*j,h)).index_add(0,index,positive.float()*mass[:,None])/safe[:,None]
+    z=positive.masked_fill(~(area[bi,vi,None]>0),-math.inf)
+    maximum=positive.new_full((b*j,h),-math.inf).scatter_reduce(
+        0,index[:,None].expand(-1,h),z,reduce="amax",include_self=True)
+    maximum=torch.where(known[:,None],maximum,torch.zeros_like(maximum))
+    mean=mean.to(positive).reshape(b,j,h)
+    maximum=maximum.reshape(b,j,h)
+    latent=codec.latent_head(torch.cat((mean,maximum,codec.joint_encode(joint_features)),dim=-1))
+    return latent.view(b,j,codec.config.tokens_per_joint,codec.config.latent_dim)
+
+
 __all__ = [
     "SPARSE_ENCODER_SCHEMA", "sparse_source_fsq_latents_v1",
+    "sparse_source_influence_fsq_latents_v1",
     "sparse_source_ste_fsq_tokens_v1",
 ]

@@ -6,6 +6,7 @@ A distinct reviewed plan pins the cohort, schedule and optimizer; no registry
 rows, image/FLOW execution or independent actor-validation claim.
 """
 from dataclasses import asdict
+from copy import deepcopy
 from hashlib import sha256
 import math
 import torch
@@ -55,6 +56,103 @@ def _historical_pilot_config_matches_v1(config,expected):
     return digest_json(current)==expected
 
 
+# Separate execution plan; immutable V65 source manifest remains the evidence
+# authority. No new Factory rows or implicit promotion of historical VAL data.
+V134_PLAN_SCHEMA="BUSTED.NativeProjectedCombinedPilotPlan.v1"
+V134_POINTER="V65_HYBRID_256_UNIQUE_PAIR_MULTIPLICITY_V1__V70_SINGLE_FACE_COMPONENT_BALANCE"
+V134_GRAPH_POLICIES=("CAUSAL_JOINT_V1","FACTORIZED_NATIVE_GRAPH_V1",
+                     "FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1")
+
+def _sha_pin(x):
+    return type(x) is str and len(x)==64 and all(c in "0123456789abcdef" for c in x)
+
+
+def validate_native_combined_pilot_plan_v134(config,*,source_manifest,plan,expected_plan_sha256):
+    """Validate the separately pinned model/optimizer/cohort intervention.
+
+    The digest is an external experiment pin, not a cryptographic signature or
+    production authorization. No fitting occurs until the source replay gate
+    has independently validated every selected actor.
+    """
+    from models.rss_vnext.native_capacity_profile_v8 import make_busted_native_capacity_config_v8
+    from models.rss_vnext.material_record_refinement_v66 import REVISION
+    from models.rss_vnext.experts.axis.native_readout_learning_v77 import POLICY,ETA,DAMP
+    from models.rss_vnext.experts.axis.native_post_graph_role_v81 import POLICY_V81,ROLE_LOGIT_TARGET
+    old=validate_native_projected_pilot_manifest_v1(source_manifest,expected_plan_sha256=PLAN_SHA256)
+    _need(type(plan) is dict and _sha_pin(expected_plan_sha256)
+        and digest_json(plan)==expected_plan_sha256!=PLAN_SHA256
+        and set(plan)=={"schema","purpose","source_plan_sha256","source_config_sha256",
+            "config_sha256","graph_policy","codec_revision","pointer_policy","mira_policy",
+            "optimizer","selected","cohort","axis3_review_pins","rounds","schedule_policy",
+            "sampling_policy","execution_mode","precision","source_receipts_immutable",
+            "production_training_admission","independent_actor_validation"}|({"parent_margin_policy"}
+                if "parent_margin_policy" in plan else set()), "V134_PLAN_PIN")
+    graph=plan["graph_policy"]
+    from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import V94_PARENT_MARGIN_POLICY
+    _need("parent_margin_policy" not in plan or (graph!="CAUSAL_JOINT_V1"
+        and plan["parent_margin_policy"]==V94_PARENT_MARGIN_POLICY),"V134_PARENT_MARGIN_POLICY")
+    _need(plan["schema"]==V134_PLAN_SCHEMA and plan["purpose"]=="NATIVE_AE_EXPERIMENT_ONLY"
+        and plan["source_plan_sha256"]==PLAN_SHA256 and plan["source_config_sha256"]==old["config_sha256"]
+        and plan["source_receipts_immutable"] is True and plan["production_training_admission"] is False
+        and plan["independent_actor_validation"] is False and graph in V134_GRAPH_POLICIES
+        and plan["codec_revision"]==REVISION and plan["pointer_policy"]==V134_POINTER
+        and plan["mira_policy"]=="NATIVE_DUAL_RELATION_V1"
+        and plan["schedule_policy"]==old["schedule_policy"]
+        and plan["sampling_policy"]==old["sampling_policy"]
+        and plan["execution_mode"]=="compact" and plan["precision"]=="FP32"
+        and type(plan["rounds"]) is int and 1<=plan["rounds"]<=256, "V134_PLAN_POLICY")
+    # Compare exact declared profile, not just head flags. Source config
+    # remains historical, despite new learned structure and MIRA readout.
+    expected=make_busted_native_capacity_config_v8(native_graph_readout_policy=graph,native_dual_skin=True)
+    source=make_busted_native_capacity_config_v8()
+    _need(config==expected and digest_json(asdict(config))==plan["config_sha256"]
+        and _historical_pilot_config_matches_v1(source,old["config_sha256"]), "V134_CONFIG_PIN")
+    cohort=plan["cohort"];selected=plan["selected"];reviews=plan["axis3_review_pins"]
+    _need(type(selected) is list and 1<=len(selected)<=16
+        and len(set(selected))==len(selected) and set(selected)<=set(old["cohort"])
+        and type(cohort) is dict and cohort=={a:old["cohort"][a] for a in selected}
+        and type(reviews) is dict and set(reviews)==set(selected), "V134_COHORT_PIN")
+    _need(all(_sha_pin(v) if graph=="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1" else v is None
+              for v in reviews.values()), "V134_AXIS3_REVIEW_PIN")
+    spec=plan["optimizer"]
+    baseline=old["optimizer"]
+    exact={**baseline,"name":POLICY,"head_lr":ETA,"head_damping":DAMP,"head_weight_decay":0.0}
+    role_exact={**exact,"post_graph_role_policy":POLICY_V81,"role_logit_target":ROLE_LOGIT_TARGET}
+    _need(type(spec) is dict and (spec==exact or
+        (spec==role_exact and graph!="CAUSAL_JOINT_V1")),"V134_OPTIMIZER_PIN")
+    return source
+
+
+def propose_native_combined_pilot_plan_v134(config,*,source_manifest,selected,rounds,axis3_review_pins,
+        post_graph_role_v81=False,parent_margin_v94=False):
+    """Return an unadmitted experiment plan for independent review and pinning."""
+    from models.rss_vnext.material_record_refinement_v66 import REVISION
+    from models.rss_vnext.experts.axis.native_readout_learning_v77 import POLICY,ETA,DAMP
+    from models.rss_vnext.experts.axis.native_post_graph_role_v81 import POLICY_V81,ROLE_LOGIT_TARGET
+    old=validate_native_projected_pilot_manifest_v1(source_manifest,expected_plan_sha256=PLAN_SHA256)
+    _need(type(selected) is list and all(a in old["cohort"] for a in selected),"V134_COHORT_PIN")
+    _need(type(post_graph_role_v81) is bool and type(parent_margin_v94) is bool,"V134_OPTIMIZER_PIN")
+    from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import V94_PARENT_MARGIN_POLICY
+    plan=dict(schema=V134_PLAN_SCHEMA,purpose="NATIVE_AE_EXPERIMENT_ONLY",
+        source_plan_sha256=PLAN_SHA256,source_config_sha256=old["config_sha256"],
+        config_sha256=digest_json(asdict(config)),graph_policy=config.material_native_graph_readout_policy,
+        codec_revision=REVISION,pointer_policy=V134_POINTER,mira_policy="NATIVE_DUAL_RELATION_V1",
+        optimizer={**old["optimizer"],"name":POLICY,"head_lr":ETA,"head_damping":DAMP,"head_weight_decay":0.,
+            **({"post_graph_role_policy":POLICY_V81,"role_logit_target":ROLE_LOGIT_TARGET}
+                if post_graph_role_v81 else {})},
+        selected=list(selected),cohort={a:old["cohort"][a] for a in selected},
+        axis3_review_pins=deepcopy(axis3_review_pins),rounds=rounds,
+        schedule_policy=old["schedule_policy"],sampling_policy=old["sampling_policy"],
+        execution_mode="compact",precision="FP32",source_receipts_immutable=True,
+        production_training_admission=False,independent_actor_validation=False)
+    if parent_margin_v94:
+        plan["parent_margin_policy"]=V94_PARENT_MARGIN_POLICY
+    pin=digest_json(plan)
+    validate_native_combined_pilot_plan_v134(config,source_manifest=source_manifest,
+        plan=plan,expected_plan_sha256=pin)
+    return plan,pin
+
+
 def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha256,actor,
         source_invocation,delivery,gradient_row,projection_review_bytes,
         expected_projection_review_byte_sha256,file_bytes,axis3_review=None):
@@ -100,6 +198,9 @@ def verify_native_projected_pilot_actor_v1(config,*,manifest,expected_plan_sha25
     audit=verify_projected_f16_runtime_replay_v1(bound,delivery=core,file_bytes=file_bytes,
         expected_source_split=row["source_purpose"]["split"])
     _need(audit["passed"],"RUNTIME_REPLAY:"+str(audit["errors"]))
+    # Retained and current runtime hashes are independent by design: the
+    # existing court permits tightly bounded FP64 derived-array differences.
+    # Never require byte equality across runtimes and invalidate good evidence.
     if axis3_review is not None:
         # Explicit diagnostic opt-in. Original bound identity and sequence
         # remain immutable; no candidate is automatically a source teacher.
@@ -122,27 +223,54 @@ class NativeProjectedPilotSessionV1:
     No retry after a failed or partial update. The notebook owns durable
     checkpoint storage and distinct no-grad evaluation, not the registry.
     """
-    def __init__(self,trainer,manifest,*,expected_plan_sha256):
-        self.plan=validate_native_projected_pilot_manifest_v1(manifest,expected_plan_sha256=expected_plan_sha256)
-        self.manifest=manifest;self.pin=expected_plan_sha256;self.trainer=trainer;self.failed=False
+    def __init__(self,trainer,manifest,*,expected_plan_sha256,combined_plan=None):
+        # Historical caller remains byte-pinned and AdamW-only. The combined
+        # candidate has its own pin and cannot reinterpret historical config.
+        self.combined=combined_plan is not None
+        self.manifest=deepcopy(manifest);self.pin=expected_plan_sha256;self.trainer=trainer;self.failed=False;self.evaluation_consumed=False
+        source_pin=PLAN_SHA256 if self.combined else self.pin
+        source_plan=validate_native_projected_pilot_manifest_v1(self.manifest,expected_plan_sha256=source_pin)
+        self.plan=deepcopy(combined_plan) if self.combined else source_plan
         _need(type(trainer) is NativeMaterialTrainerV1 and trainer.stage==NATIVE_STAGE
-            and trainer.global_step==0 and not trainer.optimizer.state
-            and type(trainer.optimizer) is torch.optim.AdamW
-            and _historical_pilot_config_matches_v1(trainer.model.cfg,self.plan["config_sha256"]),"TRAINER")
+            and trainer.global_step==0 and not trainer.optimizer.state,"TRAINER")
         from models.rss_vnext.material_hybrid_pair_pointer_v1 import MaterialHybridPairPointerV1
         from models.rss_vnext.material_record_codec_v1 import MaterialRecordCodecV1
-        _need(type(trainer.model.tessa.material_domain.record_codec) is MaterialRecordCodecV1,
-            "HISTORICAL_PILOT_CODEC_ABI")
+        from models.rss_vnext.material_record_refinement_v66 import NativeRefinedMaterialRecordCodecV66
+        from models.rss_vnext.experts.axis.native_readout_learning_v77 import NativeAxisV77AdamW,ETA
+        from models.rss_vnext.experts.mira.native_dual_relation_v1 import NativeDualRelationV1
+        codec=trainer.model.tessa.material_domain.record_codec
+        if self.combined:
+            self.source_config=validate_native_combined_pilot_plan_v134(trainer.model.cfg,
+                source_manifest=self.manifest,plan=self.plan,expected_plan_sha256=self.pin)
+            _need(type(trainer.optimizer) is NativeAxisV77AdamW and trainer.axis_readout_v77
+                and type(codec) is NativeRefinedMaterialRecordCodecV66
+                and type(codec.base) is MaterialRecordCodecV1 and codec.revision==self.plan["codec_revision"]
+                and type(trainer.model.mira.native_dual_relation) is NativeDualRelationV1,
+                "V134_ACTUAL_OWNER_ABI")
+            _need(trainer.optimizer.post_graph_role_v81==("post_graph_role_policy" in self.plan["optimizer"]),
+                "V134_ROLE_OPTIMIZER_POLICY")
+            trainer.optimizer._groups_v77()
+            _need(all(p.dtype==torch.float32 for p in trainer.model.parameters() if p.requires_grad),
+                "V134_FP32_PARAMETERS")
+        else:
+            _need(type(trainer.optimizer) is torch.optim.AdamW
+                and _historical_pilot_config_matches_v1(trainer.model.cfg,self.plan["config_sha256"]),"TRAINER")
+            _need(type(codec) is MaterialRecordCodecV1,"HISTORICAL_PILOT_CODEC_ABI")
+            self.source_config=trainer.model.cfg
         pointer=trainer.model.tessa.material_domain.record_pointer
         _need(type(pointer) is MaterialHybridPairPointerV1 and pointer.policy==self.plan["pointer_policy"]
+            and pointer.component_balanced is self.combined
             and pointer.neighbors==256 and pointer.budget==128
             and pointer.max_score_elements==4194304 and pointer.max_local_elements==8388608
-            and pointer.multiplicity_weight==self.plan["pointer_multiplicity_weight"],"POINTER_POLICY")
+            and pointer.multiplicity_weight==source_plan["pointer_multiplicity_weight"],"POINTER_POLICY")
         self._groups=trainer.optimizer.state_dict()["param_groups"]
         for g in self._groups:
             spec=self.plan["optimizer"]
-            _need(g["lr"]==spec["lr"] and list(g["betas"])==spec["betas"] and g["eps"]==spec["eps"]
-                and g["weight_decay"]==spec["weight_decay"] and g["foreach"] is False and g["fused"] is False
+            direct=self.combined and g.get("v77_readout") is True
+            _need(g["lr"]==(ETA if direct else spec["lr"])
+                and g["weight_decay"]==(0. if direct else spec["weight_decay"])
+                and list(g["betas"])==spec["betas"] and g["eps"]==spec["eps"]
+                and g["foreach"] is False and g["fused"] is False
                 and not g["amsgrad"] and not g["maximize"] and not g["differentiable"] and not g["capturable"],
                 "OPTIMIZER_POLICY")
         self._frozen={n:p._version for n,p in trainer.model.named_parameters() if not p.requires_grad}
@@ -155,8 +283,16 @@ class NativeProjectedPilotSessionV1:
 
     def _check(self):
         t=self.trainer
-        validate_native_projected_pilot_manifest_v1(self.manifest,expected_plan_sha256=self.pin)
-        _need(not self.failed and self.cursor==t.global_step
+        if self.combined:
+            source=validate_native_combined_pilot_plan_v134(t.model.cfg,source_manifest=self.manifest,
+                plan=self.plan,expected_plan_sha256=self.pin)
+            _need(self.source_config==source,"V134_SOURCE_CONFIG_DRIFT")
+            _need(t.optimizer.post_graph_role_v81==("post_graph_role_policy" in self.plan["optimizer"]),
+                "V134_ROLE_OPTIMIZER_POLICY")
+            t.optimizer._groups_v77()
+        else:
+            validate_native_projected_pilot_manifest_v1(self.manifest,expected_plan_sha256=self.pin)
+        _need(not self.failed and not self.evaluation_consumed and self.cursor==t.global_step
             and self._groups==t.optimizer.state_dict()["param_groups"]
             and self._modes=={n:m.training for n,m in t.model.named_modules()}
             and self._frozen=={n:p._version for n,p in t.model.named_parameters() if not p.requires_grad},
@@ -169,8 +305,23 @@ class NativeProjectedPilotSessionV1:
         in-place or serialize it as a substitute for source receipts."""
         self._check()
         _need(self.cursor==0 and actor not in self._bound_actors,"REGISTER")
-        bound,audit=verify_native_projected_pilot_actor_v1(self.trainer.model.cfg,manifest=self.manifest,
-            expected_plan_sha256=self.pin,actor=actor,source_invocation=source_invocation,**evidence)
+        _need(actor in self.plan["selected"],"REGISTER_ACTOR")
+        axis3=evidence.pop("axis3_review",None)
+        # Reproduce original source/projection with historical config, then
+        # attach the distinct, plan-pinned structural supervision if selected.
+        bound,audit=verify_native_projected_pilot_actor_v1(self.source_config,manifest=self.manifest,
+            expected_plan_sha256=PLAN_SHA256 if self.combined else self.pin,actor=actor,
+            source_invocation=source_invocation,axis3_review=None if self.combined else axis3,**evidence)
+        if self.combined:
+            want=self.plan["axis3_review_pins"][actor]
+            _need((want is None)==(axis3 is None),"V134_AXIS3_REVIEW_REQUIRED")
+            bound["sequence"].validate(self.trainer.model.cfg.axis_config())
+            if want is not None:
+                from .native_factory_objective_v8 import prepare_factory_axis3_review_candidate_v8
+                review=prepare_factory_axis3_review_candidate_v8(config=self.trainer.model.cfg,
+                    bound=bound,actor=actor,**axis3)
+                _need(review["review_sha256"]==want,"V134_AXIS3_REVIEW_DRIFT")
+                bound=dict(bound,axis3_review_candidate=review)
         self._bound_actors[actor]=(source_invocation,bound)
         return audit
 
@@ -183,7 +334,11 @@ class NativeProjectedPilotSessionV1:
         t.optimizer.zero_grad(set_to_none=True)
         try:
             with native_execution_v1("compact"):
-                result=_execute_projected_native_trs_bound_v1(t.model,source_invocation,bound,sampling_seed=seed)
+                role_kwargs=({"post_graph_role_v81":True} if self.combined and
+                    "post_graph_role_policy" in self.plan["optimizer"] else {})
+                result=_execute_projected_native_trs_bound_v1(t.model,source_invocation,bound,
+                    sampling_seed=seed,**role_kwargs,
+                    **({"parent_margin_v94":True} if self.combined and "parent_margin_policy" in self.plan else {}))
                 loss=result["loss"]
                 _need(loss.ndim==0 and loss.requires_grad and bool(torch.isfinite(loss))
                     and result["training_admission"] is False and result["teacher_admission"] is False,
@@ -196,7 +351,13 @@ class NativeProjectedPilotSessionV1:
                     weighted={k:float(v.detach()) for k,v in result["weighted_terms"].items()},
                     axis_parts={k:float(v.detach()) for k,v in result["weighted_axis_parts"].items()},
                     runtime_binding_sha256=bound["binding_sha256"])
-                loss.backward()
+                if self.combined:
+                    report.update(combined_config_sha256=self.plan["config_sha256"],
+                        source_plan_sha256=PLAN_SHA256,axis3_review_sha256=self.plan["axis3_review_pins"][actor],
+                        graph_policy=self.plan["graph_policy"])
+                # Same trainer's exact live backward and V77 preparation;
+                # historical AdamW invokes the identical plain backward.
+                t._backward_result_v1(result)
                 del loss,result
                 grad={n:p.grad for n,p in t.model.named_parameters() if p.requires_grad and p.grad is not None}
                 # At most one scalar witness per core owner, selected from
@@ -230,22 +391,34 @@ class NativeProjectedPilotSessionV1:
             raise
 
 
+    def _validate_checkpoint_optimizer(self,opt,current,cursor):
+        from .native_factory_training_session_v8 import _validate_optimizer
+        _validate_optimizer(opt,current,self.trainer.optimizer,cursor)
+        if self.combined:
+            direct=set(current["param_groups"][1]["params"])
+            _need(not direct.intersection(opt["state"]),"V134_HEAD_MOMENTS_FORBIDDEN")
+
+    @property
+    def checkpoint_schema(self):
+        return ("BUSTED.NativeProjectedCombinedPilotCheckpoint.v1" if self.combined
+                else "BUSTED.NativeProjectedPilotCheckpoint.v1")
+
     def checkpoint(self,path):
         """Full-state atomic checkpoint at completed actor-round boundaries."""
         import os
         from pathlib import Path
-        from .native_factory_training_session_v8 import _file_sha,_validate_optimizer
+        from .native_factory_training_session_v8 import _file_sha
         self._check()
         _need(self.cursor>0 and self.cursor%len(self.plan["selected"])==0,"CHECKPOINT_BOUNDARY")
         t=self.trainer;opt=t.optimizer.state_dict()
-        _validate_optimizer(opt,opt,t.optimizer,self.cursor)
+        self._validate_checkpoint_optimizer(opt,opt,self.cursor)
         state=t.model.state_dict()
         _need(all(_finite(v) for v in state.values()),"CHECKPOINT_NONFINITE")
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix(path.suffix+".tmp")
         try:
             with tmp.open("wb") as f:
-                torch.save(dict(schema="BUSTED.NativeProjectedPilotCheckpoint.v1",plan_sha256=self.pin,
+                torch.save(dict(schema=self.checkpoint_schema,plan_sha256=self.pin,
                     cursor=self.cursor,model=state,optimizer=opt,
                     optimizer_binding_sha256=t.binding.binding_sha256,torch_version=str(torch.__version__),
                     cpu_rng=torch.get_rng_state(),cuda_rng=torch.cuda.get_rng_state_all()),f)
@@ -257,19 +430,19 @@ class NativeProjectedPilotSessionV1:
 
     def restore(self,path,*,expected_sha256):
         """Same plan/config ABI only. Rebind real source evidence first."""
-        from .native_factory_training_session_v8 import _file_sha,_validate_optimizer
+        from .native_factory_training_session_v8 import _file_sha
         self._check();t=self.trainer
         _need(self.cursor==0 and not t.optimizer.state and _file_sha(path)==expected_sha256
             and set(self._bound_actors)==set(self.plan["selected"]),"RESTORE_PIN")
         q=torch.load(path,map_location="cpu",weights_only=True)
         c=q["cursor"];state=t.model.state_dict()
-        _need(q["schema"]=="BUSTED.NativeProjectedPilotCheckpoint.v1" and q["plan_sha256"]==self.pin
+        _need(q["schema"]==self.checkpoint_schema and q["plan_sha256"]==self.pin
             and q["torch_version"]==str(torch.__version__) and q["optimizer_binding_sha256"]==t.binding.binding_sha256
             and type(c) is int and 0<c<=len(self.schedule) and c%len(self.plan["selected"])==0
             and set(q["model"])==set(state)
             and all(v.shape==state[k].shape and v.dtype==state[k].dtype and _finite(v)
                     for k,v in q["model"].items()),"RESTORE_ABI")
-        _validate_optimizer(q["optimizer"],t.optimizer.state_dict(),t.optimizer,c)
+        self._validate_checkpoint_optimizer(q["optimizer"],t.optimizer.state_dict(),c)
         for n,p in t.model.named_parameters():
             if not p.requires_grad:
                 _need(torch.equal(q["model"][n],p.detach().cpu()),"RESTORE_FROZEN_DRIFT")
@@ -287,3 +460,4 @@ class NativeProjectedPilotSessionV1:
         except BaseException:
             self.failed=True;raise
         return c
+

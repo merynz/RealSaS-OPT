@@ -1,7 +1,7 @@
 {
   "schema": "RealSaS.CIExactHeadCourtRequest.v1",
-  "request_id": "rss-vnext-pr778-v104-compact-regression-20261214",
-  "pr_number": 778,
-  "purpose": "V104 exact-head corrective court; preserve old compact regression and explicitly exercise structural compact native objective",
+  "request_id": "rss-vnext-pr779-v134-final-native-integration-20261216",
+  "pr_number": 779,
+  "purpose": "Final native owner integration source merge; request all 26 exact-head checks, no training or product admission",
   "admission_granted": false
 }

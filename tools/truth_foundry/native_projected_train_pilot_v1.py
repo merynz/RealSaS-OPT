@@ -220,7 +220,7 @@ class NativeProjectedPilotSessionV1:
         # Historical caller remains byte-pinned and AdamW-only. The combined
         # candidate has its own pin and cannot reinterpret historical config.
         self.combined=combined_plan is not None
-        self.manifest=deepcopy(manifest);self.pin=expected_plan_sha256;self.trainer=trainer;self.failed=False
+        self.manifest=deepcopy(manifest);self.pin=expected_plan_sha256;self.trainer=trainer;self.failed=False;self.evaluation_consumed=False
         source_pin=PLAN_SHA256 if self.combined else self.pin
         source_plan=validate_native_projected_pilot_manifest_v1(self.manifest,expected_plan_sha256=source_pin)
         self.plan=deepcopy(combined_plan) if self.combined else source_plan
@@ -285,7 +285,7 @@ class NativeProjectedPilotSessionV1:
             t.optimizer._groups_v77()
         else:
             validate_native_projected_pilot_manifest_v1(self.manifest,expected_plan_sha256=self.pin)
-        _need(not self.failed and self.cursor==t.global_step
+        _need(not self.failed and not self.evaluation_consumed and self.cursor==t.global_step
             and self._groups==t.optimizer.state_dict()["param_groups"]
             and self._modes=={n:m.training for n,m in t.model.named_modules()}
             and self._frozen=={n:p._version for n,p in t.model.named_parameters() if not p.requires_grad},

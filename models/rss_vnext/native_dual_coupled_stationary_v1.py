@@ -187,6 +187,38 @@ def _load_coupled(raw,*,trusted_target_sha256,expected_manifest,t):
 
 
 @torch.no_grad()
+def decode_free_native_dual_core_v1(model,z,*,max_weights,max_faces,max_steps_per_owner,max_candidate_slots):
+    """Same source-free D/Z decode for the stationary and perturbation courts."""
+    from .native_material_training_v1 import run_generated_material_mechanics_v1,_surface_context
+    from .material_canonical_frame_v1 import CanonicalGridAdapterV1
+    d=model.tessa.material_domain
+    if (type(z) is not CoupledMaterialRecordLatentsV1
+            or any(type(k) is not int or k<1 for k in (max_weights,max_faces,max_steps_per_owner,max_candidate_slots))
+            or len(z.surface.cells)*d.record_codec.policy.max_vertices>max_candidate_slots
+            or z.articulation.ndim!=3 or z.articulation.shape[0]!=1
+            or not 1<=z.articulation.shape[1]<=d.joint_cap
+            or z.surface.codes.shape!=(len(z.surface.cells),d.flow.surface_width)
+            or z.articulation.shape[2]!=d.flow.articulation_width):
+        raise ValueError("MATERIAL_DUAL_COUPLED_RESOURCE_HOLD")
+    opened,ah=d.decode_native_records_v1(z)
+    free=replay_material_records_v1(opened,d.record_pointer,max_faces=max_faces,
+        max_steps_per_owner=max_steps_per_owner,max_vertices=d.vertex_cap)
+    real=opened.realize()
+    if not torch.equal(real.offsets.cpu(),free.realized.offsets):
+        raise ValueError("MATERIAL_DUAL_COUPLED_FREE_COUNT_DRIFT")
+    if len(real.xyz)*z.articulation.shape[1]>max_weights:
+        raise ValueError("MATERIAL_DUAL_COUPLED_FREE_PAIR_BUDGET")
+    out=d.record_mechanics_view_v1(real.xyz[None],real.features[None],ah)
+    faces=free.faces
+    support=torch.cat((out.xyz[0].double(),z.articulation[0,:,:3].double()),0)
+    adapter=CanonicalGridAdapterV1.from_extent(support.amin(0),support.amax(0),fill=1.)
+    core=run_generated_material_mechanics_v1(model,out,faces,
+        canonical_adapter=adapter,native_graph_core_only=True)
+    context,_,_=_surface_context(model,out,faces,native_incidence_only=True)
+    return dict(out=out,core=core,faces=faces,offsets=real.offsets,adapter=adapter,context=context)
+
+
+@torch.no_grad()
 def review_native_dual_coupled_stationary_v1(model,*,target_bytes,snapshot_bytes,
         trusted_target_sha256,trusted_snapshot_sha256,trusted_checkpoint_sha256,
         expected_identity,max_weights,max_faces,max_steps_per_owner,max_candidate_slots,limits):
@@ -195,8 +227,6 @@ def review_native_dual_coupled_stationary_v1(model,*,target_bytes,snapshot_bytes
     Return a clean D/Z endpoint candidate, typed per-address oracle codes and
     audit receipt. Never train FLOW here or treat source codes as conditions.
     """
-    from .native_material_training_v1 import run_generated_material_mechanics_v1,_surface_context
-    from .material_canonical_frame_v1 import CanonicalGridAdapterV1
     limits=_limits(limits)
     pin=_frozen_pin(model)
     m,t=read_native_dual_snapshot_v1(snapshot_bytes,
@@ -209,35 +239,15 @@ def review_native_dual_coupled_stationary_v1(model,*,target_bytes,snapshot_bytes
         expected_manifest=dict(schema=SCHEMA,provenance="SOURCE_ENCODED_NATIVE_FIT",
             identity=expected_identity,checkpoint_sha256=trusted_checkpoint_sha256,
             mira_snapshot_sha256=trusted_snapshot_sha256,**pin))
-    d=model.tessa.material_domain
-    if (any(type(k) is not int or k<1 for k in (max_faces,max_steps_per_owner,max_candidate_slots))
-            or len(a["cells"])*d.record_codec.policy.max_vertices>max_candidate_slots
-            or len(t["xyz"])>d.vertex_cap or len(t["pivots"])>d.joint_cap
-            or a["surface_codes"].shape[1]!=d.flow.surface_width
-            or a["articulation"].shape[2]!=d.flow.articulation_width):
-        raise ValueError("MATERIAL_DUAL_COUPLED_RESOURCE_HOLD")
     z=CoupledMaterialRecordLatentsV1(MaterialRecordCodeV1(a["cells"],a["surface_codes"]),a["articulation"])
-    # ONLY sampled/encoded D/Z is read by TESSA and AXIS here.
-    opened,ah=d.decode_native_records_v1(z)
-    free=replay_material_records_v1(opened,d.record_pointer,max_faces=max_faces,
-        max_steps_per_owner=max_steps_per_owner,max_vertices=d.vertex_cap)
-    real=opened.realize()
-    if not torch.equal(real.offsets.cpu(),free.realized.offsets):
-        raise ValueError("MATERIAL_DUAL_COUPLED_FREE_COUNT_DRIFT")
-    if len(real.xyz)*len(t["pivots"])>max_weights:
-        raise ValueError("MATERIAL_DUAL_COUPLED_FREE_PAIR_BUDGET")
-    out=d.record_mechanics_view_v1(real.xyz[None],real.features[None],ah)
-    faces=free.faces
-    support=torch.cat((out.xyz[0].double(),z.articulation[0,:,:3].double()),0)
-    adapter=CanonicalGridAdapterV1.from_extent(support.amin(0),support.amax(0),fill=1.)
-    core=run_generated_material_mechanics_v1(model,out,faces,
-        canonical_adapter=adapter,native_graph_core_only=True)
+    free=decode_free_native_dual_core_v1(model,z,max_weights=max_weights,max_faces=max_faces,
+        max_steps_per_owner=max_steps_per_owner,max_candidate_slots=max_candidate_slots)
+    out,core,faces,adapter,context=(free[k] for k in ("out","core","faces","adapter","context"))
     # Address information comes into the *audit* only AFTER free prediction.
-    vi,ji,parents=audit_free_native_dual_addresses_v1(a,t,free_offsets=real.offsets,
+    vi,ji,parents=audit_free_native_dual_addresses_v1(a,t,free_offsets=free["offsets"],
         free_faces=faces,graph_identity=core["graph_identity"])
     if tuple(core["material_order"])!=tuple(ji.tolist()) or core["parents"]!=parents:
         raise ValueError("MATERIAL_DUAL_COUPLED_FREE_CORE_ORDER")
-    context,_,_=_surface_context(model,out,faces,native_incidence_only=True)
     fit=decode_native_dual_snapshot_tensors_v1(model.mira,t,max_weights=max_weights)
     if tensor_sha256_v1(fit>0)!=m["fit_support_sha256"]:
         raise ValueError("MATERIAL_DUAL_COUPLED_FIT_SUPPORT_DRIFT")
@@ -268,4 +278,4 @@ def review_native_dual_coupled_stationary_v1(model,*,target_bytes,snapshot_bytes
         flow_condition=False,flow_admission=False,skin_generated=False,compiler_admission=False)
     receipt["receipt_sha256"]=_sha(_json(receipt))
     return dict(clean_latent=z,oracle_codes=codes,receipt=receipt,
-                oracle_skin=actual,free_core=core)
+                oracle_skin=actual,free_core=core,free_offsets=free["offsets"],free_faces=faces)

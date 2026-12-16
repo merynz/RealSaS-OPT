@@ -125,7 +125,8 @@ def review_native_projected_checkpoint_v134(session,*,checkpoint_path,expected_c
             # config equality in the standalone projected diagnostic.
             with native_execution_v1("compact"):
                 result=_execute_projected_native_trs_bound_v1(model,source,bound,
-                    stationary_capture=True,post_graph_role_v81="post_graph_role_policy" in session.plan["optimizer"])
+                    stationary_capture=True,post_graph_role_v81="post_graph_role_policy" in session.plan["optimizer"],
+                    parent_margin_v94="parent_margin_policy" in session.plan)
             _need(_frozen_pin(model)==pin,"CAPTURE_STATE_DRIFT")
             result["native_dual_coupled_state_pin"]=pin
             row["native_fit"]=_fit_metrics(result,bound)

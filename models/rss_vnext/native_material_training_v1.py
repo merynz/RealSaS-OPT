@@ -424,7 +424,7 @@ def native_material_projected_trs_diagnostic_objective_v1(model,*,source_invocat
 
 
 def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_seed=None,
-        post_graph_role_v81=False,stationary_capture=False):
+        post_graph_role_v81=False,stationary_capture=False,parent_margin_v94=False):
     """Shared execution after the caller's exact F16/projection gate.
 
     Diagnostic uses the pinned source seed. The separately reviewed native
@@ -495,16 +495,21 @@ def _execute_projected_native_trs_bound_v1(model,source_invocation,p,*,sampling_
         sequence=seq,adapter=adapter,verified=v,fit_state_ids=inputs["fit_state_ids"],
         seed=inputs.get("seed",0) if sampling_seed is None else sampling_seed,
         negative_budget=inputs.get("negative_budget",262144),projected=projected,
-        post_graph_role_v81=post_graph_role_v81,stationary_capture=stationary_capture)
+        post_graph_role_v81=post_graph_role_v81,stationary_capture=stationary_capture,
+        parent_margin_v94=parent_margin_v94)
 
 
 def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,adapter,
         verified,fit_state_ids,seed,negative_budget,projected=None,post_graph_role_v81=False,
-        stationary_capture=False):
+        stationary_capture=False,parent_margin_v94=False):
     """Shared tensor execution; only the two re-verifying public entries call it."""
     from .native_indexed_authored_pose_v1 import native_trs_authored_pose_loss_v1
     from types import SimpleNamespace
     codec=model.tessa.material_domain
+    if (type(parent_margin_v94) is not bool or (parent_margin_v94 and (
+            projected is None or not model.axis.config.factorized_native_graph
+            or getattr(model.mira,"native_dual_relation",None) is None))):
+        raise ValueError("MATERIAL_V94_PROJECTED_GRAPH_PROFILE_REQUIRED")
     if (type(post_graph_role_v81) is not bool or (post_graph_role_v81 and
             (projected is None or not model.axis.config.factorized_native_graph
              or getattr(model.mira,"native_dual_relation",None) is None))):
@@ -606,7 +611,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
         target_parents=torch.as_tensor(parents,device=jp.device,dtype=torch.long)
         _,axis_loss_parts=model.axis.factorized_native_graph.objective(
-            graph_output,sequence.coord_indices[0,jp],target_parents)
+            graph_output,sequence.coord_indices[0,jp],target_parents,
+            **({"parent_margin_v94":True} if parent_margin_v94 else {}))
         if post_graph_role_v81:
             from .experts.axis.native_post_graph_role_v81 import native_post_graph_role_fit_v81
             nr=len(model.cfg.humanoid_body_template_joint_names)
@@ -2531,7 +2537,8 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
 
 def run_generated_material_mechanics_v1(model,out,faces,*,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None,
-        native_graph_core_only=False,native_post_graph_roles=False):
+        native_graph_core_only=False,native_post_graph_roles=False,native_dual_chart=False,
+        native_dual_proposal=None,native_dual_checkpoint_sha256=None,native_dual_max_weights=None):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
@@ -2541,6 +2548,13 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     if (type(native_graph_core_only) is not bool or type(native_post_graph_roles) is not bool
             or (native_post_graph_roles and not native_graph_core_only)):
         raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
+    if (type(native_dual_chart) is not bool or (native_dual_chart and not native_graph_core_only)
+            or (native_dual_proposal is not None and (not native_dual_chart
+                or native_dual_checkpoint_sha256 is None))
+            or (native_dual_proposal is None and native_dual_checkpoint_sha256 is not None)
+            or (native_dual_chart and (type(native_dual_max_weights) is not int or native_dual_max_weights<1))
+            or (not native_dual_chart and native_dual_max_weights is not None)):
+        raise ValueError("MATERIAL_NATIVE_DUAL_FREE_CHART_POLICY")
     if model.training or model.axis.training or model.mira.training:
         raise ValueError("MATERIAL_INFERENCE_REQUIRES_EVAL")
     if (not isinstance(executable_constraint_operators,(list,tuple))
@@ -2572,6 +2586,23 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
             structure["post_graph_role_proposals"]=native_post_graph_role_proposals_v81(
                 model.axis.pointer_b_head,core["graph_output"]["hidden"],core["material_order"],
                 len(model.cfg.humanoid_body_template_joint_names))
+        if native_dual_chart:
+            from .mira_native_dual_proposal_v1 import free_chart_sha256_v1,decode_native_dual_free_chart_proposal_v1
+            if (model.mira.native_dual_relation is None
+                    or out.xyz.shape[1]*len(core["parents"])>native_dual_max_weights):
+                raise ValueError("MATERIAL_NATIVE_DUAL_FREE_CHART_DOMAIN")
+            context,_,_=_surface_context(model,out,faces,native_incidence_only=True)
+            chart=dict(context=context[0],xyz=out.xyz[0],faces=faces,joint_hidden=core["joint_hidden"],
+                pivots=core["joint_xyz"],parents=torch.tensor(core["parents"],device=faces.device),
+                joint_order=torch.tensor(core["material_order"],device=faces.device),
+                adapter_sha256=canonical_adapter.sha256())
+            structure.update(native_dual_chart=chart,native_dual_chart_sha256=free_chart_sha256_v1(
+                chart,max_weights=native_dual_max_weights))
+            if native_dual_proposal is not None:
+                hard=decode_native_dual_free_chart_proposal_v1(model.mira,chart,native_dual_proposal,
+                    trusted_checkpoint_sha256=native_dual_checkpoint_sha256,max_weights=native_dual_max_weights)
+                structure.update(native_dual_proposal_sha256=native_dual_proposal.sha256(),
+                    native_dual_proposed_skin=hard,latent_provenance="EXPLICIT_PROPOSAL_UNQUALIFIED")
         return {**core,**structure,"semantic_context":semantic_context,"alignment":alignment,"memory":memory,
             "authority":"UNQUALIFIED_GENERATED_NATIVE_GRAPH_BIND_TRS_CORE",
             "compiler_admission":False,"skin_generated":False}

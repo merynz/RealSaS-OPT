@@ -145,3 +145,21 @@ def test_v81_plan_is_explicit_and_only_graph_first(sealed_source):
     with pytest.raises(ValueError,match="V134_OPTIMIZER_PIN"):
         pilot.propose_native_combined_pilot_plan_v134(make_busted_native_capacity_config_v8(
             native_dual_skin=True),**kw,post_graph_role_v81=True)
+
+
+def test_v94_margin_plan_is_explicit_and_graph_first_only(sealed_source):
+    cfg=make_busted_native_capacity_config_v8(native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_V1",
+        native_dual_skin=True)
+    kw=dict(source_manifest=sealed_source,selected=["1"],rounds=2,axis3_review_pins={"1":None})
+    old,oldpin=pilot.propose_native_combined_pilot_plan_v134(cfg,**kw)
+    new,pin=pilot.propose_native_combined_pilot_plan_v134(cfg,parent_margin_v94=True,**kw)
+    assert pin!=oldpin and {k:v for k,v in new.items() if k!="parent_margin_policy"}==old
+    pilot.validate_native_combined_pilot_plan_v134(cfg,source_manifest=sealed_source,plan=new,
+        expected_plan_sha256=pin)
+    bad={**new,"parent_margin_policy":"UNKNOWN"}
+    with pytest.raises(ValueError,match="V134_PARENT_MARGIN_POLICY"):
+        pilot.validate_native_combined_pilot_plan_v134(cfg,source_manifest=sealed_source,
+            plan=bad,expected_plan_sha256=digest_json(bad))
+    causal=make_busted_native_capacity_config_v8(native_dual_skin=True)
+    with pytest.raises(ValueError,match="V134_PARENT_MARGIN_POLICY"):
+        pilot.propose_native_combined_pilot_plan_v134(causal,parent_margin_v94=True,**kw)

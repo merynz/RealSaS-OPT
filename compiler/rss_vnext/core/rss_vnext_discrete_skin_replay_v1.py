@@ -308,3 +308,43 @@ def replay_rss_vnext_native_dual_skin_snapshot_v1(*, decoder, snapshot_bytes,
         full_model_replayed=False,compiler_admission=False,skin_admission=False)
     receipt["replay_sha256"]=content_sha256(receipt)
     return receipt,actual
+
+
+@torch.no_grad()
+def replay_rss_vnext_native_dual_free_chart_proposal_v1(*,decoder,chart,proposal,
+        trusted_proposal_sha256,trusted_checkpoint_sha256,claimed_skin,max_weights):
+    """Independent candidate comparison; no source or canonical skin mint."""
+    from models.rss_vnext.mira_native_dual_proposal_v1 import (
+        NativeDualFreeChartProposalV1, decode_native_dual_free_chart_proposal_v1,
+    )
+    from models.rss_vnext.native_face_layer_truth_v1 import tensor_sha256_v1
+    if (type(decoder) is not RSSvNextSkinCoupler or any(m.training for m in decoder.modules())
+            or any(p.requires_grad or p.device.type!="cpu" or p.dtype!=torch.float32 for p in decoder.parameters())
+            or type(proposal) is not NativeDualFreeChartProposalV1
+            or proposal.sha256()!=trusted_proposal_sha256 or type(max_weights) is not int
+            or max_weights<1):
+        raise QualificationError("MIRA_FREE_PROPOSAL_REPLAY_PIN")
+    try:
+        # Transport exact FP32/int64 bytes to the frozen CPU decoder; never
+        # requantize, reorder or use source skin as conditioning.
+        from dataclasses import replace
+        cpu_chart={k:(x.detach().cpu().contiguous() if isinstance(x,torch.Tensor) else x)
+                   for k,x in chart.items()}
+        cpu_prop=replace(proposal,**{k:getattr(proposal,k).detach().cpu().contiguous()
+                                    for k in ("token_ids","vertex_latent","joint_latent")})
+        actual=decode_native_dual_free_chart_proposal_v1(decoder,cpu_chart,cpu_prop,
+            trusted_checkpoint_sha256=trusted_checkpoint_sha256,max_weights=min(max_weights,_MAX_REPLAY_WEIGHTS))
+        claim=claimed_skin.detach().cpu()
+        if (claim.dtype!=torch.float32 or claim.shape!=actual.shape or not bool(torch.isfinite(claim).all())
+                or not torch.equal(actual>0,claim>0) or not bool(torch.allclose(actual,claim,atol=5e-5,rtol=0))):
+            raise ValueError("MIRA_FREE_PROPOSAL_REPLAY_DRIFT")
+    except (ValueError,TypeError,RuntimeError,KeyError,AttributeError) as exc:
+        raise QualificationError(str(exc)) from exc
+    receipt=dict(schema="RealSaS.RSSvNext.NativeDualFreeChartReplayCandidate.v1",
+        proposal_sha256=trusted_proposal_sha256,checkpoint_sha256=trusted_checkpoint_sha256,
+        chart_sha256=proposal.chart_sha256,decoder_state_sha256=proposal.decoder_state_sha256,
+        replayed_skin_sha256=tensor_sha256_v1(actual),max_abs_error=float((actual-claim).abs().max()),
+        exact_nonzero_support=True,source_weight_input=False,generated_latents=False,
+        skin_admission=False,compiler_admission=False,full_model_replayed=False)
+    receipt["replay_sha256"]=content_sha256(receipt)
+    return receipt,actual

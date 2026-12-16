@@ -56,6 +56,28 @@ class NativeGraphFirstCandidateV1(nn.Module):
         return c+a,{"coord_ce":c,"parent_ce":a}
 
 
+V94_PARENT_MARGIN_POLICY="V94_PARENT_SOFTPLUS_MARGIN1_WEIGHT4_ACTOR_MEAN_V1"
+
+
+def native_parent_margin_loss_v94(logits,parents):
+    """V94 loss shape, normalized per actor for moving heterogeneous banks."""
+    n=len(parents)
+    if (not n or logits.shape!=(n,n+1) or parents.shape!=(n,) or parents.dtype!=torch.long
+            or parents.device!=logits.device or bool(((parents < -1)|(parents>=n)).any())
+            or bool((parents==torch.arange(n,device=parents.device)).any())):
+        raise ValueError("AXIS_V94_MARGIN_DOMAIN")
+    invalid=torch.eye(n,n+1,device=logits.device,dtype=torch.bool)
+    if not bool(torch.isfinite(logits[~invalid]).all()):
+        raise ValueError("AXIS_V94_MARGIN_NONFINITE")
+    p=torch.where(parents<0,n,parents)
+    true=logits.gather(1,p[:,None]).squeeze(1)
+    if n==1:
+        return true.sum()*0.
+    wrong=invalid.scatter(1,p[:,None],True)
+    rival=logits.masked_fill(wrong,-torch.inf).amax(-1)
+    return 4.*F.softplus(1.+rival-true).mean()
+
+
 def native_graph_order_v1(parents: tuple[int,...], *, allow_forest: bool=False):
     """Deterministic parent-before-child serialization; never modify edges.
     Return None for illegal graph. Sibling order is a naming choice only.
@@ -110,9 +132,17 @@ class NativeFactorizedGraphReadoutV1(nn.Module):
         return dict(coord_logits=z,parent_logits=torch.cat((pair,self.root(h).float()),-1),
                     hidden=h,coord_hidden=c)
 
-    def objective(self,out,coords,parents):
-        # Identical supervised objective; no source graph enters forward.
-        return NativeGraphFirstCandidateV1.objective(self,out,coords,parents)
+    def objective(self,out,coords,parents,*,parent_margin_v94=False):
+        # Opt-in live feature margin objective; fixed-bank V94 SVD weights
+        # are intentionally NOT transported into the coupled optimizer.
+        if type(parent_margin_v94) is not bool:
+            raise ValueError("AXIS_V94_MARGIN_POLICY")
+        total,terms=NativeGraphFirstCandidateV1.objective(self,out,coords,parents)
+        if parent_margin_v94:
+            margin=native_parent_margin_loss_v94(out["parent_logits"],parents)
+            terms={**terms,"parent_margin_v94":margin}
+            total=total+margin
+        return total,terms
 
     def import_v92_branches(self,coord_state,parent_state):
         """Exact trained parameter transport. No label/target assignment."""
@@ -147,4 +177,5 @@ class NativeFactorizedGraphReadoutV1(nn.Module):
                     native_coords=coords,causal_coords=coords[list(order)])
 
 
-__all__=["NativeGraphFirstCandidateV1","NativeFactorizedGraphReadoutV1","native_graph_order_v1"]
+__all__=["NativeGraphFirstCandidateV1","NativeFactorizedGraphReadoutV1","native_graph_order_v1","native_parent_margin_loss_v94","V94_PARENT_MARGIN_POLICY"]
+

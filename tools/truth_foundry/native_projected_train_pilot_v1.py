@@ -85,8 +85,12 @@ def validate_native_combined_pilot_plan_v134(config,*,source_manifest,plan,expec
             "config_sha256","graph_policy","codec_revision","pointer_policy","mira_policy",
             "optimizer","selected","cohort","axis3_review_pins","rounds","schedule_policy",
             "sampling_policy","execution_mode","precision","source_receipts_immutable",
-            "production_training_admission","independent_actor_validation"}, "V134_PLAN_PIN")
+            "production_training_admission","independent_actor_validation"}|({"parent_margin_policy"}
+                if "parent_margin_policy" in plan else set()), "V134_PLAN_PIN")
     graph=plan["graph_policy"]
+    from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import V94_PARENT_MARGIN_POLICY
+    _need("parent_margin_policy" not in plan or (graph!="CAUSAL_JOINT_V1"
+        and plan["parent_margin_policy"]==V94_PARENT_MARGIN_POLICY),"V134_PARENT_MARGIN_POLICY")
     _need(plan["schema"]==V134_PLAN_SCHEMA and plan["purpose"]=="NATIVE_AE_EXPERIMENT_ONLY"
         and plan["source_plan_sha256"]==PLAN_SHA256 and plan["source_config_sha256"]==old["config_sha256"]
         and plan["source_receipts_immutable"] is True and plan["production_training_admission"] is False
@@ -120,14 +124,15 @@ def validate_native_combined_pilot_plan_v134(config,*,source_manifest,plan,expec
 
 
 def propose_native_combined_pilot_plan_v134(config,*,source_manifest,selected,rounds,axis3_review_pins,
-        post_graph_role_v81=False):
+        post_graph_role_v81=False,parent_margin_v94=False):
     """Return an unadmitted experiment plan for independent review and pinning."""
     from models.rss_vnext.material_record_refinement_v66 import REVISION
     from models.rss_vnext.experts.axis.native_readout_learning_v77 import POLICY,ETA,DAMP
     from models.rss_vnext.experts.axis.native_post_graph_role_v81 import POLICY_V81,ROLE_LOGIT_TARGET
     old=validate_native_projected_pilot_manifest_v1(source_manifest,expected_plan_sha256=PLAN_SHA256)
     _need(type(selected) is list and all(a in old["cohort"] for a in selected),"V134_COHORT_PIN")
-    _need(type(post_graph_role_v81) is bool,"V134_OPTIMIZER_PIN")
+    _need(type(post_graph_role_v81) is bool and type(parent_margin_v94) is bool,"V134_OPTIMIZER_PIN")
+    from models.rss_vnext.experts.axis.native_graph_first_candidate_v1 import V94_PARENT_MARGIN_POLICY
     plan=dict(schema=V134_PLAN_SCHEMA,purpose="NATIVE_AE_EXPERIMENT_ONLY",
         source_plan_sha256=PLAN_SHA256,source_config_sha256=old["config_sha256"],
         config_sha256=digest_json(asdict(config)),graph_policy=config.material_native_graph_readout_policy,
@@ -140,6 +145,8 @@ def propose_native_combined_pilot_plan_v134(config,*,source_manifest,selected,ro
         schedule_policy=old["schedule_policy"],sampling_policy=old["sampling_policy"],
         execution_mode="compact",precision="FP32",source_receipts_immutable=True,
         production_training_admission=False,independent_actor_validation=False)
+    if parent_margin_v94:
+        plan["parent_margin_policy"]=V94_PARENT_MARGIN_POLICY
     pin=digest_json(plan)
     validate_native_combined_pilot_plan_v134(config,source_manifest=source_manifest,
         plan=plan,expected_plan_sha256=pin)
@@ -330,7 +337,8 @@ class NativeProjectedPilotSessionV1:
                 role_kwargs=({"post_graph_role_v81":True} if self.combined and
                     "post_graph_role_policy" in self.plan["optimizer"] else {})
                 result=_execute_projected_native_trs_bound_v1(t.model,source_invocation,bound,
-                    sampling_seed=seed,**role_kwargs)
+                    sampling_seed=seed,**role_kwargs,
+                    **({"parent_margin_v94":True} if self.combined and "parent_margin_policy" in self.plan else {}))
                 loss=result["loss"]
                 _need(loss.ndim==0 and loss.requires_grad and bool(torch.isfinite(loss))
                     and result["training_admission"] is False and result["teacher_admission"] is False,

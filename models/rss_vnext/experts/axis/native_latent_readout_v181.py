@@ -66,3 +66,15 @@ def activate_native_latent_readout_v181(model):
     axis.v156_latent_mechanics=LatentMechanicsResidualV156(domain.latent).to(device=ref.device,dtype=torch.float32)
     axis.v155_latent_parent.train(axis.training)
     axis.v156_latent_mechanics.train(axis.training)
+
+
+def apply_native_mechanics_residual_v181(head,z,bind,pose):
+    """ONE owner forward shared by live fit, cached fit and free replay."""
+    from ...material_bind_relation_v1 import NativeMaterialBindRelationV1
+    db,dp,do=head(z)
+    return NativeMaterialBindRelationV1(bind.xyz,bind.parameters+db),dict(
+        translation=pose["translation"]+dp[:,:3],
+        rotation6d=pose["rotation6d"]+dp[:,3:9],
+        logscale=pose["logscale"]+dp[:,9:12],
+        output_origin_offset=pose["output_origin_offset"]+do)
+

@@ -281,3 +281,68 @@ V149/V150/V151/V153/V164 parameter overlays are not to be baked into public
 source or reassigned to new actors. Selected fitted V159/V163 objective,
 normalization/optimizer lifecycle and the actual checkpoint parity court
 remain explicitly open.
+
+## Training-policy extraction and source candidate (continuation)
+
+The current candidate is explicitly a **refit recipe**, not the original
+checkpoint lineage or a new admission. The earlier seven protocols were
+recovered from their precise Drive run directories (V149–153, V155–156).
+V149's 256 original optimizer-step receipts were reconciled against the
+raw losses: max absolute residual of reconstructed historical optimized
+loss was 8.95e-7 for geometry, 7.24e-6 for structure, and 4.52e-5 for the
+joint ramp (FP32 roundoff). No held states were used for these calculations.
+
+| Stage | Recovered actual training policy | Transfer |
+|---|---|---|
+| V135–148 | Two actor-specific exploratory initializations; AdamW/capped V77 comparison, geometry-first curriculum, pointer closure, frozen graph recovery, native affine/mechanics and exact sampled dual skin. Free topology failed common policy. | Do not import actor weights or promote failed repair. |
+| V149 | Fresh shared model, ordinary AdamW (betas .9/.999, eps 1e-8, WD .01, clip 1, no fused/foreach); eight geometry rounds at .0003 (100 position + count + 2 local); four pointer/graph/skin rounds .0003 (unit pointer, graph and skin/influence terms, .05 quantization); joint from round 13 at .0001, ramp .1 per round on authored pose, reference cycle, joint cycle and source replay; 16 actors x16 completed rounds=256 updates. | Explicit phased live-F16 candidate with one retained optimizer, deterministic actor scheduling; not exact V149 parameter topology (new selected heads already installed). |
+| V150 | Same shared geometry owner, actual verified pre-record/pre-coupler CPU input cache; re-open live D/Z, .0003, reset only geometry moments, pair averaged gradient. Selected round16 /128 updates; training through round24. | Preserve native geometry loss and pair accumulation approach. Exact V150 cache/overlay migration still open, no old moments silently loaded. |
+| V151–152 | Frozen count readout full actor macro balanced CE, .001, 128 /256 steps; V152 count residual LN/MLP256. MIRA .0003 base/extension, .00006 codec, .0009 dual; actual full source FSQ pooling + sampled V133 dual objective + .05 commitment; 512 uniform, 256 multi, 128 support error, 128 weight tail. | Existing count head improvement later superseded by V164; actual MIRA sampled forward and stratification ported, with verified cache parity and shared pair optimizer. |
+| V153–156 | V153 parent-only margin recovery .0003 (512 budget), coordinate branch rejected. V155 raw Z pair scoring .001, 384 steps, CE 64-step warm-up then .25 V94 margin. V156 parent closure .0001, 160 steps; mechanics/coordinate candidate rejected at that version. | Actual latent parent module FIT-only shared optimizer (candidate continuation does not promise exact historical arm selection). |
+| V159 | A_ALL_FIT_ACTION selected step96/96. Frozen MIRA; mechanics .0008 and surface .0005. Every actor contributes one macro gradient; 512 vertex sample, two FIT commands per step, .6 mean+.4 worst temporal term. Material action at source bind addresses, source W is a target metric rather than actual inferred replay W. | Native selected loss and explicit owner optimizer. |
+| V160–162 | V160 skin source-action and V161/162 standalone candidates HOLD. V161 surface/ V162 chart intermediates were used as research initializations to V163. | Do not present these as qualified passes. Exact historical solved warm-state import/ridge reconstruction still open. |
+| V163 | Frozen surface/MIRA; shared mechanics .0008 and four FIT commands/step, all 727 FIT commands seen; fit reference/motion normalized, actual and source W auxiliary replay, local affine gauge, relative log-spectrum, bounded adaptive duals and origin anchor. Selected shared FIT recenter mode, alpha=0, selected step80. | Live/cached common residual application; all-FIT metrics, explicit V159 anchor, bounded dual update, scoped fresh AdamW; independent held/free court required. Initial shared ridge recenter solver not reproduced by this refit. |
+| V164 | Record count and pointer owner length existing heads only, B_EXACT_MARGIN_ORDINAL selected both at step96. .0005 AdamW, balanced exact-class CE/rare CE/margin/ordinal loss, cyclic 1024 rows per actor/head. All rows covered before selection, no held selection. | Implemented actual owner head capture/optimizer, independent per-head FIT selection. |
+| V177–179 | One frozen V164 base and 12 codec-FIT/4 codec-held actors; each arm 360 updates. ACTION selected geometry .0008, COORD AXIS .0006, SPHERE MIRA .0008, WD .0001, clip2. Equal actor fit-only calibration (4096 /256 /2048 sampled rows); cyclic 1024 /128 /1024 update rows; masked K-1 MIRA NLL (zero active coordinates for one-hot). | Implement selected components only (1080 updates at default steps; historical totals included rejected control branches). Fresh normalized density fit, source-aligned raw anchor; no rejected branch RNG replay, no categorical support predictor promoted. Still not generative FLOW. |
+
+Historical evidence quantifies the reason for the isolation:
+
+- V159 mean FIT motion RMSE .618022 -> .538656; reference .401058 -> .363514.
+  But mean matrix condition worsened 10.958 -> 53.848 and relative log-spectrum
+  .518908 -> .768622. Therefore don't simply promote its motion loss alone.
+- V163 warm-state FIT motion .504317 -> .485353, reference .345385 ->
+  .318295, matrix condition 2.921943 -> 2.556080, source-weight replay
+  .520827 -> .500627. V159 vs final V163 held motion .541064 -> .495637
+  (retention metric, **not** an independent actor claim).
+- V164 record count macro accuracy .838217 -> .857060; owner count teacher
+  slots .204800 -> .427539, MAE 5.91533 -> .868273; **zero exact free topology
+  actors** both before and after. Never replace typed D with inaccurate counts.
+- V181 makes rank a conditioning coordinate, raw actor-local joint IDs
+  authoritative. Residual training fits the raw-anchored context against exact
+  source skin (strict K4 capability), not truncated supervision or stochastic
+  support corruption.
+
+New source APIs: `FactoryNativeCurriculumCandidateV181` and
+`capture_factory_native_training_bank_v181` are in
+`tools/truth_foundry/native_addressed_supervision_v181.py`;
+`models/rss_vnext/native_addressed_training_v181.py` provides candidate
+fit runners for the parent relation, MIRA, V159/V163/V164 isolated owners,
+and the three residual density heads. FIT bank capture re-runs real F16 binding,
+pins source split and parent state, hashes all tensors, reads no held
+motion arrays, rejects source/profile drift, and leaves the historic
+VAL split untouched. Held actors must be absent from the density cache.
+New unit tests cover live owner gradient scope, FIT coverage, target-free
+codec round trip, V149 loss/ramp, class and MIRA stratification. Candidate
+selection and optimizers have no production registry or sealed-plan authority.
+
+Deliberate changes vs notebook: stricter source K4 (HOLD rather than dropping
+any positive mass), explicit all-row FIT bank rather than V157-era 4096 vertex
+subsample, complete uniform coverage before MIRA selection (may require more
+than the historical 32-round budget), fresh per-stage candidate optimizers
+not recovered old moments, revised FIT-only conservative selection. The
+selected chart density training procedure is implemented but has NOT been
+run on the historical actors. Need private actual-owner/capture parity,
+exact historical overlay reconstruction (especially V150, V161/V162, V163
+warm recenter), complete independent held/free replay and new checkpoint
+receipt. Do not call this production-qualified or an exact repeat. No learned
+reviewer and no IRIS/FLOW implementation.

@@ -125,6 +125,13 @@ def encode_native_addressed_packet_v181(model,codec,result,source_targets,*,limi
     pins=native_addressed_codec_pins_v181(model,codec)
     payload=native_addressed_base_from_verified_result_v181(result)
     base=decode_native_addressed_base_v181(model,payload,**limits)
+    targets=align_native_addressed_targets_v181(base,result,source_targets)
+    ext=encode_residual_v181(base,codec,targets)
+    return payload,ext,pins
+
+@torch.no_grad()
+def align_native_addressed_targets_v181(base,result,source_targets):
+    """Identical encoder-side join for packet encoding and fit-only training."""
     t=result["native_record_targets"];flat=t.raw_vertex_ids
     parents=tuple(source_targets["parents"])
     require180(tuple(base["core"]["graph_identity"]["native_parents"])==parents,"SOURCE_GRAPH_JOIN")
@@ -137,8 +144,7 @@ def encode_native_addressed_packet_v181(model,codec,result,source_targets,*,limi
         skin=tt(source_targets["skin"])[flat.to(device)][:,order],
         pose={k:tt(pose[k]) if k=="output_origin_offset" else tt(pose[k])[order]
               for k in ("translation","rotation6d","logscale","output_origin_offset")})
-    ext=encode_residual_v181(base,codec,targets)
-    return payload,ext,pins
+    return targets
 
 @torch.no_grad()
 def decode_native_addressed_packet_v181(model,codec,payload,ext,*,expected_pins,limits):

@@ -780,6 +780,8 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
            if "vertex_latent" in fsq else {}),
         **({"native_dual_snapshot_inputs":dual_snapshot} if dual_snapshot else {}),
         native_record_targets=topology,
+        **({"native_residual_fit_base":core["native_residual_base"]}
+           if stationary_capture and graph_first and "native_residual_base" in core else {}),
         **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),
         **({"axis_role_inputs_v81":axis_role_inputs_v81} if post_graph_role_v81 else {}),
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
@@ -2538,14 +2540,13 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=N
     # The model's material bind decoder consumes the SAME action ordering.
     ordered=replace(out,articulation_h=out.articulation_h[:,list(order)])
     bind=model.tessa.material_domain.record_bind_relation.decode_native(ordered,xyz)
+    residual_base={}
     if selected:
-        from .material_bind_relation_v1 import NativeMaterialBindRelationV1
-        db,dp,do=axis.v156_latent_mechanics(raw_z[list(order)])
-        bind=NativeMaterialBindRelationV1(bind.xyz,bind.parameters+db)
-        pose=dict(translation=pose["translation"]+dp[:,:3],
-            rotation6d=pose["rotation6d"]+dp[:,3:9],
-            logscale=pose["logscale"]+dp[:,9:12],
-            output_origin_offset=pose["output_origin_offset"]+do)
+        from .experts.axis.native_latent_readout_v181 import apply_native_mechanics_residual_v181
+        if fit_parents is not None:
+            residual_base=dict(native_residual_base=dict(bind_parameters=bind.parameters,pose=pose))
+        bind,pose=apply_native_mechanics_residual_v181(axis.v156_latent_mechanics,
+            raw_z[list(order)],bind,pose)
 
     # Training uses the existing reference loss's FK/inverse bind owner;
     # avoid a second differentiable replay in the same objective.
@@ -2554,7 +2555,7 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=N
         inverse_bind=bind.inverse_bind())
     return dict(graph_output=graph,graph_identity=identity,material_order=order,
         parents=parents,joint_xyz=xyz,joint_hidden=hidden,ordered=ordered,pose=pose,
-        bind_relation=bind,**runtime,
+        bind_relation=bind,**runtime,**residual_base,
         parent_control_frame_6d=axis.read_native_parent_control_v1(hidden,parents),
         source_graph_input=False,fit_parent_addresses=fit_parents is not None,
         skin_generated=False,executable_authority=False)

@@ -213,7 +213,7 @@ def decode_free_native_dual_core_v1(model,z,*,max_weights,max_faces,max_steps_pe
     support=torch.cat((out.xyz[0].double(),z.articulation[0,:,:3].double()),0)
     adapter=CanonicalGridAdapterV1.from_extent(support.amin(0),support.amax(0),fill=1.)
     core=run_generated_material_mechanics_v1(model,out,faces,
-        canonical_adapter=adapter,native_graph_core_only=True)
+        canonical_adapter=adapter,native_graph_core_only=True,native_latent=z)
     context,_,_=_surface_context(model,out,faces,native_incidence_only=True)
     return dict(out=out,core=core,faces=faces,offsets=real.offsets,adapter=adapter,context=context)
 

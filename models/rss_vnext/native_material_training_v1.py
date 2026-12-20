@@ -605,7 +605,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     if graph_first:
         if bound is None or frame_known is None or bool(frame_known.any()):
             raise ValueError("MATERIAL_FACTORIZED_GRAPH_BOUND_STRUCTURAL_REQUIRED")
-        core=read_native_factorized_core_v1(model,out,memory,adapter,fit_parents=parents)
+        core=read_native_factorized_core_v1(model,out,memory,adapter,latent=z,fit_parents=parents)
         graph_output=core["graph_output"]
         graph_joint_hidden=core["joint_hidden"]
         jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
@@ -2483,7 +2483,7 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
                           "big")%(2**63)
 
 
-def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_parents=None):
+def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=None,fit_parents=None):
     """The same source-free graph/bind/TRS readout for native fit and free replay.
 
     Fit parents only choose the already verified AE action address order for
@@ -2499,6 +2499,21 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
         raise ValueError("MATERIAL_FACTORIZED_NATIVE_CORE_POLICY")
     n=out.articulation_h.shape[1]
     graph=axis.read_factorized_native_graph_v1(memory,joint_count=n)
+    selected=getattr(axis,"v155_latent_parent",None) is not None
+    if selected:
+        from .material_canonical_frame_v1 import canonical_axis_bins_v1
+        from .material_record_exchange_v1 import CoupledMaterialRecordLatentsV1
+        if (type(latent) is not CoupledMaterialRecordLatentsV1
+                or latent.articulation.shape[:2]!=(1,n)
+                or getattr(axis,"v156_latent_mechanics",None) is None
+                or not bool(torch.isfinite(latent.articulation).all())):
+            raise ValueError("MATERIAL_NATIVE_ADDRESS_LATENT_REQUIRED")
+        raw_z=latent.articulation[0].float()
+        bins=canonical_axis_bins_v1(raw_z[:,:3],canonical_adapter,
+            coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
+        graph={**graph,"parent_logits":axis.v155_latent_parent(raw_z),
+            "coord_logits":raw_z.new_full((n,3,cfg.coord_bins),-16.).scatter_(-1,bins[...,None],0.)}
+
     if fit_parents is None:
         identity,pose=axis.read_factorized_native_mechanics_v1(graph)
         order=identity["order"];parents=identity["causal_parents"]
@@ -2517,11 +2532,21 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
         raise ValueError("MATERIAL_FACTORIZED_NATIVE_GRID_SUPPORT")
     soft=(logits.softmax(-1)*grid).sum(-1)
     xyz=canonical_adapter.to_anatomical(hard+(soft-soft.detach())).float()
+    if selected:xyz=raw_z[list(order),:3]
     hidden=graph["hidden"][list(order)]
     if pose is None:pose=axis.read_native_reference_trs_v1(hidden,parents)
     # The model's material bind decoder consumes the SAME action ordering.
     ordered=replace(out,articulation_h=out.articulation_h[:,list(order)])
     bind=model.tessa.material_domain.record_bind_relation.decode_native(ordered,xyz)
+    if selected:
+        from .material_bind_relation_v1 import NativeMaterialBindRelationV1
+        db,dp,do=axis.v156_latent_mechanics(raw_z[list(order)])
+        bind=NativeMaterialBindRelationV1(bind.xyz,bind.parameters+db)
+        pose=dict(translation=pose["translation"]+dp[:,:3],
+            rotation6d=pose["rotation6d"]+dp[:,3:9],
+            logscale=pose["logscale"]+dp[:,9:12],
+            output_origin_offset=pose["output_origin_offset"]+do)
+
     # Training uses the existing reference loss's FK/inverse bind owner;
     # avoid a second differentiable replay in the same objective.
     runtime={} if fit_parents is not None else dict(
@@ -2538,7 +2563,8 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
 def run_generated_material_mechanics_v1(model,out,faces,*,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None,
         native_graph_core_only=False,native_post_graph_roles=False,native_dual_chart=False,
-        native_dual_proposal=None,native_dual_checkpoint_sha256=None,native_dual_max_weights=None):
+        native_dual_proposal=None,native_dual_checkpoint_sha256=None,native_dual_max_weights=None,
+        native_latent=None):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
@@ -2570,7 +2596,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     if native_graph_core_only:
         if not getattr(model.cfg,"material_native_local_trs_readout",False) or not model.axis.config.factorized_native_graph:
             raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
-        core=read_native_factorized_core_v1(model,out,memory,canonical_adapter)
+        core=read_native_factorized_core_v1(model,out,memory,canonical_adapter,latent=native_latent)
         structure={}
         if model.axis.config.native_graph_structure_categories:
             from .native_graph_structure_v1 import native_graph_morphology_v1

@@ -100,8 +100,8 @@ def test_selected_v143_v152_readouts_reuse_live_owners_without_old_plan_alias():
     assert bind.surface.weight is surface_weight
     assert torch.equal(codec.open(z).count_logits, count_before)
     assert torch.equal(bind.surface(features), surface_before)
-    assert "base.count_head.residual.4.weight" in codec.state_dict()
-    assert "surface.residual.6.weight" in bind.state_dict()
+    assert "base.count_head.residual.3.weight" in codec.state_dict()
+    assert "surface.residual.5.weight" in bind.state_dict()
     loss = codec.open(z).count_logits.square().mean() + bind.surface(features).square().mean()
     loss.backward()
     assert codec.base.count_head.residual[-1].weight.grad is not None

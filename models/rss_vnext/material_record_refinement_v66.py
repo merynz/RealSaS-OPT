@@ -105,6 +105,7 @@ def activate_native_tessa_v66(model,*,component_balanced=False):
 # Source migration of the retained V143/V152 architecture, not its actor-fit
 # parameter values. A distinct revision prevents an old V134 pilot manifest
 # from admitting this changed parameter topology.
+ADDRESS_ANCHORED_REVISION = "NATIVE_TESSA_AXIS_V181_ADDRESS_ANCHORED_V1"
 RESIDUAL_READOUT_REVISION = "NATIVE_TESSA_V66_V143_SURFACE_V152_COUNT_V1"
 
 
@@ -178,9 +179,11 @@ def activate_native_residual_readouts_v1(model):
 
 
 def make_busted_native_capacity_model_v66(*,vision_encoder,native_graph_readout_policy="CAUSAL_JOINT_V1",
-        native_dual_skin=False,native_residual_readouts=False):
+        native_dual_skin=False,native_residual_readouts=False,native_addressed_codec=False):
     """Selected next native model entry; old V8 builder remains historical."""
-    if (type(native_residual_readouts) is not bool or
+    if (type(native_addressed_codec) is not bool or
+            (native_addressed_codec and not native_residual_readouts) or
+            type(native_residual_readouts) is not bool or
             (native_residual_readouts and (not native_dual_skin or
              native_graph_readout_policy != "FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1"))):
         raise ValueError("NATIVE_RESIDUAL_READOUT_SELECTION")
@@ -192,4 +195,8 @@ def make_busted_native_capacity_model_v66(*,vision_encoder,native_graph_readout_
     activate_native_tessa_v66(model,component_balanced=native_dual_skin)
     if native_residual_readouts:
         activate_native_residual_readouts_v1(model)
+    if native_addressed_codec:
+        from .experts.axis.native_latent_readout_v181 import activate_native_latent_readout_v181
+        activate_native_latent_readout_v181(model)
+        model.tessa.material_domain.record_codec.revision=ADDRESS_ANCHORED_REVISION
     return model

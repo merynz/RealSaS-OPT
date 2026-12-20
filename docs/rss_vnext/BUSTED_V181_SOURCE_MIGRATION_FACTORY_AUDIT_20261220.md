@@ -29,13 +29,13 @@ The full transport has to use the same existing native model and Compiler stage,
 
 ## Factory consumer matrix: preservation vs materialization
 
-V181 executed notebook's source phase rebuilt historical VAL F00 BLAS snapshots and native TRS records, one barycentric sample per original face, structural binding, AXIS role evidence, appearance, SLR carrier/role and (where available) instance, grid, parent-control and attachment candidate sidecars. It re-bound historical F16 invocation and projection, not new actors. Some sidecars conditioned the shared source encoder or the projected objective, even though final V181 replay did not score their outputs. Never infer a channel is unused merely because absent from final packet.
+V181 executed notebook's source phase rebuilt 15 historical VAL F00 BLAS snapshots and one retained TRAIN Asuka source and native TRS records, one barycentric sample per original face, structural binding, AXIS role evidence, appearance, SLR carrier/role and (where available) instance, grid, parent-control and attachment candidate sidecars. It re-bound historical F16 invocation and projection, not new actors. Some sidecars conditioned the shared source encoder or the projected objective, even though final V181 replay did not score their outputs. Never infer a channel is unused merely because absent from final packet.
 
 Three identities: immutable source truth; model-versioned materialization and train/eval targets; generated D/Z predictions. These are separate caches and authority namespaces. Below is a consumer audit and proposed delta, NOT modification of the F16 registry.
 
 | Channel | Source truth needed for native core | Consumer / action |
 |---|---|---|
-| F00 | immutable source/scene/dependencies, owner license policy, humanoid-only scope/family split | KEEP. Existing source registry; scope-aware key must prevent same scene multi-config aliasing. Historical VAL never silently TRAIN. |
+| F00 | immutable source/scene/dependencies, owner license policy, humanoid-only scope/family split | KEEP. Existing source registry; scope-aware key must prevent same scene multi-config aliasing. Historical VAL never silently TRAIN; retained Asuka is explicitly TRAIN. |
 | F01 | source forest, affine bind, frame/unit and fixed gauge across actual states | KEEP. native_source_scene_v8; V177–178 require coherent bind/reference/axis units. Preserve original world and model grid separately. |
 | F02 | original indexed faces, seam/corner addresses, native positions, exact incidence/winding/multiplicity | KEEP. V172 raw→flat reversible relation; do not pre-bake model-specific packet. Derive record address from selected policy. Physical incidence requires independent evidence. |
 | F03 | source surface sufficient to derive UDF/normal queries | ON DEMAND. No mandatory dense SDF or component UDF bank for V181; actual future geometry objective decides. |
@@ -74,7 +74,7 @@ Three identities: immutable source truth; model-versioned materialization and tr
 | legacy__hashibira_inosuke | 6644 / 54 | 149/37 | 1.428e-07 | 1.976e-07 | 6.459e-10 |
 | legacy__hitsugaya | 5773 / 56 | 149/37 | 1.240e-07 | 1.306e-07 | 5.575e-10 |
 
-All 16 decode; 727 FIT and 175 held authored commands. V181's four codec-held actors are not independent of V149/V164. Correctness is source-native LBS feasibility, not validity of every semantic/channel label. Source top-K reduction is tiny here, but cohort J spans 28–152 only. High auxiliary-rig cases such as Pieta (495 joints) and R12 large-graph actor budget cases need explicit capacity court. SK240 is a mechanical amplification stress case, not automatically bad source. SK290 historical V180 transient remains unresolved; V181's bank perturbation establishes identity anchoring only. To infer which *source supervision* was incomplete per actor, recover historical F16 channel/known-mask receipts and R12 independent evaluator evidence; final V181 metrics alone cannot make that distinction. Do not assign zero supervision to unknown masks.
+All 16 decode; 727 FIT and 175 held authored commands. V181's four codec-held actors are not independent of V149/V164. Correctness is source-native LBS feasibility, not validity of every semantic/channel label. Source top-K reduction is tiny here, but cohort J spans 28–152 only. High auxiliary-rig cases such as Pieta (495 joints) and R12 large-graph actor budget cases need explicit capacity court. SK240 is a mechanical amplification stress case, not automatically bad source. SK290 historical V180 transient remains unresolved; V181's bank perturbation establishes identity anchoring only. Final V181 metrics alone cannot make that distinction; recovered historical F16 channel/known-mask receipts are reconciled below. R12 independent broad-corpus evaluator evidence remains a separate requirement. Do not assign zero supervision to unknown masks.
 
 ## Reviewer research explicitly deferred
 
@@ -134,8 +134,7 @@ Concrete findings:
   Only SKH20261122-016, SK332 and SK363 recorded SLR-instance loss.
   Only SKH20261122-016 has a reviewed positive boundary in this receipt.
   Parent-control absence is specifically 48bf..., SKH20261122-016, SK240 and astronaut.
-  No attachment response term is recorded in these rows. Independently recover
-  source receipts before declaring any of those channels genuinely absent.
+  No attachment response term is recorded in these rows. The recovered historical receipts below distinguish withheld source targets, empty masks, and evidence that had no loss consumer.
 - The current 16 are **not** the new 10k corpus. Full native pose source, skin CSR,
   raw source graph and held commands remain truth; learned code, rank, typed D/Z,
   and generated ACTION chart are checkpoint-specific materialization only.
@@ -159,11 +158,126 @@ and stationary capture, computes actual coverage and capacity, does not approve
 or write any registry. Source and synthetic tests cover integrity, exact
 structure, nonidentity order, chart roundtrip, and no truncation.
 
-Remaining before production source closure: recover full V135–156 experiment
-receipts; review and migrate selected V159/V163 fit-only training objective,
+Remaining before production source closure: review and migrate selected V159/V163 fit-only training objective,
 optimizer/fit-only calibration and selection policy; reconcile V164 count
 training/owner-count sidehead (retain only proved consumed mechanisms);
 verify selected Torch state restoration and historical V181 packet parity on
 the real model; independently rebind F16 with actual changed ABI, validate
 larger-J/K data and complete full governed CI. No promotion based on this
 increment, no FLOW or IRIS implementation or learned reviewer.
+
+
+## Recovered original F16 source receipts: exact 16/16 join
+
+The original cohort index byte SHA-256 f53557437e51ed44be593c505cb29d92443d5889d27452a73c1a122a1f499614
+matches the executed notebook. The other actor (Asuka) uses its separately pinned
+TRAIN source profile. For each of the 16: recomputed canonical source profile SHA-256
+matches the historical cohort/plan; recomputed canonical projected delivery SHA-256
+and projected binding SHA-256 match the embedded pilot plan; ACTION_CHANNELS.npz
+byte SHA-256 matches its delivery. These are read-only historical candidate receipts,
+not new independent F16 qualification. No source files/arrays were written to this repo.
+
+| Actor | Split | Base-color rows | Typed diffuse only rows | Positive BODY role / J | Positive control frame | Projected attachment pairs | SLR instance |
+|---|---|---:|---:|---:|---:|---:|---|
+| 48bf215c0588fbe9a34b | VAL | 16962 | 0 | 19/37 | 0 | 2 | unknown |
+| SK151 | VAL | 54648 | 0 | 19/56 | 4 | 1 | unknown |
+| SK175 | VAL | 175440 | 0 | 19/90 | 4 | 1 | unknown |
+| SK186 | VAL | 68316 | 0 | 19/88 | 4 | 2 | unknown |
+| SK204 | VAL | 82572 | 0 | 19/152 | 4 | 2 | unknown |
+| SK240 | VAL | 21546 | 0 | 17/64 | 0 | 3 | unknown |
+| SK274 | VAL | 0 | 107502 | 18/65 | 4 | 1 | unknown |
+| SK290 | VAL | 51444 | 0 | 19/60 | 4 | 2 | unknown |
+| SK332 | VAL | 67308 | 0 | 19/76 | 2 | 3 | evidence |
+| SK363 | VAL | 0 | 106026 | 18/75 | 3 | 3 | evidence |
+| SK365 | VAL | 75033 | 0 | 19/130 | 4 | 1 | unknown |
+| SKH20261122-016 | TRAIN | 11232 | 0 | 19/34 | unknown | 0 (no lane) | evidence |
+| U1027 | VAL | 45000 | 0 | 19/64 | 4 | 2 | unknown |
+| legacy__astronaut | VAL | 11664 | 0 | 19/28 | 0 | 0 (no lane) | unknown |
+| legacy__hashibira_inosuke | VAL | 20049 | 0 | 19/54 | 4 | 2 | unknown |
+| legacy__hitsugaya | VAL | 16302 | 0 | 19/56 | 4 | 2 | unknown |
+
+**What the Factory actually delivered versus what the native objective consumed:**
+
+- All 16 bound candidates for record/incidence, native graph, affine bind, native
+  reference TRS, native skin and authored motion. This matches successful V181
+  replay of 902 commands, not independent generator generalization.
+- 300 positive projected BODY role rows out of 1,129 joint rows. This is a
+  deliberately sparse humanoid anatomical-role namespace, not 829 mislabeled
+  joints. Auxiliary semantics and PART boundaries need their own reviewed masks,
+  not an invented BODY label. V164 graph morphology coverage is separately counted.
+- 14/16 provided 717,516 base-color target rows; V164 recorded appearance loss on
+  those 14. SK274 and SK363 have **213,528 typed diffuse-only rows combined** and
+  WITHHELD_NO_BASE_COLOR, exactly explaining their missing base-color loss.
+  Do not coerce that evidence into base color or discard it. It may condition a
+  separate typed appearance task after the actual owner contract is defined.
+- 15/16 had verified control-frame candidate sidecars, but only 45 positive
+  projected control-frame rows across 12 actors. 48bf..., SK240, astronaut have
+  empty masks; Asuka had no candidate. This is a real coverage limitation,
+  not zero-valued ground truth, and explains the V164 loss pattern exactly.
+- 15/16 attachment-response evidences; 14 have 27 projected carrier-local pairs.
+  Astronaut has evidence but no projected attachment lane; Asuka lacks evidence.
+  No V164 attachment objective term and the projected binder explicitly withholds
+  transported world-space trials. The evidence was excessive **for this objective**,
+  but useful for a future control/attachment court, and must not be mislabeled.
+- SLR role evidence 16/16 but only 15/16 active SLR role losses (astronaut
+  has no observed loss term). SLR-instance evidence 3/16 exactly matches active
+  losses on Asuka/SK332/SK363. For astronaut distinguish approved candidate
+  evidence from a positive sample; its absence from objective is not proof
+  of a source defect. Inspect reviewed face/role masks before repair.
+- All 16 withheld semantic frame, legal DOF, negative control absence, open pin,
+  socket faces, pixel-footprint visibility and physical release. These are real
+  unknowns that V181 LBS does not qualify. Native source preparation therefore
+  must preserve them as unknown and produce supervised positives only where
+  independently established, not dense defaults.
+
+Concrete storage/work split: retain immutable source + reference/review evidence;
+compute record/face target addresses, action maps, support counts and selected
+fit-state measurements on demand; materialize codec D/Z per exact checkpoint.
+Do not obligatorily bake dense grids / all-view image rays / all-pose geometry
+banks solely for native V181. Preserve source cameras, images, appearance and
+layer labels for IRIS/FLOW materialization later; no image-stage implementation
+or learned reviewer here.
+
+## Recovered V135–V156 historical delta ledger
+
+Original Drive result receipts recovered read-only. The V135→V148 chain matches
+its successive baseline hash links, including the successful V141R and second
+V144 run. V149→V156 result hashes also match the executed V181 notebook's pinned
+lineage. V149 is a **fresh shared model**, not the two-actor weights imported
+from V135–148. Earlier failed/actor-specific branches are evidence, not checkpoint
+or source promotion. The table records digest prefixes for traceability.
+
+| History | Result SHA-256 prefix | Observed outcome | Source decision |
+|---|---|---|---|
+| V135 20261217T092458264720Z | 782c689ffadff73f | PASS_V135_RUN_BUDGET_ONLY | Run-budget only, two separate actors |
+| V136 20261217T102454456632Z | 3844d7932acc0842 | PASS_V136_RUN_BUDGET_ONLY | AdamW vs capped V77; no convergence/admission |
+| V137 20261217T105437534097Z | d1bedd536524483b | PASS_V137_RUN_BUDGET_ONLY | Joint continuation vs geometry-first; experiment schedule only |
+| V138 20261217T120501218059Z | da26d0cec092f7f8 | PASS_V138_RUN_BUDGET_ONLY | Coupled geometry closure; do not import actor weights |
+| V139 20261217T122601864545Z | 85dae5678e589477 | PASS_V139_RUN_BUDGET_ONLY | Coupled geometry polish; do not import actor weights |
+| V140 20261217T130255174916Z | 0cbb77b218544300 | PASS_V140_RUN_BUDGET_ONLY | Pointer closure; no universal free topology proof |
+| V141R 20261217T150958083724Z | 4706e02f3b93758b | PASS_V141R_RETENTION_RECOVERY_ONLY | Retention recovery only; retain existing graph-first owner |
+| V141 20261217T145834399949Z | 8d8d7b0be7f2058f | HOLD_V141_ARM | Original arm held; do not migrate failing arm |
+| V142 20261217T152849401898Z | e3b9920ef03cda8e | PASS_V142_RUN_BUDGET_ONLY | Continuous mechanics readout; existing native TRS/bind owners, no actor weights |
+| V143 20261217T154423692669Z | 8771152f34e8ba8d | PASS_V143_RUN_BUDGET_ONLY | Retain shared residual bind-surface architecture |
+| V144 20261217T160209130735Z | 318525285cc75bf3 | HOLD_V144_ARM | Retain existing dual MIRA owner; first run HOLD, retry run-budget only |
+| V144 20261217T161551540923Z | 544c2950ab43b585 | PASS_V144_RUN_BUDGET_ONLY | Retain existing dual MIRA owner; first run HOLD, retry run-budget only |
+| V145 20261217T164234238283Z | 2e5e579a8e760dba | HOLD_V145_FREE_REPLAY_DRIFT/HOLD_V145_STRICT_ADDRESS_JOIN | Free native strict join/replay HOLD; maintain separation |
+| V146 20261217T165813209324Z | 8a9ebc1becbf789f | HOLD_V146_TOPOLOGY_OR_GAUGE_REPLAY/PASS_V146_FREE_RESEARCH_REPLAY | Gauge diagnostic, one actor pass only; no source extent injection |
+| V147 20261217T171741585932Z | 874fcc71920ea18f | HOLD_V147_ACTOR_TOPOLOGY/PASS_V147_ACTOR_RESEARCH_POLICY | No common connectivity policy; do not promote greedy repair |
+| V148 20261217T173238756615Z | 8fc07c772ff39cab | HOLD_V148_EXECUTION/PASS_V148_ACTOR_RESEARCH_POLICY | No common oriented pair policy; do not promote pair repair |
+| V149 20261217T180328619300Z | fdec6ef52d3dc235 | PASS_V149_RUN_BUDGET_ONLY | Fresh 16-actor shared base, run-budget only; no independent held family |
+| V150 20261217T200029833207Z | 97603dd4128f2a64 | PASS_V150_FIT_IMPROVEMENT_ONLY | Shared geometry FIT overlay; weight-only, no new owner |
+| V151 20261217T210528987426Z | 3c91e4486dc3f9c4 | PASS_V151_FIT_READOUT_IMPROVEMENT_ONLY | Frozen count-only FIT overlay; weight-only |
+| V152 20261217T212939578461Z | f5941cf1e4461f15 | PASS_V152_FIT_IMPROVEMENT_ONLY | Retain residual count-head architecture, existing MIRA owner |
+| V153 20261217T215037756291Z | 40f4efe5f2646921 | PASS_V153_FIT_IMPROVEMENT_ONLY | Parent-only overlay in existing graph owner, weight-only |
+| V154 20261217T221136440060Z | 5cabaae9091ccbeb | HOLD_V154_RETAIN_V153 | HOLD retain V153; no new owner |
+| V155 20261217T222830171108Z | 9c96a45eb3b14341 | PASS_V155_FIT_IMPROVEMENT_ONLY | Retain shared latent-address parent relation |
+| V156 20261217T225605131020Z | 1275b45b3e5a993b | PASS_V156_FIT_IMPROVEMENT_ONLY | Parent closure selected, mechanics residual rejected at this version; later retained by V159/V163 |
+
+The V164 record and owner count heads are existing live heads; the selected
+overlay was parameter-only, not an additional owner. V172 bypasses their
+prediction in explicit typed D, not in the legacy generated-count path.
+V149/V150/V151/V153/V164 parameter overlays are not to be baked into public
+source or reassigned to new actors. Selected fitted V159/V163 objective,
+normalization/optimizer lifecycle and the actual checkpoint parity court
+remain explicitly open.

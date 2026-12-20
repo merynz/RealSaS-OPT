@@ -9,7 +9,7 @@ from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
 from models.rss_vnext.material_record_address_v1 import native_material_record_targets_v1
 from models.rss_vnext.material_record_structure_packet_v181 import encode_native_structure_v181
 
-def native_addressed_source_inventory_v181(config,bound):
+def native_addressed_source_inventory_v181(config,bound,*,source_profile=None):
     """Read already verified projected data; leave optional unknowns unknown."""
     t=bound["targets"];w=bound["skin"]
     ch=bound["channels"];v=bound["source_verified"]
@@ -38,17 +38,28 @@ def native_addressed_source_inventory_v181(config,bound):
         raise ValueError("FACTORY_V181_ROLE_MASK_DOMAIN")
     ctrl=ch["parent_control_arrays"]
     control=None if not ctrl else int(np.asarray(ctrl["control_candidate_mask"]).sum())
+    att=ch["attachment_address_candidate"]
     # Presence means verified sidecar exists; not a proof of positive semantic
     # supervision at every address nor of independent executable behavior.
     channels=dict(body_role_known=int(role.sum()),body_role_unknown=int(j-role.sum()),
-        parent_control_known=control,attachment_candidate_present=bool(ch["attachment_address_candidate"]),
+        parent_control_known=control,attachment_candidate_present=bool(att),
+        attachment_candidate_pairs=None if not att else len(att["held_carrier_action"]),
         appearance_binding_present=v.get("appearance_evidence") is not None,
         slr_role_binding_present=v.get("slr_binding") is not None,
         slr_instance_binding_present=v.get("instance_binding") is not None,
         attachment_world_trial_targets_transported=ch["source_world_trial_targets_transported"])
+    # A verified sidecar with no positive mask does not supervise a loss;
+    # typed diffuse is not base color. Public callers rehash the source profile.
+    states=None
+    if source_profile is not None:
+        states={k:{a:v[a] for a in ("state","count") if a in v}
+                for k,v in source_profile["channels"].items()}
     report=dict(schema="BUSTED.FactoryNativeAddressedSupervisionInventory.v1",
         projected_binding_sha256=bound["binding_sha256"],vertices=n,joints=j,
         records=len(rec.counts),faces=len(rec.face_addresses),structure=structure,channels=channels,
+        source_profile_channels=states,
+        source_profile_sha256=None if source_profile is None else digest_json(source_profile),
+        source_split=None if source_profile is None else source_profile["source_purpose"]["split"],
         source_max_active_support=int(k.max()),source_rows_gt_k4=int((k>4).sum()),
         source_top4_omitted_mass_mean=float(omitted.mean()),source_top4_omitted_mass_max=float(omitted.max()),
         candidate_capacity_holds=hold,
@@ -65,7 +76,7 @@ def audit_factory_native_addressed_supervision_v181(*,config,source_invocation,
         expected_projection_review_byte_sha256=expected_projection_review_byte_sha256)
     if bound["binding_sha256"]!=expected_projected_binding_sha256:
         raise ValueError("FACTORY_V181_PROJECTED_BINDING_DRIFT")
-    return native_addressed_source_inventory_v181(config,bound)
+    return native_addressed_source_inventory_v181(config,bound,source_profile=source_invocation["profile"])
 
 def materialize_factory_native_addressed_candidate_v181(model,codec,*,source_invocation,
         projection_review_bytes,expected_projection_review_byte_sha256,
@@ -83,7 +94,7 @@ def materialize_factory_native_addressed_candidate_v181(model,codec,*,source_inv
         expected_projection_review_byte_sha256=expected_projection_review_byte_sha256)
     if bound["binding_sha256"]!=expected_projected_binding_sha256:
         raise ValueError("FACTORY_V181_PROJECTED_BINDING_DRIFT")
-    inventory=native_addressed_source_inventory_v181(model.cfg,bound)
+    inventory=native_addressed_source_inventory_v181(model.cfg,bound,source_profile=source_invocation["profile"])
     if inventory["candidate_capacity_holds"]:
         raise ValueError("FACTORY_V181_CAPABILITY_HOLD:"+",".join(inventory["candidate_capacity_holds"]))
     result=native_material_projected_trs_diagnostic_objective_v1(model,

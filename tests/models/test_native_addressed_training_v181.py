@@ -111,3 +111,12 @@ def test_mira_stratification_uniform_coverage():
     rows=fit.sample(target);assert rows.shape==(1024,) and int((rows==0).sum())>=256
     fit.sample(target)
     assert bool(fit.covered.all())
+
+
+def test_v163_shared_origin_ridge_is_shared_and_reduces_fit_error():
+    from models.rss_vnext.native_addressed_training_v181 import fit_shared_origin_ridge_v163
+    X=torch.tensor([[1.,0.,1.],[0.,1.,1.],[1.,1.,1.]],dtype=torch.float64)
+    Y=torch.tensor([[1.,2.,3.],[2.,3.,4.],[3.,5.,7.]],dtype=torch.float64)
+    B=fit_shared_origin_ridge_v163(X,Y)
+    assert B.shape==(X.shape[1],3)
+    assert float((X@B-Y).square().mean())<float(Y.square().mean())*.01

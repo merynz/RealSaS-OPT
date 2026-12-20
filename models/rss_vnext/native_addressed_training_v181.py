@@ -165,9 +165,9 @@ def _owner_groups(model,stage):
     from .material_record_refinement_v66 import ADDRESS_ANCHORED_REVISION
     require180(d.record_codec.revision==ADDRESS_ANCHORED_REVISION,"TRAINING_REVISION")
     if stage=="V159_ACTION":
-        return [(axis.v156_latent_mechanics,.0008),(d.record_bind_relation.surface,.0005)]
+        return [(axis.v156_latent_mechanics,.00015),(d.record_bind_relation.surface,.0001)]
     if stage=="V163_CONSTRAINED":
-        return [(axis.v156_latent_mechanics,.0008)]
+        return [(axis.v156_latent_mechanics,.0001)]
     if stage=="V164_CARDINALITY":
         return [(d.record_codec.base.count_head,.0005),(d.record_pointer.length,.0005)]
     raise ValueError("V181_TRAINING_STAGE")
@@ -379,10 +379,16 @@ def _fit_bank_metrics(model,b,stage):
     bind,pose=apply_native_mechanics_residual_v181(head,z,bind,pose)
     skin=b["skin"].to(dev);parents=b["parents"]
     t={k:v.to(dev) for k,v in b["target_pose"].items()}
-    rr=_lbs(bind.xyz,skin,_mats(parents,bind,pose),pose["output_origin_offset"])[0]-t["reference_xyz"]
+    rm=_mats(parents,bind,pose)
+    rr=_lbs(bind.xyz,skin,rm,pose["output_origin_offset"])[0]-t["reference_xyz"]
     ref=float(rr.double().square().sum(-1).mean().sqrt())
+    target_bind=NativeMaterialBindRelationV1(b["target_bind_xyz"].to(dev),b["target_bind"].to(dev))
+    sm=_mats(parents,target_bind,t)
+    singular=torch.linalg.svdvals(rm[:,:3,:3].double())
+    condition=float((singular[:,0]/singular[:,-1].clamp_min(1e-30)).max())
+    spectrum=float(relative_log_spectrum_v181(rm,sm));source_skin=b["target_skin"].to(dev)
     assert not set(b["fit_ids"])&set(b["held_ids"])
-    errs=[]
+    errs=[];source_errs=[]
     for start in range(0,len(b["fit_ids"]),8):
         rows=tuple(range(start,min(start+8,len(b["fit_ids"]))));_require_fit_rows(b,rows)
         cmd={k:v[list(rows)].to(dev) for k,v in b["fit_motion"].items()}
@@ -390,8 +396,11 @@ def _fit_bank_metrics(model,b,stage):
             **native_reference_relative_trs_v1(_trs(pose),_trs(t),cmd),inverse_bind=bind.inverse_bind())
         r=_lbs(bind.xyz,skin,m,pose["output_origin_offset"])-b["fit_xyz"][list(rows)].to(dev)
         errs.extend(r.double().square().sum(-1).mean(-1).sqrt().tolist())
+        rs=_lbs(bind.xyz,source_skin,m,pose["output_origin_offset"])-b["fit_xyz"][list(rows)].to(dev)
+        source_errs.extend(rs.double().square().sum(-1).mean(-1).sqrt().tolist())
     br=float((bind.xyz-b["target_bind_xyz"].to(dev)).double().square().sum(-1).mean().sqrt())
-    return dict(reference_rmse=ref,motion_rmse=sum(errs)/len(errs),worst_motion_rmse=max(errs),bind_rmse=br)
+    return dict(reference_rmse=ref,motion_rmse=sum(errs)/len(errs),worst_motion_rmse=max(errs),bind_rmse=br,
+        source_weight_replay_rmse=sum(source_errs)/len(source_errs),matrix_condition=condition,relative_log_spectrum=spectrum)
 
 def fit_native_owner_candidate_v181(model,captures,*,stage,fit_ids,held_ids=(),device="cpu",
         steps=None,fit_anchors=None):
@@ -437,12 +446,31 @@ def fit_native_owner_candidate_v181(model,captures,*,stage,fit_ids,held_ids=(),d
             gaps=[];score=0.
             for a,r in m.items():
                 b=baseline[a]
+                limits=b if stage=="V159_ACTION" else vars(anchors[a])
                 for k,f in (("reference_rmse",1.10),("motion_rmse",1.05),("worst_motion_rmse",1.10)):
-                    gaps.append(max(0.,r[k]/max(f*b[k]+.002,1e-5)-1.))
-                score+=sum(w*r[k]/max(b[k],1e-5) for k,w in
-                    (("reference_rmse",.3),("motion_rmse",.5),("worst_motion_rmse",.2)))
+                    gaps.append(max(0.,r[k]/max(f*limits[k]+.002,1e-5)-1.))
+                weights=(("reference_rmse",.3),("motion_rmse",.5),("worst_motion_rmse",.2)) if stage=="V159_ACTION" else (
+                    ("reference_rmse",.45),("motion_rmse",.30),("source_weight_replay_rmse",.15),("worst_motion_rmse",.10))
+                score+=sum(w*r[k]/max(limits.get(k,b[k]),1e-5) for k,w in weights)
+            if stage=="V163_CONSTRAINED":
+                for k in ("matrix_condition","relative_log_spectrum"):
+                    gaps.append(max(0.,sum(r[k] for r in m.values())/max(1.15*sum(r[k] for r in baseline.values()),1e-5)-1.))
             return (sum(g>0 for g in gaps),max(gaps),score/len(m))
+        origin_receipt=None
         best_rank=[rank(baseline,k) for k in ("record","owner")] if count else [rank(baseline)]
+        if stage=="V163_CONSTRAINED":
+            # The selected historical alpha was zero: do not apply a new
+            # terminal chart delta here. Origin proposal uses only FIT replay.
+            h=model.axis.v156_latent_mechanics.origin
+            before=snap(h)
+            beta,origin_receipt=_origin_recenter_candidate(model,banks,anchors)
+            with torch.no_grad():
+                h.weight.add_(beta[:-1].T.to(h.weight));h.bias.add_(beta[-1].to(h.bias))
+            proposal={a:_fit_bank_metrics(model,b,stage) for a,b in banks.items()}
+            ok=rank(proposal)<best_rank[0] and sum(r["reference_rmse"] for r in proposal.values())<=1.03*sum(r["reference_rmse"] for r in baseline.values())
+            origin_receipt["selected"]=bool(ok)
+            if ok:best=[snap(g) for g,_ in groups];best_rank[0]=rank(proposal)
+            else:h.load_state_dict(before,strict=True)
         for i in range(budget):
             samples={}
             for a,b in banks.items():
@@ -483,7 +511,7 @@ def fit_native_owner_candidate_v181(model,captures,*,stage,fit_ids,held_ids=(),d
         source_capture_sha256={a:captures[a]["receipt"]["receipt_sha256"] for a in fit},
         fit_ids=list(fit),held_ids=list(held_ids),parameter_names=list(names),steps=budget,
         minimum_coverage_steps=coverage,selected_steps=selected,history=logs,baseline=baseline,
-        selected_fit_metrics=final,teacher_admission=False,training_admission=False,
+        selected_fit_metrics=final,origin_proposal=origin_receipt,teacher_admission=False,training_admission=False,
         independent_held_and_free_replay_court_required=True,optimizer_resume_supported=False)
     return {**receipt,"receipt_sha256":digest_json(receipt)}
 
@@ -693,3 +721,66 @@ def fit_latent_parent_candidate_v181(model,captures,*,fit_ids,held_ids=(),device
         fit_ids=list(fit_ids),held_ids=list(held_ids),steps=steps,selected_step=best_step,fit_history=history,
         teacher_admission=False,training_admission=False,independent_free_graph_court_required=True)
     return {**r,"receipt_sha256":digest_json(r)}
+
+
+def fit_shared_origin_ridge_v163(X,Y):
+    """One shared terminal origin correction, dual FP64 ridge (.01)."""
+    require180(X.ndim==2 and Y.shape==(len(X),3) and len(X)>0 and _finite(X) and _finite(Y),
+        "ORIGIN_RIDGE_DOMAIN")
+    X=X.double();Y=Y.double()
+    rms=X.square().mean(0).sqrt().clamp_min(1e-3);Z=X/rms
+    K=Z@Z.T/len(Z);lam=(K.diagonal().mean()*.01).clamp_min(1e-12)
+    coef=torch.linalg.solve(K+lam*torch.eye(len(K),device=K.device,dtype=K.dtype),Y)
+    beta=(Z.T@coef/len(Z))/rms[:,None]
+    require180(_finite(beta),"ORIGIN_RIDGE_NONFINITE")
+    return beta
+
+@torch.no_grad()
+def _origin_recenter_candidate(model,banks,anchors):
+    """Selected V163 FIT_RECENTER_SHARED proposal, never one bias per actor.
+
+    Compute exact translation sufficient statistics from existing learned
+    bind/AXIS/MIRA replay, then solve the *shared* terminal origin layer.
+    The caller compares with unchanged FIT state and may reject the proposal.
+    """
+    head=model.axis.v156_latent_mechanics;surf=model.tessa.material_domain.record_bind_relation.surface
+    dev=next(head.parameters()).device
+    X=[];Y=[];holder={}
+    hook=head.origin.register_forward_pre_hook(lambda m,args:holder.update(h=args[0].detach()))
+    try:
+        for a,b in banks.items():
+            x=b["decoded_xyz"].to(dev);z=b["z"].to(dev);p=b["base_bind"].to(dev)
+            pose={k:v.to(dev) for k,v in b["base_pose"].items()}
+            surface=x+surf(b["surface_h"].to(next(surf.parameters()).device)).float().to(dev)
+            bind,pose=apply_native_mechanics_residual_v181(head,z,NativeMaterialBindRelationV1(surface,p),pose)
+            h=holder["h"].reshape(-1).double()
+            require180(h.numel()==head.origin.in_features,"ORIGIN_FEATURE_OWNER")
+            X.append(torch.cat((h,h.new_ones(1))))
+            w=b["skin"].to(dev);t={k:v.to(dev) for k,v in b["target_pose"].items()};parents=b["parents"]
+            origin=pose["output_origin_offset"]
+            ref=(_lbs(bind.xyz,w,_mats(parents,bind,pose),origin)[0]-t["reference_xyz"]).double().mean(0)
+            means=[]
+            for start in range(0,len(b["fit_ids"]),8):
+                rows=tuple(range(start,min(start+8,len(b["fit_ids"]))));_require_fit_rows(b,rows)
+                cmd={k:v[list(rows)].to(dev) for k,v in b["fit_motion"].items()}
+                m=native_local_trs_skin_matrices_v1(parents,
+                    **native_reference_relative_trs_v1(_trs(pose),_trs(t),cmd),inverse_bind=bind.inverse_bind())
+                means.append((_lbs(bind.xyz,w,m,origin)-b["fit_xyz"][list(rows)].to(dev)).double().mean(1))
+            mean=torch.cat(means).mean(0)
+            ex=(t["reference_xyz"].amax(0)-t["reference_xyz"].amin(0)).square().sum().clamp_min(1e-5)
+            rn=max(anchors[a].reference_rmse**2,1e-5,float(.0004*ex))
+            mn=max(anchors[a].motion_rmse**2,1e-5,float(.0004*ex))
+            cr=.6/rn;ct=.4/mn
+            Y.append(-(cr*ref+ct*mean)/(cr+ct))
+    finally:hook.remove()
+    X=torch.stack(X);Y=torch.stack(Y);beta=fit_shared_origin_ridge_v163(X,Y)
+    pred=X@beta
+    # Actor exclusion here is a diagnostic of this small linear solve only.
+    loo=[]
+    if len(X)>1:
+        for i in range(len(X)):
+            mask=torch.arange(len(X),device=dev)!=i
+            loo.append(float((X[i]@fit_shared_origin_ridge_v163(X[mask],Y[mask])-Y[i]).norm()))
+    return beta,dict(actor_rows=len(X),shared_head_fit_rmse=float((pred-Y).square().sum(-1).mean().sqrt()),
+        leave_one_actor_out_mean_error=None if not loo else sum(loo)/len(loo),
+        independent_actor_admission=False)

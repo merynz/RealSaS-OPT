@@ -46,3 +46,25 @@ This is **a distinct, mandatory experimental branch**, not just an input-feature
 - Explicit replacement ledger: for every upstream capability we discard or override (occupancy prior, shape SLAT, spatial addressing, shape decoder, conditioning, pretrained generative blocks, appearance if relevant), name our replacement, its supervision and training cost, its causal benefit, and its measured regression. Distinguish shape/appearance PBR from mechanical material properties. Test neither TRELLIS nor H as inherently indispensable; retain complementary evidence only if demonstrated.
 
 Use one actor for optimization sanity, then 2–4 controlled actors and independently held actors as the later comparison. Evaluate fixed decoder-native endpoints (mesh/topology, graph/address identity, skin and held-motion mechanics), static shape retention, auxiliary coverage, image-conditioned uncertainty, trainable/total parameters, actual memory and wall time; match compute budgets where possible and report deviations. Cache only immutable frozen features, preserve original feature coordinate/frame contracts, and measure the difference from online/live training. If a pretrained weight family is inaccessible or incompatible, record the hold and use a rigorously labeled nearest viable transfer control rather than claiming T2 success. No full-scale retraining or Factory admission is implied by this branch.
+
+## V182-B measured screen, 2026-12-20
+
+Exact frozen receiver, 4 deterministic stratified actors (28–152 joints; 3,123–46,611 vertices), 9 arms each, one seeded direction at relative channel sigma 0.001. 36/36 arms measured, all 20 base perturbations retained indexed graph/order, 36 final decodes; decoder pins unchanged. No optimizer, image generation, independently held motion or new admission. This is local sensitivity, not a learned-error envelope. Input RMS differs by channel (actor-local scaling); comparisons below are absolute per-arm output deltas from clean reconstructed baseline, not normalized derivatives. Skin TV is per-vertex distribution total variation, averaged over vertices.
+
+| Arm | Median reference displacement RMSE (% baseline extent) | Worst actor same metric (%) | Worst actor mean final skin TV (%) | Worst actor mean base skin TV (%) |
+|---|---:|---:|---:|---:|
+| surface | 0.04705 | 0.06291 | 0.00898 | 0.06363 |
+| pivot | 0.03563 | 0.05977 | 0.58656 | 3.36258 |
+| articulation | 0.06663 | 0.19492 | 0.00096 | 0.01003 |
+| vertex_code | 0.00324 | 0.00465 | 0.00547 | 0.05505 |
+| joint_code | 0.00344 | 0.00514 | 0.00705 | 0.07716 |
+| axis_code | 0.11827 | 0.16254 | 0.00000 | unchanged base |
+| geometry_code | 0.00851 | 0.01776 | 0.00000 | unchanged base |
+| mira_weight | 0.00023 | 0.00035 | 0.00720 | unchanged base |
+| origin_code | 0.00750 | 0.01230 | 0.00000 | unchanged base |
+
+Pivot is the largest observed skin sensitivity despite small absolute input perturbation; residual reconstruction reduces, but does not eliminate, its effect. Articulation latent and AXIS residual have largest observed reference-shape sensitivity; surface impacts bind geometry. These measurements motivate structured channel-wise losses/tolerances, not chosen weights. No evidence yet for robustness to larger, correlated, swapped-address or generated errors. Do not infer that raw skin support or discrete address generation is robust; it was held fixed.
+
+## V182-C prepared — geometry-only Matryoshka oracle
+
+Same frozen V181 reconstructed reference surfaces and four B strata, verified native packet inputs; optional all 16 and bind-coordinate comparison. A/B: coarse/fine point-moment geometry. I: centered isotropic context. C: child anchor with overlapping directional neighborhoods in signed X/Y/Z, depths 1 and 2. Count/occupancy/centroid/covariance from positions only; no topology, role, weights or native row features in construction. Geometry projections at equal width 12 with three fixed seeds supplement full widths; query work is reported rather than asserting equal compute. Raw XYZ and child address controls. Sampled within-coarse-cell pair discrimination, matched cell and distance-bin strata, local connectivity/global component/native record/dominant skin proxies separated. Report exact/same-child collisions, AUC and coverage. A different record or dominant joint is not proved physical-instance truth; same-child geometry descriptors cannot distinguish two rows. Vertex density and reconstructed topology can bias measurements. Report native record-cell rebin agreement; this is an oracle feature screen on reconstructed geometry, not a direct comparison of actual image TRELLIS.2 SLAT, not mechanical prediction or architecture admission. Synthetic controls passed locally (permutation invariance, same-child collision, empty-pair). Actual private decoder and data run is pending. Next evaluate real TRELLIS.2 sparse features and teacher/generated coordinate joins; separately compare label-free conditional learning methods and native output mechanics.

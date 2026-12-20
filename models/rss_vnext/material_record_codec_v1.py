@@ -35,8 +35,9 @@ class OpenMaterialRecordsV1:
     record_features: Tensor  # [P,H]
 
     def realize(self, counts: Tensor | None = None) -> RealizedMaterialRecordsV1:
-        # Counts supplied only for teacher-forced reconstruction; deployment
-        # opens the learned count. No native coordinates or faces are read.
+        # Counts are either teacher-forced in native encoding or explicit typed D
+        # in the V181 bounded packet consumer. The existing free learned-count
+        # path still uses argmax. No native coordinates or faces are read.
         p, b = self.count_logits.shape
         if counts is None:
             counts = self.count_logits.argmax(-1) + 1

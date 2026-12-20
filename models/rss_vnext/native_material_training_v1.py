@@ -550,6 +550,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         verified["frame_supervision"])
     del verified
     cfg=model.axis.config
+    geometry_fit_inputs=None
     if projected is None:
         encoded=codec.encode_native_trs_record_candidate_v1(record=record,payload=payload,
             role_ids=roles,frames=frames,dof=dof,frame_known_mask=frame_known,
@@ -570,9 +571,14 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
         w.replay_geometry_v1()
         ctx=codec.record_bind_relation.encode_native_context(xyz,joints,w.vertices,
             targets["bind_parameters"].to(w.vertices),reference_pose=pose)
-        z,topology=codec._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
+        from .material_record_refinement_v66 import ADDRESS_ANCHORED_REVISION
+        capture_geometry=stationary_capture and getattr(codec.record_codec,"revision",None)==ADDRESS_ANCHORED_REVISION
+        encoded=codec._encode_record_payload_v1(witness=w,xyz=xyz,bind_context=ctx,
             skin=gt,joint_xyz=joints,parents=torch.tensor(parents,device=xyz.device),
-            role_ids=roles,frames=frames,dof=dof,appearance=appearance,geometry_candidate=True)
+            role_ids=roles,frames=frames,dof=dof,appearance=appearance,geometry_candidate=True,
+            capture_prepared=capture_geometry)
+        if capture_geometry:z,topology,geometry_fit_inputs=encoded
+        else:z,topology=encoded
     if bound is not None:
         from tools.truth_foundry.native_trs_structural_binding_candidate_v1 import native_record_target_fields_v1
         if native_record_target_fields_v1(topology)!=bound["identity"]["channels"]["tessa_record"]["target"]:
@@ -605,7 +611,7 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
     if graph_first:
         if bound is None or frame_known is None or bool(frame_known.any()):
             raise ValueError("MATERIAL_FACTORIZED_GRAPH_BOUND_STRUCTURAL_REQUIRED")
-        core=read_native_factorized_core_v1(model,out,memory,adapter,fit_parents=parents)
+        core=read_native_factorized_core_v1(model,out,memory,adapter,latent=z,fit_parents=parents)
         graph_output=core["graph_output"]
         graph_joint_hidden=core["joint_hidden"]
         jp=torch.where(sequence.kind_ids[0]==int(RigTokenKindV6.JOINT))[0]
@@ -780,6 +786,9 @@ def _execute_verified_native_trs_diagnostic_v1(model,*,record,payload,sequence,a
            if "vertex_latent" in fsq else {}),
         **({"native_dual_snapshot_inputs":dual_snapshot} if dual_snapshot else {}),
         native_record_targets=topology,
+        **({"native_geometry_fit_inputs":geometry_fit_inputs} if geometry_fit_inputs is not None else {}),
+        **({"native_residual_fit_base":core["native_residual_base"]}
+           if stationary_capture and graph_first and "native_residual_base" in core else {}),
         **({"axis_readout_inputs_v77":axis_v77_inputs} if axis_v77_inputs is not None else {}),
         **({"axis_role_inputs_v81":axis_role_inputs_v81} if post_graph_role_v81 else {}),
         **(dict(native_graph_coord_logits=graph_output["coord_logits"],
@@ -2483,7 +2492,7 @@ def material_dispatch_seed_v1(source_binding_sha256,generation_checkpoint_sha256
                           "big")%(2**63)
 
 
-def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_parents=None):
+def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,latent=None,fit_parents=None):
     """The same source-free graph/bind/TRS readout for native fit and free replay.
 
     Fit parents only choose the already verified AE action address order for
@@ -2499,6 +2508,21 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
         raise ValueError("MATERIAL_FACTORIZED_NATIVE_CORE_POLICY")
     n=out.articulation_h.shape[1]
     graph=axis.read_factorized_native_graph_v1(memory,joint_count=n)
+    selected=getattr(axis,"v155_latent_parent",None) is not None
+    if selected:
+        from .material_canonical_frame_v1 import canonical_axis_bins_v1
+        from .material_record_exchange_v1 import CoupledMaterialRecordLatentsV1
+        if (type(latent) is not CoupledMaterialRecordLatentsV1
+                or latent.articulation.shape[:2]!=(1,n)
+                or getattr(axis,"v156_latent_mechanics",None) is None
+                or not bool(torch.isfinite(latent.articulation).all())):
+            raise ValueError("MATERIAL_NATIVE_ADDRESS_LATENT_REQUIRED")
+        raw_z=latent.articulation[0].float()
+        bins=canonical_axis_bins_v1(raw_z[:,:3],canonical_adapter,
+            coord_min=cfg.coord_min,coord_max=cfg.coord_max,coord_bins=cfg.coord_bins)
+        graph={**graph,"parent_logits":axis.v155_latent_parent(raw_z),
+            "coord_logits":raw_z.new_full((n,3,cfg.coord_bins),-16.).scatter_(-1,bins[...,None],0.)}
+
     if fit_parents is None:
         identity,pose=axis.read_factorized_native_mechanics_v1(graph)
         order=identity["order"];parents=identity["causal_parents"]
@@ -2517,11 +2541,20 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
         raise ValueError("MATERIAL_FACTORIZED_NATIVE_GRID_SUPPORT")
     soft=(logits.softmax(-1)*grid).sum(-1)
     xyz=canonical_adapter.to_anatomical(hard+(soft-soft.detach())).float()
+    if selected:xyz=raw_z[list(order),:3]
     hidden=graph["hidden"][list(order)]
     if pose is None:pose=axis.read_native_reference_trs_v1(hidden,parents)
     # The model's material bind decoder consumes the SAME action ordering.
     ordered=replace(out,articulation_h=out.articulation_h[:,list(order)])
     bind=model.tessa.material_domain.record_bind_relation.decode_native(ordered,xyz)
+    residual_base={}
+    if selected:
+        from .experts.axis.native_latent_readout_v181 import apply_native_mechanics_residual_v181
+        if fit_parents is not None:
+            residual_base=dict(native_residual_base=dict(bind_parameters=bind.parameters,pose=pose))
+        bind,pose=apply_native_mechanics_residual_v181(axis.v156_latent_mechanics,
+            raw_z[list(order)],bind,pose)
+
     # Training uses the existing reference loss's FK/inverse bind owner;
     # avoid a second differentiable replay in the same objective.
     runtime={} if fit_parents is not None else dict(
@@ -2529,7 +2562,7 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
         inverse_bind=bind.inverse_bind())
     return dict(graph_output=graph,graph_identity=identity,material_order=order,
         parents=parents,joint_xyz=xyz,joint_hidden=hidden,ordered=ordered,pose=pose,
-        bind_relation=bind,**runtime,
+        bind_relation=bind,**runtime,**residual_base,
         parent_control_frame_6d=axis.read_native_parent_control_v1(hidden,parents),
         source_graph_input=False,fit_parent_addresses=fit_parents is not None,
         skin_generated=False,executable_authority=False)
@@ -2538,7 +2571,8 @@ def read_native_factorized_core_v1(model,out,memory,canonical_adapter,*,fit_pare
 def run_generated_material_mechanics_v1(model,out,faces,*,
         executable_constraint_operators=RIG_CONSTRAINT_OPERATOR_IDS_V1,canonical_adapter=None,
         native_graph_core_only=False,native_post_graph_roles=False,native_dual_chart=False,
-        native_dual_proposal=None,native_dual_checkpoint_sha256=None,native_dual_max_weights=None):
+        native_dual_proposal=None,native_dual_checkpoint_sha256=None,native_dual_max_weights=None,
+        native_latent=None):
     """Shared actual AXIS generation and MIRA hard FSQ decode on bind addresses.
 
     No teacher sequence, skin, or source alignment. Recompute all topology-
@@ -2570,7 +2604,7 @@ def run_generated_material_mechanics_v1(model,out,faces,*,
     if native_graph_core_only:
         if not getattr(model.cfg,"material_native_local_trs_readout",False) or not model.axis.config.factorized_native_graph:
             raise ValueError("MATERIAL_NATIVE_GRAPH_CORE_POLICY")
-        core=read_native_factorized_core_v1(model,out,memory,canonical_adapter)
+        core=read_native_factorized_core_v1(model,out,memory,canonical_adapter,latent=native_latent)
         structure={}
         if model.axis.config.native_graph_structure_categories:
             from .native_graph_structure_v1 import native_graph_morphology_v1

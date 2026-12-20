@@ -638,7 +638,7 @@ class MaterialDomainV1(nn.Module):
             geometry_candidate=geometry_candidate)
         return (*encoded,verified_appearance) if verified_appearance is not None else encoded
 
-    def _encode_record_payload_v1(self,*,witness,xyz,bind_context,**kwargs):
+    def _encode_record_payload_v1(self,*,witness,xyz,bind_context,capture_prepared=False,**kwargs):
         """Shared tensor execution, after authority check in public encoder.
         Diagnostic may relabel an already admitted payload in memory; it
         cannot mint a source receipt or enter the trainer through this owner.
@@ -648,9 +648,23 @@ class MaterialDomainV1(nn.Module):
                                                     canonical_xyz=xyz,bind_context=bind_context,**kwargs)
         targets=self.native_record_targets_v1(witness,policy=policy,canonical_xyz=xyz)
         v=witness.vertices if xyz is None else xyz
-        z=self.record_codec.encode(v.detach(),s[0],targets)
-        return self.record_coupler.encode(self.record_codec,z,joint_xyz,a[0],
-                                          self.articulation_code),targets
+        z=self._encode_prepared_record_payload_v1(v,s[0],joint_xyz,a[0],targets)
+        if capture_prepared:
+            if torch.is_grad_enabled():
+                raise ValueError("MATERIAL_RECORD_PREPARED_CAPTURE_FROZEN")
+            return z,targets,dict(vertices=v,surface_features=s[0],
+                joint_xyz=joint_xyz,joint_features=a[0])
+        return z,targets
+
+    def _encode_prepared_record_payload_v1(self,vertices,surface_features,joint_xyz,joint_features,targets):
+        """Same live record and coupled articulation owners after frozen inputs.
+
+        Internal training/diagnostic seam, not a second encoder or a teacher
+        authority. V150 caches inputs BEFORE record encode and coupler.
+        """
+        z=self.record_codec.encode(vertices.detach(),surface_features,targets)
+        return self.record_coupler.encode(self.record_codec,z,joint_xyz,joint_features,
+                                          self.articulation_code)
 
     def decode_native_records_v1(self,latent):
         """Only D,Z enter decoding. Native addresses/counts/faces are not memory."""

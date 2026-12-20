@@ -19,10 +19,14 @@ from models.rss_vnext.native_addressed_training_v181 import _lbs,_trs
 from models.rss_vnext.native_local_trs_pose_v1 import native_local_trs_skin_matrices_v1
 from models.rss_vnext.native_indexed_authored_pose_v1 import native_reference_relative_trs_v1
 from models.rss_vnext.native_dual_latent_sensitivity_v1 import skin_comparison_v1
-from models.rss_vnext.native_material_training_v1 import native_material_projected_trs_diagnostic_objective_v1
+from models.rss_vnext.native_material_training_v1 import _execute_projected_native_trs_bound_v1
+from models.rss_vnext.native_dual_coupled_stationary_v1 import _frozen_pin
 from models.rss_vnext.native_execution_v1 import native_execution_v1
 from models.rss_vnext.factory_reference_layer_bank_v1 import digest_json
-from .native_factory_objective_v8 import prepare_factory_projected_native_trs_candidate_v8
+from .native_factory_objective_v8 import prepare_factory_axis3_review_candidate_v8
+from .native_projected_train_pilot_v1 import (verify_native_projected_pilot_actor_v1,
+    validate_native_combined_pilot_plan_v134)
+from models.rss_vnext.native_addressed_checkpoint_v181 import PLAN
 from .native_addressed_supervision_v181 import native_addressed_source_inventory_v181
 
 V181_RESULT_PIN="80484b9ec0d9f101f30eca16abc021446c5b5a55ae0aa5472d5057e07d5dc894"
@@ -32,18 +36,28 @@ def _rmse(e):return float(e.double().square().sum(-1).mean().sqrt())
 
 @torch.no_grad()
 def private_actor_replay_v181(model,codec,case,*,path,limits):
-    source=case["source_invocation"]
-    kw={k:case[k] for k in ("source_invocation","projection_review_bytes",
-        "expected_projection_review_byte_sha256","expected_projected_binding_sha256")}
-    bound=prepare_factory_projected_native_trs_candidate_v8(config=model.cfg,
-        **{k:v for k,v in kw.items() if k!="expected_projected_binding_sha256"})
-    require180(bound["binding_sha256"]==kw["expected_projected_binding_sha256"],"PRIVATE_ACTOR_BINDING")
+    source=case["source_invocation"];actor=case["actor"]
+    # The original F16 was independently registered under the historical
+    # source config, not the combined native owner config. Repeat that exact
+    # plan/binder path; do not rehash the source profile to fit the new model.
+    validate_native_combined_pilot_plan_v134(model.cfg,source_manifest=case["source_manifest"],
+        plan=case["combined_plan"],expected_plan_sha256=PLAN)
+    bound,audit=verify_native_projected_pilot_actor_v1(case["source_config"],
+        manifest=case["source_manifest"],expected_plan_sha256=case["combined_plan"]["source_plan_sha256"],
+        actor=actor,source_invocation=source,axis3_review=None,**case["source_evidence"])
+    require180(audit["passed"] and bound["binding_sha256"]==case["expected_projected_binding_sha256"],"PRIVATE_ACTOR_BINDING")
+    bound["sequence"].validate(model.cfg.axis_config())
+    review=prepare_factory_axis3_review_candidate_v8(config=model.cfg,bound=bound,actor=actor,**case["axis3_review"])
+    require180(review["review_sha256"]==case["combined_plan"]["axis3_review_pins"][actor],"PRIVATE_AXIS3_REVIEW")
+    bound=dict(bound,axis3_review_candidate=review)
+    pin_before=_frozen_pin(model)
     inventory=native_addressed_source_inventory_v181(model.cfg,bound,source_profile=source["profile"])
     require180(not inventory["candidate_capacity_holds"],"PRIVATE_ACTOR_CAPACITY")
     gt=bound["targets"]
     with native_execution_v1("compact"):
-        diagnostic=native_material_projected_trs_diagnostic_objective_v1(model,**kw,
-            axis3_review=case.get("axis3_review"),stationary_capture=True)
+        diagnostic=_execute_projected_native_trs_bound_v1(model,source,bound,
+            stationary_capture=True,post_graph_role_v81=True,parent_margin_v94=True)
+        require180(_frozen_pin(model)==pin_before,"PRIVATE_NATIVE_OWNER_DRIFT")
         payload,ext,pins=encode_native_addressed_packet_v181(model,codec,diagnostic,
             dict(parents=gt["parents"],bind_xyz=gt["bind_xyz"],bind_parameters=gt["bind_parameters"],
                 pose=gt["reference_pose"],skin=bound["skin"]),limits=limits)
@@ -120,7 +134,7 @@ def run_private_replay_v181(model,*,result_files,checkpoint_files,v181_result_fi
         try:
             case=case_factory(actor)
             # Source binding check is against fixed historic evidence.
-            require180(case["expected_projected_binding_sha256"]==bindings[actor],"PRIVATE_HISTORICAL_BINDING")
+            require180(case["actor"]==actor and case["expected_projected_binding_sha256"]==bindings[actor],"PRIVATE_HISTORICAL_BINDING")
             m=private_actor_replay_v181(model,codec,case,path=directory/f"actor_{i:02}.safetensors",limits=limits)
             fails=compare_private_actor_v181(m,historical["actors"][actor]["arms"]["A_ANCHORED_CLEAN"]["metrics"])
             rows[actor]=dict(status="HOLD" if fails else "MATCH_PROPOSED_ENVELOPE",metrics=m,failures=fails)

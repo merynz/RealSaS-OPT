@@ -393,8 +393,9 @@ native_graph_readout_policy="FACTORIZED_NATIVE_GRAPH_STRUCTURE_V1",
 native_dual_skin=True,native_residual_readouts=True,native_addressed_codec=True)`
 on CPU. Use a fresh model. Provide integer-version-keyed local file mappings
 for all `RESULT_PINS` and corresponding checkpoint files, original V181
-RESULTS.json, a case_factory(actor) returning the validated F16 invocation,
-projection review bytes/hash/binding and AXIS3 review, a new private output
+RESULTS.json, a case_factory(actor) returning the original F16 invocation, historical
+source and combined plans, complete F16 delivery/replay evidence and AXIS3
+review (verified through the existing V134 historical binder), a new private output
 directory and explicit resource limits. Call `run_private_replay_v181`. It
 writes one packet and receipt per actor plus an aggregate, no training or
 admission. Failure invalidates a partially restored model; start fresh.
@@ -402,3 +403,8 @@ This runner is not yet executed on the original private assets/checkpoints;
 the source gate runs only public synthetic tests. The private environment
 must supply pinned original files and the original notebook's source
 registration adapter. Do not claim the full independent court passed.
+
+The prior exact-head source gate at 1ad7dce passed all 18 focused tests,
+including V150 live owner gradients, FP64 coupled/shared normal-equation
+known-solution checks, and strict checkpoint copy. The private historical
+rebind follow-up is a different commit; rerun its exact-head gates.
